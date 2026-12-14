@@ -15,8 +15,17 @@ from datetime import datetime, timedelta
 from itertools import pairwise
 
 STANDBY_W_RANGE = (0.0, 150.0)
+#: Accepted learned round trip (open interval). A raw solution at or beyond 97 %
+#: is implausible, not a measurement: confidence drops to 0 and it is rejected.
 ROUND_TRIP_RANGE = (0.75, 0.97)
 CAPACITY_FRAC_RANGE = (0.7, 1.05)
+#: Provisional limits for learning a capacity when none is configured: the
+#: relative spread (max - min over median) of the per-swing estimates, and the
+#: share of the 0..100 % SoC range the used swings must cover.
+CAPACITY_MAX_SPREAD_FRAC = 0.15
+CAPACITY_MIN_COVERAGE_SOC_DELTA = 0.3
+#: A swing shorter than this SoC fraction is too noisy to give a capacity.
+_MIN_CAPACITY_SWING_FRAC = 0.1
 # One-way (charge or discharge) AC<->stored efficiency bounds.
 CHARGE_EFF_RANGE = (0.85, 0.99)
 DISCHARGE_EFF_RANGE = (0.85, 0.99)
@@ -60,6 +69,9 @@ class BatteryEstimate:
     confidence: Mapping[str, float] = field(default_factory=dict)
     # Unclamped round-trip solution, for diagnostics; may lie outside the range.
     round_trip_raw: float | None = None
+    # Provenance of ``capacity_kwh`` when it was learned without a configured one.
+    capacity_source: str | None = None
+    capacity_confidence: str | None = None
 
 
 def _clamp(value: float, bounds: tuple[float, float]) -> float:
@@ -203,6 +215,66 @@ def _capacity(
     return _clamp(
         statistics.median(estimates),
         (CAPACITY_FRAC_RANGE[0] * configured, CAPACITY_FRAC_RANGE[1] * configured),
+    )
+
+
+@dataclass(frozen=True)
+class CapacityLearn:
+    capacity_kwh: float
+    spread_frac: float
+    coverage_soc_delta: float
+    swings: int
+
+
+def learn_capacity(samples: Iterable[QuarterSample]) -> CapacityLearn | None:
+    """Capacity from counter energy over SoC change, with no configured value.
+
+    ``soc_kwh`` of the samples must be the SoC as a fraction (0..1). A value is
+    returned only when at least ``MIN_SWINGS`` one-direction swings agree within
+    ``CAPACITY_MAX_SPREAD_FRAC`` and together cover at least
+    ``CAPACITY_MIN_COVERAGE_SOC_DELTA`` of the SoC range; else ``None``.
+    """
+    segs = _segments(_clean(samples))
+    s_eff = math.sqrt(_FALLBACK_ROUND_TRIP)
+    estimates: list[float] = []
+    lo = hi = None
+
+    def close(direction: int, start: float, last: float, flow: float) -> None:
+        nonlocal lo, hi
+        swing = (last - start) * direction
+        if direction == 0 or swing < _MIN_CAPACITY_SWING_FRAC:
+            return
+        moved = flow * s_eff if direction > 0 else flow / s_eff
+        if moved <= 0:
+            return
+        estimates.append(moved / swing)
+        low, high = min(start, last), max(start, last)
+        lo = low if lo is None else min(lo, low)
+        hi = high if hi is None else max(hi, high)
+
+    for seg in segs:
+        direction, start, flow = 0, seg[0].soc_kwh, 0.0
+        for prev, s in pairwise(seg):
+            d = 1 if s.charge_ac_kwh > 0 else -1 if s.discharge_ac_kwh > 0 else 0
+            if d and direction and d != direction:
+                close(direction, start, prev.soc_kwh, flow)
+                direction, start, flow = 0, prev.soc_kwh, 0.0
+            if d:
+                if not direction:
+                    direction, start = d, prev.soc_kwh
+                flow += s.charge_ac_kwh if d > 0 else s.discharge_ac_kwh
+        close(direction, start, seg[-1].soc_kwh, flow)
+    if len(estimates) < MIN_SWINGS or lo is None or hi is None:
+        return None
+    median = statistics.median(estimates)
+    if median <= 0:
+        return None
+    spread = (max(estimates) - min(estimates)) / median
+    coverage = hi - lo
+    if spread > CAPACITY_MAX_SPREAD_FRAC or coverage < CAPACITY_MIN_COVERAGE_SOC_DELTA:
+        return None
+    return CapacityLearn(
+        round(median, 3), round(spread, 4), round(coverage, 4), len(estimates)
     )
 
 

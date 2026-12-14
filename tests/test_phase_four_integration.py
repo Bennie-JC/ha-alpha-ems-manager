@@ -24,7 +24,7 @@ from custom_components.alpha_ems_manager.const import (
     ACTION_DISCHARGE,
     CONTROL_MODE_ACTIVE,
     CONTROL_MODE_OFF,
-    CONTROL_MODE_SHADOW,
+    CONTROL_MODE_TRIAL,
 )
 from custom_components.alpha_ems_manager.diagnostics import (
     async_get_config_entry_diagnostics,
@@ -132,7 +132,7 @@ async def test_shadow_mode_changes_nothing_a_user_already_watched(
     await drive(coordinator)
     quiet = surfaces(hass)
 
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     await drive(coordinator)
 
     assert surfaces(hass) == quiet
@@ -176,7 +176,7 @@ async def test_the_decision_reaches_the_intent_without_being_re_derived(
     figure recomputed from the request the policy made.
     """
     coordinator = setup_integration.runtime_data
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     await drive(coordinator)
 
     plan = coordinator.battery_plan
@@ -203,14 +203,15 @@ async def test_the_policy_and_its_version_travel_all_the_way_through(
 ) -> None:
     """So a later phase cannot pool commands made under different objectives."""
     coordinator = setup_integration.runtime_data
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     await drive(coordinator)
 
     decision = coordinator.battery_plan.decision
     intent = coordinator.control_report["intent"]
 
-    assert intent["policy"] == decision.policy
-    assert intent["policy_version"] == decision.policy_version
+    # The intent is built from the frozen quarter decision, not the plan's policy.
+    assert intent["policy"] == "quarter_decision"
+    assert intent["policy_version"] == 1
     assert intent["reason"] == decision.reason
 
 
@@ -225,7 +226,7 @@ async def test_the_configured_floor_reaches_the_device_cutoff(
     separate concepts, and only the first is a hard limit.
     """
     coordinator = setup_integration.runtime_data
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     await drive(coordinator)
 
     reserve = coordinator.battery_plan.reserve
@@ -242,7 +243,7 @@ async def test_the_diagnostics_hold_all_four_phases_at_once(
 ) -> None:
     """Sixteen sections, and the four phase blocks agree with each other."""
     coordinator = setup_integration.runtime_data
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     await drive(coordinator)
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
 
@@ -310,7 +311,7 @@ async def test_the_state_of_charge_instrument_catches_a_real_incoherence(
     from .test_init import advance
 
     coordinator = setup_integration.runtime_data
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
 
     # The source fixture reports the battery charging at 664 W. Move the stored
     # energy the other way and the two cannot both be right.
@@ -373,7 +374,7 @@ async def test_the_instrument_agrees_when_the_two_readings_match(
     from .test_init import advance
 
     coordinator = setup_integration.runtime_data
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
 
     # Positive under this installation's convention means discharging.
     for step in range(5):
@@ -419,7 +420,7 @@ async def test_the_instrument_never_changes_a_verdict(
     from .test_init import advance
 
     coordinator = setup_integration.runtime_data
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     set_absorbing_snapshot(hass)
     await drive(coordinator)
     before = dict(coordinator.control_report["safety"])

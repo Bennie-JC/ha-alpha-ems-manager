@@ -64,6 +64,7 @@ from .const import (
     CONTROL_REFUSE_SERVICE_NOT_PERMITTED,
 )
 from .control import ControlIntent
+from .ems.reserve_model import rounded_cutoff_percent
 
 # --- the control surface ------------------------------------------------------
 
@@ -80,6 +81,11 @@ SENSOR_DISPATCH_TIME = "sensor.alphaess_dispatch_time"
 #: dispatch path does not honour it -- which is exactly why the export condition
 #: exists in software instead.
 SENSOR_MAX_FEED_TO_GRID = "sensor.alphaess_max_feed_to_grid"
+
+#: The inverter's own discharge cutoff register (battery minimum SoC), read
+#: only, in percent. It is the physical floor input of the reserve model. Not
+#: every inverter model exposes it; a missing one falls back to the default.
+NUMBER_DISCHARGE_CUTOFF_SOC = "number.alphaess_discharge_cutoff_soc"
 
 #: The restart and communication-loss reset. Required before any command is
 #: considered eligible: it covers the two cases Alpha EMS cannot cover from
@@ -503,19 +509,19 @@ def device_cutoff_percent(floor_soc_percent: float) -> int:
     conservative, and the decision layer's own clamp remains what actually bounds
     the energy.
 
-    ``floor_soc_percent`` is always the **physical** floor (see
-    ``physical_floor_percent`` in the emergency reserve runtime). The emergency
-    reserve is a planning bound only and never reaches this function, so in a
-    real grid outage the reserved energy stays available to the backup output.
+    ``floor_soc_percent`` is the **active** floor (``write_floor_percent`` of the
+    battery reserve): the level floor while the emergency reserve is on, and the
+    physical floor otherwise. ``physical_floor_percent`` is its lower bound, and
+    it is the whole floor during a confirmed grid outage, so the reserved energy
+    is released to the backup output down to the protection floor only. The value
+    reaches the device through the volatile dispatch cutoff, never through the
+    persistent discharge cutoff.
 
     **A charge must not use this.** Its rounding protects a *lower* bound, and on
     a charge the cutoff is an *upper* one, so the +1 here would permit charging a
     percent past the ceiling. See :func:`device_charge_cutoff_percent`.
     """
-    if not math.isfinite(floor_soc_percent):
-        return CONTROL_CUTOFF_MAX_PERCENT
-    target = math.ceil(floor_soc_percent) + 1
-    return min(CONTROL_CUTOFF_MAX_PERCENT, max(CONTROL_CUTOFF_MIN_PERCENT, target))
+    return rounded_cutoff_percent(floor_soc_percent)
 
 
 def device_charge_cutoff_percent(ceiling_soc_percent: float | None) -> int | None:
@@ -1327,6 +1333,27 @@ def plan_dispatch_cleanup() -> tuple[CommandStep, ...]:
         ),
         CommandStep(*SERVICE_TURN_ON, DISPATCH_PV_SWITCH),
         CommandStep(*SERVICE_TURN_OFF, BOOLEAN_EXECUTION_OWNER),
+    )
+
+
+def plan_dispatch_floor_hold(
+    floor_soc_percent: int, duration_minutes: int
+) -> tuple[CommandStep, ...]:
+    """Return the volatile dispatch writes that hold the battery at the floor.
+
+    Mode 2, power 0, cutoff at the (already rounded) reserve floor, PV on. Used at
+    a row end with no next row and on a stop instead of :func:`plan_dispatch_cleanup`
+    when a floor applies: after a dispatch expires AlphaESS returns to normal
+    operation and can self-consume below the reserve. Every step is a dispatch
+    register, never a flash-backed one, and the marker is left alone: the hold is
+    still ours.
+    """
+    return plan_dispatch_arm(
+        mode=DISPATCH_MODE_SOC_CONTROL,
+        power_kw=0.0,
+        cutoff_soc_percent=floor_soc_percent,
+        duration_minutes=duration_minutes,
+        pv_enabled=True,
     )
 
 

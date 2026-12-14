@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from custom_components.alpha_ems_manager.dashboard import (
@@ -11,6 +13,7 @@ from custom_components.alpha_ems_manager.dashboard import (
     registry_resolver,
 )
 from custom_components.alpha_ems_manager.dashboard.generator import CORE_CARD_TYPES
+from custom_components.alpha_ems_manager.dashboard.profile_stub import DeviceView
 from tests.test_dashboard_yaml import CORE_CARDS
 
 ENTRY_ID = "synthetic_entry"
@@ -33,7 +36,7 @@ NO_EV = InstallationProfile(
 PV_ONLY = InstallationProfile(has_pv=True)
 
 #: Golden hash of the full profile; update on purpose when the layout changes.
-FULL_HASH = "8f83365793f07380238d7b7a0447d233b129cedebf6e6322ad4785c4193831ad"
+FULL_HASH = "5b9b70d0b707f8145f43d7a6effdea194cf66917d0a038853a935a23f71278ef"
 
 
 class _Entry:
@@ -171,3 +174,250 @@ def test_hash_differs_between_profiles_and_is_canonical():
 
 def test_full_profile_golden_hash():
     assert config_hash(_build(FULL)) == FULL_HASH
+
+
+def _view(config, path):
+    return next(v for v in config["views"] if v["path"] == path)
+
+
+def _view_cards(config, path):
+    return [c for s in _view(config, path)["sections"] for c in s["cards"]]
+
+
+def _graph_entities(config, path):
+    return [
+        (c["title"], c["entities"])
+        for c in _view_cards(config, path)
+        if c["type"] == "history-graph"
+    ]
+
+
+def test_no_graph_mixes_measured_with_forecast_or_plan():
+    config = _build(FULL)
+    forecast = {"sensor.reg_expected_pv", "sensor.reg_battery_planned_power"}
+    for path in ("flows", "solar", "battery", "ev"):
+        for title, ids in _graph_entities(config, path):
+            has_plan = bool(forecast & set(ids))
+            if has_plan:
+                assert title.startswith(("Planned:", "Forecast:")), title
+                assert len(ids) == 1
+            else:
+                assert title.startswith("Measured:"), title
+
+
+def test_solar_forecast_is_its_own_labelled_card():
+    cards = _view_cards(_build(FULL), "solar")
+    forecast = [c for c in cards if c.get("title") == "Forecast: solar production"]
+    assert forecast[0]["entities"] == ["sensor.reg_expected_pv"]
+
+
+def test_missing_source_is_explained_in_both_languages():
+    for language, word in (("en", "No data"), ("nl", "Geen gegevens")):
+        config = build_dashboard(
+            FULL, registry_resolver(_all_present(), ENTRY_ID), language
+        )
+        for path, key in (
+            ("flows", "grid_power"),
+            ("solar", "solar_power"),
+            ("battery", "battery_soc"),
+            ("ev", "ev_charge_plan"),
+        ):
+            notes = [c for c in _view_cards(config, path) if c["type"] == "conditional"]
+            assert {c["conditions"][0]["state"] for c in notes} == {
+                "unknown",
+                "unavailable",
+            }
+            for note in notes:
+                assert note["conditions"][0]["entity"] == f"sensor.reg_{key}"
+                assert word in note["card"]["content"]
+
+
+def test_half_the_sources_missing_builds_without_notes_for_them():
+    half = [e for i, e in enumerate(_all_present()) if i % 2]
+    config = build_dashboard(FULL, registry_resolver(half, ENTRY_ID))
+    present = {e.entity_id for e in half}
+    for card in _cards(config):
+        is_note = card["type"] == "conditional" and (
+            "No data" in card["card"].get("content", "")
+        )
+        if is_note:
+            assert card["conditions"][0]["entity"] in present
+    assert build_dashboard(FULL, registry_resolver([], ENTRY_ID))["views"] == []
+
+
+def _card(config, title):
+    return next(c for c in _cards(config) if c.get("title") == title)
+
+
+def _render(content, states, attrs):
+    from jinja2 import Environment
+
+    env = Environment()
+    env.globals["states"] = lambda entity: states.get(entity, "unknown")
+    env.globals["state_attr"] = lambda entity, name: attrs.get(entity, {}).get(name)
+    return env.from_string(content).render()
+
+
+RESERVE_STATES = [
+    pytest.param(
+        "unavailable",
+        {"recovery_mode": "normal", "reserve_level": "normal", "level_source": "none"},
+        "Emergency reserve off",
+        id="off",
+    ),
+    pytest.param(
+        "30.0",
+        {"recovery_mode": "normal", "reserve_level": "winter", "level_source": "seed"},
+        "on, not raised",
+        id="on-not-raised",
+    ),
+    pytest.param(
+        "60.0",
+        {
+            "recovery_mode": "elevated_risk",
+            "reserve_level": "storm",
+            "level_source": "reserve",
+        },
+        "Emergency reserve raised",
+        id="on-raised",
+    ),
+]
+
+
+@pytest.mark.parametrize(("reserve_state", "attrs", "line"), RESERVE_STATES)
+def test_recovery_card_per_reserve_state(reserve_state, attrs, line):
+    config = _build(FULL)
+    card = _card(config, "Recovery and reserve")
+    explanation = "sensor.reg_ng_decision_explanation"
+    reserve = "sensor.reg_emergency_reserve_percent"
+    text = _render(card["content"], {reserve: reserve_state}, {explanation: attrs})
+    for value in attrs.values():
+        assert value in text
+    assert line in text
+    others = {"Emergency reserve off", "on, not raised", "Emergency reserve raised"}
+    assert not any(other in text for other in others - {line})
+    assert "floor" not in text.replace("higher reserve floor", "")
+
+
+def test_recovery_card_absent_without_battery():
+    assert "Recovery and reserve" not in {
+        c.get("title") for c in _cards(_build(PV_ONLY))
+    }
+
+
+def test_payback_card_shows_value_or_reason():
+    card = _card(_build(FULL), "Payback")
+    total = "sensor.reg_payback_total"
+    battery = "sensor.reg_payback_battery"
+    boiler = "sensor.reg_payback_boiler"
+    text = _render(
+        card["content"],
+        {total: "7.5", battery: "6.0", boiler: "unknown"},
+        {
+            boiler: {
+                "unavailable_reason": "no_investment_configured",
+                "unavailable_reason_text": "No investment amount is set.",
+            },
+        },
+    )
+    assert "7.5 years" in text
+    assert "6.0 years" in text
+    assert "No investment amount is set." in text
+    # A sensor without any reason still never renders blank.
+    assert "Cannot be computed (no reason reported)" in text
+    assert "unknown" not in text
+
+
+def test_net_return_and_savings_card_present():
+    card = _card(_build(FULL), "Net return after wear and savings")
+    assert len(card["entities"]) == 3
+
+
+# --- devices view (grouped by area) -----------------------------------------
+
+_DEVICES = (
+    DeviceView("Washer", "Living room", "washing_machine", "certain", ("sensor.w",)),
+    DeviceView("Dryer", "Living room", "dryer", "certain", ("sensor.d", "sensor.d2")),
+    DeviceView("Tank", None, "boiler", "uncertain", ("sensor.t",)),
+    DeviceView("Oven", "Attic", "other", "certain", ("sensor.o",)),
+    DeviceView("Silent", "Attic", "boiler", "certain", ()),
+)
+WITH_DEVICES = dataclasses.replace(FULL, devices=_DEVICES)
+
+
+def _devices_view(config):
+    return next(v for v in config["views"] if v["path"] == "devices")
+
+
+def _device_cards(view):
+    return [c for s in view["sections"] for c in s["cards"]]
+
+
+def test_devices_view_has_one_section_per_area_with_no_area_last():
+    view = _devices_view(build_dashboard(WITH_DEVICES, lambda k: f"sensor.x_{k}"))
+    headings = [s["cards"][0]["content"] for s in view["sections"]]
+    assert headings == ["## Attic", "## Living room", "## No area"]
+    living = [c["title"] for c in view["sections"][1]["cards"][1:]]
+    assert living == ["Dryer", "Washer"]
+
+
+def test_devices_view_uses_only_snapshot_entity_ids_and_core_device_cards():
+    view = _devices_view(build_dashboard(WITH_DEVICES, lambda k: f"sensor.x_{k}"))
+    cards = _device_cards(view)
+    assert {c["type"] for c in cards} <= CORE_CARD_TYPES
+    ids = {
+        e
+        for c in cards
+        if c["type"] == "entities"
+        for e in c["entities"]
+        if isinstance(e, str)
+    }
+    assert ids == {"sensor.w", "sensor.d", "sensor.d2", "sensor.t", "sensor.o"}
+    assert "device_" not in str(view).replace("Device", "")
+
+
+def test_unknown_or_uncertain_function_shows_a_note_under_its_own_name():
+    view = _devices_view(build_dashboard(WITH_DEVICES, lambda k: f"sensor.x_{k}"))
+    by_title = {c["title"]: c for c in _device_cards(view) if c["type"] == "entities"}
+    note = {"type": "section", "label": "Function unknown or uncertain"}
+    assert by_title["Tank"]["entities"][0] == note
+    assert by_title["Oven"]["entities"][0] == note
+    assert by_title["Washer"]["entities"][0]["label"] == "Washing machine"
+    assert "Silent" not in by_title
+
+
+def test_no_devices_means_no_devices_view_and_paths_are_unchanged():
+    plain = build_dashboard(FULL, lambda k: f"sensor.x_{k}")
+    with_devices = build_dashboard(WITH_DEVICES, lambda k: f"sensor.x_{k}")
+    assert "devices" not in [v["path"] for v in plain["views"]]
+    paths = [v["path"] for v in with_devices["views"] if v["path"] != "devices"]
+    assert paths == [v["path"] for v in plain["views"]]
+
+
+def test_devices_view_is_deterministic_regardless_of_input_order():
+    resolve = lambda k: f"sensor.x_{k}"  # noqa: E731
+    first = build_dashboard(WITH_DEVICES, resolve)
+    reordered = dataclasses.replace(FULL, devices=tuple(reversed(_DEVICES)))
+    assert config_hash(first) == config_hash(build_dashboard(WITH_DEVICES, resolve))
+    assert config_hash(first) == config_hash(build_dashboard(reordered, resolve))
+
+
+def test_devices_view_titles_exist_in_both_languages():
+    nl = _devices_view(build_dashboard(WITH_DEVICES, lambda k: k, language="nl"))
+    assert nl["title"] == "Apparaten per ruimte"
+    assert nl["sections"][-1]["cards"][0]["content"] == "## Geen ruimte"
+
+
+def test_reserve_status_card_shows_dispatch_mode_and_renewal():
+    config = build_dashboard(FULL, lambda k: f"sensor.x_{k}")
+    card = next(
+        c
+        for v in config["views"]
+        for s in v["sections"]
+        for c in s["cards"]
+        if c.get("title") == "Emergency reserve status"
+    )
+    for attribute in ("dispatch_mode", "floor_hold_next_renewal"):
+        assert f"'{attribute}'" in card["content"]
+    assert "no floor hold active" in card["content"]
+    assert "@" not in card["content"]

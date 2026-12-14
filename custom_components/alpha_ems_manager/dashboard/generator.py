@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from .. import const
-from .profile_stub import InstallationProfile
+from .profile_stub import DeviceView, InstallationProfile
 from .titles import TitleLookup, title_lookup
 
 _LOGGER = logging.getLogger(__name__)
@@ -35,6 +35,18 @@ CORE_CARD_TYPES: frozenset[str] = frozenset(
         "conditional",
     }
 )
+
+#: Device functions the devices view names, mapped to their title key. Any other
+#: function, or an uncertain one, shows under the device name with a short note.
+_FUNCTION_TITLES: dict[str, str] = {
+    "boiler": "function_boiler",
+    "ev_charger": "function_ev_charger",
+    "air_conditioner": "function_air_conditioner",
+    "heat_pump": "function_heat_pump",
+    "washing_machine": "function_washing_machine",
+    "dryer": "function_dryer",
+    "dishwasher": "function_dishwasher",
+}
 
 #: Outage sensors (registered only when outage detection is configured) and the
 #: problem binary sensor have no ``SENSOR_*`` constant in ``const.py``; their
@@ -61,7 +73,14 @@ BLOCKED_UNCONFIRMED_TARIFFS = "blocked_unconfirmed_tariffs"
 PLAN_QUARTERS_ATTR = "quarters"
 PLAN_STEP_MINUTES_ATTR = "step_minutes"
 #: Decision explanation sensor attributes read by the decision card.
-EXPLANATION_ATTRS = ("action", "alternative", "benefit_eur")
+EXPLANATION_ATTRS = (
+    "action",
+    "alternative",
+    "benefit_eur",
+    "recovery_mode",
+    "reserve_level",
+    "level_source",
+)
 #: Number of planned actions listed.
 UPCOMING_ACTIONS = 8
 
@@ -73,7 +92,83 @@ _DECISION_TEMPLATE = """\
 **@LABEL_ALT@:** {{ state_attr('@E@', 'alternative') }}
 
 {% set b = state_attr('@E@', 'benefit_eur') -%}
-{% if b is number %}**@LABEL_BENEFIT@:** {{ '%.2f' | format(b) }} EUR{% endif %}"""
+{% if b is number %}**@LABEL_BENEFIT@:** {{ '%.2f' | format(b) }} EUR{% endif %}
+
+**@LABEL_MODE@:** {{ state_attr('@E@', 'recovery_mode') | default('-', true) }}
+
+**@LABEL_LEVEL@:** {{ state_attr('@E@', 'reserve_level') | default('-', true) }}
+
+**@LABEL_SOURCE@:** {{ state_attr('@E@', 'level_source') | default('-', true) }}
+@REASON@"""
+
+#: Reserve floor card (F-200): the one floor and the rule that set it, read from
+#: the decision explanation; an unreported value shows a reason text, never a
+#: bare unknown.
+_FLOOR_TEMPLATE = """\
+{% set lvl = state_attr('@E@', 'reserve_level') -%}
+{% if lvl is none or lvl == '' -%}
+@UNAVAILABLE@
+{%- else -%}
+**@LABEL_LEVEL@:** {{ lvl }}
+
+**@LABEL_RULE@:** {{ state_attr('@E@', 'level_source') | default('-', true) }}
+{%- endif %}"""
+
+#: Recovery card (#1880): mode, level and source of the decision explanation and
+#: whether the emergency reserve is off, armed but not raised, or raised. The
+#: reserve sensor is unavailable while the emergency reserve is off; a raised
+#: reserve is a level above ``normal`` and ``winter``.
+_RECOVERY_TEMPLATE = """\
+**@LABEL_MODE@:** {{ state_attr('@E@', 'recovery_mode') | default('-', true) }}
+
+**@LABEL_LEVEL@:** {{ state_attr('@E@', 'reserve_level') | default('-', true) }}
+
+**@LABEL_SOURCE@:** {{ state_attr('@E@', 'level_source') | default('-', true) }}
+
+{% if states('@R@') in ['unknown', 'unavailable', 'none', ''] -%}
+@OFF@
+{%- elif state_attr('@E@', 'reserve_level') in ['normal', 'winter', none, ''] -%}
+@ARMED@
+{%- else -%}
+@RAISED@
+{%- endif %}"""
+
+#: One row of the payback card: the value in years, or the reason the sensor
+#: publishes while the payback cannot be computed (never a bare unknown).
+_PAYBACK_ROW = (
+    "**@LABEL@:** {% if states('@E@') in ['unknown', 'unavailable', 'none', ''] -%}"
+    "{{ state_attr('@E@', 'unavailable_reason_text') "
+    "| default(state_attr('@E@', 'unavailable_reason'), true) "
+    "| default('@NO_REASON@', true) }}"
+    "{%- else -%}{{ states('@E@') }} @YEARS@{%- endif %}"
+)
+
+#: Payback rows: sensor key, label key and the profile flag the device needs
+#: (``None`` for the total).
+_PAYBACK_ROWS: tuple[tuple[str, str, str | None], ...] = (
+    (const.SENSOR_PAYBACK_TOTAL, "payback_total", None),
+    (const.SENSOR_PAYBACK_BATTERY, "payback_battery", "has_battery"),
+    (const.SENSOR_PAYBACK_BOILER, "payback_boiler", "has_boiler"),
+    (const.SENSOR_PAYBACK_PV, "payback_pv", "has_pv"),
+    (const.SENSOR_PAYBACK_HEAT_PUMP, "payback_heat_pump", "has_heating_cooling"),
+)
+
+_RESERVE_STATUS_TEMPLATE = """\
+**@LABEL_LEVEL@:** {{ state_attr('@E@', 'level') | default('-', true) }}
+
+**@LABEL_REASON@:** {{ state_attr('@E@', 'reason_code') | default('-', true) }}
+
+**@LABEL_ENFORCEMENT@:** \
+{{ state_attr('@E@', 'enforcement_status') | default('-', true) }}\
+{% if state_attr('@E@', 'enforcement_block_reason') %} \
+({{ state_attr('@E@', 'enforcement_block_reason') }}){% endif %}
+
+**@LABEL_MODE@:** {{ state_attr('@E@', 'dispatch_mode') | default('-', true) }}
+
+{% set due = state_attr('@E@', 'floor_hold_next_renewal') -%}
+**@LABEL_RENEWAL@:** \
+{% if due %}{{ as_timestamp(due) | timestamp_custom('%H:%M') }}\
+{% else %}@NO_HOLD@{% endif %}"""
 
 _ROW = "- {{ as_timestamp(r['start']) | timestamp_custom('%H:%M') }} @TEXT@"
 _UPCOMING_TEMPLATE = (
@@ -137,6 +232,11 @@ def _plan_cards(
     explanation = e(const.SENSOR_NG_DECISION_EXPLANATION)
     plan = e(const.SENSOR_LP_PLAN_SERIES)
     reason = e(const.SENSOR_NG_DECISION_REASON)
+    reason_line = (
+        f"\n**{t('plan_label_decision_reason')}:** {{{{ states('{reason}') }}}}"
+        if reason is not None
+        else ""
+    )
     decision = None
     if explanation is not None:
         decision = {
@@ -149,6 +249,10 @@ def _plan_cards(
                     "LABEL_ACTION": t("plan_label_action"),
                     "LABEL_ALT": t("plan_label_alternative"),
                     "LABEL_BENEFIT": t("plan_label_benefit"),
+                    "LABEL_MODE": t("plan_label_recovery_mode"),
+                    "LABEL_LEVEL": t("plan_label_reserve_level"),
+                    "LABEL_SOURCE": t("plan_label_level_source"),
+                    "REASON": reason_line,
                 },
             ),
         }
@@ -251,8 +355,78 @@ def _price_source_card(
     }
 
 
+def _source_notes(entity: str | None, t: TitleLookup) -> list[dict[str, Any] | None]:
+    """Plain-language notes shown while ``entity`` is unknown or unavailable.
+
+    One conditional card per state (HA ANDs the conditions of one card). With
+    no registry entity there is nothing to watch, so no note is built.
+    """
+    if entity is None:
+        return []
+    return [
+        {
+            "type": "conditional",
+            "conditions": [{"condition": "state", "entity": entity, "state": state}],
+            "card": {"type": "markdown", "content": t("note_source_unavailable")},
+        }
+        for state in ("unknown", "unavailable")
+    ]
+
+
 def _entities(ids: list[str], title: str) -> dict[str, Any] | None:
     return {"type": "entities", "title": title, "entities": ids} if ids else None
+
+
+def _device_card(device: DeviceView, t: TitleLookup) -> dict[str, Any] | None:
+    """One entities card per device: its own name, function and entity ids.
+
+    The ids are the literal ones from the discovery snapshot, used as given.
+    """
+    if not device.entity_ids:
+        return None
+    key = _FUNCTION_TITLES.get(device.function)
+    certain = device.confidence == "certain" or device.confidence == "likely"
+    label = t(key) if key is not None and certain else t("device_function_unknown")
+    return {
+        "type": "entities",
+        "title": device.name,
+        "entities": [
+            {"type": "section", "label": label},
+            *device.entity_ids,
+        ],
+    }
+
+
+def _devices_view(
+    devices: tuple[DeviceView, ...], t: TitleLookup
+) -> dict[str, Any] | None:
+    """The devices view: one section per area (by name, no area last)."""
+    by_area: dict[str | None, list[DeviceView]] = {}
+    for device in devices:
+        area = (device.area or "").strip() or None
+        by_area.setdefault(area, []).append(device)
+    order = sorted((a for a in by_area if a is not None), key=lambda a: (a.lower(), a))
+    if None in by_area:
+        order.append(None)
+    sections = []
+    for area in order:
+        members = sorted(by_area[area], key=lambda d: (d.name.lower(), d.name))
+        cards = [c for c in (_device_card(d, t) for d in members) if c is not None]
+        if not cards:
+            continue
+        heading = t("devices_no_area") if area is None else area
+        sections.append(
+            _section([{"type": "markdown", "content": f"## {heading}"}, *cards])
+        )
+    if not sections:
+        return None
+    return {
+        "type": "sections",
+        "title": t("view_devices"),
+        "path": "devices",
+        "icon": "mdi:devices",
+        "sections": sections,
+    }
 
 
 def _gauge(entity: str | None, name: str, maximum: int) -> dict[str, Any] | None:
@@ -343,9 +517,11 @@ def build_dashboard(
         flows.append(const.SENSOR_SOLAR_POWER)
     if profile.has_battery:
         flows.append(const.SENSOR_BATTERY_POWER)
+    # Measured values only: forecasts live in the expectations view.
     cards = [_history(keys(*flows), t("card_power_flows"))]
     if profile.has_battery:
         cards.append(_gauge(e(const.SENSOR_BATTERY_SOC), t("card_battery"), 100))
+    cards += _source_notes(e(const.SENSOR_GRID_POWER), t)
     views.append(("flows", t("view_flows"), "mdi:transmission-tower", cards))
 
     # Expectations today and tomorrow.
@@ -383,9 +559,11 @@ def build_dashboard(
                 "mdi:solar-power",
                 [
                     _history(
-                        keys(const.SENSOR_SOLAR_POWER, const.SENSOR_EXPECTED_PV),
+                        keys(const.SENSOR_SOLAR_POWER),
                         t("card_solar_production"),
-                    )
+                    ),
+                    _entities(keys(const.SENSOR_EXPECTED_PV), t("card_solar_forecast")),
+                    *_source_notes(e(const.SENSOR_SOLAR_POWER), t),
                 ],
             )
         )
@@ -408,12 +586,14 @@ def build_dashboard(
                         t("card_battery_plan"),
                     ),
                     _history(
-                        keys(
-                            const.SENSOR_BATTERY_SOC,
-                            const.SENSOR_BATTERY_PLANNED_POWER,
-                        ),
-                        t("card_battery_state_plan"),
+                        keys(const.SENSOR_BATTERY_SOC),
+                        t("card_battery_soc_measured"),
                     ),
+                    _history(
+                        keys(const.SENSOR_BATTERY_PLANNED_POWER),
+                        t("card_battery_power_planned"),
+                    ),
+                    *_source_notes(e(const.SENSOR_BATTERY_SOC), t),
                 ],
             )
         )
@@ -433,7 +613,8 @@ def build_dashboard(
                             const.SENSOR_EXPECTED_EV,
                         ),
                         t("card_ev_charge_plan"),
-                    )
+                    ),
+                    *_source_notes(e(const.SENSOR_EV_CHARGE_PLAN), t),
                 ],
             )
         )
@@ -490,7 +671,38 @@ def build_dashboard(
             "change",
         ),
     ]
+    payback_rows = [
+        _fill(
+            _PAYBACK_ROW,
+            {
+                "LABEL": t(label),
+                "E": entity,
+                "NO_REASON": t("payback_no_reason"),
+                "YEARS": t("payback_years"),
+            },
+        )
+        for key, label, flag in _PAYBACK_ROWS
+        if (flag is None or getattr(profile, flag)) and (entity := e(key)) is not None
+    ]
+    if payback_rows:
+        financial.append(
+            {
+                "type": "markdown",
+                "title": t("card_payback"),
+                "content": "\n\n".join(payback_rows),
+            }
+        )
     if profile.has_battery:
+        financial.append(
+            _entities(
+                keys(
+                    const.SENSOR_NET_RETURN_AFTER_WEAR,
+                    const.SENSOR_SAVINGS_VS_NO_BATTERY,
+                    const.SENSOR_SAVINGS_VS_SELF_CONSUMPTION,
+                ),
+                t("card_net_return_savings"),
+            )
+        )
         financial.append(
             _entities(
                 keys(
@@ -505,9 +717,73 @@ def build_dashboard(
 
     safety = []
     if profile.has_battery:
+        explanation = e(const.SENSOR_NG_DECISION_EXPLANATION)
+        if explanation is not None:
+            floor = _fill(
+                _FLOOR_TEMPLATE,
+                {
+                    "E": explanation,
+                    "LABEL_LEVEL": t("plan_label_reserve_level"),
+                    "LABEL_RULE": t("plan_label_reserve_rule"),
+                    "UNAVAILABLE": t("reserve_floor_unavailable"),
+                },
+            )
+            safety.append(
+                {"type": "markdown", "title": t("card_reserve_floor"), "content": floor}
+            )
+            reserve_state = e(const.SENSOR_EMERGENCY_RESERVE_PERCENT)
+            if reserve_state is not None:
+                safety.append(
+                    {
+                        "type": "markdown",
+                        "title": t("card_recovery"),
+                        "content": _fill(
+                            _RECOVERY_TEMPLATE,
+                            {
+                                "E": explanation,
+                                "R": reserve_state,
+                                "LABEL_MODE": t("plan_label_recovery_mode"),
+                                "LABEL_LEVEL": t("plan_label_reserve_level"),
+                                "LABEL_SOURCE": t("plan_label_level_source"),
+                                "OFF": t("recovery_reserve_off"),
+                                "ARMED": t("recovery_reserve_armed"),
+                                "RAISED": t("recovery_reserve_raised"),
+                            },
+                        ),
+                    }
+                )
         safety.append(
-            _entities(keys(const.SENSOR_DYNAMIC_RESERVE), t("card_emergency_reserve"))
+            _entities(
+                keys(
+                    const.SENSOR_EMERGENCY_RESERVE_PERCENT,
+                    const.SENSOR_EMERGENCY_RESERVE_KWH,
+                    const.SENSOR_EMERGENCY_RESERVE_REASON,
+                ),
+                t("card_emergency_reserve"),
+            )
         )
+        reason_entity = e(const.SENSOR_EMERGENCY_RESERVE_REASON)
+        if reason_entity is not None:
+            # Level, reason code and floor enforcement status come from the
+            # reason sensor's attributes (no extra entities).
+            safety.append(
+                {
+                    "type": "markdown",
+                    "title": t("card_reserve_status"),
+                    "content": _fill(
+                        _RESERVE_STATUS_TEMPLATE,
+                        {
+                            "E": reason_entity,
+                            "LABEL_LEVEL": t("reserve_row_level"),
+                            "LABEL_REASON": t("reserve_row_reason"),
+                            "LABEL_ENFORCEMENT": t("reserve_row_enforcement"),
+                            "LABEL_MODE": t("reserve_row_dispatch_mode"),
+                            "LABEL_RENEWAL": t("reserve_row_hold_renewal"),
+                            "NO_HOLD": t("reserve_hold_none"),
+                        },
+                    ),
+                }
+            )
     if profile.has_outage_management:
         safety.append(_entities(keys(*_OUTAGE_KEYS), t("card_outage_management")))
     if safety:
@@ -552,6 +828,13 @@ def build_dashboard(
                 "sections": [_section([card]) for card in cards],
             }
         )
+    devices_view = _devices_view(profile.devices, t)
+    if devices_view is not None:
+        # After the reserve view, before learning: no existing path moves.
+        at = next(
+            (i for i, v in enumerate(built) if v["path"] == "learning"), len(built)
+        )
+        built.insert(at, devices_view)
     return {"title": t("dashboard"), "views": built}
 
 

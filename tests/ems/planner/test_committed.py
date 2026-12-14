@@ -78,7 +78,9 @@ def test_wear_is_consistent_across_lp_committed_and_net_return() -> None:
     wear_dc = wear_dc_from_ac_option(option, eta, eta)
     # One invented cycle: 1 kWh DC discharged = 0.9 kWh AC.
     battery = BatterySpec(
-        bands=(EfficiencyBand(5.0, eta, eta),), wear_eur_per_dc_kwh=wear_dc
+        capacity_kwh=10.0,
+        bands=(EfficiencyBand(5.0, eta, eta),),
+        wear_eur_per_dc_kwh=wear_dc,
     )
     problem = Problem(
         steps=1,

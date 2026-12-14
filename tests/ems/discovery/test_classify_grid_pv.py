@@ -58,7 +58,9 @@ def test_grid_and_pv_match_ground_truth(name):
     assert (profile.grid_meter is not None) == (
         sc.expected_counts.get("grid_meter", 0) > 0
     )
-    assert len(profile.pv) == (1 if sc.expected_counts.get("pv", 0) else 0)
+    # Device-less PV sensors take part now, so this scenario yields one PV.
+    has_pv = sc.expected_counts.get("pv", 0) or name == "hybrid_no_device"
+    assert len(profile.pv) == (1 if has_pv else 0)
     # The install fixtures carry a house-load sensor; no other scenario does.
     assert (profile.house_load is not None) == name.startswith("alphaess_")
     assert profile.pv_forecast == ()
@@ -355,6 +357,75 @@ def test_non_inverter_grid_device_is_not_pv():
     assert profile.pv == ()
 
 
+def _pv_of(b, name="pvx"):
+    return run_classifiers(b.build(name).snapshot).pv
+
+
+def test_total_and_strings_choose_the_total_and_mark_balance():
+    b = Builder()
+    dev = b.device("inv", "Solar inverter")
+    _power(b, "sensor.inv_pv1_power", dev)
+    _power(b, "sensor.inv_pv2_power", dev)
+    _power(b, "sensor.inv_pv_power", dev)
+    (pv,) = _pv_of(b)
+    assert pv.power_entity.value == "sensor.inv_pv_power"
+    assert pv.total_ref == "sensor.inv_pv_power"
+    assert pv.string_refs == ("sensor.inv_pv1_power", "sensor.inv_pv2_power")
+    assert pv.balance_ready.total_ref == pv.total_ref
+    assert pv.balance_ready.string_refs == pv.string_refs
+
+
+def test_strings_only_are_summed_not_picked():
+    b = Builder()
+    dev = b.device("inv", "Solar inverter")
+    _power(b, "sensor.inv_pv1_power", dev)
+    _power(b, "sensor.inv_pv2_power", dev)
+    (pv,) = _pv_of(b)
+    assert pv.power_entity is None
+    assert len(pv.string_refs) == 2
+    assert pv.total_ref is None and pv.balance_ready is None
+
+
+def test_forecast_is_never_a_pv_measurement():
+    b = Builder()
+    dev = b.device("fc", "Solar forecast service")
+    _power(b, "sensor.fc_pv_forecast_power", dev)
+    _power(b, "sensor.fc_pv_power", dev)
+    (pv,) = _pv_of(b)
+    assert pv.power_entity.value == "sensor.fc_pv_power"
+    assert "sensor.fc_pv_forecast_power" not in pv.string_refs
+
+
+def test_forecast_only_device_yields_no_pv():
+    b = Builder()
+    dev = b.device("fc", "Solar forecast service")
+    _power(b, "sensor.fc_pv_forecast_power", dev)
+    assert _pv_of(b) == ()
+
+
+def test_deviceless_inverter_yields_pv():
+    b = Builder()
+    _power(b, "sensor.zeta_inverter_power", None)
+    (pv,) = _pv_of(b)
+    assert pv.power_entity.value == "sensor.zeta_inverter_power"
+
+
+def test_deviceless_non_pv_power_yields_nothing():
+    b = Builder()
+    _power(b, "sensor.zeta_kettle_power", None)
+    assert _pv_of(b) == ()
+
+
+def test_hybrid_with_grid_and_total_yields_pv_total():
+    b = Builder()
+    dev = _inverter_with_grid(b)
+    _power(b, "sensor.hyb_solar_power", dev)
+    (pv,) = _pv_of(b, "hyb")
+    assert pv.ref == dev
+    assert pv.power_entity.value == "sensor.hyb_solar_power"
+    assert pv.balance_ready.string_refs == ("sensor.hyb_pv1_power",)
+
+
 def _grid_with_counters(*counters):
     """Grid device with a named power sensor plus (name, class, state) counters."""
     b = Builder()
@@ -557,3 +628,85 @@ def test_daily_disabled_never_picked():
         )
         is None
     )
+
+
+# --- grid meter on the scoring core (F1-F3 and device-less) -------------------
+from tests.ems.discovery.scenarios import grid_fixtures as fx  # noqa: E402
+
+
+def _grid_of(scenario):
+    return run_classifiers(scenario.snapshot).grid_meter
+
+
+def test_f1_localized_meter_found_with_phases_and_counters():
+    grid = _grid_of(fx.fixture_localized())
+    assert grid.power_entity.value == "sensor.stroomnet_vermogen"
+    assert [p.value for p in grid.phase_power_entities] == [
+        "sensor.stroomnet_vermogen_fase_1",
+        "sensor.stroomnet_vermogen_fase_2",
+    ]
+    assert [c.value for c in grid.import_energy_entities] == [
+        "sensor.stroomnet_afgenomen"
+    ]
+    assert [c.value for c in grid.export_energy_entities] == [
+        "sensor.stroomnet_teruglevering"
+    ]
+    assert grid.export_energy_entity.value == "sensor.stroomnet_teruglevering"
+
+
+def test_f2_split_power_is_composed_not_chosen():
+    grid = _grid_of(fx.fixture_split_kw())
+    assert grid.power_entity is None
+    assert grid.import_power_entity.value == "sensor.netzbezug_leistung"
+    assert grid.export_power_entity.value == "sensor.netzeinspeisung_leistung"
+    assert grid.import_power_entity.confidence is Confidence.LIKELY
+    assert not grid.import_power_entity.needs_confirmation
+
+
+def test_f2_mixed_units_are_flagged_not_summed_blind():
+    b = Builder()
+    dev = b.device("zaehler", "Stromzähler Beta")
+    fx._power(b, "sensor.bezug_leistung", dev, "W", translation_key="grid_import")
+    fx._power(b, "sensor.einspeisung_leistung", dev, "kW")
+    grid = _grid_of(b.build("mixed"))
+    assert grid.import_power_entity.confidence is Confidence.UNCERTAIN
+    assert grid.import_power_entity.needs_confirmation
+
+
+def test_f3_meter_inside_inverter_device_is_found_but_pv_stays_pv():
+    profile = run_classifiers(fx.fixture_inverter_grid().snapshot)
+    assert profile.grid_meter.power_entity.value == "sensor.gamma_smart_meter_power"
+    assert profile.pv
+
+
+def test_deviceless_split_meter_found_via_pseudo_device_weakly():
+    grid = _grid_of(fx.fixture_deviceless_split())
+    assert grid.import_power_entity.value == "sensor.delta_grid_import_power"
+    assert grid.export_power_entity.value == "sensor.delta_grid_export_power"
+    # Grouping is circumstantial: never better than uncertain, confirmed.
+    assert grid.import_power_entity.confidence is Confidence.UNCERTAIN
+    assert grid.import_power_entity.needs_confirmation
+
+
+def test_new_grid_scenarios_never_infer_limit_and_keep_sign_uncertain():
+    for make in (
+        fx.fixture_localized,
+        fx.fixture_split_kw,
+        fx.fixture_inverter_grid,
+        fx.fixture_deviceless_split,
+    ):
+        grid = _grid_of(make())
+        assert grid.connection_limit_kw is None
+        assert grid.sign_convention.value == "import_positive"
+        assert grid.sign_convention.confidence is Confidence.UNCERTAIN
+        assert grid.sign_convention.needs_confirmation
+
+
+def test_lone_import_sensor_is_not_taken_as_signed_power():
+    b = Builder()
+    dev = b.device("m", "Meter")
+    fx._power(b, "sensor.grid_import_power", dev)
+    grid = _grid_of(b.build("lone"))
+    assert grid.power_entity is None
+    assert grid.import_power_entity.value == "sensor.grid_import_power"
+    assert grid.export_power_entity is None

@@ -15,45 +15,76 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from ..capacity import SOURCE_MODEL_TABLE, SOURCE_REGISTER
 from ..confidence import Confidence, Discovered, Source, discovered
+from ..grouping import add_pseudo_devices, is_pseudo_id
 from ..profile import BatteryInfo, InverterInfo
 from ..snapshot import DeviceSnap, EntitySnap, RegistrySnapshot
 from ..specs import ModelSpec, lookup_spec
-from .grid_pv import _dev_class, _entity_tokens, _is_power, _tokens, _unit
+from ..vocab import (
+    BATTERY_EXPORT as _EXPORT,
+)
+from ..vocab import (
+    BATTERY_IMPORT as _IMPORT,
+)
+from ..vocab import (
+    CHARGE as _CHARGE,
+)
+from ..vocab import (
+    CONTROL_DOMAINS as _CONTROL_DOMAINS,
+)
+from ..vocab import (
+    DEVICE_BATTERY as _DEVICE_BATTERY,
+)
+from ..vocab import (
+    DISCHARGE as _DISCHARGE,
+)
+from ..vocab import (
+    EFFICIENCY as _EFFICIENCY,
+)
+from ..vocab import (
+    GROSS as _GROSS,
+)
+from ..vocab import (
+    HEALTH as _HEALTH,
+)
+from ..vocab import (
+    INVERTER as _INVERTER,
+)
+from ..vocab import (
+    MAX as _MAX,
+)
+from ..vocab import (
+    MIN as _MIN,
+)
+from ..vocab import (
+    MODE as _MODE,
+)
+from ..vocab import (
+    NET as _NET,
+)
+from ..vocab import (
+    NOT_HOME_BATTERY as _NOT_HOME_BATTERY,
+)
+from ..vocab import (
+    ROUND_TRIP as _ROUND_TRIP,
+)
+from ..vocab import (
+    VEHICLE_EVIDENCE as _VEHICLE_EVIDENCE,
+)
+from .grid_pv import (
+    _dev_class,
+    _entity_tokens,
+    _is_counter,
+    _is_power,
+    _tokens,
+    _unit,
+)
 
 SOURCE_KIND = "classifier.battery_inverter"
 
 _POWER_TO_KW = {"w": 0.001, "kw": 1.0, "mw": 1000.0}
 _ENERGY_TO_KWH = {"wh": 0.001, "kwh": 1.0, "mwh": 1000.0}
-_INVERTER = frozenset({"inverter"})
-# Whole-word tokens of batteries that are not the home battery (EV, UPS and the
-# battery levels of personal devices such as phones and tablets).
-_NOT_HOME_BATTERY = frozenset(
-    {
-        "ev",
-        "ups",
-        "vehicle",
-        "car",
-        "charger",
-        "phone",
-        "smartphone",
-        "tablet",
-        "mobile",
-        "watch",
-    }
-)
-_CHARGE = frozenset({"charge", "charging"})
-_DISCHARGE = frozenset({"discharge", "discharging"})
-_NET = frozenset({"net", "usable", "available"})
-_GROSS = frozenset({"gross", "nominal", "rated", "total"})
-_MIN = frozenset({"min", "minimum", "reserve", "backup"})
-_MAX = frozenset({"max", "maximum", "upper"})
-_EXPORT = frozenset({"export", "feedin", "feed", "injection"})
-_IMPORT = frozenset({"import"})
-_MODE = frozenset({"mode", "operation", "operating", "working", "work"})
-_EFFICIENCY = frozenset({"efficiency"})
-_ROUND_TRIP = frozenset({"roundtrip", "round", "trip"})
-_CONTROL_DOMAINS = frozenset({"number", "select", "switch"})
 
 
 def _src(ref: str) -> Source:
@@ -88,6 +119,7 @@ class _View:
         for e in self.entities:
             if e.device_id:
                 self.by_device.setdefault(e.device_id, []).append(e)
+        self.pseudo_devices = add_pseudo_devices(self.by_device, self.entities)
 
     def chain(self, device_id: str | None) -> list[str]:
         """The device followed by its ``via_device`` ancestors (cycle safe)."""
@@ -126,18 +158,70 @@ class _View:
 
 
 def _is_soc(e: EntitySnap, view: _View) -> bool:
+    toks = view.tokens(e)
+    own = _entity_tokens(e)
+    # A state-of-health value is not a state of charge.
+    if own & _HEALTH and not own & ({"soc", "charge", "level"}):
+        return False
     return (
         e.domain in ("sensor", "")
         and e.entity_category is None
         and _dev_class(e) == "battery"
         and _unit(e) == "%"
-        and not (view.tokens(e) & _NOT_HOME_BATTERY)
+        and not (toks & _NOT_HOME_BATTERY)
     )
+
+
+def _group_of(view: _View, e: EntitySnap) -> str:
+    """The real device, else the pseudo-device, else the entity itself."""
+    if e.device_id:
+        return e.device_id
+    for pid, ents in view.by_device.items():
+        if is_pseudo_id(pid) and any(x.entity_id == e.entity_id for x in ents):
+            return pid
+    return e.entity_id
+
+
+def _group_entities(view: _View, ref: str) -> list[EntitySnap]:
+    if ref in view.by_device:
+        return view.by_device[ref]
+    # A device-less sensor that is in no pseudo-device is its own group.
+    return [e for e in view.entities if e.entity_id == ref]
+
+
+def _is_vehicle(view: _View, ref: str) -> bool:
+    return any(
+        _entity_tokens(e) & _VEHICLE_EVIDENCE for e in _group_entities(view, ref)
+    )
+
+
+def _has_storage_evidence(view: _View, ref: str) -> bool:
+    """A power sensor, charge/discharge counters or storage controls."""
+    for e in _group_entities(view, ref):
+        toks = _entity_tokens(e)
+        if e.domain in ("sensor", "") and e.entity_category is None:
+            if _is_power(e) and not toks & {"forecast", "estimate"}:
+                return True
+            if _is_counter(e) and toks & (_CHARGE | _DISCHARGE):
+                return True
+        elif e.domain in _CONTROL_DOMAINS and _capability(e, toks) is not None:
+            return True
+    return False
+
+
+def _is_gadget(view: _View, ref: str) -> bool:
+    """Name evidence that a battery without storage evidence is a gadget."""
+    names = view.device_tokens(ref) | frozenset().union(
+        *(_entity_tokens(e) for e in _group_entities(view, ref))
+    )
+    return bool(names & _DEVICE_BATTERY)
 
 
 def _inverter_devices(view: _View) -> set[str]:
     found = {d for d in view.devices if view.device_tokens(d) & _INVERTER}
     for d, ents in view.by_device.items():
+        if is_pseudo_id(d):
+            continue  # weak grouping is not consumed yet
         if any(_entity_tokens(e) & _INVERTER for e in ents):
             found.add(d)
     return found
@@ -309,7 +393,7 @@ def _battery(
     inverter_ids: set[str],
     specs: Any,
 ) -> tuple[BatteryInfo, str | None]:
-    dev_id = soc[0].device_id
+    dev_id = soc[0].device_id or (ref if is_pseudo_id(ref) else None)
     chain = view.chain(dev_id)
     inverter_ref = next((d for d in chain if d in inverter_ids), None)
     own = [dev_id] if dev_id else []
@@ -317,7 +401,7 @@ def _battery(
     shared = inverter_ref == dev_id
     src = _src(ref)
 
-    ambiguous = len(soc) > 1
+    ambiguous = len(soc) > 1 or not _has_storage_evidence(view, ref)
     soc_found = discovered(
         soc[0].entity_id,
         Confidence.UNCERTAIN if ambiguous else Confidence.LIKELY,
@@ -355,14 +439,30 @@ def _battery(
     def pick(
         spec_value: float | None,
         sensor: tuple[float, Confidence] | None,
+        kind: str | None = None,
     ) -> Discovered[float] | None:
+        # ``kind`` names the provenance: a verified table row is ``model_table``,
+        # a sensor is a ``register``; an unverified row stays uncertain.
         if spec_value is not None and verified:
-            return discovered(spec_value, Confidence.CERTAIN, src, safety_critical=True)
+            return discovered(
+                spec_value,
+                Confidence.CERTAIN,
+                Source(SOURCE_MODEL_TABLE, src.ref) if kind else src,
+                safety_critical=True,
+            )
         if sensor is not None:
-            return discovered(sensor[0], sensor[1], src, safety_critical=True)
+            return discovered(
+                sensor[0],
+                sensor[1],
+                Source(SOURCE_REGISTER, src.ref) if kind else src,
+                safety_critical=True,
+            )
         if spec_value is not None:
             return discovered(
-                spec_value, Confidence.UNCERTAIN, src, safety_critical=True
+                spec_value,
+                Confidence.UNCERTAIN,
+                Source(SOURCE_MODEL_TABLE, src.ref) if kind else src,
+                safety_critical=True,
             )
         return None
 
@@ -395,6 +495,7 @@ def _battery(
         capacity_kwh_net=pick(
             spec.capacity_kwh_net if spec else None,
             (cap[0], cap[2]) if cap else None,
+            "capacity",
         ),
         max_charge_kw=pick(spec.max_charge_kw if spec else None, charge),
         max_discharge_kw=pick(spec.max_discharge_kw if spec else None, discharge),
@@ -417,11 +518,17 @@ def classify_battery_inverter(
     groups: dict[str, list[EntitySnap]] = {}
     for e in view.entities:
         if _is_soc(e, view):
-            groups.setdefault(e.device_id or e.entity_id, []).append(e)
+            groups.setdefault(_group_of(view, e), []).append(e)
 
     batteries = []
     hybrid: set[str] = set()
     for ref in sorted(groups):
+        # Vehicles and gadgets are excluded by evidence; a lone SoC without
+        # storage evidence stays as an uncertain battery that needs confirming.
+        if _is_vehicle(view, ref) or (
+            not _has_storage_evidence(view, ref) and _is_gadget(view, ref)
+        ):
+            continue
         info, inv = _battery(view, ref, groups[ref], inverter_ids, specs)
         batteries.append(info)
         if inv == ref:

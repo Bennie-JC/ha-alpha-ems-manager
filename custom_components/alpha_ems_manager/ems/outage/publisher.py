@@ -17,7 +17,6 @@ from .const import (
     CONF_OUTAGE_CONFIRM_SECONDS,
     CONF_OUTAGE_DETECT_INVERTER_WORK_MODE,
     CONF_OUTAGE_DETECT_PHASE_VOLTAGES,
-    CONF_OUTAGE_DETECT_UPS_BYPASS,
     CONF_OUTAGE_STALENESS_S,
     CONF_OUTAGE_VOLTAGE_THRESHOLD_V,
     DEFAULTS,
@@ -27,7 +26,6 @@ from .detection import (
     SourceState,
     SourceVerdict,
     evaluate_phase_voltages,
-    evaluate_ups_bypass,
     evaluate_work_mode,
 )
 from .inputs import StateLike, read_inputs
@@ -35,7 +33,6 @@ from .state import OutageState, OutageStateMachine
 
 SOURCE_PHASES = "phase_voltages"
 SOURCE_WORK_MODE = "work_mode"
-SOURCE_UPS = "ups_bypass"
 
 
 class _States(Protocol):
@@ -72,7 +69,6 @@ def outage_detection_configured(options: Mapping[str, Any]) -> bool:
     return bool(
         _phase_map(options.get(CONF_OUTAGE_DETECT_PHASE_VOLTAGES))
         or _entity(options.get(CONF_OUTAGE_DETECT_INVERTER_WORK_MODE))
-        or _entity(options.get(CONF_OUTAGE_DETECT_UPS_BYPASS))
     )
 
 
@@ -103,10 +99,6 @@ class OutagePublisher:
         if phases:
             readings = read_inputs(states, phases, now, staleness)
             tri[SOURCE_PHASES] = evaluate_phase_voltages(readings, threshold, staleness)
-        ups = _entity(opts.get(CONF_OUTAGE_DETECT_UPS_BYPASS))
-        if ups:
-            reading = read_inputs(states, {"ups": ups}, now, staleness)["ups"]
-            tri[SOURCE_UPS] = evaluate_ups_bypass(reading, threshold, staleness)
         mode = _entity(opts.get(CONF_OUTAGE_DETECT_INVERTER_WORK_MODE))
         if mode:
             tri[SOURCE_WORK_MODE] = evaluate_work_mode(

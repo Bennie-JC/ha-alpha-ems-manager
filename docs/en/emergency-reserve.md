@@ -7,7 +7,7 @@ When enabled, Alpha EMS holds back part of the battery as an **emergency reserve
 grows with the risk of a power cut and is released again when the risk has passed.
 
 The feature is **off by default**. Nothing in this page changes behaviour until you enable
-it in the options (**Emergency backup reserve** page).
+it in the options (**Emergency backup reserve** page, menu entry *Emergency power: reserve*).
 
 ## Three different limits
 
@@ -76,7 +76,7 @@ source (for example `stale_source:<name>`), so a failing feed never silently loo
 
 ## Configuration fields
 
-All fields are on the **Emergency backup reserve** options page; see also
+All fields are on the **Emergency backup reserve** options page (menu entry *Emergency power: reserve*); see also
 [Configuration](configuration.md#emergency-backup-reserve).
 
 | Field | Meaning |
@@ -166,24 +166,6 @@ bill. A higher risk level usually costs more, which is the price of the extra pr
 **Backup hours** is the reserve energy divided by your critical load (or the expected house
 load when you did not enter one), limited by the backup maximum power. It is an estimate:
 real consumption during an outage can differ.
-
-## How the reserves combine
-
-The dynamic reserve, the emergency reserve and the outage backup hours are shown as one
-set on **Dynamic Battery Reserve** (attributes `reserve_source`, `effective_floor_*`,
-`emergency_floor_kwh`, `outage_backup_hours`). One unit set: stored DC energy in kWh (with a
-percent-of-capacity twin) and outage time in hours.
-
-- The **dynamic reserve** is the lowest stored energy the LP plan keeps over its horizon. It
-  has a value whenever an LP plan exists (`reserve_source` is `lp_plan`). Without an LP plan
-  the older backward recursion is used and flagged `legacy_projection`; without either the
-  state is unknown with an `unavailable_reason` (`no_plan_yet` or `no_reserve_projection`).
-- The **effective floor** is the largest of the active floors, never their sum, so having
-  both reserves active does not count the same energy twice. It never exceeds the battery
-  capacity, and `effective_floor_source` names the winner (`configured_min_soc`,
-  `emergency_reserve` or `dynamic_reserve`). While the emergency reserve is on, the
-  configured minimum is not a floor of its own.
-- This is read-only: nothing here changes what the planner or the inverter does.
 
 ## Privacy
 

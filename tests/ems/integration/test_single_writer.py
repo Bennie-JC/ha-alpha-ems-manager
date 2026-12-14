@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -41,9 +42,10 @@ from custom_components.alpha_ems_manager.ems.planner.fallback import (
 )
 
 from ...test_ems_write_sites import CHECKLIST, parse_block
+from .conftest import ServiceCallRecorder
 
 NOW = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
-BOILER = "synthetic-boiler"
+BOILER = "water_heater.synthetic_boiler"
 AIRCO = "synthetic-airco"
 CHARGER = "synthetic-charger"
 OPTIONS = {
@@ -57,16 +59,34 @@ OPTIONS = {
 
 
 @pytest.fixture
-def released(monkeypatch):
-    monkeypatch.setattr(
-        "custom_components.alpha_ems_manager.const.BOILER_CONTROL_EXECUTION_AVAILABLE",
-        True,
-    )
-    monkeypatch.setattr(airco_write.const, "AIRCO_CONTROL_EXECUTION_AVAILABLE", True)
-    monkeypatch.setattr(easee_write, "EV_CONTROL_EXECUTION_AVAILABLE", True)
+def service_recorder() -> ServiceCallRecorder:
+    """The shared recorder, with device states that follow the written values.
+
+    The writers read the device back after a write, so a bare mock would make
+    every write end in ``fallback``.
+    """
+    recorder = ServiceCallRecorder()
+    states = {
+        BOILER: SimpleNamespace(
+            state="heat",
+            attributes={"temperature": 40.0, "min_temp": 30.0, "max_temp": 70.0},
+        ),
+        AIRCO: SimpleNamespace(state="heat", attributes={"temperature": 21.0}),
+    }
+    recorder.hass.states.get = states.get
+    record = recorder._record
+
+    async def follow(domain, service, data, **kwargs) -> None:
+        await record(domain, service, data, **kwargs)
+        target = data.get("entity_id") or data.get("device_id")
+        if domain in ("water_heater", "climate") and target in states:
+            states[target].attributes["temperature"] = data["temperature"]
+
+    recorder.hass.services.async_call.side_effect = follow
+    return recorder
 
 
-def _cycle(hass, now=NOW, *, ev_read=None, ev_state=None):
+def _cycle(hass, now=NOW, *, ev_read=(6.0, 6.0, 6.0), ev_state=None):
     """One cycle: every device writer once, plus the battery steps."""
     ev_state = ev_state if ev_state is not None else easee_write.EvWriteState()
 
@@ -114,7 +134,7 @@ def _cycle(hass, now=NOW, *, ev_read=None, ev_state=None):
     return asyncio.run(run())
 
 
-def test_each_target_is_written_by_one_writer_per_cycle(released, service_recorder):
+def test_each_target_is_written_by_one_writer_per_cycle(service_recorder):
     results = _cycle(service_recorder.hass)
     assert {r.status for k, r in results.items()} == {"written"}
     targets = service_recorder.targets()
@@ -124,7 +144,7 @@ def test_each_target_is_written_by_one_writer_per_cycle(released, service_record
     assert len(set(targets)) == len(targets)
 
 
-def test_second_cycle_writes_nothing_twice(released, service_recorder):
+def test_second_cycle_writes_nothing_twice(service_recorder):
     """The same state object does not rewrite an unchanged value."""
     hass = service_recorder.hass
     boiler_state = boiler_write.BoilerWriteState()
@@ -166,7 +186,7 @@ def test_user_change_yields_then_ems_writes_after_the_window():
     assert state.yield_until is None
 
 
-def test_boiler_and_airco_make_no_call_while_yielding(released, service_recorder):
+def test_boiler_and_airco_make_no_call_while_yielding(service_recorder):
     hass = service_recorder.hass
 
     async def run():
@@ -198,9 +218,7 @@ def test_boiler_and_airco_make_no_call_while_yielding(released, service_recorder
     assert service_recorder.calls == []
 
 
-def test_ev_yields_to_an_external_change_until_the_window_passes(
-    released, service_recorder
-):
+def test_ev_yields_to_an_external_change_until_the_window_passes(service_recorder):
     hass = service_recorder.hass
     state = easee_write.EvWriteState()
     first = _cycle(hass, ev_state=state)
@@ -210,7 +228,8 @@ def test_ev_yields_to_an_external_change_until_the_window_passes(
     # A user set the charger to 10 A; the EMS wants 8 A now.
     def write(now, read):
         async def read_limit():
-            return read
+            # After the EMS wrote its 8 A the charger reports that value.
+            return (8.0, 8.0, 8.0) if service_recorder.calls else read
 
         return asyncio.run(
             easee_write.async_write_ev_limit(
@@ -279,7 +298,7 @@ def test_write_site_ids_match_the_writers_driven_here():
     for module, func in (
         ("boiler_write.py", "async_write_boiler_setpoint"),
         ("airco_write.py", "async_write_airco_setpoint"),
-        ("easee_write.py", "async_write_ev_limit"),
+        ("easee_write.py", "async_write_ev_limit.call"),
     ):
         assert f"{module}::{func}::async_call" in listed
         assert callable(
@@ -289,6 +308,81 @@ def test_write_site_ids_match_the_writers_driven_here():
                     "airco_write.py": airco_write,
                     "easee_write.py": easee_write,
                 }[module],
-                func,
+                func.split(".")[0],
             )
         )
+
+
+# -- runner dispatch: one plan per cycle, trial publishes, active dispatches ----
+
+
+def _runner_cycle(service_recorder, mode):
+    """One runner dispatch of the boiler and the airco under ``mode``."""
+    from custom_components.alpha_ems_manager import ems_runner
+
+    runner = ems_runner.ShadowRunner()
+    coordinator = SimpleNamespace(
+        hass=service_recorder.hass,
+        entry=SimpleNamespace(data={}, options=OPTIONS),
+        control_mode=mode,
+    )
+    boiler = SimpleNamespace(t_min_c=45.0, t_max_c=60.0)
+    airco = SimpleNamespace(
+        t_out_c=(5.0,), heat_below_c=15.0, cool_above_c=25.0, start_temp_c=21.0
+    )
+    inputs = SimpleNamespace(boiler=boiler, airco=airco)
+    outcome = SimpleNamespace(
+        status=ems_runner.STATUS_OK,
+        plan=SimpleNamespace(loads={"boiler_buffer": (3.0,), "airco": (1.0,)}),
+    )
+
+    async def run():
+        await runner._write_boiler(coordinator, NOW, inputs, outcome)
+        await runner._write_airco(coordinator, NOW, inputs, outcome)
+
+    asyncio.run(run())
+    return runner
+
+
+def test_trial_publishes_would_write_for_boiler_and_airco_without_calls(
+    service_recorder,
+):
+    runner = _runner_cycle(service_recorder, "trial")
+    assert runner.would_write == {
+        "boiler": {"would_write": True, "mode": "trial"},
+        "airco": {"would_write": True, "mode": "trial"},
+    }
+    assert service_recorder.calls == []
+
+
+def test_off_mode_makes_no_call_either(service_recorder):
+    _runner_cycle(service_recorder, "off")
+    assert service_recorder.calls == []
+
+
+def test_active_with_permit_dispatches_boiler_and_airco(service_recorder):
+    runner = _runner_cycle(service_recorder, "active")
+    assert runner.would_write["boiler"]["mode"] == "active"
+    assert {d for d, _s, _t in service_recorder.calls} == {"water_heater", "climate"}
+    assert BOILER in service_recorder.targets()
+    assert AIRCO in service_recorder.targets()
+    assert runner.boiler_write.last_written_c is not None
+
+
+def test_active_without_permit_makes_no_call(service_recorder):
+    from custom_components.alpha_ems_manager import ems_runner
+
+    runner = ems_runner.ShadowRunner()
+    options = {**OPTIONS, "boiler_control_enabled": False}
+    coordinator = SimpleNamespace(
+        hass=service_recorder.hass,
+        entry=SimpleNamespace(data={}, options=options),
+        control_mode="active",
+    )
+    inputs = SimpleNamespace(boiler=SimpleNamespace(t_min_c=45.0, t_max_c=60.0))
+    outcome = SimpleNamespace(
+        status=ems_runner.STATUS_OK,
+        plan=SimpleNamespace(loads={"boiler_buffer": (3.0,)}),
+    )
+    asyncio.run(runner._write_boiler(coordinator, NOW, inputs, outcome))
+    assert service_recorder.calls == []

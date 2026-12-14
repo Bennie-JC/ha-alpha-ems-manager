@@ -12,7 +12,7 @@
       },
       "detected": {
         "title": "Gedetecteerde installatie",
-        "description": "Dit is gevonden in uw installatie, met hoe zeker dat is:\n{detected}\nMarkeer wat niet klopt; daar wordt hierna naar gevraagd.",
+        "description": "Dit is gevonden in uw installatie, met hoe zeker dat is:\n{detected}\nWat zeker is, wordt zonder vraag overgenomen. Markeer wat bij \"graag bevestigen\" niet klopt; daar wordt hierna naar gevraagd.",
         "data": {
           "wrong_items": "Onjuiste items"
         },
@@ -102,7 +102,8 @@
       "out_of_range": "Buiten bereik: voer een waarde binnen de toegestane limieten in.",
       "invalid_sign": "Kies een van de genoemde tekenconventies.",
       "boiler_t_min_above_t_max": "De minimale boilertemperatuur mag niet hoger zijn dan de maximale.",
-      "supplier_unknown": "Er is vandaag geen meegeleverd tariefprofiel voor deze leverancier en dit contract."
+      "supplier_unknown": "Er is vandaag geen meegeleverd tariefprofiel voor deze leverancier en dit contract.",
+      "min_soc_not_below_max": "De minimale laadtoestand moet nog bruikbare energie overlaten en dus onder 100 % liggen."
     }
   },
   "options": {
@@ -142,67 +143,58 @@
         "title": "Instellingen Alpha EMS Manager",
         "description": "Kies wat je wilt wijzigen. De geleerde geschiedenis en het prognosebewijs blijven in beide gevallen bewaard.",
         "menu_options": {
+          "battery": "Accu",
           "grid": "Net en meter",
           "solar": "Zon",
-          "battery": "Thuisaccu",
-          "ev": "Elektrische auto en lader",
-          "ev_vehicle": "Elektrische auto en laden",
-          "outage": "Storing en back-up",
-          "outage_priorities": "Storingsprioriteiten en aannames",
-          "emergency": "Noodreserve",
-          "economics": "Handel en accu-economie",
-          "control": "Geavanceerd: besturing",
-          "energy": "Geavanceerd: energiedashboard",
-          "advanced": "Geavanceerd: geleerde waarden en overrides",
-          "heating": "Verwarming, koeling en warm water",
-          "supplier": "Leverancier en prijzen",
-          "supplier_advanced": "Wettelijke waarden (alleen overschrijven)",
-          "preferences": "Voorkeuren"
+          "ev": "EV",
+          "airco": "Airco",
+          "supplier": "Leverancier en tarief",
+          "economics": "Leverancier: handel en economie",
+          "outage_priorities": "Noodstroom: prioriteiten",
+          "emergency": "Noodstroom: reserve",
+          "control_mode": "Regelmodus en toestemmingen",
+          "preferences": "Voorkeuren",
+          "advanced_menu": "Geavanceerd",
+          "boiler": "Boiler"
         }
       },
       "grid": {
         "title": "Net en meter",
-        "description": "De netaansluiting en de huisverbruiksmeter. Het wijzigen van een bron herlaadt de integratie. De geleerde geschiedenis blijft bewaard.\n\n{sign_hint}",
+        "description": "De netaansluiting en de huisverbruiksmeter. Het wijzigen van een bron herlaadt de integratie.\n\n{sign_hint}\n\n{origins}",
         "data": {
           "house_load_entity": "Huisverbruik vermogen",
-          "daily_house_load_entity": "Dagelijks huisverbruik (validatie, optioneel)",
           "grid_power_entity": "Netvermogen",
           "grid_power_sign": "Tekenconventie netvermogen",
-          "grid_import_energy_entity": "Cumulatieve afnamemeter (optioneel)",
-          "grid_export_energy_entity": "Cumulatieve teruglevermeter (optioneel)",
           "frank_entry_id": "Frank Quarter Prices-instantie"
         },
         "data_description": {
           "house_load_entity": "Momentaan huishoudelijk verbruik in W of kW, los van zon, accu en net.",
-          "daily_house_load_entity": "Optioneel cumulatief dagtotaal in kWh, alleen als controle aan het eind van de dag.",
           "grid_power_entity": "Momentane netuitwisseling in W of kW.",
           "grid_power_sign": "De meeste Nederlandse meters rapporteren tijdens afname een positieve waarde.",
-          "grid_import_energy_entity": "Een totaalteller voor afgenomen energie van de meter zelf, in kWh. Optioneel en alleen-lezen; wordt alleen gebruikt voor de jaarlijkse saldering. Heeft geen invloed op planning, handel of aansturing.",
-          "grid_export_energy_entity": "Een totaalteller voor teruggeleverde energie van de meter zelf, in kWh. Optioneel, en wordt alleen gebruikt om de gerapporteerde teruglevering te toetsen aan wat er fysiek over de meter ging. Heeft geen invloed op planning, handel of aansturing.",
-          "frank_entry_id": "Optioneel. Frank Quarter Prices is alleen een terugvalbron voor prijzen; laat dit leeg om alleen de ingebouwde prijsmotor te gebruiken."
+          "frank_entry_id": "Optioneel. Alleen een terugvalbron voor prijzen; leeg laten gebruikt de ingebouwde prijsmotor."
         }
       },
       "solar": {
         "title": "Zon",
-        "description": "De zonneproductiesensor en de PV-voorspellingsbron. Het wijzigen van een bron herlaadt de integratie. De geleerde geschiedenis blijft bewaard.",
+        "description": "De zonneproductiesensor en de PV-voorspellingsbron. Het wijzigen van een bron herlaadt de integratie.\n\n{origins}",
         "data": {
           "has_pv": "Dit systeem heeft zonnepanelen",
           "pv_power_entity": "PV-productievermogen",
           "use_pv_forecast": "Gebruik een PV-voorspellingsbron",
           "solcast_entry_id": "Solcast PV Forecast-instantie",
-          "selected_solcast_site_ids": "Solcast-locaties die bij dit systeem horen"
+          "selected_solcast_site_ids": "Solcast-locaties van dit systeem"
         },
         "data_description": {
-          "has_pv": "Zet dit aan om zonneproductie vast te leggen, te gebruiken in de energiebalanscontrole en te vergelijken met de PV-voorspelling.",
-          "pv_power_entity": "Vereist wanneer dit systeem zonnepanelen heeft. Wordt per kwartier vastgelegd als bewijs en vergeleken met de voorspelling; het verandert nooit de geleerde huisbelasting.",
-          "use_pv_forecast": "Vereist een geconfigureerde Solcast PV Forecast-integratie. Wanneer dit aan staat wordt de verwachte productie van de voorspelde belasting afgetrokken, zodat de batterij geen energie hoeft te leveren die de zon al levert.",
+          "has_pv": "Zet dit aan om zonneproductie vast te leggen en te vergelijken met de PV-voorspelling.",
+          "pv_power_entity": "Vereist met zonnepanelen. Wordt per kwartier vastgelegd en vergeleken met de voorspelling.",
+          "use_pv_forecast": "Vereist de Solcast PV Forecast-integratie. Verwachte productie wordt van de belasting afgetrokken.",
           "solcast_entry_id": "Vereist wanneer de PV-voorspelling is ingeschakeld.",
-          "selected_solcast_site_ids": "Selecteer elke locatie in uw Solcast-account die op dit AlphaESS-systeem is aangesloten. Andere locaties -- een tweede woning, iemand anders zijn panelen -- blijven buiten de planning. U hoeft niet aan te geven welke locatie op welke omvormer is aangesloten."
+          "selected_solcast_site_ids": "Selecteer elke Solcast-locatie die dit systeem voedt. Andere locaties blijven buiten de planning."
         }
       },
       "battery": {
         "title": "Thuisaccu",
-        "description": "De accubronnen en de grenzen van de accu zelf, gebruikt om te berekenen wat hij zou kunnen doen. Alpha EMS stuurt de accu nooit aan. Laat je de capaciteit of een vermogensgrens leeg, dan blijft de accuplanning onbeschikbaar in plaats van te gaan gokken; de geleerde geschiedenis en het prognosebewijs blijven onaangetast.\n\n{sign_hint}",
+        "description": "Accubronnen en grenzen voor de planning. Er wordt nooit iets naar de accu gestuurd.\n\n{sign_hint}\n\n{origins}",
         "data": {
           "battery_soc_entity": "Laadtoestand accu",
           "battery_power_entity": "Accuvermogen",
@@ -216,49 +208,55 @@
           "battery_soc_entity": "Een percentagesensor, bijvoorbeeld AlphaESS SoC Battery.",
           "battery_power_entity": "Momentaan accuvermogen in W of kW.",
           "battery_power_sign": "AlphaESS rapporteert tijdens laden een negatieve waarde.",
-          "battery_capacity_kwh": "De bruikbare energie van de accu zelf, aan de DC-zijde, in kWh. Neem de bruikbare waarde uit het datablad van je accu en niet de uitkomst van een laad- of ontlaadtest: die is aan de AC-zijde gemeten en een paar procent lager. Dit is nergens uit een percentagesensor af te leiden en heeft daarom geen standaardwaarde. Laat het leeg en de accuplanning blijft onbeschikbaar in plaats van te gaan gokken.",
-          "battery_min_soc_percent": "De laagste laadtoestand die de planning gebruikt. Zonder noodreserve is het een harde ondergrens. Met de noodreserve aan gelden de reserveregels en is deze waarde geen absolute ondergrens. 0 % is toegestaan en betekent geen eigen reserve; dan geldt alleen de ondergrens van je omvormer zelf.",
-          "battery_max_charge_kw": "Het maximale laadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer. Geen standaardwaarde, om dezelfde reden als bij de capaciteit.",
+          "battery_capacity_kwh": "Bruikbare energie van de accu in kWh, uit het datablad. Leeg: accuplanning blijft onbeschikbaar.",
+          "battery_min_soc_percent": "Harde ondergrens bij reserve uit; bij aan is het veld verborgen en beslist de reserve. Apparaatbeveiliging geldt altijd.",
+          "battery_max_charge_kw": "Maximaal laadvermogen in kW (AC-zijde), meestal het vermogen van de omvormer.",
           "battery_max_discharge_kw": "Het maximale ontlaadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer."
         }
       },
       "control": {
         "title": "Geavanceerde besturing",
-        "description": "Hoe Alpha EMS zich moet gedragen als het ooit zelf naar zijn eigen advies mag handelen. In deze versie kan alleen laden worden uitgevoerd, en alleen als de entiteit Control Mode op Active staat en uitvoering hieronder is ingeschakeld. Ontladen, terugleveren en begrenzen worden gepland maar niet uitgevoerd. Zet de entiteit Control Mode op Shadow om te zien wat er gebeurd zou zijn.",
+        "description": "Hoe Alpha EMS op zijn eigen plan handelt. Alleen laden wordt uitgevoerd, en alleen als Control Mode Active is en uitvoeren hieronder is toegestaan. Shadow toont wat er verstuurd zou zijn.\n\n{origins}",
         "data": {
           "control_export_margin_percent": "Veiligheidsmarge teruglevering",
           "grid_charge_budget_kwh": "Netenergie per laadronde",
           "control_execution_enabled": "Alpha EMS mag opdrachten sturen",
           "dry_run": "Proefdraaien (geen opdrachten sturen)",
-          "auto_dashboard": "Alpha EMS-dashboard aanmaken en bijwerken",
-          "alphaess_extended_allowlist": "AlphaESS uitgebreide dispatch-toelatingslijst",
+          "auto_dashboard": "EMS-dashboard aanmaken en bijwerken",
+          "alphaess_extended_allowlist": "AlphaESS-dispatch-toelatingslijst",
           "horizon_extended_enabled": "Verlengde planningshorizon (96 u)",
           "pv_curtail_supported": "PV-begrenzing ondersteund",
           "schedule_enabled": "Omvormerschema als conflict melden",
           "schedule_charge_start": "Entiteit start laadschema",
           "schedule_charge_stop": "Entiteit einde laadschema",
           "schedule_discharge_start": "Entiteit start ontlaadschema",
-          "schedule_discharge_stop": "Entiteit einde ontlaadschema"
+          "schedule_discharge_stop": "Entiteit einde ontlaadschema",
+          "ev_control_enabled": "EV-lader aansturen toestaan",
+          "airco_control_enabled": "Airco aansturen toestaan",
+          "boiler_control_enabled": "Boilerbesturing toestaan"
         },
         "data_description": {
-          "control_export_margin_percent": "Hoeveel procent onder je huidige huisverbruik een ontlaadopdracht moet blijven. Een geforceerde ontlading stelt het vermogen van de batterij in, dus wat het huis niet gebruikt gaat naar het net -- en de teruglevergrens van de omvormer geldt daar niet voor. Zou een opdracht hierboven uitkomen, dan wordt de hele opdracht geweigerd in plaats van verkleind.",
-          "grid_charge_budget_kwh": "Een inbedrijfstellingsgrens voor hoeveel energie een laadronde van het net mag kopen, in kilowattuur. Laat het op nul staan om de grens uit te zetten -- nul betekent geen extra grens, geen laadverbod. De verwachte netbijdrage uit het plan is altijd het echte plafond; dit kan een ronde alleen eerder stoppen, en daarom is het nuttig voor een eerste ronde onder toezicht. Energie die de zon in de batterij stopt telt niet mee.",
-          "control_execution_enabled": "Jouw toestemming dat Alpha EMS naar de omvormer schrijft. Een laadopdracht wordt alleen gestuurd als dit aan staat en de entiteit Control Mode op Active staat. Ontladen, terugleveren en begrenzen worden in deze versie niet uitgevoerd, wat je hier ook instelt. Zet de entiteit Control Mode op Shadow om te zien wat er gestuurd zou zijn.",
+          "control_export_margin_percent": "Percentage onder de huidige huisbelasting waar een ontlaadcommando onder moet blijven. Een commando dat dit overschrijdt wordt geweigerd, niet verkleind, zodat er niets ongewilds het net op gaat.",
+          "grid_charge_budget_kwh": "Inbedrijfstellingslimiet voor netenergie die één laadrun mag kopen, in kWh. Nul betekent geen extra limiet. Het eigen netaandeel van het plan blijft het echte plafond; zonne-energie telt niet mee.",
+          "control_execution_enabled": "Jouw toestemming dat Alpha EMS naar de omvormer schrijft. Een laadcommando gaat alleen weg als dit aan staat en Control Mode Active is. Ontladen, export en curtailment worden niet uitgevoerd.",
           "dry_run": "Standaard uit. Als dit aan staat, loopt het hele regelpad maar worden de opdrachten alleen gelogd en geteld; er wordt niets naar de omvormer geschreven, ook geen stop of opruiming.",
-          "auto_dashboard": "Standaard aan. Alpha EMS maakt een eigen dashboard en werkt dat bij na een upgrade, maar alleen zolang je het niet hebt aangepast. Zet dit uit om het aanmaken en bijwerken te stoppen; een bestaand dashboard blijft zoals het is.",
-          "alphaess_extended_allowlist": "Standaard leeg, dan blijft alleen modus 2 actief. Kommagescheiden model|firmware-items (zoals getoond op het omvormerapparaat) die modus 1, de PV-schakelaar en curtail mogen gebruiken. Vereist ook de helper-entiteiten en een kloppende PV-schakelaar-uitlezing. Onbekend of onleesbaar betekent weigeren.",
+          "auto_dashboard": "Standaard aan. Alpha EMS maakt zijn dashboard en werkt het na een upgrade bij zolang je het niet hebt aangepast. Uit stopt dit; een bestaand dashboard blijft ongemoeid.",
+          "alphaess_extended_allowlist": "Leeg houdt alleen modus 2. Kommagescheiden model|firmware-items (zoals op het omvormerapparaat) die modus 1, de PV-schakelaar en curtail mogen gebruiken. Onbekend of onleesbaar: weigeren.",
           "horizon_extended_enabled": "Plan tot vier dagen vooruit in plaats van twee, met een grove PV- en verbruiksschatting voor dag 3 en 4. Het maakt berekeningen langer; bij een time-out valt de planner terug op 48 uur. Standaard uit.",
           "pv_curtail_supported": "Zet aan als jouw omvormer PV-opbrengst kan begrenzen. Hiermee kan de planner overwegen PV-opbrengst te begrenzen; begrenzen zelf wordt in deze versie niet uitgevoerd. Standaard uit.",
           "schedule_enabled": "Standaard uit. Indien aan, laat een actief laad- of ontlaadvenster van de omvormer Alpha EMS terugtreden. Alleen lezen.",
           "schedule_charge_start": "Time- of input_datetime-entiteit met het begin van het laadvenster van de omvormer.",
           "schedule_charge_stop": "Time- of input_datetime-entiteit met het einde van het laadvenster van de omvormer.",
           "schedule_discharge_start": "Time- of input_datetime-entiteit met het begin van het ontlaadvenster van de omvormer.",
-          "schedule_discharge_stop": "Time- of input_datetime-entiteit met het einde van het ontlaadvenster van de omvormer."
+          "schedule_discharge_stop": "Time- of input_datetime-entiteit met het einde van het ontlaadvenster van de omvormer.",
+          "ev_control_enabled": "Standaard uit. Indien aan, en alleen in actieve regelmodus, gaat de geplande EV-limiet met één serviceaanroep per gewijzigde limiet naar de lader. In deze versie niet ingeschakeld.",
+          "airco_control_enabled": "Standaard uit. Indien aan, en alleen in actieve regelmodus, gaat het geplande airco-setpoint per gewijzigde waarde naar de airco; zonder vers plan: basissetpoint. Niet ingeschakeld in deze versie.",
+          "boiler_control_enabled": "Standaard uit. Indien aan, en alleen in actieve regelmodus, zou een boilersetpoint verstuurd kunnen worden. Schrijven naar de boiler is in deze versie niet ingeschakeld; er wordt niets verstuurd."
         }
       },
       "economics": {
         "title": "Handel en accu-economie",
-        "description": "Wat Alpha EMS de moeite waard moet vinden om met je accu te doen. Deze instellingen veranderen het plan dat het publiceert en de cijfers ernaast -- ze laten niets gebeuren. Deze versie stuurt geen enkele opdracht naar je omvormer, dus een economisch plan is hier een advies dat je kunt volgen, met je rekening kunt vergelijken en waar je het oneens mee mag zijn.",
+        "description": "Wat Alpha EMS de moeite waard moet vinden om met je accu te doen. Deze instellingen veranderen het plan dat het publiceert en de cijfers ernaast -- ze laten niets gebeuren. Deze versie stuurt geen enkele opdracht naar je omvormer, dus een economisch plan is hier een advies dat je kunt volgen, met je rekening kunt vergelijken en waar je het oneens mee mag zijn.\n\n{origins}",
         "data": {
           "max_export_kw": "Exportlimiet van de woning (kW)",
           "allow_grid_charging": "Inkopen vanaf het net toestaan",
@@ -266,191 +264,74 @@
           "battery_investment_eur": "Investering batterij (bruto)",
           "battery_subsidy_eur": "Ontvangen subsidie",
           "other_one_time_credit_eur": "Overige eenmalige vergoeding",
-          "battery_investment_date": "Aankoopdatum"
+          "battery_investment_date": "Aankoopdatum",
+          "boiler_investment_eur": "Investering boiler",
+          "pv_investment_eur": "Investering zonnepanelen",
+          "heat_pump_investment_eur": "Investering warmtepomp of airco"
         },
         "data_description": {
-          "max_export_kw": "Optioneel maximaal vermogen in kW dat de woning op de meter mag terugleveren. Laat leeg voor geen limiet. Het plan exporteert nooit meer dan dit per kwartier.",
-          "allow_grid_charging": "Of het plan energie mag **inkopen** van het net om in de accu te zetten. Standaard uit, want een accu die alleen je eigen zon opslaat kan geen geld verliezen op een prijsvoorspelling. Aanzetten laat het plan inkopen in goedkope uren. Dit gaat alleen over inkopen: je panelen die de accu vullen is geen laden vanaf het net, vraagt geen toestemming, en verschijnt als \"hold\" en niet als \"charge\".",
-          "allow_battery_export": "Of het plan opgeslagen energie terug mag verkopen aan het net. Standaard uit. Aanzetten laat het plan je accu waarderen tegen de terugleverprijs in plaats van alleen tegen de inkoopprijs die het vermijdt, wat in de avondpiek meestal meer te doen vindt. **Sinds beta.32 wordt dit ook echt uitgevoerd en niet alleen geadviseerd**: er bestaat een omvormeropdracht, dus een verkoop die het plan aankondigt is een verkoop die het probeert uit te voeren. Twee gevolgen. Het plan weigert nu een verkoop waarvan de prijs niet opweegt tegen wat die energie je huis waard is tot het volgende goedkope moment -- verkopen op 0,29 om dezelfde energie op 0,30 terug te kopen is verlies, hoe mooi de prijs er ook uitziet -- en het publiceert wat die bescherming heeft gekost, zodat je het kunt controleren. En met deze instelling uit voedt de accu je huis precies zoals eerst; deze instelling heeft normaal eigen gebruik nooit tegengehouden.",
-          "battery_investment_eur": "Wat de batterij-installatie heeft gekost, in euro, voor aftrek van subsidie. Optioneel, en leeg laten is niet hetzelfde als nul invullen: zonder bedrag is de sensor Batterijrendement niet beschikbaar met een reden, in plaats van een terugverdienpercentage te tonen tegen een batterij die niets kostte. Deze instelling raakt niets dat beslist -- investeringskosten zijn geen marginale kosten en het grootste deel van een geplaatste batterij is verzonken, dus een aanschafprijs mag nooit een aansturing kunnen verschuiven.",
-          "battery_subsidy_eur": "Ontvangen subsidie of korting, in euro. Wordt van het brutobedrag afgetrokken om de netto-investering te bepalen waartegen het terugverdienpercentage wordt gemeten.",
-          "other_one_time_credit_eur": "Elke andere eenmalige vergoeding op de aanschaf, in euro -- inruil, bijdrage van de leverancier, garantieafwikkeling. Wordt samen met de subsidie afgetrokken.",
-          "battery_investment_date": "Wanneer de batterij is gekocht. Wordt alleen gebruikt om te melden welke periode het cumulatieve bedrag dekt: ligt de datum voor de eerste dag waarvoor deze integratie gezaghebbende boekhouding heeft, dan wordt het totaal nog steeds gepubliceerd -- het is een echte meting van de dagen die het wel dekt -- en meldt de sensor dat de historie onvolledig is, in plaats van te suggereren dat het voordeel eerder is gemeten dan het geval was. Het gat wordt nooit geschat."
+          "max_export_kw": "Optioneel maximaal terugleververmogen op de meter, in kW. Leeg laten voor geen limiet.",
+          "allow_grid_charging": "Laat het plan in goedkope uren netenergie inkopen voor de accu. Standaard uit. Eigen zon vraagt geen toestemming.",
+          "allow_battery_export": "Laat het plan opgeslagen energie aan het net verkopen. Standaard uit. Alleen bij een prijs boven de waarde voor je huis.",
+          "battery_investment_eur": "Wat de batterij kostte, in euro, voor subsidie. Optioneel; leeg is niet nul. Beïnvloedt nooit de aansturing.",
+          "battery_subsidy_eur": "Ontvangen subsidie of korting, in euro. Wordt van de investering afgetrokken.",
+          "other_one_time_credit_eur": "Elke andere eenmalige vergoeding, in euro, zoals inruil. Wordt als de subsidie afgetrokken.",
+          "battery_investment_date": "Wanneer de batterij is gekocht. Alleen gebruikt om te melden welke periode het totaal dekt; hiaten worden nooit geschat.",
+          "boiler_investment_eur": "Wat de slimme boiler kostte, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing.",
+          "pv_investment_eur": "Wat de zonnepanelen kostten, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing.",
+          "heat_pump_investment_eur": "Wat de warmtepomp of airco kostte, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing."
         }
       },
       "supplier_terms": {
         "title": "Bevestig je leveranciersvoorwaarden",
-        "description": "Profiel {supplier} (bron: {source}). Controleer elk onderdeel hieronder met je eigen contract. Elke regel toont het bedrag, de eenheid en of btw is inbegrepen. Onderdelen met \"graag bevestigen\" worden nooit stilzwijgend toegepast: bevestig het profiel zoals getoond, of vul je eigen waarde in.\n\n{components_summary}\n\nNog open: {open}. Bevestig elk onderdeel hieronder of vul een bedrag in; een open onderdeel wordt niet stilzwijgend toegepast; als het voor de beslissing telt, pauzeert de handel voor de betrokken kwartieren tot je het bevestigt of invult. Onderdelen die niets beslissen blijven weg uit de getoonde kosten.",
+        "description": "Profiel {supplier} (bron: {source}). Controleer elk onderdeel hieronder met je eigen contract. Elke regel toont het bedrag, de eenheid en of btw is inbegrepen. Onderdelen met \"graag bevestigen\" worden nooit stilzwijgend toegepast: bevestig het profiel zoals getoond, of vul je eigen waarde in.\n\n{components_summary}\n\nNog open: {open}. Bevestig elk onderdeel hieronder of vul een bedrag in; een open onderdeel wordt niet stilzwijgend toegepast; als het voor de beslissing telt, pauzeert de handel voor de betrokken kwartieren tot je het bevestigt of invult. Onderdelen die niets beslissen blijven weg uit de getoonde kosten.\n\n{origins}",
         "data": {
-          "confirm_profile": "Ik heb deze onderdelen gecontroleerd en bevestig ze",
+          "confirm_profile": "Ik heb deze onderdelen gecontroleerd",
           "confirmed_conditions": "Bonusvoorwaarden die voor mij gelden",
-          "confirm_purchase_markup": "Bevestig inkoopopslag (EUR/kWh - btw-basis zoals hierboven vermeld)",
-          "confirm_feed_in_markup": "Bevestig terugleveropslag (EUR/kWh - btw-basis zoals hierboven vermeld)",
-          "confirm_feed_in_fee_per_kwh": "Bevestig terugleverkosten per kWh (EUR/kWh - btw-basis zoals hierboven vermeld)",
-          "confirm_feed_in_fee_fixed_month": "Bevestig vaste terugleverkosten per maand (EUR/maand - btw-basis zoals hierboven vermeld)",
-          "confirm_feed_in_bonus": "Bevestig terugleverbonus (% of EUR/kWh - btw-basis zoals hierboven vermeld)",
-          "confirm_fixed_monthly": "Bevestig vast maandbedrag (EUR/maand - btw-basis zoals hierboven vermeld)",
-          "override_purchase_markup": "Jouw eigen inkoopopslag (EUR/kWh - btw-basis zoals hierboven vermeld, optioneel)",
-          "override_feed_in_markup": "Jouw eigen terugleveropslag (EUR/kWh - btw-basis zoals hierboven vermeld, optioneel)",
-          "override_feed_in_fee_per_kwh": "Jouw eigen terugleverkosten per kWh (EUR/kWh - btw-basis zoals hierboven vermeld, optioneel)",
-          "override_feed_in_fee_fixed_month": "Jouw eigen vaste terugleverkosten per maand (EUR/maand - btw-basis zoals hierboven vermeld, optioneel)",
-          "override_feed_in_bonus": "Jouw eigen terugleverbonus (% of EUR/kWh - btw-basis zoals hierboven vermeld, optioneel)",
-          "override_fixed_monthly": "Jouw eigen vast maandbedrag (EUR/maand - btw-basis zoals hierboven vermeld, optioneel)"
+          "confirm_purchase_markup": "Bevestig inkoopopslag (EUR/kWh)",
+          "confirm_feed_in_markup": "Bevestig terugleveropslag (EUR/kWh)",
+          "confirm_feed_in_fee_per_kwh": "Bevestig terugleverkosten (EUR/kWh)",
+          "confirm_feed_in_fee_fixed_month": "Bevestig terugleverkosten (EUR/maand)",
+          "confirm_feed_in_bonus": "Bevestig terugleverbonus (% of EUR/kWh)",
+          "confirm_fixed_monthly": "Bevestig vast maandbedrag (EUR/maand)",
+          "override_purchase_markup": "Eigen inkoopopslag (EUR/kWh, optioneel)",
+          "override_feed_in_markup": "Eigen terugleveropslag (EUR/kWh)",
+          "override_feed_in_fee_per_kwh": "Eigen terugleverkosten (EUR/kWh)",
+          "override_feed_in_fee_fixed_month": "Eigen terugleverkosten (EUR/maand)",
+          "override_feed_in_bonus": "Eigen terugleverbonus (% of EUR/kWh)",
+          "override_fixed_monthly": "Eigen vast maandbedrag (EUR/maand)"
         },
         "data_description": {
           "confirm_profile": "Laat uit om het profiel onbevestigd te laten.",
           "confirmed_conditions": "Alleen bevestigde bonusvoorwaarden tellen mee.",
-          "confirm_purchase_markup": "De opslag die de leverancier bovenop de marktprijs rekent voor elke kWh die je inkoopt. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
-          "confirm_feed_in_markup": "Het bedrag dat de leverancier je bovenop de marktprijs betaalt voor elke kWh die je teruglevert. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
-          "confirm_feed_in_fee_per_kwh": "Een kostenpost: het bedrag dat jij betaalt voor elke kWh die je teruglevert. Het wordt van je terugleververgoeding afgetrokken. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
-          "confirm_feed_in_fee_fixed_month": "Een kostenpost: een vast bedrag per maand voor terugleveren, ongeacht het volume. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
-          "confirm_feed_in_bonus": "Extra vergoeding voor teruglevering die alleen meetelt als de bonusvoorwaarden voor jou gelden. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
-          "confirm_fixed_monthly": "Een kostenpost: het vaste bedrag dat je elke maand aan de leverancier betaalt, ongeacht verbruik. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
-          "override_purchase_markup": "De opslag die de leverancier bovenop de marktprijs rekent voor elke kWh die je inkoopt. Laat leeg om de waarde uit de catalogus te houden.",
-          "override_feed_in_markup": "Het bedrag dat de leverancier je bovenop de marktprijs betaalt voor elke kWh die je teruglevert. Laat leeg om de waarde uit de catalogus te houden.",
-          "override_feed_in_fee_per_kwh": "Een kostenpost: het bedrag dat jij betaalt voor elke kWh die je teruglevert. Het wordt van je terugleververgoeding afgetrokken. Laat leeg om de waarde uit de catalogus te houden.",
-          "override_feed_in_fee_fixed_month": "Een kostenpost: een vast bedrag per maand voor terugleveren, ongeacht het volume. Laat leeg om de waarde uit de catalogus te houden.",
-          "override_feed_in_bonus": "Extra vergoeding voor teruglevering die alleen meetelt als de bonusvoorwaarden voor jou gelden. Laat leeg om de waarde uit de catalogus te houden.",
-          "override_fixed_monthly": "Een kostenpost: het vaste bedrag dat je elke maand aan de leverancier betaalt, ongeacht verbruik. Laat leeg om de waarde uit de catalogus te houden."
+          "confirm_purchase_markup": "De opslag die de leverancier op de marktprijs rekent per kWh inkoop. Bevestig de catalogus of vul een bedrag in.",
+          "confirm_feed_in_markup": "Wat de leverancier boven de marktprijs betaalt per kWh teruglevering. Bevestig de catalogus of vul een bedrag in.",
+          "confirm_feed_in_fee_per_kwh": "Een kostenpost: wat je betaalt per kWh teruglevering. Bevestig de catalogus of vul hieronder je eigen bedrag in.",
+          "confirm_feed_in_fee_fixed_month": "Een kostenpost: een vast maandbedrag voor terugleveren. Bevestig de catalogus of vul hieronder je eigen bedrag in.",
+          "confirm_feed_in_bonus": "Extra vergoeding voor teruglevering, onder voorwaarden. Bevestig de catalogus of vul hieronder een bedrag in.",
+          "confirm_fixed_monthly": "Een kostenpost: het vaste maandbedrag aan de leverancier. Bevestig de catalogus of vul hieronder een bedrag in.",
+          "override_purchase_markup": "De opslag op de marktprijs per kWh inkoop. Leeg laten om de catalogus te houden.",
+          "override_feed_in_markup": "Wat de leverancier bovenop de marktprijs betaalt per kWh teruglevering. Leeg laten om de catalogus te houden.",
+          "override_feed_in_fee_per_kwh": "Een kostenpost: wat je betaalt per kWh teruglevering. Leeg laten om de catalogus te houden.",
+          "override_feed_in_fee_fixed_month": "Een kostenpost: een vast maandbedrag voor terugleveren. Leeg laten om de catalogus te houden.",
+          "override_feed_in_bonus": "Extra vergoeding voor teruglevering, alleen als de voorwaarden voor jou gelden. Leeg laten om de catalogus te houden.",
+          "override_fixed_monthly": "Een kostenpost: het vaste bedrag per maand aan de leverancier. Leeg laten om de catalogus te houden."
         }
       },
       "ev": {
         "title": "EV-laden",
-        "description": "Optionele planning voor het laden van een elektrische auto. Planning staat standaard uit; er wordt niets opgeslagen tot je deze pagina bewaart.",
+        "description": "Optionele planning voor het laden van een elektrische auto. Planning staat standaard uit; er wordt niets opgeslagen tot je deze pagina bewaart.\n\n{origins}",
         "data": {
-          "ev_power_entity": "Laadvermogen elektrische auto (optioneel)",
+          "ev_power_entity": "Laadvermogen auto (optioneel)",
           "ev_planning_enabled": "EV-laden plannen",
-          "ev_charger_entity": "Laderentiteit",
           "ev_power_min_w": "Minimaal laadvermogen",
           "ev_power_max_w": "Maximaal laadvermogen",
-          "ev_control_enabled": "EV-lader aansturen toestaan",
-          "ev_charger_device": "Laderapparaat",
           "ev_max_current_a": "Maximale laadstroom",
           "ev_soc_entity": "Accuniveau-sensor",
           "ev_state_entity": "Laadstatus-sensor",
           "ev_energy_added_entity": "Sensor toegevoegde energie",
-          "ev_charge_switch_entity": "Laadschakelaar",
-          "ev_current_number_entity": "Laadstroom-nummer",
-          "ev_power_number_entity": "Laadvermogen-nummer",
-          "ev_mode_select_entity": "Laadmodus-keuze"
-        },
-        "data_description": {
-          "ev_power_entity": "Optionele flexibele belasting. Het geleerde verbruik sluit het laden van de auto uit wanneer dit is ingesteld.",
-          "ev_planning_enabled": "Standaard uit. Indien aan wordt EV-laden meegenomen in de planning.",
-          "ev_charger_entity": "De entiteit die je EV-lader bestuurt of weergeeft. Optioneel.",
-          "ev_power_min_w": "Het laagste vermogen in W waarmee de lader kan laden.",
-          "ev_power_max_w": "Het hoogste vermogen in W dat de lader kan leveren.",
-          "ev_control_enabled": "Standaard uit. Indien aan, en alleen in de actieve regelmodus, wordt de geplande EV-limiet met één serviceaanroep per gewijzigde limiet naar het laderapparaat gestuurd. Schrijven naar de EV-lader is in deze versie niet ingeschakeld.",
-          "ev_charger_device": "Het Easee-laderapparaat dat de dynamische circuitlimiet ontvangt. Optioneel; zonder wordt niets verstuurd.",
-          "ev_max_current_a": "Het maximum in A per fase van elke stroom die naar de lader wordt gestuurd.",
-          "ev_soc_entity": "Optioneel. De sensor met de laadtoestand van de auto in %.",
-          "ev_state_entity": "Optioneel. De sensor die aangeeft of de auto laadt.",
-          "ev_energy_added_entity": "Optioneel. De sensor met de energie die in de huidige sessie is toegevoegd, in kWh.",
-          "ev_charge_switch_entity": "Optioneel. Een schakelaar die het laden start en stopt, voor de generieke adapter.",
-          "ev_current_number_entity": "Optioneel. Een number-entiteit die de laadstroom instelt, voor de generieke adapter.",
-          "ev_power_number_entity": "Optioneel. Een number-entiteit die het laadvermogen instelt, voor de generieke adapter.",
-          "ev_mode_select_entity": "Optioneel. Een select-entiteit die de laadmodus van de lader instelt, voor de generieke adapter."
-        }
-      },
-      "energy": {
-        "title": "Energiedashboard",
-        "description": "Classificeer de apparaten van je Home Assistant-energiedashboard. Apparaten op nummer:\n{devices}\n\nZonder energiedashboard-configuratie is er niets te classificeren en wordt niets opgeslagen.",
-        "data": {
-          "energy_prefill_sources": "Lege bronnen vullen vanuit het energiedashboard",
-          "device_role": "Rol van dit apparaat"
-        },
-        "data_description": {
-          "energy_prefill_sources": "Standaard uit. Indien aan worden de net-, PV- en batterijvermogenssensoren van het energiedashboard opgeslagen in bronvelden die nog leeg zijn. Bestaande waarden worden nooit vervangen."
-        }
-      },
-      "emergency": {
-        "title": "Noodreserve voor back-up",
-        "description": "Optioneel. Als dit aan staat, wordt de handmatige minimumreserve (minimale laadtoestand op de pagina Accuplanning) vervangen door de automatische noodreserve, die het risiconiveau volgt. De fysieke veiligheidsgrenzen van de accu blijven gelden. Locatie, postcode en API-sleutel blijven in deze installatie.",
-        "data": {
-          "emergency_reserve_enabled": "Noodreserve inschakelen",
-          "emergency_has_backup": "Accu heeft back-up-uitgang (EPS)",
-          "emergency_backup_max_kw": "Maximaal back-upvermogen",
-          "emergency_critical_load_kw": "Kritieke belasting",
-          "emergency_latitude": "Breedtegraad",
-          "emergency_longitude": "Lengtegraad",
-          "emergency_postcode": "Postcode (PC4)",
-          "emergency_dso": "Netbeheerder",
-          "emergency_knmi_api_key": "KNMI-API-sleutel",
-          "emergency_calendar_entity": "Onderbrekingenkalender",
-          "emergency_target_normal": "Doel: normaal",
-          "emergency_target_winter": "Doel: winter",
-          "emergency_target_elevated": "Doel: verhoogd risico",
-          "emergency_target_storm": "Doel: storm",
-          "emergency_target_announced": "Doel: aangekondigde onderbreking"
-        },
-        "data_description": {
-          "emergency_reserve_enabled": "Standaard uit. Als dit aan staat, vervangt de automatische noodreserve de handmatige minimumreserve.",
-          "emergency_has_backup": "Zet aan als je systeem het huis tijdens een storing van stroom kan voorzien.",
-          "emergency_backup_max_kw": "Het maximale vermogen in kW van de back-up-uitgang. Optioneel.",
-          "emergency_critical_load_kw": "De belasting in kW die je tijdens een storing wilt blijven voeden. Optioneel.",
-          "emergency_latitude": "Standaard de thuislocatie van Home Assistant.",
-          "emergency_longitude": "Standaard de thuislocatie van Home Assistant.",
-          "emergency_postcode": "Postcode van vier cijfers om lokale storingen op te zoeken. Optioneel.",
-          "emergency_dso": "Je netbeheerder, gebruikt voor storingsinformatie.",
-          "emergency_knmi_api_key": "Sleutel voor KNMI-weerwaarschuwingen. Optioneel; alleen in deze installatie bewaard.",
-          "emergency_calendar_entity": "Een kalender met onderbrekingen die per brief of sms zijn aangekondigd. Optioneel.",
-          "emergency_target_normal": "Reserve in % zonder verhoogd risico.",
-          "emergency_target_winter": "Reserve in % in de winter.",
-          "emergency_target_elevated": "Reserve in % bij verhoogd risico.",
-          "emergency_target_storm": "Reserve in % als storm wordt verwacht.",
-          "emergency_target_announced": "Reserve in % vóór een aangekondigde onderbreking. Doelen mogen in deze volgorde niet dalen."
-        }
-      },
-      "outage": {
-        "title": "Stroomuitval",
-        "description": "Kies de ruimtes, apparaten en entiteiten die meedoen aan het beheer bij stroomuitval. Standaard is niets gekozen, en wat niet gekozen is, wordt nooit aangestuurd. Schaduwperiode: dag {shadow_days} van {required_days} vastgelegd. Automatische regeling blijft onbeschikbaar tot het vereiste aantal dagen is bereikt.",
-        "data": {
-          "outage_areas": "Ruimtes",
-          "outage_devices": "Apparaten",
-          "outage_entities": "Entiteiten",
-          "outage_automatic_control": "Automatische regeling",
-          "outage_private_simulation_approved": "Privésimulatie goedgekeurd"
-        },
-        "data_description": {
-          "outage_areas": "Ruimtes waarvan apparaten meegenomen mogen worden. Een ruimte kiezen kiest nooit de apparaten erin.",
-          "outage_devices": "Apparaten die meedoen aan het beheer bij stroomuitval.",
-          "outage_entities": "Losse entiteiten die meedoen aan het beheer bij stroomuitval.",
-          "outage_automatic_control": "Aanzetten lukt pas als er een shadow-export is en jij de privésimulatie hebt goedgekeurd. Standaard uit.",
-          "outage_private_simulation_approved": "Jouw toestemming dat de schaduwsimulatie is gecontroleerd. Alleen jij kunt dit instellen; het is nodig voordat automatische regeling aan kan."
-        }
-      },
-      "outage_priorities": {
-        "title": "Uitvalprioriteiten en aannames",
-        "description": "Stel per keer de prioriteit en toegestane acties van één gekozen doel in, kies het balansprofiel en pas de aannames aan. P0 kan nooit worden uitgeschakeld. Beschermde categorieën kun je toevoegen maar nooit verwijderen.",
-        "data": {
-          "outage_target": "Doel",
-          "outage_target_priority": "Prioriteit",
-          "outage_target_actions": "Toegestane acties",
-          "outage_balance_profile": "Balansprofiel",
-          "outage_phase_limit_kw": "Limiet per fase (kW)",
-          "outage_voltage_threshold_v": "Spanningsdrempel voor uitval (V)",
-          "outage_duration_p50_hours": "Typische uitvalduur, P50 (uur)",
-          "outage_duration_p90_hours": "Lange uitvalduur, P90 (uur)",
-          "outage_min_dwell_minutes": "Minimale tijd in een modus (minuten)",
-          "outage_protected_extra": "Beschermde categorieën"
-        },
-        "data_description": {
-          "outage_target": "Laat leeg om alleen het profiel en de aannames te wijzigen.",
-          "outage_target_actions": "Laat leeg om nooit op dit doel te ingrijpen.",
-          "outage_protected_extra": "Basiscategorieën zijn altijd beschermd. Extra categorieën kun je alleen toevoegen.",
-          "outage_target_priority": "P0 is het meest kritiek, P4 wordt als eerste beperkt.",
-          "outage_balance_profile": "Verschuift de aangenomen uitvalduur. Standaard intelligent.",
-          "outage_phase_limit_kw": "Maximale belasting per fase op noodstroom. Standaard 3,3 kW.",
-          "outage_voltage_threshold_v": "Onder deze fasespanning geldt het net als uitgevallen. Standaard 150 V.",
-          "outage_duration_p50_hours": "Typische uitvalduur. Standaard 4 uur.",
-          "outage_duration_p90_hours": "Lange uitvalduur, minstens de typische. Standaard 16 uur.",
-          "outage_min_dwell_minutes": "Minimale tijd voor het wisselen van modus. Standaard 20 minuten."
-        }
-      },
-      "ev_vehicle": {
-        "title": "EV-voertuig en laden",
-        "description": "Voertuig- en laadparameters. Laadniveaus zijn in %. Vertrektijden per weekdag zijn optioneel.",
-        "data": {
+          "ev_departure_time": "Standaard vertrektijd (werkdagen)",
+          "ev_required_energy_kwh": "Benodigde energie",
           "ev_battery_kwh": "Netto accucapaciteit",
           "ev_min_soc": "Minimaal laadniveau",
           "ev_target_soc": "Doellaadniveau",
@@ -470,6 +351,16 @@
           "ev_grid_import_limit_kw": "Netafnamelimiet"
         },
         "data_description": {
+          "ev_power_entity": "Optionele flexibele belasting. Het geleerde verbruik sluit het laden van de auto uit wanneer dit is ingesteld.",
+          "ev_planning_enabled": "Standaard uit. Indien aan wordt EV-laden meegenomen in de planning.",
+          "ev_power_min_w": "Het laagste vermogen in W waarmee de lader kan laden.",
+          "ev_power_max_w": "Het hoogste vermogen in W dat de lader kan leveren.",
+          "ev_max_current_a": "Het maximum in A per fase van elke stroom die naar de lader wordt gestuurd.",
+          "ev_soc_entity": "Optioneel. De sensor met de laadtoestand van de auto in %.",
+          "ev_state_entity": "Optioneel. De sensor die aangeeft of de auto laadt.",
+          "ev_energy_added_entity": "Optioneel. De sensor met de energie die in de huidige sessie is toegevoegd, in kWh.",
+          "ev_departure_time": "Het tijdstip waarop de auto geladen moet zijn.",
+          "ev_required_energy_kwh": "De energie in kWh die de auto nodig heeft op het vertrekmoment.",
           "ev_battery_kwh": "Bruikbare (netto) accucapaciteit van de auto, in kWh.",
           "ev_min_soc": "Plan de accu nooit onder dit laadniveau, in %.",
           "ev_target_soc": "Het laadniveau dat bij vertrek bereikt moet zijn, in %.",
@@ -489,115 +380,183 @@
           "ev_grid_import_limit_kw": "Optioneel. De maximale netafname in kW tijdens het laden."
         }
       },
-      "heating": {
-        "title": "Verwarming, koeling en warm water",
-        "description": "Airco-, boiler- en weerinstellingen voor de planning van verwarming, koeling en warm water.",
+      "energy": {
+        "title": "Energiedashboard",
+        "description": "Classificeer de apparaten van je Home Assistant-energiedashboard, in de volgorde van de velden hieronder:\n{devices}\n\nZonder energiedashboardconfiguratie wordt niets opgeslagen.\n\n{origins}",
         "data": {
-          "airco_planning_enabled": "Airco plannen (schaduw)",
-          "airco_outdoor_temperature_entity": "Buitentemperatuur-entiteit airco",
-          "airco_indoor_temperature_entity": "Binnentemperatuur-entiteit airco",
-          "airco_power_max_kw": "Maximaal elektrisch vermogen airco",
-          "airco_heat_below_c": "Verwarmen onder buitentemperatuur",
-          "airco_cool_above_c": "Koelen boven buitentemperatuur",
-          "airco_control_enabled": "Airco aansturen toestaan",
-          "airco_device": "Airco-apparaat",
-          "weather_load_enabled": "Weergestuurd huisverbruik (schaduw)",
-          "weather_entity": "Weerentiteit (optioneel)",
-          "weather_fallback_entity": "Tweede weerentiteit (optioneel)",
-          "boiler_planning_enabled": "Boiler plannen (schaduw)",
-          "boiler_power_max_kw": "Maximaal elektrisch vermogen boiler",
-          "boiler_volume_l": "Boilerinhoud",
-          "boiler_temperature_entity": "Boilertemperatuur-entiteit",
-          "boiler_control_enabled": "Boilerbesturing toestaan",
-          "boiler_device": "Boilerapparaat"
+          "energy_prefill_sources": "Lege bronnen vullen uit energiedashboard",
+          "device_role": "Functie van apparaat met zelfde nummer",
+          "device_0": "Functie van apparaat 1",
+          "device_1": "Functie van apparaat 2",
+          "device_2": "Functie van apparaat 3",
+          "device_3": "Functie van apparaat 4",
+          "device_4": "Functie van apparaat 5",
+          "device_5": "Functie van apparaat 6",
+          "device_6": "Functie van apparaat 7",
+          "device_7": "Functie van apparaat 8",
+          "device_8": "Functie van apparaat 9",
+          "device_9": "Functie van apparaat 10",
+          "device_10": "Functie van apparaat 11",
+          "device_11": "Functie van apparaat 12",
+          "device_12": "Functie van apparaat 13",
+          "device_13": "Functie van apparaat 14",
+          "device_14": "Functie van apparaat 15",
+          "device_15": "Functie van apparaat 16",
+          "device_16": "Functie van apparaat 17",
+          "device_17": "Functie van apparaat 18",
+          "device_18": "Functie van apparaat 19",
+          "device_19": "Functie van apparaat 20"
         },
         "data_description": {
-          "airco_planning_enabled": "Standaard uit. Voegt de airco toe aan het plan; in deze versie wordt niets naar de airco gestuurd. Vereist een lokale buitentemperatuur-entiteit.",
-          "airco_outdoor_temperature_entity": "Een lokale sensor- of weer-entiteit met de buitentemperatuur. Lokaal gelezen, geen externe dienst. Standaard leeg.",
-          "airco_indoor_temperature_entity": "Binnentemperatuursensor. Nodig voor airco-planning: zonder leesbare waarde wordt de airco niet gepland.",
-          "airco_power_max_kw": "Maximaal elektrisch vermogen van de airco in kW (0,5 tot 10, standaard 2,0).",
-          "airco_heat_below_c": "De airco verwarmt als de buitentemperatuur onder deze waarde ligt (standaard 14 °C).",
-          "airco_cool_above_c": "De airco koelt als de buitentemperatuur boven deze waarde ligt (standaard 18 °C). Mag niet onder de verwarmwaarde liggen; daartussen staat de airco uit.",
-          "airco_control_enabled": "Standaard uit. Indien aan, en alleen in de actieve regelmodus, wordt het geplande airco-setpoint met één serviceaanroep per gewijzigde waarde naar het airco-apparaat gestuurd; zonder vers plan valt het na een uur terug op het basissetpoint. Schrijven naar de airco is in deze versie niet ingeschakeld.",
-          "airco_device": "Het airco-apparaat (met een climate-entiteit) dat het setpoint ontvangt. Optioneel; zonder wordt niets verstuurd.",
-          "weather_load_enabled": "Standaard uit. Gebruikt de weersverwachting en de geleerde temperatuursignatuur als huisverbruik van het plan. Valt bij elk probleem terug op het geleerde verbruik en wordt overgeslagen zolang de airco wordt gepland.",
-          "weather_entity": "Primaire weerentiteit (domein weather), de eerste bron van de temperatuurvoorspelling. Een voorspelling ouder dan 3 uur (uurlijks) of 12 uur (dagelijks) wordt genegeerd.",
-          "weather_fallback_entity": "Optionele tweede weerentiteit, gebruikt als de primaire geen bruikbare voorspelling heeft. Werkt geen van beide, dan valt Alpha EMS terug op de laatst opgeslagen voorspelling, een seizoensprofiel en ten slotte de huidige temperatuur.",
-          "boiler_planning_enabled": "Standaard uit. Bereidt de boilerinvoer voor het plan voor; in deze versie wordt niets naar de boiler gestuurd. De waarden hieronder zijn ruwe schattingen, niet gemeten.",
-          "boiler_power_max_kw": "Maximaal elektrisch vermogen van het boilerelement in kW (0,5 tot 10, standaard 2,0; een ruwe schatting).",
-          "boiler_volume_l": "Inhoud van het vat in liter (50 tot 1000, standaard 200; een ruwe schatting).",
-          "boiler_temperature_entity": "Optionele lokale sensor met de vattemperatuur. Vereist voor boilerplanning: zonder bruikbare meting wordt de boiler niet gepland. Standaard leeg.",
-          "boiler_control_enabled": "Standaard uit. Indien aan, en alleen in actieve regelmodus, zou een boilersetpoint verstuurd kunnen worden. Schrijven naar de boiler is in deze versie niet ingeschakeld; er wordt niets verstuurd.",
-          "boiler_device": "Het water_heater-apparaat van de boiler. Optioneel; deze release verstuurt niets."
+          "energy_prefill_sources": "Standaard uit. Indien aan worden de net-, PV- en batterijvermogenssensoren van het energiedashboard opgeslagen in bronvelden die nog leeg zijn. Bestaande waarden worden nooit vervangen.",
+          "device_0": "Functie van het apparaat met nummer 1 in de lijst hierboven.",
+          "device_1": "Functie van het apparaat met nummer 2 in de lijst hierboven.",
+          "device_2": "Functie van het apparaat met nummer 3 in de lijst hierboven.",
+          "device_3": "Functie van het apparaat met nummer 4 in de lijst hierboven.",
+          "device_4": "Functie van het apparaat met nummer 5 in de lijst hierboven.",
+          "device_5": "Functie van het apparaat met nummer 6 in de lijst hierboven.",
+          "device_6": "Functie van het apparaat met nummer 7 in de lijst hierboven.",
+          "device_7": "Functie van het apparaat met nummer 8 in de lijst hierboven.",
+          "device_8": "Functie van het apparaat met nummer 9 in de lijst hierboven.",
+          "device_9": "Functie van het apparaat met nummer 10 in de lijst hierboven.",
+          "device_10": "Functie van het apparaat met nummer 11 in de lijst hierboven.",
+          "device_11": "Functie van het apparaat met nummer 12 in de lijst hierboven.",
+          "device_12": "Functie van het apparaat met nummer 13 in de lijst hierboven.",
+          "device_13": "Functie van het apparaat met nummer 14 in de lijst hierboven.",
+          "device_14": "Functie van het apparaat met nummer 15 in de lijst hierboven.",
+          "device_15": "Functie van het apparaat met nummer 16 in de lijst hierboven.",
+          "device_16": "Functie van het apparaat met nummer 17 in de lijst hierboven.",
+          "device_17": "Functie van het apparaat met nummer 18 in de lijst hierboven.",
+          "device_18": "Functie van het apparaat met nummer 19 in de lijst hierboven.",
+          "device_19": "Functie van het apparaat met nummer 20 in de lijst hierboven."
+        }
+      },
+      "emergency": {
+        "title": "Noodstroom",
+        "description": "Optioneel. Als dit aan staat, wordt de handmatige minimumreserve (minimale laadtoestand op de pagina Accuplanning) vervangen door de automatische noodreserve, die het risiconiveau volgt. De fysieke veiligheidsgrenzen van de accu blijven gelden. Locatie, postcode en API-sleutel blijven in deze installatie. Kies de ruimtes, apparaten en entiteiten die meedoen aan het beheer bij stroomuitval. Standaard is niets gekozen, en wat niet gekozen is, wordt nooit aangestuurd. Schaduwperiode: dag {shadow_days} van {required_days} vastgelegd. Automatische regeling blijft onbeschikbaar tot het vereiste aantal dagen is bereikt.\n\n{origins}",
+        "data": {
+          "emergency_reserve_enabled": "Noodreserve inschakelen",
+          "emergency_reserve_override_percent": "Override normale noodstroomreserve",
+          "emergency_critical_load_kw": "Kritieke belasting",
+          "emergency_latitude": "Breedtegraad",
+          "emergency_longitude": "Lengtegraad",
+          "emergency_postcode": "Postcode (PC4)",
+          "emergency_dso": "Netbeheerder",
+          "emergency_knmi_api_key": "KNMI-API-sleutel",
+          "emergency_calendar_entity": "Onderbrekingenkalender",
+          "emergency_target_normal": "Doel: normaal",
+          "emergency_target_winter": "Doel: winter",
+          "emergency_target_elevated": "Doel: verhoogd risico",
+          "emergency_target_storm": "Doel: storm",
+          "emergency_target_announced": "Doel: aangekondigde onderbreking",
+          "outage_areas": "Ruimtes",
+          "outage_devices": "Apparaten",
+          "outage_entities": "Entiteiten",
+          "outage_automatic_control": "Automatische regeling",
+          "outage_private_simulation_approved": "Privésimulatie goedgekeurd"
+        },
+        "data_description": {
+          "emergency_reserve_enabled": "Standaard uit. Als dit aan staat, vervangt de automatische noodreserve de handmatige minimumreserve.",
+          "emergency_reserve_override_percent": "Optioneel. Forceert de gewone noodstroomreserve, in procenten. Leeg laten voor het geleerde of ingestelde doel.",
+          "emergency_critical_load_kw": "De belasting in kW die je tijdens een storing wilt blijven voeden. Optioneel.",
+          "emergency_latitude": "Standaard de thuislocatie van Home Assistant.",
+          "emergency_longitude": "Standaard de thuislocatie van Home Assistant.",
+          "emergency_postcode": "Postcode van vier cijfers om lokale storingen op te zoeken. Optioneel.",
+          "emergency_dso": "Je netbeheerder, gebruikt voor storingsinformatie.",
+          "emergency_knmi_api_key": "Sleutel voor KNMI-weerwaarschuwingen. Optioneel; alleen in deze installatie bewaard.",
+          "emergency_calendar_entity": "Een kalender met onderbrekingen die per brief of sms zijn aangekondigd. Optioneel.",
+          "emergency_target_normal": "Reserve in % zonder verhoogd risico.",
+          "emergency_target_winter": "Reserve in % in de winter.",
+          "emergency_target_elevated": "Reserve in % bij verhoogd risico.",
+          "emergency_target_storm": "Reserve in % als storm wordt verwacht.",
+          "emergency_target_announced": "Reserve in % vóór een aangekondigde onderbreking. Doelen mogen in deze volgorde niet dalen.",
+          "outage_areas": "Ruimtes waarvan apparaten meegenomen mogen worden. Een ruimte kiezen kiest nooit de apparaten erin.",
+          "outage_devices": "Apparaten die meedoen aan het beheer bij stroomuitval.",
+          "outage_entities": "Losse entiteiten die meedoen aan het beheer bij stroomuitval.",
+          "outage_automatic_control": "Aanzetten lukt pas als er een shadow-export is en jij de privésimulatie hebt goedgekeurd. Standaard uit.",
+          "outage_private_simulation_approved": "Jouw toestemming dat de schaduwsimulatie is gecontroleerd. Nodig voordat automatische regeling aan kan."
+        }
+      },
+      "outage_priorities": {
+        "title": "Uitvalprioriteiten en aannames",
+        "description": "Kies het balansprofiel en pas de aannames voor stroomuitval aan. Beschermde categorieën kun je toevoegen maar nooit verwijderen.\n\n{origins}",
+        "data": {
+          "outage_balance_profile": "Balansprofiel",
+          "outage_phase_limit_kw": "Limiet per fase (kW)",
+          "outage_voltage_threshold_v": "Spanningsdrempel voor uitval (V)",
+          "outage_duration_p50_hours": "Typische uitvalduur, P50 (uur)",
+          "outage_duration_p90_hours": "Lange uitvalduur, P90 (uur)",
+          "outage_min_dwell_minutes": "Minimale tijd in een modus (minuten)",
+          "outage_protected_extra": "Beschermde categorieën"
+        },
+        "data_description": {
+          "outage_protected_extra": "Basiscategorieën zijn altijd beschermd. Extra categorieën kun je alleen toevoegen.",
+          "outage_balance_profile": "Verschuift de aangenomen uitvalduur. Standaard intelligent.",
+          "outage_phase_limit_kw": "Maximale belasting per fase op noodstroom. Standaard 3,3 kW.",
+          "outage_voltage_threshold_v": "Onder deze fasespanning geldt het net als uitgevallen. Standaard 150 V.",
+          "outage_duration_p50_hours": "Typische uitvalduur. Standaard 4 uur.",
+          "outage_duration_p90_hours": "Lange uitvalduur, minstens de typische. Standaard 16 uur.",
+          "outage_min_dwell_minutes": "Minimale tijd voor het wisselen van modus. Standaard 20 minuten."
         }
       },
       "preferences": {
         "title": "Voorkeuren",
-        "description": "Je voorkeuren voor comfort en besparing. Er wordt alleen gevraagd naar apparatuur die in je installatie is gevonden.",
+        "description": "Je voorkeuren voor comfort en besparing. Er wordt alleen gevraagd naar apparatuur die in je installatie is gevonden.\n\n{origins}",
         "data": {
           "savings_vs_comfort": "Besparen of comfort",
-          "steering": "Wie stuurt",
-          "boiler_t_min_c": "Minimale boilertemperatuur",
-          "boiler_t_max_c": "Maximale boilertemperatuur",
-          "ev_departure_time": "Standaard vertrektijd (gebruikt op weekdagen zonder eigen tijd)",
-          "ev_required_energy_kwh": "Benodigde energie"
+          "steering": "Wie stuurt"
         },
         "data_description": {
           "savings_vs_comfort": "0 tot 100. Vanaf 50 stuurt de optimalisatie de batterij voor besparing; eronder houdt de omvormer zijn eigen sturing.",
-          "steering": "De planner die bepaalt wat de batterij doet. EMS LP is de gedeelde optimizer (standaard). AlphaESS eigen modus laat de sturing aan de omvormer zelf. Dit staat los van de entiteit Control Mode, die alleen bepaalt of opdrachten gestuurd mogen worden.",
-          "boiler_t_min_c": "Laagste acceptabele vattemperatuur in °C (30 tot 85, standaard 45; een ruwe schatting).",
-          "boiler_t_max_c": "Hoogste toegestane vattemperatuur in °C (30 tot 85, standaard 65; een ruwe schatting). Minimaal 60 °C en niet lager dan het minimum.",
-          "ev_departure_time": "Het tijdstip waarop de auto geladen moet zijn.",
-          "ev_required_energy_kwh": "De energie in kWh die de auto nodig heeft op het vertrekmoment."
+          "steering": "De planner die bepaalt wat de batterij doet. EMS LP is de gedeelde optimizer (standaard); AlphaESS eigen: de omvormer."
         }
       },
       "supplier": {
         "title": "Leverancier en prijzen",
-        "description": "Je leverancier en contract en de prijsbronnen. Wettelijke waarden en vergoedingen staan op de pagina Wettelijke waarden - alleen overschrijven.",
+        "description": "Je leverancier en contract en de prijsbronnen. Wettelijke waarden en vergoedingen staan op de pagina Wettelijke waarden - alleen overschrijven.\n\n{origins}",
         "data": {
           "supplier_id": "Leverancier (optioneel)",
           "contract_id": "Contract (optioneel)"
         },
         "data_description": {
-          "supplier_id": "Optioneel. Kies je energieleverancier om de tariefonderdelen te bevestigen. Leeg laten zet dit uit; er verandert dan niets.",
+          "supplier_id": "Optioneel. Kies je leverancier om de tariefonderdelen te bevestigen. Leeg laten zet dit uit; er verandert dan niets.",
           "contract_id": "Optioneel. Het contracttype bij de leverancier hierboven. Kies beide samen."
         }
       },
       "supplier_advanced": {
         "title": "Wettelijke waarden - alleen overschrijven",
-        "description": "Wettelijke waarden en vergoedingen. Laat een veld leeg voor de automatische waarde; vul er alleen een in om die te overschrijven.\n\nAutomatische regels: de regels van 2027 gelden vanaf {rules_from} (bron: {rules_source}). Niet bevestigd: {rules_unconfirmed}. De regeldatum wordt automatisch gekozen; je vult hem niet in.",
+        "description": "Wettelijke waarden en kosten. Leeg gebruikt de automatische waarde. Regels 2027 gelden vanaf {rules_from} (bron: {rules_source}); niet bevestigd: {rules_unconfirmed}.\n\n{origins}",
         "data": {
           "energy_tax_eur_kwh": "Energiebelasting (EUR/kWh)",
-          "export_tax_refund_eur_kwh": "Teruggave belasting op teruglevering (EUR/kWh)",
+          "export_tax_refund_eur_kwh": "Belastingteruggave levering (EUR/kWh)",
           "export_floor_eur_kwh": "Ondergrens terugleverprijs (EUR/kWh)",
           "feed_in_fee_eur_kwh": "Terugleverkosten (EUR/kWh)",
-          "energy_tax_table": "Energiebelasting-tabel (met datums, JSON)",
+          "energy_tax_table": "Energiebelastingtabel (datums, JSON)",
           "tax_reduction_eur_year": "Heffingskorting (EUR per jaar)",
           "tax_reduction_from": "Heffingskorting geldig vanaf (datum)",
-          "registry_remote_update": "Leveranciersregister bijwerken via GitHub (optioneel)"
+          "registry_remote_update": "Leveranciersregister bijwerken (GitHub)"
         },
         "data_description": {
           "energy_tax_eur_kwh": "Optioneel. Energiebelasting per kWh, excl. btw. Laat leeg voor het wettelijke tarief op de datum. Een waarde boven 0 overschrijft dat; 0 is gelijk aan leeg.",
           "export_tax_refund_eur_kwh": "Optioneel. Vast bedrag terug per teruggeleverde kWh, geldig vanaf de regeldatum uit de paginabeschrijving. Laat leeg voor de automatische waarde (geen).",
           "export_floor_eur_kwh": "Optioneel. De laagste terugleverprijs die je verwacht te ontvangen, na de terugleverkosten. Leeg laten voor geen ondergrens. Geldt vanaf de regeldatum die in de paginabeschrijving staat.",
-          "feed_in_fee_eur_kwh": "Optioneel. Een handmatige extra vergoeding per teruggeleverde kWh, bovenop de terugleverkosten uit het leveranciersprofiel. Laat leeg voor geen extra vergoeding (automatisch). Geldt vanaf de regeldatum uit de paginabeschrijving.",
-          "energy_tax_table": "Optioneel. Je eigen aanname, geen officieel cijfer: een JSON-lijst met rijen [geldig vanaf datum, EUR/kWh excl. btw] in oplopende datumvolgorde, bijvoorbeeld [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (verzonnen waarden). Elk kwartier gebruikt de rij die op zijn lokale datum geldt; vóór de eerste rij geldt de vaste energiebelasting hierboven. Laat leeg voor geen tabel.",
+          "feed_in_fee_eur_kwh": "Optioneel. Handmatige extra vergoeding per teruggeleverde kWh, bovenop de terugleverkosten uit het leveranciersprofiel. Leeg: geen extra (automatisch). Geldt vanaf de regeldatum.",
+          "energy_tax_table": "Optioneel, je eigen aanname: JSON-lijst van [geldig-vanaf datum, EUR/kWh excl. btw] rijen in oplopende volgorde, bv. [[\"2026-01-01\", 0.0916]] (verzonnen). Leeg betekent geen tabel.",
           "tax_reduction_eur_year": "Optioneel. Je eigen heffingskorting in euro per jaar, die de contractvergelijking gebruikt in plaats van de ingebouwde waarde. Laat leeg om de ingebouwde waarde te gebruiken.",
           "tax_reduction_from": "Datum (JJJJ-MM-DD) vanaf wanneer je heffingskorting geldt. Geldt voor het hele kalenderjaar van deze datum en latere jaren: 2027-07-01 telt voor heel 2027. Genegeerd zolang het bedrag leeg is.",
-          "registry_remote_update": "Standaard uit. Indien aan haalt de integratie één keer per dag het openbare leveranciersregister op bij raw.githubusercontent.com (geen account, geen sleutel). Een geldige update wordt alleen bewaard en gemeld als reparatiemelding; er wordt niets toegepast tot je de leveranciersvoorwaarden bevestigt. Uit betekent geen netwerkverzoek."
+          "registry_remote_update": "Standaard uit. Aan: het leveranciersregister wordt eenmaal per dag opgehaald van raw.githubusercontent.com (geen account). Een update wordt alleen als reparatiemelding getoond tot je bevestigt."
         }
       },
       "advanced": {
         "title": "Geavanceerd: geleerde waarden",
-        "description": "De EMS leert deze waarden zelf, dus niets hier is verplicht. Geleerd accurendement heen en terug: {learned_efficiency}. Vul alleen een override in om een waarde te forceren; maak het veld leeg om terug te keren naar de geleerde waarde.",
+        "description": "Door de EMS geleerd; niets hier is verplicht. Geleerd accurendement heen en terug: {learned_efficiency}. Vul alleen een override in om te forceren; leeg gebruikt de geleerde waarde.\n\n{origins}",
         "data": {
           "battery_efficiency_override": "Rendement-override (geavanceerd)",
-          "boiler_kwh_day_override": "Boilerenergie overschrijven (geavanceerd)",
-          "emergency_reserve_override_percent": "Override normale noodstroomreserve (geavanceerd)",
+          "boiler_kwh_day_override": "Boilerenergie overschrijven",
           "ev_kwh_day_override": "EV-energie overschrijven (geavanceerd)",
-          "grid_power_alt_entity": "Alternatieve netvermogensensor (geavanceerd)",
+          "grid_power_alt_entity": "Alternatieve netvermogensensor",
           "grid_source_override": "Bron netvermogen (geavanceerd)",
-          "pv_power_alt_entity": "Alternatieve PV-vermogensensor (geavanceerd)",
+          "pv_power_alt_entity": "Alternatieve PV-vermogensensor",
           "pv_source_override": "Bron PV-vermogen (geavanceerd)",
           "battery_throughput_cost_eur_per_kwh": "Slijtagekosten batterij per kWh",
           "grid_charge_margin_eur_per_kwh": "Extra marge per uit het net geladen kWh",
@@ -605,24 +564,132 @@
           "own_price_source_enabled": "Eigen prijsbron gebruiken",
           "own_price_source_order": "Volgorde van prijsbronnen",
           "entsoe_token": "ENTSO-E-token (optioneel)",
-          "price_retention_days": "Prijsgeschiedenis bewaren (dagen)"
+          "price_retention_days": "Prijsgeschiedenis bewaren (dagen)",
+          "daily_house_load_entity": "Dagelijks huisverbruik (validatie)",
+          "grid_import_energy_entity": "Cumulatieve afnamemeter (optioneel)",
+          "grid_export_energy_entity": "Cumulatieve teruglevermeter (optioneel)"
         },
         "data_description": {
-          "battery_efficiency_override": "Optioneel. Forceert het rendement heen en terug dat de planner gebruikt, in procenten (50 tot 100), in plaats van de geleerde of ingestelde waarde. Leeg laten om de geleerde waarde te gebruiken zodra die betrouwbaar is, anders de waarde hierboven.",
-          "boiler_kwh_day_override": "Optioneel. Forceert de dagelijkse boilerenergie die de planner gebruikt, in kWh per dag, in plaats van de geleerde waarde. Laat leeg om de geleerde waarde te gebruiken zodra die betrouwbaar is, anders een veilige standaardwaarde.",
-          "emergency_reserve_override_percent": "Optioneel. Forceert de gewone noodstroomreserve, in procenten van de batterij, in plaats van de geleerde suggestie of het ingestelde normale doel. De waarde blijft altijd tussen de batterijondergrens en het maximale laadniveau. Leeg laten om de geleerde suggestie te gebruiken zodra die betrouwbaar is, anders het ingestelde doel.",
-          "ev_kwh_day_override": "Optioneel. Forceert de dagelijkse laadenergie van de EV die de planner gebruikt, in kWh per dag, in plaats van de geleerde waarde. Laat leeg om de geleerde waarde te gebruiken zodra die betrouwbaar is, anders een veilige standaardwaarde.",
+          "battery_efficiency_override": "Optioneel. Forceert het rendement heen en terug dat de planner gebruikt, in procent (50 tot 100). Leeg gebruikt de geleerde waarde zodra die betrouwbaar is, anders het getal hierboven.",
+          "boiler_kwh_day_override": "Optioneel. Forceert de dagelijkse boilerenergie van de planner, in kWh per dag. Leeg gebruikt de geleerde waarde zodra die betrouwbaar is, anders een veilige standaard.",
+          "ev_kwh_day_override": "Optioneel. Forceert de dagelijkse EV-laadenergie van de planner, in kWh per dag. Leeg gebruikt de geleerde waarde zodra die betrouwbaar is, anders een veilige standaard.",
           "grid_power_alt_entity": "Optioneel. Een tweede sensor die hetzelfde netvermogen meet. De EMS vergelijkt hem met de ingestelde sensor en schakelt in automatische stand alleen over als hij duidelijk beter is.",
           "grid_source_override": "Automatisch volgt de vergelijking: de ingestelde sensor blijft, tenzij het alternatief duidelijk beter is. Primair of alternatief dwingt die sensor af.",
           "pv_power_alt_entity": "Optioneel. Een tweede sensor die hetzelfde PV-vermogen meet. De EMS vergelijkt hem met de ingestelde sensor en schakelt in automatische stand alleen over als hij duidelijk beter is.",
           "pv_source_override": "Automatisch volgt de vergelijking: de ingestelde sensor blijft, tenzij het alternatief duidelijk beter is. Primair of alternatief dwingt die sensor af.",
-          "battery_throughput_cost_eur_per_kwh": "Een bedrag in euro per kilowattuur, gerekend over elke kilowattuur die in beide richtingen door de batterij gaat. De standaardwaarde is een kleine ondergrens van 0,005 euro per kilowattuur, gerekend over zowel de geladen als de ontladen energie (per AC-kWh), zodat vlakke of bijna vlakke prijscurves de batterij niet laten cyclen. Stel nul in om het uit te zetten. Bijwerken vervangt een opgeslagen nul door deze standaardwaarde; elke andere waarde die u instelde blijft behouden. Van de drie economische termen is dit de enige die op doorvoer rust: de minimale winst per handeling wordt eenmaal per run gerekend en de netlaadmarge alleen over energie die een lading daadwerkelijk van het net koopt. Zet u dit aan, dan moet een plan meer verdienen dan het cyclen dat het vraagt, wat lange ondiepe rondritten onderdrukt die elke andere toets alleen op volume halen. De berekening is lineair, waardoor diep cyclen te goedkoop en ondiep cyclen te duur uitvalt: echte degradatie is convex in diepte, en dat eerlijk modelleren zou de doorvoer-tot-nu-toe als vierde dimensie in de solver vergen. Het is dus een knop, geen slijtagemodel, en voor deze versie was het alleen bereikbaar door de opslag met de hand te bewerken.",
-          "grid_charge_margin_eur_per_kwh": "Een aanvullende economische eis, in euro per kilowattuur, op de energie die het laden daadwerkelijk uit het net laat kopen. Nul -- de standaard -- gedraagt zich precies zoals voorheen, dus upgraden verandert niets totdat je dit instelt. Deze grens bestaat omdat de minimale opbrengst per handeling een vast bedrag is: zodra een handeling die haalt is de hoeveelheid energie erachter ongelimiteerd, waardoor een rit van veertien kilowattuur gepland kan worden die minder dan vier cent per kilowattuur oplevert. Stel dit in en elke gekochte kilowattuur moet zichzelf terugverdienen, niet alleen de handeling als geheel. Vier dingen vallen er per definitie buiten: je eigen zon die de accu in gaat, het zonnedeel van een kwartier dat zon en net mengt, ontladen om het huis te voeden, en laden om de reserve te beschermen -- het huis voorzien gaat boven elk economisch getal. Het is geen slijtagemodel.",
-          "minimum_trade_gain_eur": "Hoeveel een enkele laad- of ontlaadbeweging moet opbrengen voordat die het plannen waard is, in euro's. Eenmaal per aaneengesloten reeks van dezelfde handeling gerekend, niet per kilowattuur -- dat is wat een plan vol handelingen van twee cent voorkomt die de accu voor niets belasten. Nul betekent: neem elke handeling die de prijzen rechtvaardigen. Dit is geen slijtagemodel, maar jouw antwoord op \"hoe klein is te klein\". Laden om de reserve te beschermen negeert deze grens, want het huis voorzien is geen handel -- en je eigen zon die de accu in gaat ook, want daar heeft niemand voor gekozen.",
+          "battery_throughput_cost_eur_per_kwh": "Kosten in euro per kWh voor elke kWh door de accu, in beide richtingen (standaard 0,005 als ondergrens). Nul schakelt uit. Een hefboom tegen ondiep cyclen, geen slijtagemodel.",
+          "grid_charge_margin_eur_per_kwh": "Extra vereiste winst in euro per kWh die voor laden van het net wordt gekocht (standaard 0,005 als ondergrens). Nul schakelt uit. Eigen zon, huisvoorziening en reserveladen zijn vrijgesteld.",
+          "minimum_trade_gain_eur": "Minimale winst in euro die één laad- of ontlaadreeks moet opleveren om gepland te worden. Nul neemt elke trade die de prijzen rechtvaardigen. Reserveladen en eigen zon negeren dit.",
           "own_price_source_enabled": "Standaard aan. Prijzen worden opgehaald bij de bronnen hieronder in plaats van een Frank-koppeling te vereisen. Zet het alleen uit om terug te vallen op een Frank-koppeling.",
           "own_price_source_order": "De bronnen die geprobeerd worden, in volgorde. Elke bron mag één keer gekozen worden. Standaard: Nord Pool, daarna Energy-Charts.",
           "entsoe_token": "Optioneel. Alleen nodig voor ENTSO-E: je moet zelf een gratis ENTSO-E API-token aanvragen; deze integratie vraagt er geen voor je aan. Het token wordt in je opties bewaard en nooit gelogd.",
-          "price_retention_days": "Hoeveel dagen prijsgeschiedenis bewaard blijven. 0 bewaart alles. Standaard 400."
+          "price_retention_days": "Hoeveel dagen prijsgeschiedenis bewaard blijven. 0 bewaart alles. Standaard 400.",
+          "daily_house_load_entity": "Optioneel cumulatief dagtotaal in kWh, alleen als controle aan het eind van de dag.",
+          "grid_import_energy_entity": "Een totaalteller voor afgenomen energie van de meter zelf, in kWh. Optioneel en alleen-lezen; wordt alleen gebruikt voor de jaarlijkse saldering. Heeft geen invloed op planning, handel of aansturing.",
+          "grid_export_energy_entity": "Een totale teruggeleverde-energieteller van de meter, in kWh. Optioneel; alleen gebruikt om gerapporteerde export te controleren. Beïnvloedt planning, handel of besturing nooit."
+        }
+      },
+      "advanced_menu": {
+        "title": "Geavanceerd",
+        "description": "Technische pagina's: geleerde waarden, overrides, marges, schema's, prijsbron en besturingsdoelen.",
+        "menu_options": {
+          "control": "Geavanceerd: besturing",
+          "energy": "Geavanceerd: energiedashboard",
+          "advanced": "Geavanceerd: geleerd en overrides",
+          "supplier_advanced": "Leverancier: wettelijke waarden",
+          "control_targets": "Geavanceerd: besturingsdoelen"
+        }
+      },
+      "control_targets": {
+        "title": "Besturingsdoelen",
+        "description": "De apparaten waaraan Alpha EMS commando's stuurt. Wordt bij ontdekking ingevuld als ze leeg zijn; wijzig ze alleen als de besturing naar het verkeerde apparaat gaat.\n\n{origins}",
+        "data": {
+          "airco_device": "Airco-apparaat",
+          "boiler_device": "Boilerapparaat",
+          "ev_charger_device": "Laderapparaat",
+          "ev_charger_entity": "Laderentiteit",
+          "ev_charge_switch_entity": "Laadschakelaar",
+          "ev_current_number_entity": "Laadstroom-nummer",
+          "ev_power_number_entity": "Laadvermogen-nummer",
+          "ev_mode_select_entity": "Laadmodus-keuze"
+        },
+        "data_description": {
+          "airco_device": "Het airco-apparaat (met een climate-entiteit) dat het setpoint ontvangt. Optioneel; zonder wordt niets verstuurd.",
+          "boiler_device": "Het water_heater-apparaat van de boiler. Optioneel; deze release verstuurt niets.",
+          "ev_charger_device": "Het Easee-laderapparaat dat de dynamische circuitlimiet ontvangt. Optioneel; zonder wordt niets verstuurd.",
+          "ev_charger_entity": "De entiteit die je EV-lader bestuurt of weergeeft. Optioneel.",
+          "ev_charge_switch_entity": "Optioneel. Een schakelaar die het laden start en stopt, voor de generieke adapter.",
+          "ev_current_number_entity": "Optioneel. Een number-entiteit die de laadstroom instelt, voor de generieke adapter.",
+          "ev_power_number_entity": "Optioneel. Een number-entiteit die het laadvermogen instelt, voor de generieke adapter.",
+          "ev_mode_select_entity": "Optioneel. Een select-entiteit die de laadmodus van de lader instelt, voor de generieke adapter."
+        }
+      },
+      "control_mode": {
+        "title": "Regelmodus en toestemmingen",
+        "description": "Eén plek voor wat Alpha EMS mag doen. De regelmodus is de hoofdschakelaar: Uit verstuurt niets, Proef plant en controleert zonder te sturen, Live mag opdrachten sturen. Een toestemming geldt per apparaat; een apparaat zonder toestemming krijgt nooit een opdracht. Opslaan van deze pagina verandert de automatische regeling bij een stroomstoring nooit.\n\n{origins}",
+        "data": {
+          "control_mode": "Regelmodus",
+          "permit_battery": "Toestemming: batterij",
+          "permit_ev": "Toestemming: EV-lader",
+          "permit_boiler": "Toestemming: boiler",
+          "permit_airco": "Toestemming: airco",
+          "permit_pv_curtail": "Toestemming: PV-begrenzing",
+          "airco_devices": "Airco-apparaten"
+        },
+        "data_description": {
+          "control_mode": "Standaard uit. Proef toont wat er verstuurd zou worden; Live mag opdrachten sturen voor apparaten met toestemming.",
+          "permit_battery": "Standaard uit. Staat opdrachten aan de batterij toe.",
+          "permit_ev": "Standaard uit. Staat opdrachten aan de EV-lader toe.",
+          "permit_boiler": "Standaard uit. Staat opdrachten aan de boiler toe.",
+          "permit_airco": "Standaard uit. Staat opdrachten aan de airco-apparaten toe.",
+          "permit_pv_curtail": "Standaard uit. Staat PV-begrenzingsopdrachten toe.",
+          "airco_devices": "De airco-apparaten (met een climate-entiteit) die een setpoint mogen krijgen. Optioneel; zonder wordt niets verstuurd."
+        }
+      },
+      "boiler": {
+        "title": "Boiler",
+        "description": "Planningsinvoer en temperaturen van de boiler. Vanaf deze pagina wordt niets naar de boiler gestuurd.\n\n{origins}",
+        "data": {
+          "boiler_planning_enabled": "Boiler plannen (schaduw)",
+          "boiler_power_max_kw": "Maximaal elektrisch vermogen boiler",
+          "boiler_volume_l": "Boilerinhoud",
+          "boiler_temperature_entity": "Boilertemperatuur-entiteit",
+          "boiler_t_min_c": "Minimale boilertemperatuur",
+          "boiler_t_max_c": "Maximale boilertemperatuur"
+        },
+        "data_description": {
+          "boiler_planning_enabled": "Standaard uit. Bereidt de boilerinvoer voor het plan voor; er wordt niets gestuurd. Waarden zijn ruwe schattingen.",
+          "boiler_power_max_kw": "Maximaal elektrisch vermogen van het boilerelement in kW (0,5 tot 10, standaard 2,0; een ruwe schatting).",
+          "boiler_volume_l": "Inhoud van het vat in liter (50 tot 1000, standaard 200; een ruwe schatting).",
+          "boiler_temperature_entity": "Optionele lokale vattemperatuursensor. Nodig voor boilerplanning: zonder bruikbare meting wordt de boiler niet gepland.",
+          "boiler_t_min_c": "Laagste acceptabele vattemperatuur in °C (30 tot 85, standaard 45; een ruwe schatting).",
+          "boiler_t_max_c": "Hoogste vattemperatuur in °C (30 tot 85, standaard 65; ruwe schatting). Minimaal 60 °C en niet onder het minimum."
+        }
+      },
+      "airco": {
+        "title": "Airco",
+        "description": "Planningsinvoer van de airco en de weerinstellingen. Vanaf deze pagina wordt niets naar de airco gestuurd.\n\n{origins}",
+        "data": {
+          "airco_planning_enabled": "Airco plannen (schaduw)",
+          "airco_outdoor_temperature_entity": "Buitentemperatuur-entiteit airco",
+          "airco_indoor_temperature_entity": "Binnentemperatuur-entiteit airco",
+          "airco_power_max_kw": "Maximaal elektrisch vermogen airco",
+          "airco_heat_below_c": "Verwarmen onder buitentemperatuur",
+          "airco_cool_above_c": "Koelen boven buitentemperatuur",
+          "weather_load_enabled": "Weergestuurd huisverbruik (schaduw)",
+          "weather_entity": "Weerentiteit (optioneel)",
+          "weather_fallback_entity": "Tweede weerentiteit (optioneel)"
+        },
+        "data_description": {
+          "airco_planning_enabled": "Standaard uit. Voegt de airco toe aan het plan; er wordt niets gestuurd. Vereist een lokale buitentemperatuur-entiteit.",
+          "airco_outdoor_temperature_entity": "Een lokale sensor- of weer-entiteit met de buitentemperatuur. Lokaal gelezen, geen externe dienst. Standaard leeg.",
+          "airco_indoor_temperature_entity": "Binnentemperatuursensor. Nodig voor airco-planning: zonder leesbare waarde wordt de airco niet gepland.",
+          "airco_power_max_kw": "Maximaal elektrisch vermogen van de airco in kW (0,5 tot 10, standaard 2,0).",
+          "airco_heat_below_c": "De airco verwarmt als de buitentemperatuur onder deze waarde ligt (standaard 14 °C).",
+          "airco_cool_above_c": "De airco koelt boven deze buitentemperatuur (standaard 18 °C). Niet onder de verwarmwaarde; daartussen staat hij uit.",
+          "weather_load_enabled": "Standaard uit. Gebruikt weersverwachting en geleerde temperatuursignatuur als huisverbruik. Valt terug op geleerd.",
+          "weather_entity": "Primaire weerentiteit voor de temperatuur. Voorspellingen ouder dan 3 u (uurlijks) of 12 u (dagelijks) vervallen.",
+          "weather_fallback_entity": "Optionele tweede weerentiteit, gebruikt als de primaire geen bruikbare voorspelling heeft. Anders de laatst opgeslagen."
         }
       }
     }
@@ -668,22 +735,6 @@
         "other": "Overig"
       }
     },
-    "outage_target_priority": {
-      "options": {
-        "p0": "P0 - Kritiek (nooit uitgeschakeld)",
-        "p1": "P1 - Essentieel",
-        "p2": "P2 - Belangrijk",
-        "p3": "P3 - Comfort",
-        "p4": "P4 - Optioneel (als eerste beperkt)"
-      }
-    },
-    "outage_target_actions": {
-      "options": {
-        "limit": "Vermogen beperken",
-        "pause": "Pauzeren",
-        "off": "Uitschakelen"
-      }
-    },
     "outage_balance_profile": {
       "options": {
         "max_comfort": "Maximaal comfort",
@@ -715,11 +766,41 @@
         "own_price_source_off": "De eigen prijsbron staat uit, dus er zijn geen prijzen om te tonen.",
         "supplier_unresolved": "De ingestelde leverancier en het contract kunnen niet worden omgezet naar een prijsprofiel. Controleer de leverancier in de opties voor leverancier en prijzen.",
         "no_learned_efficiency": "De round-trip-efficiëntie van de batterij is nog niet geleerd; alleen de ingestelde waarde is bekend.",
+        "learned_rejected": "De geleerde efficiëntie wordt niet door het plan gebruikt, wegens lage betrouwbaarheid of een handmatige override.",
         "supplier_unconfirmed": "Het leveranciersprofiel is nog niet bevestigd, dus er is geen prijsprofiel om te gebruiken. Bevestig de leveranciersvoorwaarden op de economiepagina van de opties.",
         "tariffs_unconfirmed": "De leveranciersvoorwaarden zijn nog niet bevestigd, dus deze financiële waarde kan niet worden berekend. Bevestig de leveranciersvoorwaarden op de economiepagina van de opties.",
         "no_ledger_yet": "De energieboekhouding heeft nog geen resultaat opgeleverd, dus er is geen waarde om te tonen.",
         "no_day_data": "De boekhouding heeft nog geen gegevens voor deze periode, dus er is geen waarde om te tonen.",
-        "no_usable_capacity": "De batterijcapaciteit is niet bekend, dus equivalente cycli kunnen niet worden berekend."
+        "no_soc_source": "De laadtoestand of capaciteit van de batterij is niet beschikbaar, dus het nettorendement kan nog niet worden bijgehouden.",
+        "no_usable_capacity": "De batterijcapaciteit is niet bekend, dus equivalente cycli kunnen niet worden berekend.",
+        "no_self_consumption_baseline": "De batterij kon niet worden beschreven toen de dagen werden afgesloten, dus gewoon eigen verbruik kan niet uit de gemeten stromen worden nagebouwd.",
+        "no_flows_yet": "Er zijn nog geen energiestromen gemeten.",
+        "not_configured": "Dit is niet ingesteld, dus er is geen waarde om te tonen.",
+        "no_deferrable_device": "Er is geen uitstelbaar apparaat ingesteld, dus er valt niets te plannen.",
+        "learning_in_progress": "Het systeem leert deze waarde nog, dus hij is nog niet beschikbaar.",
+        "plan_not_available": "Er is geen actueel plan om deze waarde uit te halen.",
+        "not_planned": "Voor deze periode is niets gepland.",
+        "no_health_check_yet": "De gezondheidscontroles zijn nog niet gedraaid.",
+        "no_period_applied": "Er is nog geen leveranciersperiode toegepast, dus er is geen updatetijd om te tonen.",
+        "pattern_unreliable": "De laadhistorie is te kort of te onregelmatig om een waarde te verwachten.",
+        "first_day_in_progress": "De eerste dag loopt nog, dus er is nog geen volledige waarde.",
+        "no_investment_configured": "Er is geen investeringsbedrag ingesteld, dus er is geen rendement om te tonen.",
+        "no_realised_benefit": "Er is nog geen voordeel gerealiseerd, dus er is geen terugverdientijd om te tonen."
+      }
+    },
+    "value_origin": {
+      "options": {
+        "auto": "automatisch gevonden",
+        "learned": "geleerd",
+        "unconfirmed": "onbevestigd",
+        "user": "door jou ingesteld"
+      }
+    },
+    "control_mode": {
+      "options": {
+        "off": "Uit",
+        "trial": "Proef",
+        "active": "Live"
       }
     }
   },
@@ -811,9 +892,6 @@
     "steering_status_step_ev_recovering": {
       "message": "Wacht op de volgende planronde; het plan herstelt zichzelf."
     },
-    "steering_status_blocker_ev_execution_unavailable": {
-      "message": "Deze versie schrijft niet naar de EV-lader."
-    },
     "steering_status_blocker_ev_mode_not_active": {
       "message": "Control Mode staat niet op Live, dus de EV-lader wordt niet aangestuurd."
     },
@@ -844,9 +922,6 @@
     "steering_status_step_boiler_recovering": {
       "message": "Wacht op de volgende planronde; het plan herstelt zichzelf."
     },
-    "steering_status_blocker_boiler_execution_unavailable": {
-      "message": "Deze versie schrijft niet naar de boiler."
-    },
     "steering_status_blocker_boiler_control_disabled": {
       "message": "Boilerbesturing staat uit in de opties."
     },
@@ -865,14 +940,278 @@
     "steering_status_step_airco_recovering": {
       "message": "Wacht op de volgende planronde; het plan herstelt zichzelf."
     },
-    "steering_status_blocker_airco_execution_unavailable": {
-      "message": "Deze versie schrijft niet naar de airco."
-    },
     "steering_status_blocker_airco_control_disabled": {
       "message": "Aircobesturing staat uit in de opties."
     },
     "steering_status_step_airco_control_disabled": {
       "message": "Zet aircobesturing aan in de integratie-opties."
+    },
+    "steering_status_blocker_battery_mode_off": {
+      "message": "De stuurmodus staat op Uit, dus er wordt niets naar de batterij gestuurd."
+    },
+    "steering_status_step_battery_mode_off": {
+      "message": "Zet de stuurmodus op Live als er commando's gestuurd moeten worden."
+    },
+    "steering_status_blocker_battery_mode_trial": {
+      "message": "De stuurmodus is Proef, dus de batterij wordt alleen gesimuleerd."
+    },
+    "steering_status_step_battery_mode_trial": {
+      "message": "Zet de stuurmodus op Live als er commando's gestuurd moeten worden."
+    },
+    "steering_status_blocker_battery_not_permitted": {
+      "message": "De toestemming om de batterij te sturen staat uit."
+    },
+    "steering_status_step_battery_not_permitted": {
+      "message": "Sta het sturen van de batterij toe in de integratie-opties."
+    },
+    "steering_status_blocker_battery_not_written": {
+      "message": "Niets blokkeert de batterij, maar er is nog geen commando gestuurd."
+    },
+    "steering_status_step_battery_not_written": {
+      "message": "Wacht op de volgende planningsronde."
+    },
+    "steering_status_blocker_battery_verify_failed": {
+      "message": "Het laatste commando aan de batterij is niet bevestigd door uitlezen."
+    },
+    "steering_status_step_battery_verify_failed": {
+      "message": "Controleer of het apparaat commando's accepteert; de volgende ronde probeert het opnieuw."
+    },
+    "steering_status_blocker_battery_foreign_dispatch": {
+      "message": "Een ander systeem stuurt de batterij aan, dus het EMS houdt zich in."
+    },
+    "steering_status_step_battery_foreign_dispatch": {
+      "message": "Wacht tot het andere systeem loslaat."
+    },
+    "steering_status_blocker_ev_mode_off": {
+      "message": "De stuurmodus staat op Uit, dus er wordt niets naar de EV-lader gestuurd."
+    },
+    "steering_status_step_ev_mode_off": {
+      "message": "Zet de stuurmodus op Live als er commando's gestuurd moeten worden."
+    },
+    "steering_status_blocker_ev_mode_trial": {
+      "message": "De stuurmodus is Proef, dus de EV-lader wordt alleen gesimuleerd."
+    },
+    "steering_status_step_ev_mode_trial": {
+      "message": "Zet de stuurmodus op Live als er commando's gestuurd moeten worden."
+    },
+    "steering_status_blocker_ev_not_permitted": {
+      "message": "De toestemming om de EV-lader te sturen staat uit."
+    },
+    "steering_status_step_ev_not_permitted": {
+      "message": "Sta het sturen van de EV-lader toe in de integratie-opties."
+    },
+    "steering_status_blocker_ev_not_written": {
+      "message": "Niets blokkeert de EV-lader, maar er is nog geen commando gestuurd."
+    },
+    "steering_status_step_ev_not_written": {
+      "message": "Wacht op de volgende planningsronde."
+    },
+    "steering_status_blocker_ev_verify_failed": {
+      "message": "Het laatste commando aan de EV-lader is niet bevestigd door uitlezen."
+    },
+    "steering_status_step_ev_verify_failed": {
+      "message": "Controleer of het apparaat commando's accepteert; de volgende ronde probeert het opnieuw."
+    },
+    "steering_status_blocker_ev_foreign_dispatch": {
+      "message": "Een ander systeem stuurt de EV-lader aan, dus het EMS houdt zich in."
+    },
+    "steering_status_step_ev_foreign_dispatch": {
+      "message": "Wacht tot het andere systeem loslaat."
+    },
+    "steering_status_blocker_ev_conflict": {
+      "message": "Er is een conflict gemeld bij de EV-lader, dus er wordt niets gestuurd."
+    },
+    "steering_status_step_ev_conflict": {
+      "message": "Los het conflict op het apparaat op."
+    },
+    "steering_status_blocker_ev_cooldown": {
+      "message": "De EV-lader zit in de minimale schakeltijd."
+    },
+    "steering_status_step_ev_cooldown": {
+      "message": "Wacht; het sturen hervat vanzelf."
+    },
+    "steering_status_blocker_boiler_mode_off": {
+      "message": "De stuurmodus staat op Uit, dus er wordt niets naar de boiler gestuurd."
+    },
+    "steering_status_step_boiler_mode_off": {
+      "message": "Zet de stuurmodus op Live als er commando's gestuurd moeten worden."
+    },
+    "steering_status_blocker_boiler_mode_trial": {
+      "message": "De stuurmodus is Proef, dus de boiler wordt alleen gesimuleerd."
+    },
+    "steering_status_step_boiler_mode_trial": {
+      "message": "Zet de stuurmodus op Live als er commando's gestuurd moeten worden."
+    },
+    "steering_status_blocker_boiler_not_permitted": {
+      "message": "De toestemming om de boiler te sturen staat uit."
+    },
+    "steering_status_step_boiler_not_permitted": {
+      "message": "Sta het sturen van de boiler toe in de integratie-opties."
+    },
+    "steering_status_blocker_boiler_not_written": {
+      "message": "Niets blokkeert de boiler, maar er is nog geen commando gestuurd."
+    },
+    "steering_status_step_boiler_not_written": {
+      "message": "Wacht op de volgende planningsronde."
+    },
+    "steering_status_blocker_boiler_verify_failed": {
+      "message": "Het laatste commando aan de boiler is niet bevestigd door uitlezen."
+    },
+    "steering_status_step_boiler_verify_failed": {
+      "message": "Controleer of het apparaat commando's accepteert; de volgende ronde probeert het opnieuw."
+    },
+    "steering_status_blocker_boiler_foreign_dispatch": {
+      "message": "Een ander systeem stuurt de boiler aan, dus het EMS houdt zich in."
+    },
+    "steering_status_step_boiler_foreign_dispatch": {
+      "message": "Wacht tot het andere systeem loslaat."
+    },
+    "steering_status_blocker_airco_mode_off": {
+      "message": "De stuurmodus staat op Uit, dus er wordt niets naar de airco gestuurd."
+    },
+    "steering_status_step_airco_mode_off": {
+      "message": "Zet de stuurmodus op Live als er commando's gestuurd moeten worden."
+    },
+    "steering_status_blocker_airco_mode_trial": {
+      "message": "De stuurmodus is Proef, dus de airco wordt alleen gesimuleerd."
+    },
+    "steering_status_step_airco_mode_trial": {
+      "message": "Zet de stuurmodus op Live als er commando's gestuurd moeten worden."
+    },
+    "steering_status_blocker_airco_not_permitted": {
+      "message": "De toestemming om de airco te sturen staat uit."
+    },
+    "steering_status_step_airco_not_permitted": {
+      "message": "Sta het sturen van de airco toe in de integratie-opties."
+    },
+    "steering_status_blocker_airco_not_written": {
+      "message": "Niets blokkeert de airco, maar er is nog geen commando gestuurd."
+    },
+    "steering_status_step_airco_not_written": {
+      "message": "Wacht op de volgende planningsronde."
+    },
+    "steering_status_blocker_airco_verify_failed": {
+      "message": "Het laatste commando aan de airco is niet bevestigd door uitlezen."
+    },
+    "steering_status_step_airco_verify_failed": {
+      "message": "Controleer of het apparaat commando's accepteert; de volgende ronde probeert het opnieuw."
+    },
+    "steering_status_blocker_airco_foreign_dispatch": {
+      "message": "Een ander systeem stuurt de airco aan, dus het EMS houdt zich in."
+    },
+    "steering_status_step_airco_foreign_dispatch": {
+      "message": "Wacht tot het andere systeem loslaat."
+    },
+    "steering_status_blocker_airco_capability_not_available": {
+      "message": "De airco heeft geen geverifieerde mogelijkheid voor dit commando."
+    },
+    "steering_status_step_airco_capability_not_available": {
+      "message": "Controleer het model en de firmware van het apparaat."
+    },
+    "steering_status_blocker_pv_mode_off": {
+      "message": "De stuurmodus staat op Uit, dus er wordt niets naar de PV-begrenzing gestuurd."
+    },
+    "steering_status_step_pv_mode_off": {
+      "message": "Zet de stuurmodus op Live als er commando's gestuurd moeten worden."
+    },
+    "steering_status_blocker_pv_mode_trial": {
+      "message": "De stuurmodus is Proef, dus de PV-begrenzing wordt alleen gesimuleerd."
+    },
+    "steering_status_step_pv_mode_trial": {
+      "message": "Zet de stuurmodus op Live als er commando's gestuurd moeten worden."
+    },
+    "steering_status_blocker_pv_not_permitted": {
+      "message": "De toestemming om de PV-begrenzing te sturen staat uit."
+    },
+    "steering_status_step_pv_not_permitted": {
+      "message": "Sta het sturen van de PV-begrenzing toe in de integratie-opties."
+    },
+    "steering_status_blocker_pv_recovering": {
+      "message": "Het optimalisatieplan herstelt na een terugval, dus er wordt nog niets naar de PV-begrenzing gestuurd."
+    },
+    "steering_status_step_pv_recovering": {
+      "message": "Wacht op de volgende planningsronde; het plan hervat vanzelf."
+    },
+    "steering_status_blocker_pv_not_planned": {
+      "message": "Er is nog geen optimalisatieplan voor de PV-begrenzing."
+    },
+    "steering_status_step_pv_not_planned": {
+      "message": "Wacht op het eerste plan."
+    },
+    "steering_status_blocker_pv_not_written": {
+      "message": "Niets blokkeert de PV-begrenzing, maar er is nog geen commando gestuurd."
+    },
+    "steering_status_step_pv_not_written": {
+      "message": "Wacht op de volgende planningsronde."
+    },
+    "steering_status_blocker_pv_verify_failed": {
+      "message": "Het laatste commando aan de PV-begrenzing is niet bevestigd door uitlezen."
+    },
+    "steering_status_step_pv_verify_failed": {
+      "message": "Controleer of het apparaat commando's accepteert; de volgende ronde probeert het opnieuw."
+    },
+    "steering_status_blocker_pv_owner_not_automatic": {
+      "message": "De batterij-eigenaar is niet automatisch, dus er wordt niets naar de PV-begrenzing gestuurd."
+    },
+    "steering_status_step_pv_owner_not_automatic": {
+      "message": "Zet de batterij terug op automatische sturing."
+    },
+    "steering_status_blocker_pv_capability_unknown": {
+      "message": "De mogelijkheden van de PV-begrenzing zijn nog niet bekend."
+    },
+    "steering_status_step_pv_capability_unknown": {
+      "message": "Wacht tot het apparaat is uitgelezen."
+    },
+    "steering_status_blocker_pv_capability_not_available": {
+      "message": "De PV-begrenzing heeft geen geverifieerde mogelijkheid voor dit commando."
+    },
+    "steering_status_step_pv_capability_not_available": {
+      "message": "Controleer het model en de firmware van het apparaat."
+    },
+    "steering_status_blocker_battery_recovery_timed_out": {
+      "message": "Het herstel na de terugval is verlopen, dus er wordt niets naar de batterij gestuurd."
+    },
+    "steering_status_blocker_battery_recovery_timed_out_cause": {
+      "message": "Het herstel na de terugval is verlopen ({ok_solves} geslaagde berekeningen, {reloads} herladingen, laatste fout: {last_failure}), dus er wordt niets naar de batterij gestuurd."
+    },
+    "steering_status_step_battery_recovery_timed_out": {
+      "message": "Controleer de laadtoestand en de reserve van de batterij; de volgende planningsronde probeert het opnieuw."
+    },
+    "steering_status_blocker_ev_recovery_timed_out": {
+      "message": "Het herstel na de terugval is verlopen, dus er wordt niets naar de EV-lader gestuurd."
+    },
+    "steering_status_blocker_ev_recovery_timed_out_cause": {
+      "message": "Het herstel na de terugval is verlopen ({ok_solves} geslaagde berekeningen, {reloads} herladingen, laatste fout: {last_failure}), dus er wordt niets naar de EV-lader gestuurd."
+    },
+    "steering_status_step_ev_recovery_timed_out": {
+      "message": "Controleer de laadtoestand en de reserve van de batterij; de volgende planningsronde probeert het opnieuw."
+    },
+    "steering_status_blocker_boiler_recovery_timed_out": {
+      "message": "Het herstel na de terugval is verlopen, dus er wordt niets naar de boiler gestuurd."
+    },
+    "steering_status_blocker_boiler_recovery_timed_out_cause": {
+      "message": "Het herstel na de terugval is verlopen ({ok_solves} geslaagde berekeningen, {reloads} herladingen, laatste fout: {last_failure}), dus er wordt niets naar de boiler gestuurd."
+    },
+    "steering_status_step_boiler_recovery_timed_out": {
+      "message": "Controleer de laadtoestand en de reserve van de batterij; de volgende planningsronde probeert het opnieuw."
+    },
+    "steering_status_blocker_airco_recovery_timed_out": {
+      "message": "Het herstel na de terugval is verlopen, dus er wordt niets naar de airco gestuurd."
+    },
+    "steering_status_blocker_airco_recovery_timed_out_cause": {
+      "message": "Het herstel na de terugval is verlopen ({ok_solves} geslaagde berekeningen, {reloads} herladingen, laatste fout: {last_failure}), dus er wordt niets naar de airco gestuurd."
+    },
+    "steering_status_step_airco_recovery_timed_out": {
+      "message": "Controleer de laadtoestand en de reserve van de batterij; de volgende planningsronde probeert het opnieuw."
+    },
+    "steering_status_blocker_pv_recovery_timed_out": {
+      "message": "Het herstel na de terugval is verlopen, dus er wordt niets naar de PV-begrenzing gestuurd."
+    },
+    "steering_status_blocker_pv_recovery_timed_out_cause": {
+      "message": "Het herstel na de terugval is verlopen ({ok_solves} geslaagde berekeningen, {reloads} herladingen, laatste fout: {last_failure}), dus er wordt niets naar de PV-begrenzing gestuurd."
+    },
+    "steering_status_step_pv_recovery_timed_out": {
+      "message": "Controleer de laadtoestand en de reserve van de batterij; de volgende planningsronde probeert het opnieuw."
     },
     "steering_status_blocker_outage_shadow_forced": {
       "message": "De noodfunctie heeft de uitvallogica terug naar schaduw gezet."
@@ -931,7 +1270,7 @@
         "name": "Regelmodus",
         "state": {
           "off": "Uit",
-          "shadow": "Schaduw",
+          "trial": "Proef",
           "active": "Live"
         }
       }
@@ -962,7 +1301,7 @@
           "curtail_no_room": "Zonnestroom begrenzen: geen plek voor de energie",
           "limited_by_soc_bound": "Beperkt door de laadgrenzen van de batterij",
           "blocked_unconfirmed_tariffs": "Geen handel: de tarieven zijn niet bevestigd",
-          "reserve_recovery_buy": "Bijkopen om de noodreserve te herstellen (toegestaan zonder bevestigde tarieven)",
+          "reserve_recovery_buy": "Bijkopen om de noodreserve te herstellen",
           "precautionary_buy_blocked": "Niet kopen: een kleine voorzorgsaankoop terwijl de reserve al op peil is",
           "reserve_source_fresh": "Reservedrempel uit actuele gegevens",
           "reserve_source_last_good": "Reservedrempel uit de laatste goede gegevens",
@@ -1049,6 +1388,7 @@
       "ng_fallback_reason": {
         "name": "Reden terugval",
         "state": {
+          "none": "Geen terugval",
           "solver_failed": "Oplosser mislukt",
           "solver_timeout": "Oplosser te traag",
           "inputs_missing": "Invoer ontbreekt",
@@ -1058,12 +1398,26 @@
           "modelled_prices_only": "Alleen gemodelleerde prijzen",
           "plan_missing": "Geen plan beschikbaar",
           "recovering": "Plan herstellen",
+          "recovery_timed_out": "Herstel verlopen",
+          "gate_pending": "Wacht op de startcontroles",
           "selector_error": "Fout in strategiekeuze",
           "steering_own": "Eigen sturing",
           "no_solver": "Geen solver beschikbaar",
           "runner_error": "Fout in runner",
           "blocked_unconfirmed_tariffs": "Geen handel: tarieven niet bevestigd",
-          "unknown_fallback": "Onbekende terugval"
+          "unknown_fallback": "Onbekende terugval",
+          "none": "Geen terugval"
+        },
+        "state_attributes": {
+          "ok_solves": {
+            "name": "Geslaagde berekeningen"
+          },
+          "reloads": {
+            "name": "Herladingen"
+          },
+          "last_failure": {
+            "name": "Laatste fout"
+          }
         }
       },
       "battery_efficiency": {
@@ -1132,6 +1486,15 @@
         "state_attributes": {
           "next_percent": {
             "name": "Volgende reserve"
+          },
+          "status": {
+            "name": "Status"
+          },
+          "reason": {
+            "name": "Reden"
+          },
+          "horizon_end": {
+            "name": "Einde horizon"
           }
         }
       },
@@ -1158,18 +1521,57 @@
           "battery_action_not_executable": "Batterij: nu niets te sturen",
           "ev_not_planned": "EV: geen plan",
           "ev_recovering": "EV: plan herstelt",
-          "ev_execution_unavailable": "EV: niet in deze versie",
           "ev_mode_not_active": "EV: Control Mode niet Live",
           "ev_control_disabled": "EV: besturing uit",
           "ev_owner_not_automatic": "EV: niet automatisch",
           "boiler_not_planned": "Boiler: geen plan",
           "boiler_recovering": "Boiler: plan herstelt",
-          "boiler_execution_unavailable": "Boiler: niet in deze versie",
           "boiler_control_disabled": "Boiler: besturing uit",
           "airco_not_planned": "Airco: geen plan",
           "airco_recovering": "Airco: plan herstelt",
-          "airco_execution_unavailable": "Airco: niet in deze versie",
           "airco_control_disabled": "Airco: besturing uit",
+          "battery_mode_off": "Batterij: uit",
+          "battery_mode_trial": "Batterij: proef",
+          "battery_not_permitted": "Batterij: geen toestemming",
+          "battery_not_written": "Batterij: nog niets gestuurd",
+          "battery_verify_failed": "Batterij: schrijven niet bevestigd",
+          "battery_foreign_dispatch": "Batterij: ander systeem stuurt",
+          "ev_mode_off": "EV: uit",
+          "ev_mode_trial": "EV: proef",
+          "ev_not_permitted": "EV: geen toestemming",
+          "ev_not_written": "EV: nog niets gestuurd",
+          "ev_verify_failed": "EV: schrijven niet bevestigd",
+          "ev_foreign_dispatch": "EV: ander systeem stuurt",
+          "ev_conflict": "EV: conflict",
+          "ev_cooldown": "EV: afkoelen",
+          "boiler_mode_off": "Boiler: uit",
+          "boiler_mode_trial": "Boiler: proef",
+          "boiler_not_permitted": "Boiler: geen toestemming",
+          "boiler_not_written": "Boiler: nog niets gestuurd",
+          "boiler_verify_failed": "Boiler: schrijven niet bevestigd",
+          "boiler_foreign_dispatch": "Boiler: ander systeem stuurt",
+          "airco_mode_off": "Airco: uit",
+          "airco_mode_trial": "Airco: proef",
+          "airco_not_permitted": "Airco: geen toestemming",
+          "airco_not_written": "Airco: nog niets gestuurd",
+          "airco_verify_failed": "Airco: schrijven niet bevestigd",
+          "airco_foreign_dispatch": "Airco: ander systeem stuurt",
+          "airco_capability_not_available": "Airco: mogelijkheid niet beschikbaar",
+          "pv_mode_off": "PV-begrenzing: uit",
+          "pv_mode_trial": "PV-begrenzing: proef",
+          "pv_not_permitted": "PV-begrenzing: geen toestemming",
+          "pv_recovering": "PV-begrenzing: plan herstelt",
+          "pv_not_planned": "PV-begrenzing: geen plan",
+          "pv_not_written": "PV-begrenzing: nog niets gestuurd",
+          "pv_verify_failed": "PV-begrenzing: schrijven niet bevestigd",
+          "pv_owner_not_automatic": "PV-begrenzing: eigenaar niet automatisch",
+          "pv_capability_unknown": "PV-begrenzing: mogelijkheid onbekend",
+          "pv_capability_not_available": "PV-begrenzing: mogelijkheid niet beschikbaar",
+          "battery_recovery_timed_out": "Batterij: herstel verlopen",
+          "ev_recovery_timed_out": "EV: herstel verlopen",
+          "boiler_recovery_timed_out": "Boiler: herstel verlopen",
+          "airco_recovery_timed_out": "Airco: herstel verlopen",
+          "pv_recovery_timed_out": "PV-begrenzing: herstel verlopen",
           "outage_shadow_forced": "Stroomuitval: terug naar schaduw",
           "outage_no_shadow_export": "Stroomuitval: geen schaduwdata",
           "outage_simulation_not_approved": "Stroomuitval: simulatie niet goedgekeurd",
@@ -1190,9 +1592,6 @@
       },
       "battery_usable_energy": {
         "name": "Bruikbare batterij-energie"
-      },
-      "dynamic_battery_reserve": {
-        "name": "Dynamische batterijreserve"
       },
       "minimum_soc_forecast": {
         "name": "Minimale SoC-voorspelling"
@@ -1236,8 +1635,43 @@
       "battery_roi": {
         "name": "Batterijrendement"
       },
+      "net_return_after_wear": {
+        "name": "Netto opbrengst na slijtage"
+      },
+      "payback_total": {
+        "name": "Terugverdientijd totaal"
+      },
+      "payback_battery": {
+        "name": "Terugverdientijd batterij"
+      },
+      "payback_boiler": {
+        "name": "Terugverdientijd boiler"
+      },
+      "payback_pv": {
+        "name": "Terugverdientijd zonnepanelen"
+      },
+      "payback_heat_pump": {
+        "name": "Terugverdientijd warmtepomp"
+      },
+      "savings_vs_no_battery": {
+        "name": "Besparing ten opzichte van geen batterij"
+      },
+      "savings_vs_self_consumption": {
+        "name": "Besparing ten opzichte van eigen verbruik"
+      },
       "ng_decision_explanation": {
-        "name": "Toelichting besluit"
+        "name": "Toelichting besluit",
+        "state_attributes": {
+          "recovery_mode": {
+            "name": "Herstelmodus"
+          },
+          "reserve_level": {
+            "name": "Reservelevel"
+          },
+          "level_source": {
+            "name": "Bron van het level"
+          }
+        }
       },
       "ng_plan_horizon": {
         "name": "Planhorizon"
@@ -1324,7 +1758,12 @@
         "name": "Noodreserve-energie"
       },
       "emergency_backup_hours": {
-        "name": "Noodstroomduur"
+        "name": "Noodstroomduur",
+        "state_attributes": {
+          "available_during_outage": {
+            "name": "Beschikbaar tijdens storing"
+          }
+        }
       },
       "emergency_reserve_cost": {
         "name": "Kosten noodreserve"
@@ -1353,6 +1792,10 @@
     "ems_fallback": {
       "title": "EMS-terugval: eigen modus van AlphaESS",
       "description": "De EMS-planner kan niet sturen (reden: {reason}). Er worden geen nieuwe plannen toegelaten en het AlphaESS-apparaat keert terug naar zijn eigen modus zodra een lopende run is afgelopen. Deze melding verdwijnt nadat de planner weer 3 cycli heeft gestuurd."
+    },
+    "reserve_enforcement_failed": {
+      "title": "Reservedrempel van de batterij niet afgedwongen",
+      "description": "De reservedrempel kon niet op de omvormer worden ingesteld of van de omvormer worden teruggelezen ({reason}). Controleer de AlphaESS-integratie en de omvormerentiteiten in Home Assistant. Deze melding verdwijnt vanzelf na de volgende geslaagde afdwinging; een stap in de app van de fabrikant is niet nodig."
     },
     "battery_owner": {
       "title": "Batterijsturing is gepauzeerd",
@@ -1390,6 +1833,24 @@
           "no_profile": "Er geldt vandaag geen leveranciersprofiel, dus er is niets te bevestigen. Controleer de leverancier in de integratie-opties.",
           "entry_not_found": "De integratie-invoer van deze melding bestaat niet meer.",
           "not_confirmed": "Er is niets bevestigd. De melding blijft staan tot het profiel is bevestigd."
+        }
+      }
+    },
+    "device_function_unconfirmed": {
+      "title": "Apparaat {name} heeft een functie nodig",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Kies de functie van dit apparaat",
+            "description": "Alpha EMS kon niet zeker bepalen wat het apparaat {name} (ruimte: {area}) is. Het lijkt op: {function}. Kies de functie die het moet krijgen. Je keuze blijft bewaard en deze melding komt niet terug.",
+            "data": {
+              "role": "Functie"
+            }
+          }
+        },
+        "abort": {
+          "entry_not_found": "De integratie van deze melding bestaat niet meer.",
+          "invalid_role": "Die functie is niet beschikbaar. Er is niets gewijzigd."
         }
       }
     },

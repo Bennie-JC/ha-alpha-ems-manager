@@ -42,6 +42,10 @@ class ProfileItem:
     value: Any
     confidence: float
     source: str
+    #: Safety-critical items are asked unless discovery is ``certain``.
+    safety_critical: bool = False
+    #: Where the value came from: ``found``, ``learned`` or ``unconfirmed``.
+    origin: str = "found"
 
     def __post_init__(self) -> None:
         """Reject an unknown category or a confidence outside 0..1."""
@@ -89,15 +93,50 @@ ProfileProvider = Callable[[HomeAssistant], InstallationProfile]
 _CONFIDENCE_VALUE = {"certain": 1.0, "likely": 0.7, "uncertain": 0.3}
 
 
+#: Items whose wrong value is unsafe: asked unless discovery is ``certain``.
+SAFETY_CRITICAL_ITEMS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("battery", "capacity_kwh"),
+        ("grid", "connection_kw"),
+        ("grid", "power_entity"),
+    }
+)
+
+
 def _item(category: str, key: str, found: Any) -> ProfileItem:
     """Convert one ``Discovered`` value into a wizard item."""
+    kind = str(getattr(found.source, "kind", "") or "")
+    if kind == "unconfirmed" or getattr(found, "needs_confirmation", False):
+        origin = "unconfirmed"
+    elif kind in ("history", "learned"):
+        origin = "learned"
+    else:
+        origin = "found"
     return ProfileItem(
         category,
         key,
         found.value,
         _CONFIDENCE_VALUE.get(str(found.confidence), 0.3),
         DISCOVERY_SOURCE,
+        safety_critical=(category, key) in SAFETY_CRITICAL_ITEMS
+        or bool(getattr(found, "safety_critical", False)),
+        origin=origin,
     )
+
+
+def item_is_asked(item: ProfileItem) -> bool:
+    """True when the wizard must ask about ``item``.
+
+    A ``certain`` item is never asked; a ``likely`` one only when it is
+    safety-critical; an ``uncertain`` one always.
+    """
+    if item.confidence >= _CONFIDENCE_VALUE["certain"]:
+        return False
+    if item.confidence >= _CONFIDENCE_VALUE["likely"]:
+        return item.safety_critical or (item.category, item.key) in (
+            SAFETY_CRITICAL_ITEMS
+        )
+    return True
 
 
 def _present(category: str) -> ProfileItem:
@@ -130,7 +169,7 @@ def _convert(found: Any) -> InstallationProfile:
         peak = _sum_found(found.pv, "peak_kwp")
         if peak is not None:
             items.append(_item("solar", "peak_kw", peak))
-        elif any(p.power_entity is not None for p in found.pv):
+        elif any(p.power_entity is not None or p.string_refs for p in found.pv):
             items.append(_present("solar"))
     if found.batteries:
         capacity = _sum_found(found.batteries, "capacity_kwh_net")
@@ -169,6 +208,30 @@ def discovery_profile(hass: HomeAssistant) -> InstallationProfile:
         return InstallationProfile()
 
 
+async def _async_history_days(hass: HomeAssistant, profile: Any) -> dict[str, int]:
+    """Recorded days per price-source candidate; read-only, ``{}`` on any problem."""
+    refs = [p.ref for p in profile.price_sources]
+    if not refs:
+        return {}
+    try:
+        from homeassistant.util import dt as dt_util
+
+        from .ems.discovery.history import build_history_evidence
+        from .ems.discovery.reader import build_own_context
+        from .option_suggestions import SIGN_HISTORY_HOURS, async_read_history
+
+        history = await async_read_history(hass, refs)
+        end = dt_util.utcnow().timestamp()
+        start = end - SIGN_HISTORY_HOURS * 3600
+        evidence = build_history_evidence(
+            history, refs, start, end, build_own_context(hass)
+        )
+    except Exception:  # history is optional evidence
+        _LOGGER.debug("Discovery history unavailable", exc_info=True)
+        return {}
+    return {ref: ev.days for ref, ev in evidence.items()}
+
+
 async def async_discovery_snapshot_profile(hass: HomeAssistant) -> Any:
     """Return the discovery ``InstallationProfile`` for the coordinator.
 
@@ -182,7 +245,14 @@ async def async_discovery_snapshot_profile(hass: HomeAssistant) -> Any:
         from .ems.discovery.classify import run_classifiers
         from .ems.discovery.reader import async_read_snapshot
 
-        return run_classifiers(await async_read_snapshot(hass))
+        snapshot = await async_read_snapshot(hass)
+        profile = run_classifiers(snapshot)
+        days = await _async_history_days(hass, profile)
+        if days:
+            from .ems.discovery.classify.misc import HistoryAvailability
+
+            profile = run_classifiers(snapshot, HistoryAvailability(days))
+        return profile
     except Exception:  # discovery must never break setup
         _LOGGER.warning("Installation discovery failed; using an empty profile")
         return DiscoveryProfile()
@@ -210,6 +280,23 @@ HIGH_CONFIDENCE = 0.8
 CONFIDENCE_LABELS: dict[str, dict[str, str]] = {
     "en": {"high": "high", "medium": "medium", "low": "low"},
     "nl": {"high": "hoog", "medium": "gemiddeld", "low": "laag"},
+}
+
+
+#: Wording for where a value came from and for the roles that are asked.
+ORIGIN_LABELS: dict[str, dict[str, str]] = {
+    "en": {
+        "found": "found",
+        "learned": "learned",
+        "unconfirmed": "unconfirmed",
+        "asked": "please confirm",
+    },
+    "nl": {
+        "found": "gevonden",
+        "learned": "geleerd",
+        "unconfirmed": "onbevestigd",
+        "asked": "graag bevestigen",
+    },
 }
 
 

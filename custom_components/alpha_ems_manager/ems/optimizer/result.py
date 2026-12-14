@@ -57,6 +57,15 @@ class StepPlan:
 
 
 @dataclass(frozen=True)
+class DeviceIntent:
+    """Planned electrical kW per step of one flexible device in the joint plan."""
+
+    name: str
+    kind: str
+    kw: tuple[float, ...]
+
+
+@dataclass(frozen=True)
 class PlanResult:
     status: str
     objective_eur: float
@@ -68,11 +77,15 @@ class PlanResult:
     simultaneous_steps: tuple[int, ...] = ()
     # Planned kW per load and step, keyed by load name.
     loads: dict[str, tuple[float, ...]] = field(default_factory=dict)
+    # Unmet soft comfort energy (kWh) per load name; empty without comfort rows.
+    comfort_slack_kwh: dict[str, float] = field(default_factory=dict)
+    # One intent series per flexible device of the joint plan, keyed by load name.
+    intents: dict[str, DeviceIntent] = field(default_factory=dict)
     raw: RawSolution | None = field(default=None, compare=False, repr=False)
 
     def to_dict(self) -> dict:
         """JSON-safe dict; ``raw`` is left out."""
-        return {
+        out = {
             "status": self.status,
             "objective_eur": self.objective_eur,
             "breakdown": {
@@ -105,6 +118,9 @@ class PlanResult:
             "simultaneous_steps": list(self.simultaneous_steps),
             "loads": {k: list(v) for k, v in self.loads.items()},
         }
+        if self.comfort_slack_kwh:
+            out["comfort_slack_kwh"] = dict(self.comfort_slack_kwh)
+        return out
 
 
 def to_plan(problem: Problem, raw: RawSolution) -> PlanResult:
@@ -167,6 +183,7 @@ def to_plan(problem: Problem, raw: RawSolution) -> PlanResult:
         forced_spill_kwh=float(raw.forced_spill_kwh.sum()),
         simultaneous_steps=raw.simultaneous_steps,
         loads={k: tuple(float(v) for v in a) for k, a in raw.load_kw.items()},
+        comfort_slack_kwh=dict(raw.comfort_slack_kwh),
         raw=raw,
     )
 

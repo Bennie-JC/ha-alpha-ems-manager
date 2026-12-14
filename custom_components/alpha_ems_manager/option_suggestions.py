@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import math
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -35,7 +35,15 @@ from .const import (
     SIGN_GRID_NEGATIVE_IS_IMPORT,
     SIGN_GRID_POSITIVE_IS_IMPORT,
 )
+from .ems.discovery.capacity import (
+    SOURCE_ATTRIBUTE,
+    SOURCE_MODEL_TABLE,
+    SOURCE_REGISTER,
+    CapacityResolution,
+    resolve_capacity,
+)
 from .ems.discovery.confidence import Confidence, is_auto_accepted
+from .ems.discovery.own import OwnContext
 from .ems.discovery.profile import InstallationProfile
 from .ems.discovery.signs import (
     CHARGE_POSITIVE,
@@ -49,7 +57,9 @@ from .ems.discovery.signs import (
     detect_grid_sign,
 )
 from .ems.ev.const import CONF_EV_SOC_ENTITY, CONF_EV_STATE_ENTITY
+from .ems.ev.detect import suggest_ev_entities
 
+_CAPACITY_KINDS = (SOURCE_REGISTER, SOURCE_ATTRIBUTE, SOURCE_MODEL_TABLE)
 _BATTERY_FIELDS = (
     (CONF_BATTERY_CAPACITY_KWH, "capacity_kwh_net"),
     (CONF_BATTERY_MAX_CHARGE_KW, "max_charge_kw"),
@@ -57,15 +67,19 @@ _BATTERY_FIELDS = (
 )
 
 
-def _total(batteries: tuple[Any, ...], attr: str) -> float | None:
-    """Sum ``attr`` over all batteries; None unless every one has an accepted value."""
-    total = 0.0
-    for battery in batteries:
-        item = getattr(battery, attr)
-        if item is None or not is_auto_accepted(item):
-            return None
-        total += float(item.value)
-    return total if total > 0 else None
+def _accepted_systems(batteries: Sequence[Any]) -> list[Any]:
+    """Battery systems that are accepted: a SoC sensor that needs confirming is not."""
+    return [
+        b for b in batteries if b.soc_entity is None or is_auto_accepted(b.soc_entity)
+    ]
+
+
+def _value(battery: Any, attr: str) -> float | None:
+    item = getattr(battery, attr)
+    if item is None or not is_auto_accepted(item):
+        return None
+    value = float(item.value)
+    return value if value > 0 else None
 
 
 def suggest_battery_options(
@@ -76,19 +90,51 @@ def suggest_battery_options(
     """Return suggested battery option values for keys that were never stored.
 
     A key present in ``options`` or ``data`` -- including an explicit ``None``
-    the user left by clearing the field -- is never suggested.
+    the user left by clearing the field -- is never suggested. Unless exactly one
+    battery system is accepted the result is empty (zero or several systems:
+    the wizard asks); values of several systems are never summed.
     """
     if profile is None or not profile.batteries:
         return {}
-    batteries = tuple(profile.batteries)
+    systems = _accepted_systems(profile.batteries)
+    if len(systems) != 1:
+        return {}
+    battery = systems[0]
     suggestions: dict[str, Any] = {}
     for key, attr in _BATTERY_FIELDS:
         if key in options or key in data:
             continue
-        value = _total(batteries, attr)
+        value = _value(battery, attr)
         if value is not None:
             suggestions[key] = value
     return suggestions
+
+
+def suggest_battery_capacity(
+    profile: InstallationProfile | None,
+    options: Mapping[str, Any],
+    data: Mapping[str, Any],
+    learned_kwh: float | None = None,
+) -> CapacityResolution:
+    """Resolve the battery capacity with source, confidence and a visible reason.
+
+    A stored capacity wins (an explicit ``None`` counts as not stored). Else the
+    sole accepted battery system's register or model table value, else a learned
+    value; with none of them the result is ``unconfirmed`` and carries no value.
+    """
+    stored = options.get(CONF_BATTERY_CAPACITY_KWH, data.get(CONF_BATTERY_CAPACITY_KWH))
+    item = None
+    systems = _accepted_systems(profile.batteries) if profile is not None else []
+    if len(systems) == 1:
+        item = systems[0].capacity_kwh_net
+    kind = getattr(getattr(item, "source", None), "kind", None)
+    return resolve_capacity(
+        stored if isinstance(stored, (int, float)) else None,
+        float(item.value) if item is not None else None,
+        kind if kind in _CAPACITY_KINDS else SOURCE_REGISTER,
+        item.confidence if item is not None else None,
+        learned_kwh,
+    )
 
 
 def suggest_sole_entry(
@@ -191,6 +237,34 @@ def suggest_ev_read_options(
     }
 
 
+def suggest_ev_fallback_options(
+    profile: InstallationProfile | None,
+    states: Iterable[Any],
+    own: OwnContext | None,
+    options: Mapping[str, Any],
+    data: Mapping[str, Any],
+    discovered: Mapping[str, Any],
+) -> dict[str, str]:
+    """Return last-resort EV prefills from the legacy name matcher.
+
+    Only keys that discovery left empty and that were never stored are filled.
+    Own entities and the discovered home-battery, PV, grid and house-load
+    sensors are never offered. The result is a form prefill only; nothing here
+    is accepted automatically.
+    """
+    excluded = set(detected_source_entities(profile).values())
+    candidates = [
+        state
+        for state in states or ()
+        if getattr(state, "entity_id", None) not in excluded
+    ]
+    return {
+        key: entity_id
+        for key, entity_id in suggest_ev_entities(candidates, own=own).items()
+        if not discovered.get(key) and key not in options and key not in data
+    }
+
+
 #: Suggestion keys for sources that have no option field yet. They are read-only
 #: hints for the UI, never stored option keys.
 SUGGEST_PRICE_SOURCE = "price_source"
@@ -204,12 +278,15 @@ def suggest_price_source(profile: InstallationProfile | None) -> str | None:
     """Return the best generic market-price entity, whatever integration made it.
 
     Only a source with future prices and at least ``likely`` confidence counts;
-    the integration that provides it is never looked at.
+    the integration that provides it is never looked at. An export tariff is
+    never the market price, so only import or undirected sources count.
     """
     if profile is None:
         return None
     for source in profile.price_sources or ():
         if not source.has_future_prices:
+            continue
+        if getattr(source.direction, "value", None) == "export":
             continue
         if _usable_entity(source.kind) is not None:
             return str(source.ref)

@@ -21,8 +21,8 @@ list naming anything outside what this release may write, whatever built it.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import datetime, time
 from typing import Any
 
@@ -61,7 +61,6 @@ from .alphaess_device import (
     dispatch_refusal,
 )
 from .const import (
-    ALPHAESS_EXTENDED_DISPATCH_AVAILABLE,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
     CONF_SCHEDULE_DISCHARGE_START,
@@ -76,6 +75,18 @@ from .const import (
     MARKER_ON,
     MARKER_UNAVAILABLE,
     MAX_CONTROL_EVENTS_REPORTED,
+)
+from .discharge_cutoff_read import read_discharge_cutoff_percent  # noqa: F401
+from .ems.execution.actuator import (
+    Capabilities,
+    Command,
+    WriteResult,
+    run_actuation,
+)
+from .ems.execution.permission import (
+    Permission,
+    PermissionSafety,
+    decide_permission,
 )
 from .ems.execution.schedule_window import schedule_window_active
 from .execution import instant_of
@@ -659,8 +670,6 @@ def extended_dispatch_gate(
     Pure and fail closed: unknown or unreadable means refuse. A refusal keeps
     today's mode-2-only behaviour; this function writes nothing.
     """
-    if not ALPHAESS_EXTENDED_DISPATCH_AVAILABLE:
-        return GateResult(False, "release_flag_off")
     if not allowlist:
         return GateResult(False, "allowlist_empty")
     if snapshot is None:
@@ -793,3 +802,163 @@ async def async_execute(
         sent += 1
     _LOGGER.debug("Control command sent as %d steps", sent)
     return sent
+
+
+@dataclass(frozen=True)
+class PvCurtailIntent:
+    """Cap PV production at ``limit_w`` watts."""
+
+    limit_w: float
+
+
+def pv_curtail_permission(
+    mode: str,
+    permit_pv_curtail: bool,
+    owner: str,
+    safety: PermissionSafety,
+    gate: GateResult,
+) -> Permission:
+    """May the PV limit be written now?
+
+    Same precedence as every other write (mode, permit, owner, safety), with the
+    extended-dispatch gate as the capability: a closed gate is
+    ``capability_not_available``. Curtailing stops PV from charging the battery,
+    so below the effective reserve floor it is refused as well.
+    """
+    return decide_permission(
+        mode,
+        permit_pv_curtail,
+        replace(safety, capability_available=gate.open),
+        owner,
+    )
+
+
+class PvCurtailActuator:
+    """``DeviceActuator`` for the PV production limit (curtail).
+
+    Pure of Home Assistant: the caller supplies how to read and write the limit
+    in watts. The limit before the first curtail write is remembered and put back
+    by :meth:`restore`, which is also the fallback after a failed verify.
+    """
+
+    def __init__(
+        self,
+        read_limit: Callable[[], float | None],
+        write_limit: Callable[[float], None],
+        min_w: float = 0.0,
+        max_w: float | None = None,
+    ) -> None:
+        self._read = read_limit
+        self._write = write_limit
+        self._caps = Capabilities(min_w, max_w)
+        self._previous: float | None = None
+
+    def capabilities(self) -> Capabilities:
+        return self._caps
+
+    def read_state(self) -> float | None:
+        return self._read()
+
+    def plan_commands(self, intent: PvCurtailIntent) -> Sequence[Command]:
+        return [Command("pv_limit_w", float(intent.limit_w))]
+
+    def apply(self, commands: Sequence[Command]) -> None:
+        if self._previous is None:
+            self._previous = self._read()
+        for command in commands:
+            self._write(command.value)
+
+    def verify(self, commands: Sequence[Command], state: float | None) -> list[float]:
+        # An unreadable limit cannot confirm anything: fail the read-back.
+        return [] if state is None else [state for _ in commands]
+
+    def restore(self) -> None:
+        """Put the limit back to what it was before curtailing (no-op if none)."""
+        if self._previous is None:
+            return
+        self._write(self._previous)
+        self._previous = None
+
+    def fallback(self) -> None:
+        self.restore()
+
+
+def battery_permission(
+    mode: str,
+    permit_battery: bool,
+    owner: str,
+    safety: PermissionSafety,
+) -> Permission:
+    """May the battery be written now? Mode, permit, owner, safety in that order.
+
+    ``safety.reserve_floor_kwh`` is the effective floor (the raised one wins).
+    ``trial`` and ``off`` never allow a write; a foreign or manual owner never
+    does either.
+    """
+    return decide_permission(mode, permit_battery, safety, owner)
+
+
+class AlphaEssActuator:
+    """``DeviceActuator`` around the existing AlphaESS write path.
+
+    Pure of Home Assistant: ``send`` hands the planned steps to
+    :func:`async_execute` (the single service call site, which keeps both
+    refusals: the capability subset and :func:`dispatch_refusal`), and ``read``
+    returns the observed value per entity id. Nothing here widens what may be
+    written: ``charge`` and an admitted ``net_export`` discharge only.
+    """
+
+    def __init__(
+        self,
+        steps: Sequence[CommandStep],
+        send: Callable[[tuple[CommandStep, ...]], None],
+        read: Callable[[], dict[str, float] | None],
+        reset: Callable[[], None] | None = None,
+    ) -> None:
+        self._steps = tuple(steps)
+        self._send = send
+        self._read = read
+        self._reset = reset
+
+    def capabilities(self) -> Capabilities:
+        # The hard limits live in the refusal checks of async_execute.
+        return Capabilities()
+
+    def read_state(self) -> dict[str, float] | None:
+        return self._read()
+
+    def plan_commands(self, intent: Any) -> Sequence[Command]:
+        return [
+            Command(step.entity_id, float(step.value))
+            for step in self._steps
+            if step.value is not None
+        ]
+
+    def apply(self, commands: Sequence[Command]) -> None:
+        self._send(self._steps)
+
+    def verify(
+        self, commands: Sequence[Command], state: dict[str, float] | None
+    ) -> list[float]:
+        # An unreadable or incomplete read-back cannot confirm anything.
+        if state is None or any(c.target not in state for c in commands):
+            return []
+        return [state[c.target] for c in commands]
+
+    def fallback(self) -> None:
+        """Reset, only when the caller proved ownership and supplied ``reset``."""
+        if self._reset is not None:
+            self._reset()
+
+
+def actuate_battery(
+    actuator: AlphaEssActuator,
+    permission: Permission,
+    report: Callable[[WriteResult], None],
+    *,
+    clock: Callable[[float], Any],
+) -> WriteResult:
+    """Run one battery actuation and report its ``WriteResult`` to the ledger."""
+    result = run_actuation(actuator, None, permission, clock=clock)
+    report(result)
+    return result

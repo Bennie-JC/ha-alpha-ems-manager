@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -69,4 +70,46 @@ def test_help_exits_zero_and_shows_only_the_help_flag() -> None:
     )
     assert res.returncode == 0
     flags = {w.rstrip(",") for w in res.stdout.split() if w.startswith("-")}
-    assert flags <= {"-h", "--help"}
+    assert flags <= {"-h", "--help", "--restart-result"}
+
+
+def _write(tmp_path: Path, data: object) -> Path:
+    path = tmp_path / "result.json"
+    path.write_text(data if isinstance(data, str) else json.dumps(data))
+    return path
+
+
+_GOOD = {"scenario": "restart", "checks": [{"name": "a", "ok": True}], "ok": True}
+
+
+def test_restart_result_passes_on_a_passing_file(tmp_path, capsys) -> None:
+    path = _write(tmp_path, _GOOD)
+    assert ph.run_parts([["tests/ems"]], lambda _c: 0, ["pytest"], path) == 0
+    out = capsys.readouterr().out
+    assert "pass: restart cycle" in out
+    assert out.strip().endswith("programme health: pass")
+
+
+def test_restart_result_fails_on_bad_files(tmp_path, capsys) -> None:
+    bad = [
+        {**_GOOD, "ok": False},
+        {**_GOOD, "checks": [{"name": "a", "ok": False}]},
+        {**_GOOD, "checks": []},
+        {"scenario": "restart", "ok": True},
+        [1],
+        "not json{",
+    ]
+    for data in bad:
+        assert ph.run_parts([], lambda _c: 0, [], _write(tmp_path, data)) == 1
+        assert "fail: restart cycle" in capsys.readouterr().out
+    assert ph.run_parts([], lambda _c: 0, [], tmp_path / "missing.json") == 1
+
+
+def test_without_the_option_no_restart_part_is_printed(capsys) -> None:
+    assert ph.run_parts([["tests/ems"]], lambda _c: 0, ["pytest"]) == 0
+    assert "restart cycle" not in capsys.readouterr().out
+
+
+def test_a_failing_restart_result_fails_even_when_tests_pass(tmp_path) -> None:
+    path = _write(tmp_path, {**_GOOD, "ok": False})
+    assert ph.run_parts([["tests/ems"]], lambda _c: 0, ["pytest"], path) == 1

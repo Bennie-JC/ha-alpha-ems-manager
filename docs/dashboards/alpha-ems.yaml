@@ -35,7 +35,22 @@ views:
         -%}
 
         {% if b is number %}**Benefit (estimate):** {{ ''%.2f'' | format(b) }} EUR{%
-        endif %}'
+        endif %}
+
+
+        **Recovery mode:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''recovery_mode'') | default(''-'', true) }}
+
+
+        **Reserve level:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''reserve_level'') | default(''-'', true) }}
+
+
+        **Level source:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''level_source'') | default(''-'', true) }}
+
+
+        **Decision reason:** {{ states(''sensor.alpha_ems_decision_reason'') }}'
   - type: grid
     cards:
     - type: markdown
@@ -106,7 +121,7 @@ views:
   - type: grid
     cards:
     - type: history-graph
-      title: Power flows
+      title: 'Measured: power flows'
       hours_to_show: 24
       entities:
       - sensor.alpha_ems_house_load_power
@@ -117,9 +132,31 @@ views:
     cards:
     - type: gauge
       entity: sensor.alpha_ems_battery_soc
-      name: Battery
+      name: 'Measured: battery charge'
       min: 0
       max: 100
+  - type: grid
+    cards:
+    - type: conditional
+      conditions:
+      - condition: state
+        entity: sensor.alpha_ems_grid_power
+        state: unknown
+      card:
+        type: markdown
+        content: '**No data:** the source for this part reports ''unknown'' or ''unavailable''.
+          There is nothing to show right now.'
+  - type: grid
+    cards:
+    - type: conditional
+      conditions:
+      - condition: state
+        entity: sensor.alpha_ems_grid_power
+        state: unavailable
+      card:
+        type: markdown
+        content: '**No data:** the source for this part reports ''unknown'' or ''unavailable''.
+          There is nothing to show right now.'
 - type: sections
   title: Expectations
   path: expectations
@@ -149,11 +186,38 @@ views:
   - type: grid
     cards:
     - type: history-graph
-      title: Solar production
+      title: 'Measured: solar production'
       hours_to_show: 24
       entities:
       - sensor.alpha_ems_solar_power
+  - type: grid
+    cards:
+    - type: entities
+      title: 'Forecast: solar production'
+      entities:
       - sensor.alpha_ems_expected_pv
+  - type: grid
+    cards:
+    - type: conditional
+      conditions:
+      - condition: state
+        entity: sensor.alpha_ems_solar_power
+        state: unknown
+      card:
+        type: markdown
+        content: '**No data:** the source for this part reports ''unknown'' or ''unavailable''.
+          There is nothing to show right now.'
+  - type: grid
+    cards:
+    - type: conditional
+      conditions:
+      - condition: state
+        entity: sensor.alpha_ems_solar_power
+        state: unavailable
+      card:
+        type: markdown
+        content: '**No data:** the source for this part reports ''unknown'' or ''unavailable''.
+          There is nothing to show right now.'
 - type: sections
   title: Battery plan
   path: battery
@@ -162,7 +226,7 @@ views:
   - type: grid
     cards:
     - type: entities
-      title: Battery plan
+      title: 'Planned: battery plan'
       entities:
       - sensor.alpha_ems_next_planned_action
       - sensor.alpha_ems_economic_action
@@ -172,11 +236,39 @@ views:
   - type: grid
     cards:
     - type: history-graph
-      title: Battery state and plan
+      title: 'Measured: battery charge (SoC)'
       hours_to_show: 24
       entities:
       - sensor.alpha_ems_battery_soc
+  - type: grid
+    cards:
+    - type: history-graph
+      title: 'Planned: battery power'
+      hours_to_show: 24
+      entities:
       - sensor.alpha_ems_planned_battery_power
+  - type: grid
+    cards:
+    - type: conditional
+      conditions:
+      - condition: state
+        entity: sensor.alpha_ems_battery_soc
+        state: unknown
+      card:
+        type: markdown
+        content: '**No data:** the source for this part reports ''unknown'' or ''unavailable''.
+          There is nothing to show right now.'
+  - type: grid
+    cards:
+    - type: conditional
+      conditions:
+      - condition: state
+        entity: sensor.alpha_ems_battery_soc
+        state: unavailable
+      card:
+        type: markdown
+        content: '**No data:** the source for this part reports ''unknown'' or ''unavailable''.
+          There is nothing to show right now.'
 - type: sections
   title: EVs and charge plan
   path: ev
@@ -185,11 +277,33 @@ views:
   - type: grid
     cards:
     - type: entities
-      title: EV charge plan
+      title: 'Planned: EV charge plan'
       entities:
       - sensor.alpha_ems_ev_charge_plan
       - sensor.alpha_ems_ev_expected_soc_at_departure
       - sensor.alpha_ems_ev_decision_reason
+  - type: grid
+    cards:
+    - type: conditional
+      conditions:
+      - condition: state
+        entity: sensor.alpha_ems_ev_charge_plan
+        state: unknown
+      card:
+        type: markdown
+        content: '**No data:** the source for this part reports ''unknown'' or ''unavailable''.
+          There is nothing to show right now.'
+  - type: grid
+    cards:
+    - type: conditional
+      conditions:
+      - condition: state
+        entity: sensor.alpha_ems_ev_charge_plan
+        state: unavailable
+      card:
+        type: markdown
+        content: '**No data:** the source for this part reports ''unknown'' or ''unavailable''.
+          There is nothing to show right now.'
 - type: sections
   title: Buy and sell moments
   path: prices
@@ -242,6 +356,56 @@ views:
       stat_type: change
   - type: grid
     cards:
+    - type: markdown
+      title: Payback
+      content: '**Total:** {% if states(''sensor.alpha_ems_payback_total'') in [''unknown'',
+        ''unavailable'', ''none'', ''''] -%}{{ state_attr(''sensor.alpha_ems_payback_total'',
+        ''unavailable_reason_text'') | default(state_attr(''sensor.alpha_ems_payback_total'',
+        ''unavailable_reason''), true) | default(''Cannot be computed (no reason reported)'',
+        true) }}{%- else -%}{{ states(''sensor.alpha_ems_payback_total'') }} years{%-
+        endif %}
+
+
+        **Battery:** {% if states(''sensor.alpha_ems_payback_battery'') in [''unknown'',
+        ''unavailable'', ''none'', ''''] -%}{{ state_attr(''sensor.alpha_ems_payback_battery'',
+        ''unavailable_reason_text'') | default(state_attr(''sensor.alpha_ems_payback_battery'',
+        ''unavailable_reason''), true) | default(''Cannot be computed (no reason reported)'',
+        true) }}{%- else -%}{{ states(''sensor.alpha_ems_payback_battery'') }} years{%-
+        endif %}
+
+
+        **Boiler:** {% if states(''sensor.alpha_ems_payback_boiler'') in [''unknown'',
+        ''unavailable'', ''none'', ''''] -%}{{ state_attr(''sensor.alpha_ems_payback_boiler'',
+        ''unavailable_reason_text'') | default(state_attr(''sensor.alpha_ems_payback_boiler'',
+        ''unavailable_reason''), true) | default(''Cannot be computed (no reason reported)'',
+        true) }}{%- else -%}{{ states(''sensor.alpha_ems_payback_boiler'') }} years{%-
+        endif %}
+
+
+        **Solar panels:** {% if states(''sensor.alpha_ems_payback_solar_panels'')
+        in [''unknown'', ''unavailable'', ''none'', ''''] -%}{{ state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''unavailable_reason_text'') | default(state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''unavailable_reason''), true) | default(''Cannot be computed (no reason reported)'',
+        true) }}{%- else -%}{{ states(''sensor.alpha_ems_payback_solar_panels'') }}
+        years{%- endif %}
+
+
+        **Heat pump:** {% if states(''sensor.alpha_ems_payback_heat_pump'') in [''unknown'',
+        ''unavailable'', ''none'', ''''] -%}{{ state_attr(''sensor.alpha_ems_payback_heat_pump'',
+        ''unavailable_reason_text'') | default(state_attr(''sensor.alpha_ems_payback_heat_pump'',
+        ''unavailable_reason''), true) | default(''Cannot be computed (no reason reported)'',
+        true) }}{%- else -%}{{ states(''sensor.alpha_ems_payback_heat_pump'') }} years{%-
+        endif %}'
+  - type: grid
+    cards:
+    - type: entities
+      title: Net return after wear and savings
+      entities:
+      - sensor.alpha_ems_net_return_after_wear
+      - sensor.alpha_ems_savings_versus_no_battery
+      - sensor.alpha_ems_savings_versus_self_consumption
+  - type: grid
+    cards:
     - type: entities
       title: Battery return and wear
       entities:
@@ -255,10 +419,93 @@ views:
   sections:
   - type: grid
     cards:
+    - type: markdown
+      title: Reserve floor and rule
+      content: '{% set lvl = state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''reserve_level'') -%}
+
+        {% if lvl is none or lvl == '''' -%}
+
+        **No reserve floor reported:** the decision has not passed on a reserve level
+        yet. There is nothing to show now.
+
+        {%- else -%}
+
+        **Reserve level:** {{ lvl }}
+
+
+        **Rule that set the level:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''level_source'') | default(''-'', true) }}
+
+        {%- endif %}'
+  - type: grid
+    cards:
+    - type: markdown
+      title: Recovery and reserve
+      content: '**Recovery mode:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''recovery_mode'') | default(''-'', true) }}
+
+
+        **Reserve level:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''reserve_level'') | default(''-'', true) }}
+
+
+        **Level source:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''level_source'') | default(''-'', true) }}
+
+
+        {% if states(''sensor.alpha_ems_emergency_reserve'') in [''unknown'', ''unavailable'',
+        ''none'', ''''] -%}
+
+        **Emergency reserve off:** no reserve is held back.
+
+        {%- elif state_attr(''sensor.alpha_ems_decision_explanation'', ''reserve_level'')
+        in [''normal'', ''winter'', none, ''''] -%}
+
+        **Emergency reserve on, not raised:** the reserve is armed but not raised
+        right now.
+
+        {%- else -%}
+
+        **Emergency reserve raised:** the level shown is the higher reserve floor
+        and the source names the reserve.
+
+        {%- endif %}'
+  - type: grid
+    cards:
     - type: entities
       title: Emergency reserve
       entities:
-      - sensor.alpha_ems_dynamic_battery_reserve
+      - sensor.alpha_ems_emergency_reserve
+      - sensor.alpha_ems_emergency_reserve_energy
+      - sensor.alpha_ems_emergency_reserve_reason
+  - type: grid
+    cards:
+    - type: markdown
+      title: Emergency reserve status
+      content: '**Level:** {{ state_attr(''sensor.alpha_ems_emergency_reserve_reason'',
+        ''level'') | default(''-'', true) }}
+
+
+        **Reason:** {{ state_attr(''sensor.alpha_ems_emergency_reserve_reason'', ''reason_code'')
+        | default(''-'', true) }}
+
+
+        **Enforcement:** {{ state_attr(''sensor.alpha_ems_emergency_reserve_reason'',
+        ''enforcement_status'') | default(''-'', true) }}{% if state_attr(''sensor.alpha_ems_emergency_reserve_reason'',
+        ''enforcement_block_reason'') %} ({{ state_attr(''sensor.alpha_ems_emergency_reserve_reason'',
+        ''enforcement_block_reason'') }}){% endif %}
+
+
+        **Dispatch mode:** {{ state_attr(''sensor.alpha_ems_emergency_reserve_reason'',
+        ''dispatch_mode'') | default(''-'', true) }}
+
+
+        {% set due = state_attr(''sensor.alpha_ems_emergency_reserve_reason'', ''floor_hold_next_renewal'')
+        -%}
+
+        **Next floor hold renewal:** {% if due %}{{ as_timestamp(due) | timestamp_custom(''%H:%M'')
+        }}{% else %}no floor hold active{% endif %}'
   - type: grid
     cards:
     - type: entities
@@ -269,6 +516,38 @@ views:
       - sensor.alpha_ems_outage_autonomy
       - sensor.alpha_ems_outage_savings
       - sensor.alpha_ems_outage_status
+- type: sections
+  title: Devices by area
+  path: devices
+  icon: mdi:devices
+  sections:
+  - type: grid
+    cards:
+    - type: markdown
+      content: '## Living room'
+    - type: entities
+      title: Tumble dryer
+      entities:
+      - type: section
+        label: Dryer
+      - sensor.tumble_dryer_power
+    - type: entities
+      title: Washing machine
+      entities:
+      - type: section
+        label: Washing machine
+      - sensor.washing_machine_power
+      - sensor.washing_machine_energy
+  - type: grid
+    cards:
+    - type: markdown
+      content: '## No area'
+    - type: entities
+      title: Water heater
+      entities:
+      - type: section
+        label: Function unknown or uncertain
+      - sensor.water_heater_power
 - type: sections
   title: Learning and forecast quality
   path: learning

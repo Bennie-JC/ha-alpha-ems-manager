@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 import voluptuous as vol
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
@@ -31,6 +32,9 @@ async def test_the_control_page_offers_the_option_default_on(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     result = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "advanced_menu"}
+    )
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": "control"}
     )
@@ -101,3 +105,56 @@ async def test_setup_runs_the_dashboard_sync_with_the_option(
     sync.assert_awaited_once()
     assert sync.await_args.kwargs["enabled"] is False
     assert sync.await_args.args[1] == mock_config_entry.entry_id
+
+
+def _entry(**options: Any) -> MockConfigEntry:
+    return MockConfigEntry(domain=DOMAIN, data={}, options=options)
+
+
+def test_equipment_flags_default_false() -> None:
+    config = SourceConfig.from_entry(_entry())
+    assert not config.has_boiler
+    assert not config.has_heating_cooling
+    assert not config.has_outage_management
+
+
+@pytest.mark.parametrize(
+    "key", ["boiler_planning_enabled", "boiler_forecast_enabled", "boiler_device"]
+)
+def test_has_boiler_from_each_source(key: str) -> None:
+    value: Any = "water_heater.boiler" if key == "boiler_device" else True
+    assert SourceConfig.from_entry(_entry(**{key: value})).has_boiler is True
+    assert SourceConfig.from_entry(_entry(**{key: False})).has_boiler is False
+
+
+@pytest.mark.parametrize("key", ["airco_planning_enabled", "airco_device"])
+def test_has_heating_cooling_from_each_source(key: str) -> None:
+    value: Any = "climate.airco" if key == "airco_device" else True
+    config = SourceConfig.from_entry(_entry(**{key: value}))
+    assert config.has_heating_cooling is True
+    assert config.has_boiler is False
+    assert SourceConfig.from_entry(_entry(**{key: False})).has_heating_cooling is False
+
+
+def test_has_outage_management_from_reserve_or_detection_source() -> None:
+    reserve = SourceConfig.from_entry(_entry(emergency_reserve_enabled=True))
+    assert reserve.has_outage_management is True
+    mode = SourceConfig.from_entry(
+        _entry(outage_detect_inverter_work_mode="select.inverter_mode")
+    )
+    assert mode.has_outage_management is True
+    assert (
+        SourceConfig.from_entry(
+            _entry(emergency_reserve_enabled=False)
+        ).has_outage_management
+        is False
+    )
+
+
+def test_outage_detection_source_in_entry_data_counts() -> None:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"outage_detect_inverter_work_mode": "select.inverter_mode"},
+        options={},
+    )
+    assert SourceConfig.from_entry(entry).has_outage_management is True

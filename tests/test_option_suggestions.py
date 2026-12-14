@@ -106,10 +106,33 @@ def test_only_auto_accepted_values_are_suggested() -> None:
     }
 
 
-def test_several_batteries_are_summed_only_when_all_report() -> None:
+def test_zero_systems_give_nothing() -> None:
+    assert suggest_battery_options(_profile(), {}, {}) == {}
+
+
+def test_one_system_is_suggested_from_that_system() -> None:
+    battery = BatteryInfo(ref="b1", capacity_kwh_net=_d(5.0), soc_entity=_d("sensor.a"))
+    assert suggest_battery_options(_profile(battery), {}, {}) == {
+        CONF_BATTERY_CAPACITY_KWH: 5.0
+    }
+
+
+def test_two_systems_are_never_summed() -> None:
     second = BatteryInfo(ref="b2", capacity_kwh_net=_d(5.0))
-    assert suggest_battery_options(_profile(FULL, second), {}, {}) == {
-        CONF_BATTERY_CAPACITY_KWH: 15.0
+    assert suggest_battery_options(_profile(FULL, second), {}, {}) == {}
+
+
+def test_unconfirmed_system_does_not_count_as_accepted() -> None:
+    unsure = BatteryInfo(
+        ref="b2",
+        capacity_kwh_net=_d(5.0),
+        soc_entity=_d("sensor.b", Confidence.UNCERTAIN, needs_confirmation=True),
+    )
+    assert suggest_battery_options(_profile(unsure), {}, {}) == {}
+    assert suggest_battery_options(_profile(FULL, unsure), {}, {}) == {
+        CONF_BATTERY_CAPACITY_KWH: 10.0,
+        CONF_BATTERY_MAX_CHARGE_KW: 5.0,
+        CONF_BATTERY_MAX_DISCHARGE_KW: 4.0,
     }
 
 
@@ -443,21 +466,21 @@ def _drop_grid_keys(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     )
 
 
-async def test_grid_form_suggests_and_writes_nothing(
+async def test_advanced_meters_form_suggests_and_writes_nothing(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     entry = setup_integration
     _drop_grid_keys(hass, entry)
     before = dict(entry.options)
     with patch(CLASSIFY, return_value=_grid_profile()):
-        result = await open_options(hass, entry.entry_id, "grid")
+        result = await open_options(hass, entry.entry_id, "advanced")
     fields = _fields(result)
     assert fields[CONF_GRID_EXPORT_ENERGY_ENTITY] == EXPORT_E
     assert fields[CONF_DAILY_HOUSE_LOAD_ENTITY] == DAILY_E
     assert dict(entry.options) == before
 
 
-async def test_grid_form_stored_none_and_value_are_not_overridden(
+async def test_advanced_meters_form_stored_none_and_value_are_not_overridden(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     entry = setup_integration
@@ -471,18 +494,18 @@ async def test_grid_form_stored_none_and_value_are_not_overridden(
         },
     )
     with patch(CLASSIFY, return_value=_grid_profile()):
-        result = await open_options(hass, entry.entry_id, "grid")
+        result = await open_options(hass, entry.entry_id, "advanced")
     fields = _fields(result)
     assert fields[CONF_GRID_EXPORT_ENERGY_ENTITY] is None
     assert fields[CONF_DAILY_HOUSE_LOAD_ENTITY] == "sensor.mine"
 
 
-async def test_grid_form_survives_a_discovery_failure(
+async def test_advanced_meters_form_survives_a_discovery_failure(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     _drop_grid_keys(hass, setup_integration)
     with patch(CLASSIFY, side_effect=RuntimeError("boom")):
-        result = await open_options(hass, setup_integration.entry_id, "grid")
+        result = await open_options(hass, setup_integration.entry_id, "advanced")
     assert result["type"] is FlowResultType.FORM
     assert _fields(result)[CONF_GRID_EXPORT_ENERGY_ENTITY] is None
 
@@ -639,6 +662,7 @@ from custom_components.alpha_ems_manager.option_suggestions import (  # noqa: E4
     SUGGEST_AIRCO_POWER,
     SUGGEST_BOILER_ENTITY,
     SUGGEST_BOILER_POWER,
+    suggest_ev_fallback_options,
     suggest_ev_read_options,
     suggest_price_source,
     suggest_thermal_sources,
@@ -674,6 +698,13 @@ def test_price_source_without_future_prices_or_low_confidence_is_skipped() -> No
     assert suggest_price_source(replace(profile, price_sources=(low,))) is None
 
 
+def test_export_tariff_is_never_the_suggested_market_price() -> None:
+    profile = _synthetic()
+    source = profile.price_sources[0]
+    export = replace(source, direction=replace(source.kind, value="export"))
+    assert suggest_price_source(replace(profile, price_sources=(export,))) is None
+
+
 def test_ev_soc_plug_and_charger_power_are_suggested_read_only() -> None:
     assert suggest_ev_read_options(_synthetic(), {}, {}) == {
         CONF_EV_SOC_ENTITY: "sensor.test_car_soc",
@@ -687,6 +718,53 @@ def test_stored_ev_values_and_explicit_none_are_never_suggested() -> None:
         _synthetic(), {CONF_EV_SOC_ENTITY: None}, {CONF_EV_POWER_ENTITY: "sensor.x"}
     )
     assert got == {CONF_EV_STATE_ENTITY: "binary_sensor.test_car_plug"}
+
+
+def _state(entity_id, unit="W", dc="power"):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        entity_id=entity_id,
+        attributes={"unit_of_measurement": unit, "device_class": dc},
+    )
+
+
+def test_ev_fallback_fills_only_keys_discovery_left_empty() -> None:
+    states = [_state("sensor.aaa_car_charging_power")]
+    assert (
+        suggest_ev_fallback_options(
+            _synthetic(), states, None, {}, {}, {CONF_EV_POWER_ENTITY: "sensor.x"}
+        )
+        == {}
+    )
+    assert suggest_ev_fallback_options(None, states, None, {}, {}, {}) == {
+        CONF_EV_POWER_ENTITY: "sensor.aaa_car_charging_power"
+    }
+    assert (
+        suggest_ev_fallback_options(
+            None, states, None, {CONF_EV_POWER_ENTITY: None}, {}, {}
+        )
+        == {}
+    )
+
+
+def test_ev_fallback_never_offers_own_or_home_battery_entities(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager.ems.discovery.own import (
+        build_own_context,
+    )
+
+    own = build_own_context(["abc"])
+    states = [_state("sensor.alpha_ems_ev_power")]
+    assert suggest_ev_fallback_options(None, states, own, {}, {}, {}) == {}
+    battery = {"battery": "sensor.house_battery_ev_power"}
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.option_suggestions."
+        "detected_source_entities",
+        lambda _profile: battery,
+    )
+    clash = [_state("sensor.house_battery_ev_power")]
+    assert suggest_ev_fallback_options(_synthetic(), clash, None, {}, {}, {}) == {}
+    assert suggest_ev_fallback_options(None, clash, None, {}, {}, {}) == {}
 
 
 def test_boiler_and_airco_are_suggested_at_reliable_confidence() -> None:

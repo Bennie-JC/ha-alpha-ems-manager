@@ -45,16 +45,8 @@ async def test_diagnostics_report_every_documented_section(
         "forecast_history",
         "battery_plan",
         "battery_efficiency",
+        "battery_capacity",
         "emergency_reserve_normal",
-        # Phase 7. How much stored energy the forecast says must remain
-        # available, and the counterfactuals it is bracketed by. Nothing
-        # enforces it, and the calculation reads none of the provenance beside
-        # it.
-        "reserve",
-        # Phase 8. The least-cost way through the known horizon: what the
-        # optimizer wants, what implemented actuators could achieve, and why
-        # nothing is sent. Nothing here is executed.
-        "economic_plan",
         "insight",
         # Neutral contract comparison report (aggregates, component status,
         # disclaimers); empty with a reason while no quarter flows are offered.
@@ -85,6 +77,8 @@ async def test_diagnostics_report_every_documented_section(
         "steering",
         # Installation health checks: status, counts and failing check ids.
         "health",
+        # Where wear, minimum trade gain and grid margin came from (#1712).
+        "parameter_provenance",
     }
 
 
@@ -824,12 +818,17 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     )
 
     off = await async_get_config_entry_diagnostics(hass, setup_integration)
-    assert off["emergency_reserve"] == {"enabled": False}
+    assert off["emergency_reserve"] == {
+        "enabled": False,
+        "next_change_status": "reserve_unavailable",
+        "next_change_status_reason": "reserve_disabled",
+        "next_change_horizon_end": None,
+        "enforcement": {"status": "ok", "block_reason": None, "attempts": 0},
+    }
 
     now = dt_util.utcnow()
     setup_integration.runtime_data.emergency_reserve = ReserveDecision(
         enabled=True,
-        has_backup=True,
         risk=RiskAssessment(
             level=RiskLevel.ANNOUNCED,
             reason_code="planned_interruption",
@@ -845,6 +844,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
         backup_hours=5.5,
         next_change_at=now + timedelta(hours=4),
         next_change_frac=0.3,
+        horizon_end=now + timedelta(hours=24),
         cost_eur=0.42,
         sources=(
             SourceReport(
@@ -861,8 +861,29 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert section["percent"] == 100.0 and section["kwh"] == 10.0
     assert section["backup_hours"] == 5.5 and section["cost_eur"] == 0.42
     assert section["next_change_percent"] == 30.0
+    assert section["next_change_status"] == "scheduled"
+    assert section["next_change_status_reason"] is None
+    assert section["next_change_horizon_end"] == (now + timedelta(hours=24)).isoformat()
     assert section["sources"][0]["source"] == "calendar"
     assert section["sources"][0]["status"] == "ok"
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.enforcement_status import (  # noqa: E501
+        ReserveEnforcementStatus,
+    )
+
+    assert section["enforcement"] == {
+        "status": "ok",
+        "block_reason": None,
+        "attempts": 0,
+    }
+    setup_integration.runtime_data.reserve_enforcement = ReserveEnforcementStatus(
+        "failed", "readback_mismatch", 3
+    )
+    failed = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert failed["emergency_reserve"]["enforcement"] == {
+        "status": "failed",
+        "block_reason": "readback_mismatch",
+        "attempts": 3,
+    }
     from types import SimpleNamespace
 
     from custom_components.alpha_ems_manager import diagnostics as diagnostics_module
@@ -872,7 +893,6 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     coordinator.data = {
         **(coordinator.data or {}),
         "battery_plan": SimpleNamespace(
-            reserve_projection=None,
             target_day=None,
             reserve=BatteryReserve(
                 configured_min_soc_percent=12.0,
@@ -891,6 +911,16 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert wired["protection_floor_percent"] == 12.0
     assert wired["write_floor_percent"] == 37.0
     assert wired["reserve_source"] == "last_good"
+    assert wired["floor_source"] == "default"
+    assert wired["floor_confirmed"] is False
+    hass.states.async_set(
+        "number.alphaess_discharge_cutoff_soc", "10", {"unit_of_measurement": "%"}
+    )
+    read = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "emergency_reserve"
+    ]
+    assert read["floor_source"] == "inverter_register"
+    assert read["floor_confirmed"] is True
 
 
 async def test_the_control_block_reports_the_extended_dispatch_gate(
@@ -902,14 +932,14 @@ async def test_the_control_block_reports_the_extended_dispatch_gate(
 
     assert control["extended_dispatch_gate"] == {
         "open": False,
-        "reason": "release_flag_off",
+        "reason": "allowlist_empty",
     }
 
 
 async def test_the_gate_report_names_the_refusal_when_the_allowlist_is_set(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    """A configured allowlist still refuses while the release flag is off."""
+    """A configured allowlist still refuses when no snapshot can be read."""
     coordinator = setup_integration.runtime_data
     coordinator.config = replace(
         coordinator.config, alphaess_extended_allowlist="G3-T10|1.2.3"
@@ -917,7 +947,7 @@ async def test_the_gate_report_names_the_refusal_when_the_allowlist_is_set(
 
     report = coordinator._extended_dispatch_gate_report(None)
 
-    assert report == {"open": False, "reason": "release_flag_off"}
+    assert report == {"open": False, "reason": "snapshot_unavailable"}
 
 
 async def test_installation_profile_is_set_by_setup_and_has_no_entity_ids(
@@ -972,5 +1002,182 @@ async def test_installation_profile_is_the_redacted_export(
 
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
 
-    assert payload["installation_profile"] == redacted_profile(profile)
+    assert payload["installation_profile"] == redacted_profile(
+        profile, with_evidence=True
+    )
     assert "sensor.test_grid" not in repr(payload["installation_profile"])
+
+
+async def test_diagnostics_do_not_leak_registry_names(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Area, device and entity names of the snapshot never reach diagnostics."""
+    import json
+
+    from custom_components.alpha_ems_manager.ems.discovery import (
+        AreaSnap,
+        DeviceSnap,
+        EntitySnap,
+        RegistrySnapshot,
+    )
+    from custom_components.alpha_ems_manager.ems.discovery.classify import (
+        run_classifiers,
+    )
+
+    names = ("Zorbulon Area", "Quuxfrob Gadget", "Wibblesnarf Entity")
+    snapshot = RegistrySnapshot(
+        devices=(
+            DeviceSnap(
+                device_id="dev1",
+                name="Quuxfrob Raw",
+                name_by_user=names[1],
+                area_id="zorb",
+            ),
+        ),
+        entities=(
+            EntitySnap(
+                entity_id="sensor.wibble_power",
+                platform="acme",
+                device_id="dev1",
+                device_class="power",
+                unit="W",
+                area_id="zorb",
+                name=names[2],
+            ),
+        ),
+        areas=(AreaSnap(area_id="zorb", name=names[0]),),
+    )
+    setup_integration.runtime_data.installation_profile = run_classifiers(snapshot)
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    dumped = json.dumps(payload, default=str)
+    for name in names:
+        assert name not in dumped
+    assert "Quuxfrob" not in dumped
+
+
+async def test_parameter_provenance_reports_defaults_and_overrides(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The block carries value, unit and source, and matches what the planner reads."""
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "parameter_provenance"
+    ]
+    assert block["wear"]["value"] == 0.005
+    assert block["wear"]["unit"] == "EUR/kWh throughput"
+    assert block["minimum_trade_gain"]["value"] == 0.10
+    assert block["minimum_trade_gain"]["unit"] == "EUR/run"
+    assert block["grid_charge_margin"]["value"] == 0.0
+    assert block["grid_charge_margin"]["unit"] == "EUR/kWh grid"
+    assert {b["source"] for b in block.values()} == {"default_unconfirmed"}
+
+    # Stored values are overrides, and the planner's config reads the same numbers.
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "battery_throughput_cost_eur_per_kwh": 0.0,
+            "minimum_trade_gain_eur": 0.25,
+            "grid_charge_margin_eur_per_kwh": 0.02,
+        },
+    )
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "parameter_provenance"
+    ]
+    assert {b["source"] for b in block.values()} == {"override"}
+    config = SourceConfig.from_entry(setup_integration)
+    assert block["wear"]["value"] == config.battery_throughput_cost_eur_per_kwh == 0.0
+    assert block["minimum_trade_gain"]["value"] == config.minimum_trade_gain_eur
+    assert block["grid_charge_margin"]["value"] == (
+        config.grid_charge_margin_eur_per_kwh
+    )
+    assert config.minimum_trade_gain_eur == 0.25
+
+
+async def test_installation_profile_evidence_shape_is_pinned(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Per role: origin, source kind, score and whether the wizard asks."""
+    import re
+
+    from custom_components.alpha_ems_manager.ems.discovery import (
+        BatteryInfo,
+        Confidence,
+        GridMeterInfo,
+        InstallationProfile,
+        Source,
+        discovered,
+    )
+
+    profile = InstallationProfile(
+        grid_meter=GridMeterInfo(
+            ref="sensor.test_grid",
+            power_entity=discovered(
+                "sensor.test_grid",
+                Confidence.LIKELY,
+                Source("classifier.grid", "sensor.test_grid"),
+                safety_critical=True,
+            ),
+        ),
+        batteries=(
+            BatteryInfo(
+                ref="sensor.test_pack",
+                capacity_kwh_net=discovered(
+                    9.5, Confidence.LIKELY, Source("learned", "sensor.test_pack")
+                ),
+                round_trip_efficiency=discovered(
+                    0.9, Confidence.CERTAIN, Source("register", "sensor.test_pack")
+                ),
+            ),
+        ),
+    )
+    setup_integration.runtime_data.installation_profile = profile
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    evidence = payload["installation_profile"]["evidence"]
+    assert evidence == [
+        {
+            "section": "batteries",
+            "field": "capacity_kwh_net",
+            "origin": "learned",
+            "source_kind": "learned",
+            "source_ref": "entity_1",
+            "confidence": "likely",
+            "score": 0.7,
+            "safety_critical": False,
+            "asked_in_wizard": False,
+            "index": 0,
+        },
+        {
+            "section": "batteries",
+            "field": "round_trip_efficiency",
+            "origin": "found",
+            "source_kind": "register",
+            "source_ref": "entity_1",
+            "confidence": "certain",
+            "score": 1.0,
+            "safety_critical": False,
+            "asked_in_wizard": False,
+            "index": 0,
+        },
+        {
+            "section": "grid_meter",
+            "field": "power_entity",
+            "origin": "unconfirmed",
+            "source_kind": "classifier_grid",
+            "source_ref": "entity_2",
+            "confidence": "likely",
+            "score": 0.7,
+            "safety_critical": True,
+            "asked_in_wizard": True,
+            "index": 0,
+        },
+    ]
+    text = repr(evidence).replace("'", " ")
+    assert not re.search(r"\b[a-z_]+\.[a-z0-9_]+\b", text)
+    assert "unique_id" not in text
+    assert "sensor." not in text

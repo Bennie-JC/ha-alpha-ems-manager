@@ -26,9 +26,10 @@ from custom_components.alpha_ems_manager.const import (
     CONF_CONTROL_HORIZON_MINUTES,
     CONFIG_ENTRY_VERSION,
     CONTROL_HORIZON_MINUTES,
-    CONTROL_MODE_SHADOW,
+    CONTROL_MODE_TRIAL,
     DOMAIN,
 )
+from tests.phase3_decision import freeze_phase3_decision
 
 pytestmark = pytest.mark.usefixtures("control_surface")
 
@@ -75,11 +76,12 @@ async def test_migrate_002_a_stored_sixty_is_inert_at_the_control_intent(
     *Mutation: restore the reader and this asserts 20 against a published 60.*
     """
     entry = await entry_with(hass, config_data, {CONF_CONTROL_HORIZON_MINUTES: 60})
+    freeze_phase3_decision(entry.runtime_data)
 
     await hass.services.async_call(
         "select",
         "select_option",
-        {"entity_id": "select.alpha_ems_control_mode", "option": CONTROL_MODE_SHADOW},
+        {"entity_id": "select.alpha_ems_control_mode", "option": CONTROL_MODE_TRIAL},
         blocking=True,
     )
     await hass.async_block_till_done()
@@ -148,6 +150,9 @@ async def test_migrate_005_saving_control_options_leaves_the_stale_key_alone(
     )
 
     flow = await hass.config_entries.options.async_init(entry.entry_id)
+    flow = await hass.config_entries.options.async_configure(
+        flow["flow_id"], {"next_step_id": "advanced_menu"}
+    )
     flow = await hass.config_entries.options.async_configure(
         flow["flow_id"], {"next_step_id": "control"}
     )

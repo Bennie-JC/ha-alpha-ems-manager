@@ -18,13 +18,24 @@ from ..const import (
 )
 from ..economic_snapshot import execution_revision
 from ..ems.emergency_reserve.runtime import emergency_enabled
+from ..ems.planner.fallback import RECOVERY_MAX_CYCLES
 from ..ems.planner.restart_marker import (
+    RECOVERY_STALE_FACTOR,
     build_marker,
+    build_plan_snapshot,
     marker_valid,
     options_hash,
+    plan_snapshot_valid,
+    recovery_record_valid,
 )
 from ..ems_restart_marker_store import RestartMarkerStore
-from ..ems_runner import SOURCE_LP, apply_strategy, lp_suspended_now
+from ..ems_runner import (
+    LP_STALE_MINUTES,
+    SOURCE_LP,
+    apply_strategy,
+    lp_suspended_now,
+    plan_snapshot_columns,
+)
 from .registry_notice import resolve_supplier
 
 _LOGGER = logging.getLogger(__name__)
@@ -52,6 +63,8 @@ async def _arm_restart(coord: Any, now: datetime) -> None:
         return
     coord._restart_armed = True
     valid = False
+    restored: tuple[Any, tuple[Any, Any, Any]] | None = None
+    recovery: tuple[datetime, int] | None = None
     try:
         from homeassistant.loader import async_get_integration
 
@@ -64,12 +77,54 @@ async def _arm_restart(coord: Any, now: datetime) -> None:
         valid = marker_valid(
             raw, now, release, opts, profile, timedelta(minutes=PLAN_CYCLE_MINUTES)
         )
+        if valid and plan_snapshot_valid(
+            raw, now, release, opts, profile, timedelta(minutes=LP_STALE_MINUTES)
+        ):
+            restored = (raw, (release, opts, profile))
+            coord._restart_plan_snapshot = dict(raw)
+        recovery = recovery_record_valid(
+            await store.async_load_recovery(),
+            now,
+            RECOVERY_STALE_FACTOR
+            * RECOVERY_MAX_CYCLES
+            * timedelta(minutes=PLAN_CYCLE_MINUTES),
+        )
+        coord._restart_recovery_saved = recovery
     except Exception:
         _LOGGER.debug("restart marker check failed; cold start", exc_info=True)
     try:
-        live.arm_restart(valid)
+        if recovery is None:
+            live.arm_restart(valid)
+        else:
+            live.arm_restart(valid, recovery)
     except Exception:
         _LOGGER.debug("arming the restart gate failed", exc_info=True)
+    if restored is not None:
+        try:
+            live.restore_plan(*restored)
+        except Exception:
+            _LOGGER.debug("restoring the stored plan failed", exc_info=True)
+
+
+def _plan_snapshot(
+    coord: Any, now: datetime, release: str, opts: str, profile: int | None
+) -> dict[str, Any] | None:
+    """A snapshot of the last fresh solve, once per solve quarter; else None."""
+    solve = coord.ems_live.fresh_solve()
+    if solve is None or solve[0].plan is None:
+        return None
+    outcome, solved_at = solve
+    quarter = solved_at.replace(
+        minute=solved_at.minute // 15 * 15, second=0, microsecond=0
+    )
+    if getattr(coord, "_restart_plan_saved_quarter", None) == quarter:
+        return None
+    steps = outcome.plan.steps
+    battery, grid = plan_snapshot_columns(outcome.plan, len(steps))
+    coord._restart_plan_saved_quarter = quarter
+    return build_plan_snapshot(
+        now, release, opts, profile, quarter, solved_at, battery, grid
+    )
 
 
 async def _save_marker(coord: Any, now: datetime) -> None:
@@ -83,10 +138,53 @@ async def _save_marker(coord: Any, now: datetime) -> None:
         return
     try:
         release, opts, profile = _marker_keys(coord)
-        await store.async_save_marker(build_marker(now, release, opts, profile))
+        marker = build_marker(now, release, opts, profile)
+        snapshot = _plan_snapshot(coord, now, release, opts, profile)
+        if snapshot is not None:
+            coord._restart_plan_snapshot = snapshot
+        kept = getattr(coord, "_restart_plan_snapshot", None)
+        if kept:
+            # One store, one document: the marker refresh keeps the plan.
+            await store.async_save_plan({**kept, **marker})
+        else:
+            await store.async_save_marker(marker)
         coord._restart_marker_saved_at = now
     except Exception:
         _LOGGER.debug("restart marker not written", exc_info=True)
+
+
+async def _save_recovery(coord: Any, now: datetime) -> None:
+    """Persist the recovery start and reload count; never raises.
+
+    Saved when a recovery opens or its reload count changes (at most once a
+    minute); cleared once the chain is back at ``lp_ok``.
+    """
+    store = getattr(coord, "_restart_marker_store", None)
+    if store is None:
+        return
+    try:
+        chain = coord.ems_live.chain
+        started = chain.recovery_started_at
+        saved = getattr(coord, "_restart_recovery_saved", None)
+        if started is None:
+            if saved is None:
+                return
+            await store.async_save_recovery(None)
+            coord._restart_recovery_saved = None
+            return
+        current = (started, int(chain.reloads))
+        if saved == current:
+            return
+        last = getattr(coord, "_restart_recovery_saved_at", None)
+        if last is not None and now - last < _MARKER_SAVE_EVERY:
+            return
+        await store.async_save_recovery(
+            {"started_at": started.isoformat(), "reloads": current[1]}
+        )
+        coord._restart_recovery_saved = current
+        coord._restart_recovery_saved_at = now
+    except Exception:
+        _LOGGER.debug("recovery record not written", exc_info=True)
 
 
 def _reserve_ready(coord: Any) -> bool:
@@ -149,9 +247,15 @@ async def live_targets(
             coord._sync_fallback_issues(steering)
             return targets
         await _arm_restart(coord, now)
+        try:
+            outcome = coord.ems_live.restored_outcome(
+                outcome, now, getattr(coord.ems_shadow, "measured_soc_kwh", None)
+            )
+        except Exception:
+            _LOGGER.debug("restored plan not offered", exc_info=True)
         previous = dict(coord._execution_revisions)
         previous.update({i.get("plan_id"): i for i in published_before})
-        floor = _write_floor_kwh(coord)
+        floor = _current_step_floor_kwh(coord)
         targets = coord.ems_live.select(
             steering,
             outcome,
@@ -170,6 +274,7 @@ async def live_targets(
             reserve_ready=_reserve_ready(coord),
         )
         await _save_marker(coord, now)
+        await _save_recovery(coord, now)
         try:
             coord.ems_shadow.plan_execution.command(
                 now, coord.ems_live.commanded_battery_kw
@@ -214,16 +319,31 @@ def sync_fallback_issues(coord: Any, steering: str) -> None:
         ir.async_delete_issue(coord.hass, DOMAIN, f"ems_fallback_{reason}")
 
 
+def _current_step_floor_kwh(coord: Any) -> float:
+    """Economic floor (kWh) of the current step from the snapshot's problem.
+
+    Falls back to the write floor when the snapshot carries none.
+    """
+    status = getattr(coord.ems_shadow, "recovery_status", None)
+    floor = status.get("floor_kwh") if isinstance(status, dict) else None
+    if isinstance(floor, (int, float)) and not isinstance(floor, bool):
+        return float(floor)
+    return _write_floor_kwh(coord)
+
+
 def _write_floor_kwh(coord: Any) -> float:
     """The current write floor in kWh: protection or reserve, whichever rules.
 
-    Falls back to the raw manual minimum when no battery plan exists yet.
+    Uses the rounded write floor (where the device really stops). Falls back to
+    the raw manual minimum when no battery plan exists yet.
     """
     plan = getattr(coord, "battery_plan", None)
     state = getattr(plan, "state", None)
     if plan is not None and state is not None:
         try:
-            return float(state.limits.energy_for_soc(plan.reserve.write_floor_percent))
+            return float(
+                state.limits.energy_for_soc(plan.reserve.rounded_write_floor_percent)
+            )
         except Exception:
             _LOGGER.debug("write floor unavailable; manual minimum", exc_info=True)
     return coord.config.battery_capacity_kwh * (

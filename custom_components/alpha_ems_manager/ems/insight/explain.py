@@ -47,6 +47,9 @@ class Explanation:
     reason_key: str
     params: tuple[tuple[str, float], ...]
     binding: tuple[str, ...]
+    #: Recovery mode (``normal``, ``elevated_risk``, ``outage_imminent``) of a
+    #: ``reserve_recovery_buy`` reason; ``None`` for every other reason.
+    mode: str | None = None
 
 
 def _action(s: StepPlan, eps_kwh: float) -> Action:
@@ -67,8 +70,13 @@ def explain_step(
     export_price: float,
     spread_eps: float = 0.005,
     eps_kwh: float = 1e-3,
+    recovery_mode: str | None = None,
 ) -> Explanation:
-    """Explain why ``result.steps[step]`` does what it does (first match wins)."""
+    """Explain why ``result.steps[step]`` does what it does (first match wins).
+
+    With ``recovery_mode`` set, the step is a recovery row: a grid charge is
+    ``reserve_recovery_buy`` carrying that mode, never ``charge_cheap_vs_future``.
+    """
     s = result.steps[step]
     action = _action(s, eps_kwh)
     lam = s.stored_energy_value_eur_kwh
@@ -88,6 +96,10 @@ def explain_step(
         # Label by charge source, not by net PV versus load: any grid-bought
         # energy (StepPlan.grid_charge_kwh) is the economic decision to
         # explain; otherwise the charge came from PV.
+        if s.grid_charge_kwh > eps_kwh and recovery_mode is not None:
+            return Explanation(
+                action, "reserve_recovery_buy", price, binding, recovery_mode
+            )
         if s.grid_charge_kwh > eps_kwh:
             return out("charge_cheap_vs_future", price)
         return out("charge_pv_surplus")

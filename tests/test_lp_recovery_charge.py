@@ -13,7 +13,11 @@ from custom_components.alpha_ems_manager.ems.assets.battery import (
 )
 from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
 from custom_components.alpha_ems_manager.ems.emergency_reserve import runtime as rt
-from custom_components.alpha_ems_manager.ems.optimizer import Problem, build_and_solve
+from custom_components.alpha_ems_manager.ems.optimizer import (
+    Problem,
+    build_and_solve,
+    solve_plan,
+)
 from custom_components.alpha_ems_manager.ems.optimizer.model import (
     recovery_shortfall_kwh,
 )
@@ -179,7 +183,6 @@ def _options(state: str) -> dict:
         return {}
     return {
         rt.CONF_EMERGENCY_RESERVE_ENABLED: True,
-        rt.CONF_EMERGENCY_HAS_BACKUP: True,
         rt.CONF_EMERGENCY_TARGET_NORMAL: _NORMAL[state],
     }
 
@@ -280,10 +283,9 @@ def test_with_floors_takes_the_max_per_step() -> None:
     assert out.fallback_problem.recovery_floor_frac == want[: N - 2]
 
 
-def _enabled_runtime(has_backup: bool) -> tuple[rt.EmergencyReserveRuntime, dict]:
+def _enabled_runtime() -> tuple[rt.EmergencyReserveRuntime, dict]:
     options = {
         rt.CONF_EMERGENCY_RESERVE_ENABLED: True,
-        rt.CONF_EMERGENCY_HAS_BACKUP: has_backup,
     }
     runtime = rt.EmergencyReserveRuntime()
 
@@ -302,17 +304,8 @@ def _run(runtime, options, inputs):
     return asyncio.run(runtime.async_prepare(object(), options, now, inputs))
 
 
-def test_failed_prepare_without_backup_still_recovers_to_min_soc() -> None:
-    runtime, options = _enabled_runtime(has_backup=False)
-    out = _run(runtime, options, _low_inputs())
-    want = (MIN_SOC - 0.1) * CAP
-    assert out.problem.recovery_floor_frac == (MIN_SOC,) * N
-    assert out.problem.recovery_grid_charge_kwh == pytest.approx(want)
-    assert out.fallback_problem.recovery_grid_charge_kwh == pytest.approx(want)
-
-
 def test_failed_degraded_fallback_still_recovers_to_min_soc() -> None:
-    runtime, options = _enabled_runtime(has_backup=True)
+    runtime, options = _enabled_runtime()
 
     def broken(*args, **kwargs):
         raise RuntimeError("degraded failed")
@@ -324,7 +317,7 @@ def test_failed_degraded_fallback_still_recovers_to_min_soc() -> None:
 
 
 def test_degraded_floors_set_the_per_step_max_recovery_floor() -> None:
-    runtime, options = _enabled_runtime(has_backup=True)
+    runtime, options = _enabled_runtime()
     options[rt.CONF_EMERGENCY_TARGET_NORMAL] = 0.4
     out = _run(runtime, options, _low_inputs())
     assert out.problem.recovery_floor_frac == (0.4,) * N
@@ -333,11 +326,231 @@ def test_degraded_floors_set_the_per_step_max_recovery_floor() -> None:
 
 
 def test_recovery_failure_on_an_error_exit_returns_the_inputs() -> None:
-    runtime, options = _enabled_runtime(has_backup=False)
+    runtime, options = _enabled_runtime()
 
     def broken(inputs):
         raise RuntimeError("recovery failed")
 
+    def degraded_broken(*args, **kwargs):
+        raise RuntimeError("degraded failed")
+
+    runtime._degraded = degraded_broken
     runtime._with_min_soc_recovery = broken
     inputs = _low_inputs()
     assert _run(runtime, options, inputs) is inputs
+
+
+# --- recovery window by mode -------------------------------------------------
+QN = 48
+Q_DIP = 20  # inside the bounded normal window (32 quarters)
+_BASE_PRICE = 0.30
+
+
+def _quarter_inputs(prices, mode) -> PlannerInputs:
+    base = _low_problem()
+    problem = replace(
+        base,
+        steps=QN,
+        step_h=0.25,
+        import_price=list(prices),
+        export_price=[0.0] * QN,
+        load_kwh=[0.0] * QN,
+        pv_kwh=[0.0] * QN,
+        recovery_mode=mode,
+    )
+    return replace(_inputs(problem), fallback_problem=replace(problem, steps=QN - 2))
+
+
+def _prices(dip_at=None, dip=0.05) -> list[float]:
+    prices = [_BASE_PRICE] * QN
+    if dip_at is not None:
+        prices[dip_at] = dip
+    return prices
+
+
+def _solve(state, prices, mode):
+    out = _prepare_state(state, _quarter_inputs(prices, mode))
+    sol = build_and_solve(out.problem)
+    assert sol.status == "Optimal"
+    return out.problem, sol
+
+
+def _t_reach(sol, floor_kwh) -> int:
+    return int(np.argmax(sol.soc_kwh >= floor_kwh - 1e-6))
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_normal_charges_the_cheapest_quarter_of_the_window(state) -> None:
+    _, sol = _solve(state, _prices(Q_DIP), "normal")
+    charge = np.asarray(sol.charge_ac_kwh)
+    assert charge[Q_DIP] > 1e-6
+    assert float(np.sum(charge[:Q_DIP])) <= 1e-6
+    assert sol.soc_kwh[Q_DIP] >= MIN_SOC * CAP - 1e-6
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_normal_dip_outside_the_window_is_not_waited_for(state) -> None:
+    p, sol = _solve(state, _prices(40), "normal")
+    charge = np.asarray(sol.charge_ac_kwh)
+    assert float(np.sum(charge[32:])) <= 1e-6
+    assert float(np.sum(charge)) >= p.recovery_grid_charge_kwh - 1e-6
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("mode", ["normal", "elevated_risk", None])
+def test_flat_prices_charge_at_once(state, mode) -> None:
+    _, sol = _solve(state, _prices(), mode)
+    charge = np.asarray(sol.charge_ac_kwh)
+    first = int(np.argmax(charge > 1e-6))
+    assert first == 0
+    ref = _solve(state, _prices(), None)[1]
+    assert np.allclose(charge, ref.charge_ac_kwh, atol=1e-6)
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_elevated_risk_does_not_wait_for_a_later_cheaper_quarter(state) -> None:
+    _, sol = _solve(state, _prices(Q_DIP), "elevated_risk")
+    charge = np.asarray(sol.charge_ac_kwh)
+    assert float(np.sum(charge[Q_DIP:])) <= 1e-6
+    ref = _solve(state, _prices(Q_DIP), None)[1]
+    assert np.allclose(charge, ref.charge_ac_kwh, atol=1e-6)
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("mode", ["normal", "elevated_risk", "outage_imminent"])
+def test_recovery_only_fills_the_shortfall_without_trading(state, mode) -> None:
+    p, sol = _solve(state, _prices(Q_DIP), mode)
+    assert float(np.sum(sol.discharge_ac_kwh)) <= 1e-6
+    assert float(np.sum(sol.export_kwh)) <= 1e-6
+    assert float(np.sum(sol.charge_ac_kwh)) <= p.recovery_grid_charge_kwh + 1e-6
+
+
+def test_default_mode_reproduces_the_unset_mode_solution() -> None:
+    ref = _solve("off", _prices(Q_DIP), None)[1]
+    sol = _solve("off", _prices(Q_DIP), None)[1]
+    assert np.allclose(sol.charge_ac_kwh, ref.charge_ac_kwh, atol=1e-9)
+
+
+def test_unknown_recovery_mode_is_rejected() -> None:
+    with pytest.raises(ValueError, match="recovery_mode"):
+        build_and_solve(_low_problem(recovery_mode="bogus"))
+
+
+# --- outage_imminent: maximum safe charge power, whatever the price (#1863) ---
+
+IQ = 0.25
+IN = 12
+IDLE_KWH = 0.25  # 1.0 kW house load per step
+
+
+def _imminent_problem(state, prices, max_import_kw, loads=(), **kw) -> Problem:
+    base = _low_problem()
+    battery = replace(
+        base.battery,
+        min_soc_frac=0.5,
+        bands=(EfficiencyBand(5.0, 1.0, 1.0),),
+    )
+    problem = replace(
+        base,
+        steps=IN,
+        step_h=IQ,
+        battery=battery,
+        soc0_kwh=0.0,
+        import_price=list(prices),
+        export_price=[0.0] * IN,
+        load_kwh=[IDLE_KWH] * IN,
+        pv_kwh=[0.0] * IN,
+        max_import_kw=max_import_kw,
+        loads=list(loads),
+        recovery_mode="outage_imminent",
+        **kw,
+    )
+    inputs = replace(_inputs(problem), fallback_problem=replace(problem, steps=IN - 2))
+    return _prepare_state(state, inputs).problem
+
+
+def _expected(per_step: float, shortfall: float) -> list[float]:
+    out, left = [], shortfall
+    for _ in range(IN):
+        take = min(per_step, left)
+        out.append(take)
+        left -= take
+    return out
+
+
+FLAT = [0.30] * IN
+SPIKE = [5.0, 0.05, 0.9, 0.1, 0.4, 0.3] * 2
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize(
+    ("max_import_kw", "per_step"), [(6.0, 1.25), (3.0, 0.5), (None, 1.25)]
+)
+@pytest.mark.parametrize("prices", [FLAT, SPIKE])
+def test_imminent_charges_at_the_safe_power_whatever_the_price(
+    state, max_import_kw, per_step, prices
+) -> None:
+    p = _imminent_problem(state, prices, max_import_kw)
+    shortfall = p.recovery_grid_charge_kwh
+    assert shortfall > 1.0
+    sol = build_and_solve(p)
+    assert sol.status == "Optimal"
+    charge = np.asarray(sol.charge_ac_kwh)
+    want = _expected(per_step, shortfall)
+    last = int(np.max(np.nonzero(np.asarray(want) > 1e-9)))
+    assert np.allclose(charge[: last + 1], want[: last + 1], atol=1e-6)
+    # the last step carries only the remainder; nothing exceeds the shortfall
+    assert charge[last] <= per_step + 1e-6
+    # up to t_end the plan charges exactly the shortfall, never more
+    assert float(np.sum(charge[: last + 1])) == pytest.approx(shortfall, abs=1e-6)
+    assert float(np.sum(np.asarray(sol.export_kwh)[: last + 1])) <= 1e-6
+    assert float(np.sum(np.asarray(sol.discharge_ac_kwh)[: last + 1])) <= 1e-6
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_imminent_plan_is_the_same_for_two_price_vectors(state) -> None:
+    a = build_and_solve(_imminent_problem(state, FLAT, 6.0))
+    b = build_and_solve(_imminent_problem(state, SPIKE, 6.0))
+    # the window up to t_end (4 steps at 1.25 kWh) is price independent
+    assert np.allclose(a.charge_ac_kwh[:4], b.charge_ac_kwh[:4], atol=1e-6)
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_imminent_unreachable_floor_stays_feasible_through_the_slack(state) -> None:
+    # 1.1 kW import against a 1.0 kW load leaves 0.025 kWh per step.
+    p = _imminent_problem(state, FLAT, 1.1)
+    sol = build_and_solve(p)
+    assert sol.status == "Optimal"
+    charge = np.asarray(sol.charge_ac_kwh)
+    assert charge[0] == pytest.approx(0.025, abs=1e-6)
+    assert float(np.sum(charge)) <= p.recovery_grid_charge_kwh + 1e-6
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_imminent_keeps_the_charge_power_under_a_tight_phase_limit(state) -> None:
+    from custom_components.alpha_ems_manager.ems.assets.ev import EvCharger
+
+    ev = EvCharger(
+        steps=IN,
+        plugged_in=True,
+        departure_step=IN - 1,
+        required_kwh=2.0,
+        power_min_kw=1.4,
+        power_max_kw=7.0,
+    )
+    limit = 3.0  # kW per phase, base load 1.0 kW leaves 2.0 kW for the EV
+    ref = build_and_solve(_imminent_problem(state, FLAT, 6.0))
+    p = _imminent_problem(
+        state,
+        FLAT,
+        6.0,
+        loads=[ev],
+        phase_limit_kw=(limit,) * 3,
+        load_phases={"ev": (0,)},
+    )
+    sol = build_and_solve(p)
+    assert sol.status == "Optimal"
+    plan = solve_plan(p)
+    assert np.allclose(sol.charge_ac_kwh[:4], ref.charge_ac_kwh[:4], atol=1e-6)
+    ev_kw = np.asarray(plan.loads["ev"])
+    assert (ev_kw + IDLE_KWH / IQ <= limit + 1e-6).all()

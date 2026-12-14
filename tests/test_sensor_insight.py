@@ -115,7 +115,7 @@ def test_values_units_and_classes() -> None:
         "ng_plan_net_cost": -1.5,
         "ng_solve_time": 120.0,
         "ng_active_strategy": "lp",
-        "ng_fallback_reason": None,
+        "ng_fallback_reason": "none",
         "ng_net_return_today": 2.75,
         "ng_net_return_month": 10.0,
     }
@@ -201,7 +201,7 @@ def _snapshot_at(now_utc: datetime, **over) -> InsightSnapshot:
     )
     acc.add(now_utc - timedelta(minutes=5), flows, 5.0, (0.3, 0.1), AMS, 0.0)
     acc.add(now_utc, flows, 5.0, (0.3, 0.1), AMS, 0.0)
-    return _snapshot(**acc.snapshot_fields(), **over)
+    return _snapshot(**{**acc.snapshot_fields(), **over})
 
 
 @pytest.mark.parametrize(
@@ -261,7 +261,7 @@ def test_net_return_state_is_unknown_without_data() -> None:
     assert _sensor("ng_net_return_month", snap).native_value is None
 
 
-def test_start_advice_sensor_state_attributes_and_availability() -> None:
+def test_start_advice_sensor_state_attributes_and_reason() -> None:
     from datetime import timedelta
 
     from custom_components.alpha_ems_manager.ems.insight.start_advice import (
@@ -282,9 +282,11 @@ def test_start_advice_sensor_state_attributes_and_availability() -> None:
     assert s.unique_id == "e1_ng_start_advice_time"
     for snap in (None, _snapshot()):
         gone = _sensor("ng_start_advice_time", snap)
-        assert gone.available is False
+        assert gone.available is True
         assert gone.native_value is None
-        assert gone.extra_state_attributes == {}
+        assert (
+            gone.extra_state_attributes["unavailable_reason"] == "no_deferrable_device"
+        )
 
 
 def _wear_snapshot(throughput):
@@ -475,13 +477,37 @@ def test_month_sensor_shows_no_campaign_result_without_a_campaign() -> None:
 
 
 @pytest.mark.parametrize(
-    "reason", ["plan_missing", "recovering", "selector_error", "unknown_fallback"]
+    "reason",
+    [
+        "plan_missing",
+        "recovering",
+        "recovery_timed_out",
+        "gate_pending",
+        "selector_error",
+        "unknown_fallback",
+    ],
 )
 def test_fallback_reason_sensor_shows_new_options(reason):
     snap = _snapshot(
         next_action="export", fallback_reason=reason, active_strategy="native"
     )
     assert _sensor("ng_fallback_reason", snap).native_value == reason
+
+
+def test_fallback_reason_carries_the_recovery_cause_only_when_timed_out():
+    cause = SimpleNamespace(ok_solves=2, reloads=1, last_failure="lp_infeasible")
+    coordinator = SimpleNamespace(
+        insight=_snapshot(fallback_reason="recovery_timed_out"),
+        ems_live=SimpleNamespace(recovery_cause=cause),
+        entry=SimpleNamespace(entry_id="e1", title="t"),
+    )
+    attrs = NG["ng_fallback_reason"].attributes_fn(coordinator)
+    assert attrs == {"ok_solves": 2, "reloads": 1, "last_failure": "lp_infeasible"}
+    coordinator.insight = _snapshot(fallback_reason="recovering")
+    assert NG["ng_fallback_reason"].attributes_fn(coordinator) == {}
+    coordinator.insight = _snapshot(fallback_reason="recovery_timed_out")
+    coordinator.ems_live = SimpleNamespace(recovery_cause=None)
+    assert NG["ng_fallback_reason"].attributes_fn(coordinator) == {}
 
 
 # --- forecast error trend sensors (#910), synthetic data only ---------------
@@ -630,14 +656,93 @@ def test_decision_explanation_follows_the_ha_language(language, word) -> None:
         "alternative_cost_eur",
         "text_en",
         "text_nl",
+        "recovery_mode",
+        "reserve_level",
+        "level_source",
     }
+    assert attrs["recovery_mode"] is None
+    assert attrs["reserve_level"] is None and attrs["level_source"] is None
+
+
+def _runner_explanation(reserve, source):
+    """Drive the runner's own ``_set_decision_explanation`` call site."""
+    from custom_components.alpha_ems_manager import ems_runner
+    from custom_components.alpha_ems_manager.ems.optimizer.result import StepPlan
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        TariffAssessment,
+    )
+
+    battery = SimpleNamespace(wear_eur_per_dc_kwh=0.0, discharge_segments=lambda _h: [])
+    problem = SimpleNamespace(
+        battery=battery,
+        step_h=0.25,
+        soc0_kwh=5.0,
+        import_price=[0.3],
+        export_price=[0.1],
+    )
+    step = StepPlan(0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 4.0, 0.0)
+    coordinator = SimpleNamespace(
+        insight=SimpleNamespace(next_action=Action.DISCHARGE),
+        emergency_reserve=reserve,
+        decision_explanation=None,
+    )
+    runner = SimpleNamespace(
+        tariff_assessment=TariffAssessment(True),
+        _emergency=SimpleNamespace(reserve_source=source),
+    )
+    ems_runner.ShadowRunner._set_decision_explanation(
+        runner,
+        coordinator,
+        SimpleNamespace(problem=problem),
+        SimpleNamespace(plan=SimpleNamespace(steps=[step])),
+    )
+    return coordinator.decision_explanation
+
+
+@pytest.mark.parametrize(
+    ("state", "level", "source", "expected"),
+    [
+        ("off", None, None, (None, None, None)),
+        ("on_not_raised", "NORMAL", "fresh", ("normal", "normal", "fresh")),
+        ("on_raised", "ELEVATED", "fresh", ("elevated_risk", "elevated", "fresh")),
+        ("on_raised", "STORM", "last_good", ("elevated_risk", "storm", "last_good")),
+        (
+            "on_raised",
+            "ANNOUNCED",
+            "fallback",
+            ("outage_imminent", "announced", "fallback"),
+        ),
+    ],
+)
+def test_decision_explanation_carries_mode_level_and_source(
+    state, level, source, expected
+) -> None:
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
+        RiskLevel,
+    )
+
+    reserve = (
+        None
+        if level is None
+        else SimpleNamespace(risk=SimpleNamespace(level=RiskLevel[level]))
+    )
+    found = _runner_explanation(reserve, source)
+    attrs = _explanation_sensor("en", found).extra_state_attributes
+    assert (
+        attrs["recovery_mode"],
+        attrs["reserve_level"],
+        attrs["level_source"],
+    ) == expected
 
 
 def test_decision_explanation_unconfirmed_and_unknown() -> None:
     attrs = _explanation_sensor("en", _explanation(False)).extra_state_attributes
     assert attrs["benefit_eur"] is None and attrs["tariffs_confirmed"] is False
     assert _explanation_sensor("en", None).native_value is None
-    assert _explanation_sensor("en", None).extra_state_attributes == {}
+    assert (
+        _explanation_sensor("en", None).extra_state_attributes["unavailable_reason"]
+        == "no_plan_yet"
+    )
 
 
 def test_cycles_from_configured_capacity_without_plan() -> None:
@@ -652,3 +757,40 @@ def test_cycles_from_configured_capacity_without_plan() -> None:
     }
     sensor.coordinator.config = SimpleNamespace(battery_capacity_kwh=None)
     assert sensor.native_value is None
+
+
+def test_decision_sensor_exposes_the_recovery_params() -> None:
+    reason = Explanation(
+        Action.CHARGE,
+        "reserve_recovery_buy",
+        (("shortfall_kwh", 3.0), ("budget_kwh", 2.0), ("floor_kwh", 4.0)),
+        (),
+    )
+    snap = _snapshot(next_action_reason=reason)
+    sensor = _sensor("ng_decision_reason", snap)
+    assert sensor.native_value == "reserve_recovery_buy"
+    attrs = sensor.extra_state_attributes
+    assert (attrs["shortfall_kwh"], attrs["budget_kwh"], attrs["floor_kwh"]) == (
+        3.0,
+        2.0,
+        4.0,
+    )
+
+
+def test_cycles_and_throughput_follow_the_accumulator_net_return() -> None:
+    """The snapshot filled from the accumulator drives the throughput sensors."""
+    now = datetime(2027, 1, 5, 12, 0, tzinfo=ZoneInfo("UTC"))
+    acc = NetReturnAccumulator()
+    flows = SimpleNamespace(
+        house_load_w=1000.0,
+        pv_w=0.0,
+        grid_import_w=0.0,
+        grid_export_w=0.0,
+        battery_charge_w=0.0,
+        battery_discharge_w=1000.0,
+    )
+    acc.add(now - timedelta(minutes=15), flows, 5.0, (0.3, 0.1), AMS, 0.0)
+    acc.add(now, flows, 5.0, (0.3, 0.1), AMS, 0.0)
+    snap = _snapshot(**acc.snapshot_fields())
+    assert snap.net_today.throughput_dc_kwh == pytest.approx(0.25)
+    assert snap.net_today.import_saving_eur == pytest.approx(0.25 * 0.3)

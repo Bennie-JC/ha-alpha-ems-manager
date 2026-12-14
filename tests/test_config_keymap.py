@@ -46,3 +46,42 @@ def test_mapping_keeps_all_values_and_is_idempotent() -> None:
 def test_grid_import_energy_entity_is_an_unchanged_key() -> None:
     assert const.CONF_GRID_IMPORT_ENERGY_ENTITY == "grid_import_energy_entity"
     assert "grid_import_energy_entity" in UNCHANGED_KEYS
+
+
+def test_permit_keys_are_unchanged_keys_and_start_false() -> None:
+    permits = {
+        const.CONF_PERMIT_BATTERY,
+        const.CONF_PERMIT_EV,
+        const.CONF_PERMIT_BOILER,
+        const.CONF_PERMIT_AIRCO,
+        const.CONF_PERMIT_PV_CURTAIL,
+    }
+    assert permits <= UNCHANGED_KEYS
+    assert permits.isdisjoint(RENAMED_KEYS)
+    assert migration.map_permit_options({}) == dict.fromkeys(permits, False)
+    # Round trip: mapping again keeps every value.
+    once = migration.map_permit_options({"ev_control_enabled": True})
+    assert migration.map_permit_options(once) == once
+
+
+def test_control_mode_round_trips_through_the_keymap() -> None:
+    assert const.CONF_CONTROL_MODE == "control_mode"
+    assert "control_mode" in UNCHANGED_KEYS
+    assert "control_mode" not in RENAMED_KEYS
+    for mode in ("off", "trial", "active"):
+        options = {"control_mode": mode, "other": 1}
+        new, dropped = migration.apply_mapping(options)
+        assert new == options and dropped == []
+
+
+def test_removed_backup_keys_are_not_mapped_and_load_unchanged() -> None:
+    old = {
+        "emergency_has_backup": True,
+        "emergency_backup_max_kw": 5.0,
+        "outage_detect_ups_bypass": "sensor.synthetic_ups",
+    }
+    for key in old:
+        assert key not in UNCHANGED_KEYS and key not in RENAMED_KEYS
+        assert key not in CONF_VALUES
+    new, dropped = migration.apply_mapping(dict(old))
+    assert new == old and dropped == []

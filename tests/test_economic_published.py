@@ -25,8 +25,6 @@ from custom_components.alpha_ems_manager import sensor
 from custom_components.alpha_ems_manager.const import (
     ECONOMIC_ACTION_OPTIONS,
     ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE,
-    ECONOMIC_BUCKET_BAND_KWH,
-    ECONOMIC_MODEL_VERSION,
 )
 from custom_components.alpha_ems_manager.diagnostics import (
     async_get_config_entry_diagnostics,
@@ -85,7 +83,6 @@ CORE_ATTRIBUTES = {
 UNCHANGED = (
     "sensor.alpha_ems_planned_battery_power",
     "sensor.alpha_ems_usable_battery_energy",
-    "sensor.alpha_ems_dynamic_battery_reserve",
     "sensor.alpha_ems_control_state",
 )
 
@@ -191,6 +188,9 @@ async def test_the_economic_entity_carries_exactly_thirteen_attributes(
         "basis",
         # Only while the fallback is active (the fixture's selector is).
         "fallback_reason",
+        # beta.65: every sensor that can be unknown carries the flat reason pair.
+        "unavailable_reason",
+        "unavailable_reason_text",
     }
     assert len(ECONOMIC_ATTRIBUTES) == 13
 
@@ -264,145 +264,15 @@ async def test_a_recovering_fallback_is_named_on_the_plan_sensors(
 # --- diagnostics ------------------------------------------------------------
 
 
-async def test_diagnostics_carries_the_economic_plan_section(
+async def test_diagnostics_carries_no_economic_plan_section(
     hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
 ) -> None:
-    """One dict rather than a list entry, so the section ceiling is untouched."""
+    """The removed DP section is gone from diagnostics, not kept as a stub."""
     await drive(setup_integration.runtime_data, frank)
 
     payload = await diagnostics_at_noon(hass, setup_integration)
-    section = payload["economic_plan"]
 
-    assert section["model_version"] == ECONOMIC_MODEL_VERSION
-    assert "decides_nothing" in section
-    # **Scoped to the module in beta.33.** It claimed "no service call reaches the
-    # inverter" -- true of the whole integration when written, false from beta.24
-    # on, and published where a user auditing safety would read it as a live
-    # guarantee. What the field is actually for is still asserted: Stage A itself
-    # actuates nothing, and the boundary tests check that at the syntax level.
-    assert (
-        "this module calls no service and names no helper" in section["decides_nothing"]
-    )
-    assert "never executes one" in section["decides_nothing"]
-    assert "no service call reaches the inverter" not in section["decides_nothing"]
-
-
-async def test_the_diagnostics_section_publishes_no_per_interval_trajectory(
-    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
-) -> None:
-    """A hundred and ninety-two rows against a sixteen-entry ceiling.
-
-    And a truncated one would be worse than none: it would read as a short horizon
-    rather than as a clipped payload.
-    """
-    await drive(setup_integration.runtime_data, frank)
-
-    section = (await diagnostics_at_noon(hass, setup_integration))["economic_plan"]
-
-    def walk(value, path="") -> None:
-        if isinstance(value, dict):
-            for key, inner in value.items():
-                walk(inner, f"{path}.{key}")
-        elif isinstance(value, (list, tuple)):
-            assert len(value) <= 16, f"{path} has {len(value)}"
-            for index, inner in enumerate(value):
-                walk(inner, f"{path}[{index}]")
-
-    walk(section, "economic_plan")
-
-
-async def test_the_reserve_and_terminal_rules_are_stated_in_the_payload(
-    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
-) -> None:
-    """A lexicographic order and a terminal bound both need to be readable.
-
-    The terminal basis says ``on_bucket_grid`` because that is what is enforced:
-    the hold trajectory's endpoint clamped to the same discretisation the states
-    live on. Publishing the unclamped request would be publishing a bound the
-    solver did not apply.
-    """
-    await drive(setup_integration.runtime_data, frank)
-
-    section = (await diagnostics_at_noon(hass, setup_integration))["economic_plan"]
-    if not section["available"]:
-        pytest.skip("no economic plan for this fixture")
-
-    assert (
-        "shortfall can never unlock a profitable export" in section["reserve"]["rule"]
-    )
-    # One state-space bucket, and since beta.17 the bucket is chosen per
-    # installation rather than fixed at 0.25 -- so this asserts the relationship,
-    # which is the actual contract, rather than a number that now depends on the
-    # configured power.
-    assert (
-        section["reserve"]["quantisation_margin_kwh"] == section["solver"]["bucket_kwh"]
-    )
-    low, high = ECONOMIC_BUCKET_BAND_KWH
-    assert low <= section["solver"]["bucket_kwh"] <= high
-    # Not a tautology: the basis must name the *configured floor*, because since
-    # beta.18 that is what is enforced. Naming the hold trajectory here would be a
-    # false statement about a number the dashboard shows.
-    assert section["terminal"]["basis"] == "configured_floor_on_bucket_grid"
-    assert "hold_trajectory" not in section["terminal"]["basis"]
-    assert "configured physical floor" in section["terminal"]["rule"]
-    # And it says what it is no longer, so a reader of an older download is
-    # not left guessing which release changed underneath them.
-    assert "idle trajectory" in section["terminal"]["rule"]
-
-
-async def test_the_provenance_states_that_no_grid_limit_is_known(
-    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
-) -> None:
-    """An advisory peak that might exceed the connection, said out loud.
-
-    The integration has no way to learn a connection or contractual limit, so a
-    reported peak is bounded by the inverter and the battery only. Executing
-    nothing is what makes that safe, and the payload says so rather than implying
-    a limit was respected.
-    """
-    await drive(setup_integration.runtime_data, frank)
-
-    section = (await diagnostics_at_noon(hass, setup_integration))["economic_plan"]
-    if not section["available"]:
-        pytest.skip("no economic plan for this fixture")
-
-    limits = section["provenance"]["grid_limits"]
-
-    assert limits["connection_limit_kw"] is None
-    assert limits["connection_limit_source"] == "unknown"
-    assert limits["export_limit_honoured_by_dispatch"] is False
-    assert "may exceed what the connection can carry" in limits["basis"]
-
-
-async def test_the_provenance_records_the_settings_the_plan_rested_on(
-    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
-) -> None:
-    """A threshold the user changed would otherwise make the plan unverifiable."""
-    await drive(setup_integration.runtime_data, frank)
-
-    section = (await diagnostics_at_noon(hass, setup_integration))["economic_plan"]
-    if not section["available"]:
-        pytest.skip("no economic plan for this fixture")
-
-    settings = section["provenance"]["settings"]
-
-    assert settings["minimum_trade_gain_eur"] == 0.10
-    assert settings["allow_grid_charging"] is False
-    assert settings["allow_battery_export"] is False
-    assert "lexicographic priority" in settings["threshold_rule"]
-
-
-async def test_an_absent_plan_reports_the_fixed_dp_removed_reason(
-    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
-) -> None:
-    """The DP is gone: the reason is fixed, not derived from the inputs."""
-    coordinator = setup_integration.runtime_data
-    await refresh_at(coordinator, local(NORMAL, 12, 5))
-
-    section = (await diagnostics_at_noon(hass, setup_integration))["economic_plan"]
-
-    assert section["available"] is False
-    assert section["unavailable_reason"] == "dp_removed"
+    assert "economic_plan" not in payload
 
 
 # --- the Activity surface ---------------------------------------------------
@@ -471,32 +341,6 @@ async def test_the_economic_plan_does_not_reach_the_control_report(
     # refactor away from being executed.
     assert report.get("execution_available") is True
     assert_charge_only_capability()
-
-
-async def test_economic_plan_reports_the_fixed_dp_removed_reason(
-    hass: HomeAssistant,
-    setup_integration: MockConfigEntry,
-    frank: FakeFrank,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The DP is gone: the reason no longer depends on SoC, reserve or prices."""
-    from custom_components.alpha_ems_manager.const import (
-        ECONOMIC_UNAVAILABLE_DP_REMOVED,
-        ECONOMIC_UNAVAILABLE_REASONS,
-    )
-
-    assert ECONOMIC_UNAVAILABLE_DP_REMOVED == "dp_removed"
-    assert ECONOMIC_UNAVAILABLE_DP_REMOVED in ECONOMIC_UNAVAILABLE_REASONS
-
-    payload = await diagnostics_at_noon(hass, setup_integration)
-    assert payload["economic_plan"]["unavailable_reason"] == "dp_removed"
-
-    # Before any refresh there is no state, plan, reserve or price.
-    coordinator = setup_integration.runtime_data
-    monkeypatch.setattr(type(coordinator), "battery_plan", None)
-    monkeypatch.setattr(coordinator, "price_forecasts", {})
-    payload = await diagnostics_at_noon(hass, setup_integration)
-    assert payload["economic_plan"]["unavailable_reason"] == "dp_removed"
 
 
 async def test_controls_nothing_texts_do_not_claim_observation_only(

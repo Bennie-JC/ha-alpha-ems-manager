@@ -13,11 +13,54 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
 from homeassistant.util import dt as dt_util
 
+from .data_provider.reasons import (
+    REASON_FIRST_DAY_IN_PROGRESS,
+    REASON_LEARNED_REJECTED,
+    REASON_LEARNING_IN_PROGRESS,
+    REASON_NO_DAY_DATA,
+    REASON_NO_DEFERRABLE_DEVICE,
+    REASON_NO_FLOWS_YET,
+    REASON_NO_HEALTH_CHECK_YET,
+    REASON_NO_INVESTMENT,
+    REASON_NO_LEARNED_EFFICIENCY,
+    REASON_NO_LEDGER_YET,
+    REASON_NO_PERIOD_APPLIED,
+    REASON_NO_PLAN_YET,
+    REASON_NO_PRICE_DATA,
+    REASON_NO_PV,
+    REASON_NO_REALISED_BENEFIT,
+    REASON_NO_RESERVE_PROJECTION,
+    REASON_NO_SELF_CONSUMPTION_BASELINE,
+    REASON_NO_SOC_SOURCE,
+    REASON_NO_SUPPLIER,
+    REASON_NO_TARIFF_RULES,
+    REASON_NO_USABLE_CAPACITY,
+    REASON_NOT_CONFIGURED,
+    REASON_NOT_PLANNED,
+    REASON_OWN_PRICE_SOURCE_OFF,
+    REASON_PATTERN_UNRELIABLE,
+    REASON_PLAN_NOT_AVAILABLE,
+    REASON_PRICE_CALCULATION_FAILED,
+    REASON_SUPPLIER_UNCONFIRMED,
+    REASON_SUPPLIER_UNRESOLVED,
+    REASON_TARIFFS_UNCONFIRMED,
+)
+from .data_provider.types import Kind, Reading, reading
 from .ems.energy.load_flow import DEFAULT_TOLERANCE_KWH, assert_sums, separate
+from .ems.insight.accounting import NetReturn
+from .ems.insight.returns import (
+    DAYS_PER_YEAR,
+    DeviceReturn,
+    device_return,
+    net_return_after_wear,
+    savings_vs_baseline,
+    summarize,
+)
 
 #: Tolerance of the sum invariant, in kWh.
 SUM_TOLERANCE_KWH = 1e-6
@@ -133,22 +176,6 @@ def _lp_today(coordinator: Any) -> Any:
 
 #: Reason codes of ``unavailable_reason``. One fixed set, reused by every sensor
 #: that explains an unknown state; the plain-language text sits next to the code.
-REASON_OWN_PRICE_SOURCE_OFF = "own_price_source_off"
-REASON_NO_SUPPLIER = "no_supplier"
-REASON_SUPPLIER_UNRESOLVED = "supplier_unresolved"
-REASON_SUPPLIER_UNCONFIRMED = "supplier_unconfirmed"
-REASON_TARIFFS_UNCONFIRMED = "tariffs_unconfirmed"
-REASON_NO_PRICE_DATA = "no_price_data"
-REASON_NO_TARIFF_RULES = "no_tariff_rules"
-REASON_PRICE_CALCULATION_FAILED = "price_calculation_failed"
-REASON_NO_PLAN_YET = "no_plan_yet"
-REASON_NO_PV = "no_pv"
-REASON_NO_RESERVE_PROJECTION = "no_reserve_projection"
-REASON_NO_LEARNED_EFFICIENCY = "no_learned_efficiency"
-REASON_NO_LEDGER_YET = "no_ledger_yet"
-REASON_NO_DAY_DATA = "no_day_data"
-REASON_NO_USABLE_CAPACITY = "no_usable_capacity"
-
 UNAVAILABLE_REASONS: dict[str, str] = {
     REASON_OWN_PRICE_SOURCE_OFF: (
         "The own price source is switched off, so there are no prices to show."
@@ -186,14 +213,52 @@ UNAVAILABLE_REASONS: dict[str, str] = {
         "The battery round-trip efficiency has not been learned yet; only the "
         "configured value is known."
     ),
+    REASON_LEARNED_REJECTED: (
+        "The learned efficiency is not used by the plan, because of low "
+        "confidence or a manual override."
+    ),
     REASON_NO_LEDGER_YET: (
         "The energy ledger has not produced a result yet, so there is no value to show."
     ),
     REASON_NO_DAY_DATA: (
         "The ledger has no data for this period yet, so there is no value to show."
     ),
+    REASON_NO_SOC_SOURCE: (
+        "The battery state of charge or capacity is not available, so the net "
+        "return cannot be accounted yet."
+    ),
     REASON_NO_USABLE_CAPACITY: (
         "The battery capacity is not known, so equivalent cycles cannot be calculated."
+    ),
+    REASON_NO_SELF_CONSUMPTION_BASELINE: (
+        "The battery could not be described when the days were sealed, so "
+        "plain self-consumption cannot be rebuilt from the measured flows."
+    ),
+    REASON_NO_FLOWS_YET: "No energy flows have been measured yet.",
+    REASON_NOT_CONFIGURED: "This is not configured, so there is no value to show.",
+    REASON_NO_DEFERRABLE_DEVICE: (
+        "No deferrable device is set up, so there is nothing to plan."
+    ),
+    REASON_LEARNING_IN_PROGRESS: (
+        "The system is still learning this value, so it is not available yet."
+    ),
+    REASON_PLAN_NOT_AVAILABLE: "There is no current plan to take this value from.",
+    REASON_NOT_PLANNED: "Nothing is planned for this period.",
+    REASON_NO_HEALTH_CHECK_YET: "The health checks have not run yet.",
+    REASON_NO_PERIOD_APPLIED: (
+        "No supplier period has been applied yet, so there is no update time to show."
+    ),
+    REASON_PATTERN_UNRELIABLE: (
+        "The charging history is too short or too irregular to expect a value."
+    ),
+    REASON_FIRST_DAY_IN_PROGRESS: (
+        "The first day is still in progress, so there is no complete value yet."
+    ),
+    REASON_NO_INVESTMENT: (
+        "No investment amount is configured, so there is no return to show."
+    ),
+    REASON_NO_REALISED_BENEFIT: (
+        "No benefit has been realised yet, so there is no payback to show."
     ),
 }
 
@@ -211,6 +276,38 @@ TARIFF_DEPENDENT_KEYS = frozenset(
 )
 THROUGHPUT_KEY = "battery_throughput"
 CYCLES_KEY = "ng_equivalent_cycles_today"
+
+#: Realised savings keys: summed over the sealed days of the measured ledger.
+SAVINGS_NO_BATTERY_KEY = "savings_vs_no_battery"
+SAVINGS_SELF_CONSUMPTION_KEY = "savings_vs_self_consumption"
+REALISED_SAVINGS_KEYS = frozenset(
+    {SAVINGS_NO_BATTERY_KEY, SAVINGS_SELF_CONSUMPTION_KEY}
+)
+#: Net return after wear, and the payback sensors (per device and total).
+NET_RETURN_AFTER_WEAR_KEY = "net_return_after_wear"
+PAYBACK_TOTAL_KEY = "payback_total"
+#: Device -> payback sensor key. Only the battery has a measured return in
+#: the ledger; the other devices have an amount but no realised return yet.
+PAYBACK_DEVICE_KEYS: dict[str, str] = {
+    "battery": "payback_battery",
+    "boiler": "payback_boiler",
+    "pv": "payback_pv",
+    "heat_pump": "payback_heat_pump",
+}
+PAYBACK_KEYS = frozenset({PAYBACK_TOTAL_KEY, *PAYBACK_DEVICE_KEYS.values()})
+#: Devices whose realised return the measured ledger can attribute.
+MEASURED_RETURN_DEVICES = frozenset({"battery"})
+#: Config fields holding the invested amount per device.
+_INVESTMENT_FIELDS: dict[str, str] = {
+    "battery": "battery_investment_eur",
+    "boiler": "boiler_investment_eur",
+    "pv": "pv_investment_eur",
+    "heat_pump": "heat_pump_investment_eur",
+}
+
+#: Start-advice sensor key and the two expected-EV keys.
+START_ADVICE_KEY = "ng_start_advice_time"
+EV_EXPECTED_KEYS = frozenset({"expected_ev_today", "expected_ev_tomorrow"})
 
 #: Sensor key of the learned-versus-configured battery efficiency.
 EFFICIENCY_KEY = "battery_efficiency"
@@ -274,17 +371,140 @@ def unconfirmed_components(coordinator: Any) -> tuple[str, ...]:
         return ()
 
 
+def net_return_first_day_in_progress(coordinator: Any) -> bool:
+    """True while the accumulator has a started day and no sealed day; never raises."""
+    try:
+        return coordinator.ems_shadow.net_return.first_day_in_progress is True
+    except Exception:
+        return False
+
+
 def _ledger_reason(coordinator: Any, key: str) -> str:
     """Code for a ledger-based sensor, tied to the None branch of its value."""
     snapshot = getattr(coordinator, "insight", None)
     if snapshot is None:
         return REASON_NO_LEDGER_YET
     if key in NET_RETURN_KEYS:
+        try:
+            if coordinator.ems_shadow.net_return.no_soc_source is True:
+                return REASON_NO_SOC_SOURCE
+        except Exception:
+            pass
+        if net_return_first_day_in_progress(coordinator):
+            return REASON_FIRST_DAY_IN_PROGRESS
         return REASON_NO_DAY_DATA
     net = getattr(snapshot, "net_today", None)
     if net is None or getattr(net, "throughput_dc_kwh", None) is None:
         return REASON_NO_DAY_DATA
     return REASON_NO_USABLE_CAPACITY
+
+
+def _start_advice_reason(coordinator: Any) -> str:
+    """No deferrable device configured, else no advice (plan) available yet."""
+    from .ems.forecast.device_roles import resolve_device_roles
+    from .ems_bridge import entry_options
+
+    try:
+        roles = resolve_device_roles(entry_options(coordinator))
+    except Exception:
+        roles = {}
+    if "deferrable" in roles.values():
+        return REASON_PLAN_NOT_AVAILABLE
+    return REASON_NO_DEFERRABLE_DEVICE
+
+
+#: Sensor keys of the plan sensors that read ``not_configured`` or ``not_planned``.
+EV_PLAN_KEYS = frozenset(
+    {"ev_charge_plan", "ev_expected_soc_at_departure", "expected_ev_need"}
+)
+BOILER_PLAN_KEY = "expected_boiler"
+FALLBACK_REASON_KEY = "ng_fallback_reason"
+TARIFFS_UPDATED_KEY = "ng_tariffs_updated"
+
+
+def _plan_sensor_reason(coordinator: Any, key: str) -> str:
+    """``not_configured`` without the device, else ``not_planned``."""
+    from .const import CONF_BOILER_PLANNING_ENABLED, CONF_EV_CHARGER_ENTITY
+    from .ems_bridge import entry_options
+
+    options = entry_options(coordinator)
+    if key == BOILER_PLAN_KEY:
+        present = options.get(CONF_BOILER_PLANNING_ENABLED, False) is True
+    else:
+        present = bool(
+            getattr(coordinator, "ev_configured", False)
+            or options.get(CONF_EV_CHARGER_ENTITY)
+        )
+    return REASON_NOT_PLANNED if present else REASON_NOT_CONFIGURED
+
+
+def _keys(code: str, *keys: str) -> dict[str, str]:
+    return dict.fromkeys(keys, code)
+
+
+#: Default reason per sensor key, used when no specific branch of
+#: ``unavailable_reason`` explains it. Every sensor that can be unknown has one.
+DEFAULT_REASONS: dict[str, str] = {
+    **_keys(
+        REASON_NO_PLAN_YET,
+        "expected_base_load",
+        "expected_base_load_today",
+        "expected_base_load_tomorrow",
+        "expected_energy_cost",
+        "expected_heating_cooling",
+        "expected_house_load_today",
+        "expected_house_load_tomorrow",
+        "expected_net_export",
+        "expected_net_import",
+        "expected_pv",
+        "expected_remaining_load",
+        "lp_plan_series",
+        "next_planned_action",
+        "minimum_soc_forecast",
+        "economic_action",
+        "economic_value",
+        "battery_planned_power",
+        "control_state",
+        "ng_active_strategy",
+        "ng_decision_explanation",
+        "ng_decision_reason",
+        "ng_next_action",
+        "ng_plan_horizon",
+        "ng_plan_net_cost",
+        "ng_solve_time",
+    ),
+    **_keys(
+        REASON_NO_FLOWS_YET,
+        "battery_power",
+        "grid_power",
+        "house_load_power",
+        "solar_power",
+    ),
+    **_keys(REASON_NO_SOC_SOURCE, "battery_soc"),
+    **_keys(REASON_NO_USABLE_CAPACITY, "battery_usable_energy"),
+    **_keys(REASON_NOT_CONFIGURED, "battery_owner"),
+    **_keys(REASON_NO_INVESTMENT, "battery_roi"),
+    **_keys(REASON_NOT_PLANNED, "campaign_starts_today"),
+    **_keys(REASON_NO_DAY_DATA, "actual_load_so_far", "measured_load_so_far"),
+    **_keys(
+        REASON_LEARNING_IN_PROGRESS,
+        "forecast_error_trend_cop",
+        "forecast_error_trend_load",
+        "forecast_error_trend_pv",
+        "forecast_reliability",
+    ),
+    **_keys(REASON_NO_RESERVE_PROJECTION, "emergency_next_change"),
+    **_keys(
+        REASON_NOT_CONFIGURED,
+        "outage_autonomy",
+        "outage_mode",
+        "outage_savings",
+        "outage_shadow_decision",
+        "outage_state",
+        "outage_status",
+    ),
+    **_keys(REASON_NO_HEALTH_CHECK_YET, "system_status"),
+}
 
 
 def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
@@ -293,14 +513,14 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
     Call it only while the state is None. Never raises.
     """
     if key == EFFICIENCY_KEY:
+        report = battery_efficiency(coordinator)
+        if report["learned_pct"] is not None and report["applied_source"] != "learned":
+            return reason_payload(REASON_LEARNED_REJECTED)
         return reason_payload(REASON_NO_LEARNED_EFFICIENCY)
-    if key == DYNAMIC_RESERVE_KEY:
-        code = reserve_view(coordinator)["unavailable_reason"]
-        return None if code is None else reason_payload(code)
     if key == EXPECTED_ENERGY_COST_KEY:
         if price_unavailable_reason(coordinator) == REASON_SUPPLIER_UNCONFIRMED:
             return reason_payload(REASON_TARIFFS_UNCONFIRMED)
-        return None
+        return reason_payload(DEFAULT_REASONS[key])
     if key in NET_RETURN_KEYS:
         snapshot = getattr(coordinator, "insight", None)
         if (
@@ -312,142 +532,366 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
         return reason_payload(_ledger_reason(coordinator, key))
     if key in (THROUGHPUT_KEY, CYCLES_KEY):
         return reason_payload(_ledger_reason(coordinator, key))
+    if key in REALISED_SAVINGS_KEYS:
+        reading = realised_savings(coordinator, key)
+        return reason_payload(reading.reason) if reading.reason else None
+    if key == NET_RETURN_AFTER_WEAR_KEY:
+        reading = net_return_after_wear_reading(coordinator)
+        return reason_payload(reading.reason) if reading.reason else None
+    if key in PAYBACK_KEYS:
+        reading = payback_reading(coordinator, key)
+        return reason_payload(reading.reason) if reading.reason else None
+    if key in EV_EXPECTED_KEYS:
+        return reason_payload(REASON_PATTERN_UNRELIABLE)
+    if key == START_ADVICE_KEY:
+        return reason_payload(_start_advice_reason(coordinator))
+    if key == TARIFFS_UPDATED_KEY:
+        return reason_payload(REASON_NO_PERIOD_APPLIED)
+    if key == FALLBACK_REASON_KEY:
+        if getattr(coordinator, "insight", None) is None:
+            return reason_payload(REASON_NO_PLAN_YET)
+        return reason_payload(REASON_PLAN_NOT_AVAILABLE)
+    if key in EV_PLAN_KEYS or key == BOILER_PLAN_KEY:
+        return reason_payload(_plan_sensor_reason(coordinator, key))
+    if key in DEFAULT_REASONS:
+        return reason_payload(DEFAULT_REASONS[key])
     if key not in PRICE_KEYS:
         return None
     return reason_payload(price_unavailable_reason(coordinator) or REASON_NO_PRICE_DATA)
 
 
-#: Sensor key of the dynamic reserve; ``unavailable_reason`` explains it too.
-DYNAMIC_RESERVE_KEY = "dynamic_battery_reserve"
+def measured_sealed_days(coordinator: Any) -> tuple[Any, ...] | None:
+    """Sealed days of the measured net-return ledger; ``None`` without one.
 
-#: One unit set for every reserve figure: stored DC energy in kWh, the same figure
-#: as a percent of capacity in the ``*_percent`` field, and outage time in hours.
-RESERVE_VIEW_UNITS = {"energy": "kWh", "percent": "% of capacity", "duration": "h"}
-
-RESERVE_SOURCE_LP = "lp_plan"
-RESERVE_SOURCE_LEGACY = "legacy_projection"
-RESERVE_SOURCE_NONE = "none"
-
-FLOOR_CONFIGURED = "configured_min_soc"
-FLOOR_EMERGENCY = "emergency_reserve"
-FLOOR_DYNAMIC = "dynamic_reserve"
-
-
-def _finite(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    out = float(value)
-    return out if math.isfinite(out) else None
-
-
-def _kwh_percent(kwh: float | None, capacity: float | None) -> float | None:
-    if kwh is None or capacity is None or capacity <= 0:
-        return None
-    return round(kwh / capacity * 100.0, 1)
-
-
-def reserve_view(coordinator: Any, plan: Any = None) -> dict[str, Any]:
-    """The dynamic reserve, the emergency floor and the outage hours as one set.
-
-    Unit set (see ``RESERVE_VIEW_UNITS``): energies in DC kWh with a ``*_percent``
-    twin, outage backup in hours. The reserves are **not added**: the effective
-    floor is the largest of the active floors (``max``), and ``effective_floor_source``
-    names the winner, so both reserves being active never counts a kWh twice. It is
-    capped at the capacity. Read-only; never raises.
-
-    ``dynamic_reserve_kwh`` comes from the LP plan horizon (the lowest stored
-    energy the plan keeps, start included) and has a value whenever an LP plan
-    exists. Without an LP plan the legacy backward recursion is used and
-    ``source`` says so; without either it is ``None`` with ``unavailable_reason``.
-    ``plan`` is the legacy battery plan; it defaults to this refresh's one.
+    Never the LP plan: the accumulator is fed from the metered flows alone.
     """
-    config = getattr(coordinator, "config", None)
-    capacity = _finite(getattr(config, "battery_capacity_kwh", None))
-    if plan is None:
-        try:
-            plan = (getattr(coordinator, "data", None) or {}).get("battery_plan")
-        except Exception:
-            plan = None
-    if capacity is None or capacity <= 0:
-        limits = getattr(getattr(plan, "state", None), "limits", None)
-        capacity = _finite(getattr(limits, "capacity_kwh", None))
-    if capacity is not None and capacity <= 0:
-        capacity = None
-
-    dynamic: float | None = None
-    source = RESERVE_SOURCE_NONE
-    reason: str | None = None
-    view = None
     try:
-        view = coordinator.lp_plan_view()
+        accumulator = coordinator.ems_shadow.net_return
+        return tuple(accumulator.sealed_days())
     except Exception:
-        view = None
-    if view is not None:
-        levels = [_finite(getattr(view, "soc0_kwh", None))]
-        levels += [
-            _finite(getattr(s, "soc_kwh", None))
-            for s in getattr(getattr(view, "plan", None), "steps", ())
-        ]
-        levels = [v for v in levels if v is not None]
-        if levels:
-            dynamic = max(0.0, min(levels))
-            source = RESERVE_SOURCE_LP
-    if dynamic is None:
-        projection = getattr(plan, "reserve_projection", None)
-        required = _finite(getattr(projection, "required_now_dc_kwh", None))
-        if required is not None:
-            ceiling = _finite(getattr(projection, "ceiling_energy_kwh", None))
-            dynamic = required if ceiling is None else min(required, ceiling)
-            source = RESERVE_SOURCE_LEGACY
-        elif plan is None and view is None:
-            reason = REASON_NO_PLAN_YET
-        else:
-            reason = REASON_NO_RESERVE_PROJECTION
+        return None
 
-    decision = getattr(coordinator, "emergency_reserve", None)
-    emergency_on = bool(getattr(decision, "enabled", False))
-    emergency = _finite(getattr(decision, "current_reserve_kwh", None))
-    min_soc = _finite(getattr(config, "battery_min_soc_percent", None))
-    configured = (
-        None
-        if min_soc is None or capacity is None or emergency_on
-        else min_soc / 100.0 * capacity
+
+def _no_sealed_day_reason(coordinator: Any) -> str:
+    """Why no day is sealed: no SoC source, the first day still running, or no data."""
+    accumulator = coordinator.ems_shadow.net_return
+    if getattr(accumulator, "no_soc_source", False) is True:
+        return REASON_NO_SOC_SOURCE
+    try:
+        if accumulator.snapshot_fields().get("net_today") is not None:
+            return REASON_FIRST_DAY_IN_PROGRESS
+    except Exception:
+        pass
+    return REASON_NO_DAY_DATA
+
+
+def _summed_net(days: tuple[Any, ...]) -> NetReturn:
+    return NetReturn(
+        math.fsum(d.import_saving_eur for d in days),
+        math.fsum(d.export_gain_eur for d in days),
+        math.fsum(d.wear_eur for d in days),
+        math.fsum(d.soc_adjust_eur for d in days),
+        math.fsum(d.total_eur for d in days),
     )
 
-    floors: dict[str, float] = {}
-    if configured is not None:
-        floors[FLOOR_CONFIGURED] = configured
-    if emergency_on and emergency is not None:
-        floors[FLOOR_EMERGENCY] = emergency
-    if dynamic is not None:
-        floors[FLOOR_DYNAMIC] = dynamic
-    winner = max(floors, key=floors.get) if floors else None
-    effective = None if winner is None else floors[winner]
-    if effective is not None and capacity is not None:
-        effective = min(effective, capacity)
-    backup = _finite(getattr(decision, "backup_hours", None))
+
+def net_return_after_wear_reading(coordinator: Any) -> Reading:
+    """Import saving plus export gain plus wear (stored negative) over sealed days.
+
+    Wear is included even when zero; conversion losses are already inside the
+    realised grid flows. It never reads a plan.
+    """
+    days = measured_sealed_days(coordinator)
+    if days is None:
+        return reading(
+            "net_return_after_wear",
+            Kind.REALISED,
+            None,
+            "EUR",
+            reason=REASON_NO_LEDGER_YET,
+        )
+    if not days:
+        return reading(
+            "net_return_after_wear",
+            Kind.REALISED,
+            None,
+            "EUR",
+            reason=_no_sealed_day_reason(coordinator),
+        )
+    return net_return_after_wear(
+        _summed_net(days), period=f"{days[0].date}/{days[-1].date}"
+    )
+
+
+def _config_number(coordinator: Any, name: str) -> float | None:
+    value = getattr(getattr(coordinator, "config", None), name, None)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def device_investments(coordinator: Any) -> dict[str, float | None]:
+    """Invested amount per device; the battery's is net of subsidy and credit.
+
+    ``None`` means unknown, never zero.
+    """
+    amounts = {
+        device: _config_number(coordinator, name)
+        for device, name in _INVESTMENT_FIELDS.items()
+    }
+    gross = amounts["battery"]
+    if gross is not None:
+        subsidy = _config_number(coordinator, "battery_subsidy_eur") or 0.0
+        credit = _config_number(coordinator, "other_one_time_credit_eur") or 0.0
+        amounts["battery"] = gross - subsidy - credit
+    return amounts
+
+
+def _investment_date(coordinator: Any, device: str) -> date | None:
+    """Purchase date; only the battery has one configured."""
+    if device != "battery":
+        return None
+    raw = getattr(getattr(coordinator, "config", None), "battery_investment_date", None)
+    try:
+        return date.fromisoformat(raw) if isinstance(raw, str) else None
+    except ValueError:
+        return None
+
+
+def _device_returns(
+    coordinator: Any, today: date
+) -> tuple[dict[str, DeviceReturn], int, str | None]:
+    """DeviceReturn of every device with a known investment and a measured return."""
+    days = measured_sealed_days(coordinator)
+    if days is None:
+        return {}, 0, REASON_NO_LEDGER_YET
+    if not days:
+        return {}, 0, _no_sealed_day_reason(coordinator)
+    net = _summed_net(days)
+    period = f"{days[0].date}/{days[-1].date}"
+    investments = device_investments(coordinator)
+    result: dict[str, DeviceReturn] = {}
+    for device in MEASURED_RETURN_DEVICES:
+        if not _known_investment(investments.get(device)):
+            continue
+        result[device] = device_return(
+            device,
+            net,
+            period_days=float(len(days)),
+            investment_eur=investments[device],
+            invested_on=_investment_date(coordinator, device),
+            as_of=today,
+            device_class=device,
+            period=period,
+        )
+    return result, len(days), None
+
+
+def _known_investment(amount: float | None) -> bool:
+    return amount is not None and amount > 0
+
+
+def _years(days_reading: Reading) -> Reading:
+    """The same payback in years (a unit change, not a second calculation)."""
+    value = None if days_reading.value is None else days_reading.value / DAYS_PER_YEAR
+    return reading(
+        "payback_time",
+        Kind.REALISED,
+        value,
+        "y",
+        period=days_reading.period,
+        reason=days_reading.reason,
+        basis=days_reading.basis,
+    )
+
+
+def payback_reading(coordinator: Any, key: str, today: date | None = None) -> Reading:
+    """Expected payback in years, per device or in total (kind realised).
+
+    A number only with a known investment, a purchase date and a positive
+    running net-return rate over the sealed days; otherwise a catalogue reason,
+    never a guess. A device without a measured return in the ledger (boiler, PV,
+    heat pump) has an amount but nothing to recover it with: ``no_realised_benefit``.
+    The total counts only devices with a known amount and a measured return.
+    """
+    today = today or dt_util.now().date()
+    investments = device_investments(coordinator)
+    device = next((d for d, k in PAYBACK_DEVICE_KEYS.items() if k == key), None)
+    if device is not None and not _known_investment(investments.get(device)):
+        return _years_none(REASON_NO_INVESTMENT)
+    if device is not None and device not in MEASURED_RETURN_DEVICES:
+        return _years_none(REASON_NO_REALISED_BENEFIT)
+    counted = [d for d in MEASURED_RETURN_DEVICES if _known_investment(investments[d])]
+    if device is None and not counted:
+        return _years_none(REASON_NO_INVESTMENT)
+    returns, sealed, empty_reason = _device_returns(coordinator, today)
+    if empty_reason is not None:
+        return _years_none(empty_reason)
+    if device is not None:
+        return _years(returns[device].payback_days)
+    summary = summarize(
+        returns.values(),
+        {d: investments[d] for d in returns},
+        period_days=float(sealed),
+    )
+    return _years(summary.total.payback_days)
+
+
+def _years_none(reason: str) -> Reading:
+    return reading("payback_time", Kind.REALISED, None, "y", reason=reason)
+
+
+def payback_attributes(
+    coordinator: Any, key: str, today: date | None = None
+) -> dict[str, Any]:
+    """Residual value with its provenance, basis and (for the total) the devices."""
+    today = today or dt_util.now().date()
+    investments = device_investments(coordinator)
+    returns, sealed, _reason = _device_returns(coordinator, today)
+    device = next((d for d, k in PAYBACK_DEVICE_KEYS.items() if k == key), None)
+    if device is None:
+        included = sorted(returns)
+        return {
+            "devices_included": included,
+            "basis": "net_return_after_wear",
+            "devices_without_investment": sorted(
+                d for d, a in investments.items() if not _known_investment(a)
+            ),
+            "devices_without_measured_return": sorted(
+                d
+                for d, a in investments.items()
+                if _known_investment(a) and d not in MEASURED_RETURN_DEVICES
+            ),
+            "residual_value_eur": _total_residual(returns, investments, sealed),
+            **_provenance(returns.values()),
+            "sealed_days": sealed,
+        }
+    one = returns.get(device)
+    residual = one.residual_value if one is not None else None
+    payback = one.payback_days if one is not None else None
     return {
-        "units": dict(RESERVE_VIEW_UNITS),
-        "source": source,
-        "capacity_kwh": capacity,
-        "dynamic_reserve_kwh": None if dynamic is None else round(dynamic, 3),
-        "dynamic_reserve_percent": _kwh_percent(dynamic, capacity),
-        "emergency_floor_kwh": (
-            None if not emergency_on or emergency is None else round(emergency, 3)
-        ),
-        "emergency_floor_percent": (
-            None if not emergency_on else _kwh_percent(emergency, capacity)
-        ),
-        "outage_backup_hours": None if backup is None else round(backup, 2),
-        "effective_floor_kwh": None if effective is None else round(effective, 3),
-        "effective_floor_percent": _kwh_percent(effective, capacity),
-        "effective_floor_source": winner,
-        "unavailable_reason": reason,
+        "investment_eur": investments.get(device),
+        "residual_value_eur": None if residual is None else residual.value,
+        **_provenance([one] if one is not None else []),
+        "recovered": _recovered(payback),
+        "sealed_days": sealed,
     }
 
 
-def battery_efficiency(coordinator: Any) -> dict[str, float | None]:
+def _recovered(payback: Reading | None) -> bool | None:
+    basis = None if payback is None else payback.basis
+    return basis.get("recovered") if isinstance(basis, dict) else None
+
+
+def _total_residual(
+    returns: dict[str, DeviceReturn],
+    investments: dict[str, float | None],
+    sealed: int,
+) -> float | None:
+    if not returns or not sealed:
+        return None
+    summary = summarize(
+        returns.values(),
+        {d: investments[d] for d in returns},
+        period_days=float(sealed),
+    )
+    return summary.total.residual_value.value
+
+
+def _provenance(items: Any) -> dict[str, Any]:
+    """Flat attributes: the depreciation rule and where its life comes from.
+
+    ``provenance`` is the origin of the life (the documented default is an
+    unconfirmed assumption, a user-entered life is ``user``).
+    """
+    for item in items:
+        basis = item.residual_value.basis
+        if isinstance(basis, dict) and "origin" in basis:
+            origin = basis["origin"]
+            return {
+                "depreciation_rule": "straight_line",
+                "life_years": basis.get("life_years"),
+                "provenance": getattr(origin, "value", str(origin)),
+            }
+    return {
+        "depreciation_rule": "straight_line",
+        "life_years": None,
+        "provenance": None,
+    }
+
+
+def realised_savings(coordinator: Any, key: str) -> Reading:
+    """Realised savings in EUR over the sealed days (kind realised).
+
+    ``savings_vs_no_battery``: import saving plus export gain versus no battery
+    and no smart boiler. ``savings_vs_self_consumption``: realised return after
+    wear of the system minus that of plain self-consumption rebuilt from the
+    same measured flows (``ems.insight.baseline``); only days that carry that
+    baseline count, on both sides. Both go through ``returns.savings_vs_baseline``.
+    Without a value there is a catalogue reason, never a zero. Never raises.
+    """
+    days = measured_sealed_days(coordinator)
+    quantity = (
+        "savings_vs_self_consumption"
+        if key == SAVINGS_SELF_CONSUMPTION_KEY
+        else "savings_vs_no_battery"
+    )
+    if days is None:
+        return reading(
+            quantity, Kind.REALISED, None, "EUR", reason=REASON_NO_LEDGER_YET
+        )
+    used = days
+    if key == SAVINGS_SELF_CONSUMPTION_KEY:
+        used = tuple(d for d in days if d.self_consumption_realized_eur is not None)
+    if not used:
+        if days:
+            code = (
+                REASON_NO_SELF_CONSUMPTION_BASELINE
+                if key == SAVINGS_SELF_CONSUMPTION_KEY
+                else REASON_NO_DAY_DATA
+            )
+        else:
+            code = _no_sealed_day_reason(coordinator)
+        return reading(quantity, Kind.REALISED, None, "EUR", reason=code)
+    net = NetReturn(
+        math.fsum(d.import_saving_eur for d in used),
+        math.fsum(d.export_gain_eur for d in used),
+        math.fsum(d.wear_eur for d in used),
+        math.fsum(d.soc_adjust_eur for d in used),
+        math.fsum(d.total_eur for d in used),
+    )
+    period = f"{used[0].date}/{used[-1].date}"
+    if key != SAVINGS_SELF_CONSUMPTION_KEY:
+        return savings_vs_baseline(net, period=period)
+    # Only ``realized_eur`` of the baseline is compared, so it carries the whole
+    # baseline return (after wear) in one component.
+    plain_total = math.fsum(d.self_consumption_realized_eur or 0.0 for d in used)
+    plain = NetReturn(plain_total, 0.0, 0.0, 0.0, plain_total)
+    return savings_vs_baseline(net, plain, period=period)
+
+
+def realised_savings_attributes(coordinator: Any, key: str) -> dict[str, Any]:
+    """Basis, sealed days and period of a realised savings figure."""
+    days = measured_sealed_days(coordinator) or ()
+    if key == SAVINGS_SELF_CONSUMPTION_KEY:
+        days = tuple(d for d in days if d.self_consumption_realized_eur is not None)
+    result = realised_savings(coordinator, key)
+    return {
+        "basis": result.basis,
+        "sealed_days": len(days),
+        "period": result.period,
+        "incomplete_days": sum(1 for d in days if not d.complete),
+    }
+
+
+def battery_efficiency(coordinator: Any) -> dict[str, Any]:
     """Configured, learned and effective round-trip efficiency, in percent.
+
+    Also ``source`` of the effective value, and ``learned_rejected`` with
+    ``rejected_reason`` when the learner's raw value was rejected at its bound.
+    ``applied_pct``, ``applied_source`` and ``confidence`` come from the
+    resolution the plan uses; the learned value is applied only when
+    ``applied_source`` is ``learned``.
 
     Same source as the diagnostics block: ``gap_pct`` is learned minus
     configured, ``None`` while nothing is learned. Never raises.
@@ -461,11 +905,33 @@ def battery_efficiency(coordinator: Any) -> dict[str, float | None]:
     )
     learned = getattr(getattr(coordinator, "learned_battery", None), "round_trip", None)
     effective = None
+    source = None
+    confidence = None
+    rejected = None
     if isinstance(configured, (int, float)):
         try:
+            from .ems.forecast.efficiency_resolve import rejected_learned
             from .ems_bridge import resolve_coordinator_efficiency
 
-            effective = resolve_coordinator_efficiency(coordinator).value_pct
+            resolution = resolve_coordinator_efficiency(coordinator)
+            effective = resolution.value_pct
+            source = resolution.source
+            confidence = resolution.confidence
+            lb = getattr(coordinator, "learned_battery", None)
+            conf = getattr(lb, "confidence", None)
+            rejected = rejected_learned(
+                getattr(lb, "round_trip_raw", None),
+                conf.get("round_trip") if isinstance(conf, dict) else None,
+            )
         except Exception:
-            effective = None
-    return efficiency_consistency(configured, learned, effective)
+            effective = source = confidence = rejected = None
+    report: dict[str, Any] = dict(
+        efficiency_consistency(configured, learned, effective)
+    )
+    report["source"] = source
+    report["applied_pct"] = effective
+    report["applied_source"] = source
+    report["confidence"] = confidence
+    report["learned_rejected"] = rejected[0] if rejected else None
+    report["rejected_reason"] = rejected[1] if rejected else None
+    return report

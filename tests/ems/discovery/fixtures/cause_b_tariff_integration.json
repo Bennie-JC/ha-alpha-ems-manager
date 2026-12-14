@@ -1,0 +1,78 @@
+{
+  "name": "cause_b_tariff_integration",
+  "vendors": [
+    "Pricewise"
+  ],
+  "language": "en",
+  "cause": "b",
+  "devices": [
+    {
+      "id": "dev_tar",
+      "name": "Pricewise Tariff",
+      "manufacturer": "Pricewise",
+      "model": "PW-1"
+    }
+  ],
+  "entities": [
+    {
+      "entity_id": "sensor.pricewise_current_price",
+      "name": "Current electricity price",
+      "device_id": "dev_tar",
+      "unit": "EUR/kWh"
+    },
+    {
+      "entity_id": "sensor.pricewise_cost_today",
+      "name": "Cost today",
+      "device_id": "dev_tar",
+      "device_class": "monetary",
+      "unit": "EUR",
+      "state_class": "total"
+    },
+    {
+      "entity_id": "sensor.pricewise_max_price",
+      "name": "Maximum price today",
+      "device_id": "dev_tar",
+      "unit": "EUR/kWh"
+    },
+    {
+      "entity_id": "sensor.pricewise_min_price",
+      "name": "Minimum price today",
+      "device_id": "dev_tar",
+      "unit": "EUR/kWh"
+    },
+    {
+      "entity_id": "sensor.pricewise_price_spread",
+      "name": "Price spread",
+      "device_id": "dev_tar",
+      "unit": "EUR/kWh"
+    }
+  ],
+  "states": {
+    "sensor.pricewise_current_price": {
+      "state": "0.21",
+      "attributes": {
+        "raw_today": [
+          0.1,
+          0.21,
+          0.35
+        ]
+      }
+    },
+    "sensor.pricewise_cost_today": "3.1",
+    "sensor.pricewise_max_price": "0.35",
+    "sensor.pricewise_min_price": "0.10",
+    "sensor.pricewise_price_spread": "0.25"
+  },
+  "expected": {
+    "price_source": {
+      "entity": "sensor.pricewise_current_price",
+      "min_confidence": "likely",
+      "never_select": [
+        "sensor.pricewise_cost_today",
+        "sensor.pricewise_max_price",
+        "sensor.pricewise_min_price",
+        "sensor.pricewise_price_spread"
+      ]
+    }
+  }
+}

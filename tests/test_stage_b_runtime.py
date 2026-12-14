@@ -24,7 +24,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 from custom_components.alpha_ems_manager.const import (
     CONTROL_MODE_ACTIVE,
     CONTROL_MODE_OFF,
-    CONTROL_MODE_SHADOW,
+    CONTROL_MODE_TRIAL,
     STORAGE_MINOR_VERSION,
 )
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
@@ -156,14 +156,14 @@ async def test_the_diagnostics_download_carries_the_execution_block(
         async_get_config_entry_diagnostics,
     )
 
-    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_SHADOW)
+    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_TRIAL)
     await refresh_at(coordinator, local(NORMAL, 10, 30))
 
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
 
     assert "execution" in payload
     block = payload["execution"]
-    assert block.get("mode") == CONTROL_MODE_SHADOW
+    assert block.get("mode") == CONTROL_MODE_TRIAL
     assert "ownership" in block
     assert "safety" in block
     assert block["safety"]["ownership_marker_entity"] == BOOLEAN_EXECUTION_OWNER
@@ -218,11 +218,11 @@ async def test_no_dispatch_helper_is_touched_across_a_shadow_day(
 @pytest.mark.parametrize(
     "sequence",
     [
-        (CONTROL_MODE_OFF, CONTROL_MODE_SHADOW),
-        (CONTROL_MODE_SHADOW, CONTROL_MODE_ACTIVE),
-        (CONTROL_MODE_ACTIVE, CONTROL_MODE_SHADOW),
+        (CONTROL_MODE_OFF, CONTROL_MODE_TRIAL),
+        (CONTROL_MODE_TRIAL, CONTROL_MODE_ACTIVE),
+        (CONTROL_MODE_ACTIVE, CONTROL_MODE_TRIAL),
         (CONTROL_MODE_ACTIVE, CONTROL_MODE_OFF),
-        (CONTROL_MODE_SHADOW, CONTROL_MODE_OFF),
+        (CONTROL_MODE_TRIAL, CONTROL_MODE_OFF),
     ],
 )
 async def test_every_mode_transition_writes_nothing(
@@ -378,7 +378,7 @@ async def test_the_published_revisions_are_remembered(
     frank,
 ) -> None:
     """A reboot must not tell Stage B that every target is brand new."""
-    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_SHADOW)
+    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_TRIAL)
     await refresh_at(coordinator, local(NORMAL, 10, 30))
 
     if not coordinator.execution_targets:
@@ -407,7 +407,7 @@ async def test_the_document_declares_the_new_minor_and_stays_readable(
     hass_storage,
 ) -> None:
     """Additive: minor bumped, major unchanged, old documents still load."""
-    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_SHADOW)
+    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_TRIAL)
     await refresh_at(coordinator, local(NORMAL, 10, 30))
     await coordinator.store.async_save_now()
 
@@ -451,7 +451,7 @@ async def test_progress_is_not_replayed_from_a_stored_target(
     must not be: it is re-measured from the state-of-charge series, which is the
     only basis a restart can trust.
     """
-    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_SHADOW)
+    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_TRIAL)
     await refresh_at(coordinator, local(NORMAL, 10, 30))
     await coordinator.store.async_save_now()
 

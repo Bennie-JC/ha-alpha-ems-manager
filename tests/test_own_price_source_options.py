@@ -26,6 +26,9 @@ FAKE_TOKEN = "invented-token-0000"
 
 async def submit(hass: HomeAssistant, entry_id: str, **fields: Any) -> dict[str, Any]:
     result = await hass.config_entries.options.async_init(entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "advanced_menu"}
+    )
     form = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": "advanced"}
     )
@@ -36,6 +39,9 @@ async def test_form_defaults(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     result = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "advanced_menu"}
+    )
     form = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": "advanced"}
     )

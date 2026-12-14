@@ -40,7 +40,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 from custom_components.alpha_ems_manager.const import (
     CONTROL_MODE_ACTIVE,
     CONTROL_MODE_OFF,
-    CONTROL_MODE_SHADOW,
+    CONTROL_MODE_TRIAL,
     CONTROL_STATE_ELIGIBLE,
     CONTROL_STATE_IDLE,
     CONTROL_STATE_INHIBITED,
@@ -58,6 +58,7 @@ from custom_components.alpha_ems_manager.const import (
     REFUSE_NO_COMMANDS,
     REFUSE_UNSAFE,
 )
+from tests.phase3_decision import freeze_phase3_decision
 
 from .live_capability import assert_charge_only_capability
 
@@ -143,10 +144,10 @@ async def test_shadow_runs_the_whole_pipeline_and_plans_a_real_command(
     one active would have got, and the command list is the one active would have
     sent.
     """
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     report = await refresh(hass, setup_integration)
 
-    assert report["mode"] == CONTROL_MODE_SHADOW
+    assert report["mode"] == CONTROL_MODE_TRIAL
     assert report["capability"]["ready"] is True
     assert report["safety"]["inhibit_reason"] != REFUSE_MODE_NOT_ACTIVE
     assert report["intent"] is not None
@@ -160,7 +161,7 @@ async def test_shadow_and_active_agree_on_the_verdict_and_the_commands(
     hass: HomeAssistant, setup_integration: MockConfigEntry, control_surface: None
 ) -> None:
     """Byte-identical, which is what makes watching shadow worthwhile."""
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     shadow = await refresh(hass, setup_integration)
     shadow_safety = dict(shadow["safety"])
     shadow_commands = list(shadow["commands"])
@@ -230,6 +231,7 @@ async def test_active_with_execution_enabled_still_cannot_execute(
     await hass.async_block_till_done()
 
     assert entry.runtime_data.config.control_execution_enabled is True
+    freeze_phase3_decision(entry.runtime_data)
 
     await set_mode(hass, CONTROL_MODE_ACTIVE)
     report = await refresh(hass, entry)
@@ -250,7 +252,7 @@ async def test_the_mode_select_restores_and_falls_back_to_off(
     coordinator = setup_integration.runtime_data
 
     coordinator.set_control_mode("shadow")
-    assert coordinator.control_mode == CONTROL_MODE_SHADOW
+    assert coordinator.control_mode == CONTROL_MODE_TRIAL
 
     coordinator.set_control_mode("something_from_the_future")
     assert coordinator.control_mode == CONTROL_MODE_OFF
@@ -262,7 +264,7 @@ async def test_selecting_a_mode_re_evaluates_immediately(
     """Without this a mode change would sit unreflected for a quarter of an hour."""
     assert hass.states.get(CONTROL_STATE).state == CONTROL_STATE_OFF
 
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
 
     assert hass.states.get(CONTROL_STATE).state != CONTROL_STATE_OFF
 
@@ -298,12 +300,12 @@ async def test_selecting_a_mode_re_evaluates_even_inside_the_refresh_cooldown(
     assert coordinator._debounced_refresh._timer_task is not None
     assert hass.states.get(CONTROL_STATE).state == CONTROL_STATE_OFF
 
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
 
     # The mode is applied *and* re-evaluated, with no clock advanced and no wait.
-    assert coordinator.control_mode == CONTROL_MODE_SHADOW
+    assert coordinator.control_mode == CONTROL_MODE_TRIAL
     assert hass.states.get(CONTROL_STATE).state != CONTROL_STATE_OFF
-    assert coordinator.control_report["mode"] == CONTROL_MODE_SHADOW
+    assert coordinator.control_report["mode"] == CONTROL_MODE_TRIAL
 
 
 async def test_the_select_uses_the_undebounced_refresh(
@@ -336,7 +338,7 @@ async def test_the_select_uses_the_undebounced_refresh(
 
 
 @pytest.mark.parametrize(
-    "mode", [CONTROL_MODE_OFF, CONTROL_MODE_SHADOW, CONTROL_MODE_ACTIVE]
+    "mode", [CONTROL_MODE_OFF, CONTROL_MODE_TRIAL, CONTROL_MODE_ACTIVE]
 )
 async def test_every_mode_re_evaluates_immediately_inside_the_cooldown(
     hass: HomeAssistant,
@@ -394,7 +396,7 @@ async def test_a_missing_control_surface_inhibits_without_breaking_anything(
     setup failure -- the control surface belongs to the user, not to this
     integration.
     """
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     report = await refresh(hass, setup_integration)
 
     assert report["safety"]["inhibit_reason"] == INHIBIT_MISSING_CONTROL_ENTITY
@@ -418,7 +420,7 @@ async def test_a_disabled_failsafe_automation_inhibits(
     real one being present and switched on.
     """
     hass.states.async_set(AUTOMATION_DISPATCH_RESET_FULL, "off")
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     report = await refresh(hass, setup_integration)
 
     assert report["safety"]["inhibit_reason"] == INHIBIT_NO_FAILSAFE_AUTOMATION
@@ -471,7 +473,7 @@ async def test_a_running_dispatch_is_foreign_even_when_it_matches_ours(
     armed it, so it is someone else's -- and the person most likely to have armed
     those exact figures is the one watching the shadow recommendation.
     """
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     planned = await refresh(hass, setup_integration)
     command = planned["command"]
     assert command is not None
@@ -516,7 +518,7 @@ async def test_no_mode_and_no_device_state_produces_a_single_write(
     """
     for dispatch_state in ("0", "1"):
         hass.states.async_set(SENSOR_DISPATCH_START, dispatch_state)
-        for mode in (CONTROL_MODE_OFF, CONTROL_MODE_SHADOW, CONTROL_MODE_ACTIVE):
+        for mode in (CONTROL_MODE_OFF, CONTROL_MODE_TRIAL, CONTROL_MODE_ACTIVE):
             await set_mode(hass, mode)
             await refresh(hass, setup_integration)
 
@@ -641,7 +643,7 @@ async def test_the_state_entity_reports_eligible_when_only_the_barrier_stopped_i
     from .conftest import set_absorbing_snapshot
     from .test_battery_entities import drive
 
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     set_absorbing_snapshot(hass)
     await drive(setup_integration.runtime_data)
     report = setup_integration.runtime_data.control_report
@@ -663,7 +665,7 @@ async def test_a_hold_recommendation_reads_idle_rather_than_eligible(
 
     # At the floor there is nothing available to discharge, so the policy holds.
     reconfigure(setup_integration, hass, battery_min_soc_percent=55.0)
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     await drive(setup_integration.runtime_data)
     report = setup_integration.runtime_data.control_report
 
@@ -682,7 +684,7 @@ async def test_the_state_attributes_stay_flat_and_small(
     an entity's attributes; the recorder writes every one of them on every state
     change.
     """
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     await refresh(hass, setup_integration)
     attributes = dict(hass.states.get(CONTROL_STATE).attributes)
     attributes.pop("device_class", None)
@@ -713,7 +715,7 @@ async def test_the_diagnostics_carry_the_whole_pipeline(
         async_get_config_entry_diagnostics,
     )
 
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     await refresh(hass, setup_integration)
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     control = payload["control"]
@@ -760,7 +762,7 @@ async def test_every_diagnostics_list_stays_within_the_cap(
     )
     from custom_components.alpha_ems_manager.steering_status import ALL_CODES
 
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     await refresh(hass, setup_integration)
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
 
@@ -849,7 +851,7 @@ async def test_a_control_failure_costs_only_the_control_entities(
     def explode(*args: object, **kwargs: object) -> None:
         raise RuntimeError("control layer broke")
 
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     monkeypatch.setattr(coordinator_module, "discover", explode)
     report = await refresh(hass, setup_integration)
 
@@ -880,7 +882,7 @@ async def test_a_battery_plan_failure_does_not_take_the_control_layer_down(
     def explode(*args: object, **kwargs: object) -> None:
         raise RuntimeError("plan layer broke")
 
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     monkeypatch.setattr(coordinator_module, "build_plan", explode)
     report = await refresh(hass, setup_integration)
 

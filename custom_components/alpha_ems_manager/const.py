@@ -241,6 +241,9 @@ LEDGER_STORE_SAVE_DELAY: Final = 30
 
 #: Planner cadence in minutes; a restart marker older than one plan cycle is invalid.
 PLAN_CYCLE_MINUTES: Final = 15
+#: Maximum age of a stored plan snapshot. Equals ems_runner.LP_STALE_MINUTES
+#: (a test guards that); not imported from there to avoid an import cycle.
+PLAN_SNAPSHOT_MAX_AGE_MINUTES: Final = 30
 #: Last-good-plan marker (no plan data, no owner data) of one config entry.
 RESTART_MARKER_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.restart_marker"
 RESTART_MARKER_STORAGE_VERSION: Final = 1
@@ -278,7 +281,7 @@ CONFIG_ENTRY_VERSION: Final = 2
 #: Minor 7 moves the retired ``ev_label`` and ``boiler_control_confirmed``
 #: options into ``options["_retired_options"]``.
 #: Minor 8 fills source sensors that were never stored from discovery.
-CONFIG_ENTRY_MINOR_VERSION: Final = 8
+CONFIG_ENTRY_MINOR_VERSION: Final = 9
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -714,6 +717,8 @@ CONF_EV_POWER_ENTITY: Final = "ev_power_entity"
 
 #: Role per device-consumption statistic id (dict[str, str]); absent = unclassified.
 CONF_DEVICE_ROLES: Final = "device_roles"
+#: Statistic ids whose role the user actively set or confirmed (list[str]).
+CONF_DEVICE_ROLES_CONFIRMED: Final = "device_roles_confirmed"
 #: Allowed device roles, in display order.
 DEVICE_ROLES: Final = ("base", "airco", "boiler", "ev", "deferrable", "ignore")
 #: Power entity per energy device (dict[str, str]): ``{stat_consumption: power
@@ -734,9 +739,6 @@ CONF_EV_REQUIRED_ENERGY_KWH: Final = "ev_required_energy_kwh"
 CONF_EV_POWER_MIN_W: Final = "ev_power_min_w"
 CONF_EV_POWER_MAX_W: Final = "ev_power_max_w"
 DEFAULT_EV_PLANNING_ENABLED: Final = False
-#: Release gate of the EV charger write path (``easee_write.py``). Shipped False:
-#: no charger command can be sent until a release flips it on purpose.
-EV_CONTROL_EXECUTION_AVAILABLE: Final = False
 #: ``time_to_live`` (minutes, the service accepts 0-1080) sent with every EV
 #: charger limit write: a few write intervals long, so a live integration keeps
 #: renewing the limit (at half this age) and a stopped one lets it expire on the
@@ -817,9 +819,6 @@ DEFAULT_EXPORT_TAX_REFUND_EUR_KWH: Final = 0.0
 #: form; nothing reads it.
 CONF_BOILER_FORECAST_ENABLED: Final = "boiler_forecast_enabled"
 DEFAULT_BOILER_FORECAST_ENABLED: Final = False
-#: Release gate of the boiler write path (``boiler_write.py``). Shipped False: no
-#: boiler command can be sent until a release flips it on purpose.
-BOILER_CONTROL_EXECUTION_AVAILABLE: Final = False
 CONF_BOILER_CONTROL_ENABLED: Final = "boiler_control_enabled"
 CONF_BOILER_DEVICE: Final = "boiler_device"
 DEFAULT_BOILER_CONTROL_ENABLED: Final = False
@@ -1040,6 +1039,8 @@ MODE_DISCHARGE: Final = "discharge"
 #: become unqueryable within two releases.
 REASON_AT_RESERVE: Final = "at_reserve"
 REASON_BELOW_RESERVE: Final = "below_reserve"
+#: A grid charge with neither a financial nor a recovery reason is refused.
+REASON_PURCHASE_WITHOUT_REASON: Final = "purchase_without_reason"
 REASON_COVER_FORECAST_LOAD: Final = "forecast_load_and_available_energy"
 REASON_NO_FLEXIBILITY: Final = "no_flexibility_available"
 REASON_MISSING_SOC: Final = "missing_soc"
@@ -1124,14 +1125,29 @@ CONTROL_EXECUTION_AVAILABLE: Final = bool(CONTROL_EXECUTABLE_ACTIONS)
 #: "would this have been safe, and what exactly would it have sent". ``active``
 #: adds only the final authorization step.
 CONTROL_MODE_OFF: Final = "off"
+#: ``shadow`` is the pre-beta.65 name of ``trial``; it is still accepted as
+#: input and coerced to ``trial``, but it is no longer an option.
 CONTROL_MODE_SHADOW: Final = "shadow"
+CONTROL_MODE_TRIAL: Final = "trial"
 CONTROL_MODE_ACTIVE: Final = "active"
+
+#: Config-entry option that holds the central control mode (default ``off``).
+CONF_CONTROL_MODE: Final = "control_mode"
 
 CONTROL_MODE_OPTIONS: Final = (
     CONTROL_MODE_OFF,
-    CONTROL_MODE_SHADOW,
+    CONTROL_MODE_TRIAL,
     CONTROL_MODE_ACTIVE,
 )
+
+#: Per-device consent to send commands (all default false). Until the options
+#: page writes them, ``migration.map_permit_options`` fills them once from the
+#: older per-device flags; ``permit_pv_curtail`` always starts false.
+CONF_PERMIT_BATTERY: Final = "permit_battery"
+CONF_PERMIT_EV: Final = "permit_ev"
+CONF_PERMIT_BOILER: Final = "permit_boiler"
+CONF_PERMIT_AIRCO: Final = "permit_airco"
+CONF_PERMIT_PV_CURTAIL: Final = "permit_pv_curtail"
 
 #: Who steers the battery (the planner), a different axis from the control mode
 #: above, which is only the permission to send. An entry without the key means
@@ -1158,11 +1174,9 @@ CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY: Final = "airco_indoor_temperature_entity"
 CONF_AIRCO_POWER_MAX_KW: Final = "airco_power_max_kw"
 CONF_AIRCO_HEAT_BELOW_C: Final = "airco_heat_below_c"
 CONF_AIRCO_COOL_ABOVE_C: Final = "airco_cool_above_c"
-#: Release gate of the airco write path (`airco_write.py`). Shipped False: no
-#: airco command can be sent until a release flips it on purpose.
-AIRCO_CONTROL_EXECUTION_AVAILABLE: Final = False
 CONF_AIRCO_CONTROL_ENABLED: Final = "airco_control_enabled"
 CONF_AIRCO_DEVICE: Final = "airco_device"
+CONF_AIRCO_DEVICES: Final = "airco_devices"
 DEFAULT_AIRCO_CONTROL_ENABLED: Final = False
 
 #: Optional weather entities (``weather`` domain): the primary forecast source
@@ -1335,11 +1349,6 @@ DEFAULT_DRY_RUN: Final = False
 CONF_AUTO_DASHBOARD: Final = "auto_dashboard"
 DEFAULT_AUTO_DASHBOARD: Final = True
 
-#: Release flag for the extended AlphaESS dispatch features (mode 1, PV switch,
-#: curtail). Shipped false: the gate in ``alphaess_adapter`` stays closed until a
-#: release flips this after a model and firmware was verified on real hardware.
-ALPHAESS_EXTENDED_DISPATCH_AVAILABLE: Final = False
-
 #: Allowlist for the extended dispatch gate: comma-separated ``model|firmware``
 #: entries, matched exactly (case-insensitive). Empty allows nothing.
 CONF_ALPHAESS_EXTENDED_ALLOWLIST: Final = "alphaess_extended_allowlist"
@@ -1411,6 +1420,27 @@ CONTROL_MAX_DURATION_MINUTES: Final = 480
 #: Accepted range of the cutoff state-of-charge helper, in percent.
 CONTROL_CUTOFF_MIN_PERCENT: Final = 4
 CONTROL_CUTOFF_MAX_PERCENT: Final = 100
+
+#: How often the floor hold left after a row end or stop is renewed. Well inside
+#: the 20/25-minute dead-man, so the hold never lapses between two renewals.
+FLOOR_HOLD_RENEW_MINUTES: Final = 10
+
+#: Result of one own-mode floor enforcement attempt (the hold written when the
+#: EMS is not steering). Returned by the attempt and kept for diagnosis; retry,
+#: block reasons and repair notices belong to the failure handling, not here.
+FLOOR_ENFORCE_WRITTEN: Final = "written"
+FLOOR_ENFORCE_HELD: Final = "held"
+FLOOR_ENFORCE_NOT_OWN_MODE: Final = "not_own_mode"
+FLOOR_ENFORCE_NO_FLOOR: Final = "no_floor"
+FLOOR_ENFORCE_BUSY: Final = "run_in_progress"
+FLOOR_ENFORCE_NOT_OWNED: Final = "not_owned"
+FLOOR_ENFORCE_NOT_LIVE: Final = "not_live"
+FLOOR_ENFORCE_FAILED: Final = "send_failed"
+#: Not attempted: the backoff after a failed attempt has not passed yet.
+FLOOR_ENFORCE_BACKOFF: Final = "backoff"
+
+#: Repair issue (and translation key) of a failed reserve floor enforcement.
+RESERVE_ENFORCEMENT_ISSUE_ID: Final = "reserve_enforcement_failed"
 
 #: Percent represented by one bit of the device's cutoff register.
 #:
@@ -1736,15 +1766,6 @@ SENSOR_BATTERY_OWNER: Final = "battery_owner"
 SENSOR_CAMPAIGN_STARTS_TODAY: Final = "campaign_starts_today"
 SENSOR_BATTERY_PLANNED_POWER: Final = "battery_planned_power"
 SENSOR_BATTERY_USABLE_ENERGY: Final = "battery_usable_energy"
-
-# Phase 7. One, and only one. The counterfactuals beside it -- the
-# same-interval-only requirement, the PV-blind requirement, the peak and the two
-# dependency figures -- are diagnostics, because a user acts on the requirement
-# and reads the rest only when asking why it moved. Its state is an **energy**:
-# the state of charge it implies is derived and travels as an attribute, matching
-# the rest of the project, where energy is the conserved quantity and a
-# percentage is a reading of it.
-SENSOR_DYNAMIC_RESERVE: Final = "dynamic_battery_reserve"
 
 # --- Logging ------------------------------------------------------------------
 
@@ -2437,7 +2458,7 @@ ECONOMIC_REASON_CHEAP_WINDOW: Final = "cheap_window"
 ECONOMIC_REASON_EXPENSIVE_WINDOW: Final = "expensive_window"
 ECONOMIC_REASON_MAKE_HEADROOM: Final = "make_headroom"
 ECONOMIC_REASON_NEGATIVE_EXPORT: Final = "negative_export"
-ECONOMIC_REASON_RESERVE_RECOVERY: Final = "reserve_recovery"
+ECONOMIC_REASON_RESERVE_RECOVERY: Final = "reserve_recovery_buy"
 ECONOMIC_REASON_NO_ACTION: Final = "no_profitable_action"
 
 
@@ -2445,10 +2466,25 @@ class PurchaseClass(StrEnum):
     """Why a grid-charge target buys; decided without any price input."""
 
     FINANCIAL = "financial"
-    #: Buying back up to the reserve floor (reported as ``reserve_recovery``).
+    #: Buying back up to the reserve floor (reported as ``reserve_recovery_buy``).
     RESERVE_RECOVERY = ECONOMIC_REASON_RESERVE_RECOVERY
     #: A tiny buy with the reserve already met: never published.
-    PRECAUTIONARY_BLOCKED = "precautionary_blocked"
+    PRECAUTIONARY_BLOCKED = "precautionary_buy_blocked"
+
+
+#: Every reason a grid-charge target may carry: one vocabulary.
+RESERVE_REASONS: Final = tuple(str(c) for c in PurchaseClass)
+
+#: Old reason names (stored history, older diagnostics) to the canonical name.
+RESERVE_REASON_ALIASES: Final = {
+    "reserve_recovery": ECONOMIC_REASON_RESERVE_RECOVERY,
+    "precautionary_blocked": str(PurchaseClass.PRECAUTIONARY_BLOCKED),
+}
+
+
+def canonical_reserve_reason(reason: str) -> str:
+    """Return the canonical name of a stored or published reserve reason."""
+    return RESERVE_REASON_ALIASES.get(reason, reason)
 
 
 #: Why nothing could be planned.
@@ -2464,9 +2500,6 @@ ECONOMIC_UNAVAILABLE_HORIZON_EMPTY: Final = "economic_horizon_empty"
 #: four intervals long, and a wrong reason is worse than an unused one.
 ECONOMIC_UNAVAILABLE_TERMINAL_UNREACHABLE: Final = "economic_terminal_unreachable"
 
-#: The DP economic plan was removed; the section only reports this fixed reason.
-ECONOMIC_UNAVAILABLE_DP_REMOVED: Final = "dp_removed"
-
 ECONOMIC_UNAVAILABLE_REASONS: Final = (
     ECONOMIC_UNAVAILABLE_LIMITS,
     ECONOMIC_UNAVAILABLE_NO_SOC,
@@ -2474,7 +2507,6 @@ ECONOMIC_UNAVAILABLE_REASONS: Final = (
     ECONOMIC_UNAVAILABLE_NO_RESERVE,
     ECONOMIC_UNAVAILABLE_HORIZON_EMPTY,
     ECONOMIC_UNAVAILABLE_TERMINAL_UNREACHABLE,
-    ECONOMIC_UNAVAILABLE_DP_REMOVED,
 )
 
 #: Why the action the optimiser wants cannot be carried out.
@@ -2626,6 +2658,12 @@ CONF_OTHER_ONE_TIME_CREDIT_EUR: Final = "other_one_time_credit_eur"
 #: different kinds of fact, and a date that survived a numeric selector would be a
 #: number nobody could read back.
 CONF_BATTERY_INVESTMENT_DATE: Final = "battery_investment_date"
+#: Optional invested amounts of the other devices, next to the battery amount
+#: above (which is reused as the battery figure). No default constants: an absent
+#: key means "unknown", never zero, and the same bound as the battery applies.
+CONF_BOILER_INVESTMENT_EUR: Final = "boiler_investment_eur"
+CONF_PV_INVESTMENT_EUR: Final = "pv_investment_eur"
+CONF_HEAT_PUMP_INVESTMENT_EUR: Final = "heat_pump_investment_eur"
 
 MAX_BATTERY_INVESTMENT_EUR: Final = 1_000_000.0
 
@@ -2883,6 +2921,16 @@ SENSOR_ECONOMIC_VALUE: Final = "economic_value"
 #:
 #: No ``state_class``, for the reason the other signed and derived figures omit one.
 SENSOR_BATTERY_ROI: Final = "battery_roi"
+#: Realised savings (sealed days of the measured ledger, never an LP plan).
+#: Net return after wear and payback (years), per device and in total.
+SENSOR_NET_RETURN_AFTER_WEAR: Final = "net_return_after_wear"
+SENSOR_PAYBACK_TOTAL: Final = "payback_total"
+SENSOR_PAYBACK_BATTERY: Final = "payback_battery"
+SENSOR_PAYBACK_BOILER: Final = "payback_boiler"
+SENSOR_PAYBACK_PV: Final = "payback_pv"
+SENSOR_PAYBACK_HEAT_PUMP: Final = "payback_heat_pump"
+SENSOR_SAVINGS_VS_NO_BATTERY: Final = "savings_vs_no_battery"
+SENSOR_SAVINGS_VS_SELF_CONSUMPTION: Final = "savings_vs_self_consumption"
 
 #: Insight sensors (EMS next generation). They read ``coordinator.insight``.
 SENSOR_NG_NEXT_ACTION: Final = "ng_next_action"
@@ -2895,7 +2943,8 @@ SENSOR_NG_ACTIVE_STRATEGY: Final = "ng_active_strategy"
 SENSOR_NG_FALLBACK_REASON: Final = "ng_fallback_reason"
 #: Worst result of the installation health checks (ok / warning / problem).
 SENSOR_SYSTEM_STATUS: Final = "system_status"
-#: Learned round-trip efficiency in percent, beside the configured value.
+#: Effective round-trip efficiency in percent (the value the LP uses), with its
+#: source; a learned value rejected at the 75-97 % bound is an attribute.
 SENSOR_BATTERY_EFFICIENCY: Final = "battery_efficiency"
 SYSTEM_STATUS_OPTIONS: Final = ("ok", "warning", "problem")
 SENSOR_NG_NET_RETURN_TODAY: Final = "ng_net_return_today"
@@ -2919,12 +2968,15 @@ NG_FALLBACK_REASON_OPTIONS: Final = (
     "modelled_prices_only",
     "plan_missing",
     "recovering",
+    "recovery_timed_out",
+    "gate_pending",
     "selector_error",
     "steering_own",
     "no_solver",
     "runner_error",
     "blocked_unconfirmed_tariffs",
     "unknown_fallback",
+    "none",
 )
 
 #: Sanity cap on the age of the price data (minutes since the price source last
@@ -4299,10 +4351,20 @@ EXECUTION_VERIFY_DISPATCH_INACTIVE: Final = "dispatch_inactive"
 #: float is deliberately not compared -- the helper quantises, and demanding
 #: equality would fail on the device's own rounding rather than on a real fault.
 EXECUTION_VERIFY_DISPATCH_SETPOINT: Final = "dispatch_setpoint"
+#: The floor hold reads back enabled with the cutoff at the rounded active floor.
+EXECUTION_VERIFY_FLOOR_HOLD: Final = "floor_hold"
+#: A dispatch write read back in all four volatile fields it carries: mode, power,
+#: cutoff and duration. Read from the snapshot already taken, never from a second
+#: read; power is compared as signed and cutoff and duration within the device's
+#: own rounding. A mismatch is retried once and then reported as not verified.
+EXECUTION_VERIFY_DISPATCH_FIELDS: Final = "dispatch_fields"
 
 #: Stage one of the arm was sent and the marker did not read back on, so stage two
 #: -- which carries the activation -- was never sent and nothing was armed.
 CONTROL_REFUSE_MARKER_NOT_VERIFIED: Final = "marker_not_verified"
+#: A dispatch write was sent twice and its mode, power, cutoff or duration still
+#: did not read back as sent.
+CONTROL_REFUSE_FIELDS_NOT_VERIFIED: Final = "fields_not_verified"
 #: Stage one of the stop was sent and the dispatch did not read back inactive, so
 #: the cleanup was withheld and the ownership evidence was kept for a retry.
 CONTROL_REFUSE_STOP_NOT_VERIFIED: Final = "stop_not_verified"
@@ -5774,10 +5836,6 @@ STORAGE_LAYOUT_COMPAT: Final = False
 # --- Emergency reserve (shared constants; behaviour lives in ems/emergency_reserve)
 CONF_EMERGENCY_RESERVE_ENABLED: Final = "emergency_reserve_enabled"
 DEFAULT_EMERGENCY_RESERVE_ENABLED: Final = False
-CONF_EMERGENCY_HAS_BACKUP: Final = "emergency_has_backup"
-DEFAULT_EMERGENCY_HAS_BACKUP: Final = False
-CONF_EMERGENCY_BACKUP_MAX_KW: Final = "emergency_backup_max_kw"
-DEFAULT_EMERGENCY_BACKUP_MAX_KW: Final = None
 CONF_EMERGENCY_CRITICAL_LOAD_KW: Final = "emergency_critical_load_kw"
 DEFAULT_EMERGENCY_CRITICAL_LOAD_KW: Final = None
 #: Advanced override of the everyday (normal) emergency reserve, in percent of

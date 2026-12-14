@@ -10,7 +10,6 @@ from unittest.mock import AsyncMock, MagicMock
 from homeassistant.core import Context
 from homeassistant.util import dt as dt_util
 
-from custom_components.alpha_ems_manager import easee_write
 from custom_components.alpha_ems_manager.alphaess_adapter import async_execute
 from custom_components.alpha_ems_manager.alphaess_device import plan_release_marker
 from custom_components.alpha_ems_manager.easee_write import (
@@ -73,7 +72,6 @@ def test_async_execute_passes_a_registered_context() -> None:
 
 
 def test_ev_write_passes_a_registered_context(monkeypatch) -> None:
-    monkeypatch.setattr(easee_write, "EV_CONTROL_EXECUTION_AVAILABLE", True)
     hass, reg = _hass(), OwnContextRegistry()
     _write_ev(hass, reg)
     hass.services.async_call.assert_awaited_once()
@@ -81,7 +79,6 @@ def test_ev_write_passes_a_registered_context(monkeypatch) -> None:
 
 
 def test_without_a_registry_no_context_argument_is_added(monkeypatch) -> None:
-    monkeypatch.setattr(easee_write, "EV_CONTROL_EXECUTION_AVAILABLE", True)
     hass = _hass()
     _write_ev(hass)
     assert "context" not in hass.services.async_call.call_args.kwargs

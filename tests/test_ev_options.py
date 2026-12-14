@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.alpha_ems_manager.config_flow import _EV_VEHICLE_KEYS
 from custom_components.alpha_ems_manager.const import (
     CONF_EV_CHARGER_DEVICE,
     CONF_EV_CHARGER_ENTITY,
@@ -39,6 +40,11 @@ NEW_ENTITY_KEYS = {
     CONF_EV_SOC_ENTITY,
     CONF_EV_STATE_ENTITY,
     CONF_EV_ENERGY_ADDED_ENTITY,
+}
+#: Write targets: not on the EV page, they live on the control targets page.
+WRITE_KEYS = {
+    CONF_EV_CHARGER_ENTITY,
+    CONF_EV_CHARGER_DEVICE,
     CONF_EV_CHARGE_SWITCH_ENTITY,
     CONF_EV_CURRENT_NUMBER_ENTITY,
     CONF_EV_POWER_NUMBER_ENTITY,
@@ -48,13 +54,13 @@ NEW_ENTITY_KEYS = {
 EV_KEYS = {
     CONF_EV_POWER_ENTITY,
     CONF_EV_PLANNING_ENABLED,
-    CONF_EV_CHARGER_ENTITY,
-    CONF_EV_CHARGER_DEVICE,
-    CONF_EV_CONTROL_ENABLED,
+    CONF_EV_DEPARTURE_TIME,
+    CONF_EV_REQUIRED_ENERGY_KWH,
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_POWER_MIN_W,
     CONF_EV_POWER_MAX_W,
     *NEW_ENTITY_KEYS,
+    *_EV_VEHICLE_KEYS,
 }
 
 
@@ -84,9 +90,8 @@ async def test_the_form_shows_defaults_with_planning_off(
         str(k): k.default() for k in schema.schema if k.default is not vol.UNDEFINED
     }
     assert defaults[CONF_EV_PLANNING_ENABLED] is False
-    assert defaults[CONF_EV_CONTROL_ENABLED] is False
-    assert CONF_EV_CHARGER_DEVICE not in defaults
-    assert CONF_EV_CHARGER_ENTITY not in defaults
+    assert not WRITE_KEYS & {str(k) for k in schema.schema}
+    assert CONF_EV_CONTROL_ENABLED not in {str(k) for k in schema.schema}
 
 
 async def test_saving_keeps_every_other_key(
@@ -113,9 +118,11 @@ async def test_saving_keeps_every_other_key(
     await hass.async_block_till_done()
 
     after = setup_integration.options
-    assert {k: v for k, v in after.items() if k not in EV_KEYS} == before_options
+    assert {k: v for k, v in after.items() if k not in (*EV_KEYS, "value_origin")} == {
+        k: v for k, v in before_options.items() if k != "value_origin"
+    }
     assert after[CONF_EV_PLANNING_ENABLED] is True
-    assert after[CONF_EV_CONTROL_ENABLED] is False
+    assert CONF_EV_CONTROL_ENABLED not in after
     assert after[CONF_EV_POWER_MAX_W] == 7400
     assert dict(setup_integration.data) == before_data
     assert setup_integration.version == 2
@@ -210,7 +217,7 @@ async def test_detected_entities_are_only_suggested_defaults(
 async def _open_vehicle(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
     result = await hass.config_entries.options.async_init(entry_id)
     return await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "ev_vehicle"}
+        result["flow_id"], {"next_step_id": "ev"}
     )
 
 
@@ -228,7 +235,7 @@ async def test_vehicle_step_stores_values_and_leaves_weekdays_empty(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     result = await _open_vehicle(hass, setup_integration.entry_id)
-    assert result["step_id"] == "ev_vehicle"
+    assert result["step_id"] == "ev"
     for key in EV_DEPARTURE_DAY_KEYS:
         assert not any(
             str(k) == key and k.default is not vol.UNDEFINED
@@ -245,7 +252,7 @@ async def test_vehicle_step_stores_values_and_leaves_weekdays_empty(
     assert opts["ev_departure_mon"] == "06:30:00"
     assert "ev_departure_tue" not in opts
     assert opts["ev_grid_import_limit_kw"] == 7.5
-    assert CONF_EV_DEPARTURE_TIME not in opts
+    assert CONF_EV_DEPARTURE_TIME in opts
 
 
 async def test_vehicle_step_clears_a_weekday_and_keeps_legacy_key(
@@ -270,20 +277,55 @@ async def test_vehicle_step_clears_a_weekday_and_keeps_legacy_key(
     assert setup_integration.options["future_option"] == "keep me"
 
 
-async def test_legacy_departure_moved_to_the_preferences_page(
+async def test_departure_and_energy_are_on_the_ev_page_only(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,
     full_profile: Any,
 ) -> None:
-    """The ev page no longer shows the departure; preferences owns it."""
+    """The ev page owns the departure and energy; preferences keeps the slider."""
     ev = await open_ev(hass, setup_integration.entry_id)
-    assert CONF_EV_DEPARTURE_TIME not in {str(k) for k in ev["data_schema"].schema}
+    assert {CONF_EV_DEPARTURE_TIME, CONF_EV_REQUIRED_ENERGY_KWH} <= {
+        str(k) for k in ev["data_schema"].schema
+    }
     menu = await hass.config_entries.options.async_init(setup_integration.entry_id)
     prefs = await hass.config_entries.options.async_configure(
         menu["flow_id"], {"next_step_id": "preferences"}
     )
-    keys = {str(k) for k in prefs["data_schema"].schema}
-    assert {CONF_EV_DEPARTURE_TIME, CONF_EV_REQUIRED_ENERGY_KWH} <= keys
+    assert {str(k) for k in prefs["data_schema"].schema} == {"savings_vs_comfort"}
+
+
+async def test_the_old_vehicle_step_id_opens_the_ev_page(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    menu = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    # The hidden old step id is no menu entry any more; call the flow directly.
+    flow = hass.config_entries.options._progress[menu["flow_id"]]
+    result = await flow.async_step_ev_vehicle()
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "ev"
+
+
+async def test_stored_ev_values_survive_a_save_of_the_page(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    stored = {
+        "ev_charger_entity": "sensor.synthetic_charger",
+        "ev_charger_device": "synthetic_device",
+        "ev_charge_switch_entity": "switch.synthetic_charge",
+        "ev_control_enabled": True,
+        "ev_departure_time": "07:15:00",
+        "ev_departure_mon": "06:00:00",
+    }
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await _open_vehicle(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**_VEHICLE, "ev_departure_mon": "06:00:00"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    for key, value in stored.items():
+        assert setup_integration.options[key] == value, key
 
 
 @pytest.mark.parametrize(

@@ -33,12 +33,13 @@ rather than by construction, and it is refused explicitly: see
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Any
 
 from .battery import INTERVAL_HOURS
 from .const import (
+    ACTION_DISCHARGE,
     ACTION_HOLD,
     BATTERY_KW_PRECISION,
     BATTERY_KWH_PRECISION,
@@ -46,6 +47,7 @@ from .const import (
     CONSTRAINT_MAX_SOC,
     CONSTRAINT_MIN_SOC,
 )
+from .ems.execution.decision import QuarterDecision
 from .plan import BatteryPlan
 
 #: Constraint names that mean the *energy* limit bound rather than a power one.
@@ -219,4 +221,82 @@ def translate(
         reason=decision.reason,
         policy=decision.policy,
         policy_version=decision.policy_version,
+    )
+
+
+#: Intent actions a decision action may carry out; everything else is a mismatch.
+_DECISION_CARRIES = {
+    "charge": frozenset({"charge"}),
+    "discharge": frozenset({"discharge", "export", "self_consume"}),
+}
+
+
+def align_with_decision(
+    intent: ControlIntent | None, decision: QuarterDecision | None
+) -> ControlIntent | None:
+    """Return ``intent`` only as far as the frozen quarter decision allows.
+
+    The decision is the single source of what a quarter does. An intent that
+    moves the battery in a direction the decision does not show (a charge beside
+    a hold, a discharge beside a charge) is dropped, and a charge never exceeds
+    the decision's power. A rest (zero energy) always passes. Without a decision
+    the intent is returned unchanged.
+    """
+    if intent is None or decision is None:
+        return intent
+    if not intent.moves_battery:
+        return intent
+    if intent.action not in _DECISION_CARRIES.get(decision.action, frozenset()):
+        return None
+    if intent.action == "charge" and intent.average_power_kw > decision.power_kw:
+        if decision.power_kw <= 0.0:
+            return None
+        return replace(
+            intent,
+            average_power_kw=decision.power_kw,
+            energy_ac_kwh=decision.power_kw * intent.interval_hours,
+        )
+    return intent
+
+
+def decision_intent(
+    plan: BatteryPlan | None,
+    decision: QuarterDecision | None,
+    *,
+    now: datetime,
+    horizon_minutes: int,
+) -> ControlIntent | None:
+    """Build the intent a quarter decision asks for when Stage B has none.
+
+    The decision is the only source of action, power and reason: a discharge
+    decision gives a discharge intent at the decision's power, a hold gives a
+    rest, and everything else (a charge belongs to Stage B, no decision means
+    no opinion) gives ``None``. The plan only supplies the interval identity,
+    the floor and the ceiling.
+    """
+    if plan is None or decision is None or plan.state is None:
+        return None
+    if plan.target_day is None or plan.start_index is None:
+        return None
+    if decision.action == ACTION_HOLD:
+        power_kw = 0.0
+    elif decision.action == ACTION_DISCHARGE and decision.power_kw > 0.0:
+        power_kw = decision.power_kw
+    else:
+        return None
+    return ControlIntent(
+        action=decision.action,
+        energy_ac_kwh=power_kw * INTERVAL_HOURS,
+        average_power_kw=power_kw,
+        interval_hours=INTERVAL_HOURS,
+        floor_soc_percent=plan.reserve.write_floor_percent,
+        ceiling_soc_percent=plan.state.limits.max_soc_percent,
+        energy_limit_bound=False,
+        horizon_minutes=int(horizon_minutes),
+        target_day=plan.target_day,
+        start_index=int(plan.start_index),
+        built_at=now,
+        reason=decision.reason or decision.action,
+        policy="quarter_decision",
+        policy_version=1,
     )

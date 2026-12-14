@@ -4,8 +4,25 @@
 one reviewed service call behind it: it writes on change only, and when no fresh
 intent arrives for ``BOILER_WRITE_TTL_S`` it falls back to the owner's base
 setpoint. The service is named with string literals so that
-``tests/test_boiler_write_site.py`` can check the call site by AST. The service
-contract is unconfirmed; the owner confirms it before any live use.
+``tests/test_boiler_write_site.py`` can check the call site by AST.
+
+The write goes through :class:`BoilerActuator`, the boiler adapter of the
+``DeviceActuator`` contract (``ems/execution/actuator.py``): capability check
+(``capability_not_available`` when the device exposes no settable
+``water_heater`` temperature), clamp to the device limits, one
+``water_heater.set_temperature`` call, and a read-back of the ``temperature``
+attribute (``current_temperature`` is the measured water temperature, not the
+setpoint, and is only a fallback when ``temperature`` is absent). The protocol
+is synchronous, so the adapter plans, clamps and verifies while this module
+awaits the one service call itself.
+
+UNCONFIRMED: the real service contract is not verified on hardware. Assumed and
+tested only against ``FakeBoiler``: ``water_heater.set_temperature`` with
+``entity_id`` and ``temperature`` in degrees Celsius, the setpoint readable as
+the ``temperature`` attribute, and a setpoint-capable entity advertising
+``TARGET_TEMPERATURE`` (bit 1) in ``supported_features`` when that attribute is
+present. The owner confirms this before any live use; the release gate stays
+closed.
 
 Units: setpoint in degrees Celsius.
 """
@@ -19,7 +36,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from . import const
+from homeassistant.helpers import entity_registry as er
+
 from .const import (
     BOILER_SETPOINT_MAX_C,
     BOILER_SETPOINT_MIN_C,
@@ -27,7 +45,15 @@ from .const import (
     CONF_BOILER_DEVICE,
     CONTROL_MODE_ACTIVE,
 )
+from .ems.execution.actuator import Capabilities, Command, clamp_commands
 from .ems.execution.ownership import Decision
+from .ems.execution.permission import (
+    MODE_ACTIVE,
+    OWNER_AUTOMATIC,
+    PermissionSafety,
+    decide_permission,
+)
+from .ems.status.steering_blockers import BLOCKER_CAPABILITY_NOT_AVAILABLE
 
 SKIPPED = "skipped"
 INVALID = "invalid"
@@ -37,11 +63,15 @@ UNCHANGED = "unchanged"
 WRITTEN = "written"
 FAILED = "failed"
 TIMEOUT = "timeout"
+VERIFY_FAILED = "verify_failed"
 
 _LOGGER = logging.getLogger(__name__)
 
 WRITE_TIMEOUT_S = 10
 BOILER_WRITE_TTL_S = 3600.0
+VERIFY_TOLERANCE_C = 0.5
+_TARGET_TEMPERATURE = 1  # WaterHeaterEntityFeature.TARGET_TEMPERATURE
+_UNAVAILABLE = ("unavailable", "unknown")
 
 
 @dataclass(frozen=True)
@@ -58,8 +88,6 @@ def boiler_write_decision(
     ownership: Decision,
 ) -> BoilerWriteDecision:
     """Return SKIPPED, INVALID, YIELD or WRITE; the first matching rule wins."""
-    if not const.BOILER_CONTROL_EXECUTION_AVAILABLE:
-        return BoilerWriteDecision(SKIPPED, "gate_closed")
     if options.get(CONF_BOILER_CONTROL_ENABLED) is not True:
         return BoilerWriteDecision(SKIPPED, "gate_closed")
     if control_mode != CONTROL_MODE_ACTIVE:
@@ -124,6 +152,75 @@ class BoilerWriteState:
         return True
 
 
+def resolve_boiler_entity(hass: Any, device: str) -> str | None:
+    """The ``water_heater`` entity id for the configured boiler, or None.
+
+    The option is a device id (device selector); an entity id is accepted too.
+    """
+    device = device.strip()
+    if device.startswith("water_heater."):
+        return device
+    try:
+        entries = er.async_entries_for_device(er.async_get(hass), device)
+    except Exception:
+        return None
+    for entry in entries:
+        if entry.domain == "water_heater":
+            return entry.entity_id
+    return None
+
+
+def _num(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+class BoilerActuator:
+    """Boiler adapter of the ``DeviceActuator`` contract (see module docstring)."""
+
+    def __init__(self, hass: Any, entity_id: str | None) -> None:
+        self._hass = hass
+        self.entity_id = entity_id
+
+    def read_state(self) -> Any:
+        if self.entity_id is None:
+            return None
+        return self._hass.states.get(self.entity_id)
+
+    def capability_available(self) -> bool:
+        """True when the entity exists, is available and has a settable temperature."""
+        state = self.read_state()
+        if state is None or state.state in _UNAVAILABLE:
+            return False
+        attrs = state.attributes
+        if "temperature" not in attrs:
+            return False
+        features = attrs.get("supported_features")
+        return not (isinstance(features, int) and not features & _TARGET_TEMPERATURE)
+
+    def capabilities(self) -> Capabilities:
+        attrs = getattr(self.read_state(), "attributes", None) or {}
+        lo, hi = _num(attrs.get("min_temp")), _num(attrs.get("max_temp"))
+        lo = BOILER_SETPOINT_MIN_C if lo is None else max(lo, BOILER_SETPOINT_MIN_C)
+        hi = BOILER_SETPOINT_MAX_C if hi is None else min(hi, BOILER_SETPOINT_MAX_C)
+        return Capabilities(lo, hi)
+
+    def plan_commands(self, intent: float) -> list[Command]:
+        return [Command(self.entity_id or "", intent)]
+
+    def verify(self, commands: Any, state: Any) -> list[float]:
+        """The observed setpoint (``temperature``, else ``current_temperature``)."""
+        attrs = getattr(state, "attributes", None) or {}
+        value = _num(attrs.get("temperature"))
+        if value is None:
+            value = _num(attrs.get("current_temperature"))
+        return [] if value is None else [value for _ in commands]
+
+    def fallback(self) -> None:
+        """No-op: the base setpoint is restored by the TTL path of the caller."""
+
+
 def _result(state: BoilerWriteState, result: WriteResult) -> WriteResult:
     state.last_result = result
     return result
@@ -171,10 +268,26 @@ async def async_write_boiler_setpoint(
     rounded = round(float(target) * 2.0) / 2.0
     if rounded == state.last_written_c:
         return _result(state, WriteResult(UNCHANGED))
-    data: dict[str, Any] = {
-        "device_id": options[CONF_BOILER_DEVICE].strip(),
-        "temperature": rounded,
-    }
+    try:
+        actuator = BoilerActuator(
+            hass, resolve_boiler_entity(hass, options[CONF_BOILER_DEVICE])
+        )
+        permission = decide_permission(
+            MODE_ACTIVE,
+            True,
+            PermissionSafety(capability_available=actuator.capability_available()),
+            OWNER_AUTOMATIC,
+        )
+        if not permission.allowed:
+            return _result(state, WriteResult(SKIPPED, permission.blocker_code))
+        command = clamp_commands(
+            actuator.plan_commands(rounded), actuator.capabilities()
+        )[0]
+    except Exception as err:  # never raise out of the cycle
+        _LOGGER.warning("Boiler capability check failed: %s", type(err).__name__)
+        return _result(state, WriteResult(SKIPPED, BLOCKER_CAPABILITY_NOT_AVAILABLE))
+    rounded = command.value
+    data: dict[str, Any] = {"entity_id": command.target, "temperature": rounded}
     try:
         async with asyncio.timeout(WRITE_TIMEOUT_S):
             await hass.services.async_call(
@@ -186,6 +299,13 @@ async def async_write_boiler_setpoint(
     except Exception as err:  # never raise out of the cycle
         _LOGGER.warning("Boiler setpoint write failed: %s", type(err).__name__)
         return _result(state, WriteResult(FAILED, type(err).__name__, data))
+    try:
+        observed = actuator.verify([command], actuator.read_state())
+    except Exception:
+        observed = []
+    if not observed or abs(observed[0] - rounded) > VERIFY_TOLERANCE_C:
+        # Not recorded as written: the next cycle sends it again.
+        return _result(state, WriteResult(FAILED, VERIFY_FAILED, data))
     state.last_written_c = rounded
     state.last_written_at = now
     return _result(state, WriteResult(WRITTEN, None, data))

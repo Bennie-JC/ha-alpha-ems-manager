@@ -44,7 +44,6 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_ev_decision_reason",  # #1007
     "sensor.alpha_ems_planned_battery_power",
     "sensor.alpha_ems_usable_battery_energy",
-    "sensor.alpha_ems_dynamic_battery_reserve",
     "sensor.alpha_ems_economic_action",
     "sensor.alpha_ems_next_planned_action",
     "sensor.alpha_ems_minimum_soc_forecast",  # #529
@@ -62,6 +61,10 @@ ALL_ENTITY_IDS = (
     # rows. Listed here rather than counted, so a *missing* one fails as loudly
     # as an extra one -- a length check alone passes on a swap.
     "sensor.alpha_ems_battery_return",
+    "sensor.alpha_ems_net_return_after_wear",
+    "sensor.alpha_ems_payback_total",
+    "sensor.alpha_ems_savings_versus_no_battery",
+    "sensor.alpha_ems_savings_versus_self_consumption",
     # The ten insight sensors (EMS next generation).
     "sensor.alpha_ems_next_action",
     "sensor.alpha_ems_decision_reason",
@@ -86,6 +89,34 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_steering_status",  # #1119
     "sensor.alpha_ems_tariffs_updated",  # #1540
     *sorted(EXPECTATION_ENTITIES),  # #1017
+)
+
+#: Emergency reserve sensors the reserve view lists (#1879). They exist only
+#: while the emergency reserve feature is registered, so they are not part of
+#: ``ALL_ENTITY_IDS`` (the default entity set the setup and docs tests pin).
+EMERGENCY_RESERVE_ENTITY_IDS = (
+    "sensor.alpha_ems_emergency_reserve",
+    "sensor.alpha_ems_emergency_reserve_energy",
+    "sensor.alpha_ems_emergency_reserve_reason",
+)
+
+#: Per-device payback sensors (#1880). Each exists only for a device with a
+#: configured investment amount, so they are not part of ``ALL_ENTITY_IDS``.
+PAYBACK_DEVICE_ENTITY_IDS = (
+    "sensor.alpha_ems_payback_battery",
+    "sensor.alpha_ems_payback_boiler",
+    "sensor.alpha_ems_payback_solar_panels",
+    "sensor.alpha_ems_payback_heat_pump",
+)
+
+#: Entity ids of the sample devices in the exported dashboard's devices view.
+#: They belong to other integrations (the real view takes them from the discovery
+#: snapshot), so they are not part of ``ALL_ENTITY_IDS``.
+EXPORT_SAMPLE_DEVICE_ENTITY_IDS = (
+    "sensor.washing_machine_power",
+    "sensor.washing_machine_energy",
+    "sensor.tumble_dryer_power",
+    "sensor.water_heater_power",
 )
 
 #: Registered only when outage detection is configured, so they are not part of

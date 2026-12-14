@@ -1,0 +1,74 @@
+"""Reason codes for readings that carry no value. Constants only."""
+
+from __future__ import annotations
+
+REASON_NO_FLOWS_YET = "no_flows_yet"
+REASON_NOT_CONFIGURED = "not_configured"
+REASON_NO_DEFERRABLE_DEVICE = "no_deferrable_device"
+REASON_LEARNING_IN_PROGRESS = "learning_in_progress"
+REASON_PLAN_NOT_AVAILABLE = "plan_not_available"
+REASON_NOT_PLANNED = "not_planned"
+REASON_LEARNED_REJECTED = "learned_rejected"
+REASON_FIRST_DAY_IN_PROGRESS = "first_day_in_progress"
+# Same values as const.ROI_UNAVAILABLE_NO_INVESTMENT and
+# ROI_PAYBACK_UNAVAILABLE_NO_BENEFIT (pinned by test_returns.py); pure insight may not
+# import const.
+REASON_NO_INVESTMENT = "no_investment_configured"
+REASON_NO_REALISED_BENEFIT = "no_realised_benefit"
+
+REASON_OWN_PRICE_SOURCE_OFF = "own_price_source_off"
+REASON_NO_SUPPLIER = "no_supplier"
+REASON_SUPPLIER_UNRESOLVED = "supplier_unresolved"
+REASON_SUPPLIER_UNCONFIRMED = "supplier_unconfirmed"
+REASON_TARIFFS_UNCONFIRMED = "tariffs_unconfirmed"
+REASON_NO_PRICE_DATA = "no_price_data"
+REASON_NO_PERIOD_APPLIED = "no_period_applied"
+REASON_NO_HEALTH_CHECK_YET = "no_health_check_yet"
+REASON_NO_TARIFF_RULES = "no_tariff_rules"
+REASON_PRICE_CALCULATION_FAILED = "price_calculation_failed"
+REASON_NO_PLAN_YET = "no_plan_yet"
+REASON_NO_PV = "no_pv"
+REASON_NO_RESERVE_PROJECTION = "no_reserve_projection"
+REASON_NO_LEARNED_EFFICIENCY = "no_learned_efficiency"
+REASON_NO_LEDGER_YET = "no_ledger_yet"
+REASON_NO_DAY_DATA = "no_day_data"
+REASON_NO_SOC_SOURCE = "no_soc_source"
+REASON_NO_USABLE_CAPACITY = "no_usable_capacity"
+REASON_NO_SELF_CONSUMPTION_BASELINE = "no_self_consumption_baseline"
+# Same value as ems.ev.expectation.REASON_PATTERN_UNRELIABLE (pure module, no import).
+REASON_PATTERN_UNRELIABLE = "pattern_unreliable"
+
+REASON_CODES = frozenset(
+    {
+        REASON_OWN_PRICE_SOURCE_OFF,
+        REASON_NO_SUPPLIER,
+        REASON_SUPPLIER_UNRESOLVED,
+        REASON_SUPPLIER_UNCONFIRMED,
+        REASON_TARIFFS_UNCONFIRMED,
+        REASON_NO_PRICE_DATA,
+        REASON_NO_PERIOD_APPLIED,
+        REASON_NO_HEALTH_CHECK_YET,
+        REASON_NO_TARIFF_RULES,
+        REASON_PRICE_CALCULATION_FAILED,
+        REASON_NO_PLAN_YET,
+        REASON_NO_PV,
+        REASON_NO_RESERVE_PROJECTION,
+        REASON_NO_LEARNED_EFFICIENCY,
+        REASON_NO_LEDGER_YET,
+        REASON_NO_DAY_DATA,
+        REASON_NO_SOC_SOURCE,
+        REASON_NO_USABLE_CAPACITY,
+        REASON_NO_SELF_CONSUMPTION_BASELINE,
+        REASON_NO_FLOWS_YET,
+        REASON_NOT_CONFIGURED,
+        REASON_NO_DEFERRABLE_DEVICE,
+        REASON_LEARNING_IN_PROGRESS,
+        REASON_PLAN_NOT_AVAILABLE,
+        REASON_NOT_PLANNED,
+        REASON_LEARNED_REJECTED,
+        REASON_PATTERN_UNRELIABLE,
+        REASON_FIRST_DAY_IN_PROGRESS,
+        REASON_NO_INVESTMENT,
+        REASON_NO_REALISED_BENEFIT,
+    }
+)

@@ -147,6 +147,9 @@ class ReserveGuardPolicy(BatteryPolicy):
     separately enforces the configured floor, and in Phase 3 the two are equal,
     so the user-visible promise holds exactly while the later flexibility is
     already expressible.
+
+    Its refusal is an input, not the decider: ``ems.execution.decision`` folds
+    the below-reserve veto and the LP row into the one per-quarter decision.
     """
 
     identity = POLICY_RESERVE_GUARD

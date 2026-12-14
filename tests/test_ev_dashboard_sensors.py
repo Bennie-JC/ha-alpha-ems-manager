@@ -33,7 +33,10 @@ def test_sensors_follow_a_synthetic_plan():
 def test_sensors_are_unknown_without_a_view_or_without_soc():
     empty = _coordinator(None)
     assert sensor_module._ev_charge_plan_value(empty) is None
-    assert sensor_module._ev_charge_plan_attributes(empty) == {}
+    assert (
+        sensor_module._ev_charge_plan_attributes(empty)["unavailable_reason"]
+        == "not_configured"
+    )
     assert sensor_module._ev_expected_soc_value(empty) is None
     assert sensor_module._ev_decision_reason_value(empty) is None
     assert sensor_module._ev_decision_reason_attributes(empty) == {

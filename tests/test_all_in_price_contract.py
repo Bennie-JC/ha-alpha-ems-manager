@@ -229,28 +229,23 @@ def test_finance_summary_quarter_prices_equal_the_service(monkeypatch):
 
     state = make_state()
     imp, exp = lp_series(state)
-    problem = SimpleNamespace(
-        import_price=imp,
-        export_price=exp,
-        step_h=0.25,
-        battery=SimpleNamespace(wear_eur_per_dc_kwh=0.0),
-    )
     runner = ems_runner.ShadowRunner.__new__(ems_runner.ShadowRunner)
+    runner.net_return = ems_runner.NetReturnAccumulator()
     seen: dict = {}
 
-    def spy(coordinator, now, price, view, wear, quarter_prices=None):
+    def spy(now, flows, soc, price, tz, wear, quarter_prices=None, baseline=None):
         seen["quarter_prices"] = quarter_prices
         seen["price"] = price
         return None, None
 
-    monkeypatch.setattr(runner, "_net_totals", spy, raising=False)
-    runner._set_insight(
-        SimpleNamespace(),
-        FIRST,
-        SimpleNamespace(problem=problem),
-        SimpleNamespace(plan=None, status="ok"),
-        SimpleNamespace(tz=UTC),
+    monkeypatch.setattr(runner.net_return, "add", spy)
+    rows = [
+        (r.start, r.market, r.import_price, r.export_price) for r in service_rows(state)
+    ]
+    coordinator = SimpleNamespace(
+        read_flows=lambda: None, priced_quarters=lambda: rows, config=None
     )
+    runner.feed_net_return(coordinator, FIRST, SimpleNamespace(tz=UTC))
     finance = seen["quarter_prices"]
     sensors = sensor_rows(state)
     assert len(finance) == 96

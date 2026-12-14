@@ -44,27 +44,52 @@ EXPECTED_OPTIONS_MENU = (
     "solar",
     "battery",
     "ev",
-    "ev_vehicle",
-    "outage",
+    "boiler",
+    "airco",
     "outage_priorities",
     "emergency",
-    "heating",
     "supplier",
     "supplier_advanced",
     "economics",
     "preferences",
+    "control_mode",
     "control",
     "energy",
     "advanced",
+    "control_targets",
+)
+#: Pages behind the advanced menu entry rather than the top menu.
+TOP_MENU_HIDDEN = frozenset(
+    {"supplier_advanced", "control", "energy", "advanced", "control_targets"}
 )
 
 EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
+    # The consent page: central mode, one permit per device, airco device list.
+    "control_mode": [
+        "control_mode",
+        "permit_battery",
+        "permit_ev",
+        "permit_boiler",
+        "permit_airco",
+        "permit_pv_curtail",
+        "airco_devices",
+    ],
     "energy": ["energy_prefill_sources"],
+    # Write targets, auto-filled from discovery; the keys are the old ones.
+    "control_targets": [
+        "ev_charger_entity",
+        "ev_charger_device",
+        "ev_charge_switch_entity",
+        "ev_current_number_entity",
+        "ev_power_number_entity",
+        "ev_mode_select_entity",
+        "boiler_device",
+        "airco_device",
+    ],
     # Overrides of learned values; the learned figure itself is a placeholder.
     "advanced": [
         "battery_efficiency_override",
         "boiler_kwh_day_override",
-        "emergency_reserve_override_percent",
         "ev_kwh_day_override",
         "grid_power_alt_entity",
         "grid_source_override",
@@ -78,11 +103,14 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "own_price_source_order",
         "entsoe_token",
         "price_retention_days",
+        # Technical optional meters, moved here from the grid page.
+        "daily_house_load_entity",
+        "grid_import_energy_entity",
+        "grid_export_energy_entity",
     ],
     "emergency": [
         "emergency_reserve_enabled",
-        "emergency_has_backup",
-        "emergency_backup_max_kw",
+        "emergency_reserve_override_percent",
         "emergency_critical_load_kw",
         "emergency_latitude",
         "emergency_longitude",
@@ -95,8 +123,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "emergency_target_elevated",
         "emergency_target_storm",
         "emergency_target_announced",
-    ],
-    "outage": [
         "outage_areas",
         "outage_devices",
         "outage_entities",
@@ -104,9 +130,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "outage_private_simulation_approved",
     ],
     "outage_priorities": [
-        "outage_target",
-        "outage_target_priority",
-        "outage_target_actions",
         "outage_balance_profile",
         "outage_phase_limit_kw",
         "outage_voltage_threshold_v",
@@ -117,11 +140,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     ],
     "grid": [
         "house_load_entity",
-        "daily_house_load_entity",
         "grid_power_entity",
         "grid_power_sign",
-        "grid_import_energy_entity",
-        "grid_export_energy_entity",
         "frank_entry_id",
     ],
     "solar": [
@@ -169,6 +189,10 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "schedule_charge_stop",
         "schedule_discharge_start",
         "schedule_discharge_stop",
+        # Older per-device flags; the permits on `control_mode` replace them.
+        "airco_control_enabled",
+        "ev_control_enabled",
+        "boiler_control_enabled",
     ],
     # Phase 8. Three fields, all with defaults. The two opt-ins *are* offered,
     # unlike the execution enable, and the difference is that they change the
@@ -176,24 +200,19 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     # value forgone and the per-run diagnostics without a command being sent.
     # EV planning and charger. Departure and energy moved to `preferences`,
     # the boiler fields to `heating`.
+    # One EV page: planning, charger limits, sensors and the vehicle. The
+    # write targets are on `control_targets`.
     "ev": [
         "ev_power_entity",
         "ev_planning_enabled",
-        "ev_charger_entity",
+        "ev_departure_time",
+        "ev_required_energy_kwh",
         "ev_power_min_w",
         "ev_power_max_w",
-        "ev_control_enabled",
-        "ev_charger_device",
         "ev_max_current_a",
         "ev_soc_entity",
         "ev_state_entity",
         "ev_energy_added_entity",
-        "ev_charge_switch_entity",
-        "ev_current_number_entity",
-        "ev_power_number_entity",
-        "ev_mode_select_entity",
-    ],
-    "ev_vehicle": [
         "ev_battery_kwh",
         "ev_min_soc",
         "ev_target_soc",
@@ -221,9 +240,20 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "battery_subsidy_eur",
         "other_one_time_credit_eur",
         "battery_investment_date",
+        "boiler_investment_eur",
+        "pv_investment_eur",
+        "heat_pump_investment_eur",
     ],
-    # Heating, cooling and hot water: airco, boiler and weather.
-    "heating": [
+    # Boiler and airco: one page each, planning inputs only.
+    "boiler": [
+        "boiler_planning_enabled",
+        "boiler_power_max_kw",
+        "boiler_volume_l",
+        "boiler_temperature_entity",
+        "boiler_t_min_c",
+        "boiler_t_max_c",
+    ],
+    "airco": [
         "airco_planning_enabled",
         "airco_outdoor_temperature_entity",
         "airco_indoor_temperature_entity",
@@ -231,25 +261,11 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "airco_heat_below_c",
         "airco_cool_above_c",
         "weather_load_enabled",
-        "airco_control_enabled",
-        "airco_device",
-        "boiler_planning_enabled",
-        "boiler_power_max_kw",
-        "boiler_volume_l",
-        "boiler_temperature_entity",
         "weather_entity",
         "weather_fallback_entity",
-        "boiler_control_enabled",
-        "boiler_device",
     ],
-    # Same keys as the wizard preferences step (shared schema helper).
-    "preferences": [
-        "savings_vs_comfort",
-        "boiler_t_min_c",
-        "boiler_t_max_c",
-        "ev_departure_time",
-        "ev_required_energy_kwh",
-    ],
+    # Only the shared schema helper's savings choice; devices have their pages.
+    "preferences": ["savings_vs_comfort"],
     # Supplier, tariff and price-source fields.
     "supplier": [
         "supplier_id",
@@ -268,17 +284,19 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     ],
 }
 
+# Lower bound only: tests/test_flow_error_keys.py collects the real key set from
+# the source with ast, and these lists must stay inside it.
 CONFIG_ERRORS = (
     "entity_not_found",
     "invalid_power_entity",
     "entity_not_numeric",
+    "min_soc_not_below_max",
 )
 
 OPTIONS_ERRORS = (
     *CONFIG_ERRORS,
     "invalid_energy_entity",
     "invalid_percentage_entity",
-    "min_soc_not_below_max",
     "pv_entity_required",
     "solcast_entry_required",
     "invalid_tax_table",
@@ -314,7 +332,15 @@ async def rendered_options_pages(
     for page in EXPECTED_OPTIONS_MENU:
         result = await hass.config_entries.options.async_init(entry_id)
         assert result["type"] is FlowResultType.MENU, result
-        assert set(result["menu_options"]) == set(EXPECTED_OPTIONS_MENU)
+        assert set(result["menu_options"]) == (
+            set(EXPECTED_OPTIONS_MENU) - TOP_MENU_HIDDEN | {"advanced_menu"}
+        )
+        if page in TOP_MENU_HIDDEN:
+            result = await hass.config_entries.options.async_configure(
+                result["flow_id"], {"next_step_id": "advanced_menu"}
+            )
+            assert result["type"] is FlowResultType.MENU, result
+            assert set(result["menu_options"]) == TOP_MENU_HIDDEN
         result = await hass.config_entries.options.async_configure(
             result["flow_id"], {"next_step_id": page}
         )
@@ -344,9 +370,13 @@ async def test_every_options_field_has_a_label_and_a_description(
     menu_prefix = f"component.{DOMAIN}.options.step.init"
     assert f"{menu_prefix}.title" in payload
     for page in EXPECTED_OPTIONS_MENU:
-        entry = payload.get(f"{menu_prefix}.menu_options.{page}")
+        owner = "advanced_menu" if page in TOP_MENU_HIDDEN else "init"
+        entry = payload.get(
+            f"component.{DOMAIN}.options.step.{owner}.menu_options.{page}"
+        )
         assert entry, f"menu option {page} has no label in {language}"
         assert entry != page
+    assert payload.get(f"{menu_prefix}.menu_options.advanced_menu")
 
     for step, fields in EXPECTED_OPTIONS_FIELDS.items():
         prefix = f"component.{DOMAIN}.options.step.{step}"
@@ -385,17 +415,13 @@ async def test_the_outage_dropdown_choices_are_translated(
 ) -> None:
     """Every outage dropdown choice shows prose, not its internal value."""
     from custom_components.alpha_ems_manager.ems.outage.const import (
-        OUTAGE_ACTIONS,
         OUTAGE_BALANCE_PROFILES,
-        OUTAGE_PRIORITIES,
         OUTAGE_PROTECTED_BASE,
         OUTAGE_PROTECTED_OPTIONAL,
     )
 
     selectors = await bundle(hass, language, "selector")
     expected = {
-        "outage_target_priority": OUTAGE_PRIORITIES,
-        "outage_target_actions": OUTAGE_ACTIONS,
         "outage_balance_profile": OUTAGE_BALANCE_PROFILES,
         "outage_protected_extra": (*OUTAGE_PROTECTED_BASE, *OUTAGE_PROTECTED_OPTIONAL),
     }
@@ -476,7 +502,7 @@ async def test_the_control_mode_reads_live_while_its_value_stays_active(
     )
 
     assert CONTROL_MODE_ACTIVE == "active"
-    assert CONTROL_MODE_OPTIONS == ("off", "shadow", "active")
+    assert CONTROL_MODE_OPTIONS == ("off", "trial", "active")
 
     for language, expected in (("en", "Live"), ("nl", "Live")):
         states = await bundle(hass, language, "entity")
@@ -484,8 +510,8 @@ async def test_the_control_mode_reads_live_while_its_value_stays_active(
         assert states.get(key) == expected, states
     english = await bundle(hass, "en", "entity")
     assert (
-        english["component.alpha_ems_manager.entity.select.control_mode.state.shadow"]
-        == "Shadow"
+        english["component.alpha_ems_manager.entity.select.control_mode.state.trial"]
+        == "Trial"
     )
 
 
@@ -643,9 +669,9 @@ pytestmark = pytest.mark.usefixtures("full_profile")
 
 @pytest.mark.parametrize("lang", ["en", "nl"])
 def test_outage_shadow_progress_placeholders_are_in_every_language(lang: str) -> None:
-    """The outage step and its gate error carry the day counters, or the form breaks."""
+    """The emergency-power step and its gate error carry the day counters."""
     data = _translations(lang)
-    step = data["options"]["step"]["outage"]["description"]
+    step = data["options"]["step"]["emergency"]["description"]
     error = data["options"]["error"]["auto_control_gate_closed"]
     for text in (step, error):
         assert "{shadow_days}" in text
@@ -746,6 +772,26 @@ def test_supplier_terms_override_unit_matches_the_component_and_label(
         assert unit.replace("month", month) in labels[key], (lang, key)
 
 
+@pytest.mark.parametrize(
+    ("language", "word"),
+    [("nl", "maand"), ("en", "month"), ("xx", "month")],
+)
+def test_supplier_terms_override_unit_follows_the_language(
+    language: str, word: str
+) -> None:
+    profile = _synthetic_terms_profile()
+    schema = _supplier_terms_schema(profile, UserTerms(), language).schema
+    units = {
+        str(m): v.config["unit_of_measurement"]
+        for m, v in schema.items()
+        if str(m).startswith("override_")
+    }
+    assert units["override_fixed_monthly"] == f"EUR/{word}"
+    assert units["override_feed_in_fee_fixed_month"] == f"EUR/{word}"
+    if language == "nl":
+        assert not any("month" in unit for unit in units.values())
+
+
 def test_supplier_terms_en_and_nl_have_the_same_keys() -> None:
     en, nl = _supplier_terms_texts("en"), _supplier_terms_texts("nl")
     assert set(en) == set(nl)
@@ -779,7 +825,10 @@ def test_supplier_terms_description_renders_with_real_placeholders(lang: str) ->
     used = set(re.findall(r"\{(\w+)\}", description))
     assert "components_summary" in used
     for profile in _all_profiles():
-        provided = _supplier_terms_placeholders(profile, UserTerms(), lang)
+        provided = {
+            **_supplier_terms_placeholders(profile, UserTerms(), lang),
+            "origins": "-",
+        }
         assert used <= set(provided), (profile.supplier_id, used - set(provided))
         rendered = description.format(**provided)
         assert not re.search(r"\{\w+\}", rendered)
@@ -822,3 +871,147 @@ def test_future_period_issue_has_title_and_placeholders(lang: str) -> None:
     assert issue["title"]
     for token in ("{from}", "{to}", "{supplier}"):
         assert token in issue["description"]
+
+
+def test_pinned_error_lists_stay_inside_the_ast_set() -> None:
+    """The pinned lists are a lower bound; the ast pass is the real check."""
+    from tests.test_flow_error_keys import _sources, collect
+
+    found = {(k, f) for k, _, flows, _ in collect(*_sources()) for f in flows}
+    for key in CONFIG_ERRORS:
+        assert (key, "config") in found, f"{key} is pinned but no flow sets it"
+    for key in OPTIONS_ERRORS:
+        assert (key, "options") in found, f"{key} is pinned but no flow sets it"
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+async def test_menu_labels_stay_short(hass: HomeAssistant, language: str) -> None:
+    """Every options menu label is at most 40 characters."""
+    payload = await bundle(hass, language, "options")
+    prefix = f"component.{DOMAIN}.options.step.init.menu_options."
+    labels = {k: v for k, v in payload.items() if k.startswith(prefix)}
+    sub = f"component.{DOMAIN}.options.step.advanced_menu.menu_options."
+    labels |= {k: v for k, v in payload.items() if k.startswith(sub)}
+    expected = {
+        (sub if page in TOP_MENU_HIDDEN else prefix) + page
+        for page in EXPECTED_OPTIONS_MENU
+    }
+    assert set(labels) == expected | {prefix + "advanced_menu"}
+    for key, label in labels.items():
+        assert len(label) <= 40, f"{key} is {len(label)} characters in {language}"
+
+
+BASIS_PAGES = ("battery", "grid", "solar")
+BASIS_DESCRIPTION_LIMIT = 120
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize("page", BASIS_PAGES)
+def test_basis_descriptions_are_at_most_120_characters(
+    language: str, page: str
+) -> None:
+    """The battery, grid and solar page texts stay short in en and nl."""
+    path = (
+        Path(__file__).parent.parent
+        / "custom_components"
+        / DOMAIN
+        / "translations"
+        / f"{language}.json"
+    )
+    step = json.loads(path.read_text(encoding="utf-8"))["options"]["step"][page]
+    texts = {"description": step["description"], **step["data_description"]}
+    too_long = {k: len(v) for k, v in texts.items() if len(v) > BASIS_DESCRIPTION_LIMIT}
+    assert not too_long, f"{language}/{page}: {too_long}"
+
+
+_TR = Path(__file__).parent.parent / "custom_components/alpha_ems_manager/translations"
+
+
+def test_every_options_page_with_fields_shows_origins_and_labels():
+    for lang in ("en", "nl"):
+        data = json.loads((_TR / f"{lang}.json").read_text("utf-8"))
+        for step, body in data["options"]["step"].items():
+            if body.get("data"):
+                assert "{origins}" in body["description"], (lang, step)
+        labels = data["selector"]["value_origin"]["options"]
+        assert set(labels) == {"auto", "learned", "unconfirmed", "user"}
+        assert all(labels.values())
+
+
+# --- Length guard and raw key identity ------------------------------------
+
+LABEL_LIMIT = 40
+ADVANCED_DESCRIPTION_LIMIT = 200
+#: Option steps on the Advanced pages (``TOP_MENU_HIDDEN`` plus its own menu).
+ADVANCED_STEPS = TOP_MENU_HIDDEN | {"advanced_menu"}
+
+
+def _translation_file(language: str) -> dict:
+    return json.loads((_TR / f"{language}.json").read_text(encoding="utf-8"))
+
+
+def _leaf_keys(node: object, prefix: str = "") -> set[str]:
+    if isinstance(node, dict):
+        return {k for key, v in node.items() for k in _leaf_keys(v, f"{prefix}{key}.")}
+    return {prefix.rstrip(".")}
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_option_texts_stay_inside_the_length_limits(language: str) -> None:
+    """Labels at most 40, basis descriptions 120, advanced descriptions 200."""
+    too_long: dict[str, str] = {}
+    for step_id, step in _translation_file(language)["options"]["step"].items():
+        limit = (
+            ADVANCED_DESCRIPTION_LIMIT
+            if step_id in ADVANCED_STEPS
+            else BASIS_DESCRIPTION_LIMIT
+        )
+        for section, max_len in (
+            ("menu_options", LABEL_LIMIT),
+            ("data", LABEL_LIMIT),
+            ("data_description", limit),
+        ):
+            for key, text in step.get(section, {}).items():
+                if len(text) > max_len:
+                    too_long[f"{step_id}.{section}.{key}"] = f"{len(text)}>{max_len}"
+    assert not too_long, f"{language}: {too_long}"
+
+
+def test_the_length_guard_classifies_every_option_step() -> None:
+    """Every step is either basis or advanced, and the advanced set is real."""
+    steps = set(_translation_file("en")["options"]["step"])
+    assert steps >= ADVANCED_STEPS
+    assert set(BASIS_PAGES) <= steps - ADVANCED_STEPS
+
+
+def test_en_and_nl_json_have_identical_key_sets() -> None:
+    """Every key of the raw files exists in both languages, in all categories."""
+    english = _leaf_keys(_translation_file("en"))
+    dutch = _leaf_keys(_translation_file("nl"))
+    assert english - dutch == set(), "missing in nl"
+    assert dutch - english == set(), "missing in en"
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_detected_step_explains_that_certain_roles_are_not_asked(lang: str) -> None:
+    import json
+    import pathlib
+
+    from custom_components.alpha_ems_manager.setup_profile import ORIGIN_LABELS
+
+    root = pathlib.Path(__file__).parents[1] / "custom_components/alpha_ems_manager"
+    step = json.loads((root / f"translations/{lang}.json").read_text())["config"][
+        "step"
+    ]["detected"]
+    assert "{detected}" in step["description"]
+    assert ORIGIN_LABELS[lang]["asked"] in step["description"]
+    assert set(ORIGIN_LABELS["en"]) == set(ORIGIN_LABELS["nl"])
+
+
+def test_reserve_enforcement_repair_text_exists_in_both_languages() -> None:
+    """The repair notice of the reserve floor names the cause via {reason}."""
+    for lang in ("en", "nl"):
+        issue = _translation_file(lang)["issues"]["reserve_enforcement_failed"]
+        assert issue["title"].strip()
+        assert "{reason}" in issue["description"]
+        assert "fix_flow" not in issue

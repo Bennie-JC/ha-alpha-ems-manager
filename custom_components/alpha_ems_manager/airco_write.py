@@ -4,7 +4,6 @@ Home Assistant adapter, kept outside the pure ``ems/`` core. It turns an
 :class:`AircoIntent` into exactly one service call, ``climate.set_temperature``,
 and only when ALL of these hold:
 
-* the release constant ``AIRCO_CONTROL_EXECUTION_AVAILABLE`` is true (shipped false);
 * the option ``airco_control_enabled`` is true (default false);
 * the control mode is ``active``.
 
@@ -31,14 +30,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from . import const
-from .const import CONF_AIRCO_CONTROL_ENABLED, CONF_AIRCO_DEVICE, CONTROL_MODE_ACTIVE
+from .const import CONF_AIRCO_CONTROL_ENABLED, CONTROL_MODE_ACTIVE
 from .ems.execution.airco import (
     AIRCO_MAX_OFFSET_C,
     BASE_SETPOINT_MAX_C,
     BASE_SETPOINT_MIN_C,
     AircoIntent,
 )
+from .ems.execution.airco_devices import read_airco_devices
 from .ems.execution.ownership import Decision
 
 SKIPPED = "skipped"
@@ -49,6 +48,10 @@ UNCHANGED = "unchanged"
 WRITTEN = "written"
 FAILED = "failed"
 TIMEOUT = "timeout"
+#: Detail of an INVALID result: the unit has no climate setpoint support.
+CAPABILITY_NOT_AVAILABLE = "capability_not_available"
+#: Detail of a FAILED result: the unit did not report the written setpoint.
+VERIFY_FAILED = "verify_failed"
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,6 +59,10 @@ _LOGGER = logging.getLogger(__name__)
 WRITE_TIMEOUT_S = 10
 #: Invented: seconds without a fresh intent before the base setpoint is restored.
 AIRCO_WRITE_TTL_S = 3600.0
+#: Allowed distance between a written and a read-back setpoint, in degrees C.
+VERIFY_TOLERANCE_C = 0.5
+#: Bit of the climate ``supported_features`` that means "target temperature".
+_CLIMATE_TARGET_TEMPERATURE = 1
 
 _MODES = ("heat", "cool", "off")
 
@@ -137,16 +144,16 @@ def airco_write_decision(
     ownership: Decision,
     base_c: Any,
     violations: Any = (),
+    device: str | None = None,
 ) -> AircoWriteDecision:
     """Return SKIPPED, INVALID, YIELD or WRITE; the first matching rule wins."""
-    if (
-        not const.AIRCO_CONTROL_EXECUTION_AVAILABLE
-        or options.get(CONF_AIRCO_CONTROL_ENABLED) is not True
-    ):
+    if options.get(CONF_AIRCO_CONTROL_ENABLED) is not True:
         return AircoWriteDecision(SKIPPED, "gate_closed")
     if control_mode != CONTROL_MODE_ACTIVE:
         return AircoWriteDecision(SKIPPED, "mode_not_active")
-    device = options.get(CONF_AIRCO_DEVICE)
+    if device is None:
+        devices = read_airco_devices(options)
+        device = devices[0] if devices else None
     if not isinstance(device, str) or not device.strip():
         return AircoWriteDecision(INVALID, "no_device")
     if intent is not None and not _intent_valid(intent):
@@ -161,6 +168,28 @@ def airco_write_decision(
     if violations:
         return AircoWriteDecision(INVALID, "not_executable")
     return AircoWriteDecision(WRITE)
+
+
+def observed_setpoint(hass: Any, device: str) -> float | None:
+    """The setpoint the unit reports now, or None when it reports none."""
+    try:
+        value = hass.states.get(device).attributes.get("temperature")
+    except Exception:
+        return None
+    return float(value) if _is_number(value) else None
+
+
+def _lacks_setpoint(hass: Any, device: str) -> bool:
+    """True only when the unit reports features and lacks target temperature."""
+    try:
+        features = hass.states.get(device).attributes.get("supported_features")
+    except Exception:
+        return False
+    return (
+        isinstance(features, int)
+        and not isinstance(features, bool)
+        and not features & _CLIMATE_TARGET_TEMPERATURE
+    )
 
 
 def _result(state: AircoWriteState, result: WriteResult) -> WriteResult:
@@ -183,14 +212,19 @@ async def async_write_airco_setpoint(
     now: datetime,
     base_c: Any,
     violations: Any = (),
+    device: str | None = None,
 ) -> WriteResult:
     """Send the airco setpoint when every gate allows; never raises.
 
     ``intent`` is ``None`` when no fresh intent arrived: the airco then falls back
     to the base setpoint (an ``off`` payload) once ``AIRCO_WRITE_TTL_S`` has passed
     since the last write. ``violations`` is the (truthy when blocking) result of
-    ``check_airco``, computed by the caller.
+    ``check_airco``, computed by the caller. ``device`` is the unit to write
+    (default: the first configured one); ``state`` belongs to that unit only.
     """
+    if device is None:
+        devices = read_airco_devices(options)
+        device = devices[0] if devices else None
     decision = airco_write_decision(
         intent,
         options,
@@ -198,9 +232,13 @@ async def async_write_airco_setpoint(
         ownership=ownership,
         base_c=base_c,
         violations=violations,
+        device=device,
     )
     if decision.status != WRITE:
         return _result(state, WriteResult(decision.status, decision.reason))
+    device = device.strip()
+    if _lacks_setpoint(hass, device):
+        return _result(state, WriteResult(INVALID, CAPABILITY_NOT_AVAILABLE))
     base = _round_half(base_c)
     if intent is None:
         due = (
@@ -222,7 +260,7 @@ async def async_write_airco_setpoint(
         # Nothing was ever written: an off intent leaves the airco alone.
         return _result(state, WriteResult(UNCHANGED, "never_written"))
     data: dict[str, Any] = {
-        "device_id": options[CONF_AIRCO_DEVICE].strip(),
+        "device_id": device,
         "temperature": temperature,
     }
     if mode != "off":
@@ -238,6 +276,37 @@ async def async_write_airco_setpoint(
     except Exception as err:  # never raise out of the cycle
         _LOGGER.warning("Airco setpoint write failed: %s", type(err).__name__)
         return _result(state, WriteResult(FAILED, type(err).__name__, data))
+    seen = observed_setpoint(hass, device)
+    if seen is not None and abs(seen - temperature) > VERIFY_TOLERANCE_C:
+        # The unit does not report what was written: do not remember it as
+        # written, so the next cycle tries again.
+        return _result(state, WriteResult(FAILED, VERIFY_FAILED, data))
     state.last_written = (mode, temperature)
     state.last_written_at = now
     return _result(state, WriteResult(WRITTEN, None, data))
+
+
+def snapshot_airco_units(
+    units: dict[str, AircoWriteState], primary: AircoWriteState
+) -> dict[str, Any]:
+    """Persisted form: the primary unit flat (old format) plus the other units."""
+    out = primary.snapshot()
+    extra = {
+        d: snap for d, s in units.items() if s is not primary and (snap := s.snapshot())
+    }
+    if extra:
+        out["units"] = extra
+    return out
+
+
+def restore_airco_units(
+    units: dict[str, AircoWriteState], data: Any, now: datetime
+) -> None:
+    """Restore the other units of ``snapshot_airco_units``; never writes."""
+    extra = data.get("units") if isinstance(data, dict) else None
+    if not isinstance(extra, dict):
+        return
+    for device, snap in extra.items():
+        state = AircoWriteState()
+        if isinstance(device, str) and state.restore(snap, now):
+            units[device] = state

@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import sys
 
+from tests.phase3_decision import freeze_phase3_decision
+
 # On Windows the default ProactorEventLoop uses a socket for its self-pipe,
 # which pytest_socket (enabled by pytest-homeassistant-custom-component) blocks.
 # Force the selector loop before any loop is created so the HA test harness can
@@ -381,6 +383,9 @@ async def setup_integration(
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
+    # The executed intent reads the frozen quarter decision only; these tests
+    # drive the Phase-3 plan, so its hold or discharge is frozen as one.
+    freeze_phase3_decision(mock_config_entry.runtime_data)
     return mock_config_entry
 
 
@@ -762,3 +767,27 @@ def full_profile():
     set_profile_provider(lambda _hass: profile)
     yield profile
     set_profile_provider(None)
+
+
+@pytest.fixture
+def strict_service_domains(hass: HomeAssistant, monkeypatch):
+    """Opt-in guard: fail a test whose ``async_call`` reaches an unregistered service.
+
+    Request it explicitly. The offending call raises ``AssertionError`` at the call
+    site and is also listed, so a caller that swallows the error still fails the
+    test at teardown. A test that expects a violation clears the yielded list.
+    """
+    violations: list[str] = []
+    real = type(hass.services).async_call
+
+    async def guarded(self, domain, service, *args, **kwargs):
+        if self is hass.services and not self.has_service(domain, service):
+            violations.append(f"{domain}.{service}")
+            raise AssertionError(f"service call to unregistered {domain}.{service}")
+        return await real(self, domain, service, *args, **kwargs)
+
+    # ``ServiceRegistry`` has read-only attributes, so patch the class and only
+    # act for this test's ``hass``.
+    monkeypatch.setattr(type(hass.services), "async_call", guarded)
+    yield violations
+    assert not violations, f"calls to unregistered services: {violations}"

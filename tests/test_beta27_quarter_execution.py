@@ -59,6 +59,7 @@ def quarter_at(
         plan_id="plan-1",
         revision=1,
         admitted_at=opens - timedelta(minutes=1),
+        purchase_reason="financial",
     )
 
 
@@ -99,6 +100,7 @@ def install(coordinator, quarter: CarriedQuarter) -> None:
             ),
         ),
         frozen_remaining_at_admission_kwh=(quarter.frozen_remaining_at_admission_kwh),
+        purchase_reason=quarter.purchase_reason,
     )
     coordinator._quarter = quarter
     coordinator._reset_quarter_progress(quarter)

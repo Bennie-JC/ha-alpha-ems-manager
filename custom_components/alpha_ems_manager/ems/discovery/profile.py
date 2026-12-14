@@ -47,6 +47,15 @@ class GridMeterInfo:
     connection_limit_kw: D[float] | None = None
     sign_convention: D[str] | None = None
     export_energy_entity: D[str] | None = None
+    # Separate import and export power sensors; the signed value is
+    # ``import - export``. Only set when the meter has no single signed
+    # ``power_entity``; a lone directional sensor fills just its own side.
+    import_power_entity: D[str] | None = None
+    export_power_entity: D[str] | None = None
+    # Per-phase power sensors and every import/export energy counter found.
+    phase_power_entities: tuple[D[str], ...] = ()
+    import_energy_entities: tuple[D[str], ...] = ()
+    export_energy_entities: tuple[D[str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -56,10 +65,24 @@ class HouseLoadInfo:
 
 
 @dataclass(frozen=True)
+class PvBalanceReady:
+    """Marker for the balance step: one total next to its strings."""
+
+    total_ref: str
+    string_refs: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class PvInfo:
     ref: str
+    # The total when one exists, else the single string; never both. With
+    # several strings and no total it is empty and ``string_refs`` is summed.
     power_entity: D[str] | None = None
     peak_kwp: D[float] | None = None
+    total_ref: str | None = None
+    string_refs: tuple[str, ...] = ()
+    # Set only when a total and at least one string both exist.
+    balance_ready: PvBalanceReady | None = None
 
 
 @dataclass(frozen=True)
@@ -154,6 +177,8 @@ class PriceSourceInfo:
     has_future_prices: bool = False
     # Recorded days for this entity; set only when history was supplied.
     history_days: D[int] | None = None
+    # "import" or "export" when the name says so; None when it does not.
+    direction: D[str] | None = None
 
 
 @dataclass(frozen=True)

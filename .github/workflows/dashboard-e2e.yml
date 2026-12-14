@@ -13,7 +13,7 @@ on:
         default: ""
   pull_request:
     types: [opened, synchronize, reopened, labeled]
-    branches: ["agent/ems-beta*", "release/**"]
+    branches: [main]
 
 permissions:
   contents: read

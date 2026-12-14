@@ -124,7 +124,8 @@ def test_price_group_has_no_unknown(monkeypatch):
     _assert_clean(_classify(_price_coordinator(monkeypatch), PRICE))
 
 
-def test_plan_group_has_no_unknown_with_a_solved_plan():
+def test_plan_group_has_no_unknown_with_a_solved_plan(monkeypatch):
+    monkeypatch.setattr(blocked_rig.dt_util, "utcnow", lambda: blocked_rig.NOW)
     _assert_clean(_classify(_plan_coordinator(SOLVED), PLAN))
 
 

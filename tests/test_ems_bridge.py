@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from custom_components.alpha_ems_manager import ems_bridge as b
+from custom_components.alpha_ems_manager.ems.emergency_reserve.types import RiskLevel
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
 from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
 from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
@@ -496,7 +497,11 @@ def test_capability_wires_into_the_problem():
     assert plain.curtail_write_path and plain.grid_charge_write_path
 
     cap = ActuatorCapability.from_specs(
-        BatterySpec(), InverterSpec(max_ac_kw=5.0, curtail_supported=False), None
+        BatterySpec(
+            capacity_kwh=10.0,
+        ),
+        InverterSpec(max_ac_kw=5.0, curtail_supported=False),
+        None,
     )
     r = b.build_problem_inputs(_snap(actuator_capability=cap))
     p = r.inputs.problem
@@ -569,14 +574,42 @@ def test_manual_min_soc_feeds_the_lp_floor_while_the_reserve_is_off():
     assert p.battery.min_soc_frac == pytest.approx(0.2)
 
 
-def test_emergency_reserve_keeps_the_manual_min_soc_as_the_lp_floor():
-    opts = {"emergency_reserve_enabled": True, "emergency_has_backup": True}
+# (reserve switched on, level floor now in percent or None, expected LP floor,
+# expected enforced floor). The manual minimum in the fixture is 20 %.
+_FLOOR_RULE_CASES = [
+    pytest.param(False, None, 20.0, 20.0, id="reserve-off"),
+    pytest.param(True, 30.0, 4.0, 30.0, id="reserve-on-not-raised"),
+    pytest.param(True, 60.0, 4.0, 60.0, id="reserve-on-raised"),
+]
+
+
+@pytest.mark.parametrize(
+    ("enabled", "level_now", "lp_floor", "enforced_floor"), _FLOOR_RULE_CASES
+)
+def test_lp_floor_and_enforced_floor_follow_the_one_reserve_rule(
+    enabled, level_now, lp_floor, enforced_floor
+):
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.runtime import (
+        effective_discharge_floor_percent,
+    )
+
+    opts = {"emergency_reserve_enabled": True} if enabled else {}
     snap = b.snapshot_from_coordinator(_coordinator_with_options(opts), NOW)
-    # The configured minimum stays the physical protection floor (#1433).
-    assert snap.battery_min_soc_percent == 20.0
+    # Reserve ON: the protection floor only, never the manual minimum and never
+    # a lower cleanup value; reserve OFF: the manual minimum (#1827).
+    assert snap.battery_min_soc_percent == lp_floor
     p = b.build_problem_inputs(snap).inputs.problem
-    assert p.battery.min_soc_frac == pytest.approx(0.2)
+    assert p.battery.min_soc_frac == pytest.approx(lp_floor / 100.0)
     assert p.emergency_floor_frac is None  # set per cycle by the runtime
+    # The planner floor is the physical floor the enforcement starts from.
+    assert (
+        effective_discharge_floor_percent(snap.battery_min_soc_percent, level_now)
+        == enforced_floor
+    )
+    if enabled:
+        assert snap.battery_min_soc_percent == 4.0
+    else:
+        assert snap.battery_min_soc_percent >= 20.0  # never below the manual min
 
 
 def _pv_only_cap(kinds):
@@ -615,7 +648,13 @@ def test_curtail_write_path_is_true_only_while_the_gate_is_open():
         ActuatorCapability,
     )
 
-    spec = (BatterySpec(), InverterSpec(max_ac_kw=5.0, curtail_supported=False), None)
+    spec = (
+        BatterySpec(
+            capacity_kwh=10.0,
+        ),
+        InverterSpec(max_ac_kw=5.0, curtail_supported=False),
+        None,
+    )
     closed = ActuatorCapability.from_specs(*spec)
     opened = ActuatorCapability.from_specs(*spec, extended_dispatch_open=True)
     shut = b.build_problem_inputs(_snap(actuator_capability=closed)).inputs.problem
@@ -801,3 +840,19 @@ def test_without_year_totals_or_feed_in_the_flat_haircut_remains():
             e < i - 0.01
             for i, e in zip(p.import_price[k:], p.export_price[k:], strict=True)
         )
+
+
+@pytest.mark.parametrize(
+    ("level", "mode"),
+    [
+        (RiskLevel.NORMAL, "normal"),
+        (RiskLevel.ELEVATED, "elevated_risk"),
+        (RiskLevel.ANNOUNCED, "outage_imminent"),
+        (None, None),
+    ],
+)
+def test_reserve_risk_level_sets_the_problem_recovery_mode(level, mode):
+    result = b.build_problem_inputs(
+        _snap(reserve_risk_level=level, reserve_source="test")
+    )
+    assert result.inputs.problem.recovery_mode == mode

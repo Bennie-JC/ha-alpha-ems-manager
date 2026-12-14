@@ -6,7 +6,9 @@ generic ``sensor.alpha_ems_<key>`` entity ids, so users who switch off
 ``auto_dashboard`` can paste it into a manual dashboard.
 
 Usage: ``python scripts/export_dashboard.py`` rewrites the committed file;
-``--check`` only reports whether it is up to date.
+``--check`` only reports whether it is up to date. ``--json PATH`` also writes the
+same dashboard as JSON (the parsed YAML document: views and cards with entity ids,
+no states and no owner data), for the release and the restart-cycle artifact.
 """
 
 from __future__ import annotations
@@ -29,6 +31,9 @@ from custom_components.alpha_ems_manager.binary_sensor import (  # noqa: E402
 from custom_components.alpha_ems_manager.dashboard import (  # noqa: E402
     InstallationProfile,
     build_dashboard,
+)
+from custom_components.alpha_ems_manager.dashboard.profile_stub import (  # noqa: E402
+    DeviceView,
 )
 
 EN_TRANSLATIONS = (
@@ -55,6 +60,31 @@ FULL_PROFILE = InstallationProfile(
     has_heating_cooling=True,
     has_boiler=True,
     has_outage_management=True,
+    # Generic sample devices: the real view lists the devices of the energy
+    # dashboard, with the ids confirmed by the registry reader.
+    devices=(
+        DeviceView(
+            "Washing machine",
+            "Living room",
+            "washing_machine",
+            "certain",
+            ("sensor.washing_machine_power", "sensor.washing_machine_energy"),
+        ),
+        DeviceView(
+            "Tumble dryer",
+            "Living room",
+            "dryer",
+            "certain",
+            ("sensor.tumble_dryer_power",),
+        ),
+        DeviceView(
+            "Water heater",
+            None,
+            "boiler",
+            "uncertain",
+            ("sensor.water_heater_power",),
+        ),
+    ),
 )
 
 
@@ -72,7 +102,9 @@ def default_entity_ids() -> dict[str, str]:
     for name in dir(sensor_module):
         if not name.endswith("SENSORS"):
             continue
-        for description in getattr(sensor_module, name):
+        group = getattr(sensor_module, name)
+        # A group is a tuple of descriptions or a mapping (device -> description).
+        for description in group.values() if isinstance(group, dict) else group:
             label = description.name
             if not isinstance(label, str):
                 label = translated.get(description.translation_key, {}).get("name")
@@ -90,11 +122,35 @@ def render() -> str:
     return HEADER + yaml.safe_dump(config, sort_keys=False, allow_unicode=True)
 
 
+def document() -> dict:
+    """Return the export as a plain dict, equal to the parsed YAML file."""
+    return yaml.safe_load(render())
+
+
+def is_current() -> bool:
+    """True when the committed YAML equals the generator output."""
+    current = TARGET.read_text(encoding="utf-8") if TARGET.exists() else ""
+    return current == render()
+
+
+def write_json(path: Path) -> Path:
+    """Write the export as JSON to ``path`` and return it."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(document(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    return path
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="do not write")
+    parser.add_argument("--json", type=Path, help="also write the dashboard as JSON")
     args = parser.parse_args(argv)
     text = render()
+    if args.json:
+        write_json(args.json)
     if args.check:
         current = TARGET.read_text(encoding="utf-8") if TARGET.exists() else ""
         if current != text:

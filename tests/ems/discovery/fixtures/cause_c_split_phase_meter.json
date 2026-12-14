@@ -1,0 +1,123 @@
+{
+  "name": "cause_c_split_phase_meter",
+  "vendors": [
+    "Kestrel Power"
+  ],
+  "language": "en",
+  "cause": "c",
+  "devices": [
+    {
+      "id": "dev_ksm",
+      "name": "Kestrel Split Meter",
+      "manufacturer": "Kestrel Power",
+      "model": "KP-2"
+    }
+  ],
+  "entities": [
+    {
+      "entity_id": "sensor.kestrel_import_power",
+      "name": "Grid import power",
+      "device_id": "dev_ksm",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.kestrel_export_power",
+      "name": "Grid export power",
+      "device_id": "dev_ksm",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.kestrel_import_energy",
+      "name": "Grid import energy",
+      "device_id": "dev_ksm",
+      "device_class": "energy",
+      "unit": "kWh",
+      "state_class": "total_increasing"
+    },
+    {
+      "entity_id": "sensor.kestrel_export_energy",
+      "name": "Grid export energy",
+      "device_id": "dev_ksm",
+      "device_class": "energy",
+      "unit": "kWh",
+      "state_class": "total_increasing"
+    },
+    {
+      "entity_id": "sensor.kestrel_phase_1_power",
+      "name": "Phase 1 power",
+      "device_id": "dev_ksm",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.kestrel_phase_2_power",
+      "name": "Phase 2 power",
+      "device_id": "dev_ksm",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.alpha_ems_battery_soc",
+      "name": "Alpha EMS battery state of charge",
+      "device_class": "battery",
+      "unit": "%",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.alpha_ems_grid_power",
+      "name": "Alpha EMS grid power",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.alpha_ems_pv_power",
+      "name": "Alpha EMS solar power",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    }
+  ],
+  "states": {
+    "sensor.kestrel_import_power": "700",
+    "sensor.kestrel_export_power": "0",
+    "sensor.kestrel_import_energy": "500",
+    "sensor.kestrel_export_energy": "300",
+    "sensor.kestrel_phase_1_power": "230",
+    "sensor.kestrel_phase_2_power": "240",
+    "sensor.alpha_ems_battery_soc": "50",
+    "sensor.alpha_ems_grid_power": "100",
+    "sensor.alpha_ems_pv_power": "100"
+  },
+  "own_entities": [
+    "sensor.alpha_ems_battery_soc",
+    "sensor.alpha_ems_grid_power",
+    "sensor.alpha_ems_pv_power"
+  ],
+  "expected": {
+    "grid_import_power": {
+      "entity": "sensor.kestrel_import_power",
+      "min_confidence": "likely",
+      "never_select": [
+        "sensor.alpha_ems_battery_soc",
+        "sensor.alpha_ems_grid_power",
+        "sensor.alpha_ems_pv_power"
+      ]
+    },
+    "grid_export_power": {
+      "entity": "sensor.kestrel_export_power",
+      "min_confidence": "likely",
+      "never_select": [
+        "sensor.alpha_ems_battery_soc",
+        "sensor.alpha_ems_grid_power",
+        "sensor.alpha_ems_pv_power"
+      ]
+    }
+  }
+}

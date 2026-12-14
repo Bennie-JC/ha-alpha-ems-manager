@@ -24,6 +24,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from .alphaess_adapter import read_discharge_cutoff_percent
 from .const import (
     AIRCO_THERMAL_A,
     AIRCO_THERMAL_B,
@@ -39,8 +40,10 @@ from .const import (
 from .ems.assets.airco import AircoLoad
 from .ems.assets.battery import BatterySpec, EfficiencyBand
 from .ems.assets.boiler_buffer import BoilerBufferLoad
+from .ems.assets.ev import EvCharger
 from .ems.assets.pv import InverterSpec
 from .ems.emergency_reserve.runtime import physical_floor_percent
+from .ems.emergency_reserve.types import RiskLevel
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import ACTION_CHARGE, RowSpec
 from .ems.forecast.battery_learn import (
@@ -52,6 +55,7 @@ from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
 from .ems.optimizer.margins import effective_hurdle, wear_dc_from_ac_option
 from .ems.optimizer.model import Problem, clamp_exports
+from .ems.optimizer.result import DeviceIntent, PlanResult, solve_plan
 from .ems.optimizer.scenarios import expected_load_surplus, generate_scenarios
 from .ems.optimizer.terminal import (
     TerminalValue,
@@ -60,6 +64,7 @@ from .ems.optimizer.terminal import (
     terminal_from_scenarios,
 )
 from .ems.planner.loop import PlannerInputs
+from .ems.reserve_model.recovery_mode import resolve_recovery_mode
 from .ems.tariffs.marginal_export import marginal_export_prices
 from .ems.tariffs.model import TariffRules, quarter_prices
 from .ems.tariffs.year_totals import YearTotals
@@ -172,6 +177,9 @@ class BridgeSnapshot:
     # Shadow-LP only: the PV-curtail option and the steering mode it depends on.
     # Off/legacy defaults keep every existing construction unchanged.
     pv_curtail_supported: bool = False
+    # Emergency-reserve risk level and its source; None: no recovery mode.
+    reserve_risk_level: RiskLevel | None = None
+    reserve_source: str | None = None
     steering: str = DEFAULT_STEERING
     # Terminal value of the stored energy from the trailing 24 h of the horizon.
     terminal_enabled: bool = True
@@ -180,6 +188,8 @@ class BridgeSnapshot:
     later_outlook: LaterOutlook | None = None
     # Shadow-only airco load; None (default) adds no load.
     airco: AircoInputs | None = None
+    # Every airco unit; when set it takes the place of ``airco`` (one load each).
+    aircos: tuple[AircoInputs, ...] = ()
     # Shadow-only boiler input; None (default) means no boiler.
     boiler: BoilerInputs | None = None
     # Aligned with ``import_prices``: True for a quarter filled from the local
@@ -723,8 +733,7 @@ def _make_problem(
             terminal_basis = "scenario_tail"
     if terminal is None and terminal_basis != "none_unconfirmed_tariffs":
         terminal_basis = "none"
-    airco = _airco_load(snap.airco, steps, pv)
-    boiler = _boiler_load(snap.boiler, steps)
+    devices = snapshot_devices(snap, steps, pv)
     cap = snap.actuator_capability
     cap_fields: dict[str, Any] = {}
     if cap is not None:
@@ -739,6 +748,7 @@ def _make_problem(
         ):
             cap_fields["pv_only_charge"] = (True,) * steps
     block_all, block_steps = _arbitrage_block(snap, steps)
+    mode = resolve_recovery_mode(snap.reserve_risk_level, snap.reserve_source)
     return Problem(
         steps=steps,
         step_h=STEP_H,
@@ -750,12 +760,13 @@ def _make_problem(
         inverter=InverterSpec(max_ac_kw=ac, curtail_supported=_curtail_allowed(snap)),
         soc0_kwh=soc,
         recovery_soc0_kwh=snap.soc_kwh,
+        recovery_mode=None if mode is None else str(mode.mode),
         hurdle_eur_kwh=hurdle,
         allow_grid_charging=snap.allow_grid_charging,
         block_arbitrage=block_all,
         block_arbitrage_steps=block_steps,
         max_export_kw=snap.max_export_kw,
-        loads=tuple(x for x in (airco, boiler) if x is not None),
+        loads=tuple(d.load for d in devices),
         terminal=terminal,
         terminal_basis=terminal_basis,
         **cap_fields,
@@ -815,7 +826,10 @@ def _solar_gain(
 
 
 def _airco_load(
-    airco: AircoInputs | None, steps: int, pv_kwh: Sequence[float] | None = None
+    airco: AircoInputs | None,
+    steps: int,
+    pv_kwh: Sequence[float] | None = None,
+    name: str = "airco",
 ) -> AircoLoad | None:
     """One ``AircoLoad`` with heat/cool gated by the outdoor thresholds."""
     if airco is None or len(airco.t_out_c) < steps:
@@ -839,8 +853,134 @@ def _airco_load(
         heat_allowed=tuple(t < airco.heat_below_c for t in t_out),
         cool_allowed=tuple(t > airco.cool_above_c for t in t_out),
         gain_c=_solar_gain(pv_kwh, airco.solar_gain_c_per_step, steps),
+        name=name,
         **cop,
     )
+
+
+@dataclass(frozen=True)
+class JointDevice:
+    """One flexible device for the joint LP: its load module plus optional rows.
+
+    Production fills these rows only from data that already exists (audit):
+
+    - EV phases: the ``ev_phases`` option. 3 gives ``(0, 1, 2)``; 1 or 2 do not
+      say which phase the charger sits on, so ``None`` (the load counts in full
+      on every phase, the conservative choice).
+    - Boiler and airco phases: no option, so ``None``.
+    - Comfort rows are energy rows (kWh by step). No kWh source exists; the
+      temperature limits are enforced inside the load modules. Always empty.
+    - Phase rows only bind when ``Problem.phase_limit_kw`` is set. No option or
+      snapshot field supplies it today: a gap that needs a separate decision.
+    """
+
+    kind: str
+    load: Any
+    phases: tuple[int, ...] | None = None
+    comfort: tuple[Any, ...] = ()
+
+
+def ev_phase_indices(ev_phases: Any) -> tuple[int, ...] | None:
+    """Phase rows for the EV: ``(0, 1, 2)`` for exactly 3 phases, else ``None``."""
+    if type(ev_phases) is int and ev_phases == 3:
+        return (0, 1, 2)
+    return None
+
+
+_KIND_ORDER = {"airco": 0, "boiler": 1, "ev": 2}
+
+
+def snapshot_devices(
+    snap: BridgeSnapshot, steps: int, pv: Sequence[float] | None
+) -> list[JointDevice]:
+    """Enabled airco units (own load each, in unit order) and the boiler."""
+    units = snap.aircos or ((snap.airco,) if snap.airco is not None else ())
+    devices: list[JointDevice] = []
+    for i, unit in enumerate(units):
+        name = "airco" if i == 0 else f"airco_{i + 1}"
+        load = _airco_load(unit, steps, pv, name)
+        if load is not None:
+            devices.append(JointDevice("airco", load))
+    boiler = _boiler_load(snap.boiler, steps)
+    if boiler is not None:
+        devices.append(JointDevice("boiler", boiler))
+    return devices
+
+
+class JointProblemBuilder:
+    """Put battery, boiler, every airco unit and the EV into one ``Problem``.
+
+    Added devices join ``problem.loads`` in a fixed order (aircos in the order
+    added, then boiler, then EV) on the battery's time grid. Phase and comfort
+    rows of a device are merged into the problem. Without devices the problem
+    is returned unchanged. Pure data: no actuator wiring.
+    """
+
+    def __init__(self, problem: Problem) -> None:
+        self._problem = problem
+        self._devices: list[JointDevice] = []
+
+    def add(self, device: JointDevice) -> JointProblemBuilder:
+        self._devices.append(device)
+        return self
+
+    def add_ev(
+        self, spec: Any, phases: tuple[int, ...] | None = None
+    ) -> JointProblemBuilder:
+        """Add the EV load (``None`` adds nothing) with optional phase rows."""
+        if spec is not None:
+            self._devices.append(JointDevice("ev", spec, phases=phases))
+        return self
+
+    def build(self) -> Problem:
+        problem = self._problem
+        if not self._devices:
+            return problem
+        ordered = sorted(self._devices, key=lambda d: _KIND_ORDER.get(d.kind, 99))
+        names = [x.spec.name for x in problem.loads]
+        names += [d.load.spec.name for d in ordered]
+        if len(set(names)) != len(names):
+            raise ValueError("joint loads need unique names")
+        changes: dict[str, Any] = {
+            "loads": (*problem.loads, *(d.load for d in ordered))
+        }
+        if any(d.phases is not None for d in ordered):
+            phases = dict(problem.load_phases or {})
+            phases.update(
+                {d.load.spec.name: d.phases for d in ordered if d.phases is not None}
+            )
+            changes["load_phases"] = phases
+        if any(d.comfort for d in ordered):
+            changes["comfort"] = (
+                *problem.comfort,
+                *(c for d in ordered for c in d.comfort),
+            )
+        return replace(problem, **changes)
+
+    def solve(self, *, time_limit_s: float | None = None) -> PlanResult:
+        """Solve the joint problem; the plan carries one intent per load."""
+        return solve_joint(self.build(), time_limit_s=time_limit_s)
+
+
+def _load_kind(load: Any) -> str:
+    if isinstance(load, AircoLoad):
+        return "airco"
+    if isinstance(load, BoilerBufferLoad):
+        return "boiler"
+    if isinstance(load, EvCharger):
+        return "ev"
+    return "load"
+
+
+def solve_joint(problem: Problem, *, time_limit_s: float | None = None) -> PlanResult:
+    """Solve ``problem`` and attach one ``DeviceIntent`` per planned load."""
+    plan = solve_plan(problem, time_limit_s=time_limit_s)
+    kinds = {x.spec.name: _load_kind(x) for x in problem.loads}
+    intents = {
+        name: DeviceIntent(name, kinds.get(name, "load"), kw)
+        for name, kw in plan.loads.items()
+    }
+    return replace(plan, intents=intents)
 
 
 def _curtail_allowed(snap: BridgeSnapshot) -> bool:
@@ -897,7 +1037,9 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         soc_kwh=g("soc_kwh"),
         battery_capacity_kwh=c("battery_capacity_kwh"),
         battery_min_soc_percent=physical_floor_percent(
-            c("battery_min_soc_percent", 0.0), options
+            c("battery_min_soc_percent", 0.0),
+            options,
+            read_discharge_cutoff_percent(getattr(coordinator, "hass", None)),
         ),
         battery_max_charge_kw=c("battery_max_charge_kw"),
         battery_max_discharge_kw=c("battery_max_discharge_kw"),
@@ -922,6 +1064,18 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
             "battery_throughput_cost_eur_per_kwh", 0.0
         ),
     )
+
+
+def baseline_battery_spec(coordinator: Any, now: datetime) -> BatterySpec | None:
+    """The battery the optimizer would plan with, for the realised baselines.
+
+    Same efficiency resolution, floor and standby loss as the plan; ``None``
+    when a hardware fact is missing. Never raises.
+    """
+    try:
+        return _battery(snapshot_from_coordinator(coordinator, now))
+    except Exception:
+        return None
 
 
 def rows_to_target_dict(

@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Mapping
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP
@@ -31,9 +33,11 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
+from .airco_write import restore_airco_units
 from .const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_CONTRACT_ID,
+    CONF_CONTROL_MODE,
     CONF_FRANK_ENTRY_ID,
     CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_STEERING,
@@ -60,11 +64,13 @@ from .ems_runtime import (
     clear_deprecation_issues,
     clear_owner_issues,
     remove_retired_sensor_entries,
+    restore_learned_battery,
     sync_deprecation_issues,
 )
 from .ems_runtime.dashboard_sync import (
     async_run_dashboard_sync,
     async_track_language_change,
+    async_track_registry_changes,
     clear_dashboard_issue,
     dashboard_store,
 )
@@ -78,7 +84,12 @@ from .ems_store import (
     OutageApprovalStore,
 )
 from .history_store import ForecastHistoryStore
-from .migration import MIGRATION_BACKUP_KEY, apply_mapping
+from .migration import (
+    MIGRATION_BACKUP_KEY,
+    apply_mapping,
+    map_airco_devices,
+    map_permit_options,
+)
 from .services import async_register_services, async_unregister_services
 from .storage import LearningStore
 from .storage_dual_write import converge_sealed_cursor
@@ -237,6 +248,25 @@ def _clear_fqp_notice(hass: HomeAssistant) -> None:
         ir.async_delete_issue(hass, DOMAIN, ISSUE_FQP_NO_LONGER_NEEDED)
 
 
+def _remove_sensor_registry_entries(
+    hass: HomeAssistant, entry: AlphaEmsConfigEntry, keys: tuple[str, ...]
+) -> None:
+    """Remove the sensor registry entries of ``keys`` for this config entry only.
+
+    Registry unique ids are ``<entry_id>_<key>``, so an entry matches by that
+    suffix, within the sensor platform of this integration.
+    """
+    if not keys:
+        return
+    registry = er.async_get(hass)
+    for registered in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if registered.domain != "sensor" or registered.platform != DOMAIN:
+            continue
+        unique_id = registered.unique_id
+        if any(unique_id.endswith(f"_{key}") for key in keys):
+            registry.async_remove(registered.entity_id)
+
+
 def _migrate_2_4_to_2_5(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
     """Remove the three registry entries of the retired DP-tied sensors.
 
@@ -245,14 +275,11 @@ def _migrate_2_4_to_2_5(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     that suffix, and only within this config entry and the sensor platform. Nothing
     else is removed: ``economic_value`` and ``battery_planned_power`` live on.
     """
-    retired = ("battery_recommendation", "current_campaign", "last_campaign_result")
-    registry = er.async_get(hass)
-    for registered in er.async_entries_for_config_entry(registry, entry.entry_id):
-        if registered.domain != "sensor" or registered.platform != DOMAIN:
-            continue
-        unique_id = registered.unique_id
-        if any(unique_id.endswith(f"_{key}") for key in retired):
-            registry.async_remove(registered.entity_id)
+    _remove_sensor_registry_entries(
+        hass,
+        entry,
+        ("battery_recommendation", "current_campaign", "last_campaign_result"),
+    )
     hass.config_entries.async_update_entry(entry, minor_version=5)
 
 
@@ -381,6 +408,59 @@ def _migrate_2_7_to_2_8(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     hass.config_entries.async_update_entry(entry, options=options, minor_version=8)
 
 
+#: Sensor keys removed from the registry by the 2.8 -> 2.9 step (plain strings:
+#: the constants of removed features are gone). Filled by the issues that retire
+#: a sensor.
+_RETIRED_SENSOR_KEYS_2_9: tuple[str, ...] = ("dynamic_battery_reserve",)
+#: Option keys dropped by the 2.8 -> 2.9 step and recorded in
+#: ``migration_backup["dropped"]`` (no notice; not the ``_RETIRED_OPTION_KEYS``
+#: mechanism of 2.6 -> 2.7).
+_RETIRED_OPTION_KEYS_2_9: tuple[str, ...] = (
+    "emergency_has_backup",
+    "emergency_backup_max_kw",
+    "outage_detect_ups_bypass",
+)
+
+
+def _migrate_2_8_to_2_9(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Add an empty ``value_origin`` and apply the retirement tables.
+
+    ``value_origin`` is add-only; an existing one is kept. Option keys in
+    ``_RETIRED_OPTION_KEYS_2_9`` are dropped and recorded once in the
+    ``migration_backup`` marker (an existing marker is never rewritten except for
+    appending keys not yet recorded). Registry entries of
+    ``_RETIRED_SENSOR_KEYS_2_9`` are removed after the update.
+    """
+    options = dict(entry.options)
+    options.setdefault("value_origin", {})
+    options = map_permit_options(options)
+    options = map_airco_devices(options)
+    present = [key for key in _RETIRED_OPTION_KEYS_2_9 if key in options]
+    if present:
+        dropped = [
+            {"key": key, "value": options.pop(key), "target": None} for key in present
+        ]
+        marker = options.get(MIGRATION_BACKUP_KEY)
+        if isinstance(marker, dict):
+            recorded = {item.get("key") for item in marker.get("dropped", [])}
+            marker = {
+                **marker,
+                "dropped": [
+                    *marker.get("dropped", []),
+                    *(item for item in dropped if item["key"] not in recorded),
+                ],
+            }
+        else:
+            marker = {
+                "source_minor_version": entry.minor_version,
+                "timestamp": dt_util.utcnow().isoformat(),
+                "dropped": dropped,
+            }
+        options[MIGRATION_BACKUP_KEY] = marker
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=9)
+    _remove_sensor_registry_entries(hass, entry, _RETIRED_SENSOR_KEYS_2_9)
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
 _MINOR_STEPS = {
     (2, 1): _migrate_2_1_to_2_2,
@@ -390,6 +470,7 @@ _MINOR_STEPS = {
     (2, 5): _migrate_2_5_to_2_6,
     (2, 6): _migrate_2_6_to_2_7,
     (2, 7): _migrate_2_7_to_2_8,
+    (2, 8): _migrate_2_8_to_2_9,
 }
 
 
@@ -427,6 +508,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     ems_store = EmsLearnedStore(hass, entry.entry_id)
     coordinator.ems_learned = await ems_store.async_load()
     coordinator.ems_store = ems_store
+    restore_learned_battery(coordinator)
     hass.data.setdefault(EMS_STORE_DATA_KEY, {})[entry.entry_id] = ems_store
 
     # The last written EV charger limit is restored (never written) so an off
@@ -452,8 +534,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     )
     airco_write_store = AircoWriteStore(hass, entry.entry_id)
     coordinator.airco_write_store = airco_write_store
-    coordinator.ems_shadow.airco_write.restore(
-        await airco_write_store.async_load(), dt_util.utcnow()
+    airco_saved = await airco_write_store.async_load()
+    coordinator.ems_shadow.airco_write.restore(airco_saved, dt_util.utcnow())
+    restore_airco_units(
+        coordinator.ems_shadow.airco_units, airco_saved, dt_util.utcnow()
     )
 
     # The weekly shadow ledger has its own file; a missing or unreadable file
@@ -485,6 +569,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     from .setup_profile import async_discovery_snapshot_profile
 
     coordinator.installation_profile = await async_discovery_snapshot_profile(hass)
+    from .ems_runtime.device_functions import async_apply_device_functions
+
+    await async_apply_device_functions(hass, entry)
     await coordinator.async_config_entry_first_refresh()
     # Also covers an options change: the update listener reloads the entry.
     run_health(coordinator)
@@ -525,7 +612,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
             )
         )
     entry.async_on_unload(async_track_language_change(hass, entry))
-    entry.async_on_unload(entry.add_update_listener(async_reload_entry))
+    entry.async_on_unload(async_track_registry_changes(hass, entry))
+    entry.async_on_unload(
+        entry.add_update_listener(
+            _reload_unless_mode_only(dict(entry.options), dict(entry.data))
+        )
+    )
     if not hass.services.has_service(DOMAIN, SERVICE_TAKE_OVER):
         async_register_services(hass)
     return True
@@ -547,6 +639,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         from .ems_runtime.registry_notice import clear_price_supplier_issue
 
         clear_price_supplier_issue(hass, entry.entry_id)
+        from .ems_runtime.device_functions import clear_device_function_issues
+
+        clear_device_function_issues(hass, entry.entry_id)
         # Flush before the entry goes away so a reload resumes from the last
         # finalised interval rather than from the last debounced write.
         await coordinator.async_shutdown_store()
@@ -605,6 +700,33 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     history = ForecastHistoryStore(hass, entry.entry_id)
     await history.async_load()
     await history.async_remove()
+
+
+def _without_mode(options: Mapping[str, Any]) -> dict[str, Any]:
+    """Return ``options`` without the ``control_mode`` key."""
+    return {k: v for k, v in options.items() if k != CONF_CONTROL_MODE}
+
+
+def _reload_unless_mode_only(
+    initial: Mapping[str, Any], initial_data: Mapping[str, Any] | None = None
+):
+    """Return an update listener that skips a reload for a mode-only change.
+
+    The ``control_mode`` select mirrors the option and writes it live; the new
+    mode is applied in place, so reloading the entry would only drop state. Any
+    other change reloads, including a change of the entry data (a reconfigure).
+    """
+    seen = (_without_mode(initial), dict(initial_data or {}))
+
+    async def _listener(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+        nonlocal seen
+        current = (_without_mode(entry.options), dict(entry.data))
+        if current == seen:
+            return
+        seen = current
+        await async_reload_entry(hass, entry)
+
+    return _listener
 
 
 async def async_reload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:

@@ -47,23 +47,6 @@ uitgesplitst naar hoe ver vooruit ze werden gemaakt en naar tijdstip van de dag.
 
 ---
 
-## Waarom kocht Alpha EMS?
-
-**Kijk in:** `economic_plan` → `campaigns[]`
-
-Per campagne staat de opsplitsing naar reden:
-
-| Veld | Betekenis |
-|---|---|
-| `coverage_buy_ac_kwh` | Je huis verbruikt het later toch; nu goedkoper |
-| `economic_buy_ac_kwh` | Een handel die Alpha EMS zelf koos |
-
-`coverage_saving_eur` en `coverage_baseline_charge_ac_kwh` laten zien wat de gewone
-economie op eigen kracht al gekocht zou hebben, zodat je de opsplitsing kunt narekenen in
-plaats van hem te moeten geloven.
-
-Zie [de drie redenen](how-it-works.md#drie-redenen-om-te-kopen).
-
 ## Waarom kocht Alpha EMS *niet*?
 
 **Kijk in:** `sensor.alpha_ems_economic_action` → `execution_blocked_reason`

@@ -30,7 +30,7 @@ INV = InverterSpec(max_ac_kw=5.0, curtail_supported=False)
 
 def _day_problem(seed: int, days: int = 1, *, wear: float = 0.0, **kw) -> Problem:
     n = syn.STEPS_PER_DAY * days
-    battery = BatterySpec(wear_eur_per_dc_kwh=wear)
+    battery = BatterySpec(capacity_kwh=10.0, wear_eur_per_dc_kwh=wear)
     imp, exp = quarter_prices(
         syn.prices(seed, days, **kw),
         TariffRules(energy_tax=0.10, purchase_margin=0.015, export_adjustment=0.0182),
@@ -104,7 +104,7 @@ def test_tariff_sanity(seed: int) -> None:
 def test_sunny_days_keep_room_before_negative_window() -> None:
     days = 3
     n = syn.STEPS_PER_DAY * days
-    battery = BatterySpec(wear_eur_per_dc_kwh=0.01)
+    battery = BatterySpec(capacity_kwh=10.0, wear_eur_per_dc_kwh=0.01)
     imp, exp = quarter_prices(
         syn.prices(5, days, negative_midday=-0.08),
         TariffRules(energy_tax=0.10, purchase_margin=0.015, export_adjustment=0.0182),
@@ -187,7 +187,7 @@ def _flat_problem(imp: list[float], exp: list[float]) -> Problem:
         export_price=exp,
         load_kwh=[0.2] * n,
         pv_kwh=[0.0] * n,
-        battery=BatterySpec(wear_eur_per_dc_kwh=0.0),
+        battery=BatterySpec(capacity_kwh=10.0, wear_eur_per_dc_kwh=0.0),
         inverter=INV,
         soc0_kwh=5.0,
     )
@@ -226,7 +226,7 @@ def test_battery_simultaneity_is_excluded_from_the_final_plan() -> None:
         export_price=[-0.20] * n,
         load_kwh=[0.0] * 8 + [0.5] * 8,
         pv_kwh=[0.0] * n,
-        battery=BatterySpec(wear_eur_per_dc_kwh=0.0),
+        battery=BatterySpec(capacity_kwh=10.0, wear_eur_per_dc_kwh=0.0),
         inverter=INV,
         soc0_kwh=5.0,
     )
@@ -319,7 +319,7 @@ def test_block_arbitrage_case_high_soc_with_cheaper_window_later() -> None:
     n = 96
     imp = [0.40] * 48 + [0.05] * 24 + [0.40] * 24
     exp = [0.02] * n
-    battery = BatterySpec(wear_eur_per_dc_kwh=0.0)
+    battery = BatterySpec(capacity_kwh=10.0, wear_eur_per_dc_kwh=0.0)
     p = Problem(
         steps=n,
         step_h=syn.STEP_H,
@@ -378,7 +378,7 @@ def test_netting_haircut_plans_no_grid_charge_then_export_cycle() -> None:
         export_price=[i - 0.0001 for i in imp],
         load_kwh=[0.2] * n,
         pv_kwh=[0.0] * n,
-        battery=BatterySpec(wear_eur_per_dc_kwh=0.0),
+        battery=BatterySpec(capacity_kwh=10.0, wear_eur_per_dc_kwh=0.0),
         inverter=INV,
         soc0_kwh=5.0,
     )
@@ -398,7 +398,7 @@ def _netting_pv_problem(haircut: float) -> Problem:
         export_price=[i - haircut for i in imp],
         load_kwh=[0.1] * 16 + [0.5] * 16,
         pv_kwh=[0.6] * 8 + [0.0] * 24,
-        battery=BatterySpec(wear_eur_per_dc_kwh=0.0),
+        battery=BatterySpec(capacity_kwh=10.0, wear_eur_per_dc_kwh=0.0),
         inverter=INV,
         soc0_kwh=1.0,
     )
@@ -420,3 +420,30 @@ def test_netting_haircut_keeps_pv_self_consumption_via_the_battery() -> None:
     assert float(np.sum(s.discharge_ac_kwh)) == pytest.approx(
         float(np.sum(ref.discharge_ac_kwh)), abs=1e-3
     )
+
+
+# SHA-256 of ``json.dumps(plan.to_dict(), sort_keys=True)`` for the battery-only
+# problems below, taken from the beta.64 code before the phase and comfort rows.
+_BETA64_PLAN_HASHES = {
+    0: "59ae149d035762ab50f91228ad691c07a1e64ef374061e3cf76c526baaf25bd1",
+    3: "4fc0c42176c947b4ee467b24ae42d561011f591febe78c4657e058d293bd04b8",
+}
+
+
+@pytest.mark.parametrize("seed", sorted(_BETA64_PLAN_HASHES))
+def test_battery_only_plan_equals_beta64(seed: int) -> None:
+    import hashlib
+    import json
+
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+
+    base = _day_problem(seed, wear=0.02)
+    plan = solve_plan(base)
+    digest = hashlib.sha256(
+        json.dumps(plan.to_dict(), sort_keys=True).encode()
+    ).hexdigest()
+    assert digest == _BETA64_PLAN_HASHES[seed]
+    assert "comfort_slack_kwh" not in plan.to_dict()
+    # Explicitly empty new inputs change nothing either.
+    explicit = Problem(**{**base.__dict__, "phase_limit_kw": None, "comfort": ()})
+    assert solve_plan(explicit).to_dict() == plan.to_dict()

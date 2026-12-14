@@ -78,6 +78,7 @@ integratie niet starten.
 ### Daily house load (validation, optional)
 
 `daily_house_load_entity`
+**Waar?** Op de pagina Geavanceerd van de opties, niet op de netpagina.
 **Wat is dit?** Een dagteller van je huisverbruik in kWh.
 
 **Wat kies ik?** Heb je zo'n sensor, kies hem; anders laat je het leeg.
@@ -280,6 +281,7 @@ wat er echt is verkocht.
 ### Cumulative grid export counter (optional)
 
 `grid_export_energy_entity`
+**Waar?** Op de pagina Geavanceerd van de opties, niet op de netpagina.
 **Wat is dit?** Een oplopende teller van wat je in totaal hebt teruggeleverd, in kWh.
 
 **Eenheid:** Wh, kWh of MWh. **Verplicht:** nee.
@@ -323,17 +325,18 @@ menu met vier pagina's.
 
 ## Optiemenu
 
-Het optiemenu is per categorie ingedeeld: **Net en meter**, **Zon**, **Thuisaccu**,
-**Elektrische auto en lader**, **Verwarming, koeling en warm water**, **Storing en back-up**,
-**Leverancier en prijzen** (met *Handel en accu-economie*), **Voorkeuren** en **Geavanceerd**
-(besturing en energiedashboard). Een categorie verschijnt alleen als het installatieprofiel die
+Het optiemenu is een skelet per apparaatcategorie, in deze volgorde: **Accu**, **Net en meter**,
+**Zon**, **EV**, **Boiler**, **Airco**, **Leverancier en tarief** (met wettelijke waarden en
+handelseconomie), **Noodstroom** (storing, prioriteiten en reserve), **Voorkeuren** en
+**Geavanceerd** (besturing, energiedashboard en geleerde waarden). Boiler en Airco openen nu
+dezelfde pagina, met zowel de boiler- als de aircoinstellingen. Een categorie verschijnt alleen als het installatieprofiel die
 apparatuur bevat; leverancier, voorkeuren en geavanceerd zijn altijd zichtbaar. Airco-, boiler-
-en weerinstellingen staan nu bij Verwarming, koeling en warm water; de sturingskeuze, de
+en weerinstellingen staan bij de items Boiler en Airco; de sturingskeuze, de
 boilertemperaturen, de vertrektijd en de energie van de auto bij Voorkeuren (dezelfde velden als
 de stap in de installatiewizard); de tarief-, leveranciers- en prijsbronvelden bij Leverancier en
-prijzen en Geavanceerd. Elke instelling
+tarief en Geavanceerd. Elke instelling
 staat op precies één pagina. De vroegere pagina *Bronnen* is verdeeld over Net en meter, Zon,
-Thuisaccu en Elektrische auto en lader; *Accuplanning* is onderdeel van Thuisaccu. Opgeslagen
+Accu en EV; *Accuplanning* is onderdeel van Accu. Opgeslagen
 waarden en sleutels blijven ongewijzigd.
 
 ## Bronnen (Sources)
@@ -414,7 +417,7 @@ worden.
 **Eenheid:** kWh. **Bereik:** 0,0 – 50,0, stap 0,1. **Standaard:** `0.0`.
 
 ⚠️ **`0` betekent: geen limiet — niet: niet kopen.** Wil je niet van het net kopen, zet
-dan *Allow buying from the grid* uit op de pagina Handel en accu-economie.
+dan *Allow buying from the grid* uit op de pagina Handel en accu-economie (menu-item *Leverancier: handel en economie*).
 
 **Wanneer aanpassen?** *Alleen aanpassen als* je bewust een plafond per sessie wilt.
 
@@ -452,6 +455,12 @@ reparatiemelding *Alpha EMS-dashboard is aangepast*. Voor het nieuwe dashboard
 verwijder je het onder *Instellingen → Dashboards* en laad je de integratie opnieuw.
 Andere dashboards worden nooit aangeraakt, en het dashboard blijft staan als je de
 integratie uitlaadt of verwijdert.
+
+**Apparaten per ruimte.** Het dashboard heeft een weergave *Apparaten per ruimte* met de
+apparaten van je energiedashboard: één sectie per ruimte, één kaart per apparaat, onder de echte
+apparaatnaam en functie. Weet Alpha EMS niet zeker wat een apparaat is, dan zegt de kaart dat en
+kun je in het herstelbericht *Apparaat … heeft een functie nodig* de rol kiezen. Zie
+[Dashboardvoorbeeld](dashboard.md#apparaten-per-ruimte).
 
 ### Weerentiteiten (optioneel)
 
@@ -512,11 +521,11 @@ technische instellingen, die nu onder **Geavanceerd** staan.
 
 | Stap-id | Paginatitel | Velden |
 |---|---|---|
-| `supplier` | Leverancier en prijzen | `supplier_id`, `contract_id` |
+| `supplier` | Leverancier en prijzen (menu-item: Leverancier en tarief) | `supplier_id`, `contract_id` |
 | `supplier_terms` | Bevestig je leveranciersvoorwaarden | `confirm_profile`, `confirmed_conditions`, `confirm_*` en `override_*` per component |
-| `supplier_advanced` | Wettelijke waarden - alleen overschrijven | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update` |
-| `economics` | Handel en accu-economie | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date` |
-| `advanced` | Geavanceerd: geleerde waarden | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, plus de bron- en overschrijfvelden van de besturing en sensoren |
+| `supplier_advanced` | Wettelijke waarden - alleen overschrijven (menu-item: Leverancier: wettelijke waarden) | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update` |
+| `economics` | Handel en accu-economie (menu-item: Leverancier: handel en economie) | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur` |
+| `advanced` | Geavanceerd: geleerde waarden (menu-item: Geavanceerd: geleerd en overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, plus de bron- en overschrijfvelden van de besturing en sensoren |
 
 **Jij bevestigt** je contractgegevens op `supplier` en `supplier_terms`. **Automatisch** zijn de
 wettelijke waarden (energiebelasting, teruggave exportbelasting, ondergrens teruglevering,
@@ -541,6 +550,9 @@ is de exportlimiet van je aansluiting in kW.
 | Subsidy received | `battery_subsidy_eur` | `economics` | alleen rapportage |
 | Other one-time credit | `other_one_time_credit_eur` | `economics` | alleen rapportage |
 | Purchase date | `battery_investment_date` | `economics` | alleen rapportage |
+| Solar panels investment | `pv_investment_eur` | `economics` | alleen rapportage |
+| Heat pump or air conditioner investment | `heat_pump_investment_eur` | `economics` | alleen rapportage |
+| Boiler investment | `boiler_investment_eur` | `economics` | alleen rapportage |
 
 Dat onderscheid is belangrijk: je investeringsbedrag invullen verandert **niets** aan
 wanneer je batterij handelt. Het bepaalt alleen wat de sensor *Battery Return* laat zien.
@@ -636,7 +648,7 @@ blijft de oude waarde bewaard. Een andere waarde invullen werkt wel gewoon.
 
 ### Tariefregels en leverancier (optioneel)
 
-**Wat is dit?** De optionele wettelijke velden op de pagina "Wettelijke waarden - alleen overschrijven" (leeg betekent automatisch): de energiebelasting (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, je eigen heffingskorting per jaar (`tax_reduction_eur_year` met `tax_reduction_from`: gebruikt door de contractvergelijking vanaf het kalenderjaar van die datum; leeg betekent de ingebouwde waarde). De leverancierskeuze (`supplier_id`, `contract_id`) blijft op de pagina Leverancier en prijzen.
+**Wat is dit?** De optionele wettelijke velden op de pagina "Wettelijke waarden - alleen overschrijven" (menu-item *Leverancier: wettelijke waarden*) (leeg betekent automatisch): de energiebelasting (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, je eigen heffingskorting per jaar (`tax_reduction_eur_year` met `tax_reduction_from`: gebruikt door de contractvergelijking vanaf het kalenderjaar van die datum; leeg betekent de ingebouwde waarde). De leverancierskeuze (`supplier_id`, `contract_id`) blijft op de pagina Leverancier en prijzen.
 
 **Leeg laten?** Dan worden de leveranciersvoorwaarden niet gebruikt. De tariefregeldatum is geen veld: de regels worden automatisch gekozen en de paginabeschrijving toont de geldende datum, de bron (automatisch of een opgeslagen overschrijving) en de velden die niet bevestigd zijn. Een datum die een oudere versie heeft opgeslagen blijft gelden als overschrijving; leverancier en contract kies je samen of laat je allebei leeg.
 

@@ -17,6 +17,18 @@ from custom_components.alpha_ems_manager.const import DOMAIN
 DATA = {"name": "Home", "house_load_entity": "sensor.load"}
 
 
+PERMITS_OFF = dict.fromkeys(
+    (
+        "permit_battery",
+        "permit_ev",
+        "permit_boiler",
+        "permit_airco",
+        "permit_pv_curtail",
+    ),
+    False,
+)
+
+
 def _entry(hass, *, minor=5, options=None):
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -55,7 +67,7 @@ def test_default_mapping_is_the_extension_point() -> None:
 async def test_2_5_loads_to_2_6_with_marker(hass: HomeAssistant) -> None:
     entry = _entry(hass, options={"a": 1, "ev_label": "Car"})
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 8
+    assert entry.minor_version == 9
     assert dict(entry.data) == DATA
     marker = entry.options["migration_backup"]
     assert marker["source_minor_version"] == 5
@@ -88,11 +100,11 @@ async def test_mapping_target_and_none_recorded_in_marker(hass: HomeAssistant) -
     ]
 
 
-async def test_downgrade_2_8_entry_untouched(hass: HomeAssistant) -> None:
+async def test_2_8_entry_gains_only_value_origin(hass: HomeAssistant) -> None:
     entry = _entry(hass, minor=8, options={"ev_label": "Car"})
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 8
-    assert dict(entry.options) == {"ev_label": "Car"}
+    assert entry.minor_version == 9
+    assert dict(entry.options) == {"ev_label": "Car", "value_origin": {}, **PERMITS_OFF}
 
 
 async def test_newer_minor_version_is_left_untouched(hass: HomeAssistant) -> None:
@@ -154,7 +166,7 @@ async def test_2_7_fills_missing_sources_and_keeps_stored_options(
     with _profile_patches({"solar_power_entity": "sensor.pv"}) as spy:
         assert await async_migrate_entry(hass, entry) is True
     assert spy.call_args.args[1] == stored
-    assert entry.minor_version == 8
+    assert entry.minor_version == 9
     assert dict(entry.data) == DATA
     assert entry.options["solar_power_entity"] == "sensor.pv"
     assert entry.options["a"] == 1
@@ -171,13 +183,13 @@ async def test_2_7_discovery_failure_keeps_options_and_bumps(
     entry = _entry(hass, minor=7, options={"a": 1})
     with _profile_patches(error=RuntimeError("boom")):
         assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 8
-    assert dict(entry.options) == {"a": 1}
+    assert entry.minor_version == 9
+    assert dict(entry.options) == {"a": 1, "value_origin": {}, **PERMITS_OFF}
 
 
 async def test_2_7_nothing_discovered_adds_no_marker(hass: HomeAssistant) -> None:
     entry = _entry(hass, minor=7, options={"a": 1})
     with _profile_patches({}):
         assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == 8
-    assert dict(entry.options) == {"a": 1}
+    assert entry.minor_version == 9
+    assert dict(entry.options) == {"a": 1, "value_origin": {}, **PERMITS_OFF}

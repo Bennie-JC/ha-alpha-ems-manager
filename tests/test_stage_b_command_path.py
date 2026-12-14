@@ -528,6 +528,7 @@ async def _dispatch_with_dry_run(coordinator, dry_run: bool) -> dict:
     coordinator._pending_stage_one = tuple(commands[:1])
     coordinator._pending_stage_two = tuple(commands[1:])
     coordinator._pending_verify = None
+    coordinator._pending_verify_stage_two = None
     coordinator._pending_is_reset = False
     coordinator._pending_activates = True
     report = {
@@ -581,3 +582,41 @@ async def test_dry_run_on_the_refresh_dispatch_makes_zero_service_calls(
     assert "Dry run: 7 command steps not sent" in caplog.text
     for step in commands:
         assert step.entity_id not in caplog.text
+
+
+async def test_an_arm_whose_fields_never_read_back_is_sent_twice_then_reported(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    frank,
+    writes: list,
+) -> None:
+    """The recorded writes never move a register, so the field read-back fails.
+
+    The stage-two step set goes out exactly twice (one retry, never a third) and
+    the refresh reports it as not verified instead of recording a success.
+    """
+    from custom_components.alpha_ems_manager.const import (
+        CONTROL_REFUSE_FIELDS_NOT_VERIFIED,
+        EXECUTION_VERIFY_DISPATCH_FIELDS,
+    )
+
+    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_ACTIVE)
+    await sweep(coordinator, CAMPAIGN[:2])
+    writes.clear()
+    commands = coordinator._pending_commands
+    coordinator._pending_stage_one = ()
+    coordinator._pending_stage_two = tuple(commands)
+    coordinator._pending_verify = None
+    coordinator._pending_verify_stage_two = EXECUTION_VERIFY_DISPATCH_FIELDS
+    coordinator._pending_is_reset = False
+    report = {
+        "authorization": {"authorized": True},
+        "commands_planned": len(commands),
+        "execution": {"power": {}, "result": {}},
+    }
+
+    await coordinator._async_dispatch(report, dt_util.now())
+
+    assert len(writes) == 2 * len(commands)
+    result = report["execution"]["result"]
+    assert result["execution_error"] == CONTROL_REFUSE_FIELDS_NOT_VERIFIED

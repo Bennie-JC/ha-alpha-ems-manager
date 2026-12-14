@@ -18,16 +18,17 @@ from homeassistant.core import HomeAssistant, ServiceRegistry
 
 from custom_components.alpha_ems_manager.config_flow import (
     _ALWAYS_SOURCE_PAGES,
+    ADVANCED_MENU_STEPS,
     options_menu_steps,
 )
 from custom_components.alpha_ems_manager.const import (
     CONF_AIRCO_PLANNING_ENABLED,
     CONF_BOILER_PLANNING_ENABLED,
-    CONF_EV_CHARGER_ENTITY,
+    CONF_EV_PLANNING_ENABLED,
     CONF_STEERING,
     CONFIG_ENTRY_MINOR_VERSION,
     CONTROL_MODE_ACTIVE,
-    CONTROL_MODE_SHADOW,
+    CONTROL_MODE_TRIAL,
     STEERING_EMS_LP,
 )
 from custom_components.alpha_ems_manager.dashboard.generator import build_dashboard
@@ -80,7 +81,8 @@ def _confirmed_health_terms(monkeypatch):
 #: Entity-selection keys that exist only for one kind of hardware. The grid,
 #: solar and battery pages are always listed (#1580, f69b188), so only the
 #: hardware-dependent EV page is pinned here.
-_HARDWARE_KEYS = {"ev": {CONF_EV_CHARGER_ENTITY}}
+#: The charger write target lives on the always-present control targets page.
+_HARDWARE_KEYS = {"ev": {CONF_EV_PLANNING_ENABLED}}
 #: Options-menu step that exists only when the hardware is present.
 _STEP_OF_FLAG = {"ev": "ev"}
 
@@ -100,7 +102,11 @@ def _expected_steps(case: Case) -> list[str]:
     # A UPS case stores the emergency settings, which lists the outage pages.
     if case.has("ups"):
         categories.add("outage")
-    return options_menu_steps(categories)
+    return [
+        sub
+        for step in options_menu_steps(categories)
+        for sub in (ADVANCED_MENU_STEPS if step == "advanced_menu" else (step,))
+    ]
 
 
 def _dashboard_profile(case: Case) -> DashboardProfile:
@@ -117,13 +123,15 @@ def _dashboard_profile(case: Case) -> DashboardProfile:
 def _expected_views(case: Case) -> set[str]:
     views = {"plan", "flows", "expectations", "prices", "financial", "learning"}
     views.add("status")
+    # The reserve view shows the reserve floor and rule (needs a battery, #1966)
+    # and the outage-management cards (needs a UPS).
+    if case.has("battery") or case.has("ups"):
+        views.add("reserve")
     for flag, view in (("pv", "solar"), ("battery", "battery"), ("ev", "ev")):
         if case.has(flag):
             views.add(view)
     if case.has("heat_pump") or case.has("boiler"):
         views.add("thermal")
-    if case.has("battery") or case.has("ups"):
-        views.add("reserve")
     return views
 
 
@@ -188,15 +196,32 @@ async def _option_steps(hass: HomeAssistant, entry) -> tuple[list[str], set[str]
     """Return the offered menu steps and every field key of those steps."""
     flows = hass.config_entries.options
     result = await flows.async_init(entry.entry_id)
-    steps = list(result["menu_options"])
+    top = list(result["menu_options"])
     flows.async_abort(result["flow_id"])
     keys: set[str] = set()
-    for step in steps:
+    steps: list[str] = []
+    for step in top:
         result = await flows.async_init(entry.entry_id)
-        result = await flows.async_configure(result["flow_id"], {"next_step_id": step})
-        schema = result.get("data_schema")
-        keys |= {str(k) for k in (schema.schema if schema else {})}
-        flows.async_abort(result["flow_id"])
+        group = [step]
+        if step == "advanced_menu":
+            result = await flows.async_configure(
+                result["flow_id"], {"next_step_id": step}
+            )
+            group = list(result["menu_options"])
+            flows.async_abort(result["flow_id"])
+        for sub in group:
+            steps.append(sub)
+            result = await flows.async_init(entry.entry_id)
+            if step == "advanced_menu":
+                result = await flows.async_configure(
+                    result["flow_id"], {"next_step_id": step}
+                )
+            result = await flows.async_configure(
+                result["flow_id"], {"next_step_id": sub}
+            )
+            schema = result.get("data_schema")
+            keys |= {str(k) for k in (schema.schema if schema else {})}
+            flows.async_abort(result["flow_id"])
     return steps, keys
 
 
@@ -222,7 +247,7 @@ async def _check_options(hass: HomeAssistant, entry, case: Case) -> None:
             assert step not in steps
             assert not (_HARDWARE_KEYS[flag] & keys), flag
     if not (case.has("boiler") or case.has("heat_pump")):
-        assert "heating" not in steps
+        assert not {"boiler", "airco"} & set(steps)
         assert not ({CONF_BOILER_PLANNING_ENABLED, CONF_AIRCO_PLANNING_ENABLED} & keys)
 
 
@@ -303,7 +328,7 @@ async def _assert_case(
     await _check_options(hass, entry, case)
     _check_dashboard(case)
     _check_lp(case)
-    await _drive_charge_campaign(hass, entry, frank, surface, CONTROL_MODE_SHADOW)
+    await _drive_charge_campaign(hass, entry, frank, surface, CONTROL_MODE_TRIAL)
     assert_no_writes(writes)
     _check_health(entry)
 
@@ -363,9 +388,7 @@ async def test_shadow_guard_detects_a_write(
     hass, matrix_case, writes, source_entities, frank, surface, matrix_entry
 ) -> None:
     """A write inside shadow mode makes ``assert_no_writes`` fail."""
-    await _drive_charge_campaign(
-        hass, matrix_entry, frank, surface, CONTROL_MODE_SHADOW
-    )
+    await _drive_charge_campaign(hass, matrix_entry, frank, surface, CONTROL_MODE_TRIAL)
     assert_no_writes(writes)
     hass.services.async_register("number", "set_value", AsyncMock())
     await hass.services.async_call(

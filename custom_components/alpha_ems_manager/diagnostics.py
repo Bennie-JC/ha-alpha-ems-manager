@@ -22,12 +22,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from . import AlphaEmsConfigEntry, storage_reader
+from .alphaess_adapter import read_discharge_cutoff_percent
 from .const import (
     BATTERY_KW_PRECISION,
     BATTERY_MAX_SOC_PERCENT,
+    CONF_BATTERY_CAPACITY_KWH,
     CONFIG_ENTRY_VERSION,
-    ECONOMIC_MODEL_VERSION,
-    ECONOMIC_UNAVAILABLE_DP_REMOVED,
     FORECAST_MATCHER_VERSION,
     FORECAST_MAX_SNAPSHOTS_PER_TARGET,
     FORECAST_METRIC_WINDOWS,
@@ -41,32 +41,30 @@ from .const import (
     MIN_DAY_COMPLETENESS,
     MIN_QUARTER_COVERAGE,
     PRICE_MAPPING_VERSION,
-    PV_REMAINING_CROSS_CHECK_FLOOR_KWH,
-    PV_REMAINING_CROSS_CHECK_FRACTION,
-    RESERVE_REPLENISHMENT_ASSUMPTION,
-    RESERVE_UNAVAILABLE_FORECAST,
     SLOTS_PER_DAY,
     STORAGE_VERSION,
 )
 from .contract_comparison import build_comparison
 from .coordinator import AlphaEmsCoordinator
 from .easee_write import EvWriteState
-from .economic_snapshot import (
-    ECONOMIC_DECIDES_NOTHING,
-)
 from .ems.discovery.export import redacted_profile
 from .ems.emergency_reserve.runtime import (
     emergency_enabled,
     emergency_reserve_diagnostics,
+    physical_floor,
     resolve_normal_reserve,
     targets_from_options,
 )
+from .ems.execution.decision import QuarterDecision
+from .ems.execution.decision import as_view as decision_view
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_demand_resolve import resolve_device_demand
+from .ems.forecast.efficiency_resolve import rejected_learned
 from .ems.forecast.state import LearnedState
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
+from .ems.optimizer.params import provenance_report
 from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import config_rule_statuses, options_from_config
 from .ems.tariffs.rule_status import OVERRIDE
@@ -93,11 +91,11 @@ from .forecast_history import (
 from .frank_source import FrankCapability, read_current_prices
 from .frank_source import discover as discover_frank
 from .metrics import compute_window, window_from_summaries
+from .option_suggestions import suggest_battery_capacity
 from .plan import plan_as_dict
 from .policy import DEFAULT_POLICY, SHIPPED_POLICIES
 from .price_forecast import PriceForecast
 from .pv_forecast import PvForecast, pv_error_metrics
-from .reserve import reserve_as_dict
 from .sensor import last_campaign_trade_fields
 from .solcast_source import SolcastFacts
 from .solcast_source import discover as discover_solcast
@@ -712,60 +710,6 @@ def _weekly_ledger(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
         return None
 
 
-def _economic_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any]:
-    """Report that the economic (DP) plan is no longer computed.
-
-    The section stays so the diagnostics layout is unchanged. The LP plan and its
-    ledger are published in their own sections.
-    """
-    return {
-        "available": False,
-        "unavailable_reason": ECONOMIC_UNAVAILABLE_DP_REMOVED,
-        "model_version": ECONOMIC_MODEL_VERSION,
-        "decides_nothing": ECONOMIC_DECIDES_NOTHING,
-    }
-
-
-def _pv_remaining(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Return the remaining production the optimizer is planning on.
-
-    Summed over the horizon's own demands up to the end of the civil day, so it
-    is exactly the figure in use rather than a re-derivation of it. The tolerance
-    is the looser of a tenth and half a kilowatt-hour: a purely proportional test
-    would cry wolf at dusk, when a few hundred watt-hours remain and a rounding
-    difference is a large fraction of them.
-    """
-    plan = coordinator.battery_plan
-    if plan is None or plan.reserve_projection is None or plan.target_day is None:
-        return {"kwh": None, "intervals": 0, "tolerance_kwh": None}
-    count = expected_quarters_for(plan.target_day, dt_util.get_default_time_zone())
-    remaining = [
-        demand
-        for demand in plan.reserve_projection.demands
-        if demand.index < count and demand.pv_kwh is not None
-    ]
-    total = sum(demand.pv_kwh or 0.0 for demand in remaining)
-    return {
-        "kwh": round(total, 3),
-        "intervals": len(remaining),
-        "tolerance_kwh": round(
-            max(
-                total * PV_REMAINING_CROSS_CHECK_FRACTION,
-                PV_REMAINING_CROSS_CHECK_FLOOR_KWH,
-            ),
-            3,
-        ),
-        "rule": (
-            "the sum of the remaining quarter forecasts this plan was built on. "
-            "compare it against the production source's own remaining-today "
-            "figure: a difference beyond tolerance_kwh points at the site "
-            "selection or the interval mapping, not at either forecast. the "
-            "quarter series stays authoritative because an aggregate cannot say "
-            "when the production arrives"
-        ),
-    }
-
-
 def _max_feed_percent(coordinator: AlphaEmsCoordinator) -> float | None:
     """Return the inverter's own feed-in limit, as already read for Phase 4."""
     report = coordinator.control_report or {}
@@ -777,73 +721,6 @@ def _max_feed_percent(coordinator: AlphaEmsCoordinator) -> float | None:
 def _round_kw(value: float | None) -> float | None:
     """Round a power for reporting, preserving ``None``."""
     return None if value is None else round(value, BATTERY_KW_PRECISION)
-
-
-def _reserve_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Summarise the Phase-7 requirement, and everything it rests on.
-
-    A dict rather than a list entry, deliberately: the eighteen-section ceiling
-    the payload is held to counts top-level *sections*, and Phases 5 and 6 both
-    grew by a key for the same reason.
-
-    Bounded by construction. ``reserve_as_dict`` publishes counts, totals, edges
-    and status only -- never the per-interval requirement, which would be a
-    hundred and ninety-two values against a sixteen-entry ceiling.
-    """
-    plan = coordinator.battery_plan
-    if plan is None or plan.reserve_projection is None:
-        return {
-            "available": False,
-            "unavailable_reason": RESERVE_UNAVAILABLE_FORECAST,
-            "note": (
-                "no reserve was calculated this refresh: the battery plan is "
-                "absent, so there were no limits and no horizon to walk. "
-                "Learning, both forecasts and every published sensor other than "
-                "Dynamic Battery Reserve are unaffected"
-            ),
-            "decides_nothing": (
-                "Phase 7 calculates a requirement. It never enforces it, never "
-                "charges or discharges because of it, and never consults a price"
-            ),
-        }
-
-    data = coordinator.data or {}
-    absorption = data.get("pv_absorption") or {}
-    window = coordinator.last_record.window
-
-    return reserve_as_dict(
-        plan.reserve_projection,
-        same_interval_only=plan.reserve_same_interval_only,
-        pv_blind=plan.reserve_pv_blind,
-        state=plan.state,
-        comparison=plan.reserve_comparison,
-        provenance={
-            "replenishment_assumption": RESERVE_REPLENISHMENT_ASSUMPTION,
-            # Recorded, and read by nothing. The live installation flipped this
-            # from true to false inside fifteen minutes because a dispatch began,
-            # while the load and production forecasts did not move at all -- so a
-            # requirement that consulted it would have jumped for no physical
-            # reason, and yesterday's requirement would not be reproducible.
-            "pv_absorption_modelled": absorption.get("modelled"),
-            "pv_absorption_reason": absorption.get("reason"),
-            # Also read by nothing. Reported because the requirement carries no
-            # margin for forecast error, and a *negative* bias means the load
-            # model is under-predicting, which biases the requirement low. Naming
-            # the direction is Phase 7's obligation; correcting for it is Phase 9.
-            # Read through the window's own reporting form rather than rounded
-            # again here, so this figure and the one in ``forecast_history``
-            # cannot drift to different precisions.
-            "forecast_bias_kwh_per_interval": window.as_dict()["bias_kwh_per_interval"],
-            "forecast_days_compared": window.days_compared,
-            "forecast_basis": (
-                "required_reserve_kwh is a point estimate over the published "
-                "load and production forecasts. No forecast-error margin is "
-                "applied. Where the measured load bias above is negative the "
-                "load model is under-predicting, so the requirement may be "
-                "biased low. Nothing here is consumed by the calculation"
-            ),
-        },
-    )
 
 
 def _battery_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any]:
@@ -926,12 +803,45 @@ def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
         if isinstance(raw, (int, float)) and math.isfinite(raw)
         else None
     )
+    learned_conf = getattr(
+        getattr(coordinator, "learned_battery", None), "confidence", None
+    )
+    rejected = rejected_learned(
+        raw, learned_conf.get("round_trip") if isinstance(learned_conf, dict) else None
+    )
+    report["learned_rejected"] = rejected[0] if rejected else None
+    report["rejected_reason"] = rejected[1] if rejected else None
     report["resolved"] = {
         "value": None if effective is None else round(effective, 2),
         "source": resolution.source,
         "confidence": resolution.confidence,
     }
     return report
+
+
+def _battery_capacity_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Battery capacity with provenance: ``value_kwh``, ``source``, ``confidence``.
+
+    Configured, else discovered (register, attribute or model table), else the
+    learned ``likely`` proposal, else ``unconfirmed`` with a ``reason``. There
+    is no default value. Read-only: the planner keeps its own reader.
+    """
+    configured = getattr(coordinator.config, "battery_capacity_kwh", None)
+    learned = getattr(
+        getattr(coordinator, "learned_battery", None), "capacity_kwh", None
+    )
+    resolution = suggest_battery_capacity(
+        getattr(coordinator, "installation_profile", None),
+        {CONF_BATTERY_CAPACITY_KWH: configured},
+        {},
+        learned if isinstance(learned, (int, float)) else None,
+    )
+    return {
+        "value_kwh": resolution.value_kwh,
+        "source": resolution.source,
+        "confidence": resolution.confidence,
+        "reason": resolution.reason,
+    }
 
 
 def _learned_reserve_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -1337,7 +1247,7 @@ async def _comparison_report(
 def _installation_profile(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
     """Redacted installation profile, or None while no workstream has set one."""
     profile = getattr(coordinator, "installation_profile", None)
-    return None if profile is None else redacted_profile(profile)
+    return None if profile is None else redacted_profile(profile, with_evidence=True)
 
 
 async def async_get_config_entry_diagnostics(
@@ -1667,18 +1577,10 @@ async def async_get_config_entry_diagnostics(
         "battery_plan": _battery_report(coordinator, tz),
         # Configured, learned and effective round-trip efficiency (percent).
         "battery_efficiency": _battery_efficiency_report(coordinator),
+        # Battery capacity: value, source, confidence and, when missing, why.
+        "battery_capacity": _battery_capacity_report(coordinator),
         # The normal emergency reserve: value, source and confidence.
         "emergency_reserve_normal": _learned_reserve_report(coordinator),
-        # Phase 7. How much stored energy the forecast says must remain
-        # available, the two counterfactuals it is bracketed by, where the
-        # projected trajectory would fall below it, and the provenance the
-        # calculation deliberately does not consult. Nothing enforces it.
-        "reserve": _reserve_report(coordinator),
-        # Phase 8. The least-cost way through the prices, load and production
-        # that are actually known: what the optimizer wants, what implemented
-        # actuators could achieve, what the difference costs, and why nothing is
-        # sent. Nothing here is executed.
-        "economic_plan": _economic_report(coordinator, tz),
         # Insight: plan summary, net return, forecast quality, missed value.
         # Aggregates and closed-enum strings only.
         "insight": _insight_report(coordinator),
@@ -1708,17 +1610,6 @@ async def async_get_config_entry_diagnostics(
         },
         "pv": {
             "enabled": config.use_pv_forecast,
-            # What the optimizer thinks is still to come today, summed from the
-            # same per-quarter forecast it plans on.
-            #
-            # Published to be *compared*, not consumed. The source has its own
-            # remaining-today entity, and if the two disagree materially the fault
-            # is in the mapping or the site selection rather than in either
-            # forecast -- which is a question a reader can only answer if this
-            # figure is visible. The quarter-level series stays authoritative: an
-            # aggregate cannot say *when* production arrives, and when is most of
-            # what the optimizer needs to know.
-            "remaining_today": _pv_remaining(coordinator),
             # Probed **now**, not read from the last refresh. The two are not the
             # same thing, and printing a stale capability beside live source
             # readings is what made the beta.9 defect look like a contradiction:
@@ -1860,6 +1751,11 @@ async def async_get_config_entry_diagnostics(
     # No postcode, key, coordinates or entity ids: levels, numbers, source health.
     battery_plan = (coordinator.data or {}).get("battery_plan")
     plan_reserve = getattr(battery_plan, "reserve", None)
+    floor = physical_floor(
+        coordinator.config.battery_min_soc_percent,
+        entry_options(coordinator),
+        read_discharge_cutoff_percent(getattr(coordinator, "hass", None)),
+    )
     report["emergency_reserve"] = emergency_reserve_diagnostics(
         getattr(coordinator, "emergency_reserve", None),
         dt_util.utcnow(),
@@ -1872,7 +1768,16 @@ async def async_get_config_entry_diagnostics(
             plan_reserve, "configured_min_soc_percent", None
         ),
         write_floor_percent=getattr(plan_reserve, "write_floor_percent", None),
+        floor_source=floor.source,
+        floor_confirmed=floor.confirmed,
     )
+    enforcement = getattr(coordinator, "reserve_enforcement", None)
+    report["emergency_reserve"]["enforcement"] = {
+        "status": getattr(enforcement, "state", None),
+        "block_reason": getattr(enforcement, "block_reason", None),
+        "attempts": getattr(enforcement, "attempts", None),
+    }
+    report["parameter_provenance"] = provenance_report(entry_options(coordinator))
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)
     report["outage"] = export_summary(getattr(outage_shadow, "summary", None))
@@ -1880,6 +1785,11 @@ async def async_get_config_entry_diagnostics(
     report["steering"] = status_report(coordinator, hass.data.get(STEERING_TEXTS_KEY))
     if ems_shadow_report is not None:
         report["ems_shadow"] = ems_shadow_report
+    # The frozen decision of the current quarter: what every consumer shows.
+    current_decision = getattr(coordinator, "current_quarter_decision", None)
+    decision_now = current_decision() if callable(current_decision) else None
+    if isinstance(decision_now, QuarterDecision):
+        report["quarter_decision"] = decision_view(decision_now)
     weather_status = getattr(getattr(coordinator, "weather", None), "status", None)
     if weather_status is not None:
         report["ems_weather"] = {
@@ -1900,9 +1810,12 @@ async def async_get_config_entry_diagnostics(
             "switched": gate["switched"],
         }
     report["ems_forecast_error_trend"] = forecast_error_trend_diagnostics(coordinator)
-    ev_shadow = getattr(ems_shadow, "ev_shadow", None)
-    if ev_shadow is not None:
-        report["ev_shadow"] = ev_shadow.diagnostics()
+    ev_plan = getattr(ems_shadow, "ev_plan", None)
+    if ev_plan is not None:
+        report["ev_shadow"] = ev_plan.diagnostics()
+    would_write = getattr(ems_shadow, "would_write", None)
+    if isinstance(would_write, dict) and would_write:
+        report["would_write"] = {k: dict(v) for k, v in would_write.items()}
     ev_write = getattr(ems_shadow, "ev_write", None)
     last = ev_write.last_result if isinstance(ev_write, EvWriteState) else None
     if last is not None:

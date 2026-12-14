@@ -18,8 +18,9 @@ from measured load and PV.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 
 from ...const import (
     BATTERY_STATE_CHARGE,
@@ -30,6 +31,9 @@ from ...const import (
     CONTROL_MIN_DWELL_STEPS,
 )
 from ..optimizer.result import PlanResult, StepPlan
+
+if TYPE_CHECKING:
+    from .decision import QuarterDecision
 
 STEP = timedelta(minutes=15)
 STEP_H = 0.25
@@ -103,6 +107,12 @@ class RowSpec:
     #: Curtail marker, not an intent: this quarter wants the PV switch off. Only
     #: executable while the extended-dispatch gate is open.
     pv_off: bool = False
+    #: This charge row restores the reserve (it sits inside the shortfall); every
+    #: other charge row is a trade row. Set by ``decision.mark_recovery_rows``.
+    recovery: bool = False
+    #: The frozen decision for this quarter (``decision.attach_decisions``);
+    #: not part of ``as_dict``.
+    decision: QuarterDecision | None = field(default=None, compare=False)
 
     def as_dict(self) -> dict:
         out = {
@@ -118,6 +128,8 @@ class RowSpec:
         }
         if self.pv_off:
             out["pv_off"] = True
+        if self.recovery:
+            out["recovery"] = True
         return out
 
 

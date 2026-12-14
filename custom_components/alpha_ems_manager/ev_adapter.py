@@ -7,9 +7,15 @@ through a fixed service table: ``switch`` turn on/off, ``number`` set value and
 the action is refused before any call. The control style comes from
 :func:`choose_control` (current, power or switch only).
 
+Writes run through the shared actuation layer (``ems/execution/actuator.py``):
+:func:`ev_permission` (``decide_permission``) gates, :class:`ChargerActuator`
+applies the planned commands, reads the charger back and, on a mismatch, retries
+once and then falls back with ``verify_failed``. :func:`async_actuate` is also
+used by ``easee_write.py``, which only builds the Easee command and keeps its own
+service call site.
+
 Nothing is sent unless ALL of these hold:
 
-* the release constant ``EV_CONTROL_EXECUTION_AVAILABLE`` is true (shipped false);
 * the option ``ev_control_enabled`` is true (default false);
 * the control mode is ``active``;
 * the battery owner is ``automatic`` (an unknown owner state does not block).
@@ -18,7 +24,8 @@ In addition: a reported conflict is never written over, the min-on and min-off
 times hold, a value is written only when it differs from the last written one,
 an external change of the charger yields for ``EV_YIELD_FOR`` (4 h) and an
 unreadable read-back fails closed. A failing or timed-out call is logged,
-recorded, never retried and never raised out of the cycle.
+recorded and never raised out of the cycle; a write the read-back does not confirm
+is retried once, then recorded as ``fallback`` and not remembered as written.
 
 The last written state is kept in memory only. After a restart the first intent
 is written once more at most. This module holds the single service call site of
@@ -31,20 +38,19 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import time
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
 from .const import (
-    BATTERY_OWNER_AUTOMATIC,
     CONF_EV_CONTROL_ENABLED,
     CONF_EV_MAX_CURRENT_A,
     CONF_EV_POWER_MAX_W,
-    CONTROL_MODE_ACTIVE,
+    CONTROL_MODE_SHADOW,
     DEFAULT_EV_MAX_CURRENT_A,
     DEFAULT_EV_POWER_MAX_W,
-    EV_CONTROL_EXECUTION_AVAILABLE,
-    EV_WRITE_REFUSED_OWNER_NOT_AUTOMATIC,
 )
 from .ems.ev.capabilities import (
     ChargerCapabilities,
@@ -64,8 +70,25 @@ from .ems.ev.const import (
     DEFAULT_MIN_OFF_S,
     DEFAULT_MIN_ON_S,
 )
+from .ems.execution.actuator import (
+    STATUS_DENIED,
+    STATUS_FALLBACK,
+    STATUS_NOOP,
+    STATUS_VERIFIED,
+    Capabilities,
+    Command,
+    WriteResult,
+    run_actuation,
+)
 from .ems.execution.ev import EvIntent
 from .ems.execution.ownership import Decision, OwnershipState, decide
+from .ems.execution.permission import (
+    MODE_TRIAL,
+    OWNER_AUTOMATIC,
+    Permission,
+    PermissionSafety,
+    decide_permission,
+)
 from .own_context import OwnContextRegistry
 
 _LOGGER = logging.getLogger(__name__)
@@ -79,6 +102,10 @@ UNCHANGED = "unchanged"
 WRITTEN = "written"
 FAILED = "failed"
 TIMEOUT = "timeout"
+FALLBACK = "fallback"
+
+#: Seconds between the write and its one retry after a read-back mismatch.
+RETRY_INTERVAL_S = 5.0
 
 #: How long the EMS leaves the charger alone after an external change.
 EV_YIELD_FOR = timedelta(hours=4)
@@ -127,14 +154,19 @@ class EvAdapterState:
         return self.last_on, self.written_at
 
 
+def ev_phase_count(options: Any) -> int:
+    """The configured ``ev_phases`` as an int (1 when missing or invalid)."""
+    try:
+        return int(options.get("ev_phases", 1))
+    except (TypeError, ValueError):
+        return 1
+
+
 def ev_capabilities(options: Any) -> ChargerCapabilities:
     """The charger capabilities derived from the configured entities."""
     current = _entity(options, CONF_EV_CURRENT_NUMBER_ENTITY)
     power = _entity(options, CONF_EV_POWER_NUMBER_ENTITY)
-    try:
-        phases = int(options.get("ev_phases", 1))
-    except (TypeError, ValueError):
-        phases = 1
+    phases = ev_phase_count(options)
     return derive_capabilities(
         switch=_entity(options, CONF_EV_CHARGE_SWITCH_ENTITY),
         number=current or power,
@@ -259,6 +291,147 @@ async def _call_service(
         await hass.services.async_call(domain, service, data, blocking=True, **extra)
 
 
+def ev_permission(
+    control_mode: str,
+    permit: bool,
+    owner_state: str | None,
+    *,
+    conflict: bool = False,
+    cooldown: bool = False,
+) -> Permission:
+    """Shared permission for an EV write; an unknown owner state does not block."""
+    mode = MODE_TRIAL if control_mode == CONTROL_MODE_SHADOW else control_mode
+    owner = OWNER_AUTOMATIC if owner_state is None else owner_state
+    safety = PermissionSafety(conflict=conflict, cooldown=cooldown)
+    return decide_permission(mode, permit, safety, owner)
+
+
+@dataclass
+class ChargerActuator:
+    """EV charger behind the shared ``DeviceActuator`` protocol.
+
+    The planned ``commands`` come from a builder (this module for the generic
+    entities, ``easee_write`` for the Easee limit). ``call`` performs one command
+    and ``read`` returns the charger state; ``observe`` maps that state to the value
+    seen per command. ``run_actuation`` runs in a worker thread, so ``apply`` and
+    ``read_state`` hand their coroutines back to ``loop`` and wait for them.
+    """
+
+    loop: asyncio.AbstractEventLoop
+    capabilities_: Capabilities
+    commands: Sequence[Command]
+    call: Callable[[int, Command], Awaitable[None]]
+    read: Callable[[], Awaitable[Any]]
+    observe: Callable[[Sequence[Command], Any], Sequence[float]]
+    error: Exception | None = None
+    fell_back: bool = False
+
+    def capabilities(self) -> Capabilities:
+        return self.capabilities_
+
+    def read_state(self) -> Any:
+        return asyncio.run_coroutine_threadsafe(self.read(), self.loop).result()
+
+    def plan_commands(self, intent: Any) -> Sequence[Command]:
+        return self.commands
+
+    def apply(self, commands: Sequence[Command]) -> None:
+        try:
+            for index, command in enumerate(commands):
+                asyncio.run_coroutine_threadsafe(
+                    self.call(index, command), self.loop
+                ).result()
+        except Exception as err:
+            self.error = err
+            raise
+
+    def verify(self, commands: Sequence[Command], state: Any) -> Sequence[float]:
+        return self.observe(commands, state)
+
+    def fallback(self) -> None:
+        # Nothing more is sent: the caller does not remember the value as written,
+        # so the next cycle decides again from the charger's own state.
+        self.fell_back = True
+
+
+async def async_actuate(
+    actuator: ChargerActuator, intent: Any, permission: Permission, tolerance: float
+) -> WriteResult:
+    """Run the shared actuation in a worker thread; never raises."""
+    return await asyncio.to_thread(
+        run_actuation,
+        actuator,
+        intent,
+        permission,
+        tolerance=tolerance,
+        retry_interval_s=RETRY_INTERVAL_S,
+        clock=time.sleep,
+    )
+
+
+def actuation_outcome(
+    result: WriteResult, actuator: ChargerActuator
+) -> tuple[str, str | None]:
+    """The ``(status, detail)`` a module records for one actuation result."""
+    if result.status == STATUS_VERIFIED:
+        return WRITTEN, None
+    if result.status == STATUS_DENIED:
+        return SKIPPED, result.reason
+    if result.status == STATUS_NOOP:
+        return UNCHANGED, result.reason
+    err = actuator.error
+    if err is not None and not result.wrote:
+        if isinstance(err, TimeoutError):
+            return TIMEOUT, "timeout"
+        return FAILED, type(err).__name__
+    if result.status == STATUS_FALLBACK:
+        return FALLBACK, result.reason
+    return FAILED, result.reason
+
+
+def _switch_value(raw: str | None) -> float:
+    if raw not in ("on", "off"):
+        raise ValueError("switch state unreadable")
+    return 1.0 if raw == "on" else 0.0
+
+
+def _entity_states(hass: Any, steps: Sequence[tuple[str, str, Any]]) -> dict[str, Any]:
+    return {entity: _read_state(hass, entity) for _, entity, _ in steps}
+
+
+def _observe(
+    steps: Sequence[tuple[str, str, Any]], commands: Sequence[Command], state: Any
+) -> list[float]:
+    out: list[float] = []
+    for (action, entity, val), _ in zip(steps, commands, strict=True):
+        raw = state.get(entity)
+        if action == "set_value":
+            if raw is None:
+                raise ValueError("number state unreadable")
+            number = float(raw)
+            if not math.isfinite(number):
+                raise ValueError("number state not finite")
+            out.append(number)
+        elif action == "select_option":
+            out.append(1.0 if raw == val else 0.0)
+        else:
+            out.append(_switch_value(raw))
+    return out
+
+
+def _commands(steps: Sequence[tuple[str, str, Any]]) -> list[Command]:
+    """One command per step; a flag (1 on, 0 off, 1 option selected) or the value."""
+    out: list[Command] = []
+    for action, entity, val in steps:
+        if action == "set_value":
+            out.append(Command(entity, float(val)))
+        elif action == "turn_off":
+            out.append(Command(entity, 0.0))
+        else:
+            out.append(Command(entity, 1.0))
+    return out
+
+
 async def async_write_ev(
     hass: Any,
     caps: ChargerCapabilities,
@@ -275,16 +448,10 @@ async def async_write_ev(
     min_off_s: float = DEFAULT_MIN_OFF_S,
 ) -> EvWriteResult:
     """Send ``intent`` to the configured charger entities when every gate allows."""
-    if (
-        not EV_CONTROL_EXECUTION_AVAILABLE
-        or not options.get(CONF_EV_CONTROL_ENABLED, False)
-        or control_mode != CONTROL_MODE_ACTIVE
-    ):
-        return _result(state, EvWriteResult(SKIPPED, "gate_closed"))
-    if owner_state is not None and owner_state != BATTERY_OWNER_AUTOMATIC:
-        return _result(
-            state, EvWriteResult(SKIPPED, EV_WRITE_REFUSED_OWNER_NOT_AUTOMATIC)
-        )
+    permit = bool(options.get(CONF_EV_CONTROL_ENABLED, False))
+    denied = ev_permission(control_mode, permit, owner_state)
+    if not denied.allowed:
+        return _result(state, EvWriteResult(SKIPPED, denied.blocker_code))
     if intent is None:
         return _result(state, EvWriteResult(INVALID, "no_intent"))
     control = choose_control(caps)
@@ -298,22 +465,25 @@ async def async_write_ev(
         spec = _SERVICES.get(action)
         if spec is None or entity_id.partition(".")[0] != spec[0]:
             return _result(state, EvWriteResult(INVALID, "wrong_domain"))
-    if conflict is not None and conflict != CONFLICT_NONE:
-        return _result(state, EvWriteResult(SKIPPED, f"conflict_{conflict}"))
+    has_conflict = conflict is not None and conflict != CONFLICT_NONE
+    denied = ev_permission(control_mode, permit, owner_state, conflict=has_conflict)
+    if not denied.allowed:
+        return _result(state, EvWriteResult(SKIPPED, denied.blocker_code))
     if _unchanged(state, value, on):
         return _result(state, EvWriteResult(UNCHANGED))
     if state.last_on is None and not on:
         return _result(state, EvWriteResult(UNCHANGED, "never_written"))
+    cooldown = False
     if (
         state.last_on is not None
         and state.written_at is not None
         and (state.last_on is not on)
     ):
         age = (now - state.written_at).total_seconds()
-        if state.last_on and age < min_on_s:
-            return _result(state, EvWriteResult(SKIPPED, "min_on"))
-        if not state.last_on and age < min_off_s:
-            return _result(state, EvWriteResult(SKIPPED, "min_off"))
+        cooldown = age < (min_on_s if state.last_on else min_off_s)
+    permission = ev_permission(control_mode, permit, owner_state, cooldown=cooldown)
+    if not permission.allowed:
+        return _result(state, EvWriteResult(SKIPPED, permission.blocker_code))
     written = state.last_value
     if control == CONTROL_SWITCH_ONLY and state.last_on is not None:
         written = 1.0 if state.last_on else 0.0
@@ -329,21 +499,28 @@ async def async_write_ev(
         return _result(state, EvWriteResult(SKIPPED, "yield_external"))
     payloads: list[dict[str, Any]] = []
     for action, entity_id, val in steps:
-        domain, service, key = _SERVICES[action]
         data: dict[str, Any] = {"entity_id": entity_id}
+        key = _SERVICES[action][2]
         if key is not None:
             data[key] = val
         payloads.append(data)
+
+    async def call(index: int, command: Command) -> None:
+        action, entity_id, _ = steps[index]
+        domain, service, _ = _SERVICES[action]
+        body = dict(payloads[index])
+        if action == "set_value":
+            body["value"] = command.value  # the clamped value
         extra: dict[str, Any] = (
             {}
             if context_registry is None
             else {"context": context_registry.new_context()}
         )
         try:
-            await _call_service(hass, domain, service, data, extra)
+            await _call_service(hass, domain, service, body, extra)
         except TimeoutError:
             _LOGGER.warning("EV charger write %s on %s timed out", service, entity_id)
-            return _result(state, EvWriteResult(TIMEOUT, "timeout", tuple(payloads)))
+            raise
         except Exception as err:  # never raise out of the cycle
             _LOGGER.warning(
                 "EV charger write %s on %s failed: %s",
@@ -351,11 +528,37 @@ async def async_write_ev(
                 entity_id,
                 type(err).__name__,
             )
-            return _result(
-                state, EvWriteResult(FAILED, type(err).__name__, tuple(payloads))
+            raise
+
+    async def read_all() -> dict[str, Any]:
+        return _entity_states(hass, steps)
+
+    ceiling = max(
+        1.0,
+        float(
+            options.get(
+                CONF_EV_MAX_CURRENT_A
+                if control == CONTROL_CURRENT
+                else CONF_EV_POWER_MAX_W,
+                DEFAULT_EV_MAX_CURRENT_A
+                if control == CONTROL_CURRENT
+                else DEFAULT_EV_POWER_MAX_W,
             )
-    if value is not None:
-        state.last_value = value
-    state.last_on = on
-    state.written_at = now
-    return _result(state, EvWriteResult(WRITTEN, None, tuple(payloads)))
+        ),
+    )
+    actuator = ChargerActuator(
+        loop=asyncio.get_running_loop(),
+        capabilities_=Capabilities(0.0, ceiling),
+        commands=_commands(steps),
+        call=call,
+        read=read_all,
+        observe=lambda commands, st: _observe(steps, commands, st),
+    )
+    result = await async_actuate(actuator, intent, permission, _TOLERANCE[control])
+    status, detail = actuation_outcome(result, actuator)
+    if status == WRITTEN:
+        if value is not None:
+            state.last_value = value
+        state.last_on = on
+        state.written_at = now
+    return _result(state, EvWriteResult(status, detail, tuple(payloads)))

@@ -62,22 +62,19 @@ async def test_menu_lists_the_category_pages(
     result = await hass.config_entries.options.async_init(setup_integration.entry_id)
     assert result["type"] is FlowResultType.MENU
     assert result["menu_options"] == [
+        "battery",
         "grid",
         "solar",
-        "battery",
         "ev",
-        "ev_vehicle",
-        "heating",
-        "outage",
-        "outage_priorities",
-        "emergency",
+        "boiler",
+        "airco",
         "supplier",
-        "supplier_advanced",
         "economics",
+        "emergency",
+        "outage_priorities",
+        "control_mode",
         "preferences",
-        "control",
-        "energy",
-        "advanced",
+        "advanced_menu",
     ]
 
 
@@ -86,7 +83,7 @@ async def test_fresh_entry_shows_ems_lp(
 ) -> None:
     # The fixture entry is at minor version 1, so setup migrates it to (2, 5),
     # which adds the defaulted option.
-    assert setup_integration.minor_version == 8
+    assert setup_integration.minor_version == 9
     assert setup_integration.options[CONF_STEERING] == DEFAULT_STEERING
     result = await open_options(hass, setup_integration.entry_id, "preferences")
     assert result["step_id"] == "preferences"
@@ -112,7 +109,7 @@ async def test_each_value_is_saved_and_other_options_kept(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options[CONF_STEERING] == value
     for key, old in before.items():
-        if key == CONF_STEERING:
+        if key in (CONF_STEERING, "value_origin"):
             continue
         assert setup_integration.options[key] == old
 

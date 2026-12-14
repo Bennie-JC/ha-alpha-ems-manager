@@ -79,7 +79,7 @@ def check(wf: dict, text: str) -> list[str]:
         "sys.exit(1)",
         "api.github.com/repos/",
         "status != 200",
-        "range(7, 11)",
+        "range(7, 12)",
         "Gate %d:",
         "lack a pass line",
     ):
@@ -133,8 +133,31 @@ def test_no_zip_asset_and_recovery_are_documented():
 def test_only_setup_python_and_standard_library():
     wf, _ = _real()
     uses = [s["uses"] for s in _job(wf)["steps"] if "uses" in s]
-    assert uses == ["actions/checkout@v5", "actions/setup-python@v6"]
-    assert "pip " not in RELEASE.read_text()
+    assert uses == [
+        "actions/checkout@v5",
+        "actions/cache@v4",
+        "actions/setup-python@v6",
+        "actions/upload-artifact@v4",
+    ]
+    pips = re.findall(r"pip [^\n]*", RELEASE.read_text())
+    assert pips == ["pip install -r requirements-test.txt"]
+
+
+def test_dashboard_is_exported_as_artifact_and_release_assets():
+    wf, _ = _real()
+    names = _names(wf)
+    assert names.index("Dashboard export") < names.index(TAG)
+    export = _step(wf, "Dashboard export")["run"]
+    assert "scripts/export_dashboard.py --check --json dist/alpha-ems.json" in export
+    assert "docs/dashboards/alpha-ems.yaml dist/alpha-ems.yaml" in export
+    upload = _step(wf, "Dashboard artifact")
+    assert upload["uses"] == "actions/upload-artifact@v4"
+    paths = upload["with"]["path"].split()
+    assert paths == ["dist/alpha-ems.yaml", "dist/alpha-ems.json"]
+    assert names.index(RELEASE_STEP) < names.index("Release assets")
+    assets = _step(wf, "Release assets")["run"]
+    for needle in ("uploads.github.com", "releases/tags/", "alpha-ems.*", "!= 201"):
+        assert needle in assets
 
 
 def _mutated(fn) -> tuple[dict, str]:
@@ -164,7 +187,7 @@ MUTATIONS = {
         run=_step(wf, PREFLIGHT)["run"].replace("status != 200", "status < 0")
     ),
     "gate check dropped": lambda wf, t: _step(wf, PREFLIGHT).update(
-        run=_step(wf, PREFLIGHT)["run"].replace("range(7, 11)", "range(0)")
+        run=_step(wf, PREFLIGHT)["run"].replace("range(7, 12)", "range(0)")
     ),
     "gate message dropped": lambda wf, t: _step(wf, PREFLIGHT).update(
         run=_step(wf, PREFLIGHT)["run"].replace("lack a pass line", "x")
@@ -202,12 +225,21 @@ def test_no_forbidden_token_prefix():
 
 def test_gate_pattern_requires_each_gate_line():
     pre = _step(_real()[0], PREFLIGHT)["run"]
-    assert "for gate in range(7, 11):" in pre
+    assert "for gate in range(7, 12):" in pre
     pattern = re.search(r'pattern = r"(.*)" % gate', pre).group(1)
-    full = "\n".join(f"Gate {n}: pass" for n in range(7, 11))
-    for n in range(7, 11):
+    full = "\n".join(f"Gate {n}: pass" for n in range(7, 12))
+    for n in range(7, 12):
         assert re.search(pattern % n, full, re.M)
         without = "\n".join(x for x in full.split("\n") if f"Gate {n}:" not in x)
         assert not re.search(pattern % n, without, re.M)
     assert re.search(pattern % 7, "- Gate 7: evidence FOO.md", re.M)
     assert not re.search(pattern % 7, "Gate 7: fail", re.M)
+
+
+def test_notes_with_gates_7_to_10_only_are_rejected():
+    pre = _step(_real()[0], PREFLIGHT)["run"]
+    pattern = re.search(r'pattern = r"(.*)" % gate', pre).group(1)
+    old = "\n".join(f"Gate {n}: pass" for n in range(7, 11))
+    missing = [n for n in range(7, 12) if not re.search(pattern % n, old, re.M)]
+    assert missing == [11]
+    assert re.search(pattern % 11, old + "\nGate 11: evidence RUN-1", re.M)

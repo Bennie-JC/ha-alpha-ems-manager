@@ -145,8 +145,9 @@ def test_expected_energy_cost_reason_follows_the_supplier():
         _reason_code(coord, "expected_energy_cost", "supplier_unconfirmed")
         == "tariffs_unconfirmed"
     )
-    assert _reason_code(coord, "expected_energy_cost", None) is None
-    assert _reason_code(coord, "expected_energy_cost", "no_supplier") is None
+    # Another cause falls back to the key's default reason.
+    assert _reason_code(coord, "expected_energy_cost", None) == "no_plan_yet"
+    assert _reason_code(coord, "expected_energy_cost", "no_supplier") == "no_plan_yet"
 
 
 @pytest.mark.parametrize("key", ["ng_net_return_today", "ng_net_return_month"])

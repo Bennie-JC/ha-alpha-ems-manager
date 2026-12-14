@@ -47,11 +47,6 @@ def _options(**extra):
     return base
 
 
-@pytest.fixture
-def released(monkeypatch):
-    monkeypatch.setattr(airco_write.const, "AIRCO_CONTROL_EXECUTION_AVAILABLE", True)
-
-
 def _write(
     hass,
     intent,
@@ -80,14 +75,14 @@ def _write(
     )
 
 
-def test_gate_closed_makes_no_call():
+def test_shadow_mode_makes_no_call():
     hass = _hass()
-    result = _write(hass, _intent())
+    result = _write(hass, _intent(), mode="shadow")
     assert result.status == SKIPPED
     hass.services.async_call.assert_not_called()
 
 
-def test_option_mode_and_device_gates(released):
+def test_option_mode_and_device_gates():
     hass = _hass()
     assert _write(hass, _intent(), _options(airco_control_enabled=False)).status == (
         SKIPPED
@@ -112,13 +107,13 @@ def test_option_mode_and_device_gates(released):
         (None, 50.0),
     ],
 )
-def test_bad_offset_or_base_is_invalid(released, intent, base):
+def test_bad_offset_or_base_is_invalid(intent, base):
     hass = _hass()
     assert _write(hass, intent, base_c=base).status == INVALID
     hass.services.async_call.assert_not_called()
 
 
-def test_positive_path_writes_once(released):
+def test_positive_path_writes_once():
     hass = _hass()
     state = AircoWriteState()
     result = _write(hass, _intent(), state=state)
@@ -132,14 +127,14 @@ def test_positive_path_writes_once(released):
     assert state.last_written == ("heat", 22.0)
 
 
-def test_cool_payload(released):
+def test_cool_payload():
     hass = _hass()
     _write(hass, _intent("cool", -1.5))
     data = hass.services.async_call.await_args.args[2]
     assert data == {"device_id": DEVICE, "temperature": 19.5, "hvac_mode": "cool"}
 
 
-def test_off_intent_payload(released):
+def test_off_intent_payload():
     hass = _hass()
     state = AircoWriteState()
     # Nothing written yet: an off intent leaves the airco alone.
@@ -153,7 +148,7 @@ def test_off_intent_payload(released):
     assert data == {"device_id": DEVICE, "temperature": 21.0}
 
 
-def test_writes_on_change_only(released):
+def test_writes_on_change_only():
     hass = _hass()
     state = AircoWriteState()
     assert _write(hass, _intent(), state=state).status == WRITTEN
@@ -161,7 +156,7 @@ def test_writes_on_change_only(released):
     assert hass.services.async_call.await_count == 1
 
 
-def test_external_change_yields(released):
+def test_external_change_yields():
     hass = _hass()
     state = AircoWriteState()
     _write(hass, _intent(), state=state)
@@ -173,7 +168,7 @@ def test_external_change_yields(released):
     hass.services.async_call.assert_not_called()
 
 
-def test_ttl_falls_back_to_the_base_setpoint(released):
+def test_ttl_falls_back_to_the_base_setpoint():
     hass = _hass()
     state = AircoWriteState()
     _write(hass, _intent(), state=state)
@@ -194,21 +189,21 @@ def test_ttl_falls_back_to_the_base_setpoint(released):
     assert hass.services.async_call.await_count == 1
 
 
-def test_no_intent_and_never_written_is_unchanged(released):
+def test_no_intent_and_never_written_is_unchanged():
     hass = _hass()
     result = _write(hass, None, now=NOW + timedelta(hours=5))
     assert result.status == UNCHANGED
     hass.services.async_call.assert_not_called()
 
 
-def test_violation_blocks_the_write(released):
+def test_violation_blocks_the_write():
     hass = _hass()
     result = _write(hass, _intent(), violations=["x"])
     assert (result.status, result.detail) == (INVALID, "not_executable")
     hass.services.async_call.assert_not_called()
 
 
-def test_timeout_and_failure_are_contained(released, monkeypatch):
+def test_timeout_and_failure_are_contained(monkeypatch):
     state = AircoWriteState()
     hass = _hass()
     hass.services.async_call = AsyncMock(side_effect=RuntimeError("boom"))
@@ -224,7 +219,7 @@ def test_timeout_and_failure_are_contained(released, monkeypatch):
     assert state.last_written is None
 
 
-def test_ownership_decision_precedence(released):
+def test_ownership_decision_precedence():
     d = airco_write.airco_write_decision
     kw = {"control_mode": "active", "ownership": Decision.YIELD, "base_c": 21.0}
     assert d(_intent(), _options(), **kw).status == YIELD
@@ -291,12 +286,12 @@ def _cycle(
     return runner, hass
 
 
-def test_runner_gate_closed_calls_no_service():
-    _, hass = _cycle()
+def test_runner_shadow_mode_calls_no_service():
+    _, hass = _cycle(mode="shadow")
     hass.services.async_call.assert_not_called()
 
 
-def test_runner_writes_once_then_unchanged(released):
+def test_runner_writes_once_then_unchanged():
     runner, hass = _cycle()
     hass.services.async_call.assert_awaited_once()
     data = hass.services.async_call.await_args.args[2]
@@ -308,7 +303,7 @@ def test_runner_writes_once_then_unchanged(released):
     assert runner.airco_write.last_result.status == UNCHANGED
 
 
-def test_runner_cool_when_only_cool_allowed(released):
+def test_runner_cool_when_only_cool_allowed():
     _, hass = _cycle(t_out=30.0)
     data = hass.services.async_call.await_args.args[2]
     assert data["hvac_mode"] == "cool"
@@ -316,7 +311,7 @@ def test_runner_cool_when_only_cool_allowed(released):
 
 
 @pytest.mark.parametrize("t_out", [18.0, 10.0])
-def test_runner_neither_or_both_allowed_is_off_and_no_write(released, t_out):
+def test_runner_neither_or_both_allowed_is_off_and_no_write(t_out):
     runner = ems_runner.ShadowRunner()
     inputs_kwargs = {}
     if t_out == 10.0:  # both allowed: heat below 15 and cool above 5
@@ -342,12 +337,12 @@ def test_runner_neither_or_both_allowed_is_off_and_no_write(released, t_out):
 @pytest.mark.parametrize(
     "kwargs", [{"mode": "shadow"}, {"options": {"airco_control_enabled": True}}]
 )
-def test_runner_blocked_inputs_write_nothing(released, kwargs):
+def test_runner_blocked_inputs_write_nothing(kwargs):
     _, hass = _cycle(**kwargs)
     hass.services.async_call.assert_not_called()
 
 
-def test_runner_open_yield_window_writes_nothing(released):
+def test_runner_open_yield_window_writes_nothing():
     runner = ems_runner.ShadowRunner()
     runner.airco_ownership = OwnershipState(yield_until=NOW + timedelta(hours=1))
     _, hass = _cycle(runner=runner)
@@ -355,14 +350,14 @@ def test_runner_open_yield_window_writes_nothing(released):
     assert runner.airco_write.last_result.status == YIELD
 
 
-def test_runner_exception_does_not_break_cycle(released):
+def test_runner_exception_does_not_break_cycle():
     runner = ems_runner.ShadowRunner()
     coord = SimpleNamespace(hass=None, control_mode=None, entry=None)
     inputs = SimpleNamespace(airco=SimpleNamespace(t_out_c=(5.0,), start_temp_c=21.0))
     asyncio.run(runner._write_airco(coord, NOW, inputs, None))
 
 
-def test_changed_write_saves_once_and_unchanged_saves_nothing(released):
+def test_changed_write_saves_once_and_unchanged_saves_nothing():
     store = SimpleNamespace(async_save=AsyncMock())
     runner, _ = _cycle(store=store)
     store.async_save.assert_awaited_once_with(runner.airco_write.snapshot())
@@ -371,13 +366,13 @@ def test_changed_write_saves_once_and_unchanged_saves_nothing(released):
     store.async_save.assert_awaited_once()
 
 
-def test_gate_closed_saves_nothing():
+def test_shadow_mode_saves_nothing():
     store = SimpleNamespace(async_save=AsyncMock())
-    _cycle(store=store)
+    _cycle(store=store, mode="shadow")
     store.async_save.assert_not_called()
 
 
-def test_failing_save_does_not_break_the_cycle(released):
+def test_failing_save_does_not_break_the_cycle():
     store = SimpleNamespace(async_save=AsyncMock(side_effect=OSError("disk")))
     runner, _ = _cycle(store=store)
     assert runner.airco_write.last_written is not None
@@ -412,3 +407,159 @@ def test_restore_tolerates_corrupt_payload(data):
     state = AircoWriteState()
     assert not state.restore(data, NOW)
     assert state.last_written is None and state.last_written_at is None
+
+
+# --- several units ----------------------------------------------------------
+
+UNIT_A = "climate.living"
+UNIT_B = "climate.bedroom"
+
+
+class _FakeClimates:
+    """Fake hass: ``climate.set_temperature`` updates the unit's reported state."""
+
+    def __init__(self, units, features=None):
+        self.temps = dict.fromkeys(units, 20.0)
+        self.features = features or {}
+        self.calls = []
+        self.services = SimpleNamespace(async_call=self._call)
+        self.states = SimpleNamespace(get=self._get)
+
+    async def _call(self, domain, service, data, blocking=False):
+        self.calls.append(data)
+        self.temps[data["device_id"]] = data["temperature"]
+
+    def _get(self, device):
+        if device not in self.temps:
+            return None
+        attrs = {"temperature": self.temps[device]}
+        if device in self.features:
+            attrs["supported_features"] = self.features[device]
+        return SimpleNamespace(attributes=attrs)
+
+
+def _multi_cycle(runner, hass, now=NOW, t_out=5.0, options=None, kw=2.0):
+    opts = options or _options(airco_devices=[UNIT_A, UNIT_B])
+    coord = SimpleNamespace(
+        hass=hass,
+        control_mode="active",
+        entry=SimpleNamespace(data={}, options=opts),
+        airco_write_store=None,
+    )
+    airco = SimpleNamespace(
+        t_out_c=(t_out, t_out),
+        start_temp_c=21.0,
+        heat_below_c=15.0,
+        cool_above_c=22.0,
+    )
+    outcome = SimpleNamespace(
+        status="ok", plan=SimpleNamespace(loads={"airco": [kw, kw]})
+    )
+    asyncio.run(runner._write_airco(coord, now, SimpleNamespace(airco=airco), outcome))
+
+
+def test_each_unit_is_written_independently():
+    hass = _FakeClimates([UNIT_A, UNIT_B])
+    runner = ems_runner.ShadowRunner()
+    _multi_cycle(runner, hass)
+    assert sorted(c["device_id"] for c in hass.calls) == [UNIT_B, UNIT_A]
+    assert runner.airco_units[UNIT_A] is not runner.airco_units[UNIT_B]
+    assert all(s.last_result.status == WRITTEN for s in runner.airco_units.values())
+    hass.calls.clear()
+    _multi_cycle(runner, hass)
+    assert hass.calls == []
+
+
+def test_manual_change_yields_only_that_unit():
+    hass = _FakeClimates([UNIT_A, UNIT_B])
+    runner = ems_runner.ShadowRunner()
+    _multi_cycle(runner, hass)
+    hass.calls.clear()
+    hass.temps[UNIT_A] = 25.0  # someone changed unit A by hand
+    _multi_cycle(runner, hass, now=NOW + timedelta(minutes=15), kw=4.0)
+    assert runner.airco_units[UNIT_A].last_result.status == YIELD
+    assert runner.airco_units[UNIT_B].last_result.status == WRITTEN
+    assert [c["device_id"] for c in hass.calls] == [UNIT_B]
+    assert hass.temps[UNIT_A] == 25.0
+
+
+def test_ttl_fallback_restores_that_units_base_setpoint():
+    hass = _FakeClimates([UNIT_A, UNIT_B])
+    runner = ems_runner.ShadowRunner()
+    _multi_cycle(runner, hass)
+    hass.calls.clear()
+    state_a = runner.airco_units[UNIT_A]
+    state_b = runner.airco_units[UNIT_B]
+    state_b.last_written_at = NOW + timedelta(hours=1)  # unit B written later
+    runner._airco_intent = None
+    late = NOW + timedelta(seconds=3600)
+    coord_opts = _options(airco_devices=[UNIT_A, UNIT_B])
+    for unit, state in ((UNIT_A, state_a), (UNIT_B, state_b)):
+        asyncio.run(
+            async_write_airco_setpoint(
+                hass,
+                None,
+                coord_opts,
+                control_mode="active",
+                ownership=Decision.WRITE,
+                state=state,
+                now=late,
+                base_c=21.0,
+                device=unit,
+            )
+        )
+    assert hass.calls == [{"device_id": UNIT_A, "temperature": 21.0}]
+
+
+def test_unit_without_setpoint_support_is_not_written():
+    hass = _FakeClimates([UNIT_A, UNIT_B], features={UNIT_B: 0})
+    runner = ems_runner.ShadowRunner()
+    _multi_cycle(runner, hass)
+    assert [c["device_id"] for c in hass.calls] == [UNIT_A]
+    result = runner.airco_units[UNIT_B].last_result
+    assert (result.status, result.detail) == (INVALID, "capability_not_available")
+
+
+def test_unverified_write_is_not_remembered():
+    hass = _FakeClimates([UNIT_A])
+
+    async def _ignore(domain, service, data, blocking=False):
+        hass.calls.append(data)
+
+    hass.services = SimpleNamespace(async_call=_ignore)
+    state = AircoWriteState()
+    result = _write(hass, _intent(), _options(airco_devices=[UNIT_A]), state=state)
+    assert (result.status, result.detail) == (FAILED, "verify_failed")
+    assert state.last_written is None
+
+
+@pytest.mark.parametrize(
+    ("mode", "enabled"),
+    [("shadow", True), ("trial", True), ("off", True), ("active", False)],
+)
+def test_multi_unit_trial_off_or_no_permit_writes_nothing(mode, enabled):
+    hass = _FakeClimates([UNIT_A, UNIT_B])
+    runner = ems_runner.ShadowRunner()
+    opts = {"airco_control_enabled": enabled, "airco_devices": [UNIT_A, UNIT_B]}
+    coord = SimpleNamespace(
+        hass=hass,
+        control_mode=mode,
+        entry=SimpleNamespace(data={}, options=opts),
+    )
+    airco = SimpleNamespace(
+        t_out_c=(5.0, 5.0), start_temp_c=21.0, heat_below_c=15.0, cool_above_c=22.0
+    )
+    outcome = SimpleNamespace(status="ok", plan=SimpleNamespace(loads={"airco": [2.0]}))
+    asyncio.run(runner._write_airco(coord, NOW, SimpleNamespace(airco=airco), outcome))
+    assert hass.calls == []
+
+
+def test_snapshot_round_trip_keeps_every_unit():
+    hass = _FakeClimates([UNIT_A, UNIT_B])
+    runner = ems_runner.ShadowRunner()
+    _multi_cycle(runner, hass)
+    snap = airco_write.snapshot_airco_units(runner.airco_units, runner.airco_write)
+    assert snap["last_written"][0] == "heat" and UNIT_B in snap["units"]
+    fresh: dict = {}
+    airco_write.restore_airco_units(fresh, snap, NOW + timedelta(hours=1))
+    assert fresh[UNIT_B].last_written == runner.airco_units[UNIT_B].last_written

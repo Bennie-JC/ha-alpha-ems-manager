@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **54 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 57 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
+**In één zin:** Alpha EMS maakt **57 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 60 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
 
-<!-- entity-count: 57 -->
+<!-- entity-count: 60 -->
 
 ## Waarom dit belangrijk is
 
@@ -48,7 +48,6 @@ integratie zelf niet geladen is.
 | [EV Decision Reason](#ev-sensoren) | — | plan |
 | [Planned Battery Power](#planned-battery-power) | kW | advies |
 | [Usable Battery Energy](#usable-battery-energy) | kWh | meting |
-| [Dynamic Battery Reserve](#dynamic-battery-reserve) | kWh | advies |
 | [Economic Action](#economic-action) | — | uitvoering |
 | [Next Planned Action](#next-planned-action) | — | planning |
 | [Control State](#control-state) | — | bediening |
@@ -156,30 +155,6 @@ Hoeveel energie er boven je ondergrens beschikbaar is.
 ⚠️ **Dit is een bovengrens.** Er wordt één rendementsgetal gebruikt en het eigen
 verbruik van de omvormer zit er niet in, dus het cijfer is iets optimistisch.
 
-### Dynamic Battery Reserve
-
-`sensor.alpha_ems_dynamic_battery_reserve` — **kWh**
-
-Hoeveel energie de batterij op dit moment zou moeten aanhouden.
-
-**Let op: dit is een energie in kWh, niet een percentage.** Het bijbehorende percentage
-staat in `required_reserve_soc_percent`.
-
-**Attributen:** `required_reserve_soc_percent`, `configured_min_soc_percent`,
-`reserve_shortfall_kwh`, `reserve_reachable`, `replenishment_dependency_kwh`,
-`lower_bound_reason`, `intervals_evaluated`, `basis`.
-
-**`replenishment_dependency_kwh` is het attribuut om te kennen:** het zegt hoeveel van de
-verlaging berust op zon die nog moet komen. Is dat getal groot, dan is de reserve ernaast
-optimistisch.
-
-**Dit is geen maximum.** De eis daalt als bijvullen dichtbij is en stijgt zodra dat
-voorbij is. Rond het middaguur kan hij zo laag zijn als je ingestelde ondergrens — terecht,
-want de middagzon vult de accu ruim voor de avondpiek.
-
-**Wanneer `unknown`?** Zonder voorspelling of zonder bruikbare batterijconfiguratie. Nooit
-een verzonnen nul.
-
 ---
 
 ## Plan en uitvoering
@@ -206,7 +181,6 @@ De vroegere waarden `dp`, `dp_plan` en `dp_ledger` zijn in beta.60 vervallen.
 | `lp_plan_series` | `plan_source`, `basis` (`lp` / `lp_plan`), `quarters`, `step_minutes`, `battery_kw_sign` | LP-plan, hele horizon |
 | `expected_house_load_today` | `plan_source`, `basis` (`lp` / `lp_plan`), `lp_house_load_kw`, `lp_house_load_total_kwh` | LP-plan, verbruiksreeks |
 | `expected_house_load_tomorrow` | `plan_source`, `basis` (`lp` / `lp_plan`), `lp_house_load_kw`, `lp_house_load_total_kwh` | LP-plan, verbruiksreeks |
-| `dynamic_battery_reserve` | no plan_source; eigen `basis` (geen LP-waarde), `required_reserve_raw_percent` | Reserveberekening, niet uit het plan |
 
 Toelichting:
 
@@ -226,8 +200,6 @@ Toelichting:
   waarvoor het grootboek gegevens mist.
 - **`daily_delta_eur`** somt de nieuwste afgesloten dagen op als `date`, `delta_eur`,
   `sealed`.
-- **`required_reserve_raw_percent`** op `dynamic_battery_reserve` is de vereiste reserve
-  vóór begrenzing op 100 %.
 
 ### Economic Action
 
@@ -594,6 +566,30 @@ vertellen welke dagen zijn meegeteld en welke nog niet, en waarom.
 **Wanneer `unknown`?** `no_investment_configured` (je hebt geen bedrag ingevuld),
 `no_finalised_days` (er is nog geen dag afgesloten) of
 `no_finalised_days_in_accounting_period`.
+
+### Gerealiseerde besparing en terugverdientijd
+
+`sensor.alpha_ems_savings_versus_no_battery` — **EUR**
+
+Importbesparing plus exportopbrengst ten opzichte van geen batterij en geen slimme boiler,
+vóór slijtage. Gerealiseerde waarde over de bewaarde afgesloten dagen; zie
+[Financiële definities](../ems-ng/FINANCIAL_DEFINITIONS.md).
+
+`sensor.alpha_ems_savings_versus_self_consumption` — **EUR**
+
+Het nettorendement na slijtage van het systeem min dat van gewone eigenverbruikssturing
+over dezelfde stromen.
+
+`sensor.alpha_ems_net_return_after_wear` — **EUR**
+
+Importbesparing plus exportopbrengst min slijtage. Over de bewaarde afgesloten dagen, dus
+de waarde kan dalen wanneer de oudste dag eruit schuift.
+
+`sensor.alpha_ems_payback_total` — **dagen**
+
+De nog niet terugverdiende investering (min restwaarde) gedeeld door het lopende
+nettorendement per dag, opgeteld over alle apparaten. `unknown` met een reden als een
+apparaat geen bekende investering heeft of er te weinig historie is.
 
 ---
 

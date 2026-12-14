@@ -4,7 +4,6 @@ Home Assistant adapter, kept outside the pure ``ems/`` core. It turns an
 :class:`EvIntent` into exactly one service call, ``easee.set_circuit_dynamic_limit``,
 and only when ALL of these hold:
 
-* the release constant ``EV_CONTROL_EXECUTION_AVAILABLE`` is true (shipped false);
 * the option ``ev_control_enabled`` is true (default false);
 * the control mode is ``active``;
 * the battery owner is ``automatic`` (an unknown owner state does not block).
@@ -39,18 +38,21 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .const import (
-    BATTERY_OWNER_AUTOMATIC,
     CONF_EV_CHARGER_DEVICE,
     CONF_EV_CONTROL_ENABLED,
     CONF_EV_MAX_CURRENT_A,
-    CONTROL_MODE_ACTIVE,
     DEFAULT_EV_MAX_CURRENT_A,
-    EV_CONTROL_EXECUTION_AVAILABLE,
-    EV_WRITE_REFUSED_OWNER_NOT_AUTOMATIC,
     EV_WRITE_TIME_TO_LIVE_MINUTES,
 )
+from .ems.execution.actuator import Capabilities, Command
 from .ems.execution.ev import EvIntent
 from .ems.execution.ownership import Decision, OwnershipState, decide
+from .ev_adapter import (
+    ChargerActuator,
+    actuation_outcome,
+    async_actuate,
+    ev_permission,
+)
 from .own_context import OwnContextRegistry
 from .write_targets import resolve_step
 
@@ -65,6 +67,7 @@ UNCHANGED = "unchanged"
 WRITTEN = "written"
 FAILED = "failed"
 TIMEOUT = "timeout"
+FALLBACK = "fallback"
 
 #: A read-back further than this (A, any phase) from the last write is external.
 EV_LIMIT_TOLERANCE_A = 0.5
@@ -180,17 +183,10 @@ async def async_write_ev_limit(
     now: datetime,
 ) -> WriteResult:
     """Send ``intent`` to the configured charger device when every gate allows."""
-    if (
-        not EV_CONTROL_EXECUTION_AVAILABLE
-        or not options.get(CONF_EV_CONTROL_ENABLED, False)
-        or control_mode != CONTROL_MODE_ACTIVE
-    ):
-        return _result(state, WriteResult(SKIPPED, "gate_closed"))
-    if owner_state is not None and owner_state != BATTERY_OWNER_AUTOMATIC:
-        # Someone else holds the household: leave the charger limit alone.
-        return _result(
-            state, WriteResult(SKIPPED, EV_WRITE_REFUSED_OWNER_NOT_AUTOMATIC)
-        )
+    permit = bool(options.get(CONF_EV_CONTROL_ENABLED, False))
+    permission = ev_permission(control_mode, permit, owner_state)
+    if not permission.allowed:
+        return _result(state, WriteResult(SKIPPED, permission.blocker_code))
     device_id = options.get(CONF_EV_CHARGER_DEVICE)
     if not isinstance(device_id, str) or not device_id.strip():
         return _result(state, WriteResult(INVALID, "no_device"))
@@ -238,22 +234,62 @@ async def async_write_ev_limit(
     data: dict[str, Any] = {"device_id": device_id.strip()}
     data.update(zip(_PHASE_KEYS, currents, strict=True))
     data["time_to_live"] = EV_WRITE_TIME_TO_LIVE_MINUTES
-    extra: dict[str, Any] = (
-        {} if context_registry is None else {"context": context_registry.new_context()}
+
+    clamped = [0.0, 0.0, 0.0]
+
+    async def call(index: int, command: Command) -> None:
+        # One service call carries all three phases: it is sent with the
+        # (clamped) values once the last phase command arrives.
+        clamped[index] = command.value
+        if index < len(_PHASE_KEYS) - 1:
+            return
+        body = dict(data)
+        body.update(zip(_PHASE_KEYS, clamped, strict=True))
+        extra: dict[str, Any] = (
+            {}
+            if context_registry is None
+            else {"context": context_registry.new_context()}
+        )
+        # Test-only seam: identity in production.
+        domain, service, _ = resolve_step("easee", "set_circuit_dynamic_limit", None)
+        try:
+            async with asyncio.timeout(WRITE_TIMEOUT_S):
+                await hass.services.async_call(
+                    domain, service, body, blocking=True, **extra
+                )
+        except TimeoutError:
+            _LOGGER.warning("EV charger limit write timed out")
+            raise
+        except Exception as err:  # never raise out of the cycle
+            _LOGGER.warning("EV charger limit write failed: %s", type(err).__name__)
+            raise
+
+    async def read_all() -> tuple[float, float, float]:
+        read = await read_limit()
+        if read is None or len(read) != 3:
+            raise ValueError("charger limit unreadable")
+        return read
+
+    def observe(_: Any, observed: Any) -> list[float]:
+        values = [float(v) for v in observed]
+        if not all(math.isfinite(v) for v in values):
+            raise ValueError("charger limit not finite")
+        return values
+
+    commands_sent = [
+        Command(key, c) for key, c in zip(_PHASE_KEYS, currents, strict=True)
+    ]
+    actuator = ChargerActuator(
+        loop=asyncio.get_running_loop(),
+        capabilities_=Capabilities(0.0, max_a),
+        commands=commands_sent,
+        call=call,
+        read=read_all,
+        observe=observe,
     )
-    # Test-only seam: identity in production.
-    domain, service, _ = resolve_step("easee", "set_circuit_dynamic_limit", None)
-    try:
-        async with asyncio.timeout(WRITE_TIMEOUT_S):
-            await hass.services.async_call(
-                domain, service, data, blocking=True, **extra
-            )
-    except TimeoutError:
-        _LOGGER.warning("EV charger limit write timed out")
-        return _result(state, WriteResult(TIMEOUT, "timeout", data))
-    except Exception as err:  # never raise out of the cycle
-        _LOGGER.warning("EV charger limit write failed: %s", type(err).__name__)
-        return _result(state, WriteResult(FAILED, type(err).__name__, data))
-    state.last_written = currents
-    state.written_at = now
-    return _result(state, WriteResult(WRITTEN, None, data))
+    result = await async_actuate(actuator, intent, permission, EV_LIMIT_TOLERANCE_A)
+    status, detail = actuation_outcome(result, actuator)
+    if status == WRITTEN:
+        state.last_written = currents
+        state.written_at = now
+    return _result(state, WriteResult(status, detail, data))

@@ -1,5 +1,7 @@
 """Round-trip efficiency consistency helper."""
 
+import pytest
+
 from custom_components.alpha_ems_manager.ems.insight.efficiency import (
     efficiency_consistency,
 )
@@ -52,3 +54,127 @@ def test_battery_efficiency_provider_reports_learned_vs_configured() -> None:
     assert report["gap_pct"] is None
     reason = unavailable_reason(unlearned, "battery_efficiency")
     assert reason is not None and reason["code"] == "no_learned_efficiency"
+
+
+def _coordinator(raw, conf, learned, override=None):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        config=SimpleNamespace(
+            battery_round_trip_efficiency_percent=90.0,
+            battery_efficiency_override_percent=override,
+        ),
+        learned_battery=SimpleNamespace(
+            round_trip=learned, round_trip_raw=raw, confidence={"round_trip": conf}
+        ),
+    )
+
+
+def test_learned_value_at_the_bound_is_rejected_and_not_used() -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import (
+        resolve_coordinator_efficiency,
+    )
+    from custom_components.alpha_ems_manager.sensor_provider import battery_efficiency
+
+    coordinator = _coordinator(raw=0.985, conf=0.0, learned=0.97)
+    report = battery_efficiency(coordinator)
+    resolution = resolve_coordinator_efficiency(coordinator)
+    assert report["effective_pct"] == resolution.value_pct == 90.0
+    assert report["source"] == "default"
+    assert report["learned_rejected"] == 98.5
+    assert report["rejected_reason"] == "at_bound"
+
+
+def test_accepted_learned_value_is_effective_and_nothing_rejected() -> None:
+    from custom_components.alpha_ems_manager.sensor_provider import battery_efficiency
+
+    report = battery_efficiency(_coordinator(raw=0.85, conf=0.8, learned=0.85))
+    assert report["effective_pct"] == 85.0
+    assert report["source"] == "learned"
+    assert report["learned_rejected"] is None
+    assert report["rejected_reason"] is None
+
+
+def test_sensor_state_is_none_while_learned_value_is_rejected() -> None:
+    from custom_components.alpha_ems_manager.sensor import (
+        _battery_efficiency_attributes,
+        _battery_efficiency_value,
+    )
+
+    coordinator = _coordinator(raw=0.7, conf=0.0, learned=0.75)
+    assert _battery_efficiency_value(coordinator) is None
+    attrs = _battery_efficiency_attributes(coordinator)
+    assert attrs["source"] == "default"
+    assert attrs["learned_rejected"] == 70.0
+    assert attrs["rejected_reason"] == "at_bound"
+
+
+@pytest.mark.parametrize(
+    ("case", "state", "applied_source", "reason", "learned_attr"),
+    [
+        ("accepted", 85.0, "learned", None, 85.0),
+        ("low_confidence", None, "default", "learned_rejected", 85.0),
+        ("override", None, "override", "learned_rejected", 85.0),
+        ("none_learned", None, "default", "no_learned_efficiency", None),
+    ],
+)
+def test_sensor_state_and_reason_per_case(
+    case, state, applied_source, reason, learned_attr
+) -> None:
+    from custom_components.alpha_ems_manager.sensor import (
+        _battery_efficiency_attributes,
+        _battery_efficiency_value,
+    )
+    from custom_components.alpha_ems_manager.sensor_provider import (
+        battery_efficiency,
+        unavailable_reason,
+    )
+
+    coordinator = {
+        "accepted": _coordinator(raw=0.85, conf=0.8, learned=0.85),
+        "low_confidence": _coordinator(raw=0.85, conf=0.2, learned=0.85),
+        "override": _coordinator(raw=0.85, conf=0.8, learned=0.85, override=80.0),
+        "none_learned": _coordinator(raw=None, conf=None, learned=None),
+    }[case]
+    assert _battery_efficiency_value(coordinator) == state
+    report = battery_efficiency(coordinator)
+    assert report["applied_source"] == applied_source
+    assert report["confidence"] == (
+        None if case == "none_learned" else report["confidence"]
+    )
+    attrs = _battery_efficiency_attributes(coordinator)
+    assert attrs["learned"] == learned_attr
+    assert attrs["applied_source"] == applied_source
+    assert attrs["applied_pct"] == report["applied_pct"]
+    assert attrs["unavailable_reason"] == reason
+    if state is not None:
+        assert state == report["applied_pct"]
+    found = unavailable_reason(coordinator, "battery_efficiency")
+    assert found is not None
+    if reason:
+        assert found["code"] == reason and found["text"]
+
+
+def test_diagnostics_report_carries_the_rejected_value() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _battery_efficiency_report,
+    )
+
+    report = _battery_efficiency_report(_coordinator(raw=0.99, conf=0.0, learned=0.97))
+    assert report["learned_rejected"] == 99.0
+    assert report["rejected_reason"] == "at_bound"
+    assert report["resolved"]["value"] == 90.0
+
+
+def test_resolution_expressed_as_sourced() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.efficiency_resolve import (
+        resolve_efficiency,
+    )
+    from custom_components.alpha_ems_manager.ems.provenance import Sourced
+
+    assert resolve_efficiency(90.0, None, 0.85, 0.8).as_sourced() == Sourced(
+        85.0, "learned", 0.8
+    )
+    assert resolve_efficiency(90.0, None, None, None).as_sourced().source == (
+        "default_unconfirmed"
+    )

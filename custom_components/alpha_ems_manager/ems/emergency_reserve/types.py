@@ -128,7 +128,6 @@ class ReserveDecision:
     """The reserve decision handed to the planner and the sensors."""
 
     enabled: bool
-    has_backup: bool
     risk: RiskAssessment
     floor_frac_per_step: tuple[float, ...]
     current_reserve_frac: float
@@ -138,3 +137,9 @@ class ReserveDecision:
     next_change_frac: float | None
     cost_eur: float | None
     sources: tuple[SourceReport, ...]
+    #: Outage layer: kWh above the physical floor and hours at the critical
+    #: load. ``None`` without a critical-load input.
+    outage_available_kwh: float | None = None
+    outage_hours: float | None = None
+    #: End of the horizon the floors were computed over (``None`` when unknown).
+    horizon_end: datetime | None = None

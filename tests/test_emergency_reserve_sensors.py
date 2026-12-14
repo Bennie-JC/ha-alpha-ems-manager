@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -53,7 +54,6 @@ def _decision() -> ReserveDecision:
     )
     return ReserveDecision(
         enabled=True,
-        has_backup=True,
         risk=RiskAssessment(
             RiskLevel.STORM,
             "storm_warning",
@@ -91,9 +91,10 @@ def _decision() -> ReserveDecision:
     )
 
 
-def _sensor(key: str, decision) -> AlphaEmsSensor:
+def _sensor(key: str, decision, enforcement=None) -> AlphaEmsSensor:
     coordinator = SimpleNamespace(
         emergency_reserve=decision,
+        reserve_enforcement=enforcement,
         last_update_success=True,
         entry=SimpleNamespace(entry_id="e1", title="t", data={}, options={}),
     )
@@ -150,7 +151,15 @@ def test_no_decision_is_unavailable_never_zero(key) -> None:
     sensor = _sensor(key, None)
     assert not sensor.available
     assert sensor.native_value is None
-    assert sensor.extra_state_attributes == {}
+    if key == SENSOR_EMERGENCY_NEXT_CHANGE:
+        # Never an empty set: the status says why there is no change.
+        assert sensor.extra_state_attributes == {
+            "status": "reserve_unavailable",
+            "reason": "reserve_disabled",
+            "horizon_end": None,
+        }
+    else:
+        assert sensor.extra_state_attributes == {}
 
 
 def test_attributes() -> None:
@@ -160,6 +169,12 @@ def test_attributes() -> None:
         "reason_code": "storm_warning",
         "window_start": NOW.isoformat(),
         "window_end": (NOW + timedelta(hours=6)).isoformat(),
+        "enforcement_status": None,
+        "enforcement_block_reason": None,
+        "dispatch_mode": None,
+        "floor_hold_percent": None,
+        "floor_hold_written_at": None,
+        "floor_hold_next_renewal": None,
     }
     warn = _sensor(SENSOR_EMERGENCY_WEATHER_WARNINGS, _decision())
     assert warn.extra_state_attributes["warnings"] == [
@@ -180,7 +195,12 @@ def test_attributes() -> None:
         }
     ]
     nxt = _sensor(SENSOR_EMERGENCY_NEXT_CHANGE, _decision())
-    assert nxt.extra_state_attributes == {"next_percent": 30.0}
+    assert nxt.extra_state_attributes == {
+        "status": "scheduled",
+        "reason": None,
+        "horizon_end": None,
+        "next_percent": 30.0,
+    }
     src = _sensor(SENSOR_EMERGENCY_SOURCES, _decision()).extra_state_attributes
     assert src["sources"]["knmi"]["status"] == "ok"
     assert src["sources"]["knmi"]["detail"] == "fine"
@@ -262,3 +282,124 @@ def test_coordinator_without_ev_configured_does_not_crash() -> None:
     )
     assert ev_key in {d.key for d in with_ev}
     assert ev_key not in {d.entity_description.key for d in asyncio.run(_added({}))}
+
+
+@pytest.mark.parametrize(
+    ("kwh", "hours", "expected"),
+    [
+        (4.5, 4.5, {"available_during_outage": {"kwh": 4.5, "hours": 4.5}}),
+        (None, None, {"available_during_outage": None}),
+    ],
+)
+def test_backup_hours_outage_attribute_needs_a_critical_load(
+    kwh, hours, expected
+) -> None:
+    decision = dataclasses.replace(
+        _decision(), outage_available_kwh=kwh, outage_hours=hours
+    )
+    sensor = _sensor(SENSOR_EMERGENCY_BACKUP_HOURS, decision)
+    assert sensor.extra_state_attributes == expected
+
+
+def test_enforcement_status_shows_failure_and_clears_on_success() -> None:
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.enforcement_status import (  # noqa: E501
+        ReserveEnforcementStatus,
+    )
+
+    def attrs(status):
+        return _sensor(
+            SENSOR_EMERGENCY_RESERVE_REASON, _decision(), status
+        ).extra_state_attributes
+
+    failed = attrs(ReserveEnforcementStatus("failed", "command_failed", 3))
+    assert failed["enforcement_status"] == "failed"
+    assert failed["enforcement_block_reason"] == "command_failed"
+    ok = attrs(ReserveEnforcementStatus())
+    assert ok["enforcement_status"] == "ok"
+    assert ok["enforcement_block_reason"] is None
+
+
+def test_dispatch_mode_and_floor_hold_renewal_are_read_only_attributes() -> None:
+    from custom_components.alpha_ems_manager.const import FLOOR_HOLD_RENEW_MINUTES
+
+    sensor = _sensor(SENSOR_EMERGENCY_RESERVE_REASON, _decision())
+    coordinator = sensor.coordinator
+    coordinator.dispatch_register_mode = 2.0
+    coordinator._floor_hold = (15, NOW)
+    attrs = sensor.extra_state_attributes
+    assert attrs["dispatch_mode"] == "State of Charge Control (2)"
+    assert attrs["floor_hold_percent"] == 15
+    assert attrs["floor_hold_written_at"] == NOW.isoformat()
+    renewal = NOW + timedelta(minutes=FLOOR_HOLD_RENEW_MINUTES)
+    assert attrs["floor_hold_next_renewal"] == renewal.isoformat()
+    # An unlabelled register value shows its number; a missing one shows none.
+    coordinator.dispatch_register_mode = 9.0
+    assert sensor.extra_state_attributes["dispatch_mode"] == "9"
+    coordinator.dispatch_register_mode = None
+    assert sensor.extra_state_attributes["dispatch_mode"] is None
+
+
+@pytest.mark.parametrize("level", list(RiskLevel))
+def test_reason_sensor_reports_every_level_and_off(level) -> None:
+    decision = _decision()
+    risk = dataclasses.replace(
+        decision.risk, level=level, reason_code=f"code_{level.name}"
+    )
+    attrs = _sensor(
+        SENSOR_EMERGENCY_RESERVE_REASON, dataclasses.replace(decision, risk=risk)
+    ).extra_state_attributes
+    assert attrs["level"] == level.name.lower()
+    assert attrs["reason_code"] == f"code_{level.name}"
+
+
+HORIZON_END = NOW + timedelta(hours=24)
+
+
+def _case(kind: str) -> ReserveDecision | None:
+    """Reserve off, on and not raised, on and raised."""
+    base = _decision()
+    if kind == "off":
+        return None
+    if kind == "not_raised":
+        return dataclasses.replace(
+            base,
+            floor_frac_per_step=(0.2, 0.2),
+            current_reserve_frac=0.2,
+            next_change_at=None,
+            next_change_frac=None,
+            horizon_end=HORIZON_END,
+        )
+    return dataclasses.replace(base, horizon_end=HORIZON_END)
+
+
+@pytest.mark.parametrize(
+    ("kind", "status", "reason", "percent"),
+    [
+        ("off", "reserve_unavailable", "reserve_disabled", None),
+        ("not_raised", "no_change_planned", "level_constant_over_horizon", None),
+        ("raised", "scheduled", None, 30.0),
+    ],
+)
+def test_next_change_always_carries_status_reason_and_horizon_end(
+    kind, status, reason, percent
+):
+    attrs = _sensor(SENSOR_EMERGENCY_NEXT_CHANGE, _case(kind)).extra_state_attributes
+    assert attrs["status"] == status
+    assert attrs["reason"] == reason
+    assert attrs.get("next_percent") == percent
+    assert attrs["horizon_end"] == (None if kind == "off" else HORIZON_END.isoformat())
+
+
+def test_constant_floor_has_an_empty_state_and_a_reason():
+    sensor = _sensor(SENSOR_EMERGENCY_NEXT_CHANGE, _case("not_raised"))
+    assert sensor.native_value is None
+
+
+def test_all_sources_failing_without_a_change_is_reserve_unavailable():
+    decision = dataclasses.replace(
+        _case("not_raised"),
+        sources=(SourceReport("x", SourceStatus.ERROR, None, timedelta(hours=1)),),
+    )
+    attrs = _sensor(SENSOR_EMERGENCY_NEXT_CHANGE, decision).extra_state_attributes
+    assert attrs["status"] == "reserve_unavailable"
+    assert attrs["reason"] == "sources_unavailable"

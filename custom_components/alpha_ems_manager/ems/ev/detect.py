@@ -1,5 +1,9 @@
 """Suggest EV entities from a list of Home Assistant states.
 
+Deprecated: discovery (``option_suggestions.suggest_ev_read_options``) is the
+primary source. This name matcher is only a last-resort fallback for keys that
+discovery left empty (``option_suggestions.suggest_ev_fallback_options``).
+
 Pure and brand-free: it matches device class, unit and name tokens only. The
 result is used as form defaults, never applied silently.
 """
@@ -9,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from ..discovery import own as _own
 from .const import CONF_EV_ENERGY_ADDED_ENTITY, CONF_EV_SOC_ENTITY, CONF_EV_STATE_ENTITY
 
 # Option keys that live in the integration ``const.py`` (not redefined here).
@@ -59,16 +64,21 @@ def _score(domain: str, attrs: dict[str, Any], tokens: list[str]) -> dict[str, i
     return scores
 
 
-def suggest_ev_entities(states: Iterable[Any]) -> dict[str, str]:
+def suggest_ev_entities(
+    states: Iterable[Any], own: _own.OwnContext | None = None
+) -> dict[str, str]:
     """Return the best matching entity id per option key.
 
     ``states`` are objects with ``entity_id`` and ``attributes`` (HA states).
-    Unrelated entities, and states without usable data, yield nothing.
+    Unrelated entities, and states without usable data, yield nothing. With
+    ``own`` set, this integration's own entities are never suggested.
     """
     best: dict[str, tuple[int, str]] = {}
     for state in states or ():
         entity_id = getattr(state, "entity_id", None)
         if not isinstance(entity_id, str) or "." not in entity_id:
+            continue
+        if own is not None and _own.is_own_entity(state, own):
             continue
         attrs = getattr(state, "attributes", None) or {}
         name = str(attrs.get("friendly_name") or "")

@@ -46,6 +46,8 @@ BY_KEY = {
     )
 }
 
+MEASURED_KEYS = ("measured_load_so_far", "actual_load_so_far")
+
 
 @pytest.fixture(autouse=True)
 def _provider_from_forecast(monkeypatch):
@@ -58,6 +60,10 @@ def _provider_from_forecast(monkeypatch):
         return HouseholdLoad(total_kwh=value, base_kwh=value, ev_kwh=0.0)
 
     monkeypatch.setattr(sensor_module, "household_load_today", load)
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.data_provider.measured.household_load_today",
+        load,
+    )
 
 
 def _view(loads: dict[str, tuple[float, ...]] | None = None):
@@ -152,7 +158,11 @@ def test_sensors_are_unknown_without_a_plan() -> None:
         if key.startswith("expected_base_load_"):
             continue  # plan independent (#1364), see the blocked-state tests
         assert _value(coordinator, key) is None
-        assert BY_KEY[key].attributes_fn(coordinator) == {}
+        attrs = BY_KEY[key].attributes_fn(coordinator)
+        if key in ("expected_boiler", "expected_ev_need"):
+            assert attrs["unavailable_reason"] in ("not_configured", "not_planned")
+            attrs = {k: v for k, v in attrs.items() if not k.startswith("unavail")}
+        assert attrs == {}
 
 
 def test_forecast_only_day_is_unknown_when_remaining_forecast_is_none() -> None:
@@ -311,10 +321,10 @@ def test_invariant_holds_for_odd_actuals(actual) -> None:
     coordinator.today_forecast = SimpleNamespace(
         actual_so_far_kwh=actual, forecast_remaining_kwh=None
     )
-    assert _total(coordinator, "measured_load_so_far") >= 0.0
+    measured = _total(coordinator, "measured_load_so_far")
+    assert measured is None or measured >= 0.0
     assert sensor_module._today_value(coordinator) == pytest.approx(
-        _total(coordinator, "measured_load_so_far")
-        + _total(coordinator, "expected_remaining_load"),
+        (measured or 0.0) + _total(coordinator, "expected_remaining_load"),
         abs=0.01,
     )
 
@@ -335,7 +345,8 @@ def test_remaining_is_never_negative() -> None:
     )
     assert view is not None
     assert _total(coordinator, "expected_remaining_load") == 0.0
-    assert _total(coordinator, "measured_load_so_far") == 0.0
+    # No measured data in this double: unknown, not a negative number.
+    assert _total(coordinator, "measured_load_so_far") is None
 
 
 def test_net_import_export_cost_equal_the_expectation_fields() -> None:
@@ -378,8 +389,15 @@ def test_without_pv_no_import_or_export_is_claimed() -> None:
 def test_total_sensors_are_unknown_without_a_plan() -> None:
     coordinator = _with_pv(_coordinator(None))
     for key in TOTAL_KEYS:
-        if key != "forecast_reliability":
+        if key not in ("forecast_reliability", *MEASURED_KEYS):
             assert _total(coordinator, key) is None
+
+
+def test_measured_sensors_do_not_need_a_plan() -> None:
+    coordinator = _with_pv(_coordinator(None))
+    assert coordinator.display_plan_view() is None
+    assert _total(coordinator, "measured_load_so_far") == 1.5
+    assert _total(coordinator, "actual_load_so_far") == 1.5
 
 
 class _Trend:
@@ -473,6 +491,10 @@ def test_expected_total_counts_the_ev_once(monkeypatch) -> None:
         "household_load_today",
         lambda _c: HouseholdLoad(total_kwh=10.0, base_kwh=7.0, ev_kwh=3.0),
     )
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.data_provider.measured.household_load_today",
+        lambda _c: HouseholdLoad(total_kwh=10.0, base_kwh=7.0, ev_kwh=3.0),
+    )
     day = SimpleNamespace(total_kwh=5.0, components_kwh={"ev": 2.0})
     view = SimpleNamespace(
         expectation=SimpleNamespace(today=day, tomorrow=None),
@@ -484,7 +506,8 @@ def test_expected_total_counts_the_ev_once(monkeypatch) -> None:
     attrs = TOTAL_BY_KEY["measured_load_so_far"].attributes_fn(coordinator)
     assert attrs["includes_ev"] is True and attrs["ev_kwh"] == 3.0
     # Base load: baseline only, EV and flexible roles left out.
-    assert _total(coordinator, "actual_load_so_far") == 6.0
+    # The base load is the measured base (total minus EV), not the plan.
+    assert _total(coordinator, "actual_load_so_far") == 7.0
     base = TOTAL_BY_KEY["actual_load_so_far"]
     assert base.attributes_fn(coordinator)["excludes"] == [
         "ev",
@@ -495,9 +518,9 @@ def test_expected_total_counts_the_ev_once(monkeypatch) -> None:
     assert "ev" not in FLEX_ROLES
 
 
-def test_base_load_is_unknown_without_a_plan_or_record() -> None:
-    assert _total(_with_pv(_coordinator(None)), "actual_load_so_far") is None
+def test_base_load_is_unknown_without_measured_data() -> None:
     coordinator = _with_pv(_coordinator(_view(FULL_LOADS)))
+    coordinator.today_forecast = None
     assert _total(coordinator, "actual_load_so_far") is None
     assert TOTAL_BY_KEY["actual_load_so_far"].attributes_fn(coordinator) == {}
 
@@ -529,6 +552,10 @@ def test_legacy_today_is_measured_plus_remaining_and_tomorrow_the_baseline(
     monkeypatch.setattr(
         sensor_module,
         "household_load_today",
+        lambda _c: HouseholdLoad(total_kwh=64.0, base_kwh=28.0, ev_kwh=36.0),
+    )
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.data_provider.measured.household_load_today",
         lambda _c: HouseholdLoad(total_kwh=64.0, base_kwh=28.0, ev_kwh=36.0),
     )
     coordinator = SimpleNamespace(
@@ -628,19 +655,21 @@ def test_planned_charge_gives_tomorrow_the_planned_kwh() -> None:
     assert attrs["source"] == "plan"
     assert attrs["reason"] == "planned"
     assert attrs["reliability_percent"] is None
-    assert EV_DAY["expected_ev_today"].value_fn(coordinator) == pytest.approx(0.0)
+    # Nothing planned today and no reliable pattern: unknown, not a zero.
+    assert EV_DAY["expected_ev_today"].value_fn(coordinator) is None
 
 
 @pytest.mark.usefixtures("_pin_now")
-def test_a_session_today_without_a_plan_gives_tomorrow_zero() -> None:
+def test_a_session_today_without_a_plan_gives_tomorrow_no_value() -> None:
     today = NOW.date()
     days = {today: SimpleNamespace(ev_total_kwh=12.0)}
     coordinator = _ev_coordinator(None, days)
-    assert EV_DAY["expected_ev_tomorrow"].value_fn(coordinator) == 0.0
+    assert EV_DAY["expected_ev_tomorrow"].value_fn(coordinator) is None
     attrs = EV_DAY["expected_ev_tomorrow"].attributes_fn(coordinator)
     assert attrs["source"] == "none"
     assert attrs["reliability_percent"] is None
-    assert EV_DAY["expected_ev_today"].value_fn(coordinator) == 0.0
+    assert attrs["unavailable_reason"] == "pattern_unreliable"
+    assert EV_DAY["expected_ev_today"].value_fn(coordinator) is None
 
 
 @pytest.mark.usefixtures("_pin_now")
@@ -689,6 +718,10 @@ def test_fallback_totals_are_base_plus_ev_on_both_days(monkeypatch) -> None:
     monkeypatch.setattr(
         sensor_module,
         "household_load_today",
+        lambda _c: HouseholdLoad(total_kwh=10.0, base_kwh=7.0, ev_kwh=3.0),
+    )
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.data_provider.measured.household_load_today",
         lambda _c: HouseholdLoad(total_kwh=10.0, base_kwh=7.0, ev_kwh=3.0),
     )
     # A plan charges 4 kW for 2 h tomorrow (8 kWh) and 1 kW for 1 h now (1 kWh).

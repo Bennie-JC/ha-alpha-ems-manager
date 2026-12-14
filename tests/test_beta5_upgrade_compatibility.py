@@ -233,9 +233,6 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         ),
         "sensor.alpha_ems_planned_battery_power": f"{entry_id}_battery_planned_power",
         "sensor.alpha_ems_usable_battery_energy": (f"{entry_id}_battery_usable_energy"),
-        "sensor.alpha_ems_dynamic_battery_reserve": (
-            f"{entry_id}_dynamic_battery_reserve"
-        ),
         "sensor.alpha_ems_economic_action": f"{entry_id}_economic_action",
         "sensor.alpha_ems_next_planned_action": (f"{entry_id}_next_planned_action"),
         "sensor.alpha_ems_minimum_soc_forecast": f"{entry_id}_minimum_soc_forecast",
@@ -257,6 +254,14 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         # is the identity and is frozen; the name is presentation.
         "sensor.alpha_ems_battery_return": f"{entry_id}_battery_roi",
         "sensor.alpha_ems_battery_owner": f"{entry_id}_battery_owner",
+        "sensor.alpha_ems_net_return_after_wear": f"{entry_id}_net_return_after_wear",
+        "sensor.alpha_ems_payback_total": f"{entry_id}_payback_total",
+        "sensor.alpha_ems_savings_versus_no_battery": (
+            f"{entry_id}_savings_vs_no_battery"
+        ),
+        "sensor.alpha_ems_savings_versus_self_consumption": (
+            f"{entry_id}_savings_vs_self_consumption"
+        ),
         "sensor.alpha_ems_campaign_starts_today": f"{entry_id}_campaign_starts_today",
         "sensor.alpha_ems_ev_charge_plan": f"{entry_id}_ev_charge_plan",
         "switch.alpha_ems_ev_charge_now": f"{entry_id}_ev_charge_now",

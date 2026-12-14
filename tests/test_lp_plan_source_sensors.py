@@ -19,6 +19,9 @@ from custom_components.alpha_ems_manager.const import (
 )
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.economic_snapshot import EconomicInterval
+from custom_components.alpha_ems_manager.ems.execution.decision import (
+    QuarterDecision,
+)
 from custom_components.alpha_ems_manager.ems_plan_view import (
     LpPlanView,
     build_plan_view,
@@ -42,6 +45,10 @@ def _provider_from_forecast(monkeypatch):
         return HouseholdLoad(total_kwh=value, base_kwh=value, ev_kwh=0.0)
 
     monkeypatch.setattr(sensor_module, "household_load_today", load)
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.data_provider.measured.household_load_today",
+        load,
+    )
 
 
 def _step(i: int, imp: float = 0.0, exp: float = 0.0):
@@ -76,13 +83,45 @@ def lp_charge_target(start: datetime, end: datetime, kwh: float = 3.0) -> dict:
     }
 
 
+def decisions_from_view(view):
+    """One frozen decision per LP step, as the runner attaches them."""
+    if view is None:
+        return ()
+    out = []
+    for i, step in enumerate(view.plan.steps):
+        net = float(getattr(step, "charge_ac_kwh", 0.0)) - float(
+            getattr(step, "discharge_ac_kwh", 0.0)
+        )
+        action = "charge" if net > 0 else "discharge" if net < 0 else "hold"
+        out.append(
+            QuarterDecision(
+                view.anchor + timedelta(hours=view.step_h * i),
+                action,
+                abs(net) / view.step_h,
+                None,
+                None,
+                0.0,
+                None,
+            )
+        )
+    return tuple(out)
+
+
 def fake_coordinator(
     *, source: str, view: LpPlanView | None, targets=(), reason="lp_ok"
 ):
     """A coordinator fake with the real names; the DP outcome is unavailable."""
     coord = MagicMock(spec=AlphaEmsCoordinator)
-    coord.ems_live = SimpleNamespace(source=source, reason=reason)
+    coord.ems_live = SimpleNamespace(
+        source=source,
+        reason=reason,
+        blocked_reason=None,
+        quarter_decisions=decisions_from_view(view),
+    )
     coord.ems_shadow = SimpleNamespace(last_plan_view=view)
+    coord.current_quarter_decision.side_effect = lambda now=None: (
+        AlphaEmsCoordinator.current_quarter_decision(coord, now)
+    )
     coord.execution_targets = tuple(targets)
     coord.data = {}
     coord.lp_plan_view.side_effect = lambda: view if source == "lp" else None
@@ -341,7 +380,9 @@ def _sealed_day(
     )
 
 
-def _roi_coord(steering: str, sealed, *, view=None, dp_total: float = 99.0):
+def _roi_coord(
+    steering: str, sealed, *, view=None, dp_total: float = 99.0, started=None
+):
     coord = SimpleNamespace()
     coord.config = SimpleNamespace(
         battery_investment_eur=600.0,
@@ -350,11 +391,13 @@ def _roi_coord(steering: str, sealed, *, view=None, dp_total: float = 99.0):
         battery_investment_date=None,
     )
     coord.entry = SimpleNamespace(options={"steering": steering})
-    coord.ems_shadow = SimpleNamespace(
-        net_return=SimpleNamespace(sealed_days=lambda: tuple(sealed))
-    )
+    net_return = SimpleNamespace(sealed_days=lambda: tuple(sealed))
+    if started is not None:
+        net_return.first_day_in_progress = started and not sealed
+    coord.ems_shadow = SimpleNamespace(net_return=net_return)
     coord.lp_plan_view = lambda: view
     coord.display_plan_view = coord.lp_plan_view
+    coord._lp_empty_reason = AlphaEmsCoordinator._lp_empty_reason.__get__(coord)
     coord._accounting_start = lambda today: None
     coord.lifetime_benefit = lambda today, since=None: {
         "cumulative_realised_benefit_eur": dp_total,
@@ -535,11 +578,11 @@ def test_lp_discharging_and_idle_steps(monkeypatch):
     assert power.value_fn(coord) == -2.0
     _at(monkeypatch, ANCHOR + timedelta(minutes=5))
     assert power.value_fn(coord) == 0.0
-    # Past the horizon the last step is used (clamped), before the anchor the first.
+    # Outside the decided quarters there is no decision, so unknown.
     _at(monkeypatch, ANCHOR + timedelta(hours=9))
-    assert power.value_fn(coord) == -2.0
+    assert power.value_fn(coord) is None
     _at(monkeypatch, ANCHOR - timedelta(minutes=3))
-    assert power.value_fn(coord) == 0.0
+    assert power.value_fn(coord) is None
 
 
 def test_planned_power_is_unknown_without_an_lp_plan(monkeypatch):
@@ -1069,6 +1112,12 @@ def _with_measured(monkeypatch, total, ev, base=None):
             total_kwh=total, base_kwh=total - ev if base is None else base, ev_kwh=ev
         ),
     )
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.data_provider.measured.household_load_today",
+        lambda _c: HouseholdLoad(
+            total_kwh=total, base_kwh=total - ev if base is None else base, ev_kwh=ev
+        ),
+    )
 
 
 def test_today_total_includes_measured_ev_and_shares_sum(local_clock, monkeypatch):
@@ -1172,3 +1221,31 @@ def test_economic_value_sensor_state_follows_the_payload():
         sensor_module._economic_value_attributes(coord)["unavailable_reason"]
         == "no_finalised_days"
     )
+
+
+@pytest.mark.parametrize(
+    ("sealed_count", "started", "reason"),
+    [
+        (0, True, "first_day_in_progress"),
+        (0, False, "no_finalised_days"),
+        (1, True, None),
+        (3, True, None),
+    ],
+)
+def test_lp_ledger_figures_explain_the_empty_state_and_name_the_basis(
+    sealed_count, started, reason
+):
+    sealed = _three_days()[:sealed_count]
+    coord = _ev_coord("ems_lp", sealed)
+    coord.ems_shadow.net_return.first_day_in_progress = started and not sealed
+    roi = _roi(coord)
+    value = _ev(coord)
+    assert roi["basis"] == "lp_ledger"
+    assert roi["sealed_days"] == sealed_count
+    assert value["sealed_days"] == sealed_count
+    assert roi["unavailable_reason"] == reason if not sealed else True
+    assert value["unavailable_reason"] == reason
+    assert roi["available"] is bool(sealed)
+    assert (value["state"] is not None) is bool(sealed)
+    if not sealed:
+        assert value["state"] is None and roi["unavailable_reason"]

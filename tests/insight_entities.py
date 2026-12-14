@@ -40,4 +40,7 @@ INSIGHT_ENTITIES = frozenset(
 # 42 -> 44 with the two plan-independent base load sensors (#1364).
 # 44 -> 42 with the retired learning days and forecast error yesterday sensors
 # (#1502).
-LEGACY_ENTITY_COUNT = 42
+# 42 -> 41 with the retired dynamic battery reserve sensor.
+# 41 -> 43 with the two realised savings sensors (#1811), 43 -> 45 with the net
+# return after wear and total payback sensors (#1814).
+LEGACY_ENTITY_COUNT = 45

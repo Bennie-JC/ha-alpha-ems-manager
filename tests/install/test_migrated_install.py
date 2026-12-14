@@ -101,7 +101,7 @@ async def test_migrated_beta59_entry_loads_without_errors(
 
     assert entry.state is ConfigEntryState.LOADED
     assert (entry.version, entry.minor_version) == (2, CONFIG_ENTRY_MINOR_VERSION)
-    assert CONFIG_ENTRY_MINOR_VERSION == 8
+    assert CONFIG_ENTRY_MINOR_VERSION == 9
     assert entry.data["frank_entry_id"] == FRANK_ENTRY_ID
     after = {e.unique_id: e.entity_id for e in registry.entities.values()}
     for unique_id, entity_id in before.items():
@@ -110,6 +110,37 @@ async def test_migrated_beta59_entry_loads_without_errors(
     assert ir.async_get(hass).async_get_issue(DOMAIN, "fqp_no_longer_needed") is None
     errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
     assert not errors, [r.getMessage() for r in errors]
+
+
+@pytest.mark.parametrize(
+    "emergency",
+    [
+        {},
+        {"emergency_reserve_enabled": True},
+        {"emergency_reserve_enabled": True, "emergency_reserve_override_percent": 60},
+    ],
+    ids=["reserve-off", "reserve-on", "reserve-on-raised"],
+)
+async def test_migrated_entry_gets_control_mode_off_and_nothing_else_moves(
+    hass: HomeAssistant,
+    source_entities,
+    emergency: dict,
+) -> None:
+    """A beta.59 entry has no mode: it starts ``off``, outage control stays off."""
+    entry = _beta59_entry()
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, **emergency}
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.options["control_mode"] == "off"
+    assert not entry.options.get("outage_automatic_control", False)
+    for key, value in emergency.items():
+        assert entry.options[key] == value
+    assert entry.options["control_horizon_minutes"] == 45
 
 
 async def test_migration_alone_raises_the_fqp_notice(hass: HomeAssistant) -> None:
@@ -175,3 +206,46 @@ async def test_upgrade_over_a_fixture_keeps_options_and_fills_sources(
     assert "user_terms" not in entry.options and "user_terms" not in entry.data
     errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
     assert not errors, [r.getMessage() for r in errors]
+
+
+FLAGS = (
+    ("control_execution_enabled", "permit_battery"),
+    ("ev_control_enabled", "permit_ev"),
+    ("boiler_control_enabled", "permit_boiler"),
+    ("airco_control_enabled", "permit_airco"),
+)
+
+
+@pytest.mark.parametrize("combo", range(16))
+async def test_old_flags_map_once_to_permits(hass: HomeAssistant, combo: int) -> None:
+    """Every on/off combination of the four old flags maps to its permit."""
+    flags = {key: bool(combo >> i & 1) for i, (key, _) in enumerate(FLAGS)}
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Test Home",
+        entry_id=ENTRY_ID,
+        data={"name": "Home"},
+        options={**flags, "outage_automatic_control": True},
+        version=CONFIG_ENTRY_VERSION,
+        minor_version=8,
+    )
+    entry.add_to_hass(hass)
+    assert await async_migrate_entry(hass, entry) is True
+    for key, permit in FLAGS:
+        assert entry.options[permit] is flags[key]
+        assert entry.options[key] is flags[key]
+    assert entry.options["permit_pv_curtail"] is False
+    assert entry.options["outage_automatic_control"] is True
+
+
+def test_map_airco_devices_gives_a_one_entry_list_and_keeps_the_old_key() -> None:
+    from custom_components.alpha_ems_manager.migration import map_airco_devices
+
+    out = map_airco_devices({"airco_device": " climate.living "})
+    assert out["airco_devices"] == ["climate.living"]
+    assert out["airco_device"] == " climate.living "
+    assert map_airco_devices(out) == out
+    kept = {"airco_device": "climate.a", "airco_devices": ["climate.b", "climate.c"]}
+    assert map_airco_devices(kept) == kept
+    assert "airco_devices" not in map_airco_devices({"airco_device": "  "})
+    assert "airco_devices" not in map_airco_devices({})

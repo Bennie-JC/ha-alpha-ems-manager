@@ -16,7 +16,7 @@ import hashlib
 import logging
 import math
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from functools import partial
@@ -49,18 +49,22 @@ from .alphaess_adapter import (
     ControlExecutionUnavailable,
     async_execute,
     discover,
+    dispatch_mode_of,
     dispatch_readback_compatible,
     extended_dispatch_gate,
     parse_extended_allowlist,
+    read_discharge_cutoff_percent,
     read_snapshot,
 )
 from .alphaess_device import (
     BOOLEAN_EXECUTION_OWNER,
     CONFLICTING_COMPANIONS,
     CONFLICTING_FAMILIES,
+    DISPATCH_CUTOFF_SOC,
     DISPATCH_DEADMAN_MINUTES,
     DISPATCH_DURATION,
     DISPATCH_ENABLE,
+    DISPATCH_MODE_SELECT,
     DISPATCH_MODE_SOC_CONTROL,
     DISPATCH_POWER,
     FAMILIES,
@@ -68,12 +72,14 @@ from .alphaess_device import (
     action_refusal,
     build_command,
     device_power_kw,
+    dispatch_mode_step,
     dispatch_refusal,
     limit_command,
     plan_arm_parameters,
     plan_dispatch_arm,
     plan_dispatch_cleanup,
     plan_dispatch_cutoff,
+    plan_dispatch_floor_hold,
     plan_dispatch_power,
     plan_dispatch_rearm,
     plan_dispatch_stop,
@@ -122,6 +128,8 @@ from .const import (
     CAMPAIGN_UNREACHABLE_WINDOW,
     CAP_NONE,
     CLAIM_SCHEMA_VERSION,
+    CONF_AIRCO_DEVICE,
+    CONF_AIRCO_PLANNING_ENABLED,
     CONF_ALLOW_BATTERY_EXPORT,
     CONF_ALLOW_GRID_CHARGING,
     CONF_ALPHAESS_EXTENDED_ALLOWLIST,
@@ -138,13 +146,18 @@ from .const import (
     CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     CONF_BATTERY_SOC_ENTITY,
     CONF_BATTERY_SUBSIDY_EUR,
-    CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    CONF_BOILER_DEVICE,
+    CONF_BOILER_FORECAST_ENABLED,
+    CONF_BOILER_INVESTMENT_EUR,
     CONF_BOILER_KWH_DAY_OVERRIDE,
+    CONF_BOILER_PLANNING_ENABLED,
     CONF_CONTRACT_ID,
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
+    CONF_CONTROL_MODE,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_DRY_RUN,
+    CONF_EMERGENCY_RESERVE_ENABLED,
     CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT,
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
@@ -156,7 +169,6 @@ from .const import (
     CONF_FEED_IN_FEE_EUR_KWH,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
-    CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_POWER_ALT_ENTITY,
@@ -164,13 +176,15 @@ from .const import (
     CONF_GRID_POWER_SIGN,
     CONF_GRID_SOURCE_OVERRIDE,
     CONF_HAS_PV,
+    CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_MAX_EXPORT_KW,
-    CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_OWN_PRICE_SOURCE_ORDER,
+    CONF_PERMIT_BATTERY,
     CONF_PRICE_RETENTION_DAYS,
+    CONF_PV_INVESTMENT_EUR,
     CONF_PV_POWER_ALT_ENTITY,
     CONF_PV_POWER_ENTITY,
     CONF_PV_SOURCE_OVERRIDE,
@@ -188,6 +202,8 @@ from .const import (
     CONF_TAX_REDUCTION_FROM,
     CONF_USE_PV_FORECAST,
     CONF_USER_TERMS,
+    CONTROL_CUTOFF_MIN_PERCENT,
+    CONTROL_DURATION_STEP_MINUTES,
     CONTROL_EXECUTION_AVAILABLE,
     CONTROL_HORIZON_MINUTES,
     CONTROL_LIVE_DISPATCH_INTENTS,
@@ -196,6 +212,9 @@ from .const import (
     CONTROL_MODE_ACTIVE,
     CONTROL_MODE_OFF,
     CONTROL_MODE_OPTIONS,
+    CONTROL_MODE_SHADOW,
+    CONTROL_MODE_TRIAL,
+    CONTROL_REFUSE_FIELDS_NOT_VERIFIED,
     CONTROL_REFUSE_MARKER_NOT_VERIFIED,
     CONTROL_REFUSE_NO_CLAIMABLE_RUN,
     CONTROL_REFUSE_STOP_NOT_VERIFIED,
@@ -214,14 +233,11 @@ from .const import (
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
-    DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     DEFAULT_DRY_RUN,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
-    DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_POWER_SIGN,
-    DEFAULT_MINIMUM_TRADE_GAIN_EUR,
     DEFAULT_OWN_PRICE_SOURCE_ENABLED,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PRICE_RETENTION_DAYS,
@@ -229,6 +245,7 @@ from .const import (
     DISPATCH_LIMIT_LOAD_ABOVE_FORECAST,
     DISPATCH_LIMIT_NONE,
     DISPATCH_POWER_DEADBAND_KW,
+    DISPATCH_POWER_STEP_KW,
     DOMAIN,  # noqa: F401  (patched by tests)
     ECONOMIC_ACTION_CHARGE,
     ECONOMIC_ACTION_MIXED_BUY,
@@ -262,11 +279,23 @@ from .const import (
     EXECUTION_STOP_SWITCHED_OFF,
     EXECUTION_STOP_TIMER_NOT_REFRESHED,
     EXECUTION_STOP_WINDOW_ENDED,
+    EXECUTION_VERIFY_DISPATCH_FIELDS,
     EXECUTION_VERIFY_DISPATCH_INACTIVE,
     EXECUTION_VERIFY_DISPATCH_SETPOINT,
+    EXECUTION_VERIFY_FLOOR_HOLD,
     EXECUTION_VERIFY_MARKER_ON,
     EXECUTION_VERIFY_NO_FAMILY_ACTIVE,
     EXECUTION_WITHDRAWAL_STOP_REASONS,
+    FLOOR_ENFORCE_BACKOFF,
+    FLOOR_ENFORCE_BUSY,
+    FLOOR_ENFORCE_FAILED,
+    FLOOR_ENFORCE_HELD,
+    FLOOR_ENFORCE_NO_FLOOR,
+    FLOOR_ENFORCE_NOT_LIVE,
+    FLOOR_ENFORCE_NOT_OWN_MODE,
+    FLOOR_ENFORCE_NOT_OWNED,
+    FLOOR_ENFORCE_WRITTEN,
+    FLOOR_HOLD_RENEW_MINUTES,
     HOLD_REASON_QUARTER_SATISFIED,
     HOLD_REASON_RATE_BELOW_RESOLUTION,
     HOLD_WRITE_FAILURE_LIMIT,
@@ -446,7 +475,7 @@ from .const import (
     TICK_STOPPED_QUARTER_EXPIRED,
     TICK_STOPPED_TARGET_REACHED,
 )
-from .control import translate
+from .control import align_with_decision, decision_intent
 from .dispatch import (
     ChargeLimits,
     QuarterProgress,
@@ -464,12 +493,21 @@ from .economic_snapshot import (
     start_energy_at_index,
 )
 from .ems.discovery.profile import InstallationProfile
+from .ems.emergency_reserve.enforcement_status import (
+    BLOCK_COMMAND_FAILED,
+    BLOCK_ENTITY_UNAVAILABLE,
+    BLOCK_READBACK_MISMATCH,
+    ReserveEnforcementStatus,
+    attempt_due,
+    next_status,
+)
 from .ems.emergency_reserve.learned import ReserveSuggestion
 from .ems.emergency_reserve.runtime import (
     effective_discharge_floor_percent,
     physical_floor_percent,
 )
 from .ems.emergency_reserve.types import ReserveDecision
+from .ems.execution.decision import decision_at
 from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.error_trend import ErrorTrend
@@ -479,6 +517,12 @@ from .ems.forecast.load import (
 from .ems.forecast.price_plausibility import price_plausibility
 from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
+from .ems.optimizer.params import (
+    PARAM_GRID_CHARGE_MARGIN,
+    PARAM_MIN_TRADE_GAIN,
+    PARAM_WEAR,
+    resolve_parameters,
+)
 from .ems.outage.publisher import OutagePublisher, outage_detection_configured
 from .ems.outage.state import OutageState
 from .ems.prices.blocks import price_day_to_blocks
@@ -542,6 +586,7 @@ from .ems_runtime import (
 from .ems_runtime import (
     quality as insight_quality,
 )
+from .ems_runtime.device_functions import DeviceFunction
 from .ems_runtime.health_collect import run_health
 from .ems_runtime.learned import (
     SourceResolution,
@@ -553,6 +598,7 @@ from .ems_runtime.price_notice import PriceNotice, sync_price_issue
 from .ems_runtime.price_options import resolve_price_options
 from .ems_runtime.prices import update_price_history
 from .ems_runtime.registry_notice import effective_rules
+from .ems_runtime.reserve_enforcement_notice import sync_reserve_enforcement_issue
 from .ems_runtime.roles import (
     build_role_accumulators,
     pair_role_quarter,
@@ -671,11 +717,6 @@ from .realized import (
     realized_window,
     soc_series_to_energy,
 )
-from .reserve import (
-    ReserveProjection,
-    build_reserve_snapshot,
-    fingerprint_battery_config,
-)
 from .safety import (
     ControlContext,
     ExecutionDecision,
@@ -692,8 +733,10 @@ from .safety import (
     safe_discharge_power_kw,
 )
 from .sensor_provider import (
+    REASON_FIRST_DAY_IN_PROGRESS,
     REASON_SUPPLIER_UNCONFIRMED,
     REASON_SUPPLIER_UNRESOLVED,
+    net_return_first_day_in_progress,
     price_unavailable_reason,
 )
 from .soc_coherence import SocCoherenceMonitor
@@ -704,7 +747,6 @@ from .storage import (
     LearningStore,
     expected_quarters_for,
     index_for_start_utc,
-    interval_start_utc,
     utc_midnight,
 )
 from .storage_dual_write import _RUNTIME_KEYS, dual_write_sealed_day
@@ -862,10 +904,6 @@ _CONTROL_LOG = "control"
 #: silence a control warning or the other way round.
 _PV_LOG = "pv_forecast"
 _PRICE_LOG = "price_forecast"
-#: Throttle key for the reserve evidence layer, for the same reason as the four
-#: above it: a storage fault while recording a requirement must not silence a
-#: Solcast, price or control warning, and must not cost the refresh.
-_RESERVE_LOG = "reserve"
 #: Throttle key for the economic layer. Its own, for the same reason as the
 #: five above: the optimizer is the newest thing in the refresh and a fault in
 #: it must not silence a Solcast, price, reserve or control warning.
@@ -1070,6 +1108,10 @@ class SourceConfig:
     battery_subsidy_eur: float | None
     other_one_time_credit_eur: float | None
     battery_investment_date: str | None
+    #: Optional per-device amounts (None = unknown, never 0).
+    boiler_investment_eur: float | None = None
+    pv_investment_eur: float | None = None
+    heat_pump_investment_eur: float | None = None
     #: Tariff options for the shadow runner prices. Off (empty date, None) means
     #: the runner keeps the prices the price forecast finished.
     tariff_rules_from: str = ""
@@ -1115,6 +1157,10 @@ class SourceConfig:
     auto_dashboard: bool = DEFAULT_AUTO_DASHBOARD
     #: ``model|firmware`` entries the extended dispatch gate accepts; empty = none.
     alphaess_extended_allowlist: str = DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST
+    #: Equipment the dashboard shows (thermal and outage views).
+    has_boiler: bool = False
+    has_heating_cooling: bool = False
+    has_outage_management: bool = False
 
     @classmethod
     def from_entry(cls, entry: ConfigEntry) -> SourceConfig:
@@ -1132,6 +1178,8 @@ class SourceConfig:
         if export_limit is not None and export_limit < 0:
             export_limit = None
 
+        resolved = resolve_parameters({**entry.data, **entry.options})
+
         return cls(
             house_load_entity=value(CONF_HOUSE_LOAD_ENTITY, ""),
             battery_soc_entity=value(CONF_BATTERY_SOC_ENTITY),
@@ -1142,6 +1190,16 @@ class SourceConfig:
             daily_house_load_entity=value(CONF_DAILY_HOUSE_LOAD_ENTITY),
             ev_power_entity=value(CONF_EV_POWER_ENTITY),
             has_pv=bool(value(CONF_HAS_PV, False)),
+            has_boiler=bool(
+                value(CONF_BOILER_PLANNING_ENABLED)
+                or value(CONF_BOILER_FORECAST_ENABLED)
+                or value(CONF_BOILER_DEVICE)
+            ),
+            has_heating_cooling=bool(
+                value(CONF_AIRCO_PLANNING_ENABLED) or value(CONF_AIRCO_DEVICE)
+            ),
+            has_outage_management=bool(value(CONF_EMERGENCY_RESERVE_ENABLED))
+            or outage_detection_configured({**entry.data, **entry.options}),
             pv_power_entity=value(CONF_PV_POWER_ENTITY),
             grid_power_entity=value(CONF_GRID_POWER_ENTITY),
             grid_export_energy_entity=value(CONF_GRID_EXPORT_ENERGY_ENTITY),
@@ -1190,28 +1248,21 @@ class SourceConfig:
                 value(CONF_GRID_CHARGE_BUDGET_KWH),
                 DEFAULT_GRID_CHARGE_BUDGET_KWH,
             ),
+            # ``permit_battery`` wins when present; the old key is the fallback.
             control_execution_enabled=bool(
                 value(
-                    CONF_CONTROL_EXECUTION_ENABLED,
-                    DEFAULT_CONTROL_EXECUTION_ENABLED,
+                    CONF_PERMIT_BATTERY,
+                    value(
+                        CONF_CONTROL_EXECUTION_ENABLED,
+                        DEFAULT_CONTROL_EXECUTION_ENABLED,
+                    ),
                 )
             ),
-            minimum_trade_gain_eur=_number(
-                value(CONF_MINIMUM_TRADE_GAIN_EUR),
-                DEFAULT_MINIMUM_TRADE_GAIN_EUR,
-            ),
-            grid_charge_margin_eur_per_kwh=_number(
-                value(CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH),
-                DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
-            ),
-            # **Read here or it silently does nothing.** The beta.21 lesson: the
-            # margin above was accepted by ``solve`` and present in the config for
-            # a whole release while this reader was the missing link, and stock
-            # installs never noticed because the default is zero.
-            battery_throughput_cost_eur_per_kwh=_number(
-                value(CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH),
-                DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
-            ),
+            # One resolver feeds the planner and the diagnostics block, so the
+            # value used and the provenance reported cannot drift apart.
+            minimum_trade_gain_eur=resolved[PARAM_MIN_TRADE_GAIN].value,
+            grid_charge_margin_eur_per_kwh=resolved[PARAM_GRID_CHARGE_MARGIN].value,
+            battery_throughput_cost_eur_per_kwh=resolved[PARAM_WEAR].value,
             allow_grid_charging=bool(
                 value(CONF_ALLOW_GRID_CHARGING, DEFAULT_ALLOW_GRID_CHARGING)
             ),
@@ -1227,6 +1278,11 @@ class SourceConfig:
                 value(CONF_OTHER_ONE_TIME_CREDIT_EUR)
             ),
             battery_investment_date=_optional_date(value(CONF_BATTERY_INVESTMENT_DATE)),
+            boiler_investment_eur=_optional_number(value(CONF_BOILER_INVESTMENT_EUR)),
+            pv_investment_eur=_optional_number(value(CONF_PV_INVESTMENT_EUR)),
+            heat_pump_investment_eur=_optional_number(
+                value(CONF_HEAT_PUMP_INVESTMENT_EUR)
+            ),
             tariff_rules_from=str(value(CONF_TARIFF_RULES_FROM) or ""),
             tax_reduction_eur_year=str(value(CONF_TAX_REDUCTION_EUR_YEAR) or ""),
             tax_reduction_from=str(value(CONF_TAX_REDUCTION_FROM) or ""),
@@ -1847,40 +1903,6 @@ def plan_projection(
     return payload
 
 
-def _reserve_horizon_edges(
-    projection: ReserveProjection,
-    *,
-    today: date,
-    tomorrow: date,
-    today_interval_count: int,
-    tz: tzinfo,
-) -> tuple[datetime | None, datetime | None]:
-    """Return the absolute instants a reserve horizon spans.
-
-    The requirement is indexed by the plan's continuous chronological index,
-    which runs through today and straight on into tomorrow, so an index at or
-    beyond today's real length names an interval of tomorrow. Resolving that
-    needs the civil day and its real length -- 92, 96 or 100 -- which is exactly
-    the calendar knowledge the reserve module deliberately does not have, so it is
-    done here and handed in.
-
-    Absolute UTC throughout, and the end is the *start of the interval after* the
-    last one, so a horizon reports the instant it stops covering rather than the
-    beginning of its final quarter.
-    """
-    if not projection.intervals:
-        return None, None
-
-    def moment(index: int) -> datetime:
-        if index < today_interval_count:
-            return interval_start_utc(today, index, tz)
-        return interval_start_utc(tomorrow, index - today_interval_count, tz)
-
-    first = projection.intervals[0].index
-    last = projection.intervals[-1].index
-    return moment(first), moment(last) + timedelta(minutes=QUARTER_MINUTES)
-
-
 def _tally(counts: dict[str, int], key: str) -> None:
     """Increment ``key`` in a bounded counter mapping."""
     counts[key] = counts.get(key, 0) + 1
@@ -1999,6 +2021,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     #: Diagnostics export a redacted view; nothing computes it here.
     installation_profile: InstallationProfile | None = None
 
+    #: Display function per statistic id (memory only), read through
+    #: ``device_function_results``.
+    device_functions: Mapping[str, DeviceFunction] | None = None
+
+    #: Class defaults so a coordinator built without ``__init__`` sees them too;
+    #: ``__init__`` assigns the same values per instance.
+    reserve_enforcement: ReserveEnforcementStatus = ReserveEnforcementStatus()
+    _reserve_enforcement_tried: datetime | None = None
+    _send_failure: str | None = None
+
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Initialise the coordinator for ``entry``."""
         super().__init__(
@@ -2013,6 +2045,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry = entry
         #: Emergency reserve decision; set by the wiring, ``None`` while off.
         self.emergency_reserve: ReserveDecision | None = None
+        #: Retry state, block reason and repair notice of the reserve floor
+        #: enforcement (read by the sensor attributes and diagnostics).
+        self.reserve_enforcement = ReserveEnforcementStatus()
+        self._reserve_enforcement_tried: datetime | None = None
+        #: Why the last send of the floor hold did not land (``None`` when it did).
+        self._send_failure: str | None = None
         #: The inverter time-schedule options. An options change reloads the entry,
         #: so building them here covers setup and every options update.
         self._schedule_options: dict[str, Any] = {
@@ -2439,6 +2477,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: One is a lost quarter, two is a double count, and beta.35 published
         #: ``quarters_admitted: 2`` against three completed rows, which is the first.
         self._campaign_accrued_row: datetime | None = None
+        #: A finished row whose stop could not be verified: ``(row, measured,
+        #: clamps, sampled_at)``. It is recorded only once the stop lands.
+        self._unrecorded_end: (
+            tuple[CarriedQuarter, tuple[Any, ...], set[str], datetime] | None
+        ) = None
         # ---------------------------------------------------------------- campaign
         #
         # **One economic campaign, one lifecycle, and the state lives here.**
@@ -2665,6 +2708,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pending_stage_one: tuple[Any, ...] = ()
         self._pending_stage_two: tuple[Any, ...] = ()
         self._pending_verify: str | None = None
+        #: The read-back that follows stage two (the arm and the sustain), where
+        #: ``_pending_verify`` follows stage one.
+        self._pending_verify_stage_two: str | None = None
         #: Whether the pending step list ends in an activation, so a *confirmed*
         #: physical start can be distinguished from a computed one. Activity says
         #: "started" only when a write carrying this actually succeeded.
@@ -2676,6 +2722,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: does not, the timer is not being refreshed and the run is stopped.
         self._sustained_deadline: datetime | None = None
         self._sustained_run_id: str | None = None
+        #: The floor hold left running after a row end or stop: the rounded floor
+        #: it was written at and when it was last written. It is renewed by the
+        #: physical tick until a run takes over or no floor applies any more.
+        self._floor_hold: tuple[int, datetime] | None = None
+        #: The dispatch mode register as the physical tick last read it (shown
+        #: read-only on the reserve status card; never used to decide anything).
+        self.dispatch_register_mode: float | None = None
+        #: The result of the last own-mode floor enforcement attempt, and when.
+        self._floor_enforcement: tuple[str, datetime] | None = None
         #: What the pending write would do, held between building and sending.
         self._pending_deadline: datetime | None = None
         self._pending_run_id: str | None = None
@@ -3402,8 +3457,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         quarter = self._quarter
         run = self._carried
         snapshot = read_snapshot(self.hass, options=self._schedule_options)
+        self.dispatch_register_mode = getattr(snapshot, "dispatch_mode", None)
         self._record_dispatch_start_sample(snapshot, now, cadence=CADENCE_PHYSICAL_TICK)
         self._observe_arm(snapshot, now)
+
+        await self._async_renew_floor_hold(now, snapshot)
+        if ended is None and quarter is None and run is None:
+            await self._async_enforce_floor_hold(now, snapshot)
+            if getattr(self, "_floor_hold", None) is not None:
+                # The hold is the authority for what is running; the orphan stop
+                # below must not turn it back into the 4 % cleanup.
+                self._note_tick(now, TICK_SKIPPED_NO_QUARTER)
+                return
 
         if ended is not None:
             # The row that was being executed has finished. Close it whatever
@@ -3442,6 +3507,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # timeout being used as one.
         if not snapshot.dispatch_active:
             self._foreign_stop_logged_key = None
+            # The dispatch is off by other means (its dead-man): the unverified
+            # stop is moot and the row can be filed.
+            self._flush_unrecorded_end()
             self._note_tick(now, TICK_SKIPPED_DISPATCH_INACTIVE)
             return
         owned_now = self._ownership_now(snapshot, now) == OWNERSHIP_OWNED
@@ -3492,18 +3560,50 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # for the same situation after a restart, so the two cadences
                 # cannot disagree about a terminal. An abort reason, so it is
                 # never suppressed by the opened-row authority.
-                await self._async_stop_dispatch(
+                if await self._async_stop_dispatch(
                     now,
                     snapshot,
                     EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
                     scope=STOP_SCOPE_ABORT,
-                )
+                ):
+                    self._flush_unrecorded_end()
                 self._note_tick(now, TICK_STOPPED_ORPHAN_DISPATCH, wrote=True)
                 return
             self._note_tick(now, TICK_SKIPPED_NO_QUARTER)
             return
         if not owned_now:
             self._note_tick(now, TICK_SKIPPED_OWNERSHIP)
+            return
+
+        if quarter is None and self._plan is not None and self._plan.rows:
+            # **A frozen schedule exists and no executable row covers this instant.**
+            # The row that was executing ended between ticks -- the quarter refresh
+            # noticed the boundary first and returned it to nobody -- so ``ended``
+            # above is ``None`` and nothing has stopped the dispatch. Falling through
+            # to the run-only window test below would keep commanding the run's
+            # setpoint for as long as the run window lasts, which is how a charge
+            # outlived its row by minutes. The schedule is the authority: an owned
+            # dispatch with no row to aim it is ended here, at the scope a finished
+            # row has, and an unverified stop keeps its evidence for the next tick.
+            pending = self._unrecorded_end
+            if pending is not None:
+                self._accrue_unrecorded_end(now)
+            scope = self._completion_scope(
+                now, ending=None if pending is None else pending[0]
+            )
+            landed = await self._async_stop_dispatch(
+                now,
+                snapshot,
+                (
+                    self._campaign_stop_reason(EXECUTION_STOP_QUARTER_EXPIRED)
+                    if scope == STOP_SCOPE_CAMPAIGN
+                    else EXECUTION_STOP_QUARTER_EXPIRED
+                ),
+                scope=scope or STOP_SCOPE_ROW,
+            )
+            if landed:
+                self._flush_unrecorded_end()
+            self._note_tick(now, TICK_STOPPED_QUARTER_EXPIRED, wrote=True)
             return
 
         # **The open quarter's own bounds are the authority, not the run's.** This
@@ -3651,6 +3751,55 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._applied_setpoint_kw = decision.applied_kw
         self._note_tick(now, TICK_APPLIED, wrote=True)
 
+    @callback
+    def _measured_charging(self) -> bool:
+        """Return whether the battery is measurably charging right now.
+
+        A hold commands zero, so a sequence named ``hold`` while the plant still
+        charges describes the command and not the physical state. The report asks
+        this before it says ``hold``.
+        """
+        charge_w = self.read_flows().battery_charge_w
+        return charge_w is not None and charge_w / 1000.0 >= CONTROL_MIN_POWER_KW
+
+    @callback
+    def _flush_unrecorded_end(self) -> None:
+        """Record the row whose stop was unverified, now that nothing runs."""
+        pending = self._unrecorded_end
+        if pending is None:
+            return
+        self._unrecorded_end = None
+        self._restore_quarter_progress(pending[1])
+        self._quarter_clamps = set(pending[2])
+        self._record_completed_quarter(pending[0], QUARTER_END_EXPIRED, accrue=False)
+        self._reset_quarter_progress(self._quarter)
+
+    @callback
+    def _accrue_unrecorded_end(self, now: datetime) -> None:
+        """Count what the plant delivers between a failed stop and the next try.
+
+        The row is closed, so nothing else measures this energy, and it is real
+        grid energy the campaign must not lose. Only the battery figure and the
+        campaign total move; the row's own totals keep their meaning.
+        """
+        pending = self._unrecorded_end
+        if pending is None:
+            return
+        row, measured, clamps, sampled_at = pending
+        self._unrecorded_end = (row, measured, clamps, now)
+        seconds = (now - sampled_at).total_seconds()
+        if seconds <= 0.0 or seconds > MAX_SAMPLE_GAP_SECONDS:
+            return
+        flows = self.read_flows()
+        if row.intent == EXECUTION_INTENT_NET_EXPORT:
+            watts = flows.battery_discharge_w
+        else:
+            watts = flows.battery_charge_w
+        kwh = max(0.0, (watts or 0.0) / 1000.0) * seconds / 3600.0
+        self._quarter_battery_kwh += kwh
+        if row.campaign_id is not None and row.campaign_id == self._campaign_id:
+            self._campaign_realized_kwh += kwh
+
     async def _async_finish_satisfied_row(self, now: datetime, snapshot: Any) -> None:
         """Hold or end a row whose own objective is met. **Unchanged beta.39.**
 
@@ -3744,7 +3893,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # row after such a gap because it tore the schedule down. Only genuine
             # finality clears the plan.
             scope = self._completion_scope(now, ending=row)
-            await self._async_stop_dispatch(
+            landed = await self._async_stop_dispatch(
                 now,
                 snapshot,
                 (
@@ -3754,6 +3903,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ),
                 scope=scope or STOP_SCOPE_ROW,
             )
+            if not landed:
+                # **Not filed as completed while the battery may still be moving.**
+                # The totals stay as they are and the stop is retried by the next
+                # tick, which records the row once it lands.
+                self._restore_quarter_progress(measured)
+                self._quarter_clamps = clamps
+                self._unrecorded_end = (row, measured, clamps, now)
+                return
         self._restore_quarter_progress(measured)
         self._quarter_clamps = clamps
         self._record_completed_quarter(row, QUARTER_END_EXPIRED, accrue=False)
@@ -4270,7 +4427,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         min_soc = None
         if plan is not None and plan.state is not None:
             max_discharge_kw = plan.state.limits.max_discharge_kw
-            min_soc = plan.reserve.write_floor_percent
+            min_soc = plan.reserve.rounded_write_floor_percent
             headroom_kwh = max(
                 0.0,
                 plan.state.energy_kwh - plan.state.limits.energy_for_soc(min_soc),
@@ -5116,17 +5273,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             before = since is not None and bool(self._lp_ledger_days(today, None))
             return {
                 **payload,
-                "unavailable_reason": (
-                    ROI_UNAVAILABLE_BEFORE_INVESTMENT
-                    if before
-                    else ROI_UNAVAILABLE_NO_HISTORY
-                ),
+                "unavailable_reason": self._lp_empty_reason(before),
+                "sealed_days": 0,
             }
         return {
             "available": True,
             "state": round(sum(sealed.realized_eur for _, sealed in days), 2),
             "unavailable_reason": None,
             "lp_sealed_days": len(days),
+            "sealed_days": len(days),
             "sealed_through": max(day for day, _ in days).isoformat(),
         }
 
@@ -5250,6 +5405,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.ems_live.source != SOURCE_LP:
             return None
         return self.ems_shadow.last_plan_view
+
+    @callback
+    def current_quarter_decision(self, now: datetime | None = None) -> Any:
+        """Return the frozen decision of the quarter containing ``now``, or ``None``.
+
+        The one thing the dashboard, diagnostics and control intent read for
+        what the current quarter does. Only while an LP plan is shown.
+        """
+        live = self.ems_live
+        if live.source != SOURCE_LP and live.blocked_reason != (
+            BLOCKED_UNCONFIRMED_TARIFFS
+        ):
+            return None
+        decisions = live.quarter_decisions
+        if not isinstance(decisions, tuple):
+            return None
+        return decision_at(decisions, dt_util.utcnow() if now is None else now)
 
     @callback
     def display_plan_view(self) -> LpPlanView | None:
@@ -7683,7 +7855,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # the conversion to a rate happens once, in :mod:`.dispatch`, against
             # the quarter's own remaining time.
             floor_kwh = plan.state.limits.energy_for_soc(
-                plan.reserve.write_floor_percent
+                plan.reserve.rounded_write_floor_percent
             )
             reserve_headroom_kwh = max(0.0, plan.state.energy_kwh - floor_kwh)
         return {
@@ -7833,23 +8005,35 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ", ".join(str(step.service) for step in steps),
             )
             return True
-        try:
-            await async_execute(
-                self.hass,
-                steps,
-                intent=self._executing_intent(),
-                context_registry=self.own_contexts,
-            )
-        except (ControlExecutionUnavailable, ControlActionNotPermitted):
-            _LOGGER.warning("A Dispatch write was refused at the send site")
-            return False
-        except Exception:
-            _LOGGER.exception("A Dispatch write could not be sent")
-            return False
-        self._last_control_write = now
-        if verify is None:
-            return True
-        return self._staged_write_landed(verify)
+        self._send_failure = None
+        # A field read-back that fails sends the same step set once more, and
+        # only once: a persistent fault must not double the writes every tick.
+        attempts = 2 if verify == EXECUTION_VERIFY_DISPATCH_FIELDS else 1
+        for _ in range(attempts):
+            try:
+                await async_execute(
+                    self.hass,
+                    steps,
+                    intent=self._executing_intent(),
+                    context_registry=self.own_contexts,
+                )
+            except (ControlExecutionUnavailable, ControlActionNotPermitted):
+                _LOGGER.warning("A Dispatch write was refused at the send site")
+                self._send_failure = BLOCK_COMMAND_FAILED
+                return False
+            except Exception:
+                _LOGGER.exception("A Dispatch write could not be sent")
+                self._send_failure = BLOCK_COMMAND_FAILED
+                return False
+            self._last_control_write = now
+            if verify is None:
+                return True
+            if verify == EXECUTION_VERIFY_DISPATCH_FIELDS:
+                if self._staged_write_landed(verify, steps):
+                    return True
+            else:
+                return self._staged_write_landed(verify)
+        return False
 
     @callback
     def _abandon_execution(self, now: datetime, reason: str | None) -> None:
@@ -8089,10 +8273,172 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         await self._async_stop_dispatch(now, snapshot, reason, scope=STOP_SCOPE_ABORT)
 
+    async def _async_renew_floor_hold(self, now: datetime, snapshot: Any) -> None:
+        """Renew the floor hold before its dead-man expires, with the lock held.
+
+        **A one-shot hold would lapse.** After a row end with no next row the
+        dispatch is left at mode 2, power 0 and the floor cutoff; when its duration
+        runs out AlphaESS returns to self-consumption and can drain below the
+        reserve. So the physical tick re-decides the floor and re-writes the volatile
+        cutoff and duration every :data:`FLOOR_HOLD_RENEW_MINUTES` -- well inside the
+        20/25-minute dead-man, and at most a handful of writes per quarter. If the
+        dispatch is found inactive the whole hold is written again.
+
+        The hold ends when a run takes over (a record or a carried run exists) or
+        when no floor applies any more, which is when the resting cleanup runs.
+        """
+        hold = getattr(self, "_floor_hold", None)
+        if hold is None:
+            return
+        if self.store.execution_record is not None or self._carried is not None:
+            self._floor_hold = None
+            return
+        held_floor, written_at = hold
+        active = bool(snapshot is not None and snapshot.dispatch_active)
+        due = (now - written_at).total_seconds() >= FLOOR_HOLD_RENEW_MINUTES * 60
+        wanted = self._floor_hold_percent()
+        # A moved floor (a level change, an outage confirmed, the grid back) is
+        # re-sent at once; an unchanged one waits for the renewal. Both are
+        # volatile dispatch registers, never the persistent cutoff.
+        moved = wanted is not None and wanted != held_floor
+        if active and not due and not moved:
+            return
+        if wanted is None:
+            # No floor applies any more: the stop and the resting values.
+            if active and not await self._async_send_locked(
+                plan_dispatch_stop(),
+                now=now,
+                verify=EXECUTION_VERIFY_DISPATCH_INACTIVE,
+            ):
+                return
+            await self._async_send_locked(plan_dispatch_cleanup(), now=now, verify=None)
+            self._floor_hold = None
+            return
+        previous = None if snapshot is None else snapshot.dispatch_duration_minutes
+        duration = deadman_minutes(previous)
+        if active:
+            # Mode 2, power 0, cutoff, duration: every volatile register a reset
+            # could change, as the full hold writes them (minus enable and PV).
+            steps = (
+                dispatch_mode_step(DISPATCH_MODE_SOC_CONTROL),
+                *plan_dispatch_power(0.0),
+                *plan_dispatch_cutoff(wanted),
+                *plan_dispatch_rearm(duration),
+            )
+        else:
+            steps = plan_dispatch_floor_hold(wanted, duration)
+        if await self._async_send_locked(
+            steps, now=now, verify=EXECUTION_VERIFY_DISPATCH_FIELDS
+        ):
+            self._floor_hold = (wanted, now)
+
+    async def _async_enforce_floor_hold(self, now: datetime, snapshot: Any) -> str:
+        """Start the floor hold when the EMS is not steering; return the result.
+
+        **The floor must hold when the planner cannot steer.** In own mode
+        (fallback, ``lp_missing``, and the first cycles after an HA restart, when
+        the in-memory hold is gone) nothing arms a dispatch, so AlphaESS runs
+        its native mode and may drain below the reserve. This writes the same
+        volatile floor hold as a row end does (mode 2, power 0, cutoff at the
+        rounded active floor), through the same locked send site, and
+        :meth:`_async_renew_floor_hold` keeps it alive from then on. It never
+        writes the persistent discharge cutoff.
+
+        Gates, in order: the controller is live (off and trial refuse), own mode
+        is active, no run or record is executing, a floor applies, and a dispatch
+        that is running is ours. The write is read back (enabled, and the cutoff
+        as sent). Idempotent: with a hold in place this writes nothing, the
+        renewal owns it. Retry and block reasons are not decided here; the caller
+        gets the result of this attempt.
+        """
+        if not attempt_due(
+            self.reserve_enforcement, self._reserve_enforcement_tried, now
+        ):
+            return FLOOR_ENFORCE_BACKOFF
+        result = await self._floor_enforcement_attempt(now, snapshot)
+        self._floor_enforcement = (result, now)
+        self._note_reserve_enforcement(result, now)
+        return result
+
+    @callback
+    def _note_reserve_enforcement(self, result: str, now: datetime) -> None:
+        """Fold one attempt into :attr:`reserve_enforcement` and the notice.
+
+        Only an attempt that wrote counts as a success or a failure. Off and
+        trial clear a stale failure; every other refusal to attempt (no own mode,
+        a run in progress, no floor) leaves the status as it was.
+        """
+        if result in (FLOOR_ENFORCE_WRITTEN, FLOOR_ENFORCE_HELD):
+            new = next_status(self.reserve_enforcement, True, None)
+        elif result == FLOOR_ENFORCE_FAILED:
+            new = next_status(self.reserve_enforcement, False, self._send_failure)
+            self._reserve_enforcement_tried = now
+        elif result == FLOOR_ENFORCE_NOT_LIVE:
+            new = ReserveEnforcementStatus()
+        else:
+            return
+        if result != FLOOR_ENFORCE_FAILED:
+            self._reserve_enforcement_tried = None
+        if new != self.reserve_enforcement:
+            self.reserve_enforcement = new
+            sync_reserve_enforcement_issue(self.hass, new)
+
+    async def _floor_enforcement_attempt(self, now: datetime, snapshot: Any) -> str:
+        if self.control_mode != CONTROL_MODE_ACTIVE:
+            return FLOOR_ENFORCE_NOT_LIVE
+        if not self.config.control_execution_enabled:
+            return FLOOR_ENFORCE_NOT_LIVE
+        if not getattr(getattr(self, "ems_live", None), "own_mode_active", False):
+            return FLOOR_ENFORCE_NOT_OWN_MODE
+        if (
+            self.store.execution_record is not None
+            or self._carried is not None
+            or self._quarter is not None
+        ):
+            return FLOOR_ENFORCE_BUSY
+        if getattr(self, "_floor_hold", None) is not None:
+            return FLOOR_ENFORCE_HELD
+        wanted = self._floor_hold_percent()
+        if wanted is None:
+            return FLOOR_ENFORCE_NO_FLOOR
+        active = bool(snapshot is not None and snapshot.dispatch_active)
+        if active and self._ownership_now(snapshot, now) != OWNERSHIP_OWNED:
+            return FLOOR_ENFORCE_NOT_OWNED
+        duration = deadman_minutes(
+            None if snapshot is None else snapshot.dispatch_duration_minutes
+        )
+        if not await self._async_send_locked(
+            plan_dispatch_floor_hold(wanted, duration),
+            now=now,
+            verify=EXECUTION_VERIFY_FLOOR_HOLD,
+        ):
+            # Either the send was refused or it did not read back; the hold is
+            # not recorded, so the next tick attempts again.
+            return FLOOR_ENFORCE_FAILED
+        self._floor_hold = (wanted, now)
+        return FLOOR_ENFORCE_WRITTEN
+
+    @callback
+    def _floor_hold_percent(self) -> int | None:
+        """Return the rounded reserve floor a stop must hold, or ``None``.
+
+        ``None`` means no floor applies (no plan, or the floor is not above the
+        resting cutoff), so the cleanup to resting values is allowed.
+        """
+        data = getattr(self, "data", None)
+        plan = (data or {}).get("battery_plan")
+        if plan is None:
+            return None
+        floor = plan.reserve.rounded_write_floor_percent
+        return floor if floor > CONTROL_CUTOFF_MIN_PERCENT else None
+
     async def _async_stop_dispatch(
         self, now: datetime, snapshot: Any, reason: str | None, *, scope: str
-    ) -> None:
+    ) -> bool:
         """Stop a dispatch we own, at the named scope, with the lock held.
+
+        Returns ``True`` when the stop was verified (or nothing of ours ran) and
+        ``False`` when it could not be verified and the evidence was kept.
 
         Enable **off first**, then verified inactive, and only then the resting
         values and the marker. The cleanup is withheld on an unverified stop for a
@@ -8155,7 +8501,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "has been kept so the next refresh can retry",
                 reason,
             )
-            return
+            return False
         # **Two transitions, because they are two verified events. beta.39.**
         # The stop is verified inactive by the send above; the cleanup is what
         # returns the resting values and releases the marker. This method already
@@ -8165,7 +8511,29 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if authority != DISPATCH_WRITE_NONE:
             self._note_lifecycle(LIFECYCLE_STOPPED, now)
         if authority == DISPATCH_WRITE_FULL:
-            await self._async_send_locked(plan_dispatch_cleanup(), now=now, verify=None)
+            floor = None if scope == STOP_SCOPE_ABORT else self._floor_hold_percent()
+            if floor is not None:
+                # **A floor hold, not the 4 % cleanup.** Resting values would let
+                # AlphaESS fall back to self-consumption and drain below the
+                # reserve once the dispatch expires.
+                await self._async_send_locked(
+                    plan_dispatch_floor_hold(
+                        floor,
+                        deadman_minutes(
+                            None
+                            if snapshot is None
+                            else snapshot.dispatch_duration_minutes
+                        ),
+                    ),
+                    now=now,
+                    verify=None,
+                )
+                self._floor_hold = (floor, now)
+            else:
+                self._floor_hold = None
+                await self._async_send_locked(
+                    plan_dispatch_cleanup(), now=now, verify=None
+                )
             self._note_lifecycle(LIFECYCLE_CLEANUP_COMPLETE, now)
 
         if scope == STOP_SCOPE_ABORT:
@@ -8214,6 +8582,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._emergency_attempts = 0
         if reason is not None:
             self._last_tick_reason = reason
+        return True
 
     async def _async_emergency_self_stop(self, now: datetime, snapshot: Any) -> None:
         """Send the one write the emergency authority grants, and nothing else.
@@ -8755,8 +9124,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @callback
     def set_control_mode(self, mode: str) -> None:
-        """Select a control mode, falling back to off for anything unknown."""
+        """Select a control mode and persist it as the ``control_mode`` option.
+
+        ``shadow`` is coerced to ``trial``; anything unknown becomes ``off``.
+        """
+        if mode == CONTROL_MODE_SHADOW:
+            mode = CONTROL_MODE_TRIAL
         self.control_mode = mode if mode in CONTROL_MODE_OPTIONS else CONTROL_MODE_OFF
+        if self.entry.options.get(CONF_CONTROL_MODE) != self.control_mode:
+            self.hass.config_entries.async_update_entry(
+                self.entry,
+                options={**self.entry.options, CONF_CONTROL_MODE: self.control_mode},
+            )
 
     def _read_soc_percent(self) -> float | None:
         """Return the battery state of charge in percent, or ``None``.
@@ -9545,17 +9924,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             absorb_surplus=absorb_surplus,
         )
 
-        await self._async_record_reserve_evidence_safely(
-            plan=plan,
-            now=now,
-            today=today,
-            tomorrow=tomorrow,
-            tz=tz,
-            today_interval_count=baseline_today.interval_count,
-            absorption_modelled=absorb_surplus,
-            absorption_reason=absorption_reason,
-        )
-
         # **Written once per past day, and only here. beta.42.**
         #
         # Same reasoning as the line above and the same seam: an entity read must
@@ -9590,6 +9958,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             price_forecasts=price_forecasts,
             price_history=dict(self.price_history),
         )
+        # Measured, never planned: one feed per refresh, whatever the LP does.
+        self.ems_shadow.feed_net_return(self, now, shadow_view)
         # The one live-steering hook: the same publication path, new content only
         # when steering is ``ems_lp`` and the fallback chain picks the LP.
         self.execution_targets = await self._async_live_targets(
@@ -9700,6 +10070,29 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._execution_revisions = remembered
         self.store.execution_revisions = remembered
         self.store.schedule_save()
+
+    @callback
+    def _resolve_intent(
+        self,
+        stage_b_intent: Any,
+        *,
+        plan: Any,
+        now: datetime,
+        stage_b_holds_the_run: bool,
+    ) -> Any:
+        """Return the one intent that is executed, read from the frozen decision.
+
+        Stage B's intent is kept only as far as the quarter decision allows; with
+        none (and no run held) the decision itself builds it. There is no other
+        source: the Phase-3 plan decision is not consulted.
+        """
+        decision = self.current_quarter_decision(now)
+        intent = stage_b_intent
+        if intent is None and not stage_b_holds_the_run:
+            intent = decision_intent(
+                plan, decision, now=now, horizon_minutes=CONTROL_HORIZON_MINUTES
+            )
+        return align_with_decision(intent, decision)
 
     @callback
     def _stage_b_intent(self, *, plan: Any, now: datetime) -> Any:
@@ -9968,6 +10361,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pending_stage_one = stage_one
         self._pending_stage_two = stage_two
         self._pending_verify = verify
+        self._pending_verify_stage_two = None
         self._pending_power_kw = None
         self._pending_command = None
         self._pending_snapshot = snapshot
@@ -10785,9 +11179,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if floor_target is not None:
                 if soc_percent is None or plan_state is None:
                     reserve_breach = ReserveBreach.UNKNOWN
-                elif (
-                    plan_state.limits.energy_for_soc(soc_percent)
-                    <= floor_target.reserve_floor_kwh
+                elif plan_state.limits.energy_for_soc(soc_percent) <= max(
+                    floor_target.reserve_floor_kwh,
+                    # The device stops at the rounded write floor, so energy
+                    # below it is a breach even when the target floor is lower.
+                    plan_state.write_floor_energy_kwh,
                 ):
                     reserve_breach = ReserveBreach.YES
         self._reserve_breach = str(reserve_breach)
@@ -13062,6 +13458,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 days.append((day, sealed))
         return days
 
+    def _lp_empty_reason(self, before_investment: bool) -> str:
+        """Reason for an LP ledger figure without a sealed day in the period.
+
+        ``first_day_in_progress`` while the accumulator has a started day and
+        none sealed; otherwise the no-history code.
+        """
+        if before_investment:
+            return ROI_UNAVAILABLE_BEFORE_INVESTMENT
+        if net_return_first_day_in_progress(self):
+            return REASON_FIRST_DAY_IN_PROGRESS
+        return ROI_UNAVAILABLE_NO_HISTORY
+
     @callback
     def _battery_return_lp(
         self,
@@ -13091,12 +13499,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "basis": ACCOUNTING_BASIS_LP,
             "plan_source": PLAN_SOURCE_LP,
             "lp_sealed_days": len(days),
+            "sealed_days": len(days),
             "lp_incomplete_days": incomplete,
         }
         if not days:
             return {
                 "available": False,
-                "unavailable_reason": ROI_UNAVAILABLE_NO_HISTORY,
+                "unavailable_reason": self._lp_empty_reason(False),
                 **base,
             }
         first = min(known)
@@ -13926,121 +14335,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             model_grid_charge_margin_eur=None,
             model_throughput_cost_eur=None,
         )
-
-    async def _async_record_reserve_evidence_safely(
-        self,
-        *,
-        plan: BatteryPlan | None,
-        now: datetime,
-        today: date,
-        tomorrow: date,
-        tz: tzinfo,
-        today_interval_count: int,
-        absorption_modelled: bool,
-        absorption_reason: str,
-    ) -> None:
-        """Record what reserve was believed necessary, or say why it could not be.
-
-        Wrapped like every evidence step beside it: the learning history is the
-        irreplaceable half, so a fault here must never cost a refresh.
-        """
-        try:
-            await self._async_record_reserve_evidence(
-                plan=plan,
-                now=now,
-                today=today,
-                tomorrow=tomorrow,
-                tz=tz,
-                today_interval_count=today_interval_count,
-                absorption_modelled=absorption_modelled,
-                absorption_reason=absorption_reason,
-            )
-        except Exception:
-            self._log.warning(
-                _RESERVE_LOG,
-                (
-                    "Reserve evidence could not be recorded this refresh. The "
-                    "requirement itself and every other layer are unaffected; "
-                    "the record for this issuance is simply not stored"
-                ),
-            )
-            _LOGGER.debug("reserve evidence recording failed", exc_info=True)
-
-    async def _async_record_reserve_evidence(
-        self,
-        *,
-        plan: BatteryPlan | None,
-        now: datetime,
-        today: date,
-        tomorrow: date,
-        tz: tzinfo,
-        today_interval_count: int,
-        absorption_modelled: bool,
-        absorption_reason: str,
-    ) -> None:
-        """Store the requirement, and the configuration it was computed against.
-
-        **The configuration fingerprint is the whole reason this exists.** Both
-        forecasts are already persisted, so the arithmetic is reproducible -- but
-        capacity, the floor, the power limits and the efficiency live in the
-        config entry, which keeps no history. Without this, a user raising their
-        minimum state of charge would make every earlier belief unverifiable.
-
-        Change-triggered by content fingerprint, so ninety-six refreshes a day
-        against unchanged forecasts do not store ninety-six identical documents.
-        The absorption pair is stored verbatim and reaches no figure: the
-        projection below never saw it.
-        """
-        projection = None if plan is None else plan.reserve_projection
-        if projection is None:
-            return
-
-        try:
-            await self.history.async_ensure_days([today])
-        except Exception:
-            _LOGGER.debug("reserve evidence partitions unavailable", exc_info=True)
-            return
-
-        load_snapshots = self.history.snapshots(today)
-        pv_snapshot = self.history.latest_pv_snapshot(today)
-        start, end = _reserve_horizon_edges(
-            projection,
-            today=today,
-            tomorrow=tomorrow,
-            today_interval_count=today_interval_count,
-            tz=tz,
-        )
-        snapshot = build_reserve_snapshot(
-            projection,
-            issued_at=now,
-            target_day=today,
-            tz_key=str(tz),
-            floor_soc_percent=plan.reserve.configured_min_soc_percent,
-            config_fingerprint=fingerprint_battery_config(
-                capacity_kwh=self.config.battery_capacity_kwh,
-                min_soc_percent=self.config.battery_min_soc_percent,
-                max_charge_kw=self.config.battery_max_charge_kw,
-                max_discharge_kw=self.config.battery_max_discharge_kw,
-                round_trip_efficiency_percent=(
-                    resolve_coordinator_efficiency(self).value_pct
-                ),
-                max_soc_percent=BATTERY_MAX_SOC_PERCENT,
-            ),
-            horizon_start=start,
-            horizon_end=end,
-            same_interval_only=plan.reserve_same_interval_only,
-            pv_blind=plan.reserve_pv_blind,
-            load_fingerprint=(
-                load_snapshots[-1].fingerprint if load_snapshots else None
-            ),
-            pv_fingerprint=None if pv_snapshot is None else pv_snapshot.fingerprint,
-            pv_absorption_modelled=absorption_modelled,
-            pv_absorption_reason=absorption_reason,
-        )
-        if self.history.add_reserve_snapshot(snapshot):
-            # Debounced, like the three evidence layers beside it. Ninety-odd
-            # refreshes a day must not each force a document write.
-            self.history.schedule_save()
 
     async def _async_record_price_evidence_safely(
         self,
@@ -15060,7 +15354,28 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             window.append(end > sunrise and start < sunset)
         return tuple(window)
 
-    def _staged_write_landed(self, verify: str) -> bool:
+    @staticmethod
+    def _expected_dispatch_fields(steps: tuple[Any, ...]) -> dict[str, Any]:
+        """Return the mode, power, cutoff and duration a step set wrote.
+
+        Only fields the steps actually carry appear, and the last write to a
+        field wins, so the expectation is exactly what was sent.
+        """
+        expected: dict[str, Any] = {}
+        for step in steps:
+            if step.option is not None and step.entity_id == DISPATCH_MODE_SELECT:
+                expected["mode"] = dispatch_mode_of(step.option)
+            elif step.value is None:
+                continue
+            elif step.entity_id == DISPATCH_POWER:
+                expected["power"] = step.value
+            elif step.entity_id == DISPATCH_CUTOFF_SOC:
+                expected["cutoff"] = step.value
+            elif step.entity_id == DISPATCH_DURATION:
+                expected["duration"] = step.value
+        return expected
+
+    def _staged_write_landed(self, verify: str, steps: tuple[Any, ...] = ()) -> bool:
         """Return whether stage one's write can be *read back*.
 
         **Positive tests only.** Anything that is not an observed success is a
@@ -15090,6 +15405,57 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # and demanding equality would fail on the device's own rounding.
             setpoint = snapshot.dispatch_setpoint_kw
             return setpoint is not None and setpoint <= 0.0
+        if verify == EXECUTION_VERIFY_FLOOR_HOLD:
+            # The floor hold reads back enabled, with the cutoff as sent. The
+            # cutoff is the rounded active floor, which is what was written.
+            floor = self._floor_hold_percent()
+            cutoff = snapshot.dispatch_cutoff_percent
+            landed = (
+                floor is not None
+                and snapshot.dispatch_enabled is True
+                and cutoff is not None
+                and abs(cutoff - floor) < 0.5
+            )
+            if not landed:
+                self._send_failure = (
+                    BLOCK_ENTITY_UNAVAILABLE
+                    if snapshot.dispatch_enabled is None or cutoff is None
+                    else BLOCK_READBACK_MISMATCH
+                )
+            return landed
+        if verify == EXECUTION_VERIFY_DISPATCH_FIELDS:
+            # All four volatile fields, from the snapshot taken above. Power is
+            # compared as sent (signed) within one actuator step, the
+            # cutoff within half a percent and the duration within one helper
+            # step, so the device's own rounding is not read as a fault.
+            expected = self._expected_dispatch_fields(steps)
+            readings = {
+                "mode": snapshot.dispatch_selected_mode,
+                "power": snapshot.dispatch_setpoint_kw,
+                "cutoff": snapshot.dispatch_cutoff_percent,
+                "duration": snapshot.dispatch_duration_minutes,
+            }
+            tolerance = {
+                "power": DISPATCH_POWER_STEP_KW,
+                "cutoff": 0.5,
+                "duration": float(CONTROL_DURATION_STEP_MINUTES) / 2,
+            }
+            landed = bool(expected)
+            for name, want in expected.items():
+                got = readings[name]
+                if got is None or want is None:
+                    landed = False
+                elif name == "mode":
+                    landed = landed and got == want
+                else:
+                    landed = landed and abs(got - want) < tolerance[name]
+            if not landed:
+                self._send_failure = (
+                    BLOCK_ENTITY_UNAVAILABLE
+                    if any(readings[name] is None for name in expected)
+                    else BLOCK_READBACK_MISMATCH
+                )
+            return landed
         return False  # pragma: no cover - an unknown check fails closed
 
     async def _async_dispatch(
@@ -15220,6 +15586,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         stage_two = self._pending_stage_two
         verify = self._pending_verify
         landed = True
+        fields_unverified = False
         try:  # pragma: no cover - the barrier makes this unreachable
             # **The quarter-boundary sequence takes the lock too.**
             #
@@ -15257,13 +15624,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                     landed = verify is None or self._staged_write_landed(verify)
                 if landed and stage_two:
-                    await async_execute(
-                        self.hass,
-                        stage_two,
-                        intent=intent,
-                        context_registry=self.own_contexts,
-                    )
-                    sent = tuple(stage_two)
+                    # A stage-two read-back sends the same step set once more on
+                    # a mismatch, never a third time.
+                    stage_two_verify = getattr(self, "_pending_verify_stage_two", None)
+                    for _ in range(2 if stage_two_verify else 1):
+                        await async_execute(
+                            self.hass,
+                            stage_two,
+                            intent=intent,
+                            context_registry=self.own_contexts,
+                        )
+                        sent = tuple(stage_two)
+                        if stage_two_verify is None or self._staged_write_landed(
+                            stage_two_verify, stage_two
+                        ):
+                            fields_unverified = False
+                            break
+                        fields_unverified = True
                 self._note_write_timing(write_started, dt_util.now(), sent)
         except ControlExecutionUnavailable:
             # The expected outcome while the barrier stands, and recorded rather
@@ -15300,6 +15677,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             _mark_execution_error(report, "write_failed")
         else:
+            if fields_unverified:
+                # The write was sent twice and the dispatch fields still did not
+                # read back as sent: reported as not verified, never as success.
+                _mark_execution_error(report, CONTROL_REFUSE_FIELDS_NOT_VERIFIED)
+                _LOGGER.warning(
+                    "A dispatch write did not read back in mode, power, cutoff and "
+                    "duration after one retry"
+                )
+                return
             if not landed:
                 # **Stage two was withheld, and which failure it was matters.**
                 #
@@ -15561,7 +15947,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Until beta.20 the command was always the reserve-guard one, so Stage B's
         # power reached no actuator and opening the barrier would have armed a
         # discharge while the economic plan asked to buy.
-        intent = charge_intent
         # **The reserve guard is suppressed while Stage B holds a run**, and this
         # is one of the two changes that make charge-only Live safe rather than
         # merely intended.
@@ -15580,8 +15965,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ownership_state in (OWNERSHIP_OWNED, OWNERSHIP_UNPROVEN)
             and self.store.execution_record is not None
         )
-        if intent is None and not stage_b_holds_the_run:
-            intent = translate(plan, now=now, horizon_minutes=CONTROL_HORIZON_MINUTES)
+        intent = self._resolve_intent(
+            charge_intent,
+            plan=plan,
+            now=now,
+            stage_b_holds_the_run=stage_b_holds_the_run,
+        )
         requested = build_command(intent) if intent is not None else None
 
         # One context, read once, describing the *requested* command. The export
@@ -15840,6 +16229,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         stage_one: tuple[Any, ...] = ()
         stage_two: tuple[Any, ...] = ()
         verify: str | None = None
+        verify_stage_two: str | None = None
         # Whether this refresh would physically begin a dispatch, read from the
         # branch that plans one rather than inferred from the step list afterwards.
         arming = False
@@ -15892,6 +16282,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             )
         elif sustaining:
+            verify_stage_two = EXECUTION_VERIFY_DISPATCH_FIELDS
             # **A running run is always sustained.** Whether the commanded power
             # moved is a different question from whether the run continues, and
             # conflating them is the beta.24 fault: a charge holding steady at
@@ -15903,8 +16294,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # the same deadband decision the sixty-second tick makes, from the
             # same pure function -- so the two writers cannot disagree about what
             # "moved" means.
-            stage_two = ()
-            if setpoint is not None and setpoint.update_needed:
+            #
+            # **Self-healing renewal (P-1033).** The mode and the power are
+            # volatile dispatch registers an external reset can change mid-run, so
+            # the renewal rewrites them as the start does: mode, power, cutoff,
+            # dead-man. One renewal per economic cadence, never a write storm.
+            stage_two = (dispatch_mode_step(DISPATCH_MODE_SOC_CONTROL),)
+            if setpoint is not None:
                 stage_two += plan_dispatch_power(setpoint.applied_kw)
             stage_two += plan_dispatch_cutoff(command.cutoff_soc_percent)
             # **The dead-man cadence, and only here.** A sixty-second correction
@@ -15951,6 +16347,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # -- and a sign that does not match the admitted intent falls through
             # to no writes at all rather than being corrected into one.
             arming = True
+            verify_stage_two = EXECUTION_VERIFY_DISPATCH_FIELDS
             stage_two = plan_dispatch_arm(
                 mode=DISPATCH_MODE_SOC_CONTROL,
                 power_kw=setpoint.applied_kw,
@@ -16186,9 +16583,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 else "marker_release"
                 if releasing
                 else "hold"
-                if holding
+                if holding and not self._measured_charging()
                 else "sustain"
-                if sustaining
+                if sustaining or holding
                 else "arm"
             ),
             # Published only on a refresh that is actually holding, so the field can
@@ -16381,6 +16778,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pending_stage_one = stage_one
         self._pending_stage_two = stage_two
         self._pending_verify = verify
+        self._pending_verify_stage_two = verify_stage_two
         self._pending_power_kw = None if command is None else command.power_kw
         self._pending_command = command
         self._pending_snapshot = snapshot
@@ -16610,7 +17008,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # The physical floor: with the emergency reserve on, the manual
                 # minimum no longer feeds it, and the inverter cutoff derives from it.
                 configured_min_soc_percent=physical_floor_percent(
-                    self.config.battery_min_soc_percent, entry_options(self)
+                    self.config.battery_min_soc_percent,
+                    entry_options(self),
+                    read_discharge_cutoff_percent(self.hass),
                 ),
                 today_forecast=load_forecast_from(baseline_today, tz_key=tz_key),
                 tomorrow_forecast=load_forecast_from(tomorrow, tz_key=tz_key),
@@ -16624,7 +17024,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 absorb_surplus=absorb_surplus,
                 discharge_floor_percent=effective_discharge_floor_percent(
                     physical_floor_percent(
-                        self.config.battery_min_soc_percent, entry_options(self)
+                        self.config.battery_min_soc_percent,
+                        entry_options(self),
+                        read_discharge_cutoff_percent(self.hass),
                     ),
                     self._reserve_percent_now(),
                     outage_confirmed=getattr(self, "_outage_confirmed", False),

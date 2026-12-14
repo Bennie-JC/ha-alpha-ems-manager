@@ -23,7 +23,6 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 )
 from custom_components.alpha_ems_manager.const import (
     ACTION_DISCHARGE,
-    CONF_EMERGENCY_HAS_BACKUP,
     CONF_EMERGENCY_RESERVE_ENABLED,
     CONF_EMERGENCY_TARGET_ANNOUNCED,
     CONF_EMERGENCY_TARGET_NORMAL,
@@ -61,7 +60,6 @@ NORMAL = 0.3
 MAX_AGE = timedelta(hours=6)
 ON = {
     CONF_EMERGENCY_RESERVE_ENABLED: True,
-    CONF_EMERGENCY_HAS_BACKUP: True,
     CONF_EMERGENCY_TARGET_NORMAL: NORMAL,
 }
 
@@ -186,7 +184,6 @@ def test_sizing_stays_between_the_physical_floor_and_max_soc(
         capacity_kwh=10.0,
         physical_floor_frac=physical,
         max_soc_frac=max_soc,
-        has_backup=True,
         backup_max_kw=None,
         critical_load_kw=None,
         discharge_efficiency=0.95,
@@ -466,7 +463,7 @@ async def test_outage_cutoff_written_to_the_device_is_the_physical_floor(
     manual_min_soc = 20.0
     _use(monkeypatch, _Source(_report(NOW, _warning(NOW))))
     coord = _coord(ON)
-    inputs = _inputs(min_soc=manual_min_soc)
+    inputs = _inputs(min_soc=rt.physical_floor_percent(manual_min_soc, ON))
     out = await rt.EmergencyReserveRuntime().async_prepare(coord, ON, NOW, inputs)
     decision = coord.emergency_reserve
     assert decision.risk.level is RiskLevel.STORM
@@ -541,7 +538,7 @@ async def test_feature_off_plan_is_identical_to_the_baseline(monkeypatch):
     monkeypatch.setattr(rt, "build_sources", lambda *a: called.append(a) or ())
     inputs = _inputs(min_soc=20.0)
     baseline = dataclasses.replace(inputs.problem)
-    options = {CONF_EMERGENCY_RESERVE_ENABLED: False, CONF_EMERGENCY_HAS_BACKUP: True}
+    options = {CONF_EMERGENCY_RESERVE_ENABLED: False}
     coord = _coord(options)
     out = await rt.EmergencyReserveRuntime().async_prepare(coord, options, NOW, inputs)
     # Identical to the baseline apart from exactly the min-SoC recovery fields.
@@ -560,7 +557,9 @@ async def test_feature_off_plan_is_identical_to_the_baseline(monkeypatch):
     assert out.problem.emergency_floor_frac is None
     assert coord.emergency_reserve is None
     assert called == []
-    assert rt.physical_floor_percent(20.0, options) == 20.0
+    assert rt.physical_floor_percent(20.0, options) == (
+        4.0 if options.get(CONF_EMERGENCY_RESERVE_ENABLED) else 20.0
+    )
     if build_and_solve is not None:
         sol = build_and_solve(out.problem)
         ref = build_and_solve(baseline)
@@ -582,7 +581,7 @@ async def test_feature_off_min_soc_recovery_budget_under_the_tariff_block(
         grid_charge_write_path=True,
     )
     inputs = dataclasses.replace(inputs, problem=blocked, fallback_problem=None)
-    options = {CONF_EMERGENCY_RESERVE_ENABLED: False, CONF_EMERGENCY_HAS_BACKUP: True}
+    options = {CONF_EMERGENCY_RESERVE_ENABLED: False}
     coord = _coord(options)
     out = await rt.EmergencyReserveRuntime().async_prepare(coord, options, NOW, inputs)
 
@@ -603,3 +602,11 @@ async def test_feature_off_min_soc_recovery_budget_under_the_tariff_block(
     assert p.recovery_grid_charge_kwh > 0
     assert p.recovery_grid_charge_kwh == pytest.approx(expected)
     assert p.recovery_grid_charge_kwh <= shortfall + 1e-9
+
+
+@pytest.mark.parametrize("temps", [None, [], ()])
+def test_a_missing_temperature_forecast_never_raises_and_says_why(temps):
+    now = datetime(2027, 1, 5, 12, 0, tzinfo=UTC)
+    result = assess_risk(now, [], temps, None)
+    assert result.reason_code == "no_temperature_forecast"
+    assert result.level.name == "NORMAL"

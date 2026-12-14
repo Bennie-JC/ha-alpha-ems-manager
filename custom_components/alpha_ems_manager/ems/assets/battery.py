@@ -53,9 +53,12 @@ def _finite(name: str, value: float) -> None:
 
 @dataclass(frozen=True)
 class BatterySpec:
-    """Battery description. Defaults are a generic, assumed example."""
+    """Battery description. The capacity has no default: it is always resolved.
 
-    capacity_kwh: float = 10.0
+    The other defaults are a generic, assumed example.
+    """
+
+    capacity_kwh: float
     min_soc_frac: float = 0.1
     max_soc_frac: float = 0.95
     max_charge_kw: float = 5.0

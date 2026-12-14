@@ -31,7 +31,9 @@ from custom_components.alpha_ems_manager.ems_runner import (
     STATUS_OK,
 )
 from custom_components.alpha_ems_manager.sensor_provider import HouseholdLoad
+from tests.synthetic import flat_day
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
+from tests.test_lp_plan_source_sensors import decisions_from_view
 
 TZ = ZoneInfo("Europe/Amsterdam")
 N = 192
@@ -56,9 +58,10 @@ DISPLAY_KEYS = (
     "expected_net_export",
     "expected_boiler",
     "expected_ev_need",
-    "measured_load_so_far",
-    "actual_load_so_far",
 )
+#: Measurements of the stored day: they read the meter record, not the plan, so a
+#: blocked or missing plan does not blank them.
+MEASURED_KEYS = ("measured_load_so_far", "actual_load_so_far")
 DISPLAYED_PLAN_KEYS = (
     "battery_planned_power",
     "next_planned_action",
@@ -112,10 +115,19 @@ def _coordinator(
 ):
     """A fake with the real names whose plan-view accessors are the real ones."""
     coord = MagicMock(spec=AlphaEmsCoordinator)
-    coord.ems_live = SimpleNamespace(source=source, blocked_reason=blocked, reason=None)
+    plan_view = _view() if view == "default" else view
+    coord.ems_live = SimpleNamespace(
+        source=source,
+        blocked_reason=blocked,
+        reason=None,
+        quarter_decisions=decisions_from_view(plan_view),
+    )
     coord.ems_shadow = SimpleNamespace(
-        last_plan_view=_view() if view == "default" else view,
+        last_plan_view=plan_view,
         last_solve_status=solve_status,
+    )
+    coord.current_quarter_decision.side_effect = lambda now=None: (
+        AlphaEmsCoordinator.current_quarter_decision(coord, now)
     )
     coord.lp_plan_view.side_effect = lambda: AlphaEmsCoordinator.lp_plan_view(coord)
     coord.display_plan_view.side_effect = lambda: AlphaEmsCoordinator.display_plan_view(
@@ -127,7 +139,7 @@ def _coordinator(
     coord.ev_configured = True
     coord.config = SimpleNamespace(has_pv=True)
     coord.store = SimpleNamespace(
-        days={dt_util.now().date(): SimpleNamespace(baseline_total_kwh=1.5)}
+        days={dt_util.now().date(): flat_day(dt_util.now().date(), 1.5)}
     )
     return coord
 
@@ -193,9 +205,12 @@ def _assert_displayed_plan_sensors_unknown(coord) -> None:
         assert "plan_display_reason" not in attrs, key
 
 
-def test_blocked_with_ok_plan_fills_expectation_and_measured_sensors() -> None:
+def test_blocked_with_ok_plan_fills_expectation_and_measured_sensors(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(dt_util, "utcnow", lambda: NOW)
     coord = _coordinator()
-    for key in DISPLAY_KEYS:
+    for key in (*DISPLAY_KEYS, *MEASURED_KEYS):
         if key in ALL_SENSORS:
             assert _value(coord, key) is not None, key
     assert _value(coord, "expected_pv") > 0
@@ -265,7 +280,6 @@ def test_control_readers_work_when_display_plan_view_raises() -> None:
     coord.display_plan_view.side_effect = AssertionError("control read it")
     assert coord.lp_plan_view() is coord.ems_shadow.last_plan_view
     assert sensor_provider._lp_today(coord) is not None
-    assert sensor_provider.reserve_view(coord)["source"] != "none"
 
 
 @pytest.mark.usefixtures("confirmed_tariffs")

@@ -297,6 +297,8 @@ async def test_battery_efficiency_block(
         "effective_pct",
         "gap_pct",
         "learned_raw",
+        "learned_rejected",
+        "rejected_reason",
         "resolved",
     }
     assert block["resolved"] == {
@@ -306,6 +308,8 @@ async def test_battery_efficiency_block(
     }
     assert block["learned_pct"] is None
     assert block["learned_raw"] is None
+    assert block["learned_rejected"] is None
+    assert block["rejected_reason"] is None
     assert block["gap_pct"] is None
     assert block["effective_pct"] == block["configured_pct"]
 
@@ -482,17 +486,34 @@ def test_purchase_class_counts_and_reserve_source_are_published() -> None:
     assert block["purchase_class_counts"] is None
     assert block["reserve_source"] is None
     selector = LiveSelector()
-    selector.purchase_class_counts["reserve_recovery"] = 2
+    selector.purchase_class_counts["reserve_recovery"] = 2  # stored old name
     runner.non_steerable_source = selector
     runner._emergency.reserve_source = "fallback"
     block = runner.diagnostics()
     assert block["purchase_class_counts"] == {
         "financial": 0,
-        "reserve_recovery": 2,
-        "precautionary_blocked": 0,
+        "reserve_recovery_buy": 2,
+        "precautionary_buy_blocked": 0,
     }
     assert block["reserve_source"] == "fallback"
     assert not list(_strings(block["purchase_class_counts"]))
+
+
+def test_stored_old_reason_names_are_rendered_under_the_canonical_name() -> None:
+    runner = _ran_runner(1)
+    selector = LiveSelector()
+    selector.purchase_class_counts = {
+        "financial": 1,
+        "reserve_recovery": 2,
+        "precautionary_blocked": 3,
+        "reserve_recovery_buy": 1,
+    }
+    runner.non_steerable_source = selector
+    assert runner.diagnostics()["purchase_class_counts"] == {
+        "financial": 1,
+        "reserve_recovery_buy": 3,
+        "precautionary_buy_blocked": 3,
+    }
 
 
 def test_reserve_recovery_block_is_none_before_a_run_and_numbers_after() -> None:
@@ -516,6 +537,27 @@ def test_reserve_recovery_block_is_none_before_a_run_and_numbers_after() -> None
         "blocked_steps",
     }
     assert not list(_strings(block))
+    runner.recovery_plan = {
+        "recovery_steps": 3,
+        "current_reason_key": "reserve_recovery_buy",
+        "remaining_budget_kwh": 0.5,
+    }
+    block = runner.diagnostics()["reserve_recovery"]
+    assert set(block) == {
+        "active",
+        "charge_only",
+        "budget_kwh",
+        "measured_soc_kwh",
+        "floor_kwh",
+        "blocked_steps",
+        "recovery_steps",
+        "current_reason_key",
+        "remaining_budget_kwh",
+    }
+    assert isinstance(block["recovery_steps"], int)
+    assert list(_strings(block)) == ["reserve_recovery_buy"]
+    runner.recovery_plan = None
+    assert len(runner.diagnostics()["reserve_recovery"]) == 6
 
 
 async def test_reserve_recovery_is_active_for_an_unblocked_low_start() -> None:
@@ -539,3 +581,39 @@ async def test_reserve_recovery_is_active_for_an_unblocked_low_start() -> None:
         "floor_kwh",
         "blocked_steps",
     }
+
+
+async def test_battery_capacity_block_shows_source_and_reason(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Capacity provenance reaches diagnostics: configured, learned, unconfirmed."""
+    from types import SimpleNamespace
+
+    coordinator = setup_integration.runtime_data
+    coordinator.installation_profile = None
+
+    coordinator.config = dataclasses.replace(
+        coordinator.config, battery_capacity_kwh=None
+    )
+    coordinator.learned_battery = None
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "battery_capacity"
+    ]
+    assert block["value_kwh"] is None and block["source"] == "unconfirmed"
+    assert block["confidence"] is None and block["reason"]
+
+    coordinator.learned_battery = SimpleNamespace(capacity_kwh=7.5)
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "battery_capacity"
+    ]
+    assert (block["value_kwh"], block["source"]) == (7.5, "learned")
+    assert block["confidence"] == "likely" and block["reason"] is None
+
+    coordinator.config = dataclasses.replace(
+        coordinator.config, battery_capacity_kwh=12.0
+    )
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "battery_capacity"
+    ]
+    assert (block["value_kwh"], block["source"]) == (12.0, "configured")
+    assert block["confidence"] == "certain"

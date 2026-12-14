@@ -13,7 +13,6 @@ from custom_components.alpha_ems_manager import ems_bridge as b
 from custom_components.alpha_ems_manager.const import (
     CONF_EMERGENCY_CALENDAR_ENTITY,
     CONF_EMERGENCY_DSO,
-    CONF_EMERGENCY_HAS_BACKUP,
     CONF_EMERGENCY_LATITUDE,
     CONF_EMERGENCY_LONGITUDE,
     CONF_EMERGENCY_POSTCODE,
@@ -29,16 +28,20 @@ from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
     SourceStatus,
 )
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
+from custom_components.alpha_ems_manager.ems.forecast.weather import WeatherPoint
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
 from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
+from custom_components.alpha_ems_manager.ems_runtime.weather_refresh import WeatherState
+from custom_components.alpha_ems_manager.weather_source import WeatherFetch
 
 T0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
 NOW = T0 + timedelta(hours=10, minutes=7)
 ON = {
     CONF_EMERGENCY_RESERVE_ENABLED: True,
-    CONF_EMERGENCY_HAS_BACKUP: True,
     CONF_EMERGENCY_TARGET_NORMAL: 0.3,
 }
+
+STALE = {"emergency_backup_max_kw": 1.0}
 
 
 def _fc(v: float) -> ForecastSeries:
@@ -125,11 +128,12 @@ def test_physical_floor_follows_the_manual_value_only_when_off():
     assert (
         rt.physical_floor_percent(20.0, {CONF_EMERGENCY_RESERVE_ENABLED: False}) == 20.0
     )
-    assert rt.physical_floor_percent(20.0, ON) == 20.0
+    assert rt.physical_floor_percent(20.0, ON) == 4.0
 
 
 def test_physical_floor_with_reserve_on_keeps_the_protection_floor():
-    assert rt.physical_floor_percent(20.0, ON) == 20.0
+    assert rt.physical_floor_percent(20.0, ON) == 4.0
+    assert rt.physical_floor_percent(90.0, ON, 30.0) == 4.0
     assert rt.physical_floor_percent(0.0, ON) == 4.0
     assert rt.physical_floor_percent(2.0, ON) == 4.0
 
@@ -319,13 +323,12 @@ async def test_a_sizing_error_is_contained(monkeypatch):
 
     monkeypatch.setattr(rt, "size_reserve", boom)
     inputs = _inputs()
-    options = {**ON, CONF_EMERGENCY_HAS_BACKUP: False}
+    options = {**ON, **STALE}
     out = await rt.EmergencyReserveRuntime().async_prepare(
         _coord(options), options, NOW, inputs
     )
-    # No reserve floor is imposed; only the min-SoC recovery value is set.
-    assert out.problem.emergency_floor_frac is None
-    assert out.problem.recovery_floor_frac is not None
+    # The degraded path runs whenever the reserve is on, whatever the old keys.
+    assert out.problem.emergency_floor_frac == (0.3,) * out.problem.steps
 
 
 def test_build_sources_without_a_session_only_has_the_calendar():
@@ -530,9 +533,11 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
     section = rt.emergency_reserve_diagnostics(coord.emergency_reserve, NOW)
     assert set(section) == {
         "enabled",
-        "has_backup",
         "level",
         "reason",
+        "next_change_status",
+        "next_change_status_reason",
+        "next_change_horizon_end",
         "percent",
         "kwh",
         "backup_hours",
@@ -543,11 +548,20 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
         "reserve_source",
         "protection_floor_percent",
         "write_floor_percent",
+        "floor_source",
+        "floor_confirmed",
     }
     assert section["reserve_source"] is None
     assert section["level"] == "announced"
     assert section["sources"] == [{"source": "fake", "status": "ok", "age_min": 0.0}]
-    assert rt.emergency_reserve_diagnostics(None) == {"enabled": False}
+    assert section["next_change_status"] in {"scheduled", "no_change_planned"}
+    assert section["next_change_horizon_end"] is not None
+    assert rt.emergency_reserve_diagnostics(None) == {
+        "enabled": False,
+        "next_change_status": "reserve_unavailable",
+        "next_change_status_reason": "reserve_disabled",
+        "next_change_horizon_end": None,
+    }
     floors = rt.emergency_reserve_diagnostics(
         coord.emergency_reserve,
         NOW,
@@ -700,7 +714,7 @@ async def _good_then_failure(monkeypatch, options=ON, later=timedelta(minutes=15
     good = await runtime.async_prepare(_coord(options), options, NOW, _inputs())
     assert runtime.reserve_source == "fresh"
     floors = good.problem.emergency_floor_frac
-    assert options[CONF_EMERGENCY_HAS_BACKUP] is False or max(floors) > 0.3
+    assert max(floors) > 0.3
     _break_sizing(monkeypatch)
     inputs = _inputs()
     out = await runtime.async_prepare(_coord(options), options, NOW + later, inputs)
@@ -732,12 +746,12 @@ async def test_failure_on_a_first_cycle_uses_the_fallback_clamped(monkeypatch):
     assert out.problem.emergency_floor_frac == (0.2,) * out.problem.steps
 
 
-async def test_failure_without_a_backup_imposes_no_floors(monkeypatch):
-    options = {**ON, CONF_EMERGENCY_HAS_BACKUP: False}
-    runtime, _, out, _ = await _good_then_failure(monkeypatch, options)
-    assert out.problem.emergency_floor_frac is None
-    assert out.problem.recovery_floor_frac is not None
-    assert runtime.reserve_source is None
+async def test_failure_ignores_the_retired_backup_options(monkeypatch):
+    options = {**ON, **STALE}
+    runtime, _, out, inputs = await _good_then_failure(monkeypatch, options)
+    assert out is not inputs
+    assert runtime.reserve_source == "last_good"
+    assert out.problem.emergency_floor_frac is not None
 
 
 async def test_feature_off_clears_the_last_good_value(monkeypatch):
@@ -776,3 +790,188 @@ async def test_reserve_off_leaves_the_lp_result_unchanged():
     )
     assert out.problem == expected
     assert out.problem.recovery_grid_charge_kwh > 0
+
+
+# --- the inverter's own discharge cutoff as the physical floor input ---------
+
+_RAISED = {**ON, CONF_EMERGENCY_TARGET_NORMAL: 0.5}  # on, reserve above the floor
+_STATES = {"off": {}, "on_not_raised": ON, "on_raised": _RAISED}
+
+
+@pytest.mark.parametrize("state", sorted(_STATES))
+@pytest.mark.parametrize(
+    ("configured", "device", "expected", "source", "confirmed"),
+    [
+        (20.0, 30.0, 30.0, "inverter_register", True),  # device above minimum
+        (20.0, 10.0, 20.0, "inverter_register", True),  # minimum stays active
+        (2.0, 0.0, 4.0, "inverter_register", True),  # absolute minimum
+        (10.0, 10.0, 10.0, "inverter_register", True),
+        (20.0, None, 20.0, "default", False),  # missing register
+    ],
+)
+def test_physical_floor_is_max_of_minimum_and_device_limit(
+    state, configured, device, expected, source, confirmed
+):
+    if state != "off":
+        # Reserve ON: protection floor only; minimum and device limit ignored.
+        expected, source, confirmed = 4.0, "default", False
+    floor = rt.physical_floor(configured, _STATES[state], device)
+    assert (floor.percent, floor.source, floor.confirmed) == (
+        expected,
+        source,
+        confirmed,
+    )
+    assert rt.physical_floor_percent(configured, _STATES[state], device) == expected
+
+
+def test_missing_register_keeps_the_previous_floor_per_state():
+    assert rt.physical_floor(2.0, {}, None).percent == 2.0
+    assert rt.physical_floor(2.0, ON, None).percent == 4.0
+    assert rt.physical_floor(20.0, ON, None).percent == 4.0
+
+
+@pytest.mark.parametrize(
+    ("enabled", "source"),
+    [(False, None), (True, _Source(None)), (True, _Source(_planned()))],
+    ids=["off", "on-not-raised", "on-raised"],
+)
+async def test_retired_backup_options_are_ignored_by_the_reserve(
+    monkeypatch, enabled, source
+):
+    # Stale old keys (no backup, a 1 kW cap) must not change the sizing.
+    monkeypatch.setattr(rt, "build_sources", lambda hass, options, session: (source,))
+    options = {**ON, **STALE, CONF_EMERGENCY_RESERVE_ENABLED: enabled}
+    coord = _coord(options)
+    out = await rt.EmergencyReserveRuntime().async_prepare(
+        coord, options, NOW, _inputs(min_soc=20.0)
+    )
+    floors = out.problem.emergency_floor_frac
+    if not enabled:
+        assert floors is None
+        assert coord.emergency_reserve is None
+        return
+    assert max(floors) >= 0.3  # normal target; the higher floor wins when raised
+    if source.report is not None:
+        assert max(floors) > 0.3  # backup-sized, not capped at 1 kW
+    assert out.problem.battery.min_soc_frac == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize("state", ["off", "on_not_raised", "on_raised"])
+@pytest.mark.parametrize("critical", [2.0, None])
+async def test_outage_layer_releases_the_reserve_to_the_physical_floor(
+    monkeypatch, state, critical
+):
+    sources = (_Source(_planned()),) if state == "on_raised" else ()
+    _use(monkeypatch, *sources)
+    options = {} if state == "off" else dict(ON)
+    if state == "on_not_raised":
+        options[CONF_EMERGENCY_TARGET_NORMAL] = 0.0
+    if critical is not None:
+        options["emergency_critical_load_kw"] = critical
+    inputs = _inputs(min_soc=10.0, soc_kwh=5.0)
+    coord = _coord(options)
+    out = await rt.EmergencyReserveRuntime().async_prepare(coord, options, NOW, inputs)
+    decision = coord.emergency_reserve
+    if state == "off":
+        assert decision is None
+        return
+    floors = out.problem.emergency_floor_frac
+    raised = floors is not None and max(floors) > 0.1 + 1e-9
+    assert raised is (state == "on_raised")
+    if critical is None:
+        assert decision.outage_available_kwh is None
+        assert decision.outage_hours is None
+        return
+    eta = out.problem.battery.bands[0].eta_discharge
+    # Only the protection floor (4 %) counts, never the economic floor.
+    expected = (0.5 - 0.04) * 10.0 * eta
+    assert decision.outage_available_kwh == pytest.approx(expected, abs=1e-3)
+    assert decision.outage_hours == pytest.approx(expected / critical, abs=0.06)
+
+
+def _weather(temp: float, *, slot: str = "primary", start=NOW):
+    points = tuple(
+        WeatherPoint(
+            time=start + timedelta(hours=h),
+            temperature_c=temp,
+            temperature_low_c=None,
+            humidity_pct=None,
+            cloud_pct=None,
+            precip_mm=None,
+        )
+        for h in range(24)
+    )
+    fetch = WeatherFetch("weather.x", "hourly", NOW, points, None)
+    return WeatherState(**{slot: fetch})
+
+
+@pytest.fixture
+def cold_forecast():
+    return _weather(2.0)
+
+
+@pytest.fixture
+def mild_forecast():
+    return _weather(12.0)
+
+
+async def _decision(monkeypatch, options, weather, *sources):
+    _use(monkeypatch, *sources)
+    coord = _coord(options)
+    coord.weather = weather
+    out = await rt.EmergencyReserveRuntime().async_prepare(
+        coord, options, NOW, _inputs()
+    )
+    return coord.emergency_reserve, out
+
+
+@pytest.mark.parametrize("state", ["off", "on", "on_raised"])
+async def test_cold_forecast_makes_the_runtime_assessment_winter(
+    monkeypatch, cold_forecast, state
+):
+    options = {**ON, CONF_EMERGENCY_RESERVE_ENABLED: state != "off"}
+    sources = (_Source(_planned()),) if state == "on_raised" else ()
+    decision, _ = await _decision(monkeypatch, options, cold_forecast, *sources)
+    if state == "off":
+        assert decision is None
+    elif state == "on":
+        assert decision.risk.level is RiskLevel.WINTER
+        assert decision.risk.reason_code == "winter"
+        assert decision.current_reserve_frac > 0.3  # above the normal target
+    else:
+        assert decision.risk.level is RiskLevel.ANNOUNCED
+
+
+@pytest.mark.parametrize("state", ["off", "on", "on_raised"])
+async def test_mild_forecast_keeps_the_runtime_assessment_normal(
+    monkeypatch, mild_forecast, state
+):
+    options = {**ON, CONF_EMERGENCY_RESERVE_ENABLED: state != "off"}
+    sources = (_Source(_planned()),) if state == "on_raised" else ()
+    decision, _ = await _decision(monkeypatch, options, mild_forecast, *sources)
+    if state == "off":
+        assert decision is None
+    elif state == "on":
+        assert decision.risk.level is RiskLevel.NORMAL
+        assert decision.risk.reason_code == "normal"
+    else:
+        assert decision.risk.level is RiskLevel.ANNOUNCED
+
+
+async def test_secondary_forecast_is_used_when_the_primary_is_missing(
+    monkeypatch,
+):
+    weather = _weather(2.0, slot="secondary")
+    decision, _ = await _decision(monkeypatch, ON, weather)
+    assert decision.risk.level is RiskLevel.WINTER
+
+
+@pytest.mark.parametrize(
+    "weather", [None, WeatherState(), _weather(2.0, start=NOW - timedelta(days=3))]
+)
+async def test_no_usable_forecast_keeps_normal_with_a_visible_reason(
+    monkeypatch, weather
+):
+    decision, _ = await _decision(monkeypatch, ON, weather)
+    assert decision.risk.level is RiskLevel.NORMAL
+    assert decision.risk.reason_code == "no_temperature_forecast"

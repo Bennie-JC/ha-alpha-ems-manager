@@ -13,7 +13,6 @@ BASE = {
     "physical_floor_frac": 0.1,
     "backup_load_kw": 1.0,
     "discharge_efficiency": 0.9,
-    "has_backup": True,
     "backup_max_kw": None,
 }
 
@@ -24,10 +23,6 @@ def _hours(**kw):
 
 def test_basic_hours():
     assert _hours() == 4.5
-
-
-def test_none_without_backup():
-    assert _hours(has_backup=False) is None
 
 
 def test_none_for_unknown_or_zero_load():
@@ -58,3 +53,8 @@ def test_expected_load_mean_over_24h():
 def test_expected_load_unknown():
     assert expected_backup_load_kw([], 15, None) is None
     assert expected_backup_load_kw(None, 15, 0.0) is None
+
+
+def test_hours_use_discharge_efficiency():
+    assert _hours(discharge_efficiency=1.0) == 5.0
+    assert _hours(discharge_efficiency=0.5) == 2.5

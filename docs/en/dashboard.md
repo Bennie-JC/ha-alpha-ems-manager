@@ -43,7 +43,21 @@ entities:
   - entity: switch.<device>_ev_charge_now
 ```
 
-## Net return
+## Reserve floor and decision reason
+
+The "Reserve and outages" view starts with the reserve floor and the rule that set it (the reserve level and level source of the decision explanation), followed by the emergency reserve sensors. The "Current decision" card on the plan view ends with the decision reason. When the decision has not reported a value, the card shows an explanatory text instead of an unknown state. The "Emergency reserve status" card also shows the dispatch mode the inverter reports and the time of the next floor hold renewal (the hold is renewed every 10 minutes while the EMS is not steering). Both come from attributes of the emergency reserve reason sensor (`dispatch_mode`, `floor_hold_next_renewal`; also `floor_hold_percent` and `floor_hold_written_at`) and are read-only. Without a floor hold the card says so instead of showing an unknown value.
+
+## Devices by area
+
+The "Devices by area" view lists the devices of your energy dashboard, one section per area (sorted by name, devices without an area last under "No area"). Each device has its own card with the device name, its function (for example washing machine or boiler) and its entities. The entities are the ones Alpha EMS confirmed in the entity registry; none is guessed from a name. When Alpha EMS is not sure what a device is, the card shows the device name with the note "Function unknown or uncertain". Choose its role in the repair issue *Device … needs a role* (*Settings → System → Repairs*); your choice is kept, and the view follows after the next dashboard update. Without devices the view is not created. The sample YAML below uses generic names such as "Washing machine" and "Living room".
+
+## Recovery mode, level and source
+
+The "Reserve and outages" view also has a "Recovery and reserve" card with the recovery mode, the reserve level and the level source of the decision explanation, and one line that tells the state of the emergency reserve: off (no reserve is held back), on but not raised (armed, level `normal` or `winter`), or raised (the level shown is the higher reserve floor and the source names the reserve).
+
+## Net return, savings and payback
+
+The financial view shows, next to the net return cards, a card with the net return after wear and the savings versus no battery and versus self-consumption. The "Payback" card lists the payback in years in total and per device that has an investment amount. Only the battery has a measured return, so a payback that cannot be computed (for example `no_realised_benefit` or `no_investment_configured`) shows the reason text from the `unavailable_reason_text` attribute of the sensor, never a bare unknown.
 
 ```yaml
 type: horizontal-stack
@@ -143,6 +157,16 @@ never be edited by hand. Change the generator, then run `python scripts/export_d
 to rewrite the file (`--check` only reports whether it is up to date). A test fails when the
 committed file differs from the generator output.
 
+## Apply the dashboard after install and restart
+
+Every release carries the dashboard as two assets: `alpha-ems.yaml` and `alpha-ems.json`
+(the same dashboard as JSON). They hold only views, cards and entity ids, no states and no
+personal data. Right after you install a release and restart Home Assistant, apply the
+dashboard: paste the YAML in the dashboard raw configuration editor, or let your own script
+load the JSON. The restart-cycle run (`python -m scripts.restart_cycle.run`) writes the same
+JSON next to its result file and its `dashboard_export` check fails when the YAML is out of
+date. `python scripts/export_dashboard.py --json <path>` writes the JSON by hand.
+
 ## Release check
 
 Before a release, check the managed dashboard against a real Home Assistant:
@@ -153,6 +177,12 @@ Before a release, check the managed dashboard against a real Home Assistant:
 - `python scripts/dashboard_registry_check.py --export <export.json> --dashboard <dashboard>`
   compares the dashboard with a registry and state export. It reports every dashboard
   entity that is missing or unavailable, and it never writes.
+- `python scripts/verify_dashboard_entities.py <states.json> --prefix <prefix>` is the
+  post-install and post-restart check: every dashboard entity must exist and must not be
+  `unknown` or `unavailable` unless it carries a listed `unavailable_reason`. Use
+  `--prefix` when the entity ids do not start with `alpha_ems_`. The restart-cycle harness
+  (`python -m scripts.restart_cycle.run`) runs the same check after each restart and
+  records only the class counts in its result JSON, never an entity id or a state.
 
 The export for the second tool comes from a real installation and is private: keep it
 outside the repository and never commit it.

@@ -12,59 +12,74 @@ import re
 from typing import Any
 
 from ..confidence import Confidence, Discovered, Source, combine, discovered
-from ..profile import GridMeterInfo, HouseLoadInfo, PvForecastInfo, PvInfo
+from ..grouping import add_pseudo_devices, is_pseudo_id
+from ..profile import (
+    GridMeterInfo,
+    HouseLoadInfo,
+    PvBalanceReady,
+    PvForecastInfo,
+    PvInfo,
+)
+from ..scoring import Candidate, Evidence, best_candidate
 from ..snapshot import DeviceSnap, EntitySnap, RegistrySnapshot
+from ..vocab import (
+    DAILY as _DAILY,
+)
+from ..vocab import (
+    ENERGY_UNITS as _ENERGY_UNITS,
+)
+from ..vocab import (
+    EXPORT as _EXPORT,
+)
+from ..vocab import (
+    FORECAST as _FORECAST,
+)
+from ..vocab import (
+    FORECAST_ATTRS as _FORECAST_ATTRS,
+)
+from ..vocab import (
+    GRID as _GRID,
+)
+from ..vocab import (
+    IMPORT as _IMPORT,
+)
+from ..vocab import (
+    INVERTER as _INVERTER,
+)
+from ..vocab import (
+    LOAD as _LOAD,
+)
+from ..vocab import (
+    METER as _METER,
+)
+from ..vocab import (
+    OTHER_ASSET as _OTHER_ASSET,
+)
+from ..vocab import (
+    PHASE as _PHASE,
+)
+from ..vocab import (
+    POWER_UNITS as _POWER_UNITS,
+)
+from ..vocab import (
+    PV as _PV,
+)
+from ..vocab import (
+    tokenize,
+)
 
 SOURCE_KIND = "classifier.grid_pv"
 
-_POWER_UNITS = frozenset({"w", "kw", "mw"})
-_ENERGY_UNITS = frozenset({"wh", "kwh", "mwh"})
-_GRID = frozenset({"grid", "mains", "utility"})
-_IMPORT = frozenset({"import", "imported", "consumed", "purchase", "purchased"})
-_EXPORT = frozenset(
-    {"export", "exported", "feedin", "feed", "returned", "injection", "sold"}
-)
-_PV = frozenset({"pv", "solar", "photovoltaic", "panel", "panels"})
-_FORECAST = frozenset({"forecast", "estimate", "estimated", "predicted", "prediction"})
-_LOAD = frozenset({"house", "home", "household", "load", "consumption"})
-_INVERTER = frozenset({"inverter"})
-# Name tokens that signal a counter that resets every day.
-_DAILY = frozenset({"daily", "today", "day"})
-# A dedicated grid meter (P1 / smart meter) beats grid power read from an inverter.
-_METER = frozenset({"meter", "p1", "dsmr", "smartmeter", "slimme", "kwhmeter"})
 # PV string tokens of hybrid inverters, e.g. "pv1" or "mppt2".
 _PV_STRING = re.compile(r"^(pv|mppt)\d+$")
-# Tokens of power sensors that belong to some other asset or are net values.
-_OTHER_ASSET = frozenset(
-    {
-        "battery",
-        "charger",
-        "laadpaal",
-        "laadstation",
-        "laadpunt",
-        "ev",
-        "boiler",
-        "heater",
-        "heat",
-        "pump",
-        "climate",
-        "ac",
-        "ups",
-        "net",
-        "netto",
-    }
-)
-_FORECAST_ATTRS = frozenset(
-    {"wh_period", "wh_hours", "forecast", "forecasts", "watts", "detailedforecast"}
-)
+# Per-phase sensors: "l1", "phase 2", "fase 3".
+_PHASE_TOKEN = re.compile(r"^(l|ph|phase|fase)[123]$")
+_DEVICELESS = "deviceless"
+_DIRECTIONS = ("signed", "import", "export")
 
 
 def _tokens(*texts: str | None) -> frozenset[str]:
-    out: set[str] = set()
-    for text in texts:
-        if text:
-            out.update(t for t in re.split(r"[^a-z0-9]+", text.lower()) if t)
-    return frozenset(out)
+    return tokenize(*texts)
 
 
 def _is_pv_token_set(toks: frozenset[str]) -> bool:
@@ -122,6 +137,10 @@ class _View:
         for e in self.entities:
             if e.device_id:
                 self.by_device.setdefault(e.device_id, []).append(e)
+        self.pseudo_devices = add_pseudo_devices(self.by_device, self.entities)
+        self.pseudo_members = {
+            i for g in self.pseudo_devices.values() for i in g.entity_ids
+        }
 
     def device_tokens(self, device_id: str | None) -> frozenset[str]:
         d: DeviceSnap | None = self.devices.get(device_id or "")
@@ -139,19 +158,27 @@ def _found(value: str, conf: Confidence, src: Source, *, confirm: bool = False):
     return discovered(value, conf, src, needs_confirmation=confirm)
 
 
+def _counters(
+    view: _View, device_id: str | None, own: frozenset[str], other: frozenset[str]
+) -> list[EntitySnap]:
+    """Counters of ``device_id`` whose name has ``own`` but not ``other`` tokens."""
+    if not device_id:
+        return []
+    return [
+        e
+        for e in view.by_device.get(device_id, [])
+        if _is_counter(e)
+        and not _is_phase(_entity_tokens(e))
+        and _entity_tokens(e) & own
+        and not _entity_tokens(e) & other
+    ]
+
+
 def _export_counter(
     view: _View, device_id: str | None, conf: Confidence
 ) -> Discovered[str] | None:
     """The one export counter on the grid device, else None (never guessed)."""
-    if not device_id:
-        return None
-    cands = [
-        e
-        for e in view.by_device.get(device_id, [])
-        if _is_counter(e)
-        and _entity_tokens(e) & _EXPORT
-        and not _entity_tokens(e) & _IMPORT
-    ]
+    cands = _counters(view, device_id, _EXPORT, _IMPORT)
     if len(cands) != 1:
         return None
     e = cands[0]
@@ -186,36 +213,113 @@ def _daily_energy(
     return _found(e.entity_id, combine(conf, Confidence.LIKELY), _src(e))
 
 
+# Evidence weights of the grid meter candidates (PROVISIONAL, see scoring.py).
+_W_NAME = 0.55  # a grid / meter word in the entity or device name
+_W_PAIRED = 0.55  # an import and an export energy counter side by side
+_W_SPLIT = 0.55  # separate import and export power sensors
+_W_METER_DEVICE = 0.20  # the device itself is a (non-inverter) meter
+# A pseudo-device is circumstantial grouping only: it adds no weight and caps
+# the result at ``uncertain`` (see ``_grid``).
+
+
+def _is_phase(toks: frozenset[str]) -> bool:
+    return bool(toks & _PHASE) or any(_PHASE_TOKEN.match(t) for t in toks)
+
+
+def _direction(e: EntitySnap) -> str:
+    toks = _entity_tokens(e)
+    imp, exp = bool(toks & _IMPORT), bool(toks & _EXPORT)
+    if imp and not exp:
+        return "import"
+    if exp and not imp:
+        return "export"
+    return "signed"
+
+
+def _grid_candidate(view: _View, device_id: str, ents: list[EntitySnap]):
+    """Evidence and the chosen sensors of one device or pseudo-device, or None."""
+    dev_toks = view.device_tokens(device_id)
+    inverter = bool(dev_toks & _INVERTER)
+    weak = is_pseudo_id(device_id)
+    power: list[EntitySnap] = []
+    for e in ents:
+        if not _is_power(e) or view.is_forecast(e):
+            continue
+        toks = _entity_tokens(e) | (frozenset() if inverter else dev_toks)
+        if _is_pv_token_set(toks) or toks & (_OTHER_ASSET - {"net", "netto"}):
+            continue
+        power.append(e)
+    phases = [e for e in power if _is_phase(_entity_tokens(e))]
+    totals = [e for e in power if e not in phases]
+    # Entities that carry a grid or meter word come first.
+    totals.sort(key=lambda e: not _entity_tokens(e) & (_GRID | _METER))
+    by_dir = {k: [e for e in totals if _direction(e) == k] for k in _DIRECTIONS}
+    imp_c = _counters(view, device_id, _IMPORT, _EXPORT)
+    exp_c = _counters(view, device_id, _EXPORT, _IMPORT)
+    split = bool(by_dir["import"] and by_dir["export"])
+    paired = bool(imp_c and exp_c)
+    named = any(
+        (_entity_tokens(e) | dev_toks) & _GRID or _entity_tokens(e) & _METER
+        for e in power
+    )
+    if not (named or paired or split):
+        return None
+    evidence = []
+    if named:
+        evidence.append(Evidence("grid_name", _W_NAME))
+    if paired:
+        evidence.append(Evidence("paired_counters", _W_PAIRED))
+    if split:
+        evidence.append(Evidence("split_power", _W_SPLIT))
+    if dev_toks & _METER and not inverter:
+        evidence.append(Evidence("meter_device", _W_METER_DEVICE))
+    if weak:
+        evidence.append(Evidence("pseudo_device", 0.0, "weak grouping"))
+    return (
+        Candidate(device_id, tuple(evidence)),
+        {
+            "signed": by_dir["signed"],
+            "import": by_dir["import"],
+            "export": by_dir["export"],
+            "phases": phases,
+            "imp_c": imp_c,
+            "exp_c": exp_c,
+        },
+    )
+
+
 def _grid(view: _View) -> tuple[GridMeterInfo | None, str | None]:
-    best: tuple[int, EntitySnap, Confidence] | None = None
-    tied = False
+    found: dict[str, dict[str, list[EntitySnap]]] = {}
+    cands: list[Candidate] = []
     for device_id, ents in sorted(view.by_device.items()):
-        power = [e for e in ents if _is_power(e) and not view.is_forecast(e)]
-        counters = [e for e in ents if _is_counter(e)]
-        imp = any(_entity_tokens(e) & _IMPORT for e in counters)
-        exp = any(_entity_tokens(e) & _EXPORT for e in counters)
-        for e in power:
-            toks = _entity_tokens(e) | view.device_tokens(device_id)
-            if toks & (_PV | _OTHER_ASSET - {"net", "netto"}):
-                continue
-            named = bool(toks & _GRID)
-            paired = imp and exp
-            if not (named or paired):
-                continue
-            conf = Confidence.LIKELY if (named or paired) else Confidence.UNCERTAIN
-            dev_toks = view.device_tokens(device_id)
-            meter = bool(dev_toks & _METER) and not dev_toks & _INVERTER
-            score = 2 * named + paired + 4 * meter
-            if best is None or score > best[0]:
-                best, tied = (score, e, conf), False
-            elif score == best[0] and e.device_id != best[1].device_id:
-                tied = True
-    if best is None:
+        res = _grid_candidate(view, device_id, ents)
+        if res is not None:
+            cands.append(res[0])
+            found[device_id] = res[1]
+    top = best_candidate(cands)
+    if top is None:
         return None, None
-    _, e, conf = best
-    if tied:
+    cand, conf = top
+    # Name tokens never prove the direction: at best ``likely``.
+    conf = combine(conf, Confidence.LIKELY)
+    sel = found[cand.key]
+    device_id = cand.key
+    ambiguous = (
+        len(sel["signed"]) > 1 or len(sel["import"]) > 1 or len(sel["export"]) > 1
+    )
+    if ambiguous or is_pseudo_id(device_id):
         conf = Confidence.UNCERTAIN
-    src = _src(e)
+    main = sel["signed"][0] if sel["signed"] else None
+    imp_e = sel["import"][0] if sel["import"] else None
+    exp_e = sel["export"][0] if sel["export"] else None
+    composed = main is None and imp_e is not None and exp_e is not None
+    if composed and _unit(imp_e) != _unit(exp_e):
+        conf = Confidence.UNCERTAIN  # W against kW: never summed blind
+    confirm = conf is Confidence.UNCERTAIN
+    anchor = main or imp_e or exp_e or (sel["phases"] or [None])[0]
+    if anchor is None:
+        anchor = view.by_device[device_id][0]
+    src = _src(anchor)
     sign = discovered(
         "import_positive",
         Confidence.UNCERTAIN,
@@ -224,42 +328,111 @@ def _grid(view: _View) -> tuple[GridMeterInfo | None, str | None]:
         needs_confirmation=True,
     )
     limit: Discovered[float] | None = None  # never inferred
+
+    def one(e: EntitySnap | None, use: bool = True) -> Discovered[str] | None:
+        if e is None or not use:
+            return None
+        return _found(e.entity_id, conf, _src(e), confirm=confirm)
+
+    def many(items: list[EntitySnap]) -> tuple[Discovered[str], ...]:
+        return tuple(
+            _found(e.entity_id, combine(conf, Confidence.LIKELY), _src(e))
+            for e in items
+        )
+
+    real = not is_pseudo_id(device_id)
     info = GridMeterInfo(
-        ref=e.device_id or e.entity_id,
-        power_entity=_found(e.entity_id, conf, src, confirm=tied),
+        ref=device_id if real else anchor.entity_id,
+        power_entity=one(main),
         connection_limit_kw=limit,
         sign_convention=sign,
-        export_energy_entity=None if tied else _export_counter(view, e.device_id, conf),
+        export_energy_entity=None
+        if confirm
+        else _export_counter(view, device_id, conf),
+        import_power_entity=one(imp_e, composed or main is None),
+        export_power_entity=one(exp_e, composed or main is None),
+        phase_power_entities=many(sel["phases"]),
+        import_energy_entities=many(sel["imp_c"]),
+        export_energy_entities=many(sel["exp_c"]),
     )
-    return info, e.device_id
+    return info, device_id
+
+
+def _is_string(toks: frozenset[str]) -> bool:
+    """A per-string sensor: ``pv1``/``mppt2``, or a PV word with a number."""
+    if any(_PV_STRING.match(t) for t in toks) or toks & {"mppt", "string"}:
+        return True
+    return bool(toks & _PV) and any(t.isdigit() for t in toks)
+
+
+def _pv_power(view: _View, device_id: str, ents: list[EntitySnap]):
+    """Power sensors of one device split into (totals, strings).
+
+    Forecast entities never count. On a device-less group a sensor needs its
+    own PV or inverter evidence; on a device the PV word is enough.
+    """
+    deviceless = device_id == _DEVICELESS or is_pseudo_id(device_id)
+    totals: list[EntitySnap] = []
+    strings: list[EntitySnap] = []
+    for e in ents:
+        if not _is_power(e) or view.is_forecast(e):
+            continue
+        toks = _entity_tokens(e)
+        if not _is_pv_token_set(toks):
+            if not (deviceless and toks & _INVERTER):
+                continue
+            if toks & (_GRID | _IMPORT | _EXPORT | _LOAD):
+                continue
+        (strings if _is_string(toks) else totals).append(e)
+    return totals, strings
 
 
 def _pv(view: _View, skip_devices: set[str]) -> tuple[PvInfo, ...]:
+    groups = dict(view.by_device)
+    pooled = [
+        e
+        for e in view.entities
+        if not e.device_id and e.entity_id not in view.pseudo_members
+    ]
+    if pooled:
+        groups[_DEVICELESS] = pooled
     out: list[PvInfo] = []
-    for device_id, ents in sorted(view.by_device.items()):
+    for device_id, ents in sorted(groups.items()):
         if device_id in skip_devices:
             continue
-        pv_ents = [
+        totals, strings = _pv_power(view, device_id, ents)
+        energy = [
             e
             for e in ents
-            if (_is_power(e) or _is_energy(e))
+            if _is_energy(e)
             and _is_pv_token_set(_entity_tokens(e))
             and not view.is_forecast(e)
         ]
-        power = [e for e in pv_ents if _is_power(e)]
-        if not pv_ents:
+        if not (totals or strings or energy):
             continue
         inverter = bool(view.device_tokens(device_id) & _INVERTER)
-        if power:
-            e = power[0]
-            conf = Confidence.LIKELY
-            ambiguous = len(power) > 1 and not inverter
-            if ambiguous:
-                conf = Confidence.UNCERTAIN
-            field = _found(e.entity_id, conf, _src(e), confirm=ambiguous)
-        else:
-            field = None
-        out.append(PvInfo(ref=device_id, power_entity=field))
+        total = totals[0] if totals else None
+        string_ids = tuple(e.entity_id for e in strings)
+        # Never both: the total wins; several strings alone are summed by the
+        # consumer, a single string stands in as the power sensor.
+        chosen = total or (strings[0] if len(strings) == 1 else None)
+        field = None
+        if chosen is not None:
+            ambiguous = len(totals) > 1 and not inverter
+            conf = Confidence.UNCERTAIN if ambiguous else Confidence.LIKELY
+            field = _found(chosen.entity_id, conf, _src(chosen), confirm=ambiguous)
+        marker = (
+            PvBalanceReady(total.entity_id, string_ids) if total and strings else None
+        )
+        out.append(
+            PvInfo(
+                ref=device_id,
+                power_entity=field,
+                total_ref=total.entity_id if total else None,
+                string_refs=string_ids,
+                balance_ready=marker,
+            )
+        )
     return tuple(out)
 
 

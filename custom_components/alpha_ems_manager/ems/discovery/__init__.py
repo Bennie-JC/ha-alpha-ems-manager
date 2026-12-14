@@ -37,6 +37,7 @@ from .profile import (
     InverterInfo,
     NetworkInfo,
     PriceSourceInfo,
+    PvBalanceReady,
     PvForecastInfo,
     PvInfo,
     TemperatureInfo,
@@ -54,6 +55,7 @@ from .signs import (
     unit_factor,
 )
 from .snapshot import (
+    AreaSnap,
     ConfigEntrySnap,
     DeviceSnap,
     EntitySnap,
@@ -64,6 +66,7 @@ from .snapshot import (
 __all__ = [
     "PROFILE_SCHEMA_VERSION",
     "SAFETY_CRITICAL_FIELDS",
+    "AreaSnap",
     "BatteryInfo",
     "BoilerInfo",
     "ChargerInfo",
@@ -81,6 +84,7 @@ __all__ = [
     "InverterInfo",
     "NetworkInfo",
     "PriceSourceInfo",
+    "PvBalanceReady",
     "PvForecastInfo",
     "PvInfo",
     "RegistrySnapshot",

@@ -106,3 +106,12 @@ def test_to_dict_is_deterministic_and_json_serialisable():
 def test_empty_snapshot_defaults():
     snap = RegistrySnapshot()
     assert snap.entities == () and snap.states == ()
+
+
+def test_grid_meter_phase_and_counter_fields_default_to_empty():
+    grid = GridMeterInfo(ref="g")
+    assert grid.phase_power_entities == ()
+    assert grid.import_energy_entities == ()
+    assert grid.export_energy_entities == ()
+    assert grid.import_power_entity is None
+    assert grid.export_power_entity is None

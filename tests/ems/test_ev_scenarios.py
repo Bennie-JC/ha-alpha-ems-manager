@@ -43,7 +43,9 @@ def _problem(ev, imp, load, pv, loads=None) -> Problem:
         export_price=[0.0] * N,
         load_kwh=list(load),
         pv_kwh=list(pv),
-        battery=BatterySpec(),
+        battery=BatterySpec(
+            capacity_kwh=10.0,
+        ),
         inverter=INV,
         soc0_kwh=3.0,
         loads=[ev] if loads is None else loads,

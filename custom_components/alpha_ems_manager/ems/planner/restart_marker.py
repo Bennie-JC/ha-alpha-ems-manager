@@ -1,16 +1,21 @@
 """Last-good-plan marker and first-action gate (pure, no Home Assistant).
 
-The marker holds no plan and no owner data: when the LP last steered, the
+The marker holds no owner data: when the LP last steered, the
 release version, a hash of the config-entry options and the supplier profile
 version. After a restart it is honoured only while it is younger than one plan
 cycle and all three keys match. It is never proof of safety: the first-action
 gate evaluates four guards live before the first target is published.
+
+A compact plan snapshot (per-quarter battery and grid kWh for the remaining
+horizon, no owner data, no entity ids) can be stored next to the marker keys.
+``plan_snapshot_valid`` decides, purely, whether such a snapshot may be used.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -64,6 +69,109 @@ def marker_valid(
         return False
 
 
+PLAN_SCHEMA_VERSION = 1
+PLAN_SLOT = timedelta(minutes=15)
+
+
+def build_plan_snapshot(
+    now: datetime,
+    release_version: str,
+    options: str,
+    profile_version: int | None,
+    anchor: datetime,
+    solved_at: datetime,
+    battery_kwh: list[float],
+    grid_kwh: list[float],
+) -> dict[str, Any]:
+    """Compact snapshot of the remaining plan quarters plus the marker keys.
+
+    ``battery_kwh[i]`` and ``grid_kwh[i]`` belong to the quarter starting at
+    ``anchor + i * 15 min``. Quarters that ended before ``now`` are dropped and
+    the anchor moves forward accordingly.
+    """
+    battery = [float(v) for v in battery_kwh]
+    grid = [float(v) for v in grid_kwh]
+    count = min(len(battery), len(grid))
+    skip = 0
+    if now > anchor:
+        skip = min(count, int((now - anchor) / PLAN_SLOT))
+    snapshot = build_marker(solved_at, release_version, options, profile_version)
+    snapshot.update(
+        {
+            "plan_schema_version": PLAN_SCHEMA_VERSION,
+            "plan_anchor": (anchor + skip * PLAN_SLOT).isoformat(),
+            "solved_at": solved_at.isoformat(),
+            "battery_kwh": battery[skip:count],
+            "grid_kwh": grid[skip:count],
+        }
+    )
+    return snapshot
+
+
+def _finite_list(value: Any) -> list[float] | None:
+    if not isinstance(value, list):
+        return None
+    out: list[float] = []
+    for item in value:
+        if isinstance(item, bool) or not isinstance(item, int | float):
+            return None
+        if not math.isfinite(item):
+            return None
+        out.append(float(item))
+    return out
+
+
+def plan_snapshot_valid(
+    raw: Any,
+    now: datetime,
+    release_version: str,
+    options: str,
+    profile_version: int | None,
+    max_age: timedelta,
+    soc_kwh: float | None = None,
+) -> bool:
+    """Whether a stored plan snapshot may be used; never raises.
+
+    Valid only when schema, release, options hash and profile version match,
+    ``solved_at`` is not older than ``max_age``, the anchor is not in the future
+    and the plan still covers ``now``. ``soc_kwh``, when given, must be a finite
+    non-negative number (a plan cannot be used without a sane live state).
+    """
+    try:
+        if not isinstance(raw, Mapping):
+            return False
+        if raw.get("plan_schema_version") != PLAN_SCHEMA_VERSION:
+            return False
+        if raw.get("release_version") != release_version:
+            return False
+        if raw.get("options_hash") != options:
+            return False
+        if raw.get("profile_version") != profile_version:
+            return False
+        if soc_kwh is not None and (
+            isinstance(soc_kwh, bool)
+            or not isinstance(soc_kwh, int | float)
+            or not math.isfinite(soc_kwh)
+            or soc_kwh < 0
+        ):
+            return False
+        solved_at = datetime.fromisoformat(raw["solved_at"])
+        anchor = datetime.fromisoformat(raw["plan_anchor"])
+        if solved_at.tzinfo is None or anchor.tzinfo is None or now.tzinfo is None:
+            return False
+        if not timedelta(0) <= now - solved_at <= max_age:
+            return False
+        if anchor > now:
+            return False
+        battery = _finite_list(raw.get("battery_kwh"))
+        grid = _finite_list(raw.get("grid_kwh"))
+        if not battery or grid is None or len(battery) != len(grid):
+            return False
+        return now < anchor + len(battery) * PLAN_SLOT
+    except Exception:
+        return False
+
+
 @dataclass(frozen=True)
 class FirstActionGate:
     """Result of the four guards of the first cycle after a start."""
@@ -90,3 +198,30 @@ class FirstActionGate:
             "purchase_class_ok": self.purchase_class_ok,
             "passed": self.passed,
         }
+
+
+#: A stored recovery start older than this many recovery limits is stale.
+RECOVERY_STALE_FACTOR = 3
+
+
+def recovery_record_valid(
+    raw: Any, now: datetime, max_age: timedelta
+) -> tuple[datetime, int] | None:
+    """The stored recovery start and reload count, or None; never raises.
+
+    Missing, malformed, future-dated and stale records count as a cold start.
+    """
+    try:
+        if not isinstance(raw, Mapping):
+            return None
+        started = datetime.fromisoformat(raw["started_at"])
+        reloads = raw.get("reloads", 0)
+        if isinstance(reloads, bool) or not isinstance(reloads, int) or reloads < 0:
+            return None
+        if started.tzinfo is None or now.tzinfo is None:
+            return None
+        if not timedelta(0) <= now - started <= max_age:
+            return None
+        return started, reloads
+    except Exception:
+        return None

@@ -408,3 +408,18 @@ def test_gain_changes_plan():
         return raw.load_values["airco"]
 
     assert solve(0.4) != pytest.approx(solve(0.0))
+
+
+def test_two_aircos_are_two_loads_with_unique_names() -> None:
+    res = b.build_problem_inputs(
+        _snap(aircos=(_inputs(10.0), _inputs(10.0, power_max_kw=1.0)))
+    )
+    names = [x.spec.name for x in res.inputs.problem.loads]
+    assert names == ["airco", "airco_2"]
+
+
+def test_single_airco_keeps_the_legacy_name_and_load() -> None:
+    one = b.build_problem_inputs(_snap(airco=_inputs(10.0))).inputs.problem
+    listed = b.build_problem_inputs(_snap(aircos=(_inputs(10.0),))).inputs.problem
+    assert one.loads == listed.loads
+    assert one.loads[0].spec.name == "airco"

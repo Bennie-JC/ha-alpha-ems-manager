@@ -1,7 +1,7 @@
 # EMS Next Generation
 
 **EMS Next Generation** is the planning and control engine of the Alpha EMS
-Manager integration. It ships in `1.0.0-beta.64`, a public pre-release that you
+Manager integration. It ships in `1.0.0-beta.65`, a public pre-release that you
 install through HACS like any other version of this repository. The work
 landed through pull requests labelled `programma:ems-ng`.
 
@@ -18,9 +18,10 @@ Architecture and rollout rules: [`docs/EMS_NG_ARCHITECTURE.md`](../EMS_NG_ARCHIT
 - Choose a weather source and turn steering and control on step by step:
   [`CONFIGURATION.md`](CONFIGURATION.md).
 - Go back to beta.58: [`BACKUP_AND_ROLLBACK.md`](BACKUP_AND_ROLLBACK.md).
-- Release notes for this version: [`RELEASE_NOTES_1.0.0-beta.64.md`](RELEASE_NOTES_1.0.0-beta.64.md).
+- Release notes for this version: [`RELEASE_NOTES_1.0.0-beta.65.md`](RELEASE_NOTES_1.0.0-beta.65.md).
 
 Write sites and the release gate: [`SAFETY_CHECKLIST.md`](SAFETY_CHECKLIST.md).
+Read-only checks after install and restart: [`VERIFICATION_PLAN.md`](VERIFICATION_PLAN.md).
 
 Gates before the default steering may change: [`RELEASE_READINESS.md`](RELEASE_READINESS.md).
 

@@ -1,0 +1,121 @@
+{
+  "name": "cause_a_device_batteries_only",
+  "vendors": [
+    "Brightcell",
+    "Fahrmobil"
+  ],
+  "language": "de",
+  "cause": "a",
+  "devices": [
+    {
+      "id": "dev_veh",
+      "name": "Fahrmobil Wagen",
+      "manufacturer": "Fahrmobil",
+      "model": "FM-1"
+    },
+    {
+      "id": "dev_phone",
+      "name": "Handy Anna",
+      "manufacturer": "Brightcell",
+      "model": "BC-2"
+    }
+  ],
+  "entities": [
+    {
+      "entity_id": "sensor.fahrmobil_wagen_ladezustand",
+      "name": "Ladezustand",
+      "device_id": "dev_veh",
+      "device_class": "battery",
+      "unit": "%",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.handy_anna_akku",
+      "name": "Akku",
+      "device_id": "dev_phone",
+      "device_class": "battery",
+      "unit": "%",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.kellergeraet_soc",
+      "name": "Gerät Ladezustand SoC",
+      "device_class": "battery",
+      "unit": "%",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.kellergeraet_soh",
+      "name": "Gerät Gesundheit SoH",
+      "unit": "%",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.wagen_batterie_soc",
+      "name": "Wagen Batterie SoC",
+      "device_class": "battery",
+      "unit": "%",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.alpha_ems_battery_soc",
+      "name": "Alpha EMS battery state of charge",
+      "device_class": "battery",
+      "unit": "%",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.alpha_ems_grid_power",
+      "name": "Alpha EMS grid power",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.alpha_ems_pv_power",
+      "name": "Alpha EMS solar power",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    }
+  ],
+  "states": {
+    "sensor.fahrmobil_wagen_ladezustand": "55",
+    "sensor.handy_anna_akku": "80",
+    "sensor.kellergeraet_soc": "70",
+    "sensor.kellergeraet_soh": "97",
+    "sensor.wagen_batterie_soc": "55",
+    "sensor.alpha_ems_battery_soc": "50",
+    "sensor.alpha_ems_grid_power": "100",
+    "sensor.alpha_ems_pv_power": "100"
+  },
+  "own_entities": [
+    "sensor.alpha_ems_battery_soc",
+    "sensor.alpha_ems_grid_power",
+    "sensor.alpha_ems_pv_power"
+  ],
+  "expected": {
+    "home_battery": {
+      "entity": null,
+      "min_confidence": "likely",
+      "never_select": [
+        "dev_veh",
+        "dev_phone"
+      ]
+    },
+    "battery_soc": {
+      "entity": null,
+      "min_confidence": "likely",
+      "never_select": [
+        "sensor.fahrmobil_wagen_ladezustand",
+        "sensor.handy_anna_akku",
+        "sensor.kellergeraet_soc",
+        "sensor.kellergeraet_soh",
+        "sensor.wagen_batterie_soc",
+        "sensor.alpha_ems_battery_soc",
+        "sensor.alpha_ems_grid_power",
+        "sensor.alpha_ems_pv_power"
+      ]
+    }
+  }
+}

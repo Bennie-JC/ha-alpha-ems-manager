@@ -1,0 +1,171 @@
+{
+  "name": "hybrid_inverter_battery_en",
+  "vendors": [
+    "Voltara"
+  ],
+  "language": "en",
+  "devices": [
+    {
+      "id": "dev_hyb",
+      "name": "Voltara Hybrid 5",
+      "manufacturer": "Voltara",
+      "model": "VH-5"
+    },
+    {
+      "id": "dev_mtr",
+      "name": "Voltara Meter",
+      "manufacturer": "Voltara",
+      "model": "VM-1",
+      "via": "dev_hyb"
+    }
+  ],
+  "entities": [
+    {
+      "entity_id": "sensor.voltara_hybrid_pv_power",
+      "name": "PV power",
+      "device_id": "dev_hyb",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.voltara_hybrid_battery_soc",
+      "name": "Battery state of charge",
+      "device_id": "dev_hyb",
+      "device_class": "battery",
+      "unit": "%",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.voltara_hybrid_battery_power",
+      "name": "Battery power",
+      "device_id": "dev_hyb",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.voltara_hybrid_ac_power",
+      "name": "Inverter output power",
+      "device_id": "dev_hyb",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.voltara_meter_grid_power",
+      "name": "Grid power",
+      "device_id": "dev_mtr",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.alpha_ems_battery_soc",
+      "name": "Alpha EMS battery state of charge",
+      "device_class": "battery",
+      "unit": "%",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.alpha_ems_grid_power",
+      "name": "Alpha EMS grid power",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.alpha_ems_pv_power",
+      "name": "Alpha EMS solar power",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    }
+  ],
+  "states": {
+    "sensor.voltara_hybrid_pv_power": "2400",
+    "sensor.voltara_hybrid_battery_soc": "60",
+    "sensor.voltara_hybrid_battery_power": "-500",
+    "sensor.voltara_hybrid_ac_power": "2000",
+    "sensor.voltara_meter_grid_power": "300",
+    "sensor.alpha_ems_battery_soc": "50",
+    "sensor.alpha_ems_grid_power": "100",
+    "sensor.alpha_ems_pv_power": "100"
+  },
+  "own_entities": [
+    "sensor.alpha_ems_battery_soc",
+    "sensor.alpha_ems_grid_power",
+    "sensor.alpha_ems_pv_power"
+  ],
+  "history": {
+    "load": "sensor.voltara_hybrid_ac_power",
+    "sources": [
+      "sensor.voltara_meter_grid_power",
+      "sensor.voltara_hybrid_pv_power"
+    ],
+    "signed": [
+      "sensor.voltara_meter_grid_power"
+    ],
+    "decoys": [
+      "sensor.decoy_house_power",
+      "sensor.decoy_grid_power",
+      "sensor.decoy_pv_power"
+    ],
+    "unit": "W",
+    "points": 288,
+    "step": 300,
+    "amplitude": 800,
+    "candidates": {
+      "house": [
+        "sensor.decoy_house_power",
+        "sensor.voltara_hybrid_ac_power"
+      ],
+      "grid": [
+        "sensor.decoy_grid_power",
+        "sensor.voltara_meter_grid_power"
+      ],
+      "pv": [
+        "sensor.decoy_pv_power",
+        "sensor.voltara_hybrid_pv_power"
+      ]
+    }
+  },
+  "expected": {
+    "grid_power": {
+      "entity": "sensor.voltara_meter_grid_power",
+      "min_confidence": "likely",
+      "never_select": [
+        "sensor.alpha_ems_battery_soc",
+        "sensor.alpha_ems_grid_power",
+        "sensor.alpha_ems_pv_power"
+      ]
+    },
+    "pv_power": {
+      "entity": "sensor.voltara_hybrid_pv_power",
+      "min_confidence": "likely",
+      "never_select": [
+        "sensor.alpha_ems_battery_soc",
+        "sensor.alpha_ems_grid_power",
+        "sensor.alpha_ems_pv_power"
+      ]
+    },
+    "battery_soc": {
+      "entity": "sensor.voltara_hybrid_battery_soc",
+      "min_confidence": "likely",
+      "never_select": [
+        "sensor.alpha_ems_battery_soc",
+        "sensor.alpha_ems_grid_power",
+        "sensor.alpha_ems_pv_power"
+      ]
+    },
+    "battery_power": {
+      "entity": "sensor.voltara_hybrid_battery_power",
+      "min_confidence": "likely",
+      "never_select": [
+        "sensor.alpha_ems_battery_soc",
+        "sensor.alpha_ems_grid_power",
+        "sensor.alpha_ems_pv_power"
+      ]
+    }
+  }
+}

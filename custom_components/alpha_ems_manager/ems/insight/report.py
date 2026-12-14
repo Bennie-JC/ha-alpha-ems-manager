@@ -34,6 +34,8 @@ FALLBACK_REASONS = frozenset(
         "modelled_prices_only",
         "plan_missing",
         "recovering",
+        "recovery_timed_out",
+        "gate_pending",
         "selector_error",
         "steering_own",
         "no_solver",

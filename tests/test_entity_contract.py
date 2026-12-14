@@ -118,17 +118,6 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": "measurement",
         "icon": "mdi:battery-charging-medium",
     },
-    # Phase 7. A stored-energy level like Usable Battery Energy, and
-    # deliberately not ENERGY: a requirement is not consumption, and offering it
-    # to the Energy dashboard would invite exactly that reading.
-    "sensor.alpha_ems_dynamic_battery_reserve": {
-        "unique_id_suffix": "dynamic_battery_reserve",
-        "name": "Alpha EMS Dynamic Battery Reserve",
-        "unit": "kWh",
-        "device_class": "energy_storage",
-        "state_class": "measurement",
-        "icon": "mdi:battery-lock",
-    },
     # Phase 8. An enum like the recommendation and the control state, and for the
     # same reason: it is categorical, so a long-term statistic over it means
     # nothing.
@@ -162,6 +151,41 @@ CONTRACT: dict[str, dict[str, object]] = {
         # a subsidy -- none of which a long-term statistic describes usefully.
         "state_class": None,
         "icon": "mdi:cash-refund",
+    },
+    # Realised savings (#1811): euros over the sealed days of the measured ledger.
+    # No state class: the oldest sealed day can age out, so the sum can fall.
+    "sensor.alpha_ems_savings_versus_no_battery": {
+        "unique_id_suffix": "savings_vs_no_battery",
+        "name": "Alpha EMS Savings versus no battery",
+        "unit": "EUR",
+        "device_class": "monetary",
+        "state_class": None,
+        "icon": "mdi:piggy-bank",
+    },
+    # #1814: net return after wear and the total payback are always created.
+    "sensor.alpha_ems_net_return_after_wear": {
+        "unique_id_suffix": "net_return_after_wear",
+        "name": "Alpha EMS Net return after wear",
+        "unit": "EUR",
+        "device_class": "monetary",
+        "state_class": None,
+        "icon": "mdi:cash-check",
+    },
+    "sensor.alpha_ems_payback_total": {
+        "unique_id_suffix": "payback_total",
+        "name": "Alpha EMS Payback total",
+        "unit": "y",
+        "device_class": None,
+        "state_class": None,
+        "icon": "mdi:timer-sand",
+    },
+    "sensor.alpha_ems_savings_versus_self_consumption": {
+        "unique_id_suffix": "savings_vs_self_consumption",
+        "name": "Alpha EMS Savings versus self-consumption",
+        "unit": "EUR",
+        "device_class": "monetary",
+        "state_class": None,
+        "icon": "mdi:piggy-bank-outline",
     },
     # beta.42. Two rows for the campaign lifecycle, and two is the whole of it: the
     # log the operator reads is the **event**, and these publish only what a
@@ -355,8 +379,10 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # 56 -> 58 with the two plan-independent base load sensors (#1364).
     # 58 -> 59 with the tariffs updated sensor (#1540).
     # 59 -> 57 with the retired learning days and forecast error yesterday
-    # sensors (#1502).
-    assert len(created) == 57
+    # sensors (#1502), 57 -> 56 with the retired dynamic battery reserve sensor.
+    # 56 -> 58 with the two realised savings sensors (#1811), 58 -> 60 with the
+    # net return after wear and total payback sensors (#1814).
+    assert len(created) == 60
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
@@ -403,14 +429,6 @@ PHASE_FOUR_ENTITIES = {
 PHASE_FOUR_SELECTS = {
     "select.alpha_ems_control_mode",
 }
-#: Phase 7 adds exactly one. The two counterfactuals the requirement is
-#: bracketed by, the peak requirement, the per-interval trajectory, the
-#: constraint tallies and the provenance the calculation deliberately does not
-#: consult are all diagnostics-only: a requirement with six ways of being wrong
-#: must not become six rows on a dashboard.
-PHASE_SEVEN_ENTITIES = {
-    "sensor.alpha_ems_dynamic_battery_reserve",
-}
 #: Phase 8 adds exactly one. Both counterfactual plans, every planned run, the
 #: solver figures, the reserve-protection cost and the provenance the calculation
 #: does not consult are diagnostics-only: an optimizer with six ways of being
@@ -434,6 +452,12 @@ PHASE_EIGHT_ENTITIES = {
     "sensor.alpha_ems_economic_action",
     # #1119: why control is not steering; diagnostic, state is a blocker code.
     "sensor.alpha_ems_steering_status",
+    # #1811: realised savings over the sealed days.
+    "sensor.alpha_ems_savings_versus_no_battery",
+    "sensor.alpha_ems_savings_versus_self_consumption",
+    # #1814: always-created return and total payback sensors.
+    "sensor.alpha_ems_net_return_after_wear",
+    "sensor.alpha_ems_payback_total",
     *BETA_FORTY_TWO_ENTITIES,
     # beta.34, and it is one entity rather than a second attribute because the
     # two answer different questions. A single value publishing "current run or
@@ -477,11 +501,7 @@ def test_phase_three_added_exactly_three_entities(hass: HomeAssistant) -> None:
     entity.
     """
     assert (
-        set(CONTRACT)
-        - PHASE_ONE_ENTITIES
-        - PHASE_FOUR_ENTITIES
-        - PHASE_SEVEN_ENTITIES
-        - PHASE_EIGHT_ENTITIES
+        set(CONTRACT) - PHASE_ONE_ENTITIES - PHASE_FOUR_ENTITIES - PHASE_EIGHT_ENTITIES
         == PHASE_THREE_ENTITIES
     )
     # 3 -> 2 with the retired battery recommendation sensor (#637).
@@ -499,11 +519,7 @@ def test_phase_four_added_exactly_one_sensor_and_one_select(
     the event trail -- is in attributes and diagnostics.
     """
     assert (
-        set(CONTRACT)
-        - PHASE_ONE_ENTITIES
-        - PHASE_THREE_ENTITIES
-        - PHASE_SEVEN_ENTITIES
-        - PHASE_EIGHT_ENTITIES
+        set(CONTRACT) - PHASE_ONE_ENTITIES - PHASE_THREE_ENTITIES - PHASE_EIGHT_ENTITIES
         == PHASE_FOUR_ENTITIES
     )
     assert len(PHASE_FOUR_ENTITIES) == 2
@@ -674,6 +690,12 @@ def test_no_entity_exposes_a_large_array(hass: HomeAssistant) -> None:
             ):
                 # Bounded by the fixed blocker catalogue (#1119): short strings.
                 assert len(value) <= len(STEERING_STATE_OPTIONS)
+                continue
+            if entity_id == "sensor.alpha_ems_steering_status" and key == "devices":
+                # One short entry per device kind (battery, EV, boiler, each
+                # air conditioner, PV curtail): bounded, no profile data.
+                assert len(value) <= 8
+                assert all(len(entry) == 7 for entry in value.values())
                 continue
             if isinstance(value, (list, tuple)):
                 assert len(value) <= 8, f"{entity_id}.{key} exposes {len(value)} items"

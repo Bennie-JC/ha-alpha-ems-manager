@@ -23,7 +23,7 @@ from homeassistant.core import HomeAssistant
 from custom_components.alpha_ems_manager.const import (
     CONTROL_MODE_ACTIVE,
     CONTROL_MODE_OFF,
-    CONTROL_MODE_SHADOW,
+    CONTROL_MODE_TRIAL,
     ECONOMIC_BLOCKED_MODE_NOT_ACTIVE,
     ECONOMIC_BLOCKED_NOT_ENABLED,
 )
@@ -69,7 +69,7 @@ async def test_the_barrier_moves_with_the_mode_and_the_switch(
 
     await set_mode(hass, CONTROL_MODE_OFF)
     assert coordinator.economic_blocked_reason == ECONOMIC_BLOCKED_MODE_NOT_ACTIVE
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     assert coordinator.economic_blocked_reason == ECONOMIC_BLOCKED_MODE_NOT_ACTIVE
     await set_mode(hass, CONTROL_MODE_ACTIVE)
     assert coordinator.economic_blocked_reason != ECONOMIC_BLOCKED_MODE_NOT_ACTIVE

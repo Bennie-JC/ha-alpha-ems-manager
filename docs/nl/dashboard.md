@@ -44,6 +44,22 @@ entities:
   - entity: switch.<device>_ev_charge_now
 ```
 
+## Reservegrens en reden van de beslissing
+
+De weergave "Reserve en storingen" begint met de reservegrens en de regel die deze bepaalt (het reserveniveau en de bron van het niveau uit de beslissingsuitleg), gevolgd door de sensoren van de noodreserve. De kaart "Huidige beslissing" op de planweergave eindigt met de reden van de beslissing. Meldt de beslissing nog geen waarde, dan toont de kaart een uitleg in plaats van een onbekende status. De kaart "Status noodreserve" toont ook de dispatchmodus die de omvormer meldt en het tijdstip van de volgende vernieuwing van de vloerhold (de hold wordt elke 10 minuten vernieuwd zolang de EMS niet stuurt). Beide komen uit attributen van de redensensor van de noodreserve (`dispatch_mode`, `floor_hold_next_renewal`; ook `floor_hold_percent` en `floor_hold_written_at`) en zijn alleen-lezen. Is er geen vloerhold, dan zegt de kaart dat in plaats van een onbekende waarde te tonen.
+
+## Apparaten per ruimte
+
+De weergave "Apparaten per ruimte" toont de apparaten van je energiedashboard, met één sectie per ruimte (op naam gesorteerd, apparaten zonder ruimte onderaan onder "Geen ruimte"). Elk apparaat heeft een eigen kaart met de naam van het apparaat, de functie (bijvoorbeeld wasmachine of boiler) en de entiteiten. Dat zijn de entiteiten die Alpha EMS in het entiteitenregister heeft bevestigd; er wordt er niet één uit een naam afgeleid. Weet Alpha EMS niet zeker wat een apparaat is, dan toont de kaart de apparaatnaam met de opmerking "Functie onbekend of onzeker". Kies de rol in het herstelbericht *Apparaat … heeft een functie nodig* (*Instellingen → Systeem → Herstellen*); je keuze blijft bewaard en de weergave volgt na de volgende dashboardupdate. Zonder apparaten wordt de weergave niet gemaakt. De voorbeeld-YAML gebruikt algemene namen zoals "Washing machine" en "Living room".
+
+## Herstelmodus, niveau en bron
+
+De weergave "Reserve en storingen" heeft ook een kaart "Herstel en reserve" met de herstelmodus, het reserveniveau en de bron van het niveau uit de beslissingsuitleg, en één regel over de stand van de noodreserve: uit (er wordt geen reserve aangehouden), aan maar niet verhoogd (klaar, niveau `normal` of `winter`) of verhoogd (het getoonde niveau is de hogere reservegrens en de bron noemt de reserve).
+
+## Nettorendement, besparing en terugverdientijd
+
+De financiële weergave toont naast de kaarten met het nettoresultaat een kaart met het nettorendement na slijtage en de besparing ten opzichte van geen batterij en van eigen verbruik. De kaart "Terugverdientijd" toont de terugverdientijd in jaren, totaal en per apparaat met een investeringsbedrag. Alleen de batterij heeft een gemeten rendement, dus een terugverdientijd die niet te berekenen is (bijvoorbeeld `no_realised_benefit` of `no_investment_configured`) toont de redenstekst uit het attribuut `unavailable_reason_text` van de sensor, nooit een kale onbekende status.
+
 ## Nettoresultaat
 
 ```yaml
@@ -148,6 +164,17 @@ nooit met de hand worden aangepast. Pas de generator aan en draai daarna
 of het actueel is). Een test faalt als het vastgelegde bestand afwijkt van de uitvoer van
 de generator.
 
+## Het dashboard toepassen na installatie en herstart
+
+Elke release bevat het dashboard als twee bestanden: `alpha-ems.yaml` en `alpha-ems.json`
+(hetzelfde dashboard als JSON). Ze bevatten alleen weergaven, kaarten en entiteit-id's,
+geen standen en geen persoonsgegevens. Pas het dashboard toe direct nadat je een release
+hebt geïnstalleerd en Home Assistant hebt herstart: plak de YAML in de ruwe
+configuratie-editor van het dashboard, of laat je eigen script de JSON laden. De
+herstartcyclus (`python -m scripts.restart_cycle.run`) schrijft dezelfde JSON naast zijn
+resultaatbestand en de check `dashboard_export` faalt als de YAML niet actueel is.
+`python scripts/export_dashboard.py --json <pad>` schrijft de JSON met de hand.
+
 ## Releasecontrole
 
 Controleer het beheerde dashboard voor een release tegen een echte Home Assistant:
@@ -158,6 +185,13 @@ Controleer het beheerde dashboard voor een release tegen een echte Home Assistan
 - `python scripts/dashboard_registry_check.py --export <export.json> --dashboard <dashboard>`
   vergelijkt het dashboard met een export van register en statussen. Het meldt elke
   dashboard-entiteit die ontbreekt of niet beschikbaar is en schrijft nooit iets weg.
+- `python scripts/verify_dashboard_entities.py <states.json> --prefix <prefix>` is de
+  controle na installatie en na herstart: elke dashboard-entiteit moet bestaan en mag niet
+  `unknown` of `unavailable` zijn, tenzij er een toegestane `unavailable_reason` bij staat.
+  Gebruik `--prefix` als de entiteit-id's niet met `alpha_ems_` beginnen. De
+  restart-cycle-harnas (`python -m scripts.restart_cycle.run`) draait dezelfde controle na
+  elke herstart en legt alleen de aantallen per klasse vast in zijn resultaat-JSON, nooit
+  een entiteit-id of een status.
 
 De export voor het tweede hulpmiddel komt uit een echte installatie en is privé: bewaar
 hem buiten de repository en leg hem nooit vast.

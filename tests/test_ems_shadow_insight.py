@@ -146,8 +146,11 @@ def test_a_raising_build_snapshot_keeps_the_snapshot_and_the_outcome(monkeypatch
 def test_quarter_floor_is_defined_once():
     import inspect
 
-    source = inspect.getsource(ems_runner)
-    assert source.count("def _quarter_floor(") == 1
+    # The one definition lives in net_return; the runner only imports it.
+    from custom_components.alpha_ems_manager import net_return
+
+    assert inspect.getsource(net_return).count("def _quarter_floor(") == 1
+    assert "def _quarter_floor(" not in inspect.getsource(ems_runner)
 
 
 def test_last_plan_view_is_set_on_ok_and_kept_on_idle():

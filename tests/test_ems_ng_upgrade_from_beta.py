@@ -23,6 +23,7 @@ import custom_components.alpha_ems_manager as integration
 from custom_components.alpha_ems_manager import async_migrate_entry
 from custom_components.alpha_ems_manager.config_flow import AlphaEmsConfigFlow
 from custom_components.alpha_ems_manager.const import (
+    CONF_CONTROL_MODE,
     CONF_FRANK_ENTRY_ID,
     CONF_STEERING,
     CONFIG_ENTRY_VERSION,
@@ -127,9 +128,20 @@ async def test_bare_migration_changes_only_the_options(
         "own_price_source_enabled": True,
         "supplier_id": "frank-energie",
         "contract_id": "dynamic",
+        "value_origin": {},
+        **dict.fromkeys(
+            (
+                "permit_battery",
+                "permit_ev",
+                "permit_boiler",
+                "permit_airco",
+                "permit_pv_curtail",
+            ),
+            False,
+        ),
     }
     assert DEFAULT_STEERING == STEERING_EMS_LP
-    assert (beta_entry.version, beta_entry.minor_version) == (2, 8)
+    assert (beta_entry.version, beta_entry.minor_version) == (2, 9)
 
 
 async def _unload(hass: HomeAssistant, entry: MockConfigEntry) -> None:
@@ -164,7 +176,7 @@ async def test_full_setup_keeps_entities_and_learned_data(
     assert await hass.config_entries.async_setup(beta_entry.entry_id)
     await hass.async_block_till_done()
     assert beta_entry.state is ConfigEntryState.LOADED
-    assert (beta_entry.version, beta_entry.minor_version) == (2, 8)
+    assert (beta_entry.version, beta_entry.minor_version) == (2, 9)
     assert beta_entry.options[CONF_STEERING] == STEERING_EMS_LP
 
     for unique_id, entity_id in snapshot.items():
@@ -241,9 +253,9 @@ async def test_migrating_twice_gives_the_same_result(
 
 
 def _reset_steering_step(hass, entry) -> None:
-    """Mutant: a step that rewrites the options of an entry already at (2, 8)."""
+    """Mutant: a step that rewrites the options of an entry already at (2, 9)."""
     options = {**entry.options, CONF_STEERING: DEFAULT_STEERING}
-    hass.config_entries.async_update_entry(entry, options=options, minor_version=9)
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=10)
 
 
 async def _downgrade_run(
@@ -253,7 +265,7 @@ async def _downgrade_run(
     *,
     mutant: bool = False,
 ) -> tuple[str, dict, dict]:
-    """Set up a (2, 8) entry with code that only knows minor 1 (or the mutant)."""
+    """Set up a (2, 9) entry with code that only knows minor 1 (or the mutant)."""
     _, ems_key = _storage_keys(entry.entry_id)
     hass_storage[ems_key] = {
         "version": STORAGE_VERSION_EMS,
@@ -264,7 +276,7 @@ async def _downgrade_run(
     raw_before = json.dumps(hass_storage[ems_key], sort_keys=True)
     options_before = dict(entry.options)
 
-    minor = 9 if mutant else 1
+    minor = 10 if mutant else 1
     patches = [
         patch.object(integration, "CONFIG_ENTRY_MINOR_VERSION", minor),
         patch(
@@ -275,7 +287,7 @@ async def _downgrade_run(
     ]
     if mutant:
         patches.append(
-            patch.dict(integration._MINOR_STEPS, {(2, 8): _reset_steering_step})
+            patch.dict(integration._MINOR_STEPS, {(2, 9): _reset_steering_step})
         )
     for p in patches:
         p.start()
@@ -295,8 +307,10 @@ def _assert_downgrade_safe(
     entry: MockConfigEntry, raw_before: str, options_before: dict, storage: dict
 ) -> None:
     _, ems_key = _storage_keys(entry.entry_id)
-    assert (entry.version, entry.minor_version) == (2, 8)
-    assert dict(entry.options) == options_before
+    assert (entry.version, entry.minor_version) == (2, 9)
+    # The control select writes the single control mode once at startup, and a
+    # fresh entry maps to ``off`` (never toward ``active``). Nothing else moves.
+    assert dict(entry.options) == {**options_before, CONF_CONTROL_MODE: "off"}
     assert json.dumps(storage[ems_key], sort_keys=True) == raw_before
 
 

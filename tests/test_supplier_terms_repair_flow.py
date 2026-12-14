@@ -156,6 +156,7 @@ async def test_confirm_equals_the_options_step_and_skips_conditions(
 
     options_flow = AlphaEmsOptionsFlow()
     options_flow.hass = hass
+    options_flow.handler = entry.entry_id
     options_flow._pending_options = {
         "supplier_id": prof.supplier_id,
         "contract_id": prof.contract_id,
@@ -169,7 +170,11 @@ async def test_confirm_equals_the_options_step_and_skips_conditions(
     submit = {"confirm_profile": True}
     submit.update({_confirm_key(k): True for k in unconfirmed_kinds(prof)})
     created = await options_flow.async_step_supplier_terms(submit)
-    assert created["data"] == via_repair
+    # The options flow also records the origin of changed values (beta.65); the
+    # repair only confirms the terms, so compare the options themselves.
+    assert {k: v for k, v in created["data"].items() if k != "value_origin"} == {
+        k: v for k, v in via_repair.items() if k != "value_origin"
+    }
 
     terms = UserTerms.from_dict(via_repair["user_terms"], registry=registry)
     conf = terms.confirmation_for(profile_at(registry, "zonneplan", "dynamic", TODAY))
