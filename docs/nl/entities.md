@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **54 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 57 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
+**In één zin:** Alpha EMS maakt **57 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 60 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
 
-<!-- entity-count: 57 -->
+<!-- entity-count: 60 -->
 
 ## Waarom dit belangrijk is
 
@@ -566,6 +566,30 @@ vertellen welke dagen zijn meegeteld en welke nog niet, en waarom.
 **Wanneer `unknown`?** `no_investment_configured` (je hebt geen bedrag ingevuld),
 `no_finalised_days` (er is nog geen dag afgesloten) of
 `no_finalised_days_in_accounting_period`.
+
+### Gerealiseerde besparing en terugverdientijd
+
+`sensor.alpha_ems_savings_versus_no_battery` — **EUR**
+
+Importbesparing plus exportopbrengst ten opzichte van geen batterij en geen slimme boiler,
+vóór slijtage. Gerealiseerde waarde over de bewaarde afgesloten dagen; zie
+[Financiële definities](../ems-ng/FINANCIAL_DEFINITIONS.md).
+
+`sensor.alpha_ems_savings_versus_self_consumption` — **EUR**
+
+Het nettorendement na slijtage van het systeem min dat van gewone eigenverbruikssturing
+over dezelfde stromen.
+
+`sensor.alpha_ems_net_return_after_wear` — **EUR**
+
+Importbesparing plus exportopbrengst min slijtage. Over de bewaarde afgesloten dagen, dus
+de waarde kan dalen wanneer de oudste dag eruit schuift.
+
+`sensor.alpha_ems_payback_total` — **dagen**
+
+De nog niet terugverdiende investering (min restwaarde) gedeeld door het lopende
+nettorendement per dag, opgeteld over alle apparaten. `unknown` met een reden als een
+apparaat geen bekende investering heeft of er te weinig historie is.
 
 ---
 

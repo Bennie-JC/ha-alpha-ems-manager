@@ -38,7 +38,7 @@ class _States:
 def _grid(states: _States, volts: str, at: datetime) -> None:
     for entity in PHASES:
         states.set(entity, volts, at)
-    states.set("sensor.mode", "grid" if volts != "0" else "backup", at)
+    states.set("sensor.test_mode", "grid" if volts != "0" else "backup", at)
 
 
 def _coordinator(options: dict, states: _States) -> AlphaEmsCoordinator:
@@ -51,7 +51,7 @@ def _coordinator(options: dict, states: _States) -> AlphaEmsCoordinator:
 
 OPTIONS = {
     CONF_OUTAGE_DETECT_PHASE_VOLTAGES: PHASES,
-    CONF_OUTAGE_DETECT_INVERTER_WORK_MODE: "sensor.mode",
+    CONF_OUTAGE_DETECT_INVERTER_WORK_MODE: "sensor.test_mode",
     CONF_OUTAGE_CONFIRM_SECONDS: 30,
 }
 

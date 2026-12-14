@@ -263,7 +263,18 @@ async def test_ev_present_false_in_profile_skips_preferences(hass) -> None:
 
 async def test_rejected_only_category_gets_no_preferences(hass) -> None:
     """Rejecting the only EV item in the detected step leaves no EV fields."""
-    set_profile_provider(lambda _hass: _profile("grid", "ev"))
+    # Recognition asks only uncertain roles, so the EV item is uncertain here.
+    profile = _profile("grid", "ev")
+    profile = InstallationProfile(
+        tuple(
+            ProfileItem(i.category, i.key, i.value, 0.3, i.source)
+            if i.category == "ev"
+            else i
+            for i in profile.items
+        ),
+        sources=profile.sources,
+    )
+    set_profile_provider(lambda _hass: profile)
     set_supplier_provider(_catalogue)
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_USER}

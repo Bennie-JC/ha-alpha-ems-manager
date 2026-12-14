@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **54 sensors, one binary sensor, one select and one switch** — 57 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
+**In one sentence:** Alpha EMS creates **57 sensors, one binary sensor, one select and one switch** — 60 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
 
-<!-- entity-count: 57 -->
+<!-- entity-count: 60 -->
 
 ## Why this matters
 
@@ -584,6 +584,30 @@ say which days were counted, which were not, and why.
 
 **When `unknown`?** `no_investment_configured` (you entered no amount),
 `no_finalised_days` (no day has closed yet) or `no_finalised_days_in_accounting_period`.
+
+### Realised savings and payback
+
+`sensor.alpha_ems_savings_versus_no_battery` — **EUR**
+
+Import saving plus export gain compared with no battery and no smart boiler, before wear.
+Realised figure over the sealed days kept; see
+[Financial definitions](../ems-ng/FINANCIAL_DEFINITIONS.md).
+
+`sensor.alpha_ems_savings_versus_self_consumption` — **EUR**
+
+The net return after wear of the system minus that of plain self-consumption over the same
+flows.
+
+`sensor.alpha_ems_net_return_after_wear` — **EUR**
+
+Import saving plus export gain minus wear. Over the sealed days kept, so it can fall when
+the oldest day ages out.
+
+`sensor.alpha_ems_payback_total` — **days**
+
+The investment not yet recovered (minus residual value) divided by the running net return
+per day, summed over all devices. `unknown` with a reason when any device has no known
+investment or there is too little history.
 
 ---
 

@@ -103,7 +103,7 @@ def test_unconfirmed_tariff_rules_are_named_when_no_price_is_known():
 
 
 def test_an_unexplained_key_has_no_reason():
-    assert unavailable_reason(MagicMock(), "battery_soc") is None
+    assert unavailable_reason(MagicMock(), "not_a_sensor_key") is None
 
 
 def test_a_value_error_from_the_price_builder_does_not_escape(monkeypatch, caplog):
