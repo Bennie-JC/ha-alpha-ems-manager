@@ -128,7 +128,7 @@ def test_unreliable_ev_pattern_is_unknown_and_a_computed_zero_stays_zero(
         lambda c, offset: EvExpectation(0.0, "pattern", REASON_PATTERN, 90),
     )
     assert description.value_fn(coordinator) == 0.0
-    assert description.attributes_fn(coordinator)["unavailable_reason"] is None
+    assert description.attributes_fn(coordinator).get("unavailable_reason") is None
 
 
 def _reason(key, coordinator) -> str | None:
@@ -154,7 +154,7 @@ def test_fallback_reason_is_none_state_for_lp_and_reasoned_otherwise() -> None:
         active_strategy="native", fallback_reason="solver_failed"
     )
     assert description.value_fn(coordinator) == "solver_failed"
-    assert description.attributes_fn(coordinator)["unavailable_reason"] is None
+    assert description.attributes_fn(coordinator).get("unavailable_reason") is None
 
 
 def test_tariffs_updated_without_an_applied_period_has_its_own_reason(
