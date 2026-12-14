@@ -233,3 +233,103 @@ def test_bundled_frank_2027_quarter_blocks_trading(released):
     assessment = assess_tariffs(opts, Resolution(profile, False, ()), day)
     got = codes(replace(OPEN, blocked_unconfirmed_tariffs=not assessment.confirmed))
     assert got[0] == "battery.tariffs_unconfirmed"
+
+
+# -- per-device blocker (#1769) -------------------------------------------------
+
+_devices = importlib.import_module(
+    "custom_components.alpha_ems_manager.ems.status.device_blockers"
+)
+_LAST_CODES = (
+    None,
+    "verify_failed",
+    "conflict",
+    "cooldown",
+    "foreign_dispatch",
+    "capability_unknown",
+    "capability_not_available",
+)
+
+
+def _device_cases(component):
+    for mode in ("off", "shadow", "trial", "active"):
+        for permit in (False, True):
+            for owner in ("automatic", "external", "manual"):
+                for plan in (False, True):
+                    for recovering in (False, True):
+                        for last in _LAST_CODES:
+                            for written in (False, True):
+                                yield _devices.DeviceFacts(
+                                    component=component,
+                                    mode=mode,
+                                    permit=permit,
+                                    owner=owner,
+                                    lp_plan_exists=plan,
+                                    lp_recovering=recovering,
+                                    tariffs_confirmed=component != "battery"
+                                    or not recovering,
+                                    last_code=last,
+                                    written=written,
+                                )
+
+
+@pytest.mark.parametrize("component", sorted(_devices.DEVICE_CODES))
+def test_device_blocker_codes_stay_in_the_catalogue(component):
+    seen = set()
+    for facts in _device_cases(component):
+        blocker = _devices.device_blocker(facts)
+        if blocker is not None:
+            assert blocker.component == component
+            seen.add(blocker.code.split(".", 1)[1])
+    assert seen <= set(_devices.DEVICE_CODES[component])
+    assert {"mode_off", "mode_trial", "not_permitted", "not_written"} <= seen
+
+
+@pytest.mark.parametrize("component", sorted(_devices.DEVICE_CODES))
+def test_permitted_active_and_not_written_always_has_one_code(component):
+    for facts in _device_cases(component):
+        if facts.mode == "active" and facts.permit and not facts.written:
+            blocker = _devices.device_blocker(facts)
+            assert blocker is not None, facts
+
+
+@pytest.mark.parametrize("component", sorted(_devices.DEVICE_CODES))
+def test_off_and_trial_always_block_and_never_say_none(component):
+    for facts in _device_cases(component):
+        if facts.mode != "active":
+            blocker = _devices.device_blocker(facts)
+            assert blocker is not None
+            assert blocker.code.split(".", 1)[1] in {"mode_off", "mode_trial"}
+
+
+def test_device_blocker_names_the_precedence_mode_permit_owner():
+    base = _devices.DeviceFacts(
+        component="ev", mode="active", permit=True, lp_plan_exists=True, written=True
+    )
+    assert _devices.device_blocker(base) is None
+    assert (
+        _devices.device_blocker(replace(base, owner="external")).code
+        == "ev.foreign_dispatch"
+    )
+    assert (
+        _devices.device_blocker(replace(base, owner="manual")).code
+        == "ev.owner_not_automatic"
+    )
+    assert (
+        _devices.device_blocker(replace(base, permit=False, owner="external")).code
+        == "ev.not_permitted"
+    )
+    assert (
+        _devices.device_blocker(replace(base, last_code="verify_failed")).code
+        == "ev.verify_failed"
+    )
+    assert (
+        _devices.device_blocker(replace(base, written=False, lp_recovering=True)).code
+        == "ev.recovering"
+    )
+
+
+def test_device_codes_are_all_state_options():
+    from custom_components.alpha_ems_manager import steering_status as ss
+
+    assert set(_devices.device_codes()) <= set(ss.ALL_CODES)

@@ -3947,13 +3947,15 @@ def _steering_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
 
 
 def _steering_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    blockers = _steering_report(coordinator)["blockers"]
+    report = _steering_report(coordinator)
+    blockers = report["blockers"]
     first = blockers[0] if blockers else None
     return {
         "reason": None if first is None else first["reason"],
         "next_step": None if first is None else first["step"],
         "blocker_count": len(blockers),
         "blockers": blockers,
+        "devices": report["devices"],
     }
 
 

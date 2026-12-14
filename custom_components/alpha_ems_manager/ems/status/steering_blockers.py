@@ -26,6 +26,8 @@ COMPONENT_BATTERY = "battery"
 COMPONENT_EV = "ev"
 COMPONENT_BOILER = "boiler"
 COMPONENT_AIRCO = "airco"
+#: A device kind of the per-device attributes; not a steering-status component.
+COMPONENT_PV = "pv"
 COMPONENT_OUTAGE = "outage"
 COMPONENTS = (
     COMPONENT_BATTERY,
@@ -65,6 +67,8 @@ BLOCKER_CAPABILITY_NOT_AVAILABLE = "capability_not_available"
 BLOCKER_CONFLICT = "conflict"
 BLOCKER_COOLDOWN = "cooldown"
 BLOCKER_VERIFY_FAILED = "verify_failed"
+#: Permitted, active and planned, but no command has been sent yet.
+BLOCKER_NOT_WRITTEN = "not_written"
 BLOCKER_SAFETY_PREFIX = "safety_"
 
 

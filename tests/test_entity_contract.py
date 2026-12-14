@@ -648,6 +648,12 @@ def test_no_entity_exposes_a_large_array(hass: HomeAssistant) -> None:
                 # Bounded by the fixed blocker catalogue (#1119): short strings.
                 assert len(value) <= len(STEERING_STATE_OPTIONS)
                 continue
+            if entity_id == "sensor.alpha_ems_steering_status" and key == "devices":
+                # One short entry per device kind (battery, EV, boiler, each
+                # air conditioner, PV curtail): bounded, no profile data.
+                assert len(value) <= 8
+                assert all(len(entry) == 7 for entry in value.values())
+                continue
             if isinstance(value, (list, tuple)):
                 assert len(value) <= 8, f"{entity_id}.{key} exposes {len(value)} items"
             assert not isinstance(value, dict), f"{entity_id}.{key} exposes a mapping"
