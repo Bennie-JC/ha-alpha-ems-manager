@@ -29,7 +29,9 @@ pytestmark = pytest.mark.skipif(not highspy_available(), reason="highspy not ins
 
 DAY = 96
 INV = InverterSpec(max_ac_kw=5.0, curtail_supported=False)
-BAT = BatterySpec()
+BAT = BatterySpec(
+    capacity_kwh=10.0,
+)
 
 
 def _prices(days: int, low: float, high: float) -> list[float]:

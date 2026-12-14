@@ -29,7 +29,10 @@ def _problem(n=96, imp=0.3, exp=0.0, load=0.0, pv=0.0, soc0=5.0, battery=None):
         export_price=series(exp),
         load_kwh=series(load),
         pv_kwh=series(pv),
-        battery=battery or BatterySpec(),
+        battery=battery
+        or BatterySpec(
+            capacity_kwh=10.0,
+        ),
         inverter=INV,
         soc0_kwh=soc0,
     )
@@ -52,7 +55,7 @@ def test_balance_bounds_and_terms() -> None:
 
 
 def test_standby_loss_per_step() -> None:
-    b = BatterySpec(standby_kw=0.05)
+    b = BatterySpec(capacity_kwh=10.0, standby_kw=0.05)
     s = build_and_solve(_problem(8, exp=-0.01, soc0=5.0, battery=b))
     soc = np.concatenate([[5.0], s.soc_kwh])
     assert np.allclose(np.diff(soc), -0.0125, atol=1e-9)
@@ -67,7 +70,9 @@ def test_night_charge_evening_discharge() -> None:
     n = 96
     imp = [0.10 if i < 24 else 0.40 if 72 <= i < 88 else 0.25 for i in range(n)]
     load = [1.0 if 72 <= i < 88 else 0.0 for i in range(n)]
-    b = BatterySpec()
+    b = BatterySpec(
+        capacity_kwh=10.0,
+    )
     s = build_and_solve(
         _problem(n, imp=imp, load=load, soc0=b.capacity_kwh * 0.1, battery=b)
     )
