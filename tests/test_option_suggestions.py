@@ -16,6 +16,8 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_POWER_ENTITY,
     CONF_BATTERY_POWER_SIGN,
     CONF_BATTERY_SOC_ENTITY,
+    CONF_DAILY_HOUSE_LOAD_ENTITY,
+    CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
     CONF_HOUSE_LOAD_ENTITY,
@@ -29,12 +31,14 @@ from custom_components.alpha_ems_manager.ems.discovery.confidence import (
 from custom_components.alpha_ems_manager.ems.discovery.profile import (
     BatteryInfo,
     GridMeterInfo,
+    HouseLoadInfo,
     InstallationProfile,
 )
 from custom_components.alpha_ems_manager.option_suggestions import (
     async_read_history,
     sign_history_entities,
     suggest_battery_options,
+    suggest_grid_energy_options,
     suggest_signs,
 )
 
@@ -388,3 +392,94 @@ async def test_flow_loads_both_pages_without_the_recorder(
         result = await open_options(hass, setup_integration.entry_id, page)
         assert result["type"] is FlowResultType.FORM
         assert result["description_placeholders"]["sign_hint"] == ""
+
+
+# --- grid export meter and daily house-load total ---------------------------
+
+EXPORT_E, DAILY_E = "sensor.grid_export_kwh", "sensor.house_daily_kwh"
+
+
+def _grid_profile(confirm: bool = False) -> InstallationProfile:
+    return InstallationProfile(
+        grid_meter=GridMeterInfo(
+            ref="g", export_energy_entity=_d(EXPORT_E, needs_confirmation=confirm)
+        ),
+        house_load=HouseLoadInfo(
+            daily_energy_entity=_d(DAILY_E, needs_confirmation=confirm)
+        ),
+    )
+
+
+def test_grid_energy_entities_are_suggested() -> None:
+    assert suggest_grid_energy_options(_grid_profile(), {}, {}) == {
+        CONF_GRID_EXPORT_ENERGY_ENTITY: EXPORT_E,
+        CONF_DAILY_HOUSE_LOAD_ENTITY: DAILY_E,
+    }
+
+
+def test_grid_energy_stored_value_or_none_wins() -> None:
+    result = suggest_grid_energy_options(
+        _grid_profile(),
+        {CONF_GRID_EXPORT_ENERGY_ENTITY: None},
+        {CONF_DAILY_HOUSE_LOAD_ENTITY: "sensor.mine"},
+    )
+    assert result == {}
+
+
+def test_grid_energy_needs_accepted_values_and_a_profile() -> None:
+    assert suggest_grid_energy_options(None, {}, {}) == {}
+    assert suggest_grid_energy_options(_grid_profile(True), {}, {}) == {}
+    assert suggest_grid_energy_options(InstallationProfile(), {}, {}) == {}
+
+
+def _drop_grid_keys(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    keys = (CONF_GRID_EXPORT_ENERGY_ENTITY, CONF_DAILY_HOUSE_LOAD_ENTITY)
+    hass.config_entries.async_update_entry(
+        entry,
+        data={k: v for k, v in entry.data.items() if k not in keys},
+        options={k: v for k, v in entry.options.items() if k not in keys},
+    )
+
+
+async def test_grid_form_suggests_and_writes_nothing(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    entry = setup_integration
+    _drop_grid_keys(hass, entry)
+    before = dict(entry.options)
+    with patch(CLASSIFY, return_value=_grid_profile()):
+        result = await open_options(hass, entry.entry_id, "grid")
+    fields = _fields(result)
+    assert fields[CONF_GRID_EXPORT_ENERGY_ENTITY] == EXPORT_E
+    assert fields[CONF_DAILY_HOUSE_LOAD_ENTITY] == DAILY_E
+    assert dict(entry.options) == before
+
+
+async def test_grid_form_stored_none_and_value_are_not_overridden(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    entry = setup_integration
+    _drop_grid_keys(hass, entry)
+    hass.config_entries.async_update_entry(
+        entry,
+        options={
+            **entry.options,
+            CONF_GRID_EXPORT_ENERGY_ENTITY: None,
+            CONF_DAILY_HOUSE_LOAD_ENTITY: "sensor.mine",
+        },
+    )
+    with patch(CLASSIFY, return_value=_grid_profile()):
+        result = await open_options(hass, entry.entry_id, "grid")
+    fields = _fields(result)
+    assert fields[CONF_GRID_EXPORT_ENERGY_ENTITY] is None
+    assert fields[CONF_DAILY_HOUSE_LOAD_ENTITY] == "sensor.mine"
+
+
+async def test_grid_form_survives_a_discovery_failure(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    _drop_grid_keys(hass, setup_integration)
+    with patch(CLASSIFY, side_effect=RuntimeError("boom")):
+        result = await open_options(hass, setup_integration.entry_id, "grid")
+    assert result["type"] is FlowResultType.FORM
+    assert _fields(result)[CONF_GRID_EXPORT_ENERGY_ENTITY] is None
