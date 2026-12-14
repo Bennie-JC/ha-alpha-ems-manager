@@ -124,6 +124,8 @@ from .const import (
     CAMPAIGN_UNREACHABLE_WINDOW,
     CAP_NONE,
     CLAIM_SCHEMA_VERSION,
+    CONF_AIRCO_DEVICE,
+    CONF_AIRCO_PLANNING_ENABLED,
     CONF_ALLOW_BATTERY_EXPORT,
     CONF_ALLOW_GRID_CHARGING,
     CONF_ALPHAESS_EXTENDED_ALLOWLIST,
@@ -140,13 +142,17 @@ from .const import (
     CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     CONF_BATTERY_SOC_ENTITY,
     CONF_BATTERY_SUBSIDY_EUR,
+    CONF_BOILER_DEVICE,
+    CONF_BOILER_FORECAST_ENABLED,
     CONF_BOILER_KWH_DAY_OVERRIDE,
+    CONF_BOILER_PLANNING_ENABLED,
     CONF_CONTRACT_ID,
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
     CONF_CONTROL_MODE,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_DRY_RUN,
+    CONF_EMERGENCY_RESERVE_ENABLED,
     CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT,
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
@@ -1134,6 +1140,10 @@ class SourceConfig:
     auto_dashboard: bool = DEFAULT_AUTO_DASHBOARD
     #: ``model|firmware`` entries the extended dispatch gate accepts; empty = none.
     alphaess_extended_allowlist: str = DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST
+    #: Equipment the dashboard shows (thermal and outage views).
+    has_boiler: bool = False
+    has_heating_cooling: bool = False
+    has_outage_management: bool = False
 
     @classmethod
     def from_entry(cls, entry: ConfigEntry) -> SourceConfig:
@@ -1163,6 +1173,16 @@ class SourceConfig:
             daily_house_load_entity=value(CONF_DAILY_HOUSE_LOAD_ENTITY),
             ev_power_entity=value(CONF_EV_POWER_ENTITY),
             has_pv=bool(value(CONF_HAS_PV, False)),
+            has_boiler=bool(
+                value(CONF_BOILER_PLANNING_ENABLED)
+                or value(CONF_BOILER_FORECAST_ENABLED)
+                or value(CONF_BOILER_DEVICE)
+            ),
+            has_heating_cooling=bool(
+                value(CONF_AIRCO_PLANNING_ENABLED) or value(CONF_AIRCO_DEVICE)
+            ),
+            has_outage_management=bool(value(CONF_EMERGENCY_RESERVE_ENABLED))
+            or outage_detection_configured({**entry.data, **entry.options}),
             pv_power_entity=value(CONF_PV_POWER_ENTITY),
             grid_power_entity=value(CONF_GRID_POWER_ENTITY),
             grid_export_energy_entity=value(CONF_GRID_EXPORT_ENERGY_ENTITY),

@@ -365,7 +365,6 @@ def test_coordinator_write_call_sites_are_unchanged():
         "_floor_enforcement_attempt",
         "_async_hold_at_zero",
         "_async_stop_dispatch",
-        "_floor_enforcement_attempt",
     }
     # The live hook itself reaches no write at all.
     assert not any(c == "_async_live_targets" for _, c in found)
@@ -1736,6 +1735,9 @@ RESTART_GATE_KEYS = {
     "restart_source",
     "plan_restored",
     "plan_age_minutes",
+    "recovery_started_at",
+    "recovery_deadline",
+    "recovery_cause",
 }
 
 
@@ -1790,3 +1792,36 @@ def test_restart_gate_plan_restore_reports_plan_and_age():
     assert block["restart_source"] == "plan"
     assert block["plan_restored"] is True
     assert block["plan_age_minutes"] in (7, 8)
+
+
+def test_restart_gate_recovery_fields_null_when_closed():
+    coord, _, _ = _run_with_marker(timedelta(minutes=5))
+    block = _gate_diagnostics(coord.ems_live)
+    assert block["recovery_started_at"] is None
+    assert block["recovery_deadline"] is None
+    assert block["recovery_cause"] is None
+
+
+def test_restart_gate_recovery_fields_when_open():
+    live = ems_runner.LiveSelector()
+    live.arm_restart(False, (NOW, 1))
+    block = _gate_diagnostics(live)
+    deadline = live.chain.recovery_deadline
+    assert deadline is not None and deadline > NOW
+    assert block["recovery_started_at"] == NOW.isoformat()
+    assert block["recovery_deadline"] == deadline.isoformat()
+    assert block["recovery_cause"] == {
+        "ok_solves": 0,
+        "reloads": 2,
+        "last_failure": None,
+    }
+
+
+def test_restart_gate_recovery_fields_never_raise():
+    class Broken:
+        @property
+        def recovery_started_at(self):
+            raise RuntimeError("boom")
+
+    block = ems_runner.ShadowRunner._recovery_block(Broken())
+    assert block["recovery_started_at"] is None and block["recovery_cause"] is None

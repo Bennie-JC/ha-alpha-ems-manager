@@ -59,6 +59,11 @@ class FakeAlphaEss(FakeDevice):
         self.write_counts: Counter[str] = Counter()
         self.write_log: list[tuple[str, Any]] = []
         self.soc = 50.0
+        # Opt-in SoC model (invented values). With the defaults the SoC only
+        # moves under a dispatch power or a house load.
+        self.house_load_kw = 0.0
+        self.battery_capacity_kwh = 10.0
+        self.cutoff_enforced = False
         self.elapsed_minutes = 0.0
         self._armed = False
         self._bind(hass)
@@ -139,9 +144,47 @@ class FakeAlphaEss(FakeDevice):
         return SELF_CONSUMPTION
 
     def advance(self, minutes: float, soc: float | None = None) -> None:
-        self.elapsed_minutes += minutes
         if soc is not None:
+            self.elapsed_minutes += minutes
             self.soc = soc
+        else:
+            self._drain_soc(minutes)
+            self.elapsed_minutes += minutes
+        self._publish()
+
+    def _drain_soc(self, minutes: float) -> None:
+        """Move the SoC by the battery flow over ``minutes``.
+
+        Sign follows the power register: positive discharges, negative charges.
+        While the dispatch runs the battery follows the power register; in
+        self-consumption it serves the constant house load. With
+        ``cutoff_enforced`` a discharge never takes the SoC below the cutoff
+        register.
+        """
+        duration = float(self.registers[DISPATCH_DURATION])
+        dispatch_minutes = 0.0
+        if self._armed:
+            dispatch_minutes = min(minutes, max(0.0, duration - self.elapsed_minutes))
+        power = float(self.registers[DISPATCH_POWER])
+        kwh = (
+            power * dispatch_minutes + self.house_load_kw * (minutes - dispatch_minutes)
+        ) / 60.0
+        new = self.soc - kwh / self.battery_capacity_kwh * 100.0
+        if self.cutoff_enforced and kwh > 0:
+            floor = float(self.registers[DISPATCH_CUTOFF_SOC])
+            new = max(new, min(self.soc, floor))
+        self.soc = min(100.0, max(0.0, new))
+
+    def external_reset_helpers(
+        self, duration: float = 5.0, cutoff: float = 4.0
+    ) -> None:
+        """An outside party resets the duration and cutoff helpers.
+
+        Writes the registers directly: no write count or log entry, and the
+        armed state, power and mode registers are left alone.
+        """
+        self.registers[DISPATCH_DURATION] = float(duration)
+        self.registers[DISPATCH_CUTOFF_SOC] = float(cutoff)
         self._publish()
 
     def expire(self) -> None:

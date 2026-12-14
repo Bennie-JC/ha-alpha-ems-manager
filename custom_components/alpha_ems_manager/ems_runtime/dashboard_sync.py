@@ -21,8 +21,12 @@ from collections.abc import Callable
 from typing import Any, Protocol
 
 from homeassistant.const import EVENT_CORE_CONFIG_UPDATE
+from homeassistant.core import CALLBACK_TYPE, callback
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 
 from ..const import DOMAIN
@@ -34,7 +38,12 @@ from ..dashboard import (
     decide_dashboard_action,
     registry_resolver,
 )
+from ..dashboard.profile_stub import DeviceView
 from ..dashboard.titles import DEFAULT_LANGUAGE, normalize_language
+from .device_functions import (
+    async_apply_device_functions,
+    device_function_results,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -218,6 +227,10 @@ async def async_sync_dashboard(
             # Still our own output (live hash matches the record): follow the
             # new language. An edited dashboard never gets here.
             action = DashboardAction.UPDATE
+        if action is DashboardAction.UNCHANGED and live_hash != config_hash(generated):
+            # Still our own output, but the profile changed (a renamed device
+            # or a moved area): follow it. An edited dashboard never gets here.
+            action = DashboardAction.UPDATE
         if (
             action is DashboardAction.OWNER_MODIFIED
             and stored.get("hash") is None
@@ -244,12 +257,32 @@ async def async_sync_dashboard(
     return action
 
 
-def profile_from_config(config: Any) -> InstallationProfile:
+def profile_from_config(
+    config: Any, devices: tuple[DeviceView, ...] = ()
+) -> InstallationProfile:
     """The equipment the dashboard shows, from the effective source config."""
     return InstallationProfile(
         has_pv=bool(config.has_pv),
         has_battery=bool(config.battery_soc_entity),
         has_ev=bool(config.ev_power_entity),
+        has_heating_cooling=bool(config.has_heating_cooling),
+        has_boiler=bool(config.has_boiler),
+        has_outage_management=bool(config.has_outage_management),
+        devices=tuple(devices),
+    )
+
+
+def _device_views(coordinator: Any) -> tuple[DeviceView, ...]:
+    """Stored device-function results as profile views."""
+    return tuple(
+        DeviceView(
+            name=r.name,
+            area=r.area,
+            function=str(r.function),
+            confidence=str(getattr(r.confidence, "value", r.confidence)),
+            entity_ids=tuple(r.entity_ids),
+        )
+        for r in device_function_results(coordinator)
     )
 
 
@@ -268,13 +301,95 @@ async def async_run_dashboard_sync(hass: Any, entry: Any) -> None:
             hass,
             entry.entry_id,
             enabled=bool(config.auto_dashboard),
-            profile=profile_from_config(config),
+            profile=profile_from_config(config, _device_views(entry.runtime_data)),
             version=str(integration.version),
             resolve=resolver,
             language=getattr(hass.config, "language", None) or DEFAULT_LANGUAGE,
         )
     except Exception as err:
         _LOGGER.warning("Alpha EMS dashboard sync failed: %s", err)
+
+
+#: Seconds a burst of registry events is collected into one sync.
+REGISTRY_DEBOUNCE_SECONDS = 5.0
+
+
+def _profile_ids(hass: Any, entry: Any) -> tuple[set[str], set[str], bool]:
+    """Entity ids, their device ids and whether any device shows an area."""
+    results = device_function_results(entry.runtime_data)
+    entity_ids = {eid for r in results for eid in r.entity_ids}
+    registry = er.async_get(hass)
+    device_ids = set()
+    for eid in entity_ids:
+        reg_entry = registry.async_get(eid)
+        if reg_entry is not None and reg_entry.device_id:
+            device_ids.add(reg_entry.device_id)
+    return entity_ids, device_ids, any(r.area for r in results)
+
+
+def async_track_registry_changes(hass: Any, entry: Any) -> Callable[[], None]:
+    """Re-sync the dashboard when a listed device, entity or area changes.
+
+    Only updates touching the devices of the profile count (a rename or a move
+    to another area); a burst is debounced into one sync. The sync itself
+    leaves an edited dashboard untouched. Returns the unsubscribe callback.
+    """
+    cancel_timer: CALLBACK_TYPE | None = None
+
+    async def _refresh_and_sync() -> None:
+        # Stored device names and areas are a snapshot: refresh them first.
+        await async_apply_device_functions(hass, entry)
+        await async_run_dashboard_sync(hass, entry)
+
+    @callback
+    def _fire(_now: Any) -> None:
+        nonlocal cancel_timer
+        cancel_timer = None
+        hass.async_create_task(_refresh_and_sync())
+
+    @callback
+    def _schedule() -> None:
+        nonlocal cancel_timer
+        if cancel_timer is not None:
+            cancel_timer()
+        cancel_timer = async_call_later(hass, REGISTRY_DEBOUNCE_SECONDS, _fire)
+
+    @callback
+    def _relevant(event: Any) -> bool:
+        data = event.data or {}
+        if data.get("action") != "update":
+            return False
+        entity_ids, device_ids, has_area = _profile_ids(hass, entry)
+        if event.event_type == dr.EVENT_DEVICE_REGISTRY_UPDATED:
+            return data.get("device_id") in device_ids
+        if event.event_type == er.EVENT_ENTITY_REGISTRY_UPDATED:
+            return (
+                data.get("entity_id") in entity_ids
+                or data.get("old_entity_id") in entity_ids
+            )
+        return has_area  # area registry
+
+    @callback
+    def _on_event(event: Any) -> None:
+        if _relevant(event):
+            _schedule()
+
+    unsubs = [
+        hass.bus.async_listen(dr.EVENT_DEVICE_REGISTRY_UPDATED, _on_event),
+        hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, _on_event),
+        hass.bus.async_listen(ar.EVENT_AREA_REGISTRY_UPDATED, _on_event),
+    ]
+
+    @callback
+    def _unsubscribe() -> None:
+        nonlocal cancel_timer
+        for unsub in unsubs:
+            unsub()
+        if cancel_timer is not None:
+            cancel_timer()
+            cancel_timer = None
+
+    return _unsubscribe
 
 
 def async_track_language_change(hass: Any, entry: Any) -> Callable[[], None]:

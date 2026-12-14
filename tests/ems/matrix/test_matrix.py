@@ -122,15 +122,15 @@ def _dashboard_profile(case: Case) -> DashboardProfile:
 def _expected_views(case: Case) -> set[str]:
     views = {"plan", "flows", "expectations", "prices", "financial", "learning"}
     views.add("status")
+    # The reserve view shows the reserve floor and rule (needs a battery, #1966)
+    # and the outage-management cards (needs a UPS).
+    if case.has("battery") or case.has("ups"):
+        views.add("reserve")
     for flag, view in (("pv", "solar"), ("battery", "battery"), ("ev", "ev")):
         if case.has(flag):
             views.add(view)
     if case.has("heat_pump") or case.has("boiler"):
         views.add("thermal")
-    # The reserve view shows the reserve floor (battery) and the outage-management
-    # cards (UPS).
-    if case.has("ups") or case.has("battery"):
-        views.add("reserve")
     return views
 
 

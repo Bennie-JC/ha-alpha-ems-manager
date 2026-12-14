@@ -10,6 +10,18 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
+class DeviceView:
+    """One energy-dashboard device as the generator may show it."""
+
+    name: str
+    area: str | None
+    function: str
+    confidence: str
+    #: Literal entity ids from the discovery snapshot (other integrations').
+    entity_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class InstallationProfile:
     """Which equipment the installation has, as the dashboard needs to know it."""
 
@@ -19,3 +31,4 @@ class InstallationProfile:
     has_heating_cooling: bool = False
     has_boiler: bool = False
     has_outage_management: bool = False
+    devices: tuple[DeviceView, ...] = ()
