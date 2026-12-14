@@ -64,3 +64,28 @@ def test_inputs_not_mutated():
     before = {"k": 1, "value_origin": {"k": "auto"}}
     origin_for("k", opts, {}, {}, {})
     assert opts == before
+
+
+def test_origins_text_is_compact_and_capped():
+    from custom_components.alpha_ems_manager.option_provenance import (
+        Origin,
+        origins_text,
+    )
+
+    assert origins_text({}) == "-"
+    assert origins_text({"a": Origin.AUTO, "b": Origin.USER}) == (
+        "automatically found: a; set by you: b"
+    )
+    long = {f"very_long_key_name_{i}": Origin.USER for i in range(30)}
+    assert len(origins_text(long)) <= 120
+
+
+def test_record_user_origins_only_changed_keys():
+    from custom_components.alpha_ems_manager.option_provenance import (
+        record_user_origins,
+    )
+
+    old = {"a": 1, "b": 2, "gone": 3, "value_origin": {"a": "learned", "gone": "auto"}}
+    new = {"a": 1, "b": 5, "c": 7, "value_origin": old["value_origin"]}
+    out = record_user_origins(old, new)
+    assert out["value_origin"] == {"a": "learned", "b": "user", "c": "user"}

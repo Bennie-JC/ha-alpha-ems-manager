@@ -24,7 +24,7 @@ import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date
 from itertools import pairwise
-from typing import Any
+from typing import Any, ClassVar
 
 import voluptuous as vol
 from homeassistant.config_entries import (
@@ -327,6 +327,12 @@ from .ems_runtime.outage_shadow import shadow_export_present
 from .ems_runtime.registry_notice import async_load_registry, effective_rules
 from .ems_store import OutageApprovalStore
 from .energy_adapter import async_read_energy_prefs
+from .option_provenance import (
+    Origin,
+    origin_for,
+    origins_text,
+    record_user_origins,
+)
 from .setup_profile import (
     CONFIDENCE_LABELS,
     confidence_label,
@@ -2799,6 +2805,78 @@ class AlphaEmsOptionsFlow(OptionsFlow):
     read flat. A second step costs one extra click and changes no storage.
     """
 
+    _origin_labels: dict[str, str] | None = None
+    _shown_defaults: ClassVar[dict[str, Any]] = {}
+
+    async def _async_load_origin_labels(self) -> None:
+        """Read the four origin labels in the user's language (en as fallback)."""
+        labels: dict[str, str] = {}
+        head = "component." + DOMAIN + ".selector.value_origin.options."
+        for language in ("en", self.hass.config.language):
+            try:
+                loaded = await async_get_translations(
+                    self.hass, language, "selector", [DOMAIN]
+                )
+            except Exception:  # labels are display text only
+                continue
+            for name, value in loaded.items():
+                if name.startswith(head):
+                    labels[name[len(head) :]] = value
+        self._origin_labels = labels
+
+    def _origin_placeholder(self, data_schema: Any) -> str:
+        """Return the compact origin text of the fields on a page."""
+        options = self.config_entry.options
+        learned: dict[str, Any] = {}
+        efficiency = getattr(
+            getattr(
+                getattr(self.config_entry, "runtime_data", None),
+                "learned_battery",
+                None,
+            ),
+            "round_trip",
+            None,
+        )
+        if isinstance(efficiency, (int, float)) and not isinstance(efficiency, bool):
+            learned["battery_efficiency_override"] = efficiency
+        origins: dict[str, Origin | None] = {}
+        for marker in getattr(data_schema, "schema", {}):
+            key = str(marker)
+            origin = origin_for(key, options, self.config_entry.data, None, learned)
+            description = getattr(marker, "description", None)
+            if (
+                origin is None
+                and isinstance(description, Mapping)
+                and description.get("suggested_value") not in (None, "", [])
+            ):
+                origin = Origin.AUTO  # discovered, not saved yet
+            if origin is not None:
+                origins[key] = origin
+        return origins_text(origins, self._origin_labels)
+
+    def async_show_form(self, **kwargs: Any) -> ConfigFlowResult:
+        """Add the ``origins`` placeholder to every page that has fields."""
+        schema = kwargs.get("data_schema")
+        if schema is not None and getattr(schema, "schema", None):
+            self._shown_defaults = {}
+            for marker in schema.schema:
+                default = getattr(marker, "default", vol.UNDEFINED)
+                if default is not vol.UNDEFINED and callable(default):
+                    self._shown_defaults[str(marker)] = default()
+            placeholders = dict(kwargs.get("description_placeholders") or {})
+            placeholders.setdefault("origins", self._origin_placeholder(schema))
+            kwargs["description_placeholders"] = placeholders
+        return super().async_show_form(**kwargs)
+
+    def async_create_entry(self, **kwargs: Any) -> ConfigFlowResult:
+        """Record ``user`` as the origin of every value the save changed."""
+        data = kwargs.get("data")
+        if isinstance(data, Mapping):
+            kwargs["data"] = record_user_origins(
+                self.config_entry.options, data, self._shown_defaults
+            )
+        return super().async_create_entry(**kwargs)
+
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -2807,6 +2885,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         Grid, solar and battery select the sources, so a failed or narrow
         discovery must never hide them.
         """
+        await self._async_load_origin_labels()
         try:
             discovered = _categories_of(get_profile(self.hass), set())
         except Exception:  # discovery must not block the menu

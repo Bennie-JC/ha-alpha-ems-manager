@@ -809,7 +809,10 @@ def test_supplier_terms_description_renders_with_real_placeholders(lang: str) ->
     used = set(re.findall(r"\{(\w+)\}", description))
     assert "components_summary" in used
     for profile in _all_profiles():
-        provided = _supplier_terms_placeholders(profile, UserTerms(), lang)
+        provided = {
+            **_supplier_terms_placeholders(profile, UserTerms(), lang),
+            "origins": "-",
+        }
         assert used <= set(provided), (profile.supplier_id, used - set(provided))
         rendered = description.format(**provided)
         assert not re.search(r"\{\w+\}", rendered)
@@ -903,3 +906,17 @@ def test_basis_descriptions_are_at_most_120_characters(
     texts = {"description": step["description"], **step["data_description"]}
     too_long = {k: len(v) for k, v in texts.items() if len(v) > BASIS_DESCRIPTION_LIMIT}
     assert not too_long, f"{language}/{page}: {too_long}"
+
+
+_TR = Path(__file__).parent.parent / "custom_components/alpha_ems_manager/translations"
+
+
+def test_every_options_page_with_fields_shows_origins_and_labels():
+    for lang in ("en", "nl"):
+        data = json.loads((_TR / f"{lang}.json").read_text("utf-8"))
+        for step, body in data["options"]["step"].items():
+            if body.get("data"):
+                assert "{origins}" in body["description"], (lang, step)
+        labels = data["selector"]["value_origin"]["options"]
+        assert set(labels) == {"auto", "learned", "unconfirmed", "user"}
+        assert all(labels.values())

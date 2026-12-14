@@ -160,7 +160,7 @@
       },
       "grid": {
         "title": "Grid and meter",
-        "description": "The grid connection and the house-load meter. Changing a source reloads the integration.\n\n{sign_hint}",
+        "description": "The grid connection and the house-load meter. Changing a source reloads the integration.\n\n{sign_hint}\n\n{origins}",
         "data": {
           "house_load_entity": "House load power",
           "grid_power_entity": "Grid power",
@@ -176,7 +176,7 @@
       },
       "solar": {
         "title": "Solar",
-        "description": "The solar production sensor and the PV forecast source. Changing a source reloads the integration.",
+        "description": "The solar production sensor and the PV forecast source. Changing a source reloads the integration.\n\n{origins}",
         "data": {
           "has_pv": "This system has solar panels",
           "pv_power_entity": "PV production power",
@@ -194,7 +194,7 @@
       },
       "battery": {
         "title": "Home battery",
-        "description": "Battery sources and limits for planning. Nothing is ever sent to the battery.\n\n{sign_hint}",
+        "description": "Battery sources and limits for planning. Nothing is ever sent to the battery.\n\n{sign_hint}\n\n{origins}",
         "data": {
           "battery_soc_entity": "Battery state of charge",
           "battery_power_entity": "Battery power",
@@ -216,7 +216,7 @@
       },
       "control": {
         "title": "Advanced control",
-        "description": "How Alpha EMS acts on its own plan. Only charging is executed, and only when Control Mode is Active and execution is allowed below. Shadow mode shows what would have been sent.",
+        "description": "How Alpha EMS acts on its own plan. Only charging is executed, and only when Control Mode is Active and execution is allowed below. Shadow mode shows what would have been sent.\n\n{origins}",
         "data": {
           "control_export_margin_percent": "Export safety margin",
           "grid_charge_budget_kwh": "Grid energy budget per charge run",
@@ -250,7 +250,7 @@
       },
       "economics": {
         "title": "Trading and battery economics",
-        "description": "What Alpha EMS should consider worth doing with your battery. These settings change the plan it publishes and the figures beside it -- they do not make anything happen. This release sends no command to your inverter, so an economic plan here is a recommendation you can watch, compare against your bill and disagree with.",
+        "description": "What Alpha EMS should consider worth doing with your battery. These settings change the plan it publishes and the figures beside it -- they do not make anything happen. This release sends no command to your inverter, so an economic plan here is a recommendation you can watch, compare against your bill and disagree with.\n\n{origins}",
         "data": {
           "max_export_kw": "Site export limit (kW)",
           "allow_grid_charging": "Allow buying from the grid",
@@ -272,7 +272,7 @@
       },
       "supplier_terms": {
         "title": "Confirm your supplier terms",
-        "description": "Profile {supplier} (source: {source}). Check every component below against your own contract. Each line shows the amount, its unit and whether VAT is included. Components marked \"please confirm\" are never applied silently: confirm the profile as shown, or enter your own value.\n\n{components_summary}\n\nStill open: {open}. Confirm each one below or enter an amount; an open component is not applied silently; when it matters for a decision, trading pauses for the affected quarters until you confirm or fill it in. Non-blocking items are left out of the costs shown.",
+        "description": "Profile {supplier} (source: {source}). Check every component below against your own contract. Each line shows the amount, its unit and whether VAT is included. Components marked \"please confirm\" are never applied silently: confirm the profile as shown, or enter your own value.\n\n{components_summary}\n\nStill open: {open}. Confirm each one below or enter an amount; an open component is not applied silently; when it matters for a decision, trading pauses for the affected quarters until you confirm or fill it in. Non-blocking items are left out of the costs shown.\n\n{origins}",
         "data": {
           "confirm_profile": "I checked these components and confirm them",
           "confirmed_conditions": "Bonus conditions that apply to me",
@@ -308,7 +308,7 @@
       },
       "ev": {
         "title": "EV charging",
-        "description": "Optional planning for charging an electric vehicle. Planning is off by default; nothing is stored until you save this page.",
+        "description": "Optional planning for charging an electric vehicle. Planning is off by default; nothing is stored until you save this page.\n\n{origins}",
         "data": {
           "ev_power_entity": "EV charger power (optional)",
           "ev_planning_enabled": "Plan EV charging",
@@ -344,7 +344,7 @@
       },
       "energy": {
         "title": "Energy dashboard",
-        "description": "Classify the devices of your Home Assistant energy dashboard, in the order of the fields below:\n{devices}\n\nWithout an energy dashboard configuration nothing is saved.",
+        "description": "Classify the devices of your Home Assistant energy dashboard, in the order of the fields below:\n{devices}\n\nWithout an energy dashboard configuration nothing is saved.\n\n{origins}",
         "data": {
           "energy_prefill_sources": "Fill empty sources from the energy dashboard",
           "device_role": "Function of the device with the same number in the list above"
@@ -355,7 +355,7 @@
       },
       "emergency": {
         "title": "Emergency power",
-        "description": "Optional. When enabled, the manual minimum reserve (minimum state of charge on the Battery planning page) is replaced by the automatic emergency reserve, which follows the risk level. The physical safety limits of the battery stay in force. Location, postcode and API key stay on this installation. Choose the areas, devices and entities that take part in outage management. Nothing is selected by default, and anything not selected is never controlled. Shadow period: day {shadow_days} of {required_days} recorded. Automatic control stays unavailable until the required number of days is reached.",
+        "description": "Optional. When enabled, the manual minimum reserve (minimum state of charge on the Battery planning page) is replaced by the automatic emergency reserve, which follows the risk level. The physical safety limits of the battery stay in force. Location, postcode and API key stay on this installation. Choose the areas, devices and entities that take part in outage management. Nothing is selected by default, and anything not selected is never controlled. Shadow period: day {shadow_days} of {required_days} recorded. Automatic control stays unavailable until the required number of days is reached.\n\n{origins}",
         "data": {
           "emergency_reserve_enabled": "Enable the emergency reserve",
           "emergency_reserve_override_percent": "Normal emergency reserve override",
@@ -405,7 +405,7 @@
       },
       "outage_priorities": {
         "title": "Outage priorities and assumptions",
-        "description": "Choose the balance profile and tune the outage assumptions. Protected categories can be added but never removed.",
+        "description": "Choose the balance profile and tune the outage assumptions. Protected categories can be added but never removed.\n\n{origins}",
         "data": {
           "outage_balance_profile": "Balance profile",
           "outage_phase_limit_kw": "Limit per phase (kW)",
@@ -427,7 +427,7 @@
       },
       "ev_vehicle": {
         "title": "EV vehicle and charging",
-        "description": "Vehicle and charging parameters. State of charge values are in %. Weekday departure times are optional.",
+        "description": "Vehicle and charging parameters. State of charge values are in %. Weekday departure times are optional.\n\n{origins}",
         "data": {
           "ev_battery_kwh": "Net battery capacity",
           "ev_min_soc": "Minimum state of charge",
@@ -469,7 +469,7 @@
       },
       "heating": {
         "title": "Heating, cooling and hot water",
-        "description": "Airco, boiler and weather settings that steer heating, cooling and hot water planning.",
+        "description": "Airco, boiler and weather settings that steer heating, cooling and hot water planning.\n\n{origins}",
         "data": {
           "airco_planning_enabled": "Plan the airco (shadow)",
           "airco_outdoor_temperature_entity": "Airco outdoor temperature entity",
@@ -507,7 +507,7 @@
       },
       "preferences": {
         "title": "Preferences",
-        "description": "Your comfort and savings preferences. Only equipment found in your installation is asked about.",
+        "description": "Your comfort and savings preferences. Only equipment found in your installation is asked about.\n\n{origins}",
         "data": {
           "savings_vs_comfort": "Savings versus comfort",
           "steering": "Who steers",
@@ -527,7 +527,7 @@
       },
       "supplier": {
         "title": "Supplier and prices",
-        "description": "Your supplier and contract and the price sources. Statutory values and fees are on the page Statutory values - override only.",
+        "description": "Your supplier and contract and the price sources. Statutory values and fees are on the page Statutory values - override only.\n\n{origins}",
         "data": {
           "supplier_id": "Supplier (optional)",
           "contract_id": "Contract (optional)"
@@ -539,7 +539,7 @@
       },
       "supplier_advanced": {
         "title": "Statutory values - override only",
-        "description": "Statutory values and fees. Empty uses the automatic value. 2027 rules apply from {rules_from} (source: {rules_source}); not confirmed: {rules_unconfirmed}. The rules date is automatic.",
+        "description": "Statutory values and fees. Empty uses the automatic value. 2027 rules apply from {rules_from} (source: {rules_source}); not confirmed: {rules_unconfirmed}. The rules date is automatic.\n\n{origins}",
         "data": {
           "energy_tax_eur_kwh": "Energy tax (EUR/kWh)",
           "export_tax_refund_eur_kwh": "Export tax refund (EUR/kWh)",
@@ -563,7 +563,7 @@
       },
       "advanced": {
         "title": "Advanced: learned values",
-        "description": "Learned by the EMS; nothing here is required. Learned battery round-trip efficiency: {learned_efficiency}. Fill an override only to force a value; clear it to use the learned one.",
+        "description": "Learned by the EMS; nothing here is required. Learned battery round-trip efficiency: {learned_efficiency}. Fill an override only to force a value; clear it to use the learned one.\n\n{origins}",
         "data": {
           "battery_efficiency_override": "Efficiency override (advanced)",
           "boiler_kwh_day_override": "Boiler energy override (advanced)",
@@ -616,7 +616,7 @@
       },
       "control_targets": {
         "title": "Control targets",
-        "description": "The devices Alpha EMS sends commands to. Filled in from discovery when empty; change them only if control goes to the wrong device.",
+        "description": "The devices Alpha EMS sends commands to. Filled in from discovery when empty; change them only if control goes to the wrong device.\n\n{origins}",
         "data": {
           "airco_device": "Airco device",
           "boiler_device": "Boiler device",
@@ -707,6 +707,14 @@
         "no_ledger_yet": "The energy ledger has not produced a result yet, so there is no value to show.",
         "no_day_data": "The ledger has no data for this period yet, so there is no value to show.",
         "no_usable_capacity": "The battery capacity is not known, so equivalent cycles cannot be calculated."
+      }
+    },
+    "value_origin": {
+      "options": {
+        "auto": "automatically found",
+        "learned": "learned",
+        "unconfirmed": "unconfirmed",
+        "user": "set by you"
       }
     }
   },
