@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
@@ -360,19 +360,23 @@ def test_tariff_options_empty_date_applies_the_supplier_profile(monkeypatch):
         feed_in_fee_fixed_month_eur=1.5,
         feed_in_floor_fraction=0.4,
     )
+    profile = SimpleNamespace(valid_from=date(2026, 1, 1))
     monkeypatch.setattr(
         registry_notice,
-        "resolve_supplier",
-        lambda cfg: SimpleNamespace(profile=object()),
+        "resolve_timeline",
+        lambda cfg, tz: SimpleNamespace(
+            resolutions=lambda starts: [
+                SimpleNamespace(profile=profile) for _ in starts
+            ],
+            local_date=lambda start: start.date(),
+        ),
     )
     monkeypatch.setattr(registry_notice, "profile_terms_excl_vat", lambda p: terms)
     cfg = SimpleNamespace(tariff_rules_from="", supplier_id="acme")
     opts = ems_runner._tariff_options(cfg)
     assert opts.automatic_rules is True
-    assert opts.purchase_margin_eur_kwh == 0.011
-    assert opts.export_adjustment_eur_kwh == 0.002
-    assert opts.export_floor_fraction_profile == 0.4
-    assert opts.feed_in_fee_profile_eur_kwh == 0.003
+    assert opts.profile_terms == ((date(2026, 1, 1), 0.011, 0.002, 0.003, 1.5, 0.4),)
+    assert opts.unresolved_profile_dates == ()
 
 
 def test_net_return_total_ignores_the_export_price_but_not_the_soc_revaluation():
