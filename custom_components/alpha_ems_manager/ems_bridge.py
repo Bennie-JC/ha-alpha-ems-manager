@@ -476,7 +476,7 @@ def _netting_exports(
     off: int,
     ac_kw: float,
 ) -> list[float]:
-    """Export prices of a netting window (non-final steps only).
+    """Export prices of a netting window.
 
     With year totals and a feed-in series the per-quarter marginal export
     price replaces the flat haircut; quarters still valued at the import price
@@ -571,7 +571,12 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
     ac = snap.inverter_max_ac_kw
     if ac is None:
         ac = battery.max_charge_kw + battery.max_discharge_kw
-    if not final and snap.tariff is not None and snap.tariff.netting:
+    if final:
+        # Final prices carry no tariff: the runner's flags mark the netting quarters.
+        netted = any(snap.netting_quarters[off : off + steps])
+    else:
+        netted = snap.tariff is not None and snap.tariff.netting
+    if netted:
         exports = _netting_exports(snap, imports, exports, off, ac)
     soc = min(
         max(snap.soc_kwh, battery.capacity_kwh * battery.min_soc_frac),
