@@ -73,6 +73,7 @@ from .const import (
     PurchaseClass,
 )
 from .easee_write import EvWriteState, async_write_ev_limit
+from .ems.emergency_reserve.recovery_status import recovery_status
 from .ems.emergency_reserve.runtime import (
     EmergencyReserveRuntime,
     physical_floor_percent,
@@ -2210,6 +2211,8 @@ class ShadowRunner:
     tariff_assessment: TariffAssessment | None = None
     #: Start SoC before the LP clamp of the last run (recovery bookkeeping only).
     measured_soc_kwh: float | None = None
+    #: Reserve-recovery status of the last run (diagnostics only).
+    recovery_status: dict[str, Any] | None = None
     #: Where the shadow count of non-steerable quarters is read from (the live
     #: selector); ``None`` leaves it out of the diagnostics.
     non_steerable_source: Any = None
@@ -2312,6 +2315,7 @@ class ShadowRunner:
         result = build_problem_inputs(snapshot)
         self.last_reason = result.reason
         self.measured_soc_kwh = None
+        self.recovery_status = None
         if result.reason != OK or result.inputs is None:
             self.ev_reason = None
             self.ev_source = None
@@ -2322,6 +2326,7 @@ class ShadowRunner:
         inputs = await self._emergency.async_prepare(
             coordinator, entry_options(coordinator), now, inputs
         )
+        self.recovery_status = recovery_status(inputs.problem)
         self._share_plan_limits(result.inputs.problem)
         self.measured_soc_kwh = getattr(
             result.inputs.problem, "recovery_soc0_kwh", None
@@ -3051,6 +3056,7 @@ class ShadowRunner:
             "last_input_reason": self.last_reason,
             "plan_execution": self.plan_execution.summary(),
             "non_steerable": self._non_steerable_block(),
+            "reserve_recovery": self.recovery_status,
         }
 
     def _share_plan_limits(self, problem: Any) -> None:

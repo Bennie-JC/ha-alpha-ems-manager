@@ -182,6 +182,47 @@ async def test_the_guided_setup_creates_the_entry(hass: HomeAssistant) -> None:
     assert result["data"][CONF_BATTERY_CAPACITY_KWH] == 10.0
 
 
+async def test_the_summary_stores_detected_sources(hass: HomeAssistant) -> None:
+    """Accepted detected sensors reach the entry data; the draft still wins."""
+    from custom_components.alpha_ems_manager.setup_profile import (
+        InstallationProfile as WizardProfile,
+    )
+    from custom_components.alpha_ems_manager.setup_profile import (
+        set_profile_provider,
+    )
+
+    sources = (
+        ("battery_soc_entity", "sensor.det_soc"),
+        ("pv_power_entity", "sensor.det_pv"),
+    )
+    set_profile_provider(lambda _hass: WizardProfile(sources=sources))
+    try:
+        flow = hass.config_entries.flow
+        result = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+        result = await flow.async_configure(result["flow_id"], {})
+        while result["step_id"] != "summary":
+            payload: dict[str, Any] = {}
+            if result["step_id"] == "missing":
+                payload = {"solar_peak_kw": 5.0, "ev_present": False}
+            if result["step_id"] == "safety":
+                payload = {
+                    CONF_BATTERY_CAPACITY_KWH: 10.0,
+                    CONF_BATTERY_MAX_CHARGE_KW: 5.0,
+                    CONF_BATTERY_MAX_DISCHARGE_KW: 5.0,
+                    "grid_connection_kw": 10.0,
+                    CONF_BATTERY_MIN_SOC_PERCENT: DEFAULT_BATTERY_MIN_SOC_PERCENT,
+                    CONF_BATTERY_POWER_SIGN: DEFAULT_BATTERY_POWER_SIGN,
+                    CONF_GRID_POWER_SIGN: DEFAULT_GRID_POWER_SIGN,
+                }
+            result = await flow.async_configure(result["flow_id"], payload)
+        result = await flow.async_configure(result["flow_id"], {})
+    finally:
+        set_profile_provider(None)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["battery_soc_entity"] == "sensor.det_soc"
+    assert result["data"]["pv_power_entity"] == "sensor.det_pv"
+
+
 async def test_a_second_instance_can_be_added(hass: HomeAssistant) -> None:
     """Two houses, two entries. Nothing aborts as already-configured."""
     for _ in range(2):
