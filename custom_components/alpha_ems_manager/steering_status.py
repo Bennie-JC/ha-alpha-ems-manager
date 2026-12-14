@@ -62,6 +62,10 @@ _COMMAND_ACTIONS = (
     ECONOMIC_ACTION_EXPORT,
     ECONOMIC_ACTION_CURTAIL,
 )
+#: Fallback reasons that show as "recovering" (a gate still pending counts too).
+_RECOVERING_REASONS = ("lp_recovering", "lp_gate_pending")
+#: Fallback reason once the recovery expired; shown as "timed out".
+_RECOVERY_TIMEOUT_REASON = "recovery_timeout"
 #: State shown when nothing blocks steering.
 STATE_STEERING = "steering"
 #: Every code the sensor can show, for the enum options and their translations.
@@ -91,6 +95,10 @@ ALL_CODES = (
     "outage.no_shadow_export",
     "outage.simulation_not_approved",
     "outage.shadow_period",
+    "battery.recovery_timed_out",
+    "ev.recovery_timed_out",
+    "boiler.recovery_timed_out",
+    "airco.recovery_timed_out",
 )
 #: The per-device codes (``devices`` attribute) that no steering blocker already
 #: shows; they are sensor state options too, so every code has a translation.
@@ -136,18 +144,20 @@ def build_facts(coordinator: Any) -> SteeringFacts:
         approval = approval if isinstance(approval, dict) else {}
         shadow = getattr(coordinator, "outage_shadow", None)
         plan = plan_view() if callable(plan_view) else None
+        live = getattr(coordinator, "ems_live", None)
+        own_reason = (
+            getattr(live, "reason", None)
+            if getattr(live, "own_mode_active", False) is True
+            else None
+        )
         return SteeringFacts(
             mode=getattr(coordinator, "control_mode", CONTROL_MODE_OFF),
             execution_enabled=getattr(config, "control_execution_enabled", False)
             is True,
             dry_run=getattr(config, "dry_run", True) is not False,
             lp_plan_exists=plan is not None,
-            lp_recovering=getattr(
-                getattr(coordinator, "ems_live", None), "own_mode_active", False
-            )
-            is True
-            and getattr(getattr(coordinator, "ems_live", None), "reason", None)
-            == "lp_recovering",
+            lp_recovering=own_reason in _RECOVERING_REASONS,
+            lp_recovery_timed_out=own_reason == _RECOVERY_TIMEOUT_REASON,
             blocked_unconfirmed_tariffs=getattr(
                 getattr(coordinator, "ems_live", None), "blocked_reason", None
             )
@@ -265,6 +275,7 @@ def _device_entries(
             owner=owner,
             lp_plan_exists=facts.lp_plan_exists,
             lp_recovering=facts.lp_recovering,
+            lp_recovery_timed_out=facts.lp_recovery_timed_out,
             tariffs_confirmed=tariffs_ok if component == COMPONENT_BATTERY else True,
             last_code=_last_code(result),
             written=written_at is not None,

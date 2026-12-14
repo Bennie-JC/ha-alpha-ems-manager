@@ -31,6 +31,7 @@ from .steering_blockers import (
     BLOCKER_NOT_WRITTEN,
     BLOCKER_OWNER_NOT_AUTOMATIC,
     BLOCKER_RECOVERING,
+    BLOCKER_RECOVERY_TIMED_OUT,
     BLOCKER_TARIFFS_UNCONFIRMED,
     BLOCKER_VERIFY_FAILED,
     COMPONENT_AIRCO,
@@ -49,6 +50,7 @@ _COMMON = (
     BLOCKER_MODE_OFF,
     BLOCKER_MODE_TRIAL,
     BLOCKER_NOT_PERMITTED,
+    BLOCKER_RECOVERY_TIMED_OUT,
     BLOCKER_RECOVERING,
     BLOCKER_NOT_PLANNED,
     BLOCKER_NOT_WRITTEN,
@@ -101,6 +103,7 @@ class DeviceFacts:
     owner: str = OWNER_AUTOMATIC
     lp_plan_exists: bool = False
     lp_recovering: bool = False
+    lp_recovery_timed_out: bool = False
     tariffs_confirmed: bool = True
     #: ``verify_failed``, ``conflict``, ``cooldown``, ``foreign_dispatch`` or a
     #: capability code, taken from the last write outcome; None when it was fine.
@@ -134,6 +137,8 @@ def device_blocker(f: DeviceFacts) -> Blocker | None:
     if name is None:
         if f.last_code == BLOCKER_VERIFY_FAILED:
             name = BLOCKER_VERIFY_FAILED
+        elif f.lp_recovery_timed_out:
+            name = BLOCKER_RECOVERY_TIMED_OUT
         elif f.lp_recovering:
             name = BLOCKER_RECOVERING
         elif not f.lp_plan_exists:

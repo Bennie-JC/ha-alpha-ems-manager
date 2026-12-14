@@ -333,3 +333,23 @@ def test_device_codes_are_all_state_options():
     from custom_components.alpha_ems_manager import steering_status as ss
 
     assert set(_devices.device_codes()) <= set(ss.ALL_CODES)
+
+
+def test_device_blocker_shows_recovery_timed_out_before_recovering():
+    base = _devices.DeviceFacts(
+        component="boiler", mode="active", permit=True, lp_plan_exists=True
+    )
+    both = replace(base, lp_recovering=True, lp_recovery_timed_out=True)
+    assert _devices.device_blocker(both).code == "boiler.recovery_timed_out"
+    assert (
+        _devices.device_blocker(replace(base, lp_recovering=True)).code
+        == "boiler.recovering"
+    )
+
+
+def test_timed_out_takes_precedence_over_recovering_in_the_model():
+    facts = replace(OPEN, lp_recovering=True, lp_recovery_timed_out=True)
+    found = codes(facts)
+    for component in ("battery", "ev", "boiler", "airco"):
+        assert f"{component}.recovery_timed_out" in found
+        assert f"{component}.recovering" not in found

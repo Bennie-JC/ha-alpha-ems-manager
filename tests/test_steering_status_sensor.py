@@ -70,6 +70,7 @@ def _all_blockers(monkeypatch):
         steering_blockers(worst)
         + steering_blockers(replace(worst, blocked_unconfirmed_tariffs=True))
         + steering_blockers(replace(worst, lp_recovering=True))
+        + steering_blockers(replace(worst, lp_recovery_timed_out=True))
     )
 
 
