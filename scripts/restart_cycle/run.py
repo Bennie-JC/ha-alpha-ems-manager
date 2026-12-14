@@ -1,9 +1,11 @@
-"""``python -m scripts.restart_cycle.run --out result.json [--ha-version X]``.
+"""``python -m scripts.restart_cycle.run --out result.json [--scenario S]``.
 
-Boots a real Home Assistant with the integration and a synthetic simulated
+Runs the restart scenarios (install, upgrade from beta.63 and beta.64, HA core
+update, warm restart): boots a real Home Assistant on a synthetic simulated
 setup, stops the process fully, starts it again on the same config directory and
-writes a result JSON. Exit code 1 when any check fails, else 0. Slow and needs
-network access (pip): never part of the default pytest run.
+writes a result JSON with one entry per scenario. Exit code 1 when any check
+fails, else 0. Slow and needs network access (pip): never part of the default
+pytest run.
 """
 
 from __future__ import annotations
@@ -14,12 +16,8 @@ import sys
 from pathlib import Path
 
 from scripts.dashboard_e2e import RELEASE_CHECK_HA_VERSION, boot, seed
-from scripts.restart_cycle import harness
-from scripts.restart_cycle.result import RestartResult
-
-SCENARIO = "passthrough"
-#: Seed variant of ``scripts.dashboard_e2e.seed`` (confirmed tariffs, no write target).
-SEED_SCENARIO = "confirmed"
+from scripts.restart_cycle import scenarios
+from scripts.restart_cycle.result import SCHEMA_VERSION, RestartResult
 
 
 def integration_version() -> str:
@@ -38,40 +36,48 @@ def build_parser() -> argparse.ArgumentParser:
         default=RELEASE_CHECK_HA_VERSION,
         help="Home Assistant version to install (default: the release-check pin).",
     )
+    parser.add_argument(
+        "--ha-from-version",
+        default=scenarios.CORE_UPDATE_FROM_HA_VERSION,
+        help="core-update only: the Home Assistant version of the first boot.",
+    )
+    parser.add_argument(
+        "--scenario",
+        choices=scenarios.CHOICES,
+        default="install",
+        help="Scenario to run, or all (default: install).",
+    )
     parser.add_argument("--workdir", type=Path, default=None)
     parser.add_argument("--python", default=sys.executable)
     parser.add_argument("--timeout", type=int, default=boot.LOAD_TIMEOUT_S)
     return parser
 
 
-def scenario_passthrough(result: RestartResult, args: argparse.Namespace) -> None:
-    """Boot, restart, and require the entry to be loaded both times."""
-    session = harness.prepare(args.workdir, args.ha_version, args.python, SEED_SCENARIO)
+def scenario_names(choice: str) -> list[str]:
+    return list(scenarios.SCENARIOS) if choice == "all" else [choice]
+
+
+def run_scenario(name: str, args: argparse.Namespace) -> RestartResult:
+    result = RestartResult(name, args.ha_version, integration_version())
     try:
-        session.start()
-        state = session.wait_settled(args.timeout)
-        result.add("boot_settled", state == "loaded", f"entry state: {state}")
-        stopped = session.stop()
-        result.add("process_stopped", stopped, "hass process exited")
-        if not stopped:
-            return
-        session.start()
-        state = session.wait_settled(args.timeout)
-        result.add("restart_settled", state == "loaded", f"entry state: {state}")
-    finally:
-        session.stop()
+        scenarios.SCENARIOS[name].run(result, args)
+    except Exception as err:  # the JSON is written even when the harness breaks
+        result.add("harness", False, f"{type(err).__name__}: {err}")
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    result = RestartResult(SCENARIO, args.ha_version, integration_version())
-    try:
-        scenario_passthrough(result, args)
-    except Exception as err:  # the JSON is written even when the harness breaks
-        result.add("harness", False, f"{type(err).__name__}: {err}")
-    result.write(args.out)
-    print(json.dumps(result.as_dict(), sort_keys=True))
-    return 0 if result.ok else 1
+    results = [run_scenario(name, args) for name in scenario_names(args.scenario)]
+    document = {
+        "schema": SCHEMA_VERSION,
+        "ok": all(result.ok for result in results),
+        "results": [result.as_dict() for result in results],
+    }
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n")
+    print(json.dumps(document, sort_keys=True))
+    return 0 if document["ok"] else 1
 
 
 if __name__ == "__main__":

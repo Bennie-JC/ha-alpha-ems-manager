@@ -26,6 +26,8 @@ class RestartResult:
     ha_version: str
     integration_version: str
     checks: list[Check] = field(default_factory=list)
+    #: Core-update scenario only: the HA version of the second start.
+    ha_version_after: str | None = None
 
     def add(self, name: str, ok: bool, detail: str = "") -> Check:
         check = Check(name, ok, detail)
@@ -38,7 +40,11 @@ class RestartResult:
         return bool(self.checks) and all(check.ok for check in self.checks)
 
     def as_dict(self) -> dict[str, Any]:
+        extra = (
+            {"ha_version_after": self.ha_version_after} if self.ha_version_after else {}
+        )
         return {
+            **extra,
             "schema": SCHEMA_VERSION,
             "scenario": self.scenario,
             "ha_version": self.ha_version,

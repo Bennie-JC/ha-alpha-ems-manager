@@ -1,13 +1,24 @@
-"""Per-step reserve snapshot with a physical, an economic and an outage layer.
+"""Per-step reserve snapshot following the single reserve rule.
 
-* physical: the hard floor the inverter and the LP never go below.
-* economic: the soft, priced emergency reserve on top of it. It is the
-  sized target (see ``ems.emergency_reserve.sizing.size_reserve``) and is
-  only in force when the feature is on and the reserve is raised.
-* outage: the floor that applies in a confirmed grid outage, which releases
-  the reserve to the house and leaves the physical floor.
+* Emergency reserve OFF: the active floor is the manual minimum SoC.
+* Emergency reserve ON (raised or not): the active floor is the active
+  automatic level target (normal 30, winter 40, elevated 60, storm 80,
+  announced 100 percent), capped at 100. The manual minimum no longer takes
+  part.
+* The device protection floor (``CONTROL_CUTOFF_MIN_PERCENT``) is always the
+  lower bound and is never a user setting.
+* A confirmed grid outage releases the reserved capacity down to the
+  protection floor only; when the grid is back the level floor applies again.
+
+Layers: ``physical`` is the protection floor, ``economic`` is the manual
+minimum or the level target (reason ``manual_min`` / ``emergency_level``),
+``outage`` is the release (reason ``outage_release``).
 
 Unknown inputs give ``None`` with a reason, never 0.
+
+Name clash: ``ems.reserve_model.snapshot.build_reserve_snapshot`` (this one)
+and ``reserve.build_reserve_snapshot`` are different functions. The
+coordinator imports the ``reserve.py`` one; this model is not wired into it.
 """
 
 from __future__ import annotations
@@ -17,6 +28,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
+from ...const import CONTROL_CUTOFF_MAX_PERCENT, CONTROL_CUTOFF_MIN_PERCENT
 from ..emergency_reserve.duration import backup_hours
 from .rounding import rounded_cutoff_percent
 
@@ -118,9 +130,9 @@ def _outage_energy(
 
 def build_reserve_snapshot(
     *,
-    physical_floor_percent: float | None,
+    manual_min_percent: float | None,
     emergency_state: EmergencyState = EmergencyState.OFF,
-    economic_target_percent: float | None = None,
+    level_target_percent: float | None = None,
     outage_confirmed: bool = False,
     soc_percent: float | None = None,
     capacity_kwh: float | None = None,
@@ -131,64 +143,65 @@ def build_reserve_snapshot(
 ) -> ReserveSnapshot:
     """Build the snapshot for one step.
 
-    ``economic_target_percent`` is the sized reserve for this step in percent
-    (fraction of ``size_reserve`` times 100). It only counts when the state is
-    ``ON_RAISED``; then the higher of it and the physical floor wins.
+    ``manual_min_percent`` is the user's minimum SoC and only counts when the
+    emergency reserve is OFF. ``level_target_percent`` is the active automatic
+    level target in percent and counts for both ON states. Both are raised to
+    the protection floor; the target is capped at 100.
     """
-    if not _known(physical_floor_percent):
-        reason = "physical floor unknown"
-        return ReserveSnapshot(
-            step_start=step_start,
-            physical=PhysicalLayer(None, "unknown", reason),
-            economic=EconomicLayer(None, "unknown", reason),
-            outage=OutageLayer(outage_confirmed, None, "unknown", reason),
-            active_floor_percent=None,
-            rounded_write_floor_percent=None,
-            usable_ac_kwh=None,
-            reason=reason,
-        )
-    physical = float(physical_floor_percent)  # type: ignore[arg-type]
-    physical_layer = PhysicalLayer(physical, "configured_min_soc")
+    protection = float(CONTROL_CUTOFF_MIN_PERCENT)
+    physical_layer = PhysicalLayer(protection, "protection_floor")
 
     reason: str | None = None
-    if emergency_state is EmergencyState.ON_RAISED:
-        if _known(economic_target_percent):
-            economic = max(physical, float(economic_target_percent))  # type: ignore[arg-type]
-            economic_layer = EconomicLayer(economic, "emergency_reserve")
-        else:
-            economic = physical
-            reason = "economic target unknown"
-            economic_layer = EconomicLayer(physical, "physical", reason)
+    if emergency_state is EmergencyState.OFF:
+        source, value, missing = (
+            "manual_min",
+            manual_min_percent,
+            "manual minimum unknown",
+        )
     else:
-        economic = physical
-        economic_layer = EconomicLayer(physical, "physical", emergency_state.value)
+        source, value, missing = (
+            "emergency_level",
+            level_target_percent,
+            "emergency level target unknown",
+        )
+    if _known(value):
+        floor = max(protection, min(float(CONTROL_CUTOFF_MAX_PERCENT), float(value)))  # type: ignore[arg-type]
+        economic_layer = EconomicLayer(floor, source, source)
+    else:
+        floor = None
+        reason = missing
+        economic_layer = EconomicLayer(None, "unknown", missing)
 
     available_kwh, hours, outage_reason = _outage_energy(
         soc_percent=soc_percent,
         capacity_kwh=capacity_kwh,
         discharge_efficiency=discharge_efficiency,
-        physical_floor_percent=physical,
+        physical_floor_percent=protection,
         critical_load_kw=critical_load_kw,
         backup_max_kw=backup_max_kw,
     )
-    outage_layer = OutageLayer(
-        outage_confirmed,
-        physical if outage_confirmed else None,
-        "physical" if outage_confirmed else "none",
-        outage_reason,
-        available_kwh,
-        hours,
-    )
+    if outage_confirmed:
+        outage_layer = OutageLayer(
+            True,
+            protection,
+            "protection_floor",
+            "outage_release",
+            available_kwh,
+            hours,
+        )
+        active: float | None = protection
+    else:
+        outage_layer = OutageLayer(
+            False, None, "none", outage_reason, available_kwh, hours
+        )
+        active = floor
 
-    active = economic
-    # The device is only ever written from the physical floor in an outage,
-    # otherwise from the active (economic) floor.
-    write_source = physical if outage_confirmed else active
-    write_floor = rounded_cutoff_percent(write_source)
+    write_floor = None if active is None else rounded_cutoff_percent(active)
 
     usable: float | None = None
     if (
-        _known(soc_percent)
+        write_floor is not None
+        and _known(soc_percent)
         and _known(capacity_kwh)
         and _known(discharge_efficiency)
         and capacity_kwh >= 0  # type: ignore[operator]

@@ -50,7 +50,7 @@ temperature repeated. A source whose forecast is stale (older than 3 h hourly or
 ## 2. Check the tariff rules status
 
 You do not enter a tariff date. The built-in statutory rules are selected by
-date. The Supplier and prices page shows, read-only, the date the 2027 rules
+date. The Supplier and prices page (menu entry *Supplier and tariff*) shows, read-only, the date the 2027 rules
 apply from, its source (automatic or a stored override) and the fields that are
 not confirmed. A `tariff_rules_from` date stored by an older version is kept as
 an override. Set prices and taxes on the same page.

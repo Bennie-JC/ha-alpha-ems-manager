@@ -2710,16 +2710,22 @@ _BATTERY_SOURCE_KEYS: tuple[str, ...] = (
     CONF_BATTERY_POWER_SIGN,
 )
 
-#: Options menu registry: (category, profile category or None, step ids).
-#: ``None`` means the category is always offered.
+#: The options menu as a device-category skeleton: (category, profile category,
+#: step ids). Menu items are step ids, so every older step id stays in its
+#: category and keeps opening its own form; later issues move fields between
+#: pages without touching this list. To add a page (for example the central
+#: control mode page), append one tuple here at the wanted position and add its
+#: ``menu_options`` label in en and nl. ``None`` means always offered.
 OPTIONS_CATEGORIES: tuple[tuple[str, str | None, tuple[str, ...]], ...] = (
+    ("battery", "battery", ("battery",)),
     ("grid", "grid", ("grid",)),
     ("solar", "solar", ("solar",)),
-    ("battery", "battery", ("battery",)),
     ("ev", "ev", ("ev", "ev_vehicle")),
-    ("heating", "heating", ("heating",)),
-    ("outage", "outage", ("outage", "outage_priorities", "emergency")),
+    # Boiler and airco share the heating page until their fields are split.
+    ("boiler", "heating", ("heating",)),
+    ("airco", "heating", ("airco",)),
     ("supplier", None, ("supplier", "supplier_advanced", "economics")),
+    ("emergency_power", "outage", ("outage", "outage_priorities", "emergency")),
     ("preferences", None, ("preferences",)),
     ("advanced", None, ("control", "energy", "advanced")),
 )
@@ -2949,6 +2955,12 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
             errors=errors,
         )
+
+    async def async_step_airco(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Open the heating page from the airco menu entry (same fields)."""
+        return await self.async_step_heating(user_input)
 
     async def async_step_preferences(
         self, user_input: dict[str, Any] | None = None

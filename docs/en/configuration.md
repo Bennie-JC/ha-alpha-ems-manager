@@ -318,16 +318,17 @@ pages.
 
 ## Options menu
 
-The options menu is organised by category: **Grid and meter**, **Solar**, **Home battery**,
-**EV and charger**, **Heating, cooling and hot water**, **Outage and backup**, **Supplier and
-prices** (with *Trading and battery economics*), **Preferences** and **Advanced** (control
-and energy dashboard). A category is shown only when the installation profile contains that
+The options menu is a device-category skeleton, in this order: **Battery**, **Grid and meter**,
+**Solar**, **EV**, **Boiler**, **Airco**, **Supplier and tariff** (with its statutory values and
+trading economics), **Emergency power** (outage, priorities and reserve), **Preferences** and
+**Advanced** (control, energy dashboard and learned values). Boiler and Airco currently open the
+same page, which holds both the boiler and the airco settings. A category is shown only when the installation profile contains that
 equipment; the supplier, preferences and advanced entries are always shown. Airco, boiler and
-weather settings moved to Heating, cooling and hot water; the steering choice, boiler
+weather settings are on the Boiler and Airco entries; the steering choice, boiler
 temperatures, EV departure time and EV energy moved to Preferences (the same fields as the
-setup wizard step); the tariff, supplier and price-source fields moved to Supplier and prices and Advanced. Every setting is on
-exactly one page. The former *Sources* page is split over Grid and meter, Solar, Home battery
-and EV and charger, and the *Battery planning* page is part of Home battery. Stored values and
+setup wizard step); the tariff, supplier and price-source fields moved to Supplier and tariff and Advanced. Every setting is on
+exactly one page. The former *Sources* page is split over Grid and meter, Solar, Battery
+and EV, and the *Battery planning* page is part of Battery. Stored values and
 their keys are unchanged.
 
 ## Sources
@@ -408,7 +409,7 @@ run.
 **Unit:** kWh. **Range:** 0.0 – 50.0, step 0.1. **Default:** `0.0`.
 
 ⚠️ **`0` means no limit — not "do not buy".** If you do not want grid buying, switch
-*Allow buying from the grid* off on the Trading and battery economics page.
+*Allow buying from the grid* off on the Trading and battery economics page (menu entry *Supplier: trading and economics*).
 
 **When to change it?** *Only change this if* you deliberately want a per-run ceiling.
 
@@ -501,11 +502,11 @@ technical settings, which now live on **Advanced**.
 
 | Step id | Page title | Fields |
 |---|---|---|
-| `supplier` | Supplier and prices | `supplier_id`, `contract_id` |
+| `supplier` | Supplier and prices (menu entry: Supplier and tariff) | `supplier_id`, `contract_id` |
 | `supplier_terms` | Confirm your supplier terms | `confirm_profile`, `confirmed_conditions`, `confirm_*` and `override_*` per component |
-| `supplier_advanced` | Statutory values - override only | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update` |
-| `economics` | Trading and battery economics | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date` |
-| `advanced` | Advanced: learned values | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, plus the source and override fields of the control and sensor settings |
+| `supplier_advanced` | Statutory values - override only (menu entry: Supplier: statutory values) | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update` |
+| `economics` | Trading and battery economics (menu entry: Supplier: trading and economics) | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date` |
+| `advanced` | Advanced: learned values (menu entry: Advanced: learned and overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, plus the source and override fields of the control and sensor settings |
 
 **You confirm** your contract data on `supplier` and `supplier_terms`. **Automatic** are the
 statutory values (energy tax, export tax refund, export floor, feed-in fee, tax reduction): they
@@ -622,7 +623,7 @@ Entering a different value works normally.
 
 ### Tariff rules and supplier (optional)
 
-**What is this?** The optional statutory fields on the "Statutory values - override only" page (empty means automatic): the energy tax (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, your own yearly tax reduction (`tax_reduction_eur_year` with `tax_reduction_from`: used by the contract comparison from the calendar year of that date; empty means the built-in value). The supplier choice (`supplier_id`, `contract_id`) stays on the supplier and prices page.
+**What is this?** The optional statutory fields on the "Statutory values - override only" page (menu entry *Supplier: statutory values*) (empty means automatic): the energy tax (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, your own yearly tax reduction (`tax_reduction_eur_year` with `tax_reduction_from`: used by the contract comparison from the calendar year of that date; empty means the built-in value). The supplier choice (`supplier_id`, `contract_id`) stays on the supplier and prices page.
 
 **Leave it empty?** Then the supplier terms are simply not used. The tariff rules date is not a field: the rules are selected automatically, and the page description shows the active date, its source (automatic or a stored override) and the fields that are not confirmed. A date stored by an older version stays in force as an override; supplier and contract must be chosen together or both left empty.
 
