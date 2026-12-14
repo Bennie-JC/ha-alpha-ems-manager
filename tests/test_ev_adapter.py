@@ -41,10 +41,22 @@ def _intent(amps: float = 10.0, on: bool = True) -> EvIntent:
 
 
 def _hass(states: dict[str, str] | None = None) -> MagicMock:
+    """A hass whose services echo into the states, like a charger that obeys."""
+    live = dict(states or {})
+
+    async def call(domain, service, data, **_):
+        entity = data["entity_id"]
+        if service == "set_value":
+            live[entity] = str(data["value"])
+        elif service == "select_option":
+            live[entity] = data["option"]
+        else:
+            live[entity] = "on" if service == "turn_on" else "off"
+
     hass = MagicMock()
-    hass.services.async_call = AsyncMock()
+    hass.services.async_call = AsyncMock(side_effect=call)
     hass.states.get = lambda eid: (
-        SimpleNamespace(state=(states or {})[eid]) if eid in (states or {}) else None
+        SimpleNamespace(state=live[eid]) if eid in live else None
     )
     return hass
 
@@ -52,6 +64,7 @@ def _hass(states: dict[str, str] | None = None) -> MagicMock:
 @pytest.fixture(autouse=True)
 def _release(monkeypatch):
     monkeypatch.setattr(ev_adapter, "EV_CONTROL_EXECUTION_AVAILABLE", True)
+    monkeypatch.setattr(ev_adapter, "RETRY_INTERVAL_S", 0.0)
 
 
 def _write(hass, options, intent=None, state=None, *, now=NOW, **kw):
@@ -198,7 +211,7 @@ def test_identical_intent_does_not_write_again():
 def test_a_reported_conflict_prevents_a_write(conflict):
     hass = _hass()
     result, state = _write(hass, CURRENT, conflict=conflict)
-    assert (result.status, result.detail) == ("skipped", f"conflict_{conflict}")
+    assert (result.status, result.detail) == ("skipped", "conflict")
     hass.services.async_call.assert_not_called()
     assert state.last_on is None
 
@@ -217,6 +230,7 @@ def test_external_change_blocks_writes_for_four_hours():
     assert result.detail == "yield_external"
     hass.services.async_call.assert_not_called()
     after = t1 + EV_YIELD_FOR
+    hass = _hass({NUMBER_A: "10.0", SWITCH: "on"})
     result, _ = _write(hass, CURRENT, _intent(12.0), state, now=after)
     assert result.status == "written"
 
@@ -249,7 +263,7 @@ def test_min_on_and_min_off_hold():
     hass.services.async_call.reset_mock()
     soon = NOW + timedelta(seconds=60)
     result, _ = _write(hass, SWITCH_ONLY, _intent(0.0, on=False), state, now=soon)
-    assert result.detail == "min_on"
+    assert result.detail == "cooldown"
     later = NOW + timedelta(seconds=400)
     result, state = _write(hass, SWITCH_ONLY, _intent(0.0, on=False), state, now=later)
     assert result.status == "written"
@@ -257,7 +271,7 @@ def test_min_on_and_min_off_hold():
     result, _ = _write(
         hass, SWITCH_ONLY, state=state, now=later + timedelta(seconds=30)
     )
-    assert result.detail == "min_off"
+    assert result.detail == "cooldown"
 
 
 def test_off_intent_before_any_write_sends_nothing():
@@ -366,3 +380,133 @@ def test_runner_keeps_the_legacy_path_for_the_brand_device_option(monkeypatch):
     options = {"ev_control_enabled": True, "ev_charger_device": "synthetic"}
     asyncio.run(_runner(_intent(10.0))._write_ev(_coordinator(options, _hass())))
     spy.assert_awaited_once()
+
+
+def test_a_mismatch_on_read_back_retries_once_then_falls_back():
+    hass = _hass({NUMBER_A: "6.0", SWITCH: "off"})
+    live = hass.states.get
+    hass.services.async_call = AsyncMock()  # the charger ignores every write
+    result, state = _write(hass, CURRENT)
+    assert (result.status, result.detail) == ("fallback", "verify_failed")
+    # set_value + turn_on, then the one retry of both
+    assert [c[1] for c in _calls(hass)] == ["set_value", "turn_on"] * 2
+    assert state.last_on is None and state.last_value is None
+    assert live(NUMBER_A).state == "6.0"
+
+
+def test_a_retry_that_lands_is_written():
+    hass = _hass({NUMBER_A: "6.0", SWITCH: "off"})
+    obey = hass.services.async_call.side_effect
+    seen = []
+
+    async def flaky(domain, service, data, **kw):
+        seen.append(service)
+        if len(seen) > 2:  # the first attempt (two services) is ignored
+            await obey(domain, service, data, **kw)
+
+    hass.services.async_call = AsyncMock(side_effect=flaky)
+    result, state = _write(hass, CURRENT)
+    assert result.status == "written"
+    assert len(seen) == 4 and state.last_value == 10.0
+
+
+def test_the_written_value_is_clamped_by_the_shared_layer():
+    hass = _hass({NUMBER_A: "6.0", SWITCH: "off"})
+    result, _ = _write(hass, {**CURRENT, "ev_max_current_a": 8}, _intent(20.0))
+    assert result.status == "written"
+    assert _calls(hass)[0][2]["value"] == 8.0
+
+
+@pytest.mark.parametrize(
+    ("mode", "code"),
+    [("trial", "mode_trial"), ("off", "mode_off"), ("shadow", "mode_trial")],
+)
+def test_trial_and_off_write_nothing_and_return_a_blocker_code(mode, code):
+    hass = _hass()
+    result, _ = _write(hass, CURRENT, control_mode=mode)
+    assert (result.status, result.detail) == ("skipped", code)
+    hass.services.async_call.assert_not_called()
+
+
+def test_no_permit_writes_nothing_and_returns_not_permitted():
+    hass = _hass()
+    result, _ = _write(hass, {**CURRENT, "ev_control_enabled": False})
+    assert (result.status, result.detail) == ("skipped", "not_permitted")
+    hass.services.async_call.assert_not_called()
+
+
+def test_a_manual_change_yields_and_nothing_more_is_written():
+    hass = _hass({NUMBER_A: "6.0", SWITCH: "off"})
+    _, state = _write(hass, CURRENT)
+    hass.services.async_call.reset_mock()
+    hass.states.get = lambda eid: SimpleNamespace(state="16.0")  # a user's change
+    result, _ = _write(
+        hass, CURRENT, _intent(12.0), state, now=NOW + timedelta(minutes=15)
+    )
+    assert (result.status, result.detail) == ("skipped", "yield_external")
+    hass.services.async_call.assert_not_called()
+
+
+# -- fake charger end to end (real hass, tests/fakes) --------------------------
+
+
+async def _fake_write(hass, ev, options, state, intent, now):
+    return await async_write_ev(
+        hass,
+        ev_capabilities(options),
+        intent,
+        state,
+        options=options,
+        control_mode="active",
+        now=now,
+    )
+
+
+def _fake_options(ev):
+    return {
+        "ev_control_enabled": True,
+        "ev_charge_switch_entity": ev.switch,
+        "ev_current_number_entity": ev.current,
+    }
+
+
+async def test_fake_charger_receives_the_limit_and_changes_state(hass):
+    from tests.fakes import FakeEvCharger
+
+    ev = FakeEvCharger(hass)
+    state = EvAdapterState()
+    result = await _fake_write(hass, ev, _fake_options(ev), state, _intent(12.0), NOW)
+    assert result.status == "written"
+    assert float(hass.states.get(ev.current).state) == 12.0
+    assert hass.states.get(ev.switch).state == "on"
+    assert ev.calls_for("number", "set_value") == [
+        {"entity_id": ev.current, "value": 12.0}
+    ]
+
+
+async def test_fake_charger_that_ignores_writes_falls_back(hass, monkeypatch):
+    from tests.fakes import FakeEvCharger
+
+    monkeypatch.setattr(ev_adapter, "RETRY_INTERVAL_S", 0.0)
+    ev = FakeEvCharger(hass)
+    ev.ignore_writes = True
+    state = EvAdapterState()
+    result = await _fake_write(hass, ev, _fake_options(ev), state, _intent(12.0), NOW)
+    assert (result.status, result.detail) == ("fallback", "verify_failed")
+    assert len(ev.calls_for("number", "set_value")) == 2  # the write and one retry
+    assert state.last_on is None
+
+
+async def test_fake_charger_manual_change_yields(hass):
+    from tests.fakes import FakeEvCharger
+
+    ev = FakeEvCharger(hass)
+    options = _fake_options(ev)
+    state = EvAdapterState()
+    await _fake_write(hass, ev, options, state, _intent(12.0), NOW)
+    ev.manual_change(ev.current, 20.0)
+    ev.calls.clear()
+    later = NOW + timedelta(minutes=15)
+    result = await _fake_write(hass, ev, options, state, _intent(8.0), later)
+    assert (result.status, result.detail) == ("skipped", "yield_external")
+    assert ev.calls == []
