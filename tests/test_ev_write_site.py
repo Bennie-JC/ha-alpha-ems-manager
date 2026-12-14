@@ -538,9 +538,9 @@ def test_translations_name_the_new_options():
     for lang in ("en", "nl"):
         path = COMPONENT_DIR / "translations" / f"{lang}.json"
         steps = json.loads(path.read_text("utf-8"))["options"]["step"]
-        # The charger device moved to the control targets step.
+        # The options moved to the control and control_targets steps.
         for step_id, key in (
-            ("ev", "ev_control_enabled"),
+            ("control", "ev_control_enabled"),
             ("control_targets", "ev_charger_device"),
             ("ev", "ev_max_current_a"),
         ):
