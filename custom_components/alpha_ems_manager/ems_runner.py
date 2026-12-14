@@ -165,7 +165,11 @@ from .ems.planner.fallback import (
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
 from .ems.tariffs.all_in import AllInPriceService
-from .ems.tariffs.assessment import TariffAssessment, assess_tariffs
+from .ems.tariffs.assessment import (
+    TariffAssessment,
+    assess_tariffs,
+    assess_tariffs_by_step,
+)
 from .ems.tariffs.from_options import (
     TariffOptions,
     config_rule_statuses,
@@ -1254,8 +1258,16 @@ def snapshot_from_refresh(
     )
     imports, exports = imports + add_imp, exports + add_exp
 
-    from .ems_runtime.registry_notice import effective_rules, resolve_supplier
+    from .ems_runtime.registry_notice import (
+        effective_rules,
+        resolve_supplier,
+        resolve_timeline,
+    )
 
+    starts = [first + _STEP * i for i in range(len(imports))]
+    supplier_configured = bool(
+        getattr(cfg, "supplier_id", "") and getattr(cfg, "contract_id", "")
+    )
     assessment = assess_tariffs(
         _tariff_options(cfg),
         resolve_supplier(cfg),
@@ -1263,18 +1275,27 @@ def snapshot_from_refresh(
         rule_set=effective_rules(),
         import_prices=imports,
         export_prices=exports,
-        starts=[first + _STEP * i for i in range(len(imports))],
+        starts=starts,
         tz=view.tz,
-        supplier_configured=bool(
-            getattr(cfg, "supplier_id", "") and getattr(cfg, "contract_id", "")
-        ),
+        supplier_configured=supplier_configured,
+    )
+    by_step = assess_tariffs_by_step(
+        _tariff_options(cfg),
+        resolve_timeline(cfg, view.tz).resolutions(starts),
+        starts,
+        view.tz,
+        rule_set=effective_rules(),
+        import_prices=imports,
+        export_prices=exports,
+        supplier_configured=supplier_configured,
     )
     learned = getattr(coordinator, "learned_battery", None)
     learned_confidence = getattr(learned, "confidence", None)
     return BridgeSnapshot(
         now=now,
-        tariffs_confirmed=assessment.confirmed,
-        tariff_reasons=assessment.reasons,
+        tariffs_confirmed=assessment.confirmed and by_step.confirmed,
+        tariff_reasons=tuple(sorted({*assessment.reasons, *by_step.reasons})),
+        tariff_blocked_steps=by_step.blocked,
         soc_kwh=soc,
         battery_capacity_kwh=cfg.battery_capacity_kwh,
         battery_min_soc_percent=physical_floor_percent(
