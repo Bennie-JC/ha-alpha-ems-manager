@@ -664,9 +664,23 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         trading_gain=get("trading_gain"),
     )
     block["weekly_ledger"] = _weekly_ledger(coordinator)
+    block["year_totals"] = _year_totals(coordinator)
     block |= last_campaign_trade_fields(coordinator)
     block["reconciliation"] = reconciliation_as_dict(get("reconciliation"))
     return block
+
+
+def _year_totals(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
+    """Return the last year-to-date grid totals with source and flag, or ``None``."""
+    totals = getattr(getattr(coordinator, "ems_shadow", None), "year_totals", None)
+    if totals is None:
+        return None
+    return {
+        "source": totals.source,
+        "partial_year": totals.partial_year,
+        "import_kwh": totals.import_kwh,
+        "export_kwh": totals.export_kwh,
+    }
 
 
 def _weekly_ledger(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:

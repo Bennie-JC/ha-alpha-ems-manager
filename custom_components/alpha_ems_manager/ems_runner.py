@@ -11,7 +11,7 @@ import hashlib
 import logging
 import math
 from collections import deque
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
@@ -174,6 +174,12 @@ from .ems.tariffs.from_options import (
     priced_intervals_checked,
 )
 from .ems.tariffs.rules import DUTCH_RULES, netting_active_at
+from .ems.tariffs.year_totals import (
+    StatPoint,
+    YearTotals,
+    resolve_year_totals,
+    year_start_utc,
+)
 from .ems_bridge import (
     MAX_STEPS,
     MAX_STEPS_EXTENDED,
@@ -196,11 +202,13 @@ from .ems_history import (
     remember_issued,
     role_quarter_means,
 )
+from .ems_ledger_store import NettingYtd
 from .ems_plan_view import LpPlanView, build_plan_view
 from .ev_adapter import EvAdapterState, async_write_ev, ev_capabilities
 from .storage import interval_start_utc
 from .storage_reader import learned_days
 from .weather_select import learned_sigma_table, select_inputs
+from .year_stats import async_read_year_points
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1238,10 +1246,13 @@ def snapshot_from_refresh(
     now: datetime,
     view: RefreshView,
     sources: dict[str, str] | None = None,
+    year_points: tuple[Sequence[StatPoint], Sequence[StatPoint]] = ((), ()),
 ) -> BridgeSnapshot:
     """Map the refresh's own results to a snapshot; reads only.
 
     ``sources``, when given, receives the chosen ``"load"`` and ``"pv"`` sources.
+    ``year_points`` are the import and export meter statistics read by the
+    caller; empty points resolve the year totals from the ledger counters.
     """
     cfg = coordinator.config
     _warn_tariff_fields(cfg, now, view.tz)
@@ -1367,6 +1378,13 @@ def snapshot_from_refresh(
         export_prices=tuple(exports),
         netting_quarters=netting_quarters,
         feed_in_prices=feed_in_prices,
+        year_totals=resolve_year_totals(
+            year_points[0],
+            year_points[1],
+            getattr(getattr(coordinator, "ledger", None), "netting_ytd", NettingYtd()),
+            now,
+            view.tz,
+        ),
         pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
         steering=str(parse_steering(options.get(CONF_STEERING))),
         airco=airco_from_options(
@@ -2160,6 +2178,8 @@ class ShadowRunner:
     #: ``{filled_quarters, total_quarters, source}`` of the last run, ``source``
     #: being ``supplier`` or ``local_forecast``; ``None`` before any run.
     price_fill: dict[str, Any] | None = None
+    #: Year-to-date grid totals of the last cycle (source and partial flag).
+    year_totals: YearTotals | None = None
     #: Input ages and modelled quarters of the last run, read by ``LiveSelector``.
     input_guard: InputGuard | None = None
     #: Tariff assessment of the last run (read from the snapshot, never
@@ -2226,7 +2246,16 @@ class ShadowRunner:
         self.sync_suspension(coordinator)
         suspended = self.suspended
         sources: dict[str, str] = {}
-        snapshot = snapshot_from_refresh(coordinator, now, view, sources)
+        cfg = coordinator.config
+        year_points = await async_read_year_points(
+            coordinator.hass,
+            getattr(cfg, "grid_import_energy_entity", None),
+            getattr(cfg, "grid_export_energy_entity", None),
+            year_start_utc(now, view.tz) - timedelta(hours=1),
+            now,
+        )
+        snapshot = snapshot_from_refresh(coordinator, now, view, sources, year_points)
+        self.year_totals = snapshot.year_totals
         from .ems_runtime.weather_notice import sync_weather_issue
 
         sync_weather_issue(coordinator)
