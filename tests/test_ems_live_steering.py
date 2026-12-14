@@ -933,7 +933,9 @@ def test_selection_gets_the_write_floor_not_the_raw_minimum():
         state=SimpleNamespace(
             limits=SimpleNamespace(energy_for_soc=lambda pct: 10.0 * pct / 100.0)
         ),
-        reserve=SimpleNamespace(write_floor_percent=40.0),
+        reserve=SimpleNamespace(
+            write_floor_percent=40.0, rounded_write_floor_percent=40
+        ),
     )
     out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
     assert out[0]["reserve_floor_kwh"] == pytest.approx(4.0)
@@ -1373,7 +1375,10 @@ def _run_restored(raw, state="off", mutate=None):
             state=SimpleNamespace(
                 limits=SimpleNamespace(energy_for_soc=lambda p: p / 10.0)
             ),
-            reserve=SimpleNamespace(write_floor_percent=floors[state]),
+            reserve=SimpleNamespace(
+                write_floor_percent=floors[state],
+                rounded_write_floor_percent=floors[state],
+            ),
         )
     }
     if state != "off":
