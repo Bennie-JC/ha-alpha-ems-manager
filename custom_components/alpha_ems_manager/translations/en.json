@@ -102,7 +102,8 @@
       "out_of_range": "Out of range: enter a value within the allowed limits.",
       "invalid_sign": "Choose one of the listed sign conventions.",
       "boiler_t_min_above_t_max": "The minimum boiler temperature cannot be higher than the maximum.",
-      "supplier_unknown": "No bundled tariff profile exists for this supplier and contract today."
+      "supplier_unknown": "No bundled tariff profile exists for this supplier and contract today.",
+      "min_soc_not_below_max": "The minimum state of charge must leave some usable energy, so it has to be below 100 %."
     }
   },
   "options": {
