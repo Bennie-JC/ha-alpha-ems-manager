@@ -21,6 +21,7 @@ Architecture and rollout rules: [`docs/EMS_NG_ARCHITECTURE.md`](../EMS_NG_ARCHIT
 - Release notes for this version: [`RELEASE_NOTES_1.0.0-beta.64.md`](RELEASE_NOTES_1.0.0-beta.64.md).
 
 Write sites and the release gate: [`SAFETY_CHECKLIST.md`](SAFETY_CHECKLIST.md).
+Read-only checks after install and restart: [`VERIFICATION_PLAN.md`](VERIFICATION_PLAN.md).
 
 Gates before the default steering may change: [`RELEASE_READINESS.md`](RELEASE_READINESS.md).
 

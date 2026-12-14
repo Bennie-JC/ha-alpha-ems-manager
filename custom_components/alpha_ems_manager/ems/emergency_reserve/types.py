@@ -128,7 +128,6 @@ class ReserveDecision:
     """The reserve decision handed to the planner and the sensors."""
 
     enabled: bool
-    has_backup: bool
     risk: RiskAssessment
     floor_frac_per_step: tuple[float, ...]
     current_reserve_frac: float
