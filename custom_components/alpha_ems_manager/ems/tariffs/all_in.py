@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, tzinfo
 
 from .from_options import TariffOptions, prices_for_quarters
+from .rules import DUTCH_RULES, RuleSet
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,9 +36,10 @@ class AllInPriceService:
         starts: Sequence[datetime],
         options: TariffOptions,
         tz: tzinfo,
+        rules: RuleSet = DUTCH_RULES,
     ) -> list[AllInQuarter]:
         """Price every quarter; raises ``ValueError`` like ``prices_for_quarters``."""
-        buy, sell = prices_for_quarters(market, starts, options, tz)
+        buy, sell = prices_for_quarters(market, starts, options, tz, rules)
         return [
             AllInQuarter(start, m, b, s)
             for start, m, b, s in zip(starts, market, buy, sell, strict=True)
@@ -49,7 +51,8 @@ class AllInPriceService:
         starts: Sequence[datetime],
         options: TariffOptions,
         tz: tzinfo,
+        rules: RuleSet = DUTCH_RULES,
     ) -> tuple[list[float], list[float]]:
         """The ``(import, export)`` series of :meth:`quarters`."""
-        rows = AllInPriceService.quarters(market, starts, options, tz)
+        rows = AllInPriceService.quarters(market, starts, options, tz, rules)
         return [r.import_price for r in rows], [r.export_price for r in rows]

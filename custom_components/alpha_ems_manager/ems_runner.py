@@ -219,9 +219,11 @@ def _warn_tariff_fields(cfg: Any, now: datetime, tz: tzinfo) -> None:
     today = now.astimezone(tz).date()
     if _tariff_fields_warned_on == today:
         return
+    from .ems_runtime.registry_notice import effective_rules
+
     open_fields = [
         f"{f.name} ({f.status})"
-        for f in config_rule_statuses(cfg, today)
+        for f in config_rule_statuses(cfg, today, effective_rules())
         if f.status in ("missing", "announced")
     ]
     if not open_fields:
@@ -722,7 +724,11 @@ def _extend_prices(
         starts = [first + _STEP * i for i in range(n, horizon_steps)]
         offset = (first - series.start) // _STEP
         market = [series.p50[offset + i] for i in range(n, horizon_steps)]
-        return AllInPriceService.prices(market, starts, opts, view.tz)
+        from .ems_runtime.registry_notice import effective_rules
+
+        return AllInPriceService.prices(
+            market, starts, opts, view.tz, effective_rules()
+        )
     except Exception as err:
         _LOGGER.warning(
             "EMS price extension failed, keeping supplier prices (%s: %s)",
@@ -750,7 +756,11 @@ def _tariff_prices(
         return imports, exports
     starts = [first + _STEP * i for i in range(len(imports))]
     market = [by_start[at].market_price_eur_kwh for at in starts]
-    return priced_intervals(market, starts, opts, view.tz, imports, exports)
+    from .ems_runtime.registry_notice import effective_rules
+
+    return priced_intervals(
+        market, starts, opts, view.tz, imports, exports, effective_rules()
+    )
 
 
 def _quarter_floor(now: datetime) -> datetime:
@@ -1226,7 +1236,11 @@ def snapshot_from_refresh(
     )
     imports, exports = imports + add_imp, exports + add_exp
 
-    from .ems_runtime.registry_notice import resolve_supplier, resolve_timeline
+    from .ems_runtime.registry_notice import (
+        effective_rules,
+        resolve_supplier,
+        resolve_timeline,
+    )
 
     starts = [first + _STEP * i for i in range(len(imports))]
     supplier_configured = bool(
@@ -1236,6 +1250,7 @@ def snapshot_from_refresh(
         _tariff_options(cfg),
         resolve_supplier(cfg),
         local_date=now.astimezone(view.tz).date(),
+        rule_set=effective_rules(),
         import_prices=imports,
         export_prices=exports,
         starts=starts,
@@ -1247,6 +1262,7 @@ def snapshot_from_refresh(
         resolve_timeline(cfg, view.tz).resolutions(starts),
         starts,
         view.tz,
+        rule_set=effective_rules(),
         import_prices=imports,
         export_prices=exports,
         supplier_configured=supplier_configured,
@@ -1862,6 +1878,7 @@ _FALLBACK_REASON_MAP = {
     "no_solver": "no_solver",
     "selector_error": "selector_error",
     "runner_error": "runner_error",
+    "lp_simultaneous_battery": "solver_failed",
 }
 
 
