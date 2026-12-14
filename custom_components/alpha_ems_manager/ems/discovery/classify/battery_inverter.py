@@ -33,6 +33,9 @@ from ..vocab import (
     CONTROL_DOMAINS as _CONTROL_DOMAINS,
 )
 from ..vocab import (
+    DEVICE_BATTERY as _DEVICE_BATTERY,
+)
+from ..vocab import (
     DISCHARGE as _DISCHARGE,
 )
 from ..vocab import (
@@ -40,9 +43,6 @@ from ..vocab import (
 )
 from ..vocab import (
     GROSS as _GROSS,
-)
-from ..vocab import (
-    DEVICE_BATTERY as _DEVICE_BATTERY,
 )
 from ..vocab import (
     HEALTH as _HEALTH,
