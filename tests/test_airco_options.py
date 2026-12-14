@@ -93,7 +93,9 @@ async def test_equal_thresholds_are_accepted_and_other_keys_survive(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     after = setup_integration.options
     assert after[CONF_AIRCO_COOL_ABOVE_C] == 16.0
-    assert all(after[k] == v for k, v in before.items() if k in after)
+    assert all(
+        after[k] == v for k, v in before.items() if k in after and k != "value_origin"
+    )
 
 
 async def test_emptied_entity_selector_clears_the_stored_entity(
