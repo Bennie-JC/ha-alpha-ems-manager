@@ -1979,7 +1979,7 @@ def _price_stored_days(
     starts = [start for start, _ in quarters]
     market = [price for _, price in quarters]
     rows = AllInPriceService.quarters(
-        market, starts, options, dt_util.get_default_time_zone()
+        market, starts, options, dt_util.get_default_time_zone(), effective_rules()
     )
     return [(r.start, r.market, r.import_price, r.export_price) for r in rows]
 
@@ -5156,7 +5156,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # the plain options: the sensors stay unknown with the reason set.
             return []
         stored_days = tuple((day, store.get_day(day)) for day in store.days())
-        key = (stored_days, options)
+        key = (stored_days, options, effective_rules())
         cached = getattr(self, "_priced_quarters_cache", None)
         if cached is not None and cached[0] == key:
             return cached[1]
@@ -14662,6 +14662,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 [i.start_utc for i in usable],
                 options,
                 tz,
+                effective_rules(),
             )
         except ValueError:
             return forecast

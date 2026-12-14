@@ -266,7 +266,7 @@ def registry_health(cfg: Any, today: date) -> dict[str, Any]:
         and profile.valid_to is not None
         and profile.valid_to <= today
     )
-    uncertain = list(uncertain_terms(resolution, local_date=today))
+    uncertain = list(uncertain_terms(resolution, effective_rules(), today))
     if supplier and contract and profile is None:
         uncertain.append("unconfirmed_supplier_profile")
     return {

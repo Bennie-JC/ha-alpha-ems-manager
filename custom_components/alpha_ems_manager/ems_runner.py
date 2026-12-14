@@ -718,7 +718,11 @@ def _extend_prices(
         starts = [first + _STEP * i for i in range(n, horizon_steps)]
         offset = (first - series.start) // _STEP
         market = [series.p50[offset + i] for i in range(n, horizon_steps)]
-        return AllInPriceService.prices(market, starts, opts, view.tz)
+        from .ems_runtime.registry_notice import effective_rules
+
+        return AllInPriceService.prices(
+            market, starts, opts, view.tz, effective_rules()
+        )
     except Exception as err:
         _LOGGER.warning(
             "EMS price extension failed, keeping supplier prices (%s: %s)",
