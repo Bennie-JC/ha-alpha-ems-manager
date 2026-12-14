@@ -30,6 +30,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BOILER_KWH_DAY_OVERRIDE,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_EV_KWH_DAY_OVERRIDE,
+    CONF_EV_POWER_ENTITY,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_GRID_IMPORT_ENERGY_ENTITY,
@@ -49,6 +50,7 @@ from custom_components.alpha_ems_manager.const import (
     SIGN_BATTERY_POSITIVE_IS_CHARGE,
     SIGN_GRID_NEGATIVE_IS_IMPORT,
 )
+from custom_components.alpha_ems_manager.ems.ev.const import CONF_EV_SOC_ENTITY
 from custom_components.alpha_ems_manager.ems.tariffs.registry import load_bundled
 
 from .conftest import (
@@ -1533,3 +1535,80 @@ async def test_grid_page_invalid_and_duplicate_entities_show_field_errors(
     assert result["type"] in (FlowResultType.FORM, FlowResultType.CREATE_ENTRY)
     if result["type"] is FlowResultType.FORM:
         _assert_grid_form_errors(result)
+
+
+# --- EV prefill: discovery first, legacy name matcher as last resort -------
+
+
+async def _ev_page_suggestions(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    profile: Any,
+    states: dict[str, tuple[str, dict[str, Any]]],
+) -> dict[str, Any]:
+    from unittest.mock import AsyncMock, patch
+
+    for entity_id, (value, attrs) in states.items():
+        hass.states.async_set(entity_id, value, attrs)
+    with (
+        patch(
+            "custom_components.alpha_ems_manager.ems.discovery.reader."
+            "async_read_snapshot",
+            AsyncMock(return_value=None),
+        ),
+        patch(
+            "custom_components.alpha_ems_manager.ems.discovery.classify."
+            "run_classifiers",
+            lambda _snapshot: profile,
+        ),
+    ):
+        result = await open_options(hass, entry.entry_id, "ev")
+    return {
+        key: _sources_suggestion(result, key)
+        for key in (CONF_EV_POWER_ENTITY, CONF_EV_SOC_ENTITY)
+    }
+
+
+_LEGACY_POWER = ("0", {"unit_of_measurement": "W", "device_class": "power"})
+
+
+async def test_ev_discovery_wins_over_the_legacy_detector(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Both sources disagree: the discovered charger power is the prefill."""
+    from custom_components.alpha_ems_manager.ems.discovery.classify import (
+        run_classifiers,
+    )
+    from tests.ems.discovery.scenarios.builders import (
+        SYNTHETIC_MARKET_PRICE_EV_SNAPSHOT,
+    )
+
+    profile = run_classifiers(SYNTHETIC_MARKET_PRICE_EV_SNAPSHOT)
+    got = await _ev_page_suggestions(
+        hass,
+        setup_integration,
+        profile,
+        {"sensor.aaa_car_charging_power": _LEGACY_POWER},
+    )
+    assert got[CONF_EV_POWER_ENTITY] == "sensor.test_wallbox_power"
+
+
+async def test_ev_legacy_detector_fills_only_what_discovery_left_empty(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Without discovery the matcher prefills, never stores, never own entities."""
+    from custom_components.alpha_ems_manager.ems.discovery.profile import (
+        InstallationProfile,
+    )
+
+    got = await _ev_page_suggestions(
+        hass,
+        setup_integration,
+        InstallationProfile(),
+        {
+            "sensor.garage_wallbox_power": _LEGACY_POWER,
+            "sensor.alpha_ems_ev_charging_power": _LEGACY_POWER,
+        },
+    )
+    assert got[CONF_EV_POWER_ENTITY] == "sensor.garage_wallbox_power"
+    assert CONF_EV_POWER_ENTITY not in setup_integration.options

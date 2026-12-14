@@ -502,6 +502,9 @@ def _ng_decision_explanation_attributes(
         "alternative_cost_eur": found.alternative_cost_eur,
         "text_en": found.text_en,
         "text_nl": found.text_nl,
+        "recovery_mode": found.recovery_mode,
+        "reserve_level": found.reserve_level,
+        "level_source": found.level_source,
     }
 
 

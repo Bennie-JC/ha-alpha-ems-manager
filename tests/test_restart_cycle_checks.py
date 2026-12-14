@@ -1,0 +1,267 @@
+"""The six post-restart checks on canned states, flow answers and log text."""
+
+import argparse
+
+import pytest
+
+from scripts.dashboard_e2e import expect, seed
+from scripts.restart_cycle import checks, scenarios
+from scripts.restart_cycle.result import RestartResult
+
+CUTOFF = checks.CUTOFF_ENTITY
+
+
+def _state(entity_id, state="on", **attributes):
+    return {"entity_id": entity_id, "state": state, "attributes": attributes}
+
+
+# --- entities -----------------------------------------------------------------
+
+
+def test_entities_pass_when_readable():
+    states = [_state("sensor.a", "1"), _state("sensor.b", "x")]
+    assert checks.check_entities(states, ["sensor.a", "sensor.b"]).ok
+
+
+def test_unknown_entity_with_a_reason_passes():
+    states = [_state("sensor.a", "unknown", unavailable_reason="no_data")]
+    assert checks.check_entities(states, ["sensor.a"]).ok
+
+
+@pytest.mark.parametrize("raw", ["unknown", "unavailable"])
+def test_unknown_entity_without_a_reason_fails(raw):
+    check = checks.check_entities([_state("sensor.a", raw)], ["sensor.a"])
+    assert not check.ok and "without a reason" in check.detail
+
+
+def test_missing_entity_and_empty_list_fail():
+    assert not checks.check_entities([], ["sensor.a"]).ok
+    assert not checks.check_entities([_state("sensor.a")], []).ok
+
+
+# --- flows --------------------------------------------------------------------
+
+
+def test_flows_pass_on_form_and_menu():
+    assert checks.check_flows({"type": "form"}, {"type": "menu"}).ok
+
+
+@pytest.mark.parametrize(
+    ("options", "config"),
+    [(None, {"type": "form"}), ({"type": "form"}, {"type": "abort"})],
+)
+def test_flows_fail_when_one_does_not_render(options, config):
+    assert not checks.check_flows(options, config).ok
+
+
+# --- dashboard ----------------------------------------------------------------
+
+
+def test_dashboard_check():
+    assert checks.check_dashboard(["x", "alpha-ems"]).ok
+    assert not checks.check_dashboard(["x"]).ok
+
+
+# --- plan ---------------------------------------------------------------------
+
+
+def _steering(reserve="off", cutoff=None, **extra):
+    states = [
+        _state(expect.SIM_POWER_ENTITY, "-2", writes=[-2.0]),
+        _state(expect.SIM_ENABLE_ENTITY, "on", writes=[True]),
+        _state("sensor.test_ems_plan", "ok", **extra),
+    ]
+    if reserve == "on_raised":
+        states.append(_state("sensor.test_ems_emergency_reserve_percent", "40"))
+    if cutoff is not None:
+        states.append(_state(CUTOFF, str(cutoff), writes=[cutoff]))
+    return states
+
+
+@pytest.mark.parametrize("reserve", seed.EMERGENCY_RESERVE_STATES)
+def test_plan_passes_in_every_reserve_state(reserve):
+    cutoff = 45 if reserve == "on_raised" else None
+    assert checks.check_plan(_steering(reserve, cutoff), 1, reserve).ok
+
+
+@pytest.mark.parametrize("reserve", seed.EMERGENCY_RESERVE_STATES)
+def test_plan_fails_on_lp_missing_in_every_reserve_state(reserve):
+    cutoff = 45 if reserve == "on_raised" else None
+    states = _steering(reserve, cutoff, fallback_reason="lp_missing")
+    check = checks.check_plan(states, 1, reserve)
+    assert not check.ok and "lp_missing" in check.detail
+
+
+@pytest.mark.parametrize("reserve", seed.EMERGENCY_RESERVE_STATES)
+def test_plan_fails_while_recovering_in_every_reserve_state(reserve):
+    cutoff = 45 if reserve == "on_raised" else None
+    states = _steering(reserve, cutoff, fallback_reason="lp_recovering")
+    check = checks.check_plan(states, 1, reserve)
+    assert not check.ok and "recovering" in check.detail
+
+
+def test_plan_fails_beyond_the_cycle_bound_and_without_steering():
+    ok = _steering()
+    assert checks.check_plan(ok, checks.PLAN_CYCLE_BOUND, "off").ok
+    assert not checks.check_plan(ok, checks.PLAN_CYCLE_BOUND + 1, "off").ok
+    assert not checks.check_plan([_state("sensor.x")], 1, "off").ok
+
+
+def test_raised_reserve_higher_floor_wins():
+    low = _steering("on_raised", cutoff=20)  # reserve is 40: the floor lost
+    assert not checks.check_plan(low, 1, "on_raised").ok
+    assert checks.check_plan(_steering("on_raised", 40), 1, "on_raised").ok
+    # a reserve that is not above zero is not "raised" at all
+    flat = [*_steering("off"), _state("sensor.t_emergency_reserve_percent", "0")]
+    assert not checks.check_plan(flat, 1, "on_raised").ok
+
+
+def test_plan_rejects_an_unknown_reserve_state():
+    with pytest.raises(ValueError, match="unknown"):
+        checks.check_plan([], 1, "sometimes")
+
+
+def test_plan_cycle_bound_is_defined_once():
+    assert isinstance(checks.PLAN_CYCLE_BOUND, int) and checks.PLAN_CYCLE_BOUND > 0
+    from pathlib import Path
+
+    hits = [
+        p
+        for p in Path("scripts").rglob("*.py")
+        if "PLAN_CYCLE_BOUND =" in p.read_text()
+    ]
+    assert hits == [Path("scripts/restart_cycle/checks.py")]
+
+
+# --- log ----------------------------------------------------------------------
+
+LOG = (
+    "2026-12-14 10:00:00.000 ERROR (MainThread) "
+    "[custom_components.alpha_ems_manager.coordinator] boom\n"
+    "2026-12-14 10:00:01.000 WARNING (MainThread) "
+    "[homeassistant.components.x] other logger\n"
+    "2026-12-14 10:00:02.000 INFO (MainThread) "
+    "[custom_components.alpha_ems_manager] fine\n"
+)
+
+
+def test_log_fails_on_integration_error_and_warning():
+    assert not checks.check_log(LOG).ok
+    warn = LOG.replace("ERROR", "WARNING")
+    assert not checks.check_log(warn).ok
+    root = "x WARNING (MainThread) [custom_components.alpha_ems_manager] w\n"
+    assert not checks.check_log(root).ok
+
+
+def test_log_ignores_other_loggers_and_levels():
+    other = LOG.splitlines()[1:]
+    assert checks.check_log("\n".join(other)).ok
+    assert checks.check_log("").ok
+
+
+def test_log_allows_nothing_by_default_but_accepts_an_allow_list():
+    assert not checks.check_log(LOG).ok
+    assert checks.check_log(LOG, allow=["boom"]).ok
+
+
+# --- repairs ------------------------------------------------------------------
+
+
+def _issue(issue_id, domain="alpha_ems_manager"):
+    return {"issue_id": issue_id, "domain": domain}
+
+
+def test_repairs_pass_with_none_and_ignore_other_domains():
+    assert checks.check_repairs("install", [], seed.DOMAIN).ok
+    assert checks.check_repairs("install", [_issue("x", "hacs")], seed.DOMAIN).ok
+
+
+def test_repairs_fail_on_unexpected_and_missing(monkeypatch):
+    assert not checks.check_repairs("warm", [_issue("x")], seed.DOMAIN).ok
+    monkeypatch.setitem(checks.EXPECTED_REPAIRS, "warm", frozenset({"notice"}))
+    assert not checks.check_repairs("warm", [], seed.DOMAIN).ok
+    assert checks.check_repairs("warm", [_issue("notice")], seed.DOMAIN).ok
+
+
+def test_every_scenario_has_a_repair_expectation():
+    assert set(checks.EXPECTED_REPAIRS) == set(scenarios.SCENARIOS)
+    assert not checks.check_repairs("nope", [], seed.DOMAIN).ok
+
+
+# --- harness seed and wiring --------------------------------------------------
+
+
+@pytest.mark.parametrize("reserve", seed.EMERGENCY_RESERVE_STATES)
+def test_seed_accepts_every_reserve_state(reserve):
+    options = seed.entry_options(scenarios.SEED_SCENARIO, reserve)
+    assert options["control_execution_enabled"] is True
+    assert options.get("emergency_reserve_enabled", False) is (reserve != "off")
+    store = seed.config_entries_store("E", "F", scenarios.SEED_SCENARIO, reserve)
+    assert store["data"]["entries"]
+    if reserve == "on_not_raised":
+        assert options["emergency_target_normal"] == 0.0
+    if reserve == "on_raised":
+        assert "emergency_target_normal" not in options  # default 0.30 applies
+
+
+def test_seed_rejects_an_unknown_reserve_state():
+    with pytest.raises(ValueError, match="unknown"):
+        seed.entry_options("confirmed", "sometimes")
+
+
+def test_cli_accepts_the_three_states():
+    from scripts.restart_cycle import run
+
+    for state in seed.EMERGENCY_RESERVE_STATES:
+        args = run.build_parser().parse_args(
+            ["--out", "x", "--emergency-reserve", state]
+        )
+        assert args.emergency_reserve == state
+
+
+class _Session:
+    base_url, access = "http://x", "t"
+
+    def __init__(self, config):
+        self.config = config
+
+
+def test_check_after_restart_marks_every_check_failed_when_not_loaded():
+    result = RestartResult("install", "1", "1")
+    scenarios.check_after_restart(
+        result, _Session(None), "install", argparse.Namespace(), "setup_error"
+    )
+    names = [c.name for c in result.checks]
+    assert names == ["integration_loaded", *checks.CHECK_NAMES]
+    assert not any(c.ok for c in result.checks)
+
+
+def test_post_restart_checks_record_the_six_names_and_collection_errors(
+    tmp_path, monkeypatch
+):
+    class WS:
+        def command(self, message):
+            if message["type"] == "repairs/list_issues":
+                return {"result": {"issues": []}}
+            return {"result": []}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(scenarios.lovelace, "connect", lambda *a: WS())
+    monkeypatch.setattr(scenarios.drive, "set_control_mode", lambda *a: None)
+    monkeypatch.setattr(
+        scenarios.drive, "drive", lambda *a, **k: {"reached": True, "nudges": 0}
+    )
+    monkeypatch.setattr(scenarios.drive, "states", lambda *a: [])
+    monkeypatch.setattr(scenarios.token, "api_get", lambda *a: [])  # no entry: error
+    (tmp_path / "home-assistant.log").write_text("")
+    result = RestartResult("install", "1", "1")
+    scenarios.post_restart_checks(
+        result, _Session(tmp_path), "install", argparse.Namespace()
+    )
+    by_name = {c.name: c for c in result.checks}
+    assert set(by_name) == set(checks.CHECK_NAMES)
+    assert by_name["log_clean"].ok and by_name["repairs_expected"].ok
+    assert not by_name["flows_render"].ok  # the error is recorded, not skipped
+    assert not by_name["entities_loaded"].ok and not by_name["plan_steering"].ok

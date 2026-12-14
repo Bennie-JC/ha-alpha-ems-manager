@@ -48,6 +48,11 @@ class DecisionExplanation:
     #: Step-0 money terms in EUR; ``None`` when no figure may be claimed.
     chosen_cost_eur: float | None = None
     alternative_cost_eur: float | None = None
+    #: Recovery mode, active reserve level and its source; ``None`` when no
+    #: reserve level is known (reserve off).
+    recovery_mode: str | None = None
+    reserve_level: str | None = None
+    level_source: str | None = None
 
 
 _ACTION_EN = {
