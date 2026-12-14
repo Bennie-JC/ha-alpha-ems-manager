@@ -10,9 +10,79 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Note: installation figures in the entries below (battery size, floor, power, derived
 > energies) are neutral example values, recomputed where the arithmetic still applies.
 
-## [Unreleased] — 1.0.0-beta.65 (program in progress)
+## [1.0.0-beta.65]
 
-- Program branch for 1.0.0-beta.65: integration branch for the follow-ups after 1.0.0-beta.64. The final pull request to `main` runs the full CI.
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.65.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.65.md).
+
+### Configuration
+
+- Change (#1970, #1988, #2027): one central `control_mode` option with off, trial and active, plus one permit per device. The select now offers off/trial/active, and the old `shadow` value maps to `trial`.
+- Change (#2020, #2000): one options page per device, with basis fields first and technical fields under advanced; translations for control mode, permits and the device list (en and nl).
+- Change (#2010): the battery step hides the manual minimum SoC while the emergency reserve is ON; the stored value is kept.
+- Change (#1967): the options pages show where each value comes from (auto, learned, user or unconfirmed) and record `value_origin` on save.
+
+### Recognition
+
+- Change (#1817, #1818, #1846, #1893, #1895, #1898, #1905, #1917, #1939, #1953, #2011): discovery recognises the grid meter, home battery, PV, EV, charger and price-source roles from evidence, and a synthetic multi-vendor conformance suite guards it.
+- Change (#2015): diagnostics and the wizard show the recognition evidence and ask only for roles that are still uncertain.
+- Change (#1830, #1820): appliance function classifier with a confidence score.
+
+### Actuation and steering
+
+- Change (#1977, #1976, #1943, #1946, #1949, #1979): the battery, boiler, EV and several air conditioners are written through one `DeviceActuator` path, with retry, a block reason and a repair notice when enforcement fails.
+- Change (#1995, #1959): the runner steers from one joint plan for battery, EV, boiler and all air conditioners.
+- Change (#2019): per-device steering status.
+- Change (#1944): PV curtailment actuator behind the existing model/firmware allowlist.
+- Change (#2018): safe behaviour on HA restart, communication loss, fallback and a missing plan.
+- Change (#2017, #2012): the `fallback_reason` sensor options gained `recovery_timed_out` and `gate_pending`; reasons for `fallback_reason`, `tariffs_updated` and the plan sensors, with a next-change status and translations.
+- Change (#2014): the battery return sensors explain themselves while the first LP day is open.
+
+### Emergency reserve and recovery
+
+- Change (#1858, #1897, #1903, #1906): one reserve floor rule and one rounding for the planner and the enforced floor, in the OFF, ON and raised states.
+- Change (#1902, #1954, #1960, #2022): recovery modes normal, elevated risk and outage imminent, each with its own recovery window; recovery buys are classified per quarter row and carry the reason `reserve_recovery_buy`.
+- Change (#1856): the outage layer (`emergency_backup_hours`) is sized from the physical floor.
+- Change (#1888, #1942, #1980, #1990): the LP recovery is bounded in plan cycles, the recovery start survives a restart, and the streak and restart source are in the diagnostics.
+- Change (#1957): the winter temperature source feeds the emergency reserve.
+
+### Dispatch
+
+- Fix (#2026): an owned dispatch ends at a non-executable quarter boundary; an unverified stop stays open.
+- Change (#1936, #2003, #2004): the dispatch is renewed before expiry, renewals rewrite mode and power, and every field is read back with one retry.
+- Change (#1962): per-situation dispatch mode table.
+- Change (#1904): one frozen per-quarter `Decision` is the single source for the dashboard, diagnostics and steering status.
+
+### Finance
+
+- Change (#2021): optional per-device investment amounts (boiler, PV, heat pump/airco) on the economics options page.
+- Change (#1991, #2001): one shared financial module for savings, net return, residual value and payback, defined in `FINANCIAL_DEFINITIONS.md`, with replay fixtures for 2026/2027 netting.
+- Fix (#2006, #1930): the net-return accumulator has its SoC source and lives in its own module.
+- Fix (#2008, #1986): measured sensors read the measurement store, never the LP plan.
+
+### Dashboard
+
+- Change (#2025): the dashboard shows recovery, net return, savings and payback.
+- Change (#2016, #1987): devices view grouped by area, with boiler, heating/cooling and outage filled.
+- Change (#1928, #1966, #1996): recovery mode, level and source, the one reserve floor and rule, and the floor enforcement status are shown.
+- Change (#1915, #1998): four-state layout (measured, forecast, planned, realised); the dashboard refreshes on registry changes and respects user edits.
+
+### Learned data and the release gate
+
+- Change (#1908, #1920, #1945, #2023): learned stores survive the beta.63 and beta.64 upgrade intact and are used after it; `tests/test_beta65_release_gate.py` and `tests/test_learned_data_release_gate.py` are the gate.
+- Change (#1969, #1884, #1993, #2029): release gate 11 (restart cycle), the restart scenarios and fake AlphaESS scenarios for recovery levels and an HA restart mid-recovery.
+- Change (#1907, #2024): read-only verification plan with the seven-point final validation matrix.
+
+### Removed
+
+- The backup/UPS options are removed and dropped by the 2.9 migration.
+- The EV, boiler, airco and extended release gates are removed. The permission checks stay, and the default stays off/trial.
+- The diagnostics-only `reserve.authoritative` calculation and `dynamic_battery_reserve`, and the `dp_removed` leftovers.
+
+### Upgrade notes
+
+- The 2.9 migration drops the removed options and maps `shadow` to `trial`; learned data is kept.
+- `emergency_backup_hours` stays: it is the outage energy layer.
+- The investment per device can be adjusted in the options.
 
 ## [1.0.0-beta.64] - 2026-12-14
 
