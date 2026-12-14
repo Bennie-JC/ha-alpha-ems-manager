@@ -4,7 +4,6 @@ Home Assistant adapter, kept outside the pure ``ems/`` core. It turns an
 :class:`EvIntent` into exactly one service call, ``easee.set_circuit_dynamic_limit``,
 and only when ALL of these hold:
 
-* the release constant ``EV_CONTROL_EXECUTION_AVAILABLE`` is true (shipped false);
 * the option ``ev_control_enabled`` is true (default false);
 * the control mode is ``active``;
 * the battery owner is ``automatic`` (an unknown owner state does not block).
@@ -43,7 +42,6 @@ from .const import (
     CONF_EV_CONTROL_ENABLED,
     CONF_EV_MAX_CURRENT_A,
     DEFAULT_EV_MAX_CURRENT_A,
-    EV_CONTROL_EXECUTION_AVAILABLE,
     EV_WRITE_TIME_TO_LIVE_MINUTES,
 )
 from .ems.execution.actuator import Capabilities, Command
@@ -185,9 +183,7 @@ async def async_write_ev_limit(
     now: datetime,
 ) -> WriteResult:
     """Send ``intent`` to the configured charger device when every gate allows."""
-    permit = EV_CONTROL_EXECUTION_AVAILABLE and bool(
-        options.get(CONF_EV_CONTROL_ENABLED, False)
-    )
+    permit = bool(options.get(CONF_EV_CONTROL_ENABLED, False))
     permission = ev_permission(control_mode, permit, owner_state)
     if not permission.allowed:
         return _result(state, WriteResult(SKIPPED, permission.blocker_code))

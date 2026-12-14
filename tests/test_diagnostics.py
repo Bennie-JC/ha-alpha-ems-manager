@@ -932,14 +932,14 @@ async def test_the_control_block_reports_the_extended_dispatch_gate(
 
     assert control["extended_dispatch_gate"] == {
         "open": False,
-        "reason": "release_flag_off",
+        "reason": "allowlist_empty",
     }
 
 
 async def test_the_gate_report_names_the_refusal_when_the_allowlist_is_set(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    """A configured allowlist still refuses while the release flag is off."""
+    """A configured allowlist still refuses when no snapshot can be read."""
     coordinator = setup_integration.runtime_data
     coordinator.config = replace(
         coordinator.config, alphaess_extended_allowlist="G3-T10|1.2.3"
@@ -947,7 +947,7 @@ async def test_the_gate_report_names_the_refusal_when_the_allowlist_is_set(
 
     report = coordinator._extended_dispatch_gate_report(None)
 
-    assert report == {"open": False, "reason": "release_flag_off"}
+    assert report == {"open": False, "reason": "snapshot_unavailable"}
 
 
 async def test_installation_profile_is_set_by_setup_and_has_no_entity_ids(
@@ -1002,7 +1002,9 @@ async def test_installation_profile_is_the_redacted_export(
 
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
 
-    assert payload["installation_profile"] == redacted_profile(profile)
+    assert payload["installation_profile"] == redacted_profile(
+        profile, with_evidence=True
+    )
     assert "sensor.test_grid" not in repr(payload["installation_profile"])
 
 
@@ -1093,3 +1095,89 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
         config.grid_charge_margin_eur_per_kwh
     )
     assert config.minimum_trade_gain_eur == 0.25
+
+
+async def test_installation_profile_evidence_shape_is_pinned(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Per role: origin, source kind, score and whether the wizard asks."""
+    import re
+
+    from custom_components.alpha_ems_manager.ems.discovery import (
+        BatteryInfo,
+        Confidence,
+        GridMeterInfo,
+        InstallationProfile,
+        Source,
+        discovered,
+    )
+
+    profile = InstallationProfile(
+        grid_meter=GridMeterInfo(
+            ref="sensor.test_grid",
+            power_entity=discovered(
+                "sensor.test_grid",
+                Confidence.LIKELY,
+                Source("classifier.grid", "sensor.test_grid"),
+                safety_critical=True,
+            ),
+        ),
+        batteries=(
+            BatteryInfo(
+                ref="sensor.test_pack",
+                capacity_kwh_net=discovered(
+                    9.5, Confidence.LIKELY, Source("learned", "sensor.test_pack")
+                ),
+                round_trip_efficiency=discovered(
+                    0.9, Confidence.CERTAIN, Source("register", "sensor.test_pack")
+                ),
+            ),
+        ),
+    )
+    setup_integration.runtime_data.installation_profile = profile
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    evidence = payload["installation_profile"]["evidence"]
+    assert evidence == [
+        {
+            "section": "batteries",
+            "field": "capacity_kwh_net",
+            "origin": "learned",
+            "source_kind": "learned",
+            "source_ref": "entity_1",
+            "confidence": "likely",
+            "score": 0.7,
+            "safety_critical": False,
+            "asked_in_wizard": False,
+            "index": 0,
+        },
+        {
+            "section": "batteries",
+            "field": "round_trip_efficiency",
+            "origin": "found",
+            "source_kind": "register",
+            "source_ref": "entity_1",
+            "confidence": "certain",
+            "score": 1.0,
+            "safety_critical": False,
+            "asked_in_wizard": False,
+            "index": 0,
+        },
+        {
+            "section": "grid_meter",
+            "field": "power_entity",
+            "origin": "unconfirmed",
+            "source_kind": "classifier_grid",
+            "source_ref": "entity_2",
+            "confidence": "likely",
+            "score": 0.7,
+            "safety_critical": True,
+            "asked_in_wizard": True,
+            "index": 0,
+        },
+    ]
+    text = repr(evidence).replace("'", " ")
+    assert not re.search(r"\b[a-z_]+\.[a-z0-9_]+\b", text)
+    assert "unique_id" not in text
+    assert "sensor." not in text

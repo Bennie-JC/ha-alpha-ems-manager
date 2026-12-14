@@ -101,11 +101,19 @@ from .ems.execution.airco import (
 from .ems.execution.airco_devices import read_airco_devices
 from .ems.execution.boiler import BoilerIntent, boiler_intent
 from .ems.execution.capability import ActuatorCapability
-from .ems.execution.decision import QuarterDecision, attach_decisions
+from .ems.execution.decision import (
+    QuarterDecision,
+    attach_decisions,
+    mark_recovery_rows,
+)
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.executability import PlanLimits
 from .ems.execution.ownership import OwnershipState, decide
-from .ems.execution.purchase_class import PurchaseMarket, classify_purchase
+from .ems.execution.purchase_class import (
+    PurchaseMarket,
+    classify_purchase,
+    recovery_verdict,
+)
 from .ems.execution.steerability import NonSteerableStats, count_non_steerable
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import (
@@ -216,6 +224,7 @@ from .ems_bridge import (
     BridgeSnapshot,
     JointProblemBuilder,
     LaterOutlook,
+    baseline_battery_spec,
     build_problem_inputs,
     entry_options,
     ev_phase_indices,
@@ -934,7 +943,8 @@ def _recovery_context(problem: Any) -> RecoveryContext | None:
     measured = problem.recovery_soc0_kwh
     if measured is not None and _finite(measured):
         soc = min(soc, float(measured))
-    return RecoveryContext(float(floor), shortfall, soc)
+    mode = getattr(problem, "recovery_mode", None)
+    return RecoveryContext(float(floor), shortfall, soc, mode)
 
 
 def _recovery_plan_block(
@@ -2276,6 +2286,7 @@ class ShadowRunner:
                 view.tz,
                 _configured_wear_dc(coordinator),
                 quarter_prices,
+                lambda: baseline_battery_spec(coordinator, now),
             )
             if self.net_return.no_soc_source and not self.soc_source_warned:
                 self.soc_source_warned = True
@@ -3156,28 +3167,57 @@ def lp_target_classified(
     now: datetime,
     reserve_floor_kwh: float,
     start_soc_kwh: float | None = None,
+    *,
+    klass: str | None = None,
+    trade_market: PurchaseMarket | None = None,
 ) -> tuple[dict[str, Any] | None, PurchaseClass | None]:
     """``lp_target`` plus the purchase class (``None`` when there is no charge row).
 
     A charge row whose frozen decision refused it (no financial or recovery
     reason) is not part of the target; if every row is refused the class is
     ``precautionary_buy_blocked`` and nothing is published.
+
+    Rows marked ``recovery`` and the other (trade) rows never share a target.
+    ``klass`` picks one side: ``"recovery"`` (always ``reserve_recovery_buy``,
+    cut to the shortfall) or ``"trade"`` (judged against ``trade_market``'s
+    break-even, never as recovery). Without ``klass`` the recovery side is
+    returned when there is one, else the trade side; rows without any mark keep
+    the legacy single-target rule.
     """
     rows = tuple(rows)
     charging = [r for r in rows if r.action == ACTION_CHARGE and not r.not_executable]
     executable = [r for r in charging if not (r.decision and r.decision.refusal)]
+    marked = any(r.recovery for r in executable)
+    if marked:
+        if klass is None:
+            klass = "recovery"
+        executable = [r for r in executable if r.recovery == (klass == "recovery")]
+        charging = [r for r in charging if r.recovery == (klass == "recovery")]
     if not executable:
         return (None, PurchaseClass.PRECAUTIONARY_BLOCKED) if charging else (None, None)
     energy = sum(r.battery_kwh for r in executable)
-    purchase_class, kept_kwh = classify_purchase(
-        start_soc_kwh,
-        reserve_floor_kwh,
-        energy,
-        trading=any(
-            r.grid_export_target_kwh > 0 or r.grid_export_caused_kwh > 0
-            for r in executable
-        ),
+    trading = any(
+        r.grid_export_target_kwh > 0 or r.grid_export_caused_kwh > 0 for r in executable
     )
+    if marked and klass == "recovery":
+        shortfall = (
+            max(0.0, reserve_floor_kwh - start_soc_kwh)
+            if start_soc_kwh is not None and math.isfinite(start_soc_kwh)
+            else energy
+        )
+        verdict = recovery_verdict(energy, shortfall)
+        purchase_class, kept_kwh = verdict.purchase_class, verdict.kept_kwh
+    elif marked:
+        purchase_class, kept_kwh = classify_purchase(
+            None, reserve_floor_kwh, energy, trade_market, trading=trading
+        )
+    else:
+        purchase_class, kept_kwh = classify_purchase(
+            start_soc_kwh,
+            reserve_floor_kwh,
+            energy,
+            trading=trading,
+        )
     if purchase_class is PurchaseClass.PRECAUTIONARY_BLOCKED:
         return None, purchase_class
     start, end = executable[0].start, executable[-1].end
@@ -3607,6 +3647,47 @@ class LiveSelector:
             _LOGGER.debug("purchase markets failed", exc_info=True)
             return {}
 
+    def _charge_targets(
+        self,
+        rows: tuple[RowSpec, ...],
+        now: datetime,
+        reserve_floor_kwh: float,
+        start_soc: float | None,
+        anchor: datetime | None,
+    ) -> list[tuple[dict[str, Any] | None, PurchaseClass | None]]:
+        """One ``(target, class)`` per class: recovery first, then trade.
+
+        Without a recovery row there is a single entry (the legacy shape). A side
+        with no charge row is left out.
+        """
+        if not any(r.recovery for r in rows):
+            pair = lp_target_classified(rows, now, reserve_floor_kwh, start_soc)
+            return [] if pair[1] is None else [pair]
+        markets = self._purchase_markets(anchor) if anchor is not None else {}
+        first_trade = next(
+            (
+                r
+                for r in rows
+                if r.action == ACTION_CHARGE and not r.not_executable and not r.recovery
+            ),
+            None,
+        )
+        out = []
+        for klass in ("recovery", "trade"):
+            pair = lp_target_classified(
+                rows,
+                now,
+                reserve_floor_kwh,
+                start_soc,
+                klass=klass,
+                trade_market=None
+                if first_trade is None
+                else markets.get(first_trade.start),
+            )
+            if pair[1] is not None:
+                out.append(pair)
+        return out
+
     def _hold_rounded(
         self,
         outcome: PlannerOutcome,
@@ -3807,6 +3888,13 @@ class LiveSelector:
             )
             self.skipped_modelled_quarters = skipped
             self._measure_non_steerable(outcome.plan, rows, anchor)
+            start_soc = _first_charge_start_soc(
+                outcome.plan, rows, anchor, measured_soc_kwh
+            )
+            if start_soc is not None and math.isfinite(start_soc):
+                # Recovery rows (the earliest, up to the shortfall) never share a
+                # target with trade rows.
+                rows = mark_recovery_rows(rows, max(0.0, reserve_floor_kwh - start_soc))
             # One frozen decision per quarter; consumers still read the targets.
             first_charge = next(
                 (r for r in rows if r.action == ACTION_CHARGE and not r.not_executable),
@@ -3828,21 +3916,20 @@ class LiveSelector:
                 ),
             )
             self.quarter_decisions = tuple(r.decision for r in rows if r.decision)
-            charge_target, charge_class = lp_target_classified(
-                rows,
-                now,
-                reserve_floor_kwh,
-                _first_charge_start_soc(outcome.plan, rows, anchor, measured_soc_kwh),
+            charge_pairs = self._charge_targets(
+                rows, now, reserve_floor_kwh, start_soc, anchor
             )
-            if charge_class is not None:
+            charge_classes = [c for _, c in charge_pairs]
+            charge_targets = [t for t, _ in charge_pairs if t is not None]
+            for charge_class in charge_classes:
                 self.purchase_class_counts[str(charge_class)] += 1
-            if charge_class is PurchaseClass.PRECAUTIONARY_BLOCKED:
-                self.precautionary_blocked_count += 1
+                if charge_class is PurchaseClass.PRECAUTIONARY_BLOCKED:
+                    self.precautionary_blocked_count += 1
             if self.gate_pending and self.gate is not None:
                 self.gate = replace(
                     self.gate,
-                    purchase_class_ok=charge_class
-                    is not PurchaseClass.PRECAUTIONARY_BLOCKED,
+                    purchase_class_ok=PurchaseClass.PRECAUTIONARY_BLOCKED
+                    not in charge_classes,
                 )
                 if not self.gate.purchase_class_ok:
                     self._own_mode(LP_GATE_PENDING)
@@ -3852,29 +3939,22 @@ class LiveSelector:
             if blocked:
                 # The class comes from SoC and floor only, never from the
                 # target's ``purpose`` or ``compelled_kwh``. Export is not built.
-                targets = (
-                    [charge_target]
-                    if charge_target is not None
-                    and charge_class is PurchaseClass.RESERVE_RECOVERY
-                    else []
-                )
+                targets = [
+                    t
+                    for t, c in charge_pairs
+                    if t is not None and c is PurchaseClass.RESERVE_RECOVERY
+                ]
                 if not targets:
                     self._own_mode(BLOCKED_UNCONFIRMED_TARIFFS)
                     return ()
             else:
-                targets = [
-                    t
-                    for t in (
-                        charge_target,
-                        lp_export_target(
-                            rows,
-                            now,
-                            reserve_floor_kwh,
-                            guard.modelled_starts if guard is not None else frozenset(),
-                        ),
-                    )
-                    if t is not None
-                ]
+                export_target = lp_export_target(
+                    rows,
+                    now,
+                    reserve_floor_kwh,
+                    guard.modelled_starts if guard is not None else frozenset(),
+                )
+                targets = [t for t in (*charge_targets, export_target) if t is not None]
             targets = [t for t in targets if _has_reason(t)]
             if not targets and skipped:
                 # Only modelled-price charge rows: no LP target, the native

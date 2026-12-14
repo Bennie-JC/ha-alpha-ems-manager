@@ -70,6 +70,7 @@ from .const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BOILER_CONTROL_ENABLED,
     CONF_BOILER_DEVICE,
+    CONF_BOILER_INVESTMENT_EUR,
     CONF_BOILER_KWH_DAY_OVERRIDE,
     CONF_BOILER_PLANNING_ENABLED,
     CONF_BOILER_POWER_MAX_KW,
@@ -128,6 +129,7 @@ from .const import (
     CONF_GRID_POWER_SIGN,
     CONF_GRID_SOURCE_OVERRIDE,
     CONF_HAS_PV,
+    CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HORIZON_EXTENDED_ENABLED,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_MAX_EXPORT_KW,
@@ -143,6 +145,7 @@ from .const import (
     CONF_PERMIT_PV_CURTAIL,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PV_CURTAIL_SUPPORTED,
+    CONF_PV_INVESTMENT_EUR,
     CONF_PV_POWER_ALT_ENTITY,
     CONF_PV_POWER_ENTITY,
     CONF_PV_SOURCE_OVERRIDE,
@@ -346,9 +349,11 @@ from .option_provenance import (
 )
 from .setup_profile import (
     CONFIDENCE_LABELS,
+    ORIGIN_LABELS,
     confidence_label,
     get_profile,
     item_id,
+    item_is_asked,
     required_missing_items,
     spec_for,
 )
@@ -1131,6 +1136,24 @@ def _economics_schema(
                     "suggested_value": current(CONF_BATTERY_INVESTMENT_DATE, None)
                 },
             ): selector.DateSelector(),
+            # Optional invested amounts of the other devices. No default: empty
+            # means unknown and nothing is stored (never 0).
+            vol.Optional(
+                CONF_BOILER_INVESTMENT_EUR,
+                description={
+                    "suggested_value": current(CONF_BOILER_INVESTMENT_EUR, None)
+                },
+            ): _INVESTMENT_SELECTOR,
+            vol.Optional(
+                CONF_PV_INVESTMENT_EUR,
+                description={"suggested_value": current(CONF_PV_INVESTMENT_EUR, None)},
+            ): _INVESTMENT_SELECTOR,
+            vol.Optional(
+                CONF_HEAT_PUMP_INVESTMENT_EUR,
+                description={
+                    "suggested_value": current(CONF_HEAT_PUMP_INVESTMENT_EUR, None)
+                },
+            ): _INVESTMENT_SELECTOR,
             # Tariff options. The rules date is not a field: the rules are
             # automatic, a stored ``tariff_rules_from`` stays an override and is
             # shown read-only in the page description.
@@ -2292,12 +2315,16 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
         words = CONFIDENCE_LABELS.get(
             self.hass.config.language, CONFIDENCE_LABELS["en"]
         )
+        origins = ORIGIN_LABELS.get(self.hass.config.language, ORIGIN_LABELS["en"])
         lines = []
         for category in profile.categories():
             lines.append(f"{category}:")
             for item in profile.by_category(category):
                 label = words[confidence_label(item.confidence)]
-                lines.append(f"- {item.key}: {item.value} ({label})")
+                parts = [label, origins.get(item.origin, item.origin)]
+                if item_is_asked(item):
+                    parts.append(origins["asked"])
+                lines.append(f"- {item.key}: {item.value} ({', '.join(parts)})")
         return "\n".join(lines)
 
     async def async_step_detected(
@@ -2308,9 +2335,12 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
         items = {(i.category, i.key): i for i in state.profile.items}
         if not items:
             return await self._async_goto("detected")
-        if user_input is not None:
-            wrong = set(user_input.get(CONF_WRONG_ITEMS, []))
-            state.rejected = {ck for ck in items if item_id(*ck) in wrong}
+        # Only roles the automatic recognition is not sure about are asked; the
+        # rest is accepted without a question and stays listed in the text.
+        asked = {ck: i for ck, i in items.items() if item_is_asked(i)}
+        if user_input is not None or not asked:
+            wrong = set((user_input or {}).get(CONF_WRONG_ITEMS, []))
+            state.rejected = {ck for ck in asked if item_id(*ck) in wrong}
             for ck, item in items.items():
                 if ck not in state.rejected:
                     state.draft[spec_for(*ck).storage_key] = item.value
@@ -2321,7 +2351,7 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
             selector.SelectOptionDict(
                 value=item_id(*ck), label=f"{ck[0]} / {ck[1]}: {item.value}"
             )
-            for ck, item in items.items()
+            for ck, item in asked.items()
         ]
         schema = vol.Schema(
             {
@@ -3823,6 +3853,14 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             if CONF_MAX_EXPORT_KW not in user_input:
                 # Cleared field: no export limit.
                 data.pop(CONF_MAX_EXPORT_KW, None)
+            for key in (
+                CONF_BOILER_INVESTMENT_EUR,
+                CONF_PV_INVESTMENT_EUR,
+                CONF_HEAT_PUMP_INVESTMENT_EUR,
+            ):
+                if key not in user_input:
+                    # Cleared field: unknown, never a stored 0.
+                    data.pop(key, None)
             return self.async_create_entry(title="", data=data)
         return self.async_show_form(
             step_id="economics",

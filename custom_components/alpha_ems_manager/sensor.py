@@ -181,6 +181,7 @@ from .const import (
     SENSOR_LP_PLAN_SERIES,
     SENSOR_MEASURED_LOAD_SO_FAR,
     SENSOR_MINIMUM_SOC_FORECAST,
+    SENSOR_NET_RETURN_AFTER_WEAR,
     SENSOR_NEXT_PLANNED_ACTION,
     SENSOR_NG_ACTIVE_STRATEGY,
     SENSOR_NG_DECISION_EXPLANATION,
@@ -195,6 +196,13 @@ from .const import (
     SENSOR_NG_SOLVE_TIME,
     SENSOR_NG_START_ADVICE_TIME,
     SENSOR_NG_TARIFFS_UPDATED,
+    SENSOR_PAYBACK_BATTERY,
+    SENSOR_PAYBACK_BOILER,
+    SENSOR_PAYBACK_HEAT_PUMP,
+    SENSOR_PAYBACK_PV,
+    SENSOR_PAYBACK_TOTAL,
+    SENSOR_SAVINGS_VS_NO_BATTERY,
+    SENSOR_SAVINGS_VS_SELF_CONSUMPTION,
     SENSOR_SOLAR_POWER,
     SENSOR_SYSTEM_STATUS,
     SYSTEM_STATUS_OPTIONS,
@@ -249,7 +257,14 @@ from .plan import BatteryPlan
 from .realized import _basis_map
 from .sensor_provider import (
     battery_efficiency,
+    device_investments,
     household_load_today,
+    measured_sealed_days,
+    net_return_after_wear_reading,
+    payback_attributes,
+    payback_reading,
+    realised_savings,
+    realised_savings_attributes,
     unavailable_reason,
     unconfirmed_components,
 )
@@ -2631,6 +2646,111 @@ def _battery_roi_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     return coordinator.battery_return(dt_util.now().date())
 
 
+def _realised_savings_value(key: str) -> Callable[[AlphaEmsCoordinator], float | None]:
+    def value(coordinator: AlphaEmsCoordinator) -> float | None:
+        reading = realised_savings(coordinator, key)
+        return None if reading.value is None else round(reading.value, 2)
+
+    return value
+
+
+def _realised_savings_attributes(
+    key: str,
+) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    value_fn = _realised_savings_value(key)
+
+    def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        attrs = realised_savings_attributes(coordinator, key)
+        return _with_value_reason(coordinator, key, attrs, value_fn)
+
+    return attributes
+
+
+def _net_return_after_wear_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    result = net_return_after_wear_reading(coordinator)
+    return None if result.value is None else round(result.value, 2)
+
+
+def _net_return_after_wear_attributes(
+    coordinator: AlphaEmsCoordinator,
+) -> dict[str, Any]:
+    result = net_return_after_wear_reading(coordinator)
+    days = measured_sealed_days(coordinator) or ()
+    # Flat attributes: the parts of the figure, never a nested mapping.
+    parts = result.basis if isinstance(result.basis, dict) else {}
+    attrs = {
+        "basis": "import_saving + export_gain + wear",
+        "import_saving_eur": parts.get("import_saving_eur"),
+        "export_gain_eur": parts.get("export_gain_eur"),
+        "wear_eur": parts.get("wear_eur"),
+        "sealed_days": len(days),
+        "period": result.period,
+    }
+    return _with_value_reason(
+        coordinator, SENSOR_NET_RETURN_AFTER_WEAR, attrs, _net_return_after_wear_value
+    )
+
+
+def _payback_value(key: str) -> Callable[[AlphaEmsCoordinator], float | None]:
+    def value(coordinator: AlphaEmsCoordinator) -> float | None:
+        result = payback_reading(coordinator, key)
+        return None if result.value is None else round(result.value, 2)
+
+    return value
+
+
+def _payback_attributes(key: str) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    value_fn = _payback_value(key)
+
+    def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        return _with_value_reason(
+            coordinator, key, payback_attributes(coordinator, key), value_fn
+        )
+
+    return attributes
+
+
+def _payback_description(key: str, name: str, icon: str) -> AlphaEmsSensorDescription:
+    return AlphaEmsSensorDescription(
+        key=key,
+        name=name,
+        icon=icon,
+        # Years, no device class: Home Assistant's duration class has no years.
+        native_unit_of_measurement=UnitOfTime.YEARS,
+        value_fn=_payback_value(key),
+        attributes_fn=_payback_attributes(key),
+    )
+
+
+#: Payback per device; created only for a device with a configured amount.
+PAYBACK_DEVICE_SENSORS: dict[str, AlphaEmsSensorDescription] = {
+    "battery": _payback_description(
+        SENSOR_PAYBACK_BATTERY, "Payback battery", "mdi:battery-clock"
+    ),
+    "boiler": _payback_description(
+        SENSOR_PAYBACK_BOILER, "Payback boiler", "mdi:water-boiler"
+    ),
+    "pv": _payback_description(
+        SENSOR_PAYBACK_PV, "Payback solar panels", "mdi:solar-power"
+    ),
+    "heat_pump": _payback_description(
+        SENSOR_PAYBACK_HEAT_PUMP, "Payback heat pump", "mdi:heat-pump"
+    ),
+}
+
+
+def _payback_descriptions(
+    coordinator: AlphaEmsCoordinator,
+) -> tuple[AlphaEmsSensorDescription, ...]:
+    """The per-device payback sensors of the devices with a known amount."""
+    amounts = device_investments(coordinator)
+    return tuple(
+        description
+        for device, description in PAYBACK_DEVICE_SENSORS.items()
+        if amounts.get(device) is not None and amounts[device] > 0
+    )
+
+
 SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     AlphaEmsSensorDescription(
         key=SENSOR_EXPECTED_LOAD_TODAY,
@@ -2909,6 +3029,37 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         value_fn=_battery_roi_value,
         attributes_fn=_battery_roi_attributes,
     ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_SAVINGS_VS_NO_BATTERY,
+        name="Savings versus no battery",
+        icon="mdi:piggy-bank",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement=CURRENCY_EURO,
+        # Running total over the sealed days of the measured ledger. It can fall
+        # when the oldest sealed day ages out, so no state class.
+        value_fn=_realised_savings_value(SENSOR_SAVINGS_VS_NO_BATTERY),
+        attributes_fn=_realised_savings_attributes(SENSOR_SAVINGS_VS_NO_BATTERY),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_SAVINGS_VS_SELF_CONSUMPTION,
+        name="Savings versus self-consumption",
+        icon="mdi:piggy-bank-outline",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement=CURRENCY_EURO,
+        value_fn=_realised_savings_value(SENSOR_SAVINGS_VS_SELF_CONSUMPTION),
+        attributes_fn=_realised_savings_attributes(SENSOR_SAVINGS_VS_SELF_CONSUMPTION),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NET_RETURN_AFTER_WEAR,
+        name="Net return after wear",
+        icon="mdi:cash-check",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement=CURRENCY_EURO,
+        # Over the sealed days kept, so it can fall when the oldest day ages out.
+        value_fn=_net_return_after_wear_value,
+        attributes_fn=_net_return_after_wear_attributes,
+    ),
+    _payback_description(SENSOR_PAYBACK_TOTAL, "Payback total", "mdi:timer-sand"),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_NEXT_ACTION,
         name="Next action",
@@ -3933,6 +4084,7 @@ async def async_setup_entry(
     descriptions = descriptions + STEERING_SENSORS
     await async_load_steering_texts(hass)
     descriptions = descriptions + _trend_descriptions(options)
+    descriptions = descriptions + _payback_descriptions(coordinator)
     descriptions = descriptions + _expectation_descriptions(options, coordinator)
     if outage_detection_configured(options):
         descriptions = descriptions + OUTAGE_SENSORS
@@ -4072,13 +4224,15 @@ def _steering_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
 
 
 def _steering_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    blockers = _steering_report(coordinator)["blockers"]
+    report = _steering_report(coordinator)
+    blockers = report["blockers"]
     first = blockers[0] if blockers else None
     return {
         "reason": None if first is None else first["reason"],
         "next_step": None if first is None else first["step"],
         "blocker_count": len(blockers),
         "blockers": blockers,
+        "devices": report["devices"],
     }
 
 

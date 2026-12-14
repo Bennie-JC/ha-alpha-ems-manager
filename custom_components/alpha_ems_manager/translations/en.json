@@ -12,7 +12,7 @@
       },
       "detected": {
         "title": "Detected installation",
-        "description": "This is what was found in your installation, with how sure we are:\n{detected}\nMark the items that are wrong; you will be asked for them next.",
+        "description": "This is what was found in your installation, with how sure we are:\n{detected}\nItems that are certain are accepted without asking. Mark the items marked \"please confirm\" that are wrong; you will be asked for them next.",
         "data": {
           "wrong_items": "Wrong items"
         },
@@ -264,7 +264,10 @@
           "battery_investment_eur": "Battery investment (gross)",
           "battery_subsidy_eur": "Subsidy received",
           "other_one_time_credit_eur": "Other one-time credit",
-          "battery_investment_date": "Purchase date"
+          "battery_investment_date": "Purchase date",
+          "boiler_investment_eur": "Boiler investment",
+          "pv_investment_eur": "Solar panels investment",
+          "heat_pump_investment_eur": "Heat pump or air conditioner investment"
         },
         "data_description": {
           "max_export_kw": "Optional maximum export power at the meter, in kW. Leave empty for no limit.",
@@ -273,7 +276,10 @@
           "battery_investment_eur": "What the battery cost, in euros, before subsidy. Optional; empty is not zero. It never influences dispatch.",
           "battery_subsidy_eur": "Subsidy or rebate received, in euros. Subtracted from the investment.",
           "other_one_time_credit_eur": "Any other one-time credit, in euros, such as a trade-in. Subtracted like the subsidy.",
-          "battery_investment_date": "When the battery was bought. Only used to state what period the cumulative figure covers; gaps are never estimated."
+          "battery_investment_date": "When the battery was bought. Only used to state what period the cumulative figure covers; gaps are never estimated.",
+          "boiler_investment_eur": "What the smart boiler cost, in euros. Optional; empty means unknown, not zero. No effect on dispatch.",
+          "pv_investment_eur": "What the solar panels cost, in euros. Optional; empty means unknown, not zero. No effect on dispatch.",
+          "heat_pump_investment_eur": "What the heat pump or air conditioner cost, in euros. Optional; empty means unknown, not zero. No effect on dispatch."
         }
       },
       "supplier_terms": {
@@ -767,6 +773,7 @@
         "no_day_data": "The ledger has no data for this period yet, so there is no value to show.",
         "no_soc_source": "The battery state of charge or capacity is not available, so the net return cannot be accounted yet.",
         "no_usable_capacity": "The battery capacity is not known, so equivalent cycles cannot be calculated.",
+        "no_self_consumption_baseline": "The battery could not be described when the days were sealed, so plain self-consumption cannot be rebuilt from the measured flows.",
         "no_flows_yet": "No energy flows have been measured yet.",
         "not_configured": "This is not configured, so there is no value to show.",
         "no_deferrable_device": "No deferrable device is set up, so there is nothing to plan.",
@@ -885,9 +892,6 @@
     "steering_status_step_ev_recovering": {
       "message": "Wait for the next planning round; the plan resumes by itself."
     },
-    "steering_status_blocker_ev_execution_unavailable": {
-      "message": "This release does not write to the EV charger."
-    },
     "steering_status_blocker_ev_mode_not_active": {
       "message": "Control Mode is not set to Live, so the EV charger is not steered."
     },
@@ -918,9 +922,6 @@
     "steering_status_step_boiler_recovering": {
       "message": "Wait for the next planning round; the plan resumes by itself."
     },
-    "steering_status_blocker_boiler_execution_unavailable": {
-      "message": "This release does not write to the boiler."
-    },
     "steering_status_blocker_boiler_control_disabled": {
       "message": "Boiler control is turned off in the options."
     },
@@ -939,14 +940,263 @@
     "steering_status_step_airco_recovering": {
       "message": "Wait for the next planning round; the plan resumes by itself."
     },
-    "steering_status_blocker_airco_execution_unavailable": {
-      "message": "This release does not write to the air conditioner."
-    },
     "steering_status_blocker_airco_control_disabled": {
       "message": "Air conditioner control is turned off in the options."
     },
     "steering_status_step_airco_control_disabled": {
       "message": "Enable air conditioner control in the integration options."
+    },
+    "steering_status_blocker_battery_mode_off": {
+      "message": "Control Mode is Off, so nothing is sent to the battery."
+    },
+    "steering_status_step_battery_mode_off": {
+      "message": "Set Control Mode to Live when commands should be sent."
+    },
+    "steering_status_blocker_battery_mode_trial": {
+      "message": "Control Mode is Trial, so the battery is only simulated."
+    },
+    "steering_status_step_battery_mode_trial": {
+      "message": "Set Control Mode to Live when commands should be sent."
+    },
+    "steering_status_blocker_battery_not_permitted": {
+      "message": "Permission to control the battery is off."
+    },
+    "steering_status_step_battery_not_permitted": {
+      "message": "Allow control of the battery in the integration options."
+    },
+    "steering_status_blocker_battery_not_written": {
+      "message": "Nothing blocks the battery, but no command has been sent yet."
+    },
+    "steering_status_step_battery_not_written": {
+      "message": "Wait for the next planning round."
+    },
+    "steering_status_blocker_battery_verify_failed": {
+      "message": "The last command to the battery was not confirmed by a read-back."
+    },
+    "steering_status_step_battery_verify_failed": {
+      "message": "Check that the device accepts commands; the next round tries again."
+    },
+    "steering_status_blocker_battery_foreign_dispatch": {
+      "message": "Another system is steering the battery, so the EMS holds back."
+    },
+    "steering_status_step_battery_foreign_dispatch": {
+      "message": "Wait until the other system lets go."
+    },
+    "steering_status_blocker_ev_mode_off": {
+      "message": "Control Mode is Off, so nothing is sent to the EV charger."
+    },
+    "steering_status_step_ev_mode_off": {
+      "message": "Set Control Mode to Live when commands should be sent."
+    },
+    "steering_status_blocker_ev_mode_trial": {
+      "message": "Control Mode is Trial, so the EV charger is only simulated."
+    },
+    "steering_status_step_ev_mode_trial": {
+      "message": "Set Control Mode to Live when commands should be sent."
+    },
+    "steering_status_blocker_ev_not_permitted": {
+      "message": "Permission to control the EV charger is off."
+    },
+    "steering_status_step_ev_not_permitted": {
+      "message": "Allow control of the EV charger in the integration options."
+    },
+    "steering_status_blocker_ev_not_written": {
+      "message": "Nothing blocks the EV charger, but no command has been sent yet."
+    },
+    "steering_status_step_ev_not_written": {
+      "message": "Wait for the next planning round."
+    },
+    "steering_status_blocker_ev_verify_failed": {
+      "message": "The last command to the EV charger was not confirmed by a read-back."
+    },
+    "steering_status_step_ev_verify_failed": {
+      "message": "Check that the device accepts commands; the next round tries again."
+    },
+    "steering_status_blocker_ev_foreign_dispatch": {
+      "message": "Another system is steering the EV charger, so the EMS holds back."
+    },
+    "steering_status_step_ev_foreign_dispatch": {
+      "message": "Wait until the other system lets go."
+    },
+    "steering_status_blocker_ev_conflict": {
+      "message": "A conflict is reported on the EV charger, so nothing is sent."
+    },
+    "steering_status_step_ev_conflict": {
+      "message": "Resolve the conflict on the device."
+    },
+    "steering_status_blocker_ev_cooldown": {
+      "message": "The EV charger is in its minimum switching time."
+    },
+    "steering_status_step_ev_cooldown": {
+      "message": "Wait; sending resumes by itself."
+    },
+    "steering_status_blocker_boiler_mode_off": {
+      "message": "Control Mode is Off, so nothing is sent to the boiler."
+    },
+    "steering_status_step_boiler_mode_off": {
+      "message": "Set Control Mode to Live when commands should be sent."
+    },
+    "steering_status_blocker_boiler_mode_trial": {
+      "message": "Control Mode is Trial, so the boiler is only simulated."
+    },
+    "steering_status_step_boiler_mode_trial": {
+      "message": "Set Control Mode to Live when commands should be sent."
+    },
+    "steering_status_blocker_boiler_not_permitted": {
+      "message": "Permission to control the boiler is off."
+    },
+    "steering_status_step_boiler_not_permitted": {
+      "message": "Allow control of the boiler in the integration options."
+    },
+    "steering_status_blocker_boiler_not_written": {
+      "message": "Nothing blocks the boiler, but no command has been sent yet."
+    },
+    "steering_status_step_boiler_not_written": {
+      "message": "Wait for the next planning round."
+    },
+    "steering_status_blocker_boiler_verify_failed": {
+      "message": "The last command to the boiler was not confirmed by a read-back."
+    },
+    "steering_status_step_boiler_verify_failed": {
+      "message": "Check that the device accepts commands; the next round tries again."
+    },
+    "steering_status_blocker_boiler_foreign_dispatch": {
+      "message": "Another system is steering the boiler, so the EMS holds back."
+    },
+    "steering_status_step_boiler_foreign_dispatch": {
+      "message": "Wait until the other system lets go."
+    },
+    "steering_status_blocker_airco_mode_off": {
+      "message": "Control Mode is Off, so nothing is sent to the air conditioner."
+    },
+    "steering_status_step_airco_mode_off": {
+      "message": "Set Control Mode to Live when commands should be sent."
+    },
+    "steering_status_blocker_airco_mode_trial": {
+      "message": "Control Mode is Trial, so the air conditioner is only simulated."
+    },
+    "steering_status_step_airco_mode_trial": {
+      "message": "Set Control Mode to Live when commands should be sent."
+    },
+    "steering_status_blocker_airco_not_permitted": {
+      "message": "Permission to control the air conditioner is off."
+    },
+    "steering_status_step_airco_not_permitted": {
+      "message": "Allow control of the air conditioner in the integration options."
+    },
+    "steering_status_blocker_airco_not_written": {
+      "message": "Nothing blocks the air conditioner, but no command has been sent yet."
+    },
+    "steering_status_step_airco_not_written": {
+      "message": "Wait for the next planning round."
+    },
+    "steering_status_blocker_airco_verify_failed": {
+      "message": "The last command to the air conditioner was not confirmed by a read-back."
+    },
+    "steering_status_step_airco_verify_failed": {
+      "message": "Check that the device accepts commands; the next round tries again."
+    },
+    "steering_status_blocker_airco_foreign_dispatch": {
+      "message": "Another system is steering the air conditioner, so the EMS holds back."
+    },
+    "steering_status_step_airco_foreign_dispatch": {
+      "message": "Wait until the other system lets go."
+    },
+    "steering_status_blocker_airco_capability_not_available": {
+      "message": "The air conditioner has no verified capability for this command."
+    },
+    "steering_status_step_airco_capability_not_available": {
+      "message": "Check the device model and firmware."
+    },
+    "steering_status_blocker_pv_mode_off": {
+      "message": "Control Mode is Off, so nothing is sent to PV curtailment."
+    },
+    "steering_status_step_pv_mode_off": {
+      "message": "Set Control Mode to Live when commands should be sent."
+    },
+    "steering_status_blocker_pv_mode_trial": {
+      "message": "Control Mode is Trial, so PV curtailment is only simulated."
+    },
+    "steering_status_step_pv_mode_trial": {
+      "message": "Set Control Mode to Live when commands should be sent."
+    },
+    "steering_status_blocker_pv_not_permitted": {
+      "message": "Permission to control PV curtailment is off."
+    },
+    "steering_status_step_pv_not_permitted": {
+      "message": "Allow control of PV curtailment in the integration options."
+    },
+    "steering_status_blocker_pv_recovering": {
+      "message": "The optimizer plan is recovering after a fallback, so nothing is sent to PV curtailment yet."
+    },
+    "steering_status_step_pv_recovering": {
+      "message": "Wait for the next planning round; the plan resumes by itself."
+    },
+    "steering_status_blocker_pv_not_planned": {
+      "message": "There is no optimizer plan for PV curtailment yet."
+    },
+    "steering_status_step_pv_not_planned": {
+      "message": "Wait for the first plan."
+    },
+    "steering_status_blocker_pv_not_written": {
+      "message": "Nothing blocks PV curtailment, but no command has been sent yet."
+    },
+    "steering_status_step_pv_not_written": {
+      "message": "Wait for the next planning round."
+    },
+    "steering_status_blocker_pv_verify_failed": {
+      "message": "The last command to PV curtailment was not confirmed by a read-back."
+    },
+    "steering_status_step_pv_verify_failed": {
+      "message": "Check that the device accepts commands; the next round tries again."
+    },
+    "steering_status_blocker_pv_owner_not_automatic": {
+      "message": "The battery owner is not automatic, so nothing is sent to PV curtailment."
+    },
+    "steering_status_step_pv_owner_not_automatic": {
+      "message": "Return the battery to automatic control."
+    },
+    "steering_status_blocker_pv_capability_unknown": {
+      "message": "The capability of PV curtailment is not known yet."
+    },
+    "steering_status_step_pv_capability_unknown": {
+      "message": "Wait until the device has been read."
+    },
+    "steering_status_blocker_pv_capability_not_available": {
+      "message": "PV curtailment has no verified capability for this command."
+    },
+    "steering_status_step_pv_capability_not_available": {
+      "message": "Check the device model and firmware."
+    },
+    "steering_status_blocker_battery_recovery_timed_out": {
+      "message": "Recovery after the fallback timed out, so nothing is sent to the battery."
+    },
+    "steering_status_step_battery_recovery_timed_out": {
+      "message": "Check the battery state of charge and the reserve; the next planning round tries again."
+    },
+    "steering_status_blocker_ev_recovery_timed_out": {
+      "message": "Recovery after the fallback timed out, so nothing is sent to the EV charger."
+    },
+    "steering_status_step_ev_recovery_timed_out": {
+      "message": "Check the battery state of charge and the reserve; the next planning round tries again."
+    },
+    "steering_status_blocker_boiler_recovery_timed_out": {
+      "message": "Recovery after the fallback timed out, so nothing is sent to the boiler."
+    },
+    "steering_status_step_boiler_recovery_timed_out": {
+      "message": "Check the battery state of charge and the reserve; the next planning round tries again."
+    },
+    "steering_status_blocker_airco_recovery_timed_out": {
+      "message": "Recovery after the fallback timed out, so nothing is sent to the air conditioner."
+    },
+    "steering_status_step_airco_recovery_timed_out": {
+      "message": "Check the battery state of charge and the reserve; the next planning round tries again."
+    },
+    "steering_status_blocker_pv_recovery_timed_out": {
+      "message": "Recovery after the fallback timed out, so nothing is sent to PV curtailment."
+    },
+    "steering_status_step_pv_recovery_timed_out": {
+      "message": "Check the battery state of charge and the reserve; the next planning round tries again."
     },
     "steering_status_blocker_outage_shadow_forced": {
       "message": "The outage fail-safe has forced the outage logic back to shadow."
@@ -1256,18 +1506,57 @@
           "battery_action_not_executable": "Battery: nothing to send now",
           "ev_not_planned": "EV: no plan",
           "ev_recovering": "EV: plan recovering",
-          "ev_execution_unavailable": "EV: not in this release",
           "ev_mode_not_active": "EV: Control Mode not Live",
           "ev_control_disabled": "EV: control off",
           "ev_owner_not_automatic": "EV: not under automatic control",
           "boiler_not_planned": "Boiler: no plan",
           "boiler_recovering": "Boiler: plan recovering",
-          "boiler_execution_unavailable": "Boiler: not in this release",
           "boiler_control_disabled": "Boiler: control off",
           "airco_not_planned": "Air conditioner: no plan",
           "airco_recovering": "Air conditioner: plan recovering",
-          "airco_execution_unavailable": "Air conditioner: not in this release",
           "airco_control_disabled": "Air conditioner: control off",
+          "battery_mode_off": "Battery: off",
+          "battery_mode_trial": "Battery: trial",
+          "battery_not_permitted": "Battery: not permitted",
+          "battery_not_written": "Battery: nothing sent yet",
+          "battery_verify_failed": "Battery: last write not confirmed",
+          "battery_foreign_dispatch": "Battery: other system steering",
+          "ev_mode_off": "EV: off",
+          "ev_mode_trial": "EV: trial",
+          "ev_not_permitted": "EV: not permitted",
+          "ev_not_written": "EV: nothing sent yet",
+          "ev_verify_failed": "EV: last write not confirmed",
+          "ev_foreign_dispatch": "EV: other system steering",
+          "ev_conflict": "EV: conflict",
+          "ev_cooldown": "EV: cooling down",
+          "boiler_mode_off": "Boiler: off",
+          "boiler_mode_trial": "Boiler: trial",
+          "boiler_not_permitted": "Boiler: not permitted",
+          "boiler_not_written": "Boiler: nothing sent yet",
+          "boiler_verify_failed": "Boiler: last write not confirmed",
+          "boiler_foreign_dispatch": "Boiler: other system steering",
+          "airco_mode_off": "Air conditioner: off",
+          "airco_mode_trial": "Air conditioner: trial",
+          "airco_not_permitted": "Air conditioner: not permitted",
+          "airco_not_written": "Air conditioner: nothing sent yet",
+          "airco_verify_failed": "Air conditioner: last write not confirmed",
+          "airco_foreign_dispatch": "Air conditioner: other system steering",
+          "airco_capability_not_available": "Air conditioner: capability not available",
+          "pv_mode_off": "PV curtail: off",
+          "pv_mode_trial": "PV curtail: trial",
+          "pv_not_permitted": "PV curtail: not permitted",
+          "pv_recovering": "PV curtail: plan recovering",
+          "pv_not_planned": "PV curtail: no plan",
+          "pv_not_written": "PV curtail: nothing sent yet",
+          "pv_verify_failed": "PV curtail: last write not confirmed",
+          "pv_owner_not_automatic": "PV curtail: owner not automatic",
+          "pv_capability_unknown": "PV curtail: capability unknown",
+          "pv_capability_not_available": "PV curtail: capability not available",
+          "battery_recovery_timed_out": "Battery: recovery timed out",
+          "ev_recovery_timed_out": "EV: recovery timed out",
+          "boiler_recovery_timed_out": "Boiler: recovery timed out",
+          "airco_recovery_timed_out": "Air conditioner: recovery timed out",
+          "pv_recovery_timed_out": "PV curtail: recovery timed out",
           "outage_shadow_forced": "Outage: forced to shadow",
           "outage_no_shadow_export": "Outage: no shadow data",
           "outage_simulation_not_approved": "Outage: simulation not approved",
@@ -1330,6 +1619,30 @@
       },
       "battery_roi": {
         "name": "Battery Return"
+      },
+      "net_return_after_wear": {
+        "name": "Net return after wear"
+      },
+      "payback_total": {
+        "name": "Payback total"
+      },
+      "payback_battery": {
+        "name": "Payback battery"
+      },
+      "payback_boiler": {
+        "name": "Payback boiler"
+      },
+      "payback_pv": {
+        "name": "Payback solar panels"
+      },
+      "payback_heat_pump": {
+        "name": "Payback heat pump"
+      },
+      "savings_vs_no_battery": {
+        "name": "Savings versus no battery"
+      },
+      "savings_vs_self_consumption": {
+        "name": "Savings versus self-consumption"
       },
       "ng_decision_explanation": {
         "name": "Decision explanation",

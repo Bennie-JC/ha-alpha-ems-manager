@@ -212,3 +212,50 @@ def test_confirmed_tariffs_trim_the_recovery_to_the_shortfall(
         # underestimate by the conversion loss, so allow that margin.
         assert 0.0 < t["battery_target_kwh"] <= SHORTFALL + 0.1
         assert t["reserve_floor_kwh"] == pytest.approx(MIN_KWH)
+
+
+@pytest.mark.parametrize("floor", [MIN_KWH, MIN_KWH + 1.0], ids=["floor", "raised"])
+def test_recovery_and_a_later_trade_charge_publish_two_targets(
+    confirmed_tariffs,  # noqa: F811
+    floor,
+):
+    """Counts, the gate and the targets cope with a recovery plus a trade target."""
+    coord = _coord()
+    outcome, _selector, _targets, now = _cycle(coord, _view_at(SOC_KWH))
+    steps = list(outcome.plan.steps)
+    shortfall = floor - SOC_KWH
+    for i in range(len(steps)):
+        steps[i] = dataclasses.replace(
+            steps[i], import_kwh=0.0, charge_ac_kwh=0.0, pv_used_kwh=0.0
+        )
+    steps[0] = dataclasses.replace(
+        steps[0],
+        import_kwh=shortfall,
+        charge_ac_kwh=shortfall,
+        soc_kwh=SOC_KWH + shortfall,
+    )
+    steps[6] = dataclasses.replace(
+        steps[6], import_kwh=1.0, charge_ac_kwh=1.0, soc_kwh=steps[5].soc_kwh + 1.0
+    )
+    plan = dataclasses.replace(outcome.plan, steps=tuple(steps))
+    selector = ems_runner.LiveSelector()
+    targets = selector.select(
+        STEERING_EMS_LP,
+        dataclasses.replace(outcome, plan=plan),
+        now,
+        reserve_floor_kwh=floor,
+        allow_grid_charging=True,
+        guard=coord.ems_shadow.input_guard,
+        tariffs=coord.ems_shadow.tariff_assessment,
+        **_measured(coord),
+    )
+    classes = [t["purchase_class"] for t in targets]
+    assert classes == ["reserve_recovery_buy", "financial"]
+    assert selector.purchase_class_counts["reserve_recovery_buy"] == 1
+    assert selector.purchase_class_counts["financial"] == 1
+    assert selector.precautionary_blocked_count == 0
+    recovery = targets[0]
+    assert recovery["battery_target_kwh"] <= shortfall + 1e-6
+    assert all(
+        "recovery" not in r or r["recovery"] for r in recovery["quarter_schedule"]
+    )
