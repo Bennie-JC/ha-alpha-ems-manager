@@ -57,6 +57,15 @@ class StepPlan:
 
 
 @dataclass(frozen=True)
+class DeviceIntent:
+    """Planned electrical kW per step of one flexible device in the joint plan."""
+
+    name: str
+    kind: str
+    kw: tuple[float, ...]
+
+
+@dataclass(frozen=True)
 class PlanResult:
     status: str
     objective_eur: float
@@ -70,6 +79,8 @@ class PlanResult:
     loads: dict[str, tuple[float, ...]] = field(default_factory=dict)
     # Unmet soft comfort energy (kWh) per load name; empty without comfort rows.
     comfort_slack_kwh: dict[str, float] = field(default_factory=dict)
+    # One intent series per flexible device of the joint plan, keyed by load name.
+    intents: dict[str, DeviceIntent] = field(default_factory=dict)
     raw: RawSolution | None = field(default=None, compare=False, repr=False)
 
     def to_dict(self) -> dict:
