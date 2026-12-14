@@ -131,7 +131,9 @@ def reconfigure(entry: MockConfigEntry, hass: HomeAssistant, **options) -> None:
 async def test_the_three_entities_agree_with_each_other(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    """A 10 kWh pack at 55 % above a 20 % floor: 3.5 kWh DC, 3.32 kWh AC.
+    """A 10 kWh pack at 55 % above a 20 % floor: 3.4 kWh DC, 3.23 kWh AC.
+
+    The device stops at 21 % (ceil + 1), so that is where "usable" ends.
 
     Every published figure is derived by hand here, so an arithmetic change that
     kept the entities self-consistent while moving the numbers still fails.
@@ -143,12 +145,12 @@ async def test_the_three_entities_agree_with_each_other(
     assert plan.state.soc_percent == pytest.approx(55.0)
 
     usable = hass.states.get(USABLE_ENERGY)
-    assert float(usable.state) == 3.32
+    assert float(usable.state) == 3.23
     assert usable.attributes["stored_energy_kwh"] == 5.5
     assert usable.attributes["capacity_kwh"] == 10.0
     assert usable.attributes["reserve_source"] == "configured"
-    # 3.32 kWh against a 0.5 kW predicted mean is 6.64 hours.
-    assert usable.attributes["coverage_hours"] == 6.64
+    # 3.23 kWh against a 0.5 kW predicted mean is 6.46 hours.
+    assert usable.attributes["coverage_hours"] == 6.45
 
     # The planned power is LP-fed since #637: no LP plan means ``unknown``.
     assert hass.states.get(PLANNED_POWER).state == "unknown"
@@ -333,7 +335,7 @@ async def test_a_withheld_forecast_still_leaves_the_usable_energy_published(
 
     assert recommended_action(hass) == ACTION_HOLD
     assert recommended_reason(hass) == REASON_FORECAST_UNAVAILABLE
-    assert float(hass.states.get(USABLE_ENERGY).state) == 3.32
+    assert float(hass.states.get(USABLE_ENERGY).state) == 3.23
     # No forecast, so no hours -- rather than the entity going unavailable.
     assert attributes_of(hass, USABLE_ENERGY)["coverage_hours"] is None
 
@@ -364,17 +366,17 @@ async def test_changing_the_minimum_visibly_changes_the_usable_energy(
     """The setting has to be legible, or a user cannot tell it took effect.
 
     Fifty-five per cent of a 10 kWh pack is 5.5 kWh; raising the floor from 20 %
-    to 40 % removes 2 kWh DC, so the deliverable figure falls by that times the
-    conversion.
+    to 40 % (device stop 42 %) removes 2.1 kWh DC more, so the figure falls by
+    that times the conversion.
     """
     coordinator = setup_integration.runtime_data
     await drive(coordinator)
-    assert float(hass.states.get(USABLE_ENERGY).state) == 3.32
+    assert float(hass.states.get(USABLE_ENERGY).state) == 3.23
 
     reconfigure(setup_integration, hass, battery_min_soc_percent=40.0)
     await refresh_at(coordinator, local(NORMAL, 12, 20))
 
-    assert float(hass.states.get(USABLE_ENERGY).state) == 1.42
+    assert float(hass.states.get(USABLE_ENERGY).state) == 1.33
     assert attributes_of(hass, USABLE_ENERGY)["configured_min_soc_percent"] == 40.0
     assert attributes_of(hass, USABLE_ENERGY)["effective_min_soc_percent"] == 40.0
 
@@ -698,13 +700,13 @@ async def test_the_plan_is_rebuilt_every_refresh_rather_than_carried(
     """
     coordinator = setup_integration.runtime_data
     await drive(coordinator)
-    assert hass.states.get(USABLE_ENERGY).state == "3.32"
+    assert hass.states.get(USABLE_ENERGY).state == "3.23"
 
     set_sensor(hass, BATTERY_SOC, 90, "%", "battery")
     await refresh_at(coordinator, local(NORMAL, 12, 20))
 
     # 90 % of 10 kWh above a 20 % floor is 7 kWh DC.
-    assert float(hass.states.get(USABLE_ENERGY).state) == pytest.approx(6.64, abs=0.01)
+    assert float(hass.states.get(USABLE_ENERGY).state) == pytest.approx(6.55, abs=0.01)
     assert attributes_of(hass, USABLE_ENERGY)["stored_energy_kwh"] == 9.0
 
 

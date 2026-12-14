@@ -291,9 +291,8 @@ def _write_floor_kwh(coord: Any) -> float:
     state = getattr(plan, "state", None)
     if plan is not None and state is not None:
         try:
-            return float(state.limits.energy_for_soc(
-                    plan.reserve.rounded_write_floor_percent
-                )
+            return float(
+                state.limits.energy_for_soc(plan.reserve.rounded_write_floor_percent)
             )
         except Exception:
             _LOGGER.debug("write floor unavailable; manual minimum", exc_info=True)

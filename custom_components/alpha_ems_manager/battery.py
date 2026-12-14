@@ -76,7 +76,6 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-from .ems.reserve_model.rounding import rounded_cutoff_percent
 from .const import (
     ACTION_CHARGE,
     ACTION_DISCHARGE,
@@ -102,6 +101,7 @@ from .const import (
     RESERVE_CONFIGURED,
     SOC_NOISE_BAND_PERCENT,
 )
+from .ems.reserve_model.rounding import rounded_cutoff_percent
 
 #: Hours in one interval, derived rather than passed in.
 #:
@@ -404,8 +404,23 @@ class BatteryState:
 
     @property
     def usable_energy_kwh(self) -> float:
-        """Return DC energy above the rounded write floor. Never negative."""
+        """Return DC energy above the hard floor. Never negative."""
+        return max(0.0, self.energy_kwh - self.floor_energy_kwh)
+
+    @property
+    def dischargeable_energy_kwh(self) -> float:
+        """Return DC energy above the rounded write floor. Never negative.
+
+        What the device can really discharge: it stops at the rounded floor,
+        not at the nominal one. The simulator keeps clamping at the hard floor
+        (:attr:`usable_energy_kwh`); this is the figure that is published.
+        """
         return max(0.0, self.energy_kwh - self.write_floor_energy_kwh)
+
+    @property
+    def deliverable_dischargeable_kwh(self) -> float:
+        """Return the AC energy of :attr:`dischargeable_energy_kwh`."""
+        return self.dischargeable_energy_kwh * self.limits.discharge_efficiency
 
     @property
     def deliverable_energy_kwh(self) -> float:
