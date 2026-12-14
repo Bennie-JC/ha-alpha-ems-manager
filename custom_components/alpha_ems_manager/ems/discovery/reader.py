@@ -141,7 +141,6 @@ def _entities(
                 entity_category=_enum_value(getattr(ent, "entity_category", None)),
                 translation_key=getattr(ent, "translation_key", None),
                 hidden=getattr(ent, "hidden_by", None) is not None,
-                config_entry_id=getattr(ent, "config_entry_id", None),
                 capabilities=_pairs(getattr(ent, "capabilities", None)),
                 area_id=_opt_str(getattr(ent, "area_id", None)),
                 unique_id=_opt_str(getattr(ent, "unique_id", None)),
