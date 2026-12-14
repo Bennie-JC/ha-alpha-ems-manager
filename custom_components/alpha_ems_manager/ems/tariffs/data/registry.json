@@ -426,7 +426,7 @@
           "incl_vat": false,
           "condition": null,
           "confirmed": true,
-          "note": "Confirmed lower bound, not an exact value: at least 50% of the bare supply price per hour, excl. energy tax and VAT, never negative over a month. Source https://www.nextenergy.nl/2027, retrieved 2026-12-14."
+          "note": "Confirmed lower bound, not an exact value. Source https://www.nextenergy.nl/2027, quotes: 'Voor stroom die je teruglevert krijg je elk uur minstens 50% van de kale leveringsprijs.' and 'Over een hele maand is het terugleveringstarief gemiddeld nooit negatief.' The bare supply price is the market price plus the purchase fee, without energy tax and VAT. The floor is hourly; the hourly feed-in price can still be negative in a single hour, only the monthly average is never negative (not modelled per quarter by the calculator). Retrieved 2026-12-14."
         }
       ]
     }

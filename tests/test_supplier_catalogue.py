@@ -166,5 +166,8 @@ def test_nextenergy_2027_feed_in_is_floored_at_half_the_bare_price() -> None:
         if m > 0:
             assert t.net_feed_in >= 0.5 * m
         else:
-            # The floor never lifts a non-positive price and adds no negative term.
+            # The floor only lifts positive prices; it never pushes one lower.
+            # The page allows a negative hourly price (only the monthly average
+            # is never negative), so the quarter price passes through.
+            assert t.net_feed_in >= m
             assert t.net_feed_in == pytest.approx(m)
