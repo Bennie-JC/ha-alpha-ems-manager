@@ -120,7 +120,11 @@ The regression tests built from real-life situations are green. Evidence:
 The integration comes back correctly after a full Home Assistant restart.
 Evidence: the restart-cycle result JSON (`scripts/restart_cycle/`; check it with
 `python scripts/programme_health.py --restart-result <result.json>`) and the
-POST_RESTART_CHECKLIST document.
+[POST_RESTART_CHECKLIST](POST_RESTART_CHECKLIST.md) document.
+
+- Step: the integration passes after a full HA restart (full cycle).
+- Rule: a problem found means fix, then rerun the full cycle including the
+  restart.
 
 - Result: pass / fail
 - Sign-off (name, date):
