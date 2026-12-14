@@ -172,6 +172,7 @@ def target_for(intent: str, **overrides: Any) -> dict[str, Any]:
         "revision": 1,
         "intent": intent,
         "purpose": "export" if sell else "charge",
+        "purchase_class": None if sell else "financial",
         "window_start": opens.isoformat(),
         "window_end": (opens + len(rows) * QUARTER).isoformat(),
         # Issued one interval before it opens, which is what Stage A does: the
@@ -211,6 +212,7 @@ def moved_elsewhere(intent: str) -> dict[str, Any]:
         "revision": 1,
         "intent": intent,
         "purpose": "export" if sell else "charge",
+        "purchase_class": None if sell else "financial",
         "window_start": start.isoformat(),
         "window_end": (start + 2 * QUARTER).isoformat(),
         "issued_at": start.isoformat(),

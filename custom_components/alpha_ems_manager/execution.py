@@ -124,6 +124,7 @@ from .const import (
     OWNERSHIP_RELEASING,
     OWNERSHIP_UNPROVEN,
     PLAN_ADMISSION_LOOKBACK_SECONDS,
+    PurchaseClass,
 )
 from .control import ControlIntent
 
@@ -989,6 +990,9 @@ class CarriedQuarter:
     #: Stored energy, DC, above which keeping stops paying. Frozen with the rest.
     #: ``None`` is unbounded.
     retention_until_dc_kwh: float | None = None
+    #: Why this quarter may buy (``financial`` or ``reserve_recovery_buy``), frozen
+    #: at admission from the published target. ``None``: no reason, no buy.
+    purchase_reason: str | None = None
 
     def covers(self, moment: datetime) -> bool:
         """Return whether this quarter is the one in progress at ``moment``."""
@@ -1182,6 +1186,9 @@ class AdmittedPlan:
     #: The economic campaign this plan belongs to, frozen at admission with
     #: everything else. ``None`` on a pre-beta.32 publication.
     campaign_id: str | None = None
+    #: The publication's purchase reason, frozen at admission (see
+    #: :attr:`CarriedQuarter.purchase_reason`).
+    purchase_reason: str | None = None
     #: The instant Stage A means this campaign to finish, frozen at admission.
     #:
     #: **beta.36 gives this field its first consumer.** It has been published since
@@ -1267,6 +1274,7 @@ class AdmittedPlan:
             retention_gate=row.retention_gate,
             retention_until_dc_kwh=row.retention_until_dc_kwh,
             compelled_kwh=self._compelled_share(row),
+            purchase_reason=self.purchase_reason,
         )
 
     def remaining_battery_authority_kwh(
@@ -1392,6 +1400,7 @@ def admit_plan(
         frozen_remaining_at_admission_kwh=frozen_remaining_kwh,
         compelled_kwh=target.compelled_kwh,
         target=target,
+        purchase_reason=target.purchase_reason,
     )
 
 
@@ -1518,6 +1527,7 @@ def admit_quarter(
     now: datetime,
     frozen_remaining_kwh: float | None,
     campaign_id: str | None = None,
+    purchase_reason: str | None = None,
 ) -> CarriedQuarter:
     """Return the envelope for one published quarter row."""
     return CarriedQuarter(
@@ -1537,6 +1547,7 @@ def admit_quarter(
         retention_authorised=row.retention_authorised,
         retention_gate=row.retention_gate,
         retention_until_dc_kwh=row.retention_until_dc_kwh,
+        purchase_reason=purchase_reason,
     )
 
 
@@ -1601,6 +1612,7 @@ def carry_quarter(
             now=now,
             frozen_remaining_kwh=frozen_remaining_kwh,
             campaign_id=target.campaign_id,
+            purchase_reason=target.purchase_reason,
         )
     return None
 
@@ -1656,6 +1668,9 @@ class Target:
     required_headroom_kwh: float | None = None
     max_end_energy_kwh: float | None = None
     headroom_until: datetime | None = None
+    #: The published purchase class when it names a reason to buy
+    #: (``financial`` or ``reserve_recovery_buy``), else ``None``.
+    purchase_reason: str | None = None
     #: Why the three figures above read as they do. **beta.56.** They are null
     #: together or populated together, so a null triple was one silence over three
     #: facts -- no ceiling known, the plan absorbs nothing later, or the plan does
@@ -1748,6 +1763,18 @@ class Target:
         return self.stale_after is not None and moment >= self.stale_after
 
 
+#: The only classes that justify buying from the grid.
+PURCHASE_REASONS: Final = (
+    str(PurchaseClass.FINANCIAL),
+    str(PurchaseClass.RESERVE_RECOVERY),
+)
+
+
+def _purchase_reason(value: Any) -> str | None:
+    """Return ``value`` when it names a reason to buy, else ``None``."""
+    return value if isinstance(value, str) and value in PURCHASE_REASONS else None
+
+
 def parse_target(raw: dict[str, Any]) -> Target | None:
     """Return a :class:`Target` from a published dict, or ``None`` if unusable.
 
@@ -1798,6 +1825,7 @@ def parse_target(raw: dict[str, Any]) -> Target | None:
             else None
         ),
         required_headroom_kwh=_finite(raw.get("required_headroom_kwh")),
+        purchase_reason=_purchase_reason(raw.get("purchase_class")),
         max_end_energy_kwh=_finite(raw.get("max_end_energy_kwh")),
         headroom_until=instant_of(raw.get("headroom_until")),
         headroom_reason=(
@@ -2159,6 +2187,7 @@ def target_as_published(target: Target) -> dict[str, Any]:
         "expected_grid_to_battery_kwh": target.expected_grid_to_battery_kwh,
         "charge_source": target.charge_source,
         "required_headroom_kwh": target.required_headroom_kwh,
+        "purchase_class": target.purchase_reason,
         "max_end_energy_kwh": target.max_end_energy_kwh,
         "headroom_until": moment(target.headroom_until),
         # beta.56: round-tripped with the triple it explains, so a restart does
@@ -3421,6 +3450,8 @@ def control_intent_for(
     power_kw = max(0.0, decision.request_kw)
     if power_kw <= 0.0:
         return None
+    if target.purchase_reason not in PURCHASE_REASONS:
+        return None
     return ControlIntent(
         action=ACTION_CHARGE,
         energy_ac_kwh=power_kw * INTERVAL_HOURS,
@@ -3514,6 +3545,14 @@ def quarter_intent_for(
     # can send. A caller that does not still gets ``None``, and the refusal keeps
     # its old meaning for every path that has not been taught the difference.
     if power_kw <= 0.0 and not holds_at_zero:
+        return None
+    if (
+        action == ACTION_CHARGE
+        and not holds_at_zero
+        and quarter.purchase_reason not in PURCHASE_REASONS
+    ):
+        # A charge row needs a class or plan reason: ``stage_b_quarter`` alone
+        # never justifies a buy.
         return None
     if holds_at_zero:
         power_kw = 0.0
