@@ -197,6 +197,7 @@ from .const import (
     SENSOR_SOLAR_POWER,
     SENSOR_SYSTEM_STATUS,
     SYSTEM_STATUS_OPTIONS,
+    canonical_reserve_reason,
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
 from .ems.ev.expectation import expected_ev_kwh
@@ -446,6 +447,7 @@ def _ng_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
     snapshot = _insight(coordinator)
     reason = None if snapshot is None else snapshot.next_action_reason
     key = None if reason is None else reason.reason_key
+    key = None if key is None else canonical_reserve_reason(key)
     return key if key in REASON_KEYS else None
 
 
