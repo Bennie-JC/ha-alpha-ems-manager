@@ -282,7 +282,6 @@ from .ems.ev.const import (
     DEFAULT_EV_TARGET_SOC,
     EV_DEPARTURE_DAY_KEYS,
 )
-from .ems.ev.detect import suggest_ev_entities
 from .ems.outage.const import (
     CONF_OUTAGE_AREAS,
     CONF_OUTAGE_AUTOMATIC_CONTROL,
@@ -3391,11 +3390,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     merged[CONF_EV_POWER_ENTITY] = None
                 return self.async_create_entry(title="", data=merged)
 
-        # Discovery first, the token match as fallback; both only prefill.
-        ev_hints = {
-            **suggest_ev_entities(self.hass.states.async_all()),
-            **await self._ev_read_suggestions(),
-        }
+        # Discovery first; the legacy token match only fills what it left empty.
+        ev_hints = await self._ev_read_suggestions()
         schema = vol.Schema(
             {
                 vol.Optional(
@@ -3753,11 +3749,23 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         entry = self.config_entry
         try:
             from .ems.discovery.classify import run_classifiers
-            from .ems.discovery.reader import async_read_snapshot
-            from .option_suggestions import suggest_ev_read_options
+            from .ems.discovery.reader import async_read_snapshot, build_own_context
+            from .option_suggestions import (
+                suggest_ev_fallback_options,
+                suggest_ev_read_options,
+            )
 
             profile = run_classifiers(await async_read_snapshot(self.hass))
-            return suggest_ev_read_options(profile, entry.options, entry.data)
+            found = suggest_ev_read_options(profile, entry.options, entry.data)
+            fallback = suggest_ev_fallback_options(
+                profile,
+                self.hass.states.async_all(),
+                build_own_context(self.hass),
+                entry.options,
+                entry.data,
+                found,
+            )
+            return {**fallback, **found}
         except Exception:  # discovery must never break the form
             _LOGGER.warning("EV discovery failed; offering no suggestions")
             return {}
