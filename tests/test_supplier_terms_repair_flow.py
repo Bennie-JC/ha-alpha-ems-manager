@@ -128,6 +128,21 @@ async def test_form_shows_version_components_and_source(
     assert any(w in ph["components"] for w in ("compensation", "cost"))
 
 
+async def test_form_carries_the_notice_texts_from_the_issue_data(
+    hass: HomeAssistant, registry
+) -> None:
+    entry = _entry(hass, registry)
+    data = {"entry_id": entry.entry_id, "reasons": "r1", "missing": "VAT"}
+    flow = await repairs.async_create_fix_flow(hass, ISSUE_ID, data)
+    flow.hass = hass
+    flow.handler = DOMAIN
+    flow.issue_id = ISSUE_ID
+    ph = (await flow.async_step_init())["description_placeholders"]
+    assert ph["reasons"] == "r1" and ph["missing"] == "VAT"
+    # a key the issue did not carry falls back to a dash, never a KeyError
+    assert ph["compensation"] == "-"
+
+
 async def test_confirm_equals_the_options_step_and_skips_conditions(
     hass: HomeAssistant, registry
 ) -> None:
@@ -196,7 +211,10 @@ def test_issue_is_fixable_with_the_entry_id() -> None:
         registry_notice.sync_registry_issue(coord)
     kwargs = create.call_args.kwargs
     assert kwargs["is_fixable"] is True
-    assert kwargs["data"] == {"entry_id": "e9"}
+    assert kwargs["data"]["entry_id"] == "e9"
+    assert {"reasons", "compensation", "costs", "conditional_bonus"} <= set(
+        kwargs["data"]
+    )
     assert kwargs["translation_key"] == "supplier_profile_unconfirmed"
 
 

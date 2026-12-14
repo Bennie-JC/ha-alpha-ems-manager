@@ -299,7 +299,10 @@ def test_fixable_only_when_all_reasons_are_supplier_reasons(spies, reasons, fixa
     sync_tariff_issue(_fixable_coord(), TariffAssessment(False, reasons))
     kwargs = create.call_args.kwargs
     assert kwargs["is_fixable"] is fixable
-    assert kwargs.get("data") == ({"entry_id": "e1"} if fixable else None)
+    if fixable:
+        assert kwargs["data"]["entry_id"] == "e1" and kwargs["data"]["missing"]
+    else:
+        assert kwargs.get("data") is None
     expected_key = tariff_notice.FIXABLE_TRANSLATION_KEY if fixable else ISSUE_ID
     assert kwargs["translation_key"] == expected_key
 
@@ -325,7 +328,7 @@ def test_fixability_or_entry_change_recreates_and_same_state_does_not(spies):
     other.hass = coord.hass
     sync_tariff_issue(other, supplier)
     assert create.call_count == 2
-    assert create.call_args.kwargs["data"] == {"entry_id": "e2"}
+    assert create.call_args.kwargs["data"]["entry_id"] == "e2"
     assert {c.args[2] for c in create.call_args_list} == {ISSUE_ID}
     # another reason joins: no longer fixable, re-created
     sync_tariff_issue(
@@ -350,3 +353,24 @@ def test_no_issue_translation_mixes_a_description_with_a_fix_flow(lang):
     issues = doc["issues"]
     assert not [k for k, v in issues.items() if "fix_flow" in v and "description" in v]
     assert "fix_flow" in issues[tariff_notice.FIXABLE_TRANSLATION_KEY]
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_fix_flow_texts_use_only_placeholders_the_flow_provides(lang):
+    from custom_components.alpha_ems_manager.repairs import NOTICE_PLACEHOLDER_KEYS
+
+    allowed = set(NOTICE_PLACEHOLDER_KEYS) | {
+        "supplier",
+        "version",
+        "components",
+        "source_url",
+        "source_date",
+    }
+    doc = json.loads((TRANSLATIONS / f"{lang}.json").read_text(encoding="utf-8"))
+    for key in ("supplier_profile", "supplier_profile_unconfirmed"):
+        text = doc["issues"][key]["fix_flow"]["step"]["init"]["description"]
+        assert set(re.findall(r"\{(\w+)\}", text)) <= allowed
+    text = doc["issues"][tariff_notice.FIXABLE_TRANSLATION_KEY]["fix_flow"]["step"][
+        "init"
+    ]["description"]
+    assert "{missing}" in text and set(re.findall(r"\{(\w+)\}", text)) <= allowed

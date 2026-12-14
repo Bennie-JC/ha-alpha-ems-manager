@@ -101,7 +101,11 @@ def sync_tariff_issue(coord: Any, assessment: TariffAssessment | None) -> None:
             DOMAIN,
             ISSUE_ID,
             is_fixable=fixable,
-            data={"entry_id": entry_id} if fixable else None,
+            data=(
+                {"entry_id": entry_id, "missing": missing_items(reasons, language)}
+                if fixable
+                else None
+            ),
             severity=ir.IssueSeverity.WARNING,
             translation_key=FIXABLE_TRANSLATION_KEY if fixable else ISSUE_ID,
             translation_placeholders={"missing": missing_items(reasons, language)},

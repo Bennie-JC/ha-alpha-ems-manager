@@ -39,6 +39,17 @@ def _component_lines(profile: Profile) -> str:
     return "\n".join(lines)
 
 
+# Notice texts the issue ``data`` carries into the flow (the flow gets no issue
+# placeholders of its own); every key has a "-" default.
+NOTICE_PLACEHOLDER_KEYS = (
+    "reasons",
+    "compensation",
+    "costs",
+    "conditional_bonus",
+    "missing",
+)
+
+
 def profile_placeholders(profile: Profile) -> dict[str, str]:
     """Description placeholders of the fix flow, taken from the registry profile."""
     doc_date = profile.source.doc_date or profile.source.retrieved_at
@@ -57,14 +68,21 @@ async def async_create_fix_flow(
     """Return the fix flow of ``issue_id``; an unknown id is an error."""
     if issue_id not in (ISSUE_ID, TARIFFS_ISSUE_ID):
         raise ValueError(f"unknown repair issue: {issue_id}")
-    return ConfirmSupplierTermsRepairFlow((data or {}).get("entry_id"))
+    return ConfirmSupplierTermsRepairFlow((data or {}).get("entry_id"), data)
 
 
 class ConfirmSupplierTermsRepairFlow(RepairsFlow):
     """Show the supplier profile and confirm it with one action."""
 
-    def __init__(self, entry_id: str | None) -> None:
+    def __init__(
+        self, entry_id: str | None, data: dict[str, Any] | None = None
+    ) -> None:
         self._entry_id = entry_id
+        self._notice = {
+            key: str(data[key])
+            for key in NOTICE_PLACEHOLDER_KEYS
+            if data and data.get(key) is not None
+        }
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -112,5 +130,9 @@ class ConfirmSupplierTermsRepairFlow(RepairsFlow):
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema({vol.Required("confirm_profile"): bool}),
-            description_placeholders=profile_placeholders(profile),
+            description_placeholders={
+                **dict.fromkeys(NOTICE_PLACEHOLDER_KEYS, "-"),
+                **self._notice,
+                **profile_placeholders(profile),
+            },
         )
