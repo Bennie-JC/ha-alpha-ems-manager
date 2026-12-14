@@ -17,11 +17,17 @@ from custom_components.alpha_ems_manager.ems_runtime.shadow import live_targets
 from custom_components.alpha_ems_manager.normalization import PowerFlows
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
-from .test_ems_shadow_runner import NOW, TZ, _coordinator, _view
+from .test_ems_shadow_runner import (  # noqa: F401
+    NOW,
+    TZ,
+    _coordinator,
+    _view,
+    no_registry_cache,
+)
 
 LEGACY = ({"plan_id": "legacy", "rows": []},)
 
-pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
+pytestmark = pytest.mark.usefixtures("confirmed_tariffs", "no_registry_cache")
 
 
 def _live_coordinator(steering: str, *, solver_available: bool = True):
@@ -37,7 +43,9 @@ def _live_coordinator(steering: str, *, solver_available: bool = True):
             lambda: solver_available,
         )
     )
-    coord.entry = SimpleNamespace(options={"steering": steering})
+    coord.entry = SimpleNamespace(
+        entry_id="test-entry", data={}, options={"steering": steering}
+    )
     coord._execution_revisions = {}
     coord._sync_fallback_issues = MagicMock()
     coord.config.battery_throughput_cost_eur_per_kwh = 0.0

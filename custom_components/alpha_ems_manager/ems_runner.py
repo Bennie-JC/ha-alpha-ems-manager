@@ -1296,6 +1296,7 @@ def snapshot_from_refresh(
         tariffs_confirmed=assessment.confirmed and by_step.confirmed,
         tariff_reasons=tuple(sorted({*assessment.reasons, *by_step.reasons})),
         tariff_blocked_steps=by_step.blocked,
+        tariff_global_block=not assessment.confirmed,
         soc_kwh=soc,
         battery_capacity_kwh=cfg.battery_capacity_kwh,
         battery_min_soc_percent=physical_floor_percent(
@@ -2073,6 +2074,16 @@ def lp_suspended_now(coordinator: Any) -> bool:
         return False
 
 
+def _registry_entry_id(coordinator: Any) -> str | None:
+    """Entry id whose registry cache the prime may read; ``None`` without an entry.
+
+    A real coordinator always has its config entry. Without one (a bare test
+    double) the prime still loads the override or bundled registry, it only skips
+    the per-entry cache, exactly as before cached updates existed.
+    """
+    return getattr(getattr(coordinator, "entry", None), "entry_id", None)
+
+
 @dataclass
 class ShadowRunner:
     """Holds the planner loop, the last outcome and the solve timings."""
@@ -2192,7 +2203,7 @@ class ShadowRunner:
             sync_registry_issue,
         )
 
-        await async_prime_registry(coordinator.hass, coordinator.entry.entry_id)
+        await async_prime_registry(coordinator.hass, _registry_entry_id(coordinator))
         sync_registry_issue(coordinator)
         sync_price_supplier_issue(coordinator)
         source = sources.get("load")
