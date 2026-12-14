@@ -114,8 +114,6 @@ BETA58_ENTITY_IDS = [
     "sensor.test_ems_economic_value",
     "sensor.test_ems_expected_house_load_today",
     "sensor.test_ems_expected_house_load_tomorrow",
-    "sensor.test_ems_forecast_error_yesterday",
-    "sensor.test_ems_learning_days",
     "sensor.test_ems_next_planned_action",
     "sensor.test_ems_planned_battery_power",
     "sensor.test_ems_usable_battery_energy",
@@ -234,7 +232,7 @@ async def _assert_intact(
     expected: dict,
 ) -> None:
     assert entry.state is ConfigEntryState.LOADED
-    assert (entry.version, entry.minor_version) == (2, 7)
+    assert (entry.version, entry.minor_version) == (2, 8)
 
     # Every original key and value survived; the 2.2 options were added.
     stored = {**entry.data, **entry.options}

@@ -130,7 +130,11 @@ views:
     - type: entities
       title: Expected today and tomorrow
       entities:
+      - sensor.alpha_ems_expected_base_load_today_without_ev
+      - sensor.alpha_ems_expected_ev_charging_today
       - sensor.alpha_ems_expected_house_load_today
+      - sensor.alpha_ems_expected_base_load_tomorrow_without_ev
+      - sensor.alpha_ems_expected_ev_charging_tomorrow
       - sensor.alpha_ems_expected_house_load_tomorrow
       - sensor.alpha_ems_expected_base_load
       - sensor.alpha_ems_expected_net_import
@@ -199,6 +203,12 @@ views:
       - sensor.alpha_ems_import_price
       - sensor.alpha_ems_export_price
       - sensor.alpha_ems_start_advice
+  - type: grid
+    cards:
+    - type: markdown
+      content: '{% if state_attr(''sensor.alpha_ems_import_price'', ''forecast_quarters'')
+        | int(0) > 0 %}**Note:** some of the prices are a local forecast, not a confirmed
+        trading price.{% endif %}'
   - type: grid
     cards:
     - type: history-graph

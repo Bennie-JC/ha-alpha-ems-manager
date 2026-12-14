@@ -41,8 +41,6 @@ from .test_pv_site_selection import drive, enable_forecast
 PHASE_ONE_AND_TWO = (
     "sensor.alpha_ems_expected_house_load_today",
     "sensor.alpha_ems_expected_house_load_tomorrow",
-    "sensor.alpha_ems_learning_days",
-    "sensor.alpha_ems_forecast_error_yesterday",
 )
 
 
@@ -441,6 +439,8 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_ev_decision_reason",  # #1007
         "sensor.alpha_ems_ev_expected_soc_at_departure",  # #1007
         "sensor.alpha_ems_expected_base_load",  # #1017
+        "sensor.alpha_ems_expected_base_load_today_without_ev",  # #1364
+        "sensor.alpha_ems_expected_base_load_tomorrow_without_ev",  # #1364
         "sensor.alpha_ems_expected_energy_cost",  # #1018
         "sensor.alpha_ems_expected_house_load_today",
         "sensor.alpha_ems_expected_house_load_tomorrow",
@@ -450,12 +450,10 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_expected_remaining_load",  # #1018
         "sensor.alpha_ems_export_price",  # #551
         "sensor.alpha_ems_fallback_reason",
-        "sensor.alpha_ems_forecast_error_yesterday",
         "sensor.alpha_ems_forecast_reliability",  # #1018
         "sensor.alpha_ems_grid_power",  # #553
         "sensor.alpha_ems_house_load_power",  # #553
         "sensor.alpha_ems_import_price",  # #551
-        "sensor.alpha_ems_learning_days",
         "sensor.alpha_ems_load_forecast_error_trend",
         "sensor.alpha_ems_lp_plan_series",  # #530
         "sensor.alpha_ems_measured_load_so_far",  # #1176
@@ -473,6 +471,7 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_start_advice",  # #249
         "sensor.alpha_ems_steering_status",  # #1119
         "sensor.alpha_ems_system_status",
+        "sensor.alpha_ems_tariffs_updated",  # #1540
         "sensor.alpha_ems_usable_battery_energy",
     ]
 

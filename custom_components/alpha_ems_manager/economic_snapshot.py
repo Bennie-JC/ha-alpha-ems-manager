@@ -1914,20 +1914,33 @@ def _day_block(
             "grid_export_kwh": None,
             "battery_charge_ac_kwh": None,
             "battery_discharge_ac_kwh": None,
+            "unpriced_intervals": 0,
         }
+    # An interval without a price adds nothing to the money sums and is counted
+    # in ``unpriced_intervals``; an unknown price is never read as 0 EUR/kWh.
+    unpriced = sum(
+        1
+        for entry in entries
+        if entry.import_price_eur_kwh is None or entry.export_price_eur_kwh is None
+    )
     imports = sum(
-        entry.grid_import_kwh * (entry.import_price_eur_kwh or 0.0) for entry in entries
+        entry.grid_import_kwh * entry.import_price_eur_kwh
+        for entry in entries
+        if entry.import_price_eur_kwh is not None
     )
     exports = sum(
-        entry.grid_export_kwh * (entry.export_price_eur_kwh or 0.0) for entry in entries
+        entry.grid_export_kwh * entry.export_price_eur_kwh
+        for entry in entries
+        if entry.export_price_eur_kwh is not None
     )
     # **Avoided import is the import the plan did *not* make**, priced at the same
     # interval's own import price. ``marginal_grid_import_kwh`` is
     # ``grid_import - idle_import``, so a plan importing less than idle gives a
     # negative marginal and a positive avoidance.
     avoided = sum(
-        -entry.marginal_grid_import_kwh * (entry.import_price_eur_kwh or 0.0)
+        -entry.marginal_grid_import_kwh * entry.import_price_eur_kwh
         for entry in entries
+        if entry.import_price_eur_kwh is not None
     )
     # **The same quantity on the counterfactual the *realised* ledger uses.**
     # beta.39. Not a replacement for the line above -- both are published, with
@@ -1937,8 +1950,9 @@ def _day_block(
         entry.avoided_import_no_battery_kwh for entry in entries
     )
     avoided_no_battery = sum(
-        entry.avoided_import_no_battery_kwh * (entry.import_price_eur_kwh or 0.0)
+        entry.avoided_import_no_battery_kwh * entry.import_price_eur_kwh
         for entry in entries
+        if entry.import_price_eur_kwh is not None
     )
     return {
         "intervals": len(entries),
@@ -1973,6 +1987,7 @@ def _day_block(
         "battery_discharge_ac_kwh": _round_kwh(
             sum(e.battery_discharge_ac_kwh for e in entries)
         ),
+        "unpriced_intervals": unpriced,
     }
 
 

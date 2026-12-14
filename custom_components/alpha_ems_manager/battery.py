@@ -284,6 +284,16 @@ class BatteryReserve:
     effective_min_soc_percent: float
     #: ``RESERVE_CONFIGURED`` or ``RESERVE_DYNAMIC``.
     source: str
+    #: The floor written as the discharge floor: max(protection, emergency
+    #: reserve) when grid-connected. ``None`` means the protection floor.
+    discharge_floor_percent: float | None = None
+
+    @property
+    def write_floor_percent(self) -> float:
+        """Return the discharge floor that is handed to control and written."""
+        if self.discharge_floor_percent is None:
+            return self.configured_min_soc_percent
+        return self.discharge_floor_percent
 
     @property
     def raised_above_configured(self) -> bool:

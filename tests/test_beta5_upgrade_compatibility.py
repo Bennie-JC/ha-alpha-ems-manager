@@ -231,10 +231,6 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         "sensor.alpha_ems_expected_house_load_tomorrow": (
             f"{entry_id}_expected_house_load_tomorrow"
         ),
-        "sensor.alpha_ems_learning_days": f"{entry_id}_learning_days",
-        "sensor.alpha_ems_forecast_error_yesterday": (
-            f"{entry_id}_forecast_error_yesterday"
-        ),
         "sensor.alpha_ems_planned_battery_power": f"{entry_id}_battery_planned_power",
         "sensor.alpha_ems_usable_battery_energy": (f"{entry_id}_battery_usable_energy"),
         "sensor.alpha_ems_dynamic_battery_reserve": (
@@ -269,6 +265,12 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         ),
         "sensor.alpha_ems_ev_decision_reason": f"{entry_id}_ev_decision_reason",
         "sensor.alpha_ems_expected_base_load": f"{entry_id}_expected_base_load",
+        "sensor.alpha_ems_expected_base_load_today_without_ev": (
+            f"{entry_id}_expected_base_load_today"
+        ),
+        "sensor.alpha_ems_expected_base_load_tomorrow_without_ev": (
+            f"{entry_id}_expected_base_load_tomorrow"
+        ),
         "sensor.alpha_ems_expected_pv": f"{entry_id}_expected_pv",
         # Renamed to "Base load so far" (#1176): the unique id is unchanged.
         "sensor.alpha_ems_base_load_so_far": f"{entry_id}_actual_load_so_far",
@@ -298,6 +300,7 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         "sensor.alpha_ems_equivalent_cycles_today": (
             f"{entry_id}_ng_equivalent_cycles_today"
         ),
+        "sensor.alpha_ems_tariffs_updated": f"{entry_id}_ng_tariffs_updated",  # #1540
         # Forecast error trend sensors (#910), additive.
         "sensor.alpha_ems_load_forecast_error_trend": (
             f"{entry_id}_forecast_error_trend_load"

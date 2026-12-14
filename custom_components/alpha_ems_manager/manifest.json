@@ -3,7 +3,8 @@
   "name": "Alpha EMS Manager",
   "after_dependencies": [
     "energy",
-    "lovelace"
+    "lovelace",
+    "recorder"
   ],
   "codeowners": [
     "@Bennie-JC"
@@ -16,5 +17,5 @@
   "requirements": [
     "highspy==1.16.1"
   ],
-  "version": "1.0.0-beta.62"
+  "version": "1.0.0-beta.63"
 }

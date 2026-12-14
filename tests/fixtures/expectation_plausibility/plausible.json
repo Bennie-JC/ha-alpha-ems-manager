@@ -1,0 +1,23 @@
+[
+ {
+  "total_kwh": 14.0,
+  "base_kwh": 12.0,
+  "components_kwh": {
+   "ev": 2.0
+  }
+ },
+ {
+  "total_kwh": 15.5,
+  "base_kwh": 13.0,
+  "components_kwh": {
+   "ev": 2.5
+  }
+ },
+ {
+  "total_kwh": 13.0,
+  "base_kwh": 11.0,
+  "components_kwh": {
+   "ev": 2.0
+  }
+ }
+]

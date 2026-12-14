@@ -1,7 +1,7 @@
 # EMS Next Generation
 
 **EMS Next Generation** is the planning and control engine of the Alpha EMS
-Manager integration. It ships in `1.0.0-beta.62`, a public pre-release that you
+Manager integration. It ships in `1.0.0-beta.63`, a public pre-release that you
 install through HACS like any other version of this repository. The work
 landed through pull requests labelled `programma:ems-ng`.
 
@@ -18,15 +18,19 @@ Architecture and rollout rules: [`docs/EMS_NG_ARCHITECTURE.md`](../EMS_NG_ARCHIT
 - Choose a weather source and turn steering and control on step by step:
   [`CONFIGURATION.md`](CONFIGURATION.md).
 - Go back to beta.58: [`BACKUP_AND_ROLLBACK.md`](BACKUP_AND_ROLLBACK.md).
-- Release notes for this version: [`RELEASE_NOTES_1.0.0-beta.62.md`](RELEASE_NOTES_1.0.0-beta.62.md).
+- Release notes for this version: [`RELEASE_NOTES_1.0.0-beta.63.md`](RELEASE_NOTES_1.0.0-beta.63.md).
 
 Write sites and the release gate: [`SAFETY_CHECKLIST.md`](SAFETY_CHECKLIST.md).
 
 Gates before the default steering may change: [`RELEASE_READINESS.md`](RELEASE_READINESS.md).
 
+Financial checks every release completes: [`FINANCIAL_RELEASE_VALIDATION.md`](FINANCIAL_RELEASE_VALIDATION.md).
+
 Who controls the battery (owner states, `take_over` / `release`, campaign event fields): [`BATTERY_OWNER.md`](BATTERY_OWNER.md).
 
 Backup and rollback: [`BACKUP_AND_ROLLBACK.md`](BACKUP_AND_ROLLBACK.md).
+
+Offline check for other controllers writing the EMS entities: [`CONFLICT_CHECK.md`](CONFLICT_CHECK.md).
 
 ## Digital twin
 

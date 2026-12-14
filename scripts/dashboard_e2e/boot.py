@@ -58,9 +58,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--timeout", type=int, default=LOAD_TIMEOUT_S)
     parser.add_argument(
         "--scenario",
-        choices=("blocked", "confirmed"),
+        choices=("blocked", "confirmed", seed.WRITE_SCENARIO),
         default="blocked",
-        help="Seed variant: tariffs unset (blocked) or confirmed.",
+        help=(
+            "Seed variant: tariffs unset (blocked), confirmed, or the active-control "
+            "write scenario (simulated inverter only)."
+        ),
     )
     parser.add_argument(
         "--expect-dashboard",
@@ -217,6 +220,8 @@ def run(args: argparse.Namespace) -> int:
         # cwd is the temp dir: ``python -m`` puts the cwd on sys.path, and the repo
         # root would shadow the copied integration with the working tree itself.
         cwd=workdir,
+        # The write-target markers reach only this Home Assistant process.
+        env={**os.environ, **seed.e2e_environment(args.scenario)},
         stdout=log,
         stderr=subprocess.STDOUT,
     )

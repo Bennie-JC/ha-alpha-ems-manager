@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **53 sensors, one binary sensor, one select and one switch** — 56 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
+**In one sentence:** Alpha EMS creates **54 sensors, one binary sensor, one select and one switch** — 57 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
 
-<!-- entity-count: 56 -->
+<!-- entity-count: 57 -->
 
 ## Why this matters
 
@@ -87,6 +87,8 @@ and *Throughput today* still exist. See the [migration table](#migration-and-rep
 
 ### Expected House Load Today
 
+_Shown as "Expected House Load Today (incl. EV)"; the entity id is unchanged._
+
 `sensor.alpha_ems_expected_house_load_today` — **kWh**
 
 Your expected total house consumption for the whole day, **EV charging included**:
@@ -111,6 +113,8 @@ the Energy dashboard.
 
 ### Expected House Load Tomorrow
 
+_Shown as "Expected House Load Tomorrow (incl. EV)"; total = base + EV, `includes` lists `base` and `ev`._
+
 `sensor.alpha_ems_expected_house_load_tomorrow` — **kWh**
 
 The same, for tomorrow (EV included), with the shares `base_kwh`, `ev_kwh` and
@@ -119,35 +123,6 @@ The same, for tomorrow (EV included), with the shares `base_kwh`, `ev_kwh` and
 **Attributes:** `forecast_total_kwh`, `model_days`, `day_type`, `day_type_pooled`
 (whether weekdays and weekends are still pooled for lack of data), `windows_used_days`,
 `intervals_tomorrow`, `confidence_percent`.
-
-### Learning Days
-
-`sensor.alpha_ems_learning_days` — count
-
-⚠️ **Deprecated.** Use `sensor.alpha_ems_load_forecast_error_trend` instead. The sensor stays for now and carries a `deprecated_use` attribute. See the [migration table](#migration-and-replacement-table).
-
-Calendar days with enough usable data. A day counts at 80 % coverage or better, and only
-when complete; today therefore never counts.
-
-**Attributes:** `retained_days`, `retained_intervals`, `history_start`, `history_end`,
-`rejected_quarters`, `flexible_load_configured`, `intervals_without_flexible_data`,
-`last_rejected_reason`.
-
-### Forecast Error Yesterday
-
-`sensor.alpha_ems_forecast_error_yesterday` — **kWh**
-
-⚠️ **Deprecated.** Use `sensor.alpha_ems_forecast_reliability` instead. The sensor stays for now and carries a `deprecated_use` attribute. See the [migration table](#migration-and-replacement-table).
-
-The difference between forecast and measurement. **Positive means the forecast was higher
-than reality.**
-
-**Attributes:** `absolute_error_kwh`, `error_percent`, `predicted_kwh`, `actual_kwh`,
-`mae_kwh_per_interval`, `intervals_compared`, `intervals_in_day`, `horizon_days`,
-`comparison_basis`.
-
-**When `unknown`?** When the day could not be compared. Zero is the value of a perfect
-forecast, not of a missing one.
 
 
 ---
@@ -403,6 +378,18 @@ LP plan and the learned models. No sensor or dashboard card recomputes it.
 `sensor.alpha_ems_expected_base_load` — kWh
 
 The load that is not one of the planned flexible devices.
+
+`sensor.alpha_ems_expected_base_load_today_without_ev` — kWh
+
+The expected base load of today without EV charging.
+
+`sensor.alpha_ems_expected_base_load_tomorrow_without_ev` — kWh
+
+The expected base load of tomorrow without EV charging.
+
+`sensor.alpha_ems_tariffs_updated` — timestamp (diagnostic)
+
+When the last supplier period was applied automatically; empty before any. Its attributes name the effective period and ids, never an amount.
 
 `sensor.alpha_ems_expected_pv` — kWh
 

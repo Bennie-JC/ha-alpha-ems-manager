@@ -158,6 +158,7 @@ from .const import (
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
+    CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_POWER_ALT_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
@@ -464,7 +465,10 @@ from .economic_snapshot import (
 )
 from .ems.discovery.profile import InstallationProfile
 from .ems.emergency_reserve.learned import ReserveSuggestion
-from .ems.emergency_reserve.runtime import physical_floor_percent
+from .ems.emergency_reserve.runtime import (
+    effective_discharge_floor_percent,
+    physical_floor_percent,
+)
 from .ems.emergency_reserve.types import ReserveDecision
 from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.forecast.battery_learn import BatteryEstimate
@@ -476,9 +480,10 @@ from .ems.forecast.price_plausibility import price_plausibility
 from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
 from .ems.outage.publisher import OutagePublisher, outage_detection_configured
+from .ems.outage.state import OutageState
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import market_day_quarters
-from .ems.tariffs import options_from_config, priced_intervals
+from .ems.tariffs import priced_intervals
 from .ems.tariffs.all_in import AllInPriceService
 from .ems.tariffs.from_options import tariff_rules_missing
 from .ems_bridge import entry_options, resolve_coordinator_efficiency
@@ -495,7 +500,10 @@ from .ems_price_client import PriceHttpClient
 from .ems_price_service import PriceService, next_attempt
 from .ems_price_store import PriceStore
 from .ems_runner import (
+    BLOCKED_UNCONFIRMED_TARIFFS,
     SOURCE_LP,
+    SOURCE_OWN,
+    STATUS_OK,
     FallbackNotices,
     LiveSelector,
     RefreshView,
@@ -542,7 +550,9 @@ from .ems_runtime.learned import (
 )
 from .ems_runtime.load_models import teach_load_models
 from .ems_runtime.price_notice import PriceNotice, sync_price_issue
+from .ems_runtime.price_options import resolve_price_options
 from .ems_runtime.prices import update_price_history
+from .ems_runtime.registry_notice import effective_rules
 from .ems_runtime.roles import (
     build_role_accumulators,
     pair_role_quarter,
@@ -577,6 +587,7 @@ from .execution import (
     CarriedRun,
     ForwardAuthorisation,
     OwnershipEvidence,
+    ReserveBreach,
     action_for_intent,
     actionable_target,
     affirms,
@@ -736,6 +747,33 @@ _LP_CLASSIFICATION_BY_INTENT: dict[str, str] = {
     EXECUTION_INTENT_GRID_CHARGE: LIFECYCLE_CLASS_ECONOMIC_BUY,
     EXECUTION_INTENT_NET_EXPORT: LIFECYCLE_CLASS_ECONOMIC_EXPORT,
 }
+
+
+#: What a stop may write, by ownership. ``full``: stop then cleanup. ``stop_only``:
+#: enable-off and nothing else (the narrow emergency authority). ``none``: no
+#: dispatch write at all.
+DISPATCH_WRITE_FULL = "full"
+DISPATCH_WRITE_STOP_ONLY = "stop_only"
+DISPATCH_WRITE_NONE = "none"
+
+_DISPATCH_WRITE_REFUSED_STATES = frozenset(
+    {OWNERSHIP_FOREIGN, OWNERSHIP_UNPROVEN, OWNERSHIP_RELEASING}
+)
+
+
+def _dispatch_write_authority(ownership: str) -> str:
+    """Return how much of a dispatch stop an ownership state may write.
+
+    Only a proven own dispatch is tidied up. A degraded one (marker lost, our
+    causal record survives) gets the enable-off the emergency authority grants.
+    A foreign, unproven or releasing dispatch is never touched. No active dispatch
+    (a stale own marker) keeps the full release.
+    """
+    if ownership in _DISPATCH_WRITE_REFUSED_STATES:
+        return DISPATCH_WRITE_NONE
+    if ownership == OWNERSHIP_DEGRADED:
+        return DISPATCH_WRITE_STOP_ONLY
+    return DISPATCH_WRITE_FULL
 
 
 def _price_text(value: float | None) -> str:
@@ -962,6 +1000,7 @@ class SourceConfig:
     grid_power_entity: str | None
     #: Optional cumulative export counter, read only by the beta.48 audit.
     grid_export_energy_entity: str | None
+    grid_import_energy_entity: str | None
     grid_power_sign: str
     frank_entry_id: str | None
     use_pv_forecast: bool
@@ -1106,6 +1145,7 @@ class SourceConfig:
             pv_power_entity=value(CONF_PV_POWER_ENTITY),
             grid_power_entity=value(CONF_GRID_POWER_ENTITY),
             grid_export_energy_entity=value(CONF_GRID_EXPORT_ENERGY_ENTITY),
+            grid_import_energy_entity=value(CONF_GRID_IMPORT_ENERGY_ENTITY),
             grid_power_sign=value(CONF_GRID_POWER_SIGN, DEFAULT_GRID_POWER_SIGN),
             frank_entry_id=value(CONF_FRANK_ENTRY_ID),
             use_pv_forecast=bool(value(CONF_USE_PV_FORECAST, False)),
@@ -1943,7 +1983,7 @@ def _price_stored_days(
     starts = [start for start, _ in quarters]
     market = [price for _, price in quarters]
     rows = AllInPriceService.quarters(
-        market, starts, options, dt_util.get_default_time_zone()
+        market, starts, options, dt_util.get_default_time_zone(), effective_rules()
     )
     return [(r.start, r.market, r.import_price, r.export_price) for r in rows]
 
@@ -1955,7 +1995,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     #: mocks) see it; ``__init__`` assigns the real registry.
     own_contexts: OwnContextRegistry | None = None
 
-    #: The discovered installation profile, when a workstream has set one.
+    #: The discovery installation profile, set once by ``async_setup_entry``.
     #: Diagnostics export a redacted view; nothing computes it here.
     installation_profile: InstallationProfile | None = None
 
@@ -2498,6 +2538,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._admission_refusal: str | None = None
         #: Why no run is carried, when a publication was declined. Diagnostics.
         self._carry_refusal: str | None = None
+        self._reserve_breach: str = "no"
         #: Why an armed dispatch is commanding nothing this refresh, if it is.
         self._hold_reason: str | None = None
         #: Whether this refresh took up a persisted claim. Diagnostics only.
@@ -2613,6 +2654,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._forward: ForwardAuthorisation | None = None
         #: Narrow emergency-stop attempts made against the current dispatch.
         self._emergency_attempts = 0
+        #: Episode key of the last refused stop write, so it logs once.
+        self._foreign_stop_logged_key: tuple[str | None, str] | None = None
         #: The bounded ring of recent physical decisions.
         self._physical_decisions: deque[dict[str, Any]] = deque(
             maxlen=MAX_PHYSICAL_DECISIONS_REPORTED
@@ -3398,6 +3441,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # dead-man twenty minutes after the arm. Neither is cleanup; both are a
         # timeout being used as one.
         if not snapshot.dispatch_active:
+            self._foreign_stop_logged_key = None
             self._note_tick(now, TICK_SKIPPED_DISPATCH_INACTIVE)
             return
         owned_now = self._ownership_now(snapshot, now) == OWNERSHIP_OWNED
@@ -4226,7 +4270,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         min_soc = None
         if plan is not None and plan.state is not None:
             max_discharge_kw = plan.state.limits.max_discharge_kw
-            min_soc = plan.reserve.configured_min_soc_percent
+            min_soc = plan.reserve.write_floor_percent
             headroom_kwh = max(
                 0.0,
                 plan.state.energy_kwh - plan.state.limits.energy_for_soc(min_soc),
@@ -5094,7 +5138,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Reads the own price store and prices it with ``AllInPriceService`` and
         the runner's ``_tariff_options`` (supplier profile included), the pair the
-        LP uses. Empty, so the sensors are unknown, only when there is no store,
+        LP uses. A quarter whose local date has no resolved supplier profile
+        keeps its market price but no all-in price. Empty, so the sensors are
+        unknown, only when there is no store,
         no tariff options, pricing raised (the reason is kept in
         ``priced_quarters_error`` and logged once), or the store is empty; a
         market price is never shown as an all-in price. The sensors additionally
@@ -5105,8 +5151,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         a store write or an options change makes the next call recompute.
         """
         store = self.price_store
-        options = _runner_tariff_options(self.config)
-        if store is None or options is None:
+        if store is None:
+            return []
+        stored_days = tuple((day, store.get_day(day)) for day in store.days())
+        tz = dt_util.get_default_time_zone()
+        options = _runner_tariff_options(
+            self.config,
+            tz,
+            [
+                start
+                for _, stored in stored_days
+                if stored is not None
+                for start, _ in stored.prices
+            ],
+        )
+        if options is None:
             return []
         if getattr(self.config, "supplier_id", "") and price_unavailable_reason(
             self
@@ -5115,8 +5174,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # profile) is never priced from
             # the plain options: the sensors stay unknown with the reason set.
             return []
-        stored_days = tuple((day, store.get_day(day)) for day in store.days())
-        key = (stored_days, options)
+        key = (stored_days, options, effective_rules())
         cached = getattr(self, "_priced_quarters_cache", None)
         if cached is not None and cached[0] == key:
             return cached[1]
@@ -5129,8 +5187,62 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             rows = []
         else:
             self.priced_quarters_error = None
+        if options.unresolved_profile_dates:
+            # A quarter whose date has no supplier profile is never shown with a
+            # plain-option price: its all-in prices stay unknown (#1402).
+            unresolved = frozenset(options.unresolved_profile_dates)
+            rows = [
+                (start, market, None, None)
+                if start.astimezone(tz).date() in unresolved
+                else (start, market, imp, exp)
+                for start, market, imp, exp in rows
+            ]
         self._priced_quarters_cache = (key, rows)
         return rows
+
+    @callback
+    def price_rows_unconfirmed(self) -> bool:
+        """Return True when :meth:`display_price_rows` shows market prices (#1618)."""
+        return (
+            price_unavailable_reason(self) == REASON_SUPPLIER_UNCONFIRMED
+            and not self.priced_quarters()
+            and bool(self.market_quarters())
+        )
+
+    @callback
+    def display_price_rows(
+        self,
+    ) -> list[tuple[datetime, float | None, float | None, float | None]]:
+        """Return the rows the price sensors show (#1618).
+
+        :meth:`priced_quarters` unchanged, except while the supplier is
+        unconfirmed and it is empty: then the stored market prices as
+        ``(start, market, market, market)``, flagged by
+        :meth:`price_rows_unconfirmed`. Never planning input.
+        """
+        rows = self.priced_quarters()
+        if rows or not self.price_rows_unconfirmed():
+            return rows
+        return [(start, m, m, m) for start, m in self.market_quarters()]
+
+    @callback
+    def market_quarters(self) -> list[tuple[datetime, float]]:
+        """Return ``(start_utc, market)`` per stored quarter, in start order.
+
+        The bare market price of the own price store, independent of supplier
+        confirmation and tariff options. It is only for the market attribute of
+        the import price sensor; every all-in price still comes from
+        :meth:`priced_quarters`.
+        """
+        store = self.price_store
+        if store is None:
+            return []
+        return sorted(
+            quarter
+            for day in store.days()
+            if (stored := store.get_day(day)) is not None
+            for quarter in stored.prices
+        )
 
     @callback
     def lp_plan_view(self) -> LpPlanView | None:
@@ -5138,6 +5250,30 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.ems_live.source != SOURCE_LP:
             return None
         return self.ems_shadow.last_plan_view
+
+    @callback
+    def display_plan_view(self) -> LpPlanView | None:
+        """Return the plan view for sensors that only describe forecasts.
+
+        Same as :meth:`lp_plan_view`, and in addition the latest successfully
+        solved plan while the tariff block keeps the LP from steering. The plan
+        is then not executed. The planned-power, next-action and series sensors
+        describe this display-only plan (flagged ``plan_executed: false``);
+        control and the price sensors still use :meth:`lp_plan_view` and
+        ``priced_quarters``. Any other fallback, or a latest solve that failed,
+        gives ``None``.
+        """
+        view = self.lp_plan_view()
+        if view is not None:
+            return view
+        live = self.ems_live
+        if (
+            live.source == SOURCE_OWN
+            and live.blocked_reason == BLOCKED_UNCONFIRMED_TARIFFS
+            and self.ems_shadow.last_solve_status == STATUS_OK
+        ):
+            return self.ems_shadow.last_plan_view
+        return None
 
     @callback
     def plan_projection(self, now: datetime | None = None) -> dict[str, Any]:
@@ -7547,7 +7683,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # the conversion to a rate happens once, in :mod:`.dispatch`, against
             # the quarter's own remaining time.
             floor_kwh = plan.state.limits.energy_for_soc(
-                plan.reserve.configured_min_soc_percent
+                plan.reserve.write_floor_percent
             )
             reserve_headroom_kwh = max(0.0, plan.state.energy_kwh - floor_kwh)
         return {
@@ -7985,9 +8121,31 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         if scope not in STOP_SCOPES:  # pragma: no cover - programming error
             raise ValueError(f"unknown stop scope: {scope}")
-        landed = await self._async_send_locked(
-            plan_dispatch_stop(), now=now, verify=EXECUTION_VERIFY_DISPATCH_INACTIVE
-        )
+        # **Ownership before any write.** Every stop and release reaches here, so
+        # this is the one place that keeps a dispatch somebody else armed (or one we
+        # cannot prove is ours) untouched. The in-memory teardown below still runs.
+        ownership = self._ownership_now(snapshot, now)
+        authority = _dispatch_write_authority(ownership)
+        if authority == DISPATCH_WRITE_FULL:
+            self._foreign_stop_logged_key = None
+        elif authority == DISPATCH_WRITE_NONE:
+            key = (self._authority_run_id(), ownership)
+            if getattr(self, "_foreign_stop_logged_key", None) != key:
+                self._foreign_stop_logged_key = key
+                _LOGGER.warning(
+                    "Dispatch stop for %s skipped: the active dispatch is %s, so "
+                    "nothing is written to it",
+                    reason,
+                    ownership,
+                )
+        if authority != DISPATCH_WRITE_NONE:
+            landed = await self._async_send_locked(
+                plan_dispatch_stop(),
+                now=now,
+                verify=EXECUTION_VERIFY_DISPATCH_INACTIVE,
+            )
+        else:
+            landed = True
         if not landed:
             # Every piece of evidence is kept, so the next refresh reads the same
             # state and tries again. Clearing it would drop to ``unproven``, and an
@@ -8004,9 +8162,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # made the distinction -- it withholds the cleanup on an unverified stop
         # precisely because the two are not the same thing -- and then published
         # one word for both. ``cleanup_complete`` was a constant with no writer.
-        self._note_lifecycle(LIFECYCLE_STOPPED, now)
-        await self._async_send_locked(plan_dispatch_cleanup(), now=now, verify=None)
-        self._note_lifecycle(LIFECYCLE_CLEANUP_COMPLETE, now)
+        if authority != DISPATCH_WRITE_NONE:
+            self._note_lifecycle(LIFECYCLE_STOPPED, now)
+        if authority == DISPATCH_WRITE_FULL:
+            await self._async_send_locked(plan_dispatch_cleanup(), now=now, verify=None)
+            self._note_lifecycle(LIFECYCLE_CLEANUP_COMPLETE, now)
 
         if scope == STOP_SCOPE_ABORT:
             # One teardown, and this is the whole of it.
@@ -8016,7 +8176,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # stopped, so everything that was evidence *of that dispatch* goes.** The
             # frozen schedule is not evidence of a dispatch; it is Stage A's decision,
             # and it outlives any one arm of it.
-            self._note_release_receipt(snapshot, now)
+            if authority != DISPATCH_WRITE_NONE:
+                # No receipt when nothing was stopped: it would excuse the
+                # still-running dispatch as the tail of a release that never was.
+                self._note_release_receipt(snapshot, now)
             self._clear_execution_record()
             self._sustained_deadline = None
             self._sustained_run_id = None
@@ -9237,6 +9400,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         sync_fallback_issues(self, steering)
 
     def _publish_outage(self, now: datetime) -> dict[str, Any] | None:
+        """Publish the outage state and remember whether it is confirmed."""
+        outage = self._detect_outage(now)
+        # Only CONFIRMED releases the reserve; SUSPECTED, NORMAL and None (not
+        # configured or failing) keep the reserve floor.
+        confirmed = (outage or {}).get("state") == OutageState.CONFIRMED.value
+        self._outage_confirmed = confirmed
+        return outage
+
+    def _detect_outage(self, now: datetime) -> dict[str, Any] | None:
         """Run outage detection on HA states; ``None`` when off or failing.
 
         Reads no device and writes nothing. A failure is logged and never
@@ -9258,7 +9430,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _sync_tariff_rules_issue(self, today: date) -> None:
         """Track unconfirmed tariff rules; raise or clear the repair issue."""
         self.tariff_rules_missing = tariff_rules_missing(
-            getattr(self.config, "tariff_rules_from", ""), today
+            getattr(self.config, "tariff_rules_from", ""), today, effective_rules()
         )
         sync_tariff_rules_issue(self.hass, self.tariff_rules_missing)
 
@@ -9359,6 +9531,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # its sibling and passed down, so the whole refresh describes one inverter
         # rather than two reads that could disagree mid-refresh.
         ambient_modelled, ambient_reason = self._ambient_self_consumption()
+        # Before the plan, so the plan floor sees this refresh's outage state.
+        outage = self._publish_outage(now)
 
         plan = self._build_battery_plan(
             today=today,
@@ -9458,7 +9632,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # describe facts the write boundary has only just settled; this re-renders
         # them into the same dict before it becomes ``self.data``.
         self._settle_execution_payload(control)
-        outage = self._publish_outage(now)
 
         return {
             "outage": outage,
@@ -9609,7 +9782,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # signed value is rebuilt at the Dispatch boundary.
                 battery_power_kw=0.0 if holds else rate_kw,
                 holds_at_zero=holds,
-                floor_soc_percent=plan.reserve.configured_min_soc_percent,
+                floor_soc_percent=plan.reserve.write_floor_percent,
                 # **The pack's own maximum, and the only ceiling there is.** Passed
                 # for a charge and ignored for an export, because a charge cutoff is
                 # an upper state of charge and a discharge cutoff is a lower one.
@@ -9621,7 +9794,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         return control_intent_for(
             decision,
-            floor_soc_percent=plan.reserve.configured_min_soc_percent,
+            floor_soc_percent=plan.reserve.write_floor_percent,
             # The pack's own maximum, and the only ceiling there is. If it cannot
             # be read the device layer refuses the charge rather than substituting
             # the discharge floor or a constant.
@@ -10601,22 +10774,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # **Reserve breach, for the minimum-buy guard.** The device snapshot carries
         # no state of charge, so it is read from the SoC entity and converted with
         # the plan's own limits, the same way the absorption bound does. An unknown
-        # SoC is NOT a breach; a compelled target is exempt in ``carry_forward``
-        # regardless, so an unreadable pack cannot strand a compelled buy.
-        reserve_breach_active = False
+        # SoC is ``unknown``, never a breach; a compelled target is exempt in
+        # ``carry_forward`` regardless, so an unreadable pack cannot strand a compelled
+        # buy.
+        reserve_breach = ReserveBreach.NO
         if self._carried is None:
             soc_percent = self._read_soc_percent()
             plan_state = None if self.battery_plan is None else self.battery_plan.state
             floor_target = actionable_target(self.execution_targets, now)
-            if (
-                soc_percent is not None
-                and plan_state is not None
-                and floor_target is not None
-            ):
-                reserve_breach_active = (
+            if floor_target is not None:
+                if soc_percent is None or plan_state is None:
+                    reserve_breach = ReserveBreach.UNKNOWN
+                elif (
                     plan_state.limits.energy_for_soc(soc_percent)
                     <= floor_target.reserve_floor_kwh
-                )
+                ):
+                    reserve_breach = ReserveBreach.YES
+        self._reserve_breach = str(reserve_breach)
         outcome = carry_forward(
             self._carried,
             self.execution_targets,
@@ -10628,7 +10802,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # new horizon cannot describe it. Computed here because only this layer
             # can see the schedule; see :meth:`_opened_row_owns`.
             row_open=self._opened_row_owns(now, self._carried),
-            reserve_breach_active=reserve_breach_active,
+            reserve_breach=reserve_breach,
         )
         self._carried = outcome.carried
         self._carry_refusal = outcome.refused
@@ -13610,10 +13784,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             priced_buy, priced_sell = priced_intervals(
                 [i.market_price_eur_kwh for i in placed],
                 [i.start_utc for i in placed],
-                options_from_config(self.config),
+                resolve_price_options(
+                    self.config,
+                    [i.start_utc for i in placed],
+                    dt_util.get_default_time_zone(),
+                ),
                 dt_util.get_default_time_zone(),
                 [i.import_price_eur_kwh for i in placed],
                 [i.export_price_eur_kwh for i in placed],
+                effective_rules(),
             )
             for interval, b, s in zip(placed, priced_buy, priced_sell, strict=True):
                 buy[interval.index] = b
@@ -14530,11 +14709,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         applied twice. Without tariff options, or when pricing fails, the
         forecast is returned unchanged (the runner then decides as before).
         """
-        options = _runner_tariff_options(self.config)
-        if options is None:
-            return forecast
         usable = [i for i in forecast.intervals if i.market_price_eur_kwh is not None]
         if not usable:
+            return forecast
+        options = _runner_tariff_options(self.config, tz, [i.start_utc for i in usable])
+        if options is None:
             return forecast
         try:
             rows = AllInPriceService.quarters(
@@ -14542,6 +14721,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 [i.start_utc for i in usable],
                 options,
                 tz,
+                effective_rules(),
             )
         except ValueError:
             return forecast
@@ -16385,6 +16565,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         del self._control_events[MAX_CONTROL_EVENTS_REPORTED:]
 
+    def _reserve_percent_now(self) -> float | None:
+        """The current emergency reserve in percent, or None without one."""
+        decision = self.emergency_reserve
+        if decision is None or not decision.enabled:
+            return None
+        return decision.current_reserve_frac * 100.0
+
     def _build_battery_plan(
         self,
         *,
@@ -16435,6 +16622,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 today_pv=() if pv_today is None else pv_today.intervals,
                 tomorrow_pv=() if pv_tomorrow is None else pv_tomorrow.intervals,
                 absorb_surplus=absorb_surplus,
+                discharge_floor_percent=effective_discharge_floor_percent(
+                    physical_floor_percent(
+                        self.config.battery_min_soc_percent, entry_options(self)
+                    ),
+                    self._reserve_percent_now(),
+                    outage_confirmed=getattr(self, "_outage_confirmed", False),
+                ),
             )
         except Exception:
             self._log.warning(

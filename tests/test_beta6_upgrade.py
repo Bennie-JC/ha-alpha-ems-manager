@@ -62,6 +62,7 @@ from .conftest import (
 from .forecast_helpers import NORMAL, frozen, history_before, local, refresh_at, seed
 from .insight_entities import INSIGHT_ENTITIES, LEGACY_ENTITY_COUNT
 from .test_battery_entities import recommended_action, recommended_reason
+from .yesterday_error import yesterday_view
 
 PLANNED_POWER = "sensor.alpha_ems_planned_battery_power"
 USABLE_ENERGY = "sensor.alpha_ems_usable_battery_energy"
@@ -70,8 +71,6 @@ BATTERY_ENTITIES = (PLANNED_POWER, USABLE_ENERGY)
 PHASE_ONE_TWO_ENTITIES = (
     "sensor.alpha_ems_expected_house_load_today",
     "sensor.alpha_ems_expected_house_load_tomorrow",
-    "sensor.alpha_ems_learning_days",
-    "sensor.alpha_ems_forecast_error_yesterday",
 )
 
 DAY_ONE = NORMAL
@@ -348,7 +347,7 @@ async def test_phase_one_and_two_still_publish_their_figures(
     seed(coordinator, history_before(DAY_ONE))
     await refresh_at(coordinator, local(DAY_ONE, 12, 5))
 
-    assert hass.states.get("sensor.alpha_ems_learning_days").state == "6"
+    assert coordinator.data["learning_days"] == 6
     assert hass.states.get("sensor.alpha_ems_learning_confidence") is None
     # Today is the *adapted* figure: nothing has been measured today, and half
     # the day has elapsed, so it is the remaining forty-eight intervals at
@@ -372,7 +371,7 @@ async def test_the_forecast_error_sensors_still_score_a_stored_day(
     history = dict(coordinator.store.days)
     await refresh_at(coordinator, local(DAY_TWO, 0, 5))
 
-    yesterday = hass.states.get("sensor.alpha_ems_forecast_error_yesterday")
+    yesterday = yesterday_view(hass)
     assert float(yesterday.state) == 2.4
     assert yesterday.attributes["intervals_compared"] == 96
     # And the learned history was not disturbed by reading it.

@@ -25,6 +25,7 @@ from custom_components.alpha_ems_manager.const import (
 )
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.economic_snapshot import execution_revision
+from custom_components.alpha_ems_manager.ems.execution.translate import RowSpec
 from custom_components.alpha_ems_manager.ems.optimizer.result import (
     PlanResult,
     StepPlan,
@@ -250,6 +251,7 @@ def _coord(steering, outcome):
         allow_grid_charging=True,
     )
     coord.ems_live = ems_runner.LiveSelector()
+    coord._restart_armed = True  # the restart gate is tested on its own
     coord.ems_fallback_notices = ems_runner.FallbackNotices()
     coord.hass = MagicMock()
     coord.ems_shadow = SimpleNamespace(async_run=AsyncMock(return_value=outcome))
@@ -793,13 +795,13 @@ def test_sub_minimum_quarter_becomes_a_hold_row_with_the_reason():
     selector = _shared_selector(_invented_problem())
     outcome = _small_quarter_outcome()
     seen = []
-    real = ems_runner.lp_target
+    real = ems_runner.lp_target_classified
 
     def spy(rows, *args, **kw):
         seen.append(rows)
         return real(rows, *args, **kw)
 
-    with patch.object(ems_runner, "lp_target", spy):
+    with patch.object(ems_runner, "lp_target_classified", spy):
         out = selector.select(STEERING_EMS_LP, outcome, NOW)
     assert selector.source == "lp" and len(out) == 1
     first = seen[0][2]
@@ -900,3 +902,333 @@ def test_ongoing_block_far_below_the_minimum_is_still_held_on_the_next_solve():
     assert _held_reasons(selector, _charge_outcome(0.5, 0.6), NOW) == {}
     later = NOW + timedelta(minutes=15)
     assert set(_held_reasons(selector, _charge_outcome(0.2, 0.2), later)) == {0, 1}
+
+
+def test_selection_gets_the_write_floor_not_the_raw_minimum():
+    # Capacity 10 kWh, manual minimum 10 %, reserve write floor 40 %.
+    coord = _coord(STEERING_EMS_LP, CHARGING)
+    coord.data = {}
+    coord.data["battery_plan"] = SimpleNamespace(
+        state=SimpleNamespace(
+            limits=SimpleNamespace(energy_for_soc=lambda pct: 10.0 * pct / 100.0)
+        ),
+        reserve=SimpleNamespace(write_floor_percent=40.0),
+    )
+    out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
+    assert out[0]["reserve_floor_kwh"] == pytest.approx(4.0)
+
+
+def test_selection_falls_back_to_the_manual_minimum_without_a_plan():
+    coord = _coord(STEERING_EMS_LP, CHARGING)
+    coord.data = {}
+    out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
+    assert out[0]["reserve_floor_kwh"] == pytest.approx(1.0)
+
+
+# --- purchase class through the selector (issue #1417) -----------------------
+
+
+def _soc_step(i: int, soc: float, charge: float = 0.0) -> StepPlan:
+    return replace(_step(i, charge), soc_kwh=soc)
+
+
+def _classified(steps, floor):
+    selector = ems_runner.LiveSelector()
+    out = selector.select(
+        STEERING_EMS_LP, _outcome(steps), NOW, reserve_floor_kwh=floor
+    )
+    return selector, out
+
+
+def test_recovery_target_carries_its_class_through_the_selector():
+    # Start SoC 1.0 (previous step), floor 2.0, buy 0.5 <= shortfall.
+    steps = [_soc_step(0, 1.0), _soc_step(1, 1.4, 0.5)]
+    selector, out = _classified(steps, 2.0)
+    assert [t["purchase_class"] for t in out] == ["reserve_recovery"]
+    assert selector.precautionary_blocked_count == 0
+    assert selector.purchase_class_counts == {
+        "financial": 0,
+        "reserve_recovery": 1,
+        "precautionary_blocked": 0,
+    }
+
+
+def test_tiny_precaution_buy_with_floor_met_is_not_published():
+    steps = [_soc_step(0, 3.0), _soc_step(1, 3.1, 0.1)]
+    selector, out = _classified(steps, 2.0)
+    assert out == () and selector.precautionary_blocked_count == 1
+    assert selector.purchase_class_counts["precautionary_blocked"] == 1
+
+
+def test_blocked_count_resets_each_selection():
+    selector, _ = _classified([_soc_step(0, 3.0), _soc_step(1, 3.1, 0.1)], 2.0)
+    selector.select(STEERING_EMS_LP, CHARGING, NOW, reserve_floor_kwh=0.0)
+    assert selector.precautionary_blocked_count == 0
+    assert selector.purchase_class_counts["precautionary_blocked"] == 0
+
+
+def test_large_buy_above_the_floor_is_financial():
+    steps = [_soc_step(0, 3.0), _soc_step(1, 3.5, 0.5)]
+    selector, out = _classified(steps, 2.0)
+    assert [t["purchase_class"] for t in out] == ["financial"]
+    assert selector.purchase_class_counts["financial"] == 1
+
+
+def test_first_step_start_soc_is_end_less_charge():
+    # Step 0 ends at 2.4 after charging 0.4: start 2.0 = floor, tiny -> blocked.
+    steps = [_soc_step(0, 2.4, 0.2)]
+    selector, out = _classified(steps, 2.0)
+    assert out == () and selector.precautionary_blocked_count == 1
+
+
+def test_lp_target_without_soc_is_financial():
+    row = RowSpec(
+        start=NOW,
+        end=NOW + timedelta(minutes=15),
+        action="charge",
+        battery_kwh=0.1,
+        grid_authorised_kwh=0.1,
+        grid_export_target_kwh=0.0,
+        grid_export_caused_kwh=0.0,
+        desired_grid_kw=0.4,
+    )
+    target = ems_runner.lp_target([row], NOW, 5.0)
+    assert target is not None and target["purchase_class"] == "financial"
+
+
+# --- restart marker and first-action gate (issue #1549) ----------------------
+
+from custom_components.alpha_ems_manager.ems.tariffs.assessment import (  # noqa: E402
+    TariffAssessment,
+)
+
+CONFIRMED = TariffAssessment(confirmed=True)
+UNCONFIRMED = TariffAssessment(confirmed=False, reasons=("missing_supplier",))
+
+
+def _armed(valid: bool = True):
+    selector = ems_runner.LiveSelector()
+    selector.arm_restart(valid)
+    return selector
+
+
+def _gate_select(selector, outcome=CHARGING, **kw):
+    kw.setdefault("tariffs", CONFIRMED)
+    return selector.select(STEERING_EMS_LP, outcome, NOW, **kw)
+
+
+def test_valid_marker_and_passing_guards_steer_at_the_first_cycle():
+    selector = _armed(True)
+    out = _gate_select(selector)
+    assert selector.source == "lp" and len(out) == 1
+    assert selector.gate is not None and selector.gate.passed
+    assert selector.gate_pending is False
+
+
+def test_cold_start_without_marker_waits_for_three_ok_cycles():
+    selector = _armed(False)
+    assert _gate_select(selector) == () and selector.own_mode_active
+    assert selector.reason == "lp_recovering"
+    assert _gate_select(selector) == ()
+    assert len(_gate_select(selector)) == 1
+
+
+def test_guard_reserve_floor_not_in_place_gives_no_write():
+    selector = _armed(True)
+    assert _gate_select(selector, reserve_ready=False) == ()
+    assert selector.own_mode_active and selector.gate_pending
+    assert selector.gate is not None and selector.gate.reserve_floor is False
+    # The gate holds until it passed: the next healthy cycle publishes.
+    assert len(_gate_select(selector, reserve_ready=True)) == 1
+
+
+def test_guard_unconfirmed_tariffs_publish_no_financial_target():
+    selector = _armed(True)
+    assert _gate_select(selector, tariffs=UNCONFIRMED) == ()
+    assert selector.own_mode_active and selector.gate_pending
+    assert selector.gate is not None and selector.gate.tariff_confirmed is False
+
+
+def test_guard_stale_inputs_give_no_write():
+    selector = _armed(True)
+    stale = ems_runner.InputGuard(prices_updated_at=NOW - timedelta(days=30))
+    assert _gate_select(selector, guard=stale) == ()
+    assert selector.reason == "stale_prices" and selector.gate_pending
+    assert selector.gate is not None and selector.gate.inputs_fresh is False
+
+
+def test_guard_purchase_class_blocked_gives_no_write():
+    selector = _armed(True)
+    steps = [_soc_step(0, 3.0), _soc_step(1, 3.1, 0.1)]
+    out = _gate_select(selector, _outcome(steps), reserve_floor_kwh=2.0)
+    assert out == () and selector.own_mode_active and selector.gate_pending
+    assert selector.gate is not None and selector.gate.purchase_class_ok is False
+
+
+def test_unarmed_selector_keeps_todays_behaviour():
+    selector = ems_runner.LiveSelector()
+    assert len(_gate_select(selector, reserve_ready=False)) == 1
+    assert selector.gate is None
+
+
+# --- the gate and the marker through the coordinator call site ---------------
+
+
+def _gate_coord(armed_valid=None):
+    coord = _coord(STEERING_EMS_LP, CHARGING)
+    coord.ems_shadow.tariff_assessment = CONFIRMED
+    coord.data = {"battery_plan": SimpleNamespace(state=object())}
+    coord.entry = SimpleNamespace(
+        options={CONF_STEERING: STEERING_EMS_LP}, entry_id="entry1"
+    )
+    if armed_valid is not None:
+        coord.ems_live.arm_restart(armed_valid)
+    return coord
+
+
+def test_call_site_passes_the_reserve_guard_to_the_selector():
+    coord = _gate_coord(armed_valid=True)
+    coord.data = {}  # floor unknown
+    out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
+    assert out == () and coord.ems_live.gate_pending
+    assert coord.ems_live.gate is not None
+    assert coord.ems_live.gate.reserve_floor is False
+
+
+def test_call_site_reserve_guard_needs_the_emergency_source():
+    coord = _gate_coord(armed_valid=True)
+    coord.entry.options["emergency_reserve_enabled"] = True
+    coord.ems_shadow._emergency = SimpleNamespace(reserve_source=None)
+    with patch(
+        "custom_components.alpha_ems_manager.ems_runtime.shadow.emergency_enabled",
+        return_value=True,
+    ):
+        assert asyncio.run(coord._async_live_targets(NOW, MagicMock())) == ()
+        coord.ems_shadow._emergency.reserve_source = "fresh"
+        assert len(asyncio.run(coord._async_live_targets(NOW, MagicMock()))) == 1
+
+
+def _marker_patches(raw):
+    store = MagicMock()
+    store.async_load = AsyncMock(return_value=raw)
+    store.async_save_marker = AsyncMock()
+    integration = SimpleNamespace(version="1.0.0")
+    return store, (
+        patch(
+            "custom_components.alpha_ems_manager.ems_runtime.shadow.RestartMarkerStore",
+            return_value=store,
+        ),
+        patch(
+            "homeassistant.loader.async_get_integration",
+            AsyncMock(return_value=integration),
+        ),
+        patch(
+            "custom_components.alpha_ems_manager.ems_runtime.shadow.resolve_supplier",
+            return_value=None,
+        ),
+    )
+
+
+def _run_with_marker(raw):
+    from custom_components.alpha_ems_manager.ems.planner.restart_marker import (
+        build_marker,
+        options_hash,
+    )
+
+    coord = _gate_coord()
+    coord._restart_armed = False
+    store, patches = _marker_patches(
+        None
+        if raw is None
+        else build_marker(
+            NOW - raw,
+            "1.0.0",
+            options_hash(coord.entry.options),
+            None,
+        )
+    )
+    with patches[0], patches[1], patches[2]:
+        out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
+    return coord, store, out
+
+
+def test_valid_marker_steers_at_the_first_cycle_and_is_rewritten():
+    coord, store, out = _run_with_marker(timedelta(minutes=5))
+    assert len(out) == 1 and coord.ems_live.source == "lp"
+    store.async_save_marker.assert_awaited_once()
+    saved = store.async_save_marker.await_args.args[0]
+    assert set(saved) == {
+        "last_ok_at",
+        "release_version",
+        "options_hash",
+        "profile_version",
+    }
+
+
+@pytest.mark.parametrize("age", [timedelta(minutes=16), None])
+def test_old_or_missing_marker_is_a_cold_start_and_writes_nothing(age):
+    coord, store, out = _run_with_marker(age)
+    assert out == () and coord.ems_live.own_mode_active
+    assert coord.ems_live.reason == "lp_recovering"
+    store.async_save_marker.assert_not_awaited()
+
+
+def test_call_site_passes_tariffs_and_input_guard_to_the_gate():
+    coord = _gate_coord(armed_valid=True)
+    coord.ems_shadow.tariff_assessment = UNCONFIRMED
+    assert asyncio.run(coord._async_live_targets(NOW, MagicMock())) == ()
+    assert coord.ems_live.gate.tariff_confirmed is False
+    coord = _gate_coord(armed_valid=True)
+    coord.ems_shadow.input_guard = ems_runner.InputGuard(
+        prices_updated_at=NOW - timedelta(days=30)
+    )
+    assert asyncio.run(coord._async_live_targets(NOW, MagicMock())) == ()
+    assert coord.ems_live.gate.inputs_fresh is False
+
+
+@pytest.mark.parametrize("fault", [RuntimeError("boom"), AttributeError("arm_restart")])
+def test_a_fault_while_arming_the_restart_gate_keeps_lp_steering(fault):
+    coord = _gate_coord()
+    coord._restart_armed = False
+    live = coord.ems_live
+    seen = []
+    real_select = live.select
+
+    def spy(steering, outcome, *args, **kwargs):
+        seen.append(outcome)
+        return real_select(steering, outcome, *args, **kwargs)
+
+    live.select = spy
+    live.arm_restart = MagicMock(side_effect=fault)
+    _, patches = _marker_patches(None)
+    with patches[0], patches[1], patches[2]:
+        asyncio.run(coord._async_live_targets(NOW, MagicMock()))
+    # The selector still ran with the freshly solved plan; the cycle did not
+    # fall back to the native "no outcome" path.
+    assert seen and seen[-1] is not None
+
+
+@pytest.mark.parametrize("failing", ["async_load", "integration"])
+def test_a_marker_load_failure_still_arms_the_gate_as_a_cold_start(failing):
+    coord = _gate_coord()
+    coord._restart_armed = False
+    live = coord.ems_live
+    live.arm_restart = MagicMock(wraps=live.arm_restart)
+    store, patches = _marker_patches(None)
+    if failing == "async_load":
+        store.async_load = AsyncMock(side_effect=RuntimeError("store down"))
+        with patches[0], patches[1], patches[2]:
+            out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
+    else:
+        with (
+            patches[0],
+            patch(
+                "homeassistant.loader.async_get_integration",
+                AsyncMock(side_effect=RuntimeError("no integration")),
+            ),
+            patches[2],
+        ):
+            out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
+    live.arm_restart.assert_called_once_with(False)
+    assert live.gate_pending
+    assert out == () and live.reason == "lp_recovering"

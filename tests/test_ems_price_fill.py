@@ -22,7 +22,14 @@ from custom_components.alpha_ems_manager.ems_bridge import (
     build_problem_inputs,
 )
 
-from .test_ems_shadow_runner import CONFIG_FIELDS, NOW, TODAY, TZ, _view
+from .test_ems_shadow_runner import (
+    CONFIG_FIELDS,
+    NOW,
+    TODAY,
+    TZ,
+    _view,
+    no_registry_cache,  # noqa: F401
+)
 
 STEP = timedelta(minutes=15)
 TARIFF = {
@@ -165,13 +172,14 @@ def test_short_supplier_series_now_yields_a_plan_instead_of_no_prices():
     assert build_problem_inputs(_snap(view)).reason == OK
 
 
+@pytest.mark.usefixtures("no_registry_cache")
 def test_runner_reports_price_fill_counts_and_enum():
     import asyncio
 
     from .test_ems_shadow_runner import _coordinator
 
     coord = _coordinator()
-    coord.entry = SimpleNamespace(data={}, options={})
+    coord.entry = SimpleNamespace(entry_id="test-entry", data={}, options={})
     coord.config = SimpleNamespace(**{**CONFIG_FIELDS, **TARIFF})
     runner = coord.ems_shadow
     asyncio.run(runner.async_run(coord, NOW, _view_with_supplier(20)))
@@ -234,8 +242,159 @@ def test_snapshot_blocks_trading_for_a_supplier_without_a_profile():
     assert code not in base.tariff_reasons
     unresolved = _snap(view, supplier_id="no_such_supplier", contract_id="no_contract")
     assert unresolved.tariffs_confirmed is False
+    assert unresolved.tariff_global_block is True
     assert code in unresolved.tariff_reasons
     # a supplier without a contract is not "configured": assessment unchanged
     half = _snap(view, supplier_id="no_such_supplier")
     assert half.tariff_reasons == base.tariff_reasons
     assert half.tariffs_confirmed == base.tariffs_confirmed
+
+
+def _equal_prices(monkeypatch):
+    """Make the runner's tariff pricing return equal import and export series."""
+    monkeypatch.setattr(
+        ems_runner,
+        "_tariff_prices",
+        lambda cfg, view, first, by_start, imports, exports: (imports, imports),
+    )
+
+
+def _shifted(view, days: int):
+    """The same view ``days`` later (negative: earlier), keyed by the new dates."""
+    delta = timedelta(days=days)
+    forecasts = {}
+    for day, forecast in view.price_forecasts.items():
+        ivs = tuple(
+            dataclasses.replace(
+                iv,
+                start_utc=iv.start_utc + delta,
+                end_utc=iv.end_utc + delta,
+                source_day=iv.source_day + delta,
+            )
+            for iv in forecast.intervals
+        )
+        forecasts[day + delta] = dataclasses.replace(forecast, intervals=ivs)
+    return dataclasses.replace(
+        view, today=view.today + delta, price_forecasts=forecasts
+    )
+
+
+def test_snapshot_flags_equal_prices_after_netting(monkeypatch):
+    _equal_prices(monkeypatch)
+    snap = _snap(_view_with_supplier(8, history={}))
+    assert "import_equals_export" in snap.tariff_reasons
+    assert snap.tariffs_confirmed is False
+
+
+def test_snapshot_accepts_equal_prices_during_netting(monkeypatch):
+    _equal_prices(monkeypatch)
+    view = _shifted(_view_with_supplier(8, history={}), -10)
+    cfg = SimpleNamespace(**{**CONFIG_FIELDS, **TARIFF})
+    snap = ems_runner.snapshot_from_refresh(
+        SimpleNamespace(config=cfg), NOW - timedelta(days=10), view
+    )
+    assert len(snap.import_prices) >= 8
+    assert "import_equals_export" not in snap.tariff_reasons
+
+
+def test_snapshot_flags_equal_prices_once_the_window_crosses_netting_end(
+    monkeypatch,
+):
+    # Starts 2026-12-31 10:07 local; the window runs past midnight into 2027.
+    _equal_prices(monkeypatch)
+    view = _shifted(_view_with_supplier(96, history={}), -5)
+    cfg = SimpleNamespace(**{**CONFIG_FIELDS, **TARIFF})
+    snap = ems_runner.snapshot_from_refresh(
+        SimpleNamespace(config=cfg), NOW - timedelta(days=5), view
+    )
+    assert len(snap.import_prices) == 96
+    assert "import_equals_export" in snap.tariff_reasons
+
+
+CONFIRMED = {"confirmations": [{"version": 1, "valid_from": "2026-01-01"}]}
+
+
+def _edge_registry(monkeypatch, valid_to: str):
+    """A synthetic registry with one profile valid until ``valid_to`` (exclusive)."""
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+        load_registry,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime import registry_notice
+
+    profile = {
+        "supplier_id": "s",
+        "contract_id": "c",
+        "valid_from": "2026-01-01",
+        "valid_to": valid_to,
+        "version": 1,
+        "source": {
+            "url": "https://example.invalid/t",
+            "retrieved_at": "2026-11-30",
+            "doc_date": None,
+        },
+        "resolution": "quarter",
+        "battery_double_tax": "unknown",
+        "components": [
+            {
+                "kind": "purchase_markup",
+                "value": 0.01,
+                "unit": "eur_per_kwh",
+                "incl_vat": True,
+                "condition": None,
+                "confirmed": True,
+                "note": None,
+            }
+        ],
+    }
+    registry = load_registry(
+        {
+            "schema_version": 1,
+            "data_version": 1,
+            "generated_at": "2026-12-01T08:00:00+00:00",
+            "profiles": [profile],
+        }
+    )
+    monkeypatch.setattr(registry_notice, "_BUNDLED", registry)
+
+
+def test_snapshot_blocks_only_the_quarters_after_the_profile_ends(monkeypatch):
+    _edge_registry(monkeypatch, valid_to="2027-01-06")
+    snap = _snap(_view(), supplier_id="s", contract_id="c", user_terms=CONFIRMED)
+    n = len(snap.import_prices)
+    assert len(snap.tariff_blocked_steps) == n
+    local = [(FIRST + STEP * i).astimezone(TZ).date() for i in range(n)]
+    assert snap.tariff_blocked_steps == tuple(d > TODAY for d in local)
+    assert any(snap.tariff_blocked_steps) and not all(snap.tariff_blocked_steps)
+    assert "no_profile_for_date" in snap.tariff_reasons
+    assert snap.tariffs_confirmed is False
+    # only the quarters are blocked, no reason that covers the whole window
+    assert snap.tariff_global_block is False
+
+
+def test_snapshot_mask_is_all_clear_when_the_profile_covers_the_window(monkeypatch):
+    _edge_registry(monkeypatch, valid_to="2027-12-31")
+    snap = _snap(_view(), supplier_id="s", contract_id="c", user_terms=CONFIRMED)
+    assert snap.tariff_blocked_steps == (False,) * len(snap.import_prices)
+    assert "no_profile_for_date" not in snap.tariff_reasons
+
+
+def test_snapshot_blocks_quarters_of_an_incomplete_profile_per_step(monkeypatch):
+    # The profile covers every date (the timeline resolves it) but lacks a
+    # mandatory component: its dates are unresolved, so every quarter blocks at
+    # step level, with no window-wide reason.
+    from custom_components.alpha_ems_manager.ems_runtime import registry_notice
+
+    _edge_registry(monkeypatch, valid_to="2027-12-31")
+    real = registry_notice.profile_terms_excl_vat
+    monkeypatch.setattr(
+        registry_notice,
+        "profile_terms_excl_vat",
+        lambda profile: dataclasses.replace(
+            real(profile), missing=("purchase_markup",)
+        ),
+    )
+    snap = _snap(_view(), supplier_id="s", contract_id="c", user_terms=CONFIRMED)
+    assert snap.tariff_blocked_steps == (True,) * len(snap.import_prices)
+    assert "no_profile_for_quarter" in snap.tariff_reasons
+    assert snap.tariffs_confirmed is False
+    assert snap.tariff_global_block is False

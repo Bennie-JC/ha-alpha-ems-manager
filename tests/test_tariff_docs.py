@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
@@ -103,3 +105,56 @@ def test_updating_tariffs_docs_in_both_languages() -> None:
             "valid_from",
         ):
             assert needle in text, (lang, needle)
+
+
+_OPTION_STEPS = (
+    "supplier",
+    "supplier_terms",
+    "supplier_advanced",
+    "economics",
+    "advanced",
+)
+_DOC_HEADINGS = {
+    "en": "## Supplier and prices, economics and advanced",
+    "nl": "## Leverancier en prijzen, economie en geavanceerd",
+}
+
+
+def _step_section(lang: str) -> str:
+    text = (DOCS / lang / "configuration.md").read_text(encoding="utf-8")
+    start = text.index(_DOC_HEADINGS[lang])
+    return text[start : text.index("\n## ", start + 4)]
+
+
+def _documented_rows(lang: str) -> dict[str, set[str]]:
+    rows: dict[str, set[str]] = {}
+    for line in _step_section(lang).splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) == 3 and cells[0].startswith("`") and cells[0] != "`":
+            rows[cells[0].strip("`")] = set(re.findall(r"`([a-z_]+)`", cells[2]))
+    return rows
+
+
+def test_configuration_docs_name_the_same_option_steps_and_fields() -> None:
+    en, nl = _documented_rows("en"), _documented_rows("nl")
+    assert set(en) == set(_OPTION_STEPS)
+    assert en == nl
+
+
+def test_configuration_docs_match_the_translations() -> None:
+    root = DOCS.parent / "custom_components" / "alpha_ems_manager" / "translations"
+    for lang in ("en", "nl"):
+        steps = json.loads((root / f"{lang}.json").read_text(encoding="utf-8"))[
+            "options"
+        ]["step"]
+        documented = _documented_rows(lang)
+        for step in _OPTION_STEPS:
+            title = steps[step]["title"]
+            assert title in _step_section(lang), (lang, step, title)
+            fields = set(steps[step]["data"])
+            for field in documented[step]:
+                if field.endswith("_") or field in ("confirm", "override"):
+                    continue
+                assert field in fields, (lang, step, field)
+            if step not in ("supplier_terms", "advanced"):
+                assert fields <= documented[step], (lang, step, fields)

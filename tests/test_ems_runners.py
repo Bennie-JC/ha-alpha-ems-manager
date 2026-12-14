@@ -433,12 +433,18 @@ def test_boiler_role_not_double_counted():
     from types import SimpleNamespace
 
     from custom_components.alpha_ems_manager import ems_runner as r
+    from custom_components.alpha_ems_manager.const import (
+        CONF_BOILER_TEMPERATURE_ENTITY,
+    )
 
+    states = {"sensor.tank": SimpleNamespace(state="55", attributes={})}
     coord = SimpleNamespace(
-        hass=SimpleNamespace(states=SimpleNamespace(get=lambda _eid: None))
+        hass=SimpleNamespace(states=SimpleNamespace(get=states.get))
     )
-    assert "boiler" in r._modelled_roles(coord, {"boiler_planning_enabled": True})
-    assert "boiler" not in r._modelled_roles(coord, {})
-    assert "boiler" not in r._modelled_roles(
-        coord, {"boiler_planning_enabled": True, "boiler_volume_l": 0}
-    )
+    temp = {CONF_BOILER_TEMPERATURE_ENTITY: "sensor.tank"}
+    on = {"boiler_planning_enabled": True, **temp}
+    assert "boiler" in r._modelled_roles(coord, on)
+    assert "boiler" not in r._modelled_roles(coord, temp)
+    assert "boiler" not in r._modelled_roles(coord, {**on, "boiler_volume_l": 0})
+    # #1420: planning on but no readable temperature -> role not modelled.
+    assert "boiler" not in r._modelled_roles(coord, {"boiler_planning_enabled": True})

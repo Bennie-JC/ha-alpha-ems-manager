@@ -15,7 +15,10 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     build_command,
     device_cutoff_percent,
 )
-from custom_components.alpha_ems_manager.const import ACTION_DISCHARGE
+from custom_components.alpha_ems_manager.const import (
+    ACTION_DISCHARGE,
+    CONF_EMERGENCY_RESERVE_ENABLED,
+)
 from custom_components.alpha_ems_manager.control import ControlIntent
 from custom_components.alpha_ems_manager.ems.assets.battery import (
     BatterySpec,
@@ -26,8 +29,13 @@ from custom_components.alpha_ems_manager.ems.emergency_reserve.cost import (
     ReserveCost,
     reserve_cost,
 )
+from custom_components.alpha_ems_manager.ems.emergency_reserve.runtime import (
+    EmergencyReserveRuntime,
+    physical_floor_percent,
+)
 from custom_components.alpha_ems_manager.ems.optimizer import Problem, build_and_solve
 
+from ..test_emergency_reserve_runtime import NOW, ON, _coord, _inputs
 from .conftest import requires_solver
 
 pytestmark = requires_solver
@@ -101,7 +109,12 @@ def test_floor_above_capacity_is_capped() -> None:
 
 def test_device_cutoff_uses_the_physical_floor_never_the_emergency_floor() -> None:
     problem = _problem(emergency_floor_frac=FLOORED)
-    physical_percent = problem.battery.min_soc_frac * 100.0
+    configured_percent = problem.battery.min_soc_frac * 100.0
+    # Reserve on: the user's minimum stays the protection floor (never 0).
+    physical_percent = physical_floor_percent(
+        configured_percent, {CONF_EMERGENCY_RESERVE_ENABLED: True}
+    )
+    assert physical_percent == pytest.approx(configured_percent)
     emergency_percent = EMERGENCY_FRAC * 100.0
 
     command = build_command(_intent(physical_percent))
@@ -144,3 +157,38 @@ def test_no_emergency_floor_costs_nothing() -> None:
         budget_s=60.0,
     )
     assert cost == ReserveCost(0.0, "no emergency floor")
+
+
+async def test_failed_reserve_calculation_keeps_the_protection_floor(monkeypatch):
+    from custom_components.alpha_ems_manager.ems.emergency_reserve import runtime as rt
+
+    def boom(*args, **kwargs):
+        raise ValueError("sizing failed")
+
+    monkeypatch.setattr(rt, "size_reserve", boom)
+    percent = physical_floor_percent(20.0, ON)
+    inputs = _inputs(min_soc=percent)
+    runtime = EmergencyReserveRuntime()
+    out = await runtime.async_prepare(_coord(ON), ON, NOW, inputs)
+    # With a backup the failed calculation gets the flat fallback floors.
+    assert runtime.reserve_source == "fallback"
+    floors = out.problem.emergency_floor_frac
+    assert floors is not None and min(floors) >= percent / 100.0
+
+    # The problem still solves and never plans below the floor.
+    sol = build_and_solve(
+        _problem(
+            emergency_floor_frac=None,
+            load_kwh=[0.0, 0.0, 0.0, 3.0, 3.0, 3.0],
+            battery=BatterySpec(
+                capacity_kwh=CAP,
+                min_soc_frac=percent / 100.0,
+                max_soc_frac=0.9,
+                bands=(EfficiencyBand(5.0, 0.95, 0.95),),
+            ),
+        )
+    )
+    assert np.all(sol.soc_kwh >= 0.2 * CAP - 1e-6)
+
+    command = build_command(_intent(percent))
+    assert command.cutoff_soc_percent >= device_cutoff_percent(20.0)

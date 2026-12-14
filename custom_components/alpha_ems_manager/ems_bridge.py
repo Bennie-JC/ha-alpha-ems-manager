@@ -60,7 +60,9 @@ from .ems.optimizer.terminal import (
     terminal_from_scenarios,
 )
 from .ems.planner.loop import PlannerInputs
+from .ems.tariffs.marginal_export import marginal_export_prices
 from .ems.tariffs.model import TariffRules, quarter_prices
+from .ems.tariffs.year_totals import YearTotals
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -80,6 +82,10 @@ STEP_H = 0.25
 # Joint P10/P50/P90 scenarios behind the terminal value on the extended horizon.
 TERMINAL_SCENARIOS = 12
 TERMINAL_SEED = 0
+# Under net metering export == import price, so a grid-charged export cycle has
+# zero price gain. This tie-break keeps the LP from planning it (EUR/kWh).
+NETTING_EXPORT_HAIRCUT_EUR_KWH = 0.0001
+_MARGINAL_FALLBACK_LOGGED = False
 
 
 @dataclass(frozen=True)
@@ -179,6 +185,14 @@ class BridgeSnapshot:
     # Aligned with ``import_prices``: True for a quarter filled from the local
     # price forecast, False for a supplier quarter. Empty without prices.
     price_low_confidence: tuple[bool, ...] = ()
+    # Aligned with ``import_prices`` (supplier quarters only, may be shorter):
+    # True when the quarter is priced under net metering, and the feed-in price
+    # the same quarter would earn outside it (None when unknown). Both are empty
+    # when no quarter is netted; the weekly ledger caps netted exports with them.
+    netting_quarters: tuple[bool, ...] = ()
+    feed_in_prices: tuple[float | None, ...] = ()
+    # Year-to-date grid totals (recorder statistics, ledger fallback), or None.
+    year_totals: YearTotals | None = None
     # Legacy settings the LP honours: grid-charge switch, per-run minimum gain
     # (EUR), grid-charge margin (EUR/kWh) and the wear option (EUR per AC kWh
     # charged plus discharged). Neutral defaults change no existing construction.
@@ -188,6 +202,12 @@ class BridgeSnapshot:
     # names the unconfirmed inputs (no amounts).
     tariffs_confirmed: bool = True
     tariff_reasons: tuple[str, ...] = ()
+    # Aligned with ``import_prices``: True for a quarter whose own tariff is not
+    # confirmed (e.g. no profile for its date). Empty (default) means "derive
+    # from ``tariffs_confirmed``". ``tariff_global_block`` is True when a reason
+    # that covers every quarter (not just the flagged ones) also holds.
+    tariff_blocked_steps: tuple[bool, ...] = ()
+    tariff_global_block: bool = False
     minimum_trade_gain_eur: float = 0.0
     grid_charge_margin_eur_per_kwh: float = 0.0
     battery_throughput_cost_eur_per_kwh: float = 0.0
@@ -449,6 +469,68 @@ def build_problem_inputs(snapshot: BridgeSnapshot) -> BridgeResult:
         return BridgeResult(None, INVALID_CONFIG)
 
 
+def _netting_exports(
+    snap: BridgeSnapshot,
+    imports: list[float],
+    exports: list[float],
+    off: int,
+    ac_kw: float,
+) -> list[float]:
+    """Export prices of a netting window.
+
+    With year totals and a feed-in series the per-quarter marginal export
+    price replaces the flat haircut; quarters still valued at the import price
+    keep the tiny tie-break. Without them the flat haircut applies everywhere.
+    """
+    global _MARGINAL_FALLBACK_LOGGED
+    totals = snap.year_totals
+    if totals is None or not snap.feed_in_prices or not snap.netting_quarters:
+        if not _MARGINAL_FALLBACK_LOGGED:
+            _MARGINAL_FALLBACK_LOGGED = True
+            _LOGGER.info("No year totals or feed-in prices; flat netting haircut")
+        flags = list(snap.netting_quarters[off : off + len(exports)])
+        if len(flags) < len(exports):
+            return [e - NETTING_EXPORT_HAIRCUT_EUR_KWH for e in exports]
+        # Quarters outside netting keep their feed-in price.
+        return [
+            e - NETTING_EXPORT_HAIRCUT_EUR_KWH if f else e
+            for e, f in zip(exports, flags, strict=True)
+        ]
+    n = len(imports)
+    flags = list(snap.netting_quarters[off : off + n])
+    feed = list(snap.feed_in_prices[off : off + n])
+    flags += [False] * (n - len(flags))
+    feed += [None] * (n - len(feed))
+    feed = [f if _fin(f) else None for f in feed]
+    marginal = marginal_export_prices(
+        imports,
+        feed,
+        flags,
+        [max(0.0, ac_kw) * STEP.total_seconds() / 3600.0] * n,
+        totals.import_kwh,
+        totals.export_kwh,
+        partial_year=totals.partial_year,
+    )
+    return [
+        p - NETTING_EXPORT_HAIRCUT_EUR_KWH if p >= i else p
+        for p, i in zip(marginal.prices, imports, strict=True)
+    ]
+
+
+def _legacy_netting_flags(
+    snap: BridgeSnapshot, off: int, steps: int
+) -> list[bool] | None:
+    """Per-quarter netting flags for the legacy path, or None to price as one.
+
+    Only a netting tariff with a full-length flag tuple splits the series; a
+    missing or short tuple keeps the single-tariff pricing.
+    """
+    if snap.tariff is None or not snap.tariff.netting:
+        return None
+    flags = list(snap.netting_quarters[off : off + steps])
+    return flags if len(flags) == steps else None
+
+
 def _build(snap: BridgeSnapshot) -> BridgeResult:
     now = _utc(snap.now)
     if now is None:
@@ -497,6 +579,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         if load is None or pv is None or not all(_fin(v) for v in (*load, *pv)):
             return BridgeResult(None, NO_FORECAST)
 
+    legacy_flags = None
     if final:
         imports = list(market)
         exports = list(snap.export_prices[off : off + steps])
@@ -504,12 +587,35 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
             return BridgeResult(None, NO_PRICES)
     else:
         imports, exports = quarter_prices(market, snap.tariff)
+        legacy_flags = _legacy_netting_flags(snap, off, steps)
+        if legacy_flags is not None:
+            # Quarters after the netting end date take the feed-in terms.
+            plain_imports, plain_exports = quarter_prices(
+                market, replace(snap.tariff, netting=False)
+            )
+            imports = [
+                a if f else b
+                for f, a, b in zip(legacy_flags, imports, plain_imports, strict=True)
+            ]
+            exports = [
+                a if f else b
+                for f, a, b in zip(legacy_flags, exports, plain_exports, strict=True)
+            ]
     exports, clamped = clamp_exports(imports, exports)
     if clamped:
         _LOGGER.info("Export price above import price at %d step(s); clamped", clamped)
     ac = snap.inverter_max_ac_kw
     if ac is None:
         ac = battery.max_charge_kw + battery.max_discharge_kw
+    if final:
+        # Final prices carry no tariff: the runner's flags mark the netting quarters.
+        netted = any(snap.netting_quarters[off : off + steps])
+    else:
+        netted = snap.tariff is not None and snap.tariff.netting
+        if legacy_flags is not None:
+            netted = any(legacy_flags)
+    if netted:
+        exports = _netting_exports(snap, imports, exports, off, ac)
     soc = min(
         max(snap.soc_kwh, battery.capacity_kwh * battery.min_soc_frac),
         battery.capacity_kwh * battery.max_soc_frac,
@@ -632,6 +738,7 @@ def _make_problem(
             cap.executable_row_kinds
         ):
             cap_fields["pv_only_charge"] = (True,) * steps
+    block_all, block_steps = _arbitrage_block(snap, steps)
     return Problem(
         steps=steps,
         step_h=STEP_H,
@@ -642,15 +749,34 @@ def _make_problem(
         battery=battery,
         inverter=InverterSpec(max_ac_kw=ac, curtail_supported=_curtail_allowed(snap)),
         soc0_kwh=soc,
+        recovery_soc0_kwh=snap.soc_kwh,
         hurdle_eur_kwh=hurdle,
         allow_grid_charging=snap.allow_grid_charging,
-        block_arbitrage=not snap.tariffs_confirmed,
+        block_arbitrage=block_all,
+        block_arbitrage_steps=block_steps,
         max_export_kw=snap.max_export_kw,
         loads=tuple(x for x in (airco, boiler) if x is not None),
         terminal=terminal,
         terminal_basis=terminal_basis,
         **cap_fields,
     )
+
+
+def _arbitrage_block(
+    snap: BridgeSnapshot, steps: int
+) -> tuple[bool, tuple[bool, ...] | None]:
+    """(global flag, per-step mask) for ``Problem``.
+
+    The global flag is set for global reasons only: unconfirmed tariffs without
+    a usable per-step mask (missing, wrong length or all clear), or a reason
+    that covers every quarter. Otherwise the blocked quarters alone are masked.
+    """
+    if snap.tariffs_confirmed:
+        return False, None
+    mask = tuple(bool(x) for x in snap.tariff_blocked_steps)
+    if snap.tariff_global_block or len(mask) != steps or not any(mask):
+        return True, None
+    return False, mask
 
 
 def _boiler_load(boiler: BoilerInputs | None, steps: int) -> BoilerBufferLoad | None:

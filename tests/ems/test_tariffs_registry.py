@@ -7,14 +7,22 @@ import dataclasses
 import json
 import subprocess
 import sys
-from datetime import date
+from datetime import UTC, date, datetime
 from itertools import pairwise
 from pathlib import Path
 
 import pytest
 
+from custom_components.alpha_ems_manager.ems.tariffs.calculator import (
+    supplier_quarter_tariffs,
+)
 from custom_components.alpha_ems_manager.ems.tariffs.registry import (
     BUNDLED_PATH,
+    COMPONENT_KINDS,
+    KIND_DIRECTION,
+    LegalRate,
+    direction_of,
+    feed_in_sign,
     load_bundled,
     load_effective,
     load_registry,
@@ -60,9 +68,19 @@ def _mut(fn):
             lambda d: d["profiles"][0]["components"][0].update(value=float("inf")),
             "value",
         ),
+        (
+            lambda d: d["profiles"][0]["components"][0].update(value=-0.01),
+            r"components\[0\]\.value",
+        ),
+        (
+            lambda d: d["profiles"][0]["components"].append(
+                dict(d["profiles"][0]["components"][0])
+            ),
+            r"components\[\d+\] repeats kind",
+        ),
         (lambda d: d["profiles"][0].update(valid_from="2026-13-01"), "valid_from"),
         (lambda d: d["profiles"][0].update(valid_to="2025-01-01"), "valid_to"),
-        (lambda d: d.update(schema_version=2), "schema_version"),
+        (lambda d: d.update(schema_version=3), "schema_version"),
         (
             lambda d: d["profiles"][0]["source"].update(url="http://example.invalid"),
             "url",
@@ -220,7 +238,8 @@ def test_bundled_zonneplan_values_are_feed_in_only():
     reg = load_bundled()
     profile = profile_at(reg, "zonneplan", "dynamic", date(2026, 12, 12))
     kinds = {c.kind: c for c in profile.components}
-    assert kinds["feed_in_fee_per_kwh"].value == 0.02
+    assert kinds["feed_in_markup"].value == 0.02
+    assert "feed_in_fee_per_kwh" not in kinds
     assert "purchase_markup" not in kinds
     assert kinds["feed_in_bonus"].condition == "daytime_positive_price"
 
@@ -232,9 +251,103 @@ def test_bundled_frank_2027_is_a_confirmed_lower_bound():
     assert kinds["feed_in_markup"].value == 0.5
     assert kinds["feed_in_markup"].confirmed
     assert "minimaal 50 procent" in kinds["feed_in_markup"].note
-    assert set(kinds) == {"feed_in_markup"}
-    old = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
-    assert {c.kind: c for c in old.components}["feed_in_fee_per_kwh"].value == 0.0182
+    assert set(kinds) == {"feed_in_markup", "purchase_markup", "fixed_monthly"}
+
+
+def test_bundled_frank_2026_purchase_compensation_is_a_feed_in_markup():
+    reg = load_bundled()
+    profile = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
+    kinds = {c.kind: c for c in profile.components}
+    assert "feed_in_fee_per_kwh" not in kinds
+    assert kinds["feed_in_markup"].value == 0.0182
+    assert kinds["feed_in_markup"].unit == "eur_per_kwh"
+    assert not kinds["feed_in_markup"].confirmed
+    bonus = kinds["feed_in_bonus"]
+    assert (bonus.value, bonus.unit, bonus.confirmed) == (0.15, "fraction", False)
+    assert bonus.condition == "frank_panel_control_daytime"
+
+
+def _frank_2026():
+    reg = load_bundled()
+    profile = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
+    return reg, profile, {c.kind: c for c in profile.components}
+
+
+def test_frank_2026_purchase_markup_pins_value_vat_and_source():
+    _, _, kinds = _frank_2026()
+    c = kinds["purchase_markup"]
+    assert c.value == 0.01815
+    assert c.incl_vat is True
+    assert c.confirmed is False
+    assert c.source_url == "https://www.frankenergie.nl/nl/bang-voor-dynamisch5"
+    assert c.source_date == date(2026, 12, 13)
+    assert "43.56" in c.note
+
+
+def test_frank_2026_feed_in_markup_pins_value_vat_and_source():
+    _, _, kinds = _frank_2026()
+    c = kinds["feed_in_markup"]
+    assert c.value == 0.0182
+    assert c.incl_vat is False
+    assert c.confirmed is False
+    assert c.source_url.startswith("https://frankenergie.nl/")
+    assert c.source_date == date(2026, 12, 13)
+
+
+def test_frank_2026_fixed_monthly_is_unconfirmed_and_pinned():
+    _, _, kinds = _frank_2026()
+    c = kinds["fixed_monthly"]
+    assert (c.value, c.unit, c.incl_vat) == (7.0, "eur", False)
+    assert c.confirmed is False
+    assert c.status == "assumed"
+    assert c.source_url == "https://www.frankenergie.nl/nl/bang-voor-dynamisch5"
+    assert c.source_date == date(2026, 12, 13)
+    assert "confirmed" in c.note
+
+
+def test_frank_2026_unconfirmed_fixed_monthly_stays_out_of_the_calculator():
+    reg, _, _ = _frank_2026()
+    start = datetime(2026, 6, 1, 10, 0, tzinfo=UTC)
+    (t,) = supplier_quarter_tariffs(
+        [0.10],
+        [start],
+        reg,
+        "frank-energie",
+        "dynamic",
+        UTC,
+        energy_tax_excl=0.1,
+        vat=0.21,
+    )
+    assert t.fixed_monthly_eur == 0
+
+
+def test_frank_2026_markup_is_added_to_the_export_price_when_confirmed():
+    reg = load_bundled()
+    profile = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
+    start = datetime(2026, 6, 1, 10, 0, tzinfo=UTC)
+
+    def export(prof):
+        new = dataclasses.replace(reg, profiles=(prof,))
+        (t,) = supplier_quarter_tariffs(
+            [0.10],
+            [start],
+            new,
+            "frank-energie",
+            "dynamic",
+            UTC,
+            energy_tax_excl=0.1,
+            vat=0.21,
+        )
+        return t.net_feed_in
+
+    # Unconfirmed: nothing counts, the bonus never changes a price.
+    assert export(profile) == pytest.approx(0.10)
+    comps = tuple(
+        dataclasses.replace(c, confirmed=True) if c.kind == "feed_in_markup" else c
+        for c in profile.components
+    )
+    confirmed = dataclasses.replace(profile, components=comps)
+    assert export(confirmed) == pytest.approx(0.1182)
 
 
 def test_bundled_other_suppliers_are_unconfirmed_unless_individually_sourced():
@@ -347,10 +460,14 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
         profile = profile_at(reg, supplier, "dynamic", date(2027, 1, 1))
         assert profile is not None
         got[supplier] = {c.kind: c.value for c in profile.components}
-        # Unconfirmed components are left out, never stored as an amount.
-        assert all(c.confirmed for c in profile.components), supplier
-    assert got["frank-energie"] == {"feed_in_markup": 0.5}
-    assert got["zonneplan"] == {"feed_in_fee_per_kwh": 0.02, "feed_in_bonus": 0.1}
+        # Components whose value or VAT basis is not established stay in the
+        # profile as unconfirmed (assumed) entries; see the pinned set below.
+    assert got["frank-energie"] == {
+        "feed_in_markup": 0.5,
+        "purchase_markup": None,
+        "fixed_monthly": None,
+    }
+    assert got["zonneplan"] == {"feed_in_markup": 0.02, "feed_in_bonus": 0.1}
     assert got["tibber"] == {
         "purchase_markup": 0.018,
         "fixed_monthly": 6.99,
@@ -360,11 +477,50 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
         "purchase_markup": 0.017,
         "feed_in_fee_per_kwh": 0.0,
     }
-    assert got["nextenergy"] == {"feed_in_fee_per_kwh": 0.0}
+    assert got["nextenergy"] == {"feed_in_fee_per_kwh": 0.0, "feed_in_markup": 0.5}
 
 
-def test_bundled_data_version_is_five():
-    assert load_bundled().data_version == 5
+_SOURCED_CONFIRMED = {
+    ("frank-energie", 2027): {"feed_in_markup"},
+    ("zonneplan", 2027): {"feed_in_markup", "feed_in_bonus"},
+    ("tibber", 2026): {"feed_in_fee_per_kwh"},
+    ("tibber", 2027): {"feed_in_fee_per_kwh"},
+    ("anwb-energie", 2026): set(),
+    ("anwb-energie", 2027): {"feed_in_fee_per_kwh"},
+    ("nextenergy", 2026): set(),
+    ("nextenergy", 2027): {"feed_in_fee_per_kwh", "feed_in_markup"},
+}
+
+
+@pytest.mark.parametrize(("supplier", "year"), sorted(_SOURCED_CONFIRMED))
+def test_bundled_confirmed_components_are_exactly_the_sourced_ones(supplier, year):
+    profile = profile_at(load_bundled(), supplier, "dynamic", date(year, 12, 12))
+    assert profile is not None
+    assert {c.kind for c in profile.components if c.confirmed} == (
+        _SOURCED_CONFIRMED[(supplier, year)]
+    )
+
+
+@pytest.mark.parametrize(
+    ("supplier", "year", "kind", "value"),
+    [
+        ("nextenergy", 2026, "purchase_markup", 0.021),
+        ("tibber", 2027, "purchase_markup", 0.018),
+        ("tibber", 2027, "fixed_monthly", 6.99),
+        ("anwb-energie", 2027, "purchase_markup", 0.017),
+    ],
+)
+def test_bundled_over_confirmed_terms_are_assumed_with_unchanged_value(
+    supplier, year, kind, value
+):
+    profile = profile_at(load_bundled(), supplier, "dynamic", date(year, 12, 12))
+    comp = {c.kind: c for c in profile.components}[kind]
+    assert (comp.value, comp.confirmed, comp.status) == (value, False, "assumed")
+    assert comp.note
+
+
+def test_bundled_data_version_is_eleven():
+    assert load_bundled().data_version == 11
 
 
 # --- optional contract type, price source and per-component status ---------
@@ -487,3 +643,185 @@ def test_missing_component_is_not_read_as_zero_by_the_calculator():
     ).profiles[0]
     assert calculator._sum(profile, "purchase_markup", confirmed_only=False) == 0.0
     assert calculator._sum(profile, "purchase_markup") == 0.0
+
+
+def test_every_component_kind_has_a_direction():
+    assert set(KIND_DIRECTION) == COMPONENT_KINDS
+    assert {direction_of(k) for k in COMPONENT_KINDS} <= {
+        "compensation",
+        "cost",
+        "conditional_bonus",
+        "supplier_cost",
+        "fixed_cost",
+    }
+
+
+def test_direction_and_feed_in_sign_of_the_feed_in_kinds():
+    assert direction_of("feed_in_markup") == "compensation"
+    assert direction_of("feed_in_fee_per_kwh") == "cost"
+    assert direction_of("feed_in_bonus") == "conditional_bonus"
+    assert feed_in_sign("feed_in_markup") == 1
+    assert feed_in_sign("feed_in_bonus") == 1
+    assert feed_in_sign("feed_in_fee_per_kwh") == -1
+    assert feed_in_sign("purchase_markup") == 0
+    assert feed_in_sign("fixed_monthly") == 0
+
+
+def test_same_kind_with_different_conditions_is_allowed():
+    def add(d):
+        comp = dict(d["profiles"][0]["components"][0])
+        comp["condition"] = "other"
+        d["profiles"][0]["components"].append(comp)
+
+    load_registry(_mut(add))
+
+
+def test_bundled_frank_2027_lists_missing_terms_never_as_zero():
+    reg = load_bundled()
+    profile = profile_at(reg, "frank-energie", "dynamic", date(2027, 6, 1))
+    kinds = {c.kind: c for c in profile.components}
+    assert set(kinds) == {"feed_in_markup", "purchase_markup", "fixed_monthly"}
+    for kind in ("purchase_markup", "fixed_monthly"):
+        assert kinds[kind].status == "missing"
+        assert kinds[kind].value is None
+        assert kinds[kind].confirmed is False
+        assert "not published" in kinds[kind].note
+    assert "left out" not in kinds["feed_in_markup"].note
+    # the 2026 profile is a different version and keeps its values
+    p26 = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
+    assert {c.kind: c for c in p26.components}["fixed_monthly"].value == 7.0
+
+
+def _rate(**over):
+    base = {
+        "kind": "energy_tax",
+        "value": 0.05,
+        "valid_from": "2026-01-01",
+        "valid_to": "2027-01-01",
+        "source_url": "https://example.invalid/rates",
+        "retrieved_at": "2026-12-01",
+        "status": "confirmed",
+    }
+    base.update(over)
+    return base
+
+
+def _v2(*rates):
+    doc = _doc()
+    doc["schema_version"] = 2
+    doc["legal_rates"] = list(rates)
+    return doc
+
+
+def test_schema_1_without_section_loads_with_no_legal_rates():
+    reg = load_registry(_doc())
+    assert reg.schema_version == 1
+    assert reg.legal_rates == ()
+
+
+def test_schema_2_without_section_loads():
+    doc = _doc()
+    doc["schema_version"] = 2
+    assert load_registry(doc).legal_rates == ()
+
+
+def test_schema_2_legal_rates_load_into_typed_structure():
+    reg = load_registry(
+        _v2(
+            _rate(),
+            _rate(
+                value=0.088,
+                valid_from="2027-01-01",
+                valid_to=None,
+                status="announced",
+                source_url=None,
+                retrieved_at=None,
+            ),
+            _rate(kind="vat", value=0.21, valid_to=None),
+        )
+    )
+    assert reg.schema_version == 2
+    first = reg.legal_rates[0]
+    assert isinstance(first, LegalRate)
+    assert (first.kind, first.value, first.valid_from) == (
+        "energy_tax",
+        0.05,
+        date(2026, 1, 1),
+    )
+    assert first.retrieved_at == date(2026, 12, 1)
+    assert reg.legal_rates[1].status == "announced"
+    assert reg.legal_rates[1].valid_to is None
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        first.value = 1.0  # type: ignore[misc]
+
+
+def test_legal_rates_need_schema_2():
+    doc = _v2(_rate())
+    doc["schema_version"] = 1
+    with pytest.raises(ValueError, match="legal_rates needs schema_version"):
+        load_registry(doc)
+
+
+@pytest.mark.parametrize(
+    ("rate", "match"),
+    [
+        (_rate(source_url=None), "source_url"),
+        (_rate(retrieved_at=None), "retrieved_at"),
+        (_rate(source_url="http://example.invalid/x"), "https"),
+        (_rate(kind="gas_tax"), "kind"),
+        (_rate(status="draft"), "status"),
+        (_rate(value=-0.01), "negative"),
+        (_rate(value="0.05"), "value"),
+        (_rate(valid_from="2026-13-01"), "valid_from"),
+        (_rate(valid_to="2025-01-01"), "valid_to"),
+    ],
+)
+def test_invalid_legal_rate_is_rejected(rate, match):
+    with pytest.raises(ValueError, match=match):
+        load_registry(_v2(rate))
+
+
+def test_announced_rate_may_omit_source_and_retrieval_date():
+    reg = load_registry(
+        _v2(_rate(status="announced", source_url=None, retrieved_at=None))
+    )
+    assert reg.legal_rates[0].source_url is None
+
+
+def test_overlapping_legal_rates_of_one_kind_are_rejected():
+    with pytest.raises(ValueError, match="legal_rates validity windows overlap"):
+        load_registry(_v2(_rate(), _rate(valid_from="2026-06-01", valid_to=None)))
+
+
+def test_open_ended_legal_rate_followed_by_another_overlaps():
+    with pytest.raises(ValueError, match="overlap"):
+        load_registry(
+            _v2(
+                _rate(valid_to=None),
+                _rate(valid_from="2027-01-01", valid_to="2028-01-01"),
+            )
+        )
+
+
+def test_adjacent_and_other_kind_legal_rates_do_not_overlap():
+    reg = load_registry(
+        _v2(
+            _rate(),
+            _rate(valid_from="2027-01-01", valid_to=None),
+            _rate(kind="vat", value=0.21),
+        )
+    )
+    assert len(reg.legal_rates) == 3
+
+
+def test_legal_rates_must_be_a_list():
+    doc = _v2()
+    doc["legal_rates"] = "none"
+    with pytest.raises(ValueError, match="legal_rates must be a list"):
+        load_registry(doc)
+
+
+def test_shipped_registry_stays_schema_1_without_legal_rates():
+    reg = load_bundled()
+    assert reg.schema_version == 1
+    assert reg.legal_rates == ()

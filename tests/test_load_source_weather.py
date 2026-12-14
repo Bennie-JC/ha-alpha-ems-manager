@@ -153,6 +153,7 @@ def test_switched_without_inputs_falls_back_without_raising():
         extra={
             "airco_planning_enabled": True,
             "airco_outdoor_temperature_entity": "sensor.test_out",
+            "airco_indoor_temperature_entity": "sensor.test_in",
         },
     )
     airco.hass = SimpleNamespace(

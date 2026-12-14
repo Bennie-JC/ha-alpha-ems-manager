@@ -1,0 +1,9 @@
+[
+ {
+  "total_kwh": -4.0,
+  "base_kwh": -6.0,
+  "components_kwh": {
+   "ev": 2.0
+  }
+ }
+]

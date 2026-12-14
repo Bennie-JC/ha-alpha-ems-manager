@@ -8,6 +8,7 @@ those a fact rather than an intention.
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import Final
 
 DOMAIN: Final = "alpha_ems_manager"
@@ -237,6 +238,12 @@ EMS_STORE_DATA_KEY: Final = f"{DOMAIN}_ems_store"
 LEDGER_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ledger"
 LEDGER_STORAGE_VERSION: Final = 1
 LEDGER_STORE_SAVE_DELAY: Final = 30
+
+#: Planner cadence in minutes; a restart marker older than one plan cycle is invalid.
+PLAN_CYCLE_MINUTES: Final = 15
+#: Last-good-plan marker (no plan data, no owner data) of one config entry.
+RESTART_MARKER_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.restart_marker"
+RESTART_MARKER_STORAGE_VERSION: Final = 1
 LEDGER_KEEP_WEEKS: Final = 30
 LEDGER_STORE_DATA_KEY: Final = f"{DOMAIN}_ledger_store"
 
@@ -270,7 +277,8 @@ CONFIG_ENTRY_VERSION: Final = 2
 #: the new non-zero default applies; any other stored value is kept.
 #: Minor 7 moves the retired ``ev_label`` and ``boiler_control_confirmed``
 #: options into ``options["_retired_options"]``.
-CONFIG_ENTRY_MINOR_VERSION: Final = 7
+#: Minor 8 fills source sensors that were never stored from discovery.
+CONFIG_ENTRY_MINOR_VERSION: Final = 8
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -802,7 +810,6 @@ REGISTRY_INDEX_URL: Final = _REGISTRY_RAW_BASE + "registry_index.json"
 REGISTRY_DATA_URL: Final = _REGISTRY_RAW_BASE + "registry.json"
 REGISTRY_CACHE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.registry_cache"
 REGISTRY_CACHE_STORAGE_VERSION: Final = 1
-DEFAULT_ENERGY_TAX_EUR_KWH: Final = 0.0
 DEFAULT_EXPORT_TAX_REFUND_EUR_KWH: Final = 0.0
 
 #: Boiler as a forecast-only load. ``boiler_forecast_enabled`` (default off) is
@@ -822,6 +829,9 @@ CONF_PV_POWER_ENTITY: Final = "pv_power_entity"
 
 CONF_GRID_POWER_ENTITY: Final = "grid_power_entity"
 CONF_GRID_POWER_SIGN: Final = "grid_power_sign"
+
+#: Optional cumulative grid **import** energy counter (kWh), read-only.
+CONF_GRID_IMPORT_ENERGY_ENTITY: Final = "grid_import_energy_entity"
 
 #: Optional cumulative grid **export** energy counter. **beta.48.**
 #:
@@ -1179,8 +1189,6 @@ DEFAULT_AIRCO_HEAT_BELOW_C: Final = 14.0
 DEFAULT_AIRCO_COOL_ABOVE_C: Final = 18.0
 MIN_AIRCO_POWER_MAX_KW: Final = 0.5
 MAX_AIRCO_POWER_MAX_KW: Final = 10.0
-#: Indoor start temperature when no indoor entity is readable (band midpoint).
-AIRCO_DEFAULT_START_TEMP_C: Final = 22.0
 #: Rough synthetic thermal constants of the airco model (T[t+1] = A*T[t] +
 #: B*q - B*q_cool + C*T_out). An estimate, not calibrated: real values need
 #: calibration outside git.
@@ -1220,7 +1228,6 @@ BOILER_LOSS_PER_STEP: Final = 0.002
 BOILER_AMBIENT_C: Final = 15.0
 #: Thermal energy drawn per day, spread evenly over the 96 quarters of a day.
 BOILER_DAILY_DRAW_KWH_TH: Final = 4.0
-BOILER_DEFAULT_START_TEMP_C: Final = 55.0
 #: Accepted range of a boiler temperature entity reading.
 BOILER_TEMP_RANGE_C: Final = (0.0, 100.0)
 STEERING_OPTIONS: Final = (
@@ -1690,9 +1697,13 @@ DOMAIN_SOLCAST: Final = "solcast_solar"
 SENSOR_EXPECTED_LOAD_TODAY: Final = "expected_house_load_today"
 SENSOR_EXPECTED_LOAD_TOMORROW: Final = "expected_house_load_tomorrow"
 SENSOR_EXPECTED_BASE: Final = "expected_base_load"
+SENSOR_EXPECTED_BASE_TODAY: Final = "expected_base_load_today"
+SENSOR_EXPECTED_BASE_TOMORROW: Final = "expected_base_load_tomorrow"
 SENSOR_EXPECTED_HEATING_COOLING: Final = "expected_heating_cooling"
 SENSOR_EXPECTED_BOILER: Final = "expected_boiler"
 SENSOR_EXPECTED_EV: Final = "expected_ev_need"
+SENSOR_EXPECTED_EV_TODAY: Final = "expected_ev_today"
+SENSOR_EXPECTED_EV_TOMORROW: Final = "expected_ev_tomorrow"
 SENSOR_EXPECTED_PV: Final = "expected_pv"
 SENSOR_ACTUAL_LOAD_SO_FAR: Final = "actual_load_so_far"
 SENSOR_MEASURED_LOAD_SO_FAR: Final = "measured_load_so_far"
@@ -2429,6 +2440,17 @@ ECONOMIC_REASON_NEGATIVE_EXPORT: Final = "negative_export"
 ECONOMIC_REASON_RESERVE_RECOVERY: Final = "reserve_recovery"
 ECONOMIC_REASON_NO_ACTION: Final = "no_profitable_action"
 
+
+class PurchaseClass(StrEnum):
+    """Why a grid-charge target buys; decided without any price input."""
+
+    FINANCIAL = "financial"
+    #: Buying back up to the reserve floor (reported as ``reserve_recovery``).
+    RESERVE_RECOVERY = ECONOMIC_REASON_RESERVE_RECOVERY
+    #: A tiny buy with the reserve already met: never published.
+    PRECAUTIONARY_BLOCKED = "precautionary_blocked"
+
+
 #: Why nothing could be planned.
 ECONOMIC_UNAVAILABLE_LIMITS: Final = "economic_limits_unavailable"
 ECONOMIC_UNAVAILABLE_NO_SOC: Final = "economic_soc_unavailable"
@@ -2442,6 +2464,9 @@ ECONOMIC_UNAVAILABLE_HORIZON_EMPTY: Final = "economic_horizon_empty"
 #: four intervals long, and a wrong reason is worse than an unused one.
 ECONOMIC_UNAVAILABLE_TERMINAL_UNREACHABLE: Final = "economic_terminal_unreachable"
 
+#: The DP economic plan was removed; the section only reports this fixed reason.
+ECONOMIC_UNAVAILABLE_DP_REMOVED: Final = "dp_removed"
+
 ECONOMIC_UNAVAILABLE_REASONS: Final = (
     ECONOMIC_UNAVAILABLE_LIMITS,
     ECONOMIC_UNAVAILABLE_NO_SOC,
@@ -2449,6 +2474,7 @@ ECONOMIC_UNAVAILABLE_REASONS: Final = (
     ECONOMIC_UNAVAILABLE_NO_RESERVE,
     ECONOMIC_UNAVAILABLE_HORIZON_EMPTY,
     ECONOMIC_UNAVAILABLE_TERMINAL_UNREACHABLE,
+    ECONOMIC_UNAVAILABLE_DP_REMOVED,
 )
 
 #: Why the action the optimiser wants cannot be carried out.
@@ -2877,6 +2903,7 @@ SENSOR_NG_NET_RETURN_MONTH: Final = "ng_net_return_month"
 SENSOR_NG_START_ADVICE_TIME: Final = "ng_start_advice_time"
 SENSOR_NG_THROUGHPUT_TODAY: Final = "ng_throughput_today"
 SENSOR_NG_EQUIVALENT_CYCLES_TODAY: Final = "ng_equivalent_cycles_today"
+SENSOR_NG_TARIFFS_UPDATED: Final = "ng_tariffs_updated"
 
 #: The four values of the insight ``Action``. Its own tuple on purpose:
 #: ``ECONOMIC_ACTION_OPTIONS`` has a larger vocabulary and stays untouched.
@@ -2896,6 +2923,7 @@ NG_FALLBACK_REASON_OPTIONS: Final = (
     "steering_own",
     "no_solver",
     "runner_error",
+    "blocked_unconfirmed_tariffs",
     "unknown_fallback",
 )
 
@@ -5780,6 +5808,9 @@ CONF_EMERGENCY_TARGET_WINTER: Final = "emergency_target_winter"
 CONF_EMERGENCY_TARGET_ELEVATED: Final = "emergency_target_elevated"
 CONF_EMERGENCY_TARGET_STORM: Final = "emergency_target_storm"
 CONF_EMERGENCY_TARGET_ANNOUNCED: Final = "emergency_target_announced"
+#: How long the last reliable reserve floors are re-applied when the reserve
+#: calculation fails (hours); after that a flat normal-target floor is used.
+EMERGENCY_LAST_GOOD_TTL_HOURS: Final = 6.0
 DEFAULT_EMERGENCY_TARGET_NORMAL: Final = 0.30
 DEFAULT_EMERGENCY_TARGET_WINTER: Final = 0.40
 DEFAULT_EMERGENCY_TARGET_ELEVATED: Final = 0.60

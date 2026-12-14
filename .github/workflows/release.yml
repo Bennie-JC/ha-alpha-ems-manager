@@ -43,6 +43,7 @@ jobs:
         run: |
           import json
           import os
+          import re
           import subprocess
           import sys
           import urllib.error
@@ -90,9 +91,15 @@ jobs:
           if not notes.is_file():
               fail("release notes file %s is missing" % notes)
           try:
-              notes.read_text(encoding="utf-8")
+              notes_text = notes.read_text(encoding="utf-8")
           except UnicodeDecodeError:
               fail("release notes file %s is not valid UTF-8" % notes)
+          # Release gates 7-10 (docs/ems-ng/RELEASE_READINESS.md): each needs a
+          # line "Gate N: pass" or "Gate N: evidence <reference>" in the notes.
+          for gate in range(7, 11):
+              pattern = r"^\s*(?:[-*]\s+)?Gate %d: (?:pass\b|evidence\s+\S)" % gate
+              if not re.search(pattern, notes_text, re.M):
+                  fail("release notes %s lack a pass line for gate %d" % (notes, gate))
 
           request = urllib.request.Request(
               "https://api.github.com/repos/" + repo,

@@ -123,3 +123,97 @@ def test_the_selector_never_recomputes_the_assessment():
 
     src = inspect.getsource(LiveSelector)
     assert "assess_tariffs" not in src
+
+
+# --- reserve recovery under the block -------------------------------------
+
+RECOVERY_PLAN = _outcome([_step(0, 0.5)])  # starts at 4.5 kWh, buys 0.5 kWh
+
+
+def _recover(floor, plan=RECOVERY_PLAN, tariffs=UNCONFIRMED, **kw):
+    return _run(plan, tariffs, reserve_floor_kwh=floor, **kw)
+
+
+def test_blocked_with_a_real_shortfall_publishes_only_the_recovery_target():
+    selector, out = _recover(floor=5.0)
+    assert len(out) == 1
+    target = out[0]
+    assert target["purchase_class"] == "reserve_recovery"
+    assert target["battery_target_kwh"] <= 0.5 + 1e-9
+    assert selector.blocked_reason == REASON
+    assert selector.blocked_missing == UNCONFIRMED.reasons
+    assert selector.source == "lp" and not selector.own_mode_active
+
+
+def test_blocked_recovery_is_trimmed_to_the_shortfall():
+    plan = _outcome([_step(0, 0.5), _step(1, 0.5)])  # buys 1.0, shortfall 0.5
+    selector, out = _recover(floor=5.0, plan=plan)
+    if out:  # classifier may call an oversize buy financial: then nothing
+        assert out[0]["battery_target_kwh"] <= 0.5 + 1e-9
+    assert selector.blocked_reason == REASON
+
+
+@pytest.mark.parametrize("floor", [0.0, 4.5, 3.0])
+def test_blocked_at_or_above_the_floor_publishes_nothing(floor):
+    selector, out = _recover(floor=floor)
+    assert out == ()
+    assert selector.blocked_reason == REASON
+    assert selector.own_mode_active and selector.reason == REASON
+
+
+def test_blocked_with_no_assessment_still_allows_recovery_only():
+    selector, out = _recover(floor=5.0, tariffs=None)
+    assert len(out) == 1 and out[0]["purchase_class"] == "reserve_recovery"
+    assert selector.blocked_reason == REASON and selector.blocked_missing == ()
+
+
+def test_blocked_recovery_needs_allow_grid_charging():
+    selector, out = _recover(floor=5.0, allow_grid_charging=False)
+    assert out == ()
+    assert selector.blocked_reason == REASON and selector.own_mode_active
+
+
+def test_blocked_financial_target_never_passes_whatever_it_claims(monkeypatch):
+    # A big buy with a small shortfall is financial. Make the target look like
+    # recovery through purpose and compelled_kwh: it must still be dropped.
+    real = ems_runner.lp_target_classified
+
+    def disguised(*a, **kw):
+        target, cls = real(*a, **kw)
+        if target is not None:
+            target.update(purpose="reserve_recovery", compelled_kwh=9.0)
+        return target, cls
+
+    monkeypatch.setattr(ems_runner, "lp_target_classified", disguised)
+    plan = _outcome([_step(0, 0.5), _step(1, 0.5), _step(2, 0.5)])
+    selector, out = _recover(floor=4.6, plan=plan)
+    assert out == () and selector.blocked_reason == REASON
+    selector, out = _recover(floor=0.0)
+    assert out == ()
+
+
+def test_blocked_never_publishes_export_targets(monkeypatch):
+    def boom(*a, **kw):  # pragma: no cover - must not run
+        raise AssertionError("export built under the block")
+
+    monkeypatch.setattr(ems_runner, "lp_export_target", boom)
+    plan = _outcome([_step(0, 0.5), _export_step(1, 1.0, 0.8)])
+    selector, out = _recover(floor=5.0, plan=plan)
+    assert all(t["intent"] != "net_export" for t in out)
+    selector, out = _run(EXPORTING, UNCONFIRMED, reserve_floor_kwh=5.0)
+    assert out == () and selector.blocked_reason == REASON
+
+
+def test_blocked_recovery_still_honours_the_stale_input_check(monkeypatch):
+    guard = SimpleNamespace()
+    selector = LiveSelector()
+    monkeypatch.setattr(ems_runner, "stale_input_reason", lambda g, n: "stale")
+    out = selector.select(
+        STEERING_EMS_LP,
+        RECOVERY_PLAN,
+        NOW,
+        reserve_floor_kwh=5.0,
+        tariffs=UNCONFIRMED,
+        guard=guard,
+    )
+    assert out == () and selector.reason == "stale"

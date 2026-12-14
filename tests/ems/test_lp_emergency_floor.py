@@ -7,11 +7,15 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from custom_components.alpha_ems_manager.const import CONF_EMERGENCY_RESERVE_ENABLED
 from custom_components.alpha_ems_manager.ems.assets.battery import (
     BatterySpec,
     EfficiencyBand,
 )
 from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+from custom_components.alpha_ems_manager.ems.emergency_reserve.runtime import (
+    physical_floor_percent,
+)
 from custom_components.alpha_ems_manager.ems.optimizer import Problem, build_and_solve
 
 CAP = 10.0
@@ -121,3 +125,38 @@ def test_pv_only_flagged_pre_window_step_caps_reach_to_pv() -> None:
     assert np.all(sol.soc_kwh >= np.asarray(sol.emergency_floor_kwh) - 1e-6)
     free = build_and_solve(replace(p, pv_only_charge=None))
     assert free.emergency_floor_kwh[1] > sol.emergency_floor_kwh[1]
+
+
+def _protected_problem(floors) -> Problem:
+    # Reserve on, user minimum 20 %: the protection floor comes from the real
+    # runtime helper (it was 0 on beta.62) and must hold whatever the floors are.
+    percent = physical_floor_percent(20.0, {CONF_EMERGENCY_RESERVE_ENABLED: True})
+    assert percent == pytest.approx(20.0)
+    return _problem(
+        emergency_floor_frac=floors,
+        # Heavy late load: the LP drains the battery down to its floor.
+        load_kwh=[0.0, 0.0, 0.0, 3.0, 3.0, 3.0],
+        battery=BatterySpec(
+            capacity_kwh=CAP,
+            min_soc_frac=percent / 100.0,
+            max_soc_frac=0.9,
+            bands=(EfficiencyBand(5.0, 0.95, 0.95),),
+        ),
+    )
+
+
+@pytest.mark.parametrize("floors", [None, (0.0,) * 6], ids=["none", "all-zero"])
+def test_protection_floor_holds_without_reserve_floors(floors) -> None:
+    sol = build_and_solve(_protected_problem(floors))
+    assert sol.status == "Optimal"
+    assert np.all(sol.soc_kwh >= 0.2 * CAP - 1e-6)
+    assert sol.soc_kwh.min() == pytest.approx(0.2 * CAP, abs=1e-6)  # floor binds
+    assert sol.physical_floor_kwh == pytest.approx(0.2 * CAP)
+
+
+@pytest.mark.parametrize("floors", [(), (0.0,) * 3, (0.0,)], ids=["empty", "3", "1"])
+def test_short_floor_tuples_are_rejected_not_planned_below_the_floor(floors) -> None:
+    # A tuple shorter than the horizon never produces a plan (the caller falls
+    # back); it cannot silently drop the protection floor.
+    with pytest.raises(ValueError, match="emergency_floor_frac"):
+        build_and_solve(_protected_problem(floors))

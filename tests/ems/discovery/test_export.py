@@ -10,6 +10,7 @@ from custom_components.alpha_ems_manager.ems.discovery import (
     BatteryInfo,
     Confidence,
     GridMeterInfo,
+    HouseLoadInfo,
     InstallationProfile,
     RegistrySnapshot,
     Source,
@@ -104,3 +105,36 @@ def test_empty_profile():
     out = redacted_profile(InstallationProfile())
     assert out["pending_confirmations"] == []
     assert all(n == 0 for n in out["counts"].values())
+
+
+def test_export_energy_entity_is_redacted():
+    entity = "sensor.secret_meter_energy_export"
+    src = Source("entity", entity)
+    profile = InstallationProfile(
+        grid_meter=GridMeterInfo(
+            ref="dev_secret",
+            export_energy_entity=discovered(entity, Confidence.LIKELY, src),
+        )
+    )
+    out = redacted_profile(profile)
+    text = json.dumps(out)
+    assert "secret" not in text
+    field = out["sections"]["grid_meter"][0]["export_energy_entity"]
+    assert field["has_value"] is True
+    assert field["value"].startswith("entity_")
+
+
+def test_daily_energy_entity_is_redacted():
+    entity = "sensor.secret_house_energy_today"
+    profile = InstallationProfile(
+        house_load=HouseLoadInfo(
+            daily_energy_entity=discovered(
+                entity, Confidence.LIKELY, Source("entity", entity)
+            )
+        )
+    )
+    out = redacted_profile(profile)
+    assert "secret" not in json.dumps(out)
+    field = out["sections"]["house_load"][0]["daily_energy_entity"]
+    assert field["has_value"] is True
+    assert field["value"].startswith("entity_")

@@ -1,6 +1,7 @@
 """Import and export are mutually exclusive where import < export (else unbounded)."""
 
 import numpy as np
+import pytest
 from twin.battery import BatteryParams
 from twin.strategies.lp import solve_schedule
 from twin.tariff import TariffParams
@@ -67,3 +68,25 @@ def test_unchanged_when_import_not_below_export():
     c, d, info = solve([0.30, 0.20, 0.30, 0.30], [0.02, 0.10, 0.02, 0.02])
     assert info["status"] == "Optimal"
     assert not np.any((c > 1e-6) & (d > 1e-6))
+
+
+def test_netting_room_raises_the_first_year_cap():
+    """``netting_room_kwh`` lets exports net before any import in the solve."""
+    n = 4
+    args = (
+        np.zeros(n),  # no load
+        np.full(n, 2.0),  # PV exports, nothing is ever imported
+        np.full(n, 0.30),
+        np.full(n, 0.10),
+        np.full(n, 2025),
+        BATTERY.initial_soc_kwh,
+        BATTERY,
+        TariffParams.scenario("2026"),
+    )
+    _, _, without = solve_schedule(*args)
+    _, _, with_room = solve_schedule(*args, netting_room_kwh=0.5)
+    assert without["status"] == with_room["status"] == "Optimal"
+    # 0.5 kWh of exports now net at import price minus export price (0.20 EUR/kWh).
+    assert without["objective"] - with_room["objective"] == pytest.approx(
+        0.5 * 0.20, abs=1e-6
+    )

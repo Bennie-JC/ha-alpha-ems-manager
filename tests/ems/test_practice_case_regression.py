@@ -28,7 +28,12 @@ from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
 )
 from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
-from tests.test_ems_shadow_runner import CONFIG_FIELDS, _coordinator, _view
+from tests.test_ems_shadow_runner import (  # noqa: F401
+    CONFIG_FIELDS,
+    _coordinator,
+    _view,
+    no_registry_cache,
+)
 from tests.test_ems_shadow_runner import NOW as RUNNER_NOW
 
 pytest.importorskip("highspy")
@@ -74,7 +79,9 @@ def _snap(**kw) -> b.BridgeSnapshot:
         "prices_start": T0,
         "load_forecast": _fc(400, 0.25),
         "pv_forecast": _fc(400, 0.0),
-        "tariff": TariffRules(energy_tax=0.1, purchase_margin=0.02, vat=0.2),
+        "tariff": TariffRules(
+            energy_tax=0.1, purchase_margin=0.02, export_adjustment=0.0182, vat=0.2
+        ),
     }
     base.update(kw)
     return b.BridgeSnapshot(**base)
@@ -173,6 +180,7 @@ def _plan_via_async_run(coord):
     return outcome
 
 
+@pytest.mark.usefixtures("no_registry_cache")
 def test_runner_blocks_unset_tariffs_through_async_run():
     coord = _runner_coordinator()
     outcome = _plan_via_async_run(coord)  # real assessment, nothing faked
@@ -190,7 +198,7 @@ def test_runner_blocks_unset_tariffs_through_async_run():
     assert selector.blocked_reason == REASON
 
 
-@pytest.mark.usefixtures("confirmed_tariffs")
+@pytest.mark.usefixtures("confirmed_tariffs", "no_registry_cache")
 def test_runner_confirmed_tariffs_wait_for_the_cheap_window():
     coord = _runner_coordinator()
     outcome = _plan_via_async_run(coord)

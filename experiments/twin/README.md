@@ -138,9 +138,12 @@ price, so tariff markups, energy tax and VAT still apply on top.
 * export = spot + export markup 0.0182, no energy tax, no VAT, not clipped (can be negative).
   `import_markup` and `export_markup` are separate parameters; `export_apply_markup` /
   `export_apply_vat` switch them on or off.
-* **2027 scenario** (main): no net metering. **2026 scenario**: net metering — per calendar
-  year the exported kWh are netted proportionally up to the imported kWh and valued at the
-  import price instead of the export price (`f = min(1, imp/exp)`, credit = `f·Σ exp_t (p_imp_t − p_exp_t)`).
+* **2027 scenario** (main): no net metering. **2026 scenario**: net metering, settled
+  chronologically per quarter like the product (`split_export`): an exported kWh is valued at
+  the import price instead of the export price while it fits in the year-to-date headroom
+  `max(0, ytd_import − ytd_export)` before that quarter; counters reset per calendar year.
+  `ytd_netting_room_kwh` sets the headroom a frame that starts mid-year carries into its first
+  year (default 0); it is the same for every strategy.
 * Fixed supplier costs and the annual tax reduction are per-day constants (default 0) added
   equally to every strategy, so they never change the ranking.
 
@@ -188,9 +191,11 @@ netting credit in 2026) subject to the energy balance, the SoC window and a term
   and the bands LP objective, minus the 1e-7 tie-break terms over all charge/discharge/curtail columns, is
   no better than that of `top`. A `top` run has no such comparison and is always `near-upper-bound`.
 * **2026 net-metering caveat**: the LP/MPC model netting per exported kWh (`nm_t ≤ exp_t`,
-  `Σ nm ≤ Σ imp` per year) and so choose the most valuable exports to net, while the simulator
-  nets proportionally. The optimisers' 2026 results are therefore **overestimated** (also because
-  grid-charged energy can be exported and netted); the LP is deliberately not made proportional.
+  `Σ nm ≤ Σ imp + room` per year, `room` = `ytd_netting_room_kwh` for the first year of a solve
+  from the frame's start) and so choose the most valuable exports to net, ignoring the order of
+  imports and exports, while the simulator settles chronologically per quarter. The optimisers'
+  2026 results are therefore **overestimated** (also because grid-charged energy can be exported
+  and netted); the yearly cap is a deliberate simplification.
 
 ## HA data formats and mapping
 
@@ -518,3 +523,26 @@ read-only snapshot folder (`states.json`, `history.json`, `statistics.json` and 
 roles to entities; see the module docstring) and writes `outage_summary.json`: monthly aggregates of mode hours,
 the sha256 of each input, thin groups hidden. `--out` must lie outside any git work tree and the data folder;
 `--data` defaults to `TWIN_PRIVATE_DATA`. The synthetic fixture is `tests/fixtures/outage_snapshot/`.
+
+## Audit of EMS decisions on a private snapshot (`twin.audit_private_run`)
+
+```
+python -m twin.audit_private_run --data /data --out /out --terms /terms.json
+```
+
+`--data` is a read-only snapshot directory (schema in `twin/audit_loader.py`), `--terms` the supplier terms JSON
+(see `terms.example.json`), both outside the repo. `--out` is refused before anything is read or written when it is
+inside a git work tree or inside `--data`. Without `--terms` only `audit_load_summary.json` (counts and aggregates,
+checked by `check_output`) is written.
+
+With `--terms` the tool also writes a daily report, `report.json` and `report.md`: per day the actual cost, the
+hindsight optimum and the self-consumption baseline with the result against each, the costly quarters (regret above
+`COSTLY_REGRET_EUR`) each in one class, the totals per class and the forecast uncertainty per track (PV, load, price,
+EV). The class rules are ordered and documented in `twin/audit_classify.py`; the thresholds are named constants. Optional
+diagnostics columns carry the forecasts (`pv_forecast_kwh`, `load_forecast_kwh`, `ev_forecast_kwh`, `ev_kwh`,
+`price_forecast_eur_kwh`); a missing forecast never produces an error class. Prices: the annual netting cap in 2026,
+per quarter from 1 January 2027, as in the price step.
+
+The report holds per-quarter values by design, so it is private data: `check_output` is not used on it. Its only
+protection is the destination guard (`refuse_out`) in `write_report`, which is tested to write nothing on refusal.
+Never copy the report into the repo.

@@ -1,4 +1,4 @@
-"""The twelve insight sensors of the EMS next generation, named once.
+"""The insight sensors of the EMS next generation, named once.
 
 Tests that pin the integration's whole entity set use this so a count and the
 ids behind it cannot drift apart.
@@ -20,6 +20,7 @@ INSIGHT_ENTITIES = frozenset(
         "sensor.alpha_ems_net_return_this_month",
         "sensor.alpha_ems_start_advice",
         "sensor.alpha_ems_equivalent_cycles_today",
+        "sensor.alpha_ems_tariffs_updated",
     }
 )
 # 19 -> 20 with the minimum-SoC forecast (#529), 20 -> 21 with the LP plan series
@@ -36,4 +37,7 @@ INSIGHT_ENTITIES = frozenset(
 # sensors (#1019), 41 -> 40 with the COP trend sensor (airco planning only, #1179).
 # 40 -> 41 with the measured load so far sensor (#1176), 41 -> 42 with the
 # steering status sensor (#1119).
+# 42 -> 44 with the two plan-independent base load sensors (#1364).
+# 44 -> 42 with the retired learning days and forecast error yesterday sensors
+# (#1502).
 LEGACY_ENTITY_COUNT = 42

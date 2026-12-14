@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -53,6 +54,7 @@ def _coord(state: str | None, *, auto: bool = True, gate: bool = True):
         data={"outage": {"state": state}} if state else {},
         ems_shadow=ShadowRunner(),
         ems_live=LiveSelector(),
+        config=SimpleNamespace(),
     )
 
 
@@ -122,11 +124,12 @@ async def test_async_run_writes_only_when_not_suspended(state, writes) -> None:
     )
     coord = _coord(state)
     coord.hass = SimpleNamespace(async_add_executor_job=AsyncMock(return_value=outcome))
-    snapshot = SimpleNamespace(price_low_confidence=())
+    snapshot = SimpleNamespace(price_low_confidence=(), year_totals=None)
     built = SimpleNamespace(reason=ems_runner.OK, inputs=SimpleNamespace(problem=None))
     base = "custom_components.alpha_ems_manager.ems_runtime."
     with (
         patch.object(ems_runner, "snapshot_from_refresh", return_value=snapshot),
+        patch.object(ems_runner, "recovery_status", return_value=None),
         patch.object(ems_runner, "input_guard", return_value=None),
         patch.object(ems_runner, "build_problem_inputs", return_value=built),
         patch.object(ShadowRunner, "_with_ev", lambda self, c, n, i: i),
@@ -137,7 +140,9 @@ async def test_async_run_writes_only_when_not_suspended(state, writes) -> None:
         patch(base + "registry_notice.async_prime_registry", new=AsyncMock()),
         patch(base + "registry_notice.sync_registry_issue"),
     ):
-        await runner.async_run(coord, None, None)
+        await runner.async_run(
+            coord, datetime(2026, 12, 14, 12, tzinfo=UTC), SimpleNamespace(tz=UTC)
+        )
     # The outage blocks the EV, so its (off) intent is still written to stop a
     # running charge; boiler and airco stay silent while suspended.
     ev_writes = 1

@@ -14,7 +14,13 @@ def test_block_keys_and_auto_source():
     block = _tariff_rules_block(
         SimpleNamespace(tariff_rules_from=""), date(2026, 12, 1)
     )
-    assert set(block) == {"rules_from", "rules_from_source", "fields", "confirmed"}
+    assert set(block) == {
+        "rules_from",
+        "rules_from_source",
+        "fields",
+        "fields_at_rules_from",
+        "confirmed",
+    }
     assert block["rules_from_source"] == "auto"
     assert block["rules_from"] == "2027-01-01"
 
@@ -59,7 +65,7 @@ def test_missing_value_is_missing_and_not_confirmed(monkeypatch):
     )
     real = from_options.config_rule_statuses
     monkeypatch.setattr(
-        diagnostics, "config_rule_statuses", lambda c, d: real(c, d, rules)
+        diagnostics, "config_rule_statuses", lambda c, d, _r=None: real(c, d, rules)
     )
     block = _tariff_rules_block(
         SimpleNamespace(tariff_rules_from=""), date(2026, 12, 1)
@@ -67,3 +73,21 @@ def test_missing_value_is_missing_and_not_confirmed(monkeypatch):
     field = _by_name(block)["energy_tax_eur_kwh"]
     assert (field["status"], field["value"]) == ("missing", None)
     assert block["confirmed"] is False
+
+
+def test_future_rules_from_adds_values_at_that_date():
+    cfg = SimpleNamespace(tariff_rules_from="2027-01-01")
+    block = _tariff_rules_block(cfg, date(2026, 12, 1))
+    today = _by_name(block)["energy_tax_eur_kwh"]
+    future = {f["name"]: f for f in block["fields_at_rules_from"]}
+    at_2027 = future["energy_tax_eur_kwh"]
+    assert at_2027["status"] == "announced"
+    assert at_2027["value"] != today["value"]
+    expected = _by_name(_tariff_rules_block(cfg, date(2027, 1, 1)))
+    assert expected["energy_tax_eur_kwh"]["value"] == at_2027["value"]
+
+
+def test_past_or_current_rules_from_has_no_future_fields():
+    cfg = SimpleNamespace(tariff_rules_from="2027-01-01")
+    assert _tariff_rules_block(cfg, date(2027, 1, 1))["fields_at_rules_from"] is None
+    assert _tariff_rules_block(cfg, date(2027, 3, 1))["fields_at_rules_from"] is None

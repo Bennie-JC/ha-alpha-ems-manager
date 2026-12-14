@@ -92,7 +92,7 @@ async def test_no_warning_while_every_source_reads(
     assert coordinator.balance.unavailable_source_counts == {}
 
 
-async def test_learning_days_does_not_publish_a_permanently_zero_coverage(
+async def test_the_learning_summary_does_not_publish_a_permanently_zero_coverage(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     """Attributes are captured when the coordinator writes state.
@@ -106,9 +106,7 @@ async def test_learning_days_does_not_publish_a_permanently_zero_coverage(
         async_get_config_entry_diagnostics,
     )
 
-    state = hass.states.get("sensor.alpha_ems_learning_days")
-    assert state is not None
-    assert "open_quarter_coverage" not in state.attributes
+    assert hass.states.get("sensor.alpha_ems_learning_days") is None
 
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert "open_quarter_coverage" in payload["learning"]

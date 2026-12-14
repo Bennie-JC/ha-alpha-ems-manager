@@ -13,6 +13,7 @@ the summary a support conversation actually needs is included.
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -26,10 +27,7 @@ from .const import (
     BATTERY_MAX_SOC_PERCENT,
     CONFIG_ENTRY_VERSION,
     ECONOMIC_MODEL_VERSION,
-    ECONOMIC_UNAVAILABLE_HORIZON_EMPTY,
-    ECONOMIC_UNAVAILABLE_NO_PRICES,
-    ECONOMIC_UNAVAILABLE_NO_RESERVE,
-    ECONOMIC_UNAVAILABLE_NO_SOC,
+    ECONOMIC_UNAVAILABLE_DP_REMOVED,
     FORECAST_MATCHER_VERSION,
     FORECAST_MAX_SNAPSHOTS_PER_TARGET,
     FORECAST_METRIC_WINDOWS,
@@ -75,8 +73,13 @@ from .ems.tariffs.rule_status import OVERRIDE
 from .ems.tariffs.rules import CONFIRMED
 from .ems_bridge import entry_options, resolve_coordinator_efficiency
 from .ems_price_service import RefreshStatus
+from .ems_runner import airco_planning_state, boiler_planning_state
 from .ems_runtime.health_collect import summarize
-from .ems_runtime.registry_notice import async_load_registry, registry_health
+from .ems_runtime.registry_notice import (
+    async_load_registry,
+    effective_rules,
+    registry_health,
+)
 from .forecast import REASON_NOT_BUILT, DayForecast
 from .forecast_history import (
     LIFECYCLE_PENDING,
@@ -110,13 +113,26 @@ from .weather_select import learned_sigma_table
 def _tariff_rules_block(config: Any, today: date) -> dict[str, Any]:
     """Tariff rules only: the date and the per-field status, no installation data."""
     opts = options_from_config(config)
-    fields = config_rule_statuses(config, today)
+    rules = effective_rules()
+    fields = config_rule_statuses(config, today, rules)
+    # The same fields evaluated at a future rules_from; None when that date is
+    # unset or not later than today (then ``fields`` already shows the truth).
+    future = (
+        config_rule_statuses(config, opts.rules_from, rules)
+        if opts.rules_from and opts.rules_from > today
+        else None
+    )
     return {
         "rules_from": opts.rules_from.isoformat() if opts.rules_from else None,
         "rules_from_source": opts.rules_from_source,
         "fields": [
             {"name": f.name, "status": f.status, "value": f.value} for f in fields
         ],
+        "fields_at_rules_from": (
+            [{"name": f.name, "status": f.status, "value": f.value} for f in future]
+            if future is not None
+            else None
+        ),
         "confirmed": all(f.status in (CONFIRMED, OVERRIDE) for f in fields),
     }
 
@@ -663,11 +679,26 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         ),
         curtail=get("curtailment"),
         weather_quality=get("weather_quality"),
+        trading_gain=get("trading_gain"),
     )
     block["weekly_ledger"] = _weekly_ledger(coordinator)
+    block["year_totals"] = _year_totals(coordinator)
     block |= last_campaign_trade_fields(coordinator)
     block["reconciliation"] = reconciliation_as_dict(get("reconciliation"))
     return block
+
+
+def _year_totals(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
+    """Return the last year-to-date grid totals with source and flag, or ``None``."""
+    totals = getattr(getattr(coordinator, "ems_shadow", None), "year_totals", None)
+    if totals is None:
+        return None
+    return {
+        "source": totals.source,
+        "partial_year": totals.partial_year,
+        "import_kwh": totals.import_kwh,
+        "export_kwh": totals.export_kwh,
+    }
 
 
 def _weekly_ledger(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
@@ -689,21 +720,10 @@ def _economic_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any
     """
     return {
         "available": False,
-        "unavailable_reason": _economic_absence(coordinator, coordinator.battery_plan),
+        "unavailable_reason": ECONOMIC_UNAVAILABLE_DP_REMOVED,
         "model_version": ECONOMIC_MODEL_VERSION,
         "decides_nothing": ECONOMIC_DECIDES_NOTHING,
     }
-
-
-def _economic_absence(coordinator: AlphaEmsCoordinator, plan: Any) -> str:
-    """Return why no economic plan exists, as precisely as can be established."""
-    if plan is None or plan.state is None:
-        return ECONOMIC_UNAVAILABLE_NO_SOC
-    if plan.reserve_projection is None or not plan.reserve_projection.available:
-        return ECONOMIC_UNAVAILABLE_NO_RESERVE
-    if not coordinator.price_forecasts:
-        return ECONOMIC_UNAVAILABLE_NO_PRICES
-    return ECONOMIC_UNAVAILABLE_HORIZON_EMPTY
 
 
 def _pv_remaining(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -857,7 +877,8 @@ def _battery_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any]
             ),
             "hardware_configured": configured,
             "controls_nothing": (
-                "Phase 3 is observation only and issues no command to the battery"
+                "this plan is informational; execution is decided by the LP path and "
+                "reserve_guard (which can hold), see the ems_shadow diagnostics section"
             ),
         }
 
@@ -898,6 +919,12 @@ def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
     effective = resolution.value_pct if isinstance(configured, (int, float)) else None
     report: dict[str, Any] = dict(
         efficiency_consistency(configured, learned, effective)
+    )
+    raw = getattr(getattr(coordinator, "learned_battery", None), "round_trip_raw", None)
+    report["learned_raw"] = (
+        round(raw * 100.0, 2)
+        if isinstance(raw, (int, float)) and math.isfinite(raw)
+        else None
     )
     report["resolved"] = {
         "value": None if effective is None else round(effective, 2),
@@ -1002,6 +1029,13 @@ def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "devices": devices,
         "resolved": resolved,
         "share_sum": round(min(1.0, sum(shares)), 4),
+        # Why a device is or is not planned: ``no_temperature_signal`` means
+        # planning is on but no real tank reading exists; airco states are
+        # off, no_outdoor_signal, no_indoor_signal and active.
+        "planning_state": {
+            "boiler": boiler_planning_state(coordinator, entry_options(coordinator)),
+            "airco": airco_planning_state(coordinator, entry_options(coordinator)),
+        },
     }
 
 
@@ -1824,8 +1858,20 @@ async def async_get_config_entry_diagnostics(
         },
     }
     # No postcode, key, coordinates or entity ids: levels, numbers, source health.
+    battery_plan = (coordinator.data or {}).get("battery_plan")
+    plan_reserve = getattr(battery_plan, "reserve", None)
     report["emergency_reserve"] = emergency_reserve_diagnostics(
-        getattr(coordinator, "emergency_reserve", None), dt_util.utcnow()
+        getattr(coordinator, "emergency_reserve", None),
+        dt_util.utcnow(),
+        reserve_source=getattr(
+            getattr(getattr(coordinator, "ems_shadow", None), "_emergency", None),
+            "reserve_source",
+            None,
+        ),
+        protection_floor_percent=getattr(
+            plan_reserve, "configured_min_soc_percent", None
+        ),
+        write_floor_percent=getattr(plan_reserve, "write_floor_percent", None),
     )
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)

@@ -35,7 +35,7 @@ pytestmark = pytest.mark.usefixtures("setup_integration")
 CONTRACT: dict[str, dict[str, object]] = {
     "sensor.alpha_ems_expected_house_load_today": {
         "unique_id_suffix": "expected_house_load_today",
-        "name": "Alpha EMS Expected House Load Today",
+        "name": "Alpha EMS Expected House Load Today (incl. EV)",
         "unit": "kWh",
         "device_class": "energy",
         "state_class": None,
@@ -43,27 +43,11 @@ CONTRACT: dict[str, dict[str, object]] = {
     },
     "sensor.alpha_ems_expected_house_load_tomorrow": {
         "unique_id_suffix": "expected_house_load_tomorrow",
-        "name": "Alpha EMS Expected House Load Tomorrow",
+        "name": "Alpha EMS Expected House Load Tomorrow (incl. EV)",
         "unit": "kWh",
         "device_class": "energy",
         "state_class": None,
         "icon": "mdi:home-clock",
-    },
-    "sensor.alpha_ems_learning_days": {
-        "unique_id_suffix": "learning_days",
-        "name": "Alpha EMS Learning Days",
-        "unit": None,
-        "device_class": None,
-        "state_class": "measurement",
-        "icon": "mdi:calendar-check",
-    },
-    "sensor.alpha_ems_forecast_error_yesterday": {
-        "unique_id_suffix": "forecast_error_yesterday",
-        "name": "Alpha EMS Forecast Error Yesterday",
-        "unit": "kWh",
-        "device_class": None,
-        "state_class": "measurement",
-        "icon": "mdi:delta",
     },
     # Phase 3. The recommendation is an enum, so it carries a device class and
     # deliberately no state class; the other two are measurements of a plan.
@@ -368,7 +352,11 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
         + len(TREND_ENTITIES)
         + len(EXPECTATION_ENTITIES)
     )
-    assert len(created) == 56
+    # 56 -> 58 with the two plan-independent base load sensors (#1364).
+    # 58 -> 59 with the tariffs updated sensor (#1540).
+    # 59 -> 57 with the retired learning days and forecast error yesterday
+    # sensors (#1502).
+    assert len(created) == 57
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
@@ -397,10 +385,6 @@ TREND_ENTITIES = {
 PHASE_ONE_ENTITIES = {
     "sensor.alpha_ems_expected_house_load_today",
     "sensor.alpha_ems_expected_house_load_tomorrow",
-    "sensor.alpha_ems_learning_days",
-}
-PHASE_TWO_ENTITIES = {
-    "sensor.alpha_ems_forecast_error_yesterday",
 }
 PHASE_THREE_ENTITIES = {
     "sensor.alpha_ems_planned_battery_power",
@@ -483,24 +467,6 @@ PHASE_EIGHT_ENTITIES = {
 }
 
 
-def test_phase_two_added_exactly_two_entities(hass: HomeAssistant) -> None:
-    """The evidence layer is worth two rows on a dashboard, and no more.
-
-    Everything else it records -- the snapshot inventory, per-horizon and
-    per-slot error breakdowns, modelled-versus-filled performance, storage
-    health, lifecycle counts -- is diagnostics-only by design.
-    """
-    assert (
-        set(CONTRACT)
-        - PHASE_ONE_ENTITIES
-        - PHASE_THREE_ENTITIES
-        - PHASE_FOUR_ENTITIES
-        - PHASE_SEVEN_ENTITIES
-        - PHASE_EIGHT_ENTITIES
-        == PHASE_TWO_ENTITIES
-    )
-
-
 def test_phase_three_added_exactly_three_entities(hass: HomeAssistant) -> None:
     """The decision layer is worth three rows, and no more.
 
@@ -513,7 +479,6 @@ def test_phase_three_added_exactly_three_entities(hass: HomeAssistant) -> None:
     assert (
         set(CONTRACT)
         - PHASE_ONE_ENTITIES
-        - PHASE_TWO_ENTITIES
         - PHASE_FOUR_ENTITIES
         - PHASE_SEVEN_ENTITIES
         - PHASE_EIGHT_ENTITIES
@@ -536,7 +501,6 @@ def test_phase_four_added_exactly_one_sensor_and_one_select(
     assert (
         set(CONTRACT)
         - PHASE_ONE_ENTITIES
-        - PHASE_TWO_ENTITIES
         - PHASE_THREE_ENTITIES
         - PHASE_SEVEN_ENTITIES
         - PHASE_EIGHT_ENTITIES
@@ -565,8 +529,6 @@ def test_the_earlier_phase_entities_are_untouched_by_phase_four(
     existing = {
         "sensor.alpha_ems_expected_house_load_today": ("kWh", "energy", None),
         "sensor.alpha_ems_expected_house_load_tomorrow": ("kWh", "energy", None),
-        "sensor.alpha_ems_learning_days": (None, None, "measurement"),
-        "sensor.alpha_ems_forecast_error_yesterday": ("kWh", None, "measurement"),
         "sensor.alpha_ems_battery_owner": (None, "enum", None),
         "sensor.alpha_ems_campaign_starts_today": (None, None, None),
         "sensor.alpha_ems_ev_charge_plan": (None, "timestamp", None),
@@ -602,8 +564,6 @@ def test_the_phase_one_and_two_entities_are_untouched_by_phase_three(
     existing = {
         "sensor.alpha_ems_expected_house_load_today": ("kWh", "energy", None),
         "sensor.alpha_ems_expected_house_load_tomorrow": ("kWh", "energy", None),
-        "sensor.alpha_ems_learning_days": (None, None, "measurement"),
-        "sensor.alpha_ems_forecast_error_yesterday": ("kWh", None, "measurement"),
     }
     registry = er.async_get(hass)
     for entity_id, (unit, device_class, state_class) in existing.items():
@@ -614,34 +574,6 @@ def test_the_phase_one_and_two_entities_are_untouched_by_phase_three(
         state = hass.states.get(entity_id)
         assert state is not None, entity_id
         assert state.attributes.get("state_class") == state_class, entity_id
-
-
-def test_the_forecast_error_sensors_are_measurements_not_predictions(
-    hass: HomeAssistant,
-) -> None:
-    """They record what already happened, so statistics are legitimate here."""
-    for entity_id in ("sensor.alpha_ems_forecast_error_yesterday",):
-        state = hass.states.get(entity_id)
-        assert state is not None
-        assert state.attributes.get("state_class") == "measurement"
-        # Never an energy device class: the yesterday figure is a signed
-        # difference, and the Energy dashboard must not be offered it.
-        assert state.attributes.get("device_class") is None
-
-
-def test_an_unresolved_forecast_error_reads_unknown_rather_than_zero(
-    hass: HomeAssistant,
-) -> None:
-    """A fresh installation has nothing to compare, and must say so.
-
-    Zero is the value of a perfect forecast. Publishing it where no forecast has
-    yet been scored would be the "learned nothing must never read as zero" rule
-    broken at the last possible moment.
-    """
-    for entity_id in ("sensor.alpha_ems_forecast_error_yesterday",):
-        state = hass.states.get(entity_id)
-        assert state is not None
-        assert state.state == "unknown"
 
 
 def test_no_binary_sensors_or_other_platforms(hass: HomeAssistant) -> None:
@@ -838,12 +770,18 @@ NG_CONTRACT: dict[str, dict[str, object]] = {
         "device_class": None,
         "state_class": "total",
     },
+    "ng_tariffs_updated": {
+        "entity_id": "sensor.alpha_ems_tariffs_updated",
+        "unit": None,
+        "device_class": "timestamp",
+        "state_class": None,
+    },
 }
 
 
 def test_ng_contract_covers_exactly_the_insight_sensors() -> None:
     """The table below pins all eleven ``ng_*`` sensors and no other."""
-    assert len(NG_CONTRACT) == 14
+    assert len(NG_CONTRACT) == 15
     assert {row["entity_id"] for row in NG_CONTRACT.values()} == INSIGHT_ENTITIES
 
 

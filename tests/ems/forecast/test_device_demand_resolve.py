@@ -91,3 +91,52 @@ def test_no_ev_samples_does_not_drop_the_boiler():
     load_models.teach_device_demand(coord, records, frozenset({"boiler"}))
     stored = coord.ems_learned.extra[load_models.DEVICE_DEMAND_KEY]
     assert set(stored) == {"boiler"} and stored["boiler"]["kwh_per_day"] is not None
+
+
+def test_flex_boiler_without_series_does_not_drop_the_ev():
+    records = []
+    for _ in range(30):
+        rec = _record(0.0, 0.1)
+        rec.role_kwh = {}
+        records.append(rec)
+    flows, roles = load_models.device_demand_flows(records, frozenset({"boiler"}))
+    assert roles == {"ev": "ev"}
+    assert all(q is not None for f in flows for q in f.base)
+    coord = SimpleNamespace(ems_learned=LearnedState())
+    load_models.teach_device_demand(coord, records, frozenset({"boiler"}))
+    ev = coord.ems_learned.extra[load_models.DEVICE_DEMAND_KEY]["ev"]
+    assert ev["kwh_per_day"] == pytest.approx(9.6)
+
+
+def test_boiler_with_series_and_no_ev_unchanged():
+    records = []
+    for _ in range(30):
+        rec = _record(0.05, 0.0)
+        rec.ev = [None] * 96
+        records.append(rec)
+    _, roles = load_models.device_demand_flows(records, frozenset({"boiler"}))
+    assert roles == {"boiler": "boiler"}
+
+
+def test_no_device_with_data_gives_empty_flows_and_roles():
+    rec = _record(0.0, 0.0)
+    rec.ev = [None] * 96
+    rec.role_kwh = {"boiler": [None] * 96}
+    _, roles = load_models.device_demand_flows([rec], frozenset({"boiler"}))
+    assert roles == {}
+    coord = SimpleNamespace(ems_learned=LearnedState())
+    load_models.teach_device_demand(coord, [rec], frozenset({"boiler"}))
+    assert coord.ems_learned.extra[load_models.DEVICE_DEMAND_KEY] == {}
+
+
+def test_device_demand_runs_once_per_day():
+    coord = SimpleNamespace(ems_learned=LearnedState())
+    records = [_record(0.05, 0.1) for _ in range(30)]
+    flex = frozenset({"boiler"})
+    load_models.teach_device_demand(coord, records, flex, "2026-03-01")
+    first = coord.ems_learned
+    records.append(_record(0.05, 0.2))
+    load_models.teach_device_demand(coord, records, flex, "2026-03-01")
+    assert coord.ems_learned is first
+    load_models.teach_device_demand(coord, records, flex, "2026-03-02")
+    assert coord.ems_learned is not first

@@ -13,6 +13,9 @@ already gone; its row stays only to point at the replacement.
 
 from __future__ import annotations
 
+import importlib
+import json
+import logging
 from typing import Any
 
 from homeassistant.helpers import entity_registry as er
@@ -46,16 +49,29 @@ DEPRECATED_SENSORS: tuple[tuple[str, str], ...] = (
 #: only when the entity registry still holds the entity (an upgrade), because an
 #: automation can still point at it; a fresh install never had it. Their
 #: ``unique_id`` is never reused. ``remove_retired_sensor_entries`` drops the
-#: registry entry at setup; the recorder history is left alone.
+#: registry entry at setup unless something still references it; the recorder
+#: history is left alone.
 RETIRED_SENSORS = frozenset(
     {
         SENSOR_LEARNING_CONFIDENCE,
         SENSOR_FORECAST_ERROR_WINDOW,
         SENSOR_NG_THROUGHPUT_TODAY,
+        SENSOR_LEARNING_DAYS,
+        SENSOR_FORECAST_ERROR_YESTERDAY,
     }
 )
 
 ISSUE_ID_PREFIX = "deprecated_sensor_"
+
+_LOGGER = logging.getLogger(__name__)
+
+#: (module, helper) of the Home Assistant "which X uses this entity" helpers. The
+#: scene helper lives in the ``homeassistant`` component package.
+_REFERENCE_HELPERS: tuple[tuple[str, str], ...] = (
+    ("homeassistant.components.automation", "automations_with_entity"),
+    ("homeassistant.components.script", "scripts_with_entity"),
+    ("homeassistant.components.homeassistant.scene", "scenes_with_entity"),
+)
 
 
 def deprecated_use(sensor_key: str) -> str | None:
@@ -74,18 +90,68 @@ def _in_registry(hass: Any, entry_id: str, key: str) -> bool:
     )
 
 
-def remove_retired_sensor_entries(hass: Any, entry_id: str) -> None:
+def _helper_references(hass: Any, entity_id: str) -> bool:
+    """Whether an automation, script or scene uses ``entity_id``.
+
+    A component that cannot be imported has no references. Any other error
+    propagates, so the caller keeps the entry.
+    """
+    for module_name, helper_name in _REFERENCE_HELPERS:
+        try:
+            helper = getattr(importlib.import_module(module_name), helper_name)
+        except (ImportError, AttributeError):
+            continue
+        if helper(hass, entity_id):
+            return True
+    return False
+
+
+async def _dashboard_references(hass: Any, entity_id: str) -> bool:
+    """Whether the generated dashboard config mentions ``entity_id`` (read-only)."""
+    from .dashboard_sync import DashboardUnavailable, LovelaceBackend
+
+    try:
+        config = await LovelaceBackend(hass).async_load()
+    except DashboardUnavailable:
+        return False  # no reachable dashboard, so nothing on it references it
+    if config is None:
+        return False
+    return entity_id in json.dumps(config, default=str)
+
+
+async def _referenced(hass: Any, entity_id: str) -> bool:
+    """Whether anything still points at ``entity_id``.
+
+    Checks automations, scripts, scenes and the generated dashboard. Any
+    unexpected error counts as referenced: the safe side keeps the entry.
+    """
+    try:
+        return _helper_references(hass, entity_id) or await _dashboard_references(
+            hass, entity_id
+        )
+    except Exception:  # the safe side is to keep the entry
+        _LOGGER.warning(
+            "Reference check for %s failed; keeping its registry entry",
+            entity_id,
+            exc_info=True,
+        )
+        return True
+
+
+async def remove_retired_sensor_entries(hass: Any, entry_id: str) -> None:
     """Remove the registry entries of the retired sensors of this config entry.
 
     Only the exact unique id ``<entry_id>_<key>`` on the sensor platform is
-    matched, for the keys in ``RETIRED_SENSORS``. Idempotent. The recorder is not
-    called, so the history stays. Run it before ``sync_deprecation_issues`` so no
-    notice is raised for a sensor that is gone.
+    matched, for the keys in ``RETIRED_SENSORS``. An entry that an automation,
+    script, scene or the generated dashboard still references is kept, and so is
+    its notice, so the user can migrate. Idempotent. The recorder is not called,
+    so the history stays. Run it before ``sync_deprecation_issues`` so no notice
+    is raised for a sensor that is gone.
     """
     registry = er.async_get(hass)
     for key in sorted(RETIRED_SENSORS):
         entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{entry_id}_{key}")
-        if entity_id is not None:
+        if entity_id is not None and not await _referenced(hass, entity_id):
             registry.async_remove(entity_id)
 
 

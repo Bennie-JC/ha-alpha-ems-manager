@@ -19,6 +19,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_EMERGENCY_POSTCODE,
     CONF_EMERGENCY_RESERVE_ENABLED,
     CONF_EMERGENCY_TARGET_NORMAL,
+    EXECUTION_INTENT_GRID_CHARGE,
 )
 from custom_components.alpha_ems_manager.ems.emergency_reserve import runtime as rt
 from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
@@ -45,10 +46,10 @@ def _fc(v: float) -> ForecastSeries:
     return ForecastSeries(T0, T0, 15, p, p, p)
 
 
-def _inputs(min_soc: float = 0.0):
+def _inputs(min_soc: float = 0.0, soc_kwh: float = 5.0, **extra):
     snap = b.BridgeSnapshot(
         now=NOW,
-        soc_kwh=5.0,
+        soc_kwh=soc_kwh,
         battery_capacity_kwh=10.0,
         battery_min_soc_percent=min_soc,
         battery_max_charge_kw=5.0,
@@ -58,7 +59,10 @@ def _inputs(min_soc: float = 0.0):
         prices_start=T0,
         load_forecast=_fc(0.2),
         pv_forecast=_fc(0.1),
-        tariff=TariffRules(energy_tax=0.1),
+        tariff=TariffRules(
+            energy_tax=0.1, purchase_margin=0.015, export_adjustment=0.0182
+        ),
+        **extra,
     )
     result = b.build_problem_inputs(snap)
     assert result.inputs is not None
@@ -121,16 +125,69 @@ def test_physical_floor_follows_the_manual_value_only_when_off():
     assert (
         rt.physical_floor_percent(20.0, {CONF_EMERGENCY_RESERVE_ENABLED: False}) == 20.0
     )
-    assert rt.physical_floor_percent(20.0, ON) == 0.0
+    assert rt.physical_floor_percent(20.0, ON) == 20.0
+
+
+def test_physical_floor_with_reserve_on_keeps_the_protection_floor():
+    assert rt.physical_floor_percent(20.0, ON) == 20.0
+    assert rt.physical_floor_percent(0.0, ON) == 4.0
+    assert rt.physical_floor_percent(2.0, ON) == 4.0
 
 
 async def test_feature_off_leaves_inputs_and_decision_untouched():
     inputs = _inputs(min_soc=20.0)
     coord = _coord({})
     out = await rt.EmergencyReserveRuntime().async_prepare(coord, {}, NOW, inputs)
-    assert out is inputs
     assert out.problem.emergency_floor_frac is None
     assert coord.emergency_reserve is None
+
+
+def _recovery_inputs(*, block=True, soc=1.0, grid=True, path=True):
+    """Built through the real bridge: the LP start SoC is clamped to the minimum."""
+    kinds = (EXECUTION_INTENT_GRID_CHARGE,) if path else ()
+    cap = SimpleNamespace(
+        max_power_kw=5.0, uncommandable_actions=(), executable_row_kinds=kinds
+    )
+    return _inputs(
+        min_soc=20.0,
+        soc_kwh=soc,
+        tariffs_confirmed=not block,
+        allow_grid_charging=grid,
+        actuator_capability=cap,
+    )
+
+
+async def _off(inputs):
+    return await rt.EmergencyReserveRuntime().async_prepare(_coord({}), {}, NOW, inputs)
+
+
+async def test_reserve_off_block_on_fills_recovery_from_min_soc():
+    out = await _off(_recovery_inputs())
+    # min 20% of 10 kWh = 2.0, measured SoC 1.0 -> 1.0 kWh shortfall; the LP
+    # start SoC itself stays clamped at the minimum and no LP floor is added.
+    assert out.problem.soc0_kwh == pytest.approx(2.0)
+    assert out.problem.recovery_grid_charge_kwh == pytest.approx(1.0)
+    assert out.problem.emergency_floor_frac is None
+    assert out.problem.recovery_floor_frac == (0.2,) * out.problem.steps
+    fb = out.fallback_problem
+    if fb is not None:
+        assert fb.recovery_grid_charge_kwh == pytest.approx(1.0)
+        assert fb.emergency_floor_frac is None
+
+
+@pytest.mark.parametrize(
+    "kw", [{"block": False}, {"grid": False}, {"path": False}, {"soc": 2.0}]
+)
+async def test_reserve_off_recovery_budget_is_zero_otherwise(kw):
+    out = await _off(_recovery_inputs(**kw))
+    assert out.problem.recovery_grid_charge_kwh == 0.0
+
+
+async def test_reserve_off_recovery_is_capped_by_max_soc():
+    out = await _off(_recovery_inputs(soc=0.0))
+    p = out.problem
+    cap = p.battery.capacity_kwh
+    assert p.recovery_grid_charge_kwh <= cap * p.battery.max_soc_frac - p.soc0_kwh
 
 
 async def test_calendar_interruption_raises_the_floor_and_fills_the_decision(
@@ -209,7 +266,10 @@ async def test_a_sizing_error_is_contained(monkeypatch):
 
     monkeypatch.setattr(rt, "size_reserve", boom)
     inputs = _inputs()
-    out = await rt.EmergencyReserveRuntime().async_prepare(_coord(ON), ON, NOW, inputs)
+    options = {**ON, CONF_EMERGENCY_HAS_BACKUP: False}
+    out = await rt.EmergencyReserveRuntime().async_prepare(
+        _coord(options), options, NOW, inputs
+    )
     assert out is inputs
 
 
@@ -425,10 +485,24 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
         "next_change_at",
         "next_change_percent",
         "sources",
+        "reserve_source",
+        "protection_floor_percent",
+        "write_floor_percent",
     }
+    assert section["reserve_source"] is None
     assert section["level"] == "announced"
     assert section["sources"] == [{"source": "fake", "status": "ok", "age_min": 0.0}]
     assert rt.emergency_reserve_diagnostics(None) == {"enabled": False}
+    floors = rt.emergency_reserve_diagnostics(
+        coord.emergency_reserve,
+        NOW,
+        reserve_source="last_good",
+        protection_floor_percent=10.0,
+        write_floor_percent=40.0,
+    )
+    assert floors["reserve_source"] == "last_good"
+    assert floors["protection_floor_percent"] == 10.0
+    assert floors["write_floor_percent"] == 40.0
 
 
 # --- The normal reserve: override, learned suggestion or configured target ---
@@ -556,3 +630,91 @@ def test_refresh_learned_reserve_uses_the_profile_and_stays_advisory():
     broken = coord({lr.OUTAGE_PROFILE_KEY: {"expected_hours": "x"}}, options)
     lr.refresh_learned_reserve(broken)  # never raises
     assert broken.learned_reserve is None
+
+
+def _break_sizing(monkeypatch):
+    def boom(*a, **k):
+        raise ValueError("bad")
+
+    monkeypatch.setattr(rt, "size_reserve", boom)
+
+
+async def _good_then_failure(monkeypatch, options=ON, later=timedelta(minutes=15)):
+    _use(monkeypatch, _Source(_planned()))
+    runtime = rt.EmergencyReserveRuntime()
+    good = await runtime.async_prepare(_coord(options), options, NOW, _inputs())
+    assert runtime.reserve_source == "fresh"
+    floors = good.problem.emergency_floor_frac
+    assert options[CONF_EMERGENCY_HAS_BACKUP] is False or max(floors) > 0.3
+    _break_sizing(monkeypatch)
+    inputs = _inputs()
+    out = await runtime.async_prepare(_coord(options), options, NOW + later, inputs)
+    return runtime, floors, out, inputs
+
+
+async def test_failure_after_a_good_cycle_reuses_the_last_good_floors(monkeypatch):
+    runtime, floors, out, _ = await _good_then_failure(monkeypatch)
+    assert runtime.reserve_source == "last_good"
+    assert out.problem.emergency_floor_frac == floors[: out.problem.steps]
+
+
+async def test_failure_after_the_ttl_uses_the_flat_normal_fallback(monkeypatch):
+    runtime, _, out, _ = await _good_then_failure(
+        monkeypatch, later=timedelta(hours=6, minutes=1)
+    )
+    assert runtime.reserve_source == "fallback"
+    assert out.problem.emergency_floor_frac == (0.3,) * out.problem.steps
+
+
+async def test_failure_on_a_first_cycle_uses_the_fallback_clamped(monkeypatch):
+    _break_sizing(monkeypatch)
+    options = {**ON, CONF_EMERGENCY_TARGET_NORMAL: 0.05}
+    runtime = rt.EmergencyReserveRuntime()
+    out = await runtime.async_prepare(
+        _coord(options), options, NOW, _inputs(min_soc=20.0)
+    )
+    assert runtime.reserve_source == "fallback"
+    assert out.problem.emergency_floor_frac == (0.2,) * out.problem.steps
+
+
+async def test_failure_without_a_backup_imposes_no_floors(monkeypatch):
+    options = {**ON, CONF_EMERGENCY_HAS_BACKUP: False}
+    runtime, _, out, inputs = await _good_then_failure(monkeypatch, options)
+    assert out is inputs
+    assert out.problem.emergency_floor_frac is None
+    assert runtime.reserve_source is None
+
+
+async def test_feature_off_clears_the_last_good_value(monkeypatch):
+    runtime, _, _, _ = await _good_then_failure(monkeypatch)
+    inputs = _inputs()
+    off = await runtime.async_prepare(_coord({}), {}, NOW, inputs)
+    assert off.problem.emergency_floor_frac is None
+    assert runtime._last_good is None
+    assert runtime.reserve_source is None
+    # Re-enabling with a failing calculation never replays the old value.
+    out = await runtime.async_prepare(_coord(ON), ON, NOW, _inputs())
+    assert runtime.reserve_source == "fallback"
+    assert out.problem.emergency_floor_frac == (0.3,) * out.problem.steps
+
+
+async def test_reserve_off_leaves_the_lp_result_unchanged():
+    import dataclasses
+
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+
+    inputs = _recovery_inputs(block=False)
+    out = await _off(inputs)
+    before, after = solve_plan(inputs.problem), solve_plan(out.problem)
+    assert before.steps == after.steps
+    assert before.objective_eur == after.objective_eur
+    # Block on: only the recovery fields differ; start SoC and floors stay.
+    blocked = _recovery_inputs()
+    out = await _off(blocked)
+    expected = dataclasses.replace(
+        blocked.problem,
+        recovery_floor_frac=out.problem.recovery_floor_frac,
+        recovery_grid_charge_kwh=out.problem.recovery_grid_charge_kwh,
+    )
+    assert out.problem == expected
+    assert out.problem.recovery_grid_charge_kwh > 0

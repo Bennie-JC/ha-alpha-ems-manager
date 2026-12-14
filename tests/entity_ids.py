@@ -11,6 +11,8 @@ from __future__ import annotations
 EXPECTATION_ENTITIES = frozenset(
     {
         "sensor.alpha_ems_expected_base_load",
+        "sensor.alpha_ems_expected_base_load_today_without_ev",
+        "sensor.alpha_ems_expected_base_load_tomorrow_without_ev",
         "sensor.alpha_ems_expected_pv",
         "sensor.alpha_ems_base_load_so_far",
         "sensor.alpha_ems_measured_load_so_far",
@@ -26,14 +28,14 @@ EXPECTATION_OPTIONAL_ENTITIES = frozenset(
         "sensor.alpha_ems_expected_heating_cooling",
         "sensor.alpha_ems_expected_boiler",
         "sensor.alpha_ems_expected_ev_need",
+        "sensor.alpha_ems_expected_ev_charging_today",
+        "sensor.alpha_ems_expected_ev_charging_tomorrow",
     }
 )
 
 ALL_ENTITY_IDS = (
     "sensor.alpha_ems_expected_house_load_today",
     "sensor.alpha_ems_expected_house_load_tomorrow",
-    "sensor.alpha_ems_learning_days",
-    "sensor.alpha_ems_forecast_error_yesterday",
     "sensor.alpha_ems_battery_owner",
     "sensor.alpha_ems_campaign_starts_today",  # #780
     "sensor.alpha_ems_ev_charge_plan",  # #1007
@@ -82,6 +84,7 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_pv_forecast_error_trend",  # #910
     "select.alpha_ems_control_mode",
     "sensor.alpha_ems_steering_status",  # #1119
+    "sensor.alpha_ems_tariffs_updated",  # #1540
     *sorted(EXPECTATION_ENTITIES),  # #1017
 )
 

@@ -42,6 +42,14 @@ class LedgerSample:
     measured_charge_kwh: float | None = None
     measured_discharge_kwh: float | None = None
     measured_pv_kwh: float | None = None
+    #: Net-metering pricing context, transient like the ``measured_*`` fields.
+    #: ``netting`` marks a quarter priced under net metering, where
+    #: ``export_price_eur_kwh`` equals the import price; ``feed_in_price_eur_kwh``
+    #: is what an export beyond the year's imports earns. The ledger store caps
+    #: such a sample (``split_export``) when it finalises the slot.
+    netting: bool = False
+    export_price_eur_kwh: float | None = None
+    feed_in_price_eur_kwh: float | None = None
 
 
 @dataclass(frozen=True)

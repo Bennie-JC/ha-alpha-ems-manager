@@ -32,7 +32,8 @@ def _day_problem(seed: int, days: int = 1, *, wear: float = 0.0, **kw) -> Proble
     n = syn.STEPS_PER_DAY * days
     battery = BatterySpec(wear_eur_per_dc_kwh=wear)
     imp, exp = quarter_prices(
-        syn.prices(seed, days, **kw), TariffRules(energy_tax=0.10)
+        syn.prices(seed, days, **kw),
+        TariffRules(energy_tax=0.10, purchase_margin=0.015, export_adjustment=0.0182),
     )
     return Problem(
         steps=n,
@@ -91,7 +92,10 @@ def test_terminal_value_monotone() -> None:
 @pytest.mark.parametrize("seed", range(5))
 def test_tariff_sanity(seed: int) -> None:
     market = syn.prices(seed, 2, negative_midday=-0.04)
-    imp, exp = quarter_prices(market, TariffRules(energy_tax=0.10))
+    imp, exp = quarter_prices(
+        market,
+        TariffRules(energy_tax=0.10, purchase_margin=0.015, export_adjustment=0.0182),
+    )
     assert len(imp) == len(exp) == len(market)
     assert all(i >= e for i, e in zip(imp, exp, strict=True))
     assert min(exp) < 0  # negative market prices are not clamped
@@ -102,7 +106,8 @@ def test_sunny_days_keep_room_before_negative_window() -> None:
     n = syn.STEPS_PER_DAY * days
     battery = BatterySpec(wear_eur_per_dc_kwh=0.01)
     imp, exp = quarter_prices(
-        syn.prices(5, days, negative_midday=-0.08), TariffRules(energy_tax=0.10)
+        syn.prices(5, days, negative_midday=-0.08),
+        TariffRules(energy_tax=0.10, purchase_margin=0.015, export_adjustment=0.0182),
     )
     p = Problem(
         steps=n,
@@ -361,3 +366,57 @@ def test_lp_optimum_benefit_versus_restricted_alternative_is_non_negative(
     assert r.benefit_eur is not None
     assert r.benefit_eur >= 0.0
     assert r.alternative == "idle"
+
+
+def test_netting_haircut_plans_no_grid_charge_then_export_cycle() -> None:
+    n = 32
+    imp = [0.2] * n
+    p = Problem(
+        steps=n,
+        step_h=syn.STEP_H,
+        import_price=imp,
+        export_price=[i - 0.0001 for i in imp],
+        load_kwh=[0.2] * n,
+        pv_kwh=[0.0] * n,
+        battery=BatterySpec(wear_eur_per_dc_kwh=0.0),
+        inverter=INV,
+        soc0_kwh=5.0,
+    )
+    s = build_and_solve(p)
+    assert s.status == "Optimal"
+    assert float(np.sum(s.export_kwh)) < 1e-6
+
+
+def _netting_pv_problem(haircut: float) -> Problem:
+    # PV surplus early at a low price, load later at a high price, zero wear.
+    n = 32
+    imp = [0.2] * 16 + [0.4] * 16
+    return Problem(
+        steps=n,
+        step_h=syn.STEP_H,
+        import_price=imp,
+        export_price=[i - haircut for i in imp],
+        load_kwh=[0.1] * 16 + [0.5] * 16,
+        pv_kwh=[0.6] * 8 + [0.0] * 24,
+        battery=BatterySpec(wear_eur_per_dc_kwh=0.0),
+        inverter=INV,
+        soc0_kwh=1.0,
+    )
+
+
+def test_netting_haircut_keeps_pv_self_consumption_via_the_battery() -> None:
+    s = build_and_solve(_netting_pv_problem(0.0001))
+    ref = build_and_solve(_netting_pv_problem(0.0))
+    assert s.status == "Optimal"
+    # The PV surplus is stored and discharged against the later load ...
+    assert float(np.sum(s.charge_ac_kwh[:8])) > 1.0
+    assert float(np.sum(s.discharge_ac_kwh[16:])) > 1.0
+    # ... so the late import falls below the bare load of 8 kWh.
+    assert float(np.sum(s.import_kwh[16:])) < 8.0 - 1.0
+    # The haircut leaves the plan unchanged within tolerance.
+    assert float(np.sum(s.import_kwh)) == pytest.approx(
+        float(np.sum(ref.import_kwh)), abs=1e-3
+    )
+    assert float(np.sum(s.discharge_ac_kwh)) == pytest.approx(
+        float(np.sum(ref.discharge_ac_kwh)), abs=1e-3
+    )

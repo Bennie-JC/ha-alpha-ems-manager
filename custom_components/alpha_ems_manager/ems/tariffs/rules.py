@@ -13,7 +13,7 @@ import math
 from dataclasses import dataclass, replace
 from datetime import date
 from itertools import pairwise
-from typing import Literal
+from typing import Any, Literal
 
 Status = Literal["confirmed", "announced", "missing"]
 
@@ -120,6 +120,34 @@ DUTCH_RULES = RuleSet(
         "energie-thuis/salderingsregeling",
     ),
 )
+
+
+def rules_from_registry(registry: Any, base: RuleSet = DUTCH_RULES) -> RuleSet:
+    """``base`` with the registry's dated statutory values laid over it.
+
+    A registry year replaces the ``base`` period of the same year; years the
+    registry does not carry keep the ``base`` value (the constants above), so a
+    registry without ``statutory_rules`` returns ``base`` unchanged.
+    """
+    statutory = getattr(registry, "statutory_rules", ())
+    if not statutory:
+        return base
+    periods = {y.year: y for y in base.years}
+    for s in statutory:
+        status: Status = CONFIRMED if s.status == "confirmed" else ANNOUNCED
+        src = s.note or "Statutory rate from the supplier registry file."
+        url = s.source_url
+        periods[s.year] = YearRules(
+            year=s.year,
+            valid_from=s.valid_from,
+            energy_tax_eur_kwh=RuleValue(s.energy_tax_eur_kwh, status, src, url),
+            tax_reduction_eur_year=RuleValue(
+                s.tax_reduction_eur_year, status, src, url
+            ),
+        )
+    return replace(
+        base, years=tuple(sorted(periods.values(), key=lambda y: y.valid_from))
+    )
 
 
 def describe(rules: RuleSet = DUTCH_RULES) -> list[dict[str, object]]:

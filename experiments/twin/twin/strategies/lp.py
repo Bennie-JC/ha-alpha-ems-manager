@@ -17,9 +17,10 @@ reported in ``diagnostics``. ``binary=True`` switches to a MILP with one binary 
 step (c <= Pmax*z, d <= Pmax*(1-z)) that excludes simultaneity exactly (slow on a
 full year; use rolling windows).
 
-Grid exclusivity: in steps with import price < export price (never otherwise profitable) one binary
-per step makes import and export mutually exclusive (big-M = grid flow the balance can need);
-without it simultaneous import and export is an unbounded gain. Other steps are unchanged.
+Grid exclusivity: in steps with import price < export price (never otherwise profitable)
+one binary per step makes import and export mutually exclusive (big-M = grid flow the
+balance can need); without it simultaneous import and export is an unbounded gain. Other
+steps are unchanged.
 
 Efficiency per power band: the LP uses ONE constant efficiency per direction (the
 top band, or the mean over bands, see ``BatteryParams.lp_efficiency``) because the
@@ -27,20 +28,27 @@ band curve is convex in the stored-energy sense, which a plain LP would exploit 
 the wrong order. The simulator re-evaluates the schedule with the true bands, so
 reported results are always the real-model outcome.
 
-``eff_mode='bands'`` (MILP, ``binary=True`` required) models the real power-dependent bands: per
-step at most one band binary (charge or discharge) is on and the power lies in that band's
-half-open ``(lo, hi]`` interval, accounted at the band's efficiency (open edge = ``lo + 1e-6`` kW).
+``eff_mode='bands'`` (MILP, ``binary=True`` required) models the real power-dependent
+bands: per step at most one band binary (charge or discharge) is on and the power lies
+in that band's half-open ``(lo, hi]`` interval, accounted at the band's efficiency (open
+edge = ``lo + 1e-6`` kW).
 
-Shared inverter limit (``battery.inverter_ac_kw = L``, DC-coupled hybrid): a curtailment variable
-``cur`` in [0, pv] enters the balance (``imp - exp = load + standby - (pv - cur) + c - d``) and the
-AC port ``pv - cur - c + d`` is held within +-L:  ``pv - L <= c - d + cur <= pv + L``. This limits
-discharge to the room PV leaves, grid charging to ``pv + L`` and makes PV above that clipped
-(``cur``), exactly the rules the simulator enforces.
+Shared inverter limit (``battery.inverter_ac_kw = L``, DC-coupled hybrid): a curtailment
+variable ``cur`` in [0, pv] enters the balance (``imp - exp = load + standby - (pv -
+cur) + c - d``) and the AC port ``pv - cur - c + d`` is held within +-L: ``pv - L <= c -
+d + cur <= pv + L``. This limits discharge to the room PV leaves, grid charging to ``pv
++ L`` and makes PV above that clipped (``cur``), exactly the rules the simulator
+enforces.
 
 Net metering (2026 scenario): variable ``nm_t <= exp_t`` with
-``sum(nm in year) <= sum(imp in year)`` and credit ``(p_imp_t - p_exp_t) * nm_t``;
-the LP therefore picks the most valuable exports to net (slightly optimistic compared
-with the simulator's proportional netting).
+``sum(nm in year) <= sum(imp in year) + room`` and credit
+``(p_imp_t - p_exp_t) * nm_t``. ``room`` is ``tariff.ytd_netting_room_kwh`` for the
+first year of a solve that starts at the frame's first step, 0 otherwise. The
+simulator settles chronologically per quarter (``TariffParams.net_metering_credit``):
+an export only nets against the year-to-date headroom
+``max(0, ytd_import - ytd_export)`` before it. The yearly cap is a known
+simplification of that: it ignores the order of imports and exports and lets the LP
+pick the most valuable exports to net, so it is optimistic against the simulator.
 
 Horizon: ``window_steps=None`` solves the whole frame once (terminal SoC = initial
 SoC). Otherwise it re-solves every ``commit_steps`` over ``window_steps`` with the
@@ -65,10 +73,16 @@ def _csc(rows, cols, vals, ncol):
     rows, cols, vals = (np.concatenate(x) for x in (rows, cols, vals))
     order = np.lexsort((rows, cols))
     start = np.concatenate([[0], np.cumsum(np.bincount(cols, minlength=ncol))])
-    return start.astype(np.int32), rows[order].astype(np.int32), vals[order].astype(float)
+    return (
+        start.astype(np.int32),
+        rows[order].astype(np.int32),
+        vals[order].astype(float),
+    )
 
 
-TIEBREAK_EUR = 1e-7  # objective weight per kW-step on charge, discharge and curtailment columns
+TIEBREAK_EUR = (
+    1e-7  # objective weight per kW-step on charge, discharge and curtailment columns
+)
 
 
 def solve_schedule(
@@ -87,11 +101,16 @@ def solve_schedule(
     binary: bool = False,
     time_limit_s: float = 600.0,
     mip_gap: float | None = None,
+    netting_room_kwh: float = 0.0,
 ):
     """Solve the LP/MILP over arrays of equal length. Returns (c, d, info dict).
 
-    ``eff_mode='bands'`` (MILP only) lets each step charge or discharge in exactly one power band
-    at that band's efficiency, with the simulator's half-open band edges ``(lo, hi]``.
+    ``netting_room_kwh`` raises the first year's netting cap by the headroom built up
+    before these arrays (see ``TariffParams.ytd_netting_room_kwh``).
+
+    ``eff_mode='bands'`` (MILP only) lets each step charge or discharge in exactly
+    one power band at that band's efficiency, with the simulator's half-open band
+    edges ``(lo, hi]``.
     """
     bands_mode = eff_mode == "bands"
     if bands_mode and not binary:
@@ -101,7 +120,9 @@ def solve_schedule(
     eff_c, eff_d = battery.lp_efficiency("top" if bands_mode else eff_mode)
     soc0 = min(max(soc0, battery.soc_min_kwh), battery.soc_max_kwh)
     term = soc0 if terminal_soc is None else terminal_soc
-    if terminal_value is not None:  # soft terminal: stored energy is valued, no hard constraint
+    if (
+        terminal_value is not None
+    ):  # soft terminal: stored energy is valued, no hard constraint
         term = battery.soc_min_kwh
     netting = tariff.net_metering
     C, D, IMP, EXP, SOC = (np.arange(n) + k * n for k in range(5))
@@ -126,17 +147,21 @@ def solve_schedule(
                     break
                 hi = min(hi_edge, pmax)
                 if hi > lo:
-                    target.append((np.arange(n) + col, np.arange(n) + col + n, lo, hi, eff))
+                    target.append(
+                        (np.arange(n) + col, np.arange(n) + col + n, lo, hi, eff)
+                    )
                     bin_cols.append(target[-1][1])
                     col += 2 * n
                 lo = hi_edge
-    # grid exclusivity: only in steps where importing is cheaper than exporting is simultaneous
-    # import and export ever profitable (and then unbounded), so only those steps get a binary
+    # grid exclusivity: only in steps where importing is cheaper than exporting is
+    # simultaneous import and export ever profitable (and then unbounded), so only
+    # those steps get a binary
     gsteps = np.flatnonzero(np.asarray(p_imp, float) < np.asarray(p_exp, float))
     GB = np.arange(len(gsteps)) + col
     col += len(gsteps)
     ncol = col
-    # (columns, efficiency) pairs used by every row that touches charge / discharge power
+    # (columns, efficiency) pairs used by every row that touches charge /
+    # discharge power
     ccols = [(b[0], b[4]) for b in cbands] if bands_mode else [(C, eff_c)]
     dcols = [(b[0], b[4]) for b in dbands] if bands_mode else [(D, eff_d)]
 
@@ -150,7 +175,10 @@ def solve_schedule(
     cost[IMP] = DT_H * p_imp
     cost[EXP] = -DT_H * p_exp
     if bands_mode:
-        upper[C], upper[D] = 0.0, 0.0  # plain columns unused: the band columns carry the power
+        upper[C], upper[D] = (
+            0.0,
+            0.0,
+        )  # plain columns unused: the band columns carry the power
         for b in (*cbands, *dbands):
             upper[b[0]] = b[3]
             upper[b[1]] = 1.0
@@ -172,7 +200,12 @@ def solve_schedule(
     r, c_, v, rlo, rup = [], [], [], [], []
     t = np.arange(n)
     # balance rows 0..n-1:  c - d - imp + exp = pv - load - sb
-    for cols, val in (*[(x, 1.0) for x, _ in ccols], *[(x, -1.0) for x, _ in dcols], (IMP, -1.0), (EXP, 1.0)):
+    for cols, val in (
+        *[(x, 1.0) for x, _ in ccols],
+        *[(x, -1.0) for x, _ in dcols],
+        (IMP, -1.0),
+        (EXP, 1.0),
+    ):
         r.append(t), c_.append(cols), v.append(np.full(n, val))
     if limit is not None:
         r.append(t), c_.append(CUR), v.append(np.ones(n))
@@ -190,20 +223,31 @@ def solve_schedule(
     rlo.append(rhs), rup.append(rhs)
     nrow = 2 * n
     if limit is not None:  # pv - L <= c - d + cur <= pv + L
-        for cols, val in (*[(x, 1.0) for x, _ in ccols], *[(x, -1.0) for x, _ in dcols], (CUR, 1.0)):
+        for cols, val in (
+            *[(x, 1.0) for x, _ in ccols],
+            *[(x, -1.0) for x, _ in dcols],
+            (CUR, 1.0),
+        ):
             r.append(nrow + t), c_.append(cols), v.append(np.full(n, val))
-        rlo.append(np.asarray(pv, float) - limit), rup.append(np.asarray(pv, float) + limit)
+        (
+            rlo.append(np.asarray(pv, float) - limit),
+            rup.append(np.asarray(pv, float) + limit),
+        )
         nrow += n
     if netting:
         r.append(nrow + t), c_.append(NM), v.append(np.ones(n))  # nm - exp <= 0
         r.append(nrow + t), c_.append(EXP), v.append(-np.ones(n))
         rlo.append(np.full(n, -highspy.kHighsInf)), rup.append(np.zeros(n))
         nrow += n
-        uniq, gid = np.unique(np.asarray(years), return_inverse=True)  # sum nm - sum imp <= 0
+        uniq, gid = np.unique(
+            np.asarray(years), return_inverse=True
+        )  # sum nm - sum imp <= 0
         r += [nrow + gid, nrow + gid]
         c_ += [NM, IMP]
         v += [np.ones(n), -np.ones(n)]
-        rlo.append(np.full(len(uniq), -highspy.kHighsInf)), rup.append(np.zeros(len(uniq)))
+        cap = np.zeros(len(uniq))
+        cap[0] = max(0.0, netting_room_kwh) / DT_H  # kWh -> kW-steps, first year only
+        rlo.append(np.full(len(uniq), -highspy.kHighsInf)), rup.append(cap)
         nrow += len(uniq)
     if bands_mode:
         eps = 1e-6  # kW: reproduces the simulator's open lower band edge
@@ -233,9 +277,13 @@ def solve_schedule(
         r += [nrow + t, nrow + t]  # d + Pd*z <= Pd
         c_ += [D, Z]
         v += [np.ones(n), np.full(n, battery.max_discharge_kw)]
-        rlo.append(np.full(n, -highspy.kHighsInf)), rup.append(np.full(n, battery.max_discharge_kw))
+        (
+            rlo.append(np.full(n, -highspy.kHighsInf)),
+            rup.append(np.full(n, battery.max_discharge_kw)),
+        )
         nrow += n
-    if len(gsteps):  # imp <= Mi*g, exp <= Me*(1-g): big-M = the largest grid flow the balance can need
+    # imp <= Mi*g, exp <= Me*(1-g): big-M = the largest grid flow the balance can need
+    if len(gsteps):
         g = len(gsteps)
         pc, pd = battery.max_charge_kw, battery.max_discharge_kw
         net = np.asarray(pv, float)[gsteps] - np.asarray(load, float)[gsteps] - sb
@@ -273,7 +321,8 @@ def solve_schedule(
     if mixed:
         h.setOptionValue("mip_rel_gap", 1e-4 if mip_gap is None else float(mip_gap))
     if bands_mode:
-        # the lower band edge is lo + 1e-6: feasibility tolerances must be well below that, or the
+        # the lower band edge is lo + 1e-6: feasibility tolerances must be well
+        # below that, or the
         # solver may sit "inside" the edge and take the higher band's efficiency
         h.setOptionValue("primal_feasibility_tolerance", 1e-9)
         h.setOptionValue("mip_feasibility_tolerance", 1e-9)
@@ -291,9 +340,21 @@ def solve_schedule(
     d = np.clip(sum(sol[cols] for cols, _ in dcols), 0, None)
     simult = int(np.sum((c > 1e-6) & (d > 1e-6)))
     cur = np.clip(sol[CUR], 0, None) if limit is not None else np.zeros(n)
-    # the 1e-7 tie-breaks sit in the objective on every power column (all band columns sum to c / d)
+    # the 1e-7 tie-breaks sit in the objective on every power column (all band
+    # columns sum to c / d)
     tiebreak = TIEBREAK_EUR * float(c.sum() + d.sum() + cur.sum())
-    return c, d, {"curtailed": cur, "status": status, "tiebreak_eur": tiebreak, "solve_time_s": elapsed, "objective": h.getInfo().objective_function_value, "simultaneous_steps": simult}
+    return (
+        c,
+        d,
+        {
+            "curtailed": cur,
+            "status": status,
+            "tiebreak_eur": tiebreak,
+            "solve_time_s": elapsed,
+            "objective": h.getInfo().objective_function_value,
+            "simultaneous_steps": simult,
+        },
+    )
 
 
 class PerfectForesightLP(Strategy):
@@ -324,15 +385,31 @@ class PerfectForesightLP(Strategy):
         self._commit = commit_steps or window_steps
         self._binary, self._eff_mode, self._time_limit = binary, eff_mode, time_limit_s
         self._mip_gap = mip_gap
-        self.diagnostics = {"solves": 0, "solve_time_s": 0.0, "simultaneous_steps": 0, "statuses": set(), "objective_eur": 0.0, "tiebreak_eur": 0.0}
+        self.diagnostics = {
+            "solves": 0,
+            "solve_time_s": 0.0,
+            "simultaneous_steps": 0,
+            "statuses": set(),
+            "objective_eur": 0.0,
+            "tiebreak_eur": 0.0,
+        }
         self._plan = np.zeros(0)
         self._plan_start = 0
 
     def reset(self, ctx: Context) -> None:
         if ctx.n_steps != len(self._load):
-            raise ValueError("PerfectForesightLP was built for a different frame length")
+            raise ValueError(
+                "PerfectForesightLP was built for a different frame length"
+            )
         self._plan, self._plan_start = np.zeros(0), 0
-        self.diagnostics.update(solves=0, solve_time_s=0.0, simultaneous_steps=0, statuses=set(), objective_eur=0.0, tiebreak_eur=0.0)
+        self.diagnostics.update(
+            solves=0,
+            solve_time_s=0.0,
+            simultaneous_steps=0,
+            statuses=set(),
+            objective_eur=0.0,
+            tiebreak_eur=0.0,
+        )
 
     def decide(self, state: State, info: Info) -> float:
         i = state.step
@@ -346,9 +423,22 @@ class PerfectForesightLP(Strategy):
         commit = end - i if self._window is None else min(self._commit, end - i)
         s = slice(i, end)
         c, d, info = solve_schedule(
-            self._load[s], self._pv[s], self._p_imp[s], self._p_exp[s], self._years[s], soc,
-            self._battery, self._tariff, eff_mode=self._eff_mode, binary=self._binary,
-            time_limit_s=self._time_limit, **({} if self._mip_gap is None else {"mip_gap": self._mip_gap}),
+            self._load[s],
+            self._pv[s],
+            self._p_imp[s],
+            self._p_exp[s],
+            self._years[s],
+            soc,
+            self._battery,
+            self._tariff,
+            eff_mode=self._eff_mode,
+            binary=self._binary,
+            time_limit_s=self._time_limit,
+            **({} if self._mip_gap is None else {"mip_gap": self._mip_gap}),
+            # The headroom from before the frame is known only at its start; a
+            # later window keeps the plain in-window cap (the simulator still
+            # settles chronologically).
+            netting_room_kwh=self._tariff.ytd_netting_room_kwh if i == 0 else 0.0,
         )
         self._plan, self._plan_start = (c - d)[:commit], i
         g = self.diagnostics

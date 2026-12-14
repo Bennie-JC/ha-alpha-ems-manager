@@ -52,6 +52,7 @@ from .const import (
 from .ems.execution.ev import EvIntent
 from .ems.execution.ownership import Decision, OwnershipState, decide
 from .own_context import OwnContextRegistry
+from .write_targets import resolve_step
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -240,10 +241,12 @@ async def async_write_ev_limit(
     extra: dict[str, Any] = (
         {} if context_registry is None else {"context": context_registry.new_context()}
     )
+    # Test-only seam: identity in production.
+    domain, service, _ = resolve_step("easee", "set_circuit_dynamic_limit", None)
     try:
         async with asyncio.timeout(WRITE_TIMEOUT_S):
             await hass.services.async_call(
-                "easee", "set_circuit_dynamic_limit", data, blocking=True, **extra
+                domain, service, data, blocking=True, **extra
             )
     except TimeoutError:
         _LOGGER.warning("EV charger limit write timed out")

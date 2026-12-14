@@ -21,6 +21,9 @@ from scripts.dashboard_e2e import expect, token
 
 CONTROL_MODE_ENTITY = "select.test_ems_control_mode"
 CONTROL_MODE = "shadow"
+#: Active control exists only in the write scenario, where every write is
+#: redirected to the simulated inverter (``seed.e2e_environment``).
+WRITE_CONTROL_MODE = "active"
 #: The synthetic SOC source of the seed and the two values it alternates between
 #: (percent of 12.5 kWh: 15 points is 1.9 kWh, well above the 0.5 kWh trigger).
 SOC_ENTITY = "sensor.test_battery_soc"
@@ -45,12 +48,16 @@ def states(base_url: str, access: str) -> list[dict]:
     return token.api_get(base_url, access, "/api/states")
 
 
-def set_control_mode(base_url: str, access: str) -> None:
+def control_mode(scenario: str) -> str:
+    return WRITE_CONTROL_MODE if scenario == expect.WRITE_SCENARIO else CONTROL_MODE
+
+
+def set_control_mode(base_url: str, access: str, mode: str = CONTROL_MODE) -> None:
     _post(
         base_url,
         access,
         "/api/services/select/select_option",
-        {"entity_id": CONTROL_MODE_ENTITY, "option": CONTROL_MODE},
+        {"entity_id": CONTROL_MODE_ENTITY, "option": mode},
     )
 
 
@@ -94,7 +101,7 @@ def drive(
     raised: the expectations afterwards report exactly what is missing.
     """
     start = clock()
-    set_control_mode(base_url, access)
+    set_control_mode(base_url, access, control_mode(scenario))
     nudges = 0
     while True:
         found = states(base_url, access)

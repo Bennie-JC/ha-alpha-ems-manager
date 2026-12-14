@@ -86,6 +86,7 @@ def fake_coordinator(
     coord.execution_targets = tuple(targets)
     coord.data = {}
     coord.lp_plan_view.side_effect = lambda: view if source == "lp" else None
+    coord.display_plan_view.side_effect = coord.lp_plan_view.side_effect
     coord.plan_projection.return_value = {}
     return coord
 
@@ -353,6 +354,7 @@ def _roi_coord(steering: str, sealed, *, view=None, dp_total: float = 99.0):
         net_return=SimpleNamespace(sealed_days=lambda: tuple(sealed))
     )
     coord.lp_plan_view = lambda: view
+    coord.display_plan_view = coord.lp_plan_view
     coord._accounting_start = lambda today: None
     coord.lifetime_benefit = lambda today, since=None: {
         "cumulative_realised_benefit_eur": dp_total,
@@ -1046,6 +1048,7 @@ def test_today_state_does_not_drop_between_cycles(local_clock):
         ),
     )
     coord.lp_plan_view.side_effect = lambda: later
+    coord.display_plan_view.side_effect = lambda: later
     coord.today_forecast.actual_so_far_kwh = 9.5
     assert sensor_module._today_value(coord) == first
     # Without a forecast the measured part is zero, never an error.
@@ -1095,12 +1098,12 @@ def test_tomorrow_attributes_list_the_shares(local_clock):
     assert attrs["components"] == {"boiler": 1.5}
 
 
-def test_legacy_state_never_drops_below_measured_total(local_clock, monkeypatch):
+def test_legacy_state_is_measured_plus_the_remaining_forecast(local_clock, monkeypatch):
     coord = _load_coord(None, source="dp")
     _with_measured(monkeypatch, total=50.0, ev=10.0)
-    assert sensor_module._today_value(coord) == 50.0
+    assert sensor_module._today_value(coord) == 61.3
     _with_measured(monkeypatch, total=2.0, ev=0.0)
-    assert sensor_module._today_value(coord) == 12.3
+    assert sensor_module._today_value(coord) == 13.3
     assert sensor_module._today_attributes(coord)["source"] == "legacy_forecast"
 
 
@@ -1161,6 +1164,7 @@ def test_economic_value_sensor_state_follows_the_payload():
             "unavailable_reason": "no_finalised_days",
         },
         lp_plan_view=lambda: make_view(),
+        display_plan_view=lambda: make_view(),
         insight=None,
     )
     assert sensor_module._economic_value_value(coord) is None

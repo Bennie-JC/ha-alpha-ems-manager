@@ -35,7 +35,7 @@ def _learned(round_trip: float | None, confidence: float | None) -> SimpleNamesp
     return SimpleNamespace(round_trip=round_trip, confidence=conf)
 
 
-async def test_advanced_page_has_only_optional_override_fields(
+async def test_advanced_page_has_only_optional_fields(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     result = await open_options(hass, setup_integration.entry_id, "advanced")
@@ -45,6 +45,13 @@ async def test_advanced_page_has_only_optional_override_fields(
         *_LEARNED_OVERRIDE_KEYS,
         "grid_source_override",
         "pv_source_override",
+        "minimum_trade_gain_eur",
+        "grid_charge_margin_eur_per_kwh",
+        "battery_throughput_cost_eur_per_kwh",
+        "own_price_source_enabled",
+        "own_price_source_order",
+        "entsoe_token",
+        "price_retention_days",
     }
     assert all(type(marker).__name__ == "Optional" for marker in schema)
 

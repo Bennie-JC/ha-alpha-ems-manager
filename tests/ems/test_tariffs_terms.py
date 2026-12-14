@@ -11,6 +11,8 @@ import pytest
 
 from custom_components.alpha_ems_manager.ems.tariffs.registry import load_registry
 from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+    ProfileConfirmation,
+    ProfileOverrides,
     UserTerms,
     field_status,
     resolve,
@@ -66,34 +68,68 @@ COMPS = [
 V1 = _profile(1, "2026-01-01", "2027-01-01", COMPS)
 V2 = _profile(2, "2027-01-01", None, COMPS)
 D26 = date(2026, 6, 1)
+START26 = date(2026, 1, 1)
+START27 = date(2027, 1, 1)
+
+
+def _terms(
+    version=1, valid_from=START26, components=(), conditions=(), overrides=(), **kw
+) -> UserTerms:
+    """Terms with one confirmation (and overrides) of (version, valid_from)."""
+    conf = ProfileConfirmation(
+        version, valid_from, frozenset(components), frozenset(conditions)
+    )
+    scoped = (ProfileOverrides(version, valid_from, overrides),) if overrides else ()
+    return UserTerms(confirmations=(conf,), profile_overrides=scoped, **kw)
+
+
 D27 = date(2027, 6, 1)
 
 
 def test_confirmed_version_without_bonus_by_default():
-    res = resolve(_registry(V1), UserTerms(confirmed_profile_version=1), "s", "c", D26)
+    res = resolve(_registry(V1), _terms(), "s", "c", D26)
     assert not res.needs_confirmation
     assert [c.kind for c in res.profile.components] == ["purchase_markup"]
 
 
 def test_confirmed_condition_counts_bonus():
-    terms = UserTerms(
-        confirmed_profile_version=1, confirmed_conditions=frozenset({"slim"})
-    )
+    terms = _terms(conditions={"slim"})
     res = resolve(_registry(V1), terms, "s", "c", D26)
     assert len(res.profile.components) == 2
 
 
 def test_new_version_needs_confirmation_and_keeps_old():
-    res = resolve(
-        _registry(V1, V2), UserTerms(confirmed_profile_version=1), "s", "c", D27
-    )
+    res = resolve(_registry(V1, V2), _terms(), "s", "c", D27)
     assert res.needs_confirmation
     assert res.profile.version == 1
     assert res.reasons
 
 
+def test_fallback_to_old_profile_never_counts_as_confirmed_tariffs():
+    """The old-profile fallback keeps a profile but the assessment blocks."""
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.tariffs import (
+        TariffOptions,
+        assess_tariffs_by_step,
+    )
+
+    res = resolve(_registry(V1, V2), _terms(), "s", "c", D27)
+    assert res.profile is not None and res.needs_confirmation
+    out = assess_tariffs_by_step(
+        TariffOptions(energy_tax_eur_kwh=0.1),
+        [res],
+        [datetime(2027, 6, 1, 10, 0, tzinfo=UTC)],
+        ZoneInfo("Europe/Amsterdam"),
+        supplier_configured=True,
+    )
+    assert out.confirmed is False
+    assert "profile_needs_confirmation" in out.reasons
+
+
 def test_new_version_old_gone_gives_none():
-    res = resolve(_registry(V2), UserTerms(confirmed_profile_version=1), "s", "c", D27)
+    res = resolve(_registry(V2), _terms(), "s", "c", D27)
     assert res.needs_confirmation
     assert res.profile is None
 
@@ -114,7 +150,7 @@ def test_unconfirmed_component_needs_confirmation():
     v = _profile(
         1, "2026-01-01", None, [_comp("purchase_markup", 0.02, confirmed=False)]
     )
-    terms = UserTerms(confirmed_profile_version=1)
+    terms = _terms()
     res = resolve(_registry(v), terms, "s", "c", D26)
     assert res.needs_confirmation
     assert res.profile is not None
@@ -124,9 +160,7 @@ def test_override_counts_as_confirmed_and_replaces_value():
     v = _profile(
         1, "2026-01-01", None, [_comp("purchase_markup", 0.02, confirmed=False)]
     )
-    terms = UserTerms(
-        confirmed_profile_version=1, overrides=(("purchase_markup", 0.005),)
-    )
+    terms = _terms(overrides=(("purchase_markup", 0.005),))
     res = resolve(_registry(v), terms, "s", "c", D26)
     assert not res.needs_confirmation
     comp = res.profile.components[0]
@@ -136,12 +170,18 @@ def test_override_counts_as_confirmed_and_replaces_value():
 
 def test_round_trip():
     terms = UserTerms(
-        overrides=(("purchase_markup", -0.01),),
+        profile_overrides=(
+            ProfileOverrides(3, date(2026, 1, 1), (("purchase_markup", -0.01),)),
+        ),
         slim_terugleveren=True,
         smart_battery_bonus=True,
         yearly_volume_kwh=3200.0,
-        confirmed_conditions=frozenset({"slim", "bat"}),
-        confirmed_profile_version=3,
+        confirmations=(
+            ProfileConfirmation(3, date(2026, 1, 1), frozenset(), frozenset({"slim"})),
+            ProfileConfirmation(
+                3, date(2027, 1, 1), frozenset({"fixed_monthly"}), frozenset({"bat"})
+            ),
+        ),
     )
     assert UserTerms.from_dict(terms.to_dict()) == terms
     assert UserTerms.from_dict(UserTerms().to_dict()) == UserTerms()
@@ -160,8 +200,22 @@ def test_round_trip():
         {"smart_battery_bonus": 1},
         {"yearly_volume_kwh": -1},
         {"yearly_volume_kwh": True},
-        {"confirmed_conditions": "slim"},
-        {"confirmed_conditions": [1]},
+        {"confirmations": "x"},
+        {"confirmations": ["x"]},
+        {"confirmations": [{"version": True, "valid_from": "2026-01-01"}]},
+        {"confirmations": [{"version": 1, "valid_from": "nope"}]},
+        {
+            "confirmations": [
+                {"version": 1, "valid_from": "2026-01-01", "components": "x"}
+            ]
+        },
+        {
+            "confirmations": [
+                {"version": 1, "valid_from": "2026-01-01", "components": ["zz"]}
+            ]
+        },
+        {"confirmed_conditions": "slim", "confirmed_profile_version": 1},
+        {"confirmed_conditions": [1], "confirmed_profile_version": 1},
         {"confirmed_profile_version": "1"},
         {"confirmed_profile_version": True},
     ],
@@ -203,7 +257,7 @@ def test_uncertain_terms_adds_unconfirmed_profile_kinds():
     v = _profile(
         1, "2026-01-01", None, [_comp("purchase_markup", 0.02, confirmed=False)]
     )
-    terms = UserTerms(confirmed_profile_version=1)
+    terms = _terms()
     res = resolve(_registry(v), terms, "s", "c", D27)
     assert uncertain_terms(res, local_date=D27) == (
         "energy_tax_eur_kwh",
@@ -235,34 +289,32 @@ def _rows(terms):
 
 
 def test_field_status_reports_each_state_without_amounts():
-    rows = _rows(UserTerms(confirmed_profile_version=1))
+    rows = _rows(_terms())
     assert rows == {
         "purchase_markup": ("confirmed", "catalogue"),
         "fixed_monthly": ("unconfirmed", "catalogue"),
         "feed_in_markup": ("missing", "catalogue"),
         "feed_in_bonus": ("unconfirmed", "catalogue"),
     }
-    out = field_status(
-        _registry(_status_profile()).profiles[0], UserTerms(confirmed_profile_version=1)
-    )
+    out = field_status(_registry(_status_profile()).profiles[0], _terms())
     assert out["profile_confirmed"] is True and out["version"] == 1
     assert all(set(r) == {"kind", "status", "source"} for r in out["fields"])
 
 
 def test_field_status_override_confirms_only_its_own_field():
-    rows = _rows(UserTerms(overrides=(("fixed_monthly", 4.0),)))
+    rows = _rows(_terms(overrides=(("fixed_monthly", 4.0),)))
     assert rows["fixed_monthly"] == ("confirmed", "override")
     assert rows["feed_in_markup"] == ("missing", "catalogue")
     assert rows["feed_in_bonus"] == ("unconfirmed", "catalogue")
 
 
 def test_field_status_confirmed_condition_confirms_the_bonus():
-    rows = _rows(UserTerms(confirmed_conditions=frozenset({"slim"})))
+    rows = _rows(_terms(conditions={"slim"}))
     assert rows["feed_in_bonus"] == ("confirmed", "catalogue")
 
 
 def test_field_status_user_confirmed_component_is_confirmed():
-    rows = _rows(UserTerms(confirmed_components=frozenset({"fixed_monthly"})))
+    rows = _rows(_terms(components={"fixed_monthly"}))
     assert rows["fixed_monthly"] == ("confirmed", "catalogue")
     # only the confirmed kind changes; the others keep their status
     assert rows["feed_in_markup"] == ("missing", "catalogue")
@@ -271,12 +323,12 @@ def test_field_status_user_confirmed_component_is_confirmed():
 
 
 def test_field_status_unconfirmed_component_stays_unconfirmed_without_it():
-    rows = _rows(UserTerms(confirmed_components=frozenset({"purchase_markup"})))
+    rows = _rows(_terms(components={"purchase_markup"}))
     assert rows["fixed_monthly"] == ("unconfirmed", "catalogue")
 
 
 def test_field_status_confirmed_component_still_needs_its_bonus_condition():
-    rows = _rows(UserTerms(confirmed_components=frozenset({"feed_in_bonus"})))
+    rows = _rows(_terms(components={"feed_in_bonus"}))
     assert rows["feed_in_bonus"] == ("unconfirmed", "catalogue")
 
 
@@ -286,10 +338,40 @@ def test_field_status_without_profile_is_none():
 
 def test_override_replaces_only_its_field_and_keeps_others_unconfirmed():
     reg = _registry(_status_profile())
-    terms = UserTerms(confirmed_profile_version=1, overrides=(("fixed_monthly", 4.0),))
+    terms = _terms(overrides=(("fixed_monthly", 4.0),))
     res = resolve(reg, terms, "s", "c", D26)
     by_kind = {c.kind: c for c in res.profile.components}
     assert by_kind["fixed_monthly"].value == 4.0 and by_kind["fixed_monthly"].confirmed
     assert by_kind["purchase_markup"].value == 0.02
     assert not by_kind["feed_in_markup"].confirmed
     assert by_kind["feed_in_markup"].value is None  # a gap stays a gap, not 0
+
+
+def test_bundled_frank_2027_unconfirmed_kinds_are_the_missing_terms():
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+        load_bundled,
+        profile_at,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+        unconfirmed_kinds,
+    )
+
+    profile = profile_at(load_bundled(), "frank-energie", "dynamic", date(2027, 6, 1))
+    assert unconfirmed_kinds(profile) == ("fixed_monthly", "purchase_markup")
+
+
+def test_decision_relevant_kinds_come_from_the_registry_kinds():
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+        DECISION_RELEVANT_KINDS,
+        NON_BLOCKING_KINDS,
+        is_decision_relevant,
+    )
+
+    assert {"purchase_markup", "feed_in_markup", "feed_in_fee_per_kwh"} == (
+        DECISION_RELEVANT_KINDS
+    )
+    assert not DECISION_RELEVANT_KINDS & NON_BLOCKING_KINDS
+    assert is_decision_relevant("never_heard_of_it")
+    assert not is_decision_relevant("fixed_monthly")

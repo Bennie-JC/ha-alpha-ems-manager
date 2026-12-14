@@ -105,6 +105,50 @@ PLAN_OPTIONS = {"own_price_source_enabled": True, "use_pv_forecast": True}
 #: Synthetic stand-in for the Solcast integration (two read-only actions).
 SOLCAST_STUB_SOURCE = Path(__file__).resolve().parent / "stub_solcast"
 SOLCAST_DOMAIN = "solcast_solar"
+#: Simulated inverter and charger (number, select, switch). Copied only; no
+#: option points at it until a scenario wires it in.
+SIM_INVERTER_STUB_SOURCE = Path(__file__).resolve().parent / "sim_inverter"
+SIM_INVERTER_DOMAIN = "sim_inverter"
+#: Scenario in which control is active and the EMS writes to the simulated inverter.
+WRITE_SCENARIO = "charge_write"
+#: Environment markers of the test-only write-target seam
+#: (``custom_components/alpha_ems_manager/write_targets.py``). They exist only in the
+#: environment of the harness's own Home Assistant process, never in an option.
+E2E_MODE_ENV = "ALPHA_EMS_E2E_MODE"
+E2E_WRITE_TARGETS_ENV = "ALPHA_EMS_E2E_WRITE_TARGETS"
+#: The EMS Dispatch entities (original id -> service and simulated replacement).
+#: Pinned against ``alphaess_device`` by a test; every replacement is a
+#: ``sim_inverter`` entity.
+WRITE_TARGET_MAP = {
+    "input_boolean.alphaess_helper_dispatch": ("turn_on", "switch", "dispatch_enable"),
+    "input_select.alphaess_helper_dispatch_mode": (
+        "select_option",
+        "select",
+        "dispatch_mode",
+    ),
+    "input_number.alphaess_helper_dispatch_power": (
+        "set_value",
+        "number",
+        "dispatch_power",
+    ),
+    "input_number.alphaess_helper_dispatch_cutoff_soc": (
+        "set_value",
+        "number",
+        "dispatch_cutoff_soc",
+    ),
+    "input_number.alphaess_helper_dispatch_duration": (
+        "set_value",
+        "number",
+        "dispatch_duration",
+    ),
+    "input_boolean.alphaess_helper_dispatch_pv_switch": (
+        "turn_on",
+        "switch",
+        "dispatch_pv_switch",
+    ),
+}
+#: The prefix of every simulated entity (same value as ``sim_inverter.core``).
+SIM_OBJECT_PREFIX = "sim_inverter_"
 HOME_LATITUDE = 52.1
 HOME_LONGITUDE = 5.1
 #: The day-ahead market's own zone (``ems/prices/quarters.py`` ``MARKET_TZ``).
@@ -179,7 +223,38 @@ def entry_options(scenario: str) -> dict[str, Any]:
             **PLAN_OPTIONS,
             **CONFIRMED_TARIFF_OPTIONS,
         }
+    if scenario == WRITE_SCENARIO:
+        # Confirmed tariffs so the plan is real; execution is enabled here, in the
+        # simulated environment only. The control mode default stays shadow in the
+        # package: the harness selects ``active`` over the API (see ``drive``).
+        return {
+            **entry_options("confirmed"),
+            "control_execution_enabled": True,
+        }
     raise ValueError(f"unknown scenario {scenario!r}")
+
+
+def write_targets() -> dict[str, dict[str, str]]:
+    """The write-target mapping: EMS Dispatch entity -> simulated inverter target."""
+    return {
+        original: {
+            "domain": SIM_INVERTER_DOMAIN,
+            "service": service,
+            "entity_id": f"{platform}.{SIM_OBJECT_PREFIX}{key}",
+        }
+        for original, (service, platform, key) in WRITE_TARGET_MAP.items()
+    }
+
+
+def e2e_environment(scenario: str) -> dict[str, str]:
+    """Environment markers for the harness's Home Assistant (empty off the write
+    scenario, so the other scenarios boot exactly as before)."""
+    if scenario != WRITE_SCENARIO:
+        return {}
+    return {
+        E2E_MODE_ENV: "1",
+        E2E_WRITE_TARGETS_ENV: json.dumps(write_targets(), sort_keys=True),
+    }
 
 
 def config_entries_store(
@@ -210,6 +285,15 @@ def config_entries_store(
             "Solcast stub (synthetic)",
         ),
     ]
+    if scenario == WRITE_SCENARIO:
+        # The simulated inverter's own entry registers its fake services.
+        entries.append(
+            _entry(
+                "SIMINVERTER0000000000000001",
+                SIM_INVERTER_DOMAIN,
+                "Simulated inverter (synthetic)",
+            )
+        )
     return {
         "version": 1,
         "minor_version": 5,
@@ -238,6 +322,14 @@ def copy_solcast_stub(config_dir: Path) -> Path:
     )
 
 
+def copy_sim_inverter_stub(config_dir: Path) -> Path:
+    """Copy the simulated inverter stub next to the integration (test config only)."""
+    return _copy_tree(
+        SIM_INVERTER_STUB_SOURCE,
+        config_dir / "custom_components" / SIM_INVERTER_DOMAIN,
+    )
+
+
 def seed_config_dir(config_dir: Path, port: int, scenario: str = "blocked") -> str:
     """Write configuration, entries, stores and integration; return the entry id."""
     entry_id = uuid.uuid4().hex.upper()[:26]
@@ -255,5 +347,6 @@ def seed_config_dir(config_dir: Path, port: int, scenario: str = "blocked") -> s
         (storage / key).write_text(json.dumps(document))
     copy_integration(config_dir)
     copy_solcast_stub(config_dir)
+    copy_sim_inverter_stub(config_dir)
     (config_dir / "configuration.yaml").write_text(configuration_yaml(port))
     return entry_id

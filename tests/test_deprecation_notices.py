@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+from contextlib import ExitStack
 from pathlib import Path
+from unittest.mock import patch
 
+import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
@@ -48,6 +51,8 @@ def test_the_table_names_every_deprecated_sensor() -> None:
         "learning_confidence",
         "forecast_error_7d",
         "ng_throughput_today",
+        "learning_days",
+        "forecast_error_yesterday",
     } == RETIRED_SENSORS
     # No row of a still-live sensor points at a retired one.
     live = {k: v for k, v in DEPRECATED_SENSORS if k not in RETIRED_SENSORS}
@@ -121,7 +126,7 @@ async def test_upgrade_removes_retired_entries_and_keeps_the_rest(
     mock_config_entry.add_to_hass(hass)
     registry = er.async_get(hass)
     entry_id = mock_config_entry.entry_id
-    keys = ("learning_confidence", "forecast_error_7d", "learning_days")
+    keys = (*sorted(RETIRED_SENSORS), "expected_house_load_today")
     before = {
         key: registry.async_get_or_create(
             "sensor",
@@ -153,31 +158,30 @@ async def test_cleanup_removes_only_this_entries_retired_sensors(
 ) -> None:
     registry = er.async_get(hass)
     mine = _register(hass, "e1", *RETIRED_SENSORS)
-    other_sensor = _register(hass, "e1", "learning_days", "expected_house_load_today")
+    other_sensor = _register(hass, "e1", "expected_house_load_today")
     foreign = _register(hass, "other", *RETIRED_SENSORS)
     # Same unique id on another platform is not ours to remove.
     number = registry.async_get_or_create(
         "number", DOMAIN, "e1_learning_confidence"
     ).entity_id
-    remove_retired_sensor_entries(hass, "e1")
+    await remove_retired_sensor_entries(hass, "e1")
     assert all(registry.async_get(e) is None for e in mine.values())
     for entity_id in (*other_sensor.values(), *foreign.values(), number):
         assert registry.async_get(entity_id) is not None
     snapshot = set(registry.entities)
-    remove_retired_sensor_entries(hass, "e1")
+    await remove_retired_sensor_entries(hass, "e1")
     assert set(registry.entities) == snapshot
 
 
 async def test_cleanup_before_sync_leaves_no_retired_issue_only_live_ones(
     hass: HomeAssistant,
 ) -> None:
-    _register(hass, "e1", *RETIRED_SENSORS, "learning_days")
+    _register(hass, "e1", *RETIRED_SENSORS)
     sync_deprecation_issues(hass, "e1")
     assert set(_ours(hass)) >= RETIRED_IDS
-    remove_retired_sensor_entries(hass, "e1")
+    await remove_retired_sensor_entries(hass, "e1")
     sync_deprecation_issues(hass, "e1")
     assert set(_ours(hass)) == LIVE_IDS
-    assert "deprecated_sensor_learning_days" in _ours(hass)
 
 
 async def test_repeated_sync_does_not_duplicate(hass: HomeAssistant) -> None:
@@ -217,3 +221,118 @@ def test_both_translations_carry_the_issue_text() -> None:
         assert "{sensor}" in retired["title"]
         assert "{sensor}" in retired["description"]
         assert "{replacement}" in retired["description"]
+
+
+_NO_DASHBOARD = (
+    "custom_components.alpha_ems_manager.ems_runtime.dashboard_sync."
+    "LovelaceBackend.async_load"
+)
+_HELPERS = {
+    "automation": "homeassistant.components.automation.automations_with_entity",
+    "script": "homeassistant.components.script.scripts_with_entity",
+    "scene": "homeassistant.components.homeassistant.scene.scenes_with_entity",
+}
+
+
+def _patch_refs(stack, *, users=(), dashboard=None, helper_error=None):
+    """Patch the reference sources; ``users`` names the helpers that report a hit."""
+    for name, target in _HELPERS.items():
+        if helper_error is not None:
+            stack.enter_context(patch(target, side_effect=helper_error))
+        else:
+            hit = ["x.synthetic"] if name in users else []
+            stack.enter_context(patch(target, return_value=hit))
+    stack.enter_context(patch(_NO_DASHBOARD, return_value=dashboard))
+
+
+@pytest.mark.parametrize("user", ["automation", "script", "scene"])
+async def test_referenced_retired_sensor_keeps_entry_and_notice(
+    hass: HomeAssistant, user: str
+) -> None:
+    registry = er.async_get(hass)
+    mine = _register(hass, "e1", *RETIRED_SENSORS)
+    with ExitStack() as stack:
+        _patch_refs(stack, users=(user,))
+        await remove_retired_sensor_entries(hass, "e1")
+    assert all(registry.async_get(e) is not None for e in mine.values())
+    sync_deprecation_issues(hass, "e1")
+    assert set(_ours(hass)) >= RETIRED_IDS
+
+
+async def test_dashboard_reference_keeps_only_the_referenced_entry(
+    hass: HomeAssistant,
+) -> None:
+    registry = er.async_get(hass)
+    mine = _register(hass, "e1", *RETIRED_SENSORS)
+    kept_key = sorted(RETIRED_SENSORS)[0]
+    config = {"views": [{"cards": [{"entity": mine[kept_key]}]}]}
+    with ExitStack() as stack:
+        _patch_refs(stack, dashboard=config)
+        await remove_retired_sensor_entries(hass, "e1")
+    for key, entity_id in mine.items():
+        assert (registry.async_get(entity_id) is not None) == (key == kept_key)
+    sync_deprecation_issues(hass, "e1")
+    assert f"deprecated_sensor_{kept_key}" in _ours(hass)
+
+
+async def test_unreferenced_retired_sensor_is_removed_and_idempotent(
+    hass: HomeAssistant,
+) -> None:
+    registry = er.async_get(hass)
+    mine = _register(hass, "e1", *RETIRED_SENSORS)
+    with ExitStack() as stack:
+        _patch_refs(stack, dashboard={"views": []})
+        await remove_retired_sensor_entries(hass, "e1")
+        snapshot = set(registry.entities)
+        await remove_retired_sensor_entries(hass, "e1")
+    assert all(registry.async_get(e) is None for e in mine.values())
+    assert set(registry.entities) == snapshot
+
+
+async def test_error_in_reference_check_keeps_entry(hass: HomeAssistant) -> None:
+    registry = er.async_get(hass)
+    mine = _register(hass, "e1", *RETIRED_SENSORS)
+    with ExitStack() as stack:
+        _patch_refs(stack, helper_error=RuntimeError("boom"))
+        await remove_retired_sensor_entries(hass, "e1")
+    assert all(registry.async_get(e) is not None for e in mine.values())
+
+
+async def test_error_in_dashboard_read_keeps_entry(hass: HomeAssistant) -> None:
+    registry = er.async_get(hass)
+    mine = _register(hass, "e1", *RETIRED_SENSORS)
+    with ExitStack() as stack:
+        _patch_refs(stack)
+        stack.enter_context(patch(_NO_DASHBOARD, side_effect=ValueError("bad")))
+        await remove_retired_sensor_entries(hass, "e1")
+    assert all(registry.async_get(e) is not None for e in mine.values())
+
+
+@pytest.mark.parametrize("key", ["learning_days", "forecast_error_yesterday"])
+async def test_the_retired_2026_sensors_are_removed_or_kept_by_reference(
+    hass: HomeAssistant, key: str
+) -> None:
+    """``learning_days`` and ``forecast_error_yesterday`` follow the retired path.
+
+    Unreferenced, the registry entry and the notice go; referenced, both stay,
+    and the notice names the replacement.
+    """
+    assert key in RETIRED_SENSORS
+    registry = er.async_get(hass)
+    entity_id = _register(hass, "e1", key)[key]
+    with ExitStack() as stack:
+        _patch_refs(stack, users=("automation",))
+        await remove_retired_sensor_entries(hass, "e1")
+    assert registry.async_get(entity_id) is not None
+    sync_deprecation_issues(hass, "e1")
+    issue = _ours(hass)[f"deprecated_sensor_{key}"]
+    assert issue.translation_key == "retired_sensor"
+    assert (
+        issue.translation_placeholders["replacement"] == dict(DEPRECATED_SENSORS)[key]
+    )
+    with ExitStack() as stack:
+        _patch_refs(stack)
+        await remove_retired_sensor_entries(hass, "e1")
+    assert registry.async_get(entity_id) is None
+    sync_deprecation_issues(hass, "e1")
+    assert f"deprecated_sensor_{key}" not in _ours(hass)

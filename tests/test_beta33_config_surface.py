@@ -17,8 +17,6 @@ from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
-    CONF_ALLOW_BATTERY_EXPORT,
-    CONF_ALLOW_GRID_CHARGING,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
@@ -43,12 +41,17 @@ def flow_source() -> str:
 
 
 async def economics_step(hass: HomeAssistant, entry: MockConfigEntry):
-    """Open the Economy options page and return the form result."""
+    """Open the options page that holds the technical economic terms.
+
+    Since #1387 the throughput cost, the minimum trade gain and the grid-charge
+    margin live on the Advanced page (built from ``_economics_schema``), not on
+    the normal Economy page.
+    """
     flow = await hass.config_entries.options.async_init(entry.entry_id)
     flow = await hass.config_entries.options.async_configure(
-        flow["flow_id"], {"next_step_id": "economics"}
+        flow["flow_id"], {"next_step_id": "advanced"}
     )
-    assert flow["step_id"] == "economics"
+    assert flow["step_id"] == "advanced"
     return flow
 
 
@@ -109,8 +112,6 @@ async def test_a_saved_throughput_cost_reaches_the_solver(
             CONF_MINIMUM_TRADE_GAIN_EUR: 0.10,
             CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH: 0.0,
             CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.037,
-            CONF_ALLOW_GRID_CHARGING: False,
-            CONF_ALLOW_BATTERY_EXPORT: False,
         },
     )
     await hass.async_block_till_done()

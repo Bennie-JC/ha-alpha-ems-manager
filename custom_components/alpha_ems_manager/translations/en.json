@@ -71,6 +71,28 @@
           "ev_departure_time": "When the EV must be ready.",
           "ev_required_energy_kwh": "How much energy the EV should have charged by departure."
         }
+      },
+      "supplier_terms": {
+        "title": "Confirm your supplier terms",
+        "description": "Profile {supplier}. These are the catalogue values and the statutory VAT and energy tax, each with its validity dates. Values marked unconfirmed are not applied silently: confirm them once below, or leave them unconfirmed and check them later in the options.\n\n{terms}",
+        "data": {
+          "confirm_profile": "I checked these components and confirm them",
+          "confirm_purchase_markup": "Confirm purchase markup (EUR/kWh - VAT basis as listed above)",
+          "confirm_feed_in_markup": "Confirm feed-in markup (EUR/kWh - VAT basis as listed above)",
+          "confirm_feed_in_fee_per_kwh": "Confirm feed-in fee per kWh (EUR/kWh - VAT basis as listed above)",
+          "confirm_feed_in_fee_fixed_month": "Confirm fixed feed-in fee per month (EUR/month - VAT basis as listed above)",
+          "confirm_feed_in_bonus": "Confirm feed-in bonus (% or EUR/kWh - VAT basis as listed above)",
+          "confirm_fixed_monthly": "Confirm fixed monthly fee (EUR/month - VAT basis as listed above)"
+        },
+        "data_description": {
+          "confirm_profile": "Leave off to keep the profile unchecked.",
+          "confirm_purchase_markup": "The markup the supplier adds to the market price for each kWh you buy. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "confirm_feed_in_markup": "The amount the supplier pays you on top of the market price for each kWh you feed in. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "confirm_feed_in_fee_per_kwh": "A cost: the amount you pay for each kWh you feed in. It is subtracted from your feed-in compensation. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "confirm_feed_in_fee_fixed_month": "A cost: a fixed amount you pay per month for feeding in, regardless of volume. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "confirm_feed_in_bonus": "Extra compensation for feed-in that only counts when the bonus conditions apply to you. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "confirm_fixed_monthly": "A cost: the fixed amount you pay the supplier every month, regardless of usage. Confirm the catalogue value as it stands, or enter your own amount in the field below."
+        }
       }
     },
     "error": {
@@ -134,17 +156,19 @@
           "advanced": "Advanced: learned values and overrides",
           "heating": "Heating, cooling and hot water",
           "supplier": "Supplier and prices",
+          "supplier_advanced": "Statutory values (override only)",
           "preferences": "Preferences"
         }
       },
       "grid": {
         "title": "Grid and meter",
-        "description": "The grid connection and the house-load meter. Changing a source reloads the integration. Learned history is kept.",
+        "description": "The grid connection and the house-load meter. Changing a source reloads the integration. Learned history is kept.\n\n{sign_hint}",
         "data": {
           "house_load_entity": "House load power",
           "daily_house_load_entity": "Daily house load (validation, optional)",
           "grid_power_entity": "Grid power",
           "grid_power_sign": "Grid power sign convention",
+          "grid_import_energy_entity": "Cumulative grid import counter (optional)",
           "grid_export_energy_entity": "Cumulative grid export counter (optional)",
           "frank_entry_id": "Frank Quarter Prices instance"
         },
@@ -153,6 +177,7 @@
           "daily_house_load_entity": "Optional cumulative daily total in kWh, used only as an end-of-day cross-check.",
           "grid_power_entity": "Instantaneous grid exchange in W or kW.",
           "grid_power_sign": "Most Dutch meters report a positive value while importing.",
+          "grid_import_energy_entity": "A total imported energy counter from the meter itself, in kWh. Optional and read-only; it is used only for the annual netting position. It never influences planning, trading or control.",
           "grid_export_energy_entity": "A total exported energy counter from the meter itself, in kWh. Optional, and used only to audit reported export against what physically crossed the meter. It never influences planning, trading or control.",
           "frank_entry_id": "Optional. Frank Quarter Prices is only a fallback price source; leave this empty to use the built-in price engine alone."
         }
@@ -177,7 +202,7 @@
       },
       "battery": {
         "title": "Home battery",
-        "description": "The battery sources and the battery's own limits, used to work out what it could do. Alpha EMS never sends a command to the battery. Leaving the capacity or a power limit empty keeps the battery planning unavailable rather than guessing; learned history and forecast evidence are untouched either way.",
+        "description": "The battery sources and the battery's own limits, used to work out what it could do. Alpha EMS never sends a command to the battery. Leaving the capacity or a power limit empty keeps the battery planning unavailable rather than guessing; learned history and forecast evidence are untouched either way.\n\n{sign_hint}",
         "data": {
           "battery_soc_entity": "Battery state of charge",
           "battery_power_entity": "Battery power",
@@ -235,10 +260,7 @@
         "title": "Trading and battery economics",
         "description": "What Alpha EMS should consider worth doing with your battery. These settings change the plan it publishes and the figures beside it -- they do not make anything happen. This release sends no command to your inverter, so an economic plan here is a recommendation you can watch, compare against your bill and disagree with.",
         "data": {
-          "minimum_trade_gain_eur": "Minimum gain per trade",
-          "grid_charge_margin_eur_per_kwh": "Extra margin per grid-charged kWh",
           "max_export_kw": "Site export limit (kW)",
-          "battery_throughput_cost_eur_per_kwh": "Battery wear cost per kWh",
           "allow_grid_charging": "Allow buying from the grid",
           "allow_battery_export": "Allow selling from the battery",
           "battery_investment_eur": "Battery investment (gross)",
@@ -247,10 +269,7 @@
           "battery_investment_date": "Purchase date"
         },
         "data_description": {
-          "minimum_trade_gain_eur": "How much a single charge or discharge has to earn before it is worth planning, in euros. Charged once per stretch of one action, not per kilowatt-hour, which is what stops a plan full of two-cent trades that wear the battery for nothing. Zero means take every trade the prices justify. This is not a wear model: it is your answer to \"how small is too small\". Charging to protect the reserve ignores it, because keeping the house supplied is not a trade -- and so does your own solar entering the battery, because nobody chose to do that.",
-          "grid_charge_margin_eur_per_kwh": "An additional economic requirement, in euros per kilowatt-hour, on the energy a charge actually causes to be bought from the grid. The default is a small floor of 0.005 euro per kilowatt-hour, applied on both the energy charged and the energy discharged (per AC kWh), so flat or near-flat price curves do not cycle the battery. Set zero to switch it off. Upgrading replaces a stored zero with this default; any other value you set is kept. It exists because the minimum gain per trade is a fixed amount: once a trade clears it the volume behind it is unconstrained, so a fourteen-kilowatt-hour round trip can be planned while earning under four cents a kilowatt-hour. Set this and every bought kilowatt-hour has to earn its keep, not just the trade as a whole. Four things are outside it by construction: your own solar entering the battery, the solar share of a quarter that mixes sun and grid, discharging to supply the house, and charging to protect the reserve -- keeping the house supplied outranks every economic figure. It is not a wear model.",
           "max_export_kw": "Optional maximum power in kW the site may export at the meter. Leave empty for no limit. The plan never exports more than this per quarter.",
-          "battery_throughput_cost_eur_per_kwh": "A cost, in euros per kilowatt-hour, charged on every kilowatt-hour that moves through the battery in either direction. The default is a small floor of 0.005 euro per kilowatt-hour, applied on both the energy charged and the energy discharged (per AC kWh), so flat or near-flat price curves do not cycle the battery. Set zero to switch it off. Upgrading replaces a stored zero with this default; any other value you set is kept. It is the only one of the three economic terms whose basis is throughput: the minimum gain per trade is charged once per run, and the grid-charge margin only on energy a charge actually causes to be bought. Set this and a plan has to earn more than the cycling it asks for, which suppresses long shallow round trips that clear every other test on volume alone. Charged linearly, which under-prices deep cycling and over-prices shallow cycling: real degradation is convex in depth, and modelling that honestly would need throughput-so-far as a fourth solver dimension. So it is a lever, not a wear model, and it was reachable only by hand-editing storage before this release.",
           "allow_grid_charging": "Whether the plan may **buy** energy from the grid to put in the battery. Off by default, because a battery that only ever stores your own solar cannot lose money on a price forecast. Turning it on lets the plan buy in cheap hours. This is about buying only: your panels filling the battery is not grid charging, needs no permission, and shows as \"hold\" rather than \"charge\".",
           "allow_battery_export": "Whether the plan may sell stored energy back to the grid. Off by default. Turning it on lets the plan value your battery at the export price rather than only at the import price it avoids, which usually finds more to do in the evening peak. **Since beta.32 this is executed rather than only advised**: an inverter command exists, so a sale the plan announces is a sale it will attempt. Two things follow. The plan will now refuse a sale whose price does not beat what that energy is worth to your house before the next cheap window -- selling at 0.29 to buy the same energy back at 0.30 is a loss, however good the headline price looks -- and it publishes what that protection cost, so you can check it. And with this switched off the battery still feeds the house exactly as before; nothing about this setting has ever stopped ordinary self-consumption.",
           "battery_investment_eur": "What the battery installation cost, in euros, before any subsidy. Optional, and leaving it empty is not the same as entering zero: with no figure here the Battery Return sensor is unavailable with a reason, rather than reporting a recovery against a battery that cost nothing. This setting reaches nothing that decides -- capital cost is not a marginal cost and most of an installed battery is sunk, so a purchase price must never be able to move a dispatch.",
@@ -261,32 +280,38 @@
       },
       "supplier_terms": {
         "title": "Confirm your supplier terms",
-        "description": "Profile {supplier} (source: {source}). Check every component below against your own contract. Components marked UNCONFIRMED are never applied silently: confirm the profile as shown, or enter your own value.\n\n{components}\n\nStill open: {open}. Confirm each one below or enter an amount; until then it counts as 0 in the price.",
+        "description": "Profile {supplier} (source: {source}). Check every component below against your own contract. Each line shows the amount, its unit and whether VAT is included. Components marked \"please confirm\" are never applied silently: confirm the profile as shown, or enter your own value.\n\n{components_summary}\n\nStill open: {open}. Confirm each one below or enter an amount; an open component is not applied silently; when it matters for a decision, trading pauses for the affected quarters until you confirm or fill it in. Non-blocking items are left out of the costs shown.",
         "data": {
           "confirm_profile": "I checked these components and confirm them",
           "confirmed_conditions": "Bonus conditions that apply to me",
-          "confirm_purchase_markup": "Confirm purchase markup",
-          "confirm_feed_in_markup": "Confirm feed-in markup",
-          "confirm_feed_in_fee_per_kwh": "Confirm feed-in fee per kWh",
-          "confirm_feed_in_fee_fixed_month": "Confirm fixed feed-in fee per month",
-          "confirm_feed_in_bonus": "Confirm feed-in bonus",
-          "confirm_fixed_monthly": "Confirm fixed monthly fee",
-          "override_purchase_markup": "Your own value for purchase markup (optional)",
-          "override_feed_in_markup": "Your own value for feed-in markup (optional)",
-          "override_feed_in_fee_per_kwh": "Your own value for feed-in fee per kWh (optional)",
-          "override_feed_in_fee_fixed_month": "Your own value for fixed feed-in fee per month (optional)",
-          "override_feed_in_bonus": "Your own value for feed-in bonus (optional)",
-          "override_fixed_monthly": "Your own value for fixed monthly fee (optional)"
+          "confirm_purchase_markup": "Confirm purchase markup (EUR/kWh - VAT basis as listed above)",
+          "confirm_feed_in_markup": "Confirm feed-in markup (EUR/kWh - VAT basis as listed above)",
+          "confirm_feed_in_fee_per_kwh": "Confirm feed-in fee per kWh (EUR/kWh - VAT basis as listed above)",
+          "confirm_feed_in_fee_fixed_month": "Confirm fixed feed-in fee per month (EUR/month - VAT basis as listed above)",
+          "confirm_feed_in_bonus": "Confirm feed-in bonus (% or EUR/kWh - VAT basis as listed above)",
+          "confirm_fixed_monthly": "Confirm fixed monthly fee (EUR/month - VAT basis as listed above)",
+          "override_purchase_markup": "Your own purchase markup (EUR/kWh - VAT basis as listed above, optional)",
+          "override_feed_in_markup": "Your own feed-in markup (EUR/kWh - VAT basis as listed above, optional)",
+          "override_feed_in_fee_per_kwh": "Your own feed-in fee per kWh (EUR/kWh - VAT basis as listed above, optional)",
+          "override_feed_in_fee_fixed_month": "Your own fixed feed-in fee per month (EUR/month - VAT basis as listed above, optional)",
+          "override_feed_in_bonus": "Your own feed-in bonus (% or EUR/kWh - VAT basis as listed above, optional)",
+          "override_fixed_monthly": "Your own fixed monthly fee (EUR/month - VAT basis as listed above, optional)"
         },
         "data_description": {
-          "confirm_profile": "Leave off to keep the profile unconfirmed.",
+          "confirm_profile": "Leave off to keep the profile unchecked.",
           "confirmed_conditions": "Only confirmed bonus conditions count.",
-          "confirm_purchase_markup": "Confirm the catalogue value as it stands, or enter an amount in the field below.",
-          "confirm_feed_in_markup": "Confirm the catalogue value as it stands, or enter an amount in the field below.",
-          "confirm_feed_in_fee_per_kwh": "Confirm the catalogue value as it stands, or enter an amount in the field below.",
-          "confirm_feed_in_fee_fixed_month": "Confirm the catalogue value as it stands, or enter an amount in the field below.",
-          "confirm_feed_in_bonus": "Confirm the catalogue value as it stands, or enter an amount in the field below.",
-          "confirm_fixed_monthly": "Confirm the catalogue value as it stands, or enter an amount in the field below."
+          "confirm_purchase_markup": "The markup the supplier adds to the market price for each kWh you buy. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "confirm_feed_in_markup": "The amount the supplier pays you on top of the market price for each kWh you feed in. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "confirm_feed_in_fee_per_kwh": "A cost: the amount you pay for each kWh you feed in. It is subtracted from your feed-in compensation. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "confirm_feed_in_fee_fixed_month": "A cost: a fixed amount you pay per month for feeding in, regardless of volume. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "confirm_feed_in_bonus": "Extra compensation for feed-in that only counts when the bonus conditions apply to you. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "confirm_fixed_monthly": "A cost: the fixed amount you pay the supplier every month, regardless of usage. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "override_purchase_markup": "The markup the supplier adds to the market price for each kWh you buy. Leave empty to keep the catalogue value.",
+          "override_feed_in_markup": "The amount the supplier pays you on top of the market price for each kWh you feed in. Leave empty to keep the catalogue value.",
+          "override_feed_in_fee_per_kwh": "A cost: the amount you pay for each kWh you feed in. It is subtracted from your feed-in compensation. Leave empty to keep the catalogue value.",
+          "override_feed_in_fee_fixed_month": "A cost: a fixed amount you pay per month for feeding in, regardless of volume. Leave empty to keep the catalogue value.",
+          "override_feed_in_bonus": "Extra compensation for feed-in that only counts when the bonus conditions apply to you. Leave empty to keep the catalogue value.",
+          "override_fixed_monthly": "A cost: the fixed amount you pay the supplier every month, regardless of usage. Leave empty to keep the catalogue value."
         }
       },
       "ev": {
@@ -489,7 +514,7 @@
         "data_description": {
           "airco_planning_enabled": "Off by default. Adds the airco to the plan; nothing is sent to the airco in this release. Needs a local outdoor temperature entity.",
           "airco_outdoor_temperature_entity": "A local sensor or weather entity with the outdoor temperature. Read locally, no external service. Default empty.",
-          "airco_indoor_temperature_entity": "Optional indoor temperature sensor. Without it the plan starts from 22 °C.",
+          "airco_indoor_temperature_entity": "Indoor temperature sensor. Required for airco planning: without a readable value the airco is not planned.",
           "airco_power_max_kw": "Maximum electrical power of the airco in kW (0.5 to 10, default 2.0).",
           "airco_heat_below_c": "The airco heats when the outdoor temperature is below this value (default 14 °C).",
           "airco_cool_above_c": "The airco cools when the outdoor temperature is above this value (default 18 °C). Must not be below the heating value; in between the airco is idle.",
@@ -501,7 +526,7 @@
           "boiler_planning_enabled": "Off by default. Prepares the boiler input for the plan; nothing is sent to the boiler in this release. The values below are rough estimates, not measured.",
           "boiler_power_max_kw": "Maximum electrical power of the boiler element in kW (0.5 to 10, default 2.0; a rough estimate).",
           "boiler_volume_l": "Tank volume in litres (50 to 1000, default 200; a rough estimate).",
-          "boiler_temperature_entity": "Optional local sensor with the tank temperature. Without a usable reading the plan starts from 55 °C. Default empty.",
+          "boiler_temperature_entity": "Optional local sensor with the tank temperature. Required for boiler planning: without a usable reading the boiler is not planned. Default empty.",
           "boiler_control_enabled": "Off by default. When on, and only in active control mode, a boiler setpoint could be sent. Writing to the boiler is not enabled in this release; nothing is sent.",
           "boiler_device": "The boiler's water heater device. Optional; this release sends nothing."
         }
@@ -528,7 +553,19 @@
       },
       "supplier": {
         "title": "Supplier and prices",
-        "description": "Your supplier and contract, tariff details and price sources.\n\nStatutory tariff rules: the 2027 rules apply from {rules_from} (source: {rules_source}). Not confirmed: {rules_unconfirmed}. The rules date is selected automatically; you do not enter it.",
+        "description": "Your supplier and contract and the price sources. Statutory values and fees are on the page Statutory values - override only.",
+        "data": {
+          "supplier_id": "Supplier (optional)",
+          "contract_id": "Contract (optional)"
+        },
+        "data_description": {
+          "supplier_id": "Optional. Choose your energy supplier to be asked to confirm its tariff components. Leave empty to switch this off; nothing changes then.",
+          "contract_id": "Optional. The contract type that belongs to the supplier above. Both must be chosen together."
+        }
+      },
+      "supplier_advanced": {
+        "title": "Statutory values - override only",
+        "description": "Statutory values and fees. Leave a field empty to use the automatic value; fill one in only to override it.\n\nAutomatic rules: the 2027 rules apply from {rules_from} (source: {rules_source}). Not confirmed: {rules_unconfirmed}. The rules date is selected automatically; you do not enter it.",
         "data": {
           "energy_tax_eur_kwh": "Energy tax (EUR/kWh)",
           "export_tax_refund_eur_kwh": "Export tax refund (EUR/kWh)",
@@ -537,29 +574,17 @@
           "energy_tax_table": "Energy tax table (dated, JSON)",
           "tax_reduction_eur_year": "Tax reduction (EUR per year)",
           "tax_reduction_from": "Tax reduction valid from (date)",
-          "supplier_id": "Supplier (optional)",
-          "contract_id": "Contract (optional)",
-          "registry_remote_update": "Update supplier registry from GitHub (optional)",
-          "own_price_source_enabled": "Use own price source",
-          "own_price_source_order": "Price source order",
-          "entsoe_token": "ENTSO-E token (optional)",
-          "price_retention_days": "Keep price history (days)"
+          "registry_remote_update": "Update supplier registry from GitHub (optional)"
         },
         "data_description": {
-          "energy_tax_eur_kwh": "Energy tax per kWh, excl. VAT. Zero by default.",
-          "export_tax_refund_eur_kwh": "Flat refund per exported kWh, applied from the rules date shown in the page description. Zero by default.",
+          "energy_tax_eur_kwh": "Optional. Energy tax per kWh, excl. VAT. Leave empty to use the statutory rate for the date. A value above 0 overrides it; 0 is the same as empty.",
+          "export_tax_refund_eur_kwh": "Optional. Flat refund per exported kWh, applied from the rules date shown in the page description. Leave empty for the automatic value (none).",
           "export_floor_eur_kwh": "Optional. The lowest export price you expect to receive, after the feed-in fee. Leave empty for no floor. Applies from the rules date shown in the page description.",
-          "feed_in_fee_eur_kwh": "Supplier fee per exported kWh. Zero by default. Applies from the rules date shown in the page description.",
+          "feed_in_fee_eur_kwh": "Optional. A manual extra fee per exported kWh, added to the feed-in fee of the supplier profile. Leave empty for no extra fee (automatic). Applies from the rules date shown in the page description.",
           "energy_tax_table": "Optional. Your own assumption, not an official figure: a JSON list of [valid-from date, EUR/kWh excl. VAT] rows in ascending date order, for example [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (invented values). Each quarter uses the row valid on its local date; before the first row the flat energy tax above applies. Leave empty for no table.",
           "tax_reduction_eur_year": "Optional. Your own yearly tax reduction (heffingskorting) in euros per year, used by the contract comparison instead of the built-in value. Leave empty to use the built-in value.",
           "tax_reduction_from": "Date (YYYY-MM-DD) from which your tax reduction applies. It applies to the whole calendar year of this date and to later years: 2027-07-01 counts for all of 2027. Ignored while the amount is empty.",
-          "supplier_id": "Optional. Choose your energy supplier to be asked to confirm its tariff components. Leave empty to switch this off; nothing changes then.",
-          "contract_id": "Optional. The contract type that belongs to the supplier above. Both must be chosen together.",
-          "registry_remote_update": "Off by default. When on, the integration fetches the public supplier registry once a day from raw.githubusercontent.com (no account, no key). A valid update is only cached and reported as a repair notice; nothing is applied until you confirm the supplier terms. Off means no network request.",
-          "own_price_source_enabled": "On by default. Prices are fetched from the sources below instead of requiring a Frank entry. Turn it off only to fall back on a Frank entry.",
-          "own_price_source_order": "The sources to try, in order. Each source may be chosen once. Default: Nord Pool, then Energy-Charts.",
-          "entsoe_token": "Optional. Only needed for ENTSO-E: you must request a free ENTSO-E API token yourself; this integration does not request one for you. The token is stored in your options and never logged.",
-          "price_retention_days": "How many days of price history to keep. 0 keeps everything. Default 400."
+          "registry_remote_update": "Off by default. When on, the integration fetches the public supplier registry once a day from raw.githubusercontent.com (no account, no key). A valid update is only cached and reported as a repair notice; nothing is applied until you confirm the supplier terms. Off means no network request."
         }
       },
       "advanced": {
@@ -573,7 +598,14 @@
           "grid_power_alt_entity": "Alternative grid power sensor (advanced)",
           "grid_source_override": "Grid power source (advanced)",
           "pv_power_alt_entity": "Alternative PV power sensor (advanced)",
-          "pv_source_override": "PV power source (advanced)"
+          "pv_source_override": "PV power source (advanced)",
+          "battery_throughput_cost_eur_per_kwh": "Battery wear cost per kWh",
+          "grid_charge_margin_eur_per_kwh": "Extra margin per grid-charged kWh",
+          "minimum_trade_gain_eur": "Minimum gain per trade",
+          "own_price_source_enabled": "Use own price source",
+          "own_price_source_order": "Price source order",
+          "entsoe_token": "ENTSO-E token (optional)",
+          "price_retention_days": "Keep price history (days)"
         },
         "data_description": {
           "battery_efficiency_override": "Optional. Forces the round-trip efficiency the planner uses, in percent (50 to 100), instead of the learned or configured value. Leave empty to use the learned value once it is reliable, otherwise the figure above.",
@@ -583,7 +615,14 @@
           "grid_power_alt_entity": "Optional. A second sensor measuring the same grid power. The EMS compares it with the configured sensor and, in automatic mode, only switches when it is clearly better.",
           "grid_source_override": "Automatic follows the comparison: the configured sensor stays unless the alternative is clearly better. Primary or alternative forces that sensor.",
           "pv_power_alt_entity": "Optional. A second sensor measuring the same PV power. The EMS compares it with the configured sensor and, in automatic mode, only switches when it is clearly better.",
-          "pv_source_override": "Automatic follows the comparison: the configured sensor stays unless the alternative is clearly better. Primary or alternative forces that sensor."
+          "pv_source_override": "Automatic follows the comparison: the configured sensor stays unless the alternative is clearly better. Primary or alternative forces that sensor.",
+          "battery_throughput_cost_eur_per_kwh": "A cost, in euros per kilowatt-hour, charged on every kilowatt-hour that moves through the battery in either direction. The default is a small floor of 0.005 euro per kilowatt-hour, applied on both the energy charged and the energy discharged (per AC kWh), so flat or near-flat price curves do not cycle the battery. Set zero to switch it off. Upgrading replaces a stored zero with this default; any other value you set is kept. It is the only one of the three economic terms whose basis is throughput: the minimum gain per trade is charged once per run, and the grid-charge margin only on energy a charge actually causes to be bought. Set this and a plan has to earn more than the cycling it asks for, which suppresses long shallow round trips that clear every other test on volume alone. Charged linearly, which under-prices deep cycling and over-prices shallow cycling: real degradation is convex in depth, and modelling that honestly would need throughput-so-far as a fourth solver dimension. So it is a lever, not a wear model, and it was reachable only by hand-editing storage before this release.",
+          "grid_charge_margin_eur_per_kwh": "An additional economic requirement, in euros per kilowatt-hour, on the energy a charge actually causes to be bought from the grid. The default is a small floor of 0.005 euro per kilowatt-hour, applied on both the energy charged and the energy discharged (per AC kWh), so flat or near-flat price curves do not cycle the battery. Set zero to switch it off. Upgrading replaces a stored zero with this default; any other value you set is kept. It exists because the minimum gain per trade is a fixed amount: once a trade clears it the volume behind it is unconstrained, so a fourteen-kilowatt-hour round trip can be planned while earning under four cents a kilowatt-hour. Set this and every bought kilowatt-hour has to earn its keep, not just the trade as a whole. Four things are outside it by construction: your own solar entering the battery, the solar share of a quarter that mixes sun and grid, discharging to supply the house, and charging to protect the reserve -- keeping the house supplied outranks every economic figure. It is not a wear model.",
+          "minimum_trade_gain_eur": "How much a single charge or discharge has to earn before it is worth planning, in euros. Charged once per stretch of one action, not per kilowatt-hour, which is what stops a plan full of two-cent trades that wear the battery for nothing. Zero means take every trade the prices justify. This is not a wear model: it is your answer to \"how small is too small\". Charging to protect the reserve ignores it, because keeping the house supplied is not a trade -- and so does your own solar entering the battery, because nobody chose to do that.",
+          "own_price_source_enabled": "On by default. Prices are fetched from the sources below instead of requiring a Frank entry. Turn it off only to fall back on a Frank entry.",
+          "own_price_source_order": "The sources to try, in order. Each source may be chosen once. Default: Nord Pool, then Energy-Charts.",
+          "entsoe_token": "Optional. Only needed for ENTSO-E: you must request a free ENTSO-E API token yourself; this integration does not request one for you. The token is stored in your options and never logged.",
+          "price_retention_days": "How many days of price history to keep. 0 keeps everything. Default 400."
         }
       }
     }
@@ -677,6 +716,7 @@
         "supplier_unresolved": "The configured supplier and contract cannot be resolved to a price profile. Check the supplier in the supplier and prices options.",
         "no_learned_efficiency": "The battery round-trip efficiency has not been learned yet; only the configured value is known.",
         "supplier_unconfirmed": "The supplier profile has not been confirmed yet, so there is no price profile to use. Confirm the supplier terms on the economics page of the options.",
+        "tariffs_unconfirmed": "The supplier terms have not been confirmed yet, so this financial value cannot be calculated. Confirm the supplier terms on the economics page of the options.",
         "no_ledger_yet": "The energy ledger has not produced a result yet, so there is no value to show.",
         "no_day_data": "The ledger has no data for this period yet, so there is no value to show.",
         "no_usable_capacity": "The battery capacity is not known, so equivalent cycles cannot be calculated."
@@ -707,6 +747,12 @@
     },
     "entry_required": {
       "message": "More than one Alpha EMS Manager entry is loaded; pass entry_id."
+    },
+    "steering_status_blocker_battery_tariffs_unconfirmed": {
+      "message": "Trading is blocked because the energy tariffs are not confirmed yet, so the battery is not steered."
+    },
+    "steering_status_step_battery_tariffs_unconfirmed": {
+      "message": "Confirm the tariffs in the options, then wait for the next planning round."
     },
     "steering_status_blocker_battery_not_planned": {
       "message": "There is no optimizer plan yet, so there is nothing to send to the battery."
@@ -830,6 +876,24 @@
     },
     "steering_status_step_not_available_in_release": {
       "message": "This step is not available in this release."
+    },
+    "sign_basis_discovery": {
+      "message": "what was found in your installation"
+    },
+    "sign_basis_history": {
+      "message": "the last day of recorded history"
+    },
+    "sign_hint_battery_positive_is_charge": {
+      "message": "Suggestion, based on {basis}: positive battery power means charging."
+    },
+    "sign_hint_battery_negative_is_charge": {
+      "message": "Suggestion, based on {basis}: negative battery power means charging."
+    },
+    "sign_hint_grid_positive_is_import": {
+      "message": "Suggestion, based on {basis}: positive grid power means import."
+    },
+    "sign_hint_grid_negative_is_import": {
+      "message": "Suggestion, based on {basis}: negative grid power means import."
     }
   },
   "entity": {
@@ -873,7 +937,12 @@
           "curtail_export_limit": "Curtailing solar: the export limit is reached",
           "curtail_no_room": "Curtailing solar: nowhere to put the energy",
           "limited_by_soc_bound": "Limited by the battery charge limits",
-          "blocked_unconfirmed_tariffs": "Not trading: the tariffs are not confirmed"
+          "blocked_unconfirmed_tariffs": "Not trading: the tariffs are not confirmed",
+          "reserve_recovery_buy": "Buying to restore the emergency reserve (allowed without confirmed tariffs)",
+          "precautionary_buy_blocked": "Not buying: a tiny precautionary purchase while the reserve is already met",
+          "reserve_source_fresh": "Reserve floor from current data",
+          "reserve_source_last_good": "Reserve floor from the last good data",
+          "reserve_source_fallback": "Reserve floor from the configured normal reserve (fallback)"
         }
       },
       "control_state": {
@@ -968,6 +1037,7 @@
           "steering_own": "Own steering",
           "no_solver": "No solver available",
           "runner_error": "Runner error",
+          "blocked_unconfirmed_tariffs": "Not trading: tariffs not confirmed",
           "unknown_fallback": "Unknown fallback"
         }
       },
@@ -1052,6 +1122,7 @@
         "name": "Steering status",
         "state": {
           "steering": "Steering",
+          "battery_tariffs_unconfirmed": "Battery: tariffs unconfirmed",
           "battery_not_planned": "Battery: no plan",
           "battery_execution_unavailable": "Battery: not in this release",
           "battery_mode_not_active": "Battery: Control Mode not Live",
@@ -1077,16 +1148,10 @@
         }
       },
       "expected_house_load_today": {
-        "name": "Expected House Load Today"
+        "name": "Expected House Load Today (incl. EV)"
       },
       "expected_house_load_tomorrow": {
-        "name": "Expected House Load Tomorrow"
-      },
-      "learning_days": {
-        "name": "Learning Days"
-      },
-      "forecast_error_yesterday": {
-        "name": "Forecast Error Yesterday"
+        "name": "Expected House Load Tomorrow (incl. EV)"
       },
       "campaign_starts_today": {
         "name": "Campaign Starts Today"
@@ -1160,6 +1225,9 @@
       "ng_start_advice_time": {
         "name": "Start advice"
       },
+      "ng_tariffs_updated": {
+        "name": "Tariffs updated"
+      },
       "ng_equivalent_cycles_today": {
         "name": "Equivalent cycles today"
       },
@@ -1174,6 +1242,18 @@
       },
       "expected_base_load": {
         "name": "Expected base load"
+      },
+      "expected_base_load_today": {
+        "name": "Expected base load today without EV"
+      },
+      "expected_base_load_tomorrow": {
+        "name": "Expected base load tomorrow without EV"
+      },
+      "expected_ev_today": {
+        "name": "Expected EV charging today"
+      },
+      "expected_ev_tomorrow": {
+        "name": "Expected EV charging tomorrow"
       },
       "expected_pv": {
         "name": "Expected PV"
@@ -1267,11 +1347,41 @@
     },
     "supplier_profile": {
       "title": "Supplier profile needs confirmation",
-      "description": "The tariff profile of {supplier} changed or has an unconfirmed component ({reasons}). Prices keep using the last confirmed profile. Open the integration options, go to the economics page and confirm the supplier terms to apply the new profile."
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Confirm the supplier profile",
+            "description": "The tariff profile of {supplier} changed or has an unconfirmed component ({reasons}). Prices keep using the last confirmed profile. Open the integration options, go to the economics page and confirm the supplier terms to apply the new profile.\n\nCompensation (paid to you): {compensation}\nCosts (paid by you): {costs}\nConditional bonus (only when its condition holds): {conditional_bonus}\n\nProfile of {supplier}, version {version}.\n\nComponents (value, sign, VAT basis):\n{components}\n\nSource: {source_url} (dated {source_date}).\n\nConfirming stores your confirmation of these components for this profile version. A bonus that depends on a condition is not confirmed here; do that in the integration options.",
+            "data": {
+              "confirm_profile": "I have checked these terms against the source and confirm them"
+            }
+          }
+        },
+        "abort": {
+          "no_profile": "No supplier profile applies today, so there is nothing to confirm. Check the supplier in the integration options.",
+          "entry_not_found": "The integration entry of this notice no longer exists.",
+          "not_confirmed": "Nothing was confirmed. The notice stays until the profile is confirmed."
+        }
+      }
     },
     "supplier_profile_unconfirmed": {
       "title": "Supplier profile needs confirmation",
-      "description": "The tariff profile of {supplier} has not been confirmed yet ({reasons}) and no earlier confirmed version exists, so the import and export price sensors stay unknown (reason: supplier_unconfirmed) and trading is blocked. Open the integration options, go to the economics page and confirm the supplier terms. This notice clears once the profile is confirmed."
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Confirm the supplier profile",
+            "description": "The tariff profile of {supplier} has not been confirmed yet ({reasons}) and no earlier confirmed version exists, so the import and export price sensors stay unknown (reason: supplier_unconfirmed) and trading is blocked. Open the integration options, go to the economics page and confirm the supplier terms. This notice clears once the profile is confirmed.\n\nCompensation (paid to you): {compensation}\nCosts (paid by you): {costs}\nConditional bonus (only when its condition holds): {conditional_bonus}\n\nProfile of {supplier}, version {version}.\n\nComponents (value, sign, VAT basis):\n{components}\n\nSource: {source_url} (dated {source_date}).\n\nConfirming stores your confirmation of these components for this profile version. A bonus that depends on a condition is not confirmed here; do that in the integration options.",
+            "data": {
+              "confirm_profile": "I have checked these terms against the source and confirm them"
+            }
+          }
+        },
+        "abort": {
+          "no_profile": "No supplier profile applies today, so there is nothing to confirm. Check the supplier in the integration options.",
+          "entry_not_found": "The integration entry of this notice no longer exists.",
+          "not_confirmed": "Nothing was confirmed. The notice stays until the profile is confirmed."
+        }
+      }
     },
     "tariff_registry_invalid": {
       "title": "Supplier registry is not the intended one",
@@ -1350,8 +1460,35 @@
       "title": "Price supplier cannot be resolved"
     },
     "tariffs_unconfirmed": {
-      "description": "Alpha EMS cannot confirm these tariff items: {missing}. Until they are confirmed, the battery stays in self-consumption mode and no grid charging or export is planned or executed. This also applies briefly after a restart, until the first planning run. Open Alpha EMS Manager, choose Configure, go to the economics page and complete the items. This notice clears once the tariffs are confirmed.",
+      "description": "Alpha EMS cannot confirm these tariff items: {missing}. Until they are confirmed, the battery stays in self-consumption mode and no grid charging or export is planned or executed. This also applies briefly after a restart, until the first planning run. Open Alpha EMS Manager, choose Configure, go to the economics page and complete the items. If an item names supplier terms, the supplier has not published them for that period yet: trading stays blocked for those quarters until they are published and confirmed, while self-consumption continues. This notice clears once the tariffs are confirmed.",
       "title": "Tariffs are not confirmed: no grid trading"
+    },
+    "tariffs_unconfirmed_notice": {
+      "description": "Alpha EMS cannot confirm these supplier terms: {missing}. They do not affect trading, so the plan keeps running, but they are not included in any cost shown and are not counted as 0. Open Alpha EMS Manager, choose Configure, go to the economics page and confirm them. This notice clears once they are confirmed.",
+      "title": "Some supplier terms are not confirmed"
+    },
+    "tariff_missing_future_period": {
+      "title": "No confirmed tariff for a future period",
+      "description": "The planning window reaches dates without any tariff profile of {supplier}, from {from} to {to}. The affected quarters are not planned for trading until a profile covers them. This notice clears once a profile covers these dates."
+    },
+    "tariffs_unconfirmed_supplier": {
+      "title": "Tariffs are not confirmed: no grid trading",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Confirm the supplier profile",
+            "description": "Alpha EMS cannot confirm these tariff items: {missing}. Until they are confirmed, the battery stays in self-consumption mode and no grid charging or export is planned or executed. Confirming the supplier terms below resolves this.\n\nProfile of {supplier}, version {version}.\n\nComponents (value, sign, VAT basis):\n{components}\n\nSource: {source_url} (dated {source_date}).\n\nConfirming stores your confirmation of these components for this profile version. A bonus that depends on a condition is not confirmed here; do that in the integration options.",
+            "data": {
+              "confirm_profile": "I have checked these terms against the source and confirm them"
+            }
+          }
+        },
+        "abort": {
+          "no_profile": "No supplier profile applies today, so there is nothing to confirm. Check the supplier in the integration options.",
+          "entry_not_found": "The integration entry of this notice no longer exists.",
+          "not_confirmed": "Nothing was confirmed. The notice stays until the profile is confirmed."
+        }
+      }
     }
   },
   "services": {

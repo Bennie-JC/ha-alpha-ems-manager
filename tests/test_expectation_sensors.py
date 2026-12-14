@@ -6,7 +6,7 @@ Synthetic data only. The sensors never recompute: each state is a field of
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -86,7 +86,11 @@ def _view(loads: dict[str, tuple[float, ...]] | None = None):
 def _coordinator(view, ev: bool = False):
     return SimpleNamespace(
         lp_plan_view=lambda: view,
-        today_forecast=SimpleNamespace(actual_so_far_kwh=ACTUAL_SO_FAR),
+        display_plan_view=lambda: view,
+        today_forecast=SimpleNamespace(
+            actual_so_far_kwh=ACTUAL_SO_FAR, forecast_remaining_kwh=None
+        ),
+        tomorrow_forecast=None,
         ev_configured=ev,
         data={},
     )
@@ -145,8 +149,16 @@ def test_parts_add_up_to_the_total_sensor() -> None:
 def test_sensors_are_unknown_without_a_plan() -> None:
     coordinator = _coordinator(None)
     for key in BY_KEY:
+        if key.startswith("expected_base_load_"):
+            continue  # plan independent (#1364), see the blocked-state tests
         assert _value(coordinator, key) is None
         assert BY_KEY[key].attributes_fn(coordinator) == {}
+
+
+def test_forecast_only_day_is_unknown_when_remaining_forecast_is_none() -> None:
+    coordinator = _coordinator(None)
+    assert coordinator.today_forecast.forecast_remaining_kwh is None
+    assert sensor_module._forecast_only_day(coordinator, 0) is None
 
 
 def test_a_component_the_plan_does_not_carry_reads_unknown_not_zero() -> None:
@@ -171,8 +183,12 @@ def test_tomorrow_is_an_attribute_and_the_state_covers_the_plan_remainder() -> N
         ({}, False, set()),
         ({CONF_AIRCO_PLANNING_ENABLED: True}, False, {"expected_heating_cooling"}),
         ({CONF_BOILER_PLANNING_ENABLED: True}, False, {"expected_boiler"}),
-        ({CONF_EV_CHARGER_ENTITY: "sensor.charger"}, False, {"expected_ev_need"}),
-        ({}, True, {"expected_ev_need"}),
+        (
+            {CONF_EV_CHARGER_ENTITY: "sensor.charger"},
+            False,
+            {"expected_ev_need", "expected_ev_today", "expected_ev_tomorrow"},
+        ),
+        ({}, True, {"expected_ev_need", "expected_ev_today", "expected_ev_tomorrow"}),
         (
             {CONF_AIRCO_PLANNING_ENABLED: False, CONF_BOILER_PLANNING_ENABLED: False},
             False,
@@ -292,7 +308,9 @@ def test_today_total_is_actual_plus_remaining() -> None:
 @pytest.mark.parametrize("actual", [None, -3.0, 0.0, 7.25])
 def test_invariant_holds_for_odd_actuals(actual) -> None:
     coordinator = _with_pv(_coordinator(_view(FULL_LOADS)))
-    coordinator.today_forecast = SimpleNamespace(actual_so_far_kwh=actual)
+    coordinator.today_forecast = SimpleNamespace(
+        actual_so_far_kwh=actual, forecast_remaining_kwh=None
+    )
     assert _total(coordinator, "measured_load_so_far") >= 0.0
     assert sensor_module._today_value(coordinator) == pytest.approx(
         _total(coordinator, "measured_load_so_far")
@@ -310,6 +328,7 @@ def test_remaining_is_never_negative() -> None:
     coordinator = _with_pv(
         SimpleNamespace(
             lp_plan_view=lambda: SimpleNamespace(expectation=negative),
+            display_plan_view=lambda: SimpleNamespace(expectation=negative),
             today_forecast=None,
             data={},
         )
@@ -496,3 +515,253 @@ def test_expectation_descriptions_have_stable_english_ids() -> None:
     assert {f"sensor.alpha_ems_{slugify(d.name)}" for d in found} == expected
     for description in found:
         assert description.translation_key == description.key, description.key
+
+
+# ---- Legacy fallback: today and tomorrow share one basis (#1362) ----
+
+
+def test_legacy_today_is_measured_plus_remaining_and_tomorrow_the_baseline(
+    monkeypatch,
+) -> None:
+    """Synthetic day: measured 64.0 (EV 36.0), remaining 2.0, tomorrow 26.0."""
+    from custom_components.alpha_ems_manager.sensor_provider import HouseholdLoad
+
+    monkeypatch.setattr(
+        sensor_module,
+        "household_load_today",
+        lambda _c: HouseholdLoad(total_kwh=64.0, base_kwh=28.0, ev_kwh=36.0),
+    )
+    coordinator = SimpleNamespace(
+        ems_shadow=SimpleNamespace(_ev_plan=None),
+        store=SimpleNamespace(days={}),
+        display_plan_view=lambda: None,
+        today_forecast=SimpleNamespace(
+            forecast_total_kwh=30.0, forecast_remaining_kwh=2.0
+        ),
+        tomorrow_forecast=SimpleNamespace(available=True, total_kwh=26.0),
+        data={"today_baseline": SimpleNamespace(available=True)},
+    )
+    # Not max(30.0, 64.0) = 64.0: the rest of the day is added.
+    assert sensor_module._today_value(coordinator) == 66.0
+    assert sensor_module._tomorrow_value(coordinator) == 26.0
+    today = sensor_module._source_attributes(coordinator, 0)
+    assert today == {
+        "source": "legacy_forecast",
+        "includes": ["base", "ev"],
+        "base_kwh": 30.0,
+        "ev_kwh": 36.0,
+        "components": {},
+        "measured_so_far_kwh": 64.0,
+    }
+    # Tomorrow is base + EV too; no plan and no history means EV = 0.
+    tomorrow = sensor_module._source_attributes(coordinator, 1)
+    assert tomorrow["includes"] == ["base", "ev"]
+    assert tomorrow["base_kwh"] == 26.0
+    assert tomorrow["ev_kwh"] == 0.0
+    assert tomorrow["components"] == {}
+    assert tomorrow["measured_so_far_kwh"] == 0.0
+
+
+def test_base_load_baseline_excludes_an_ev_session() -> None:
+    """The learned baseline behind the without-EV sensors never holds the EV (#1364)."""
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    n = 96
+    record = DayRecord(
+        day=date(2026, 6, 9),
+        tz_key="Europe/Amsterdam",
+        interval_count=n,
+        measured=[0.2 + (1.0 if 40 <= i < 48 else 0.0) for i in range(n)],
+        ev=[1.0 if 40 <= i < 48 else 0.0 for i in range(n)],
+        ev_expected=[True] * n,
+    )
+    total = sum(record.baseline_at(i) for i in range(n))
+    assert total == pytest.approx(0.2 * n)
+    assert record.baseline_at(44) == pytest.approx(0.2)
+
+
+def test_base_load_sensors_register_on_every_installation() -> None:
+    keys = {d.key for d in sensor_module.EXPECTATION_SENSORS}
+    assert {"expected_base_load_today", "expected_base_load_tomorrow"} <= keys
+    for key in ("expected_base_load_today", "expected_base_load_tomorrow"):
+        assert BY_KEY[key].name.endswith("without EV")
+    # No plan view at all: the values still come from the learned forecast.
+    coordinator = _coordinator(None)
+    coordinator.today_forecast = SimpleNamespace(forecast_total_kwh=7.5)
+    coordinator.tomorrow_forecast = SimpleNamespace(
+        available=True, total_kwh=9.0, source_days=4
+    )
+    assert _value(coordinator, "expected_base_load_today") == pytest.approx(7.5)
+    assert _value(coordinator, "expected_base_load_tomorrow") == pytest.approx(9.0)
+
+
+# --- expected EV today / tomorrow from the EV expectation (#1366) -------------
+
+EV_DAY = {d.key: d for d in sensor_module.EXPECTATION_EV_DAY_SENSORS}
+
+
+def _ev_coordinator(plan=None, days=None):
+    return SimpleNamespace(
+        ems_shadow=SimpleNamespace(_ev_plan=plan),
+        store=SimpleNamespace(days=days if days is not None else {}),
+    )
+
+
+@pytest.fixture
+def _pin_now(monkeypatch):
+    monkeypatch.setattr(sensor_module.dt_util, "now", lambda: NOW)
+
+
+@pytest.mark.usefixtures("_pin_now")
+def test_planned_charge_gives_tomorrow_the_planned_kwh() -> None:
+    # Plan starts 2026-06-10 00:00 local; tomorrow 08:00-10:00 at 4 kW = 8 kWh.
+    start = datetime(2026, 6, 10, 0, 0, tzinfo=TZ)
+    kw = [0.0] * N
+    for i in range(96 + 32, 96 + 40):
+        kw[i] = 4.0
+    coordinator = _ev_coordinator((start, tuple(kw)))
+    tomorrow = EV_DAY["expected_ev_tomorrow"]
+    assert tomorrow.value_fn(coordinator) == pytest.approx(8.0)
+    attrs = tomorrow.attributes_fn(coordinator)
+    assert attrs["source"] == "plan"
+    assert attrs["reason"] == "planned"
+    assert attrs["reliability_percent"] is None
+    assert EV_DAY["expected_ev_today"].value_fn(coordinator) == pytest.approx(0.0)
+
+
+@pytest.mark.usefixtures("_pin_now")
+def test_a_session_today_without_a_plan_gives_tomorrow_zero() -> None:
+    today = NOW.date()
+    days = {today: SimpleNamespace(ev_total_kwh=12.0)}
+    coordinator = _ev_coordinator(None, days)
+    assert EV_DAY["expected_ev_tomorrow"].value_fn(coordinator) == 0.0
+    attrs = EV_DAY["expected_ev_tomorrow"].attributes_fn(coordinator)
+    assert attrs["source"] == "none"
+    assert attrs["reliability_percent"] is None
+    assert EV_DAY["expected_ev_today"].value_fn(coordinator) == 0.0
+
+
+@pytest.mark.usefixtures("_pin_now")
+def test_a_reliable_weekday_pattern_shows_its_reliability() -> None:
+    tomorrow = NOW.date() + timedelta(days=1)
+    days = {
+        tomorrow - timedelta(days=7 * k): SimpleNamespace(ev_total_kwh=10.0)
+        for k in range(1, 8)
+    }
+    coordinator = _ev_coordinator(None, days)
+    sensor = EV_DAY["expected_ev_tomorrow"]
+    assert sensor.value_fn(coordinator) == pytest.approx(10.0)
+    attrs = sensor.attributes_fn(coordinator)
+    assert attrs["source"] == "pattern"
+    assert attrs["reliability_percent"] == 100
+
+
+def test_expected_ev_need_keeps_its_key_and_the_new_sensors_need_an_ev() -> None:
+    assert sensor_module.EXPECTATION_EV_SENSOR.key == "expected_ev_need"
+    without = {
+        d.key for d in sensor_module._expectation_descriptions({}, _coordinator(None))
+    }
+    assert not without & set(EV_DAY)
+
+
+# --- total = base + EV in every path (#1368) -----------------------------------
+
+
+def _fallback_coordinator(plan=None, days=None):
+    return SimpleNamespace(
+        ems_shadow=SimpleNamespace(_ev_plan=plan),
+        store=SimpleNamespace(days=days if days is not None else {}),
+        display_plan_view=lambda: None,
+        today_forecast=SimpleNamespace(
+            forecast_total_kwh=30.0, forecast_remaining_kwh=2.0
+        ),
+        tomorrow_forecast=SimpleNamespace(available=True, total_kwh=26.0),
+        data={"today_baseline": SimpleNamespace(available=True)},
+    )
+
+
+@pytest.mark.usefixtures("_pin_now")
+def test_fallback_totals_are_base_plus_ev_on_both_days(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager.sensor_provider import HouseholdLoad
+
+    monkeypatch.setattr(
+        sensor_module,
+        "household_load_today",
+        lambda _c: HouseholdLoad(total_kwh=10.0, base_kwh=7.0, ev_kwh=3.0),
+    )
+    # A plan charges 4 kW for 2 h tomorrow (8 kWh) and 1 kW for 1 h now (1 kWh).
+    start = datetime(2026, 6, 10, 0, 0, tzinfo=TZ)
+    kw = [0.0] * N
+    for i in range(0, 4):
+        kw[i] = 1.0
+    for i in range(96 + 32, 96 + 40):
+        kw[i] = 4.0
+    coordinator = _fallback_coordinator((start, tuple(kw)))
+    for day, total, ev, base, measured in (
+        (0, 13.0, 4.0, 9.0, 10.0),
+        (1, 34.0, 8.0, 26.0, 0.0),
+    ):
+        value = (
+            sensor_module._today_value if day == 0 else sensor_module._tomorrow_value
+        )
+        attrs = sensor_module._source_attributes(coordinator, day)
+        assert value(coordinator) == pytest.approx(total)
+        assert attrs["ev_kwh"] == pytest.approx(ev)
+        assert attrs["base_kwh"] == pytest.approx(base)
+        assert attrs["base_kwh"] + attrs["ev_kwh"] == pytest.approx(total)
+        assert attrs["measured_so_far_kwh"] == pytest.approx(measured)
+        assert attrs["includes"] == ["base", "ev"]
+
+
+@pytest.mark.usefixtures("_pin_now")
+def test_tomorrow_after_a_charging_day_without_a_plan_has_no_ev() -> None:
+    days = {NOW.date(): SimpleNamespace(ev_total_kwh=12.0)}
+    coordinator = _fallback_coordinator(None, days)
+    assert sensor_module._tomorrow_value(coordinator) == 26.0
+    attrs = sensor_module._source_attributes(coordinator, 1)
+    assert attrs["ev_kwh"] == 0.0 and attrs["base_kwh"] == 26.0
+
+
+def test_expected_house_load_names_say_incl_ev() -> None:
+    import json
+    from pathlib import Path
+
+    root = Path(sensor_module.__file__).parent / "translations"
+    for lang in ("en", "nl"):
+        entity = json.loads((root / f"{lang}.json").read_text())["entity"]["sensor"]
+        for key in ("expected_house_load_today", "expected_house_load_tomorrow"):
+            assert "incl. EV" in entity[key]["name"], (lang, key)
+
+
+def test_household_load_keeps_quarters_where_ev_exceeds_the_house_reading() -> None:
+    """#1368 check: an EV quarter above the house reading is not dropped."""
+    from custom_components.alpha_ems_manager.sensor_provider import (
+        household_load_from_record,
+    )
+
+    total = [1.0, 1.0, 2.0, 0.5]
+    ev = [0.0, 1.5, 0.5, 0.0]  # quarter 1: EV 1.5 > house 1.0
+    record = SimpleNamespace(interval_count=4, total_load_at=lambda i: total[i], ev=ev)
+    load = household_load_from_record(record)
+    assert load.total_kwh == pytest.approx(4.5)
+    assert load.ev_kwh == pytest.approx(2.0)
+    assert load.base_kwh == pytest.approx(3.0)
+    assert load.sums_ok is True
+
+
+@pytest.mark.usefixtures("_pin_now")
+def test_base_load_sensors_stay_without_ev_when_tomorrow_has_an_ev_plan() -> None:
+    """The base sensors do not change when the EV track is non-zero (#1368)."""
+    start = datetime(2026, 6, 10, 0, 0, tzinfo=TZ)
+    kw = [0.0] * N
+    for i in range(96 + 32, 96 + 40):
+        kw[i] = 4.0
+    coordinator = _fallback_coordinator((start, tuple(kw)))
+    coordinator.tomorrow_forecast.source_days = 4
+    # The expected-house-load total does carry the 8 kWh of EV ...
+    assert sensor_module._tomorrow_value(coordinator) == pytest.approx(34.0)
+    # ... the base sensor stays the learned baseline only.
+    assert sensor_module._base_tomorrow_value(coordinator) == pytest.approx(26.0)
+    assert _value(coordinator, "expected_base_load_tomorrow") == pytest.approx(26.0)

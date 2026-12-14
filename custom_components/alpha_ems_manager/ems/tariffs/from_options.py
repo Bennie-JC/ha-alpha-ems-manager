@@ -23,6 +23,13 @@ from .rules import (
     rules_for,
 )
 
+# Fallback for an option the caller left unset (no supplier profile applied).
+# These are the numeric values the pricing always used when they were omitted;
+# they are named here, not hidden in `TariffRules`. A caller with a profile
+# passes its own terms (`purchase_margin_eur_kwh`, `export_adjustment_eur_kwh`).
+_UNSET_PURCHASE_MARGIN_EUR_KWH = 0.015
+_UNSET_EXPORT_ADJUSTMENT_EUR_KWH = 0.0182
+
 
 def _year_in_table(day: date, rules: RuleSet) -> bool:
     return bool(rules.years) and rules.years[0].year <= day.year <= rules.years[-1].year
@@ -69,8 +76,9 @@ class TariffOptions:
     export_floor_eur_kwh: float | None = None
     feed_in_fee_eur_kwh: float = 0.0
     energy_tax_table: tuple[tuple[date, float], ...] = ()
-    #: Supplier profile terms, excl. VAT. ``None`` keeps the ``TariffRules``
-    #: default; set only when a confirmed supplier profile is applied. The
+    #: Supplier profile terms, excl. VAT. ``None`` uses the named fallback
+    #: constants in this module; set only when a confirmed supplier profile is
+    #: applied. The
     #: export adjustment holds the profile's feed-in compensation (markup plus
     #: bonus) only; its per-kWh fee is ``feed_in_fee_profile_eur_kwh`` and adds to
     #: the user's ``feed_in_fee_eur_kwh``. The fixed monthly fee is informational:
@@ -80,6 +88,17 @@ class TariffOptions:
     feed_in_fee_profile_eur_kwh: float | None = None
     feed_in_fee_fixed_month_eur: float | None = None
     export_floor_fraction_profile: float | None = None
+    #: Per-profile terms for a window that spans profile changes (excl. VAT):
+    #: ``(valid_from, margin, compensation, fee, fixed_month, floor_fraction)``,
+    #: ascending by ``valid_from``. A quarter whose local date is not in
+    #: ``unresolved_profile_dates`` takes the row with the latest ``valid_from``
+    #: on or before that date. Empty keeps the plain path (the scalar profile
+    #: fields above).
+    profile_terms: tuple[tuple[date, float, float, float, float, float], ...] = ()
+    #: Local dates of window quarters with no resolved profile. They are priced
+    #: on the plain option path (never with another period's profile) and are
+    #: listed here so a caller can gate trading on them.
+    unresolved_profile_dates: tuple[date, ...] = ()
     #: True when the user left the date empty: the statutory table drives it.
     automatic_rules: bool = False
     #: ``"auto"`` (statutory netting end, no date entered) or ``"override"`` (a
@@ -162,13 +181,10 @@ def energy_tax_unset(
     return energy_tax_at(local_date, rules)[0] is None
 
 
-def tax_at(
-    options: TariffOptions, local_date: date, rules: RuleSet = DUTCH_RULES
-) -> float | None:
-    """Energy tax valid on ``local_date``; None when it is not known.
+def user_tax_at(options: TariffOptions, local_date: date) -> float | None:
+    """The user's own energy tax on ``local_date``; None without an override.
 
-    A user table row on or before the date, else a flat tax above 0, wins. Else
-    the statutory value (None when missing, never 0). Announced values count.
+    A table row on or before the date wins, else a flat tax above 0.
     """
     tax: float | None = None
     for valid_from, value in options.energy_tax_table:
@@ -178,6 +194,18 @@ def tax_at(
             break
     if tax is None and options.energy_tax_eur_kwh > 0.0:
         tax = options.energy_tax_eur_kwh
+    return tax
+
+
+def tax_at(
+    options: TariffOptions, local_date: date, rules: RuleSet = DUTCH_RULES
+) -> float | None:
+    """Energy tax valid on ``local_date``; None when it is not known.
+
+    The user's own tax (``user_tax_at``) wins. Else the statutory value (None
+    when missing, never 0). Announced values count.
+    """
+    tax = user_tax_at(options, local_date)
     if tax is None:
         tax = energy_tax_at(local_date, rules)[0]
     return tax
@@ -288,12 +316,25 @@ def _price_segments(
     exports: list[float | None] = []
     unconfirmed: list[bool] = []
 
-    def segment(k: int) -> tuple[bool, bool, float | None]:
+    unresolved = frozenset(options.unresolved_profile_dates)
+
+    def profile_row(local: date) -> int | None:
+        if local in unresolved:
+            return None
+        row: int | None = None
+        for idx, term in enumerate(options.profile_terms):
+            if term[0] <= local:
+                row = idx
+            else:
+                break
+        return row
+
+    def segment(k: int) -> tuple[bool, bool, float | None, int | None]:
         local = starts[k].astimezone(tz).date()
         is_post = local >= rules_from
         # Netting ends by law on ``netting_ends``, whatever ``rules_from`` is.
-        netting = (not is_post) and netting_active_at(local, DUTCH_RULES)
-        return is_post, netting, tax_at(options, local, rules_set)
+        netting = (not is_post) and netting_active_at(local, rules_set)
+        return is_post, netting, tax_at(options, local, rules_set), profile_row(local)
 
     i = 0
     n = len(market)
@@ -302,31 +343,44 @@ def _price_segments(
         j = i + 1
         while j < n and segment(j) == key:
             j += 1
-        is_post, netting, tax = key
+        is_post, netting, tax, row = key
         if tax is None:
             imports.extend([None] * (j - i))
             exports.extend([None] * (j - i))
             unconfirmed.extend([True] * (j - i))
             i = j
             continue
-        extra: dict[str, float] = {}
-        if options.purchase_margin_eur_kwh is not None:
-            extra["purchase_margin"] = options.purchase_margin_eur_kwh
+        # Source: the profile term when set, else the named fallback.
+        margin = options.purchase_margin_eur_kwh
+        adjustment = options.export_adjustment_eur_kwh
+        profile_fee = options.feed_in_fee_profile_eur_kwh
+        floor_fraction = options.export_floor_fraction_profile
+        if row is not None:
+            _, margin, adjustment, profile_fee, _, floor_fraction = (
+                options.profile_terms[row]
+            )
+        if margin is None:
+            margin = _UNSET_PURCHASE_MARGIN_EUR_KWH
+        if adjustment is None:
+            adjustment = _UNSET_EXPORT_ADJUSTMENT_EUR_KWH
         if is_post:
-            if options.export_adjustment_eur_kwh is not None:
-                extra["export_adjustment"] = options.export_adjustment_eur_kwh
             rules = TariffRules(
                 energy_tax=tax,
+                purchase_margin=margin,
+                export_adjustment=adjustment,
                 netting=False,
                 export_tax_refund=options.export_tax_refund_eur_kwh,
                 export_floor=options.export_floor_eur_kwh,
-                feed_in_fee=options.feed_in_fee_eur_kwh
-                + (options.feed_in_fee_profile_eur_kwh or 0.0),
-                export_floor_fraction=options.export_floor_fraction_profile or 0.0,
-                **extra,
+                feed_in_fee=options.feed_in_fee_eur_kwh + (profile_fee or 0.0),
+                export_floor_fraction=floor_fraction or 0.0,
             )
         else:
-            rules = TariffRules(energy_tax=tax, netting=netting, **extra)
+            rules = TariffRules(
+                energy_tax=tax,
+                purchase_margin=margin,
+                export_adjustment=adjustment,
+                netting=netting,
+            )
         imp, exp = quarter_prices(market[i:j], rules)
         imports.extend(imp)
         exports.extend(exp)
@@ -402,9 +456,10 @@ def priced_intervals(
     tz: tzinfo,
     fallback_import: Sequence[float | None],
     fallback_export: Sequence[float | None],
+    rules: RuleSet = DUTCH_RULES,
 ) -> tuple[list[float | None], list[float | None]]:
     """``priced_intervals_checked`` without the flags: ``(imports, exports)``."""
     result = priced_intervals_checked(
-        market, starts, options, tz, fallback_import, fallback_export
+        market, starts, options, tz, fallback_import, fallback_export, rules
     )
     return result.imports, result.exports

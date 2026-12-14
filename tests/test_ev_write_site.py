@@ -103,10 +103,22 @@ def _async_calls(tree: ast.AST) -> list[ast.Call]:
 def _check_easee_source(source: str) -> None:
     calls = _async_calls(ast.parse(source))
     assert len(calls) == 1, "exactly one async_call"
-    args = calls[0].args
-    assert [a.value if isinstance(a, ast.Constant) else None for a in args[:2]] == [
+    # The call takes its target from the test-only seam, fed with the literals.
+    assert [ast.unparse(a) for a in calls[0].args[:2]] == ["domain", "service"]
+    seams = [
+        n
+        for n in ast.walk(ast.parse(source))
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Name)
+        and n.func.id == "resolve_step"
+    ]
+    assert len(seams) == 1
+    assert [
+        a.value if isinstance(a, ast.Constant) else None for a in seams[0].args
+    ] == [
         "easee",
         "set_circuit_dynamic_limit",
+        None,
     ]
 
 
@@ -134,20 +146,30 @@ def test_coordinator_and_runner_have_no_async_call():
 
 GOOD = (
     "async def f(hass, data):\n"
-    "    await hass.services.async_call('easee', 'set_circuit_dynamic_limit', data)\n"
+    "    domain, service, _ = "
+    "resolve_step('easee', 'set_circuit_dynamic_limit', None)\n"
+    "    await hass.services.async_call(domain, service, data)\n"
 )
 
 
 @pytest.mark.parametrize(
     "mutated",
     [
-        GOOD + GOOD.split("\n", 1)[1],
+        GOOD + GOOD.split("\n", 2)[2],
         GOOD.replace("set_circuit_dynamic_limit", "set_charger_dynamic_limit"),
         GOOD.replace("'easee'", "pick()"),
         GOOD.replace("'set_circuit_dynamic_limit'", "name"),
+        GOOD.replace("async_call(domain, service", "async_call('easee', 'x'"),
         "x = 1\n",
     ],
-    ids=["second_call", "other_service", "computed_domain", "computed_service", "none"],
+    ids=[
+        "second_call",
+        "other_service",
+        "computed_domain",
+        "computed_service",
+        "literal_call",
+        "none",
+    ],
 )
 def test_mutated_easee_source_fails_the_checker(mutated):
     with pytest.raises(AssertionError):

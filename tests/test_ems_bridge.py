@@ -13,6 +13,7 @@ from custom_components.alpha_ems_manager import ems_bridge as b
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
 from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
 from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
+from custom_components.alpha_ems_manager.ems.tariffs.year_totals import YearTotals
 
 T0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
 NOW = T0 + timedelta(hours=10, minutes=7)
@@ -36,7 +37,9 @@ def _snap(**kw) -> b.BridgeSnapshot:
         "prices_start": T0,
         "load_forecast": _fc(400, 0.2),
         "pv_forecast": _fc(400, 0.1),
-        "tariff": TariffRules(energy_tax=0.1),
+        "tariff": TariffRules(
+            energy_tax=0.1, purchase_margin=0.015, export_adjustment=0.0182
+        ),
     }
     base.update(kw)
     return b.BridgeSnapshot(**base)
@@ -55,6 +58,80 @@ def test_unconfirmed_tariffs_block_arbitrage_in_the_problem():
     assert ok.inputs is not None and ok.inputs.problem.block_arbitrage is False
     snap = _snap(tariffs_confirmed=False, tariff_reasons=("no_tariff_options",))
     r = b.build_problem_inputs(snap)
+    assert r.inputs is not None and r.inputs.problem.block_arbitrage is True
+
+
+def _steps() -> int:
+    r = b.build_problem_inputs(_snap())
+    assert r.inputs is not None
+    return r.inputs.problem.steps
+
+
+def test_blocked_quarters_become_a_per_step_mask_in_the_problem():
+    n = _steps()
+    mask = (False,) * (n - 8) + (True,) * 8
+    snap = _snap(
+        tariffs_confirmed=False,
+        tariff_reasons=("no_profile",),
+        tariff_blocked_steps=mask,
+    )
+    r = b.build_problem_inputs(snap)
+    assert r.inputs is not None
+    p = r.inputs.problem
+    assert p.block_arbitrage is False
+    assert tuple(p.block_arbitrage_steps) == mask
+    assert p.terminal is None and p.terminal_basis == "none_unconfirmed_tariffs"
+
+
+def test_global_reason_blocks_every_step_even_with_a_mask():
+    n = _steps()
+    mask = (False,) * (n - 8) + (True,) * 8
+    snap = _snap(
+        tariffs_confirmed=False,
+        tariff_blocked_steps=mask,
+        tariff_global_block=True,
+    )
+    r = b.build_problem_inputs(snap)
+    assert r.inputs is not None
+    assert r.inputs.problem.block_arbitrage is True
+    assert r.inputs.problem.block_arbitrage_steps is None
+
+
+def test_unusable_mask_falls_back_to_the_global_block():
+    snap = _snap(tariffs_confirmed=False, tariff_blocked_steps=(True, False))
+    r = b.build_problem_inputs(snap)
+    assert r.inputs is not None and r.inputs.problem.block_arbitrage is True
+
+
+def test_confirmed_tariffs_ignore_the_mask():
+    r = b.build_problem_inputs(_snap(tariff_blocked_steps=(True,) * _steps()))
+    assert r.inputs is not None
+    assert r.inputs.problem.block_arbitrage is False
+    assert r.inputs.problem.block_arbitrage_steps is None
+
+
+def test_masked_plan_keeps_early_quarters_free_and_blocks_the_tail():
+    n = _steps()
+    k = n - 8
+    snap = _snap(
+        tariffs_confirmed=False,
+        tariff_blocked_steps=(False,) * k + (True,) * 8,
+        pv_forecast=_fc(400, 0.0),
+    )
+    r = b.build_problem_inputs(snap)
+    assert r.inputs is not None
+    from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
+
+    sol = build_and_solve(r.inputs.problem)
+    assert sol.export_kwh[k:].sum() == pytest.approx(0.0, abs=1e-9)
+    assert sol.charge_ac_kwh[k:].sum() == pytest.approx(0.0, abs=1e-9)
+
+
+@pytest.mark.parametrize(
+    "reason", ["profile_needs_confirmation", "no_profile_for_date"]
+)
+def test_unconfirmed_or_missing_quarter_profile_blocks_arbitrage(reason):
+    r = b.build_problem_inputs(_snap(tariffs_confirmed=False, tariff_reasons=(reason,)))
     assert r.inputs is not None and r.inputs.problem.block_arbitrage is True
 
 
@@ -347,7 +424,12 @@ def test_bridge_clamps_tariff_path():
     off = (NOW - T0) // timedelta(minutes=15)
     for k in (2, 5):
         market[off + k] = -0.6
-    snap = _snap(market_prices=tuple(market), tariff=TariffRules(energy_tax=0.0))
+    snap = _snap(
+        market_prices=tuple(market),
+        tariff=TariffRules(
+            energy_tax=0.0, purchase_margin=0.015, export_adjustment=0.0182
+        ),
+    )
     res = b.build_problem_inputs(snap)
     p = res.inputs.problem
     assert res.export_clamped_steps == 2
@@ -474,13 +556,13 @@ def test_manual_min_soc_feeds_the_lp_floor_while_the_reserve_is_off():
     assert p.battery.min_soc_frac == pytest.approx(0.2)
 
 
-def test_emergency_reserve_replaces_the_manual_min_soc_as_the_lp_floor():
+def test_emergency_reserve_keeps_the_manual_min_soc_as_the_lp_floor():
     opts = {"emergency_reserve_enabled": True, "emergency_has_backup": True}
     snap = b.snapshot_from_coordinator(_coordinator_with_options(opts), NOW)
-    # The physical floor is the safety minimum (as with a manual value of 0).
-    assert snap.battery_min_soc_percent == 0.0
+    # The configured minimum stays the physical protection floor (#1433).
+    assert snap.battery_min_soc_percent == 20.0
     p = b.build_problem_inputs(snap).inputs.problem
-    assert p.battery.min_soc_frac == 0.0
+    assert p.battery.min_soc_frac == pytest.approx(0.2)
     assert p.emergency_floor_frac is None  # set per cycle by the runtime
 
 
@@ -556,3 +638,153 @@ def test_resolve_coordinator_efficiency_sources():
         SimpleNamespace(config=cfg, learned_battery=None)
     )
     assert (none.source, none.value_pct) == ("default", 90.0)
+
+
+def test_netting_tariff_exports_sit_one_haircut_below_imports():
+    market = tuple(0.1 + 0.01 * (i % 7) for i in range(400))
+    on = b.build_problem_inputs(
+        _snap(
+            market_prices=market,
+            tariff=TariffRules(
+                energy_tax=0.1,
+                purchase_margin=0.015,
+                export_adjustment=0.0182,
+                netting=True,
+            ),
+        )
+    ).inputs.problem
+    for i, e in zip(on.import_price, on.export_price, strict=True):
+        assert e == pytest.approx(i - b.NETTING_EXPORT_HAIRCUT_EUR_KWH)
+
+
+def test_non_netting_prices_are_not_haircut():
+    market = tuple(0.1 + 0.01 * (i % 7) for i in range(400))
+    snap = _snap(
+        market_prices=market,
+        tariff=TariffRules(
+            energy_tax=0.1, purchase_margin=0.015, export_adjustment=0.0182
+        ),
+    )
+    p = b.build_problem_inputs(snap).inputs.problem
+    imports, exports = b.quarter_prices(market, snap.tariff)
+    off = (NOW - T0) // timedelta(minutes=15)
+    exports, _ = b.clamp_exports(imports, exports)
+    assert list(p.export_price) == exports[off : off + len(p.export_price)]
+
+
+def test_blocked_step_mask_defaults_empty_and_is_not_consumed_yet():
+    assert _snap().tariff_blocked_steps == ()
+    masked = _snap(tariff_blocked_steps=(False, True))
+    plain = b.build_problem_inputs(_snap())
+    assert b.build_problem_inputs(masked).inputs.problem == plain.inputs.problem
+
+
+# --- marginal export price at the call site (december / year switch) ---------
+
+D0 = datetime(2026, 12, 30, 0, 0, tzinfo=UTC)
+D_NOW = datetime(2026, 12, 31, 20, 0, tzinfo=UTC)
+NY = datetime(2027, 1, 1, 0, 0, tzinfo=UTC)
+FEED = 0.04
+_NET = TariffRules(
+    energy_tax=0.1, purchase_margin=0.015, export_adjustment=0.0182, netting=True
+)
+
+
+def _net_snap(import_kwh: float | None, export_kwh: float = 0.0, **kw):
+    n = 400
+    flags = tuple(D0 + timedelta(minutes=15 * i) < NY for i in range(n))
+    totals = (
+        None
+        if import_kwh is None
+        else YearTotals(import_kwh, export_kwh, "statistics", False)
+    )
+    kw = {
+        "feed_in_prices": (FEED,) * n,
+        "inverter_max_ac_kw": 4.0,
+        "market_prices": tuple(0.1 for _ in range(n)),
+        **kw,
+    }
+    return _snap(
+        now=D_NOW,
+        prices_start=D0,
+        load_forecast=_fc(n, 0.2, D0),
+        pv_forecast=_fc(n, 0.1, D0),
+        tariff=_NET,
+        netting_quarters=flags,
+        year_totals=totals,
+        **kw,
+    )
+
+
+def _problem(snap):
+    return b.build_problem_inputs(snap).inputs.problem
+
+
+def _first_2027(p) -> int:
+    return (NY - D_NOW) // timedelta(minutes=15)
+
+
+def test_december_headroom_zero_exports_are_valued_at_feed_in():
+    p = _problem(_net_snap(0.0))
+    k = _first_2027(p)
+    assert p.export_price[0] == pytest.approx(FEED)
+    assert p.export_price[k] == pytest.approx(FEED)
+
+
+def test_december_ample_headroom_exports_at_import_minus_tie_break():
+    p = _problem(_net_snap(10_000.0))
+    assert p.export_price[0] == pytest.approx(
+        p.import_price[0] - b.NETTING_EXPORT_HAIRCUT_EUR_KWH
+    )
+
+
+def _peak_snap(import_kwh: float):
+    n = 400
+    start = (D_NOW - D0) // timedelta(minutes=15)
+    market = [0.05] * n
+    for i in range(start + 4, start + 12):
+        market[i] = 0.5
+    return _net_snap(
+        import_kwh,
+        soc_kwh=9.0,
+        market_prices=tuple(market),
+        battery_capacity_kwh=10.0,
+    )
+
+
+def _exported(snap) -> float:
+    plan = solve_plan(_problem(snap))
+    return sum(s.export_kwh for s in plan.steps[:12])
+
+
+def test_headroom_changes_the_plan():
+    # Battery full of cheap energy before a price peak in december.
+    assert _exported(_peak_snap(10_000.0)) > _exported(_peak_snap(0.0)) + 1.0
+
+
+def test_year_switch_quarters_use_own_feed_in_and_no_netting():
+    snap = _net_snap(10_000.0)
+    p = _problem(snap)
+    k = _first_2027(p)
+    # last december quarter still at import, first 2027 quarter at feed-in
+    assert p.export_price[k - 1] == pytest.approx(
+        p.import_price[k - 1] - b.NETTING_EXPORT_HAIRCUT_EUR_KWH
+    )
+    assert p.export_price[k] == pytest.approx(FEED)
+    assert p.export_price[k + 5] == pytest.approx(FEED)
+
+
+def test_without_year_totals_or_feed_in_the_flat_haircut_remains():
+    for snap in (
+        _net_snap(None),
+        _net_snap(0.0, feed_in_prices=()),
+    ):
+        p = _problem(snap)
+        k = _first_2027(p)
+        for i, e in zip(p.import_price[:k], p.export_price[:k], strict=True):
+            assert e == pytest.approx(i - b.NETTING_EXPORT_HAIRCUT_EUR_KWH)
+        # Quarters on or after the netting end date are priced without netting.
+        assert all(
+            e < i - 0.01
+            for i, e in zip(p.import_price[k:], p.export_price[k:], strict=True)
+        )

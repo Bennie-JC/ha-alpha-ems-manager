@@ -88,7 +88,9 @@ def test_missing_sources_give_none_not_exception():
     assert household_load_from_record(make_day([], [])) == HouseholdLoad()
     assert household_load_today(SimpleNamespace()) == HouseholdLoad()
     broken = SimpleNamespace(
-        store=SimpleNamespace(days=None), lp_plan_view=lambda: 1 / 0
+        store=SimpleNamespace(days=None),
+        lp_plan_view=lambda: 1 / 0,
+        display_plan_view=lambda: 1 / 0,
     )
     assert household_load_today(broken) == HouseholdLoad()
 
@@ -98,7 +100,9 @@ def test_today_uses_record_and_lp_remainder():
     day = SimpleNamespace(total_kwh=7.5, components_kwh={"ev": 2.0})
     view = SimpleNamespace(expectation=SimpleNamespace(today=day))
     coordinator = SimpleNamespace(
-        store=SimpleNamespace(days={DAY: record}), lp_plan_view=lambda: view
+        store=SimpleNamespace(days={DAY: record}),
+        lp_plan_view=lambda: view,
+        display_plan_view=lambda: view,
     )
     with patch(
         "custom_components.alpha_ems_manager.sensor_provider.dt_util.now"
@@ -120,3 +124,53 @@ def test_adapt_today_has_no_measured_total_parameter():
     assert "measured_total_kwh" not in params
     assert "baseline_so_far_kwh" in params
     assert "measured_total_kwh" not in inspect.getsource(adapt_today)
+
+
+_PRICE_REASON = (
+    "custom_components.alpha_ems_manager.sensor_provider.price_unavailable_reason"
+)
+
+
+def _reason_code(coordinator, key, supplier_code):
+    from custom_components.alpha_ems_manager.sensor_provider import unavailable_reason
+
+    with patch(_PRICE_REASON, return_value=supplier_code):
+        payload = unavailable_reason(coordinator, key)
+    return None if payload is None else payload["code"]
+
+
+def test_expected_energy_cost_reason_follows_the_supplier():
+    coord = SimpleNamespace(insight=None)
+    assert (
+        _reason_code(coord, "expected_energy_cost", "supplier_unconfirmed")
+        == "tariffs_unconfirmed"
+    )
+    assert _reason_code(coord, "expected_energy_cost", None) is None
+    assert _reason_code(coord, "expected_energy_cost", "no_supplier") is None
+
+
+@pytest.mark.parametrize("key", ["ng_net_return_today", "ng_net_return_month"])
+def test_net_return_ledger_reasons_win_without_ledger_data(key):
+    assert (
+        _reason_code(SimpleNamespace(insight=None), key, "supplier_unconfirmed")
+        == "no_ledger_yet"
+    )
+    no_day = SimpleNamespace(insight=SimpleNamespace(net_today=None))
+    assert _reason_code(no_day, key, "supplier_unconfirmed") == "no_day_data"
+
+
+@pytest.mark.parametrize("key", ["ng_net_return_today", "ng_net_return_month"])
+def test_net_return_with_day_data_reports_unconfirmed_tariffs(key):
+    coord = SimpleNamespace(insight=SimpleNamespace(net_today=object()))
+    assert _reason_code(coord, key, "supplier_unconfirmed") == "tariffs_unconfirmed"
+    assert _reason_code(coord, key, None) == "no_day_data"
+
+
+def test_tariffs_unconfirmed_is_an_explained_reason():
+    from custom_components.alpha_ems_manager.sensor_provider import (
+        TARIFF_DEPENDENT_KEYS,
+        UNAVAILABLE_REASONS,
+    )
+
+    assert UNAVAILABLE_REASONS["tariffs_unconfirmed"]
+    assert len(TARIFF_DEPENDENT_KEYS) == 3
