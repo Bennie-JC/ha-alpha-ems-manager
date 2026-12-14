@@ -61,3 +61,10 @@ Running rate = net return after wear of the period / days in the period.
 - Investment - residual value <= 0 (already recovered): value 0 days with
   `basis["recovered"] = True`.
 - Otherwise: (investment - residual) / rate, in days.
+
+## Replay fixtures
+
+`tests/replay/test_replay_returns.py` replays seeded synthetic series from
+`tests/replay/harness.py` (no owner data) through these definitions: sign and kind
+of every quantity, and netting on, ending and off for 2026 and 2027, compared
+with hand-computed totals.
