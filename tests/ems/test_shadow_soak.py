@@ -289,9 +289,8 @@ def test_segment_b_timeout_falls_back_to_alphaess_own(caplog):
         raise SolveTimeout("synthetic time limit")
 
     try:
-        with patch.object(ems_runner, "solve_plan", timed_out):
-            coord.ems_shadow = ems_runner.ShadowRunner()
-            seen = _run(coord, SEGMENT_CYCLES)
+        coord.ems_shadow = ems_runner.ShadowRunner(loop=PlannerLoop(timed_out, 10.0))
+        seen = _run(coord, SEGMENT_CYCLES)
     finally:
         for p in spies.values():
             p.stop()
