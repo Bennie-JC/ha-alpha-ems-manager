@@ -102,7 +102,7 @@ def test_outage_blocks_ev_load_and_intent(monkeypatch, state):
     assert result.problem.loads == ()
     assert runner._ev_spec is None
     assert runner.ev_reason == "outage"
-    shadow = runner._ev_shadow(T0, SimpleNamespace(plan=None))
+    shadow = runner._ev_device_plan(T0, SimpleNamespace(plan=None))
     assert shadow.intent.on is False
     assert shadow.reason_off == "outage"
 

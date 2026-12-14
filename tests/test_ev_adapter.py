@@ -331,7 +331,7 @@ def _runner(intent):
     from custom_components.alpha_ems_manager import ems_runner
 
     runner = ems_runner.ShadowRunner()
-    runner.ev_shadow = ems_runner.EvShadow(intent, 0.0, 0.0, None, 1)
+    runner.ev_plan = ems_runner.EvDevicePlan(intent, 0.0, 0.0, None, 1)
     return runner
 
 
@@ -353,7 +353,7 @@ def test_runner_uses_the_generic_adapter_when_entities_are_configured():
         ("switch", "turn_on"),
     ]
     assert runner.ev_adapter.last_on is True
-    assert runner.ev_shadow.conflict == "none"
+    assert runner.ev_plan.conflict == "none"
 
 
 def test_runner_reports_a_conflict_in_the_shadow_and_does_not_write():
@@ -367,8 +367,8 @@ def test_runner_reports_a_conflict_in_the_shadow_and_does_not_write():
     )
     runner = _runner(_intent(10.0))
     asyncio.run(runner._write_ev(_coordinator(options, hass)))
-    assert runner.ev_shadow.conflict == "unplanned_charging"
-    assert runner.ev_shadow.diagnostics()["conflict"] == "unplanned_charging"
+    assert runner.ev_plan.conflict == "unplanned_charging"
+    assert runner.ev_plan.diagnostics()["conflict"] == "unplanned_charging"
     hass.services.async_call.assert_not_called()
 
 

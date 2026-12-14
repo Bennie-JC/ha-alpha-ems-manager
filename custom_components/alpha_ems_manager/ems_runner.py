@@ -657,7 +657,7 @@ def read_ev_state(
 
 
 @dataclass(frozen=True)
-class EvShadow:
+class EvDevicePlan:
     """The would-be EV charger command of one cycle; recorded, never sent."""
 
     #: Off, or a limit (``on`` with ``limit_w`` / ``limit_a``).
@@ -676,6 +676,9 @@ class EvShadow:
     #: Conflict with the car's own schedule (``ems.ev.conflict``); a conflict is
     #: reported here and blocks the write.
     conflict: str | None = None
+    #: True when this cycle's plan holds a command for the charger. In ``trial``
+    #: it is published instead of sent.
+    would_write: bool = False
 
     def diagnostics(self) -> dict[str, Any]:
         return {
@@ -1784,9 +1787,13 @@ class ShadowRunner:
     suspended: bool = False
     ev_source: str | None = None
     #: Shadow record of the last cycle with EV planning on; ``None`` otherwise.
-    ev_shadow: EvShadow | None = None
+    ev_plan: EvDevicePlan | None = None
     #: What the EV sensors show (charge plan, expected SoC, reason); ``None`` off.
     ev_view: EvPlanView | None = None
+    #: Per device (``ev``, ``boiler``, ``airco``): whether this cycle's plan holds
+    #: a command and the control mode it was judged under. Written once per
+    #: cycle by each device's plan step; never a service call.
+    would_write: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: Committed-step samples (dp, lp, baseline) of the last 3 days; in memory.
     committed_samples: list[SequencedSample] = field(default_factory=list)
     #: ``"learned"`` or ``"legacy"``: where the last LP load series came from.
@@ -1940,8 +1947,9 @@ class ShadowRunner:
         if result.reason != OK or result.inputs is None:
             self.ev_reason = None
             self.ev_source = None
-            self.ev_shadow = None
+            self.ev_plan = None
             self.ev_view = None
+            self.would_write.clear()
             return None
         inputs = self._with_ev(coordinator, now, result.inputs)
         inputs = await self._emergency.async_prepare(
@@ -1996,7 +2004,7 @@ class ShadowRunner:
                 )
             except Exception:
                 _LOGGER.debug("Plan-execution plan failed", exc_info=True)
-        self._record_ev_shadow(coordinator, now, outcome)
+        self._record_device_plans(coordinator, now, outcome)
         if not suspended or not ev_allowed_by_outage(_outage_state_of(coordinator)):
             # Outage blocks the EV: its off intent must also stop a charge while
             # the LP is suspended (confirmed or recovering).
@@ -2293,26 +2301,38 @@ class ShadowRunner:
         ]
         self._sequence += 1
 
-    def _record_ev_shadow(self, coordinator: Any, now: datetime, outcome: Any) -> None:
-        """Compute the would-be EV intent; never raises, never writes."""
+    def _note_would_write(self, coordinator: Any, device: str, planned: bool) -> None:
+        """Publish whether the cycle's plan holds a command for ``device``."""
+        self.would_write[device] = {
+            "would_write": bool(planned),
+            "mode": getattr(coordinator, "control_mode", None),
+        }
+
+    def _record_device_plans(
+        self, coordinator: Any, now: datetime, outcome: Any
+    ) -> None:
+        """Plan the EV for this cycle (one plan); never raises, never writes."""
+        self.would_write.clear()
         try:
             if not ev_options(coordinator).get("ev_planning_enabled"):
-                self.ev_shadow = None
+                self.ev_plan = None
                 self._ev_intent = None
                 self._ev_plan = None
                 self.ev_view = None
                 return
             self._ev_cycles += 1
-            self.ev_shadow = self._ev_shadow(now, outcome)
+            plan = self._ev_device_plan(now, outcome)
+            self.ev_plan = replace(plan, would_write=plan.intent.on)
+            self._note_would_write(coordinator, "ev", self.ev_plan.would_write)
             self.ev_view = self._ev_plan_view(coordinator, now)
         except Exception:
             _LOGGER.debug("EV shadow failed", exc_info=True)
-            self.ev_shadow = None
+            self.ev_plan = None
             self.ev_view = None
 
     def _ev_plan_view(self, coordinator: Any, now: datetime) -> EvPlanView | None:
         """The sensor view of this cycle's EV plan; never raises."""
-        shadow = self.ev_shadow
+        shadow = self.ev_plan
         if shadow is None:
             return None
         reason, detail = decision_reason(
@@ -2338,7 +2358,7 @@ class ShadowRunner:
 
     async def _write_ev(self, coordinator: Any) -> None:
         """Pass the cycle's EV intent to the gated write path; never raises."""
-        shadow = self.ev_shadow
+        shadow = self.ev_plan
         if shadow is None:
             return
         before = (self.ev_write.last_written, self.ev_write.written_at)
@@ -2372,7 +2392,7 @@ class ShadowRunner:
     async def _write_ev_generic(
         self,
         coordinator: Any,
-        shadow: EvShadow,
+        shadow: EvDevicePlan,
         options: dict[str, Any],
         caps: Any,
         owner_state: Any,
@@ -2391,7 +2411,7 @@ class ShadowRunner:
                 state.own_last_write(),
                 now,
             )
-            self.ev_shadow = shadow = replace(shadow, conflict=conflict)
+            self.ev_plan = shadow = replace(shadow, conflict=conflict)
             await async_write_ev(
                 coordinator.hass,
                 caps,
@@ -2447,6 +2467,7 @@ class ShadowRunner:
             if boiler is None:
                 return
             intent = self._boiler_intent_for(now, outcome, inputs)
+            self._note_would_write(coordinator, "boiler", intent is not None)
             decision, self.boiler_ownership = decide(
                 self.boiler_ownership,
                 self.boiler_write.last_written_c,
@@ -2525,6 +2546,7 @@ class ShadowRunner:
             if airco is None:
                 return
             intent = self._airco_intent_for(now, outcome, inputs)
+            self._note_would_write(coordinator, "airco", intent is not None)
             base_c = min(
                 max(float(airco.start_temp_c), BASE_SETPOINT_MIN_C),
                 BASE_SETPOINT_MAX_C,
@@ -2625,14 +2647,14 @@ class ShadowRunner:
         except Exception:
             _LOGGER.debug("EV write state not persisted", exc_info=True)
 
-    def _ev_shadow(self, now: datetime, outcome: Any) -> EvShadow:
+    def _ev_device_plan(self, now: datetime, outcome: Any) -> EvDevicePlan:
         spec = self._ev_spec
         if spec is None:
             self._ev_intent = None
             self._ev_plan = None
             reason = self.ev_reason or "state_unknown"
             off = EvIntent(False, 0.0, 0.0, now)
-            return EvShadow(
+            return EvDevicePlan(
                 off, 0.0, None, reason, self._ev_cycles, self.ev_reason, self.ev_source
             )
         loads = getattr(getattr(outcome, "plan", None), "loads", None)
@@ -2656,7 +2678,7 @@ class ShadowRunner:
         if not intent.on:
             reason = "after_departure" if spec.departure_step == 0 else "below_min"
         limit = intent.limit_w if intent.on else None
-        return EvShadow(
+        return EvDevicePlan(
             intent,
             planned,
             limit,

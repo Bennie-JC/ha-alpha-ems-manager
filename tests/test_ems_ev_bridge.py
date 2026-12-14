@@ -140,7 +140,7 @@ def test_stale_soc_without_fallback_is_visible_in_the_shadow():
     _run(coord)
     assert coord.ems_shadow.ev_reason == "soc_stale"
     assert solved[0].loads == ()
-    assert coord.ems_shadow.ev_shadow.diagnostics()["plan_reason"] == "soc_stale"
+    assert coord.ems_shadow.ev_plan.diagnostics()["plan_reason"] == "soc_stale"
 
 
 def _suspended_run(monkeypatch, outage_state):
