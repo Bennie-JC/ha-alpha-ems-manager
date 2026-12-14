@@ -3507,6 +3507,20 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             _LOGGER.warning("Battery discovery failed; offering no suggestions")
             return {}
 
+    async def _grid_energy_suggestions(self) -> dict[str, Any]:
+        """Return discovered export meter and daily total for keys never stored."""
+        entry = self.config_entry
+        try:
+            from .ems.discovery.classify import run_classifiers
+            from .ems.discovery.reader import async_read_snapshot
+            from .option_suggestions import suggest_grid_energy_options
+
+            profile = run_classifiers(await async_read_snapshot(self.hass))
+            return suggest_grid_energy_options(profile, entry.options, entry.data)
+        except Exception:  # discovery must never break the form
+            _LOGGER.warning("Grid discovery failed; offering no suggestions")
+            return {}
+
     async def async_step_grid(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -3515,6 +3529,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             "grid",
             _GRID_SOURCE_KEYS,
             user_input,
+            suggestions=await self._grid_energy_suggestions(),
             sign_hint=await self._sign_hint(CONF_GRID_POWER_SIGN, user_input),
         )
 
@@ -3539,6 +3554,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         """Show one category page made of the source selections in ``keys``."""
         entry = self.config_entry
         errors: dict[str, str] = {}
+        hints = suggestions or {}
 
         def current(key: str, default: Any = None) -> Any:
             return entry.options.get(key, entry.data.get(key, default))
@@ -3617,6 +3633,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     CONF_DAILY_HOUSE_LOAD_ENTITY,
                     description={
                         "suggested_value": current(CONF_DAILY_HOUSE_LOAD_ENTITY)
+                        or hints.get(CONF_DAILY_HOUSE_LOAD_ENTITY)
                     },
                 ): _ENERGY_SELECTOR,
                 vol.Optional(
@@ -3662,6 +3679,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     CONF_GRID_EXPORT_ENERGY_ENTITY,
                     description={
                         "suggested_value": current(CONF_GRID_EXPORT_ENERGY_ENTITY)
+                        or hints.get(CONF_GRID_EXPORT_ENERGY_ENTITY)
                     },
                 ): _ENERGY_SELECTOR,
                 **frank_field,

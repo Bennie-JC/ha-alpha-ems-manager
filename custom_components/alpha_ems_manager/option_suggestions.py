@@ -23,6 +23,8 @@ from .const import (
     CONF_BATTERY_POWER_ENTITY,
     CONF_BATTERY_POWER_SIGN,
     CONF_BATTERY_SOC_ENTITY,
+    CONF_DAILY_HOUSE_LOAD_ENTITY,
+    CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
     CONF_HOUSE_LOAD_ENTITY,
@@ -84,6 +86,33 @@ def suggest_battery_options(
         value = _total(batteries, attr)
         if value is not None:
             suggestions[key] = value
+    return suggestions
+
+
+def suggest_grid_energy_options(
+    profile: InstallationProfile | None,
+    options: Mapping[str, Any],
+    data: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Return suggested grid export meter and daily house-load total entities.
+
+    Only auto-accepted discovered values, and only for keys never stored; a key
+    present in ``options`` or ``data`` (an explicit ``None`` included) wins.
+    """
+    if profile is None:
+        return {}
+    candidates = (
+        (CONF_GRID_EXPORT_ENERGY_ENTITY, profile.grid_meter, "export_energy_entity"),
+        (CONF_DAILY_HOUSE_LOAD_ENTITY, profile.house_load, "daily_energy_entity"),
+    )
+    suggestions: dict[str, Any] = {}
+    for key, section, attr in candidates:
+        if section is None or key in options or key in data:
+            continue
+        item = getattr(section, attr)
+        if item is None or not is_auto_accepted(item) or not item.value:
+            continue
+        suggestions[key] = item.value
     return suggestions
 
 
