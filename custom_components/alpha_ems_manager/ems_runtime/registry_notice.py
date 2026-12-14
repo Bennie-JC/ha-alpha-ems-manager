@@ -500,7 +500,8 @@ def sync_registry_issue(coord: Any) -> None:
             hass,
             DOMAIN,
             ISSUE_ID,
-            is_fixable=False,
+            is_fixable=True,
+            data={"entry_id": entry_id},
             severity=ir.IssueSeverity.WARNING,
             translation_key=key,
             translation_placeholders={

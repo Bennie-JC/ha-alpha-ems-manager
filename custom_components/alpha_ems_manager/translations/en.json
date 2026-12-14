@@ -1348,11 +1348,43 @@
     },
     "supplier_profile": {
       "title": "Supplier profile needs confirmation",
-      "description": "The tariff profile of {supplier} changed or has an unconfirmed component ({reasons}). Prices keep using the last confirmed profile. Open the integration options, go to the economics page and confirm the supplier terms to apply the new profile."
+      "description": "The tariff profile of {supplier} changed or has an unconfirmed component ({reasons}). Prices keep using the last confirmed profile. Open the integration options, go to the economics page and confirm the supplier terms to apply the new profile.",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Confirm the supplier profile",
+            "description": "Profile of {supplier}, version {version}.\n\nComponents (value, sign, VAT basis):\n{components}\n\nSource: {source_url} (dated {source_date}).\n\nConfirming stores your confirmation of these components for this profile version. A bonus that depends on a condition is not confirmed here; do that in the integration options.",
+            "data": {
+              "confirm_profile": "I have checked these terms against the source and confirm them"
+            }
+          }
+        },
+        "abort": {
+          "no_profile": "No supplier profile applies today, so there is nothing to confirm. Check the supplier in the integration options.",
+          "entry_not_found": "The integration entry of this notice no longer exists.",
+          "not_confirmed": "Nothing was confirmed. The notice stays until the profile is confirmed."
+        }
+      }
     },
     "supplier_profile_unconfirmed": {
       "title": "Supplier profile needs confirmation",
-      "description": "The tariff profile of {supplier} has not been confirmed yet ({reasons}) and no earlier confirmed version exists, so the import and export price sensors stay unknown (reason: supplier_unconfirmed) and trading is blocked. Open the integration options, go to the economics page and confirm the supplier terms. This notice clears once the profile is confirmed."
+      "description": "The tariff profile of {supplier} has not been confirmed yet ({reasons}) and no earlier confirmed version exists, so the import and export price sensors stay unknown (reason: supplier_unconfirmed) and trading is blocked. Open the integration options, go to the economics page and confirm the supplier terms. This notice clears once the profile is confirmed.",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Confirm the supplier profile",
+            "description": "Profile of {supplier}, version {version}.\n\nComponents (value, sign, VAT basis):\n{components}\n\nSource: {source_url} (dated {source_date}).\n\nConfirming stores your confirmation of these components for this profile version. A bonus that depends on a condition is not confirmed here; do that in the integration options.",
+            "data": {
+              "confirm_profile": "I have checked these terms against the source and confirm them"
+            }
+          }
+        },
+        "abort": {
+          "no_profile": "No supplier profile applies today, so there is nothing to confirm. Check the supplier in the integration options.",
+          "entry_not_found": "The integration entry of this notice no longer exists.",
+          "not_confirmed": "Nothing was confirmed. The notice stays until the profile is confirmed."
+        }
+      }
     },
     "tariff_registry_invalid": {
       "title": "Supplier registry is not the intended one",

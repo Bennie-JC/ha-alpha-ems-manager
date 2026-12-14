@@ -3571,25 +3571,20 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             )
             # The confirmation is stored against this profile only (version and
             # valid_from); other profiles keep theirs, and unticking removes it.
-            confirmation = (
-                ProfileConfirmation(
-                    version=profile.version,
-                    valid_from=profile.valid_from,
-                    components=frozenset(
+            terms = terms.with_overrides(profile, overrides)
+            if user_input["confirm_profile"]:
+                terms = terms.confirm_profile(
+                    profile,
+                    (
                         kind
                         for kind in unconfirmed_kinds(profile)
                         if user_input.get(_confirm_key(kind))
                     ),
-                    conditions=frozenset(user_input.get("confirmed_conditions") or ()),
+                    user_input.get("confirmed_conditions") or (),
                 )
-                if user_input["confirm_profile"]
-                else None
-            )
-            data[CONF_USER_TERMS] = (
-                terms.with_overrides(profile, overrides)
-                .with_confirmation(profile, confirmation)
-                .to_dict()
-            )
+            else:
+                terms = terms.with_confirmation(profile, None)
+            data[CONF_USER_TERMS] = terms.to_dict()
             return self.async_create_entry(title="", data=data)
         return self.async_show_form(
             step_id="supplier_terms",

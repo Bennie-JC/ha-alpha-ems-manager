@@ -9,7 +9,7 @@ profile version or an unconfirmed component is never applied silently.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
@@ -289,6 +289,31 @@ class UserTerms:
                 raise ValueError("confirmation does not belong to this profile")
             kept = (*kept, confirmation)
         return replace(self, confirmations=tuple(sorted(kept, key=lambda c: c.key)))
+
+    def confirm_profile(
+        self,
+        profile: Profile,
+        confirm_components: Iterable[str],
+        confirmed_conditions: Iterable[str] = (),
+    ) -> UserTerms:
+        """Store the confirmation of ``profile`` (shared by every confirming path).
+
+        Only kinds that are still unconfirmed in ``profile`` are kept, so a
+        caller can never confirm a component the profile does not list. The
+        confirmation is bound to this profile's version and ``valid_from``.
+        """
+        wanted = set(confirm_components)
+        return self.with_confirmation(
+            profile,
+            ProfileConfirmation(
+                version=profile.version,
+                valid_from=profile.valid_from,
+                components=frozenset(
+                    kind for kind in unconfirmed_kinds(profile) if kind in wanted
+                ),
+                conditions=frozenset(confirmed_conditions),
+            ),
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {
