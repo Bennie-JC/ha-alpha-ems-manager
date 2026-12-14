@@ -105,6 +105,7 @@ def test_translations_exist_with_the_placeholder(lang):
     issue = doc["issues"][ISSUE_ID]
     assert issue["title"] and "{missing}" in issue["description"]
     assert not re.search(r"\d", issue["description"].replace("{missing}", ""))
+    assert "published" in issue["description"] or "gepubliceerd" in issue["description"]
     assert doc["entity"]["sensor"]["ng_decision_reason"]["state"][
         "blocked_unconfirmed_tariffs"
     ]
@@ -113,7 +114,7 @@ def test_translations_exist_with_the_placeholder(lang):
 # --- confirming single components (#1299) ----------------------------------
 
 
-def _frank(terms):
+def _frank(terms, components=(), overrides=()):
     from datetime import date
 
     from custom_components.alpha_ems_manager.ems.tariffs.registry import (
@@ -124,11 +125,18 @@ def _frank(terms):
 
     reg = load_bundled()
     ver = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1)).version
-    from dataclasses import replace
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+        ProfileConfirmation,
+    )
 
+    profile = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
+    terms = terms.with_overrides(profile, overrides).with_confirmation(
+        profile,
+        ProfileConfirmation(ver, profile.valid_from, frozenset(components)),
+    )
     return resolve(
         reg,
-        replace(terms, confirmed_profile_version=ver),
+        terms,
         "frank-energie",
         "dynamic",
         date(2026, 6, 1),
@@ -145,15 +153,14 @@ def test_a_component_counts_only_after_confirm_or_amount():
     )
 
     # the conditional feed_in_bonus is dropped until its condition is confirmed
-    all_open = ("feed_in_markup", "purchase_markup")
+    all_open = ("feed_in_markup", "fixed_monthly", "purchase_markup")
     assert unconfirmed_kinds(_frank(UserTerms()).profile) == all_open
-    one = _frank(UserTerms(confirmed_components=frozenset({"purchase_markup"})))
-    assert unconfirmed_kinds(one.profile) == ("feed_in_markup",)
+    one = _frank(UserTerms(), components={"purchase_markup"})
+    assert unconfirmed_kinds(one.profile) == ("feed_in_markup", "fixed_monthly")
     amount = _frank(
-        UserTerms(
-            confirmed_components=frozenset({"purchase_markup"}),
-            overrides=(("feed_in_markup", 0.01),),
-        )
+        UserTerms(),
+        overrides=(("feed_in_markup", 0.01),),
+        components={"purchase_markup", "fixed_monthly"},
     )
     assert unconfirmed_kinds(amount.profile) == ()
     # the trading guard stays: any open component keeps the tariffs unconfirmed
@@ -165,11 +172,169 @@ def test_a_component_counts_only_after_confirm_or_amount():
 
 
 def test_confirmed_components_round_trip_and_reject_bad_input():
-    from custom_components.alpha_ems_manager.ems.tariffs.terms import UserTerms
+    from datetime import date
 
-    terms = UserTerms(confirmed_components=frozenset({"purchase_markup"}))
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+        ProfileConfirmation,
+        UserTerms,
+    )
+
+    conf = ProfileConfirmation(1, date(2026, 1, 1), frozenset({"purchase_markup"}))
+    terms = UserTerms(confirmations=(conf,))
     assert UserTerms.from_dict(terms.to_dict()) == terms
-    assert UserTerms.from_dict({}).confirmed_components == frozenset()
+    assert UserTerms.from_dict({}).confirmations == ()
     for bad in ("purchase_markup", [1], ["no_such_kind"]):
-        with pytest.raises(ValueError, match="confirmed_components"):
-            UserTerms.from_dict({"confirmed_components": bad})
+        raw = {"version": 1, "valid_from": "2026-01-01", "components": bad}
+        with pytest.raises(ValueError, match="components"):
+            UserTerms.from_dict({"confirmations": [raw]})
+
+
+def test_missing_frank_2027_terms_raise_and_confirming_clears(spies):
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems.tariffs import (
+        TariffOptions,
+        assess_tariffs,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+        load_bundled,
+        profile_at,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import Resolution
+
+    create, delete = spies
+    day = date(2027, 3, 1)
+    profile = profile_at(load_bundled(), "frank-energie", "dynamic", day)
+    opts = TariffOptions(rules_from=date(2027, 1, 1), energy_tax_eur_kwh=0.12)
+    coord = _coord("en")
+    sync_tariff_issue(coord, assess_tariffs(opts, Resolution(profile, False, ()), day))
+    blocking = [c for c in create.call_args_list if c.args[2] == tariff_notice.ISSUE_ID]
+    assert len(blocking) == 1
+    missing = blocking[0].kwargs["translation_placeholders"]["missing"]
+    assert "purchase markup" in missing and "fixed monthly" not in missing
+    notice = [c for c in create.call_args_list if c.args[2] != tariff_notice.ISSUE_ID]
+    assert "fixed monthly" in notice[0].kwargs["translation_placeholders"]["missing"]
+    # every component confirmed: the issue is cleared
+    from dataclasses import replace
+
+    ok = replace(
+        profile,
+        components=tuple(
+            replace(c, confirmed=True, value=c.value if c.value is not None else 0.01)
+            for c in profile.components
+        ),
+    )
+    sync_tariff_issue(coord, assess_tariffs(opts, Resolution(ok, False, ()), day))
+    assert {c.args[2] for c in delete.call_args_list} == {
+        tariff_notice.ISSUE_ID,
+        tariff_notice.NOTICE_ISSUE_ID,
+    }
+
+
+def test_non_blocking_notice_raises_its_own_issue_while_confirmed(spies):
+    create, delete = spies
+    coord = _coord()
+    ok = TariffAssessment(True, (), ("unconfirmed_supplier_profile:fixed_monthly",))
+    sync_tariff_issue(coord, ok)
+    sync_tariff_issue(coord, ok)
+    notice = [
+        c for c in create.call_args_list if c.args[2] == "tariffs_unconfirmed_notice"
+    ]
+    assert len(notice) == 1
+    assert "fixed monthly" in notice[0].kwargs["translation_placeholders"]["missing"]
+    assert all(c.args[2] != tariff_notice.ISSUE_ID for c in create.call_args_list)
+    sync_tariff_issue(coord, TariffAssessment(True))
+    assert any(c.args[2] == "tariffs_unconfirmed_notice" for c in delete.call_args_list)
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_notice_translation_exists(lang):
+    path = Path(tariff_notice.__file__).parents[1] / "translations" / f"{lang}.json"
+    issue = json.loads(path.read_text())["issues"]["tariffs_unconfirmed_notice"]
+    assert "{missing}" in issue["description"] and issue["title"]
+
+
+def test_profile_terms_flag_non_blocking_unconfirmed_amounts():
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+        load_bundled,
+        profile_at,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime.registry_notice import (
+        profile_terms_excl_vat,
+    )
+
+    profile = profile_at(load_bundled(), "frank-energie", "dynamic", date(2027, 3, 1))
+    terms = profile_terms_excl_vat(profile)
+    assert "fixed_monthly" in terms.unconfirmed_non_blocking
+    assert "purchase_markup" not in terms.unconfirmed_non_blocking
+    assert "purchase_markup" in terms.unconfirmed
+
+
+def _fixable_coord(entry_id="e1"):
+    coord = _coord()
+    coord.entry = SimpleNamespace(entry_id=entry_id)
+    return coord
+
+
+@pytest.mark.parametrize(
+    ("reasons", "fixable"),
+    [
+        (("unconfirmed_supplier_profile",), True),
+        (
+            ("unconfirmed_supplier_profile:fixed_fee", "unconfirmed_supplier_profile"),
+            True,
+        ),
+        (("unconfirmed_supplier_profile", "missing_vat"), False),
+        (("no_tariff_options",), False),
+        (("x_unconfirmed_supplier_profile",), False),
+        (("unconfirmed_supplier_profilex",), False),
+        ((), False),
+    ],
+)
+def test_fixable_only_when_all_reasons_are_supplier_reasons(spies, reasons, fixable):
+    create, _ = spies
+    sync_tariff_issue(_fixable_coord(), TariffAssessment(False, reasons))
+    kwargs = create.call_args.kwargs
+    assert kwargs["is_fixable"] is fixable
+    assert kwargs.get("data") == ({"entry_id": "e1"} if fixable else None)
+
+
+def test_no_assessment_or_no_entry_id_is_not_fixable(spies):
+    create, _ = spies
+    sync_tariff_issue(_fixable_coord(), None)
+    assert create.call_args.kwargs["is_fixable"] is False
+    supplier = TariffAssessment(False, ("unconfirmed_supplier_profile",))
+    sync_tariff_issue(_coord(), supplier)  # no entry attribute at all
+    assert create.call_args.kwargs["is_fixable"] is False
+
+
+def test_fixability_or_entry_change_recreates_and_same_state_does_not(spies):
+    create, _ = spies
+    supplier = TariffAssessment(False, ("unconfirmed_supplier_profile",))
+    coord = _fixable_coord("e1")
+    sync_tariff_issue(coord, supplier)
+    sync_tariff_issue(coord, supplier)
+    assert create.call_count == 1
+    # a second entry syncing: the most recent sync wins on the single issue
+    other = _fixable_coord("e2")
+    other.hass = coord.hass
+    sync_tariff_issue(other, supplier)
+    assert create.call_count == 2
+    assert create.call_args.kwargs["data"] == {"entry_id": "e2"}
+    assert {c.args[2] for c in create.call_args_list} == {ISSUE_ID}
+    # another reason joins: no longer fixable, re-created
+    sync_tariff_issue(
+        other, TariffAssessment(False, ("unconfirmed_supplier_profile", "missing_vat"))
+    )
+    assert create.call_count == 3
+    assert create.call_args.kwargs["is_fixable"] is False
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_tariffs_unconfirmed_has_a_fix_flow_translation(lang):
+    data = json.loads((TRANSLATIONS / f"{lang}.json").read_text(encoding="utf-8"))
+    flow = data["issues"][ISSUE_ID]["fix_flow"]
+    assert "confirm_profile" in flow["step"]["init"]["data"]
+    assert "no_profile" in flow["abort"]

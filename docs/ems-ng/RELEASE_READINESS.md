@@ -18,6 +18,13 @@ default steering from the legacy DP to the EMS LP.
 - The evidence comes from the weekly shadow ledger and the solve-time
   statistics in the diagnostics download. The figures stay with the director.
 
+## Programme health
+
+The programme branch has no CI. Before approving a merge into it, reviewers run
+`python scripts/programme_health.py` on the programme branch. It runs
+`tests/ems` and the guard tests of `tests/guard_tests.txt`, and ends with
+`programme health: pass` or `programme health: fail`. Record only that word.
+
 ## Gates
 
 Each gate has a result line and a sign-off line. Fill them in outside the
@@ -73,6 +80,43 @@ The 7-day shadow soak test is green.
 
 - Result: pass / fail
 - Sign-off (name, date):
+
+### 7. Financial validation
+
+The financial release validation in
+[`FINANCIAL_RELEASE_VALIDATION.md`](FINANCIAL_RELEASE_VALIDATION.md) is done and
+its result is green. Evidence: that document.
+
+- Result: pass / fail
+- Sign-off (name, date):
+
+### 8. Reserve protection
+
+The emergency reserve is protected: the planner never discharges below it and
+the reserve tests are green. Evidence: `tests/ems/test_emergency_reserve_*.py`.
+
+- Result: pass / fail
+- Sign-off (name, date):
+
+### 9. Sensor values
+
+The sensors show correct values, not only that they exist. Evidence: the
+dashboard e2e value checks (`value_problems` in
+`scripts/dashboard_e2e/expect.py`) and `tests/test_expectation_sensors.py`.
+
+- Result: pass / fail
+- Sign-off (name, date):
+
+### 10. Practice-based regression tests
+
+The regression tests built from real-life situations are green. Evidence:
+`tests/test_release_regressions.py`.
+
+- Result: pass / fail
+- Sign-off (name, date):
+
+The release workflow refuses to run when the release notes of the version lack,
+for each of gates 7 to 10, a line `Gate N: pass` or `Gate N: evidence <reference>`.
 
 ## Diagnostics keys the gates read
 

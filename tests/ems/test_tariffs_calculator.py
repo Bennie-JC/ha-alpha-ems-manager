@@ -133,8 +133,11 @@ def test_confirmed_fraction_bonus_is_refused():
         calc(reg, [0.1], starts)
 
 
-def _floor(frac):
-    return {**comp("feed_in_markup", frac), "unit": "fraction_of_supply_tariff"}
+def _floor(frac, condition=None):
+    return {
+        **comp("feed_in_markup", frac, condition=condition),
+        "unit": "fraction_of_supply_tariff",
+    }
 
 
 def _net(components, market):
@@ -151,7 +154,7 @@ def test_fraction_floor_lifts_a_price_below_it():
 
 def test_fraction_floor_inactive_above_it():
     # price without the floor: 0.10 + 0.01 = 0.11 > 0.05
-    net = _net([_floor(0.5), comp("feed_in_markup", 0.01)], [0.10])
+    net = _net([_floor(0.5), comp("feed_in_markup", 0.01, condition="x")], [0.10])
     assert net == [pytest.approx(0.11)]
 
 
@@ -161,7 +164,7 @@ def test_fraction_floor_does_not_apply_at_zero_or_negative_market():
 
 
 def test_fraction_floor_combines_with_eur_markup_and_export_floor():
-    comps = [_floor(0.5), comp("feed_in_markup", -0.08)]
+    comps = [_floor(0.5), comp("feed_in_fee_per_kwh", 0.08)]
     # m=0.10: 0.02 < 0.05 -> 0.05; m=0.30: 0.22 > 0.15 -> 0.22
     assert _net(comps, [0.10, 0.30]) == [pytest.approx(0.05), pytest.approx(0.22)]
     starts = day_starts(date(2026, 6, 1))[:1]
@@ -178,12 +181,14 @@ def test_two_fraction_floors_use_only_the_largest():
         pytest.approx(-0.08),  # no floor at m = 0
         pytest.approx(-0.13),  # no floor at m < 0
     ]
-    assert _net([_floor(0.4), _floor(0.5), fee], market) == expected
-    assert _net([_floor(0.5), _floor(0.4), fee], market) == expected
+    # (kind, condition) must be unique per profile, so the second floor carries
+    # a condition (the calculator does not gate on conditions).
+    assert _net([_floor(0.4), _floor(0.5, "x"), fee], market) == expected
+    assert _net([_floor(0.5), _floor(0.4, "x"), fee], market) == expected
 
 
 def test_unconfirmed_floor_is_ignored_next_to_a_confirmed_one():
-    unconfirmed = {**_floor(0.5), "confirmed": False}
+    unconfirmed = {**_floor(0.5, "x"), "confirmed": False}
     net = _net([_floor(0.4), unconfirmed, comp("feed_in_fee_per_kwh", 0.08)], [0.10])
     assert net == [pytest.approx(0.04)]
 
@@ -282,3 +287,41 @@ def test_missing_and_unconfirmed_components_are_not_zero_filled():
     assert t.import_price == pytest.approx((0.1 + 0.02 + 0.1) * 1.21)
     assert t.net_feed_in == pytest.approx(0.1)
     assert t.fixed_monthly_eur == 0.0
+
+
+def test_missing_purchase_markup_is_never_priced_as_zero():
+    missing = comp("purchase_markup", None, confirmed=False)
+    missing["status"] = "missing"
+    fixed = comp("fixed_monthly", None, confirmed=False)
+    fixed["status"] = "missing"
+    starts = day_starts(date(2026, 6, 1))[:1]
+    [t] = calc(registry(profile([missing, fixed])), [0.1], starts)
+    # a missing term adds nothing and raises nothing (null value, never a 0 entry)
+    assert [c.value for c in calc_profile_components(missing, fixed)] == [None, None]
+    assert t.import_price == pytest.approx((0.1 + 0.1) * 1.21)
+    assert t.fixed_monthly_eur == 0.0
+
+
+def calc_profile_components(*components):
+    return registry(profile(list(components))).profiles[0].components
+
+
+def test_unconfirmed_fixed_monthly_is_reported_not_a_confirmed_zero():
+    reg = registry(
+        profile(
+            [
+                comp("purchase_markup", 0.02),
+                comp("fixed_monthly", 5.0, confirmed=False),
+                comp("feed_in_fee_fixed_month", 1.0, confirmed=False),
+            ]
+        )
+    )
+    (q,) = calc(reg, [0.1], day_starts(date(2026, 6, 1))[:1])
+    assert q.unconfirmed_kinds == ("feed_in_fee_fixed_month", "fixed_monthly")
+    assert q.fixed_monthly_eur == 0.0  # skipped, flagged by unconfirmed_kinds
+
+
+def test_fully_confirmed_profile_reports_no_unconfirmed_kinds():
+    reg = registry(profile([comp("fixed_monthly", 5.0)]))
+    (q,) = calc(reg, [0.1], day_starts(date(2026, 6, 1))[:1])
+    assert q.unconfirmed_kinds == ()

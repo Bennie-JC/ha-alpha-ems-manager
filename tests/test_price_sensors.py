@@ -85,6 +85,16 @@ def make_store(market=MARKET) -> FakeStore:
     return FakeStore({day.day: day})
 
 
+def _bind_display_rows(coord: MagicMock) -> None:
+    """Run the real display accessors on the mock (they read its own mocks)."""
+    coord.display_price_rows.side_effect = lambda: (
+        AlphaEmsCoordinator.display_price_rows(coord)
+    )
+    coord.price_rows_unconfirmed.side_effect = lambda: (
+        AlphaEmsCoordinator.price_rows_unconfirmed(coord)
+    )
+
+
 def make_coordinator(market=MARKET, config=None, own_source: bool = True) -> MagicMock:
     """A coordinator whose ``priced_quarters`` is the real method.
 
@@ -104,6 +114,7 @@ def make_coordinator(market=MARKET, config=None, own_source: bool = True) -> Mag
     coord.priced_quarters.side_effect = lambda: AlphaEmsCoordinator.priced_quarters(
         state
     )
+    _bind_display_rows(coord)
     return coord
 
 
@@ -276,7 +287,7 @@ def test_no_tariff_options_means_unknown_not_a_market_price(monkeypatch):
 
     # The config path now falls back to the automatic rules, so options are
     # only absent when the runner helper says so.
-    monkeypatch.setattr(module, "_runner_tariff_options", lambda cfg: None)
+    monkeypatch.setattr(module, "_runner_tariff_options", lambda cfg, *a, **k: None)
     coord = make_coordinator()
     assert state_of("import_price", coord) is None
     assert state_of("export_price", coord) is None
@@ -325,6 +336,7 @@ def test_a_pricing_error_gives_unknown_sensors_and_does_not_raise(monkeypatch, c
     coord.priced_quarters.side_effect = lambda: AlphaEmsCoordinator.priced_quarters(
         state
     )
+    _bind_display_rows(coord)
     for _ in range(3):
         assert state_of("import_price", coord) is None
         assert attrs_of("export_price", coord)["prices"] is None
@@ -414,12 +426,8 @@ def test_price_unavailable_reason_codes(monkeypatch, case, expected):
     assert price_unavailable_reason(coord) == expected
 
 
-@pytest.mark.parametrize(
-    ("unconfirmed", "code"),
-    [(False, "supplier_unresolved"), (True, "supplier_unconfirmed")],
-)
-def test_unresolved_supplier_never_shows_market_price(monkeypatch, unconfirmed, code):
-    _resolver(monkeypatch, False, unconfirmed=unconfirmed)
+def test_unresolved_supplier_never_shows_market_price(monkeypatch):
+    _resolver(monkeypatch, False, unconfirmed=False)
     config = make_config()
     config.supplier_id = "acme"
     config.contract_id = "dynamic"
@@ -427,11 +435,43 @@ def test_unresolved_supplier_never_shows_market_price(monkeypatch, unconfirmed, 
     for key in ("import_price", "export_price"):
         assert state_of(key, coord) is None
         attrs = attrs_of(key, coord)
-        assert attrs["unavailable_reason"] == code
+        assert attrs["unavailable_reason"] == "supplier_unresolved"
         assert attrs["prices"] is None
+        assert attrs["unconfirmed"] is False
     # The bare market price of the current quarter stays filled (#1343).
     assert attrs_of("import_price", coord)["market_eur_kwh"] == 0.1
     assert "market_eur_kwh" not in attrs_of("export_price", coord)
+
+
+def test_unconfirmed_supplier_shows_flagged_market_price(monkeypatch):
+    _resolver(monkeypatch, False, unconfirmed=True)
+    config = make_config()
+    config.supplier_id = "acme"
+    config.contract_id = "dynamic"
+    coord = make_coordinator(config=config)
+    for key in ("import_price", "export_price"):
+        assert state_of(key, coord) == 0.1
+        attrs = attrs_of(key, coord)
+        assert attrs["unconfirmed"] is True
+        assert attrs["price_basis"] == "market"
+        assert attrs["unavailable_reason"] is None
+        assert attrs["prices"] is not None
+    # Planning input stays empty.
+    assert coord.priced_quarters() == []
+
+
+def test_unconfirmed_supplier_without_market_prices_stays_unknown(monkeypatch):
+    _resolver(monkeypatch, False, unconfirmed=True)
+    config = make_config()
+    config.supplier_id = "acme"
+    config.contract_id = "dynamic"
+    coord = make_coordinator(config=config)
+    coord.market_quarters = lambda: []
+    for key in ("import_price", "export_price"):
+        assert state_of(key, coord) is None
+        attrs = attrs_of(key, coord)
+        assert attrs["unavailable_reason"] == "supplier_unconfirmed"
+        assert attrs["unconfirmed"] is False
 
 
 def test_a_valued_price_has_no_reason(monkeypatch):
@@ -441,7 +481,9 @@ def test_a_valued_price_has_no_reason(monkeypatch):
     )
 
     _resolver(monkeypatch, True)
-    monkeypatch.setattr(module, "_runner_tariff_options", options_from_config)
+    monkeypatch.setattr(
+        module, "_runner_tariff_options", lambda cfg, *a, **k: options_from_config(cfg)
+    )
     config = make_config()
     config.supplier_id = "acme"
     config.contract_id = "dynamic"
@@ -491,26 +533,25 @@ def test_price_sensors_are_uncertain_while_a_component_is_unconfirmed(real_resol
     reg = load_bundled()
     profile = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
     version = profile.version
+    stamp = {"version": version, "valid_from": profile.valid_from.isoformat()}
     open_kinds = unconfirmed_kinds(
         resolve(
             reg,
-            UserTerms(confirmed_profile_version=version),
+            UserTerms.from_dict({"confirmations": [stamp]}),
             "frank-energie",
             "dynamic",
             date(2026, 6, 1),
         ).profile
     )
     assert open_kinds
-    cfg = _supplier_config(confirmed_profile_version=version)
+    cfg = _supplier_config(confirmations=[stamp])
     for key in ("import_price", "export_price"):
         attrs = attrs_of(key, make_coordinator(config=cfg))
         assert attrs["uncertain"] is True
         assert attrs["uncertain_components"] == list(open_kinds)
 
     # Confirming every open component (no amounts) clears the flag.
-    cfg = _supplier_config(
-        confirmed_profile_version=version, confirmed_components=list(open_kinds)
-    )
+    cfg = _supplier_config(confirmations=[{**stamp, "components": list(open_kinds)}])
     attrs = attrs_of("import_price", make_coordinator(config=cfg))
     assert attrs["uncertain"] is False
     assert attrs["uncertain_components"] == []

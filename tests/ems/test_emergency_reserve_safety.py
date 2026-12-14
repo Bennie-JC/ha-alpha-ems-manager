@@ -48,6 +48,9 @@ from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
 )
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
 from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
+from custom_components.alpha_ems_manager.ems.optimizer.model import (
+    recovery_shortfall_kwh,
+)
 from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
 
 from .integration.conftest import requires_solver
@@ -81,7 +84,9 @@ def _inputs(*, soc_kwh: float = 5.0, min_soc: float = 0.0, max_charge_kw: float 
         prices_start=T0,
         load_forecast=_fc(0.2),
         pv_forecast=_fc(0.1),
-        tariff=TariffRules(energy_tax=0.1),
+        tariff=TariffRules(
+            energy_tax=0.1, purchase_margin=0.015, export_adjustment=0.0182
+        ),
     )
     result = b.build_problem_inputs(snap)
     assert result.inputs is not None
@@ -479,6 +484,54 @@ async def test_outage_cutoff_written_to_the_device_is_the_physical_floor(
     # Never the emergency floor: the reserved energy stays usable in an outage.
     assert written[0] < decision.current_reserve_frac * 100.0
 
+    # The confirmed-outage path of the written floor yields that same value.
+    reserve_percent = decision.current_reserve_frac * 100.0
+    confirmed = rt.effective_discharge_floor_percent(
+        physical, reserve_percent, outage_confirmed=True
+    )
+    assert confirmed == physical
+    outage_steps = plan_commands(build_command(_intent(confirmed)))
+    outage_written = [s.value for s in outage_steps if s.entity_id == cutoff_key]
+    assert outage_written == written
+
+
+def _floor(protection, reserve, confirmed):
+    return rt.effective_discharge_floor_percent(
+        protection, reserve, outage_confirmed=confirmed
+    )
+
+
+def test_confirmed_outage_drops_the_floor_to_protection():
+    assert _floor(20.0, 60.0, False) == 60.0
+    assert _floor(20.0, 60.0, True) == 20.0
+
+
+def test_grid_restored_applies_the_reserve_floor_again():
+    assert _floor(20.0, 60.0, True) == 20.0
+    assert _floor(20.0, 60.0, False) == 60.0
+
+
+def test_suspected_or_unknown_outage_keeps_the_reserve_floor():
+    for state in ("suspected", "normal", "recovering", None):
+        outage = None if state is None else {"state": state}
+        confirmed = (outage or {}).get("state") == "confirmed"
+        assert _floor(20.0, 60.0, confirmed) == 60.0
+
+
+def test_floor_never_below_protection_across_outage_transitions():
+    protection = 20.0
+    sequence = [
+        (60.0, False),
+        (60.0, True),
+        (None, True),
+        (10.0, True),
+        (10.0, False),
+        (60.0, False),
+    ]
+    floors = [_floor(protection, r, c) for r, c in sequence]
+    assert all(f >= protection for f in floors)
+    assert floors == [60.0, 20.0, 20.0, 20.0, 20.0, 60.0]
+
 
 # --- feature off -------------------------------------------------------------
 
@@ -491,8 +544,19 @@ async def test_feature_off_plan_is_identical_to_the_baseline(monkeypatch):
     options = {CONF_EMERGENCY_RESERVE_ENABLED: False, CONF_EMERGENCY_HAS_BACKUP: True}
     coord = _coord(options)
     out = await rt.EmergencyReserveRuntime().async_prepare(coord, options, NOW, inputs)
-    assert out is inputs
-    assert out.problem == baseline
+    # Identical to the baseline apart from exactly the min-SoC recovery fields.
+    assert (
+        dataclasses.replace(
+            out.problem, recovery_floor_frac=None, recovery_grid_charge_kwh=0.0
+        )
+        == baseline
+    )
+    assert (
+        out.problem.recovery_floor_frac
+        == (out.problem.battery.min_soc_frac,) * out.problem.steps
+    )
+    # No tariff block in the default inputs, so no recovery budget.
+    assert out.problem.recovery_grid_charge_kwh == 0.0
     assert out.problem.emergency_floor_frac is None
     assert coord.emergency_reserve is None
     assert called == []
@@ -502,3 +566,40 @@ async def test_feature_off_plan_is_identical_to_the_baseline(monkeypatch):
         ref = build_and_solve(baseline)
         assert sol.objective == pytest.approx(ref.objective)
         assert np.allclose(sol.soc_kwh, ref.soc_kwh)
+
+
+async def test_feature_off_min_soc_recovery_budget_under_the_tariff_block(
+    monkeypatch,
+):
+    called = []
+    monkeypatch.setattr(rt, "build_sources", lambda *a: called.append(a) or ())
+    # 10 kWh battery, 20 % minimum SoC (2 kWh), start at 1 kWh: 1 kWh short.
+    inputs = _inputs(soc_kwh=1.0, min_soc=20.0)
+    blocked = dataclasses.replace(
+        inputs.problem,
+        block_arbitrage=True,
+        allow_grid_charging=True,
+        grid_charge_write_path=True,
+    )
+    inputs = dataclasses.replace(inputs, problem=blocked, fallback_problem=None)
+    options = {CONF_EMERGENCY_RESERVE_ENABLED: False, CONF_EMERGENCY_HAS_BACKUP: True}
+    coord = _coord(options)
+    out = await rt.EmergencyReserveRuntime().async_prepare(coord, options, NOW, inputs)
+
+    p = out.problem
+    floor = (blocked.battery.min_soc_frac,) * blocked.steps
+    assert p.emergency_floor_frac is None
+    assert coord.emergency_reserve is None
+    assert called == []
+    assert p.recovery_floor_frac == floor
+    # Expected value from the model helper on the untouched input problem.
+    expected = recovery_shortfall_kwh(
+        dataclasses.replace(blocked, recovery_floor_frac=floor)
+    )
+    cap = blocked.battery.capacity_kwh
+    # soc0_kwh is clamped into [min, max]; the measured start SoC is 1.0 kWh.
+    assert blocked.recovery_soc0_kwh == pytest.approx(1.0)
+    shortfall = blocked.battery.min_soc_frac * cap - 1.0
+    assert p.recovery_grid_charge_kwh > 0
+    assert p.recovery_grid_charge_kwh == pytest.approx(expected)
+    assert p.recovery_grid_charge_kwh <= shortfall + 1e-9

@@ -362,7 +362,7 @@ De optionele eigen prijsbron (standaard uit, `own_price_source_enabled`) haalt d
 
 ### Waar je het ENTSO-E-token invoert
 
-Open **Instellingen → Apparaten en diensten → Alpha EMS Manager → Configureren → Economics**. Het veld heet **ENTSO-E token (optional)** (`entsoe_token`, een wachtwoordveld). Laat het leeg om ENTSO-E niet te gebruiken. Het token vraag je zelf aan bij ENTSO-E; het is een geheim en komt nooit in logs of diagnostiek. Plak het niet in issues of schermafbeeldingen.
+Open **Instellingen → Apparaten en diensten → Alpha EMS Manager → Configureren → Geavanceerd**. Het veld heet **ENTSO-E token (optional)** (`entsoe_token`, een wachtwoordveld). Laat het leeg om ENTSO-E niet te gebruiken. Het token vraag je zelf aan bij ENTSO-E; het is een geheim en komt nooit in logs of diagnostiek. Plak het niet in issues of schermafbeeldingen.
 
 ---
 
@@ -427,7 +427,7 @@ Een ontbrekend overschrijfbestand is normaal en geen fout.
 
 **Geen netwerk bij het opstarten.** De integratie downloadt bij het opstarten nooit tariefgegevens. Zonder jouw actie leest ze alleen de twee lokale bestanden.
 
-**Optionele remote update.** De schakelaar `registry_remote_update` staat **standaard uit**. Pas als je hem aanzet, controleert de integratie het openbare register van dit project. Een gedownload bestand doorstaat dezelfde strenge validatie en wordt nooit toegepast zonder jouw bevestiging.
+**Optionele remote update.** De schakelaar `registry_remote_update` (op de pagina Wettelijke waarden - alleen overschrijven, `supplier_advanced`) staat **standaard uit**. Pas als je hem aanzet, controleert de integratie het openbare register van dit project. Een gedownload bestand doorstaat dezelfde strenge validatie en wordt nooit toegepast zonder jouw bevestiging.
 
 **Belastingvermindering.** Wijkt je eigen belastingvermindering (heffingskorting) af van de meegeleverde waarde, stel die dan in bij de opties: `tax_reduction_eur_year` (EUR per jaar) en `tax_reduction_from` (een ISO-datum vanaf wanneer het geldt). Beide zijn standaard leeg; leeg betekent dat de meegeleverde waarde geldt. Alleen de contractvergelijking leest ze.
 

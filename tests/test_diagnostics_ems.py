@@ -15,7 +15,7 @@ from custom_components.alpha_ems_manager.ems.forecast.weather_fallback import (
     WeatherStatus,
 )
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
-from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
+from custom_components.alpha_ems_manager.ems_runner import LiveSelector, ShadowRunner
 
 ENTITY_ID = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 CLOSED = {
@@ -392,6 +392,8 @@ async def test_device_demand_block_defaults_and_override(
     assert block["resolved"]["boiler"]["source"] == "default"
     assert block["resolved"]["ev"]["source"] == "default"
     assert block["share_sum"] <= 1.0
+    assert block["planning_state"]["boiler"] == "off"
+    assert block["planning_state"]["airco"] == "off"
 
     coordinator = setup_integration.runtime_data
     coordinator.ems_learned = replace(
@@ -422,6 +424,29 @@ async def test_device_demand_block_defaults_and_override(
     assert block["resolved"]["ev"]["source"] == "default"  # low confidence
     assert block["share_sum"] == 0.9
 
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "boiler_planning_enabled": True},
+    )
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "learning"
+    ]["device_demand"]
+    assert block["planning_state"]["boiler"] == "no_temperature_signal"
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "airco_planning_enabled": True,
+            "airco_outdoor_temperature_entity": "sensor.airco_out",
+            "airco_indoor_temperature_entity": "sensor.airco_in",
+        },
+    )
+    hass.states.async_set("sensor.airco_out", "10.0")
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "learning"
+    ]["device_demand"]
+    assert block["planning_state"]["airco"] == "no_indoor_signal"
+
 
 async def test_emergency_reserve_normal_block(
     hass: HomeAssistant, setup_integration: MockConfigEntry
@@ -449,3 +474,45 @@ async def test_emergency_reserve_normal_block(
         "emergency_reserve_normal"
     ]
     assert block["source"] == "override" and block["value"] == 60.0
+
+
+def test_purchase_class_counts_and_reserve_source_are_published() -> None:
+    runner = _ran_runner(1)
+    block = runner.diagnostics()
+    assert block["purchase_class_counts"] is None
+    assert block["reserve_source"] is None
+    selector = LiveSelector()
+    selector.purchase_class_counts["reserve_recovery"] = 2
+    runner.non_steerable_source = selector
+    runner._emergency.reserve_source = "fallback"
+    block = runner.diagnostics()
+    assert block["purchase_class_counts"] == {
+        "financial": 0,
+        "reserve_recovery": 2,
+        "precautionary_blocked": 0,
+    }
+    assert block["reserve_source"] == "fallback"
+    assert not list(_strings(block["purchase_class_counts"]))
+
+
+def test_reserve_recovery_block_is_none_before_a_run_and_numbers_after() -> None:
+    runner = _ran_runner(1)
+    assert runner.diagnostics()["reserve_recovery"] is None
+    runner.recovery_status = {
+        "active": True,
+        "charge_only": True,
+        "budget_kwh": 1.0,
+        "measured_soc_kwh": 1.0,
+        "floor_kwh": 2.0,
+        "blocked_steps": 4,
+    }
+    block = runner.diagnostics()["reserve_recovery"]
+    assert set(block) == {
+        "active",
+        "charge_only",
+        "budget_kwh",
+        "measured_soc_kwh",
+        "floor_kwh",
+        "blocked_steps",
+    }
+    assert not list(_strings(block))

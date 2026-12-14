@@ -64,8 +64,10 @@ def _profile(*categories: str) -> InstallationProfile:
         "ev": ("present", True),
         "heating": ("boiler_present", True),
     }
+    # The grid meter is detected as a source, so the missing step stays out.
     return InstallationProfile(
-        tuple(ProfileItem(c, *values[c], 0.95, "test") for c in categories)
+        tuple(ProfileItem(c, *values[c], 0.95, "test") for c in categories),
+        sources=(("grid_power_entity", "sensor.det_grid"),),
     )
 
 
@@ -217,9 +219,17 @@ def test_slider_maps_to_steering(value, expected) -> None:
     assert steering_for_slider(value) == expected
 
 
-async def test_ev_answered_yes_in_missing_step_gets_preferences(hass) -> None:
-    """The EV is absent from the profile but confirmed in the missing step."""
-    result = await _to_supplier(hass, "grid", ev_answer=True)
+async def test_ev_absent_from_the_profile_is_not_asked(hass) -> None:
+    """An undetected EV has a safe default (none): no missing step, no EV fields."""
+    result = await _to_supplier(hass, "grid")
+    assert result["step_id"] == "supplier"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "summary"
+
+
+async def test_ev_detected_present_gets_preferences(hass) -> None:
+    """A detected EV gets its preference fields without a missing step."""
+    result = await _to_supplier(hass, "grid", "ev")
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["step_id"] == "preferences"
     assert {str(k) for k in result["data_schema"].schema} == {
@@ -236,7 +246,8 @@ async def test_ev_present_false_in_profile_skips_preferences(hass) -> None:
             ProfileItem("solar", "peak_kw", 5.0, 0.95, "test"),
             ProfileItem("battery", "capacity_kwh", 10.0, 0.95, "test"),
             ProfileItem("ev", "present", False, 0.95, "test"),
-        )
+        ),
+        sources=(("grid_power_entity", "sensor.det_grid"),),
     )
     set_profile_provider(lambda _hass: profile)
     result = await hass.config_entries.flow.async_init(
@@ -327,5 +338,43 @@ async def test_wizard_and_options_economics_store_the_same_keys(
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"supplier_choice": choice.value}
     )
+    assert result["step_id"] == "supplier_terms"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"confirm_profile": True}
+    )
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert {k: result["data"][k] for k in classic} == classic
+
+
+async def test_supplier_step_dropdown_shows_labels_and_keeps_values(hass) -> None:
+    result = await _to_supplier(hass, "grid")
+    schema = result["data_schema"].schema
+    selector_cfg = next(
+        v for k, v in schema.items() if str(k) == "supplier_choice"
+    ).config
+    assert selector_cfg["options"] == [
+        {"value": "acme/dynamic", "label": "Acme - Dynamic"},
+        {"value": "acme/fixed", "label": "Acme - Fixed"},
+    ]
+
+
+async def test_options_supplier_dropdowns_show_labels_sorted_by_label(
+    hass, setup_integration
+) -> None:
+    from .test_config_flow import open_options
+
+    result = await open_options(hass, setup_integration.entry_id, "supplier")
+    schema = result["data_schema"].schema
+    for key in ("supplier_id", "contract_id"):
+        options = next(v for k, v in schema.items() if str(k) == key).config["options"]
+        assert options
+        for option in options:
+            assert option["label"]
+            assert (
+                option["label"]
+                == " ".join(
+                    option["value"].replace("_", " ").replace("-", " ").split()
+                ).title()
+            )
+        keys = [(o["label"], o["value"]) for o in options]
+        assert keys == sorted(keys)

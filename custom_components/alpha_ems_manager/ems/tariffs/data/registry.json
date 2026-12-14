@@ -1,7 +1,27 @@
 {
   "schema_version": 1,
-  "data_version": 6,
-  "generated_at": "2026-12-13T00:00:00+00:00",
+  "data_version": 9,
+  "generated_at": "2026-12-14T00:00:00+00:00",
+  "statutory_rules": [
+    {
+      "year": 2026,
+      "valid_from": "2026-01-01",
+      "energy_tax_eur_kwh": 0.09161,
+      "tax_reduction_eur_year": 519.8,
+      "status": "confirmed",
+      "source_url": "https://wetten.overheid.nl/BWBR0007168/2026-01-01",
+      "source_date": "2026-01-01",
+      "note": "Wet belastingen op milieugrondslag art. 59(1)(c) and 63(1), version valid from 2026-01-01 (Stcrt. 2025-40375); energy tax excl. VAT up to 10,000 kWh per connection."
+    },
+    {
+      "year": 2027,
+      "valid_from": "2027-01-01",
+      "energy_tax_eur_kwh": 0.088,
+      "tax_reduction_eur_year": 519.58,
+      "status": "announced",
+      "note": "Passed the Tweede Kamer on 2026-11-12; the Eerste Kamer has not decided. Per connection, excl. VAT; from secondary sources only. Re-check against the Belastingdienst table."
+    }
+  ],
   "profiles": [
     {
       "supplier_id": "frank-energie",
@@ -24,7 +44,9 @@
           "incl_vat": true,
           "condition": null,
           "confirmed": false,
-          "note": "Unconfirmed: value comes from a contract capture; no official page found in the 2026-12-13 research states the purchase markup. Left as is, not confirmed."
+          "source_url": "https://www.frankenergie.nl/nl/bang-voor-dynamisch5",
+          "source_date": "2026-12-13",
+          "note": "Unconfirmed: the page states 'Inkoopvergoeding van €0,0182 per kWh' with no VAT basis (disclaimer 'D.D. 03-01-2025'). Its worked breakdown shows 43.56 = 2400 kWh x 0.01815, which supports 0.01815 as Frank's own figure (also seen in a contract capture; 0.015 x 1.21). The VAT basis stays unconfirmed. Retrieved 2026-12-13."
         },
         {
           "kind": "feed_in_markup",
@@ -33,7 +55,21 @@
           "incl_vat": false,
           "condition": null,
           "confirmed": false,
-          "note": "Official page quote: 'de actuele marktprijs plus een inkoopvergoeding van €0,0182/kWh'. This is money paid to the customer, so it is stored as a feed-in compensation (added to the export price), not as a fee. The page does not state whether VAT is included (incl_vat false is kept as stored, no VAT basis is asserted), so this stays unconfirmed. Re-checked 2026-12-13."
+          "source_url": "https://frankenergie.nl/nl/kennisbank/zonnepanelen/terugleververgoeding",
+          "source_date": "2026-12-13",
+          "note": "Official page quote: 'de actuele marktprijs plus een inkoopvergoeding van €0,0182/kWh'. This is money paid to the customer, so it is stored as a feed-in compensation (added to the export price), not as a fee. The page does not state whether VAT is included (incl_vat false is kept as stored, no VAT basis is asserted), so this stays unconfirmed. Re-checked 2026-12-13. Open rounding difference: 0.0182 here versus 0.01815 for the purchase markup."
+        },
+        {
+          "kind": "fixed_monthly",
+          "value": 7.0,
+          "unit": "eur",
+          "incl_vat": false,
+          "condition": null,
+          "confirmed": false,
+          "status": "assumed",
+          "source_url": "https://www.frankenergie.nl/nl/bang-voor-dynamisch5",
+          "source_date": "2026-12-13",
+          "note": "Unconfirmed: the page states 'Vaste vergoeding van €7 euro per maand'; its example breakdown shows 84.00 per year. No VAT basis is given, so incl_vat false is only the schema default. calculator.py counts only confirmed fixed_monthly components, so this value stays out of the cost sensors until the VAT basis is confirmed. Retrieved 2026-12-13."
         },
         {
           "kind": "feed_in_bonus",
@@ -68,7 +104,27 @@
           "incl_vat": false,
           "condition": null,
           "confirmed": true,
-          "note": "Confirmed lower bound, not an exact value. Source quote: 'minimaal 50 procent van het kale leveringstarief'. Retrieved 2026-12-12. purchase_markup, feed_in_fee_per_kwh and feed_in_bonus are unconfirmed for 2027 and left out."
+          "note": "Confirmed lower bound, not an exact value. Source quote: 'minimaal 50 procent van het kale leveringstarief'. Retrieved 2026-12-12. The purchase_markup and fixed_monthly are listed below as missing: Frank has not published them for 2027."
+        },
+        {
+          "kind": "purchase_markup",
+          "value": null,
+          "unit": "eur_per_kwh",
+          "incl_vat": false,
+          "condition": null,
+          "confirmed": false,
+          "status": "missing",
+          "note": "Frank has not published a purchase mark-up for 2027 (checked 2026-12-12). Never read as 0; trading stays blocked until it is published and confirmed."
+        },
+        {
+          "kind": "fixed_monthly",
+          "value": null,
+          "unit": "eur",
+          "incl_vat": false,
+          "condition": null,
+          "confirmed": false,
+          "status": "missing",
+          "note": "Frank has not published a fixed monthly fee for 2027 (checked 2026-12-12). Never read as 0; trading stays blocked until it is published and confirmed."
         }
       ]
     },
@@ -87,13 +143,13 @@
       "battery_double_tax": "unknown",
       "components": [
         {
-          "kind": "feed_in_fee_per_kwh",
+          "kind": "feed_in_markup",
           "value": 0.02,
           "unit": "eur_per_kwh",
           "incl_vat": true,
           "condition": null,
           "confirmed": true,
-          "note": "Feed-in fee (inkoopvergoeding) of 0.02 EUR/kWh incl. VAT; not an import markup."
+          "note": "Purchase compensation (inkoopvergoeding) of 0.02 EUR/kWh incl. VAT, paid to the customer on top of the market price; not a fee."
         },
         {
           "kind": "feed_in_bonus",
@@ -121,13 +177,13 @@
       "battery_double_tax": "unknown",
       "components": [
         {
-          "kind": "feed_in_fee_per_kwh",
+          "kind": "feed_in_markup",
           "value": 0.02,
           "unit": "eur_per_kwh",
           "incl_vat": true,
           "condition": null,
           "confirmed": true,
-          "note": "Source quote: 'de inkoopvergoeding van €0,02 per kWh (incl. btw)'. Feed-in fee, not an import markup. Retrieved 2026-12-12."
+          "note": "Source quote: 'de inkoopvergoeding van €0,02 per kWh (incl. btw)'. Compensation paid to the customer, not a fee and not an import markup. Retrieved 2026-12-12."
         },
         {
           "kind": "feed_in_bonus",
@@ -208,8 +264,9 @@
           "unit": "eur_per_kwh",
           "incl_vat": true,
           "condition": null,
-          "confirmed": true,
-          "note": "Source quote: 'plus een inkoopvergoeding van €0,0180 per kWh voor stroom'. Valid since 2026-09-01. VAT treatment is not stated by the source; incl_vat=true is the nearest schema value (the schema has no unknown). Retrieved 2026-12-12."
+          "confirmed": false,
+          "status": "assumed",
+          "note": "Unconfirmed: the source does not state the VAT basis. Source quote: 'plus een inkoopvergoeding van €0,0180 per kWh voor stroom'. Valid since 2026-09-01. incl_vat=true is the nearest schema value (the schema has no unknown). Retrieved 2026-12-12."
         },
         {
           "kind": "fixed_monthly",
@@ -217,8 +274,9 @@
           "unit": "eur",
           "incl_vat": true,
           "condition": null,
-          "confirmed": true,
-          "note": "Source quote starts: 'Per 1 september 2026 zijn je enige vaste kosten' (rest of the quote not available to the builder). Valid since 2026-09-01. VAT treatment is not stated; incl_vat=true is the nearest schema value. Retrieved 2026-12-12."
+          "confirmed": false,
+          "status": "assumed",
+          "note": "Unconfirmed: the VAT basis is not stated and the rest of the source quote was not available. Source quote starts: 'Per 1 september 2026 zijn je enige vaste kosten'. Valid since 2026-09-01. incl_vat=true is the nearest schema value. Retrieved 2026-12-12."
         },
         {
           "kind": "feed_in_fee_per_kwh",
@@ -287,8 +345,9 @@
           "unit": "eur_per_kwh",
           "incl_vat": true,
           "condition": null,
-          "confirmed": true,
-          "note": "Source quote: 'Per 1 januari 2027 verlagen wij onze inkoopkosten per kWh naar € 0,015 voor aansluitingen zonder teruglevering'; 0.017 is the figure for connections with feed-in (the page's second figure), chosen because this integration targets homes with PV or a battery; the schema holds one purchase_markup. VAT treatment is not stated; incl_vat=true is the nearest schema value. Retrieved 2026-12-12. fixed_monthly and feed_in_markup are unconfirmed and left out."
+          "confirmed": false,
+          "status": "assumed",
+          "note": "Unconfirmed: one of two figures on the page, picked by assumption, and no VAT basis stated. Source quote: 'Per 1 januari 2027 verlagen wij onze inkoopkosten per kWh naar € 0,015 voor aansluitingen zonder teruglevering'; 0.017 is the figure for connections with feed-in (the page's second figure), chosen because this integration targets homes with PV or a battery; the schema holds one purchase_markup. VAT treatment is not stated; incl_vat=true is the nearest schema value. Retrieved 2026-12-12. fixed_monthly and feed_in_markup are unconfirmed and left out."
         },
         {
           "kind": "feed_in_fee_per_kwh",
@@ -321,11 +380,9 @@
           "unit": "eur_per_kwh",
           "incl_vat": true,
           "condition": null,
-          "confirmed": true,
-          "note": "Confirmed 2026-12-13 by evidence review. Source https://www.nextenergy.nl/dynamische-energie, quote: 'Ook in 2026 zit je bij ons goed. Je betaalt slechts 2,1 cent per kWh en 7,9 cent per m³ (incl. btw) aan inkoopvergoeding'. Figure, VAT basis and period (2026) are stated. The page says existing customers may pay a different purchase fee depending on their start date.",
-          "status": "confirmed",
-          "source_url": "https://www.nextenergy.nl/dynamische-energie",
-          "source_date": "2026-12-13"
+          "confirmed": false,
+          "note": "Unconfirmed: it is unclear whether the '(incl. btw)' remark covers the electricity figure or only the gas figure. Source https://www.nextenergy.nl/dynamische-energie, quote: 'Ook in 2026 zit je bij ons goed. Je betaalt slechts 2,1 cent per kWh en 7,9 cent per m³ (incl. btw) aan inkoopvergoeding'. The page says existing customers may pay a different purchase fee depending on their start date. Retrieved 2026-12-13.",
+          "status": "assumed"
         },
         {
           "kind": "fixed_monthly",

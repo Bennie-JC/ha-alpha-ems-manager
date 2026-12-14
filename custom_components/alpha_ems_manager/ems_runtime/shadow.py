@@ -71,9 +71,7 @@ async def live_targets(
             return targets
         previous = dict(coord._execution_revisions)
         previous.update({i.get("plan_id"): i for i in published_before})
-        floor = coord.config.battery_capacity_kwh * (
-            coord.config.battery_min_soc_percent / 100.0
-        )
+        floor = _write_floor_kwh(coord)
         targets = coord.ems_live.select(
             steering,
             outcome,
@@ -88,6 +86,7 @@ async def live_targets(
             ),
             guard=getattr(coord.ems_shadow, "input_guard", None),
             tariffs=getattr(coord.ems_shadow, "tariff_assessment", None),
+            measured_soc_kwh=getattr(coord.ems_shadow, "measured_soc_kwh", None),
         )
         try:
             coord.ems_shadow.plan_execution.command(
@@ -131,3 +130,20 @@ def sync_fallback_issues(coord: Any, steering: str) -> None:
         )
     for reason in delete:
         ir.async_delete_issue(coord.hass, DOMAIN, f"ems_fallback_{reason}")
+
+
+def _write_floor_kwh(coord: Any) -> float:
+    """The current write floor in kWh: protection or reserve, whichever rules.
+
+    Falls back to the raw manual minimum when no battery plan exists yet.
+    """
+    plan = getattr(coord, "battery_plan", None)
+    state = getattr(plan, "state", None)
+    if plan is not None and state is not None:
+        try:
+            return float(state.limits.energy_for_soc(plan.reserve.write_floor_percent))
+        except Exception:
+            _LOGGER.debug("write floor unavailable; manual minimum", exc_info=True)
+    return coord.config.battery_capacity_kwh * (
+        coord.config.battery_min_soc_percent / 100.0
+    )

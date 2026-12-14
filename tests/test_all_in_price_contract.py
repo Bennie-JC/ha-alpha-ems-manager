@@ -182,7 +182,7 @@ def test_a_consumer_with_its_own_variant_breaks_the_contract(monkeypatch):
 def test_without_options_the_forecast_is_unchanged(monkeypatch):
     from custom_components.alpha_ems_manager import coordinator as module
 
-    monkeypatch.setattr(module, "_runner_tariff_options", lambda cfg: None)
+    monkeypatch.setattr(module, "_runner_tariff_options", lambda cfg, *a, **k: None)
     state = make_state()
     forecast = own_forecast(state)
     assert forecast.intervals[0].import_price_eur_kwh == pytest.approx(MARKET[0])
@@ -211,9 +211,9 @@ def test_extension_prices_go_through_the_service(monkeypatch):
     calls = []
     real = AllInPriceService.prices
 
-    def spy(market, starts, options, tz):
+    def spy(market, starts, options, tz, *rules):
         calls.append(len(market))
-        return real(market, starts, options, tz)
+        return real(market, starts, options, tz, *rules)
 
     monkeypatch.setattr(ems_runner.AllInPriceService, "prices", staticmethod(spy))
     import tests.test_ems_price_fill as fill
@@ -284,7 +284,7 @@ def test_export_basis_is_unchanged_by_the_service_path(monkeypatch):
 
     state = make_state()
     priced = [i.export_basis for i in own_forecast(state).intervals]
-    monkeypatch.setattr(module, "_runner_tariff_options", lambda cfg: None)
+    monkeypatch.setattr(module, "_runner_tariff_options", lambda cfg, *a, **k: None)
     unpriced = [i.export_basis for i in own_forecast(make_state()).intervals]
     assert priced == unpriced
     assert len(priced) == 96

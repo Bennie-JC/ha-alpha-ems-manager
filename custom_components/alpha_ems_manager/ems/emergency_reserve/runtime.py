@@ -41,8 +41,9 @@ from ...const import (
     DEFAULT_EMERGENCY_TARGET_NORMAL,
     DEFAULT_EMERGENCY_TARGET_STORM,
     DEFAULT_EMERGENCY_TARGET_WINTER,
+    EMERGENCY_LAST_GOOD_TTL_HOURS,
 )
-from ..optimizer.model import Problem, build_and_solve
+from ..optimizer.model import Problem, build_and_solve, recovery_shortfall_kwh
 from ..planner.loop import PlannerInputs, PlannerOutcome
 from .cost import reserve_cost
 from .duration import backup_hours, expected_backup_load_kw
@@ -93,6 +94,24 @@ def physical_floor_percent(
     if emergency_enabled(options):
         return max(configured_min_soc_percent, float(CONTROL_CUTOFF_MIN_PERCENT))
     return configured_min_soc_percent
+
+
+def effective_discharge_floor_percent(
+    protection_percent: float,
+    reserve_percent_now: float | None,
+    outage_confirmed: bool = False,
+) -> float:
+    """The discharge floor written to the inverter: max(protection, reserve).
+
+    A confirmed grid outage releases the reserve to the house: the protection
+    floor only, never below it.
+
+    No reserve (``None``: no decision, or the feature is off) leaves the
+    protection floor unchanged.
+    """
+    if outage_confirmed or reserve_percent_now is None:
+        return protection_percent
+    return max(protection_percent, reserve_percent_now)
 
 
 def _number(value: Any, default: float | None) -> float | None:
@@ -322,6 +341,9 @@ class EmergencyReserveRuntime:
         self._key: tuple[Any, ...] | None = None
         self._floors: tuple[float, ...] = ()
         self._starts: list[datetime] = []
+        self._last_good: tuple[tuple[float, ...], datetime] | None = None
+        #: ``fresh | last_good | fallback``; None when no reserve is imposed.
+        self.reserve_source: str | None = None
 
     def _sources_for(self, hass: Any, options: Mapping[str, Any]) -> SourceRefresher:
         key = (
@@ -353,15 +375,108 @@ class EmergencyReserveRuntime:
         """
         if not emergency_enabled(options):
             self._floors = ()
+            self._last_good = None
+            self.reserve_source = None
             if getattr(coordinator, "emergency_reserve", None) is not None:
                 coordinator.emergency_reserve = None
-            return inputs
+            return self._with_min_soc_recovery(inputs)
         try:
-            return await self._prepare(coordinator, options, now, inputs)
+            out = await self._prepare(coordinator, options, now, inputs)
+            self.reserve_source = "fresh"
+            return out
         except Exception:
             _LOGGER.warning("Emergency reserve skipped for this cycle", exc_info=True)
             self._floors = ()
-            return inputs
+            self.reserve_source = None
+            has_backup = (
+                options.get(CONF_EMERGENCY_HAS_BACKUP, DEFAULT_EMERGENCY_HAS_BACKUP)
+                is True
+            )
+            if not has_backup:
+                return inputs
+            try:
+                return self._degraded(options, now, inputs)
+            except Exception:
+                _LOGGER.warning("Emergency reserve fallback failed", exc_info=True)
+                return inputs
+
+    def _degraded(
+        self, options: Mapping[str, Any], now: datetime, inputs: PlannerInputs
+    ) -> PlannerInputs:
+        """Floors for a failed cycle with a backup: last good, else a flat normal."""
+        problem = inputs.problem
+        battery = problem.battery
+        steps = problem.steps
+        last = self._last_good
+        if (
+            last is not None
+            and last[0]
+            and (
+                timedelta(0)
+                <= now - last[1]
+                < timedelta(hours=EMERGENCY_LAST_GOOD_TTL_HOURS)
+            )
+        ):
+            kept = last[0][:steps]
+            floors = kept + (kept[-1],) * (steps - len(kept))
+            source = "last_good"
+        else:
+            frac = max(
+                battery.min_soc_frac,
+                min(targets_from_options(options).normal, battery.max_soc_frac),
+            )
+            floors = (frac,) * steps
+            source = "fallback"
+        self._floors = floors
+        self.reserve_source = source
+        return self._with_floors(inputs, floors)
+
+    @staticmethod
+    def _with_min_soc_recovery(inputs: PlannerInputs) -> PlannerInputs:
+        """Reserve off: size the recovery budget from the configured minimum SoC.
+
+        Sets only ``recovery_floor_frac`` (never an LP floor) and the budget,
+        which stays 0.0 unless the tariff block, grid charging and a proven
+        write path allow recovery.
+        """
+
+        def apply(p: Any) -> Any:
+            p = dataclasses.replace(
+                p, recovery_floor_frac=(p.battery.min_soc_frac,) * p.steps
+            )
+            return dataclasses.replace(
+                p, recovery_grid_charge_kwh=recovery_shortfall_kwh(p)
+            )
+
+        fallback = inputs.fallback_problem
+        return dataclasses.replace(
+            inputs,
+            problem=apply(inputs.problem),
+            fallback_problem=None if fallback is None else apply(fallback),
+        )
+
+    @staticmethod
+    def _with_floors(inputs: PlannerInputs, floors: Sequence[float]) -> PlannerInputs:
+        problem = inputs.problem
+        fallback = inputs.fallback_problem
+
+        def apply(p: Any, frac: tuple[float, ...]) -> Any:
+            p = dataclasses.replace(p, emergency_floor_frac=frac)
+            # Under the tariff block a reserve shortfall may be recovered from
+            # the grid, capped at the shortfall; 0.0 when the block is off.
+            return dataclasses.replace(
+                p, recovery_grid_charge_kwh=recovery_shortfall_kwh(p)
+            )
+
+        return dataclasses.replace(
+            inputs,
+            problem=apply(problem, tuple(floors)),
+            fallback_problem=(
+                None
+                if fallback is None
+                else apply(fallback, tuple(floors[: fallback.steps]))
+            ),
+        )
 
     async def _prepare(
         self,
@@ -411,6 +526,7 @@ class EmergencyReserveRuntime:
             discharge_efficiency=eta,
         )
         self._floors, self._starts = floors, starts
+        self._last_good = (tuple(floors), now)
         raised = any(f > battery.min_soc_frac for f in floors)
         soc_frac = inputs.soc_kwh / battery.capacity_kwh
         load_kw = expected_backup_load_kw(
@@ -445,18 +561,7 @@ class EmergencyReserveRuntime:
         )
         if not raised:
             return inputs
-        fallback = inputs.fallback_problem
-        return dataclasses.replace(
-            inputs,
-            problem=dataclasses.replace(problem, emergency_floor_frac=floors),
-            fallback_problem=(
-                None
-                if fallback is None
-                else dataclasses.replace(
-                    fallback, emergency_floor_frac=floors[: fallback.steps]
-                )
-            ),
-        )
+        return self._with_floors(inputs, floors)
 
     async def async_finish(
         self,
@@ -498,7 +603,12 @@ class EmergencyReserveRuntime:
 
 
 def emergency_reserve_diagnostics(
-    decision: ReserveDecision | None, now: datetime | None = None
+    decision: ReserveDecision | None,
+    now: datetime | None = None,
+    *,
+    reserve_source: str | None = None,
+    protection_floor_percent: float | None = None,
+    write_floor_percent: float | None = None,
 ) -> dict[str, Any]:
     """The diagnostics section: no postcode, key, coordinates or entity ids."""
     if decision is None:
@@ -536,4 +646,10 @@ def emergency_reserve_diagnostics(
             else round(decision.next_change_frac * 100.0, 1)
         ),
         "sources": sources,
+        # Reserve versus protection: the reserve floor is ``percent``; the
+        # protection floor is the user's minimum; the write floor is what the
+        # inverter gets (max of both).
+        "reserve_source": reserve_source,
+        "protection_floor_percent": protection_floor_percent,
+        "write_floor_percent": write_floor_percent,
     }

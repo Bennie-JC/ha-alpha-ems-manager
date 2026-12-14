@@ -38,7 +38,7 @@ from datetime import date
 from typing import Any
 
 from ..tariffs.calculator import floor_feed_in
-from ..tariffs.registry import Component, Profile
+from ..tariffs.registry import Component, Profile, feed_in_sign
 from ..tariffs.rules import (
     CONFIRMED,
     DUTCH_RULES,
@@ -109,12 +109,9 @@ def _feed_base(
     for c in profile.components:
         if not _is_confirmed(c, confirmed_conditions) or _is_floor(c):
             continue
-        if c.kind == "feed_in_markup" or (
-            c.kind == "feed_in_bonus" and c.unit != "fraction"
-        ):
-            total += _incl(c.value, c.incl_vat, vat)
-        elif c.kind == "feed_in_fee_per_kwh":
-            total -= _incl(c.value, c.incl_vat, vat)
+        if c.kind == "feed_in_bonus" and c.unit == "fraction":
+            continue
+        total += feed_in_sign(c.kind) * _incl(c.value, c.incl_vat, vat)
     return total
 
 
@@ -192,10 +189,8 @@ def _build(
             amount = floor_amounts[idx]
         elif _is_fraction(comp):
             amount = comp.value * market_export
-        elif comp.kind in ("feed_in_markup", "feed_in_bonus"):
-            amount = exp * amount_incl
-        elif comp.kind == "feed_in_fee_per_kwh":
-            amount = -exp * amount_incl
+        elif feed_in_sign(comp.kind):
+            amount = feed_in_sign(comp.kind) * exp * amount_incl
         else:  # fixed_monthly, feed_in_fee_fixed_month
             amount = -MONTHS_PER_YEAR * amount_incl
         seen[comp.kind] = seen.get(comp.kind, 0) + 1

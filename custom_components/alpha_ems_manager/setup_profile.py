@@ -56,6 +56,9 @@ class InstallationProfile:
     """Everything detected about the installation, as a flat item tuple."""
 
     items: tuple[ProfileItem, ...] = ()
+    #: Detected source sensors as ``(option key, entity id)`` pairs. They are
+    #: stored by the summary step, outside the item categories.
+    sources: tuple[tuple[str, str], ...] = ()
 
     def by_category(self, category: str) -> tuple[ProfileItem, ...]:
         """Return the items of one category."""
@@ -74,7 +77,9 @@ def stub_profile() -> InstallationProfile:
             ProfileItem("solar", "peak_kw", 5.0, 0.5, STUB_SOURCE),
             ProfileItem("battery", "capacity_kwh", 10.0, 0.5, STUB_SOURCE),
             ProfileItem("ev", "present", True, 0.5, STUB_SOURCE),
-        )
+        ),
+        # A complete synthetic detection includes the grid meter.
+        sources=((CONF_GRID_POWER_ENTITY, "sensor.stub_grid_power"),),
     )
 
 
@@ -139,7 +144,11 @@ def _convert(found: Any) -> InstallationProfile:
         items.append(_present("heating"))
     if found.ups:
         items.append(_present("outage"))
-    return InstallationProfile(items=tuple(items))
+    from .option_suggestions import detected_source_entities
+
+    return InstallationProfile(
+        items=tuple(items), sources=tuple(detected_source_entities(found).items())
+    )
 
 
 def discovery_profile(hass: HomeAssistant) -> InstallationProfile:
@@ -158,6 +167,25 @@ def discovery_profile(hass: HomeAssistant) -> InstallationProfile:
     except Exception:  # discovery must never break a flow
         _LOGGER.warning("Installation discovery failed; assuming nothing detected")
         return InstallationProfile()
+
+
+async def async_discovery_snapshot_profile(hass: HomeAssistant) -> Any:
+    """Return the discovery ``InstallationProfile`` for the coordinator.
+
+    This is the classifier output (not the wizard type). Any discovery error is
+    logged and replaced by an empty profile, so setup never raises here.
+    """
+    # Local import: discovery imports nothing from the wizard, keep it lazy.
+    from .ems.discovery.profile import InstallationProfile as DiscoveryProfile
+
+    try:
+        from .ems.discovery.classify import run_classifiers
+        from .ems.discovery.reader import async_read_snapshot
+
+        return run_classifiers(await async_read_snapshot(hass))
+    except Exception:  # discovery must never break setup
+        _LOGGER.warning("Installation discovery failed; using an empty profile")
+        return DiscoveryProfile()
 
 
 _provider: ProfileProvider = discovery_profile
@@ -260,4 +288,38 @@ def missing_items(
         item = by_key.get(ck)
         if item is None or item.confidence < threshold or ck in rejected:
             out.append(ck)
+    return out
+
+
+#: Items the wizard cannot do without and that have no safe default. Battery
+#: capacity and grid connection are confirmed in the safety step; solar peak
+#: (no PV) and EV presence (no EV) default safely and stay editable in options.
+REQUIRED_ITEMS: tuple[tuple[str, str], ...] = (("grid", "power_entity"),)
+
+
+def required_missing_items(
+    profile: InstallationProfile,
+    rejected: frozenset[tuple[str, str]] | set[tuple[str, str]] = frozenset(),
+    threshold: float = MISSING_CONFIDENCE_THRESHOLD,
+) -> list[tuple[str, str]]:
+    """Return the items the missing step must ask for.
+
+    That is every item the user rejected plus each required item that is not
+    detected (as a confident item or as a detected source) and has no safe
+    default. A complete detection returns an empty list.
+    """
+    by_key = {(i.category, i.key): i for i in profile.items}
+    source_keys = {key for key, _entity in profile.sources}
+
+    def undetected(ck: tuple[str, str]) -> bool:
+        item = by_key.get(ck)
+        weak = item is None or item.confidence < threshold
+        return weak and spec_for(*ck).storage_key not in source_keys
+
+    out = [
+        ck
+        for ck in missing_items(profile, rejected, threshold)
+        if ck in rejected or (ck in REQUIRED_ITEMS and undetected(ck))
+    ]
+    out += [ck for ck in REQUIRED_ITEMS if ck not in out and undetected(ck)]
     return out

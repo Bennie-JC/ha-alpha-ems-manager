@@ -87,7 +87,14 @@ def test_charge_labelled_by_source(kw, key):
 
 
 # Keys the runner sets itself (``LiveSelector``); ``explain_step`` never returns them.
-RUNNER_PRODUCED = {"blocked_unconfirmed_tariffs"}
+RUNNER_PRODUCED = {
+    "blocked_unconfirmed_tariffs",
+    "reserve_recovery_buy",
+    "precautionary_buy_blocked",
+    "reserve_source_fresh",
+    "reserve_source_last_good",
+    "reserve_source_fallback",
+}
 
 
 def test_all_keys_reachable():

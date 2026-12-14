@@ -101,3 +101,42 @@ def test_work_mode_text_source_is_bad_on_a_backup_value() -> None:
     assert publisher.update(states, T0)["sources"] == {"work_mode": "bad"}
     states.set("sensor.test_mode", "unavailable", T0)
     assert publisher.update(states, T0)["sources"] == {"work_mode": "unknown"}
+
+
+def test_confirmed_state_reaches_the_plan_floor(monkeypatch) -> None:
+    """Call site: _publish_outage sets the flag, _build_battery_plan passes it."""
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    states = _States()
+    coordinator = _coordinator(OPTIONS, states)
+    coordinator.config = SimpleNamespace(
+        battery_capacity_kwh=10.0,
+        battery_max_charge_kw=5.0,
+        battery_max_discharge_kw=5.0,
+        battery_min_soc_percent=20.0,
+    )
+    coordinator.emergency_reserve = SimpleNamespace(
+        enabled=True, current_reserve_frac=0.6
+    )
+    coordinator._read_soc_percent = lambda: 50.0
+    coordinator._canonical_battery_power_w = lambda: 0.0
+    captured: dict = {}
+    monkeypatch.setattr(mod, "build_plan", lambda **kw: captured.update(kw))
+    monkeypatch.setattr(
+        mod, "resolve_coordinator_efficiency", lambda c: SimpleNamespace(value_pct=90)
+    )
+    monkeypatch.setattr(mod, "load_forecast_from", lambda *a, **k: None)
+    monkeypatch.setattr(mod, "physical_floor_percent", lambda v, o: v)
+
+    def floor_at(now, volts):
+        _grid(states, volts, now)
+        coordinator._publish_outage(now)
+        coordinator._build_battery_plan(
+            today=T0.date(), elapsed=0, baseline_today=None, tomorrow=None, tz_key="UTC"
+        )
+        return captured["discharge_floor_percent"]
+
+    assert floor_at(T0, "230") == 60.0
+    assert floor_at(T0 + timedelta(seconds=10), "0") == 60.0  # suspected
+    assert floor_at(T0 + timedelta(seconds=50), "0") == 20.0  # confirmed
+    assert floor_at(T0 + timedelta(seconds=60), "230") == 60.0  # restored

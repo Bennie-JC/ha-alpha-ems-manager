@@ -39,6 +39,13 @@ DENYLIST_TOKENS: tuple[str, ...] = (
     r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b",
     r"\bhttps?://",
     r"[\w.+-]+@[\w-]+\.[a-z]{2,}",
+    # Real-looking identifiers: inverter serials, MAC addresses, coordinates,
+    # postcodes and street names must never enter a fixture.
+    r"(?<![a-z0-9])al\d{8,}",
+    r"\b[0-9a-f]{2}(?:[:-][0-9a-f]{2}){5}\b",
+    r"\b\d{1,3}\.\d{4,}\b",
+    r"\b[1-9]\d{3}\s?[a-z]{2}\b",
+    r"\b\w*(?:straat|laan|steeg|gracht|street|avenue)\b",
 )
 
 _PATTERNS = tuple((t, re.compile(t, re.IGNORECASE)) for t in DENYLIST_TOKENS)

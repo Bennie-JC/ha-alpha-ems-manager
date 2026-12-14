@@ -287,7 +287,13 @@ def test_the_only_service_call_takes_its_domain_from_a_planned_step() -> None:
     ]
     # One call with and one without the own-write context (two branches of one if).
     assert len(calls) == 2
-    assert all("step.domain, step.service" in call for call in calls)
+    # Domain and service come from the planned step through the test-only
+    # write-target seam, which is identity unless both e2e markers are set.
+    assert all(
+        call.startswith("hass.services.async_call(domain, service") for call in calls
+    )
+    source = ast.unparse(tree)
+    assert "resolve_step(step.domain, step.service, step.entity_id)" in source
 
 
 def test_the_planner_can_only_construct_permitted_services() -> None:

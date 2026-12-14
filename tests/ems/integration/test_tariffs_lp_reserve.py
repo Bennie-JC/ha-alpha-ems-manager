@@ -66,7 +66,9 @@ def test_lp_vectors_equal_the_tariff_vectors(day, day_tariffs) -> None:
 def test_registry_profile_carries_the_feed_in_compensation(bundled_registry) -> None:
     profile = profile_at(bundled_registry, SUPPLIER, CONTRACT, BEFORE)
     assert profile is not None
-    assert any(c.kind == "feed_in_markup" for c in profile.components)
+    kinds = {c.kind for c in profile.components}
+    assert "feed_in_markup" in kinds
+    assert "feed_in_fee_per_kwh" not in kinds
 
 
 def test_negative_prices_solve_without_simultaneous_charge_and_discharge(

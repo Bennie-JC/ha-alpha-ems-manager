@@ -28,6 +28,8 @@ EXPECTATION_OPTIONAL_ENTITIES = frozenset(
         "sensor.alpha_ems_expected_heating_cooling",
         "sensor.alpha_ems_expected_boiler",
         "sensor.alpha_ems_expected_ev_need",
+        "sensor.alpha_ems_expected_ev_charging_today",
+        "sensor.alpha_ems_expected_ev_charging_tomorrow",
     }
 )
 
@@ -84,6 +86,7 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_pv_forecast_error_trend",  # #910
     "select.alpha_ems_control_mode",
     "sensor.alpha_ems_steering_status",  # #1119
+    "sensor.alpha_ems_tariffs_updated",  # #1540
     *sorted(EXPECTATION_ENTITIES),  # #1017
 )
 

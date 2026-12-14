@@ -68,6 +68,7 @@ def make_view(count: int) -> LpPlanView:
 def fake_coordinator(view: LpPlanView | None) -> MagicMock:
     coord = MagicMock(spec=AlphaEmsCoordinator)
     coord.lp_plan_view.return_value = view
+    coord.display_plan_view.return_value = view
     coord.battery_plan = SimpleNamespace(state=SimpleNamespace(limits=_Limits()))
     coord.config = SimpleNamespace(allow_grid_charging=True)
     return coord

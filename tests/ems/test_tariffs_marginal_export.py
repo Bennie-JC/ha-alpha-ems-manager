@@ -1,0 +1,70 @@
+"""Marginal export price per quarter from the remaining annual import volume."""
+
+import pytest
+
+from custom_components.alpha_ems_manager.ems.tariffs.marginal_export import (
+    marginal_export_prices,
+)
+
+IMP = 0.30
+FEED = 0.05
+
+
+def _run(n=6, headroom=10.0, flags=None, planned=None, feed=None, **kw):
+    return marginal_export_prices(
+        [IMP] * n,
+        feed if feed is not None else [FEED] * n,
+        flags if flags is not None else [True] * n,
+        [4.0] * n,
+        headroom,
+        0.0,
+        planned,
+        **kw,
+    )
+
+
+def test_headroom_is_consumed_in_time_order():
+    p = _run().prices
+    assert p[0] == p[1] == IMP
+    assert p[2] == pytest.approx((2 * IMP + 2 * FEED) / 4)
+    assert p[3:] == (FEED, FEED, FEED)
+
+
+@pytest.mark.parametrize("headroom", [0.0, -5.0])
+def test_no_headroom_gives_feed_in(headroom):
+    assert _run(headroom=headroom).prices == (FEED,) * 6
+
+
+def test_year_boundary_drops_netting_and_carries_nothing():
+    p = _run(n=4, headroom=100.0, flags=[True, True, False, False]).prices
+    assert p == (IMP, IMP, FEED, FEED)
+    # netting flag flipping back on later does not revive headroom
+    q = _run(n=3, headroom=100.0, flags=[False, True, True]).prices
+    assert q == (FEED, FEED, FEED)
+
+
+def test_planned_import_defaults_to_zero_and_raises_later_headroom():
+    base = _run(n=4, headroom=4.0).prices
+    assert base == (IMP, FEED, FEED, FEED)
+    plan = _run(n=4, headroom=4.0, planned=[4.0, 0.0, 0.0, 0.0]).prices
+    assert plan == (IMP, IMP, FEED, FEED)
+
+
+def test_price_never_exceeds_import_and_partial_year_passes_through():
+    res = marginal_export_prices(
+        [0.10, 0.10],
+        [0.50, 0.50],
+        [True, False],
+        [4.0, 4.0],
+        0.0,
+        0.0,
+        partial_year=True,
+    )
+    assert all(p <= 0.10 for p in res.prices)
+    assert res.partial_year is True
+    assert _run().partial_year is False
+
+
+def test_missing_feed_in_keeps_import_price():
+    p = _run(n=3, headroom=0.0, feed=[None, FEED, None]).prices
+    assert p == (IMP, FEED, IMP)

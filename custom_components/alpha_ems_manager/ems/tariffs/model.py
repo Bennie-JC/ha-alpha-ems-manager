@@ -17,17 +17,19 @@ class TariffRules:
 
     ``purchase_margin`` and ``energy_tax`` are excl. VAT. ``export_adjustment``
     may be negative. ``export_tax_refund`` is paid per exported kWh without VAT
-    (private export carries no VAT). ``energy_tax`` has no default: the caller
-    supplies it. ``feed_in_fee`` is a supplier fee per exported kWh;
+    (private export carries no VAT). ``energy_tax``, ``purchase_margin`` and
+    ``export_adjustment`` have no default: the caller supplies them, so no
+    supplier's terms are assumed silently. ``feed_in_fee`` is a supplier fee per
+    exported kWh;
     ``export_floor`` (None = off) is the lowest final export price. Both apply
     outside netting only. ``export_floor_fraction`` is the statutory floor
     ``fraction * market`` (market > 0 only), applied before ``export_floor``.
     """
 
     energy_tax: float
-    purchase_margin: float = 0.015
+    purchase_margin: float
+    export_adjustment: float
     vat: float = 0.21
-    export_adjustment: float = 0.0182
     netting: bool = False
     export_tax_refund: float = 0.0
     export_floor: float | None = None

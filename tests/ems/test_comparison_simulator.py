@@ -210,7 +210,8 @@ def test_netting_credit_is_separate_yearly_line() -> None:
     imp_price = [(0.10 + 0.05) * 1.21] * N
     expected = netting_credit(YEARS, IMPORT, EXPORT, imp_price, MARKET)
     assert credit.low == credit.high == pytest.approx(expected)
-    assert expected == pytest.approx(1200 * (0.15 * 1.21 - 0.10))
+    # chronological cap: the first quarter has no headroom yet
+    assert expected == pytest.approx(1200 * (N - 1) / N * (0.15 * 1.21 - 0.10))
     assert active.total_low - ended.total_low == pytest.approx(expected)
 
 
@@ -293,9 +294,9 @@ def _expected_credit(years, imp, exp, mkt):
 
 
 def test_series_crossing_the_end_date_nets_only_the_earlier_quarter() -> None:
-    dates = [date(2026, 12, 31), date(2027, 1, 1)]
+    dates = [date(2026, 12, 30), date(2026, 12, 31), date(2027, 1, 1)]
     res, imp, exp, mkt = _boundary_run(dates)
-    expected = _expected_credit([2026], imp[:1], exp[:1], mkt[:1])
+    expected = _expected_credit([2026] * 2, imp[:2], exp[:2], mkt[:2])
     assert expected != 0.0
     assert by_name(res)["netting_credit"].low == pytest.approx(expected)
 
@@ -459,13 +460,18 @@ def test_other_units_keep_eur_per_kwh_behaviour() -> None:
 
 
 def _agreement_registry(components):
+    # A profile may not repeat (kind, condition), so the n-th component of a
+    # kind beyond the first gets its own condition (confirmed in _sim_income).
+    seen: dict[str, int] = {}
+
     def comp_dict(kind, value, unit):
+        seen[kind] = seen.get(kind, 0) + 1
         return {
             "kind": kind,
             "value": value,
             "unit": unit,
             "incl_vat": True,
-            "condition": None,
+            "condition": None if seen[kind] == 1 else f"extra{seen[kind]}",
             "confirmed": True,
             "note": None,
         }
@@ -523,6 +529,7 @@ def _sim_income(reg, market, export):
         export_kwh=export,
         years=[2030] * len(market),
         rule_set=_rules(),
+        confirmed_conditions={"extra2"},
     )
     feed_kinds = ("market_export", "feed_in_markup", "feed_in_fee_per_kwh")
     return sum(c.low for c in res.components if c.name.split("#")[0] in feed_kinds)

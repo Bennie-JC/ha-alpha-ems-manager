@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
@@ -17,11 +17,17 @@ from custom_components.alpha_ems_manager.ems_runtime.shadow import live_targets
 from custom_components.alpha_ems_manager.normalization import PowerFlows
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
-from .test_ems_shadow_runner import NOW, TZ, _coordinator, _view
+from .test_ems_shadow_runner import (  # noqa: F401
+    NOW,
+    TZ,
+    _coordinator,
+    _view,
+    no_registry_cache,
+)
 
 LEGACY = ({"plan_id": "legacy", "rows": []},)
 
-pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
+pytestmark = pytest.mark.usefixtures("confirmed_tariffs", "no_registry_cache")
 
 
 def _live_coordinator(steering: str, *, solver_available: bool = True):
@@ -37,7 +43,9 @@ def _live_coordinator(steering: str, *, solver_available: bool = True):
             lambda: solver_available,
         )
     )
-    coord.entry = SimpleNamespace(options={"steering": steering})
+    coord.entry = SimpleNamespace(
+        entry_id="test-entry", data={}, options={"steering": steering}
+    )
     coord._execution_revisions = {}
     coord._sync_fallback_issues = MagicMock()
     coord.config.battery_throughput_cost_eur_per_kwh = 0.0
@@ -353,26 +361,31 @@ def _tariff_cfg(rules_from: str):
 def test_tariff_options_empty_date_applies_the_supplier_profile(monkeypatch):
     from custom_components.alpha_ems_manager.ems_runtime import registry_notice
 
-    terms = SimpleNamespace(
+    terms = registry_notice.ProfileTerms(
         purchase_margin=0.011,
         feed_in_compensation=0.002,
         feed_in_fee_per_kwh=0.003,
         feed_in_fee_fixed_month_eur=1.5,
         feed_in_floor_fraction=0.4,
+        missing=(),
     )
+    profile = SimpleNamespace(valid_from=date(2026, 1, 1))
     monkeypatch.setattr(
         registry_notice,
-        "resolve_supplier",
-        lambda cfg: SimpleNamespace(profile=object()),
+        "resolve_timeline",
+        lambda cfg, tz: SimpleNamespace(
+            resolutions=lambda starts: [
+                SimpleNamespace(profile=profile) for _ in starts
+            ],
+            local_date=lambda start: start.date(),
+        ),
     )
     monkeypatch.setattr(registry_notice, "profile_terms_excl_vat", lambda p: terms)
     cfg = SimpleNamespace(tariff_rules_from="", supplier_id="acme")
     opts = ems_runner._tariff_options(cfg)
     assert opts.automatic_rules is True
-    assert opts.purchase_margin_eur_kwh == 0.011
-    assert opts.export_adjustment_eur_kwh == 0.002
-    assert opts.export_floor_fraction_profile == 0.4
-    assert opts.feed_in_fee_profile_eur_kwh == 0.003
+    assert opts.profile_terms == ((date(2026, 1, 1), 0.011, 0.002, 0.003, 1.5, 0.4),)
+    assert opts.unresolved_profile_dates == ()
 
 
 def test_net_return_total_ignores_the_export_price_but_not_the_soc_revaluation():

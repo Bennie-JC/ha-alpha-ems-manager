@@ -128,7 +128,9 @@ def test_blocking_card_uses_the_real_reason_key_in_both_languages():
 
 def test_upcoming_template_uses_the_attributes_of_the_sensor_code():
     # Attribute names come from the sensor implementation, not from a typed list.
-    coordinator = SimpleNamespace(lp_plan_view=lambda: None, battery_plan=None)
+    coordinator = SimpleNamespace(
+        lp_plan_view=lambda: None, display_plan_view=lambda: None, battery_plan=None
+    )
     attributes = sensor._lp_plan_series_attributes(coordinator)
     assert generator.PLAN_QUARTERS_ATTR in attributes
     assert generator.PLAN_STEP_MINUTES_ATTR in attributes
