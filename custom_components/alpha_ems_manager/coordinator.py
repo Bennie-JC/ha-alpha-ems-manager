@@ -3548,6 +3548,30 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._note_tick(now, TICK_SKIPPED_OWNERSHIP)
             return
 
+        if quarter is None and self._plan is not None and self._plan.rows:
+            # **A frozen schedule exists and no executable row covers this instant.**
+            # The row that was executing ended between ticks -- the quarter refresh
+            # noticed the boundary first and returned it to nobody -- so ``ended``
+            # above is ``None`` and nothing has stopped the dispatch. Falling through
+            # to the run-only window test below would keep commanding the run's
+            # setpoint for as long as the run window lasts, which is how a charge
+            # outlived its row by minutes. The schedule is the authority: an owned
+            # dispatch with no row to aim it is ended here, at the scope a finished
+            # row has, and an unverified stop keeps its evidence for the next tick.
+            scope = self._completion_scope(now)
+            await self._async_stop_dispatch(
+                now,
+                snapshot,
+                (
+                    self._campaign_stop_reason(EXECUTION_STOP_QUARTER_EXPIRED)
+                    if scope == STOP_SCOPE_CAMPAIGN
+                    else EXECUTION_STOP_QUARTER_EXPIRED
+                ),
+                scope=scope or STOP_SCOPE_ROW,
+            )
+            self._note_tick(now, TICK_STOPPED_QUARTER_EXPIRED, wrote=True)
+            return
+
         # **The open quarter's own bounds are the authority, not the run's.** This
         # is the R1 fix at the tick: a run that ended at the boundary leaves
         # ``self._carried`` empty while the quarter it opened is still executing,

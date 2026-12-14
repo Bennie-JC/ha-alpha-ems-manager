@@ -58,6 +58,7 @@ import pytest
 from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager.alphaess_device import (
+    DISPATCH_CUTOFF_SOC,
     DISPATCH_ENABLE,
     DISPATCH_POWER,
 )
@@ -199,6 +200,7 @@ def live_surface(hass: HomeAssistant, control_surface: None) -> LiveSurface:
     return LiveSurface(hass)
 
 
+@pytest.mark.parametrize("refresh_first", (False, True), ids=("tick", "refresh"))
 @pytest.mark.parametrize("reserve_state", RESERVE_STATES)
 async def test_no_charge_after_an_admitted_row_ends_into_a_non_executable_row(
     hass: HomeAssistant,
@@ -208,6 +210,7 @@ async def test_no_charge_after_an_admitted_row_ends_into_a_non_executable_row(
     live_surface: LiveSurface,
     monkeypatch,
     reserve_state: str,
+    refresh_first: bool,
 ) -> None:
     """Drive row 1, cross the boundary into row 2, and trace every write."""
     from .forecast_helpers import history_before, seed
@@ -257,6 +260,9 @@ async def test_no_charge_after_an_admitted_row_ends_into_a_non_executable_row(
         kw = follow_the_dispatch(hass)
         energy_kwh += kw * TICK.total_seconds() / 3600.0
         post_boundary_kwh += kw * TICK.total_seconds() / 3600.0
+        if refresh_first and minute == 0:
+            # The quarter refresh notices the boundary before the tick does.
+            await step_once(hass, coordinator, live_surface, **step_clock(1))
         await tick_at(hass, coordinator, live_surface, moment)
         notes.append(coordinator._last_tick_reason)
         coordinator.emergency_reserve = reserve_decision(reserve_state)
@@ -265,20 +271,31 @@ async def test_no_charge_after_an_admitted_row_ends_into_a_non_executable_row(
         (call.data["entity_id"], call.data.get("value"), call.service)
         for call in live_surface.calls
     ]
-    positive_power = [
+    nonzero_power = [
         w
         for w in writes
         if w[0] == DISPATCH_POWER and w[1] is not None and float(w[1]) != 0.0
     ]
-    dispatch_off = [w for w in writes if w[0] == DISPATCH_ENABLE and w[2] == "turn_off"]
+    cutoffs = [w[1] for w in writes if w[0] == DISPATCH_CUTOFF_SOC]
     trace = {"writes": writes, "notes": notes, "energy": energy_kwh}
 
-    # (a) no charge setpoint after the boundary (negative register = charge), or
-    # the dispatch is switched off.
-    assert not positive_power or dispatch_off, trace
+    # (a) no setpoint of row 1 is written after the boundary: the only power
+    # write allowed is the zero of the stop or the floor hold.
+    assert not nonzero_power, trace
     # (b) energy stays within the admitted energy plus one resolution step.
     assert energy_kwh <= ADMITTED_KWH + MIN_EXECUTABLE_QUARTER_KWH, trace
     assert post_boundary_kwh <= MIN_EXECUTABLE_QUARTER_KWH, trace
-    # (c) the first tick on the boundary stops the row and says so.
-    assert notes[0] == TICK_STOPPED_QUARTER_EXPIRED, trace
-    assert hass.states.get(DISPATCH_ENABLE).state == "off", trace
+    # (c) the boundary stops the row and says so, from whichever cadence got there
+    # first. The tick path names it itself.
+    if not refresh_first:
+        assert notes[0] == TICK_STOPPED_QUARTER_EXPIRED, trace
+    # (d) what is left running is the volatile floor hold and nothing else: power
+    # zero, cutoff at the active floor of this reserve state, never below the 4 %
+    # protection floor.
+    floor = coordinator.data["battery_plan"].reserve.rounded_write_floor_percent
+    assert floor >= 4, trace
+    # The refresh's own reset may restore the resting cutoff first; the last
+    # write is the one that stays.
+    assert cutoffs and float(cutoffs[-1]) == floor, trace
+    assert float(hass.states.get(DISPATCH_POWER).state) == 0.0, trace
+    assert coordinator._applied_setpoint_kw is None, trace
