@@ -363,11 +363,16 @@ def test_net_cost_passes_with_netting_and_fixed_costs(tmp_path, monkeypatch):
 
 
 def _surplus_snapshot(tmp_path, start, pv_factor=4.0):
-    """Snapshot with imports at night and a large PV surplus: netting credit > 0."""
+    """Early imports, then a large PV surplus: netting credit > 0.
+
+    The year-to-date netting only credits exports that follow imports, so the
+    first quarters carry a load spike that the battery cannot cover.
+    """
     root = _snapshot(tmp_path, start)
     path = root / rpr.SNAPSHOT_NAME
     doc = json.loads(path.read_text())
     doc["pv_kwh"] = [v * pv_factor for v in doc["pv_kwh"]]
+    doc["load_kwh"][:8] = [10.0] * 8
     path.write_text(json.dumps(doc))
     return root
 
