@@ -1066,6 +1066,18 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
     )
 
 
+def baseline_battery_spec(coordinator: Any, now: datetime) -> BatterySpec | None:
+    """The battery the optimizer would plan with, for the realised baselines.
+
+    Same efficiency resolution, floor and standby loss as the plan; ``None``
+    when a hardware fact is missing. Never raises.
+    """
+    try:
+        return _battery(snapshot_from_coordinator(coordinator, now))
+    except Exception:
+        return None
+
+
 def rows_to_target_dict(
     rows: tuple[RowSpec, ...], *, plan_id: str, issued_at: datetime
 ) -> dict[str, Any] | None:

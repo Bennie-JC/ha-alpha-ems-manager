@@ -193,6 +193,8 @@ from .const import (
     SENSOR_NG_SOLVE_TIME,
     SENSOR_NG_START_ADVICE_TIME,
     SENSOR_NG_TARIFFS_UPDATED,
+    SENSOR_SAVINGS_VS_NO_BATTERY,
+    SENSOR_SAVINGS_VS_SELF_CONSUMPTION,
     SENSOR_SOLAR_POWER,
     SENSOR_SYSTEM_STATUS,
     SYSTEM_STATUS_OPTIONS,
@@ -247,6 +249,8 @@ from .realized import _basis_map
 from .sensor_provider import (
     battery_efficiency,
     household_load_today,
+    realised_savings,
+    realised_savings_attributes,
     unavailable_reason,
     unconfirmed_components,
 )
@@ -2570,6 +2574,26 @@ def _battery_roi_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     return coordinator.battery_return(dt_util.now().date())
 
 
+def _realised_savings_value(key: str) -> Callable[[AlphaEmsCoordinator], float | None]:
+    def value(coordinator: AlphaEmsCoordinator) -> float | None:
+        reading = realised_savings(coordinator, key)
+        return None if reading.value is None else round(reading.value, 2)
+
+    return value
+
+
+def _realised_savings_attributes(
+    key: str,
+) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    value_fn = _realised_savings_value(key)
+
+    def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        attrs = realised_savings_attributes(coordinator, key)
+        return _with_value_reason(coordinator, key, attrs, value_fn)
+
+    return attributes
+
+
 SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     AlphaEmsSensorDescription(
         key=SENSOR_EXPECTED_LOAD_TODAY,
@@ -2846,6 +2870,26 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         # describes usefully.
         value_fn=_battery_roi_value,
         attributes_fn=_battery_roi_attributes,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_SAVINGS_VS_NO_BATTERY,
+        name="Savings versus no battery",
+        icon="mdi:piggy-bank",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement=CURRENCY_EURO,
+        # Running total over the sealed days of the measured ledger. It can fall
+        # when the oldest sealed day ages out, so no state class.
+        value_fn=_realised_savings_value(SENSOR_SAVINGS_VS_NO_BATTERY),
+        attributes_fn=_realised_savings_attributes(SENSOR_SAVINGS_VS_NO_BATTERY),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_SAVINGS_VS_SELF_CONSUMPTION,
+        name="Savings versus self-consumption",
+        icon="mdi:piggy-bank-outline",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement=CURRENCY_EURO,
+        value_fn=_realised_savings_value(SENSOR_SAVINGS_VS_SELF_CONSUMPTION),
+        attributes_fn=_realised_savings_attributes(SENSOR_SAVINGS_VS_SELF_CONSUMPTION),
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_NEXT_ACTION,

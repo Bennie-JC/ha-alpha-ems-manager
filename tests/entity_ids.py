@@ -61,6 +61,8 @@ ALL_ENTITY_IDS = (
     # rows. Listed here rather than counted, so a *missing* one fails as loudly
     # as an extra one -- a length check alone passes on a swap.
     "sensor.alpha_ems_battery_return",
+    "sensor.alpha_ems_savings_versus_no_battery",
+    "sensor.alpha_ems_savings_versus_self_consumption",
     # The ten insight sensors (EMS next generation).
     "sensor.alpha_ems_next_action",
     "sensor.alpha_ems_decision_reason",

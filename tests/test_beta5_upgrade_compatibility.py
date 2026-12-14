@@ -254,6 +254,12 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         # is the identity and is frozen; the name is presentation.
         "sensor.alpha_ems_battery_return": f"{entry_id}_battery_roi",
         "sensor.alpha_ems_battery_owner": f"{entry_id}_battery_owner",
+        "sensor.alpha_ems_savings_versus_no_battery": (
+            f"{entry_id}_savings_vs_no_battery"
+        ),
+        "sensor.alpha_ems_savings_versus_self_consumption": (
+            f"{entry_id}_savings_vs_self_consumption"
+        ),
         "sensor.alpha_ems_campaign_starts_today": f"{entry_id}_campaign_starts_today",
         "sensor.alpha_ems_ev_charge_plan": f"{entry_id}_ev_charge_plan",
         "switch.alpha_ems_ev_charge_now": f"{entry_id}_ev_charge_now",

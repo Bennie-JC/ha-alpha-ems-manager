@@ -11,6 +11,7 @@ never an exception.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -31,6 +32,7 @@ from .data_provider.reasons import (
     REASON_NO_PV,
     REASON_NO_REALISED_BENEFIT,
     REASON_NO_RESERVE_PROJECTION,
+    REASON_NO_SELF_CONSUMPTION_BASELINE,
     REASON_NO_SOC_SOURCE,
     REASON_NO_SUPPLIER,
     REASON_NO_TARIFF_RULES,
@@ -45,7 +47,10 @@ from .data_provider.reasons import (
     REASON_SUPPLIER_UNRESOLVED,
     REASON_TARIFFS_UNCONFIRMED,
 )
+from .data_provider.types import Kind, Reading, reading
 from .ems.energy.load_flow import DEFAULT_TOLERANCE_KWH, assert_sums, separate
+from .ems.insight.accounting import NetReturn
+from .ems.insight.returns import savings_vs_baseline
 
 #: Tolerance of the sum invariant, in kWh.
 SUM_TOLERANCE_KWH = 1e-6
@@ -215,6 +220,10 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     REASON_NO_USABLE_CAPACITY: (
         "The battery capacity is not known, so equivalent cycles cannot be calculated."
     ),
+    REASON_NO_SELF_CONSUMPTION_BASELINE: (
+        "The battery could not be described when the days were sealed, so "
+        "plain self-consumption cannot be rebuilt from the measured flows."
+    ),
     REASON_NO_FLOWS_YET: "No energy flows have been measured yet.",
     REASON_NOT_CONFIGURED: "This is not configured, so there is no value to show.",
     REASON_NO_DEFERRABLE_DEVICE: (
@@ -253,6 +262,13 @@ TARIFF_DEPENDENT_KEYS = frozenset(
 )
 THROUGHPUT_KEY = "battery_throughput"
 CYCLES_KEY = "ng_equivalent_cycles_today"
+
+#: Realised savings keys: summed over the sealed days of the measured ledger.
+SAVINGS_NO_BATTERY_KEY = "savings_vs_no_battery"
+SAVINGS_SELF_CONSUMPTION_KEY = "savings_vs_self_consumption"
+REALISED_SAVINGS_KEYS = frozenset(
+    {SAVINGS_NO_BATTERY_KEY, SAVINGS_SELF_CONSUMPTION_KEY}
+)
 
 #: Start-advice sensor key and the two expected-EV keys.
 START_ADVICE_KEY = "ng_start_advice_time"
@@ -377,6 +393,9 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
         return reason_payload(_ledger_reason(coordinator, key))
     if key in (THROUGHPUT_KEY, CYCLES_KEY):
         return reason_payload(_ledger_reason(coordinator, key))
+    if key in REALISED_SAVINGS_KEYS:
+        reading = realised_savings(coordinator, key)
+        return reason_payload(reading.reason) if reading.reason else None
     if key in EV_EXPECTED_KEYS:
         return reason_payload(REASON_PATTERN_UNRELIABLE)
     if key == START_ADVICE_KEY:
@@ -384,6 +403,84 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
     if key not in PRICE_KEYS:
         return None
     return reason_payload(price_unavailable_reason(coordinator) or REASON_NO_PRICE_DATA)
+
+
+def _sealed_days(coordinator: Any) -> tuple[Any, ...] | None:
+    """Sealed days of the measured net-return ledger; ``None`` without one.
+
+    Never the LP plan: the accumulator is fed from the metered flows alone.
+    """
+    try:
+        accumulator = coordinator.ems_shadow.net_return
+        return tuple(accumulator.sealed_days())
+    except Exception:
+        return None
+
+
+def realised_savings(coordinator: Any, key: str) -> Reading:
+    """Realised savings in EUR over the sealed days (kind realised).
+
+    ``savings_vs_no_battery``: import saving plus export gain versus no battery
+    and no smart boiler. ``savings_vs_self_consumption``: realised return after
+    wear of the system minus that of plain self-consumption rebuilt from the
+    same measured flows (``ems.insight.baseline``); only days that carry that
+    baseline count, on both sides. Both go through ``returns.savings_vs_baseline``.
+    Without a value there is a catalogue reason, never a zero. Never raises.
+    """
+    days = _sealed_days(coordinator)
+    quantity = (
+        "savings_vs_self_consumption"
+        if key == SAVINGS_SELF_CONSUMPTION_KEY
+        else "savings_vs_no_battery"
+    )
+    if days is None:
+        return reading(
+            quantity, Kind.REALISED, None, "EUR", reason=REASON_NO_LEDGER_YET
+        )
+    used = days
+    if key == SAVINGS_SELF_CONSUMPTION_KEY:
+        used = tuple(d for d in days if d.self_consumption_realized_eur is not None)
+    if not used:
+        if days:
+            code = (
+                REASON_NO_SELF_CONSUMPTION_BASELINE
+                if key == SAVINGS_SELF_CONSUMPTION_KEY
+                else REASON_NO_DAY_DATA
+            )
+        elif getattr(coordinator.ems_shadow.net_return, "no_soc_source", False) is True:
+            code = REASON_NO_SOC_SOURCE
+        else:
+            code = REASON_NO_DAY_DATA
+        return reading(quantity, Kind.REALISED, None, "EUR", reason=code)
+    net = NetReturn(
+        math.fsum(d.import_saving_eur for d in used),
+        math.fsum(d.export_gain_eur for d in used),
+        math.fsum(d.wear_eur for d in used),
+        math.fsum(d.soc_adjust_eur for d in used),
+        math.fsum(d.total_eur for d in used),
+    )
+    period = f"{used[0].date}/{used[-1].date}"
+    if key != SAVINGS_SELF_CONSUMPTION_KEY:
+        return savings_vs_baseline(net, period=period)
+    # Only ``realized_eur`` of the baseline is compared, so it carries the whole
+    # baseline return (after wear) in one component.
+    plain_total = math.fsum(d.self_consumption_realized_eur or 0.0 for d in used)
+    plain = NetReturn(plain_total, 0.0, 0.0, 0.0, plain_total)
+    return savings_vs_baseline(net, plain, period=period)
+
+
+def realised_savings_attributes(coordinator: Any, key: str) -> dict[str, Any]:
+    """Basis, sealed days and period of a realised savings figure."""
+    days = _sealed_days(coordinator) or ()
+    if key == SAVINGS_SELF_CONSUMPTION_KEY:
+        days = tuple(d for d in days if d.self_consumption_realized_eur is not None)
+    result = realised_savings(coordinator, key)
+    return {
+        "basis": result.basis,
+        "sealed_days": len(days),
+        "period": result.period,
+        "incomplete_days": sum(1 for d in days if not d.complete),
+    }
 
 
 def battery_efficiency(coordinator: Any) -> dict[str, Any]:

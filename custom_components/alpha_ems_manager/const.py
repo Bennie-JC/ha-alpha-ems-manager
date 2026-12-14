@@ -2935,6 +2935,9 @@ SENSOR_ECONOMIC_VALUE: Final = "economic_value"
 #:
 #: No ``state_class``, for the reason the other signed and derived figures omit one.
 SENSOR_BATTERY_ROI: Final = "battery_roi"
+#: Realised savings (sealed days of the measured ledger, never an LP plan).
+SENSOR_SAVINGS_VS_NO_BATTERY: Final = "savings_vs_no_battery"
+SENSOR_SAVINGS_VS_SELF_CONSUMPTION: Final = "savings_vs_self_consumption"
 
 #: Insight sensors (EMS next generation). They read ``coordinator.insight``.
 SENSOR_NG_NEXT_ACTION: Final = "ng_next_action"
