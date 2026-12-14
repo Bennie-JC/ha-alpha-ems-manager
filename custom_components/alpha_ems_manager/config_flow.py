@@ -1962,8 +1962,12 @@ def _entry_options(hass: HomeAssistant, domain: str) -> list[selector.SelectOpti
 
 def _valid_default(
     value: str | None, options: list[selector.SelectOptionDict]
-) -> str | vol.Undefined:
-    """Return ``value`` if it is still a selectable option, else no default.
+) -> str | None:
+    """Return ``value`` if it is still a selectable option, else ``None``.
+
+    ``None`` (an empty field) is used instead of ``vol.UNDEFINED`` because the
+    result goes into ``suggested_value`` and ``vol.UNDEFINED`` cannot be JSON
+    serialised, which shows the frontend an empty "Error".
 
     A ``SelectSelector`` validates a submitted value against its option list on
     the server side, and a form default is not exempt. Pre-filling a stale
@@ -1972,7 +1976,7 @@ def _valid_default(
     """
     if value is not None and any(option["value"] == value for option in options):
         return value
-    return vol.UNDEFINED
+    return None
 
 
 #: Multi-select field of the detected step: items the user marks as wrong.
