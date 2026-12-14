@@ -86,6 +86,7 @@ async def live_targets(
             ),
             guard=getattr(coord.ems_shadow, "input_guard", None),
             tariffs=getattr(coord.ems_shadow, "tariff_assessment", None),
+            measured_soc_kwh=getattr(coord.ems_shadow, "measured_soc_kwh", None),
         )
         try:
             coord.ems_shadow.plan_execution.command(

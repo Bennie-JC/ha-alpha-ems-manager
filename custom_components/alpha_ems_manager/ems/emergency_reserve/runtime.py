@@ -379,7 +379,7 @@ class EmergencyReserveRuntime:
             self.reserve_source = None
             if getattr(coordinator, "emergency_reserve", None) is not None:
                 coordinator.emergency_reserve = None
-            return inputs
+            return self._with_min_soc_recovery(inputs)
         try:
             out = await self._prepare(coordinator, options, now, inputs)
             self.reserve_source = "fresh"
@@ -430,6 +430,30 @@ class EmergencyReserveRuntime:
         self._floors = floors
         self.reserve_source = source
         return self._with_floors(inputs, floors)
+
+    @staticmethod
+    def _with_min_soc_recovery(inputs: PlannerInputs) -> PlannerInputs:
+        """Reserve off: size the recovery budget from the configured minimum SoC.
+
+        Sets only ``recovery_floor_frac`` (never an LP floor) and the budget,
+        which stays 0.0 unless the tariff block, grid charging and a proven
+        write path allow recovery.
+        """
+
+        def apply(p: Any) -> Any:
+            p = dataclasses.replace(
+                p, recovery_floor_frac=(p.battery.min_soc_frac,) * p.steps
+            )
+            return dataclasses.replace(
+                p, recovery_grid_charge_kwh=recovery_shortfall_kwh(p)
+            )
+
+        fallback = inputs.fallback_problem
+        return dataclasses.replace(
+            inputs,
+            problem=apply(inputs.problem),
+            fallback_problem=None if fallback is None else apply(fallback),
+        )
 
     @staticmethod
     def _with_floors(inputs: PlannerInputs, floors: Sequence[float]) -> PlannerInputs:

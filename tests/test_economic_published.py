@@ -369,18 +369,17 @@ async def test_the_provenance_records_the_settings_the_plan_rested_on(
     assert "lexicographic priority" in settings["threshold_rule"]
 
 
-async def test_an_absent_plan_names_the_missing_input_rather_than_the_horizon(
+async def test_an_absent_plan_reports_the_fixed_dp_removed_reason(
     hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
 ) -> None:
-    """No forecast is a different failure from an empty horizon, and says so."""
+    """The DP is gone: the reason is fixed, not derived from the inputs."""
     coordinator = setup_integration.runtime_data
     await refresh_at(coordinator, local(NORMAL, 12, 5))
 
     section = (await diagnostics_at_noon(hass, setup_integration))["economic_plan"]
 
     assert section["available"] is False
-    assert section["unavailable_reason"] is not None
-    assert section["unavailable_reason"].startswith("economic_")
+    assert section["unavailable_reason"] == "dp_removed"
 
 
 # --- the Activity surface ---------------------------------------------------
@@ -449,3 +448,42 @@ async def test_the_economic_plan_does_not_reach_the_control_report(
     # refactor away from being executed.
     assert report.get("execution_available") is True
     assert_charge_only_capability()
+
+
+async def test_economic_plan_reports_the_fixed_dp_removed_reason(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    frank: FakeFrank,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The DP is gone: the reason no longer depends on SoC, reserve or prices."""
+    from custom_components.alpha_ems_manager.const import (
+        ECONOMIC_UNAVAILABLE_DP_REMOVED,
+        ECONOMIC_UNAVAILABLE_REASONS,
+    )
+
+    assert ECONOMIC_UNAVAILABLE_DP_REMOVED == "dp_removed"
+    assert ECONOMIC_UNAVAILABLE_DP_REMOVED in ECONOMIC_UNAVAILABLE_REASONS
+
+    payload = await diagnostics_at_noon(hass, setup_integration)
+    assert payload["economic_plan"]["unavailable_reason"] == "dp_removed"
+
+    # Before any refresh there is no state, plan, reserve or price.
+    coordinator = setup_integration.runtime_data
+    monkeypatch.setattr(type(coordinator), "battery_plan", None)
+    monkeypatch.setattr(coordinator, "price_forecasts", {})
+    payload = await diagnostics_at_noon(hass, setup_integration)
+    assert payload["economic_plan"]["unavailable_reason"] == "dp_removed"
+
+
+async def test_controls_nothing_texts_do_not_claim_observation_only(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
+) -> None:
+    """reserve_guard executes hold, so neither text may say nothing is sent."""
+    await drive(setup_integration.runtime_data, frank)
+    payload = await diagnostics_at_noon(hass, setup_integration)
+    texts = [payload["battery_plan"]["controls_nothing"]]
+    for text in texts:
+        assert "observation only" not in text
+        assert "issues no command" not in text
+        assert "reserve_guard" in text

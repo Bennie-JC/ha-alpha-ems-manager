@@ -60,6 +60,72 @@ def test_unconfirmed_tariffs_block_arbitrage_in_the_problem():
     assert r.inputs is not None and r.inputs.problem.block_arbitrage is True
 
 
+def _steps() -> int:
+    r = b.build_problem_inputs(_snap())
+    assert r.inputs is not None
+    return r.inputs.problem.steps
+
+
+def test_blocked_quarters_become_a_per_step_mask_in_the_problem():
+    n = _steps()
+    mask = (False,) * (n - 8) + (True,) * 8
+    snap = _snap(
+        tariffs_confirmed=False,
+        tariff_reasons=("no_profile",),
+        tariff_blocked_steps=mask,
+    )
+    r = b.build_problem_inputs(snap)
+    assert r.inputs is not None
+    p = r.inputs.problem
+    assert p.block_arbitrage is False
+    assert tuple(p.block_arbitrage_steps) == mask
+    assert p.terminal is None and p.terminal_basis == "none_unconfirmed_tariffs"
+
+
+def test_global_reason_blocks_every_step_even_with_a_mask():
+    n = _steps()
+    mask = (False,) * (n - 8) + (True,) * 8
+    snap = _snap(
+        tariffs_confirmed=False,
+        tariff_blocked_steps=mask,
+        tariff_global_block=True,
+    )
+    r = b.build_problem_inputs(snap)
+    assert r.inputs is not None
+    assert r.inputs.problem.block_arbitrage is True
+    assert r.inputs.problem.block_arbitrage_steps is None
+
+
+def test_unusable_mask_falls_back_to_the_global_block():
+    snap = _snap(tariffs_confirmed=False, tariff_blocked_steps=(True, False))
+    r = b.build_problem_inputs(snap)
+    assert r.inputs is not None and r.inputs.problem.block_arbitrage is True
+
+
+def test_confirmed_tariffs_ignore_the_mask():
+    r = b.build_problem_inputs(_snap(tariff_blocked_steps=(True,) * _steps()))
+    assert r.inputs is not None
+    assert r.inputs.problem.block_arbitrage is False
+    assert r.inputs.problem.block_arbitrage_steps is None
+
+
+def test_masked_plan_keeps_early_quarters_free_and_blocks_the_tail():
+    n = _steps()
+    k = n - 8
+    snap = _snap(
+        tariffs_confirmed=False,
+        tariff_blocked_steps=(False,) * k + (True,) * 8,
+        pv_forecast=_fc(400, 0.0),
+    )
+    r = b.build_problem_inputs(snap)
+    assert r.inputs is not None
+    from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
+
+    sol = build_and_solve(r.inputs.problem)
+    assert sol.export_kwh[k:].sum() == pytest.approx(0.0, abs=1e-9)
+    assert sol.charge_ac_kwh[k:].sum() == pytest.approx(0.0, abs=1e-9)
+
+
 def test_short_horizon_is_cut_to_available_data():
     r = b.build_problem_inputs(_snap(market_prices=(0.1,) * (40 + 100)))
     assert r.inputs is not None and r.inputs.problem.steps == 100
@@ -595,3 +661,10 @@ def test_non_netting_prices_are_not_haircut():
     off = (NOW - T0) // timedelta(minutes=15)
     exports, _ = b.clamp_exports(imports, exports)
     assert list(p.export_price) == exports[off : off + len(p.export_price)]
+
+
+def test_blocked_step_mask_defaults_empty_and_is_not_consumed_yet():
+    assert _snap().tariff_blocked_steps == ()
+    masked = _snap(tariff_blocked_steps=(False, True))
+    plain = b.build_problem_inputs(_snap())
+    assert b.build_problem_inputs(masked).inputs.problem == plain.inputs.problem

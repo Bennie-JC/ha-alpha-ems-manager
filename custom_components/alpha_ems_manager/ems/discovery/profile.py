@@ -52,6 +52,7 @@ class GridMeterInfo:
 @dataclass(frozen=True)
 class HouseLoadInfo:
     power_entity: D[str] | None = None
+    daily_energy_entity: D[str] | None = None
 
 
 @dataclass(frozen=True)

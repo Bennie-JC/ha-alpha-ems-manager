@@ -21,20 +21,34 @@ from datetime import date
 from typing import Any
 from urllib.parse import urlsplit
 
+from .calculator import FRACTION_UNIT
 from .registry import Profile, Registry, load_registry
 
 REGISTRY_UPDATE_HOST = "raw.githubusercontent.com"
 MAX_UPDATE_BYTES = 256 * 1024
 MAX_RELATIVE_CHANGE = 0.5
+# A feed-in fee may lapse completely (e.g. Tibber's sales fee ends 2027-01-01);
+# going to exactly 0 is a fee ending, not an implausible jump. Any other change
+# of these kinds still follows MAX_RELATIVE_CHANGE.
+LAPSING_KINDS = frozenset({"feed_in_fee_per_kwh", "feed_in_fee_fixed_month"})
 
-# Allowed value range per component kind (inclusive).
-VALUE_LIMITS: dict[str, tuple[float, float]] = {
-    "purchase_markup": (0.0, 0.10),
-    "feed_in_markup": (0.0, 0.10),
-    "feed_in_fee_per_kwh": (0.0, 0.20),
-    "feed_in_bonus": (0.0, 0.20),
-    "feed_in_fee_fixed_month": (0.0, 100.0),
-    "fixed_monthly": (0.0, 100.0),
+# Allowed value range per (component kind, unit) (inclusive). Fail closed: a
+# pair that is not listed is rejected as out of range, so a new kind or unit
+# in a registry update needs this table extended first.
+VALUE_LIMITS: dict[tuple[str, str], tuple[float, float]] = {
+    ("purchase_markup", "eur_per_kwh"): (0.0, 0.10),
+    ("feed_in_markup", "eur_per_kwh"): (0.0, 0.10),
+    ("feed_in_markup", FRACTION_UNIT): (0.0, 1.0),
+    ("feed_in_fee_per_kwh", "eur_per_kwh"): (0.0, 0.20),
+    ("feed_in_bonus", "fraction"): (0.0, 0.20),
+    ("feed_in_fee_fixed_month", "eur"): (0.0, 100.0),
+    ("fixed_monthly", "eur"): (0.0, 100.0),
+}
+
+# Allowed statutory range per field (inclusive); review every year.
+STATUTORY_LIMITS: dict[str, tuple[float, float]] = {
+    "energy_tax_eur_kwh": (0.0, 0.20),
+    "tax_reduction_eur_year": (0.0, 1500.0),
 }
 
 # Allowed statutory range per field (inclusive); review every year.
@@ -101,9 +115,9 @@ def _quarter_start(day: date) -> date:
     return date(day.year, 3 * ((day.month - 1) // 3) + 1, 1)
 
 
-def _components(profile: Profile) -> dict[tuple[str, str | None], float]:
+def _components(profile: Profile) -> dict[tuple[str, str | None, str], float]:
     return {
-        (c.kind, c.condition): c.value
+        (c.kind, c.condition, c.unit): c.value
         for c in profile.components
         if c.value is not None
     }
@@ -114,12 +128,31 @@ def _check_limits(candidate: Registry) -> tuple[str, str] | None:
         for c in p.components:
             if c.value is None:
                 continue
-            low, high = VALUE_LIMITS[c.kind]
+            limits = VALUE_LIMITS.get((c.kind, c.unit))
+            if limits is None:
+                return (
+                    REASON_OUT_OF_RANGE,
+                    f"{p.supplier_id}/{p.contract_id} {c.kind} has unit "
+                    f"{c.unit!r} with no allowed range",
+                )
+            low, high = limits
             if not low <= c.value <= high:
                 return (
                     REASON_OUT_OF_RANGE,
                     f"{p.supplier_id}/{p.contract_id} {c.kind}={c.value} "
-                    f"outside {low}..{high}",
+                    f"{c.unit} outside {low}..{high}",
+                )
+    return None
+
+
+def _check_statutory(candidate: Registry) -> tuple[str, str] | None:
+    for y in candidate.statutory_rules:
+        for name, (low, high) in STATUTORY_LIMITS.items():
+            value = getattr(y, name)
+            if not low <= value <= high:
+                return (
+                    REASON_OUT_OF_RANGE,
+                    f"statutory_rules {y.year} {name}={value} outside {low}..{high}",
                 )
     return None
 
@@ -150,6 +183,8 @@ def _check_jumps(candidate: Registry, bundled: Registry) -> tuple[str, str] | No
         for comp_key, value in _components(p).items():
             old = before.get(comp_key)
             if old is None or old == 0:
+                continue
+            if value == 0 and comp_key[0] in LAPSING_KINDS:
                 continue
             if abs(value - old) / abs(old) > MAX_RELATIVE_CHANGE:
                 return (
