@@ -3168,16 +3168,23 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     merged[CONF_EV_POWER_ENTITY] = None
                 return self.async_create_entry(title="", data=merged)
 
+        # Discovery first, the token match as fallback; both only prefill.
+        ev_hints = {
+            **suggest_ev_entities(self.hass.states.async_all()),
+            **await self._ev_read_suggestions(),
+        }
         schema = vol.Schema(
             {
                 vol.Optional(
                     CONF_EV_POWER_ENTITY,
-                    description={"suggested_value": current(CONF_EV_POWER_ENTITY)},
+                    description={
+                        "suggested_value": current(
+                            CONF_EV_POWER_ENTITY, ev_hints.get(CONF_EV_POWER_ENTITY)
+                        )
+                    },
                 ): _POWER_SELECTOR,
                 **_page_schema(
-                    _ev_schema(
-                        current, suggest_ev_entities(self.hass.states.async_all())
-                    ),
+                    _ev_schema(current, ev_hints),
                     (*_BOILER_KEYS_IN_EV_SCHEMA, *_PREFERENCE_KEYS),
                     exclude=True,
                 ).schema,
@@ -3534,6 +3541,20 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             return suggest_source_options(profile, entry.options, entry.data)
         except Exception:  # discovery must never break the form
             _LOGGER.warning("Source discovery failed; offering no suggestions")
+            return {}
+
+    async def _ev_read_suggestions(self) -> dict[str, Any]:
+        """Return discovered EV SoC, plug and charger power; {} on failure."""
+        entry = self.config_entry
+        try:
+            from .ems.discovery.classify import run_classifiers
+            from .ems.discovery.reader import async_read_snapshot
+            from .option_suggestions import suggest_ev_read_options
+
+            profile = run_classifiers(await async_read_snapshot(self.hass))
+            return suggest_ev_read_options(profile, entry.options, entry.data)
+        except Exception:  # discovery must never break the form
+            _LOGGER.warning("EV discovery failed; offering no suggestions")
             return {}
 
     async def _grid_energy_suggestions(self) -> dict[str, Any]:

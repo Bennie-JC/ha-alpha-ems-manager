@@ -618,3 +618,120 @@ async def test_source_pages_survive_a_discovery_failure(
             result = await open_options(hass, setup_integration.entry_id, page)
             assert result["type"] is FlowResultType.FORM
     assert _fields(result)[CONF_BATTERY_SOC_ENTITY] is None
+
+
+# --- market price, EV, charger, boiler and airco read sources --------------
+
+from dataclasses import replace  # noqa: E402
+
+from custom_components.alpha_ems_manager.const import (  # noqa: E402
+    CONF_EV_POWER_ENTITY,
+)
+from custom_components.alpha_ems_manager.ems.discovery.classify import (  # noqa: E402
+    run_classifiers,
+)
+from custom_components.alpha_ems_manager.ems.ev.const import (  # noqa: E402
+    CONF_EV_SOC_ENTITY,
+    CONF_EV_STATE_ENTITY,
+)
+from custom_components.alpha_ems_manager.option_suggestions import (  # noqa: E402
+    SUGGEST_AIRCO_ENTITY,
+    SUGGEST_AIRCO_POWER,
+    SUGGEST_BOILER_ENTITY,
+    SUGGEST_BOILER_POWER,
+    suggest_ev_read_options,
+    suggest_price_source,
+    suggest_thermal_sources,
+)
+from tests.ems.discovery.scenarios.builders import (  # noqa: E402
+    SYNTHETIC_MARKET_PRICE_EV_SNAPSHOT,
+)
+
+
+def _synthetic():
+    return run_classifiers(SYNTHETIC_MARKET_PRICE_EV_SNAPSHOT)
+
+
+def _low(item):
+    return replace(item, confidence=Confidence.UNCERTAIN)
+
+
+def test_generic_price_entity_is_suggested_without_a_supplier() -> None:
+    assert suggest_price_source(_synthetic()) == "sensor.test_market_price"
+    assert suggest_price_source(None) is None
+
+
+def test_price_source_without_future_prices_or_low_confidence_is_skipped() -> None:
+    profile = _synthetic()
+    source = profile.price_sources[0]
+    assert (
+        suggest_price_source(
+            replace(profile, price_sources=(replace(source, has_future_prices=False),))
+        )
+        is None
+    )
+    low = replace(source, kind=_low(source.kind))
+    assert suggest_price_source(replace(profile, price_sources=(low,))) is None
+
+
+def test_ev_soc_plug_and_charger_power_are_suggested_read_only() -> None:
+    assert suggest_ev_read_options(_synthetic(), {}, {}) == {
+        CONF_EV_SOC_ENTITY: "sensor.test_car_soc",
+        CONF_EV_STATE_ENTITY: "binary_sensor.test_car_plug",
+        CONF_EV_POWER_ENTITY: "sensor.test_wallbox_power",
+    }
+
+
+def test_stored_ev_values_and_explicit_none_are_never_suggested() -> None:
+    got = suggest_ev_read_options(
+        _synthetic(), {CONF_EV_SOC_ENTITY: None}, {CONF_EV_POWER_ENTITY: "sensor.x"}
+    )
+    assert got == {CONF_EV_STATE_ENTITY: "binary_sensor.test_car_plug"}
+
+
+def test_boiler_and_airco_are_suggested_at_reliable_confidence() -> None:
+    assert suggest_thermal_sources(_synthetic()) == {
+        SUGGEST_BOILER_ENTITY: "water_heater.test_boiler",
+        SUGGEST_BOILER_POWER: "sensor.test_boiler_power",
+        SUGGEST_AIRCO_ENTITY: "climate.test_airco",
+        SUGGEST_AIRCO_POWER: "sensor.test_airco_power",
+    }
+
+
+def test_low_confidence_boiler_and_airco_give_no_suggestion() -> None:
+    profile = _synthetic()
+    boiler = profile.boilers[0]
+    airco = profile.climate[0]
+    low = replace(
+        profile,
+        boilers=(
+            replace(
+                boiler,
+                entity=_low(boiler.entity),
+                power_entity=_low(boiler.power_entity),
+            ),
+        ),
+        climate=(
+            replace(
+                airco,
+                climate_entity=_low(airco.climate_entity),
+                power_entity=_low(airco.power_entity),
+            ),
+        ),
+    )
+    assert suggest_thermal_sources(low) == {}
+    assert suggest_thermal_sources(None) == {}
+
+
+async def test_ev_page_prefills_read_sources_and_writes_nothing(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    entry = setup_integration
+    before = dict(entry.options)
+    with patch(CLASSIFY, return_value=_synthetic()):
+        result = await open_options(hass, entry.entry_id, "ev")
+    fields = _fields(result)
+    assert fields[CONF_EV_POWER_ENTITY] == "sensor.test_wallbox_power"
+    assert fields[CONF_EV_SOC_ENTITY] == "sensor.test_car_soc"
+    assert fields[CONF_EV_STATE_ENTITY] == "binary_sensor.test_car_plug"
+    assert dict(entry.options) == before
