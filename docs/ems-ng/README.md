@@ -15,6 +15,9 @@ Architecture and rollout rules: [`docs/EMS_NG_ARCHITECTURE.md`](../EMS_NG_ARCHIT
   is removed, the inverter's own mode is the fallback) and the own price engine
   leads the price path.
 - Install or update: [`INSTALLATION.md`](INSTALLATION.md).
+- All releases are pre-releases: keep **Show beta versions** on in HACS.
+  When beta versions are hidden, HACS shows a commit sha as the available
+  update (see [`INSTALLATION.md`](INSTALLATION.md#enable-beta-versions)).
 - Choose a weather source and turn steering and control on step by step:
   [`CONFIGURATION.md`](CONFIGURATION.md).
 - Go back to beta.58: [`BACKUP_AND_ROLLBACK.md`](BACKUP_AND_ROLLBACK.md).
