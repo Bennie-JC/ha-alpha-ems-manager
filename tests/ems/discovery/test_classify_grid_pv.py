@@ -59,7 +59,8 @@ def test_grid_and_pv_match_ground_truth(name):
         sc.expected_counts.get("grid_meter", 0) > 0
     )
     assert len(profile.pv) == (1 if sc.expected_counts.get("pv", 0) else 0)
-    assert profile.house_load is None
+    # The install fixtures carry a house-load sensor; no other scenario does.
+    assert (profile.house_load is not None) == name.startswith("alphaess_")
     assert profile.pv_forecast == ()
 
 

@@ -7,6 +7,10 @@ from dataclasses import fields, is_dataclass
 import pytest
 
 from custom_components.alpha_ems_manager.ems.discovery import RegistrySnapshot
+from custom_components.alpha_ems_manager.ems.discovery.classify import run_classifiers
+from custom_components.alpha_ems_manager.option_suggestions import (
+    detected_source_entities,
+)
 from tests.ems.discovery.scenarios import ALL_SCENARIOS, find_denied
 from tests.ems.discovery.scenarios.denylist import DENYLIST_TOKENS
 
@@ -109,3 +113,59 @@ def test_denylist_helper_detects_tokens():
         r"\bhttps?://",
     ]
     assert find_denied("Vendor A Model X") == []
+
+
+INSTALL_FIXTURES = ("alphaess_standard", "alphaess_extended")
+
+
+def test_install_fixtures_expected_counts():
+    standard = ALL_SCENARIOS["alphaess_standard"]().expected_counts
+    assert standard == {"inverter": 1, "pv": 1, "battery": 1, "grid_meter": 1}
+    profile = run_classifiers(ALL_SCENARIOS["alphaess_standard"]().snapshot)
+    assert set(detected_source_entities(profile)) == {
+        "battery_soc_entity",
+        "battery_power_entity",
+        "pv_power_entity",
+        "grid_power_entity",
+        "house_load_entity",
+    }
+    extended = ALL_SCENARIOS["alphaess_extended"]().expected_counts
+    assert extended == {**standard, "ev": 1, "charger": 1, "boiler": 1}
+
+
+def test_extended_fixture_only_adds_to_the_standard_one():
+    standard = ALL_SCENARIOS["alphaess_standard"]().snapshot
+    extended = ALL_SCENARIOS["alphaess_extended"]().snapshot
+    assert set(standard.entities) < set(extended.entities)
+    added = {e.entity_id for e in extended.entities} - {
+        e.entity_id for e in standard.entities
+    }
+    assert added
+    assert all(("ev" in i or "boiler" in i) for i in added)
+
+
+@pytest.mark.parametrize("name", INSTALL_FIXTURES)
+def test_install_fixtures_use_invented_ids_only(name):
+    for e in ALL_SCENARIOS[name]().snapshot.entities:
+        assert e.entity_id.split(".", 1)[1].startswith("test_"), e.entity_id
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "AL20012345678",
+        "sensor.al20012345678_power",
+        "aa:bb:cc:dd:ee:ff",
+        "52.37403",
+        "1012 AB",
+        "Hoofdstraat 12",
+        "10 Main Street",
+    ],
+)
+def test_denylist_rejects_location_and_serial_like_identifiers(text):
+    assert find_denied(text)
+
+
+@pytest.mark.parametrize("text", ["1234.5", "1200", "sensor.test_pv_power", "3000 W"])
+def test_denylist_keeps_plain_fixture_values_clean(text):
+    assert find_denied(text) == []
