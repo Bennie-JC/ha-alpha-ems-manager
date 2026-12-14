@@ -19,6 +19,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.alpha_ems_manager.config_flow import ADVANCED_MENU_STEPS
 from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_CAPACITY_KWH,
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
@@ -102,6 +103,10 @@ async def open_options(
     """
     result = await hass.config_entries.options.async_init(entry_id)
     if result["type"] is FlowResultType.MENU:
+        if page in ADVANCED_MENU_STEPS:
+            result = await hass.config_entries.options.async_configure(
+                result["flow_id"], {"next_step_id": "advanced_menu"}
+            )
         result = await hass.config_entries.options.async_configure(
             result["flow_id"], {"next_step_id": page}
         )
@@ -1689,6 +1694,9 @@ async def test_merged_emergency_page_holds_the_override_and_advanced_does_not(
         str(m) for m in emergency["data_schema"].schema
     }
     result = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "advanced_menu"}
+    )
     advanced = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": "advanced"}
     )

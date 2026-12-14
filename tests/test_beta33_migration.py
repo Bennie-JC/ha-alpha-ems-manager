@@ -149,6 +149,9 @@ async def test_migrate_005_saving_control_options_leaves_the_stale_key_alone(
 
     flow = await hass.config_entries.options.async_init(entry.entry_id)
     flow = await hass.config_entries.options.async_configure(
+        flow["flow_id"], {"next_step_id": "advanced_menu"}
+    )
+    flow = await hass.config_entries.options.async_configure(
         flow["flow_id"], {"next_step_id": "control"}
     )
     assert flow["step_id"] == "control"

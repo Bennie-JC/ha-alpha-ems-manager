@@ -47,6 +47,10 @@ async def open_economics(
     hass: HomeAssistant, entry_id: str, step: str = "supplier_advanced"
 ) -> dict[str, Any]:
     result = await hass.config_entries.options.async_init(entry_id)
+    if step in ("supplier_advanced", "advanced", "control"):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "advanced_menu"}
+        )
     return await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": step}
     )
