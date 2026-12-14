@@ -557,3 +557,85 @@ def test_daily_disabled_never_picked():
         )
         is None
     )
+
+
+# --- grid meter on the scoring core (F1-F3 and device-less) -------------------
+from tests.ems.discovery.scenarios import grid_fixtures as fx  # noqa: E402
+
+
+def _grid_of(scenario):
+    return run_classifiers(scenario.snapshot).grid_meter
+
+
+def test_f1_localized_meter_found_with_phases_and_counters():
+    grid = _grid_of(fx.fixture_localized())
+    assert grid.power_entity.value == "sensor.stroomnet_vermogen"
+    assert [p.value for p in grid.phase_power_entities] == [
+        "sensor.stroomnet_vermogen_fase_1",
+        "sensor.stroomnet_vermogen_fase_2",
+    ]
+    assert [c.value for c in grid.import_energy_entities] == [
+        "sensor.stroomnet_afgenomen"
+    ]
+    assert [c.value for c in grid.export_energy_entities] == [
+        "sensor.stroomnet_teruglevering"
+    ]
+    assert grid.export_energy_entity.value == "sensor.stroomnet_teruglevering"
+
+
+def test_f2_split_power_is_composed_not_chosen():
+    grid = _grid_of(fx.fixture_split_kw())
+    assert grid.power_entity is None
+    assert grid.import_power_entity.value == "sensor.netzbezug_leistung"
+    assert grid.export_power_entity.value == "sensor.netzeinspeisung_leistung"
+    assert grid.import_power_entity.confidence is Confidence.LIKELY
+    assert not grid.import_power_entity.needs_confirmation
+
+
+def test_f2_mixed_units_are_flagged_not_summed_blind():
+    b = Builder()
+    dev = b.device("zaehler", "Stromzähler Beta")
+    fx._power(b, "sensor.bezug_leistung", dev, "W", translation_key="grid_import")
+    fx._power(b, "sensor.einspeisung_leistung", dev, "kW")
+    grid = _grid_of(b.build("mixed"))
+    assert grid.import_power_entity.confidence is Confidence.UNCERTAIN
+    assert grid.import_power_entity.needs_confirmation
+
+
+def test_f3_meter_inside_inverter_device_is_found_but_pv_stays_pv():
+    profile = run_classifiers(fx.fixture_inverter_grid().snapshot)
+    assert profile.grid_meter.power_entity.value == "sensor.gamma_smart_meter_power"
+    assert profile.pv
+
+
+def test_deviceless_split_meter_found_via_pseudo_device_weakly():
+    grid = _grid_of(fx.fixture_deviceless_split())
+    assert grid.import_power_entity.value == "sensor.delta_grid_import_power"
+    assert grid.export_power_entity.value == "sensor.delta_grid_export_power"
+    # Grouping is circumstantial: never better than uncertain, confirmed.
+    assert grid.import_power_entity.confidence is Confidence.UNCERTAIN
+    assert grid.import_power_entity.needs_confirmation
+
+
+def test_new_grid_scenarios_never_infer_limit_and_keep_sign_uncertain():
+    for make in (
+        fx.fixture_localized,
+        fx.fixture_split_kw,
+        fx.fixture_inverter_grid,
+        fx.fixture_deviceless_split,
+    ):
+        grid = _grid_of(make())
+        assert grid.connection_limit_kw is None
+        assert grid.sign_convention.value == "import_positive"
+        assert grid.sign_convention.confidence is Confidence.UNCERTAIN
+        assert grid.sign_convention.needs_confirmation
+
+
+def test_lone_import_sensor_is_not_taken_as_signed_power():
+    b = Builder()
+    dev = b.device("m", "Meter")
+    fx._power(b, "sensor.grid_import_power", dev)
+    grid = _grid_of(b.build("lone"))
+    assert grid.power_entity is None
+    assert grid.import_power_entity.value == "sensor.grid_import_power"
+    assert grid.export_power_entity is None
