@@ -154,6 +154,7 @@ def test_every_published_fallback_reason_survives_the_report():
     from custom_components.alpha_ems_manager.const import NG_FALLBACK_REASON_OPTIONS
     from custom_components.alpha_ems_manager.ems.insight import report
 
-    assert set(NG_FALLBACK_REASON_OPTIONS) == report.FALLBACK_REASONS
-    for reason in NG_FALLBACK_REASON_OPTIONS:
+    # ``none`` is a sensor-only state (the LP steers); the report never carries it.
+    assert set(NG_FALLBACK_REASON_OPTIONS) - {"none"} == report.FALLBACK_REASONS
+    for reason in report.FALLBACK_REASONS:
         assert report._enum(reason, report.FALLBACK_REASONS) == reason

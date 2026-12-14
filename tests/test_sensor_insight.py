@@ -115,7 +115,7 @@ def test_values_units_and_classes() -> None:
         "ng_plan_net_cost": -1.5,
         "ng_solve_time": 120.0,
         "ng_active_strategy": "lp",
-        "ng_fallback_reason": None,
+        "ng_fallback_reason": "none",
         "ng_net_return_today": 2.75,
         "ng_net_return_month": 10.0,
     }
@@ -739,7 +739,10 @@ def test_decision_explanation_unconfirmed_and_unknown() -> None:
     attrs = _explanation_sensor("en", _explanation(False)).extra_state_attributes
     assert attrs["benefit_eur"] is None and attrs["tariffs_confirmed"] is False
     assert _explanation_sensor("en", None).native_value is None
-    assert _explanation_sensor("en", None).extra_state_attributes == {}
+    assert (
+        _explanation_sensor("en", None).extra_state_attributes["unavailable_reason"]
+        == "no_plan_yet"
+    )
 
 
 def test_cycles_from_configured_capacity_without_plan() -> None:
