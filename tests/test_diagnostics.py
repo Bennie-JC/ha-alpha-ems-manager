@@ -818,7 +818,10 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     )
 
     off = await async_get_config_entry_diagnostics(hass, setup_integration)
-    assert off["emergency_reserve"] == {"enabled": False}
+    assert off["emergency_reserve"] == {
+        "enabled": False,
+        "enforcement": {"status": "ok", "block_reason": None, "attempts": 0},
+    }
 
     now = dt_util.utcnow()
     setup_integration.runtime_data.emergency_reserve = ReserveDecision(
@@ -856,6 +859,24 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert section["next_change_percent"] == 30.0
     assert section["sources"][0]["source"] == "calendar"
     assert section["sources"][0]["status"] == "ok"
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.enforcement_status import (  # noqa: E501
+        ReserveEnforcementStatus,
+    )
+
+    assert section["enforcement"] == {
+        "status": "ok",
+        "block_reason": None,
+        "attempts": 0,
+    }
+    setup_integration.runtime_data.reserve_enforcement = ReserveEnforcementStatus(
+        "failed", "readback_mismatch", 3
+    )
+    failed = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert failed["emergency_reserve"]["enforcement"] == {
+        "status": "failed",
+        "block_reason": "readback_mismatch",
+        "attempts": 3,
+    }
     from types import SimpleNamespace
 
     from custom_components.alpha_ems_manager import diagnostics as diagnostics_module

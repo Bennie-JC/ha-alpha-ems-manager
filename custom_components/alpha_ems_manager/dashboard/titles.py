@@ -33,6 +33,10 @@ TITLES: dict[str, dict[str, str]] = {
         "plan_label_reserve_rule": "Regel die het niveau bepaalt",
         "card_reserve_floor": "Reservegrens en regel",
         "card_emergency_reserve": "Noodreserve",
+        "card_reserve_status": "Status noodreserve",
+        "reserve_row_level": "Niveau",
+        "reserve_row_reason": "Reden",
+        "reserve_row_enforcement": "Handhaving",
         "reserve_floor_unavailable": (
             "**Geen reservegrens gemeld:** de beslissing heeft nog geen "
             "reserveniveau doorgegeven. Er is nu niets om te tonen."
@@ -102,6 +106,10 @@ TITLES: dict[str, dict[str, str]] = {
         "plan_label_reserve_rule": "Rule that set the level",
         "card_reserve_floor": "Reserve floor and rule",
         "card_emergency_reserve": "Emergency reserve",
+        "card_reserve_status": "Emergency reserve status",
+        "reserve_row_level": "Level",
+        "reserve_row_reason": "Reason",
+        "reserve_row_enforcement": "Enforcement",
         "reserve_floor_unavailable": (
             "**No reserve floor reported:** the decision has not passed on a "
             "reserve level yet. There is nothing to show now."
