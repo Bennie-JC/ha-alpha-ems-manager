@@ -778,6 +778,7 @@
         "learning_in_progress": "Het systeem leert deze waarde nog, dus hij is nog niet beschikbaar.",
         "plan_not_available": "Er is geen actueel plan om deze waarde uit te halen.",
         "not_planned": "Voor deze periode is niets gepland.",
+        "no_health_check_yet": "De gezondheidscontroles zijn nog niet gedraaid.",
         "no_period_applied": "Er is nog geen leveranciersperiode toegepast, dus er is geen updatetijd om te tonen.",
         "pattern_unreliable": "De laadhistorie is te kort of te onregelmatig om een waarde te verwachten.",
         "first_day_in_progress": "De eerste dag loopt nog, dus er is nog geen volledige waarde.",

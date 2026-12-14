@@ -9,6 +9,7 @@ attribute. All data is invented.
 from __future__ import annotations
 
 import dataclasses
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -23,61 +24,6 @@ from custom_components.alpha_ems_manager.sensor_provider import (
     unavailable_reason,
 )
 from tests.test_emergency_reserve_sensors import NOW, _decision
-
-#: Keys that still lack a reason; P-943 fixes them and empties this set. A fixed
-#: literal on purpose: a new gap must fail the test, never join the list.
-PENDING_REASON_KEYS: frozenset[str] = frozenset(
-    {
-        "actual_load_so_far",
-        "battery_owner",
-        "battery_planned_power",
-        "battery_power",
-        "battery_roi",
-        "battery_soc",
-        "battery_usable_energy",
-        "campaign_starts_today",
-        "control_state",
-        "economic_action",
-        "economic_value",
-        "emergency_next_change",
-        "expected_base_load",
-        "expected_base_load_today",
-        "expected_base_load_tomorrow",
-        "expected_energy_cost",
-        "expected_heating_cooling",
-        "expected_house_load_today",
-        "expected_house_load_tomorrow",
-        "expected_net_export",
-        "expected_net_import",
-        "expected_pv",
-        "expected_remaining_load",
-        "forecast_error_trend_cop",
-        "forecast_error_trend_load",
-        "forecast_error_trend_pv",
-        "forecast_reliability",
-        "grid_power",
-        "house_load_power",
-        "lp_plan_series",
-        "measured_load_so_far",
-        "minimum_soc_forecast",
-        "next_planned_action",
-        "ng_active_strategy",
-        "ng_decision_explanation",
-        "ng_decision_reason",
-        "ng_next_action",
-        "ng_plan_horizon",
-        "ng_plan_net_cost",
-        "ng_solve_time",
-        "outage_autonomy",
-        "outage_mode",
-        "outage_savings",
-        "outage_shadow_decision",
-        "outage_state",
-        "outage_status",
-        "solar_power",
-        "system_status",
-    }
-)
 
 DESCRIPTIONS = (
     *sensor_module.SENSORS,
@@ -147,8 +93,6 @@ def test_an_unknown_state_has_a_catalogue_reason(description, state) -> None:
         return
     if state == "off" and description in sensor_module.EMERGENCY_RESERVE_SENSORS:
         return  # not registered while the emergency reserve is off
-    if description.key in PENDING_REASON_KEYS:
-        return
     assert _has_reason(description, coordinator), description.key
 
 
@@ -258,3 +202,24 @@ def test_plan_sensors_say_not_configured_or_not_planned(
     assert description.value_fn(coordinator) is None
     assert _reason(key, coordinator) == expected
     assert description.attributes_fn(coordinator)["unavailable_reason"] == expected
+
+
+def test_every_default_reason_is_in_the_catalogue() -> None:
+    from custom_components.alpha_ems_manager.sensor_provider import DEFAULT_REASONS
+
+    assert set(DEFAULT_REASONS.values()) <= set(UNAVAILABLE_REASONS)
+    assert not hasattr(sys.modules[__name__], "PENDING_REASON_KEYS")
+
+
+def test_the_entity_publishes_the_default_reason_while_unknown() -> None:
+    description = next(d for d in DESCRIPTIONS if d.key == "grid_power")
+    entity = sensor_module.AlphaEmsSensor.__new__(sensor_module.AlphaEmsSensor)
+    entity.entity_description = dataclasses.replace(
+        description, value_fn=lambda c: None
+    )
+    entity.coordinator = _Empty(None)
+    attrs = entity.extra_state_attributes
+    assert attrs["unavailable_reason"] == "no_flows_yet"
+    assert attrs["unavailable_reason_text"]
+    entity.entity_description = dataclasses.replace(description, value_fn=lambda c: 1.0)
+    assert "unavailable_reason" not in entity.extra_state_attributes

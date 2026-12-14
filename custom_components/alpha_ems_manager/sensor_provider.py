@@ -23,6 +23,7 @@ from .data_provider.reasons import (
     REASON_NO_DAY_DATA,
     REASON_NO_DEFERRABLE_DEVICE,
     REASON_NO_FLOWS_YET,
+    REASON_NO_HEALTH_CHECK_YET,
     REASON_NO_INVESTMENT,
     REASON_NO_LEARNED_EFFICIENCY,
     REASON_NO_LEDGER_YET,
@@ -226,6 +227,7 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     ),
     REASON_PLAN_NOT_AVAILABLE: "There is no current plan to take this value from.",
     REASON_NOT_PLANNED: "Nothing is planned for this period.",
+    REASON_NO_HEALTH_CHECK_YET: "The health checks have not run yet.",
     REASON_NO_PERIOD_APPLIED: (
         "No supplier period has been applied yet, so there is no update time to show."
     ),
@@ -381,6 +383,75 @@ def _plan_sensor_reason(coordinator: Any, key: str) -> str:
     return REASON_NOT_PLANNED if present else REASON_NOT_CONFIGURED
 
 
+def _keys(code: str, *keys: str) -> dict[str, str]:
+    return dict.fromkeys(keys, code)
+
+
+#: Default reason per sensor key, used when no specific branch of
+#: ``unavailable_reason`` explains it. Every sensor that can be unknown has one.
+DEFAULT_REASONS: dict[str, str] = {
+    **_keys(
+        REASON_NO_PLAN_YET,
+        "expected_base_load",
+        "expected_base_load_today",
+        "expected_base_load_tomorrow",
+        "expected_energy_cost",
+        "expected_heating_cooling",
+        "expected_house_load_today",
+        "expected_house_load_tomorrow",
+        "expected_net_export",
+        "expected_net_import",
+        "expected_pv",
+        "expected_remaining_load",
+        "lp_plan_series",
+        "next_planned_action",
+        "minimum_soc_forecast",
+        "economic_action",
+        "economic_value",
+        "battery_planned_power",
+        "control_state",
+        "ng_active_strategy",
+        "ng_decision_explanation",
+        "ng_decision_reason",
+        "ng_next_action",
+        "ng_plan_horizon",
+        "ng_plan_net_cost",
+        "ng_solve_time",
+    ),
+    **_keys(
+        REASON_NO_FLOWS_YET,
+        "battery_power",
+        "grid_power",
+        "house_load_power",
+        "solar_power",
+    ),
+    **_keys(REASON_NO_SOC_SOURCE, "battery_soc"),
+    **_keys(REASON_NO_USABLE_CAPACITY, "battery_usable_energy"),
+    **_keys(REASON_NOT_CONFIGURED, "battery_owner"),
+    **_keys(REASON_NO_INVESTMENT, "battery_roi"),
+    **_keys(REASON_NOT_PLANNED, "campaign_starts_today"),
+    **_keys(REASON_NO_DAY_DATA, "actual_load_so_far", "measured_load_so_far"),
+    **_keys(
+        REASON_LEARNING_IN_PROGRESS,
+        "forecast_error_trend_cop",
+        "forecast_error_trend_load",
+        "forecast_error_trend_pv",
+        "forecast_reliability",
+    ),
+    **_keys(REASON_NO_RESERVE_PROJECTION, "emergency_next_change"),
+    **_keys(
+        REASON_NOT_CONFIGURED,
+        "outage_autonomy",
+        "outage_mode",
+        "outage_savings",
+        "outage_shadow_decision",
+        "outage_state",
+        "outage_status",
+    ),
+    **_keys(REASON_NO_HEALTH_CHECK_YET, "system_status"),
+}
+
+
 def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
     """Explain why sensor ``key`` is unknown; None for an unexplained key.
 
@@ -394,7 +465,7 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
     if key == EXPECTED_ENERGY_COST_KEY:
         if price_unavailable_reason(coordinator) == REASON_SUPPLIER_UNCONFIRMED:
             return reason_payload(REASON_TARIFFS_UNCONFIRMED)
-        return None
+        return reason_payload(DEFAULT_REASONS[key])
     if key in NET_RETURN_KEYS:
         snapshot = getattr(coordinator, "insight", None)
         if (
@@ -418,6 +489,8 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
         return reason_payload(REASON_PLAN_NOT_AVAILABLE)
     if key in EV_PLAN_KEYS or key == BOILER_PLAN_KEY:
         return reason_payload(_plan_sensor_reason(coordinator, key))
+    if key in DEFAULT_REASONS:
+        return reason_payload(DEFAULT_REASONS[key])
     if key not in PRICE_KEYS:
         return None
     return reason_payload(price_unavailable_reason(coordinator) or REASON_NO_PRICE_DATA)

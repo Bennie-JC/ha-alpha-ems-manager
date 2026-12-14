@@ -4163,9 +4163,17 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the sensor's small attribute set."""
-        if self.entity_description.attributes_fn is None:
-            return {}
-        return self.entity_description.attributes_fn(self.coordinator)
+        description = self.entity_description
+        attrs = (
+            {}
+            if description.attributes_fn is None
+            else dict(description.attributes_fn(self.coordinator))
+        )
+        if attrs.get("unavailable_reason") is None and self.native_value is None:
+            reason = unavailable_reason(self.coordinator, description.key)
+            if reason is not None:
+                _write_reason(attrs, reason)
+        return attrs
 
     async def async_added_to_hass(self) -> None:
         """Subscribe, then file the opening Activity line if one is due.
