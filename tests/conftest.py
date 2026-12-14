@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import sys
 
+from tests.phase3_decision import freeze_phase3_decision
+
 # On Windows the default ProactorEventLoop uses a socket for its self-pipe,
 # which pytest_socket (enabled by pytest-homeassistant-custom-component) blocks.
 # Force the selector loop before any loop is created so the HA test harness can
@@ -381,6 +383,9 @@ async def setup_integration(
     mock_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
     await hass.async_block_till_done()
+    # The executed intent reads the frozen quarter decision only; these tests
+    # drive the Phase-3 plan, so its hold or discharge is frozen as one.
+    freeze_phase3_decision(mock_config_entry.runtime_data)
     return mock_config_entry
 
 

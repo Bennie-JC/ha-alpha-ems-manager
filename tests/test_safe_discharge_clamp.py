@@ -56,7 +56,6 @@ from custom_components.alpha_ems_manager.const import (
     INHIBIT_WOULD_EXPORT,
     REFUSE_MODE_NOT_ACTIVE,
 )
-from custom_components.alpha_ems_manager.ems.execution.decision import QuarterDecision
 from custom_components.alpha_ems_manager.safety import (
     ControlContext,
     absorbing_capacity_kw,
@@ -768,39 +767,6 @@ def point_meter(hass, watts: float) -> None:
     set_sensor(hass, GRID_POWER, watts, "W", "power")
 
 
-def freeze_phase3_decision(coordinator) -> None:
-    """Freeze the Phase-3 hold or discharge of each refresh as its quarter decision.
-
-    The one source of the executed intent is the frozen quarter decision, so the
-    Phase-3 plan under test is turned into one for the refresh it belongs to.
-    """
-    resolve = coordinator._resolve_intent
-
-    def with_frozen_decision(stage_b, *, plan, now, stage_b_holds_the_run):
-        decision = plan.decision
-        frozen = None
-        if decision.action in ("discharge", "hold"):
-            discharging = decision.action == "discharge"
-            frozen = QuarterDecision(
-                now,
-                decision.action,
-                decision.allowed_energy_ac_kwh / INTERVAL_HOURS if discharging else 0.0,
-                decision.reason,
-                None,
-                0.0,
-                None,
-            )
-        coordinator.current_quarter_decision = lambda _now=None: frozen
-        return resolve(
-            stage_b,
-            plan=plan,
-            now=now,
-            stage_b_holds_the_run=stage_b_holds_the_run,
-        )
-
-    coordinator._resolve_intent = with_frozen_decision
-
-
 async def drive_control(
     hass, entry, *, import_w: float, mode: str = CONTROL_MODE_SHADOW
 ) -> dict:
@@ -815,7 +781,6 @@ async def drive_control(
 
     coordinator = entry.runtime_data
 
-    freeze_phase3_decision(coordinator)
     await set_mode(hass, mode)
     point_meter(hass, import_w)
     await drive(coordinator)
@@ -1315,7 +1280,6 @@ async def test_no_discharge_request_leaves_the_clamp_untouched(
 
     from .test_control_modes import refresh, set_mode
 
-    freeze_phase3_decision(setup_integration.runtime_data)
     await set_mode(hass, CONTROL_MODE_SHADOW)
     point_meter(hass, 2000)
     report = await refresh(hass, setup_integration)

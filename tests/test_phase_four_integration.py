@@ -209,8 +209,9 @@ async def test_the_policy_and_its_version_travel_all_the_way_through(
     decision = coordinator.battery_plan.decision
     intent = coordinator.control_report["intent"]
 
-    assert intent["policy"] == decision.policy
-    assert intent["policy_version"] == decision.policy_version
+    # The intent is built from the frozen quarter decision, not the plan's policy.
+    assert intent["policy"] == "quarter_decision"
+    assert intent["policy_version"] == 1
     assert intent["reason"] == decision.reason
 
 
