@@ -1,5 +1,9 @@
 """Suggest EV entities from a list of Home Assistant states.
 
+Deprecated: discovery (``option_suggestions.suggest_ev_read_options``) is the
+primary source. This name matcher is only a last-resort fallback for keys that
+discovery left empty (``option_suggestions.suggest_ev_fallback_options``).
+
 Pure and brand-free: it matches device class, unit and name tokens only. The
 result is used as form defaults, never applied silently.
 """
