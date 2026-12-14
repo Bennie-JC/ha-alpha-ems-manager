@@ -21,8 +21,15 @@ import sys
 from pathlib import Path
 
 from .audit_flows import balance_summary, reconstruct_flows
+from .audit_hindsight import SUMMARY_KEYS as HINDSIGHT_KEYS
+from .audit_hindsight import hindsight_audit, hindsight_summary
 from .audit_loader import INPUT_NAMES, load_snapshot_dir
-from .audit_prices import check_price_parity, load_terms, price_summary
+from .audit_prices import (
+    check_price_parity,
+    load_terms,
+    price_summary,
+    rebuild_prices,
+)
 from .ems_private_run import _is_hex64, refuse_out
 from .private_run import check_output
 
@@ -67,6 +74,7 @@ ALLOWED_KEYS = {
     "data_quality": dict.fromkeys(QUALITY_KEYS),
     "flows": dict.fromkeys(FLOW_KEYS),
     "prices": dict.fromkeys(PRICE_KEYS),
+    "hindsight": dict.fromkeys(HINDSIGHT_KEYS),
 }
 
 
@@ -74,7 +82,7 @@ def check_schema(result: dict) -> None:
     """Refuse a result whose keys differ from ``ALLOWED_KEYS``; errors name a path."""
     if set(result) != set(ALLOWED_KEYS):
         raise ValueError("unexpected keys at /")
-    for k in ("input_sha256", "data_quality", "flows", "prices"):
+    for k in ("input_sha256", "data_quality", "flows", "prices", "hindsight"):
         if set(result[k]) != set(ALLOWED_KEYS[k]):
             raise ValueError(f"unexpected keys at /{k}")
     if not all(_is_hex64(v) for v in result["input_sha256"].values()):
@@ -84,12 +92,16 @@ def check_schema(result: dict) -> None:
 def build_result(data: Path, terms_path: Path | None = None) -> dict:
     """Run the audit steps; the price step needs ``terms_path`` (else keys are None)."""
     frame, meta = load_snapshot_dir(data)
-    meta["flows"] = balance_summary(reconstruct_flows(frame))
+    flows = reconstruct_flows(frame)
+    meta["flows"] = balance_summary(flows)
     if terms_path is None:
         meta["prices"] = dict.fromkeys(PRICE_KEYS)
+        meta["hindsight"] = dict.fromkeys(HINDSIGHT_KEYS)
     else:
-        prices = check_price_parity(frame, load_terms(terms_path))
-        meta["prices"] = price_summary(prices)
+        terms = load_terms(terms_path)
+        meta["prices"] = price_summary(check_price_parity(frame, terms))
+        _, days = hindsight_audit(frame, flows, rebuild_prices(frame, terms))
+        meta["hindsight"] = hindsight_summary(days)
     meta["input_sha256"] = {Path(n).stem: h for n, h in meta["input_sha256"].items()}
     return {"schema_version": SCHEMA_VERSION, **meta}
 
