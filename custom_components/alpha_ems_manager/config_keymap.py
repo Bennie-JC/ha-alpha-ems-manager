@@ -26,6 +26,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "airco_control_enabled",
         "airco_cool_above_c",
         "airco_device",
+        "airco_devices",
         "airco_heat_below_c",
         "airco_indoor_temperature_entity",
         "airco_outdoor_temperature_entity",
