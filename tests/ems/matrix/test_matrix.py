@@ -127,7 +127,8 @@ def _expected_views(case: Case) -> set[str]:
             views.add(view)
     if case.has("heat_pump") or case.has("boiler"):
         views.add("thermal")
-    if case.has("battery") or case.has("ups"):
+    # The reserve view shows the outage-management cards, so it needs a UPS.
+    if case.has("ups"):
         views.add("reserve")
     return views
 
