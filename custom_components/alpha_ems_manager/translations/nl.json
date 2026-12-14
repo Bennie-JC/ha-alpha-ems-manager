@@ -1317,6 +1317,24 @@
       "battery_roi": {
         "name": "Batterijrendement"
       },
+      "net_return_after_wear": {
+        "name": "Netto opbrengst na slijtage"
+      },
+      "payback_total": {
+        "name": "Terugverdientijd totaal"
+      },
+      "payback_battery": {
+        "name": "Terugverdientijd batterij"
+      },
+      "payback_boiler": {
+        "name": "Terugverdientijd boiler"
+      },
+      "payback_pv": {
+        "name": "Terugverdientijd zonnepanelen"
+      },
+      "payback_heat_pump": {
+        "name": "Terugverdientijd warmtepomp"
+      },
       "savings_vs_no_battery": {
         "name": "Besparing ten opzichte van geen batterij"
       },

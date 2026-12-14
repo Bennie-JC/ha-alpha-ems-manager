@@ -20,6 +20,12 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BOILER_INVESTMENT_EUR,
     CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_PV_INVESTMENT_EUR,
+    SENSOR_NET_RETURN_AFTER_WEAR,
+    SENSOR_PAYBACK_BATTERY,
+    SENSOR_PAYBACK_BOILER,
+    SENSOR_PAYBACK_HEAT_PUMP,
+    SENSOR_PAYBACK_PV,
+    SENSOR_PAYBACK_TOTAL,
     SENSOR_SAVINGS_VS_NO_BATTERY,
     SENSOR_SAVINGS_VS_SELF_CONSUMPTION,
 )
@@ -32,7 +38,16 @@ TRANSLATIONS = Path(__file__).parent.parent / "custom_components" / "alpha_ems_m
 ECONOMICS = "options.step.economics"
 SENSOR_PREFIX = "entity.sensor."
 REASON_PREFIX = "selector.unavailable_reason.options."
-FINANCE_SENSORS = (SENSOR_SAVINGS_VS_NO_BATTERY, SENSOR_SAVINGS_VS_SELF_CONSUMPTION)
+FINANCE_SENSORS = (
+    SENSOR_NET_RETURN_AFTER_WEAR,
+    SENSOR_PAYBACK_TOTAL,
+    SENSOR_PAYBACK_BATTERY,
+    SENSOR_PAYBACK_BOILER,
+    SENSOR_PAYBACK_PV,
+    SENSOR_PAYBACK_HEAT_PUMP,
+    SENSOR_SAVINGS_VS_NO_BATTERY,
+    SENSOR_SAVINGS_VS_SELF_CONSUMPTION,
+)
 NEW_INVESTMENT_FIELDS = (
     CONF_BOILER_INVESTMENT_EUR,
     CONF_PV_INVESTMENT_EUR,
@@ -62,6 +77,12 @@ EXPECTED_KEYS: tuple[str, ...] = (
     "options.step.economics.data_description.boiler_investment_eur",
     "options.step.economics.data_description.pv_investment_eur",
     "options.step.economics.data_description.heat_pump_investment_eur",
+    "entity.sensor.net_return_after_wear.name",
+    "entity.sensor.payback_total.name",
+    "entity.sensor.payback_battery.name",
+    "entity.sensor.payback_boiler.name",
+    "entity.sensor.payback_pv.name",
+    "entity.sensor.payback_heat_pump.name",
     "entity.sensor.savings_vs_no_battery.name",
     "entity.sensor.savings_vs_self_consumption.name",
     "selector.unavailable_reason.options.no_self_consumption_baseline",

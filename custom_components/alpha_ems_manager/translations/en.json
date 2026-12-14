@@ -1317,6 +1317,24 @@
       "battery_roi": {
         "name": "Battery Return"
       },
+      "net_return_after_wear": {
+        "name": "Net return after wear"
+      },
+      "payback_total": {
+        "name": "Payback total"
+      },
+      "payback_battery": {
+        "name": "Payback battery"
+      },
+      "payback_boiler": {
+        "name": "Payback boiler"
+      },
+      "payback_pv": {
+        "name": "Payback solar panels"
+      },
+      "payback_heat_pump": {
+        "name": "Payback heat pump"
+      },
       "savings_vs_no_battery": {
         "name": "Savings versus no battery"
       },
