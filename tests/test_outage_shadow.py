@@ -36,7 +36,6 @@ def _coord(options, states=None, soc=80.0):
 _ENTITIES = {
     "phase_voltage_1": "sensor.v1",
     "phase_voltage_2": "sensor.v2",
-    "ups_bypass_voltage": "sensor.ups",
 }
 
 
@@ -58,7 +57,6 @@ def test_enabled_normal_grid_records_shadow_decision_without_calls():
     states = {
         "sensor.v1": _state("230"),
         "sensor.v2": _state("231"),
-        "sensor.ups": _state("230"),
     }
     coord = _coord(
         {"outage_enabled": True, "outage_reading_entities": _ENTITIES}, states
@@ -73,16 +71,26 @@ def test_enabled_normal_grid_records_shadow_decision_without_calls():
     _no_calls(coord)
 
 
-def test_confirmed_outage_builds_a_plan_and_still_calls_nothing():
+def test_confirmed_outage_builds_a_plan_and_still_calls_nothing(monkeypatch):
+    from custom_components.alpha_ems_manager.ems.outage.detection import SourceState
     from custom_components.alpha_ems_manager.ems.outage.policy_schema import (
         OutagePolicy,
         TargetPolicy,
     )
 
+    # The shadow reads numeric states only, so a work-mode text cannot be fed
+    # through it; pin the second bad source at the tri-state level instead.
+    real_tri = mod._tri_states
+
+    def with_work_mode(readings, threshold, max_age):
+        out = real_tri(readings, threshold, max_age)
+        out["work_mode"] = SourceState.BAD
+        return out
+
+    monkeypatch.setattr(mod, "_tri_states", with_work_mode)
     states = {
         "sensor.v1": _state("0"),
         "sensor.v2": _state("0"),
-        "sensor.ups": _state("0"),
     }
     options = {
         "outage_enabled": True,

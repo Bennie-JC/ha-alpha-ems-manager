@@ -31,7 +31,7 @@ async def test_shadow_sensor_exists_when_configured_and_hides_ids(
         setup_integration,
         options={
             **setup_integration.options,
-            "outage_detect_ups_bypass": "sensor.test_invented_ups",
+            "outage_detect_inverter_work_mode": "sensor.test_invented_mode",
         },
     )
     await hass.config_entries.async_reload(setup_integration.entry_id)
@@ -96,7 +96,7 @@ async def _configured(hass, entry):
         entry,
         options={
             **entry.options,
-            "outage_detect_ups_bypass": "sensor.test_invented_ups",
+            "outage_detect_inverter_work_mode": "sensor.test_invented_mode",
         },
     )
     await hass.config_entries.async_reload(entry.entry_id)
@@ -247,7 +247,7 @@ async def test_status_sensor_reports_selected_device_labels(
         setup_integration,
         options={
             **setup_integration.options,
-            "outage_detect_ups_bypass": "sensor.test_invented_ups",
+            "outage_detect_inverter_work_mode": "sensor.test_invented_mode",
             "outage_devices": [chosen.id],
             "outage_areas": [area.id],
         },

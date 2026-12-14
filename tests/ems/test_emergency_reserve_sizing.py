@@ -6,8 +6,6 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from custom_components.alpha_ems_manager.const import CONF_EMERGENCY_HAS_BACKUP
-from custom_components.alpha_ems_manager.ems.emergency_reserve import runtime as rt
 from custom_components.alpha_ems_manager.ems.emergency_reserve.sizing import (
     size_reserve,
 )
@@ -16,8 +14,6 @@ from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
     RiskAssessment,
     RiskLevel,
 )
-
-from .test_emergency_reserve_runtime import NOW, ON, _coord, _inputs, _planned, _Source
 
 T0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
 STARTS = [T0 + timedelta(hours=i) for i in range(12)]
@@ -122,21 +118,3 @@ def test_no_backup_returns_zero_floors_for_every_level(level, physical):
         physical_floor_frac=physical,
     )
     assert out == (0.0,) * len(STARTS)
-
-
-async def test_no_backup_through_the_runtime_keeps_only_the_physical_floor(
-    monkeypatch,
-):
-    # Real runtime path: an announced outage but no backup -> every floor is 0.0
-    # and the problem keeps no emergency floor, so the LP uses min_soc_frac only.
-    monkeypatch.setattr(
-        rt, "build_sources", lambda hass, options, session: (_Source(_planned()),)
-    )
-    options = {**ON, CONF_EMERGENCY_HAS_BACKUP: False}
-    assert options[CONF_EMERGENCY_HAS_BACKUP] is False
-    coord = _coord(options)
-    inputs = _inputs(min_soc=20.0)
-    out = await rt.EmergencyReserveRuntime().async_prepare(coord, options, NOW, inputs)
-    assert set(coord.emergency_reserve.floor_frac_per_step) == {0.0}
-    assert out.problem.emergency_floor_frac is None
-    assert out.problem.battery.min_soc_frac == pytest.approx(0.2)

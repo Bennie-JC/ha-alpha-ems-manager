@@ -38,7 +38,6 @@ from ..ems.outage.const import (
 from ..ems.outage.context import DecisionContext, build_context
 from ..ems.outage.detection import (
     evaluate_phase_voltages,
-    evaluate_ups_bypass,
     evaluate_work_mode,
 )
 from ..ems.outage.duration_model import remaining_duration
@@ -64,7 +63,6 @@ _LOGGER = logging.getLogger(__name__)
 OPT_ENTITY_MAP = "outage_reading_entities"
 OPT_MODE_LOADS_KW = "outage_mode_loads_kw"
 KEY_WORK_MODE = "inverter_work_mode"
-KEY_UPS_BYPASS = "ups_bypass_voltage"
 KEY_PHASE_PREFIX = "phase_voltage"
 
 
@@ -119,10 +117,6 @@ def _tri_states(
     if KEY_WORK_MODE in readings:
         out["work_mode"] = evaluate_work_mode(
             readings[KEY_WORK_MODE], max_age_s=max_age
-        )
-    if KEY_UPS_BYPASS in readings:
-        out["ups_bypass"] = evaluate_ups_bypass(
-            readings[KEY_UPS_BYPASS], threshold, max_age
         )
     return out
 
