@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import inspect
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -53,6 +54,16 @@ def _view_at(soc_kwh):
     return dataclasses.replace(_view(), plan=plan)
 
 
+def _measured(coord):
+    """The measured-SoC argument of the production call (absent before it existed)."""
+    if (
+        "measured_soc_kwh"
+        not in inspect.signature(ems_runner.LiveSelector.select).parameters
+    ):
+        return {}
+    return {"measured_soc_kwh": coord.ems_shadow.measured_soc_kwh}
+
+
 def _cycle(coord, view):
     """Runner cycle, then the selector call with the production arguments."""
     outcome = asyncio.run(coord.ems_shadow.async_run(coord, RUNNER_NOW, view))
@@ -64,7 +75,7 @@ def _cycle(coord, view):
         outcome,
         now,
         reserve_floor_kwh=MIN_KWH,  # shadow._write_floor_kwh without a battery plan
-        measured_soc_kwh=getattr(coord.ems_shadow, "measured_soc_kwh", None),
+        **_measured(coord),
         allow_grid_charging=True,
         guard=coord.ems_shadow.input_guard,
         tariffs=coord.ems_shadow.tariff_assessment,
