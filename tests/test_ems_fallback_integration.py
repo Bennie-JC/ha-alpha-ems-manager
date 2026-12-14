@@ -475,9 +475,12 @@ def _pv_only_coordinator(sent, *, stop_lands=True):
 
     from custom_components.alpha_ems_manager.const import (
         EXECUTION_INTENT_PV_ONLY_CHARGE,
+        OWNERSHIP_OWNED,
     )
 
     coord = object.__new__(coord_mod.AlphaEmsCoordinator)
+    # Ownership is not under test here: the stop sequence is.
+    coord._ownership_now = lambda snapshot, now: OWNERSHIP_OWNED
     # The record as an older release wrote it: the intent, and no action.
     coord.store = SimpleNamespace(
         execution_record={"intent": EXECUTION_INTENT_PV_ONLY_CHARGE, "action": None}
