@@ -823,6 +823,9 @@ CONF_PV_POWER_ENTITY: Final = "pv_power_entity"
 CONF_GRID_POWER_ENTITY: Final = "grid_power_entity"
 CONF_GRID_POWER_SIGN: Final = "grid_power_sign"
 
+#: Optional cumulative grid **import** energy counter (kWh), read-only.
+CONF_GRID_IMPORT_ENERGY_ENTITY: Final = "grid_import_energy_entity"
+
 #: Optional cumulative grid **export** energy counter. **beta.48.**
 #:
 #: The one independent physical truth this integration can reach. Every kWh it
