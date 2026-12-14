@@ -25,6 +25,7 @@ from custom_components.alpha_ems_manager.const import (
 )
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.economic_snapshot import execution_revision
+from custom_components.alpha_ems_manager.ems.execution.translate import RowSpec
 from custom_components.alpha_ems_manager.ems.optimizer.result import (
     PlanResult,
     StepPlan,
@@ -793,13 +794,13 @@ def test_sub_minimum_quarter_becomes_a_hold_row_with_the_reason():
     selector = _shared_selector(_invented_problem())
     outcome = _small_quarter_outcome()
     seen = []
-    real = ems_runner.lp_target
+    real = ems_runner.lp_target_classified
 
     def spy(rows, *args, **kw):
         seen.append(rows)
         return real(rows, *args, **kw)
 
-    with patch.object(ems_runner, "lp_target", spy):
+    with patch.object(ems_runner, "lp_target_classified", spy):
         out = selector.select(STEERING_EMS_LP, outcome, NOW)
     assert selector.source == "lp" and len(out) == 1
     first = seen[0][2]
@@ -921,3 +922,66 @@ def test_selection_falls_back_to_the_manual_minimum_without_a_plan():
     coord.data = {}
     out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
     assert out[0]["reserve_floor_kwh"] == pytest.approx(1.0)
+
+
+# --- purchase class through the selector (issue #1417) -----------------------
+
+
+def _soc_step(i: int, soc: float, charge: float = 0.0) -> StepPlan:
+    return replace(_step(i, charge), soc_kwh=soc)
+
+
+def _classified(steps, floor):
+    selector = ems_runner.LiveSelector()
+    out = selector.select(
+        STEERING_EMS_LP, _outcome(steps), NOW, reserve_floor_kwh=floor
+    )
+    return selector, out
+
+
+def test_recovery_target_carries_its_class_through_the_selector():
+    # Start SoC 1.0 (previous step), floor 2.0, buy 0.5 <= shortfall.
+    steps = [_soc_step(0, 1.0), _soc_step(1, 1.4, 0.5)]
+    selector, out = _classified(steps, 2.0)
+    assert [t["purchase_class"] for t in out] == ["reserve_recovery"]
+    assert selector.precautionary_blocked_count == 0
+
+
+def test_tiny_precaution_buy_with_floor_met_is_not_published():
+    steps = [_soc_step(0, 3.0), _soc_step(1, 3.1, 0.1)]
+    selector, out = _classified(steps, 2.0)
+    assert out == () and selector.precautionary_blocked_count == 1
+
+
+def test_blocked_count_resets_each_selection():
+    selector, _ = _classified([_soc_step(0, 3.0), _soc_step(1, 3.1, 0.1)], 2.0)
+    selector.select(STEERING_EMS_LP, CHARGING, NOW, reserve_floor_kwh=0.0)
+    assert selector.precautionary_blocked_count == 0
+
+
+def test_large_buy_above_the_floor_is_financial():
+    steps = [_soc_step(0, 3.0), _soc_step(1, 3.5, 0.5)]
+    _, out = _classified(steps, 2.0)
+    assert [t["purchase_class"] for t in out] == ["financial"]
+
+
+def test_first_step_start_soc_is_end_less_charge():
+    # Step 0 ends at 2.4 after charging 0.4: start 2.0 = floor, tiny -> blocked.
+    steps = [_soc_step(0, 2.4, 0.2)]
+    selector, out = _classified(steps, 2.0)
+    assert out == () and selector.precautionary_blocked_count == 1
+
+
+def test_lp_target_without_soc_is_financial():
+    row = RowSpec(
+        start=NOW,
+        end=NOW + timedelta(minutes=15),
+        action="charge",
+        battery_kwh=0.1,
+        grid_authorised_kwh=0.1,
+        grid_export_target_kwh=0.0,
+        grid_export_caused_kwh=0.0,
+        desired_grid_kw=0.4,
+    )
+    target = ems_runner.lp_target([row], NOW, 5.0)
+    assert target is not None and target["purchase_class"] == "financial"
