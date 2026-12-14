@@ -77,7 +77,7 @@ class _Hass:
 def _coord(options):
     return SimpleNamespace(
         hass=_Hass(),
-        entry=SimpleNamespace(entry_id="entry-1", data={}, options=options),
+        entry=SimpleNamespace(data={}, options=options),
         emergency_reserve=None,
     )
 
@@ -594,7 +594,7 @@ def test_refresh_learned_reserve_uses_the_profile_and_stays_advisory():
     def coord(extra, options):
         return SimpleNamespace(
             ems_learned=dataclasses.replace(LearnedState(), extra=extra),
-            entry=SimpleNamespace(entry_id="entry-1", data={}, options=options),
+            entry=SimpleNamespace(data={}, options=options),
             config=SimpleNamespace(battery_capacity_kwh=10.0),
             learned_reserve=None,
         )

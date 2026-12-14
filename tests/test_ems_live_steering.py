@@ -244,7 +244,7 @@ def test_no_legacy_plan_and_a_bad_lp_means_no_lp_steering():
 
 def _coord(steering, outcome):
     coord = AlphaEmsCoordinator.__new__(AlphaEmsCoordinator)
-    coord.entry = SimpleNamespace(entry_id="entry-1", options={CONF_STEERING: steering})
+    coord.entry = SimpleNamespace(options={CONF_STEERING: steering})
     coord.config = SimpleNamespace(
         battery_capacity_kwh=10.0,
         battery_min_soc_percent=10.0,

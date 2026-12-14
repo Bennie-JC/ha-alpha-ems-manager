@@ -273,7 +273,7 @@ def _cycle(
     coord = SimpleNamespace(
         hass=hass,
         control_mode=mode,
-        entry=SimpleNamespace(entry_id="entry-1", data={}, options=options),
+        entry=SimpleNamespace(data={}, options=options),
         airco_write_store=store,
     )
     inputs = SimpleNamespace(
@@ -325,7 +325,7 @@ def test_runner_neither_or_both_allowed_is_off_and_no_write(released, t_out):
     coord = SimpleNamespace(
         hass=hass,
         control_mode="active",
-        entry=SimpleNamespace(entry_id="entry-1", data={}, options=RUNNER_OPTIONS),
+        entry=SimpleNamespace(data={}, options=RUNNER_OPTIONS),
     )
     airco = SimpleNamespace(
         t_out_c=(t_out,),

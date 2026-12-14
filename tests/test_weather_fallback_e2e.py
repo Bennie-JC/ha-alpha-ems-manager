@@ -126,7 +126,7 @@ class Rig:
         self.problems: list = []
         self.coord = _coordinator(lambda p, s: self._solve(p))
         self.coord.hass = hass
-        self.coord.entry = SimpleNamespace(entry_id="entry-1", data={}, options=OPTIONS)
+        self.coord.entry = SimpleNamespace(data={}, options=OPTIONS)
         self.coord.weather = WeatherState()
         self.coord.ems_weather_notice = WeatherNotice()
         self.coord.ems_store = None

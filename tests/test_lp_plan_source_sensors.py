@@ -349,7 +349,7 @@ def _roi_coord(steering: str, sealed, *, view=None, dp_total: float = 99.0):
         other_one_time_credit_eur=0.0,
         battery_investment_date=None,
     )
-    coord.entry = SimpleNamespace(entry_id="entry-1", options={"steering": steering})
+    coord.entry = SimpleNamespace(options={"steering": steering})
     coord.ems_shadow = SimpleNamespace(
         net_return=SimpleNamespace(sealed_days=lambda: tuple(sealed))
     )

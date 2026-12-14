@@ -101,7 +101,7 @@ class _Hass:
 def _coord(options):
     return SimpleNamespace(
         hass=_Hass(),
-        entry=SimpleNamespace(entry_id="entry-1", data={}, options=options),
+        entry=SimpleNamespace(data={}, options=options),
         emergency_reserve=None,
     )
 

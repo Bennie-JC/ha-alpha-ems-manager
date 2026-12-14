@@ -324,7 +324,7 @@ def _runner(intent):
 def _coordinator(options, hass, mode="active"):
     return SimpleNamespace(
         hass=hass,
-        entry=SimpleNamespace(entry_id="entry-1", data={}, options=options),
+        entry=SimpleNamespace(data={}, options=options),
         control_mode=mode,
         own_contexts=None,
     )

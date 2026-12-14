@@ -13,9 +13,7 @@ START = datetime(2027, 1, 5, 22, 0, tzinfo=UTC)
 
 
 def _coordinator(view, ev_planning=True):
-    entry = SimpleNamespace(
-        entry_id="entry-1", data={}, options={"ev_planning_enabled": ev_planning}
-    )
+    entry = SimpleNamespace(data={}, options={"ev_planning_enabled": ev_planning})
     return SimpleNamespace(ems_shadow=SimpleNamespace(ev_view=view), entry=entry)
 
 

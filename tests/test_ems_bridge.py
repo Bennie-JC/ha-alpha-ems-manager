@@ -347,9 +347,7 @@ def test_curtail_defaults_off_for_existing_constructions():
 
 def test_snapshot_reads_curtail_option_from_entry_options():
     entry = SimpleNamespace(
-        entry_id="entry-1",
-        data={},
-        options={"pv_curtail_supported": True, "steering": "alphaess_own"},
+        data={}, options={"pv_curtail_supported": True, "steering": "alphaess_own"}
     )
     snap = b.snapshot_from_coordinator(SimpleNamespace(entry=entry), NOW)
     assert snap.pv_curtail_supported is True
@@ -532,7 +530,7 @@ def _coordinator_with_options(options):
     s = _snap()
     return SimpleNamespace(
         config=cfg,
-        entry=SimpleNamespace(entry_id="entry-1", data={}, options=options),
+        entry=SimpleNamespace(data={}, options=options),
         soc_kwh=5.0,
         market_prices=s.market_prices,
         prices_start=T0,

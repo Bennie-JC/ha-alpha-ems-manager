@@ -189,7 +189,7 @@ def _cycle(
     coord = SimpleNamespace(
         hass=hass,
         control_mode=mode,
-        entry=SimpleNamespace(entry_id="entry-1", data={}, options=options),
+        entry=SimpleNamespace(data={}, options=options),
         boiler_write_store=store,
     )
     inputs = SimpleNamespace(boiler=SimpleNamespace(t_min_c=45.0, t_max_c=60.0))

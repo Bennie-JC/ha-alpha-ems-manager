@@ -182,9 +182,7 @@ def test_sensor_snapshots_fill_last_reported_from_the_state() -> None:
         last_reported=reported,
     )
     coordinator = SimpleNamespace(
-        entry=SimpleNamespace(
-            entry_id="entry-1", data={"pv_power_entity": "sensor.pv"}, options={}
-        ),
+        entry=SimpleNamespace(data={"pv_power_entity": "sensor.pv"}, options={}),
         hass=SimpleNamespace(states=SimpleNamespace(get=lambda _e: state)),
     )
     (snap,) = _sensor_snapshots(coordinator)

@@ -57,7 +57,7 @@ def _quality_coord(marker):
         weather={"obs": buf.to_state(), "issues": [_issue(issued, 4, 7.0)]}
     )
     coord.insight_reports = {}
-    coord.entry = SimpleNamespace(entry_id="entry-1", data={}, options={})
+    coord.entry = SimpleNamespace(data={}, options={})
     return coord
 
 

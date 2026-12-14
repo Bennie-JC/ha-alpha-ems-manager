@@ -78,7 +78,7 @@ def _coord(record: DayRecord, *, export_price=0.0, skip=None, options=None) -> A
         insight_reports={},
         _day_prices={DAY: prices},
         store=SimpleNamespace(days={DAY: record}),
-        entry=SimpleNamespace(entry_id="entry-1", data={}, options=options or {}),
+        entry=SimpleNamespace(data={}, options=options or {}),
         config=SimpleNamespace(
             battery_capacity_kwh=2.0,
             battery_min_soc_percent=0.0,

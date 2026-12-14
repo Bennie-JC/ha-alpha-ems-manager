@@ -43,7 +43,7 @@ STEP0_IMPORT = _step0_all_in_import()
 
 def _real_coordinator():
     coord = _coordinator(solver=lambda p, s: solve_plan(p, time_limit_s=s))
-    coord.entry = SimpleNamespace(entry_id="entry-1", data={}, options={})
+    coord.entry = SimpleNamespace(data={}, options={})
     coord.insight = build_snapshot(
         None,
         plan_start=None,

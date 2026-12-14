@@ -199,7 +199,7 @@ def _day(offset: int) -> DayRecord:
 def _wcoord(enabled: bool = True, extra: dict | None = None, base=BASE):
     coord = _coord(_trained_state())
     options = {"weather_load_enabled": enabled, **(extra or {})}
-    coord.entry = SimpleNamespace(entry_id="entry-1", data={}, options=options)
+    coord.entry = SimpleNamespace(data={}, options=options)
     coord.weather = WeatherState(primary=_fetch())
     coord.store.learned_days.return_value = [_day(2), _day(1)]
     thermal = {"base": base} if base is not None else {}
@@ -219,7 +219,7 @@ def _load(coord, legacy="view"):
 def test_default_off():
     off, source = _load(_wcoord(enabled=False))
     absent_coord = _wcoord()
-    absent_coord.entry = SimpleNamespace(entry_id="entry-1", data={}, options={})
+    absent_coord.entry = SimpleNamespace(data={}, options={})
     absent, absent_source = _load(absent_coord)
     assert source == absent_source == "learned"
     assert off == absent

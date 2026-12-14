@@ -705,7 +705,7 @@ async def test_problem_sensor_still_counts_a_raised_fallback_issue(hass):
     sensor.hass = hass
     sensor.coordinator = SimpleNamespace(
         ems_live=ems_runner.LiveSelector(),
-        entry=SimpleNamespace(entry_id="entry-1", options={}),
+        entry=SimpleNamespace(options={}),
         coherence_state=None,
     )
     assert binary_sensor.ISSUE_REPAIR_OPEN in sensor._issues()

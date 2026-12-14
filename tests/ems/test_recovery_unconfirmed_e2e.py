@@ -179,9 +179,7 @@ def test_a_charge_beyond_the_shortfall_is_refused_under_the_block():
 def test_the_coordinator_live_targets_hook_publishes_the_recovery_target():
     """Call-site test: ``live_targets`` hands the measured SoC to the selector."""
     coord = _coord()
-    coord.entry = SimpleNamespace(
-        entry_id="entry-1", options={CONF_STEERING: STEERING_EMS_LP}
-    )
+    coord.entry = SimpleNamespace(options={CONF_STEERING: STEERING_EMS_LP})
     coord.ems_live = ems_runner.LiveSelector()
     coord.ems_fallback_notices = ems_runner.FallbackNotices()
     coord._execution_revisions = {}
