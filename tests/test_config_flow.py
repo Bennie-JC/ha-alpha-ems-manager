@@ -722,7 +722,8 @@ async def test_control_step_offers_the_schedule_fields_and_keeps_other_options(
     assert options[CONF_SCHEDULE_ENABLED] is True
     assert options[CONF_SCHEDULE_CHARGE_START] == "input_datetime.test_charge_start"
     for key, old in before.items():
-        assert options[key] == old
+        if key != "value_origin":
+            assert options[key] == old
 
 
 async def test_options_flow_max_export_kw_is_optional(
@@ -970,7 +971,7 @@ async def test_emergency_step_clears_optional_fields(
     assert "emergency_postcode" not in result["data"]
     assert "emergency_knmi_api_key" not in result["data"]
     for key, value in before.items():
-        if not key.startswith("emergency_"):
+        if not key.startswith("emergency_") and key != "value_origin":
             assert result["data"][key] == value
 
 
@@ -1063,7 +1064,9 @@ async def test_outage_step_empty_submit_stores_empty_configuration(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     # The merged page also saves its defaulted emergency fields; no outage
     # selection key ever lands in the options.
-    assert before.items() <= dict(result["data"]).items()
+    assert {k: v for k, v in before.items() if k != "value_origin"}.items() <= dict(
+        result["data"]
+    ).items()
     assert not {k for k in result["data"] if k in _OUTAGE_SELECTION_KEYS}
     policy = await OutageConfigStore(hass, setup_integration.entry_id).async_load()
     assert policy.targets == ()
@@ -1349,7 +1352,9 @@ async def test_auto_control_is_rejected_with_too_few_shadow_days(
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"outage_automatic_control": "auto_control_gate_closed"}
-    assert result["description_placeholders"] == {
+    assert {
+        k: v for k, v in result["description_placeholders"].items() if k != "origins"
+    } == {
         "shadow_days": "6",
         "required_days": "7",
     }
@@ -1364,7 +1369,9 @@ async def test_outage_step_shows_the_shadow_progress(
         {"shadow_days": ["2026-12-01", "2026-12-02", "2026-12-02"]}
     )
     result = await _outage_form(hass, setup_integration.entry_id)
-    assert result["description_placeholders"] == {
+    assert {
+        k: v for k, v in result["description_placeholders"].items() if k != "origins"
+    } == {
         "shadow_days": "2",
         "required_days": "7",
     }
@@ -1703,3 +1710,62 @@ async def test_merged_emergency_page_holds_the_override_and_advanced_does_not(
     assert "emergency_reserve_override_percent" not in {
         str(m) for m in advanced["data_schema"].schema
     }
+
+
+async def test_value_origin_is_recorded_on_save_and_shown(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A discovered value reads 'automatically found'; once saved, 'set by you'."""
+    from custom_components.alpha_ems_manager.const import CONF_MAX_EXPORT_KW
+
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    text = result["description_placeholders"]["origins"]
+    assert len(text) <= 120
+    assert "set by you" not in text
+
+    defaults = {
+        str(m): m.default()
+        for m in result["data_schema"].schema
+        if m.default is not vol.UNDEFINED
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**defaults, CONF_MAX_EXPORT_KW: 4.5}
+    )
+    await hass.async_block_till_done()
+    record = setup_integration.options["value_origin"]
+    assert record[CONF_MAX_EXPORT_KW] == "user"
+
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    shown = result["description_placeholders"]["origins"]
+    assert "set by you" in shown
+    assert CONF_MAX_EXPORT_KW in shown
+
+
+async def test_value_origin_is_never_written_for_unsubmitted_keys(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Saving one page records only changed keys of that page; others stay."""
+    from custom_components.alpha_ems_manager.const import CONF_MAX_EXPORT_KW
+
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "value_origin": {"steering": "auto"},
+        },
+    )
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    defaults = {
+        str(m): m.default()
+        for m in result["data_schema"].schema
+        if m.default is not vol.UNDEFINED
+    }
+    page_keys = {str(m) for m in result["data_schema"].schema}
+    await hass.config_entries.options.async_configure(
+        result["flow_id"], {**defaults, CONF_MAX_EXPORT_KW: 3.0}
+    )
+    await hass.async_block_till_done()
+    record = setup_integration.options["value_origin"]
+    assert record["steering"] == "auto"
+    assert {k for k, v in record.items() if v == "user"} <= page_keys
+    assert record == {**record, "steering": "auto"}

@@ -160,7 +160,7 @@
       },
       "grid": {
         "title": "Net en meter",
-        "description": "De netaansluiting en de huisverbruiksmeter. Het wijzigen van een bron herlaadt de integratie.\n\n{sign_hint}",
+        "description": "De netaansluiting en de huisverbruiksmeter. Het wijzigen van een bron herlaadt de integratie.\n\n{sign_hint}\n\n{origins}",
         "data": {
           "house_load_entity": "Huisverbruik vermogen",
           "grid_power_entity": "Netvermogen",
@@ -176,7 +176,7 @@
       },
       "solar": {
         "title": "Zon",
-        "description": "De zonneproductiesensor en de PV-voorspellingsbron. Het wijzigen van een bron herlaadt de integratie.",
+        "description": "De zonneproductiesensor en de PV-voorspellingsbron. Het wijzigen van een bron herlaadt de integratie.\n\n{origins}",
         "data": {
           "has_pv": "Dit systeem heeft zonnepanelen",
           "pv_power_entity": "PV-productievermogen",
@@ -194,7 +194,7 @@
       },
       "battery": {
         "title": "Thuisaccu",
-        "description": "Accubronnen en grenzen voor de planning. Er wordt nooit iets naar de accu gestuurd.\n\n{sign_hint}",
+        "description": "Accubronnen en grenzen voor de planning. Er wordt nooit iets naar de accu gestuurd.\n\n{sign_hint}\n\n{origins}",
         "data": {
           "battery_soc_entity": "Laadtoestand accu",
           "battery_power_entity": "Accuvermogen",
@@ -216,7 +216,7 @@
       },
       "control": {
         "title": "Geavanceerde besturing",
-        "description": "Hoe Alpha EMS op zijn eigen plan handelt. Alleen laden wordt uitgevoerd, en alleen als Control Mode Active is en uitvoeren hieronder is toegestaan. Shadow toont wat er verstuurd zou zijn.",
+        "description": "Hoe Alpha EMS op zijn eigen plan handelt. Alleen laden wordt uitgevoerd, en alleen als Control Mode Active is en uitvoeren hieronder is toegestaan. Shadow toont wat er verstuurd zou zijn.\n\n{origins}",
         "data": {
           "control_export_margin_percent": "Veiligheidsmarge teruglevering",
           "grid_charge_budget_kwh": "Netenergie per laadronde",
@@ -250,7 +250,7 @@
       },
       "economics": {
         "title": "Handel en accu-economie",
-        "description": "Wat Alpha EMS de moeite waard moet vinden om met je accu te doen. Deze instellingen veranderen het plan dat het publiceert en de cijfers ernaast -- ze laten niets gebeuren. Deze versie stuurt geen enkele opdracht naar je omvormer, dus een economisch plan is hier een advies dat je kunt volgen, met je rekening kunt vergelijken en waar je het oneens mee mag zijn.",
+        "description": "Wat Alpha EMS de moeite waard moet vinden om met je accu te doen. Deze instellingen veranderen het plan dat het publiceert en de cijfers ernaast -- ze laten niets gebeuren. Deze versie stuurt geen enkele opdracht naar je omvormer, dus een economisch plan is hier een advies dat je kunt volgen, met je rekening kunt vergelijken en waar je het oneens mee mag zijn.\n\n{origins}",
         "data": {
           "max_export_kw": "Exportlimiet van de woning (kW)",
           "allow_grid_charging": "Inkopen vanaf het net toestaan",
@@ -272,7 +272,7 @@
       },
       "supplier_terms": {
         "title": "Bevestig je leveranciersvoorwaarden",
-        "description": "Profiel {supplier} (bron: {source}). Controleer elk onderdeel hieronder met je eigen contract. Elke regel toont het bedrag, de eenheid en of btw is inbegrepen. Onderdelen met \"graag bevestigen\" worden nooit stilzwijgend toegepast: bevestig het profiel zoals getoond, of vul je eigen waarde in.\n\n{components_summary}\n\nNog open: {open}. Bevestig elk onderdeel hieronder of vul een bedrag in; een open onderdeel wordt niet stilzwijgend toegepast; als het voor de beslissing telt, pauzeert de handel voor de betrokken kwartieren tot je het bevestigt of invult. Onderdelen die niets beslissen blijven weg uit de getoonde kosten.",
+        "description": "Profiel {supplier} (bron: {source}). Controleer elk onderdeel hieronder met je eigen contract. Elke regel toont het bedrag, de eenheid en of btw is inbegrepen. Onderdelen met \"graag bevestigen\" worden nooit stilzwijgend toegepast: bevestig het profiel zoals getoond, of vul je eigen waarde in.\n\n{components_summary}\n\nNog open: {open}. Bevestig elk onderdeel hieronder of vul een bedrag in; een open onderdeel wordt niet stilzwijgend toegepast; als het voor de beslissing telt, pauzeert de handel voor de betrokken kwartieren tot je het bevestigt of invult. Onderdelen die niets beslissen blijven weg uit de getoonde kosten.\n\n{origins}",
         "data": {
           "confirm_profile": "Ik heb deze onderdelen gecontroleerd en bevestig ze",
           "confirmed_conditions": "Bonusvoorwaarden die voor mij gelden",
@@ -308,7 +308,7 @@
       },
       "ev": {
         "title": "EV-laden",
-        "description": "Optionele planning voor het laden van een elektrische auto. Planning staat standaard uit; er wordt niets opgeslagen tot je deze pagina bewaart.",
+        "description": "Optionele planning voor het laden van een elektrische auto. Planning staat standaard uit; er wordt niets opgeslagen tot je deze pagina bewaart.\n\n{origins}",
         "data": {
           "ev_power_entity": "Laadvermogen elektrische auto (optioneel)",
           "ev_planning_enabled": "EV-laden plannen",
@@ -344,7 +344,7 @@
       },
       "energy": {
         "title": "Energiedashboard",
-        "description": "Classificeer de apparaten van je Home Assistant-energiedashboard, in de volgorde van de velden hieronder:\n{devices}\n\nZonder energiedashboardconfiguratie wordt niets opgeslagen.",
+        "description": "Classificeer de apparaten van je Home Assistant-energiedashboard, in de volgorde van de velden hieronder:\n{devices}\n\nZonder energiedashboardconfiguratie wordt niets opgeslagen.\n\n{origins}",
         "data": {
           "energy_prefill_sources": "Lege bronnen vullen vanuit het energiedashboard",
           "device_role": "Functie van het apparaat met hetzelfde nummer in de lijst hierboven"
@@ -355,7 +355,7 @@
       },
       "emergency": {
         "title": "Noodstroom",
-        "description": "Optioneel. Als dit aan staat, wordt de handmatige minimumreserve (minimale laadtoestand op de pagina Accuplanning) vervangen door de automatische noodreserve, die het risiconiveau volgt. De fysieke veiligheidsgrenzen van de accu blijven gelden. Locatie, postcode en API-sleutel blijven in deze installatie. Kies de ruimtes, apparaten en entiteiten die meedoen aan het beheer bij stroomuitval. Standaard is niets gekozen, en wat niet gekozen is, wordt nooit aangestuurd. Schaduwperiode: dag {shadow_days} van {required_days} vastgelegd. Automatische regeling blijft onbeschikbaar tot het vereiste aantal dagen is bereikt.",
+        "description": "Optioneel. Als dit aan staat, wordt de handmatige minimumreserve (minimale laadtoestand op de pagina Accuplanning) vervangen door de automatische noodreserve, die het risiconiveau volgt. De fysieke veiligheidsgrenzen van de accu blijven gelden. Locatie, postcode en API-sleutel blijven in deze installatie. Kies de ruimtes, apparaten en entiteiten die meedoen aan het beheer bij stroomuitval. Standaard is niets gekozen, en wat niet gekozen is, wordt nooit aangestuurd. Schaduwperiode: dag {shadow_days} van {required_days} vastgelegd. Automatische regeling blijft onbeschikbaar tot het vereiste aantal dagen is bereikt.\n\n{origins}",
         "data": {
           "emergency_reserve_enabled": "Noodreserve inschakelen",
           "emergency_reserve_override_percent": "Override normale noodstroomreserve",
@@ -405,7 +405,7 @@
       },
       "outage_priorities": {
         "title": "Uitvalprioriteiten en aannames",
-        "description": "Kies het balansprofiel en pas de aannames voor stroomuitval aan. Beschermde categorieën kun je toevoegen maar nooit verwijderen.",
+        "description": "Kies het balansprofiel en pas de aannames voor stroomuitval aan. Beschermde categorieën kun je toevoegen maar nooit verwijderen.\n\n{origins}",
         "data": {
           "outage_balance_profile": "Balansprofiel",
           "outage_phase_limit_kw": "Limiet per fase (kW)",
@@ -427,7 +427,7 @@
       },
       "ev_vehicle": {
         "title": "EV-voertuig en laden",
-        "description": "Voertuig- en laadparameters. Laadniveaus zijn in %. Vertrektijden per weekdag zijn optioneel.",
+        "description": "Voertuig- en laadparameters. Laadniveaus zijn in %. Vertrektijden per weekdag zijn optioneel.\n\n{origins}",
         "data": {
           "ev_battery_kwh": "Netto accucapaciteit",
           "ev_min_soc": "Minimaal laadniveau",
@@ -469,7 +469,7 @@
       },
       "heating": {
         "title": "Verwarming, koeling en warm water",
-        "description": "Airco-, boiler- en weerinstellingen voor de planning van verwarming, koeling en warm water.",
+        "description": "Airco-, boiler- en weerinstellingen voor de planning van verwarming, koeling en warm water.\n\n{origins}",
         "data": {
           "airco_planning_enabled": "Airco plannen (schaduw)",
           "airco_outdoor_temperature_entity": "Buitentemperatuur-entiteit airco",
@@ -507,7 +507,7 @@
       },
       "preferences": {
         "title": "Voorkeuren",
-        "description": "Je voorkeuren voor comfort en besparing. Er wordt alleen gevraagd naar apparatuur die in je installatie is gevonden.",
+        "description": "Je voorkeuren voor comfort en besparing. Er wordt alleen gevraagd naar apparatuur die in je installatie is gevonden.\n\n{origins}",
         "data": {
           "savings_vs_comfort": "Besparen of comfort",
           "steering": "Wie stuurt",
@@ -527,7 +527,7 @@
       },
       "supplier": {
         "title": "Leverancier en prijzen",
-        "description": "Je leverancier en contract en de prijsbronnen. Wettelijke waarden en vergoedingen staan op de pagina Wettelijke waarden - alleen overschrijven.",
+        "description": "Je leverancier en contract en de prijsbronnen. Wettelijke waarden en vergoedingen staan op de pagina Wettelijke waarden - alleen overschrijven.\n\n{origins}",
         "data": {
           "supplier_id": "Leverancier (optioneel)",
           "contract_id": "Contract (optioneel)"
@@ -539,7 +539,7 @@
       },
       "supplier_advanced": {
         "title": "Wettelijke waarden - alleen overschrijven",
-        "description": "Wettelijke waarden en kosten. Leeg gebruikt de automatische waarde. Regels 2027 gelden vanaf {rules_from} (bron: {rules_source}); niet bevestigd: {rules_unconfirmed}. De regeldatum is automatisch.",
+        "description": "Wettelijke waarden en kosten. Leeg gebruikt de automatische waarde. Regels 2027 gelden vanaf {rules_from} (bron: {rules_source}); niet bevestigd: {rules_unconfirmed}. De regeldatum is automatisch.\n\n{origins}",
         "data": {
           "energy_tax_eur_kwh": "Energiebelasting (EUR/kWh)",
           "export_tax_refund_eur_kwh": "Teruggave belasting op teruglevering (EUR/kWh)",
@@ -563,7 +563,7 @@
       },
       "advanced": {
         "title": "Geavanceerd: geleerde waarden",
-        "description": "Door de EMS geleerd; niets hier is verplicht. Geleerd accurendement heen en terug: {learned_efficiency}. Vul alleen een override in om te forceren; leeg gebruikt de geleerde waarde.",
+        "description": "Door de EMS geleerd; niets hier is verplicht. Geleerd accurendement heen en terug: {learned_efficiency}. Vul alleen een override in om te forceren; leeg gebruikt de geleerde waarde.\n\n{origins}",
         "data": {
           "battery_efficiency_override": "Rendement-override (geavanceerd)",
           "boiler_kwh_day_override": "Boilerenergie overschrijven (geavanceerd)",
@@ -616,7 +616,7 @@
       },
       "control_targets": {
         "title": "Besturingsdoelen",
-        "description": "De apparaten waaraan Alpha EMS commando's stuurt. Wordt bij ontdekking ingevuld als ze leeg zijn; wijzig ze alleen als de besturing naar het verkeerde apparaat gaat.",
+        "description": "De apparaten waaraan Alpha EMS commando's stuurt. Wordt bij ontdekking ingevuld als ze leeg zijn; wijzig ze alleen als de besturing naar het verkeerde apparaat gaat.\n\n{origins}",
         "data": {
           "airco_device": "Airco-apparaat",
           "boiler_device": "Boilerapparaat",
@@ -707,6 +707,14 @@
         "no_ledger_yet": "De energieboekhouding heeft nog geen resultaat opgeleverd, dus er is geen waarde om te tonen.",
         "no_day_data": "De boekhouding heeft nog geen gegevens voor deze periode, dus er is geen waarde om te tonen.",
         "no_usable_capacity": "De batterijcapaciteit is niet bekend, dus equivalente cycli kunnen niet worden berekend."
+      }
+    },
+    "value_origin": {
+      "options": {
+        "auto": "automatisch gevonden",
+        "learned": "geleerd",
+        "unconfirmed": "onbevestigd",
+        "user": "door jou ingesteld"
       }
     }
   },
