@@ -134,6 +134,7 @@
           "advanced": "Advanced: learned values and overrides",
           "heating": "Heating, cooling and hot water",
           "supplier": "Supplier and prices",
+          "supplier_advanced": "Statutory values (override only)",
           "preferences": "Preferences"
         }
       },
@@ -536,7 +537,27 @@
       },
       "supplier": {
         "title": "Supplier and prices",
-        "description": "Your supplier and contract, tariff details and price sources.\n\nStatutory tariff rules: the 2027 rules apply from {rules_from} (source: {rules_source}). Not confirmed: {rules_unconfirmed}. The rules date is selected automatically; you do not enter it.",
+        "description": "Your supplier and contract and the price sources. Statutory values and fees are on the page Statutory values - override only.",
+        "data": {
+          "supplier_id": "Supplier (optional)",
+          "contract_id": "Contract (optional)",
+          "own_price_source_enabled": "Use own price source",
+          "own_price_source_order": "Price source order",
+          "entsoe_token": "ENTSO-E token (optional)",
+          "price_retention_days": "Keep price history (days)"
+        },
+        "data_description": {
+          "supplier_id": "Optional. Choose your energy supplier to be asked to confirm its tariff components. Leave empty to switch this off; nothing changes then.",
+          "contract_id": "Optional. The contract type that belongs to the supplier above. Both must be chosen together.",
+          "own_price_source_enabled": "On by default. Prices are fetched from the sources below instead of requiring a Frank entry. Turn it off only to fall back on a Frank entry.",
+          "own_price_source_order": "The sources to try, in order. Each source may be chosen once. Default: Nord Pool, then Energy-Charts.",
+          "entsoe_token": "Optional. Only needed for ENTSO-E: you must request a free ENTSO-E API token yourself; this integration does not request one for you. The token is stored in your options and never logged.",
+          "price_retention_days": "How many days of price history to keep. 0 keeps everything. Default 400."
+        }
+      },
+      "supplier_advanced": {
+        "title": "Statutory values - override only",
+        "description": "Statutory values and fees. Leave a field empty to use the automatic value; fill one in only to override it.\n\nAutomatic rules: the 2027 rules apply from {rules_from} (source: {rules_source}). Not confirmed: {rules_unconfirmed}. The rules date is selected automatically; you do not enter it.",
         "data": {
           "energy_tax_eur_kwh": "Energy tax (EUR/kWh)",
           "export_tax_refund_eur_kwh": "Export tax refund (EUR/kWh)",
@@ -545,29 +566,17 @@
           "energy_tax_table": "Energy tax table (dated, JSON)",
           "tax_reduction_eur_year": "Tax reduction (EUR per year)",
           "tax_reduction_from": "Tax reduction valid from (date)",
-          "supplier_id": "Supplier (optional)",
-          "contract_id": "Contract (optional)",
-          "registry_remote_update": "Update supplier registry from GitHub (optional)",
-          "own_price_source_enabled": "Use own price source",
-          "own_price_source_order": "Price source order",
-          "entsoe_token": "ENTSO-E token (optional)",
-          "price_retention_days": "Keep price history (days)"
+          "registry_remote_update": "Update supplier registry from GitHub (optional)"
         },
         "data_description": {
           "energy_tax_eur_kwh": "Optional. Energy tax per kWh, excl. VAT. Leave empty to use the statutory rate for the date. A value above 0 overrides it; 0 is the same as empty.",
-          "export_tax_refund_eur_kwh": "Flat refund per exported kWh, applied from the rules date shown in the page description. Zero by default.",
+          "export_tax_refund_eur_kwh": "Optional. Flat refund per exported kWh, applied from the rules date shown in the page description. Leave empty for the automatic value (none).",
           "export_floor_eur_kwh": "Optional. The lowest export price you expect to receive, after the feed-in fee. Leave empty for no floor. Applies from the rules date shown in the page description.",
-          "feed_in_fee_eur_kwh": "Supplier fee per exported kWh. Zero by default. Applies from the rules date shown in the page description.",
+          "feed_in_fee_eur_kwh": "Optional. A manual extra fee per exported kWh, added to the feed-in fee of the supplier profile. Leave empty for no extra fee (automatic). Applies from the rules date shown in the page description.",
           "energy_tax_table": "Optional. Your own assumption, not an official figure: a JSON list of [valid-from date, EUR/kWh excl. VAT] rows in ascending date order, for example [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (invented values). Each quarter uses the row valid on its local date; before the first row the flat energy tax above applies. Leave empty for no table.",
           "tax_reduction_eur_year": "Optional. Your own yearly tax reduction (heffingskorting) in euros per year, used by the contract comparison instead of the built-in value. Leave empty to use the built-in value.",
           "tax_reduction_from": "Date (YYYY-MM-DD) from which your tax reduction applies. It applies to the whole calendar year of this date and to later years: 2027-07-01 counts for all of 2027. Ignored while the amount is empty.",
-          "supplier_id": "Optional. Choose your energy supplier to be asked to confirm its tariff components. Leave empty to switch this off; nothing changes then.",
-          "contract_id": "Optional. The contract type that belongs to the supplier above. Both must be chosen together.",
-          "registry_remote_update": "Off by default. When on, the integration fetches the public supplier registry once a day from raw.githubusercontent.com (no account, no key). A valid update is only cached and reported as a repair notice; nothing is applied until you confirm the supplier terms. Off means no network request.",
-          "own_price_source_enabled": "On by default. Prices are fetched from the sources below instead of requiring a Frank entry. Turn it off only to fall back on a Frank entry.",
-          "own_price_source_order": "The sources to try, in order. Each source may be chosen once. Default: Nord Pool, then Energy-Charts.",
-          "entsoe_token": "Optional. Only needed for ENTSO-E: you must request a free ENTSO-E API token yourself; this integration does not request one for you. The token is stored in your options and never logged.",
-          "price_retention_days": "How many days of price history to keep. 0 keeps everything. Default 400."
+          "registry_remote_update": "Off by default. When on, the integration fetches the public supplier registry once a day from raw.githubusercontent.com (no account, no key). A valid update is only cached and reported as a repair notice; nothing is applied until you confirm the supplier terms. Off means no network request."
         }
       },
       "advanced": {

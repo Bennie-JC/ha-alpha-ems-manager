@@ -197,8 +197,6 @@ from .const import (
     DEFAULT_EV_POWER_MIN_W,
     DEFAULT_EV_REQUIRED_ENERGY_KWH,
     DEFAULT_EXPORT_FLOOR_EUR_KWH,
-    DEFAULT_EXPORT_TAX_REFUND_EUR_KWH,
-    DEFAULT_FEED_IN_FEE_EUR_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_POWER_SIGN,
@@ -1093,11 +1091,12 @@ def _economics_schema(
                 CONF_ENERGY_TAX_EUR_KWH,
                 description={"suggested_value": current(CONF_ENERGY_TAX_EUR_KWH, None)},
             ): _TARIFF_PRICE_SELECTOR,
-            vol.Required(
+            # Empty means automatic: no stored key, the default applies.
+            vol.Optional(
                 CONF_EXPORT_TAX_REFUND_EUR_KWH,
-                default=current(
-                    CONF_EXPORT_TAX_REFUND_EUR_KWH, DEFAULT_EXPORT_TAX_REFUND_EUR_KWH
-                ),
+                description={
+                    "suggested_value": current(CONF_EXPORT_TAX_REFUND_EUR_KWH, None)
+                },
             ): _TARIFF_PRICE_SELECTOR,
             # No default: a number box cannot hold an empty default. A cleared
             # field vanishes from user_input; async_step_economics stores "".
@@ -1109,9 +1108,11 @@ def _economics_schema(
                     )
                 },
             ): _TARIFF_PRICE_SELECTOR,
-            vol.Required(
+            vol.Optional(
                 CONF_FEED_IN_FEE_EUR_KWH,
-                default=current(CONF_FEED_IN_FEE_EUR_KWH, DEFAULT_FEED_IN_FEE_EUR_KWH),
+                description={
+                    "suggested_value": current(CONF_FEED_IN_FEE_EUR_KWH, None)
+                },
             ): _TARIFF_PRICE_SELECTOR,
             vol.Optional(
                 CONF_ENERGY_TAX_TABLE,
@@ -1427,6 +1428,11 @@ def _validate_tariff(user_input: dict[str, Any]) -> dict[str, str]:
     order_errors = _validate_price_source_order(user_input)
     if order_errors:
         return order_errors
+    return _validate_statutory(user_input)
+
+
+def _validate_statutory(user_input: dict[str, Any]) -> dict[str, str]:
+    """Return form errors for the statutory fields of the advanced supplier page."""
     reduction_errors = _validate_tax_reduction(user_input)
     if reduction_errors:
         return reduction_errors
@@ -1932,6 +1938,16 @@ _BOILER_KEYS_IN_EV_SCHEMA: tuple[str, ...] = (
 #: Fields of the supplier and prices page; the rest of the economic schema stays
 #: on the economics page.
 _SUPPLIER_PAGE_KEYS: tuple[str, ...] = (
+    CONF_SUPPLIER_ID,
+    CONF_CONTRACT_ID,
+    CONF_OWN_PRICE_SOURCE_ENABLED,
+    CONF_OWN_PRICE_SOURCE_ORDER,
+    CONF_ENTSOE_TOKEN,
+    CONF_PRICE_RETENTION_DAYS,
+)
+#: Statutory values and fees of the advanced supplier page, in form order. Empty
+#: means automatic.
+_SUPPLIER_ADVANCED_KEYS: tuple[str, ...] = (
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_EXPORT_FLOOR_EUR_KWH,
@@ -1939,13 +1955,7 @@ _SUPPLIER_PAGE_KEYS: tuple[str, ...] = (
     CONF_ENERGY_TAX_TABLE,
     CONF_TAX_REDUCTION_EUR_YEAR,
     CONF_TAX_REDUCTION_FROM,
-    CONF_SUPPLIER_ID,
-    CONF_CONTRACT_ID,
     CONF_REGISTRY_REMOTE_UPDATE,
-    CONF_OWN_PRICE_SOURCE_ENABLED,
-    CONF_OWN_PRICE_SOURCE_ORDER,
-    CONF_ENTSOE_TOKEN,
-    CONF_PRICE_RETENTION_DAYS,
 )
 
 
@@ -2535,7 +2545,7 @@ OPTIONS_CATEGORIES: tuple[tuple[str, str | None, tuple[str, ...]], ...] = (
     ("ev", "ev", ("ev", "ev_vehicle")),
     ("heating", "heating", ("heating",)),
     ("outage", "outage", ("outage", "outage_priorities", "emergency")),
-    ("supplier", None, ("supplier", "economics")),
+    ("supplier", None, ("supplier", "supplier_advanced", "economics")),
     ("preferences", None, ("preferences",)),
     ("advanced", None, ("control", "energy", "advanced")),
 )
@@ -3230,7 +3240,9 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             return entry.options.get(key, entry.data.get(key, default))
 
         schema = _page_schema(
-            _economics_schema(current), _SUPPLIER_PAGE_KEYS, exclude=True
+            _economics_schema(current),
+            (*_SUPPLIER_PAGE_KEYS, *_SUPPLIER_ADVANCED_KEYS),
+            exclude=True,
         )
         if user_input is not None:
             data = {**entry.options, **user_input}
@@ -3257,7 +3269,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         schema = _page_schema(_economics_schema(current, registry), _SUPPLIER_PAGE_KEYS)
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = _validate_tariff(user_input) or _validate_supplier(
+            errors = _validate_price_source_order(user_input) or _validate_supplier(
                 registry, user_input, today
             )
             if not errors:
@@ -3268,11 +3280,6 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         data.pop(key, None)
                 if CONF_SUPPLIER_ID not in data:
                     data.pop(CONF_USER_TERMS, None)
-                if CONF_ENERGY_TAX_EUR_KWH not in user_input:
-                    # Cleared field: statutory rate, no stored override.
-                    data.pop(CONF_ENERGY_TAX_EUR_KWH, None)
-                if CONF_EXPORT_FLOOR_EUR_KWH not in user_input:
-                    data[CONF_EXPORT_FLOOR_EUR_KWH] = DEFAULT_EXPORT_FLOOR_EUR_KWH
                 if CONF_ENTSOE_TOKEN not in user_input:
                     # Cleared field: no token.
                     data.pop(CONF_ENTSOE_TOKEN, None)
@@ -3284,12 +3291,6 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 data[CONF_PRICE_RETENTION_DAYS] = int(
                     user_input[CONF_PRICE_RETENTION_DAYS]
                 )
-                # Not a form field: keep a stored override, never wipe it.
-                data[CONF_TARIFF_RULES_FROM] = str(
-                    data.get(CONF_TARIFF_RULES_FROM) or ""
-                ).strip()
-                for key in (CONF_TAX_REDUCTION_EUR_YEAR, CONF_TAX_REDUCTION_FROM):
-                    data[key] = str(data.get(key) or "").strip()
                 if CONF_SUPPLIER_ID in data:
                     self._pending_options = data
                     return await self.async_step_supplier_terms()
@@ -3297,6 +3298,46 @@ class AlphaEmsOptionsFlow(OptionsFlow):
 
         return self.async_show_form(
             step_id="supplier",
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
+            errors=errors,
+        )
+
+    async def async_step_supplier_advanced(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the statutory values and fees; empty means automatic."""
+        entry = self.config_entry
+
+        def current(key: str, default: Any = None) -> Any:
+            return entry.options.get(key, entry.data.get(key, default))
+
+        today = dt_util.now().date()
+        schema = _page_schema(_economics_schema(current), _SUPPLIER_ADVANCED_KEYS)
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = _validate_statutory(user_input)
+            if not errors:
+                data = {**entry.options, **user_input}
+                for key in (
+                    CONF_ENERGY_TAX_EUR_KWH,
+                    CONF_EXPORT_TAX_REFUND_EUR_KWH,
+                    CONF_FEED_IN_FEE_EUR_KWH,
+                ):
+                    if key not in user_input:
+                        # Cleared field: automatic value, no stored override.
+                        data.pop(key, None)
+                if CONF_EXPORT_FLOOR_EUR_KWH not in user_input:
+                    data[CONF_EXPORT_FLOOR_EUR_KWH] = DEFAULT_EXPORT_FLOOR_EUR_KWH
+                # Not a form field: keep a stored override, never wipe it.
+                data[CONF_TARIFF_RULES_FROM] = str(
+                    data.get(CONF_TARIFF_RULES_FROM) or ""
+                ).strip()
+                for key in (CONF_TAX_REDUCTION_EUR_YEAR, CONF_TAX_REDUCTION_FROM):
+                    data[key] = str(data.get(key) or "").strip()
+                return self.async_create_entry(title="", data=data)
+
+        return self.async_show_form(
+            step_id="supplier_advanced",
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
             errors=errors,
             description_placeholders=_tariff_rules_placeholders(

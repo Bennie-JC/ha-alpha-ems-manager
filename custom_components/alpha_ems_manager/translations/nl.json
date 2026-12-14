@@ -134,6 +134,7 @@
           "advanced": "Geavanceerd: geleerde waarden en overrides",
           "heating": "Verwarming, koeling en warm water",
           "supplier": "Leverancier en prijzen",
+          "supplier_advanced": "Wettelijke waarden (alleen overschrijven)",
           "preferences": "Voorkeuren"
         }
       },
@@ -536,7 +537,27 @@
       },
       "supplier": {
         "title": "Leverancier en prijzen",
-        "description": "Je leverancier en contract, tariefgegevens en prijsbronnen.\n\nWettelijke tariefregels: de regels van 2027 gelden vanaf {rules_from} (bron: {rules_source}). Niet bevestigd: {rules_unconfirmed}. De regeldatum wordt automatisch gekozen; je vult hem niet in.",
+        "description": "Je leverancier en contract en de prijsbronnen. Wettelijke waarden en vergoedingen staan op de pagina Wettelijke waarden - alleen overschrijven.",
+        "data": {
+          "supplier_id": "Leverancier (optioneel)",
+          "contract_id": "Contract (optioneel)",
+          "own_price_source_enabled": "Eigen prijsbron gebruiken",
+          "own_price_source_order": "Volgorde van prijsbronnen",
+          "entsoe_token": "ENTSO-E-token (optioneel)",
+          "price_retention_days": "Prijsgeschiedenis bewaren (dagen)"
+        },
+        "data_description": {
+          "supplier_id": "Optioneel. Kies je energieleverancier om de tariefonderdelen te bevestigen. Leeg laten zet dit uit; er verandert dan niets.",
+          "contract_id": "Optioneel. Het contracttype bij de leverancier hierboven. Kies beide samen.",
+          "own_price_source_enabled": "Standaard aan. Prijzen worden opgehaald bij de bronnen hieronder in plaats van een Frank-koppeling te vereisen. Zet het alleen uit om terug te vallen op een Frank-koppeling.",
+          "own_price_source_order": "De bronnen die geprobeerd worden, in volgorde. Elke bron mag één keer gekozen worden. Standaard: Nord Pool, daarna Energy-Charts.",
+          "entsoe_token": "Optioneel. Alleen nodig voor ENTSO-E: je moet zelf een gratis ENTSO-E API-token aanvragen; deze integratie vraagt er geen voor je aan. Het token wordt in je opties bewaard en nooit gelogd.",
+          "price_retention_days": "Hoeveel dagen prijsgeschiedenis bewaard blijven. 0 bewaart alles. Standaard 400."
+        }
+      },
+      "supplier_advanced": {
+        "title": "Wettelijke waarden - alleen overschrijven",
+        "description": "Wettelijke waarden en vergoedingen. Laat een veld leeg voor de automatische waarde; vul er alleen een in om die te overschrijven.\n\nAutomatische regels: de regels van 2027 gelden vanaf {rules_from} (bron: {rules_source}). Niet bevestigd: {rules_unconfirmed}. De regeldatum wordt automatisch gekozen; je vult hem niet in.",
         "data": {
           "energy_tax_eur_kwh": "Energiebelasting (EUR/kWh)",
           "export_tax_refund_eur_kwh": "Teruggave belasting op teruglevering (EUR/kWh)",
@@ -545,29 +566,17 @@
           "energy_tax_table": "Energiebelasting-tabel (met datums, JSON)",
           "tax_reduction_eur_year": "Heffingskorting (EUR per jaar)",
           "tax_reduction_from": "Heffingskorting geldig vanaf (datum)",
-          "supplier_id": "Leverancier (optioneel)",
-          "contract_id": "Contract (optioneel)",
-          "registry_remote_update": "Leveranciersregister bijwerken via GitHub (optioneel)",
-          "own_price_source_enabled": "Eigen prijsbron gebruiken",
-          "own_price_source_order": "Volgorde van prijsbronnen",
-          "entsoe_token": "ENTSO-E-token (optioneel)",
-          "price_retention_days": "Prijsgeschiedenis bewaren (dagen)"
+          "registry_remote_update": "Leveranciersregister bijwerken via GitHub (optioneel)"
         },
         "data_description": {
           "energy_tax_eur_kwh": "Optioneel. Energiebelasting per kWh, excl. btw. Laat leeg voor het wettelijke tarief op de datum. Een waarde boven 0 overschrijft dat; 0 is gelijk aan leeg.",
-          "export_tax_refund_eur_kwh": "Vast bedrag teruggave per teruggeleverde kWh, vanaf de regeldatum die in de paginabeschrijving staat. Standaard nul.",
+          "export_tax_refund_eur_kwh": "Optioneel. Vast bedrag terug per teruggeleverde kWh, geldig vanaf de regeldatum uit de paginabeschrijving. Laat leeg voor de automatische waarde (geen).",
           "export_floor_eur_kwh": "Optioneel. De laagste terugleverprijs die je verwacht te ontvangen, na de terugleverkosten. Leeg laten voor geen ondergrens. Geldt vanaf de regeldatum die in de paginabeschrijving staat.",
-          "feed_in_fee_eur_kwh": "Vergoeding aan de leverancier per teruggeleverde kWh. Standaard nul. Geldt vanaf de regeldatum die in de paginabeschrijving staat.",
+          "feed_in_fee_eur_kwh": "Optioneel. Een handmatige extra vergoeding per teruggeleverde kWh, bovenop de terugleverkosten uit het leveranciersprofiel. Laat leeg voor geen extra vergoeding (automatisch). Geldt vanaf de regeldatum uit de paginabeschrijving.",
           "energy_tax_table": "Optioneel. Je eigen aanname, geen officieel cijfer: een JSON-lijst met rijen [geldig vanaf datum, EUR/kWh excl. btw] in oplopende datumvolgorde, bijvoorbeeld [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (verzonnen waarden). Elk kwartier gebruikt de rij die op zijn lokale datum geldt; vóór de eerste rij geldt de vaste energiebelasting hierboven. Laat leeg voor geen tabel.",
           "tax_reduction_eur_year": "Optioneel. Je eigen heffingskorting in euro per jaar, die de contractvergelijking gebruikt in plaats van de ingebouwde waarde. Laat leeg om de ingebouwde waarde te gebruiken.",
           "tax_reduction_from": "Datum (JJJJ-MM-DD) vanaf wanneer je heffingskorting geldt. Geldt voor het hele kalenderjaar van deze datum en latere jaren: 2027-07-01 telt voor heel 2027. Genegeerd zolang het bedrag leeg is.",
-          "supplier_id": "Optioneel. Kies je energieleverancier om de tariefonderdelen te bevestigen. Leeg laten zet dit uit; er verandert dan niets.",
-          "contract_id": "Optioneel. Het contracttype bij de leverancier hierboven. Kies beide samen.",
-          "registry_remote_update": "Standaard uit. Indien aan haalt de integratie één keer per dag het openbare leveranciersregister op bij raw.githubusercontent.com (geen account, geen sleutel). Een geldige update wordt alleen bewaard en gemeld als reparatiemelding; er wordt niets toegepast tot je de leveranciersvoorwaarden bevestigt. Uit betekent geen netwerkverzoek.",
-          "own_price_source_enabled": "Standaard aan. Prijzen worden opgehaald bij de bronnen hieronder in plaats van een Frank-koppeling te vereisen. Zet het alleen uit om terug te vallen op een Frank-koppeling.",
-          "own_price_source_order": "De bronnen die geprobeerd worden, in volgorde. Elke bron mag één keer gekozen worden. Standaard: Nord Pool, daarna Energy-Charts.",
-          "entsoe_token": "Optioneel. Alleen nodig voor ENTSO-E: je moet zelf een gratis ENTSO-E API-token aanvragen; deze integratie vraagt er geen voor je aan. Het token wordt in je opties bewaard en nooit gelogd.",
-          "price_retention_days": "Hoeveel dagen prijsgeschiedenis bewaard blijven. 0 bewaart alles. Standaard 400."
+          "registry_remote_update": "Standaard uit. Indien aan haalt de integratie één keer per dag het openbare leveranciersregister op bij raw.githubusercontent.com (geen account, geen sleutel). Een geldige update wordt alleen bewaard en gemeld als reparatiemelding; er wordt niets toegepast tot je de leveranciersvoorwaarden bevestigt. Uit betekent geen netwerkverzoek."
         }
       },
       "advanced": {
