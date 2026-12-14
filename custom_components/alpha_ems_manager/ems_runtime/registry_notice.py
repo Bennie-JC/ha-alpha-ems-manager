@@ -85,6 +85,8 @@ async def async_prime_registry(
     logged, raises the invalid-registry notice and changes nothing. No network
     call happens here. A corrupt bundled file is logged and leaves the cache
     empty, so ``resolve_supplier`` returns ``None`` instead of setup failing.
+    A hass without a config directory or storage (a bare test double) skips the
+    override or the cache and keeps the bundled file; it never raises.
     """
     global _BUNDLED, _STATE
     if _BUNDLED is not None:
@@ -92,7 +94,12 @@ async def async_prime_registry(
         if entry_id is not None and entry_id not in _CACHE_CHECKED:
             await _adopt_cache(hass, entry_id)
         return
-    override = Path(hass.config.path(OVERRIDE_DIR, OVERRIDE_FILE))
+    config_path = getattr(getattr(hass, "config", None), "path", None)
+    if callable(config_path):
+        override: Path | None = Path(config_path(OVERRIDE_DIR, OVERRIDE_FILE))
+    else:  # no config directory (a bare test double): the bundled file only
+        override = None
+        _log_no_store_once()
     _CACHE_CHECKED.clear()
     try:
         _BUNDLED, _STATE = await hass.async_add_executor_job(load_effective, override)
@@ -128,6 +135,17 @@ def _evaluate_cache(
     return load_cached(record, load_bundled(), today)
 
 
+_NO_STORE_LOGGED = False
+
+
+def _log_no_store_once() -> None:
+    """Debug note, once per process, that the registry cache read was skipped."""
+    global _NO_STORE_LOGGED
+    if not _NO_STORE_LOGGED:
+        _NO_STORE_LOGGED = True
+        _LOGGER.debug("No config directory or storage on hass: bundled registry kept")
+
+
 async def _adopt_cache(hass: HomeAssistant, entry_id: str) -> None:
     """Use the entry's cached catalogue when it is valid and strictly newer."""
     global _BUNDLED, _STATE
@@ -135,7 +153,16 @@ async def _adopt_cache(hass: HomeAssistant, entry_id: str) -> None:
     if _BUNDLED is None or _STATE.source == "override":
         return  # nothing loaded, or a local override outranks any cache
     try:
-        record = await RegistryCache(hass, entry_id).async_load()
+        cache = RegistryCache(hass, entry_id)
+    except AttributeError:
+        # A hass without storage (no ``hass.data``, a bare test double) has no
+        # per-entry cache: keep the registry in force and do not mark the entry
+        # checked, so a later prime with real storage still reads its cache.
+        _CACHE_CHECKED.discard(entry_id)
+        _log_no_store_once()
+        return
+    try:
+        record = await cache.async_load()
         outcome = await hass.async_add_executor_job(
             _evaluate_cache, record, dt_util.now().date()
         )

@@ -485,6 +485,37 @@ async def test_corrupt_bundled_does_not_raise_and_resolves_none(
     assert "unreadable" in caplog.text
 
 
+def _hass_without_config() -> SimpleNamespace:
+    """No ``config`` and no ``data``: only the executor of a bare runner double."""
+
+    async def run_job(func, *args):
+        return func(*args)
+
+    return SimpleNamespace(async_add_executor_job=run_job)
+
+
+@pytest.mark.parametrize("with_config", [True, False])
+async def test_prime_without_storage_keeps_bundled_and_never_raises(
+    monkeypatch, tmp_path, caplog, with_config
+):
+    """A hass without ``data`` (no ``Store`` possible) uses the real
+    ``RegistryCache``: the prime skips the cache, keeps the bundled registry and
+    does not mark the entry checked, so a later real prime still reads it."""
+    _reset(monkeypatch)
+    monkeypatch.setattr(registry_notice, "_CACHE_CHECKED", set())
+    monkeypatch.setattr(registry_notice, "_NO_STORE_LOGGED", False)
+    hass = _ThreadHass(tmp_path / "absent.json") if with_config else None
+    hass = hass or _hass_without_config()
+    assert not hasattr(hass, "data")
+    caplog.set_level("DEBUG", logger=registry_notice.__name__)
+    await registry_notice.async_prime_registry(hass, "e1")  # first prime
+    await registry_notice.async_prime_registry(hass, "e2")  # already primed
+    assert registry_notice.registry_state().source == "bundled"
+    assert registry_notice._registry().data_version == _bundled_version()
+    assert not registry_notice._CACHE_CHECKED
+    assert caplog.text.count("bundled registry kept") == 1
+
+
 # --- tariff_registry_invalid issue and diagnostics block -------------------------
 
 
