@@ -158,6 +158,7 @@ from .const import (
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
+    CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_POWER_ALT_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
@@ -997,6 +998,7 @@ class SourceConfig:
     grid_power_entity: str | None
     #: Optional cumulative export counter, read only by the beta.48 audit.
     grid_export_energy_entity: str | None
+    grid_import_energy_entity: str | None
     grid_power_sign: str
     frank_entry_id: str | None
     use_pv_forecast: bool
@@ -1141,6 +1143,7 @@ class SourceConfig:
             pv_power_entity=value(CONF_PV_POWER_ENTITY),
             grid_power_entity=value(CONF_GRID_POWER_ENTITY),
             grid_export_energy_entity=value(CONF_GRID_EXPORT_ENERGY_ENTITY),
+            grid_import_energy_entity=value(CONF_GRID_IMPORT_ENERGY_ENTITY),
             grid_power_sign=value(CONF_GRID_POWER_SIGN, DEFAULT_GRID_POWER_SIGN),
             frank_entry_id=value(CONF_FRANK_ENTRY_ID),
             use_pv_forecast=bool(value(CONF_USE_PV_FORECAST, False)),

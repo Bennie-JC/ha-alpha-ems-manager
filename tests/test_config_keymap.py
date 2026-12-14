@@ -41,3 +41,12 @@ def test_mapping_keeps_all_values_and_is_idempotent() -> None:
     assert first == {"new": 1, "x": 3}
     second, dropped = migration.apply_mapping(first, table)
     assert second == first and dropped == []
+
+
+def test_grid_import_energy_entity_is_a_unchanged_key_after_export() -> None:
+    assert const.CONF_GRID_IMPORT_ENERGY_ENTITY == "grid_import_energy_entity"
+    assert "grid_import_energy_entity" in UNCHANGED_KEYS
+    keys = list(UNCHANGED_KEYS)
+    at = keys.index("grid_import_energy_entity")
+    assert keys[at - 1] == "grid_export_energy_entity"
+    assert keys[at + 1] == "grid_power_alt_entity"

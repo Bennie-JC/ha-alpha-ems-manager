@@ -833,6 +833,7 @@ CONF_GRID_POWER_SIGN: Final = "grid_power_sign"
 #: **Read-only audit truth.** It never reaches the planner, the economics, Stage B,
 #: safety or ownership: it exists to reconcile what was accounted against what
 #: physically crossed the meter, and nothing else.
+CONF_GRID_IMPORT_ENERGY_ENTITY: Final = "grid_import_energy_entity"
 CONF_GRID_EXPORT_ENERGY_ENTITY: Final = "grid_export_energy_entity"
 
 CONF_FRANK_ENTRY_ID: Final = "frank_entry_id"

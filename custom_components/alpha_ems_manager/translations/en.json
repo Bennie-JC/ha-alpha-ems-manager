@@ -145,6 +145,7 @@
           "daily_house_load_entity": "Daily house load (validation, optional)",
           "grid_power_entity": "Grid power",
           "grid_power_sign": "Grid power sign convention",
+          "grid_import_energy_entity": "Cumulative grid import counter (optional)",
           "grid_export_energy_entity": "Cumulative grid export counter (optional)",
           "frank_entry_id": "Frank Quarter Prices instance"
         },
@@ -153,6 +154,7 @@
           "daily_house_load_entity": "Optional cumulative daily total in kWh, used only as an end-of-day cross-check.",
           "grid_power_entity": "Instantaneous grid exchange in W or kW.",
           "grid_power_sign": "Most Dutch meters report a positive value while importing.",
+          "grid_import_energy_entity": "A total imported energy counter from the meter itself, in kWh. Optional and read-only; it is used only for the annual netting position. It never influences planning, trading or control.",
           "grid_export_energy_entity": "A total exported energy counter from the meter itself, in kWh. Optional, and used only to audit reported export against what physically crossed the meter. It never influences planning, trading or control.",
           "frank_entry_id": "Optional. Frank Quarter Prices is only a fallback price source; leave this empty to use the built-in price engine alone."
         }
