@@ -203,5 +203,35 @@
   "attributes": {},
   "entity_id": "sensor.alpha_ems_import_price",
   "state": "unavailable"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_emergency_reserve_energy",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_emergency_reserve",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_emergency_reserve_reason",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_net_return_after_wear",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_savings_versus_no_battery",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_savings_versus_self_consumption",
+  "state": "1.5"
  }
 ]

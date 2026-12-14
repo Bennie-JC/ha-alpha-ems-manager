@@ -43,6 +43,7 @@ from custom_components.alpha_ems_manager.ems_runner import (
     lp_campaign_id,
     lp_target,
 )
+from custom_components.alpha_ems_manager.net_return import NetReturnAccumulator
 from custom_components.alpha_ems_manager.sensor import SENSORS
 
 #: The retired option value, spelled out for these tests.
@@ -855,8 +856,15 @@ _TRADING = SimpleNamespace(
 
 
 def _feed(coordinator, minutes: int, price=(0.3, 0.1), skip: range = range(0)):
-    """Five-minute refreshes from five minutes before START."""
+    """Five-minute refreshes from five minutes before START.
+
+    Starts from a fresh accumulator: the coordinator's own setup refresh has
+    already fed the live one at the real clock, and the days between that
+    sample and START would count as incomplete, which (by design) makes the
+    trade result unknown.
+    """
     tz = dt_util.get_default_time_zone()
+    coordinator.ems_shadow.net_return = NetReturnAccumulator()
     for i in range(-1, minutes // 5 + 1):
         at = START + timedelta(minutes=5 * i)
         if i in skip:

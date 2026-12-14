@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import pathlib
+import re
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -179,7 +180,9 @@ def test_migration_module_is_not_wired_into_the_integration() -> None:
             )
             if "storage_migration" in text:
                 return True
-        return any(n in text for n in check)
+        # Whole identifiers only: the write modules have an unrelated
+        # ``VERIFY_TOLERANCE_C`` (a temperature in degrees).
+        return any(re.search(rf"\b{re.escape(n)}\b", text) for n in check)
 
     # #810: __init__.py runs the activation at startup.
     users = sorted(p.name for p in root.rglob("*.py") if _uses(p))

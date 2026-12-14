@@ -142,8 +142,14 @@ async def test_option_default_and_form(
     )
     await hass.async_block_till_done()
     assert setup_integration.options[CONF_HORIZON_EXTENDED_ENABLED] is True
+    # The flow records a changed value as user-set in ``value_origin``; that
+    # bookkeeping key is the only other change.
+    assert setup_integration.options["value_origin"] == {
+        **before.get("value_origin", {}),
+        CONF_HORIZON_EXTENDED_ENABLED: "user",
+    }
     for key, old in before.items():
-        if key != CONF_HORIZON_EXTENDED_ENABLED:
+        if key not in (CONF_HORIZON_EXTENDED_ENABLED, "value_origin"):
             assert setup_integration.options[key] == old
 
 

@@ -188,6 +188,9 @@ async def test_the_economic_entity_carries_exactly_thirteen_attributes(
         "basis",
         # Only while the fallback is active (the fixture's selector is).
         "fallback_reason",
+        # beta.65: every sensor that can be unknown carries the flat reason pair.
+        "unavailable_reason",
+        "unavailable_reason_text",
     }
     assert len(ECONOMIC_ATTRIBUTES) == 13
 
