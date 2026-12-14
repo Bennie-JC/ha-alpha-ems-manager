@@ -18,6 +18,12 @@ from custom_components.alpha_ems_manager.const import (
     CONF_GRID_POWER_ENTITY,
     CONF_PV_POWER_ENTITY,
 )
+from custom_components.alpha_ems_manager.ems.discovery.snapshot import (
+    AreaSnap,
+    DeviceSnap,
+    EntitySnap,
+    RegistrySnapshot,
+)
 from custom_components.alpha_ems_manager.ems.forecast.energy_prefs import (
     DeviceConsumption,
     EnergyFlowMapping,
@@ -216,3 +222,99 @@ async def test_device_power_entities_are_stored_from_stat_rate(
     stored = setup_integration.options[CONF_DEVICE_POWER_ENTITIES]
     assert stored == {"sensor.a_kwh": "sensor.a_w"}
     assert CONF_DEVICE_POWER_ENTITIES not in keys(form)
+
+
+SNAP = "custom_components.alpha_ems_manager.ems.discovery.reader.async_read_snapshot"
+
+
+def _three_devices() -> EnergyPrefsProposal:
+    return EnergyPrefsProposal(
+        devices=(
+            DeviceConsumption("sensor.a_kwh", name="Prefs A"),
+            DeviceConsumption("sensor.b_kwh"),
+            DeviceConsumption("sensor.c_kwh", name="Prefs C"),
+        )
+    )
+
+
+async def test_description_lists_real_names_and_areas_in_field_order(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    snapshot = RegistrySnapshot(
+        areas=(AreaSnap("kitchen", "Kitchen"), AreaSnap("garage", "Garage")),
+        devices=(
+            DeviceSnap("dev_a", name="Dishwasher", area_id="kitchen"),
+            DeviceSnap("dev_c", name="Heat pump", area_id="garage"),
+        ),
+        entities=(
+            EntitySnap("sensor.a_kwh", device_id="dev_a"),
+            EntitySnap("sensor.b_kwh", area_id="kitchen"),
+            EntitySnap("sensor.c_kwh", device_id="dev_c"),
+        ),
+    )
+    hass.states.async_set("sensor.b_kwh", "1", {"friendly_name": "Fridge"})
+    proposal = _three_devices()
+    with patch(SNAP, return_value=snapshot):
+        form = await open_energy(hass, setup_integration, proposal)
+    assert keys(form) == [
+        CONF_ENERGY_PREFILL_SOURCES,
+        "device_0",
+        "device_1",
+        "device_2",
+    ]
+    text = form["description_placeholders"]["devices"]
+    assert text.splitlines() == [
+        "1. Dishwasher (Kitchen)",
+        "2. Fridge (Kitchen)",
+        "3. Heat pump (Garage)",
+    ]
+    assert "device_" not in text
+    result = await save(hass, form, proposal, {"device_1": "airco"})
+    assert setup_integration.options[CONF_DEVICE_ROLES]["sensor.b_kwh"] == "airco"
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_empty_snapshot_falls_back_prefs_then_friendly_then_id(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.states.async_set("sensor.b_kwh", "1", {"friendly_name": "Fridge"})
+    with patch(SNAP, return_value=RegistrySnapshot()):
+        form = await open_energy(hass, setup_integration, _three_devices())
+    assert form["description_placeholders"]["devices"].splitlines() == [
+        "1. Prefs A",
+        "2. Fridge",
+        "3. Prefs C",
+    ]
+    hass.states.async_remove("sensor.b_kwh")
+    with patch(SNAP, return_value=RegistrySnapshot()):
+        form = await open_energy(hass, setup_integration, _three_devices())
+    assert form["description_placeholders"]["devices"].splitlines()[1] == (
+        "2. sensor.b_kwh"
+    )
+
+
+async def test_snapshot_failure_still_renders_the_form(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    with patch(SNAP, side_effect=RuntimeError("boom")):
+        form = await open_energy(hass, setup_integration, _three_devices())
+    assert form["type"] is FlowResultType.FORM
+    assert form["description_placeholders"]["devices"].splitlines()[0] == ("1. Prefs A")
+
+
+async def test_stored_roles_of_removed_devices_survive(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            CONF_DEVICE_ROLES: {"sensor.gone_kwh": "airco"},
+        },
+    )
+    proposal = _three_devices()
+    form = await open_energy(hass, setup_integration, proposal)
+    await save(hass, form, proposal, {"device_0": "airco"})
+    roles = setup_integration.options[CONF_DEVICE_ROLES]
+    assert roles["sensor.gone_kwh"] == "airco"
+    assert roles["sensor.a_kwh"] == "airco"

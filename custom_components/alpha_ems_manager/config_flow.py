@@ -3335,6 +3335,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         data[key] = flow.power
             return self.async_create_entry(title="", data=data)
 
+        snapshot = await self._energy_snapshot() if devices else None
         fields: dict[Any, Any] = {
             vol.Optional(
                 CONF_ENERGY_PREFILL_SOURCES,
@@ -3355,14 +3356,41 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 )
             )
         listing = "\n".join(
-            f"- device_{i}: {d.name or d.stat_consumption}"
-            for i, d in enumerate(devices)
+            self._energy_device_line(position, device, snapshot)
+            for position, device in enumerate(devices, start=1)
         )
         return self.async_show_form(
             step_id="energy",
             data_schema=vol.Schema(fields),
             description_placeholders={"devices": listing or "-"},
         )
+
+    async def _energy_snapshot(self) -> Any:
+        """Read the discovery snapshot; any failure counts as an empty one."""
+        from .ems.discovery.reader import async_read_snapshot
+        from .ems.discovery.snapshot import RegistrySnapshot
+
+        try:
+            return await async_read_snapshot(self.hass)
+        except Exception:  # the form must still render
+            return RegistrySnapshot()
+
+    def _energy_device_line(self, position: int, device: Any, snapshot: Any) -> str:
+        """Return ``<n>. <name> (<area>)``; the number is the list position."""
+        from .ems.discovery.display import resolve_display
+
+        stat_id = device.stat_consumption
+        state = self.hass.states.get(stat_id)
+        friendly = state.name if state is not None else None
+        info = resolve_display(
+            snapshot, stat_id, device.name, {stat_id: friendly} if friendly else None
+        )
+        name = info.name
+        if info.source == "fallback" and friendly and friendly.strip():
+            # The entity is not in the snapshot: use the state's friendly name.
+            name = friendly.strip()
+        area = f" ({info.area_name})" if info.area_name else ""
+        return f"{position}. {name}{area}"
 
     async def async_step_ev(
         self, user_input: dict[str, Any] | None = None
