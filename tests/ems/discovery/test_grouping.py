@@ -97,3 +97,35 @@ def test_all_device_fixture_has_no_pseudo_devices():
     view = grid_pv._View(_snapshot(ents, [DeviceSnap("d1")]))
     assert list(view.by_device) == ["d1"]
     assert view.pseudo_devices == {}
+
+
+def _fixture(entry):
+    def p(eid, name, dc="power"):
+        return EntitySnap(
+            entity_id=eid,
+            config_entry_id=entry,
+            domain="sensor",
+            device_class=dc,
+            unit="W",
+            original_name=name,
+        )
+
+    return _snapshot(
+        [
+            p("sensor.acme_grid", "Grid power"),
+            p("sensor.acme_solar", "Solar power"),
+            p("sensor.acme_inverter", "Inverter power"),
+        ]
+    )
+
+
+def test_pseudo_devices_do_not_change_classification_results():
+    with_entry, without = _fixture("e1"), _fixture(None)
+    v1, v2 = grid_pv._View(with_entry), grid_pv._View(without)
+    assert v1.pseudo_devices and not v2.pseudo_devices
+    assert grid_pv._grid(v1) == grid_pv._grid(v2)
+    assert grid_pv._pv(v1, set()) == grid_pv._pv(v2, set()) == ()
+    b1, b2 = battery_inverter._View(with_entry), battery_inverter._View(without)
+    assert battery_inverter._inverter_devices(b1) == (
+        battery_inverter._inverter_devices(b2)
+    )

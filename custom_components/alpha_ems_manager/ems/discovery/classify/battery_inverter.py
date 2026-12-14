@@ -16,7 +16,7 @@ import math
 from typing import Any
 
 from ..confidence import Confidence, Discovered, Source, discovered
-from ..grouping import add_pseudo_devices
+from ..grouping import add_pseudo_devices, is_pseudo_id
 from ..profile import BatteryInfo, InverterInfo
 from ..snapshot import DeviceSnap, EntitySnap, RegistrySnapshot
 from ..specs import ModelSpec, lookup_spec
@@ -153,6 +153,8 @@ def _is_soc(e: EntitySnap, view: _View) -> bool:
 def _inverter_devices(view: _View) -> set[str]:
     found = {d for d in view.devices if view.device_tokens(d) & _INVERTER}
     for d, ents in view.by_device.items():
+        if is_pseudo_id(d):
+            continue  # weak grouping is not consumed yet
         if any(_entity_tokens(e) & _INVERTER for e in ents):
             found.add(d)
     return found
