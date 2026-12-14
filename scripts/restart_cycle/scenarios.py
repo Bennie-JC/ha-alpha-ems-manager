@@ -5,16 +5,19 @@ from __future__ import annotations
 import argparse
 import shutil
 import time
+import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from scripts.dashboard_e2e import boot, seed
-from scripts.restart_cycle import dashboard_check, harness, versions
+from scripts.dashboard_e2e import boot, drive, lovelace, seed, token
+from scripts.restart_cycle import checks, dashboard_check, harness, versions
 from scripts.restart_cycle.result import RestartResult
 
-#: Seed variant of ``scripts.dashboard_e2e.seed`` (confirmed tariffs, no write target).
-SEED_SCENARIO = "confirmed"
+#: Seed variant of ``scripts.dashboard_e2e.seed``: confirmed tariffs and control on
+#: the simulated inverter, so the plan check can see the battery being steered.
+SEED_SCENARIO = seed.WRITE_SCENARIO
+LOG_FILE = "home-assistant.log"
 #: HA version the core-update scenario first boots on (``hacs.json`` minimum).
 CORE_UPDATE_FROM_HA_VERSION = "2025.1.0"
 PLAN_WAIT_S = 180
@@ -28,9 +31,119 @@ class Scenario:
     old_version: str | None = None
 
 
-def check_after_restart(result: RestartResult, state: str) -> None:
-    """Hook for the real post-restart checks; for now the entry must be loaded."""
+def _reserve(args: argparse.Namespace) -> str:
+    return getattr(args, "emergency_reserve", "off")
+
+
+def _delete(base_url: str, access: str, path: str) -> None:
+    request = urllib.request.Request(
+        base_url + path, method="DELETE", headers={"Authorization": f"Bearer {access}"}
+    )
+    urllib.request.urlopen(request, timeout=15).close()
+
+
+def _open_flow(session, path: str, body: dict) -> dict:
+    """Start a flow over the API, then abort it so it leaves nothing behind."""
+    answer = drive._post(session.base_url, session.access, path, body)
+    if answer.get("flow_id"):
+        _delete(session.base_url, session.access, f"{path}/{answer['flow_id']}")
+    return answer
+
+
+def _registry_entity_ids(ws) -> list[str]:
+    reply = ws.command({"type": "config/entity_registry/list"})
+    return [
+        row["entity_id"]
+        for row in reply.get("result") or []
+        if row.get("platform") == seed.DOMAIN
+    ]
+
+
+def _guarded(name: str, collect: Callable[[], checks.Check]) -> checks.Check:
+    """A collection error is a failed check, never a skipped one."""
+    try:
+        return collect()
+    except Exception as err:
+        return checks.Check(name, False, f"{type(err).__name__}: {err}")
+
+
+def post_restart_checks(
+    result: RestartResult, session, name: str, args: argparse.Namespace
+) -> None:
+    """Collect from the real core and record the six named checks."""
+    base, access = session.base_url, session.access
+    reserve = _reserve(args)
+    ws = lovelace.connect(base, access)  # an auth failure is a harness error
+
+    def plan() -> checks.Check:
+        drive.set_control_mode(base, access, drive.WRITE_CONTROL_MODE)
+        found = drive.drive(
+            base,
+            access,
+            seed.WRITE_SCENARIO,
+            timeout_s=checks.PLAN_CYCLE_BOUND * drive.NUDGE_INTERVAL_S,
+        )
+        # The first look is cycle 1; every nudge is one more plan cycle.
+        return checks.check_plan(
+            drive.states(base, access), found["nudges"] + 1, reserve
+        )
+
+    def entities() -> checks.Check:
+        return checks.check_entities(
+            drive.states(base, access), _registry_entity_ids(ws)
+        )
+
+    def flows() -> checks.Check:
+        entries = token.api_get(base, access, "/api/config/config_entries/entry")
+        entry = next(e for e in entries if e["domain"] == seed.DOMAIN)
+        options = _open_flow(
+            session,
+            "/api/config/config_entries/options/flow",
+            {"handler": entry["entry_id"]},
+        )
+        config = _open_flow(
+            session,
+            "/api/config/config_entries/flow",
+            {"handler": seed.DOMAIN, "show_advanced_options": False},
+        )
+        return checks.check_flows(options, config)
+
+    def log() -> checks.Check:
+        path = session.config / LOG_FILE
+        return checks.check_log(path.read_text(errors="replace"))
+
+    def repairs() -> checks.Check:
+        reply = ws.command({"type": "repairs/list_issues"})
+        issues = (reply.get("result") or {}).get("issues") or []
+        return checks.check_repairs(name, issues, seed.DOMAIN)
+
+    try:
+        for check_name, collect in (
+            ("plan_steering", plan),
+            ("entities_loaded", entities),
+            ("flows_render", flows),
+            (
+                "dashboard_exists",
+                lambda: checks.check_dashboard(boot.dashboards(session.config)),
+            ),
+            ("log_clean", log),
+            ("repairs_expected", repairs),
+        ):
+            result.checks.append(_guarded(check_name, collect))
+    finally:
+        ws.close()
+
+
+def check_after_restart(
+    result: RestartResult, session, name: str, args: argparse.Namespace, state: str
+) -> None:
+    """The entry must be loaded; then the six post-restart checks run."""
     result.add("integration_loaded", state == "loaded", f"entry state: {state}")
+    if state == "loaded":
+        post_restart_checks(result, session, name, args)
+        return
+    for check_name in checks.CHECK_NAMES:  # never skipped silently
+        result.add(check_name, False, f"not run: entry state {state}")
 
 
 def _restart(
@@ -38,6 +151,8 @@ def _restart(
     session,
     timeout: int,
     prefix: str,
+    name: str,
+    args: argparse.Namespace,
     between: Callable[[], None] | None = None,
 ) -> bool:
     """Stop the process fully, run ``between``, start again; False if not stopped."""
@@ -50,7 +165,7 @@ def _restart(
     session.start()
     state = session.wait_settled(timeout)
     result.add("restart_settled", state == "loaded", f"entry state: {state}")
-    check_after_restart(result, state)
+    check_after_restart(result, session, name, args, state)
     if state == "loaded":
         dashboard_check.check_dashboard(
             result, dashboard_check.fetch_states(session.base_url, session.access)
@@ -65,10 +180,12 @@ def _boot(result: RestartResult, session, timeout: int, name: str) -> None:
 
 
 def install(result: RestartResult, args: argparse.Namespace) -> None:
-    session = harness.prepare(args.workdir, args.ha_version, args.python, SEED_SCENARIO)
+    session = harness.prepare(
+        args.workdir, args.ha_version, args.python, SEED_SCENARIO, _reserve(args)
+    )
     try:
         _boot(result, session, args.timeout, "boot_settled")
-        _restart(result, session, args.timeout, "")
+        _restart(result, session, args.timeout, "", "install", args)
     finally:
         session.stop()
 
@@ -82,7 +199,7 @@ def _upgrade(version: str) -> Callable[[RestartResult, argparse.Namespace], None
             return
         result.add("old_version_available", True, f"extracted {version}")
         session = harness.prepare(
-            args.workdir, args.ha_version, args.python, SEED_SCENARIO
+            args.workdir, args.ha_version, args.python, SEED_SCENARIO, _reserve(args)
         )
         try:
             target = session.config / "custom_components" / seed.DOMAIN
@@ -94,6 +211,8 @@ def _upgrade(version: str) -> Callable[[RestartResult, argparse.Namespace], None
                 session,
                 args.timeout,
                 "old_",
+                f"upgrade-beta{version.rsplit('.', 1)[-1]}",
+                args,
                 between=lambda: seed.copy_integration(session.config),  # new code
             )
         finally:
@@ -111,7 +230,9 @@ def core_update(result: RestartResult, args: argparse.Namespace) -> None:
         result.add("core_versions_differ", False, f"both are {first}")
         return
     result.add("core_versions_differ", True, f"{first} -> {second}")
-    session = harness.prepare(args.workdir, first, args.python, SEED_SCENARIO)
+    session = harness.prepare(
+        args.workdir, first, args.python, SEED_SCENARIO, _reserve(args)
+    )
     try:
         _boot(result, session, args.timeout, "boot_settled")
         stopped = session.stop()
@@ -124,7 +245,7 @@ def core_update(result: RestartResult, args: argparse.Namespace) -> None:
         session.start()
         state = session.wait_settled(args.timeout)
         result.add("restart_settled", state == "loaded", f"entry state: {state}")
-        check_after_restart(result, state)
+        check_after_restart(result, session, "core-update", args, state)
     finally:
         session.stop()
 
@@ -135,7 +256,9 @@ def _marker(config: Path) -> list[Path]:
 
 def warm(result: RestartResult, args: argparse.Namespace) -> None:
     """Restart right after the first plan: the config dir keeps plan and marker."""
-    session = harness.prepare(args.workdir, args.ha_version, args.python, SEED_SCENARIO)
+    session = harness.prepare(
+        args.workdir, args.ha_version, args.python, SEED_SCENARIO, _reserve(args)
+    )
     try:
         _boot(result, session, args.timeout, "boot_settled")
         deadline = time.monotonic() + PLAN_WAIT_S
@@ -146,7 +269,7 @@ def warm(result: RestartResult, args: argparse.Namespace) -> None:
             bool(_marker(session.config)),
             f"restart marker files: {len(_marker(session.config))}",
         )
-        _restart(result, session, args.timeout, "")
+        _restart(result, session, args.timeout, "", "warm", args)
     finally:
         session.stop()
 

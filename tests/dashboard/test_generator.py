@@ -33,7 +33,7 @@ NO_EV = InstallationProfile(
 PV_ONLY = InstallationProfile(has_pv=True)
 
 #: Golden hash of the full profile; update on purpose when the layout changes.
-FULL_HASH = "32d656425d8ecd663dbcfecbed54e2109ed483f0a89617d538eb7a8d50a14ac6"
+FULL_HASH = "9c5c7bd81495760474f1e7ba860148ba17a104814a6560188a9023444d12e05d"
 
 
 class _Entry:
