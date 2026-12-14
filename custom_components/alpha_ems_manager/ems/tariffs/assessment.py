@@ -57,31 +57,6 @@ def _statutory_status(
     return reasons
 
 
-def _window_profile_reasons(
-    resolutions: Sequence[Resolution] | None,
-    window_dates: Sequence[date],
-    options: TariffOptions | None,
-    supplier_configured: bool,
-) -> set[str]:
-    """Per-quarter profile reasons: unconfirmed or missing, first date only."""
-    reasons: set[str] = set()
-    pairs = (
-        list(zip(window_dates, resolutions, strict=True))
-        if resolutions is not None and len(resolutions) == len(window_dates)
-        else []
-    )
-    confirm = [d for d, r in pairs if r.needs_confirmation]
-    if confirm:
-        reasons.add(f"profile_needs_confirmation:{min(confirm).isoformat()}")
-    missing = [d for d, r in pairs if supplier_configured and r.profile is None]
-    if supplier_configured and options is not None:
-        in_window = set(window_dates)
-        missing += [d for d in options.unresolved_profile_dates if d in in_window]
-    if missing:
-        reasons.add(f"no_profile_for_quarter:{min(missing).isoformat()}")
-    return reasons
-
-
 def assess_tariffs(
     options: TariffOptions | None,
     resolution: Resolution | None,
@@ -92,7 +67,6 @@ def assess_tariffs(
     supplier_configured: bool = False,
     starts: Sequence[datetime] | None = None,
     tz: tzinfo | None = None,
-    resolutions: Sequence[Resolution] | None = None,
 ) -> TariffAssessment:
     """Assess the tariffs of the window starting on ``local_date``.
 
@@ -105,12 +79,8 @@ def assess_tariffs(
     whole window counts as ``local_date``. The statutory check covers every
     distinct date of ``starts``.
 
-    ``resolutions`` (one per price step, from the profile timeline) makes every
-    quarter count: a quarter that needs confirmation gives
-    ``profile_needs_confirmation:<date>`` (the old-profile fallback of
-    ``terms.resolve`` included), a quarter without a profile while a supplier
-    is configured, or on a date of ``options.unresolved_profile_dates``, gives
-    ``no_profile_for_quarter:<date>``. One reason per kind, first date only.
+    Missing or unconfirmed profiles of single quarters are not assessed here:
+    they block only those quarters, through ``assess_tariffs_by_step``.
     """
     window_dates = (
         [(t.astimezone(tz) if tz else t).date() for t in starts]
@@ -129,9 +99,6 @@ def assess_tariffs(
     )
     if supplier_configured and profile is None:
         reasons.add("unconfirmed_supplier_profile")
-    reasons.update(
-        _window_profile_reasons(resolutions, window_dates, options, supplier_configured)
-    )
     if options is None:
         reasons.add("no_tariff_options")
     if import_prices and export_prices and len(import_prices) == len(export_prices):

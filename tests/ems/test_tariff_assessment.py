@@ -282,61 +282,38 @@ _WIN = _starts(date(2026, 12, 31), date(2027, 1, 1), date(2027, 1, 2))
 _TAXED = replace(OPTS, energy_tax_eur_kwh=0.12)
 
 
-def _window(resolutions, options=_TAXED, **kw):
-    return assess_tariffs(
-        options,
-        _OK,
-        date(2026, 12, 31),
-        starts=_WIN,
-        supplier_configured=True,
-        resolutions=resolutions,
-        **kw,
-    )
-
-
-def test_quarters_without_a_profile_block_with_the_first_date() -> None:
-    out = _window([_OK, _NONE, _NONE])
-    assert out.confirmed is False
-    assert out.reasons == ("no_profile_for_quarter:2027-01-01",)
-
-
-def test_unconfirmed_new_version_blocks_with_the_first_date() -> None:
-    out = _window([_OK, _NEEDS, _NEEDS])
-    assert out.confirmed is False
-    assert out.reasons == ("profile_needs_confirmation:2027-01-01",)
-
-
-def test_both_kinds_give_one_reason_each() -> None:
-    out = _window([_OK, _NEEDS, _NONE])
-    assert out.reasons == (
-        "no_profile_for_quarter:2027-01-02",
-        "profile_needs_confirmation:2027-01-01",
-    )
-
-
-def test_unresolved_profile_dates_give_no_profile_for_quarter() -> None:
+def test_window_assessment_ignores_per_quarter_profile_problems() -> None:
+    # Missing / unconfirmed profiles of single quarters never set a window-wide
+    # reason: the by-step path blocks exactly those quarters (below).
     opts = replace(_TAXED, unresolved_profile_dates=(date(2027, 1, 2),))
-    out = _window([_OK, _OK, _OK], options=opts)
-    assert out.reasons == ("no_profile_for_quarter:2027-01-02",)
+    out = assess_tariffs(
+        opts, _OK, date(2026, 12, 31), starts=_WIN, supplier_configured=True
+    )
+    assert out.confirmed
+    assert out.reasons == ()
 
 
-def test_unresolved_dates_outside_the_window_are_ignored() -> None:
-    opts = replace(_TAXED, unresolved_profile_dates=(date(2030, 1, 1),))
-    assert _window([_OK, _OK, _OK], options=opts).confirmed
+def test_profile_ending_mid_window_blocks_only_the_later_quarters() -> None:
+    out = assess_tariffs_by_step(
+        _TAXED, [_OK, _NONE, _NONE], _WIN, AMS, supplier_configured=True
+    )
+    assert out.blocked == (False, True, True)
+    assert out.global_reasons == ()
+    assert not out.confirmed
 
 
-def test_confirmed_window_stays_confirmed() -> None:
-    assert _window([_OK, _OK, _OK]).reasons == ()
+def test_unconfirmed_profile_quarters_block_only_those_quarters() -> None:
+    out = assess_tariffs_by_step(
+        _TAXED, [_OK, _NEEDS, _NEEDS], _WIN, AMS, supplier_configured=True
+    )
+    assert out.blocked == (False, True, True)
+    assert out.global_reasons == ()
+    assert out.reasons == ("profile_needs_confirmation",)
 
 
 def test_missing_profiles_without_supplier_are_not_a_reason() -> None:
-    out = assess_tariffs(
-        _TAXED,
-        None,
-        date(2026, 12, 31),
-        starts=_WIN,
-        supplier_configured=False,
-        resolutions=[_NONE] * 3,
+    out = assess_tariffs_by_step(
+        _TAXED, [_NONE] * 3, _WIN, AMS, supplier_configured=False
     )
     assert out.reasons == ()
 
