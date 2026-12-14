@@ -329,3 +329,15 @@ async def test_wizard_and_options_economics_store_the_same_keys(
     )
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert {k: result["data"][k] for k in classic} == classic
+
+
+async def test_supplier_step_dropdown_shows_labels_and_keeps_values(hass) -> None:
+    result = await _to_supplier(hass, "grid")
+    schema = result["data_schema"].schema
+    selector_cfg = next(
+        v for k, v in schema.items() if str(k) == "supplier_choice"
+    ).config
+    assert selector_cfg["options"] == [
+        {"value": "acme/dynamic", "label": "Acme - Dynamic"},
+        {"value": "acme/fixed", "label": "Acme - Fixed"},
+    ]
