@@ -36,6 +36,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_EMERGENCY_HAS_BACKUP,
     CONF_EMERGENCY_RESERVE_ENABLED,
     CONF_EV_CHARGER_ENTITY,
+    CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
     CONF_HAS_PV,
     CONF_PV_POWER_ENTITY,
@@ -54,6 +55,7 @@ from custom_components.alpha_ems_manager.setup_profile import (
     ProfileItem,
     set_profile_provider,
 )
+from tests.conftest import GRID_POWER
 from tests.ems.discovery.scenarios import ALL_SCENARIOS, Scenario
 from tests.ems.discovery.scenarios.builders import (
     Builder,
@@ -150,7 +152,9 @@ def wizard_profile(snapshot: RegistrySnapshot) -> InstallationProfile:
         items.append(ProfileItem("ev", "present", True, 0.95, "scenario"))
     if found.boilers or found.climate:
         items.append(ProfileItem("heating", "boiler_present", True, 0.95, "scenario"))
-    return InstallationProfile(tuple(items))
+    return InstallationProfile(
+        tuple(items), sources=((CONF_GRID_POWER_ENTITY, GRID_POWER),)
+    )
 
 
 def build_installation(
