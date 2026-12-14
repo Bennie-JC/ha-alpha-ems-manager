@@ -233,3 +233,97 @@ def test_infeasible_ev_target_falls_back_without_exception() -> None:
     # Documented fallback: the target is capped at what is reachable.
     assert ev.target_kwh == pytest.approx(ev.reachable_kwh)
     assert delivered >= ev.reachable_kwh - TOL
+
+
+PHASE_LIMIT_KW = 3.68  # 16 A x 230 V
+BASE_KW = 0.15 / DT
+
+
+def _phase_sum_kw(plan, problem, phase: int) -> np.ndarray:
+    """Load power on one phase plus its base load, per step (test-side recompute)."""
+    on = problem.load_phases or {}
+    total = np.zeros(N)
+    for name, kw in plan.loads.items():
+        phases = on.get(name)
+        if phases is None:
+            total += np.asarray(kw)
+        elif phase in phases:
+            total += np.asarray(kw) / len(set(phases))
+    if problem.phase_base_kw is None:
+        return total + BASE_KW
+    return total + np.asarray(problem.phase_base_kw[phase])
+
+
+def test_phase_sum_never_exceeds_the_limit_single_phase_ev() -> None:
+    problem = _problem(
+        [_ev(power_max_kw=11.0)],
+        phase_limit_kw=(PHASE_LIMIT_KW,) * 3,
+        load_phases={"ev": (0,)},
+    )
+    plan = solve_plan(problem)
+    assert plan.status == "Optimal"
+    ev = np.asarray(plan.loads["ev"])
+    assert ev.max() > 1.0  # it does charge
+    for p in range(3):
+        assert (_phase_sum_kw(plan, problem, p) <= PHASE_LIMIT_KW + TOL).all()
+    assert ev.max() <= PHASE_LIMIT_KW - BASE_KW + TOL
+
+
+def test_phase_sum_holds_for_shared_phase_and_distinct_base_loads() -> None:
+    base = (
+        (0.4,) * N,
+        (1.5,) * N,
+        (0.1,) * N,
+    )
+    problem = _problem(
+        [_ev(power_max_kw=11.0), _boiler()],
+        phase_limit_kw=(PHASE_LIMIT_KW,) * 3,
+        phase_base_kw=base,
+        load_phases={"ev": (0, 1, 2), "boiler": (1,)},
+    )
+    plan = solve_plan(problem)
+    assert plan.status == "Optimal"
+    for p in range(3):
+        assert (_phase_sum_kw(plan, problem, p) <= PHASE_LIMIT_KW + TOL).all()
+    # The EV splits over three phases: phase 1 (base 1.5 kW, boiler) binds first.
+    assert max(plan.loads["ev"]) * 3 > PHASE_LIMIT_KW
+
+
+def test_unknown_phases_charge_the_whole_load_to_every_phase() -> None:
+    problem = _problem([_ev(power_max_kw=11.0)], phase_limit_kw=(PHASE_LIMIT_KW,))
+    plan = solve_plan(problem)
+    assert max(plan.loads["ev"]) <= PHASE_LIMIT_KW - BASE_KW + TOL
+
+
+def test_base_load_above_the_limit_leaves_no_room_but_stays_feasible() -> None:
+    problem = _problem(
+        [_boiler()],
+        phase_limit_kw=(0.1,),
+        load_phases={"boiler": (0,)},
+    )
+    plan = solve_plan(problem)
+    assert plan.status == "Optimal"
+    assert max(plan.loads["boiler"]) <= TOL
+
+
+def test_phase_rows_cost_nothing_when_the_limit_does_not_bind() -> None:
+    loose = _problem([_ev()], phase_limit_kw=(100.0,), load_phases={"ev": (0,)})
+    free = _problem([_ev()])
+    assert solve_plan(loose).objective_eur == pytest.approx(
+        solve_plan(free).objective_eur, abs=1e-7
+    )
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"phase_limit_kw": ()},
+        {"phase_limit_kw": (-1.0,)},
+        {"phase_limit_kw": (3.0,), "phase_base_kw": ((0.0,) * N, (0.0,) * N)},
+        {"phase_limit_kw": (3.0,), "load_phases": {"nope": (0,)}},
+        {"phase_limit_kw": (3.0,), "load_phases": {"ev": (1,)}},
+    ],
+)
+def test_bad_phase_input_is_rejected(kw) -> None:
+    with pytest.raises(ValueError, match="phase"):
+        solve_plan(_problem([_ev()], **kw))

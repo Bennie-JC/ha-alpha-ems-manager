@@ -11,6 +11,7 @@ the scenarios are small, non-degenerate LPs); flows compare at 1e-6 kWh.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from itertools import pairwise
 
 import numpy as np
@@ -161,3 +162,151 @@ def test_raising_wear_never_increases_total_discharge(name) -> None:
     ]
     for lower_wear, higher_wear in pairwise(totals):
         assert higher_wear <= lower_wear + TOL, totals
+
+
+# --- comfort rows and the reserve floor (P-930) -------------------------------
+from custom_components.alpha_ems_manager.ems.assets.load import (  # noqa: E402
+    LoadRow,
+    LoadSpec,
+)
+from custom_components.alpha_ems_manager.ems.optimizer import (  # noqa: E402
+    ComfortRequirement,
+    SolveError,
+    build_and_solve,
+    solve_plan,
+)
+
+DEAR_FIRST = [0.34] * 8 + [0.08] * 16
+DT_ = 0.25
+
+
+class _Heater:
+    """Plain load: one kW variable per step, energy = kW x step."""
+
+    def __init__(self, steps: int, power_max_kw: float = 2.0) -> None:
+        self.spec = LoadSpec("heater", steps, 0.0, power_max_kw)
+
+    def variables(self, n: int) -> list[str]:
+        return [f"p{t}" for t in range(n)]
+
+    def bounds(self, n: int) -> list[tuple[float, float]]:
+        return [(0.0, self.spec.power_max_kw)] * n
+
+    def rows(self, n: int, offset: int) -> list[LoadRow]:
+        return []
+
+    def contribution_kwh(self, solution) -> list[float]:
+        return [float(v) * DT_ for v in solution]
+
+
+def _comfort_problem(*reqs: ComfortRequirement, **extra):
+    return make_problem(
+        DEAR_FIRST,
+        [p - 0.05 for p in DEAR_FIRST],
+        [0.1] * N,
+        [0.0] * N,
+        _bat(),
+        0.0,
+        loads=[_Heater(N)],
+        comfort=reqs,
+        **extra,
+    )
+
+
+def _heater_kwh(plan, t_end: int = N) -> float:
+    return sum(plan.loads["heater"][:t_end]) * DT_
+
+
+def test_no_comfort_requirement_leaves_the_heater_off_and_dict_unchanged() -> None:
+    plan = solve_plan(_comfort_problem())
+    assert _heater_kwh(plan) == pytest.approx(0.0, abs=TOL)
+    assert plan.comfort_slack_kwh == {}
+    assert "comfort_slack_kwh" not in plan.to_dict()
+
+
+def test_hard_floor_is_never_violated_even_when_dear() -> None:
+    plan = solve_plan(_comfort_problem(ComfortRequirement("heater", 8, 1.0)))
+    assert _heater_kwh(plan, 8) >= 1.0 - TOL
+    assert plan.comfort_slack_kwh == {"heater": 0.0}
+
+
+def test_unreachable_hard_floor_fails_instead_of_relaxing() -> None:
+    # 2 kW x 8 steps x 0.25 h = 4 kWh at most
+    with pytest.raises(SolveError):
+        build_and_solve(_comfort_problem(ComfortRequirement("heater", 8, 10.0)))
+
+
+def test_cheap_soft_comfort_is_given_up_and_reported() -> None:
+    req = ComfortRequirement("heater", 8, soft_min_kwh=1.0, slack_eur_per_kwh=0.10)
+    plan = solve_plan(_comfort_problem(req))
+    assert _heater_kwh(plan, 8) == pytest.approx(0.0, abs=TOL)
+    assert plan.comfort_slack_kwh["heater"] == pytest.approx(1.0, abs=TOL)
+    assert plan.to_dict()["comfort_slack_kwh"]["heater"] == pytest.approx(1.0, abs=TOL)
+
+
+def test_dear_soft_comfort_is_bought_and_slack_is_zero() -> None:
+    req = ComfortRequirement("heater", 8, soft_min_kwh=1.0, slack_eur_per_kwh=5.0)
+    plan = solve_plan(_comfort_problem(req))
+    assert _heater_kwh(plan, 8) == pytest.approx(1.0, abs=TOL)
+    assert plan.comfort_slack_kwh["heater"] == pytest.approx(0.0, abs=TOL)
+
+
+def test_hard_floor_holds_while_the_soft_remainder_is_slack() -> None:
+    req = ComfortRequirement("heater", 8, 0.5, 1.0, slack_eur_per_kwh=0.10)
+    plan = solve_plan(_comfort_problem(req))
+    assert _heater_kwh(plan, 8) == pytest.approx(0.5, abs=TOL)
+    assert plan.comfort_slack_kwh["heater"] == pytest.approx(0.5, abs=TOL)
+
+
+@pytest.mark.parametrize(
+    "req",
+    [
+        ComfortRequirement("nope", 8, 1.0),
+        ComfortRequirement("heater", 0, 1.0),
+        ComfortRequirement("heater", N + 1, 1.0),
+        ComfortRequirement("heater", 8, -1.0),
+        ComfortRequirement("heater", 8, 1.0, slack_eur_per_kwh=float("nan")),
+    ],
+)
+def test_bad_comfort_input_is_rejected(req) -> None:
+    with pytest.raises(ValueError, match="comfort"):
+        build_and_solve(_comfort_problem(req))
+
+
+def _floor_problem(floor, soc0: float = 4.0, **extra):
+    bat = replace(_bat(), min_soc_frac=0.1, max_soc_frac=0.9)
+    return make_problem(
+        DEAR_FIRST,
+        [p - 0.05 for p in DEAR_FIRST],
+        [0.3] * N,
+        [0.0] * N,
+        bat,
+        soc0,
+        emergency_floor_frac=floor,
+        loads=[_Heater(N)],
+        **extra,
+    )
+
+
+@pytest.mark.parametrize(
+    ("label", "floor", "expect_min_soc"),
+    [
+        ("reserve_off", None, 0.8),  # physical minimum: 10 % of 8 kWh
+        ("on_not_raised", (0.05,) * N, 0.8),  # below the physical minimum
+        ("on_raised", (0.5,) * N, 4.0),
+        ("higher_floor_wins", (0.7,) * N, 5.6),
+    ],
+)
+def test_emergency_floor_stays_hard_next_to_comfort_rows(
+    label, floor, expect_min_soc
+) -> None:
+    req = ComfortRequirement("heater", 8, 0.5, 1.0, slack_eur_per_kwh=0.10)
+    plan = solve_plan(_floor_problem(floor, comfort=(req,)))
+    # the first steps may be capped to what the start SoC can reach
+    soc = [s.soc_kwh for s in plan.steps][3:]
+    assert min(soc) >= expect_min_soc - TOL
+    if floor is not None and floor[0] >= 0.5:
+        # the floor is reached and never traded against the soft slack
+        assert min(soc) == pytest.approx(expect_min_soc, abs=1e-4)
+    assert _heater_kwh(plan, 8) >= 0.5 - TOL  # hard floor kept as well
+    assert plan.comfort_slack_kwh["heater"] >= -TOL
