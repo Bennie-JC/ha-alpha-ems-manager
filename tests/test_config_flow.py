@@ -15,6 +15,7 @@ from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
@@ -46,6 +47,7 @@ from custom_components.alpha_ems_manager.const import (
     SIGN_BATTERY_POSITIVE_IS_CHARGE,
     SIGN_GRID_NEGATIVE_IS_IMPORT,
 )
+from custom_components.alpha_ems_manager.ems.tariffs.registry import load_bundled
 
 from .conftest import (
     BATTERY_POWER,
@@ -260,6 +262,109 @@ async def test_a_complete_detection_skips_the_missing_step(
         assert result["step_id"] == "summary"
     finally:
         set_profile_provider(None)
+
+
+async def test_the_wizard_confirms_supplier_terms_once(hass: HomeAssistant) -> None:
+    """The terms step lists the four terms; confirming stores the options keys."""
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import UserTerms
+    from custom_components.alpha_ems_manager.setup_profile import (
+        InstallationProfile as WizardProfile,
+    )
+    from custom_components.alpha_ems_manager.setup_profile import (
+        set_profile_provider,
+    )
+    from custom_components.alpha_ems_manager.supplier_catalogue import (
+        SupplierChoice,
+        set_supplier_provider,
+    )
+
+    registry = load_bundled()
+    today = dt_util.now().date()
+    pick = next(
+        (
+            p
+            for p in registry.profiles
+            if p.valid_from <= today and (p.valid_to is None or today < p.valid_to)
+        ),
+        None,
+    )
+    assert pick is not None
+    choice = SupplierChoice(pick.supplier_id, pick.contract_id)
+
+    async def provider(_hass, _today):
+        return (choice,)
+
+    set_supplier_provider(provider)
+    set_profile_provider(
+        lambda _hass: WizardProfile(sources=(("grid_power_entity", "sensor.det_grid"),))
+    )
+    try:
+        flow = hass.config_entries.flow
+        result = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+        result = await flow.async_configure(result["flow_id"], {})
+        result = await flow.async_configure(result["flow_id"], SAFETY_INPUT)
+        result = await flow.async_configure(
+            result["flow_id"], {"supplier_choice": choice.value}
+        )
+        assert result["step_id"] == "supplier_terms"
+        text = result["description_placeholders"]["terms"]
+        for name in ("Mark-up", "Feed-in compensation", "VAT", "Energy tax"):
+            assert name in text
+        assert "from " in text
+        assert "unconfirmed" in text
+        result = await flow.async_configure(
+            result["flow_id"], {"confirm_profile": True}
+        )
+        assert result["step_id"] == "summary"
+        result = await flow.async_configure(result["flow_id"], {})
+    finally:
+        set_supplier_provider(None)
+        set_profile_provider(None)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    terms = UserTerms.from_dict(
+        result["data"]["user_terms"],
+        registry=registry,
+        supplier_id=pick.supplier_id,
+        contract_id=pick.contract_id,
+        today=today,
+    )
+    assert terms.is_confirmed(pick)
+
+
+async def test_an_unconfirmed_wizard_terms_step_stores_nothing(
+    hass: HomeAssistant,
+) -> None:
+    """Submitting the terms step unticked stores no confirmation."""
+    from custom_components.alpha_ems_manager.setup_profile import (
+        InstallationProfile as WizardProfile,
+    )
+    from custom_components.alpha_ems_manager.setup_profile import (
+        set_profile_provider,
+    )
+    from custom_components.alpha_ems_manager.supplier_catalogue import (
+        async_supplier_choices,
+    )
+
+    set_profile_provider(
+        lambda _hass: WizardProfile(sources=(("grid_power_entity", "sensor.det_grid"),))
+    )
+    try:
+        choice = (await async_supplier_choices(hass, dt_util.now().date()))[0]
+        flow = hass.config_entries.flow
+        result = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+        result = await flow.async_configure(result["flow_id"], {})
+        result = await flow.async_configure(result["flow_id"], SAFETY_INPUT)
+        result = await flow.async_configure(
+            result["flow_id"], {"supplier_choice": choice.value}
+        )
+        result = await flow.async_configure(
+            result["flow_id"], {"confirm_profile": False}
+        )
+        result = await flow.async_configure(result["flow_id"], {})
+    finally:
+        set_profile_provider(None)
+    assert "user_terms" not in result["data"]
+    assert result["data"]["supplier_id"] == choice.supplier_id
 
 
 async def test_an_undetected_grid_meter_still_asks_the_missing_step(

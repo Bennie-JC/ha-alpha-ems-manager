@@ -341,7 +341,11 @@ from .setup_profile import (
 from .setup_wizard import WizardState, next_step, remaining_steps
 from .solcast_source import discover as discover_solcast
 from .solcast_source import read_facts
-from .supplier_catalogue import async_supplier_choices, readable_name
+from .supplier_catalogue import (
+    async_supplier_choices,
+    readable_name,
+    terms_for_choice,
+)
 from .validation import (
     is_power_sensor,
     validate_energy_entity,
@@ -1377,6 +1381,65 @@ def _describe_components(
     return "\n".join(lines)
 
 
+_CATALOGUE_TERMS_TEXT: dict[str, dict[str, Any]] = {
+    "en": {
+        "names": {
+            "purchase_markup": "Mark-up",
+            "feed_in_markup": "Feed-in compensation",
+            "vat": "VAT",
+            "energy_tax": "Energy tax",
+        },
+        "unconfirmed": "unconfirmed",
+        "confirmed": "confirmed",
+        "missing": "no value in the catalogue",
+        "from": "from {date}",
+        "until": "until {date}",
+        "open": "no end date",
+        "incl": "incl. VAT",
+        "excl": "excl. VAT",
+    },
+    "nl": {
+        "names": {
+            "purchase_markup": "Inkoopopslag",
+            "feed_in_markup": "Terugleververgoeding",
+            "vat": "Btw",
+            "energy_tax": "Energiebelasting",
+        },
+        "unconfirmed": "onbevestigd",
+        "confirmed": "bevestigd",
+        "missing": "geen waarde in de catalogus",
+        "from": "vanaf {date}",
+        "until": "tot {date}",
+        "open": "geen einddatum",
+        "incl": "incl. btw",
+        "excl": "excl. btw",
+    },
+}
+
+
+def _catalogue_terms_text(terms: Sequence[Any], language: str) -> str:
+    """One line per catalogue term: value, VAT basis, validity and status."""
+    text = _CATALOGUE_TERMS_TEXT.get(
+        language.split("-")[0], _CATALOGUE_TERMS_TEXT["en"]
+    )
+    lines = []
+    for t in terms:
+        if t.value is None:
+            amount = text["missing"]
+        elif t.unit == "fraction":
+            amount = f"{t.value * 100:g} %"
+        else:
+            amount = f"{t.value:g} EUR/kWh"
+            if t.incl_vat is not None:
+                amount += f" {text['incl'] if t.incl_vat else text['excl']}"
+        start = text["from"].format(date=t.valid_from) if t.valid_from else None
+        end = text["until"].format(date=t.valid_to) if t.valid_to else text["open"]
+        window = ", ".join(p for p in (start, end) if p)
+        status = text["unconfirmed" if t.unconfirmed else "confirmed"]
+        lines.append(f"- {text['names'][t.term]}: {amount} ({window}) - {status}")
+    return "\n".join(lines)
+
+
 def _supplier_terms_placeholders(
     profile: Profile, terms: UserTerms, language: str
 ) -> dict[str, str]:
@@ -2006,7 +2069,7 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
         if self._wizard_state is None:
             profile = get_profile(self.hass)
             # The safety step is never skipped, whatever the profile holds.
-            needed = {"safety", "supplier"}
+            needed = {"safety", "supplier", "supplier_terms"}
             if profile.items:
                 needed.add("detected")
             if required_missing_items(profile):
@@ -2238,6 +2301,61 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="supplier",
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
             errors=errors,
+        )
+
+    async def async_step_supplier_terms(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show mark-up, compensation, VAT and energy tax; confirm them once.
+
+        Skipped when no supplier was chosen. The confirmation is stored under
+        the same key and shape as the supplier_terms options step.
+        """
+        state = self._wizard()
+        supplier = state.draft.get(CONF_SUPPLIER_ID)
+        contract = state.draft.get(CONF_CONTRACT_ID)
+        today = dt_util.now().date()
+        registry = await async_load_registry(self.hass) if supplier else None
+        profile = profile_at(registry, supplier, contract, today) if registry else None
+        state.draft.pop(CONF_USER_TERMS, None)
+        if profile is None:
+            return await self._async_goto("supplier_terms")
+        if user_input is not None:
+            if user_input.get("confirm_profile"):
+                confirmation = ProfileConfirmation(
+                    version=profile.version,
+                    valid_from=profile.valid_from,
+                    components=frozenset(
+                        kind
+                        for kind in unconfirmed_kinds(profile)
+                        if user_input.get(_confirm_key(kind))
+                    ),
+                    conditions=frozenset(),
+                )
+                state.draft[CONF_USER_TERMS] = (
+                    UserTerms().with_confirmation(profile, confirmation).to_dict()
+                )
+            return await self._async_goto("supplier_terms")
+        fields: dict[Any, Any] = {
+            vol.Required("confirm_profile", default=False): selector.BooleanSelector()
+        }
+        for comp in profile.components:
+            if not comp.confirmed and comp.value is not None:
+                fields[vol.Optional(_confirm_key(comp.kind), default=False)] = (
+                    selector.BooleanSelector()
+                )
+        return self.async_show_form(
+            step_id="supplier_terms",
+            data_schema=vol.Schema(fields),
+            description_placeholders={
+                "supplier": f"{profile.supplier_id} / {profile.contract_id}",
+                "terms": _catalogue_terms_text(
+                    terms_for_choice(
+                        registry, supplier, contract, today, effective_rules()
+                    ),
+                    self.hass.config.language,
+                ),
+            },
         )
 
     async def async_step_preferences(
