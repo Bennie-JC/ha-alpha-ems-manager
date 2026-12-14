@@ -202,6 +202,8 @@ from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
 from .ems.ev.expectation import expected_ev_kwh
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
 from .ems.ev.plan_view import REASON_DISABLED
+from .ems.execution.decision import QuarterDecision, signed_power_kw
+from .ems.execution.decision import as_view as decision_view
 from .ems.execution.translate import (
     ACTION_CHARGE,
     ACTION_CURTAIL,
@@ -486,6 +488,7 @@ def _ng_decision_explanation_attributes(
     found = _decision_explanation(coordinator)
     if found is None:
         return {}
+    decision = _quarter_decision(coordinator)
     return {
         "action": found.action,
         "benefit_eur": found.benefit_eur,
@@ -500,6 +503,7 @@ def _ng_decision_explanation_attributes(
         "recovery_mode": found.recovery_mode,
         "reserve_level": found.reserve_level,
         "level_source": found.level_source,
+        **({} if decision is None else {"decision": decision_view(decision)}),
     }
 
 
@@ -1071,30 +1075,41 @@ def _lp_step_attributes(
     }
 
 
+def _quarter_decision(coordinator: AlphaEmsCoordinator) -> QuarterDecision | None:
+    """Return the frozen decision of the current quarter, else ``None``."""
+    found = getattr(coordinator, "current_quarter_decision", None)
+    found = found() if callable(found) else None
+    return found if isinstance(found, QuarterDecision) else None
+
+
 def _planned_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Return the LP plan's battery power for the current step in kW.
+    """Return the frozen decision's battery power for the current quarter in kW.
 
     Positive for charging, negative for discharging: the sign convention is the
     plan's own and is unrelated to the configured ``battery_power_sign``. ``None``
-    (``unknown``) when there is no LP plan.
+    (``unknown``) when there is no decision.
     """
-    current = _lp_current_step(coordinator, display=True)
-    if current is None:
+    decision = _quarter_decision(coordinator)
+    if decision is None:
         return None
-    return _round(current[1], BATTERY_KW_PRECISION)
+    return _round(signed_power_kw(decision), BATTERY_KW_PRECISION)
 
 
 def _planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Return the LP step's power facts, or only the conventions without a plan."""
-    current = _lp_current_step(coordinator, display=True)
-    if current is None:
+    """Return the decision's power facts, or only the conventions without one."""
+    decision = _quarter_decision(coordinator)
+    if decision is None:
         return {
             "basis": _PLANNED_POWER_BASIS,
             "sign_convention": _SIGN_CONVENTION,
             "plan_source": PLAN_SOURCE_LP,
         }
     return {
-        **_lp_step_attributes(current, coordinator),
+        "planned_power_kw": _round(signed_power_kw(decision), BATTERY_KW_PRECISION),
+        "step_start": decision.start.isoformat(),
+        "sign_convention": _SIGN_CONVENTION,
+        **_plan_meta(coordinator),
+        "decision": decision_view(decision),
         **_display_only_meta(coordinator),
     }
 

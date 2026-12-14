@@ -11,17 +11,26 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from ...const import REASON_BELOW_RESERVE, PurchaseClass
 from .purchase_class import PurchaseMarket, purchase_verdict
-from .translate import ACTION_CHARGE, ACTION_HOLD, STEP_H
+from .translate import (
+    ACTION_CHARGE,
+    ACTION_DISCHARGE,
+    ACTION_EXPORT,
+    ACTION_HOLD,
+    STEP_H,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
     from datetime import datetime
 
     from .translate import RowSpec
+
+QUARTER = timedelta(minutes=15)
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +76,9 @@ def decide_quarter(
     soc = _finite(soc_kwh)
     charging = row.action == ACTION_CHARGE and not row.not_executable
     power = row.battery_kwh / STEP_H if charging else 0.0
+    if row.action in (ACTION_DISCHARGE, ACTION_EXPORT) and not row.not_executable:
+        # Shown beside the action; the magnitude is unsigned, as for a charge.
+        power = abs(row.battery_kwh) / STEP_H
     purchase_class = None
     if charging:
         verdict = purchase_verdict(
@@ -131,3 +143,34 @@ def attach_decisions(
             )
         out.append(row)
     return tuple(out)
+
+
+def decision_at(
+    decisions: Iterable[QuarterDecision], now: datetime
+) -> QuarterDecision | None:
+    """Return the frozen decision whose quarter contains ``now``, else ``None``."""
+    for decision in decisions:
+        if decision.start <= now < decision.start + QUARTER:
+            return decision
+    return None
+
+
+def signed_power_kw(decision: QuarterDecision) -> float:
+    """Return the shown battery power: charge positive, discharge negative."""
+    if decision.action == ACTION_CHARGE:
+        return decision.power_kw
+    if decision.action in (ACTION_DISCHARGE, ACTION_EXPORT):
+        return -decision.power_kw
+    return 0.0
+
+
+def as_view(decision: QuarterDecision) -> dict[str, object]:
+    """Return the one display form every consumer publishes of a decision."""
+    return {
+        "start": decision.start.isoformat(),
+        "action": decision.action,
+        "power_kw": round(signed_power_kw(decision), 3),
+        "reason": decision.reason,
+        "refusal": decision.refusal,
+        "plan_id": decision.plan_id,
+    }

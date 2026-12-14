@@ -444,7 +444,7 @@ from .const import (
     TICK_STOPPED_QUARTER_EXPIRED,
     TICK_STOPPED_TARGET_REACHED,
 )
-from .control import translate
+from .control import align_with_decision, decision_intent
 from .dispatch import (
     ChargeLimits,
     QuarterProgress,
@@ -468,6 +468,7 @@ from .ems.emergency_reserve.runtime import (
     physical_floor_percent,
 )
 from .ems.emergency_reserve.types import ReserveDecision
+from .ems.execution.decision import decision_at
 from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.error_trend import ErrorTrend
@@ -5209,6 +5210,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self.ems_shadow.last_plan_view
 
     @callback
+    def current_quarter_decision(self, now: datetime | None = None) -> Any:
+        """Return the frozen decision of the quarter containing ``now``, or ``None``.
+
+        The one thing the dashboard, diagnostics and control intent read for
+        what the current quarter does. Only while an LP plan is shown.
+        """
+        live = self.ems_live
+        if live.source != SOURCE_LP and live.blocked_reason != (
+            BLOCKED_UNCONFIRMED_TARIFFS
+        ):
+            return None
+        decisions = live.quarter_decisions
+        if not isinstance(decisions, tuple):
+            return None
+        return decision_at(decisions, dt_util.utcnow() if now is None else now)
+
+    @callback
     def display_plan_view(self) -> LpPlanView | None:
         """Return the plan view for sensors that only describe forecasts.
 
@@ -9728,6 +9746,29 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._execution_revisions = remembered
         self.store.execution_revisions = remembered
         self.store.schedule_save()
+
+    @callback
+    def _resolve_intent(
+        self,
+        stage_b_intent: Any,
+        *,
+        plan: Any,
+        now: datetime,
+        stage_b_holds_the_run: bool,
+    ) -> Any:
+        """Return the one intent that is executed, read from the frozen decision.
+
+        Stage B's intent is kept only as far as the quarter decision allows; with
+        none (and no run held) the decision itself builds it. There is no other
+        source: the Phase-3 plan decision is not consulted.
+        """
+        decision = self.current_quarter_decision(now)
+        intent = stage_b_intent
+        if intent is None and not stage_b_holds_the_run:
+            intent = decision_intent(
+                plan, decision, now=now, horizon_minutes=CONTROL_HORIZON_MINUTES
+            )
+        return align_with_decision(intent, decision)
 
     @callback
     def _stage_b_intent(self, *, plan: Any, now: datetime) -> Any:
@@ -15476,7 +15517,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Until beta.20 the command was always the reserve-guard one, so Stage B's
         # power reached no actuator and opening the barrier would have armed a
         # discharge while the economic plan asked to buy.
-        intent = charge_intent
         # **The reserve guard is suppressed while Stage B holds a run**, and this
         # is one of the two changes that make charge-only Live safe rather than
         # merely intended.
@@ -15495,8 +15535,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ownership_state in (OWNERSHIP_OWNED, OWNERSHIP_UNPROVEN)
             and self.store.execution_record is not None
         )
-        if intent is None and not stage_b_holds_the_run:
-            intent = translate(plan, now=now, horizon_minutes=CONTROL_HORIZON_MINUTES)
+        intent = self._resolve_intent(
+            charge_intent,
+            plan=plan,
+            now=now,
+            stage_b_holds_the_run=stage_b_holds_the_run,
+        )
         requested = build_command(intent) if intent is not None else None
 
         # One context, read once, describing the *requested* command. The export
