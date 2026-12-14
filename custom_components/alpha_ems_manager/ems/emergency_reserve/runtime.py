@@ -81,19 +81,55 @@ def emergency_enabled(options: Mapping[str, Any] | None) -> bool:
     )
 
 
-def physical_floor_percent(
-    configured_min_soc_percent: float, options: Mapping[str, Any] | None
-) -> float:
+#: Floor sources: the inverter's own register, or the safe default.
+FLOOR_SOURCE_INVERTER_REGISTER = "inverter_register"
+FLOOR_SOURCE_DEFAULT = "default"
+
+
+@dataclasses.dataclass(frozen=True)
+class PhysicalFloor:
+    """The physical floor with where it came from."""
+
+    percent: float
+    #: ``inverter_register`` or ``default``.
+    source: str
+    #: False when the device limit could not be read (source ``default``).
+    confirmed: bool
+
+
+def physical_floor(
+    configured_min_soc_percent: float,
+    options: Mapping[str, Any] | None,
+    device_limit_percent: float | None = None,
+) -> PhysicalFloor:
     """The physical SoC floor in percent that the LP and the inverter use.
 
-    Feature off: the configured minimum, exactly as before. Feature on: the
-    configured minimum stays the protection floor (never below the device
-    cutoff); the reserve is an economic floor on top of it. The discharge
-    cutoff written to the inverter always comes from here.
+    The configured minimum is the economic layer's desired minimum, not a
+    physical value. The physical floor is the inverter's own discharge cutoff
+    (never below the absolute minimum ``CONTROL_CUTOFF_MIN_PERCENT``); the
+    configured minimum still applies when it is higher. A missing or unreadable
+    device limit (``None``) gives source ``default``, unconfirmed, and the
+    behaviour from before: the configured minimum, kept at or above the
+    absolute minimum while the emergency reserve is on.
     """
-    if emergency_enabled(options):
-        return max(configured_min_soc_percent, float(CONTROL_CUTOFF_MIN_PERCENT))
-    return configured_min_soc_percent
+    configured = configured_min_soc_percent
+    if device_limit_percent is None:
+        if emergency_enabled(options):
+            configured = max(configured, float(CONTROL_CUTOFF_MIN_PERCENT))
+        return PhysicalFloor(configured, FLOOR_SOURCE_DEFAULT, False)
+    device = max(float(device_limit_percent), float(CONTROL_CUTOFF_MIN_PERCENT))
+    return PhysicalFloor(max(configured, device), FLOOR_SOURCE_INVERTER_REGISTER, True)
+
+
+def physical_floor_percent(
+    configured_min_soc_percent: float,
+    options: Mapping[str, Any] | None,
+    device_limit_percent: float | None = None,
+) -> float:
+    """The physical SoC floor in percent (see :func:`physical_floor`)."""
+    return physical_floor(
+        configured_min_soc_percent, options, device_limit_percent
+    ).percent
 
 
 def effective_discharge_floor_percent(
@@ -609,6 +645,8 @@ def emergency_reserve_diagnostics(
     reserve_source: str | None = None,
     protection_floor_percent: float | None = None,
     write_floor_percent: float | None = None,
+    floor_source: str | None = None,
+    floor_confirmed: bool | None = None,
 ) -> dict[str, Any]:
     """The diagnostics section: no postcode, key, coordinates or entity ids."""
     if decision is None:
@@ -652,4 +690,6 @@ def emergency_reserve_diagnostics(
         "reserve_source": reserve_source,
         "protection_floor_percent": protection_floor_percent,
         "write_floor_percent": write_floor_percent,
+        "floor_source": floor_source,
+        "floor_confirmed": floor_confirmed,
     }

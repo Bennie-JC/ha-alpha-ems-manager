@@ -52,6 +52,7 @@ from .alphaess_adapter import (
     dispatch_readback_compatible,
     extended_dispatch_gate,
     parse_extended_allowlist,
+    read_discharge_cutoff_percent,
     read_snapshot,
 )
 from .alphaess_device import (
@@ -16610,7 +16611,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # The physical floor: with the emergency reserve on, the manual
                 # minimum no longer feeds it, and the inverter cutoff derives from it.
                 configured_min_soc_percent=physical_floor_percent(
-                    self.config.battery_min_soc_percent, entry_options(self)
+                    self.config.battery_min_soc_percent,
+                    entry_options(self),
+                    read_discharge_cutoff_percent(self.hass),
                 ),
                 today_forecast=load_forecast_from(baseline_today, tz_key=tz_key),
                 tomorrow_forecast=load_forecast_from(tomorrow, tz_key=tz_key),
@@ -16624,7 +16627,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 absorb_surplus=absorb_surplus,
                 discharge_floor_percent=effective_discharge_floor_percent(
                     physical_floor_percent(
-                        self.config.battery_min_soc_percent, entry_options(self)
+                        self.config.battery_min_soc_percent,
+                        entry_options(self),
+                        read_discharge_cutoff_percent(self.hass),
                     ),
                     self._reserve_percent_now(),
                     outage_confirmed=getattr(self, "_outage_confirmed", False),

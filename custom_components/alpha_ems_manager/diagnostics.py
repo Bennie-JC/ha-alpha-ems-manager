@@ -22,6 +22,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from . import AlphaEmsConfigEntry, storage_reader
+from .alphaess_adapter import read_discharge_cutoff_percent
 from .const import (
     BATTERY_KW_PRECISION,
     BATTERY_MAX_SOC_PERCENT,
@@ -58,6 +59,7 @@ from .ems.discovery.export import redacted_profile
 from .ems.emergency_reserve.runtime import (
     emergency_enabled,
     emergency_reserve_diagnostics,
+    physical_floor,
     resolve_normal_reserve,
     targets_from_options,
 )
@@ -1860,6 +1862,11 @@ async def async_get_config_entry_diagnostics(
     # No postcode, key, coordinates or entity ids: levels, numbers, source health.
     battery_plan = (coordinator.data or {}).get("battery_plan")
     plan_reserve = getattr(battery_plan, "reserve", None)
+    floor = physical_floor(
+        coordinator.config.battery_min_soc_percent,
+        entry_options(coordinator),
+        read_discharge_cutoff_percent(getattr(coordinator, "hass", None)),
+    )
     report["emergency_reserve"] = emergency_reserve_diagnostics(
         getattr(coordinator, "emergency_reserve", None),
         dt_util.utcnow(),
@@ -1872,6 +1879,8 @@ async def async_get_config_entry_diagnostics(
             plan_reserve, "configured_min_soc_percent", None
         ),
         write_floor_percent=getattr(plan_reserve, "write_floor_percent", None),
+        floor_source=floor.source,
+        floor_confirmed=floor.confirmed,
     )
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)

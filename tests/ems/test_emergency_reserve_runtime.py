@@ -541,6 +541,8 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
         "reserve_source",
         "protection_floor_percent",
         "write_floor_percent",
+        "floor_source",
+        "floor_confirmed",
     }
     assert section["reserve_source"] is None
     assert section["level"] == "announced"
@@ -774,3 +776,37 @@ async def test_reserve_off_leaves_the_lp_result_unchanged():
     )
     assert out.problem == expected
     assert out.problem.recovery_grid_charge_kwh > 0
+
+
+# --- the inverter's own discharge cutoff as the physical floor input ---------
+
+_RAISED = {**ON, CONF_EMERGENCY_TARGET_NORMAL: 0.5}  # on, reserve above the floor
+_STATES = {"off": {}, "on_not_raised": ON, "on_raised": _RAISED}
+
+
+@pytest.mark.parametrize("state", sorted(_STATES))
+@pytest.mark.parametrize(
+    ("configured", "device", "expected", "source", "confirmed"),
+    [
+        (20.0, 30.0, 30.0, "inverter_register", True),  # device above minimum
+        (20.0, 10.0, 20.0, "inverter_register", True),  # minimum stays active
+        (2.0, 0.0, 4.0, "inverter_register", True),  # absolute minimum
+        (10.0, 10.0, 10.0, "inverter_register", True),
+        (20.0, None, 20.0, "default", False),  # missing register
+    ],
+)
+def test_physical_floor_is_max_of_minimum_and_device_limit(
+    state, configured, device, expected, source, confirmed
+):
+    floor = rt.physical_floor(configured, _STATES[state], device)
+    assert (floor.percent, floor.source, floor.confirmed) == (
+        expected,
+        source,
+        confirmed,
+    )
+    assert rt.physical_floor_percent(configured, _STATES[state], device) == expected
+
+
+def test_missing_register_keeps_the_previous_floor_per_state():
+    assert rt.physical_floor(2.0, {}, None).percent == 2.0
+    assert rt.physical_floor(2.0, ON, None).percent == 4.0
