@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from custom_components.alpha_ems_manager.ems.tariffs import (
     TariffOptions,
     assess_tariffs,
+    assess_tariffs_by_step,
 )
 from custom_components.alpha_ems_manager.ems.tariffs.registry import (
     Component,
@@ -381,3 +383,82 @@ def test_unconfirmed_statutory_vat_still_blocks_with_only_notices() -> None:
     assert out.confirmed is False
     assert "missing_vat" in out.reasons
     assert out.notices == ("unconfirmed_supplier_profile:fixed_monthly",)
+
+
+# --- assess_tariffs_by_step: one verdict per quarter ---
+
+AMS = ZoneInfo("Europe/Amsterdam")
+_EDGE = [
+    datetime(2026, 12, 31, 22, 45, tzinfo=UTC),  # 23:45 local, 2026
+    datetime(2026, 12, 31, 23, 0, tzinfo=UTC),  # 00:00 local, 2027
+    datetime(2026, 12, 31, 23, 15, tzinfo=UTC),
+]
+
+
+def _by_step(resolutions, **kwargs):
+    kwargs.setdefault("options", OPTS_TAX)
+    kwargs.setdefault("supplier_configured", True)
+    return assess_tariffs_by_step(
+        resolutions=resolutions, starts=_EDGE, tz=AMS, **kwargs
+    )
+
+
+def test_by_step_profile_ending_at_the_boundary_blocks_only_later_quarters():
+    ok = _resolution(_comp("purchase_markup", True))
+    gone = Resolution(None, False, ())
+    out = _by_step([ok, gone, gone])
+    assert out.blocked == (False, True, True)
+    assert out.step_reasons == ((), ("no_profile_for_date",), ("no_profile_for_date",))
+    assert out.global_reasons == ()
+    assert not out.confirmed
+
+
+def test_by_step_unconfirmed_component_of_the_later_profile_blocks_its_quarters():
+    ok = _resolution(_comp("purchase_markup", True))
+    bad = _resolution(_comp("purchase_markup", False))
+    out = _by_step([ok, bad, bad])
+    assert out.blocked == (False, True, True)
+    assert out.step_reasons[1] == ("unconfirmed_supplier_profile:purchase_markup",)
+
+
+def test_by_step_missing_energy_tax_is_per_step():
+    ok = _resolution(_comp("purchase_markup", True))
+    out = _by_step([ok, ok, ok], options=OPTS)
+    # 2026 is covered by the rules, 2027 has no tax yet.
+    assert out.blocked == (False, True, True)
+    assert out.step_reasons[1] == ("missing_energy_tax",)
+
+
+def test_by_step_without_a_supplier_nothing_is_blocked_on_the_profile():
+    none = Resolution(None, False, ())
+    out = _by_step([none] * 3, supplier_configured=False)
+    assert out.blocked == (False, False, False)
+    assert out.confirmed
+
+
+def test_by_step_global_reasons_make_the_window_unconfirmed():
+    ok = _resolution(_comp("purchase_markup", True))
+    out = _by_step([ok] * 3, options=None)
+    assert out.global_reasons == ("no_tariff_options",)
+    assert not out.confirmed
+    vat = replace(DUTCH_RULES, vat=RuleValue(0.21, MISSING, "x"))
+    assert _by_step([ok] * 3, rule_set=vat).global_reasons == ("missing_vat",)
+    equal = _by_step([ok] * 3, import_prices=[0.3] * 3, export_prices=[0.3] * 3)
+    assert equal.global_reasons == ("import_equals_export",)
+    assert equal.reasons == ("import_equals_export",)
+    assert equal.blocked == (False, False, False)
+
+
+def test_by_step_rejects_misaligned_input():
+    with pytest.raises(ValueError, match="same length"):
+        _by_step([_resolution(_comp("purchase_markup", True))])
+
+
+def test_by_step_unconfirmed_new_version_blocks_its_quarters():
+    ok = _resolution(_comp("purchase_markup", True))
+    needs = Resolution(ok.profile, True, ("profile version 2 is not confirmed",))
+    out = _by_step([ok, needs, needs])
+    assert out.blocked == (False, True, True)
+    assert out.step_reasons[1] == ("profile_needs_confirmation",)
+    assert out.reasons == ("profile_needs_confirmation",)
+    assert not out.confirmed

@@ -48,7 +48,8 @@ def _profile(confidence: float) -> InstallationProfile:
         tuple(
             ProfileItem(i.category, i.key, i.value, confidence, "test")
             for i in stub_profile().items
-        )
+        ),
+        sources=stub_profile().sources,
     )
 
 
@@ -138,7 +139,8 @@ async def test_confirmed_values_create_entry_with_flat_keys(hass) -> None:
 
 async def test_missing_step_does_not_ask_confirmed_safety_items(hass) -> None:
     profile = InstallationProfile(
-        tuple(i for i in _profile(0.95).items if i.key != "capacity_kwh")
+        tuple(i for i in _profile(0.95).items if i.key != "capacity_kwh"),
+        sources=stub_profile().sources,
     )
     result = await _to_safety(hass, profile)
     assert _suggested(result, CONF_BATTERY_CAPACITY_KWH) is None

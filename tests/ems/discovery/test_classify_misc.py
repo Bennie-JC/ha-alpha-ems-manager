@@ -271,3 +271,15 @@ def test_zero_recorded_days_is_kept_and_empty_snapshot_is_empty():
     assert prices["price_sources"][0].history_days.value == 0
     empty = classify_misc(Builder().build("x").snapshot, HistoryAvailability())
     assert empty == {"ups": (), "network": (), "price_sources": ()}
+
+
+def test_synthetic_market_price_snapshot_baseline():
+    from tests.ems.discovery.scenarios.builders import (
+        SYNTHETIC_MARKET_PRICE_EV_SNAPSHOT,
+    )
+
+    sources = run_classifiers(SYNTHETIC_MARKET_PRICE_EV_SNAPSHOT).price_sources
+    assert [s.ref for s in sources] == ["sensor.test_market_price"]
+    assert sources[0].has_future_prices
+    assert sources[0].kind.value == "dynamic_tariff"
+    assert sources[0].kind.confidence is Confidence.LIKELY

@@ -188,7 +188,8 @@ async def _guided_flow_to_summary(hass: HomeAssistant) -> dict:
             ProfileItem(i.category, i.key, i.value, 0.9, "test")
             for i in stub_profile().items
             if i.category != "ev"
-        )
+        ),
+        sources=stub_profile().sources,
     )
     set_profile_provider(lambda _hass: profile)
     flow = hass.config_entries.flow
@@ -196,8 +197,7 @@ async def _guided_flow_to_summary(hass: HomeAssistant) -> dict:
     result = await flow.async_configure(result["flow_id"], {})
     while result["step_id"] != "summary":
         payload: dict = {}
-        if result["step_id"] == "missing":
-            payload = {"ev_present": False}
+        assert result["step_id"] != "missing"
         if result["step_id"] == "safety":
             payload = {
                 const.CONF_BATTERY_CAPACITY_KWH: 10.0,

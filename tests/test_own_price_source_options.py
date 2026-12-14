@@ -11,7 +11,10 @@ from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
+    CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_ENTSOE_TOKEN,
+    CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
+    CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_PRICE_RETENTION_DAYS,
@@ -24,7 +27,7 @@ FAKE_TOKEN = "invented-token-0000"
 async def submit(hass: HomeAssistant, entry_id: str, **fields: Any) -> dict[str, Any]:
     result = await hass.config_entries.options.async_init(entry_id)
     form = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "supplier"}
+        result["flow_id"], {"next_step_id": "advanced"}
     )
     return await hass.config_entries.options.async_configure(form["flow_id"], fields)
 
@@ -34,15 +37,20 @@ async def test_form_defaults(
 ) -> None:
     result = await hass.config_entries.options.async_init(setup_integration.entry_id)
     form = await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "supplier"}
+        result["flow_id"], {"next_step_id": "advanced"}
     )
     schema = form["data_schema"].schema
-    defaults = {str(k): k.default() for k in schema if k.default is not vol.UNDEFINED}
-    assert defaults[CONF_OWN_PRICE_SOURCE_ENABLED] is True
-    assert defaults[CONF_OWN_PRICE_SOURCE_ORDER] == ["nordpool", "energycharts"]
-    assert defaults[CONF_PRICE_RETENTION_DAYS] == 400
-    token_key = next(k for k in schema if str(k) == CONF_ENTSOE_TOKEN)
-    assert token_key.default is vol.UNDEFINED
+    # Optional with the stored value (else the const default) suggested.
+    suggested = {str(k): (k.description or {}).get("suggested_value") for k in schema}
+    moved = {
+        k for k in schema if str(k) in {CONF_ENTSOE_TOKEN, CONF_PRICE_RETENTION_DAYS}
+    }
+    assert len(moved) == 2
+    assert all(k.default is vol.UNDEFINED for k in moved)
+    assert suggested[CONF_OWN_PRICE_SOURCE_ENABLED] is True
+    assert suggested[CONF_OWN_PRICE_SOURCE_ORDER] == ["nordpool", "energycharts"]
+    assert suggested[CONF_PRICE_RETENTION_DAYS] == 400
+    assert suggested[CONF_ENTSOE_TOKEN] is None
 
 
 def test_fresh_entry_reads_defaults() -> None:
@@ -87,12 +95,29 @@ async def test_valid_values_are_stored(
     assert cfg.price_retention_days == 0
 
 
-async def test_cleared_token_is_removed(
+async def test_saving_without_moved_fields_keeps_stored_values(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    await submit(hass, setup_integration.entry_id, **{CONF_ENTSOE_TOKEN: FAKE_TOKEN})
+    await submit(
+        hass,
+        setup_integration.entry_id,
+        **{
+            CONF_ENTSOE_TOKEN: FAKE_TOKEN,
+            CONF_OWN_PRICE_SOURCE_ORDER: ["entsoe", "nordpool"],
+            CONF_PRICE_RETENTION_DAYS: 30,
+            CONF_MINIMUM_TRADE_GAIN_EUR: 0.07,
+            CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH: 0.02,
+            CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.03,
+        },
+    )
     await submit(hass, setup_integration.entry_id)
-    assert CONF_ENTSOE_TOKEN not in setup_integration.options
+    opts = setup_integration.options
+    assert opts[CONF_ENTSOE_TOKEN] == FAKE_TOKEN
+    assert opts[CONF_OWN_PRICE_SOURCE_ORDER] == ["entsoe", "nordpool"]
+    assert opts[CONF_PRICE_RETENTION_DAYS] == 30
+    assert opts[CONF_MINIMUM_TRADE_GAIN_EUR] == 0.07
+    assert opts[CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH] == 0.02
+    assert opts[CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH] == 0.03
 
 
 @pytest.mark.parametrize(

@@ -71,6 +71,28 @@
           "ev_departure_time": "Wanneer de auto klaar moet zijn.",
           "ev_required_energy_kwh": "Hoeveel energie de auto bij vertrek geladen moet hebben."
         }
+      },
+      "supplier_terms": {
+        "title": "Bevestig de voorwaarden van je leverancier",
+        "description": "Profiel {supplier}. Dit zijn de cataloguswaarden en de wettelijke btw en energiebelasting, elk met geldigheidsdatums. Waarden die als onbevestigd staan, worden niet stilzwijgend toegepast: bevestig ze hieronder eenmalig, of laat ze onbevestigd en controleer ze later in de opties.\n\n{terms}",
+        "data": {
+          "confirm_profile": "Ik heb deze onderdelen gecontroleerd en bevestig ze",
+          "confirm_purchase_markup": "Bevestig inkoopopslag (EUR/kWh - btw-basis zoals hierboven vermeld)",
+          "confirm_feed_in_markup": "Bevestig terugleveropslag (EUR/kWh - btw-basis zoals hierboven vermeld)",
+          "confirm_feed_in_fee_per_kwh": "Bevestig terugleverkosten per kWh (EUR/kWh - btw-basis zoals hierboven vermeld)",
+          "confirm_feed_in_fee_fixed_month": "Bevestig vaste terugleverkosten per maand (EUR/maand - btw-basis zoals hierboven vermeld)",
+          "confirm_feed_in_bonus": "Bevestig terugleverbonus (% of EUR/kWh - btw-basis zoals hierboven vermeld)",
+          "confirm_fixed_monthly": "Bevestig vast maandbedrag (EUR/maand - btw-basis zoals hierboven vermeld)"
+        },
+        "data_description": {
+          "confirm_profile": "Laat uit om het profiel onbevestigd te laten.",
+          "confirm_purchase_markup": "De opslag die de leverancier bovenop de marktprijs rekent voor elke kWh die je inkoopt. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
+          "confirm_feed_in_markup": "Het bedrag dat de leverancier je bovenop de marktprijs betaalt voor elke kWh die je teruglevert. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
+          "confirm_feed_in_fee_per_kwh": "Een kostenpost: het bedrag dat jij betaalt voor elke kWh die je teruglevert. Het wordt van je terugleververgoeding afgetrokken. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
+          "confirm_feed_in_fee_fixed_month": "Een kostenpost: een vast bedrag per maand voor terugleveren, ongeacht het volume. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
+          "confirm_feed_in_bonus": "Extra vergoeding voor teruglevering die alleen meetelt als de bonusvoorwaarden voor jou gelden. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
+          "confirm_fixed_monthly": "Een kostenpost: het vaste bedrag dat je elke maand aan de leverancier betaalt, ongeacht verbruik. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in."
+        }
       }
     },
     "error": {
@@ -134,17 +156,19 @@
           "advanced": "Geavanceerd: geleerde waarden en overrides",
           "heating": "Verwarming, koeling en warm water",
           "supplier": "Leverancier en prijzen",
+          "supplier_advanced": "Wettelijke waarden (alleen overschrijven)",
           "preferences": "Voorkeuren"
         }
       },
       "grid": {
         "title": "Net en meter",
-        "description": "De netaansluiting en de huisverbruiksmeter. Het wijzigen van een bron herlaadt de integratie. De geleerde geschiedenis blijft bewaard.",
+        "description": "De netaansluiting en de huisverbruiksmeter. Het wijzigen van een bron herlaadt de integratie. De geleerde geschiedenis blijft bewaard.\n\n{sign_hint}",
         "data": {
           "house_load_entity": "Huisverbruik vermogen",
           "daily_house_load_entity": "Dagelijks huisverbruik (validatie, optioneel)",
           "grid_power_entity": "Netvermogen",
           "grid_power_sign": "Tekenconventie netvermogen",
+          "grid_import_energy_entity": "Cumulatieve afnamemeter (optioneel)",
           "grid_export_energy_entity": "Cumulatieve teruglevermeter (optioneel)",
           "frank_entry_id": "Frank Quarter Prices-instantie"
         },
@@ -153,6 +177,7 @@
           "daily_house_load_entity": "Optioneel cumulatief dagtotaal in kWh, alleen als controle aan het eind van de dag.",
           "grid_power_entity": "Momentane netuitwisseling in W of kW.",
           "grid_power_sign": "De meeste Nederlandse meters rapporteren tijdens afname een positieve waarde.",
+          "grid_import_energy_entity": "Een totaalteller voor afgenomen energie van de meter zelf, in kWh. Optioneel en alleen-lezen; wordt alleen gebruikt voor de jaarlijkse saldering. Heeft geen invloed op planning, handel of aansturing.",
           "grid_export_energy_entity": "Een totaalteller voor teruggeleverde energie van de meter zelf, in kWh. Optioneel, en wordt alleen gebruikt om de gerapporteerde teruglevering te toetsen aan wat er fysiek over de meter ging. Heeft geen invloed op planning, handel of aansturing.",
           "frank_entry_id": "Optioneel. Frank Quarter Prices is alleen een terugvalbron voor prijzen; laat dit leeg om alleen de ingebouwde prijsmotor te gebruiken."
         }
@@ -177,7 +202,7 @@
       },
       "battery": {
         "title": "Thuisaccu",
-        "description": "De accubronnen en de grenzen van de accu zelf, gebruikt om te berekenen wat hij zou kunnen doen. Alpha EMS stuurt de accu nooit aan. Laat je de capaciteit of een vermogensgrens leeg, dan blijft de accuplanning onbeschikbaar in plaats van te gaan gokken; de geleerde geschiedenis en het prognosebewijs blijven onaangetast.",
+        "description": "De accubronnen en de grenzen van de accu zelf, gebruikt om te berekenen wat hij zou kunnen doen. Alpha EMS stuurt de accu nooit aan. Laat je de capaciteit of een vermogensgrens leeg, dan blijft de accuplanning onbeschikbaar in plaats van te gaan gokken; de geleerde geschiedenis en het prognosebewijs blijven onaangetast.\n\n{sign_hint}",
         "data": {
           "battery_soc_entity": "Laadtoestand accu",
           "battery_power_entity": "Accuvermogen",
@@ -235,10 +260,7 @@
         "title": "Handel en accu-economie",
         "description": "Wat Alpha EMS de moeite waard moet vinden om met je accu te doen. Deze instellingen veranderen het plan dat het publiceert en de cijfers ernaast -- ze laten niets gebeuren. Deze versie stuurt geen enkele opdracht naar je omvormer, dus een economisch plan is hier een advies dat je kunt volgen, met je rekening kunt vergelijken en waar je het oneens mee mag zijn.",
         "data": {
-          "minimum_trade_gain_eur": "Minimale opbrengst per handeling",
-          "grid_charge_margin_eur_per_kwh": "Extra marge per uit het net geladen kWh",
           "max_export_kw": "Exportlimiet van de woning (kW)",
-          "battery_throughput_cost_eur_per_kwh": "Slijtagekosten batterij per kWh",
           "allow_grid_charging": "Inkopen vanaf het net toestaan",
           "allow_battery_export": "Verkopen uit de accu toestaan",
           "battery_investment_eur": "Investering batterij (bruto)",
@@ -247,10 +269,7 @@
           "battery_investment_date": "Aankoopdatum"
         },
         "data_description": {
-          "minimum_trade_gain_eur": "Hoeveel een enkele laad- of ontlaadbeweging moet opbrengen voordat die het plannen waard is, in euro's. Eenmaal per aaneengesloten reeks van dezelfde handeling gerekend, niet per kilowattuur -- dat is wat een plan vol handelingen van twee cent voorkomt die de accu voor niets belasten. Nul betekent: neem elke handeling die de prijzen rechtvaardigen. Dit is geen slijtagemodel, maar jouw antwoord op \"hoe klein is te klein\". Laden om de reserve te beschermen negeert deze grens, want het huis voorzien is geen handel -- en je eigen zon die de accu in gaat ook, want daar heeft niemand voor gekozen.",
-          "grid_charge_margin_eur_per_kwh": "Een aanvullende economische eis, in euro per kilowattuur, op de energie die het laden daadwerkelijk uit het net laat kopen. Nul -- de standaard -- gedraagt zich precies zoals voorheen, dus upgraden verandert niets totdat je dit instelt. Deze grens bestaat omdat de minimale opbrengst per handeling een vast bedrag is: zodra een handeling die haalt is de hoeveelheid energie erachter ongelimiteerd, waardoor een rit van veertien kilowattuur gepland kan worden die minder dan vier cent per kilowattuur oplevert. Stel dit in en elke gekochte kilowattuur moet zichzelf terugverdienen, niet alleen de handeling als geheel. Vier dingen vallen er per definitie buiten: je eigen zon die de accu in gaat, het zonnedeel van een kwartier dat zon en net mengt, ontladen om het huis te voeden, en laden om de reserve te beschermen -- het huis voorzien gaat boven elk economisch getal. Het is geen slijtagemodel.",
           "max_export_kw": "Optioneel maximaal vermogen in kW dat de woning op de meter mag terugleveren. Laat leeg voor geen limiet. Het plan exporteert nooit meer dan dit per kwartier.",
-          "battery_throughput_cost_eur_per_kwh": "Een bedrag in euro per kilowattuur, gerekend over elke kilowattuur die in beide richtingen door de batterij gaat. De standaardwaarde is een kleine ondergrens van 0,005 euro per kilowattuur, gerekend over zowel de geladen als de ontladen energie (per AC-kWh), zodat vlakke of bijna vlakke prijscurves de batterij niet laten cyclen. Stel nul in om het uit te zetten. Bijwerken vervangt een opgeslagen nul door deze standaardwaarde; elke andere waarde die u instelde blijft behouden. Van de drie economische termen is dit de enige die op doorvoer rust: de minimale winst per handeling wordt eenmaal per run gerekend en de netlaadmarge alleen over energie die een lading daadwerkelijk van het net koopt. Zet u dit aan, dan moet een plan meer verdienen dan het cyclen dat het vraagt, wat lange ondiepe rondritten onderdrukt die elke andere toets alleen op volume halen. De berekening is lineair, waardoor diep cyclen te goedkoop en ondiep cyclen te duur uitvalt: echte degradatie is convex in diepte, en dat eerlijk modelleren zou de doorvoer-tot-nu-toe als vierde dimensie in de solver vergen. Het is dus een knop, geen slijtagemodel, en voor deze versie was het alleen bereikbaar door de opslag met de hand te bewerken.",
           "allow_grid_charging": "Of het plan energie mag **inkopen** van het net om in de accu te zetten. Standaard uit, want een accu die alleen je eigen zon opslaat kan geen geld verliezen op een prijsvoorspelling. Aanzetten laat het plan inkopen in goedkope uren. Dit gaat alleen over inkopen: je panelen die de accu vullen is geen laden vanaf het net, vraagt geen toestemming, en verschijnt als \"hold\" en niet als \"charge\".",
           "allow_battery_export": "Of het plan opgeslagen energie terug mag verkopen aan het net. Standaard uit. Aanzetten laat het plan je accu waarderen tegen de terugleverprijs in plaats van alleen tegen de inkoopprijs die het vermijdt, wat in de avondpiek meestal meer te doen vindt. **Sinds beta.32 wordt dit ook echt uitgevoerd en niet alleen geadviseerd**: er bestaat een omvormeropdracht, dus een verkoop die het plan aankondigt is een verkoop die het probeert uit te voeren. Twee gevolgen. Het plan weigert nu een verkoop waarvan de prijs niet opweegt tegen wat die energie je huis waard is tot het volgende goedkope moment -- verkopen op 0,29 om dezelfde energie op 0,30 terug te kopen is verlies, hoe mooi de prijs er ook uitziet -- en het publiceert wat die bescherming heeft gekost, zodat je het kunt controleren. En met deze instelling uit voedt de accu je huis precies zoals eerst; deze instelling heeft normaal eigen gebruik nooit tegengehouden.",
           "battery_investment_eur": "Wat de batterij-installatie heeft gekost, in euro, voor aftrek van subsidie. Optioneel, en leeg laten is niet hetzelfde als nul invullen: zonder bedrag is de sensor Batterijrendement niet beschikbaar met een reden, in plaats van een terugverdienpercentage te tonen tegen een batterij die niets kostte. Deze instelling raakt niets dat beslist -- investeringskosten zijn geen marginale kosten en het grootste deel van een geplaatste batterij is verzonken, dus een aanschafprijs mag nooit een aansturing kunnen verschuiven.",
@@ -261,7 +280,7 @@
       },
       "supplier_terms": {
         "title": "Bevestig je leveranciersvoorwaarden",
-        "description": "Profiel {supplier} (bron: {source}). Controleer elk onderdeel hieronder met je eigen contract. Elke regel toont het bedrag, de eenheid en of btw is inbegrepen. Onderdelen met \"graag bevestigen\" worden nooit stilzwijgend toegepast: bevestig het profiel zoals getoond, of vul je eigen waarde in.\n\n{components_summary}\n\nNog open: {open}. Bevestig elk onderdeel hieronder of vul een bedrag in; tot dan telt het als 0 in de prijs.",
+        "description": "Profiel {supplier} (bron: {source}). Controleer elk onderdeel hieronder met je eigen contract. Elke regel toont het bedrag, de eenheid en of btw is inbegrepen. Onderdelen met \"graag bevestigen\" worden nooit stilzwijgend toegepast: bevestig het profiel zoals getoond, of vul je eigen waarde in.\n\n{components_summary}\n\nNog open: {open}. Bevestig elk onderdeel hieronder of vul een bedrag in; een open onderdeel wordt niet stilzwijgend toegepast; als het voor de beslissing telt, pauzeert de handel voor de betrokken kwartieren tot je het bevestigt of invult. Onderdelen die niets beslissen blijven weg uit de getoonde kosten.",
         "data": {
           "confirm_profile": "Ik heb deze onderdelen gecontroleerd en bevestig ze",
           "confirmed_conditions": "Bonusvoorwaarden die voor mij gelden",
@@ -534,7 +553,19 @@
       },
       "supplier": {
         "title": "Leverancier en prijzen",
-        "description": "Je leverancier en contract, tariefgegevens en prijsbronnen.\n\nWettelijke tariefregels: de regels van 2027 gelden vanaf {rules_from} (bron: {rules_source}). Niet bevestigd: {rules_unconfirmed}. De regeldatum wordt automatisch gekozen; je vult hem niet in.",
+        "description": "Je leverancier en contract en de prijsbronnen. Wettelijke waarden en vergoedingen staan op de pagina Wettelijke waarden - alleen overschrijven.",
+        "data": {
+          "supplier_id": "Leverancier (optioneel)",
+          "contract_id": "Contract (optioneel)"
+        },
+        "data_description": {
+          "supplier_id": "Optioneel. Kies je energieleverancier om de tariefonderdelen te bevestigen. Leeg laten zet dit uit; er verandert dan niets.",
+          "contract_id": "Optioneel. Het contracttype bij de leverancier hierboven. Kies beide samen."
+        }
+      },
+      "supplier_advanced": {
+        "title": "Wettelijke waarden - alleen overschrijven",
+        "description": "Wettelijke waarden en vergoedingen. Laat een veld leeg voor de automatische waarde; vul er alleen een in om die te overschrijven.\n\nAutomatische regels: de regels van 2027 gelden vanaf {rules_from} (bron: {rules_source}). Niet bevestigd: {rules_unconfirmed}. De regeldatum wordt automatisch gekozen; je vult hem niet in.",
         "data": {
           "energy_tax_eur_kwh": "Energiebelasting (EUR/kWh)",
           "export_tax_refund_eur_kwh": "Teruggave belasting op teruglevering (EUR/kWh)",
@@ -543,29 +574,17 @@
           "energy_tax_table": "Energiebelasting-tabel (met datums, JSON)",
           "tax_reduction_eur_year": "Heffingskorting (EUR per jaar)",
           "tax_reduction_from": "Heffingskorting geldig vanaf (datum)",
-          "supplier_id": "Leverancier (optioneel)",
-          "contract_id": "Contract (optioneel)",
-          "registry_remote_update": "Leveranciersregister bijwerken via GitHub (optioneel)",
-          "own_price_source_enabled": "Eigen prijsbron gebruiken",
-          "own_price_source_order": "Volgorde van prijsbronnen",
-          "entsoe_token": "ENTSO-E-token (optioneel)",
-          "price_retention_days": "Prijsgeschiedenis bewaren (dagen)"
+          "registry_remote_update": "Leveranciersregister bijwerken via GitHub (optioneel)"
         },
         "data_description": {
           "energy_tax_eur_kwh": "Optioneel. Energiebelasting per kWh, excl. btw. Laat leeg voor het wettelijke tarief op de datum. Een waarde boven 0 overschrijft dat; 0 is gelijk aan leeg.",
-          "export_tax_refund_eur_kwh": "Vast bedrag teruggave per teruggeleverde kWh, vanaf de regeldatum die in de paginabeschrijving staat. Standaard nul.",
+          "export_tax_refund_eur_kwh": "Optioneel. Vast bedrag terug per teruggeleverde kWh, geldig vanaf de regeldatum uit de paginabeschrijving. Laat leeg voor de automatische waarde (geen).",
           "export_floor_eur_kwh": "Optioneel. De laagste terugleverprijs die je verwacht te ontvangen, na de terugleverkosten. Leeg laten voor geen ondergrens. Geldt vanaf de regeldatum die in de paginabeschrijving staat.",
-          "feed_in_fee_eur_kwh": "Vergoeding aan de leverancier per teruggeleverde kWh. Standaard nul. Geldt vanaf de regeldatum die in de paginabeschrijving staat.",
+          "feed_in_fee_eur_kwh": "Optioneel. Een handmatige extra vergoeding per teruggeleverde kWh, bovenop de terugleverkosten uit het leveranciersprofiel. Laat leeg voor geen extra vergoeding (automatisch). Geldt vanaf de regeldatum uit de paginabeschrijving.",
           "energy_tax_table": "Optioneel. Je eigen aanname, geen officieel cijfer: een JSON-lijst met rijen [geldig vanaf datum, EUR/kWh excl. btw] in oplopende datumvolgorde, bijvoorbeeld [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (verzonnen waarden). Elk kwartier gebruikt de rij die op zijn lokale datum geldt; vóór de eerste rij geldt de vaste energiebelasting hierboven. Laat leeg voor geen tabel.",
           "tax_reduction_eur_year": "Optioneel. Je eigen heffingskorting in euro per jaar, die de contractvergelijking gebruikt in plaats van de ingebouwde waarde. Laat leeg om de ingebouwde waarde te gebruiken.",
           "tax_reduction_from": "Datum (JJJJ-MM-DD) vanaf wanneer je heffingskorting geldt. Geldt voor het hele kalenderjaar van deze datum en latere jaren: 2027-07-01 telt voor heel 2027. Genegeerd zolang het bedrag leeg is.",
-          "supplier_id": "Optioneel. Kies je energieleverancier om de tariefonderdelen te bevestigen. Leeg laten zet dit uit; er verandert dan niets.",
-          "contract_id": "Optioneel. Het contracttype bij de leverancier hierboven. Kies beide samen.",
-          "registry_remote_update": "Standaard uit. Indien aan haalt de integratie één keer per dag het openbare leveranciersregister op bij raw.githubusercontent.com (geen account, geen sleutel). Een geldige update wordt alleen bewaard en gemeld als reparatiemelding; er wordt niets toegepast tot je de leveranciersvoorwaarden bevestigt. Uit betekent geen netwerkverzoek.",
-          "own_price_source_enabled": "Standaard aan. Prijzen worden opgehaald bij de bronnen hieronder in plaats van een Frank-koppeling te vereisen. Zet het alleen uit om terug te vallen op een Frank-koppeling.",
-          "own_price_source_order": "De bronnen die geprobeerd worden, in volgorde. Elke bron mag één keer gekozen worden. Standaard: Nord Pool, daarna Energy-Charts.",
-          "entsoe_token": "Optioneel. Alleen nodig voor ENTSO-E: je moet zelf een gratis ENTSO-E API-token aanvragen; deze integratie vraagt er geen voor je aan. Het token wordt in je opties bewaard en nooit gelogd.",
-          "price_retention_days": "Hoeveel dagen prijsgeschiedenis bewaard blijven. 0 bewaart alles. Standaard 400."
+          "registry_remote_update": "Standaard uit. Indien aan haalt de integratie één keer per dag het openbare leveranciersregister op bij raw.githubusercontent.com (geen account, geen sleutel). Een geldige update wordt alleen bewaard en gemeld als reparatiemelding; er wordt niets toegepast tot je de leveranciersvoorwaarden bevestigt. Uit betekent geen netwerkverzoek."
         }
       },
       "advanced": {
@@ -579,7 +598,14 @@
           "grid_power_alt_entity": "Alternatieve netvermogensensor (geavanceerd)",
           "grid_source_override": "Bron netvermogen (geavanceerd)",
           "pv_power_alt_entity": "Alternatieve PV-vermogensensor (geavanceerd)",
-          "pv_source_override": "Bron PV-vermogen (geavanceerd)"
+          "pv_source_override": "Bron PV-vermogen (geavanceerd)",
+          "battery_throughput_cost_eur_per_kwh": "Slijtagekosten batterij per kWh",
+          "grid_charge_margin_eur_per_kwh": "Extra marge per uit het net geladen kWh",
+          "minimum_trade_gain_eur": "Minimale opbrengst per handeling",
+          "own_price_source_enabled": "Eigen prijsbron gebruiken",
+          "own_price_source_order": "Volgorde van prijsbronnen",
+          "entsoe_token": "ENTSO-E-token (optioneel)",
+          "price_retention_days": "Prijsgeschiedenis bewaren (dagen)"
         },
         "data_description": {
           "battery_efficiency_override": "Optioneel. Forceert het rendement heen en terug dat de planner gebruikt, in procenten (50 tot 100), in plaats van de geleerde of ingestelde waarde. Leeg laten om de geleerde waarde te gebruiken zodra die betrouwbaar is, anders de waarde hierboven.",
@@ -589,7 +615,14 @@
           "grid_power_alt_entity": "Optioneel. Een tweede sensor die hetzelfde netvermogen meet. De EMS vergelijkt hem met de ingestelde sensor en schakelt in automatische stand alleen over als hij duidelijk beter is.",
           "grid_source_override": "Automatisch volgt de vergelijking: de ingestelde sensor blijft, tenzij het alternatief duidelijk beter is. Primair of alternatief dwingt die sensor af.",
           "pv_power_alt_entity": "Optioneel. Een tweede sensor die hetzelfde PV-vermogen meet. De EMS vergelijkt hem met de ingestelde sensor en schakelt in automatische stand alleen over als hij duidelijk beter is.",
-          "pv_source_override": "Automatisch volgt de vergelijking: de ingestelde sensor blijft, tenzij het alternatief duidelijk beter is. Primair of alternatief dwingt die sensor af."
+          "pv_source_override": "Automatisch volgt de vergelijking: de ingestelde sensor blijft, tenzij het alternatief duidelijk beter is. Primair of alternatief dwingt die sensor af.",
+          "battery_throughput_cost_eur_per_kwh": "Een bedrag in euro per kilowattuur, gerekend over elke kilowattuur die in beide richtingen door de batterij gaat. De standaardwaarde is een kleine ondergrens van 0,005 euro per kilowattuur, gerekend over zowel de geladen als de ontladen energie (per AC-kWh), zodat vlakke of bijna vlakke prijscurves de batterij niet laten cyclen. Stel nul in om het uit te zetten. Bijwerken vervangt een opgeslagen nul door deze standaardwaarde; elke andere waarde die u instelde blijft behouden. Van de drie economische termen is dit de enige die op doorvoer rust: de minimale winst per handeling wordt eenmaal per run gerekend en de netlaadmarge alleen over energie die een lading daadwerkelijk van het net koopt. Zet u dit aan, dan moet een plan meer verdienen dan het cyclen dat het vraagt, wat lange ondiepe rondritten onderdrukt die elke andere toets alleen op volume halen. De berekening is lineair, waardoor diep cyclen te goedkoop en ondiep cyclen te duur uitvalt: echte degradatie is convex in diepte, en dat eerlijk modelleren zou de doorvoer-tot-nu-toe als vierde dimensie in de solver vergen. Het is dus een knop, geen slijtagemodel, en voor deze versie was het alleen bereikbaar door de opslag met de hand te bewerken.",
+          "grid_charge_margin_eur_per_kwh": "Een aanvullende economische eis, in euro per kilowattuur, op de energie die het laden daadwerkelijk uit het net laat kopen. Nul -- de standaard -- gedraagt zich precies zoals voorheen, dus upgraden verandert niets totdat je dit instelt. Deze grens bestaat omdat de minimale opbrengst per handeling een vast bedrag is: zodra een handeling die haalt is de hoeveelheid energie erachter ongelimiteerd, waardoor een rit van veertien kilowattuur gepland kan worden die minder dan vier cent per kilowattuur oplevert. Stel dit in en elke gekochte kilowattuur moet zichzelf terugverdienen, niet alleen de handeling als geheel. Vier dingen vallen er per definitie buiten: je eigen zon die de accu in gaat, het zonnedeel van een kwartier dat zon en net mengt, ontladen om het huis te voeden, en laden om de reserve te beschermen -- het huis voorzien gaat boven elk economisch getal. Het is geen slijtagemodel.",
+          "minimum_trade_gain_eur": "Hoeveel een enkele laad- of ontlaadbeweging moet opbrengen voordat die het plannen waard is, in euro's. Eenmaal per aaneengesloten reeks van dezelfde handeling gerekend, niet per kilowattuur -- dat is wat een plan vol handelingen van twee cent voorkomt die de accu voor niets belasten. Nul betekent: neem elke handeling die de prijzen rechtvaardigen. Dit is geen slijtagemodel, maar jouw antwoord op \"hoe klein is te klein\". Laden om de reserve te beschermen negeert deze grens, want het huis voorzien is geen handel -- en je eigen zon die de accu in gaat ook, want daar heeft niemand voor gekozen.",
+          "own_price_source_enabled": "Standaard aan. Prijzen worden opgehaald bij de bronnen hieronder in plaats van een Frank-koppeling te vereisen. Zet het alleen uit om terug te vallen op een Frank-koppeling.",
+          "own_price_source_order": "De bronnen die geprobeerd worden, in volgorde. Elke bron mag één keer gekozen worden. Standaard: Nord Pool, daarna Energy-Charts.",
+          "entsoe_token": "Optioneel. Alleen nodig voor ENTSO-E: je moet zelf een gratis ENTSO-E API-token aanvragen; deze integratie vraagt er geen voor je aan. Het token wordt in je opties bewaard en nooit gelogd.",
+          "price_retention_days": "Hoeveel dagen prijsgeschiedenis bewaard blijven. 0 bewaart alles. Standaard 400."
         }
       }
     }
@@ -683,6 +716,7 @@
         "supplier_unresolved": "De ingestelde leverancier en het contract kunnen niet worden omgezet naar een prijsprofiel. Controleer de leverancier in de opties voor leverancier en prijzen.",
         "no_learned_efficiency": "De round-trip-efficiëntie van de batterij is nog niet geleerd; alleen de ingestelde waarde is bekend.",
         "supplier_unconfirmed": "Het leveranciersprofiel is nog niet bevestigd, dus er is geen prijsprofiel om te gebruiken. Bevestig de leveranciersvoorwaarden op de economiepagina van de opties.",
+        "tariffs_unconfirmed": "De leveranciersvoorwaarden zijn nog niet bevestigd, dus deze financiële waarde kan niet worden berekend. Bevestig de leveranciersvoorwaarden op de economiepagina van de opties.",
         "no_ledger_yet": "De energieboekhouding heeft nog geen resultaat opgeleverd, dus er is geen waarde om te tonen.",
         "no_day_data": "De boekhouding heeft nog geen gegevens voor deze periode, dus er is geen waarde om te tonen.",
         "no_usable_capacity": "De batterijcapaciteit is niet bekend, dus equivalente cycli kunnen niet worden berekend."
@@ -842,6 +876,24 @@
     },
     "steering_status_step_not_available_in_release": {
       "message": "Deze stap is niet beschikbaar in deze versie."
+    },
+    "sign_basis_discovery": {
+      "message": "wat in je installatie is gevonden"
+    },
+    "sign_basis_history": {
+      "message": "de afgelopen dag aan opgeslagen geschiedenis"
+    },
+    "sign_hint_battery_positive_is_charge": {
+      "message": "Suggestie, op basis van {basis}: positief accuvermogen betekent laden."
+    },
+    "sign_hint_battery_negative_is_charge": {
+      "message": "Suggestie, op basis van {basis}: negatief accuvermogen betekent laden."
+    },
+    "sign_hint_grid_positive_is_import": {
+      "message": "Suggestie, op basis van {basis}: positief netvermogen betekent afname."
+    },
+    "sign_hint_grid_negative_is_import": {
+      "message": "Suggestie, op basis van {basis}: negatief netvermogen betekent afname."
     }
   },
   "entity": {
@@ -980,6 +1032,7 @@
           "steering_own": "Eigen sturing",
           "no_solver": "Geen solver beschikbaar",
           "runner_error": "Fout in runner",
+          "blocked_unconfirmed_tariffs": "Geen handel: tarieven niet bevestigd",
           "unknown_fallback": "Onbekende terugval"
         }
       },
@@ -1173,6 +1226,9 @@
       "ng_start_advice_time": {
         "name": "Startadvies"
       },
+      "ng_tariffs_updated": {
+        "name": "Tarieven bijgewerkt"
+      },
       "ng_equivalent_cycles_today": {
         "name": "Equivalente cycli vandaag"
       },
@@ -1292,11 +1348,43 @@
     },
     "supplier_profile": {
       "title": "Leveranciersprofiel moet worden bevestigd",
-      "description": "Het tariefprofiel van {supplier} is gewijzigd of heeft een onbevestigde component ({reasons}). De prijzen blijven het laatst bevestigde profiel gebruiken. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden om het nieuwe profiel toe te passen."
+      "description": "Het tariefprofiel van {supplier} is gewijzigd of heeft een onbevestigde component ({reasons}). De prijzen blijven het laatst bevestigde profiel gebruiken. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden om het nieuwe profiel toe te passen.",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Bevestig het leveranciersprofiel",
+            "description": "Profiel van {supplier}, versie {version}.\n\nOnderdelen (waarde, teken, btw-basis):\n{components}\n\nBron: {source_url} (gedateerd {source_date}).\n\nBevestigen slaat uw bevestiging van deze onderdelen voor deze profielversie op. Een bonus die van een voorwaarde afhangt wordt hier niet bevestigd; doe dat in de integratie-opties.",
+            "data": {
+              "confirm_profile": "Ik heb deze voorwaarden met de bron vergeleken en bevestig ze"
+            }
+          }
+        },
+        "abort": {
+          "no_profile": "Er geldt vandaag geen leveranciersprofiel, dus er is niets te bevestigen. Controleer de leverancier in de integratie-opties.",
+          "entry_not_found": "De integratie-invoer van deze melding bestaat niet meer.",
+          "not_confirmed": "Er is niets bevestigd. De melding blijft staan tot het profiel is bevestigd."
+        }
+      }
     },
     "supplier_profile_unconfirmed": {
       "title": "Leveranciersprofiel moet worden bevestigd",
-      "description": "Het tariefprofiel van {supplier} is nog niet bevestigd ({reasons}) en er is geen eerder bevestigde versie, dus de import- en exportprijssensoren blijven onbekend (reden: supplier_unconfirmed) en handelen is geblokkeerd. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden. Deze melding verdwijnt zodra het profiel is bevestigd."
+      "description": "Het tariefprofiel van {supplier} is nog niet bevestigd ({reasons}) en er is geen eerder bevestigde versie, dus de import- en exportprijssensoren blijven onbekend (reden: supplier_unconfirmed) en handelen is geblokkeerd. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden. Deze melding verdwijnt zodra het profiel is bevestigd.",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Bevestig het leveranciersprofiel",
+            "description": "Profiel van {supplier}, versie {version}.\n\nOnderdelen (waarde, teken, btw-basis):\n{components}\n\nBron: {source_url} (gedateerd {source_date}).\n\nBevestigen slaat uw bevestiging van deze onderdelen voor deze profielversie op. Een bonus die van een voorwaarde afhangt wordt hier niet bevestigd; doe dat in de integratie-opties.",
+            "data": {
+              "confirm_profile": "Ik heb deze voorwaarden met de bron vergeleken en bevestig ze"
+            }
+          }
+        },
+        "abort": {
+          "no_profile": "Er geldt vandaag geen leveranciersprofiel, dus er is niets te bevestigen. Controleer de leverancier in de integratie-opties.",
+          "entry_not_found": "De integratie-invoer van deze melding bestaat niet meer.",
+          "not_confirmed": "Er is niets bevestigd. De melding blijft staan tot het profiel is bevestigd."
+        }
+      }
     },
     "tariff_registry_invalid": {
       "title": "Leveranciersregister is niet het bedoelde register",
@@ -1376,7 +1464,23 @@
     },
     "tariffs_unconfirmed": {
       "description": "Alpha EMS kan deze tariefonderdelen niet bevestigen: {missing}. Tot ze bevestigd zijn blijft de batterij in eigen verbruik en wordt er niet van het net geladen of teruggeleverd, noch gepland noch uitgevoerd. Dit geldt ook kort na een herstart, tot de eerste planningsronde. Open Alpha EMS Manager, kies Configureren, ga naar de economiepagina en vul de onderdelen aan. Staat bij een onderdeel leveranciersvoorwaarden, dan heeft de leverancier die voor die periode nog niet gepubliceerd: de handel blijft voor die kwartieren geblokkeerd tot ze gepubliceerd en bevestigd zijn, terwijl het eigen verbruik doorgaat. Deze melding verdwijnt zodra de tarieven bevestigd zijn.",
-      "title": "Tarieven zijn niet bevestigd: geen netshandel"
+      "title": "Tarieven zijn niet bevestigd: geen netshandel",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Bevestig het leveranciersprofiel",
+            "description": "Profiel van {supplier}, versie {version}.\n\nOnderdelen (waarde, teken, btw-basis):\n{components}\n\nBron: {source_url} (gedateerd {source_date}).\n\nBevestigen slaat uw bevestiging van deze onderdelen voor deze profielversie op. Een bonus die van een voorwaarde afhangt wordt hier niet bevestigd; doe dat in de integratie-opties.",
+            "data": {
+              "confirm_profile": "Ik heb deze voorwaarden met de bron vergeleken en bevestig ze"
+            }
+          }
+        },
+        "abort": {
+          "no_profile": "Er geldt vandaag geen leveranciersprofiel, dus er is niets te bevestigen. Controleer de leverancier in de integratie-opties.",
+          "entry_not_found": "De integratie-invoer van deze melding bestaat niet meer.",
+          "not_confirmed": "Er is niets bevestigd. De melding blijft staan tot het profiel is bevestigd."
+        }
+      }
     },
     "tariffs_unconfirmed_notice": {
       "description": "Alpha EMS kan deze leveranciersvoorwaarden niet bevestigen: {missing}. Ze hebben geen invloed op de handel, dus de planning loopt door, maar ze zitten niet in getoonde kosten en tellen niet als 0 mee. Open Alpha EMS Manager, kies Configureren, ga naar de economiepagina en bevestig ze. Deze melding verdwijnt zodra ze bevestigd zijn.",
