@@ -475,9 +475,17 @@ def _pv_only_coordinator(sent, *, stop_lands=True):
 
     from custom_components.alpha_ems_manager.const import (
         EXECUTION_INTENT_PV_ONLY_CHARGE,
+        OWNERSHIP_OWNED,
     )
 
     coord = object.__new__(coord_mod.AlphaEmsCoordinator)
+    # Neither a carried quarter nor a carried run: the claim record answers.
+    coord._quarter = None
+    coord._carried = None
+    coord._plan = None
+    coord._release_receipt = None
+    # The stop writes only a dispatch proven ours; ownership is not under test here.
+    coord._ownership_now = MagicMock(return_value=OWNERSHIP_OWNED)
     # The record as an older release wrote it: the intent, and no action.
     coord.store = SimpleNamespace(
         execution_record={"intent": EXECUTION_INTENT_PV_ONLY_CHARGE, "action": None}
