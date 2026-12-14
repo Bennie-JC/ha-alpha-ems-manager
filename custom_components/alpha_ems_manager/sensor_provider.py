@@ -38,6 +38,7 @@ from .data_provider.reasons import (
     REASON_NOT_CONFIGURED,
     REASON_NOT_PLANNED,
     REASON_OWN_PRICE_SOURCE_OFF,
+    REASON_PATTERN_UNRELIABLE,
     REASON_PLAN_NOT_AVAILABLE,
     REASON_PRICE_CALCULATION_FAILED,
     REASON_SUPPLIER_UNCONFIRMED,
@@ -224,6 +225,9 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     ),
     REASON_PLAN_NOT_AVAILABLE: "There is no current plan to take this value from.",
     REASON_NOT_PLANNED: "Nothing is planned for this period.",
+    REASON_PATTERN_UNRELIABLE: (
+        "The charging history is too short or too irregular to expect a value."
+    ),
     REASON_FIRST_DAY_IN_PROGRESS: (
         "The first day is still in progress, so there is no complete value yet."
     ),
@@ -249,6 +253,10 @@ TARIFF_DEPENDENT_KEYS = frozenset(
 )
 THROUGHPUT_KEY = "battery_throughput"
 CYCLES_KEY = "ng_equivalent_cycles_today"
+
+#: Start-advice sensor key and the two expected-EV keys.
+START_ADVICE_KEY = "ng_start_advice_time"
+EV_EXPECTED_KEYS = frozenset({"expected_ev_today", "expected_ev_tomorrow"})
 
 #: Sensor key of the learned-versus-configured battery efficiency.
 EFFICIENCY_KEY = "battery_efficiency"
@@ -330,6 +338,20 @@ def _ledger_reason(coordinator: Any, key: str) -> str:
     return REASON_NO_USABLE_CAPACITY
 
 
+def _start_advice_reason(coordinator: Any) -> str:
+    """No deferrable device configured, else no advice (plan) available yet."""
+    from .ems.forecast.device_roles import resolve_device_roles
+    from .ems_bridge import entry_options
+
+    try:
+        roles = resolve_device_roles(entry_options(coordinator))
+    except Exception:
+        roles = {}
+    if "deferrable" in roles.values():
+        return REASON_PLAN_NOT_AVAILABLE
+    return REASON_NO_DEFERRABLE_DEVICE
+
+
 def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
     """Explain why sensor ``key`` is unknown; None for an unexplained key.
 
@@ -355,6 +377,10 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
         return reason_payload(_ledger_reason(coordinator, key))
     if key in (THROUGHPUT_KEY, CYCLES_KEY):
         return reason_payload(_ledger_reason(coordinator, key))
+    if key in EV_EXPECTED_KEYS:
+        return reason_payload(REASON_PATTERN_UNRELIABLE)
+    if key == START_ADVICE_KEY:
+        return reason_payload(_start_advice_reason(coordinator))
     if key not in PRICE_KEYS:
         return None
     return reason_payload(price_unavailable_reason(coordinator) or REASON_NO_PRICE_DATA)

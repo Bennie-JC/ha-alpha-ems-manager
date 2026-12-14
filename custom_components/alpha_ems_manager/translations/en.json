@@ -778,6 +778,7 @@
         "learning_in_progress": "The system is still learning this value, so it is not available yet.",
         "plan_not_available": "There is no current plan to take this value from.",
         "not_planned": "Nothing is planned for this period.",
+        "pattern_unreliable": "The charging history is too short or too irregular to expect a value.",
         "first_day_in_progress": "The first day is still in progress, so there is no complete value yet.",
         "no_investment_configured": "No investment amount is configured, so there is no return to show.",
         "no_realised_benefit": "No benefit has been realised yet, so there is no payback to show."

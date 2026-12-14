@@ -261,7 +261,7 @@ def test_net_return_state_is_unknown_without_data() -> None:
     assert _sensor("ng_net_return_month", snap).native_value is None
 
 
-def test_start_advice_sensor_state_attributes_and_availability() -> None:
+def test_start_advice_sensor_state_attributes_and_reason() -> None:
     from datetime import timedelta
 
     from custom_components.alpha_ems_manager.ems.insight.start_advice import (
@@ -282,9 +282,11 @@ def test_start_advice_sensor_state_attributes_and_availability() -> None:
     assert s.unique_id == "e1_ng_start_advice_time"
     for snap in (None, _snapshot()):
         gone = _sensor("ng_start_advice_time", snap)
-        assert gone.available is False
+        assert gone.available is True
         assert gone.native_value is None
-        assert gone.extra_state_attributes == {}
+        assert (
+            gone.extra_state_attributes["unavailable_reason"] == "no_deferrable_device"
+        )
 
 
 def _wear_snapshot(throughput):

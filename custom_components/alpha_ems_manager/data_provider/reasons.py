@@ -32,6 +32,8 @@ REASON_NO_LEDGER_YET = "no_ledger_yet"
 REASON_NO_DAY_DATA = "no_day_data"
 REASON_NO_SOC_SOURCE = "no_soc_source"
 REASON_NO_USABLE_CAPACITY = "no_usable_capacity"
+# Same value as ems.ev.expectation.REASON_PATTERN_UNRELIABLE (pure module, no import).
+REASON_PATTERN_UNRELIABLE = "pattern_unreliable"
 
 REASON_CODES = frozenset(
     {
@@ -58,6 +60,7 @@ REASON_CODES = frozenset(
         REASON_PLAN_NOT_AVAILABLE,
         REASON_NOT_PLANNED,
         REASON_LEARNED_REJECTED,
+        REASON_PATTERN_UNRELIABLE,
         REASON_FIRST_DAY_IN_PROGRESS,
         REASON_NO_INVESTMENT,
         REASON_NO_REALISED_BENEFIT,

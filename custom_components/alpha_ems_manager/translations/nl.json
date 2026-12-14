@@ -778,6 +778,7 @@
         "learning_in_progress": "Het systeem leert deze waarde nog, dus hij is nog niet beschikbaar.",
         "plan_not_available": "Er is geen actueel plan om deze waarde uit te halen.",
         "not_planned": "Voor deze periode is niets gepland.",
+        "pattern_unreliable": "De laadhistorie is te kort of te onregelmatig om een waarde te verwachten.",
         "first_day_in_progress": "De eerste dag loopt nog, dus er is nog geen volledige waarde.",
         "no_investment_configured": "Er is geen investeringsbedrag ingesteld, dus er is geen rendement om te tonen.",
         "no_realised_benefit": "Er is nog geen voordeel gerealiseerd, dus er is geen terugverdientijd om te tonen."
