@@ -19,6 +19,7 @@ Two selection styles are used deliberately:
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date
@@ -347,6 +348,8 @@ from .validation import (
     validate_percentage_entity,
     validate_power_entity,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 # Filtered by domain only, deliberately *not* by ``device_class``.
 #
@@ -1394,6 +1397,7 @@ BATTERY_HARDWARE_KEYS = (
 
 def _battery_planning_schema(
     current: Callable[[str, Any], Any] | None = None,
+    suggestions: Mapping[str, Any] | None = None,
 ) -> vol.Schema:
     """Return the battery-planning fields.
 
@@ -1404,7 +1408,11 @@ def _battery_planning_schema(
     an earlier release has none of them, and forcing all three to be entered
     before a minimum state of charge could be changed would be a worse form than
     one that lets a user fill them in when they have the figures to hand.
+
+    ``suggestions`` holds discovered values for keys that were never stored; they
+    only prefill the form and are written when the user submits.
     """
+    suggestions = suggestions or {}
     if current is None:
         return vol.Schema(
             {
@@ -1422,7 +1430,10 @@ def _battery_planning_schema(
             vol.Optional(
                 CONF_BATTERY_CAPACITY_KWH,
                 description={
-                    "suggested_value": current(CONF_BATTERY_CAPACITY_KWH, None)
+                    "suggested_value": current(
+                        CONF_BATTERY_CAPACITY_KWH,
+                        suggestions.get(CONF_BATTERY_CAPACITY_KWH),
+                    )
                 },
             ): _CAPACITY_SELECTOR,
             vol.Required(
@@ -1434,13 +1445,19 @@ def _battery_planning_schema(
             vol.Optional(
                 CONF_BATTERY_MAX_CHARGE_KW,
                 description={
-                    "suggested_value": current(CONF_BATTERY_MAX_CHARGE_KW, None)
+                    "suggested_value": current(
+                        CONF_BATTERY_MAX_CHARGE_KW,
+                        suggestions.get(CONF_BATTERY_MAX_CHARGE_KW),
+                    )
                 },
             ): _BATTERY_POWER_SELECTOR,
             vol.Optional(
                 CONF_BATTERY_MAX_DISCHARGE_KW,
                 description={
-                    "suggested_value": current(CONF_BATTERY_MAX_DISCHARGE_KW, None)
+                    "suggested_value": current(
+                        CONF_BATTERY_MAX_DISCHARGE_KW,
+                        suggestions.get(CONF_BATTERY_MAX_DISCHARGE_KW),
+                    )
                 },
             ): _BATTERY_POWER_SELECTOR,
         }
@@ -3219,9 +3236,24 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             _BATTERY_SOURCE_KEYS,
             user_input,
             extra_schema=_battery_planning_schema,
+            suggestions=await self._battery_suggestions(),
             extra_validate=_validate_battery,
             extra_cleared=BATTERY_HARDWARE_KEYS,
         )
+
+    async def _battery_suggestions(self) -> dict[str, Any]:
+        """Return discovered battery figures for keys never stored; {} on failure."""
+        entry = self.config_entry
+        try:
+            from .ems.discovery.classify import run_classifiers
+            from .ems.discovery.reader import async_read_snapshot
+            from .option_suggestions import suggest_battery_options
+
+            profile = run_classifiers(await async_read_snapshot(self.hass))
+            return suggest_battery_options(profile, entry.options, entry.data)
+        except Exception:  # discovery must never break the form
+            _LOGGER.warning("Battery discovery failed; offering no suggestions")
+            return {}
 
     async def async_step_grid(
         self, user_input: dict[str, Any] | None = None
@@ -3241,7 +3273,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         keys: tuple[str, ...],
         user_input: dict[str, Any] | None,
         *,
-        extra_schema: Callable[[Callable[[str, Any], Any]], vol.Schema] | None = None,
+        extra_schema: Callable[..., vol.Schema] | None = None,
+        suggestions: Mapping[str, Any] | None = None,
         extra_validate: Callable[[dict[str, Any]], dict[str, str]] | None = None,
         extra_cleared: tuple[str, ...] = (),
     ) -> ConfigFlowResult:
@@ -3403,7 +3436,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             }
         )
         if extra_schema is not None:
-            schema = schema.extend(extra_schema(current).schema)
+            schema = schema.extend(extra_schema(current, suggestions).schema)
 
         # Which rooftop sites belong to this installation. Offered only when the
         # boundary is usable and sites could actually be read, so the form never
