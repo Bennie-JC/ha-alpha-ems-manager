@@ -223,11 +223,11 @@
           "grid_charge_budget_kwh": "Grid energy budget per charge run",
           "control_execution_enabled": "Allow Alpha EMS to send commands",
           "dry_run": "Dry run (do not send commands)",
-          "auto_dashboard": "Create and update the Alpha EMS dashboard",
+          "auto_dashboard": "Create and update the EMS dashboard",
           "alphaess_extended_allowlist": "AlphaESS extended dispatch allowlist",
           "horizon_extended_enabled": "Extended planning horizon (96 h)",
           "pv_curtail_supported": "PV curtailment supported",
-          "schedule_enabled": "Report inverter time schedule as conflict",
+          "schedule_enabled": "Report inverter schedule as conflict",
           "schedule_charge_start": "Schedule charge start entity",
           "schedule_charge_stop": "Schedule charge stop entity",
           "schedule_discharge_start": "Schedule discharge start entity",
@@ -250,8 +250,8 @@
           "schedule_charge_stop": "Time or input_datetime entity with the end of the inverter charge window.",
           "schedule_discharge_start": "Time or input_datetime entity with the start of the inverter discharge window.",
           "schedule_discharge_stop": "Time or input_datetime entity with the end of the inverter discharge window.",
-          "ev_control_enabled": "Off by default. When on, and only in active control mode, the planned EV limit is sent to the charger device with one service call per changed limit. Writing to the EV charger is not enabled in this release.",
-          "airco_control_enabled": "Off by default. When on, and only in the active control mode, the planned airco setpoint is sent to the airco device with one service call per changed value; without a fresh plan for an hour it falls back to the base setpoint. Writing to the airco is not enabled in this release.",
+          "ev_control_enabled": "Off by default. When on, and only in active control mode, the planned EV limit is sent to the charger with one service call per changed limit. Not enabled in this release.",
+          "airco_control_enabled": "Off by default. When on, and only in active control mode, the planned airco setpoint is sent with one service call per changed value; with no fresh plan: base setpoint. Not enabled in this release.",
           "boiler_control_enabled": "Off by default. When on, and only in active control mode, a boiler setpoint could be sent. Writing to the boiler is not enabled in this release; nothing is sent."
         }
       },
@@ -268,48 +268,48 @@
           "battery_investment_date": "Purchase date"
         },
         "data_description": {
-          "max_export_kw": "Optional maximum power in kW the site may export at the meter. Leave empty for no limit. The plan never exports more than this per quarter.",
-          "allow_grid_charging": "Whether the plan may **buy** energy from the grid to put in the battery. Off by default, because a battery that only ever stores your own solar cannot lose money on a price forecast. Turning it on lets the plan buy in cheap hours. This is about buying only: your panels filling the battery is not grid charging, needs no permission, and shows as \"hold\" rather than \"charge\".",
-          "allow_battery_export": "Whether the plan may sell stored energy back to the grid. Off by default. Turning it on lets the plan value your battery at the export price rather than only at the import price it avoids, which usually finds more to do in the evening peak. **Since beta.32 this is executed rather than only advised**: an inverter command exists, so a sale the plan announces is a sale it will attempt. Two things follow. The plan will now refuse a sale whose price does not beat what that energy is worth to your house before the next cheap window -- selling at 0.29 to buy the same energy back at 0.30 is a loss, however good the headline price looks -- and it publishes what that protection cost, so you can check it. And with this switched off the battery still feeds the house exactly as before; nothing about this setting has ever stopped ordinary self-consumption.",
-          "battery_investment_eur": "What the battery installation cost, in euros, before any subsidy. Optional, and leaving it empty is not the same as entering zero: with no figure here the Battery Return sensor is unavailable with a reason, rather than reporting a recovery against a battery that cost nothing. This setting reaches nothing that decides -- capital cost is not a marginal cost and most of an installed battery is sunk, so a purchase price must never be able to move a dispatch.",
-          "battery_subsidy_eur": "Any subsidy or rebate received, in euros. Subtracted from the gross figure to give the net investment the recovery percentage is measured against.",
-          "other_one_time_credit_eur": "Any other one-time credit against the purchase, in euros -- a trade-in, a supplier contribution, a warranty settlement. Subtracted alongside the subsidy.",
-          "battery_investment_date": "When the battery was bought. Used only to say what period the cumulative figure covers: if it predates the first day this integration has authoritative accounting for, the total is still published -- it is a true measurement of the days it does cover -- and the sensor reports that the lifetime history is incomplete rather than implying benefit was measured before it was. The gap is never estimated."
+          "max_export_kw": "Optional maximum export power at the meter, in kW. Leave empty for no limit.",
+          "allow_grid_charging": "Lets the plan buy grid energy for the battery in cheap hours. Off by default. Own solar needs no permission.",
+          "allow_battery_export": "Lets the plan sell stored energy to the grid. Off by default. It only sells if the price beats its value to your home.",
+          "battery_investment_eur": "What the battery cost, in euros, before subsidy. Optional; empty is not zero. It never influences dispatch.",
+          "battery_subsidy_eur": "Subsidy or rebate received, in euros. Subtracted from the investment.",
+          "other_one_time_credit_eur": "Any other one-time credit, in euros, such as a trade-in. Subtracted like the subsidy.",
+          "battery_investment_date": "When the battery was bought. Only used to state what period the cumulative figure covers; gaps are never estimated."
         }
       },
       "supplier_terms": {
         "title": "Confirm your supplier terms",
         "description": "Profile {supplier} (source: {source}). Check every component below against your own contract. Each line shows the amount, its unit and whether VAT is included. Components marked \"please confirm\" are never applied silently: confirm the profile as shown, or enter your own value.\n\n{components_summary}\n\nStill open: {open}. Confirm each one below or enter an amount; an open component is not applied silently; when it matters for a decision, trading pauses for the affected quarters until you confirm or fill it in. Non-blocking items are left out of the costs shown.\n\n{origins}",
         "data": {
-          "confirm_profile": "I checked these components and confirm them",
+          "confirm_profile": "I checked and confirm these components",
           "confirmed_conditions": "Bonus conditions that apply to me",
-          "confirm_purchase_markup": "Confirm purchase markup (EUR/kWh - VAT basis as listed above)",
-          "confirm_feed_in_markup": "Confirm feed-in markup (EUR/kWh - VAT basis as listed above)",
-          "confirm_feed_in_fee_per_kwh": "Confirm feed-in fee per kWh (EUR/kWh - VAT basis as listed above)",
-          "confirm_feed_in_fee_fixed_month": "Confirm fixed feed-in fee per month (EUR/month - VAT basis as listed above)",
-          "confirm_feed_in_bonus": "Confirm feed-in bonus (% or EUR/kWh - VAT basis as listed above)",
-          "confirm_fixed_monthly": "Confirm fixed monthly fee (EUR/month - VAT basis as listed above)",
-          "override_purchase_markup": "Your own purchase markup (EUR/kWh - VAT basis as listed above, optional)",
-          "override_feed_in_markup": "Your own feed-in markup (EUR/kWh - VAT basis as listed above, optional)",
-          "override_feed_in_fee_per_kwh": "Your own feed-in fee per kWh (EUR/kWh - VAT basis as listed above, optional)",
-          "override_feed_in_fee_fixed_month": "Your own fixed feed-in fee per month (EUR/month - VAT basis as listed above, optional)",
-          "override_feed_in_bonus": "Your own feed-in bonus (% or EUR/kWh - VAT basis as listed above, optional)",
-          "override_fixed_monthly": "Your own fixed monthly fee (EUR/month - VAT basis as listed above, optional)"
+          "confirm_purchase_markup": "Confirm purchase markup (EUR/kWh)",
+          "confirm_feed_in_markup": "Confirm feed-in markup (EUR/kWh)",
+          "confirm_feed_in_fee_per_kwh": "Confirm feed-in fee (EUR/kWh)",
+          "confirm_feed_in_fee_fixed_month": "Confirm feed-in fee (EUR/month)",
+          "confirm_feed_in_bonus": "Confirm feed-in bonus (% or EUR/kWh)",
+          "confirm_fixed_monthly": "Confirm fixed monthly fee (EUR/month)",
+          "override_purchase_markup": "Own purchase markup (EUR/kWh, optional)",
+          "override_feed_in_markup": "Own feed-in markup (EUR/kWh, optional)",
+          "override_feed_in_fee_per_kwh": "Own feed-in fee (EUR/kWh, optional)",
+          "override_feed_in_fee_fixed_month": "Own feed-in fee (EUR/month, optional)",
+          "override_feed_in_bonus": "Own feed-in bonus (% or EUR/kWh)",
+          "override_fixed_monthly": "Own fixed monthly fee (EUR/month)"
         },
         "data_description": {
           "confirm_profile": "Leave off to keep the profile unchecked.",
           "confirmed_conditions": "Only confirmed bonus conditions count.",
-          "confirm_purchase_markup": "The markup the supplier adds to the market price for each kWh you buy. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
-          "confirm_feed_in_markup": "The amount the supplier pays you on top of the market price for each kWh you feed in. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
-          "confirm_feed_in_fee_per_kwh": "A cost: the amount you pay for each kWh you feed in. It is subtracted from your feed-in compensation. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
-          "confirm_feed_in_fee_fixed_month": "A cost: a fixed amount you pay per month for feeding in, regardless of volume. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
-          "confirm_feed_in_bonus": "Extra compensation for feed-in that only counts when the bonus conditions apply to you. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
-          "confirm_fixed_monthly": "A cost: the fixed amount you pay the supplier every month, regardless of usage. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "confirm_purchase_markup": "What the supplier adds to the market price per kWh you buy. Confirm the catalogue value or enter your own below.",
+          "confirm_feed_in_markup": "What the supplier pays on top of the market price per kWh fed in. Confirm the catalogue value or enter your own below.",
+          "confirm_feed_in_fee_per_kwh": "A cost: what you pay per kWh fed in. Confirm the catalogue value or enter your own below.",
+          "confirm_feed_in_fee_fixed_month": "A cost: a fixed monthly amount for feeding in. Confirm the catalogue value or enter your own below.",
+          "confirm_feed_in_bonus": "Extra feed-in pay, only when its conditions apply to you. Confirm the catalogue value or enter your own below.",
+          "confirm_fixed_monthly": "A cost: the fixed amount you pay the supplier each month. Confirm the catalogue value or enter your own below.",
           "override_purchase_markup": "The markup the supplier adds to the market price for each kWh you buy. Leave empty to keep the catalogue value.",
-          "override_feed_in_markup": "The amount the supplier pays you on top of the market price for each kWh you feed in. Leave empty to keep the catalogue value.",
-          "override_feed_in_fee_per_kwh": "A cost: the amount you pay for each kWh you feed in. It is subtracted from your feed-in compensation. Leave empty to keep the catalogue value.",
+          "override_feed_in_markup": "What the supplier pays on top of the market price per kWh fed in. Leave empty to keep the catalogue value.",
+          "override_feed_in_fee_per_kwh": "A cost: what you pay per kWh fed in. Leave empty to keep the catalogue value.",
           "override_feed_in_fee_fixed_month": "A cost: a fixed amount you pay per month for feeding in, regardless of volume. Leave empty to keep the catalogue value.",
-          "override_feed_in_bonus": "Extra compensation for feed-in that only counts when the bonus conditions apply to you. Leave empty to keep the catalogue value.",
+          "override_feed_in_bonus": "Extra feed-in pay, only when its conditions apply to you. Leave empty to keep the catalogue value.",
           "override_fixed_monthly": "A cost: the fixed amount you pay the supplier every month, regardless of usage. Leave empty to keep the catalogue value."
         }
       },
@@ -351,8 +351,8 @@
         "title": "Energy dashboard",
         "description": "Classify the devices of your Home Assistant energy dashboard, in the order of the fields below:\n{devices}\n\nWithout an energy dashboard configuration nothing is saved.\n\n{origins}",
         "data": {
-          "energy_prefill_sources": "Fill empty sources from the energy dashboard",
-          "device_role": "Function of the device with the same number in the list above",
+          "energy_prefill_sources": "Fill empty sources from energy dashboard",
+          "device_role": "Function of device with the same number",
           "device_0": "Function of device 1",
           "device_1": "Function of device 2",
           "device_2": "Function of device 3",
@@ -426,7 +426,7 @@
         },
         "data_description": {
           "emergency_reserve_enabled": "Off by default. When on, the automatic emergency reserve replaces the manual minimum reserve.",
-          "emergency_reserve_override_percent": "Optional. Forces the everyday emergency reserve, in percent of the battery, instead of the learned suggestion or the configured normal target. It is still kept between the battery floor and the maximum charge level. Leave empty to use the learned suggestion once it is reliable, otherwise the configured target.",
+          "emergency_reserve_override_percent": "Optional. Forces the everyday emergency reserve, in percent. Leave empty to use the learned or configured target.",
           "emergency_has_backup": "Turn on if your system can power the house during an outage.",
           "emergency_backup_max_kw": "The most power, in kW, the backup output can deliver. Optional.",
           "emergency_critical_load_kw": "The load, in kW, you want to keep running during an outage. Optional.",
@@ -445,7 +445,7 @@
           "outage_devices": "Devices that take part in outage management.",
           "outage_entities": "Individual entities that take part in outage management.",
           "outage_automatic_control": "Switching this on only works after a shadow export exists and you approved the private simulation. Off by default.",
-          "outage_private_simulation_approved": "Your consent that the shadow simulation was checked. Only you can set it; it is required before automatic control can be switched on."
+          "outage_private_simulation_approved": "Your consent that the shadow simulation was checked. Required before automatic control can be switched on."
         }
       },
       "outage_priorities": {
@@ -531,19 +531,19 @@
           "boiler_temperature_entity": "Boiler temperature entity"
         },
         "data_description": {
-          "airco_planning_enabled": "Off by default. Adds the airco to the plan; nothing is sent to the airco in this release. Needs a local outdoor temperature entity.",
+          "airco_planning_enabled": "Off by default. Adds the airco to the plan; nothing is sent to it. Needs a local outdoor temperature entity.",
           "airco_outdoor_temperature_entity": "A local sensor or weather entity with the outdoor temperature. Read locally, no external service. Default empty.",
           "airco_indoor_temperature_entity": "Indoor temperature sensor. Required for airco planning: without a readable value the airco is not planned.",
           "airco_power_max_kw": "Maximum electrical power of the airco in kW (0.5 to 10, default 2.0).",
           "airco_heat_below_c": "The airco heats when the outdoor temperature is below this value (default 14 °C).",
-          "airco_cool_above_c": "The airco cools when the outdoor temperature is above this value (default 18 °C). Must not be below the heating value; in between the airco is idle.",
-          "weather_load_enabled": "Off by default. Uses the weather forecast and the learned temperature signature as the house load of the plan. Falls back to the learned load on any problem, and is skipped while the airco is planned.",
-          "weather_entity": "Primary weather entity (weather domain), the first source of the temperature forecast. A forecast older than 3 h (hourly) or 12 h (daily) is ignored.",
-          "weather_fallback_entity": "Optional second weather entity, used when the primary one has no usable forecast. If neither works, Alpha EMS falls back to the last stored forecast, a seasonal profile and finally the current temperature.",
-          "boiler_planning_enabled": "Off by default. Prepares the boiler input for the plan; nothing is sent to the boiler in this release. The values below are rough estimates, not measured.",
+          "airco_cool_above_c": "The airco cools above this outdoor temperature (default 18 °C). Not below the heating value; in between it is idle.",
+          "weather_load_enabled": "Off by default. Uses the weather forecast and learned temperature signature as house load. Falls back to learned load.",
+          "weather_entity": "Primary weather entity for the temperature forecast. Forecasts older than 3 h (hourly) or 12 h (daily) are ignored.",
+          "weather_fallback_entity": "Optional second weather entity, used when the primary has no usable forecast. Else the last stored forecast is used.",
+          "boiler_planning_enabled": "Off by default. Prepares the boiler input for the plan; nothing is sent to the boiler. Values below are rough estimates.",
           "boiler_power_max_kw": "Maximum electrical power of the boiler element in kW (0.5 to 10, default 2.0; a rough estimate).",
           "boiler_volume_l": "Tank volume in litres (50 to 1000, default 200; a rough estimate).",
-          "boiler_temperature_entity": "Optional local sensor with the tank temperature. Required for boiler planning: without a usable reading the boiler is not planned. Default empty."
+          "boiler_temperature_entity": "Optional local tank temperature sensor. Needed for boiler planning: without a usable reading the boiler is not planned."
         }
       },
       "preferences": {
@@ -554,14 +554,14 @@
           "steering": "Who steers",
           "boiler_t_min_c": "Boiler minimum temperature",
           "boiler_t_max_c": "Boiler maximum temperature",
-          "ev_departure_time": "Default departure time (used on weekdays without its own time)",
+          "ev_departure_time": "Default departure time (weekdays)",
           "ev_required_energy_kwh": "Required energy"
         },
         "data_description": {
           "savings_vs_comfort": "0 to 100. From 50 upwards the optimiser steers the battery for savings; below 50 the inverter keeps its own control.",
-          "steering": "The planner that decides what the battery does. EMS LP is the shared optimizer (default). AlphaESS own mode leaves steering to the inverter's own mode. This is separate from the Control Mode entity, which only decides whether commands may be sent.",
+          "steering": "The planner that decides what the battery does. EMS LP is the shared optimizer (default); AlphaESS own: the inverter.",
           "boiler_t_min_c": "Lowest acceptable tank temperature in °C (30 to 85, default 45; a rough estimate).",
-          "boiler_t_max_c": "Highest allowed tank temperature in °C (30 to 85, default 65; a rough estimate). Must be at least 60 °C and not below the minimum.",
+          "boiler_t_max_c": "Highest allowed tank temperature in °C (30 to 85, default 65). At least 60 °C and not below the minimum.",
           "ev_departure_time": "The time of day by which the vehicle should be charged.",
           "ev_required_energy_kwh": "The energy, in kWh, the vehicle needs by the departure time."
         }
@@ -574,7 +574,7 @@
           "contract_id": "Contract (optional)"
         },
         "data_description": {
-          "supplier_id": "Optional. Choose your energy supplier to be asked to confirm its tariff components. Leave empty to switch this off; nothing changes then.",
+          "supplier_id": "Optional. Choose your supplier to confirm its tariff components. Leave empty to switch this off; nothing changes then.",
           "contract_id": "Optional. The contract type that belongs to the supplier above. Both must be chosen together."
         }
       },
@@ -589,7 +589,7 @@
           "energy_tax_table": "Energy tax table (dated, JSON)",
           "tax_reduction_eur_year": "Tax reduction (EUR per year)",
           "tax_reduction_from": "Tax reduction valid from (date)",
-          "registry_remote_update": "Update supplier registry from GitHub (optional)"
+          "registry_remote_update": "Update supplier registry from GitHub"
         },
         "data_description": {
           "energy_tax_eur_kwh": "Optional. Energy tax per kWh, excl. VAT. Leave empty to use the statutory rate for the date. A value above 0 overrides it; 0 is the same as empty.",
@@ -621,8 +621,8 @@
           "entsoe_token": "ENTSO-E token (optional)",
           "price_retention_days": "Keep price history (days)",
           "daily_house_load_entity": "Daily house load (validation, optional)",
-          "grid_import_energy_entity": "Cumulative grid import counter (optional)",
-          "grid_export_energy_entity": "Cumulative grid export counter (optional)"
+          "grid_import_energy_entity": "Cumulative grid import counter",
+          "grid_export_energy_entity": "Cumulative grid export counter"
         },
         "data_description": {
           "battery_efficiency_override": "Optional. Forces the round-trip efficiency the planner uses, in percent (50 to 100). Empty uses the learned value once it is reliable, otherwise the figure above.",

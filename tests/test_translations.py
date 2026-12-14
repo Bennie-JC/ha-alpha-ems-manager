@@ -932,3 +932,57 @@ def test_every_options_page_with_fields_shows_origins_and_labels():
         labels = data["selector"]["value_origin"]["options"]
         assert set(labels) == {"auto", "learned", "unconfirmed", "user"}
         assert all(labels.values())
+
+
+# --- Length guard and raw key identity ------------------------------------
+
+LABEL_LIMIT = 40
+ADVANCED_DESCRIPTION_LIMIT = 200
+#: Option steps on the Advanced pages (``TOP_MENU_HIDDEN`` plus its own menu).
+ADVANCED_STEPS = TOP_MENU_HIDDEN | {"advanced_menu"}
+
+
+def _translation_file(language: str) -> dict:
+    return json.loads((_TR / f"{language}.json").read_text(encoding="utf-8"))
+
+
+def _leaf_keys(node: object, prefix: str = "") -> set[str]:
+    if isinstance(node, dict):
+        return {k for key, v in node.items() for k in _leaf_keys(v, f"{prefix}{key}.")}
+    return {prefix.rstrip(".")}
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_option_texts_stay_inside_the_length_limits(language: str) -> None:
+    """Labels at most 40, basis descriptions 120, advanced descriptions 200."""
+    too_long: dict[str, str] = {}
+    for step_id, step in _translation_file(language)["options"]["step"].items():
+        limit = (
+            ADVANCED_DESCRIPTION_LIMIT
+            if step_id in ADVANCED_STEPS
+            else BASIS_DESCRIPTION_LIMIT
+        )
+        for section, max_len in (
+            ("menu_options", LABEL_LIMIT),
+            ("data", LABEL_LIMIT),
+            ("data_description", limit),
+        ):
+            for key, text in step.get(section, {}).items():
+                if len(text) > max_len:
+                    too_long[f"{step_id}.{section}.{key}"] = f"{len(text)}>{max_len}"
+    assert not too_long, f"{language}: {too_long}"
+
+
+def test_the_length_guard_classifies_every_option_step() -> None:
+    """Every step is either basis or advanced, and the advanced set is real."""
+    steps = set(_translation_file("en")["options"]["step"])
+    assert steps >= ADVANCED_STEPS
+    assert set(BASIS_PAGES) <= steps - ADVANCED_STEPS
+
+
+def test_en_and_nl_json_have_identical_key_sets() -> None:
+    """Every key of the raw files exists in both languages, in all categories."""
+    english = _leaf_keys(_translation_file("en"))
+    dutch = _leaf_keys(_translation_file("nl"))
+    assert english - dutch == set(), "missing in nl"
+    assert dutch - english == set(), "missing in en"
