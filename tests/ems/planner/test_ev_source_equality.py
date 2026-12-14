@@ -48,7 +48,9 @@ def _solve(spec):
             export_price=[0.0] * N,
             load_kwh=[0.2] * N,
             pv_kwh=[0.0] * N,
-            battery=BatterySpec(),
+            battery=BatterySpec(
+                capacity_kwh=10.0,
+            ),
             inverter=InverterSpec(max_ac_kw=10.0, curtail_supported=False),
             soc0_kwh=3.0,
             loads=[spec],
