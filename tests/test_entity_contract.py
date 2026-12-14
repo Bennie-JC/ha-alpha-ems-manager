@@ -369,7 +369,8 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
         + len(EXPECTATION_ENTITIES)
     )
     # 56 -> 58 with the two plan-independent base load sensors (#1364).
-    assert len(created) == 58
+    # 58 -> 59 with the tariffs updated sensor (#1540).
+    assert len(created) == 59
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
@@ -839,12 +840,18 @@ NG_CONTRACT: dict[str, dict[str, object]] = {
         "device_class": None,
         "state_class": "total",
     },
+    "ng_tariffs_updated": {
+        "entity_id": "sensor.alpha_ems_tariffs_updated",
+        "unit": None,
+        "device_class": "timestamp",
+        "state_class": None,
+    },
 }
 
 
 def test_ng_contract_covers_exactly_the_insight_sensors() -> None:
     """The table below pins all eleven ``ng_*`` sensors and no other."""
-    assert len(NG_CONTRACT) == 14
+    assert len(NG_CONTRACT) == 15
     assert {row["entity_id"] for row in NG_CONTRACT.values()} == INSIGHT_ENTITIES
 
 

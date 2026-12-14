@@ -62,17 +62,6 @@ def _registry(with_2027: bool = True):
             c for c in prof["components"] if c["kind"] == "feed_in_markup"
         ]
         prof["components"][0].update(value=markup, incl_vat=False, confirmed=True)
-        # The mandatory import margin; 0.0 keeps the expected prices.
-        prof["components"].append(
-            {
-                "kind": "purchase_markup",
-                "value": 0.0,
-                "unit": "eur_per_kwh",
-                "incl_vat": False,
-                "condition": None,
-                "confirmed": True,
-            }
-        )
         profiles.append(prof)
     doc["profiles"] = profiles
     return load_registry(doc)

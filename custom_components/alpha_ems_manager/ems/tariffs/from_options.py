@@ -350,6 +350,7 @@ def _price_segments(
             unconfirmed.extend([True] * (j - i))
             i = j
             continue
+        # Source: the profile term when set, else the named fallback.
         margin = options.purchase_margin_eur_kwh
         adjustment = options.export_adjustment_eur_kwh
         profile_fee = options.feed_in_fee_profile_eur_kwh
@@ -358,7 +359,6 @@ def _price_segments(
             _, margin, adjustment, profile_fee, _, floor_fraction = (
                 options.profile_terms[row]
             )
-        # Source: the profile term when set, else the named fallback.
         if margin is None:
             margin = _UNSET_PURCHASE_MARGIN_EUR_KWH
         if adjustment is None:

@@ -142,7 +142,10 @@ def _rig(runner: ems_runner.ShadowRunner | None = None):
     coord.hass = SimpleNamespace(
         async_add_executor_job=run_job,
         services=SimpleNamespace(async_call=service_call),
+        config=SimpleNamespace(path=lambda *parts: "/nonexistent/" + "/".join(parts)),
     )
+    # entry_id None primes the bundled registry only (no .storage cache read).
+    coord.entry = SimpleNamespace(entry_id=None)
     coord.config = CONFIG
     coord.ems_shadow = runner or ems_runner.ShadowRunner()
     return coord, service_call

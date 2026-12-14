@@ -353,7 +353,7 @@ The optional own price source (off by default, `own_price_source_enabled`) fetch
 
 ### Where the ENTSO-E token is entered
 
-Open **Settings → Devices & services → Alpha EMS Manager → Configure → Economics**. The field is **ENTSO-E token (optional)** (`entsoe_token`, a password field). Leave it empty to not use ENTSO-E. You request a token from ENTSO-E yourself; the token is a secret and is never logged or put in diagnostics. Do not paste it into issues or screenshots.
+Open **Settings → Devices & services → Alpha EMS Manager → Configure → Advanced**. The field is **ENTSO-E token (optional)** (`entsoe_token`, a password field). Leave it empty to not use ENTSO-E. You request a token from ENTSO-E yourself; the token is a secret and is never logged or put in diagnostics. Do not paste it into issues or screenshots.
 
 ---
 
@@ -418,7 +418,7 @@ A missing override file is normal and is not an error.
 
 **No network at startup.** The integration never downloads tariff data while it starts. Without your action it only reads the two local files.
 
-**Optional remote update.** The switch `registry_remote_update` is **off by default**. Only when you switch it on does the integration check the public registry of this project. A downloaded file passes the same strict validation and is never applied without your confirmation.
+**Optional remote update.** The switch `registry_remote_update` (on the Statutory values - override only page, `supplier_advanced`) is **off by default**. Only when you switch it on does the integration check the public registry of this project. A downloaded file passes the same strict validation and is never applied without your confirmation.
 
 **Tax reduction.** If your own tax reduction (heffingskorting) differs from the bundled value, set it in the options: `tax_reduction_eur_year` (EUR per year) and `tax_reduction_from` (an ISO date, from which it applies). Both stay empty by default; empty means the bundled value applies. Only the contract comparison reads them.
 

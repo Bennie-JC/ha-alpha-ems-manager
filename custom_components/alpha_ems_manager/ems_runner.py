@@ -73,6 +73,7 @@ from .const import (
     PurchaseClass,
 )
 from .easee_write import EvWriteState, async_write_ev_limit
+from .ems.emergency_reserve.recovery_status import recovery_status
 from .ems.emergency_reserve.runtime import (
     EmergencyReserveRuntime,
     physical_floor_percent,
@@ -173,7 +174,7 @@ from .ems.tariffs.assessment import (
 from .ems.tariffs.from_options import (
     TariffOptions,
     config_rule_statuses,
-    options_from_config,
+    options_from_config,  # noqa: F401  (re-exported for callers and tests)
     priced_intervals,
     priced_intervals_checked,
 )
@@ -666,64 +667,11 @@ def _tariff_options(
     tz: tzinfo | None = None,
     starts: Iterable[datetime] | None = None,
 ) -> TariffOptions | None:
-    """The tariff options of the config (automatic rules when no date is set).
+    """Thin wrapper of :func:`resolve_price_options` (argument order kept)."""
+    # Lazy: the ems_runtime package imports this module at load time.
+    from .ems_runtime.price_options import resolve_price_options
 
-    With no ``supplier_id`` this is the plain option path. With a supplier the
-    profile is resolved per quarter of the window (``starts``, UTC quarter
-    starts; ``tz`` the local zone): ``profile_terms`` holds one row per distinct
-    resolved profile (its margin, feed-in compensation and fees replace the
-    default terms for the quarters it covers) and ``unresolved_profile_dates``
-    lists the local dates with no profile or with a profile that lacks a
-    mandatory component (``missing_component:<kind>``). Those dates are priced
-    on the plain
-    path, never with another period's profile. Without ``starts`` the window is
-    the current instant. The energy tax stays the user's own option and is
-    applied once by the shared price builder.
-    """
-    base = options_from_config(cfg)
-    if base is None or not getattr(cfg, "supplier_id", ""):
-        return base
-    from .ems_runtime.registry_notice import profile_terms_excl_vat, resolve_timeline
-
-    if tz is None:
-        tz = dt_util.DEFAULT_TIME_ZONE
-    window = list(starts) if starts is not None else []
-    if not window:
-        now = dt_util.now()
-        window = [now if now.tzinfo is not None else now.replace(tzinfo=tz)]
-    timeline = resolve_timeline(cfg, tz)
-    rows: dict[date, tuple[date, float, float, float, float, float]] = {}
-    incomplete: set[date] = set()
-    unresolved: set[date] = set()
-    for start, resolution in zip(window, timeline.resolutions(window), strict=True):
-        profile = resolution.profile
-        if profile is None or profile.valid_from in incomplete:
-            unresolved.add(timeline.local_date(start))
-        elif profile.valid_from not in rows:
-            terms = profile_terms_excl_vat(profile)
-            if (
-                terms.missing
-                or terms.purchase_margin is None
-                or terms.feed_in_compensation is None
-            ):
-                # A mandatory component is missing: no terms for these
-                # quarters (never margin 0), and the date blocks trading.
-                incomplete.add(profile.valid_from)
-                unresolved.add(timeline.local_date(start))
-                continue
-            rows[profile.valid_from] = (
-                profile.valid_from,
-                terms.purchase_margin,
-                terms.feed_in_compensation,
-                terms.feed_in_fee_per_kwh,
-                terms.feed_in_fee_fixed_month_eur,
-                terms.feed_in_floor_fraction,
-            )
-    return replace(
-        base,
-        profile_terms=tuple(rows[k] for k in sorted(rows)),
-        unresolved_profile_dates=tuple(sorted(unresolved)),
-    )
+    return resolve_price_options(cfg, starts, tz)
 
 
 def _extend_prices(
@@ -1351,25 +1299,25 @@ def snapshot_from_refresh(
         resolve_timeline,
     )
 
-    starts = [first + _STEP * i for i in range(len(imports))]
+    plan_starts = [first + _STEP * i for i in range(len(imports))]
     supplier_configured = bool(
         getattr(cfg, "supplier_id", "") and getattr(cfg, "contract_id", "")
     )
     assessment = assess_tariffs(
-        _tariff_options(cfg, view.tz, starts),
+        _tariff_options(cfg, view.tz, plan_starts),
         resolve_supplier(cfg),
         local_date=now.astimezone(view.tz).date(),
         rule_set=effective_rules(),
         import_prices=imports,
         export_prices=exports,
-        starts=starts,
+        starts=plan_starts,
         tz=view.tz,
         supplier_configured=supplier_configured,
     )
     by_step = assess_tariffs_by_step(
         _tariff_options(cfg),
-        resolve_timeline(cfg, view.tz).resolutions(starts),
-        starts,
+        resolve_timeline(cfg, view.tz).resolutions(plan_starts),
+        plan_starts,
         view.tz,
         rule_set=effective_rules(),
         import_prices=imports,
@@ -1383,6 +1331,7 @@ def snapshot_from_refresh(
         tariffs_confirmed=assessment.confirmed and by_step.confirmed,
         tariff_reasons=tuple(sorted({*assessment.reasons, *by_step.reasons})),
         tariff_blocked_steps=by_step.blocked,
+        tariff_global_block=not assessment.confirmed,
         soc_kwh=soc,
         battery_capacity_kwh=cfg.battery_capacity_kwh,
         battery_min_soc_percent=physical_floor_percent(
@@ -2169,6 +2118,16 @@ def lp_suspended_now(coordinator: Any) -> bool:
         return False
 
 
+def _registry_entry_id(coordinator: Any) -> str | None:
+    """Entry id whose registry cache the prime may read; ``None`` without an entry.
+
+    A real coordinator always has its config entry. Without one (a bare test
+    double) the prime still loads the override or bundled registry, it only skips
+    the per-entry cache, exactly as before cached updates existed.
+    """
+    return getattr(getattr(coordinator, "entry", None), "entry_id", None)
+
+
 @dataclass
 class ShadowRunner:
     """Holds the planner loop, the last outcome and the solve timings."""
@@ -2219,6 +2178,8 @@ class ShadowRunner:
     tariff_assessment: TariffAssessment | None = None
     #: Start SoC before the LP clamp of the last run (recovery bookkeeping only).
     measured_soc_kwh: float | None = None
+    #: Reserve-recovery status of the last run (diagnostics only).
+    recovery_status: dict[str, Any] | None = None
     #: Where the shadow count of non-steerable quarters is read from (the live
     #: selector); ``None`` leaves it out of the diagnostics.
     non_steerable_source: Any = None
@@ -2299,7 +2260,7 @@ class ShadowRunner:
             sync_registry_issue,
         )
 
-        await async_prime_registry(coordinator.hass)
+        await async_prime_registry(coordinator.hass, _registry_entry_id(coordinator))
         sync_registry_issue(coordinator)
         sync_price_supplier_issue(coordinator)
         source = sources.get("load")
@@ -2330,6 +2291,7 @@ class ShadowRunner:
         result = build_problem_inputs(snapshot)
         self.last_reason = result.reason
         self.measured_soc_kwh = None
+        self.recovery_status = None
         if result.reason != OK or result.inputs is None:
             self.ev_reason = None
             self.ev_source = None
@@ -2340,6 +2302,7 @@ class ShadowRunner:
         inputs = await self._emergency.async_prepare(
             coordinator, entry_options(coordinator), now, inputs
         )
+        self.recovery_status = recovery_status(inputs.problem)
         self._share_plan_limits(result.inputs.problem)
         self.measured_soc_kwh = getattr(
             result.inputs.problem, "recovery_soc0_kwh", None
@@ -3069,6 +3032,7 @@ class ShadowRunner:
             "last_input_reason": self.last_reason,
             "plan_execution": self.plan_execution.summary(),
             "non_steerable": self._non_steerable_block(),
+            "reserve_recovery": self.recovery_status,
         }
 
     def _share_plan_limits(self, problem: Any) -> None:

@@ -22,7 +22,14 @@ from custom_components.alpha_ems_manager.ems_bridge import (
     build_problem_inputs,
 )
 
-from .test_ems_shadow_runner import CONFIG_FIELDS, NOW, TODAY, TZ, _view
+from .test_ems_shadow_runner import (
+    CONFIG_FIELDS,
+    NOW,
+    TODAY,
+    TZ,
+    _view,
+    no_registry_cache,  # noqa: F401
+)
 
 STEP = timedelta(minutes=15)
 TARIFF = {
@@ -165,13 +172,14 @@ def test_short_supplier_series_now_yields_a_plan_instead_of_no_prices():
     assert build_problem_inputs(_snap(view)).reason == OK
 
 
+@pytest.mark.usefixtures("no_registry_cache")
 def test_runner_reports_price_fill_counts_and_enum():
     import asyncio
 
     from .test_ems_shadow_runner import _coordinator
 
     coord = _coordinator()
-    coord.entry = SimpleNamespace(data={}, options={})
+    coord.entry = SimpleNamespace(entry_id="test-entry", data={}, options={})
     coord.config = SimpleNamespace(**{**CONFIG_FIELDS, **TARIFF})
     runner = coord.ems_shadow
     asyncio.run(runner.async_run(coord, NOW, _view_with_supplier(20)))
@@ -234,6 +242,7 @@ def test_snapshot_blocks_trading_for_a_supplier_without_a_profile():
     assert code not in base.tariff_reasons
     unresolved = _snap(view, supplier_id="no_such_supplier", contract_id="no_contract")
     assert unresolved.tariffs_confirmed is False
+    assert unresolved.tariff_global_block is True
     assert code in unresolved.tariff_reasons
     # a supplier without a contract is not "configured": assessment unchanged
     half = _snap(view, supplier_id="no_such_supplier")
@@ -358,6 +367,8 @@ def test_snapshot_blocks_only_the_quarters_after_the_profile_ends(monkeypatch):
     assert any(snap.tariff_blocked_steps) and not all(snap.tariff_blocked_steps)
     assert "no_profile_for_date" in snap.tariff_reasons
     assert snap.tariffs_confirmed is False
+    # only the quarters are blocked, no reason that covers the whole window
+    assert snap.tariff_global_block is False
 
 
 def test_snapshot_mask_is_all_clear_when_the_profile_covers_the_window(monkeypatch):

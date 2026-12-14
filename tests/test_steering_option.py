@@ -72,6 +72,7 @@ async def test_menu_lists_the_category_pages(
         "outage_priorities",
         "emergency",
         "supplier",
+        "supplier_advanced",
         "economics",
         "preferences",
         "control",
@@ -85,7 +86,7 @@ async def test_fresh_entry_shows_ems_lp(
 ) -> None:
     # The fixture entry is at minor version 1, so setup migrates it to (2, 5),
     # which adds the defaulted option.
-    assert setup_integration.minor_version == 7
+    assert setup_integration.minor_version == 8
     assert setup_integration.options[CONF_STEERING] == DEFAULT_STEERING
     result = await open_options(hass, setup_integration.entry_id, "preferences")
     assert result["step_id"] == "preferences"
