@@ -19,6 +19,14 @@ class RefusedTarget(ValueError):
     """A write or read addressed something that is not a simulated entity."""
 
 
+DISPATCH_MODE_OPTIONS = (
+    "State of Charge Control (2)",
+    "Optimise Consumption (6)",
+    "Maximise Consumption (7)",
+    "Charge from PV only (1)",
+)
+
+
 @dataclass(frozen=True)
 class SimEntity:
     platform: str  # "number", "select" or "switch"
@@ -59,6 +67,41 @@ ENTITIES: tuple[SimEntity, ...] = (
         options=("self_use", "force_charge", "force_discharge"),
     ),
     SimEntity("switch", "charger_enabled", "Simulated charger enabled", False),
+    # The Dispatch surface of the EMS (signed kW: negative charges). The mode
+    # labels are the strings the package sends, pinned by a test.
+    SimEntity(
+        "number",
+        "dispatch_power",
+        "Simulated dispatch power",
+        0.0,
+        minimum=-20.0,
+        maximum=20.0,
+    ),
+    SimEntity(
+        "number",
+        "dispatch_cutoff_soc",
+        "Simulated dispatch cutoff SOC",
+        100.0,
+        minimum=4.0,
+        maximum=100.0,
+    ),
+    SimEntity(
+        "number",
+        "dispatch_duration",
+        "Simulated dispatch duration",
+        0.0,
+        minimum=0.0,
+        maximum=480.0,
+    ),
+    SimEntity(
+        "select",
+        "dispatch_mode",
+        "Simulated dispatch mode",
+        DISPATCH_MODE_OPTIONS[0],
+        options=DISPATCH_MODE_OPTIONS,
+    ),
+    SimEntity("switch", "dispatch_enable", "Simulated dispatch enable", False),
+    SimEntity("switch", "dispatch_pv_switch", "Simulated dispatch PV", True),
 )
 ENTITY_IDS = frozenset(e.entity_id for e in ENTITIES)
 
@@ -93,6 +136,11 @@ class SimStore:
         self.writes.append((entity_id, value))
         self._values[entity_id] = value
         return value
+
+    def writes_for(self, entity_id: str) -> list[Any]:
+        """The accepted values written to one simulated entity, oldest first."""
+        self._entity(entity_id)
+        return [value for target, value in self.writes if target == entity_id]
 
     def read(self, entity_id: str) -> Any:
         """The last written value, or the initial one."""

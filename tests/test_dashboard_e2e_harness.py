@@ -560,3 +560,142 @@ def test_value_problems_flags_a_missing_sensor_and_unknown_scenario() -> None:
     assert expect.value_problems("blocked", [])
     with pytest.raises(ValueError, match="unknown scenario"):
         expect.value_problems("nope", [])
+
+
+# -- the EMS charge write to the simulated inverter ----------------------------
+
+
+def _write_states(power_writes, enable_writes=(True,)) -> list[dict]:
+    return [
+        {
+            "entity_id": expect.SIM_POWER_ENTITY,
+            "attributes": {"writes": list(power_writes)},
+        },
+        {
+            "entity_id": expect.SIM_ENABLE_ENTITY,
+            "attributes": {"writes": list(enable_writes)},
+        },
+    ]
+
+
+def test_write_scenario_seeds_only_simulated_targets() -> None:
+    from custom_components.alpha_ems_manager import alphaess_device as dev
+    from custom_components.alpha_ems_manager import write_targets
+
+    targets = seed.write_targets()
+    # Every Dispatch entity the arm writes is redirected, and nothing else.
+    assert set(targets) == set(dev.DISPATCH_ENTITIES)
+    assert seed.SIM_OBJECT_PREFIX == write_targets.SIM_OBJECT_PREFIX
+    for original, target in targets.items():
+        assert target["domain"] == seed.SIM_INVERTER_DOMAIN == write_targets.SIM_DOMAIN
+        assert target["service"] in write_targets.ALLOWED_SERVICES
+        platform, _, object_id = target["entity_id"].partition(".")
+        assert object_id.startswith(seed.SIM_OBJECT_PREFIX)
+        assert platform == original.split(".", 1)[0].replace("input_", "").replace(
+            "boolean", "switch"
+        )
+    # Seeded options: no entity option points at anything but a synthetic source.
+    options = seed.entry_options(seed.WRITE_SCENARIO)
+    for key, value in options.items():
+        if key.endswith("_entity") and isinstance(value, str):
+            assert value.startswith("sensor.test_"), key
+    assert not any("alphaess" in str(v) or "easee" in str(v) for v in options.values())
+    assert options["control_execution_enabled"] is True
+    # The package default stays shadow; active is only ever selected by the harness.
+    assert "control_mode" not in options
+
+
+def test_write_target_ids_resolve_to_stub_entities() -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "e2e_sim_core_for_targets", seed.SIM_INVERTER_STUB_SOURCE / "core.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    for target in seed.write_targets().values():
+        assert target["entity_id"] in module.ENTITY_IDS
+
+
+def test_environment_markers_only_in_the_write_scenario() -> None:
+    from custom_components.alpha_ems_manager import write_targets
+
+    assert seed.E2E_MODE_ENV == write_targets.MODE_ENV
+    assert seed.E2E_WRITE_TARGETS_ENV == write_targets.TARGETS_ENV
+    for scenario in expect.SCENARIOS:
+        assert seed.e2e_environment(scenario) == {}
+    env = seed.e2e_environment(seed.WRITE_SCENARIO)
+    assert env[seed.E2E_MODE_ENV] == "1"
+    assert json.loads(env[seed.E2E_WRITE_TARGETS_ENV]) == seed.write_targets()
+
+
+def test_boot_passes_the_markers_to_home_assistant_only(monkeypatch, tmp_path) -> None:
+    captured = {}
+
+    class _Stop(Exception):
+        pass
+
+    def fake_popen(cmd, **kwargs):
+        captured["env"] = kwargs["env"]
+        raise _Stop
+
+    monkeypatch.setattr(boot, "ensure_venv", lambda *a: Path(sys.executable))
+    monkeypatch.setattr(boot, "free_port", lambda: 8123)
+    monkeypatch.setattr(boot.subprocess, "Popen", fake_popen)
+    monkeypatch.delenv(seed.E2E_MODE_ENV, raising=False)
+    args = boot.build_parser().parse_args(
+        ["--workdir", str(tmp_path), "--scenario", seed.WRITE_SCENARIO]
+    )
+    with pytest.raises(_Stop):
+        boot.run(args)
+    assert captured["env"][seed.E2E_MODE_ENV] == "1"
+    assert seed.E2E_MODE_ENV not in __import__("os").environ
+
+
+def test_write_scenario_seeds_the_simulated_entry(tmp_path) -> None:
+    store = seed.config_entries_store("E", "F", seed.WRITE_SCENARIO)
+    domains = [e["domain"] for e in store["data"]["entries"]]
+    assert seed.SIM_INVERTER_DOMAIN in domains
+    other = seed.config_entries_store("E", "F", "confirmed")
+    assert seed.SIM_INVERTER_DOMAIN not in [
+        e["domain"] for e in other["data"]["entries"]
+    ]
+
+
+def test_drive_selects_active_only_for_the_write_scenario() -> None:
+    assert drive.control_mode(seed.WRITE_SCENARIO) == "active"
+    assert drive.control_mode("confirmed") == drive.control_mode("blocked") == "shadow"
+    assert drive.CONTROL_MODE == "shadow"
+
+
+def test_write_scenario_drive_sets_active_and_stops_on_the_write(monkeypatch) -> None:
+    fake = _FakeHA([_write_states([]), _write_states([-2.3])])
+    fake.timeline[0].append(_explanation(0.1))
+    result, _ = _drive(monkeypatch, fake, seed.WRITE_SCENARIO)
+    assert result["reached"] is True
+    mode_calls = [b for p, b in fake.posts if p == "/api/services/select/select_option"]
+    assert mode_calls == [{"entity_id": drive.CONTROL_MODE_ENTITY, "option": "active"}]
+
+
+def test_write_problems_accepts_a_charge_setpoint() -> None:
+    assert expect.write_problems(_write_states([-2.3])) == []
+    assert expect.plan_reached(seed.WRITE_SCENARIO, _write_states([-2.3]))
+
+
+@pytest.mark.parametrize(
+    ("states", "needle"),
+    [
+        (_write_states([]), "no write recorded"),
+        (_write_states([2.3]), "not a charge"),
+        (_write_states([0]), "not a charge"),
+        (_write_states([-9.0]), "not a charge"),
+        (_write_states([True]), "not a charge"),
+        (_write_states([-2.3], enable_writes=()), "never turned on"),
+        ([], "no write recorded"),
+    ],
+)
+def test_write_problems_flags_a_missing_or_wrong_write(states, needle) -> None:
+    assert any(needle in p for p in expect.write_problems(states))
+    if needle == "no write recorded":
+        assert not expect.plan_reached(seed.WRITE_SCENARIO, states)

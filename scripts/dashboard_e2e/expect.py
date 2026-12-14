@@ -13,6 +13,13 @@ from scripts.dashboard_e2e import seed
 from tests.fixtures import beta58_seed as fixture
 
 SCENARIOS = ("blocked", "confirmed")
+#: The write scenario has no browser pass: it asserts the recorded EMS write on
+#: the simulated inverter (see ``write_problems``).
+WRITE_SCENARIO = seed.WRITE_SCENARIO
+SIM_POWER_ENTITY = "number.sim_inverter_dispatch_power"
+SIM_ENABLE_ENTITY = "switch.sim_inverter_dispatch_enable"
+#: Planner limit of the seed (``battery_max_charge_kw``) in kW.
+MAX_CHARGE_KW = fixture.BETA58_OPTIONS_FIXTURE["battery_max_charge_kw"]
 BLOCKED_STATE = "blocked_unconfirmed_tariffs"
 #: The decision card renders the benefit as ``12.34 EUR`` (generator template).
 BENEFIT_PATTERN = r"-?\d+\.\d{2}\s*EUR"
@@ -133,6 +140,38 @@ def benefit_eur(states: list[dict]) -> float | None:
     return float(value)
 
 
+def recorded_writes(states: list[dict], entity_id: str) -> list:
+    """The values the simulated entity recorded (its ``writes`` attribute)."""
+    for item in states:
+        if item.get("entity_id") == entity_id:
+            writes = (item.get("attributes") or {}).get("writes")
+            return list(writes) if isinstance(writes, list) else []
+    return []
+
+
+def write_problems(states: list[dict]) -> list[str]:
+    """What is wrong with the EMS charge write on the simulated inverter.
+
+    The Dispatch power is signed and negative charges, so a charge setpoint is a
+    recorded value in ``-MAX_CHARGE_KW .. 0`` (exclusive of zero), sent together
+    with an armed enable.
+    """
+    problems = []
+    powers = recorded_writes(states, SIM_POWER_ENTITY)
+    if not powers:
+        problems.append(f"no write recorded on {SIM_POWER_ENTITY}")
+    for value in powers:
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not -MAX_CHARGE_KW <= value < 0
+        ):
+            problems.append(f"{SIM_POWER_ENTITY} recorded {value!r}, not a charge")
+    if True not in recorded_writes(states, SIM_ENABLE_ENTITY):
+        problems.append(f"{SIM_ENABLE_ENTITY} was never turned on")
+    return problems
+
+
 def plan_reached(scenario: str, states: list[dict]) -> bool:
     """Whether HA reached the state the scenario asserts on.
 
@@ -144,6 +183,8 @@ def plan_reached(scenario: str, states: list[dict]) -> bool:
         return not state_problems(scenario, states)
     if scenario == "confirmed":
         return benefit_eur(states) is not None and not state_problems(scenario, states)
+    if scenario == WRITE_SCENARIO:
+        return bool(recorded_writes(states, SIM_POWER_ENTITY))
     raise ValueError(f"unknown scenario {scenario!r}")
 
 

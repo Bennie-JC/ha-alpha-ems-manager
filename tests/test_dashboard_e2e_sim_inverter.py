@@ -109,3 +109,39 @@ def test_seed_copies_the_stub(tmp_path: Path) -> None:
     copied = tmp_path / "custom_components" / seed.SIM_INVERTER_DOMAIN
     for name in ("__init__.py", "core.py", "manifest.json", "number.py"):
         assert (copied / name).exists()
+
+
+def test_writes_for_lists_the_accepted_writes_of_one_entity() -> None:
+    store = core.SimStore()
+    power = "number.sim_inverter_dispatch_power"
+    store.write(power, -2.3)
+    store.write(SWITCH, True)
+    with pytest.raises(ValueError, match="range"):
+        store.write(power, -21.0)
+    assert store.writes_for(power) == [-2.3]
+    with pytest.raises(core.RefusedTarget):
+        store.writes_for("number.real_inverter_power")
+
+
+def test_dispatch_entities_accept_the_package_values() -> None:
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        DISPATCH_MODE_LABELS,
+        GATED_DISPATCH_MODE_LABELS,
+    )
+
+    assert set(core.DISPATCH_MODE_OPTIONS) == {
+        *DISPATCH_MODE_LABELS.values(),
+        *GATED_DISPATCH_MODE_LABELS.values(),
+    }
+    store = core.SimStore()
+    store.write("select.sim_inverter_dispatch_mode", DISPATCH_MODE_LABELS[2])
+    store.write("number.sim_inverter_dispatch_power", -20.0)
+    store.write("number.sim_inverter_dispatch_cutoff_soc", 95.0)
+    store.write("number.sim_inverter_dispatch_duration", 20.0)
+
+
+def test_fake_services_are_registered_for_the_simulated_domain() -> None:
+    source = (seed.SIM_INVERTER_STUB_SOURCE / "__init__.py").read_text()
+    for name in ("set_value", "select_option", "turn_on", "turn_off"):
+        assert f'"{name}"' in source
+    assert "ENTITY_IDS" in source  # every call is checked against the stub's ids
