@@ -232,7 +232,7 @@ async def _assert_intact(
     expected: dict,
 ) -> None:
     assert entry.state is ConfigEntryState.LOADED
-    assert (entry.version, entry.minor_version) == (2, 8)
+    assert (entry.version, entry.minor_version) == (2, 9)
 
     # Every original key and value survived; the 2.2 options were added.
     stored = {**entry.data, **entry.options}
@@ -245,7 +245,8 @@ async def _assert_intact(
     backup = entry.options["migration_backup"]
     assert backup["source_minor_version"] <= 5
     assert set(entry.options) - set(expected) == set(MINOR2_NEW_OPTIONS) | {
-        "migration_backup"
+        "migration_backup",
+        "value_origin",
     }
 
     # No beta.58 entity is gone or renamed (later entities may be added).
