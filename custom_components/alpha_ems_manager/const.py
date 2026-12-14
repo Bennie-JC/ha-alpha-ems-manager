@@ -2658,6 +2658,12 @@ CONF_OTHER_ONE_TIME_CREDIT_EUR: Final = "other_one_time_credit_eur"
 #: different kinds of fact, and a date that survived a numeric selector would be a
 #: number nobody could read back.
 CONF_BATTERY_INVESTMENT_DATE: Final = "battery_investment_date"
+#: Optional invested amounts of the other devices, next to the battery amount
+#: above (which is reused as the battery figure). No default constants: an absent
+#: key means "unknown", never zero, and the same bound as the battery applies.
+CONF_BOILER_INVESTMENT_EUR: Final = "boiler_investment_eur"
+CONF_PV_INVESTMENT_EUR: Final = "pv_investment_eur"
+CONF_HEAT_PUMP_INVESTMENT_EUR: Final = "heat_pump_investment_eur"
 
 MAX_BATTERY_INVESTMENT_EUR: Final = 1_000_000.0
 
@@ -2915,6 +2921,16 @@ SENSOR_ECONOMIC_VALUE: Final = "economic_value"
 #:
 #: No ``state_class``, for the reason the other signed and derived figures omit one.
 SENSOR_BATTERY_ROI: Final = "battery_roi"
+#: Realised savings (sealed days of the measured ledger, never an LP plan).
+#: Net return after wear and payback (years), per device and in total.
+SENSOR_NET_RETURN_AFTER_WEAR: Final = "net_return_after_wear"
+SENSOR_PAYBACK_TOTAL: Final = "payback_total"
+SENSOR_PAYBACK_BATTERY: Final = "payback_battery"
+SENSOR_PAYBACK_BOILER: Final = "payback_boiler"
+SENSOR_PAYBACK_PV: Final = "payback_pv"
+SENSOR_PAYBACK_HEAT_PUMP: Final = "payback_heat_pump"
+SENSOR_SAVINGS_VS_NO_BATTERY: Final = "savings_vs_no_battery"
+SENSOR_SAVINGS_VS_SELF_CONSUMPTION: Final = "savings_vs_self_consumption"
 
 #: Insight sensors (EMS next generation). They read ``coordinator.insight``.
 SENSOR_NG_NEXT_ACTION: Final = "ng_next_action"

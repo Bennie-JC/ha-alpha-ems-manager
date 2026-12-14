@@ -64,8 +64,81 @@ def _redact_item(item: dict[str, Any], placeholder: _Placeholders) -> dict[str, 
     return out
 
 
-def redacted_profile(profile: InstallationProfile) -> dict[str, Any]:
-    """Redacted, JSON-serialisable view of ``profile`` safe to share publicly."""
+#: Confidence -> the score shown next to a role (the wizard uses the same map).
+CONFIDENCE_SCORE: dict[str, float] = {"certain": 1.0, "likely": 0.7, "uncertain": 0.3}
+
+#: Source kinds that mean the value was read back from earlier observation.
+_LEARNED_KINDS = frozenset({"history", "learned"})
+
+
+def evidence_origin(found: dict[str, Any]) -> str:
+    """Return ``found``, ``learned`` or ``unconfirmed`` for one discovered field."""
+    kind = str((found.get("source") or {}).get("kind") or "")
+    if kind == "unconfirmed" or found.get("needs_confirmation"):
+        return "unconfirmed"
+    if kind in _LEARNED_KINDS:
+        return "learned"
+    return "found"
+
+
+def is_asked(confidence: str, safety_critical: bool) -> bool:
+    """True when the wizard must ask about a role.
+
+    ``certain`` is never asked. ``likely`` is asked only for a safety-critical
+    role; ``uncertain`` is always asked.
+    """
+    if confidence == "certain":
+        return False
+    if confidence == "likely":
+        return bool(safety_critical)
+    return True
+
+
+def _role_evidence(
+    section: str, name: str, found: dict[str, Any], placeholder: _Placeholders
+) -> dict[str, Any]:
+    confidence = found.get("confidence")
+    safety = bool(found.get("safety_critical"))
+    source = found.get("source") or {}
+    return {
+        "section": section,
+        "field": name,
+        "origin": evidence_origin(found),
+        # Dots would read as an entity id (``domain.object``) in a shared dump.
+        "source_kind": str(source.get("kind") or "").replace(".", "_") or None,
+        "source_ref": placeholder(source.get("ref")),
+        "confidence": confidence,
+        "score": CONFIDENCE_SCORE.get(str(confidence), 0.0),
+        "safety_critical": safety,
+        "asked_in_wizard": is_asked(str(confidence), safety),
+    }
+
+
+def _evidence(data: dict[str, Any], placeholder: _Placeholders) -> list[dict[str, Any]]:
+    """Per-role evidence in the profile's deterministic traversal order."""
+    rows: list[dict[str, Any]] = []
+    for section, value in data.items():
+        if section == "schema_version" or value is None:
+            continue
+        items = value if isinstance(value, list) else [value]
+        for index, item in enumerate(items):
+            for name, found in item.items():
+                if isinstance(found, dict) and found.get("value") is not None:
+                    row = _role_evidence(section, name, found, placeholder)
+                    row["index"] = index
+                    rows.append(row)
+    return rows
+
+
+def redacted_profile(
+    profile: InstallationProfile, *, with_evidence: bool = False
+) -> dict[str, Any]:
+    """Redacted, JSON-serialisable view of ``profile`` safe to share publicly.
+
+    With ``with_evidence`` an ``evidence`` list is added: per role the origin
+    (found, learned or unconfirmed), source kind, score and whether the wizard
+    asks about it. References share the ``entity_N`` numbering of the sections.
+    """
     placeholder = _Placeholders()
     data = profile.to_dict()
     sections: dict[str, Any] = {}
@@ -80,9 +153,12 @@ def redacted_profile(profile: InstallationProfile) -> dict[str, Any]:
         items = value if isinstance(value, list) else [value]
         counts[section] = len(items)
         sections[section] = [_redact_item(item, placeholder) for item in items]
-    return {
+    out: dict[str, Any] = {
         "schema_version": data.get("schema_version"),
         "counts": counts,
         "sections": sections,
         "pending_confirmations": list(profile.confirmations_needed()),
     }
+    if with_evidence:
+        out["evidence"] = _evidence(data, placeholder)
+    return out

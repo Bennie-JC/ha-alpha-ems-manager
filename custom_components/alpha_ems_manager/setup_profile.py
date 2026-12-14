@@ -42,6 +42,10 @@ class ProfileItem:
     value: Any
     confidence: float
     source: str
+    #: Safety-critical items are asked unless discovery is ``certain``.
+    safety_critical: bool = False
+    #: Where the value came from: ``found``, ``learned`` or ``unconfirmed``.
+    origin: str = "found"
 
     def __post_init__(self) -> None:
         """Reject an unknown category or a confidence outside 0..1."""
@@ -89,15 +93,50 @@ ProfileProvider = Callable[[HomeAssistant], InstallationProfile]
 _CONFIDENCE_VALUE = {"certain": 1.0, "likely": 0.7, "uncertain": 0.3}
 
 
+#: Items whose wrong value is unsafe: asked unless discovery is ``certain``.
+SAFETY_CRITICAL_ITEMS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("battery", "capacity_kwh"),
+        ("grid", "connection_kw"),
+        ("grid", "power_entity"),
+    }
+)
+
+
 def _item(category: str, key: str, found: Any) -> ProfileItem:
     """Convert one ``Discovered`` value into a wizard item."""
+    kind = str(getattr(found.source, "kind", "") or "")
+    if kind == "unconfirmed" or getattr(found, "needs_confirmation", False):
+        origin = "unconfirmed"
+    elif kind in ("history", "learned"):
+        origin = "learned"
+    else:
+        origin = "found"
     return ProfileItem(
         category,
         key,
         found.value,
         _CONFIDENCE_VALUE.get(str(found.confidence), 0.3),
         DISCOVERY_SOURCE,
+        safety_critical=(category, key) in SAFETY_CRITICAL_ITEMS
+        or bool(getattr(found, "safety_critical", False)),
+        origin=origin,
     )
+
+
+def item_is_asked(item: ProfileItem) -> bool:
+    """True when the wizard must ask about ``item``.
+
+    A ``certain`` item is never asked; a ``likely`` one only when it is
+    safety-critical; an ``uncertain`` one always.
+    """
+    if item.confidence >= _CONFIDENCE_VALUE["certain"]:
+        return False
+    if item.confidence >= _CONFIDENCE_VALUE["likely"]:
+        return item.safety_critical or (item.category, item.key) in (
+            SAFETY_CRITICAL_ITEMS
+        )
+    return True
 
 
 def _present(category: str) -> ProfileItem:
@@ -241,6 +280,23 @@ HIGH_CONFIDENCE = 0.8
 CONFIDENCE_LABELS: dict[str, dict[str, str]] = {
     "en": {"high": "high", "medium": "medium", "low": "low"},
     "nl": {"high": "hoog", "medium": "gemiddeld", "low": "laag"},
+}
+
+
+#: Wording for where a value came from and for the roles that are asked.
+ORIGIN_LABELS: dict[str, dict[str, str]] = {
+    "en": {
+        "found": "found",
+        "learned": "learned",
+        "unconfirmed": "unconfirmed",
+        "asked": "please confirm",
+    },
+    "nl": {
+        "found": "gevonden",
+        "learned": "geleerd",
+        "unconfirmed": "onbevestigd",
+        "asked": "graag bevestigen",
+    },
 }
 
 
