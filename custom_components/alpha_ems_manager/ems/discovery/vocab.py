@@ -264,6 +264,20 @@ FUTURE_KEYS = frozenset(
         "future_prices",
     }
 )
+#: Name tokens of cost, aggregate and spread sensors. A price source is a
+#: tariff, never a running cost or a statistic over tariffs.
+NOT_TARIFF_TOKENS = frozenset(
+    {"cost", "costs", "kosten", "spent", "total", "sum", "cumulative", "bill"}
+    | {"min", "max", "minimum", "maximum", "spread", "range", "delta"}
+    | {"average", "avg", "mean", "median", "lowest", "highest"}
+)
+TARIFF_WORDS = frozenset({"tariff", "tarief", "price", "prijs", "rate"})
+TARIFF_OPTIONS = frozenset(
+    {"peak", "off_peak", "offpeak", "normal", "low", "high", "day", "night"}
+    | {"dal", "piek", "normaal", "dag", "nacht"}
+)
+
+
 PRICE_PLATFORMS = frozenset({"nordpool", "entsoe"})
 
 # --- UPS / network (misc classifier) ----------------------------------------

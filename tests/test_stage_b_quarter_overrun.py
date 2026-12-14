@@ -119,7 +119,6 @@ def reserve_decision(state: str) -> ReserveDecision | None:
     opened = opens_at(0)
     return ReserveDecision(
         enabled=True,
-        has_backup=True,
         risk=RiskAssessment(
             RiskLevel.STORM if state == "on_raised" else RiskLevel.NORMAL,
             "storm_warning" if state == "on_raised" else "none",

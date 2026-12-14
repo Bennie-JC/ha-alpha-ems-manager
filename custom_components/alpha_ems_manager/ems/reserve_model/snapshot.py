@@ -122,7 +122,6 @@ def _outage_energy(
         physical_floor_frac=floor_frac,
         backup_load_kw=float(critical_load_kw),  # type: ignore[arg-type]
         discharge_efficiency=float(discharge_efficiency),  # type: ignore[arg-type]
-        has_backup=True,
         backup_max_kw=backup_max_kw,
     )
     return round(available, 3), hours, None

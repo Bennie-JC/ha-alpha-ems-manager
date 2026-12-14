@@ -28,11 +28,10 @@ def backup_hours(
     physical_floor_frac: float,
     backup_load_kw: float | None,
     discharge_efficiency: float,
-    has_backup: bool,
     backup_max_kw: float | None = None,
 ) -> float | None:
     """Return the hours the battery can carry the backup load, or None."""
-    if not has_backup or backup_load_kw is None or backup_load_kw <= 0:
+    if backup_load_kw is None or backup_load_kw <= 0:
         return None
     load_kw = backup_load_kw
     if backup_max_kw is not None and backup_max_kw > 0:

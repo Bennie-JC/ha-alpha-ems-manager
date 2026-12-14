@@ -33,7 +33,7 @@ NO_EV = InstallationProfile(
 PV_ONLY = InstallationProfile(has_pv=True)
 
 #: Golden hash of the full profile; update on purpose when the layout changes.
-FULL_HASH = "8f83365793f07380238d7b7a0447d233b129cedebf6e6322ad4785c4193831ad"
+FULL_HASH = "7f1a491c69472a477d306026ebab5dc32b2d54c547d6a477ec594c7d2251d5ff"
 
 
 class _Entry:
@@ -171,3 +171,72 @@ def test_hash_differs_between_profiles_and_is_canonical():
 
 def test_full_profile_golden_hash():
     assert config_hash(_build(FULL)) == FULL_HASH
+
+
+def _view(config, path):
+    return next(v for v in config["views"] if v["path"] == path)
+
+
+def _view_cards(config, path):
+    return [c for s in _view(config, path)["sections"] for c in s["cards"]]
+
+
+def _graph_entities(config, path):
+    return [
+        (c["title"], c["entities"])
+        for c in _view_cards(config, path)
+        if c["type"] == "history-graph"
+    ]
+
+
+def test_no_graph_mixes_measured_with_forecast_or_plan():
+    config = _build(FULL)
+    forecast = {"sensor.reg_expected_pv", "sensor.reg_battery_planned_power"}
+    for path in ("flows", "solar", "battery", "ev"):
+        for title, ids in _graph_entities(config, path):
+            has_plan = bool(forecast & set(ids))
+            if has_plan:
+                assert title.startswith(("Planned:", "Forecast:")), title
+                assert len(ids) == 1
+            else:
+                assert title.startswith("Measured:"), title
+
+
+def test_solar_forecast_is_its_own_labelled_card():
+    cards = _view_cards(_build(FULL), "solar")
+    forecast = [c for c in cards if c.get("title") == "Forecast: solar production"]
+    assert forecast[0]["entities"] == ["sensor.reg_expected_pv"]
+
+
+def test_missing_source_is_explained_in_both_languages():
+    for language, word in (("en", "No data"), ("nl", "Geen gegevens")):
+        config = build_dashboard(
+            FULL, registry_resolver(_all_present(), ENTRY_ID), language
+        )
+        for path, key in (
+            ("flows", "grid_power"),
+            ("solar", "solar_power"),
+            ("battery", "battery_soc"),
+            ("ev", "ev_charge_plan"),
+        ):
+            notes = [c for c in _view_cards(config, path) if c["type"] == "conditional"]
+            assert {c["conditions"][0]["state"] for c in notes} == {
+                "unknown",
+                "unavailable",
+            }
+            for note in notes:
+                assert note["conditions"][0]["entity"] == f"sensor.reg_{key}"
+                assert word in note["card"]["content"]
+
+
+def test_half_the_sources_missing_builds_without_notes_for_them():
+    half = [e for i, e in enumerate(_all_present()) if i % 2]
+    config = build_dashboard(FULL, registry_resolver(half, ENTRY_ID))
+    present = {e.entity_id for e in half}
+    for card in _cards(config):
+        is_note = card["type"] == "conditional" and (
+            "No data" in card["card"].get("content", "")
+        )
+        if is_note:
+            assert card["conditions"][0]["entity"] in present
+    assert build_dashboard(FULL, registry_resolver([], ENTRY_ID))["views"] == []

@@ -1,0 +1,124 @@
+"""The LP objective counts losses, wear and residual value; the hurdle gates trades.
+
+Facts verified in code (ems/optimizer) and pinned below with small synthetic
+problems. Assertions are directional, never exact objective coefficients.
+
+* Conversion losses: charge and discharge are split per efficiency band and
+  each segment column carries its own efficiency in the SoC equation
+  (``model.py`` module docstring, ``BatterySpec.charge_segments``).
+* Wear: ``wear_eur_per_dc_kwh`` is charged per DC kWh taken out of the
+  battery, on each discharge segment column (``model.py``, objective block).
+* Residual value: ``Problem.terminal`` adds the concave value of the end SoC
+  above the minimum SoC (``optimizer/terminal.py``).
+* Minimum trade gain: ``margins.effective_hurdle`` collapses trade gain, grid
+  charge margin and wear into one EUR per AC kWh charged from the grid, which
+  the LP adds as the cost of ``grid_charge`` (``Problem.hurdle_eur_kwh``).
+
+No term was found missing, so there is no xfail here. No fixture builds a
+reserve floor, so the three emergency-reserve states do not apply.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from custom_components.alpha_ems_manager.ems.assets.battery import (
+    BatterySpec,
+    EfficiencyBand,
+)
+from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+from custom_components.alpha_ems_manager.ems.optimizer import (
+    Problem,
+    TerminalValue,
+    build_and_solve,
+)
+from custom_components.alpha_ems_manager.ems.optimizer.margins import (
+    effective_hurdle,
+)
+
+N = 8
+HALF = N // 2
+INV = InverterSpec(max_ac_kw=10.0, curtail_supported=False)
+
+
+def _battery(eta: float = 1.0, wear: float = 0.0) -> BatterySpec:
+    return BatterySpec(
+        capacity_kwh=8.0,
+        min_soc_frac=0.0,
+        max_soc_frac=1.0,
+        max_charge_kw=4.0,
+        max_discharge_kw=4.0,
+        bands=(EfficiencyBand(4.0, eta, eta),),
+        wear_eur_per_dc_kwh=wear,
+    )
+
+
+def _solve(
+    low: float,
+    high: float,
+    *,
+    eta: float = 1.0,
+    wear: float = 0.0,
+    hurdle: float = 0.0,
+    terminal: TerminalValue | None = None,
+    flat_load: float = 0.0,
+):
+    """Cheap first half, expensive second half; load only in the second half."""
+    problem = Problem(
+        steps=N,
+        step_h=0.25,
+        import_price=[low] * HALF + [high] * HALF,
+        export_price=[0.0] * N,
+        load_kwh=[flat_load] * HALF + [max(flat_load, 0.5)] * HALF,
+        pv_kwh=[0.0] * N,
+        battery=_battery(eta, wear),
+        inverter=INV,
+        soc0_kwh=0.0,
+        terminal=terminal,
+        hurdle_eur_kwh=hurdle,
+    )
+    sol = build_and_solve(problem)
+    assert sol.status == "Optimal"
+    return sol
+
+
+def _cycled_kwh(sol) -> float:
+    return float(sol.discharge_ac_kwh.sum())
+
+
+def test_conversion_losses_remove_a_thin_spread_cycle():
+    # Spread 0.02: profitable lossless, not after a 0.9 * 0.9 round trip.
+    assert _cycled_kwh(_solve(0.10, 0.12, eta=1.0)) > 1.0
+    assert _cycled_kwh(_solve(0.10, 0.12, eta=0.9)) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_wear_per_dc_kwh_removes_a_cycle():
+    assert _cycled_kwh(_solve(0.10, 0.20, wear=0.0)) > 1.0
+    # Wear 0.15 per DC kWh exceeds the 0.10 spread.
+    assert _cycled_kwh(_solve(0.10, 0.20, wear=0.15)) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_terminal_slope_raises_end_soc():
+    # Flat price, load every step: without residual value the battery ends empty.
+    def end_soc(slope: float) -> float:
+        term = TerminalValue.constant(8.0, slope)
+        return _solve(0.30, 0.30, terminal=term, flat_load=0.1).end_soc_kwh
+
+    assert end_soc(0.0) == pytest.approx(0.0, abs=1e-6)
+    low, high = end_soc(0.2), end_soc(0.5)
+    assert high > 1.0
+    assert high >= low
+
+
+@pytest.mark.parametrize("min_trade_gain_eur", [0.5])
+def test_minimum_trade_gain_blocks_marginal_cycle(min_trade_gain_eur):
+    cycle_kwh = 5.0
+    hurdle = effective_hurdle(min_trade_gain_eur, cycle_kwh, 0.0, 0.0, 1.0)
+    assert hurdle == pytest.approx(0.1)
+    low = 0.10
+    below = _solve(low, low + hurdle - 0.01, hurdle=hurdle)
+    above = _solve(low, low + hurdle + 0.01, hurdle=hurdle)
+    assert float(below.charge_ac_kwh[:HALF].sum()) == pytest.approx(0.0, abs=1e-6)
+    assert _cycled_kwh(below) == pytest.approx(0.0, abs=1e-6)
+    assert float(above.charge_ac_kwh[:HALF].sum()) > 1.0
+    assert _cycled_kwh(above) > 1.0

@@ -147,6 +147,7 @@ from .const import (
     REFUSE_UNSAFE,
 )
 from .control import ControlIntent
+from .ems.reserve_model.rounding import rounded_cutoff_percent
 
 
 @dataclass(frozen=True, slots=True)
@@ -512,7 +513,9 @@ def evaluate(intent: ControlIntent | None, context: ControlContext) -> SafetyVer
     floor_ok = True
     if intent.action == ACTION_DISCHARGE:
         soc = context.soc_percent
-        floor_ok = soc is not None and soc > intent.floor_soc_percent
+        floor_ok = soc is not None and soc > rounded_cutoff_percent(
+            intent.floor_soc_percent
+        )
     if not check(INHIBIT_AT_OR_BELOW_FLOOR, floor_ok):
         return SafetyVerdict(False, INHIBIT_AT_OR_BELOW_FLOOR, tuple(checks))
 
@@ -752,6 +755,7 @@ def authorize_export(request: ExportRequest) -> SafetyVerdict:
     # -- has the battery anything to give, above both floors? ---------------
     if not check(EXPORT_REFUSE_SOC_UNUSABLE, request.soc_percent is not None):
         return refuse(EXPORT_REFUSE_SOC_UNUSABLE)
+    # The caller feeds the rounded write floor: the device stops there.
     floor = request.configured_min_soc_percent
     if not check(EXPORT_REFUSE_MIN_SOC, floor is None or request.soc_percent > floor):
         return refuse(EXPORT_REFUSE_MIN_SOC)

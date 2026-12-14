@@ -17,15 +17,21 @@ from collections.abc import Iterator, Mapping
 from typing import Any
 
 from ..confidence import Confidence, Discovered, Source, discovered
+from ..own import OwnContext, is_own_entity
 from ..profile import NetworkInfo, PriceSourceInfo, UpsInfo
 from ..snapshot import DeviceSnap, EntitySnap, RegistrySnapshot
+from ..vocab import (
+    EXPORT,
+    IMPORT,
+    NETWORK_PLATFORMS,
+    PRICE_PLATFORMS,
+    UPS_PLATFORMS,
+)
 from ..vocab import (
     FUTURE_KEYS as _FUTURE_KEYS,
 )
 from ..vocab import (
-    NETWORK_PLATFORMS,
-    PRICE_PLATFORMS,
-    UPS_PLATFORMS,
+    NOT_TARIFF_TOKENS as _NOT_TARIFF,
 )
 from ..vocab import (
     POE as _POE,
@@ -41,6 +47,12 @@ from ..vocab import (
 )
 from ..vocab import (
     SWITCH as _SWITCH,
+)
+from ..vocab import (
+    TARIFF_OPTIONS as _TARIFF_OPTIONS,
+)
+from ..vocab import (
+    TARIFF_WORDS as _TARIFF_WORDS,
 )
 from ..vocab import (
     UPS as _UPS,
@@ -218,27 +230,50 @@ def _future_prices(attrs: Mapping[str, Any]) -> bool:
     )
 
 
+def _price_direction(toks: frozenset[str]) -> str | None:
+    imp, exp = bool(toks & IMPORT), bool(toks & EXPORT)
+    return "import" if imp and not exp else "export" if exp and not imp else None
+
+
+def _price_candidate(
+    view: _View, e: EntitySnap
+) -> tuple[str, bool, frozenset[str]] | None:
+    """Return (kind, has_future, tokens) for a tariff sensor, else None."""
+    attrs = view.attrs.get(e.entity_id, {})
+    toks = _entity_tokens(e) | _tokens(e.entity_id.split(".", 1)[-1], e.name)
+    toks |= _tokens(str(attrs.get("friendly_name") or ""))
+    if toks & _NOT_TARIFF or (e.state_class or "").startswith("total"):
+        return None
+    if _dev_class(e) == "enum":
+        # A tariff enum (peak / off-peak): the options name a tariff period.
+        if toks & _TARIFF_WORDS and view.options(e) & _TARIFF_OPTIONS:
+            return "tariff_period", False, toks
+        return None
+    if _dev_class(e) == "monetary" or not _PRICE_UNIT.match(_unit(e)):
+        return None
+    future = _future_prices(attrs)
+    return ("dynamic_tariff" if future else "price_per_kwh"), future, toks
+
+
 def _price_sources(
-    view: _View, history: HistoryAvailability | None
+    view: _View,
+    history: HistoryAvailability | None,
+    own_context: OwnContext | None = None,
 ) -> list[PriceSourceInfo]:
     scored: list[tuple[int, str, PriceSourceInfo]] = []
     for e in view.entities:
-        if not _is_sensor(e):
+        if not _is_sensor(e) or is_own_entity(e, own_context):
             continue
-        unit = _unit(e)
-        per_kwh = bool(_PRICE_UNIT.match(unit))
-        monetary = _dev_class(e) == "monetary"
-        future = _future_prices(view.attrs.get(e.entity_id, {}))
-        if not (per_kwh or monetary or future):
+        cand = _price_candidate(view, e)
+        if cand is None:
             continue
+        kind, future, toks = cand
         conf = _hint(
             Confidence.LIKELY if future else Confidence.UNCERTAIN,
-            e.platform in PRICE_PLATFORMS and (per_kwh or monetary or future),
-        )
-        kind = (
-            "dynamic_tariff" if future else "price_per_kwh" if per_kwh else "monetary"
+            e.platform in PRICE_PLATFORMS,
         )
         days = history.get(e.entity_id) if history is not None else None
+        direction = _price_direction(toks)
         info = PriceSourceInfo(
             ref=e.entity_id,
             kind=_found(kind, conf, e.entity_id),
@@ -248,20 +283,25 @@ def _price_sources(
                 if days is not None
                 else None
             ),
+            direction=(
+                _found(direction, Confidence.LIKELY, e.entity_id) if direction else None
+            ),
         )
-        scored.append((-(2 * future + per_kwh + conf.rank), e.entity_id, info))
+        scored.append((-(2 * future + conf.rank), e.entity_id, info))
     return [i for _, _, i in sorted(scored, key=lambda t: (t[0], t[1]))]
 
 
 def classify_misc(
-    snapshot: RegistrySnapshot, history: HistoryAvailability | None = None
+    snapshot: RegistrySnapshot,
+    history: HistoryAvailability | None = None,
+    own_context: OwnContext | None = None,
 ) -> dict[str, Any]:
     view = _View(snapshot)
     devs = sorted(view.by_device)
     return {
         "ups": tuple(i for d in devs if (i := _ups_info(view, d))),
         "network": tuple(i for d in devs if (i := _network_info(view, d))),
-        "price_sources": tuple(_price_sources(view, history)),
+        "price_sources": tuple(_price_sources(view, history, own_context)),
     }
 
 

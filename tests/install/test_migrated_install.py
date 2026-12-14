@@ -175,3 +175,33 @@ async def test_upgrade_over_a_fixture_keeps_options_and_fills_sources(
     assert "user_terms" not in entry.options and "user_terms" not in entry.data
     errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
     assert not errors, [r.getMessage() for r in errors]
+
+
+FLAGS = (
+    ("control_execution_enabled", "permit_battery"),
+    ("ev_control_enabled", "permit_ev"),
+    ("boiler_control_enabled", "permit_boiler"),
+    ("airco_control_enabled", "permit_airco"),
+)
+
+
+@pytest.mark.parametrize("combo", range(16))
+async def test_old_flags_map_once_to_permits(hass: HomeAssistant, combo: int) -> None:
+    """Every on/off combination of the four old flags maps to its permit."""
+    flags = {key: bool(combo >> i & 1) for i, (key, _) in enumerate(FLAGS)}
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Test Home",
+        entry_id=ENTRY_ID,
+        data={"name": "Home"},
+        options={**flags, "outage_automatic_control": True},
+        version=CONFIG_ENTRY_VERSION,
+        minor_version=8,
+    )
+    entry.add_to_hass(hass)
+    assert await async_migrate_entry(hass, entry) is True
+    for key, permit in FLAGS:
+        assert entry.options[permit] is flags[key]
+        assert entry.options[key] is flags[key]
+    assert entry.options["permit_pv_curtail"] is False
+    assert entry.options["outage_automatic_control"] is True

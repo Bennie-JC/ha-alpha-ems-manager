@@ -33,6 +33,7 @@ pytestmark = pytest.mark.usefixtures("control_surface")
 #: ``raw_target`` publishes a 4.25 kWh reserve floor; a 10 kWh pack makes 40 % sit
 #: below it and 60 % above it.
 CAPACITY_KWH = 10.0
+ROUNDED_FLOOR_KWH = 2.1
 
 
 def _tiny(**overrides) -> dict:
@@ -47,7 +48,9 @@ def _pack(monkeypatch: pytest.MonkeyPatch, coordinator, soc_percent) -> None:
         state=SimpleNamespace(
             limits=SimpleNamespace(
                 energy_for_soc=lambda percent: percent / 100.0 * CAPACITY_KWH
-            )
+            ),
+            # Protection 20 % rounds to the device stop at 21 %.
+            write_floor_energy_kwh=ROUNDED_FLOOR_KWH,
         )
     )
     monkeypatch.setattr(
@@ -120,3 +123,20 @@ async def test_soc_above_the_reserve_floor_is_no_breach(
 
     assert coordinator._reserve_breach == "no"
     assert coordinator._carry_refusal == CARRY_REFUSED_BELOW_MINIMUM
+
+
+@pytest.mark.parametrize(("soc_percent", "breach"), [(21.0, "yes"), (22.0, "no")])
+async def test_the_rounded_write_floor_bounds_the_breach_from_below(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+    soc_percent: float,
+    breach: str,
+) -> None:
+    """A target floor below the device stop (21 %) still counts the stop as breach."""
+    coordinator = await stage_b_coordinator(hass, setup_integration)
+    _pack(monkeypatch, coordinator, soc_percent)
+
+    report_at(coordinator, ADMITTED, [_tiny(reserve_floor_kwh=0.0)])
+
+    assert coordinator._reserve_breach == breach

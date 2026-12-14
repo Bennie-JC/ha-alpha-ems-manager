@@ -98,5 +98,4 @@ def hours_covered(usable_kwh: float, load_kw: float | None) -> float | None:
         physical_floor_frac=0.0,
         backup_load_kw=load_kw,
         discharge_efficiency=1.0,
-        has_backup=True,
     )
