@@ -10,9 +10,9 @@ from custom_components.alpha_ems_manager.ems.emergency_reserve.types import Risk
 from custom_components.alpha_ems_manager.ems.reserve_model import (
     RecoveryMode,
     RecoveryModeInfo,
+    recovery_mode,
     resolve_recovery_mode,
 )
-from custom_components.alpha_ems_manager.ems.reserve_model import recovery_mode
 from custom_components.alpha_ems_manager.ems.reserve_model.snapshot import (
     EmergencyState,
 )
