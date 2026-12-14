@@ -84,7 +84,11 @@ class NetReturnStore:
         sealed = raw.get("sealed")
         through = sealed.get("through") if isinstance(sealed, Mapping) else None
         bf = sealed.get("bf") if isinstance(sealed, Mapping) else None
-        daily: dict[str, Any] = {}
+        # Keys this version does not know are kept, so a stored version-1
+        # document is written back as it was loaded.
+        daily: dict[str, Any] = {
+            str(k): v for k, v in raw.items() if k not in ("days", "weeks", "sealed")
+        }
         if isinstance(days, Mapping):
             daily["days"] = {
                 str(k): dict(v) for k, v in days.items() if isinstance(v, Mapping)
