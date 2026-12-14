@@ -24,6 +24,7 @@ from .const import (
     CONF_BATTERY_POWER_SIGN,
     CONF_BATTERY_SOC_ENTITY,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
+    CONF_EV_POWER_ENTITY,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
@@ -47,6 +48,7 @@ from .ems.discovery.signs import (
     detect_battery_sign,
     detect_grid_sign,
 )
+from .ems.ev.const import CONF_EV_SOC_ENTITY, CONF_EV_STATE_ENTITY
 
 _BATTERY_FIELDS = (
     (CONF_BATTERY_CAPACITY_KWH, "capacity_kwh_net"),
@@ -143,6 +145,81 @@ def suggest_source_options(
         for key, entity in detected_source_entities(profile).items()
         if key not in options and key not in data
     }
+
+
+def suggest_ev_read_options(
+    profile: InstallationProfile | None,
+    options: Mapping[str, Any],
+    data: Mapping[str, Any],
+) -> dict[str, str]:
+    """Return read-only EV sources for keys that were never stored.
+
+    EV SoC, the plug sensor and the charger power sensor. Nothing here selects a
+    control entity. A stored key, an explicit ``None`` included, is never
+    suggested; neither is an item that needs confirmation or has the lowest
+    confidence.
+    """
+    if profile is None:
+        return {}
+    found = {
+        CONF_EV_SOC_ENTITY: _first_entity(list(profile.evs or ()), "soc_entity"),
+        CONF_EV_STATE_ENTITY: _first_entity(list(profile.evs or ()), "plug_entity"),
+        CONF_EV_POWER_ENTITY: _first_entity(
+            list(profile.chargers or ()), "power_entity"
+        ),
+    }
+    return {
+        key: entity
+        for key, entity in found.items()
+        if entity is not None and key not in options and key not in data
+    }
+
+
+#: Suggestion keys for sources that have no option field yet. They are read-only
+#: hints for the UI, never stored option keys.
+SUGGEST_PRICE_SOURCE = "price_source"
+SUGGEST_BOILER_ENTITY = "boiler_entity"
+SUGGEST_BOILER_POWER = "boiler_power_entity"
+SUGGEST_AIRCO_ENTITY = "airco_entity"
+SUGGEST_AIRCO_POWER = "airco_power_entity"
+
+
+def suggest_price_source(profile: InstallationProfile | None) -> str | None:
+    """Return the best generic market-price entity, whatever integration made it.
+
+    Only a source with future prices and at least ``likely`` confidence counts;
+    the integration that provides it is never looked at.
+    """
+    if profile is None:
+        return None
+    for source in profile.price_sources or ():
+        if not source.has_future_prices:
+            continue
+        if _usable_entity(source.kind) is not None:
+            return str(source.ref)
+    return None
+
+
+def suggest_thermal_sources(profile: InstallationProfile | None) -> dict[str, str]:
+    """Return boiler and airco entities, only where confidence is reliable.
+
+    A heat pump is not an airco. A low-confidence item gives no suggestion.
+    """
+    if profile is None:
+        return {}
+    airco = [
+        c
+        for c in profile.climate or ()
+        if getattr(c.kind, "value", None) != "heat_pump"
+    ]
+    boilers = list(profile.boilers or ())
+    found = {
+        SUGGEST_BOILER_ENTITY: _first_entity(boilers, "entity"),
+        SUGGEST_BOILER_POWER: _first_entity(boilers, "power_entity"),
+        SUGGEST_AIRCO_ENTITY: _first_entity(airco, "climate_entity"),
+        SUGGEST_AIRCO_POWER: _first_entity(airco, "power_entity"),
+    }
+    return {key: entity for key, entity in found.items() if entity is not None}
 
 
 def suggest_grid_energy_options(
