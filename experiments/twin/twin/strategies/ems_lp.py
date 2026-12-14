@@ -5,7 +5,8 @@ interval, forecast columns later), but the LP is built and solved by the product
 optimizer through ``ems_core.load_ems``; ``strategies/lp.py`` is deliberately not used.
 
 The optimizer wants concave efficiency bands, the twin's bands rise with power, so the
-mapping uses one constant band per direction (``lp_efficiency("top")``). The plan is then
+mapping uses one constant band per direction (``lp_efficiency("top")``).
+The plan is then
 re-simulated on the twin's true physics, so the result is a near-upper-bound (lesson
 e00413a1), never a strict bound. The standby draw is added to the load as AC energy, as
 the simulator does.
@@ -20,8 +21,8 @@ import numpy as np
 
 from ..battery import BatteryParams
 from ..ems_core import load_ems
-from ..integration_shim import PACKAGE
 from ..frame import DT_H
+from ..integration_shim import PACKAGE
 from ..simulator import Info, State
 from ..tariff import TariffParams
 from .base import Strategy
@@ -34,7 +35,7 @@ _pinned = False
 
 
 def _pin_single_thread() -> None:
-    """Start the HiGHS global scheduler with one thread before the optimizer's first solve.
+    """Start the HiGHS global scheduler with one thread before the first solve.
 
     The scheduler is process-global and its thread count cannot change afterwards. The
     optimizer's solver uses the default (all cores), after which the twin's own LP
@@ -75,17 +76,21 @@ class EmsLP(Strategy):
         # No "step_times" key: run.py then takes the LP-strategy branch and copies
         # ``objective_eur`` to the existing ``lp_objective_eur`` summary key.
         self.diagnostics = {
-            "solves": 0, "failures": 0, "solve_time_s": 0.0, "simultaneous_steps": 0,
+            "solves": 0,
+            "failures": 0,
+            "solve_time_s": 0.0,
+            "simultaneous_steps": 0,
         }
 
     def reset(self, ctx) -> None:
         self._reset_diagnostics()
 
     def forecast_arrays(self, info: Info, h: int):
-        """Load and PV forecast (kW) for the next ``h`` steps, as issued at the decision time.
+        """Load and PV forecast (kW) for the next ``h`` steps, as issued then.
 
-        Only the twin's existing issue API is used (``Info.forecasts``: per-issue noise that grows
-        with lead, real ``IssuedForecasts`` when the frame carries them); there is no second
+        Only the twin's existing issue API is used (``Info.forecasts``: per-issue noise
+        that grows with lead, real ``IssuedForecasts`` when the frame carries them);
+        there is no second
         forecast path. Step 0 is the live meter reading of the running interval.
         """
         fc = info.forecasts(h)
@@ -97,7 +102,9 @@ class EmsLP(Strategy):
     def build_problem(self, state: State, info: Info):
         """Map the twin's state and information set to an optimizer ``Problem``."""
         opt = load_ems("optimizer")
-        load_ems("assets")  # loads the shim and the subpackage; the spec classes live in submodules
+        load_ems(
+            "assets"
+        )  # loads the shim and the subpackage; the spec classes live in submodules
         battery_mod = importlib.import_module(f"{PACKAGE}.ems.assets.battery")
         pv_mod = importlib.import_module(f"{PACKAGE}.ems.assets.pv")
         b = self.battery
@@ -114,7 +121,11 @@ class EmsLP(Strategy):
             max_soc_frac=b.soc_max_frac,
             max_charge_kw=b.max_charge_kw,
             max_discharge_kw=b.max_discharge_kw,
-            bands=(battery_mod.EfficiencyBand(max(b.max_charge_kw, b.max_discharge_kw), eta_c, eta_d),),
+            bands=(
+                battery_mod.EfficiencyBand(
+                    max(b.max_charge_kw, b.max_discharge_kw), eta_c, eta_d
+                ),
+            ),
             standby_kw=0.0,
             wear_eur_per_dc_kwh=b.degradation_eur_kwh,
         )
@@ -124,7 +135,9 @@ class EmsLP(Strategy):
         )
         usable = battery.usable_kwh
         slope = self.terminal_frac * float(np.median(p_imp)) * eta_d
-        terminal = opt.TerminalValue(usable_kwh=usable, breakpoints_kwh=(), slopes_eur_kwh=(slope,))
+        terminal = opt.TerminalValue(
+            usable_kwh=usable, breakpoints_kwh=(), slopes_eur_kwh=(slope,)
+        )
         soc0 = min(max(state.soc_kwh, b.soc_min_kwh), b.soc_max_kwh)
         p_exp, _ = opt.clamp_exports(p_imp, p_exp)
         return opt.Problem(
@@ -154,6 +167,10 @@ class EmsLP(Strategy):
         self.last_plan = plan
         if g["solves"] == 0:
             g["objective_eur"] = plan.objective_eur  # plan made at the start of the run
+            # Length of that plan in quarters (prices known to the end of the day,
+            # capped at ``max_h``). The terminal value's median price is taken over
+            # exactly this window.
+            g["objective_steps"] = problem.steps
         g["solves"] += 1
         first = plan.steps[0]
         g["simultaneous_steps"] += int(0 in plan.simultaneous_steps)

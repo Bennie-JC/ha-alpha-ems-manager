@@ -12,8 +12,10 @@ dates, entity ids, file names or per-quarter values reach the output (lessons
 fd8e09e5, 705447b7).
 
 Each check reports ``pass``, ``fail`` or ``not_checked`` plus aggregates. The
-EmsLP objective is the cost of its FIRST plan over at most
-``MAX_HORIZON_STEPS``; it is compared with the realised cost of that same
+EmsLP objective is the cost of its FIRST plan over the plan's own length
+(``diagnostics["objective_steps"]``: the quarters with known prices, not a fixed
+horizon); the terminal value uses the median price of that same window. It is
+compared with the realised cost of that same
 window, corrected for the SoC at its end, and is ``not_checked`` when the LP
 never solved. The realised round trip is compared with the span the efficiency
 bands allow (low-power quarters convert worse than the top band).
@@ -39,7 +41,6 @@ from .private_data import sha256_file
 from .private_run import check_output
 from .simulator import simulate
 from .strategies import EmsLP
-from .strategies.ems_lp import MAX_HORIZON_STEPS
 from .tariff import TariffParams
 
 SCHEMA_VERSION = 1
@@ -48,9 +49,17 @@ SNAPSHOT_NAME = "snapshot.json"
 SCENARIO = "2027"
 MIN_DAYS = 3  # a snapshot with fewer days is refused: too small to report aggregates
 TOL_EUR = 1e-6  # accounting identities (same numbers computed twice)
-TOL_OBJECTIVE_EUR = (
-    0.05  # objective vs realised: plan vs re-planned run on perfect forecasts
-)
+# Objective vs realised cost over the first plan's own window. The realised run
+# re-plans every quarter (the first plan is only its first decision) and the
+# end-SoC correction uses the realised window's median price, so the two differ
+# by a re-planning gap that grows with the money moved in the window. Tolerance =
+# an absolute floor plus a fraction of the window's gross cash flow
+# (import cost + export revenue, absolute). On the synthetic fixture the gap is
+# about 0.06 EUR on a gross flow of about 0.37 EUR (96 quarters), so floor 0.05 +
+# 0.25 x gross = 0.14 EUR leaves headroom, while a perturbed objective of the
+# size of the cost itself still fails (see the mutation test).
+TOL_OBJECTIVE_FLOOR_EUR = 0.05
+TOL_OBJECTIVE_FRACTION = 0.25
 TOL_RTE = 0.01  # realised round trip may leave the configured band span by this much
 RTE_MIN_KWH = 1.0  # below this charged volume the efficiency is not checked
 BATTERY_KEYS = (
@@ -204,7 +213,7 @@ def build_result(data: Path) -> dict:
     }
 
     # 2. LP objective of the first plan vs the realised cost of the same window,
-    # corrected the way the LP values its end SoC (terminal value of all stored energy)
+    # corrected the way the LP values its end SoC (terminal value of the usable energy)
     objective = strat.diagnostics.get("objective_eur")
     if objective is None or strat.diagnostics["failures"]:
         lp = {
@@ -213,16 +222,23 @@ def build_result(data: Path) -> dict:
             "realised_soc_corrected_eur": None,
         }
     else:
-        w = res.steps.iloc[:MAX_HORIZON_STEPS]
+        w = res.steps.iloc[: int(strat.diagnostics["objective_steps"])]
+        # the LP values only the energy above the minimum SoC at the window end
         slope = strat.terminal_frac * float(np.median(w["import_price"])) * eta_d
         cost = float(
             t["import_cost_eur"].iloc[: len(w)].sum()
             - t["export_revenue_eur"].iloc[: len(w)].sum()
         )
         cost += float(w["degradation_eur"].sum())
-        realised = cost - slope * float(w["soc_kwh"].iloc[-1])
+        end_usable = float(w["soc_kwh"].iloc[-1]) - battery.soc_min_kwh
+        realised = cost - slope * end_usable
+        gross = float(
+            t["import_cost_eur"].iloc[: len(w)].abs().sum()
+            + t["export_revenue_eur"].iloc[: len(w)].abs().sum()
+        )
+        tol = TOL_OBJECTIVE_FLOOR_EUR + TOL_OBJECTIVE_FRACTION * gross
         lp = {
-            "status": _status(abs(realised - objective) <= TOL_OBJECTIVE_EUR),
+            "status": _status(abs(realised - objective) <= tol),
             "objective_eur": _r(objective),
             "realised_soc_corrected_eur": _r(realised),
         }
