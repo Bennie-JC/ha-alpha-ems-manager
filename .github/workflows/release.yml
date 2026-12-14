@@ -31,6 +31,12 @@ jobs:
     container: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
     env:
       PIP_CACHE_DIR: /github/home/.cache/pip
+    # Inside a job container the runner's default run shell is `sh -e` (dash),
+    # which has no pipefail (run 49410370038). bash is in the full image; steps
+    # with `shell: python` keep their own shell.
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
