@@ -8,6 +8,7 @@ hysteresis: after an LP failure, the LP steers again only after
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Literal
 
@@ -15,6 +16,9 @@ from ..execution.steering import Steering, parse_steering
 from .loop import PlannerOutcome
 
 RECOVERY_CYCLES = 3
+# Recovery limit in plan cycles; must stay above RECOVERY_CYCLES so a normal
+# cold start never trips it. The cycle length is passed in by the caller.
+RECOVERY_MAX_CYCLES = 12
 
 Source = Literal["lp", "alphaess_own"]
 
@@ -28,6 +32,16 @@ class FallbackReason(StrEnum):
     LP_INFEASIBLE = "lp_infeasible"
     LP_ERROR = "lp_error"
     NO_SOLVER = "no_solver"
+    RECOVERY_TIMEOUT = "recovery_timeout"
+
+
+@dataclass(frozen=True)
+class RecoveryCause:
+    """Why an open recovery has not reached ``lp_ok`` yet."""
+
+    ok_solves: int
+    reloads: int
+    last_failure: str | None
 
 
 @dataclass(frozen=True)
@@ -52,6 +66,7 @@ def choose(
     steering: Steering | str | None,
     lp: PlannerOutcome | None,
     ok_streak: int,
+    deadline_passed: bool = False,
 ) -> Choice:
     """Pick the planner that steers this cycle; never raises."""
     mode = parse_steering(steering)
@@ -66,6 +81,8 @@ def choose(
     if status in ("ok", "idle") and streak >= RECOVERY_CYCLES:
         return Choice("lp", FallbackReason.LP_OK)
     if status in ("ok", "idle"):
+        if deadline_passed:
+            return Choice("alphaess_own", FallbackReason.RECOVERY_TIMEOUT)
         return Choice("alphaess_own", FallbackReason.LP_RECOVERING)
     if lp is None:
         return Choice("alphaess_own", FallbackReason.LP_MISSING)
@@ -78,7 +95,13 @@ def choose(
 class FallbackChain:
     """Tracks consecutive LP ok outcomes and applies recovery hysteresis."""
 
-    def __init__(self, resumed: bool = True) -> None:
+    def __init__(
+        self,
+        resumed: bool = True,
+        cycle_minutes: int | None = None,
+        recovery_started_at: datetime | None = None,
+        reloads: int = 0,
+    ) -> None:
         # ``resumed`` (default): a working LP steers from the first cycle. A
         # cold start without a valid restart marker passes False and starts at
         # zero, so the 3-cycle hysteresis applies.
@@ -87,17 +110,42 @@ class FallbackChain:
         # A solve attempt (ok or a real failure) has been seen since startup.
         # Until then a plan-less round (status None) is neutral for the streak.
         self._solved = False
+        # The chain owns the recovery deadline; the caller supplies the cycle
+        # length (fallback.py must not import const.py) and a restored start.
+        self.cycle_minutes = cycle_minutes
+        self.recovery_started_at = recovery_started_at
+        self.reloads = reloads
+        self._ok_solves = 0
+        self._last_failure: str | None = None
+
+    @property
+    def cause(self) -> RecoveryCause | None:
+        if self.recovery_started_at is None:
+            return None
+        return RecoveryCause(self._ok_solves, self.reloads, self._last_failure)
+
+    def _deadline_passed(self, now: datetime | None) -> bool:
+        if now is None or self.cycle_minutes is None:
+            return False
+        if self.recovery_started_at is None:
+            return False
+        limit = RECOVERY_MAX_CYCLES * timedelta(minutes=self.cycle_minutes)
+        return now >= self.recovery_started_at + limit
 
     def update(
         self,
         steering: Steering | str | None,
         lp: PlannerOutcome | None,
+        now: datetime | None = None,
     ) -> Choice:
         status = _lp_status(lp)
+        neutral = False
         if status == "ok":
             self._seen_ok = True
             self._solved = True
             self.ok_streak = min(self.ok_streak + 1, RECOVERY_CYCLES)
+            if self.recovery_started_at is not None:
+                self._ok_solves += 1
         elif status == "idle":
             # Neutral: no solve happened, keep the streak. Without a prior ok
             # there is nothing to stay neutral about, so treat it as missing.
@@ -106,9 +154,22 @@ class FallbackChain:
         elif status is None and not self._solved:
             # No plan yet (inputs not ready) before the first solve attempt:
             # keep a streak restored from a restart marker.
-            pass
+            neutral = True
         else:
             if status is not None:
                 self._solved = True
+                self._last_failure = str(status)
             self.ok_streak = 0
-        return choose(steering, lp, self.ok_streak)
+        if self.ok_streak >= RECOVERY_CYCLES and status in ("ok", "idle"):
+            self.recovery_started_at = None
+            self._ok_solves = 0
+            self._last_failure = None
+        elif (
+            not neutral
+            and self.ok_streak < RECOVERY_CYCLES
+            and self.recovery_started_at is None
+            and now is not None
+        ):
+            self.recovery_started_at = now
+            self._ok_solves = 1 if status == "ok" else 0
+        return choose(steering, lp, self.ok_streak, self._deadline_passed(now))

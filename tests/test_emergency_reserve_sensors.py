@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -262,3 +263,20 @@ def test_coordinator_without_ev_configured_does_not_crash() -> None:
     )
     assert ev_key in {d.key for d in with_ev}
     assert ev_key not in {d.entity_description.key for d in asyncio.run(_added({}))}
+
+
+@pytest.mark.parametrize(
+    ("kwh", "hours", "expected"),
+    [
+        (4.5, 4.5, {"available_during_outage": {"kwh": 4.5, "hours": 4.5}}),
+        (None, None, {"available_during_outage": None}),
+    ],
+)
+def test_backup_hours_outage_attribute_needs_a_critical_load(
+    kwh, hours, expected
+) -> None:
+    decision = dataclasses.replace(
+        _decision(), outage_available_kwh=kwh, outage_hours=hours
+    )
+    sensor = _sensor(SENSOR_EMERGENCY_BACKUP_HOURS, decision)
+    assert sensor.extra_state_attributes == expected

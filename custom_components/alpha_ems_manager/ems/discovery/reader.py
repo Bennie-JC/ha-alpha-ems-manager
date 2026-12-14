@@ -21,6 +21,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from ...const import DOMAIN
+from . import own
 from .snapshot import (
     AreaSnap,
     ConfigEntrySnap,
@@ -103,13 +104,22 @@ def _devices(hass: HomeAssistant) -> tuple[DeviceSnap, ...]:
     return tuple(sorted(out, key=lambda d: d.device_id))
 
 
-def _entities(hass: HomeAssistant) -> tuple[EntitySnap, ...]:
+def build_own_context(hass: HomeAssistant) -> own.OwnContext:
+    """Own-entity context for this integration (entry ids plus const values)."""
+    return own.build_own_context(
+        entry.entry_id for entry in hass.config_entries.async_entries(DOMAIN)
+    )
+
+
+def _entities(
+    hass: HomeAssistant, own_context: own.OwnContext
+) -> tuple[EntitySnap, ...]:
     registry = er.async_get(hass)
     out = []
     for ent in registry.entities.values():
         if getattr(ent, "disabled_by", None) is not None:
             continue
-        if str(getattr(ent, "platform", "") or "") == DOMAIN:
+        if own.is_own_entity(ent, own_context):
             # Never offer this integration's own entities as candidates.
             continue
         original_dc = _enum_value(getattr(ent, "original_device_class", None))
@@ -131,6 +141,7 @@ def _entities(hass: HomeAssistant) -> tuple[EntitySnap, ...]:
                 entity_category=_enum_value(getattr(ent, "entity_category", None)),
                 translation_key=getattr(ent, "translation_key", None),
                 hidden=getattr(ent, "hidden_by", None) is not None,
+                config_entry_id=getattr(ent, "config_entry_id", None),
                 capabilities=_pairs(getattr(ent, "capabilities", None)),
                 area_id=_opt_str(getattr(ent, "area_id", None)),
                 unique_id=_opt_str(getattr(ent, "unique_id", None)),
@@ -163,15 +174,20 @@ def read_snapshot(hass: HomeAssistant) -> RegistrySnapshot:
     States are kept only for entities that survive the disabled filter, plus
     entities that have a state but no registry entry (YAML entities).
     """
-    entities = _entities(hass)
+    own_context = build_own_context(hass)
+    entities = _entities(hass, own_context)
     registry = er.async_get(hass)
     disabled = {
         eid
         for eid, ent in registry.entities.items()
         if getattr(ent, "disabled_by", None) is not None
-        or str(getattr(ent, "platform", "") or "") == DOMAIN
+        or own.is_own_entity(ent, own_context)
     }
-    wanted = {s.entity_id for s in hass.states.async_all()} - disabled
+    wanted = {
+        s.entity_id
+        for s in hass.states.async_all()
+        if not own.is_own_entity(s, own_context)
+    } - disabled
     return RegistrySnapshot(
         config_entries=_config_entries(hass),
         devices=_devices(hass),

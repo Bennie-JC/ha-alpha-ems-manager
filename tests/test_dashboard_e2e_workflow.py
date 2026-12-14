@@ -65,7 +65,10 @@ def test_triggers():
         "reopened",
         "labeled",
     ]
-    assert "main" not in on["pull_request"]["branches"]
+    assert on["pull_request"]["branches"] == ["main"]
+    assert not any(
+        b.startswith("agent/ems-beta") for b in on["pull_request"]["branches"]
+    )
 
 
 def test_ha_version_input_defaults_to_empty():
