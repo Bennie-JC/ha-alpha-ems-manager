@@ -391,17 +391,20 @@ def _system_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
 
 
 def _battery_efficiency_value(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Learned round-trip efficiency in percent; ``None`` until learned."""
-    return battery_efficiency(coordinator)["learned_pct"]
+    """Effective round-trip efficiency in percent, the value the LP uses."""
+    return battery_efficiency(coordinator)["effective_pct"]
 
 
 def _battery_efficiency_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Configured, learned and gap in percent, plus why it is unknown."""
+    """Configured, learned, source, rejected learned value and gap in percent."""
     report = battery_efficiency(coordinator)
     attrs: dict[str, Any] = {
         "configured": report["configured_pct"],
         "learned": report["learned_pct"],
         "gap_pct": report["gap_pct"],
+        "source": report["source"],
+        "learned_rejected": report["learned_rejected"],
+        "rejected_reason": report["rejected_reason"],
     }
     reason = (
         unavailable_reason(coordinator, SENSOR_BATTERY_EFFICIENCY)
@@ -3658,6 +3661,23 @@ def _iso(value: datetime | None) -> str | None:
     return None if value is None else value.isoformat()
 
 
+def _backup_hours_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Outage layer: ``None`` (unconfirmed) without a critical-load input."""
+    decision = _reserve(coordinator)
+    if decision is None:
+        return {}
+    kwh = getattr(decision, "outage_available_kwh", None)
+    hours = getattr(decision, "outage_hours", None)
+    if kwh is None or hours is None:
+        return {"available_during_outage": None}
+    return {
+        "available_during_outage": {
+            "kwh": round(kwh, 2),
+            "hours": round(hours, 2),
+        }
+    }
+
+
 def _reserve_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     decision = _reserve(coordinator)
     if decision is None:
@@ -3773,6 +3793,7 @@ EMERGENCY_RESERVE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfTime.HOURS,
         suggested_display_precision=1,
         value_fn=_reserve_field("backup_hours", lambda v: round(v, 2)),
+        attributes_fn=_backup_hours_attributes,
         available_fn=_reserve_available,
     ),
     AlphaEmsSensorDescription(
