@@ -160,6 +160,25 @@ def discovery_profile(hass: HomeAssistant) -> InstallationProfile:
         return InstallationProfile()
 
 
+async def async_discovery_snapshot_profile(hass: HomeAssistant) -> Any:
+    """Return the discovery ``InstallationProfile`` for the coordinator.
+
+    This is the classifier output (not the wizard type). Any discovery error is
+    logged and replaced by an empty profile, so setup never raises here.
+    """
+    # Local import: discovery imports nothing from the wizard, keep it lazy.
+    from .ems.discovery.profile import InstallationProfile as DiscoveryProfile
+
+    try:
+        from .ems.discovery.classify import run_classifiers
+        from .ems.discovery.reader import async_read_snapshot
+
+        return run_classifiers(await async_read_snapshot(hass))
+    except Exception:  # discovery must never break setup
+        _LOGGER.warning("Installation discovery failed; using an empty profile")
+        return DiscoveryProfile()
+
+
 _provider: ProfileProvider = discovery_profile
 
 
