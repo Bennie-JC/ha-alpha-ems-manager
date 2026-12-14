@@ -760,3 +760,11 @@ def test_supplier_terms_summary_follows_the_language_and_status() -> None:
         "door jou aangepast"
         in _supplier_terms_placeholders(profile, corrected, "nl")["components_summary"]
     )
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_future_period_issue_has_title_and_placeholders(lang: str) -> None:
+    issue = _translations(lang)["issues"]["tariff_missing_future_period"]
+    assert issue["title"]
+    for token in ("{from}", "{to}", "{supplier}"):
+        assert token in issue["description"]

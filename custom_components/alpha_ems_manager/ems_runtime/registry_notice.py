@@ -12,7 +12,7 @@ import contextlib
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, tzinfo
+from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any
 
@@ -590,6 +590,69 @@ def sync_registry_issue(coord: Any) -> None:
     else:
         ir.async_delete_issue(hass, DOMAIN, ISSUE_ID)
     last[entry_id] = key
+
+
+FUTURE_ISSUE_ID = "tariff_missing_future_period"
+_FUTURE_KEY = f"{DOMAIN}_future_period_issue_state"
+_QUARTER = timedelta(minutes=15)
+
+
+def window_starts(now: datetime, steps: int) -> list[datetime]:
+    """Quarter starts of the planning window: ``floor_quarter(now) + 15 min * i``."""
+    first = now.replace(minute=now.minute // 15 * 15, second=0, microsecond=0)
+    return [first + _QUARTER * i for i in range(max(0, int(steps)))]
+
+
+def sync_future_period_issue(coord: Any, now: datetime, tz: tzinfo, steps: int) -> None:
+    """Raise ``tariff_missing_future_period`` for dates without any profile.
+
+    Only dates where the timeline resolves to no profile count; a date that falls
+    back to an older confirmed profile stays with ``supplier_profile``. The issue
+    names the first and last such local date and the supplier, never an amount.
+    Deduped per entry on the ``(first, last)`` pair; cleared when none remain.
+    """
+    hass = getattr(coord, "hass", None)
+    entry_id = getattr(getattr(coord, "entry", None), "entry_id", None)
+    cfg = getattr(coord, "config", None)
+    if hass is None or entry_id is None or cfg is None:
+        return
+    data = getattr(hass, "data", None)
+    if not isinstance(data, dict):
+        return
+    pair: tuple[str, str] | None = None
+    if getattr(cfg, "supplier_id", "") and getattr(cfg, "contract_id", ""):
+        timeline = resolve_timeline(cfg, tz)
+        starts = window_starts(now, steps)
+        missing = {
+            timeline.local_date(start)
+            for start, res in zip(starts, timeline.resolutions(starts), strict=True)
+            if res.profile is None
+        }
+        # An empty timeline (unreadable registry) resolves every date to none:
+        # that is the invalid-registry issue's business, not a gap notice.
+        if missing and timeline.registry is not None:
+            pair = (min(missing).isoformat(), max(missing).isoformat())
+    last: dict[str, tuple[str, str] | None] = data.setdefault(_FUTURE_KEY, {})
+    if last.get(entry_id) == pair:
+        return
+    issue_id = f"{FUTURE_ISSUE_ID}_{entry_id}"
+    if pair is not None:
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=FUTURE_ISSUE_ID,
+            translation_placeholders={
+                "from": pair[0],
+                "to": pair[1],
+                "supplier": f"{cfg.supplier_id} / {cfg.contract_id}",
+            },
+        )
+    else:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
+    last[entry_id] = pair
 
 
 PRICE_SUPPLIER_ISSUE_ID = "price_supplier_unresolved"

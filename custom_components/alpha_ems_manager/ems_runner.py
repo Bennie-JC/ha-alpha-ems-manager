@@ -2332,12 +2332,22 @@ class ShadowRunner:
         sync_weather_issue(coordinator)
         from .ems_runtime.registry_notice import (
             async_prime_registry,
+            sync_future_period_issue,
             sync_price_supplier_issue,
             sync_registry_issue,
         )
 
         await async_prime_registry(coordinator.hass, _registry_entry_id(coordinator))
         sync_registry_issue(coordinator)
+        extended = (
+            entry_options(coordinator).get(CONF_HORIZON_EXTENDED_ENABLED, False) is True
+        )
+        sync_future_period_issue(
+            coordinator,
+            now,
+            view.tz,
+            MAX_STEPS_EXTENDED if extended else MAX_STEPS,
+        )
         sync_price_supplier_issue(coordinator)
         source = sources.get("load")
         if source != self.load_source:

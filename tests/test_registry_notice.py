@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import dataclasses
 import json
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar
@@ -1419,3 +1419,124 @@ def test_groups_none_without_profile_and_health_carries_them(at):
         ]["current"]
     assert set(cur["groups"]) == {"compensation", "costs", "conditional_bonus"}
     assert [e["kind"] for e in cur["groups"]["conditional_bonus"]] == ["feed_in_bonus"]
+
+
+# --- tariff_missing_future_period -------------------------------------------
+
+from custom_components.alpha_ems_manager.ems_bridge import (  # noqa: E402
+    MAX_STEPS,
+    MAX_STEPS_EXTENDED,
+)
+from custom_components.alpha_ems_manager.ems_runtime.registry_notice import (  # noqa: E402
+    FUTURE_ISSUE_ID,
+    sync_future_period_issue,
+    window_starts,
+)
+
+# profile valid 2027-01-01 .. 2027-06-01, no successor
+FUT_NOW = datetime(2027, 5, 30, 12, 7, tzinfo=UTC)
+
+
+def _gap():
+    reg = _registry(v2=True)
+    # drop the successor: the first profile ends 2027-06-01 with nothing after it
+    return dataclasses.replace(reg, profiles=tuple(reg.profiles[:1]))
+
+
+def _future_calls(create):
+    return [c for c in create.call_args_list if c.args[2].startswith(FUTURE_ISSUE_ID)]
+
+
+def test_window_starts_floors_to_the_quarter():
+    starts = window_starts(FUT_NOW, 3)
+    assert starts[0] == datetime(2027, 5, 30, 12, 0, tzinfo=UTC)
+    assert starts[2] - starts[0] == timedelta(minutes=30)
+
+
+def test_gap_raises_once_with_dates_and_no_amount(at, spies):
+    create, _ = spies
+    at(date(2027, 5, 30), _gap())
+    coord = _coord(_cfg())
+    sync_future_period_issue(coord, FUT_NOW, UTC, MAX_STEPS)
+    sync_future_period_issue(coord, FUT_NOW, UTC, MAX_STEPS)
+    calls = _future_calls(create)
+    assert len(calls) == 1
+    kw = calls[0].kwargs
+    assert kw["translation_key"] == FUTURE_ISSUE_ID
+    ph = kw["translation_placeholders"]
+    last_day = (window_starts(FUT_NOW, MAX_STEPS)[-1]).date()
+    assert ph["from"] == "2027-06-01"
+    assert ph["to"] == last_day.isoformat()
+    assert set(ph) == {"from", "to", "supplier"}
+
+
+def test_extended_horizon_reaches_further_than_normal(at, spies):
+    create, _ = spies
+    at(date(2027, 5, 30), _gap())
+    now = datetime(2027, 5, 29, 12, 0, tzinfo=UTC)
+    normal = window_starts(now, MAX_STEPS)[-1].date()
+    extended = window_starts(now, MAX_STEPS_EXTENDED)[-1].date()
+    assert extended > normal
+    # The normal window ends before the gap; the extended one reaches it.
+    sync_future_period_issue(_coord(_cfg()), now, UTC, MAX_STEPS)
+    assert _future_calls(create) == []
+    sync_future_period_issue(_coord(_cfg()), now, UTC, MAX_STEPS_EXTENDED)
+    assert len(_future_calls(create)) == 1
+
+
+def test_fallback_to_an_older_confirmed_profile_is_not_a_gap(at, spies):
+    create, _ = spies
+    at(date(2027, 6, 2), _registry(v2=True, confirmed=True))
+    reg = _registry(v2=True)
+    unconfirmed = dataclasses.replace(
+        reg.profiles[1],
+        components=tuple(
+            dataclasses.replace(c, confirmed=False) for c in reg.profiles[1].components
+        ),
+    )
+    at(
+        date(2027, 5, 30),
+        dataclasses.replace(reg, profiles=(reg.profiles[0], unconfirmed)),
+    )
+    sync_future_period_issue(_coord(_cfg()), FUT_NOW, UTC, MAX_STEPS_EXTENDED)
+    assert _future_calls(create) == []
+
+
+def test_covering_profile_clears_the_issue(at, spies):
+    create, delete = spies
+    at(date(2027, 5, 30), _gap())
+    coord = _coord(_cfg())
+    sync_future_period_issue(coord, FUT_NOW, UTC, MAX_STEPS)
+    at(date(2027, 5, 30), _registry(v2=True))
+    sync_future_period_issue(coord, FUT_NOW, UTC, MAX_STEPS)
+    sync_future_period_issue(coord, FUT_NOW, UTC, MAX_STEPS)
+    assert len(_future_calls(create)) == 1
+    assert delete.call_count == 1
+    assert delete.call_args.args[2].startswith(FUTURE_ISSUE_ID)
+
+
+def test_no_supplier_or_unreadable_registry_creates_nothing(at, spies):
+    create, _ = spies
+    at(date(2027, 5, 30), _gap())
+    sync_future_period_issue(
+        _coord(_cfg(supplier_id="", contract_id="")), FUT_NOW, UTC, MAX_STEPS
+    )
+    with patch.object(registry_notice, "_registry", side_effect=OSError("x")):
+        sync_future_period_issue(_coord(_cfg()), FUT_NOW, UTC, MAX_STEPS)
+    assert _future_calls(create) == []
+
+
+def test_runner_passes_its_own_now_tz_and_horizon():
+    from tests.test_ems_shadow_runner import NOW, _coordinator
+    from tests.test_ems_unconfirmed_market_plan import _market_only_view
+
+    coord = _coordinator(lambda p, s: None)
+    view = _market_only_view()
+    with patch.object(registry_notice, "sync_future_period_issue") as spy:
+        import asyncio
+
+        asyncio.run(coord.ems_shadow.async_run(coord, NOW, view))
+    spy.assert_called_once()
+    args = spy.call_args.args
+    assert args[0] is coord and args[1] == NOW and args[2] == view.tz
+    assert args[3] == MAX_STEPS

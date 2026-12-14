@@ -1490,6 +1490,10 @@
     "tariffs_unconfirmed_notice": {
       "description": "Alpha EMS kan deze leveranciersvoorwaarden niet bevestigen: {missing}. Ze hebben geen invloed op de handel, dus de planning loopt door, maar ze zitten niet in getoonde kosten en tellen niet als 0 mee. Open Alpha EMS Manager, kies Configureren, ga naar de economiepagina en bevestig ze. Deze melding verdwijnt zodra ze bevestigd zijn.",
       "title": "Sommige leveranciersvoorwaarden zijn niet bevestigd"
+    },
+    "tariff_missing_future_period": {
+      "title": "Geen bevestigd tarief voor een toekomstige periode",
+      "description": "Het planningsvenster bevat datums zonder tariefprofiel van {supplier}, van {from} tot {to}. De betreffende kwartieren worden niet voor handel gepland totdat een profiel ze dekt. Deze melding verdwijnt zodra een profiel deze datums dekt."
     }
   },
   "services": {
