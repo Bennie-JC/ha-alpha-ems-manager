@@ -147,16 +147,6 @@ async def test_load_pv_and_device_demand_come_from_the_seeds(
         }
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "Finding: nothing reads the stored LearnedState.battery section at "
-        "setup; coordinator.learned_battery stays None until the daily "
-        "learn_battery job re-estimates it from records, so the seeded round "
-        "trip is stored but not in use after a restart."
-    ),
-)
 @pytest.mark.parametrize("reserve", list(RESERVE_STATES))
 @pytest.mark.parametrize("builder", [uf.beta63_entry, uf.beta64_entry])
 async def test_learned_round_trip_is_used_after_restart(
@@ -201,3 +191,24 @@ async def test_empty_stores_give_defaults_and_legacy_sources(
         snap.battery_efficiency_override_percent,
     ) == pytest.approx(coordinator.config.battery_round_trip_efficiency_percent)
     assert load_models.DEVICE_DEMAND_KEY not in coordinator.ems_learned.extra
+
+
+def test_restore_learned_battery_edge_cases() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+    from custom_components.alpha_ems_manager.ems_runtime import (
+        restore_learned_battery,
+    )
+
+    def run(battery: Any) -> Any:
+        coord = SimpleNamespace(
+            ems_learned=LearnedState(battery=battery), learned_battery=None
+        )
+        restore_learned_battery(coord)
+        return coord.learned_battery
+
+    assert run({}) is None
+    assert run({"unknown_only": 1}) is None  # required fields missing: stays unset
+    restored = run(
+        {"standby_w": 20.0, "round_trip": 0.87, "capacity_kwh": 9.0, "extra": 1}
+    )
+    assert restored.round_trip == 0.87 and restored.capacity_kwh == 9.0

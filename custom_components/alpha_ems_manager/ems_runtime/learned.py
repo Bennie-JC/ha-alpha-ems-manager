@@ -133,6 +133,25 @@ def schedule_battery_learning(coord: Any) -> None:
     coord.hass.async_create_task(coord.async_learn_battery())
 
 
+def restore_learned_battery(coord: Any) -> None:
+    """Restore ``coord.learned_battery`` from the stored battery section.
+
+    Without this the learned model is unset after a restart until the daily
+    job re-estimates it. A missing, malformed or empty section leaves it unset;
+    never raises.
+    """
+    raw = getattr(getattr(coord, "ems_learned", None), "battery", None)
+    if not isinstance(raw, Mapping) or not raw:
+        return
+    try:
+        known = {f.name for f in dataclasses.fields(BatteryEstimate)}
+        coord.learned_battery = BatteryEstimate(
+            **{k: v for k, v in raw.items() if k in known}
+        )
+    except Exception as err:
+        _LOGGER.debug("stored battery model not restored: %s", err)
+
+
 async def learn_battery(coord: Any) -> None:
     """Estimate the battery model and persist it; never raises."""
     try:
