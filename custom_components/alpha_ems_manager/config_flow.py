@@ -119,6 +119,7 @@ from .const import (
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
+    CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_POWER_ALT_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
@@ -323,11 +324,11 @@ from .ems.tariffs import parse_tax_table
 from .ems.tariffs.from_options import options_from_mapping
 from .ems.tariffs.registry import Profile, Registry, profile_at
 from .ems.tariffs.rule_status import OVERRIDE, tariff_rule_statuses
-from .ems.tariffs.rules import CONFIRMED, DUTCH_RULES
+from .ems.tariffs.rules import CONFIRMED
 from .ems.tariffs.terms import ProfileConfirmation, UserTerms, unconfirmed_kinds
 from .ems_runtime.outage_failsafe import async_clear_failsafe
 from .ems_runtime.outage_shadow import shadow_export_present
-from .ems_runtime.registry_notice import async_load_registry
+from .ems_runtime.registry_notice import async_load_registry, effective_rules
 from .ems_store import OutageApprovalStore
 from .energy_adapter import async_read_energy_prefs
 from .setup_profile import (
@@ -1476,7 +1477,7 @@ def _tariff_rules_placeholders(
         }
     reduction = str(options.get(CONF_TAX_REDUCTION_EUR_YEAR) or "").strip()
     statuses = tariff_rule_statuses(
-        DUTCH_RULES,
+        effective_rules(),
         today,
         energy_tax_override=parsed.energy_tax_override,
         tax_reduction_override=bool(reduction),
@@ -2508,6 +2509,7 @@ _GRID_SOURCE_KEYS: tuple[str, ...] = (
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
+    CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_FRANK_ENTRY_ID,
 )
@@ -3404,6 +3406,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 # state is recorded as an explicit None that shadows it.
                 for optional in (
                     CONF_DAILY_HOUSE_LOAD_ENTITY,
+                    CONF_GRID_IMPORT_ENERGY_ENTITY,
                     CONF_GRID_EXPORT_ENERGY_ENTITY,
                     CONF_PV_POWER_ENTITY,
                     CONF_SOLCAST_ENTRY_ID,
@@ -3494,6 +3497,12 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     CONF_GRID_POWER_SIGN,
                     default=current(CONF_GRID_POWER_SIGN, DEFAULT_GRID_POWER_SIGN),
                 ): _sign_selector(GRID_SIGN_OPTIONS, "grid_power_sign"),
+                vol.Optional(
+                    CONF_GRID_IMPORT_ENERGY_ENTITY,
+                    description={
+                        "suggested_value": current(CONF_GRID_IMPORT_ENERGY_ENTITY)
+                    },
+                ): _ENERGY_SELECTOR,
                 vol.Optional(
                     CONF_GRID_EXPORT_ENERGY_ENTITY,
                     description={
