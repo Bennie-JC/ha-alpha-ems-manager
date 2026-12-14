@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import pytest
 
 from custom_components.alpha_ems_manager import ems_runner
-from custom_components.alpha_ems_manager.const import STEERING_EMS_LP
+from custom_components.alpha_ems_manager.const import CONF_STEERING, STEERING_EMS_LP
 from custom_components.alpha_ems_manager.execution import (
     EXECUTION_INTENT_GRID_CHARGE,
     admit_plan,
@@ -174,3 +174,20 @@ def test_a_charge_beyond_the_shortfall_is_refused_under_the_block():
     )
     assert targets == ()
     assert selector.reason == REASON
+
+
+def test_the_coordinator_live_targets_hook_publishes_the_recovery_target():
+    """Call-site test: ``live_targets`` hands the measured SoC to the selector."""
+    coord = _coord()
+    coord.entry = SimpleNamespace(options={CONF_STEERING: STEERING_EMS_LP})
+    coord.ems_live = ems_runner.LiveSelector()
+    coord.ems_fallback_notices = ems_runner.FallbackNotices()
+    coord._execution_revisions = {}
+    coord.execution_targets = ()
+    coord._lp_ran_this_refresh = False
+    targets = asyncio.run(
+        coord._async_live_targets(RUNNER_NOW + timedelta(minutes=1), _view_at(SOC_KWH))
+    )
+    assert len(targets) == 1
+    assert targets[0]["purchase_class"] == "reserve_recovery"
+    assert coord.ems_live.blocked_reason == REASON

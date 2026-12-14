@@ -2179,7 +2179,9 @@ class ShadowRunner:
             coordinator, entry_options(coordinator), now, inputs
         )
         self._share_plan_limits(result.inputs.problem)
-        self.measured_soc_kwh = result.inputs.problem.measured_soc0_kwh
+        self.measured_soc_kwh = getattr(
+            result.inputs.problem, "measured_soc0_kwh", None
+        )
         outcome = await coordinator.hass.async_add_executor_job(
             self.loop.step, now, inputs
         )
