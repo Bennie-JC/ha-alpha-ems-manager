@@ -393,7 +393,7 @@ async def test_supplier_shows_components_and_stores_confirmation_and_correction(
     assert options[CONF_SUPPLIER_ID] == "frank-energie"
     assert options[CONF_CONTRACT_ID] == "dynamic"
     terms = UserTerms.from_dict(options[CONF_USER_TERMS])
-    assert dict(terms.overrides) == {"purchase_markup": 0.01}
+    assert dict(terms.profile_overrides[0].values) == {"purchase_markup": 0.01}
     assert len(terms.confirmations) == 1
     assert terms.confirmations[0].version == 1
 
@@ -519,7 +519,7 @@ async def test_terms_form_lists_open_components_and_stores_confirmation(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     terms = UserTerms.from_dict(setup_integration.options[CONF_USER_TERMS])
     assert terms.confirmations[0].components == frozenset({"purchase_markup"})
-    assert dict(terms.overrides) == {"feed_in_markup": 0.01}
+    assert dict(terms.profile_overrides[0].values) == {"feed_in_markup": 0.01}
 
 
 async def test_terms_form_shows_nothing_open_once_settled(

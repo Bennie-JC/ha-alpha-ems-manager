@@ -754,7 +754,7 @@ def test_supplier_terms_summary_follows_the_language_and_status() -> None:
     en = _supplier_terms_placeholders(profile, UserTerms(), "en")["components_summary"]
     assert "graag bevestigen" in nl and "please confirm" in en
     kind = next(c.kind for c in profile.components if not c.confirmed)
-    corrected = UserTerms(overrides=((kind, 0.01),))
+    corrected = UserTerms().with_overrides(profile, ((kind, 0.01),))
     assert (
         "door jou aangepast"
         in _supplier_terms_placeholders(profile, corrected, "nl")["components_summary"]

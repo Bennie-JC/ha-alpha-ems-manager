@@ -1246,13 +1246,15 @@ def _open_kinds(profile: Profile, terms: UserTerms) -> tuple[str, ...]:
     A component the user confirmed or gave an amount is no longer open. A
     missing value (no amount in the catalogue) can only be settled by an amount.
     """
-    settled = set(terms.components_for(profile)) | {k for k, _ in terms.overrides}
+    settled = set(terms.components_for(profile)) | {
+        k for k, _ in terms.overrides_for(profile)
+    }
     return tuple(k for k in unconfirmed_kinds(profile) if k not in settled)
 
 
 def _supplier_terms_schema(profile: Profile, terms: UserTerms) -> vol.Schema:
     """Confirm/correct form: one number box per component, a condition list."""
-    overrides = dict(terms.overrides)
+    overrides = dict(terms.overrides_for(profile))
     fields: dict[Any, Any] = {
         vol.Required(
             "confirm_profile",
@@ -1350,7 +1352,7 @@ def _describe_components(
 ) -> str:
     """List every component with unit, VAT basis and a plain-language status."""
     text = _COMPONENT_TEXT.get(language.split("-")[0], _COMPONENT_TEXT["en"])
-    overrides = dict(terms.overrides)
+    overrides = dict(terms.overrides_for(profile))
     lines = []
     for comp in profile.components:
         if comp.kind in overrides:
@@ -3421,13 +3423,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 else None
             )
             data[CONF_USER_TERMS] = (
-                UserTerms(
-                    overrides=overrides,
-                    slim_terugleveren=terms.slim_terugleveren,
-                    smart_battery_bonus=terms.smart_battery_bonus,
-                    yearly_volume_kwh=terms.yearly_volume_kwh,
-                    confirmations=terms.confirmations,
-                )
+                terms.with_overrides(profile, overrides)
                 .with_confirmation(profile, confirmation)
                 .to_dict()
             )

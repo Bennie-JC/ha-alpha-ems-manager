@@ -28,6 +28,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.registry_source import (
 )
 from custom_components.alpha_ems_manager.ems.tariffs.terms import (
     ProfileConfirmation,
+    ProfileOverrides,
     UserTerms,
     resolve,
 )
@@ -226,12 +227,17 @@ async def test_other_supplier_in_the_catalogue_is_ignored(hass):
 
 
 async def test_user_override_and_unconfirmed_component_stay_untouched(hass):
-    terms = _terms(kinds=("purchase_markup",), overrides=(("purchase_markup", 0.011),))
+    terms = _terms(
+        kinds=("purchase_markup",),
+        profile_overrides=(
+            ProfileOverrides(1, OLD.valid_from, (("purchase_markup", 0.011),)),
+        ),
+    )
     registry = _registry(OLD, NEW)
     entry = _entry(hass, terms)
     await _run(hass, entry, registry)
     stored = _stored_terms(entry, registry)
-    assert stored.overrides == terms.overrides
+    assert stored.profile_overrides == terms.profile_overrides
     # fixed_monthly was never confirmed by the user: still unconfirmed.
     assert "fixed_monthly" not in stored.components_for(NEW)
     assert stored.confirmation_for(OLD) == terms.confirmation_for(OLD)

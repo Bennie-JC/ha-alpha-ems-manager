@@ -114,7 +114,7 @@ def test_translations_exist_with_the_placeholder(lang):
 # --- confirming single components (#1299) ----------------------------------
 
 
-def _frank(terms, components=()):
+def _frank(terms, components=(), overrides=()):
     from datetime import date
 
     from custom_components.alpha_ems_manager.ems.tariffs.registry import (
@@ -130,7 +130,7 @@ def _frank(terms, components=()):
     )
 
     profile = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
-    terms = terms.with_confirmation(
+    terms = terms.with_overrides(profile, overrides).with_confirmation(
         profile,
         ProfileConfirmation(ver, profile.valid_from, frozenset(components)),
     )
@@ -158,7 +158,8 @@ def test_a_component_counts_only_after_confirm_or_amount():
     one = _frank(UserTerms(), components={"purchase_markup"})
     assert unconfirmed_kinds(one.profile) == ("feed_in_markup", "fixed_monthly")
     amount = _frank(
-        UserTerms(overrides=(("feed_in_markup", 0.01),)),
+        UserTerms(),
+        overrides=(("feed_in_markup", 0.01),),
         components={"purchase_markup", "fixed_monthly"},
     )
     assert unconfirmed_kinds(amount.profile) == ()
