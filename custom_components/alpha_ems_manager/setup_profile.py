@@ -56,6 +56,9 @@ class InstallationProfile:
     """Everything detected about the installation, as a flat item tuple."""
 
     items: tuple[ProfileItem, ...] = ()
+    #: Detected source sensors as ``(option key, entity id)`` pairs. They are
+    #: stored by the summary step, outside the item categories.
+    sources: tuple[tuple[str, str], ...] = ()
 
     def by_category(self, category: str) -> tuple[ProfileItem, ...]:
         """Return the items of one category."""
@@ -139,7 +142,11 @@ def _convert(found: Any) -> InstallationProfile:
         items.append(_present("heating"))
     if found.ups:
         items.append(_present("outage"))
-    return InstallationProfile(items=tuple(items))
+    from .option_suggestions import detected_source_entities
+
+    return InstallationProfile(
+        items=tuple(items), sources=tuple(detected_source_entities(found).items())
+    )
 
 
 def discovery_profile(hass: HomeAssistant) -> InstallationProfile:
