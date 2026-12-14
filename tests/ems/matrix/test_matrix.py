@@ -387,9 +387,7 @@ async def test_shadow_guard_detects_a_write(
     hass, matrix_case, writes, source_entities, frank, surface, matrix_entry
 ) -> None:
     """A write inside shadow mode makes ``assert_no_writes`` fail."""
-    await _drive_charge_campaign(
-        hass, matrix_entry, frank, surface, CONTROL_MODE_TRIAL
-    )
+    await _drive_charge_campaign(hass, matrix_entry, frank, surface, CONTROL_MODE_TRIAL)
     assert_no_writes(writes)
     hass.services.async_register("number", "set_value", AsyncMock())
     await hass.services.async_call(
