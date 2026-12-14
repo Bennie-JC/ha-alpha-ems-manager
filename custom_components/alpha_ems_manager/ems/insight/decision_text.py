@@ -14,6 +14,7 @@ from ..optimizer.result import StepPlan
 from ..tariffs.assessment import TariffAssessment
 from .decision_benefit import ActionCost, DecisionBenefit, decision_benefit
 from .explain import Action
+from .recovery_label import RecoveryStep
 
 #: Home Assistant states are limited to 255 characters.
 MAX_STATE_CHARS = 255
@@ -101,10 +102,20 @@ def _euro(value: float, lang: str) -> str:
 
 
 def _text(
-    action: Action, benefit: DecisionBenefit, assessment: TariffAssessment, lang: str
+    action: Action,
+    benefit: DecisionBenefit,
+    assessment: TariffAssessment,
+    lang: str,
+    recovery: RecoveryStep | None = None,
 ) -> str:
     nl = lang == "nl"
     now = (_ACTION_NL if nl else _ACTION_EN)[action]
+    if recovery is not None and action is Action.CHARGE:
+        return (
+            f"Nu: {now}. Deze lading herstelt de reserve tot de ondergrens."
+            if nl
+            else f"Now: {now}. This charge restores the reserve to the floor."
+        )
     if not assessment.confirmed:
         return (
             f"Nu: {now}. De prijzen zijn niet bevestigd, dus er is geen "
@@ -146,6 +157,7 @@ def explain_decision(
     import_price: float,
     export_price: float,
     wear_eur_per_ac_kwh: float,
+    recovery: RecoveryStep | None = None,
 ) -> DecisionExplanation:
     """Explain the plan's current step; texts never exceed the state limit."""
     chosen, idle = step_costs(
@@ -158,9 +170,10 @@ def explain_decision(
     # Holding has no other alternative to compare against.
     alternatives = [] if action is Action.HOLD else [idle]
     benefit = decision_benefit(chosen, alternatives, assessment)
-    show = benefit.benefit_eur is not None
+    is_recovery = recovery is not None and action is Action.CHARGE
+    show = benefit.benefit_eur is not None and not is_recovery
     texts = {
-        lang: _text(action, benefit, assessment, lang)[:MAX_STATE_CHARS]
+        lang: _text(action, benefit, assessment, lang, recovery)[:MAX_STATE_CHARS]
         for lang in ("en", "nl")
     }
     return DecisionExplanation(
