@@ -874,3 +874,42 @@ def test_a_raised_recovering_notice_clears_after_lp_steering():
     for _ in range(ems_runner.NOTICE_CLEAR_CYCLES):
         deleted = notices.update(False, None, True)[1]
     assert deleted == ("lp_recovering",)
+
+
+def test_a_missing_plan_then_recovery_below_the_limit_never_raises():
+    notices = ems_runner.FallbackNotices()
+    assert notices.update(True, "lp_missing", False) == ((), ())
+    for _ in range(4):
+        assert notices.update(True, "lp_recovering", False) == ((), ())
+    for _ in range(ems_runner.NOTICE_CLEAR_CYCLES):
+        assert notices.update(False, None, True) == ((), ())
+    assert notices.raised == set()
+
+
+def test_lp_missing_is_raised_exactly_on_the_stall_limit():
+    notices = ems_runner.FallbackNotices()
+    for _ in range(ems_runner.RECOVERY_STALL_CYCLES - 1):
+        assert notices.update(True, "lp_missing", False) == ((), ())
+    assert notices.update(False, None, True) == ((), ())
+    notices = ems_runner.FallbackNotices()
+    for _ in range(ems_runner.RECOVERY_STALL_CYCLES - 1):
+        assert notices.update(True, "lp_missing", False) == ((), ())
+    assert notices.update(True, "lp_missing", False) == (("lp_missing",), ())
+
+
+def test_the_stall_count_is_shared_between_missing_and_recovering():
+    notices = ems_runner.FallbackNotices()
+    assert notices.update(True, "lp_missing", False) == ((), ())
+    assert notices.update(True, "lp_recovering", False) == ((), ())
+    for _ in range(ems_runner.RECOVERY_STALL_CYCLES - 3):
+        assert notices.update(True, "lp_missing", False) == ((), ())
+    assert notices.update(True, "lp_missing", False) == (("lp_missing",), ())
+
+
+def test_another_reason_resets_the_missing_count_and_raises_at_once():
+    notices = ems_runner.FallbackNotices()
+    for _ in range(ems_runner.RECOVERY_STALL_CYCLES - 1):
+        notices.update(True, "lp_missing", False)
+    assert notices.update(True, "solver_failed", False)[0] == ("solver_failed",)
+    for _ in range(ems_runner.RECOVERY_STALL_CYCLES - 1):
+        assert notices.update(True, "lp_missing", False)[0] == ()
