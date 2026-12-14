@@ -482,7 +482,7 @@ from .ems.outage.publisher import OutagePublisher, outage_detection_configured
 from .ems.outage.state import OutageState
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import market_day_quarters
-from .ems.tariffs import options_from_config, priced_intervals
+from .ems.tariffs import priced_intervals
 from .ems.tariffs.all_in import AllInPriceService
 from .ems.tariffs.from_options import tariff_rules_missing
 from .ems_bridge import entry_options, resolve_coordinator_efficiency
@@ -549,6 +549,7 @@ from .ems_runtime.learned import (
 )
 from .ems_runtime.load_models import teach_load_models
 from .ems_runtime.price_notice import PriceNotice, sync_price_issue
+from .ems_runtime.price_options import resolve_price_options
 from .ems_runtime.prices import update_price_history
 from .ems_runtime.roles import (
     build_role_accumulators,
@@ -13739,7 +13740,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             priced_buy, priced_sell = priced_intervals(
                 [i.market_price_eur_kwh for i in placed],
                 [i.start_utc for i in placed],
-                options_from_config(self.config),
+                resolve_price_options(
+                    self.config,
+                    [i.start_utc for i in placed],
+                    dt_util.get_default_time_zone(),
+                ),
                 dt_util.get_default_time_zone(),
                 [i.import_price_eur_kwh for i in placed],
                 [i.export_price_eur_kwh for i in placed],
