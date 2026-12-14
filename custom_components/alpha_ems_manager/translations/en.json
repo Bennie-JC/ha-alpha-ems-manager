@@ -771,7 +771,16 @@
         "no_ledger_yet": "The energy ledger has not produced a result yet, so there is no value to show.",
         "no_day_data": "The ledger has no data for this period yet, so there is no value to show.",
         "no_soc_source": "The battery state of charge or capacity is not available, so the net return cannot be accounted yet.",
-        "no_usable_capacity": "The battery capacity is not known, so equivalent cycles cannot be calculated."
+        "no_usable_capacity": "The battery capacity is not known, so equivalent cycles cannot be calculated.",
+        "no_flows_yet": "No energy flows have been measured yet.",
+        "not_configured": "This is not configured, so there is no value to show.",
+        "no_deferrable_device": "No deferrable device is set up, so there is nothing to plan.",
+        "learning_in_progress": "The system is still learning this value, so it is not available yet.",
+        "plan_not_available": "There is no current plan to take this value from.",
+        "not_planned": "Nothing is planned for this period.",
+        "first_day_in_progress": "The first day is still in progress, so there is no complete value yet.",
+        "no_investment_configured": "No investment amount is configured, so there is no return to show.",
+        "no_realised_benefit": "No benefit has been realised yet, so there is no payback to show."
       }
     },
     "value_origin": {

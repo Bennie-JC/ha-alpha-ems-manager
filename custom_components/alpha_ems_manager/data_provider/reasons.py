@@ -16,8 +16,41 @@ REASON_FIRST_DAY_IN_PROGRESS = "first_day_in_progress"
 REASON_NO_INVESTMENT = "no_investment_configured"
 REASON_NO_REALISED_BENEFIT = "no_realised_benefit"
 
+REASON_OWN_PRICE_SOURCE_OFF = "own_price_source_off"
+REASON_NO_SUPPLIER = "no_supplier"
+REASON_SUPPLIER_UNRESOLVED = "supplier_unresolved"
+REASON_SUPPLIER_UNCONFIRMED = "supplier_unconfirmed"
+REASON_TARIFFS_UNCONFIRMED = "tariffs_unconfirmed"
+REASON_NO_PRICE_DATA = "no_price_data"
+REASON_NO_TARIFF_RULES = "no_tariff_rules"
+REASON_PRICE_CALCULATION_FAILED = "price_calculation_failed"
+REASON_NO_PLAN_YET = "no_plan_yet"
+REASON_NO_PV = "no_pv"
+REASON_NO_RESERVE_PROJECTION = "no_reserve_projection"
+REASON_NO_LEARNED_EFFICIENCY = "no_learned_efficiency"
+REASON_NO_LEDGER_YET = "no_ledger_yet"
+REASON_NO_DAY_DATA = "no_day_data"
+REASON_NO_SOC_SOURCE = "no_soc_source"
+REASON_NO_USABLE_CAPACITY = "no_usable_capacity"
+
 REASON_CODES = frozenset(
     {
+        REASON_OWN_PRICE_SOURCE_OFF,
+        REASON_NO_SUPPLIER,
+        REASON_SUPPLIER_UNRESOLVED,
+        REASON_SUPPLIER_UNCONFIRMED,
+        REASON_TARIFFS_UNCONFIRMED,
+        REASON_NO_PRICE_DATA,
+        REASON_NO_TARIFF_RULES,
+        REASON_PRICE_CALCULATION_FAILED,
+        REASON_NO_PLAN_YET,
+        REASON_NO_PV,
+        REASON_NO_RESERVE_PROJECTION,
+        REASON_NO_LEARNED_EFFICIENCY,
+        REASON_NO_LEDGER_YET,
+        REASON_NO_DAY_DATA,
+        REASON_NO_SOC_SOURCE,
+        REASON_NO_USABLE_CAPACITY,
         REASON_NO_FLOWS_YET,
         REASON_NOT_CONFIGURED,
         REASON_NO_DEFERRABLE_DEVICE,
