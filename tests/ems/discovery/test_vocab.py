@@ -110,3 +110,9 @@ def test_classifiers_hold_no_inline_token_frozensets(module: str) -> None:
     source = (CLASSIFY / f"{module}.py").read_text(encoding="utf-8")
     assert not re.search(r"frozenset\(\s*\{\s*[\"']", source)
     assert "vocab import" in source
+
+
+@pytest.mark.parametrize("word", ["levering", "energielevering"])
+def test_bare_dutch_delivery_is_not_export(word: str) -> None:
+    # "levering" is supply from the grid (import); only "teruglevering" exports.
+    assert not has_word(tokenize(word), vocab.EXPORT)

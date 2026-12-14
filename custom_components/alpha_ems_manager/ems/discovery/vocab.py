@@ -77,7 +77,7 @@ IMPORT = frozenset(
 )
 EXPORT = frozenset(
     {"export", "exported", "feedin", "feed", "returned", "injection", "sold"}
-    | {"teruglevering", "teruggeleverd", "levering", "verkocht"}  # nl
+    | {"teruglevering", "teruggeleverd", "verkocht"}  # nl
     | {"einspeisung", "eingespeist", "netzeinspeisung", "verkauft"}  # de
     | {"injecte", "revente", "vendu"}  # fr
 )
