@@ -1502,6 +1502,33 @@ def test_fallback_to_an_older_confirmed_profile_is_not_a_gap(at, spies):
     assert _future_calls(create) == []
 
 
+def test_unconfirmed_covering_profile_is_not_a_gap(at, spies):
+    create, _ = spies
+    at(date(2027, 5, 1), _registry(v2=True, confirmed=False))
+    now = datetime(2027, 5, 1, 12, 0, tzinfo=UTC)
+    # Three days, all inside the profile's validity, no user confirmation.
+    sync_future_period_issue(_coord(_cfg(user_terms={})), now, UTC, 3 * 96)
+    assert _future_calls(create) == []
+
+
+def test_unconfirmed_profile_still_reports_dates_past_its_end(at, spies):
+    create, _ = spies
+    reg = _gap()
+    unconfirmed = dataclasses.replace(
+        reg.profiles[0],
+        components=tuple(
+            dataclasses.replace(c, confirmed=False) for c in reg.profiles[0].components
+        ),
+    )
+    at(date(2027, 5, 30), dataclasses.replace(reg, profiles=(unconfirmed,)))
+    sync_future_period_issue(_coord(_cfg(user_terms={})), FUT_NOW, UTC, MAX_STEPS)
+    calls = _future_calls(create)
+    assert len(calls) == 1
+    ph = calls[0].kwargs["translation_placeholders"]
+    assert ph["from"] == "2027-06-01"
+    assert ph["to"] == window_starts(FUT_NOW, MAX_STEPS)[-1].date().isoformat()
+
+
 def test_covering_profile_clears_the_issue(at, spies):
     create, delete = spies
     at(date(2027, 5, 30), _gap())

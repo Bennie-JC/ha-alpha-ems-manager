@@ -441,6 +441,24 @@ def test_by_step_unconfirmed_new_version_blocks_its_quarters():
     assert not out.confirmed
 
 
+def test_by_step_pending_profile_is_not_a_missing_profile():
+    ok = _resolution(_comp("purchase_markup", True))
+    bad = _resolution(_comp("purchase_markup", False))
+    pending = Resolution(None, True, ("not confirmed",), bad.profile)
+    out = _by_step([ok, pending, pending])
+    assert out.blocked == (False, True, True)
+    assert out.step_reasons[1] == (
+        "profile_needs_confirmation",
+        "unconfirmed_supplier_profile:purchase_markup",
+    )
+    assert "no_profile_for_date" not in out.reasons
+
+
+def test_by_step_truly_missing_profile_keeps_no_profile_for_date():
+    out = _by_step([Resolution(None, False, ())] * 3)
+    assert all("no_profile_for_date" in r for r in out.step_reasons)
+
+
 # --- unresolved_profile_dates: step-level, never a fallback to 2026 ---
 
 
@@ -488,3 +506,12 @@ def test_unresolved_dates_are_ignored_without_a_supplier() -> None:
     opts = replace(OPTS_TAX, unresolved_profile_dates=(date(2027, 1, 1),))
     out = assess_tariffs_by_step(opts, [ok] * 3, _EDGE, AMS, supplier_configured=False)
     assert out.blocked == (False, False, False)
+
+
+def test_unresolved_date_with_pending_profile_still_gets_no_profile_for_quarter():
+    bad = _resolution(_comp("purchase_markup", False))
+    pending = Resolution(None, True, (), bad.profile)
+    opts = replace(OPTS_TAX, unresolved_profile_dates=(date(2027, 1, 1),))
+    out = _cross_new_year([pending, pending, pending], opts)
+    assert "no_profile_for_quarter" in out.step_reasons[1]
+    assert "no_profile_for_date" not in out.step_reasons[1]
