@@ -18,6 +18,7 @@ from .const import (
     CONF_AIRCO_CONTROL_ENABLED,
     CONF_BOILER_CONTROL_ENABLED,
     CONF_EV_CONTROL_ENABLED,
+    CONF_PERMIT_PV_CURTAIL,
     CONTROL_MODE_OFF,
     DEFAULT_AIRCO_CONTROL_ENABLED,
     DEFAULT_BOILER_CONTROL_ENABLED,
@@ -27,8 +28,26 @@ from .const import (
     ECONOMIC_ACTION_DISCHARGE,
     ECONOMIC_ACTION_EXPORT,
 )
+from .ems.execution.airco_devices import read_airco_devices
 from .ems.outage.validation_gate import required_shadow_days, shadow_day_count
+from .ems.status.device_blockers import (
+    NO_BLOCKER,
+    DeviceFacts,
+    device_blocker,
+    device_codes,
+)
 from .ems.status.steering_blockers import (
+    BLOCKER_CAPABILITY_NOT_AVAILABLE,
+    BLOCKER_CAPABILITY_UNKNOWN,
+    BLOCKER_CONFLICT,
+    BLOCKER_COOLDOWN,
+    BLOCKER_FOREIGN_DISPATCH,
+    BLOCKER_VERIFY_FAILED,
+    COMPONENT_AIRCO,
+    COMPONENT_BATTERY,
+    COMPONENT_BOILER,
+    COMPONENT_EV,
+    COMPONENT_PV,
     Blocker,
     SteeringFacts,
     primary,
@@ -43,6 +62,10 @@ _COMMAND_ACTIONS = (
     ECONOMIC_ACTION_EXPORT,
     ECONOMIC_ACTION_CURTAIL,
 )
+#: Fallback reasons that show as "recovering" (a gate still pending counts too).
+_RECOVERING_REASONS = ("lp_recovering", "lp_gate_pending")
+#: Fallback reason once the recovery expired; shown as "timed out".
+_RECOVERY_TIMEOUT_REASON = "recovery_timeout"
 #: State shown when nothing blocks steering.
 STATE_STEERING = "steering"
 #: Every code the sensor can show, for the enum options and their translations.
@@ -59,23 +82,27 @@ ALL_CODES = (
     "battery.action_not_executable",
     "ev.not_planned",
     "ev.recovering",
-    "ev.execution_unavailable",
     "ev.mode_not_active",
     "ev.control_disabled",
     "ev.owner_not_automatic",
     "boiler.not_planned",
     "boiler.recovering",
-    "boiler.execution_unavailable",
     "boiler.control_disabled",
     "airco.not_planned",
     "airco.recovering",
-    "airco.execution_unavailable",
     "airco.control_disabled",
     "outage.shadow_forced",
     "outage.no_shadow_export",
     "outage.simulation_not_approved",
     "outage.shadow_period",
+    "battery.recovery_timed_out",
+    "ev.recovery_timed_out",
+    "boiler.recovery_timed_out",
+    "airco.recovery_timed_out",
 )
+#: The per-device codes (``devices`` attribute) that no steering blocker already
+#: shows; they are sensor state options too, so every code has a translation.
+ALL_CODES += tuple(c for c in device_codes() if c not in ALL_CODES)
 STATE_OPTIONS = (STATE_STEERING, *(c.replace(".", "_") for c in ALL_CODES))
 #: Domain translation namespace for the texts (``exceptions`` category).
 TEXT_PREFIX = "steering_status_"
@@ -117,18 +144,20 @@ def build_facts(coordinator: Any) -> SteeringFacts:
         approval = approval if isinstance(approval, dict) else {}
         shadow = getattr(coordinator, "outage_shadow", None)
         plan = plan_view() if callable(plan_view) else None
+        live = getattr(coordinator, "ems_live", None)
+        own_reason = (
+            getattr(live, "reason", None)
+            if getattr(live, "own_mode_active", False) is True
+            else None
+        )
         return SteeringFacts(
             mode=getattr(coordinator, "control_mode", CONTROL_MODE_OFF),
             execution_enabled=getattr(config, "control_execution_enabled", False)
             is True,
             dry_run=getattr(config, "dry_run", True) is not False,
             lp_plan_exists=plan is not None,
-            lp_recovering=getattr(
-                getattr(coordinator, "ems_live", None), "own_mode_active", False
-            )
-            is True
-            and getattr(getattr(coordinator, "ems_live", None), "reason", None)
-            in ("lp_recovering", "lp_gate_pending"),
+            lp_recovering=own_reason in _RECOVERING_REASONS,
+            lp_recovery_timed_out=own_reason == _RECOVERY_TIMEOUT_REASON,
             blocked_unconfirmed_tariffs=getattr(
                 getattr(coordinator, "ems_live", None), "blocked_reason", None
             )
@@ -192,4 +221,187 @@ def status_report(
         }
         for b in blockers
     ]
-    return {"state": state_for(blockers), "blockers": items}
+    return {
+        "state": state_for(blockers),
+        "blockers": items,
+        "devices": device_report(coordinator, texts),
+    }
+
+
+#: Outcomes of the last write that name a cause on their own.
+_LAST_CODES = (
+    BLOCKER_VERIFY_FAILED,
+    BLOCKER_CONFLICT,
+    BLOCKER_COOLDOWN,
+    BLOCKER_CAPABILITY_UNKNOWN,
+    BLOCKER_CAPABILITY_NOT_AVAILABLE,
+)
+
+
+def _last_code(result: Any) -> str | None:
+    """Return the cause a last write outcome names, or None when it was fine."""
+    if result is None:
+        return None
+    if getattr(result, "status", None) == "yield":
+        return BLOCKER_FOREIGN_DISPATCH
+    for field in ("detail", "reason"):
+        value = getattr(result, field, None)
+        if value in _LAST_CODES:
+            return value
+    if getattr(result, "status", None) == BLOCKER_VERIFY_FAILED:
+        return BLOCKER_VERIFY_FAILED
+    return None
+
+
+def _iso(value: Any) -> str | None:
+    return value.isoformat() if hasattr(value, "isoformat") else None
+
+
+def _device_entries(
+    coordinator: Any, facts: SteeringFacts
+) -> list[tuple[str, DeviceFacts, Any, str]]:
+    """Return ``(key, facts, write time, ledger key)`` per device."""
+    options = entry_options(coordinator)
+    runner = getattr(coordinator, "ems_shadow", None)
+    tariffs_ok = not facts.blocked_unconfirmed_tariffs
+
+    def build(
+        component: str, permit: bool, owner: str, written_at: Any, result: Any
+    ) -> DeviceFacts:
+        return DeviceFacts(
+            component=component,
+            mode=facts.mode,
+            permit=permit,
+            owner=owner,
+            lp_plan_exists=facts.lp_plan_exists,
+            lp_recovering=facts.lp_recovering,
+            lp_recovery_timed_out=facts.lp_recovery_timed_out,
+            tariffs_confirmed=tariffs_ok if component == COMPONENT_BATTERY else True,
+            last_code=_last_code(result),
+            written=written_at is not None,
+        )
+
+    entries: list[tuple[str, DeviceFacts, Any, str]] = []
+    battery_owner = getattr(getattr(coordinator, "battery_owner", None), "state", None)
+    last = getattr(coordinator, "_last_control_write", None)
+    entries.append(
+        (
+            COMPONENT_BATTERY,
+            build(
+                COMPONENT_BATTERY,
+                facts.execution_enabled and not facts.dry_run,
+                battery_owner if isinstance(battery_owner, str) else "unknown",
+                last,
+                None,
+            ),
+            last,
+            COMPONENT_BATTERY,
+        )
+    )
+    ev = getattr(runner, "ev_write", None)
+    entries.append(
+        (
+            COMPONENT_EV,
+            build(
+                COMPONENT_EV,
+                facts.ev_control_enabled,
+                battery_owner if isinstance(battery_owner, str) else "automatic",
+                getattr(ev, "written_at", None),
+                getattr(ev, "last_result", None),
+            ),
+            getattr(ev, "written_at", None),
+            COMPONENT_EV,
+        )
+    )
+    boiler = getattr(runner, "boiler_write", None)
+    entries.append(
+        (
+            COMPONENT_BOILER,
+            build(
+                COMPONENT_BOILER,
+                facts.boiler_control_enabled,
+                "automatic",
+                getattr(boiler, "last_written_at", None),
+                getattr(boiler, "last_result", None),
+            ),
+            getattr(boiler, "last_written_at", None),
+            COMPONENT_BOILER,
+        )
+    )
+    units = getattr(runner, "airco_units", None)
+    units = units if isinstance(units, dict) else {}
+    for index, device in enumerate(read_airco_devices(options) or [None], start=1):
+        state = units.get(device)
+        written_at = getattr(state, "last_written_at", None)
+        entries.append(
+            (
+                f"{COMPONENT_AIRCO}_{index}",
+                build(
+                    COMPONENT_AIRCO,
+                    facts.airco_control_enabled,
+                    "automatic",
+                    written_at,
+                    getattr(state, "last_result", None),
+                ),
+                written_at,
+                device or f"{COMPONENT_AIRCO}_{index}",
+            )
+        )
+    entries.append(
+        (
+            COMPONENT_PV,
+            build(
+                COMPONENT_PV,
+                _flag(options, CONF_PERMIT_PV_CURTAIL, False),
+                battery_owner if isinstance(battery_owner, str) else "unknown",
+                None,
+                None,
+            ),
+            None,
+            COMPONENT_PV,
+        )
+    )
+    return entries
+
+
+def device_report(
+    coordinator: Any, texts: dict[str, str] | None = None
+) -> dict[str, dict[str, Any]]:
+    """Return per device kind the blocker, the last write and the permission.
+
+    Keys: ``battery``, ``ev``, ``boiler``, ``airco_1`` (one per air conditioner)
+    and ``pv``. ``last_verified`` is the write time when the actuator ledger holds
+    a read-back for that device, else None. Never raises.
+    """
+    texts = texts or {}
+    try:
+        facts = build_facts(coordinator)
+        ledger = getattr(coordinator, "actuator_ledger", None)
+        out: dict[str, dict[str, Any]] = {}
+        for key, device, written_at, ledger_key in _device_entries(coordinator, facts):
+            blocker = device_blocker(device)
+            result = None if ledger is None else ledger.last(ledger_key)
+            out[key] = {
+                "blocker_code": NO_BLOCKER if blocker is None else blocker.code,
+                "blocker_text": (
+                    ""
+                    if blocker is None
+                    else texts.get(text_key(blocker.reason_key), blocker.reason_key)
+                ),
+                "next_step": (
+                    ""
+                    if blocker is None
+                    else texts.get(text_key(blocker.step_key), blocker.step_key)
+                ),
+                "last_write": _iso(written_at),
+                "last_verified": (
+                    _iso(written_at)
+                    if getattr(result, "verified", False) is True
+                    else None
+                ),
+                "mode": device.mode,
+                "permit": device.permit,
+            }
+        return out
+    except Exception:
+        return {}

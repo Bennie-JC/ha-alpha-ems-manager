@@ -739,9 +739,6 @@ CONF_EV_REQUIRED_ENERGY_KWH: Final = "ev_required_energy_kwh"
 CONF_EV_POWER_MIN_W: Final = "ev_power_min_w"
 CONF_EV_POWER_MAX_W: Final = "ev_power_max_w"
 DEFAULT_EV_PLANNING_ENABLED: Final = False
-#: Release gate of the EV charger write path (``easee_write.py``). Shipped False:
-#: no charger command can be sent until a release flips it on purpose.
-EV_CONTROL_EXECUTION_AVAILABLE: Final = False
 #: ``time_to_live`` (minutes, the service accepts 0-1080) sent with every EV
 #: charger limit write: a few write intervals long, so a live integration keeps
 #: renewing the limit (at half this age) and a stopped one lets it expire on the
@@ -822,9 +819,6 @@ DEFAULT_EXPORT_TAX_REFUND_EUR_KWH: Final = 0.0
 #: form; nothing reads it.
 CONF_BOILER_FORECAST_ENABLED: Final = "boiler_forecast_enabled"
 DEFAULT_BOILER_FORECAST_ENABLED: Final = False
-#: Release gate of the boiler write path (``boiler_write.py``). Shipped False: no
-#: boiler command can be sent until a release flips it on purpose.
-BOILER_CONTROL_EXECUTION_AVAILABLE: Final = False
 CONF_BOILER_CONTROL_ENABLED: Final = "boiler_control_enabled"
 CONF_BOILER_DEVICE: Final = "boiler_device"
 DEFAULT_BOILER_CONTROL_ENABLED: Final = False
@@ -1180,9 +1174,6 @@ CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY: Final = "airco_indoor_temperature_entity"
 CONF_AIRCO_POWER_MAX_KW: Final = "airco_power_max_kw"
 CONF_AIRCO_HEAT_BELOW_C: Final = "airco_heat_below_c"
 CONF_AIRCO_COOL_ABOVE_C: Final = "airco_cool_above_c"
-#: Release gate of the airco write path (`airco_write.py`). Shipped False: no
-#: airco command can be sent until a release flips it on purpose.
-AIRCO_CONTROL_EXECUTION_AVAILABLE: Final = False
 CONF_AIRCO_CONTROL_ENABLED: Final = "airco_control_enabled"
 CONF_AIRCO_DEVICE: Final = "airco_device"
 CONF_AIRCO_DEVICES: Final = "airco_devices"
@@ -1357,11 +1348,6 @@ DEFAULT_DRY_RUN: Final = False
 # existing dashboard exactly as it is.
 CONF_AUTO_DASHBOARD: Final = "auto_dashboard"
 DEFAULT_AUTO_DASHBOARD: Final = True
-
-#: Release flag for the extended AlphaESS dispatch features (mode 1, PV switch,
-#: curtail). Shipped false: the gate in ``alphaess_adapter`` stays closed until a
-#: release flips this after a model and firmware was verified on real hardware.
-ALPHAESS_EXTENDED_DISPATCH_AVAILABLE: Final = False
 
 #: Allowlist for the extended dispatch gate: comma-separated ``model|firmware``
 #: entries, matched exactly (case-insensitive). Empty allows nothing.

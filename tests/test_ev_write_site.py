@@ -73,7 +73,6 @@ def _options(**extra):
 
 @pytest.fixture
 def released(monkeypatch):
-    monkeypatch.setattr(easee_write, "EV_CONTROL_EXECUTION_AVAILABLE", True)
     monkeypatch.setattr(ev_adapter, "RETRY_INTERVAL_S", 0.0)
 
 
@@ -210,23 +209,12 @@ def test_good_source_passes_and_coordinator_call_is_detected():
 # -- gates --------------------------------------------------------------------
 
 
-def test_release_constant_ships_false():
-    assert easee_write.EV_CONTROL_EXECUTION_AVAILABLE is False
-
-
 def test_defaults_96_cycles_zero_calls():
     hass = _hass()
     state = EvWriteState()
     for i in range(96):
         r = _write(hass, _intent(6.0 + i % 5), {}, state=state)
         assert r.status == "skipped"
-    hass.services.async_call.assert_not_called()
-
-
-def test_option_on_but_release_constant_false_zero_calls():
-    hass = _hass()
-    for _ in range(8):
-        _write(hass, _intent(10.0), _options())
     hass.services.async_call.assert_not_called()
 
 
@@ -449,12 +437,6 @@ def test_owner_refusal_keeps_last_written(released):
     assert hass.services.async_call.await_count == 1
 
 
-def test_gate_closed_wins_over_owner():
-    # The release constant stays false (no ``released`` fixture).
-    r = _write(_hass(), _intent(10.0), _options(), owner="manual")
-    assert (r.status, r.detail) == ("skipped", "not_permitted")
-
-
 def test_automatic_and_none_unchanged(released):
     hass = _hass()
     state = EvWriteState()
@@ -661,14 +643,13 @@ def test_restored_entry_with_a_closed_gate_causes_no_call(released, mode):
     assert restored.last_written == (10.0, 10.0, 10.0)
 
 
-def test_restored_entry_with_option_off_or_release_closed_causes_no_call(monkeypatch):
+def test_restored_entry_with_option_off_or_shadow_causes_no_call(monkeypatch):
     restored = EvWriteState()
     assert restored.restore(
         {"last_written": [10.0, 10.0, 10.0], "written_at": NOW.isoformat()}, NOW
     )
     hass = _hass()
-    _write(hass, _intent(0.0, on=False), _options(), state=restored)  # release closed
-    monkeypatch.setattr(easee_write, "EV_CONTROL_EXECUTION_AVAILABLE", True)
+    _write(hass, _intent(0.0, on=False), _options(), mode="shadow", state=restored)
     _write(
         hass, _intent(0.0, on=False), _options(ev_control_enabled=False), state=restored
     )
@@ -823,9 +804,9 @@ def test_read_limit_not_called_when_gate_closed(released, mode):
     read.assert_not_called()
 
 
-def test_read_limit_not_called_when_release_closed(monkeypatch):
+def test_read_limit_not_called_when_not_permitted(monkeypatch):
     read = AsyncMock()
-    _write(_hass(), _intent(10.0), _options(), read=read)
+    _write(_hass(), _intent(10.0), _options(), mode="shadow", read=read)
     read.assert_not_called()
 
 

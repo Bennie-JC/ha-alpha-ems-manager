@@ -14,11 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from ...const import (
-    AIRCO_CONTROL_EXECUTION_AVAILABLE,
-    BOILER_CONTROL_EXECUTION_AVAILABLE,
     CONTROL_EXECUTION_AVAILABLE,
     CONTROL_MODE_ACTIVE,
-    EV_CONTROL_EXECUTION_AVAILABLE,
     REFUSE_EXECUTION_NOT_ENABLED,
     REFUSE_EXECUTION_UNAVAILABLE,
     REFUSE_MODE_NOT_ACTIVE,
@@ -29,6 +26,8 @@ COMPONENT_BATTERY = "battery"
 COMPONENT_EV = "ev"
 COMPONENT_BOILER = "boiler"
 COMPONENT_AIRCO = "airco"
+#: A device kind of the per-device attributes; not a steering-status component.
+COMPONENT_PV = "pv"
 COMPONENT_OUTAGE = "outage"
 COMPONENTS = (
     COMPONENT_BATTERY,
@@ -44,6 +43,8 @@ STEP_NOT_AVAILABLE = "steering.step.not_available_in_release"
 # Codes that reuse a refusal code from ``safety`` end in that constant.
 BLOCKER_NOT_PLANNED = "not_planned"
 BLOCKER_RECOVERING = "recovering"
+#: The reserve recovery expired; takes precedence over ``recovering``.
+BLOCKER_RECOVERY_TIMED_OUT = "recovery_timed_out"
 BLOCKER_TARIFFS_UNCONFIRMED = "tariffs_unconfirmed"
 BLOCKER_RELEASE_GATE = REFUSE_EXECUTION_UNAVAILABLE
 BLOCKER_MODE_NOT_ACTIVE = REFUSE_MODE_NOT_ACTIVE
@@ -68,6 +69,8 @@ BLOCKER_CAPABILITY_NOT_AVAILABLE = "capability_not_available"
 BLOCKER_CONFLICT = "conflict"
 BLOCKER_COOLDOWN = "cooldown"
 BLOCKER_VERIFY_FAILED = "verify_failed"
+#: Permitted, active and planned, but no command has been sent yet.
+BLOCKER_NOT_WRITTEN = "not_written"
 BLOCKER_SAFETY_PREFIX = "safety_"
 
 
@@ -80,6 +83,8 @@ class SteeringFacts:
     dry_run: bool = True
     lp_plan_exists: bool = False
     lp_recovering: bool = False
+    #: The recovery expired (fallback reason ``recovery_timeout``).
+    lp_recovery_timed_out: bool = False
     #: Trading is blocked because the tariffs are unconfirmed (own mode).
     blocked_unconfirmed_tariffs: bool = False
     battery_owner_automatic: bool = False
@@ -128,6 +133,8 @@ def _battery(f: SteeringFacts) -> list[Blocker]:
     if f.blocked_unconfirmed_tariffs:
         # The block, not the missing plan view, is the cause.
         out.append(_b(COMPONENT_BATTERY, BLOCKER_TARIFFS_UNCONFIRMED))
+    elif f.lp_recovery_timed_out:
+        out.append(_b(COMPONENT_BATTERY, BLOCKER_RECOVERY_TIMED_OUT))
     elif f.lp_recovering:
         out.append(_b(COMPONENT_BATTERY, BLOCKER_RECOVERING))
     elif not f.lp_plan_exists:
@@ -149,12 +156,12 @@ def _battery(f: SteeringFacts) -> list[Blocker]:
 
 def _ev(f: SteeringFacts) -> list[Blocker]:
     out: list[Blocker] = []
-    if f.lp_recovering:
+    if f.lp_recovery_timed_out:
+        out.append(_b(COMPONENT_EV, BLOCKER_RECOVERY_TIMED_OUT))
+    elif f.lp_recovering:
         out.append(_b(COMPONENT_EV, BLOCKER_RECOVERING))
     elif not f.lp_plan_exists:
         out.append(_b(COMPONENT_EV, BLOCKER_NOT_PLANNED))
-    if not EV_CONTROL_EXECUTION_AVAILABLE:
-        out.append(_not_available(COMPONENT_EV, BLOCKER_RELEASE_GATE))
     if f.mode != CONTROL_MODE_ACTIVE:
         out.append(_b(COMPONENT_EV, BLOCKER_MODE_NOT_ACTIVE))
     if not f.ev_control_enabled:
@@ -164,16 +171,14 @@ def _ev(f: SteeringFacts) -> list[Blocker]:
     return out
 
 
-def _simple(
-    component: str, available: bool, enabled: bool, f: SteeringFacts
-) -> list[Blocker]:
+def _simple(component: str, enabled: bool, f: SteeringFacts) -> list[Blocker]:
     out: list[Blocker] = []
-    if f.lp_recovering:
+    if f.lp_recovery_timed_out:
+        out.append(_b(component, BLOCKER_RECOVERY_TIMED_OUT))
+    elif f.lp_recovering:
         out.append(_b(component, BLOCKER_RECOVERING))
     elif not f.lp_plan_exists:
         out.append(_b(component, BLOCKER_NOT_PLANNED))
-    if not available:
-        out.append(_not_available(component, BLOCKER_RELEASE_GATE))
     if not enabled:
         out.append(_b(component, BLOCKER_CONTROL_DISABLED))
     return out
@@ -205,18 +210,8 @@ def steering_blockers(facts: SteeringFacts) -> tuple[Blocker, ...]:
     return tuple(
         _battery(facts)
         + _ev(facts)
-        + _simple(
-            COMPONENT_BOILER,
-            BOILER_CONTROL_EXECUTION_AVAILABLE,
-            facts.boiler_control_enabled,
-            facts,
-        )
-        + _simple(
-            COMPONENT_AIRCO,
-            AIRCO_CONTROL_EXECUTION_AVAILABLE,
-            facts.airco_control_enabled,
-            facts,
-        )
+        + _simple(COMPONENT_BOILER, facts.boiler_control_enabled, facts)
+        + _simple(COMPONENT_AIRCO, facts.airco_control_enabled, facts)
         + _outage(facts)
     )
 

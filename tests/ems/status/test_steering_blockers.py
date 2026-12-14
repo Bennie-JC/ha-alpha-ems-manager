@@ -40,12 +40,7 @@ OPEN = SteeringFacts(
 @pytest.fixture
 def released(monkeypatch):
     """Pretend every release-gate constant is open."""
-    for name in (
-        "CONTROL_EXECUTION_AVAILABLE",
-        "EV_CONTROL_EXECUTION_AVAILABLE",
-        "BOILER_CONTROL_EXECUTION_AVAILABLE",
-        "AIRCO_CONTROL_EXECUTION_AVAILABLE",
-    ):
+    for name in ("CONTROL_EXECUTION_AVAILABLE",):
         monkeypatch.setattr(sb, name, True)
 
 
@@ -117,15 +112,9 @@ def test_each_code_alone(released, change, code):
     assert code in codes(replace(OPEN, **change))
 
 
-@pytest.mark.parametrize("component", ["battery", "ev", "boiler", "airco"])
+@pytest.mark.parametrize("component", ["battery"])
 def test_release_gate_reported_whatever_the_options(monkeypatch, component):
-    name = {
-        "battery": "CONTROL_EXECUTION_AVAILABLE",
-        "ev": "EV_CONTROL_EXECUTION_AVAILABLE",
-        "boiler": "BOILER_CONTROL_EXECUTION_AVAILABLE",
-        "airco": "AIRCO_CONTROL_EXECUTION_AVAILABLE",
-    }[component]
-    monkeypatch.setattr(sb, name, False)
+    monkeypatch.setattr(sb, "CONTROL_EXECUTION_AVAILABLE", False)
     found = [
         b
         for b in steering_blockers(OPEN)
@@ -135,15 +124,8 @@ def test_release_gate_reported_whatever_the_options(monkeypatch, component):
     assert found[0].step_key == sb.STEP_NOT_AVAILABLE
 
 
-def test_release_gate_constants_are_read_not_copied():
-    assert const.EV_CONTROL_EXECUTION_AVAILABLE is sb.EV_CONTROL_EXECUTION_AVAILABLE
-    assert (
-        const.BOILER_CONTROL_EXECUTION_AVAILABLE
-        is sb.BOILER_CONTROL_EXECUTION_AVAILABLE
-    )
-    assert (
-        const.AIRCO_CONTROL_EXECUTION_AVAILABLE is sb.AIRCO_CONTROL_EXECUTION_AVAILABLE
-    )
+def test_release_gate_constant_is_read_not_copied():
+    assert const.CONTROL_EXECUTION_AVAILABLE is sb.CONTROL_EXECUTION_AVAILABLE
 
 
 def test_battery_order_deepest_first():
@@ -251,3 +233,123 @@ def test_bundled_frank_2027_quarter_blocks_trading(released):
     assessment = assess_tariffs(opts, Resolution(profile, False, ()), day)
     got = codes(replace(OPEN, blocked_unconfirmed_tariffs=not assessment.confirmed))
     assert got[0] == "battery.tariffs_unconfirmed"
+
+
+# -- per-device blocker (#1769) -------------------------------------------------
+
+_devices = importlib.import_module(
+    "custom_components.alpha_ems_manager.ems.status.device_blockers"
+)
+_LAST_CODES = (
+    None,
+    "verify_failed",
+    "conflict",
+    "cooldown",
+    "foreign_dispatch",
+    "capability_unknown",
+    "capability_not_available",
+)
+
+
+def _device_cases(component):
+    for mode in ("off", "shadow", "trial", "active"):
+        for permit in (False, True):
+            for owner in ("automatic", "external", "manual"):
+                for plan in (False, True):
+                    for recovering in (False, True):
+                        for last in _LAST_CODES:
+                            for written in (False, True):
+                                yield _devices.DeviceFacts(
+                                    component=component,
+                                    mode=mode,
+                                    permit=permit,
+                                    owner=owner,
+                                    lp_plan_exists=plan,
+                                    lp_recovering=recovering,
+                                    tariffs_confirmed=component != "battery"
+                                    or not recovering,
+                                    last_code=last,
+                                    written=written,
+                                )
+
+
+@pytest.mark.parametrize("component", sorted(_devices.DEVICE_CODES))
+def test_device_blocker_codes_stay_in_the_catalogue(component):
+    seen = set()
+    for facts in _device_cases(component):
+        blocker = _devices.device_blocker(facts)
+        if blocker is not None:
+            assert blocker.component == component
+            seen.add(blocker.code.split(".", 1)[1])
+    assert seen <= set(_devices.DEVICE_CODES[component])
+    assert {"mode_off", "mode_trial", "not_permitted", "not_written"} <= seen
+
+
+@pytest.mark.parametrize("component", sorted(_devices.DEVICE_CODES))
+def test_permitted_active_and_not_written_always_has_one_code(component):
+    for facts in _device_cases(component):
+        if facts.mode == "active" and facts.permit and not facts.written:
+            blocker = _devices.device_blocker(facts)
+            assert blocker is not None, facts
+
+
+@pytest.mark.parametrize("component", sorted(_devices.DEVICE_CODES))
+def test_off_and_trial_always_block_and_never_say_none(component):
+    for facts in _device_cases(component):
+        if facts.mode != "active":
+            blocker = _devices.device_blocker(facts)
+            assert blocker is not None
+            assert blocker.code.split(".", 1)[1] in {"mode_off", "mode_trial"}
+
+
+def test_device_blocker_names_the_precedence_mode_permit_owner():
+    base = _devices.DeviceFacts(
+        component="ev", mode="active", permit=True, lp_plan_exists=True, written=True
+    )
+    assert _devices.device_blocker(base) is None
+    assert (
+        _devices.device_blocker(replace(base, owner="external")).code
+        == "ev.foreign_dispatch"
+    )
+    assert (
+        _devices.device_blocker(replace(base, owner="manual")).code
+        == "ev.owner_not_automatic"
+    )
+    assert (
+        _devices.device_blocker(replace(base, permit=False, owner="external")).code
+        == "ev.not_permitted"
+    )
+    assert (
+        _devices.device_blocker(replace(base, last_code="verify_failed")).code
+        == "ev.verify_failed"
+    )
+    assert (
+        _devices.device_blocker(replace(base, written=False, lp_recovering=True)).code
+        == "ev.recovering"
+    )
+
+
+def test_device_codes_are_all_state_options():
+    from custom_components.alpha_ems_manager import steering_status as ss
+
+    assert set(_devices.device_codes()) <= set(ss.ALL_CODES)
+
+
+def test_device_blocker_shows_recovery_timed_out_before_recovering():
+    base = _devices.DeviceFacts(
+        component="boiler", mode="active", permit=True, lp_plan_exists=True
+    )
+    both = replace(base, lp_recovering=True, lp_recovery_timed_out=True)
+    assert _devices.device_blocker(both).code == "boiler.recovery_timed_out"
+    assert (
+        _devices.device_blocker(replace(base, lp_recovering=True)).code
+        == "boiler.recovering"
+    )
+
+
+def test_timed_out_takes_precedence_over_recovering_in_the_model():
+    facts = replace(OPEN, lp_recovering=True, lp_recovery_timed_out=True)
+    found = codes(facts)
+    for component in ("battery", "ev", "boiler", "airco"):
+        assert f"{component}.recovery_timed_out" in found
+        assert f"{component}.recovering" not in found

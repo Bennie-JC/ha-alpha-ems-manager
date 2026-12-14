@@ -890,9 +890,6 @@
     "steering_status_step_ev_recovering": {
       "message": "Wacht op de volgende planronde; het plan herstelt zichzelf."
     },
-    "steering_status_blocker_ev_execution_unavailable": {
-      "message": "Deze versie schrijft niet naar de EV-lader."
-    },
     "steering_status_blocker_ev_mode_not_active": {
       "message": "Control Mode staat niet op Live, dus de EV-lader wordt niet aangestuurd."
     },
@@ -923,9 +920,6 @@
     "steering_status_step_boiler_recovering": {
       "message": "Wacht op de volgende planronde; het plan herstelt zichzelf."
     },
-    "steering_status_blocker_boiler_execution_unavailable": {
-      "message": "Deze versie schrijft niet naar de boiler."
-    },
     "steering_status_blocker_boiler_control_disabled": {
       "message": "Boilerbesturing staat uit in de opties."
     },
@@ -944,14 +938,263 @@
     "steering_status_step_airco_recovering": {
       "message": "Wacht op de volgende planronde; het plan herstelt zichzelf."
     },
-    "steering_status_blocker_airco_execution_unavailable": {
-      "message": "Deze versie schrijft niet naar de airco."
-    },
     "steering_status_blocker_airco_control_disabled": {
       "message": "Aircobesturing staat uit in de opties."
     },
     "steering_status_step_airco_control_disabled": {
       "message": "Zet aircobesturing aan in de integratie-opties."
+    },
+    "steering_status_blocker_battery_mode_off": {
+      "message": "De stuurmodus staat op Uit, dus er wordt niets naar de batterij gestuurd."
+    },
+    "steering_status_step_battery_mode_off": {
+      "message": "Zet de stuurmodus op Live als er commando's gestuurd moeten worden."
+    },
+    "steering_status_blocker_battery_mode_trial": {
+      "message": "De stuurmodus is Proef, dus de batterij wordt alleen gesimuleerd."
+    },
+    "steering_status_step_battery_mode_trial": {
+      "message": "Zet de stuurmodus op Live als er commando's gestuurd moeten worden."
+    },
+    "steering_status_blocker_battery_not_permitted": {
+      "message": "De toestemming om de batterij te sturen staat uit."
+    },
+    "steering_status_step_battery_not_permitted": {
+      "message": "Sta het sturen van de batterij toe in de integratie-opties."
+    },
+    "steering_status_blocker_battery_not_written": {
+      "message": "Niets blokkeert de batterij, maar er is nog geen commando gestuurd."
+    },
+    "steering_status_step_battery_not_written": {
+      "message": "Wacht op de volgende planningsronde."
+    },
+    "steering_status_blocker_battery_verify_failed": {
+      "message": "Het laatste commando aan de batterij is niet bevestigd door uitlezen."
+    },
+    "steering_status_step_battery_verify_failed": {
+      "message": "Controleer of het apparaat commando's accepteert; de volgende ronde probeert het opnieuw."
+    },
+    "steering_status_blocker_battery_foreign_dispatch": {
+      "message": "Een ander systeem stuurt de batterij aan, dus het EMS houdt zich in."
+    },
+    "steering_status_step_battery_foreign_dispatch": {
+      "message": "Wacht tot het andere systeem loslaat."
+    },
+    "steering_status_blocker_ev_mode_off": {
+      "message": "De stuurmodus staat op Uit, dus er wordt niets naar de EV-lader gestuurd."
+    },
+    "steering_status_step_ev_mode_off": {
+      "message": "Zet de stuurmodus op Live als er commando's gestuurd moeten worden."
+    },
+    "steering_status_blocker_ev_mode_trial": {
+      "message": "De stuurmodus is Proef, dus de EV-lader wordt alleen gesimuleerd."
+    },
+    "steering_status_step_ev_mode_trial": {
+      "message": "Zet de stuurmodus op Live als er commando's gestuurd moeten worden."
+    },
+    "steering_status_blocker_ev_not_permitted": {
+      "message": "De toestemming om de EV-lader te sturen staat uit."
+    },
+    "steering_status_step_ev_not_permitted": {
+      "message": "Sta het sturen van de EV-lader toe in de integratie-opties."
+    },
+    "steering_status_blocker_ev_not_written": {
+      "message": "Niets blokkeert de EV-lader, maar er is nog geen commando gestuurd."
+    },
+    "steering_status_step_ev_not_written": {
+      "message": "Wacht op de volgende planningsronde."
+    },
+    "steering_status_blocker_ev_verify_failed": {
+      "message": "Het laatste commando aan de EV-lader is niet bevestigd door uitlezen."
+    },
+    "steering_status_step_ev_verify_failed": {
+      "message": "Controleer of het apparaat commando's accepteert; de volgende ronde probeert het opnieuw."
+    },
+    "steering_status_blocker_ev_foreign_dispatch": {
+      "message": "Een ander systeem stuurt de EV-lader aan, dus het EMS houdt zich in."
+    },
+    "steering_status_step_ev_foreign_dispatch": {
+      "message": "Wacht tot het andere systeem loslaat."
+    },
+    "steering_status_blocker_ev_conflict": {
+      "message": "Er is een conflict gemeld bij de EV-lader, dus er wordt niets gestuurd."
+    },
+    "steering_status_step_ev_conflict": {
+      "message": "Los het conflict op het apparaat op."
+    },
+    "steering_status_blocker_ev_cooldown": {
+      "message": "De EV-lader zit in de minimale schakeltijd."
+    },
+    "steering_status_step_ev_cooldown": {
+      "message": "Wacht; het sturen hervat vanzelf."
+    },
+    "steering_status_blocker_boiler_mode_off": {
+      "message": "De stuurmodus staat op Uit, dus er wordt niets naar de boiler gestuurd."
+    },
+    "steering_status_step_boiler_mode_off": {
+      "message": "Zet de stuurmodus op Live als er commando's gestuurd moeten worden."
+    },
+    "steering_status_blocker_boiler_mode_trial": {
+      "message": "De stuurmodus is Proef, dus de boiler wordt alleen gesimuleerd."
+    },
+    "steering_status_step_boiler_mode_trial": {
+      "message": "Zet de stuurmodus op Live als er commando's gestuurd moeten worden."
+    },
+    "steering_status_blocker_boiler_not_permitted": {
+      "message": "De toestemming om de boiler te sturen staat uit."
+    },
+    "steering_status_step_boiler_not_permitted": {
+      "message": "Sta het sturen van de boiler toe in de integratie-opties."
+    },
+    "steering_status_blocker_boiler_not_written": {
+      "message": "Niets blokkeert de boiler, maar er is nog geen commando gestuurd."
+    },
+    "steering_status_step_boiler_not_written": {
+      "message": "Wacht op de volgende planningsronde."
+    },
+    "steering_status_blocker_boiler_verify_failed": {
+      "message": "Het laatste commando aan de boiler is niet bevestigd door uitlezen."
+    },
+    "steering_status_step_boiler_verify_failed": {
+      "message": "Controleer of het apparaat commando's accepteert; de volgende ronde probeert het opnieuw."
+    },
+    "steering_status_blocker_boiler_foreign_dispatch": {
+      "message": "Een ander systeem stuurt de boiler aan, dus het EMS houdt zich in."
+    },
+    "steering_status_step_boiler_foreign_dispatch": {
+      "message": "Wacht tot het andere systeem loslaat."
+    },
+    "steering_status_blocker_airco_mode_off": {
+      "message": "De stuurmodus staat op Uit, dus er wordt niets naar de airco gestuurd."
+    },
+    "steering_status_step_airco_mode_off": {
+      "message": "Zet de stuurmodus op Live als er commando's gestuurd moeten worden."
+    },
+    "steering_status_blocker_airco_mode_trial": {
+      "message": "De stuurmodus is Proef, dus de airco wordt alleen gesimuleerd."
+    },
+    "steering_status_step_airco_mode_trial": {
+      "message": "Zet de stuurmodus op Live als er commando's gestuurd moeten worden."
+    },
+    "steering_status_blocker_airco_not_permitted": {
+      "message": "De toestemming om de airco te sturen staat uit."
+    },
+    "steering_status_step_airco_not_permitted": {
+      "message": "Sta het sturen van de airco toe in de integratie-opties."
+    },
+    "steering_status_blocker_airco_not_written": {
+      "message": "Niets blokkeert de airco, maar er is nog geen commando gestuurd."
+    },
+    "steering_status_step_airco_not_written": {
+      "message": "Wacht op de volgende planningsronde."
+    },
+    "steering_status_blocker_airco_verify_failed": {
+      "message": "Het laatste commando aan de airco is niet bevestigd door uitlezen."
+    },
+    "steering_status_step_airco_verify_failed": {
+      "message": "Controleer of het apparaat commando's accepteert; de volgende ronde probeert het opnieuw."
+    },
+    "steering_status_blocker_airco_foreign_dispatch": {
+      "message": "Een ander systeem stuurt de airco aan, dus het EMS houdt zich in."
+    },
+    "steering_status_step_airco_foreign_dispatch": {
+      "message": "Wacht tot het andere systeem loslaat."
+    },
+    "steering_status_blocker_airco_capability_not_available": {
+      "message": "De airco heeft geen geverifieerde mogelijkheid voor dit commando."
+    },
+    "steering_status_step_airco_capability_not_available": {
+      "message": "Controleer het model en de firmware van het apparaat."
+    },
+    "steering_status_blocker_pv_mode_off": {
+      "message": "De stuurmodus staat op Uit, dus er wordt niets naar de PV-begrenzing gestuurd."
+    },
+    "steering_status_step_pv_mode_off": {
+      "message": "Zet de stuurmodus op Live als er commando's gestuurd moeten worden."
+    },
+    "steering_status_blocker_pv_mode_trial": {
+      "message": "De stuurmodus is Proef, dus de PV-begrenzing wordt alleen gesimuleerd."
+    },
+    "steering_status_step_pv_mode_trial": {
+      "message": "Zet de stuurmodus op Live als er commando's gestuurd moeten worden."
+    },
+    "steering_status_blocker_pv_not_permitted": {
+      "message": "De toestemming om de PV-begrenzing te sturen staat uit."
+    },
+    "steering_status_step_pv_not_permitted": {
+      "message": "Sta het sturen van de PV-begrenzing toe in de integratie-opties."
+    },
+    "steering_status_blocker_pv_recovering": {
+      "message": "Het optimalisatieplan herstelt na een terugval, dus er wordt nog niets naar de PV-begrenzing gestuurd."
+    },
+    "steering_status_step_pv_recovering": {
+      "message": "Wacht op de volgende planningsronde; het plan hervat vanzelf."
+    },
+    "steering_status_blocker_pv_not_planned": {
+      "message": "Er is nog geen optimalisatieplan voor de PV-begrenzing."
+    },
+    "steering_status_step_pv_not_planned": {
+      "message": "Wacht op het eerste plan."
+    },
+    "steering_status_blocker_pv_not_written": {
+      "message": "Niets blokkeert de PV-begrenzing, maar er is nog geen commando gestuurd."
+    },
+    "steering_status_step_pv_not_written": {
+      "message": "Wacht op de volgende planningsronde."
+    },
+    "steering_status_blocker_pv_verify_failed": {
+      "message": "Het laatste commando aan de PV-begrenzing is niet bevestigd door uitlezen."
+    },
+    "steering_status_step_pv_verify_failed": {
+      "message": "Controleer of het apparaat commando's accepteert; de volgende ronde probeert het opnieuw."
+    },
+    "steering_status_blocker_pv_owner_not_automatic": {
+      "message": "De batterij-eigenaar is niet automatisch, dus er wordt niets naar de PV-begrenzing gestuurd."
+    },
+    "steering_status_step_pv_owner_not_automatic": {
+      "message": "Zet de batterij terug op automatische sturing."
+    },
+    "steering_status_blocker_pv_capability_unknown": {
+      "message": "De mogelijkheden van de PV-begrenzing zijn nog niet bekend."
+    },
+    "steering_status_step_pv_capability_unknown": {
+      "message": "Wacht tot het apparaat is uitgelezen."
+    },
+    "steering_status_blocker_pv_capability_not_available": {
+      "message": "De PV-begrenzing heeft geen geverifieerde mogelijkheid voor dit commando."
+    },
+    "steering_status_step_pv_capability_not_available": {
+      "message": "Controleer het model en de firmware van het apparaat."
+    },
+    "steering_status_blocker_battery_recovery_timed_out": {
+      "message": "Het herstel na de terugval is verlopen, dus er wordt niets naar de batterij gestuurd."
+    },
+    "steering_status_step_battery_recovery_timed_out": {
+      "message": "Controleer de laadtoestand en de reserve van de batterij; de volgende planningsronde probeert het opnieuw."
+    },
+    "steering_status_blocker_ev_recovery_timed_out": {
+      "message": "Het herstel na de terugval is verlopen, dus er wordt niets naar de EV-lader gestuurd."
+    },
+    "steering_status_step_ev_recovery_timed_out": {
+      "message": "Controleer de laadtoestand en de reserve van de batterij; de volgende planningsronde probeert het opnieuw."
+    },
+    "steering_status_blocker_boiler_recovery_timed_out": {
+      "message": "Het herstel na de terugval is verlopen, dus er wordt niets naar de boiler gestuurd."
+    },
+    "steering_status_step_boiler_recovery_timed_out": {
+      "message": "Controleer de laadtoestand en de reserve van de batterij; de volgende planningsronde probeert het opnieuw."
+    },
+    "steering_status_blocker_airco_recovery_timed_out": {
+      "message": "Het herstel na de terugval is verlopen, dus er wordt niets naar de airco gestuurd."
+    },
+    "steering_status_step_airco_recovery_timed_out": {
+      "message": "Controleer de laadtoestand en de reserve van de batterij; de volgende planningsronde probeert het opnieuw."
+    },
+    "steering_status_blocker_pv_recovery_timed_out": {
+      "message": "Het herstel na de terugval is verlopen, dus er wordt niets naar de PV-begrenzing gestuurd."
+    },
+    "steering_status_step_pv_recovery_timed_out": {
+      "message": "Controleer de laadtoestand en de reserve van de batterij; de volgende planningsronde probeert het opnieuw."
     },
     "steering_status_blocker_outage_shadow_forced": {
       "message": "De noodfunctie heeft de uitvallogica terug naar schaduw gezet."
@@ -1260,18 +1503,57 @@
           "battery_action_not_executable": "Batterij: nu niets te sturen",
           "ev_not_planned": "EV: geen plan",
           "ev_recovering": "EV: plan herstelt",
-          "ev_execution_unavailable": "EV: niet in deze versie",
           "ev_mode_not_active": "EV: Control Mode niet Live",
           "ev_control_disabled": "EV: besturing uit",
           "ev_owner_not_automatic": "EV: niet automatisch",
           "boiler_not_planned": "Boiler: geen plan",
           "boiler_recovering": "Boiler: plan herstelt",
-          "boiler_execution_unavailable": "Boiler: niet in deze versie",
           "boiler_control_disabled": "Boiler: besturing uit",
           "airco_not_planned": "Airco: geen plan",
           "airco_recovering": "Airco: plan herstelt",
-          "airco_execution_unavailable": "Airco: niet in deze versie",
           "airco_control_disabled": "Airco: besturing uit",
+          "battery_mode_off": "Batterij: uit",
+          "battery_mode_trial": "Batterij: proef",
+          "battery_not_permitted": "Batterij: geen toestemming",
+          "battery_not_written": "Batterij: nog niets gestuurd",
+          "battery_verify_failed": "Batterij: schrijven niet bevestigd",
+          "battery_foreign_dispatch": "Batterij: ander systeem stuurt",
+          "ev_mode_off": "EV: uit",
+          "ev_mode_trial": "EV: proef",
+          "ev_not_permitted": "EV: geen toestemming",
+          "ev_not_written": "EV: nog niets gestuurd",
+          "ev_verify_failed": "EV: schrijven niet bevestigd",
+          "ev_foreign_dispatch": "EV: ander systeem stuurt",
+          "ev_conflict": "EV: conflict",
+          "ev_cooldown": "EV: afkoelen",
+          "boiler_mode_off": "Boiler: uit",
+          "boiler_mode_trial": "Boiler: proef",
+          "boiler_not_permitted": "Boiler: geen toestemming",
+          "boiler_not_written": "Boiler: nog niets gestuurd",
+          "boiler_verify_failed": "Boiler: schrijven niet bevestigd",
+          "boiler_foreign_dispatch": "Boiler: ander systeem stuurt",
+          "airco_mode_off": "Airco: uit",
+          "airco_mode_trial": "Airco: proef",
+          "airco_not_permitted": "Airco: geen toestemming",
+          "airco_not_written": "Airco: nog niets gestuurd",
+          "airco_verify_failed": "Airco: schrijven niet bevestigd",
+          "airco_foreign_dispatch": "Airco: ander systeem stuurt",
+          "airco_capability_not_available": "Airco: mogelijkheid niet beschikbaar",
+          "pv_mode_off": "PV-begrenzing: uit",
+          "pv_mode_trial": "PV-begrenzing: proef",
+          "pv_not_permitted": "PV-begrenzing: geen toestemming",
+          "pv_recovering": "PV-begrenzing: plan herstelt",
+          "pv_not_planned": "PV-begrenzing: geen plan",
+          "pv_not_written": "PV-begrenzing: nog niets gestuurd",
+          "pv_verify_failed": "PV-begrenzing: schrijven niet bevestigd",
+          "pv_owner_not_automatic": "PV-begrenzing: eigenaar niet automatisch",
+          "pv_capability_unknown": "PV-begrenzing: mogelijkheid onbekend",
+          "pv_capability_not_available": "PV-begrenzing: mogelijkheid niet beschikbaar",
+          "battery_recovery_timed_out": "Batterij: herstel verlopen",
+          "ev_recovery_timed_out": "EV: herstel verlopen",
+          "boiler_recovery_timed_out": "Boiler: herstel verlopen",
+          "airco_recovery_timed_out": "Airco: herstel verlopen",
+          "pv_recovery_timed_out": "PV-begrenzing: herstel verlopen",
           "outage_shadow_forced": "Stroomuitval: terug naar schaduw",
           "outage_no_shadow_export": "Stroomuitval: geen schaduwdata",
           "outage_simulation_not_approved": "Stroomuitval: simulatie niet goedgekeurd",

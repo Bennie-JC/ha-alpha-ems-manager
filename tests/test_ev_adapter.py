@@ -12,7 +12,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from custom_components.alpha_ems_manager import ev_adapter
-from custom_components.alpha_ems_manager.const import EV_CONTROL_EXECUTION_AVAILABLE
 from custom_components.alpha_ems_manager.ems.execution.ev import EvIntent
 from custom_components.alpha_ems_manager.ev_adapter import (
     EV_YIELD_FOR,
@@ -63,7 +62,6 @@ def _hass(states: dict[str, str] | None = None) -> MagicMock:
 
 @pytest.fixture(autouse=True)
 def _release(monkeypatch):
-    monkeypatch.setattr(ev_adapter, "EV_CONTROL_EXECUTION_AVAILABLE", True)
     monkeypatch.setattr(ev_adapter, "RETRY_INTERVAL_S", 0.0)
 
 
@@ -88,17 +86,11 @@ def _calls(hass):
     return [c.args[:3] for c in hass.services.async_call.call_args_list]
 
 
-def test_release_constant_ships_false():
-    assert EV_CONTROL_EXECUTION_AVAILABLE is False
-
-
-@pytest.mark.parametrize("gate", ["release", "option", "mode", "owner"])
+@pytest.mark.parametrize("gate", ["option", "mode", "owner"])
 def test_any_closed_gate_makes_no_call(monkeypatch, gate):
     options = dict(CURRENT)
     kw: dict = {}
-    if gate == "release":
-        monkeypatch.setattr(ev_adapter, "EV_CONTROL_EXECUTION_AVAILABLE", False)
-    elif gate == "option":
+    if gate == "option":
         options["ev_control_enabled"] = False
     elif gate == "mode":
         kw["control_mode"] = "dry_run"

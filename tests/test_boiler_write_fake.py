@@ -22,14 +22,6 @@ NOW = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
 BASE = 45.0
 
 
-@pytest.fixture(autouse=True)
-def released(monkeypatch):
-    monkeypatch.setattr(
-        "custom_components.alpha_ems_manager.const.BOILER_CONTROL_EXECUTION_AVAILABLE",
-        True,
-    )
-
-
 async def _write(hass, boiler, value, state, *, mode="active", now=NOW, enabled=True):
     options = {"boiler_control_enabled": enabled, "boiler_device": boiler.entity_id}
     return await async_write_boiler_setpoint(

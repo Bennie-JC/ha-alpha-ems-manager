@@ -135,10 +135,9 @@ Plannen en de controle van je entiteiten zijn **alleen-lezen**: ze lezen standen
 niets. Automatische sturing blijft uit tot je die zelf inschakelt. Een laadcommando wordt
 alleen verstuurd als aan al het volgende voldaan is:
 
-1. de release-constante voor EV-sturing staat aan (hij wordt uitgeleverd op uit);
-2. de optie **EV-lader sturen toestaan** (`ev_control_enabled`) staat aan (standaard uit);
-3. de stuurmodus is `active`;
-4. de batterij-eigenaar is `automatic`.
+1. de optie **EV-lader sturen toestaan** (`ev_control_enabled`) staat aan (standaard uit);
+2. de stuurmodus is `active`;
+3. de batterij-eigenaar is `automatic`.
 
 Het commando loopt via één generieke adapter die de ingestelde schakelaar-, number- of
 select-entiteit aanroept met een vaste servicetabel; het servicedomein moet gelijk zijn aan
