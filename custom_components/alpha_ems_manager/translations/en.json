@@ -1490,6 +1490,10 @@
     "tariffs_unconfirmed_notice": {
       "description": "Alpha EMS cannot confirm these supplier terms: {missing}. They do not affect trading, so the plan keeps running, but they are not included in any cost shown and are not counted as 0. Open Alpha EMS Manager, choose Configure, go to the economics page and confirm them. This notice clears once they are confirmed.",
       "title": "Some supplier terms are not confirmed"
+    },
+    "tariff_missing_future_period": {
+      "title": "No confirmed tariff for a future period",
+      "description": "The planning window reaches dates without any tariff profile of {supplier}, from {from} to {to}. The affected quarters are not planned for trading until a profile covers them. This notice clears once a profile covers these dates."
     }
   },
   "services": {
