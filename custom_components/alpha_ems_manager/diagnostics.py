@@ -22,6 +22,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from . import AlphaEmsConfigEntry, storage_reader
+from .alphaess_adapter import read_discharge_cutoff_percent
 from .const import (
     BATTERY_KW_PRECISION,
     BATTERY_MAX_SOC_PERCENT,
@@ -58,11 +59,13 @@ from .ems.discovery.export import redacted_profile
 from .ems.emergency_reserve.runtime import (
     emergency_enabled,
     emergency_reserve_diagnostics,
+    physical_floor,
     resolve_normal_reserve,
     targets_from_options,
 )
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_demand_resolve import resolve_device_demand
+from .ems.forecast.efficiency_resolve import rejected_learned
 from .ems.forecast.state import LearnedState
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.reconcile_summary import reconciliation_as_dict
@@ -926,6 +929,14 @@ def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
         if isinstance(raw, (int, float)) and math.isfinite(raw)
         else None
     )
+    learned_conf = getattr(
+        getattr(coordinator, "learned_battery", None), "confidence", None
+    )
+    rejected = rejected_learned(
+        raw, learned_conf.get("round_trip") if isinstance(learned_conf, dict) else None
+    )
+    report["learned_rejected"] = rejected[0] if rejected else None
+    report["rejected_reason"] = rejected[1] if rejected else None
     report["resolved"] = {
         "value": None if effective is None else round(effective, 2),
         "source": resolution.source,
@@ -1860,6 +1871,11 @@ async def async_get_config_entry_diagnostics(
     # No postcode, key, coordinates or entity ids: levels, numbers, source health.
     battery_plan = (coordinator.data or {}).get("battery_plan")
     plan_reserve = getattr(battery_plan, "reserve", None)
+    floor = physical_floor(
+        coordinator.config.battery_min_soc_percent,
+        entry_options(coordinator),
+        read_discharge_cutoff_percent(getattr(coordinator, "hass", None)),
+    )
     report["emergency_reserve"] = emergency_reserve_diagnostics(
         getattr(coordinator, "emergency_reserve", None),
         dt_util.utcnow(),
@@ -1872,6 +1888,8 @@ async def async_get_config_entry_diagnostics(
             plan_reserve, "configured_min_soc_percent", None
         ),
         write_floor_percent=getattr(plan_reserve, "write_floor_percent", None),
+        floor_source=floor.source,
+        floor_confirmed=floor.confirmed,
     )
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)

@@ -241,6 +241,9 @@ LEDGER_STORE_SAVE_DELAY: Final = 30
 
 #: Planner cadence in minutes; a restart marker older than one plan cycle is invalid.
 PLAN_CYCLE_MINUTES: Final = 15
+#: Maximum age of a stored plan snapshot. Equals ems_runner.LP_STALE_MINUTES
+#: (a test guards that); not imported from there to avoid an import cycle.
+PLAN_SNAPSHOT_MAX_AGE_MINUTES: Final = 30
 #: Last-good-plan marker (no plan data, no owner data) of one config entry.
 RESTART_MARKER_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.restart_marker"
 RESTART_MARKER_STORAGE_VERSION: Final = 1
@@ -2895,7 +2898,8 @@ SENSOR_NG_ACTIVE_STRATEGY: Final = "ng_active_strategy"
 SENSOR_NG_FALLBACK_REASON: Final = "ng_fallback_reason"
 #: Worst result of the installation health checks (ok / warning / problem).
 SENSOR_SYSTEM_STATUS: Final = "system_status"
-#: Learned round-trip efficiency in percent, beside the configured value.
+#: Effective round-trip efficiency in percent (the value the LP uses), with its
+#: source; a learned value rejected at the 75-97 % bound is an attribute.
 SENSOR_BATTERY_EFFICIENCY: Final = "battery_efficiency"
 SYSTEM_STATUS_OPTIONS: Final = ("ok", "warning", "problem")
 SENSOR_NG_NET_RETURN_TODAY: Final = "ng_net_return_today"

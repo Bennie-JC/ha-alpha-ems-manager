@@ -77,6 +77,14 @@ DAY_ONE = NORMAL
 DAY_TWO = NORMAL + timedelta(days=1)
 
 
+#: The battery page requires its two entities on every submission (no schema
+#: default restores them), so a submission carries the stored ones.
+BATTERY_SOURCES = {
+    CONF_BATTERY_SOC_ENTITY: BATTERY_SOC,
+    CONF_BATTERY_POWER_ENTITY: BATTERY_POWER,
+}
+
+
 def beta6_config(frank_entry_id: str) -> dict:
     """Return the config-entry data exactly as v1.0.0-beta.6 wrote it.
 
@@ -388,7 +396,7 @@ async def test_no_unknown_option_key_is_lost(
 
     result = await open_options(hass, upgraded.entry_id, "battery")
     await hass.config_entries.options.async_configure(
-        result["flow_id"], battery_options_payload()
+        result["flow_id"], battery_options_payload(**BATTERY_SOURCES)
     )
     await hass.async_block_till_done()
 
@@ -455,7 +463,9 @@ async def test_entering_the_values_through_options_makes_phase_three_work(
     with frozen(local(DAY_ONE, 12, 10)):
         await hass.config_entries.options.async_configure(
             result["flow_id"],
-            battery_options_payload(**{CONF_BATTERY_MIN_SOC_PERCENT: 25.0}),
+            battery_options_payload(
+                **BATTERY_SOURCES, **{CONF_BATTERY_MIN_SOC_PERCENT: 25.0}
+            ),
         )
         await hass.async_block_till_done()
 
@@ -495,6 +505,7 @@ async def test_a_partially_configured_battery_still_declines(
         await hass.config_entries.options.async_configure(
             result["flow_id"],
             {
+                **BATTERY_SOURCES,
                 CONF_BATTERY_CAPACITY_KWH: 10.0,
                 CONF_BATTERY_MIN_SOC_PERCENT: 20.0,
             },
@@ -530,7 +541,7 @@ async def test_the_minimum_can_be_changed_without_touching_history(
     result = await open_options(hass, upgraded.entry_id, "battery")
     with frozen(local(DAY_ONE, 12, 10)):
         await hass.config_entries.options.async_configure(
-            result["flow_id"], battery_options_payload()
+            result["flow_id"], battery_options_payload(**BATTERY_SOURCES)
         )
         await hass.async_block_till_done()
 

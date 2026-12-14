@@ -29,6 +29,7 @@ from datetime import datetime
 from enum import StrEnum
 
 from ...const import CONTROL_CUTOFF_MAX_PERCENT, CONTROL_CUTOFF_MIN_PERCENT
+from ..emergency_reserve.duration import backup_hours
 from .rounding import rounded_cutoff_percent
 
 
@@ -60,6 +61,12 @@ class OutageLayer:
     floor_percent: float | None
     source: str
     reason: str | None = None
+    #: Energy above the physical floor the critical load can draw, in kWh
+    #: (discharge efficiency applied). ``None`` when an input is unknown.
+    available_kwh: float | None = None
+    #: Hours that energy carries the critical load (capped by the backup
+    #: limit). ``None`` when an input is unknown, never 0.
+    hours: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +85,49 @@ def _known(value: float | None) -> bool:
     return value is not None and math.isfinite(value)
 
 
+def _outage_energy(
+    *,
+    soc_percent: float | None,
+    capacity_kwh: float | None,
+    discharge_efficiency: float | None,
+    physical_floor_percent: float,
+    critical_load_kw: float | None,
+    backup_max_kw: float | None,
+) -> tuple[float | None, float | None, str | None]:
+    """Energy and hours in an outage: SoC above the physical floor only.
+
+    The economic reserve is released in an outage, so it never reduces this.
+    Without a critical load (or any other input) nothing is shown.
+    """
+    if not _known(critical_load_kw) or critical_load_kw <= 0:  # type: ignore[operator]
+        return None, None, "critical load unknown"
+    if not (
+        _known(soc_percent)
+        and _known(capacity_kwh)
+        and _known(discharge_efficiency)
+        and capacity_kwh >= 0  # type: ignore[operator]
+        and discharge_efficiency > 0  # type: ignore[operator]
+    ):
+        return None, None, "outage energy inputs unknown"
+    floor_frac = physical_floor_percent / 100.0
+    soc_frac = float(soc_percent) / 100.0  # type: ignore[arg-type]
+    available = (
+        max(0.0, soc_frac - floor_frac)
+        * float(capacity_kwh)  # type: ignore[arg-type]
+        * float(discharge_efficiency)  # type: ignore[arg-type]
+    )
+    hours = backup_hours(
+        soc_frac=soc_frac,
+        capacity_kwh=float(capacity_kwh),  # type: ignore[arg-type]
+        physical_floor_frac=floor_frac,
+        backup_load_kw=float(critical_load_kw),  # type: ignore[arg-type]
+        discharge_efficiency=float(discharge_efficiency),  # type: ignore[arg-type]
+        has_backup=True,
+        backup_max_kw=backup_max_kw,
+    )
+    return round(available, 3), hours, None
+
+
 def build_reserve_snapshot(
     *,
     manual_min_percent: float | None,
@@ -87,6 +137,8 @@ def build_reserve_snapshot(
     soc_percent: float | None = None,
     capacity_kwh: float | None = None,
     discharge_efficiency: float | None = None,
+    critical_load_kw: float | None = None,
+    backup_max_kw: float | None = None,
     step_start: datetime | None = None,
 ) -> ReserveSnapshot:
     """Build the snapshot for one step.
@@ -120,13 +172,28 @@ def build_reserve_snapshot(
         reason = missing
         economic_layer = EconomicLayer(None, "unknown", missing)
 
+    available_kwh, hours, outage_reason = _outage_energy(
+        soc_percent=soc_percent,
+        capacity_kwh=capacity_kwh,
+        discharge_efficiency=discharge_efficiency,
+        physical_floor_percent=protection,
+        critical_load_kw=critical_load_kw,
+        backup_max_kw=backup_max_kw,
+    )
     if outage_confirmed:
         outage_layer = OutageLayer(
-            True, protection, "protection_floor", "outage_release"
+            True,
+            protection,
+            "protection_floor",
+            "outage_release",
+            available_kwh,
+            hours,
         )
         active: float | None = protection
     else:
-        outage_layer = OutageLayer(False, None, "none")
+        outage_layer = OutageLayer(
+            False, None, "none", outage_reason, available_kwh, hours
+        )
         active = floor
 
     write_floor = None if active is None else rounded_cutoff_percent(active)
