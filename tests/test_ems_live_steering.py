@@ -1206,3 +1206,29 @@ def test_a_fault_while_arming_the_restart_gate_keeps_lp_steering(fault):
     # The selector still ran with the freshly solved plan; the cycle did not
     # fall back to the native "no outcome" path.
     assert seen and seen[-1] is not None
+
+
+@pytest.mark.parametrize("failing", ["async_load", "integration"])
+def test_a_marker_load_failure_still_arms_the_gate_as_a_cold_start(failing):
+    coord = _gate_coord()
+    coord._restart_armed = False
+    live = coord.ems_live
+    live.arm_restart = MagicMock(wraps=live.arm_restart)
+    store, patches = _marker_patches(None)
+    if failing == "async_load":
+        store.async_load = AsyncMock(side_effect=RuntimeError("store down"))
+        with patches[0], patches[1], patches[2]:
+            out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
+    else:
+        with (
+            patches[0],
+            patch(
+                "homeassistant.loader.async_get_integration",
+                AsyncMock(side_effect=RuntimeError("no integration")),
+            ),
+            patches[2],
+        ):
+            out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
+    live.arm_restart.assert_called_once_with(False)
+    assert live.gate_pending
+    assert out == () and live.reason == "lp_recovering"

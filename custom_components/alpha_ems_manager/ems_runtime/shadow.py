@@ -64,9 +64,12 @@ async def _arm_restart(coord: Any, now: datetime) -> None:
         valid = marker_valid(
             raw, now, release, opts, profile, timedelta(minutes=PLAN_CYCLE_MINUTES)
         )
-        live.arm_restart(valid)
     except Exception:
         _LOGGER.debug("restart marker check failed; cold start", exc_info=True)
+    try:
+        live.arm_restart(valid)
+    except Exception:
+        _LOGGER.debug("arming the restart gate failed", exc_info=True)
 
 
 async def _save_marker(coord: Any, now: datetime) -> None:
