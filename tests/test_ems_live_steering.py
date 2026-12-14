@@ -1057,12 +1057,12 @@ def test_guard_stale_inputs_give_no_write():
     assert selector.gate is not None and selector.gate.inputs_fresh is False
 
 
-def test_guard_safety_buy_blocked_gives_no_write():
+def test_guard_purchase_class_blocked_gives_no_write():
     selector = _armed(True)
     steps = [_soc_step(0, 3.0), _soc_step(1, 3.1, 0.1)]
     out = _gate_select(selector, _outcome(steps), reserve_floor_kwh=2.0)
     assert out == () and selector.own_mode_active and selector.gate_pending
-    assert selector.gate is not None and selector.gate.safety_buy is False
+    assert selector.gate is not None and selector.gate.purchase_class_ok is False
 
 
 def test_unarmed_selector_keeps_todays_behaviour():
