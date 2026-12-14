@@ -141,32 +141,21 @@ def _refused_by_calculator(profile: Profile) -> bool:
     )
 
 
-BASELINE_CASES = [
-    pytest.param(
-        p,
-        id=_id(p),
-        marks=(
-            pytest.mark.xfail(
-                strict=True,
-                raises=ValueError,
-                reason="#1488: a confirmed fraction feed_in_bonus makes "
-                "supplier_quarter_tariffs raise (calculator.py:73)",
-            )
-            if _refused_by_calculator(p)
-            else ()
-        ),
-    )
-    for p in PROFILES
-]
-
-
-@pytest.mark.parametrize("profile", BASELINE_CASES)
+@pytest.mark.parametrize("profile", PROFILES, ids=_id)
 def test_every_profile_prices_without_error(profile):
     """Baseline: each profile is priced for a date inside its window.
 
-    A confirmed component the calculator refuses (for example a fraction
-    bonus) raises ``ValueError`` here and names the profile.
+    A confirmed fraction ``feed_in_bonus`` (Zonneplan's Zonnebonus) is refused
+    by design: the calculator only prices ``eur_per_kwh`` components and the
+    fraction bonus is priced in the comparison simulator. Those profiles must
+    raise ``ValueError``. Pinned by
+    ``tests/ems/test_tariffs_calculator.py::test_confirmed_fraction_bonus_is_refused``;
+    if the calculator ever prices the bonus, convert both tests deliberately.
     """
+    if _refused_by_calculator(profile):
+        with pytest.raises(ValueError, match="unsupported unit 'fraction'"):
+            _price(profile, MARKET_DIRECTION)
+        return
     result = _price(profile, MARKET_DIRECTION)
     assert result.import_price == result.import_price
     assert result.net_feed_in == result.net_feed_in
