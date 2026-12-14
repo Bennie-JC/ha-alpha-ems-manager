@@ -170,6 +170,7 @@ from .const import (
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_OWN_PRICE_SOURCE_ORDER,
+    CONF_PERMIT_BATTERY,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PV_POWER_ALT_ENTITY,
     CONF_PV_POWER_ENTITY,
@@ -1210,10 +1211,14 @@ class SourceConfig:
                 value(CONF_GRID_CHARGE_BUDGET_KWH),
                 DEFAULT_GRID_CHARGE_BUDGET_KWH,
             ),
+            # ``permit_battery`` wins when present; the old key is the fallback.
             control_execution_enabled=bool(
                 value(
-                    CONF_CONTROL_EXECUTION_ENABLED,
-                    DEFAULT_CONTROL_EXECUTION_ENABLED,
+                    CONF_PERMIT_BATTERY,
+                    value(
+                        CONF_CONTROL_EXECUTION_ENABLED,
+                        DEFAULT_CONTROL_EXECUTION_ENABLED,
+                    ),
                 )
             ),
             # One resolver feeds the planner and the diagnostics block, so the
