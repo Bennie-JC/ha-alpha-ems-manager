@@ -409,11 +409,11 @@ def _fallback_cause_counters(coordinator: AlphaEmsCoordinator) -> dict[str, Any]
 
 def _ng_fallback_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Recovery cause counters plus the reason code and text while unknown."""
+    attrs = _fallback_cause_counters(coordinator)
+    if _ng_fallback_reason_value(coordinator) is not None:
+        return attrs
     return _with_value_reason(
-        coordinator,
-        SENSOR_NG_FALLBACK_REASON,
-        _fallback_cause_counters(coordinator),
-        _ng_fallback_reason_value,
+        coordinator, SENSOR_NG_FALLBACK_REASON, attrs, _ng_fallback_reason_value
     )
 
 
