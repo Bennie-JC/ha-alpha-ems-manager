@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "data_version": 7,
-  "generated_at": "2026-12-13T00:00:00+00:00",
+  "generated_at": "2026-12-14T00:00:00+00:00",
   "statutory_rules": [
     {
       "year": 2026,
@@ -44,7 +44,9 @@
           "incl_vat": true,
           "condition": null,
           "confirmed": false,
-          "note": "Unconfirmed: value comes from a contract capture; no official page found in the 2026-12-13 research states the purchase markup. Left as is, not confirmed."
+          "source_url": "https://www.frankenergie.nl/nl/bang-voor-dynamisch5",
+          "source_date": "2026-12-13",
+          "note": "Unconfirmed: the page states 'Inkoopvergoeding van €0,0182 per kWh' with no VAT basis (disclaimer 'D.D. 03-01-2025'). Its worked breakdown shows 43.56 = 2400 kWh x 0.01815, which supports 0.01815 as Frank's own figure (also seen in a contract capture; 0.015 x 1.21). The VAT basis stays unconfirmed. Retrieved 2026-12-13."
         },
         {
           "kind": "feed_in_markup",
@@ -53,7 +55,21 @@
           "incl_vat": false,
           "condition": null,
           "confirmed": false,
-          "note": "Official page quote: 'de actuele marktprijs plus een inkoopvergoeding van €0,0182/kWh'. This is money paid to the customer, so it is stored as a feed-in compensation (added to the export price), not as a fee. The page does not state whether VAT is included (incl_vat false is kept as stored, no VAT basis is asserted), so this stays unconfirmed. Re-checked 2026-12-13."
+          "source_url": "https://frankenergie.nl/nl/kennisbank/zonnepanelen/terugleververgoeding",
+          "source_date": "2026-12-13",
+          "note": "Official page quote: 'de actuele marktprijs plus een inkoopvergoeding van €0,0182/kWh'. This is money paid to the customer, so it is stored as a feed-in compensation (added to the export price), not as a fee. The page does not state whether VAT is included (incl_vat false is kept as stored, no VAT basis is asserted), so this stays unconfirmed. Re-checked 2026-12-13. Open rounding difference: 0.0182 here versus 0.01815 for the purchase markup."
+        },
+        {
+          "kind": "fixed_monthly",
+          "value": 7.0,
+          "unit": "eur",
+          "incl_vat": false,
+          "condition": null,
+          "confirmed": false,
+          "status": "assumed",
+          "source_url": "https://www.frankenergie.nl/nl/bang-voor-dynamisch5",
+          "source_date": "2026-12-13",
+          "note": "Unconfirmed: the page states 'Vaste vergoeding van €7 euro per maand'; its example breakdown shows 84.00 per year. No VAT basis is given, so incl_vat false is only the schema default. calculator.py counts only confirmed fixed_monthly components, so this value stays out of the cost sensors until the VAT basis is confirmed. Retrieved 2026-12-13."
         },
         {
           "kind": "feed_in_bonus",

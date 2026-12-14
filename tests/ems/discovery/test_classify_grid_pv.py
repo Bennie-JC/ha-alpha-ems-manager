@@ -352,3 +352,97 @@ def test_hybrid_inverter_pv_string_is_pv_even_when_grid_device():
 def test_non_inverter_grid_device_is_not_pv():
     profile = _profile("grid_only")
     assert profile.pv == ()
+
+
+def _grid_with_counters(*counters):
+    """Grid device with a named power sensor plus (name, class, state) counters."""
+    b = Builder()
+    dev = b.device("p1", "P1 smart meter")
+    _power(b, "sensor.p1_power", dev, "grid_power")
+    for name, dclass, sclass in counters:
+        b.entity(
+            f"sensor.{name}",
+            device_id=dev,
+            category=None,
+            device_class=dclass,
+            unit="kWh",
+            state_class=sclass,
+        )
+    return b
+
+
+def _export_of(b, mutate=None):
+    snap = b.build("x").snapshot
+    if mutate:
+        snap = replace(snap, entities=tuple(mutate(e) for e in snap.entities))
+    return run_classifiers(snap).grid_meter.export_energy_entity
+
+
+def test_export_counter_found_with_confidence_and_source():
+    b = _grid_with_counters(
+        ("p1_energy_import", "energy", "total_increasing"),
+        ("p1_energy_export", "energy", "total_increasing"),
+    )
+    found = _export_of(b)
+    assert found.value == "sensor.p1_energy_export"
+    assert found.confidence is Confidence.LIKELY
+    assert found.source.ref is not None
+
+
+def test_export_counter_absent_when_none():
+    b = _grid_with_counters(("p1_energy_import", "energy", "total_increasing"))
+    assert _export_of(b) is None
+
+
+def test_export_counter_absent_when_several():
+    b = _grid_with_counters(
+        ("p1_energy_export_t1", "energy", "total_increasing"),
+        ("p1_energy_export_t2", "energy", "total_increasing"),
+    )
+    assert _export_of(b) is None
+
+
+@pytest.mark.parametrize(
+    ("dclass", "sclass"),
+    [("energy", "total"), ("energy", "measurement"), ("power", "total_increasing")],
+)
+def test_export_counter_wrong_kind_never_picked(dclass, sclass):
+    b = _grid_with_counters(("p1_energy_export", dclass, sclass))
+    assert _export_of(b) is None
+
+
+def test_export_counter_import_counter_never_picked():
+    b = _grid_with_counters(("p1_energy_import", "energy", "total_increasing"))
+    assert _export_of(b) is None
+    b = _grid_with_counters(("p1_import_not_export", "energy", "total_increasing"))
+    assert _export_of(b) is None
+
+
+@pytest.mark.parametrize("flag", ["disabled", "hidden"])
+def test_export_counter_disabled_or_hidden_never_picked(flag):
+    b = _grid_with_counters(("p1_energy_export", "energy", "total_increasing"))
+    assert (
+        _export_of(
+            b,
+            lambda e: (
+                replace(e, **{flag: True})
+                if e.entity_id == "sensor.p1_energy_export"
+                else e
+            ),
+        )
+        is None
+    )
+
+
+def test_export_counter_on_other_device_never_picked():
+    b = _grid_with_counters(("p1_energy_import", "energy", "total_increasing"))
+    other = b.device("other", "Other device")
+    b.entity(
+        "sensor.other_energy_export",
+        device_id=other,
+        category=None,
+        device_class="energy",
+        unit="kWh",
+        state_class="total_increasing",
+    )
+    assert _export_of(b) is None
