@@ -16,11 +16,13 @@ import json
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from ...const import DOMAIN
 from .snapshot import (
+    AreaSnap,
     ConfigEntrySnap,
     DeviceSnap,
     EntitySnap,
@@ -62,6 +64,18 @@ def _config_entries(hass: HomeAssistant) -> tuple[ConfigEntrySnap, ...]:
     )
 
 
+def _areas(hass: HomeAssistant) -> tuple[AreaSnap, ...]:
+    registry = ar.async_get(hass)
+    out = [
+        AreaSnap(
+            area_id=str(area.id),
+            name=str(getattr(area, "name", "") or ""),
+        )
+        for area in registry.areas.values()
+    ]
+    return tuple(sorted(out, key=lambda a: a.area_id))
+
+
 def _devices(hass: HomeAssistant) -> tuple[DeviceSnap, ...]:
     registry = dr.async_get(hass)
     out = []
@@ -76,6 +90,8 @@ def _devices(hass: HomeAssistant) -> tuple[DeviceSnap, ...]:
                 config_entry_ids=tuple(sorted(getattr(dev, "config_entries", ()))),
                 sw_version=getattr(dev, "sw_version", None),
                 via_device_id=getattr(dev, "via_device_id", None),
+                name_by_user=getattr(dev, "name_by_user", None),
+                area_id=getattr(dev, "area_id", None),
             )
         )
     return tuple(sorted(out, key=lambda d: d.device_id))
@@ -110,6 +126,8 @@ def _entities(hass: HomeAssistant) -> tuple[EntitySnap, ...]:
                 translation_key=getattr(ent, "translation_key", None),
                 hidden=getattr(ent, "hidden_by", None) is not None,
                 capabilities=_pairs(getattr(ent, "capabilities", None)),
+                area_id=getattr(ent, "area_id", None),
+                name=getattr(ent, "name", None),
             )
         )
     return tuple(sorted(out, key=lambda e: e.entity_id))
@@ -150,6 +168,7 @@ def read_snapshot(hass: HomeAssistant) -> RegistrySnapshot:
         devices=_devices(hass),
         entities=entities,
         states=_states(hass, wanted),
+        areas=_areas(hass),
     )
 
 
