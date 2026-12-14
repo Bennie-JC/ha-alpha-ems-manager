@@ -190,6 +190,51 @@ def test_car_climate_is_not_an_air_conditioner_but_real_one_is():
     assert items[0].kind.value == "air_conditioner"
 
 
+def test_climate_without_any_vehicle_name_token_is_excluded_by_evidence():
+    # Neither the climate entity, its device nor its siblings say "car".
+    b = Builder()
+    dev = b.device("roadster", "Test roadster")
+    b.entity("climate.test_cabin", device_id=dev, category=None, state="off")
+    b.entity(
+        "sensor.test_roadster_range", device_id=dev, category=None,
+        device_class="distance", unit="km", state="200",
+    )  # fmt: skip
+    assert classify_thermal(b.build("x").snapshot)["climate"] == ()
+
+
+def test_climate_on_other_device_of_a_vehicle_config_entry_is_excluded():
+    b = Builder()
+    car = b.device("roadster", "Test roadster")
+    b.entity(
+        "sensor.test_roadster_mileage", device_id=car, category=None,
+        device_class="distance", unit="km", state="9000",
+    )  # fmt: skip
+    cabin = b.device("cabin", "Test cabin")
+    b.entity("climate.test_cabin", device_id=cabin, category=None, state="off")
+    snap = b.build("x").snapshot
+    car_entry = next(d for d in snap.devices if d.name == "Test roadster")
+    snap = replace(
+        snap,
+        devices=tuple(
+            replace(d, config_entry_ids=car_entry.config_entry_ids)
+            for d in snap.devices
+        ),
+    )
+    assert classify_thermal(snap)["climate"] == ()
+
+
+def test_climate_with_thermostat_battery_is_still_an_air_conditioner():
+    b = Builder()
+    dev = b.device("ac", "Test unit")
+    b.entity("climate.test_unit", device_id=dev, category=None, state="cool")
+    b.entity(
+        "sensor.test_unit_battery", device_id=dev, category=None,
+        device_class="battery", unit="%", state="90",
+    )  # fmt: skip
+    (c,) = classify_thermal(b.build("x").snapshot)["climate"]
+    assert c.climate_entity.value == "climate.test_unit"
+
+
 def test_synthetic_market_price_snapshot_baseline():
     from tests.ems.discovery.scenarios.builders import (
         SYNTHETIC_MARKET_PRICE_EV_SNAPSHOT,

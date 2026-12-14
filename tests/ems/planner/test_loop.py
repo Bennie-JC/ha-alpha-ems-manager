@@ -244,3 +244,14 @@ def test_real_solver_times_out_long_and_solves_the_short_problem() -> None:
     )
     assert (out.status, out.horizon_fallback) == ("ok", True)
     assert out.plan is not None and out.plan.status == "Optimal"
+
+
+def test_initial_trigger_stays_pending_until_a_solve_stored_a_plan() -> None:
+    # A round without usable inputs never reaches the loop, so ``last`` stays
+    # None and the first round with inputs solves at once, mid-quarter.
+    assert should_replan(T0, None, []) == "initial"
+    loop = _loop(_ok)
+    later = T0 + timedelta(minutes=7)
+    outcome = loop.step(later, _inputs())
+    assert (outcome.status, outcome.trigger) == ("ok", "initial")
+    assert loop.step(later + timedelta(seconds=30), _inputs()).status == "idle"

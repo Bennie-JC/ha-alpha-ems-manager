@@ -158,3 +158,179 @@ def test_runtime_sets_the_recovery_value_where_floors_are_applied(block) -> None
     want = 2.0
     assert out.problem.recovery_grid_charge_kwh == pytest.approx(want)
     assert out.fallback_problem.recovery_grid_charge_kwh == pytest.approx(want)
+
+
+# --- Min-SoC recovery across the three emergency-reserve states (#1700) ---
+
+MIN_SOC = 0.15
+STATES = ["off", "on_not_raised", "on_raised"]
+# Reserve target per state: at or below the min SoC is not raised.
+_NORMAL = {"off": None, "on_not_raised": MIN_SOC, "on_raised": 0.4}
+
+
+def _low_problem(**kw) -> Problem:
+    base = _problem(emergency_floor_frac=None, soc0_kwh=1.0, block_arbitrage=False)
+    battery = replace(base.battery, min_soc_frac=MIN_SOC)
+    return replace(base, battery=battery, **kw)
+
+
+def _options(state: str) -> dict:
+    if state == "off":
+        return {}
+    return {
+        rt.CONF_EMERGENCY_RESERVE_ENABLED: True,
+        rt.CONF_EMERGENCY_TARGET_NORMAL: _NORMAL[state],
+    }
+
+
+class _NoSources:
+    async def async_refresh(self, now):
+        return []
+
+
+def _runtime() -> rt.EmergencyReserveRuntime:
+    runtime = rt.EmergencyReserveRuntime()
+    runtime._sources_for = lambda hass, options: _NoSources()
+    return runtime
+
+
+def _prepare_state(state: str, inputs: PlannerInputs) -> PlannerInputs:
+    import asyncio
+    from datetime import UTC, datetime
+
+    coord = type("C", (), {"hass": None, "emergency_reserve": None})()
+    now = datetime(2027, 1, 5, 10, 7, tzinfo=UTC)
+    return asyncio.run(_runtime().async_prepare(coord, _options(state), now, inputs))
+
+
+def _low_inputs(**kw) -> PlannerInputs:
+    problem = _low_problem(**kw)
+    fallback = replace(problem, steps=N - 2)
+    return replace(_inputs(problem), fallback_problem=fallback)
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_low_battery_recovers_to_min_soc_in_every_reserve_state(state) -> None:
+    out = _prepare_state(state, _low_inputs())
+    want = (MIN_SOC - 0.1) * CAP
+    assert out.problem.recovery_grid_charge_kwh == pytest.approx(want)
+    assert out.fallback_problem.recovery_grid_charge_kwh == pytest.approx(want)
+    for p in (out.problem, out.fallback_problem):
+        assert all(f >= MIN_SOC for f in p.recovery_floor_frac)
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_recovery_plan_reaches_the_floor_by_grid_charge_only(state) -> None:
+    out = _prepare_state(state, _low_inputs())
+    p = out.problem
+    sol = build_and_solve(p)
+    assert sol.status == "Optimal"
+    assert float(np.sum(sol.discharge_ac_kwh)) <= 1e-6
+    assert float(np.sum(sol.export_kwh)) <= 1e-6
+    assert sol.soc_kwh[0] >= MIN_SOC * CAP - 1e-6
+    shortfall = p.recovery_grid_charge_kwh
+    load = float(np.sum(p.load_kwh))
+    assert float(np.sum(sol.import_kwh)) <= shortfall + load + 1e-6 or (
+        # a raised reserve also charges up to its own floor, never beyond it
+        state == "on_raised"
+    )
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_soc_at_or_above_the_floor_needs_no_recovery(state) -> None:
+    out = _prepare_state(state, _low_inputs(soc0_kwh=MIN_SOC * CAP))
+    assert out.problem.recovery_grid_charge_kwh == 0.0
+    assert out.fallback_problem.recovery_grid_charge_kwh == 0.0
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize(
+    "kw",
+    [{"allow_grid_charging": False}, {"grid_charge_write_path": False}],
+)
+def test_no_recovery_budget_without_permission_or_write_path(state, kw) -> None:
+    out = _prepare_state(state, _low_inputs(**kw))
+    assert out.problem.recovery_grid_charge_kwh == 0.0
+    assert out.fallback_problem.recovery_grid_charge_kwh == 0.0
+
+
+@pytest.mark.parametrize(
+    ("floor", "want_frac"), [(0.10, MIN_SOC), (0.40, 0.40), (MIN_SOC, MIN_SOC)]
+)
+def test_with_floors_recovery_floor_is_the_higher_of_min_soc_and_floor(
+    floor, want_frac
+) -> None:
+    out = rt.EmergencyReserveRuntime._with_floors(_low_inputs(), (floor,) * N)
+    assert out.problem.recovery_floor_frac == (want_frac,) * N
+    # The fallback has fewer steps: the slice is exercised.
+    assert out.fallback_problem.recovery_floor_frac == (want_frac,) * (N - 2)
+    want = (want_frac - 0.1) * CAP
+    assert out.problem.recovery_grid_charge_kwh == pytest.approx(want)
+    assert out.fallback_problem.recovery_grid_charge_kwh == pytest.approx(want)
+    # The LP floor is unchanged.
+    assert out.problem.emergency_floor_frac == (floor,) * N
+
+
+def test_with_floors_takes_the_max_per_step() -> None:
+    floors = (0.05, 0.2, 0.1, 0.3, 0.15, 0.1)
+    out = rt.EmergencyReserveRuntime._with_floors(_low_inputs(), floors)
+    want = tuple(max(MIN_SOC, f) for f in floors)
+    assert out.problem.recovery_floor_frac == want
+    assert out.fallback_problem.recovery_floor_frac == want[: N - 2]
+
+
+def _enabled_runtime() -> tuple[rt.EmergencyReserveRuntime, dict]:
+    options = {
+        rt.CONF_EMERGENCY_RESERVE_ENABLED: True,
+    }
+    runtime = rt.EmergencyReserveRuntime()
+
+    async def boom(*args, **kwargs):
+        raise RuntimeError("prepare failed")
+
+    runtime._prepare = boom
+    return runtime, options
+
+
+def _run(runtime, options, inputs):
+    import asyncio
+    from datetime import UTC, datetime
+
+    now = datetime(2027, 1, 5, 10, 7, tzinfo=UTC)
+    return asyncio.run(runtime.async_prepare(object(), options, now, inputs))
+
+
+def test_failed_degraded_fallback_still_recovers_to_min_soc() -> None:
+    runtime, options = _enabled_runtime()
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("degraded failed")
+
+    runtime._degraded = broken
+    out = _run(runtime, options, _low_inputs())
+    assert out.problem.recovery_floor_frac == (MIN_SOC,) * N
+    assert out.problem.recovery_grid_charge_kwh == pytest.approx((MIN_SOC - 0.1) * CAP)
+
+
+def test_degraded_floors_set_the_per_step_max_recovery_floor() -> None:
+    runtime, options = _enabled_runtime()
+    options[rt.CONF_EMERGENCY_TARGET_NORMAL] = 0.4
+    out = _run(runtime, options, _low_inputs())
+    assert out.problem.recovery_floor_frac == (0.4,) * N
+    assert out.fallback_problem.recovery_floor_frac == (0.4,) * (N - 2)
+    assert out.problem.recovery_grid_charge_kwh == pytest.approx(3.0)
+
+
+def test_recovery_failure_on_an_error_exit_returns_the_inputs() -> None:
+    runtime, options = _enabled_runtime()
+
+    def broken(inputs):
+        raise RuntimeError("recovery failed")
+
+    def degraded_broken(*args, **kwargs):
+        raise RuntimeError("degraded failed")
+
+    runtime._degraded = degraded_broken
+    runtime._with_min_soc_recovery = broken
+    inputs = _low_inputs()
+    assert _run(runtime, options, inputs) is inputs
