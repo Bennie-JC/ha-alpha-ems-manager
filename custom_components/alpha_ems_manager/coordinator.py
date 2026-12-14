@@ -5201,6 +5201,31 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return rows
 
     @callback
+    def price_rows_unconfirmed(self) -> bool:
+        """Return True when :meth:`display_price_rows` shows market prices (#1618)."""
+        return (
+            price_unavailable_reason(self) == REASON_SUPPLIER_UNCONFIRMED
+            and not self.priced_quarters()
+            and bool(self.market_quarters())
+        )
+
+    @callback
+    def display_price_rows(
+        self,
+    ) -> list[tuple[datetime, float | None, float | None, float | None]]:
+        """Return the rows the price sensors show (#1618).
+
+        :meth:`priced_quarters` unchanged, except while the supplier is
+        unconfirmed and it is empty: then the stored market prices as
+        ``(start, market, market, market)``, flagged by
+        :meth:`price_rows_unconfirmed`. Never planning input.
+        """
+        rows = self.priced_quarters()
+        if rows or not self.price_rows_unconfirmed():
+            return rows
+        return [(start, m, m, m) for start, m in self.market_quarters()]
+
+    @callback
     def market_quarters(self) -> list[tuple[datetime, float]]:
         """Return ``(start_utc, market)`` per stored quarter, in start order.
 

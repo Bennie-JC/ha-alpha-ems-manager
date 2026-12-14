@@ -67,8 +67,6 @@ DISPLAYED_PLAN_KEYS = (
 PLAN_KEYS = (
     "economic_action",
     "minimum_soc_forecast",
-    "import_price",
-    "export_price",
 )
 
 
@@ -147,8 +145,8 @@ def _assert_plan_sensors_blank(coord) -> None:
 
     The planned-power, next-action and series sensors are not in this group any
     more: they describe the display-only plan, see
-    :func:`_assert_plan_sensors_displayed`. The price sensors follow in their own
-    issue.
+    :func:`_assert_plan_sensors_displayed`. The price sensors are valued under the
+    block (flagged market price), so they are not in this group.
     """
     for key in PLAN_KEYS:
         if key in ALL_SENSORS:
