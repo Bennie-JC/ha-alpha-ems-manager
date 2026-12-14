@@ -109,12 +109,15 @@ async def open_options(
 SOURCE_PAGES: dict[str, tuple[str, ...]] = {
     "grid": (
         CONF_HOUSE_LOAD_ENTITY,
-        CONF_DAILY_HOUSE_LOAD_ENTITY,
         CONF_GRID_POWER_ENTITY,
         CONF_GRID_POWER_SIGN,
+        CONF_FRANK_ENTRY_ID,
+    ),
+    # The technical optional meters live on the Advanced page.
+    "advanced": (
+        CONF_DAILY_HOUSE_LOAD_ENTITY,
         CONF_GRID_IMPORT_ENERGY_ENTITY,
         CONF_GRID_EXPORT_ENERGY_ENTITY,
-        CONF_FRANK_ENTRY_ID,
     ),
     "solar": (
         CONF_HAS_PV,
@@ -457,11 +460,14 @@ async def test_the_options_form_renders(
 ) -> None:
     """Every changeable source appears on one page."""
     keys: set[str] = set()
-    for page in ("grid", "solar", "battery"):
+    for page in ("grid", "solar", "battery", "advanced"):
         result = await open_options(hass, setup_integration.entry_id, page)
         assert result["type"] is FlowResultType.FORM
         assert result["step_id"] == page
-        keys |= {str(marker) for marker in result["data_schema"].schema}
+        found = {str(marker) for marker in result["data_schema"].schema}
+        if page == "advanced":
+            found &= set(SOURCE_PAGES["advanced"])
+        keys |= found
     # The planning figures and the learned-efficiency override are not sources.
     keys -= set(BATTERY_PLANNING) | {
         CONF_BATTERY_EFFICIENCY_OVERRIDE,
@@ -605,7 +611,7 @@ async def test_grid_import_counter_is_optional_stored_and_clearable(
     frank_config_entry: MockConfigEntry,
 ) -> None:
     """The import counter renders first, reaches the config and clears to None."""
-    result = await open_options(hass, setup_integration.entry_id, "grid")
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
     markers = list(result["data_schema"].schema)
     names = [str(m) for m in markers]
     assert names.index(CONF_GRID_IMPORT_ENERGY_ENTITY) < names.index(

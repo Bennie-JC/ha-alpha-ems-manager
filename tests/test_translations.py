@@ -79,6 +79,10 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "own_price_source_order",
         "entsoe_token",
         "price_retention_days",
+        # Technical optional meters, moved here from the grid page.
+        "daily_house_load_entity",
+        "grid_import_energy_entity",
+        "grid_export_energy_entity",
     ],
     "emergency": [
         "emergency_reserve_enabled",
@@ -118,11 +122,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     ],
     "grid": [
         "house_load_entity",
-        "daily_house_load_entity",
         "grid_power_entity",
         "grid_power_sign",
-        "grid_import_energy_entity",
-        "grid_export_energy_entity",
         "frank_entry_id",
     ],
     "solar": [
@@ -867,3 +868,26 @@ async def test_menu_labels_stay_short(hass: HomeAssistant, language: str) -> Non
     assert set(labels) == {prefix + page for page in EXPECTED_OPTIONS_MENU}
     for key, label in labels.items():
         assert len(label) <= 40, f"{key} is {len(label)} characters in {language}"
+
+
+BASIS_PAGES = ("battery", "grid", "solar")
+BASIS_DESCRIPTION_LIMIT = 120
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+@pytest.mark.parametrize("page", BASIS_PAGES)
+def test_basis_descriptions_are_at_most_120_characters(
+    language: str, page: str
+) -> None:
+    """The battery, grid and solar page texts stay short in en and nl."""
+    path = (
+        Path(__file__).parent.parent
+        / "custom_components"
+        / DOMAIN
+        / "translations"
+        / f"{language}.json"
+    )
+    step = json.loads(path.read_text(encoding="utf-8"))["options"]["step"][page]
+    texts = {"description": step["description"], **step["data_description"]}
+    too_long = {k: len(v) for k, v in texts.items() if len(v) > BASIS_DESCRIPTION_LIMIT}
+    assert not too_long, f"{language}/{page}: {too_long}"
