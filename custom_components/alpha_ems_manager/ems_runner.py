@@ -69,6 +69,7 @@ from .const import (
     MIN_BOILER_VOLUME_L,
     MIN_CHARGE_CAMPAIGN_KWH,
     NG_FALLBACK_REASON_OPTIONS,
+    PLAN_CYCLE_MINUTES,
     RESERVE_REASONS,
     PurchaseClass,
     canonical_reserve_reason,
@@ -3261,9 +3262,28 @@ class LiveSelector:
             return None
         return self._last_ok
 
-    def arm_restart(self, marker_valid: bool) -> None:
-        """Arm the first-action gate; no valid marker means a cold start."""
-        self.chain = FallbackChain(resumed=marker_valid)
+    @property
+    def recovery_cause(self) -> Any:
+        """The chain's open-recovery cause (``None`` when no recovery is open)."""
+        return self.chain.cause
+
+    def arm_restart(
+        self,
+        marker_valid: bool,
+        recovery: tuple[datetime, int] | None = None,
+    ) -> None:
+        """Arm the first-action gate; no valid marker means a cold start.
+
+        ``recovery`` is a restored (start, reloads) of a recovery that was
+        already open: the new chain keeps the start and counts this reload.
+        """
+        started, reloads = (None, 0) if recovery is None else recovery
+        self.chain = FallbackChain(
+            resumed=marker_valid,
+            cycle_minutes=PLAN_CYCLE_MINUTES,
+            recovery_started_at=started,
+            reloads=0 if started is None else reloads + 1,
+        )
         self.marker_honoured = marker_valid
         self.gate_pending = True
         self.gate = None
@@ -3437,7 +3457,7 @@ class LiveSelector:
         try:
             mode = parse_steering(steering)
             if mode is Steering.EMS_LP:
-                choice = self.chain.update(steering, outcome)
+                choice = self.chain.update(steering, outcome, now)
             else:
                 # The chain's LP hysteresis is untouched outside ``ems_lp``.
                 choice = choose(mode, None, RECOVERY_CYCLES)
