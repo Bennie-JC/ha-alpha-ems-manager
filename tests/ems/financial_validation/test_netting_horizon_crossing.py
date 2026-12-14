@@ -17,6 +17,7 @@ The window goes through the real price pipeline (``priced_intervals_checked``),
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -35,7 +36,10 @@ from custom_components.alpha_ems_manager.ems.tariffs import from_options as fo
 from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
     priced_intervals_checked,
 )
-from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
+from custom_components.alpha_ems_manager.ems.tariffs.model import (
+    TariffRules,
+    quarter_prices,
+)
 from custom_components.alpha_ems_manager.ems.tariffs.year_totals import YearTotals
 from tests.ems.lp_scenario_helpers import net_return, no_battery
 from tests.ems.test_netting_transition import AMS, OPTS, _assess, _quarters
@@ -292,11 +296,28 @@ def test_first_segment_rules_carry_netting_for_a_window_in_the_netting_year(
 
 
 def _legacy_snapshot(
-    monkeypatch: pytest.MonkeyPatch, starts: list[datetime], market: list[float]
+    monkeypatch: pytest.MonkeyPatch,
+    starts: list[datetime],
+    market: list[float],
+    block: bool = False,
 ) -> b.BridgeSnapshot:
+    """A legacy snapshot; ``block`` adds the netting block's year totals and feed-in."""
     rules = _captured_rules(monkeypatch, starts)[0]
     assert rules.netting is True  # what a snapshot of this window carries
-    return _snapshot(starts, market_prices=tuple(market), tariff=rules)
+    extra: dict[str, Any] = {}
+    if block:
+        # A fixed feed-in rate and an exhausted netting volume.
+        extra = {
+            "feed_in_prices": tuple(FEED_IN_FIXED for _ in starts),
+            "year_totals": YearTotals(0.0, 0.0, "statistics", False),
+        }
+    return _snapshot(
+        starts,
+        market_prices=tuple(market),
+        tariff=rules,
+        netting_quarters=tuple(_is_netting(t) for t in starts),
+        **extra,
+    )
 
 
 def test_legacy_haircut_stops_the_equal_price_cycle_in_netting_quarters(
@@ -314,26 +335,18 @@ def test_legacy_haircut_stops_the_equal_price_cycle_in_netting_quarters(
     assert export <= FLOW_TOL_KWH
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=OPEN_DEFECT + ": the haircut is a tie-break of 0.0001 EUR/kWh; with a "
-    "price spread inside the netting year the LP still charges and exports",
-)
 def test_legacy_haircut_path_plans_no_spread_arbitrage_in_netting_quarters(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     starts = _starts()
-    p = _problem(_legacy_snapshot(monkeypatch, starts, _market(len(starts))))
+    p = _problem(
+        _legacy_snapshot(monkeypatch, starts, _market(len(starts)), block=True)
+    )
     sol = build_and_solve(p)
     _, export = _netting_arbitrage_kwh(starts, sol)
     assert export <= FLOW_TOL_KWH
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=OPEN_DEFECT + ": the legacy path reads one TariffRules for the whole "
-    "series, so post-netting quarters get netting prices (export = import)",
-)
 def test_legacy_path_prices_the_post_netting_quarters_with_feed_in_terms(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -432,3 +445,27 @@ def test_lp_cost_bound_holds_on_the_blocked_window_too() -> None:
     lp = build_and_solve(p)
     ref = no_battery(p)
     assert -net_return(lp) <= -net_return(ref) + LP_COST_TOLERANCE_EUR
+
+
+def test_legacy_short_netting_flags_keep_single_tariff_pricing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    starts = _starts()
+    snap = _legacy_snapshot(monkeypatch, starts, _market(len(starts)))
+    short = replace(snap, netting_quarters=snap.netting_quarters[:3])
+    p = _problem(short)
+    assert all(e <= i for i, e in zip(p.import_price, p.export_price, strict=True))
+    n = STEPS_PER_DAY
+    assert p.export_price[n] == pytest.approx(p.import_price[n] - 0.0001, abs=1e-3)
+
+
+def test_legacy_tariff_without_netting_is_priced_as_before(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    starts = _starts()
+    snap = _legacy_snapshot(monkeypatch, starts, _market(len(starts)))
+    plain = replace(snap, tariff=replace(snap.tariff, netting=False))
+    imp, exp = quarter_prices(list(plain.market_prices), plain.tariff)
+    p = _problem(plain)
+    assert list(p.import_price) == pytest.approx(imp[: len(p.import_price)])
+    assert list(p.export_price) == pytest.approx(exp[: len(p.export_price)])
