@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **56 sensors, one binary sensor, one select and one switch** — 59 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
+**In one sentence:** Alpha EMS creates **54 sensors, one binary sensor, one select and one switch** — 57 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
 
-<!-- entity-count: 59 -->
+<!-- entity-count: 57 -->
 
 ## Why this matters
 
@@ -123,35 +123,6 @@ The same, for tomorrow (EV included), with the shares `base_kwh`, `ev_kwh` and
 **Attributes:** `forecast_total_kwh`, `model_days`, `day_type`, `day_type_pooled`
 (whether weekdays and weekends are still pooled for lack of data), `windows_used_days`,
 `intervals_tomorrow`, `confidence_percent`.
-
-### Learning Days
-
-`sensor.alpha_ems_learning_days` — count
-
-⚠️ **Deprecated.** Use `sensor.alpha_ems_load_forecast_error_trend` instead. The sensor stays for now and carries a `deprecated_use` attribute. See the [migration table](#migration-and-replacement-table).
-
-Calendar days with enough usable data. A day counts at 80 % coverage or better, and only
-when complete; today therefore never counts.
-
-**Attributes:** `retained_days`, `retained_intervals`, `history_start`, `history_end`,
-`rejected_quarters`, `flexible_load_configured`, `intervals_without_flexible_data`,
-`last_rejected_reason`.
-
-### Forecast Error Yesterday
-
-`sensor.alpha_ems_forecast_error_yesterday` — **kWh**
-
-⚠️ **Deprecated.** Use `sensor.alpha_ems_forecast_reliability` instead. The sensor stays for now and carries a `deprecated_use` attribute. See the [migration table](#migration-and-replacement-table).
-
-The difference between forecast and measurement. **Positive means the forecast was higher
-than reality.**
-
-**Attributes:** `absolute_error_kwh`, `error_percent`, `predicted_kwh`, `actual_kwh`,
-`mae_kwh_per_interval`, `intervals_compared`, `intervals_in_day`, `horizon_days`,
-`comparison_basis`.
-
-**When `unknown`?** When the day could not be compared. Zero is the value of a perfect
-forecast, not of a missing one.
 
 
 ---

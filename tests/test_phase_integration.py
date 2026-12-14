@@ -45,6 +45,7 @@ from .forecast_helpers import (
 )
 from .synthetic import empty_day, flat_day
 from .test_battery_entities import recommended_action
+from .yesterday_error import yesterday_view
 
 pytestmark = pytest.mark.usefixtures("setup_integration")
 
@@ -52,15 +53,12 @@ DAY_ONE = NORMAL
 DAY_TWO = NORMAL + timedelta(days=1)
 DAY_THREE = NORMAL + timedelta(days=2)
 
-LEARNING_DAYS = "sensor.alpha_ems_learning_days"
 TODAY = "sensor.alpha_ems_expected_house_load_today"
 TOMORROW = "sensor.alpha_ems_expected_house_load_tomorrow"
-ERROR_YESTERDAY = "sensor.alpha_ems_forecast_error_yesterday"
 PLANNED_POWER = "sensor.alpha_ems_planned_battery_power"
 USABLE_ENERGY = "sensor.alpha_ems_usable_battery_energy"
 
-PHASE_ONE = (TODAY, TOMORROW, LEARNING_DAYS)
-PHASE_TWO = (ERROR_YESTERDAY,)
+PHASE_ONE = (TODAY, TOMORROW)
 PHASE_THREE = (PLANNED_POWER, USABLE_ENERGY)
 
 
@@ -87,7 +85,7 @@ async def test_one_refresh_carries_a_measurement_all_the_way_to_a_recommendation
     data = coordinator.data
 
     # Phase 1: six learned days, each 12 kWh of baseline.
-    assert hass.states.get(LEARNING_DAYS).state == "6"
+    assert coordinator.data["learning_days"] == 6
     assert data["learning_days"] == 6
     assert len(coordinator.store.days) == 6
 
@@ -215,7 +213,7 @@ async def test_the_six_existing_sensors_read_the_same_with_and_without_a_battery
     coordinator = setup_integration.runtime_data
     seed(coordinator, history_before(DAY_ONE))
     await refresh_at(coordinator, local(DAY_ONE, 12, 5))
-    configured = states_of(hass, PHASE_ONE + PHASE_TWO)
+    configured = states_of(hass, PHASE_ONE)
     assert recommended_action(hass) == ACTION_DISCHARGE
 
     fields = {
@@ -228,7 +226,7 @@ async def test_the_six_existing_sensors_read_the_same_with_and_without_a_battery
     seed(coordinator, history_before(DAY_ONE))
     await refresh_at(coordinator, local(DAY_ONE, 12, 5))
 
-    assert states_of(hass, PHASE_ONE + PHASE_TWO) == configured
+    assert states_of(hass, PHASE_ONE) == configured
     assert recommended_action(hass) == "unknown"
 
 
@@ -248,7 +246,7 @@ async def test_phase_two_scoring_is_unchanged_by_the_battery_layer(
     reseed(coordinator, {**base, DAY_ONE: flat_day(DAY_ONE, 9.6)})
     await refresh_at(coordinator, local(DAY_TWO, 0, 5))
 
-    yesterday = hass.states.get(ERROR_YESTERDAY)
+    yesterday = yesterday_view(hass)
     assert float(yesterday.state) == 2.4
     assert yesterday.attributes["intervals_compared"] == 96
     assert yesterday.attributes["predicted_kwh"] == 12.0
@@ -290,7 +288,7 @@ async def test_a_legitimately_excluded_day_is_still_excluded(
     outcome = coordinator.history.outcome(DAY_ONE)
     assert outcome is not None
     assert outcome.flags == (FLAG_DEFINITION_CHANGED,)
-    assert hass.states.get(ERROR_YESTERDAY).state == "unknown"
+    assert yesterday_view(hass).state == "unknown"
 
 
 async def test_a_day_with_a_gap_is_still_not_excluded(
@@ -327,7 +325,7 @@ async def test_a_day_with_a_gap_is_still_not_excluded(
     outcome = coordinator.history.outcome(DAY_ONE)
     assert outcome is not None
     assert outcome.flags == ()
-    assert hass.states.get(ERROR_YESTERDAY).attributes["intervals_compared"] == 94
+    assert yesterday_view(hass).attributes["intervals_compared"] == 94
 
 
 async def test_insufficient_evidence_still_withholds_the_rolling_rate(
@@ -366,7 +364,7 @@ async def test_an_unresolved_day_stays_unresolved_with_phase_three_running(
 
     assert coordinator.last_record.finalization_suspended is True
     assert coordinator.history.outcome(DAY_ONE) is None
-    assert hass.states.get(ERROR_YESTERDAY).state == "unknown"
+    assert yesterday_view(hass).state == "unknown"
     # And the battery declines too, because there is no forecast behind it --
     # but it declines for its own stated reason, not by taking anything down.
     assert hass.states.get(USABLE_ENERGY).state != "unavailable"
@@ -389,7 +387,7 @@ async def test_the_rolling_window_publishes_once_two_days_have_scored(
     window = coordinator.data["forecast_error_window"]
     assert round(window.wape_percent, 1) == 22.5
     assert window.intervals_compared == 192
-    assert float(hass.states.get(ERROR_YESTERDAY).state) == 1.92
+    assert float(yesterday_view(hass).state) == 1.92
 
 
 # -- failure isolation, both directions ------------------------------------
@@ -404,7 +402,7 @@ async def test_a_forecast_history_failure_does_not_take_the_battery_down(
     coordinator.history.corrupt = True
     await refresh_at(coordinator, local(DAY_ONE, 12, 5))
 
-    assert hass.states.get(ERROR_YESTERDAY).state == "unknown"
+    assert yesterday_view(hass).state == "unknown"
     assert recommended_action(hass) == ACTION_DISCHARGE
     assert float(hass.states.get(USABLE_ENERGY).state) == 3.32
 
@@ -427,8 +425,8 @@ async def test_a_battery_failure_does_not_take_the_forecast_evidence_down(
 
     # The day was still matched and scored.
     assert coordinator.last_record.finalized == (DAY_ONE,)
-    assert float(hass.states.get(ERROR_YESTERDAY).state) == 2.4
-    assert hass.states.get(LEARNING_DAYS).state == "7"
+    assert float(yesterday_view(hass).state) == 2.4
+    assert coordinator.data["learning_days"] == 7
     for entity_id in PHASE_THREE:
         assert hass.states.get(entity_id).state == "unknown", entity_id
 
@@ -442,7 +440,7 @@ async def test_an_unreadable_state_of_charge_costs_only_the_battery(
     seed(coordinator, history_before(DAY_ONE))
     await refresh_at(coordinator, local(DAY_ONE, 12, 5))
 
-    assert hass.states.get(LEARNING_DAYS).state == "6"
+    assert coordinator.data["learning_days"] == 6
     assert float(hass.states.get(TODAY).state) > 0.0
     for entity_id in PHASE_THREE:
         assert hass.states.get(entity_id).state == "unknown", entity_id
@@ -465,8 +463,8 @@ async def test_a_midnight_rollover_advances_all_three_phases_together(
     await refresh_at(coordinator, local(DAY_TWO, 0, 5))
 
     # Phase 1 counted the finished day, Phase 2 scored it, Phase 3 replanned.
-    assert hass.states.get(LEARNING_DAYS).state == "7"
-    assert float(hass.states.get(ERROR_YESTERDAY).state) == 2.4
+    assert coordinator.data["learning_days"] == 7
+    assert float(yesterday_view(hass).state) == 2.4
     assert coordinator.battery_plan.target_day == DAY_TWO
     assert coordinator.data["today_baseline"].day == DAY_TWO
 
@@ -548,7 +546,7 @@ async def test_a_restart_reproduces_all_nine_sensors(
     await refresh_at(coordinator, local(DAY_ONE, 12, 5))
     reseed(coordinator, {**base, DAY_ONE: flat_day(DAY_ONE, 9.6)})
     await refresh_at(coordinator, local(DAY_TWO, 0, 5))
-    before = states_of(hass, PHASE_ONE + PHASE_TWO + PHASE_THREE)
+    before = states_of(hass, PHASE_ONE + PHASE_THREE)
     history = dict(coordinator.store.days)
     await coordinator.async_shutdown_store()
 
@@ -559,7 +557,7 @@ async def test_a_restart_reproduces_all_nine_sensors(
     reseed(restarted, history)
     await refresh_at(restarted, local(DAY_TWO, 0, 5))
 
-    assert states_of(hass, PHASE_ONE + PHASE_TWO + PHASE_THREE) == before
+    assert states_of(hass, PHASE_ONE + PHASE_THREE) == before
     # And the day was not matched a second time.
     assert restarted.last_record.finalized == ()
 

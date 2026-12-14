@@ -38,4 +38,6 @@ INSIGHT_ENTITIES = frozenset(
 # 40 -> 41 with the measured load so far sensor (#1176), 41 -> 42 with the
 # steering status sensor (#1119).
 # 42 -> 44 with the two plan-independent base load sensors (#1364).
-LEGACY_ENTITY_COUNT = 44
+# 44 -> 42 with the retired learning days and forecast error yesterday sensors
+# (#1502).
+LEGACY_ENTITY_COUNT = 42

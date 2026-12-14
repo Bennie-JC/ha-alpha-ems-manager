@@ -1153,12 +1153,6 @@
       "expected_house_load_tomorrow": {
         "name": "Verwacht huisverbruik morgen (incl. EV)"
       },
-      "learning_days": {
-        "name": "Leerdagen"
-      },
-      "forecast_error_yesterday": {
-        "name": "Voorspellingsfout gisteren"
-      },
       "campaign_starts_today": {
         "name": "Campagne start vandaag"
       },

@@ -33,6 +33,7 @@ from .forecast_helpers import (
     seed,
 )
 from .synthetic import flat_day
+from .yesterday_error import yesterday_view
 
 pytestmark = pytest.mark.usefixtures("setup_integration")
 
@@ -40,7 +41,6 @@ DAY_ONE = NORMAL
 DAY_TWO = NORMAL + timedelta(days=1)
 DAY_THREE = NORMAL + timedelta(days=2)
 
-ERROR_YESTERDAY = "sensor.alpha_ems_forecast_error_yesterday"
 
 #: The rolling window is no longer a sensor (#1019); the coordinator still computes
 #: it and diagnostics publishes it, so these tests read it from the coordinator.
@@ -105,15 +105,14 @@ async def test_the_sensor_publishes_no_undeclared_attribute(
     seed(coordinator, history_before(DAY_ONE))
     await refresh_at(coordinator, local(DAY_ONE, 12, 5))
 
-    assert set(attributes_of(hass, ERROR_YESTERDAY)) - CORE_ATTRIBUTES <= (
+    assert set(yesterday_view(hass).attributes) - CORE_ATTRIBUTES <= (
         YESTERDAY_ATTRIBUTES
     )
 
     await drive_two_days(coordinator)
 
     assert (
-        set(attributes_of(hass, ERROR_YESTERDAY)) - CORE_ATTRIBUTES
-        == YESTERDAY_ATTRIBUTES
+        set(yesterday_view(hass).attributes) - CORE_ATTRIBUTES == YESTERDAY_ATTRIBUTES
     )
 
 
@@ -130,8 +129,8 @@ async def test_an_unscored_installation_publishes_no_number_anywhere(
     seed(coordinator, history_before(DAY_ONE))
     await refresh_at(coordinator, local(DAY_ONE, 12, 5))
 
-    yesterday = attributes_of(hass, ERROR_YESTERDAY)
-    assert hass.states.get(ERROR_YESTERDAY).state == "unknown"
+    yesterday = yesterday_view(hass).attributes
+    assert yesterday_view(hass).state == "unknown"
     assert yesterday["intervals_compared"] is None
     assert yesterday["comparison_basis"].startswith("baseline house load")
     numeric = {
@@ -158,7 +157,7 @@ async def test_yesterday_and_the_window_never_contradict_each_other(
     coordinator = setup_integration.runtime_data
     await drive_two_days(coordinator)
 
-    yesterday = attributes_of(hass, ERROR_YESTERDAY)
+    yesterday = yesterday_view(hass).attributes
     window = window_of(coordinator)
 
     assert window.days_compared == 2
@@ -196,7 +195,7 @@ async def test_diagnostics_reports_the_published_sensor_values(
         published["minimum_intervals_for_metric"] == FORECAST_MIN_INTERVALS_FOR_METRIC
     )
     assert published["forecast_error_yesterday"]["signed_error_kwh"] == float(
-        hass.states.get(ERROR_YESTERDAY).state
+        yesterday_view(hass).state
     )
     window = window_of(coordinator)
     assert published["forecast_error_window"]["wape_percent"] == round(
@@ -331,7 +330,7 @@ async def test_the_figures_come_back_with_the_same_values_after_a_restart(
     """
     coordinator = setup_integration.runtime_data
     await drive_two_days(coordinator)
-    before_yesterday = hass.states.get(ERROR_YESTERDAY).state
+    before_yesterday = yesterday_view(hass).state
     before_window = window_of(coordinator)
     history = dict(coordinator.store.days)
     await coordinator.async_shutdown_store()
@@ -343,7 +342,7 @@ async def test_the_figures_come_back_with_the_same_values_after_a_restart(
     reseed(restarted, history)
     await refresh_at(restarted, local(DAY_THREE, 0, 20))
 
-    assert hass.states.get(ERROR_YESTERDAY).state == before_yesterday
+    assert yesterday_view(hass).state == before_yesterday
     after = window_of(restarted)
     for key in (
         "wape_percent",
@@ -368,7 +367,7 @@ async def test_a_refresh_failure_leaves_no_stale_forecast_error_behind(
     """
     coordinator = setup_integration.runtime_data
     await drive_two_days(coordinator)
-    assert hass.states.get(ERROR_YESTERDAY).state != "unknown"
+    assert yesterday_view(hass).state != "unknown"
 
     from unittest.mock import patch
 
@@ -377,4 +376,4 @@ async def test_a_refresh_failure_leaves_no_stale_forecast_error_behind(
     ):
         await refresh_at(coordinator, local(DAY_THREE, 0, 20))
 
-    assert hass.states.get(ERROR_YESTERDAY).state == "unavailable"
+    assert yesterday_view(hass).state == "unavailable"

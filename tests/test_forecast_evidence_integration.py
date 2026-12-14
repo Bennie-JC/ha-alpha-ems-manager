@@ -39,10 +39,10 @@ from .forecast_helpers import (
     seed,
 )
 from .synthetic import flat_day
+from .yesterday_error import yesterday_view
 
 pytestmark = pytest.mark.usefixtures("setup_integration")
 
-ERROR_YESTERDAY = "sensor.alpha_ems_forecast_error_yesterday"
 
 TOMORROW = NORMAL + timedelta(days=1)
 
@@ -79,7 +79,7 @@ async def test_the_sensors_read_unknown_until_a_day_has_been_scored(
     seed(coordinator, history_before(NORMAL))
     await refresh_at(coordinator, local(NORMAL, 12, 5))
 
-    state = hass.states.get(ERROR_YESTERDAY)
+    state = yesterday_view(hass)
     assert state is not None
     assert state.state == "unknown"
     assert coordinator.data["forecast_error_window"].wape_percent is None
@@ -95,7 +95,7 @@ async def test_yesterdays_error_appears_once_the_day_is_matched(
     reseed(coordinator, {**history_before(NORMAL), NORMAL: flat_day(NORMAL, 9.6)})
     await refresh_at(coordinator, local(TOMORROW, 0, 5))
 
-    state = hass.states.get(ERROR_YESTERDAY)
+    state = yesterday_view(hass)
     assert state is not None
     # Positive: the model over-predicted.
     assert float(state.state) == pytest.approx(2.4, abs=0.02)
@@ -173,7 +173,7 @@ async def test_a_day_the_model_got_right_reports_a_small_error_not_a_missing_one
     reseed(coordinator, {**history_before(NORMAL), NORMAL: flat_day(NORMAL, 12.0)})
     await refresh_at(coordinator, local(TOMORROW, 0, 5))
 
-    state = hass.states.get(ERROR_YESTERDAY)
+    state = yesterday_view(hass)
     assert state is not None
     assert state.state != "unknown"
     assert abs(float(state.state)) < 0.05

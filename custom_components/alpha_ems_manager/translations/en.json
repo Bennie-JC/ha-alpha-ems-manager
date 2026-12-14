@@ -1153,12 +1153,6 @@
       "expected_house_load_tomorrow": {
         "name": "Expected House Load Tomorrow (incl. EV)"
       },
-      "learning_days": {
-        "name": "Learning Days"
-      },
-      "forecast_error_yesterday": {
-        "name": "Forecast Error Yesterday"
-      },
       "campaign_starts_today": {
         "name": "Campaign Starts Today"
       },

@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **56 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 59 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
+**In één zin:** Alpha EMS maakt **54 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 57 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
 
-<!-- entity-count: 59 -->
+<!-- entity-count: 57 -->
 
 ## Waarom dit belangrijk is
 
@@ -109,35 +109,6 @@ Hetzelfde, voor morgen.
 **Attributen:** `forecast_total_kwh`, `model_days`, `day_type`, `day_type_pooled` (of
 werkdagen en weekenddagen nog samengenomen worden bij gebrek aan gegevens),
 `windows_used_days`, `intervals_tomorrow`, `confidence_percent`.
-
-### Learning Days
-
-⚠️ **Verouderd.** Gebruik in plaats daarvan `sensor.alpha_ems_load_forecast_error_trend`. De sensor blijft voorlopig bestaan en heeft een attribuut `deprecated_use`. Zie de [migratietabel](#migratie--en-vervangingstabel).
-
-`sensor.alpha_ems_learning_days` — aantal
-
-Het aantal kalenderdagen met genoeg bruikbare gegevens. Een dag telt mee bij minstens
-80 % dekking, en alleen als hij compleet is; vandaag telt dus nooit mee.
-
-**Attributen:** `retained_days`, `retained_intervals`, `history_start`, `history_end`,
-`rejected_quarters`, `flexible_load_configured`, `intervals_without_flexible_data`,
-`last_rejected_reason`.
-
-### Forecast Error Yesterday
-
-⚠️ **Verouderd.** Gebruik in plaats daarvan `sensor.alpha_ems_forecast_reliability`. De sensor blijft voorlopig bestaan en heeft een attribuut `deprecated_use`. Zie de [migratietabel](#migratie--en-vervangingstabel).
-
-`sensor.alpha_ems_forecast_error_yesterday` — **kWh**
-
-Het verschil tussen wat er voorspeld was en wat er gemeten is. **Positief betekent: er is
-meer voorspeld dan verbruikt.**
-
-**Attributen:** `absolute_error_kwh`, `error_percent`, `predicted_kwh`, `actual_kwh`,
-`mae_kwh_per_interval`, `intervals_compared`, `intervals_in_day`, `horizon_days`,
-`comparison_basis`.
-
-**Wanneer `unknown`?** Als de dag niet vergeleken kon worden. Nul is de waarde van een
-perfecte voorspelling, niet van een ontbrekende.
 
 
 ---
