@@ -268,17 +268,19 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     ],
 }
 
+# Lower bound only: tests/test_flow_error_keys.py collects the real key set from
+# the source with ast, and these lists must stay inside it.
 CONFIG_ERRORS = (
     "entity_not_found",
     "invalid_power_entity",
     "entity_not_numeric",
+    "min_soc_not_below_max",
 )
 
 OPTIONS_ERRORS = (
     *CONFIG_ERRORS,
     "invalid_energy_entity",
     "invalid_percentage_entity",
-    "min_soc_not_below_max",
     "pv_entity_required",
     "solcast_entry_required",
     "invalid_tax_table",
@@ -842,3 +844,14 @@ def test_future_period_issue_has_title_and_placeholders(lang: str) -> None:
     assert issue["title"]
     for token in ("{from}", "{to}", "{supplier}"):
         assert token in issue["description"]
+
+
+def test_pinned_error_lists_stay_inside_the_ast_set() -> None:
+    """The pinned lists are a lower bound; the ast pass is the real check."""
+    from tests.test_flow_error_keys import _sources, collect
+
+    found = {(k, f) for k, _, flows, _ in collect(*_sources()) for f in flows}
+    for key in CONFIG_ERRORS:
+        assert (key, "config") in found, f"{key} is pinned but no flow sets it"
+    for key in OPTIONS_ERRORS:
+        assert (key, "options") in found, f"{key} is pinned but no flow sets it"
