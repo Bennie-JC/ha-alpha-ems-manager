@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -15,6 +16,7 @@ from custom_components.alpha_ems_manager.dashboard import (
     build_dashboard,
     config_hash,
 )
+from custom_components.alpha_ems_manager.dashboard.profile_stub import DeviceView
 from custom_components.alpha_ems_manager.ems_runtime import dashboard_sync as ds
 
 ENTRY = "entry1"
@@ -258,6 +260,9 @@ def _entry():
         has_pv=True,
         battery_soc_entity="sensor.x",
         ev_power_entity="",
+        has_boiler=False,
+        has_heating_cooling=False,
+        has_outage_management=False,
     )
     return SimpleNamespace(entry_id=ENTRY, runtime_data=SimpleNamespace(config=config))
 
@@ -362,3 +367,71 @@ async def test_lovelace_backend_creates_the_dashboard_once(
     await backend.async_save({"views": [{"title": "x"}]})
     assert ds.DASHBOARD_URL_PATH in data.dashboards
     assert await backend.async_load() == {"views": [{"title": "x"}]}
+
+
+def _paths(config):
+    return {view.get("path") for view in config["views"]}
+
+
+def _config_with(**flags):
+    class Cfg:
+        has_pv = False
+        battery_soc_entity = None
+        ev_power_entity = None
+        has_boiler = False
+        has_heating_cooling = False
+        has_outage_management = False
+
+    cfg = Cfg()
+    for key, val in flags.items():
+        setattr(cfg, key, val)
+    return cfg
+
+
+def test_profile_from_config_copies_the_thermal_and_outage_flags() -> None:
+    off = ds.profile_from_config(_config_with())
+    assert not (off.has_boiler or off.has_heating_cooling or off.has_outage_management)
+    assert off.devices == ()
+    base = build_dashboard(off, resolve)
+    for flag in ("has_boiler", "has_heating_cooling", "has_outage_management"):
+        profile = ds.profile_from_config(_config_with(**{flag: True}))
+        assert getattr(profile, flag) is True
+        assert build_dashboard(profile, resolve) != base
+    assert "thermal" not in _paths(base)
+    boiler = build_dashboard(
+        ds.profile_from_config(_config_with(has_boiler=True)), resolve
+    )
+    assert "thermal" in _paths(boiler)
+    cooling = build_dashboard(
+        ds.profile_from_config(_config_with(has_heating_cooling=True)), resolve
+    )
+    assert "thermal" in _paths(cooling)
+    assert "outage" not in json.dumps(base).lower()
+    outage = build_dashboard(
+        ds.profile_from_config(_config_with(has_outage_management=True)), resolve
+    )
+    assert "outage" in json.dumps(outage).lower()
+
+
+def test_device_views_carry_entity_ids_unchanged() -> None:
+    view = DeviceView("Boiler", "Garage", "boiler", "certain", ("sensor.a", "switch.b"))
+    profile = ds.profile_from_config(_config_with(), (view,))
+    assert profile.devices == (view,)
+    assert profile.devices[0].entity_ids == ("sensor.a", "switch.b")
+
+
+def test_device_views_from_coordinator_results() -> None:
+    from types import SimpleNamespace
+
+    result = SimpleNamespace(
+        name="Boiler",
+        area="Garage",
+        function="boiler",
+        confidence=SimpleNamespace(value="certain"),
+        entity_ids=("sensor.a",),
+    )
+    coordinator = SimpleNamespace(device_functions={"stat": result})
+    assert ds._device_views(coordinator) == (
+        DeviceView("Boiler", "Garage", "boiler", "certain", ("sensor.a",)),
+    )
+    assert ds._device_views(SimpleNamespace()) == ()

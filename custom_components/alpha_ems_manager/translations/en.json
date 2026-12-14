@@ -154,6 +154,7 @@
           "economics": "Supplier: trading and economics",
           "outage_priorities": "Emergency power: priorities",
           "emergency": "Emergency power: reserve",
+          "control_mode": "Control mode and permits",
           "preferences": "Preferences",
           "advanced_menu": "Advanced"
         }
@@ -230,7 +231,10 @@
           "schedule_charge_start": "Schedule charge start entity",
           "schedule_charge_stop": "Schedule charge stop entity",
           "schedule_discharge_start": "Schedule discharge start entity",
-          "schedule_discharge_stop": "Schedule discharge stop entity"
+          "schedule_discharge_stop": "Schedule discharge stop entity",
+          "ev_control_enabled": "Allow EV charger control",
+          "airco_control_enabled": "Allow airco control",
+          "boiler_control_enabled": "Allow boiler control"
         },
         "data_description": {
           "control_export_margin_percent": "Percent below the current house load that a discharge command must stay. A command that would exceed it is refused, not shrunk, so nothing unintended flows to the grid.",
@@ -245,7 +249,10 @@
           "schedule_charge_start": "Time or input_datetime entity with the start of the inverter charge window.",
           "schedule_charge_stop": "Time or input_datetime entity with the end of the inverter charge window.",
           "schedule_discharge_start": "Time or input_datetime entity with the start of the inverter discharge window.",
-          "schedule_discharge_stop": "Time or input_datetime entity with the end of the inverter discharge window."
+          "schedule_discharge_stop": "Time or input_datetime entity with the end of the inverter discharge window.",
+          "ev_control_enabled": "Off by default. When on, and only in active control mode, the planned EV limit is sent to the charger with one service call per changed limit. Not enabled in this release.",
+          "airco_control_enabled": "Off by default. When on, and only in active control mode, the planned airco setpoint is sent with one service call per changed value; with no fresh plan: base setpoint. Not enabled in this release.",
+          "boiler_control_enabled": "Off by default. When on, and only in active control mode, a boiler setpoint could be sent. Writing to the boiler is not enabled in this release; nothing is sent."
         }
       },
       "economics": {
@@ -315,7 +322,6 @@
           "ev_charger_entity": "Charger entity",
           "ev_power_min_w": "Minimum charge power",
           "ev_power_max_w": "Maximum charge power",
-          "ev_control_enabled": "Allow EV charger control",
           "ev_max_current_a": "Maximum charge current",
           "ev_soc_entity": "Battery level sensor",
           "ev_state_entity": "Charging state sensor",
@@ -331,7 +337,6 @@
           "ev_charger_entity": "The entity that controls or represents your EV charger. Optional.",
           "ev_power_min_w": "The lowest power the charger can deliver while charging, in W.",
           "ev_power_max_w": "The highest power the charger can deliver, in W.",
-          "ev_control_enabled": "Off by default. In active control mode the planned EV limit would be sent to the charger. Not enabled in this release.",
           "ev_max_current_a": "The ceiling, in A per phase, of any current sent to the charger.",
           "ev_soc_entity": "Optional. The sensor with the car's state of charge in %.",
           "ev_state_entity": "Optional. The sensor that reports whether the car is charging.",
@@ -477,15 +482,13 @@
           "airco_power_max_kw": "Airco maximum electrical power",
           "airco_heat_below_c": "Heat below outdoor temperature",
           "airco_cool_above_c": "Cool above outdoor temperature",
-          "airco_control_enabled": "Allow airco control",
           "weather_load_enabled": "Weather-driven house load (shadow)",
           "weather_entity": "Weather entity (optional)",
           "weather_fallback_entity": "Second weather entity (optional)",
           "boiler_planning_enabled": "Plan the boiler (shadow)",
           "boiler_power_max_kw": "Boiler maximum electrical power",
           "boiler_volume_l": "Boiler volume",
-          "boiler_temperature_entity": "Boiler temperature entity",
-          "boiler_control_enabled": "Allow boiler control"
+          "boiler_temperature_entity": "Boiler temperature entity"
         },
         "data_description": {
           "airco_planning_enabled": "Off by default. Adds the airco to the plan; nothing is sent to it. Needs a local outdoor temperature entity.",
@@ -494,15 +497,13 @@
           "airco_power_max_kw": "Maximum electrical power of the airco in kW (0.5 to 10, default 2.0).",
           "airco_heat_below_c": "The airco heats when the outdoor temperature is below this value (default 14 °C).",
           "airco_cool_above_c": "The airco cools above this outdoor temperature (default 18 °C). Not below the heating value; in between it is idle.",
-          "airco_control_enabled": "Off by default. In active control mode the planned airco setpoint would be sent. Not enabled in this release.",
           "weather_load_enabled": "Off by default. Uses the weather forecast and learned temperature signature as house load. Falls back to learned load.",
           "weather_entity": "Primary weather entity for the temperature forecast. Forecasts older than 3 h (hourly) or 12 h (daily) are ignored.",
           "weather_fallback_entity": "Optional second weather entity, used when the primary has no usable forecast. Else the last stored forecast is used.",
           "boiler_planning_enabled": "Off by default. Prepares the boiler input for the plan; nothing is sent to the boiler. Values below are rough estimates.",
           "boiler_power_max_kw": "Maximum electrical power of the boiler element in kW (0.5 to 10, default 2.0; a rough estimate).",
           "boiler_volume_l": "Tank volume in litres (50 to 1000, default 200; a rough estimate).",
-          "boiler_temperature_entity": "Optional local tank temperature sensor. Needed for boiler planning: without a usable reading the boiler is not planned.",
-          "boiler_control_enabled": "Off by default. In active control mode a boiler setpoint could be sent. Not enabled in this release; nothing is sent."
+          "boiler_temperature_entity": "Optional local tank temperature sensor. Needed for boiler planning: without a usable reading the boiler is not planned."
         }
       },
       "preferences": {
@@ -627,6 +628,28 @@
           "boiler_device": "The boiler's water heater device. Optional; this release sends nothing.",
           "ev_charger_device": "The Easee charger device that receives the circuit dynamic limit. Optional; without it nothing is sent."
         }
+      },
+      "control_mode": {
+        "title": "Control mode and permits",
+        "description": "One place for what Alpha EMS may do. The control mode is the master switch: Off sends nothing, Trial plans and checks without sending, Live may send commands. A permit is the consent per device; a device without its permit is never commanded. Saving this page never changes outage automatic control.\n\n{origins}",
+        "data": {
+          "control_mode": "Control mode",
+          "permit_battery": "Permit: battery",
+          "permit_ev": "Permit: EV charger",
+          "permit_boiler": "Permit: boiler",
+          "permit_airco": "Permit: airco",
+          "permit_pv_curtail": "Permit: PV curtailment",
+          "airco_devices": "Airco devices"
+        },
+        "data_description": {
+          "control_mode": "Off by default. Trial shows what would be sent; Live may send commands for the devices that have a permit.",
+          "permit_battery": "Off by default. Allows commands to the battery.",
+          "permit_ev": "Off by default. Allows commands to the EV charger.",
+          "permit_boiler": "Off by default. Allows commands to the boiler.",
+          "permit_airco": "Off by default. Allows commands to the airco devices.",
+          "permit_pv_curtail": "Off by default. Allows PV curtailment commands.",
+          "airco_devices": "The airco devices (with a climate entity) that may receive a setpoint. Optional; without any nothing is sent."
+        }
       }
     }
   },
@@ -716,6 +739,13 @@
         "learned": "learned",
         "unconfirmed": "unconfirmed",
         "user": "set by you"
+      }
+    },
+    "control_mode": {
+      "options": {
+        "off": "Off",
+        "trial": "Trial",
+        "active": "Live"
       }
     }
   },

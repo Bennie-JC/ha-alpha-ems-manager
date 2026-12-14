@@ -2766,12 +2766,52 @@ class ShadowRunner:
         live = self.non_steerable_source
         gate = getattr(live, "gate", None)
         if not isinstance(gate, FirstActionGate):
-            return None
+            # Armed but not yet evaluated (a cold start still counting its
+            # streak): show the guards as not passed. Never armed: nothing.
+            if not isinstance(live, LiveSelector) or not live.gate_pending:
+                return None
+            gate = FirstActionGate()
         return {
             **gate.as_dict(),
             "marker_honoured": bool(getattr(live, "marker_honoured", False)),
             "pending": bool(getattr(live, "gate_pending", False)),
+            "ok_streak": int(live.chain.ok_streak),
+            "recovery_cycles": RECOVERY_CYCLES,
+            "restart_source": str(live.restart_source),
+            "plan_restored": live._restored is not None,
+            "plan_age_minutes": live.restored_plan_age_minutes(dt_util.utcnow()),
+            **self._recovery_block(live.chain),
         }
+
+    @staticmethod
+    def _recovery_block(chain: Any) -> dict[str, Any]:
+        """Open recovery: start, deadline and cause counters; nulls when closed."""
+        empty: dict[str, Any] = {
+            "recovery_started_at": None,
+            "recovery_deadline": None,
+            "recovery_cause": None,
+        }
+        try:
+            started = chain.recovery_started_at
+            if started is None:
+                return empty
+            deadline = chain.recovery_deadline
+            cause = chain.cause
+            return {
+                "recovery_started_at": started.isoformat(),
+                "recovery_deadline": None if deadline is None else deadline.isoformat(),
+                "recovery_cause": (
+                    None
+                    if cause is None
+                    else {
+                        "ok_solves": int(cause.ok_solves),
+                        "reloads": int(cause.reloads),
+                        "last_failure": cause.last_failure,
+                    }
+                ),
+            }
+        except Exception:
+            return empty
 
     def _share_plan_limits(self, problem: Any) -> None:
         """Hand the limits of this run's problem to the shadow count; never raises."""
@@ -3308,10 +3348,23 @@ class LiveSelector:
         self.marker_honoured: bool = False
         #: Stored plan snapshot and its marker keys, used until a fresh solve.
         self._restored: tuple[dict[str, Any], tuple[Any, Any, Any]] | None = None
+        #: Where the start state came from: ``cold``, ``marker`` or ``plan``.
+        self.restart_source: str = "cold"
 
     def restore_plan(self, raw: Any, keys: tuple[Any, Any, Any]) -> None:
         """Keep a snapshot that passed ``plan_snapshot_valid`` for the first rounds."""
         self._restored = (dict(raw), keys)
+        self.restart_source = "plan"
+
+    def restored_plan_age_minutes(self, now: datetime) -> int | None:
+        """Whole minutes since the held restored plan was last solved; never raises."""
+        try:
+            if self._restored is None:
+                return None
+            stamp = datetime.fromisoformat(self._restored[0]["last_ok_at"])
+            return max(0, int((now - stamp).total_seconds() // 60))
+        except Exception:
+            return None
 
     def restored_outcome(
         self,
@@ -3387,6 +3440,7 @@ class LiveSelector:
             reloads=0 if started is None else reloads + 1,
         )
         self.marker_honoured = marker_valid
+        self.restart_source = "marker" if marker_valid else "cold"
         self.gate_pending = True
         self.gate = None
 

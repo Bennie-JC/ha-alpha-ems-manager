@@ -78,7 +78,12 @@ from .const import (
     MAX_CONTROL_EVENTS_REPORTED,
 )
 from .discharge_cutoff_read import read_discharge_cutoff_percent  # noqa: F401
-from .ems.execution.actuator import Capabilities, Command
+from .ems.execution.actuator import (
+    Capabilities,
+    Command,
+    WriteResult,
+    run_actuation,
+)
 from .ems.execution.permission import (
     Permission,
     PermissionSafety,
@@ -879,3 +884,84 @@ class PvCurtailActuator:
 
     def fallback(self) -> None:
         self.restore()
+
+
+def battery_permission(
+    mode: str,
+    permit_battery: bool,
+    owner: str,
+    safety: PermissionSafety,
+) -> Permission:
+    """May the battery be written now? Mode, permit, owner, safety in that order.
+
+    ``safety.reserve_floor_kwh`` is the effective floor (the raised one wins).
+    ``trial`` and ``off`` never allow a write; a foreign or manual owner never
+    does either.
+    """
+    return decide_permission(mode, permit_battery, safety, owner)
+
+
+class AlphaEssActuator:
+    """``DeviceActuator`` around the existing AlphaESS write path.
+
+    Pure of Home Assistant: ``send`` hands the planned steps to
+    :func:`async_execute` (the single service call site, which keeps both
+    refusals: the capability subset and :func:`dispatch_refusal`), and ``read``
+    returns the observed value per entity id. Nothing here widens what may be
+    written: ``charge`` and an admitted ``net_export`` discharge only.
+    """
+
+    def __init__(
+        self,
+        steps: Sequence[CommandStep],
+        send: Callable[[tuple[CommandStep, ...]], None],
+        read: Callable[[], dict[str, float] | None],
+        reset: Callable[[], None] | None = None,
+    ) -> None:
+        self._steps = tuple(steps)
+        self._send = send
+        self._read = read
+        self._reset = reset
+
+    def capabilities(self) -> Capabilities:
+        # The hard limits live in the refusal checks of async_execute.
+        return Capabilities()
+
+    def read_state(self) -> dict[str, float] | None:
+        return self._read()
+
+    def plan_commands(self, intent: Any) -> Sequence[Command]:
+        return [
+            Command(step.entity_id, float(step.value))
+            for step in self._steps
+            if step.value is not None
+        ]
+
+    def apply(self, commands: Sequence[Command]) -> None:
+        self._send(self._steps)
+
+    def verify(
+        self, commands: Sequence[Command], state: dict[str, float] | None
+    ) -> list[float]:
+        # An unreadable or incomplete read-back cannot confirm anything.
+        if state is None or any(c.target not in state for c in commands):
+            return []
+        return [state[c.target] for c in commands]
+
+    def fallback(self) -> None:
+        """Reset, only when the caller proved ownership and supplied ``reset``."""
+        if self._reset is not None:
+            self._reset()
+
+
+def actuate_battery(
+    actuator: AlphaEssActuator,
+    permission: Permission,
+    report: Callable[[WriteResult], None],
+    *,
+    clock: Callable[[float], Any],
+) -> WriteResult:
+    """Run one battery actuation and report its ``WriteResult`` to the ledger."""
+    result = run_actuation(actuator, None, permission, clock=clock)
+    report(result)
+    return result

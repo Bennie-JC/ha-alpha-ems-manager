@@ -53,6 +53,7 @@ EXPECTED_OPTIONS_MENU = (
     "supplier_advanced",
     "economics",
     "preferences",
+    "control_mode",
     "control",
     "energy",
     "advanced",
@@ -64,6 +65,16 @@ TOP_MENU_HIDDEN = frozenset(
 )
 
 EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
+    # The consent page: central mode, one permit per device, airco device list.
+    "control_mode": [
+        "control_mode",
+        "permit_battery",
+        "permit_ev",
+        "permit_boiler",
+        "permit_airco",
+        "permit_pv_curtail",
+        "airco_devices",
+    ],
     "energy": ["energy_prefill_sources"],
     # Write targets, auto-filled from discovery; the keys are the old ones.
     "control_targets": ["ev_charger_device", "boiler_device", "airco_device"],
@@ -172,6 +183,10 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "schedule_charge_stop",
         "schedule_discharge_start",
         "schedule_discharge_stop",
+        # Older per-device flags; the permits on `control_mode` replace them.
+        "airco_control_enabled",
+        "ev_control_enabled",
+        "boiler_control_enabled",
     ],
     # Phase 8. Three fields, all with defaults. The two opt-ins *are* offered,
     # unlike the execution enable, and the difference is that they change the
@@ -185,7 +200,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "ev_charger_entity",
         "ev_power_min_w",
         "ev_power_max_w",
-        "ev_control_enabled",
         "ev_max_current_a",
         "ev_soc_entity",
         "ev_state_entity",
@@ -233,14 +247,12 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "airco_heat_below_c",
         "airco_cool_above_c",
         "weather_load_enabled",
-        "airco_control_enabled",
         "boiler_planning_enabled",
         "boiler_power_max_kw",
         "boiler_volume_l",
         "boiler_temperature_entity",
         "weather_entity",
         "weather_fallback_entity",
-        "boiler_control_enabled",
     ],
     # Same keys as the wizard preferences step (shared schema helper).
     "preferences": [

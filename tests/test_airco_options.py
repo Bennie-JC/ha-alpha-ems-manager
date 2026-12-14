@@ -23,6 +23,17 @@ from custom_components.alpha_ems_manager.const import (
 )
 
 
+async def _flags(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
+    """Open the advanced control page, where the older consent flag now lives."""
+    result = await hass.config_entries.options.async_init(entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "advanced_menu"}
+    )
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "control"}
+    )
+
+
 async def _control(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
     result = await hass.config_entries.options.async_init(entry_id)
     return await hass.config_entries.options.async_configure(
@@ -47,7 +58,14 @@ async def test_defaults_are_documented_values(
     assert defaults[CONF_AIRCO_POWER_MAX_KW] == 2.0
     assert defaults[CONF_AIRCO_HEAT_BELOW_C] == 14.0
     assert defaults[CONF_AIRCO_COOL_ABOVE_C] == 18.0
-    assert defaults[CONF_AIRCO_CONTROL_ENABLED] is DEFAULT_AIRCO_CONTROL_ENABLED
+    assert CONF_AIRCO_CONTROL_ENABLED not in defaults
+    flags = await _flags(hass, setup_integration.entry_id)
+    flag_defaults = {
+        str(k): k.default()
+        for k in flags["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert flag_defaults[CONF_AIRCO_CONTROL_ENABLED] is DEFAULT_AIRCO_CONTROL_ENABLED
     assert DEFAULT_AIRCO_CONTROL_ENABLED is False
 
 
@@ -75,7 +93,9 @@ async def test_equal_thresholds_are_accepted_and_other_keys_survive(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     after = setup_integration.options
     assert after[CONF_AIRCO_COOL_ABOVE_C] == 16.0
-    assert all(after[k] == v for k, v in before.items() if k in after)
+    assert all(
+        after[k] == v for k, v in before.items() if k in after and k != "value_origin"
+    )
 
 
 async def test_emptied_entity_selector_clears_the_stored_entity(
@@ -105,7 +125,7 @@ async def test_control_options_default_off_and_survive_saving(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     before = dict(setup_integration.options)
-    result = await _control(hass, setup_integration.entry_id)
+    result = await _flags(hass, setup_integration.entry_id)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], _base()
     )
