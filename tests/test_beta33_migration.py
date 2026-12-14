@@ -29,6 +29,7 @@ from custom_components.alpha_ems_manager.const import (
     CONTROL_MODE_SHADOW,
     DOMAIN,
 )
+from tests.phase3_decision import freeze_phase3_decision
 
 pytestmark = pytest.mark.usefixtures("control_surface")
 
@@ -75,6 +76,7 @@ async def test_migrate_002_a_stored_sixty_is_inert_at_the_control_intent(
     *Mutation: restore the reader and this asserts 20 against a published 60.*
     """
     entry = await entry_with(hass, config_data, {CONF_CONTROL_HORIZON_MINUTES: 60})
+    freeze_phase3_decision(entry.runtime_data)
 
     await hass.services.async_call(
         "select",

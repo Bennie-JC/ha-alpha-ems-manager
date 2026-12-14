@@ -17,7 +17,11 @@ def freeze_phase3_decision(coordinator) -> None:
     def with_frozen_decision(stage_b, *, plan, now, stage_b_holds_the_run):
         decision = None if plan is None else plan.decision
         frozen = None
-        if decision is not None and decision.action in ("discharge", "hold"):
+        if (
+            stage_b is None
+            and decision is not None
+            and decision.action in ("discharge", "hold")
+        ):
             discharging = decision.action == "discharge"
             frozen = QuarterDecision(
                 now,
