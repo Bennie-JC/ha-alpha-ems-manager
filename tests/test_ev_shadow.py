@@ -139,3 +139,34 @@ async def test_diagnostics_publish_would_write_map(
     runner.would_write["boiler"] = {"would_write": True, "mode": "trial"}
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert payload["would_write"]["boiler"] == {"would_write": True, "mode": "trial"}
+
+
+def test_ev_off_intent_counts_as_would_write_while_a_limit_is_in_force() -> None:
+    coord = _coord(kw=0.5)  # below the minimum: the intent is off
+    coord.control_mode = "trial"
+    _run(coord)
+    assert coord.ems_shadow.would_write["ev"]["would_write"] is False
+    coord.ems_shadow.ev_write.last_written = (6.0, 6.0, 6.0)
+    _run(coord)
+    assert coord.ems_shadow.would_write["ev"]["would_write"] is True
+
+
+def test_one_cycle_solves_one_joint_plan() -> None:
+    calls = []
+
+    def solver(problem, seconds):
+        calls.append(problem)
+        return SimpleNamespace(
+            steps=problem.steps, loads={"ev": (3.0,) * problem.steps}
+        )
+
+    coord = _coordinator(solver)
+    coord.hass.states = MagicMock()
+    coord.hass.states.get.return_value = SimpleNamespace(state="on")
+    coord.hass.services = MagicMock()
+    coord.entry = SimpleNamespace(data={}, options=OPTS)
+    coord.control_mode = "trial"
+    _run(coord)
+    assert len(calls) == 1
+    assert coord.ems_shadow._ev_cycles == 1
+    coord.hass.services.async_call.assert_not_called()

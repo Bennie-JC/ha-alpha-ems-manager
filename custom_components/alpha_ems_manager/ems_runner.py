@@ -2322,7 +2322,11 @@ class ShadowRunner:
                 return
             self._ev_cycles += 1
             plan = self._ev_device_plan(now, outcome)
-            self.ev_plan = replace(plan, would_write=plan.intent.on)
+            # An off intent is a command too while a limit is still in force.
+            live = self.ev_write.last_written is not None or bool(
+                self.ev_adapter.last_on
+            )
+            self.ev_plan = replace(plan, would_write=plan.intent.on or live)
             self._note_would_write(coordinator, "ev", self.ev_plan.would_write)
             self.ev_view = self._ev_plan_view(coordinator, now)
         except Exception:
@@ -2546,7 +2550,12 @@ class ShadowRunner:
             if airco is None:
                 return
             intent = self._airco_intent_for(now, outcome, inputs)
-            self._note_would_write(coordinator, "airco", intent is not None)
+            self._note_would_write(
+                coordinator,
+                "airco",
+                intent is not None
+                and (intent.mode != "off" or bool(self._airco_marks())),
+            )
             base_c = min(
                 max(float(airco.start_temp_c), BASE_SETPOINT_MIN_C),
                 BASE_SETPOINT_MAX_C,
