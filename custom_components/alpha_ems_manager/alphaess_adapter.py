@@ -81,6 +81,7 @@ from .ems.execution.schedule_window import schedule_window_active
 from .execution import instant_of
 from .normalization import parse_numeric
 from .own_context import OwnContextRegistry
+from .write_targets import resolve_step
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -770,19 +771,21 @@ async def async_execute(
 
     sent = 0
     for step in steps:
-        data: dict[str, Any] = {"entity_id": step.entity_id}
+        # Test-only seam, after both refusal checks: identity in production.
+        domain, service, entity_id = resolve_step(
+            step.domain, step.service, step.entity_id
+        )
+        data: dict[str, Any] = {"entity_id": entity_id}
         if step.value is not None:
             data["value"] = step.value
         if step.option is not None:
             data["option"] = step.option
         if context_registry is None:
-            await hass.services.async_call(
-                step.domain, step.service, data, blocking=True
-            )
+            await hass.services.async_call(domain, service, data, blocking=True)
         else:
             await hass.services.async_call(
-                step.domain,
-                step.service,
+                domain,
+                service,
                 data,
                 blocking=True,
                 context=context_registry.new_context(),
