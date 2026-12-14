@@ -2065,6 +2065,9 @@ BLOCKED_UNCONFIRMED_TARIFFS = "blocked_unconfirmed_tariffs"
 _FALLBACK_REASON_MAP = {
     "steering_own": "steering_own",
     "lp_recovering": "recovering",
+    # Until the runner publishes its own option (later proposal), a timed-out
+    # recovery shows as recovering.
+    "recovery_timeout": "recovering",
     "lp_missing": "plan_missing",
     "lp_timeout": "solver_timeout",
     "lp_infeasible": "solver_failed",
