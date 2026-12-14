@@ -94,7 +94,7 @@ from .ems.execution.airco import (
 )
 from .ems.execution.boiler import BoilerIntent, boiler_intent
 from .ems.execution.capability import ActuatorCapability
-from .ems.execution.decision import attach_decisions
+from .ems.execution.decision import QuarterDecision, attach_decisions
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.executability import PlanLimits
 from .ems.execution.ownership import OwnershipState, decide
@@ -3703,6 +3703,8 @@ class LiveSelector:
         #: Charge rows of the last ``select`` left out of the steered target
         #: because their quarter is priced by the local forecast.
         self.skipped_modelled_quarters: int = 0
+        #: One frozen decision per quarter of the last selected plan.
+        self.quarter_decisions: tuple[QuarterDecision, ...] = ()
         #: Grid-charge targets of the last ``select`` withheld as a tiny
         #: precautionary buy with the reserve already met.
         self.precautionary_blocked_count: int = 0
@@ -3959,6 +3961,7 @@ class LiveSelector:
         self.blocked_missing = ()
         self.own_mode_active = False
         self.skipped_modelled_quarters = 0
+        self.quarter_decisions = ()
         self.precautionary_blocked_count = 0
         self.purchase_class_counts = _empty_purchase_counts()
         self.commanded_battery_kw = None
@@ -4021,9 +4024,19 @@ class LiveSelector:
             self.skipped_modelled_quarters = skipped
             self._measure_non_steerable(outcome.plan, rows, anchor)
             # One frozen decision per quarter; consumers still read the targets.
-            rows = attach_decisions(
-                rows, floor_kwh=reserve_floor_kwh, soc_kwh=measured_soc_kwh
+            first_charge = next(
+                (r for r in rows if r.action == ACTION_CHARGE and not r.not_executable),
+                None,
             )
+            rows = attach_decisions(
+                rows,
+                floor_kwh=reserve_floor_kwh,
+                soc_kwh=measured_soc_kwh,
+                plan_id=None
+                if first_charge is None
+                else _lp_plan_id(first_charge.start),
+            )
+            self.quarter_decisions = tuple(r.decision for r in rows if r.decision)
             charge_target, charge_class = lp_target_classified(
                 rows,
                 now,

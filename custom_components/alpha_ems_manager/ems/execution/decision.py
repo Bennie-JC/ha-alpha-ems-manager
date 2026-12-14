@@ -53,9 +53,11 @@ def decide_quarter(
     """Fold the LP ``row`` and the reserve floor into one decision.
 
     Above the floor (or with an unknown SoC) the decision equals the LP row.
-    Below the floor an executable charge row is a recovery charge, sized to the
-    shortfall; without one the quarter holds, with ``below_reserve`` as the
-    veto reason. ``floor_kwh`` is the already-resolved reserve floor.
+    Below the floor an executable charge row is classified like the published
+    target (``classify_purchase``): a recovery charge cut to the shortfall, or a
+    larger financial buy kept whole; without a charge row the quarter holds,
+    with ``below_reserve`` as the veto reason. ``floor_kwh`` is the
+    already-resolved reserve floor.
     """
     floor = max(0.0, _finite(floor_kwh) or 0.0)
     soc = _finite(soc_kwh)
@@ -79,19 +81,6 @@ def decide_quarter(
     if below and not charging:
         return QuarterDecision(
             row.start, ACTION_HOLD, 0.0, REASON_BELOW_RESERVE, None, floor, plan_id
-        )
-    if below:
-        shortfall = floor - soc
-        purchase_class = PurchaseClass.RESERVE_RECOVERY
-        power = min(row.battery_kwh, shortfall) / STEP_H
-        return QuarterDecision(
-            row.start,
-            ACTION_CHARGE,
-            power,
-            str(purchase_class),
-            purchase_class,
-            floor,
-            plan_id,
         )
     reason = row.not_executable or (
         str(purchase_class) if purchase_class is not None else None

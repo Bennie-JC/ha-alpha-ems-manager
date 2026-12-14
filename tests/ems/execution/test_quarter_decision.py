@@ -57,12 +57,12 @@ def test_floor_comes_from_the_reserve_rule(state):
     floor = effective_discharge_floor_percent(protection, reserve) / 100 * CAPACITY
     assert floor == pytest.approx(floor_kwh)
     # Below the floor with a recovery charge row: recovery charge, never hold.
-    below = decide_quarter(_row(kwh=0.5), floor_kwh=floor, soc_kwh=floor - 0.5)
+    below = decide_quarter(_row(kwh=0.5), floor_kwh=floor, soc_kwh=floor - 0.4)
     assert below.action == ACTION_CHARGE
     assert below.purchase_class is PurchaseClass.RESERVE_RECOVERY
     assert below.reason != REASON_BELOW_RESERVE
     assert below.floor_kwh == floor
-    assert below.power_kw == pytest.approx(2.0)
+    assert below.power_kw == pytest.approx(1.6)
     # Above the floor the decision equals the LP row.
     row = _row(kwh=1.0)
     above = decide_quarter(row, floor_kwh=floor, soc_kwh=floor + 3.0)
@@ -70,10 +70,17 @@ def test_floor_comes_from_the_reserve_rule(state):
     assert above.purchase_class is PurchaseClass.FINANCIAL
 
 
-def test_recovery_is_sized_to_the_shortfall():
-    d = decide_quarter(_row(kwh=1.0), floor_kwh=2.0, soc_kwh=1.8)
+def test_recovery_is_cut_to_the_shortfall():
+    d = decide_quarter(_row(kwh=0.3), floor_kwh=2.0, soc_kwh=1.8)
     assert d.purchase_class is PurchaseClass.RESERVE_RECOVERY
     assert d.power_kw == pytest.approx(0.2 / 0.25)
+
+
+def test_large_financial_buy_below_floor_is_kept_whole():
+    # Same rule as lp_target_classified: a target beyond shortfall + minimum buy.
+    d = decide_quarter(_row(kwh=1.0), floor_kwh=2.0, soc_kwh=1.8)
+    assert d.purchase_class is PurchaseClass.FINANCIAL
+    assert d.power_kw == pytest.approx(4.0)
 
 
 def test_below_floor_without_charge_row_holds_with_veto_reason():
@@ -109,7 +116,7 @@ def test_decision_is_immutable():
 
 
 def test_exactly_one_frozen_decision_per_quarter():
-    rows = tuple(_row(i) for i in range(4))
+    rows = tuple(_row(i, kwh=0.3) for i in range(4))
     out = attach_decisions(rows, floor_kwh=2.0, soc_kwh=1.5, plan_id="p")
     assert [r.decision.start for r in out] == [r.start for r in rows]
     assert all(r.decision.plan_id == "p" for r in out)
