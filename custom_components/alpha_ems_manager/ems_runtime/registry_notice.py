@@ -25,8 +25,16 @@ from ..ems.tariffs.registry import (
     Registry,
     RegistryState,
     direction_of,
+    load_bundled,
     load_effective,
     profile_at,
+)
+from ..ems.tariffs.registry_source import (
+    CACHE_ABSENT,
+    CACHE_INVALID_REASONS,
+    CACHE_SILENT_REASONS,
+    RegistryCache,
+    load_cached,
 )
 from ..ems.tariffs.rules import DUTCH_RULES, RuleSet, rules_from_registry
 from ..ems.tariffs.terms import (
@@ -44,6 +52,7 @@ _LAST_KEY = f"{DOMAIN}_registry_issue_state"
 INVALID_ISSUE_ID = "tariff_registry_invalid"
 _LAST_INVALID_KEY = f"{DOMAIN}_registry_invalid_issue_state"
 _INVALID_OVERRIDE_REASONS = frozenset({"override_unreadable", "override_invalid"})
+_INVALID_REASONS = _INVALID_OVERRIDE_REASONS | CACHE_INVALID_REASONS
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -60,17 +69,30 @@ def registry_state() -> RegistryState:
     return _STATE
 
 
-async def async_prime_registry(hass: HomeAssistant) -> None:
+#: Entries whose registry cache was read since the last full prime. The runner
+#: primes on every refresh; this keeps the cache read to once per entry.
+_CACHE_CHECKED: set[str] = set()
+
+
+async def async_prime_registry(
+    hass: HomeAssistant, entry_id: str | None = None
+) -> None:
     """Load the effective registry in the executor; the event loop never reads it.
 
-    An optional local override replaces the bundled file when it passes the strict
-    validation. A corrupt bundled file is logged and leaves the cache empty, so
-    ``resolve_supplier`` returns ``None`` instead of setup failing.
+    Preference order: a valid local override, a valid cached update of ``entry_id``
+    (only with a higher ``data_version``), the bundled file. An invalid cache is
+    logged, raises the invalid-registry notice and changes nothing. No network
+    call happens here. A corrupt bundled file is logged and leaves the cache
+    empty, so ``resolve_supplier`` returns ``None`` instead of setup failing.
     """
     global _BUNDLED, _STATE
     if _BUNDLED is not None:
+        # Already primed: another entry may still hold a higher cached version.
+        if entry_id is not None and entry_id not in _CACHE_CHECKED:
+            await _adopt_cache(hass, entry_id)
         return
     override = Path(hass.config.path(OVERRIDE_DIR, OVERRIDE_FILE))
+    _CACHE_CHECKED.clear()
     try:
         _BUNDLED, _STATE = await hass.async_add_executor_job(load_effective, override)
     except (ValueError, OSError) as err:
@@ -79,6 +101,56 @@ async def async_prime_registry(hass: HomeAssistant) -> None:
     else:
         if _STATE.reason is not None:
             _LOGGER.warning("Registry override ignored: %s", _STATE.reason)
+        if entry_id is not None:
+            await _adopt_cache(hass, entry_id)
+
+
+async def async_reprime_registry(hass: HomeAssistant, entry_id: str) -> None:
+    """Apply the cached update of ``entry_id`` now, without a restart.
+
+    Same loading and ``data_version`` rule as the first prime, but it runs even
+    when a registry is already in force. The registry is swapped only on success;
+    an invalid or not-newer cache leaves the one in force untouched.
+    """
+    if _BUNDLED is None:
+        await async_prime_registry(hass, entry_id)
+        return
+    await _adopt_cache(hass, entry_id)
+
+
+def _evaluate_cache(
+    record: dict[str, Any], today: date
+) -> tuple[Registry, RegistryState] | str:
+    """Executor job: re-validate a cache record against the bundled file."""
+    if not isinstance(record.get("candidate_raw"), str):
+        return CACHE_ABSENT
+    return load_cached(record, load_bundled(), today)
+
+
+async def _adopt_cache(hass: HomeAssistant, entry_id: str) -> None:
+    """Use the entry's cached catalogue when it is valid and strictly newer."""
+    global _BUNDLED, _STATE
+    _CACHE_CHECKED.add(entry_id)
+    if _BUNDLED is None or _STATE.source == "override":
+        return  # nothing loaded, or a local override outranks any cache
+    try:
+        record = await RegistryCache(hass, entry_id).async_load()
+        outcome = await hass.async_add_executor_job(
+            _evaluate_cache, record, dt_util.now().date()
+        )
+    except (ValueError, OSError) as err:
+        _LOGGER.warning("Registry cache could not be read: %s", err)
+        return
+    if isinstance(outcome, str):
+        if outcome in CACHE_SILENT_REASONS:
+            return
+        _LOGGER.warning("Cached registry update ignored: %s", outcome)
+        if _STATE.reason not in _INVALID_OVERRIDE_REASONS:
+            _STATE = RegistryState(source=_STATE.source, reason=outcome)
+        return
+    registry, state = outcome
+    if registry.data_version > _BUNDLED.data_version:
+        _BUNDLED, _STATE = registry, state
 
 
 async def async_load_registry(hass: HomeAssistant) -> Registry:
@@ -223,7 +295,7 @@ def _state_invalid(state: RegistryState) -> bool:
     """
     if state.source == "none":
         return state.reason != "not_loaded"
-    return state.reason in _INVALID_OVERRIDE_REASONS
+    return state.reason in _INVALID_REASONS
 
 
 def _profile_fields(

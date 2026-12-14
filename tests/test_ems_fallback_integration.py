@@ -481,8 +481,13 @@ def _pv_only_coordinator(sent, *, stop_lands=True):
     )
 
     coord = object.__new__(coord_mod.AlphaEmsCoordinator)
-    # Ownership is not under test here: the stop sequence is.
-    coord._ownership_now = lambda snapshot, now: OWNERSHIP_OWNED
+    # Neither a carried quarter nor a carried run: the claim record answers.
+    coord._quarter = None
+    coord._carried = None
+    coord._plan = None
+    coord._release_receipt = None
+    # The stop writes only a dispatch proven ours; ownership is not under test here.
+    coord._ownership_now = MagicMock(return_value=OWNERSHIP_OWNED)
     # The record as an older release wrote it: the intent, and no action.
     coord.store = SimpleNamespace(
         execution_record={"intent": EXECUTION_INTENT_PV_ONLY_CHARGE, "action": None}
@@ -717,7 +722,7 @@ def test_sweep_runs_after_the_registry_prime_and_before_the_first_refresh():
         if isinstance(n, ast.AsyncFunctionDef) and n.name == "async_setup_entry"
     )
     src = ast.unparse(setup)
-    prime = src.index("await async_prime_registry(hass)")
+    prime = src.index("await async_prime_registry(hass, entry.entry_id)")
     sweep = src.index("sweep_fallback_issues(hass)")
     assert prime < sweep < src.index("async_config_entry_first_refresh")
 
