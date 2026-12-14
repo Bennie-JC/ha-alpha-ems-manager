@@ -186,3 +186,31 @@ def test_baseline_power_limits() -> None:
     assert c.charge_kwh == pytest.approx(0.5)
     assert c.export_kwh == pytest.approx(1.5)
     assert c.import_kwh == 0.0 and c.discharge_kwh == 0.0
+
+
+@pytest.mark.parametrize("flex", [0.0, 0.3])
+def test_flexible_load_is_netted_in_the_baseline(flex):
+    plain = baseline_committed(_inp(load_kwh=0.5, pv_kwh=0.0, soc_min_kwh=5.0))
+    step = baseline_committed(
+        _inp(load_kwh=0.5, flex_load_kwh=flex, pv_kwh=0.0, soc_min_kwh=5.0)
+    )
+    assert step.import_kwh == pytest.approx(plain.import_kwh + flex)
+
+
+def test_flexible_load_nets_against_pv_surplus_before_charging():
+    step = baseline_committed(_inp(load_kwh=0.1, flex_load_kwh=0.3, pv_kwh=0.6))
+    assert step.charge_kwh == pytest.approx(0.2)
+    assert step.import_kwh == 0.0
+
+
+def test_flex_load_omitted_is_identical():
+    assert baseline_committed(_inp()) == baseline_committed(_inp(flex_load_kwh=0.0))
+
+
+def test_boiler_step_baseline_equals_lp_step_net_cost():
+    i = _inp(load_kwh=0.2, flex_load_kwh=0.5, soc_min_kwh=5.0)
+    out = {
+        s.sample.source: s.sample
+        for s in committed_steps(i, dp=None, lp=_sum(imp=0.7, soc=5.0), sequence=1)
+    }
+    assert out["baseline"].net_eur == pytest.approx(out["lp"].net_eur)
