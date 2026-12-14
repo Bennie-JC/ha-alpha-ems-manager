@@ -511,13 +511,13 @@ De leveranciers- en prijsinstellingen staan op vijf optiestappen. Ze scheiden wa
 bevestigt** (je contractgegevens) van wat **automatisch** gaat (wettelijke waarden) en van de
 technische instellingen, die nu onder **Geavanceerd** staan.
 
-| Stap-id | Menu-item | Paginatitel | Velden |
-|---|---|---|---|
-| `supplier` | Leverancier en tarief | Leverancier en prijzen | `supplier_id`, `contract_id` |
-| `supplier_terms` | (vanaf de pagina Leverancier) | Bevestig je leveranciersvoorwaarden | `confirm_profile`, `confirmed_conditions`, `confirm_*` en `override_*` per component |
-| `supplier_advanced` | Leverancier: wettelijke waarden | Wettelijke waarden - alleen overschrijven | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update` |
-| `economics` | Leverancier: handel en economie | Handel en accu-economie | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date` |
-| `advanced` | Geavanceerd: geleerd en overrides | Geavanceerd: geleerde waarden | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, plus de bron- en overschrijfvelden van de besturing en sensoren |
+| Stap-id | Paginatitel | Velden |
+|---|---|---|
+| `supplier` | Leverancier en prijzen (menu-item: Leverancier en tarief) | `supplier_id`, `contract_id` |
+| `supplier_terms` | Bevestig je leveranciersvoorwaarden | `confirm_profile`, `confirmed_conditions`, `confirm_*` en `override_*` per component |
+| `supplier_advanced` | Wettelijke waarden - alleen overschrijven (menu-item: Leverancier: wettelijke waarden) | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update` |
+| `economics` | Handel en accu-economie (menu-item: Leverancier: handel en economie) | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date` |
+| `advanced` | Geavanceerd: geleerde waarden (menu-item: Geavanceerd: geleerd en overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, plus de bron- en overschrijfvelden van de besturing en sensoren |
 
 **Jij bevestigt** je contractgegevens op `supplier` en `supplier_terms`. **Automatisch** zijn de
 wettelijke waarden (energiebelasting, teruggave exportbelasting, ondergrens teruglevering,

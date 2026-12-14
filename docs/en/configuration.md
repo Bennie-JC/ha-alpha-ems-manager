@@ -500,13 +500,13 @@ The supplier and price settings are spread over five option steps. They separate
 confirm** (your contract data) from what is **automatic** (statutory values) and from the
 technical settings, which now live on **Advanced**.
 
-| Step id | Menu entry | Page title | Fields |
-|---|---|---|---|
-| `supplier` | Supplier and tariff | Supplier and prices | `supplier_id`, `contract_id` |
-| `supplier_terms` | (opened from the Supplier page) | Confirm your supplier terms | `confirm_profile`, `confirmed_conditions`, `confirm_*` and `override_*` per component |
-| `supplier_advanced` | Supplier: statutory values | Statutory values - override only | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update` |
-| `economics` | Supplier: trading and economics | Trading and battery economics | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date` |
-| `advanced` | Advanced: learned and overrides | Advanced: learned values | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, plus the source and override fields of the control and sensor settings |
+| Step id | Page title | Fields |
+|---|---|---|
+| `supplier` | Supplier and prices (menu entry: Supplier and tariff) | `supplier_id`, `contract_id` |
+| `supplier_terms` | Confirm your supplier terms | `confirm_profile`, `confirmed_conditions`, `confirm_*` and `override_*` per component |
+| `supplier_advanced` | Statutory values - override only (menu entry: Supplier: statutory values) | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update` |
+| `economics` | Trading and battery economics (menu entry: Supplier: trading and economics) | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date` |
+| `advanced` | Advanced: learned values (menu entry: Advanced: learned and overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, plus the source and override fields of the control and sensor settings |
 
 **You confirm** your contract data on `supplier` and `supplier_terms`. **Automatic** are the
 statutory values (energy tax, export tax refund, export floor, feed-in fee, tax reduction): they
