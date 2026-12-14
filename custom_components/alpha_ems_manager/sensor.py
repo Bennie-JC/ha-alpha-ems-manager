@@ -1619,7 +1619,7 @@ def _price_rows(
     """Return the priced quarters from the current one on, in start order (#551)."""
     now = dt_util.utcnow().astimezone(UTC)
     floor = now - (now - _EPOCH) % _PRICE_STEP
-    return [r for r in coordinator.priced_quarters() if r[0] >= floor]
+    return [r for r in coordinator.display_price_rows() if r[0] >= floor]
 
 
 def _round_price(value: float | None) -> float | None:
@@ -1721,6 +1721,9 @@ def _with_reason(
         reason = unavailable_reason(coordinator, key)
     _write_reason(attrs, reason)
     open_kinds = unconfirmed_components(coordinator)
+    unconfirmed = coordinator.price_rows_unconfirmed()
+    attrs["unconfirmed"] = unconfirmed
+    attrs["price_basis"] = "market" if unconfirmed else "all_in"
     attrs["uncertain"] = bool(open_kinds)
     attrs["uncertain_components"] = list(open_kinds)
     return attrs
