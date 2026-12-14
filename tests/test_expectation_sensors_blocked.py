@@ -132,6 +132,26 @@ def _coordinator(
     return coord
 
 
+def add_forecasts(coord, *, pv=(0.5, 0.25, 0.25), has_pv=True) -> None:
+    """Give the fake the load and PV forecasts a no-solve day is built from."""
+    coord.data = {
+        "elapsed_intervals": 0,
+        "pv_today": SimpleNamespace(available=True, intervals=pv) if pv else None,
+        "pv_tomorrow": SimpleNamespace(available=True, intervals=pv) if pv else None,
+    }
+    coord.today_forecast = SimpleNamespace(forecast_remaining_kwh=3.0)
+    coord.tomorrow_forecast = SimpleNamespace(available=True, total_kwh=4.0)
+    coord.config = SimpleNamespace(has_pv=has_pv)
+
+
+EXPECTATION_KEYS = (
+    "expected_base_load",
+    "expected_pv",
+    "expected_net_import",
+    "expected_net_export",
+)
+
+
 def _value(coord, key: str):
     return ALL_SENSORS[key].value_fn(coord)
 
@@ -307,3 +327,53 @@ def test_base_load_sensors_are_unknown_without_a_published_forecast() -> None:
     assert _value(coord, "expected_base_load_today") is None
     assert _value(coord, "expected_base_load_tomorrow") is None
     assert ALL_SENSORS["expected_base_load_today"].attributes_fn(coord) == {}
+
+
+def test_no_solve_expectation_comes_from_the_forecasts() -> None:
+    for kwargs in ({"solve_status": "timeout"}, {"view": None}):
+        coord = _coordinator(**kwargs)
+        add_forecasts(coord)
+        assert _value(coord, "expected_base_load") == pytest.approx(3.0)
+        assert _value(coord, "expected_pv") == pytest.approx(1.0)
+        assert _value(coord, "expected_net_import") == pytest.approx(2.0)
+        assert _value(coord, "expected_net_export") == pytest.approx(0.0)
+        assert _attrs(coord, "expected_base_load")["tomorrow_kwh"] == pytest.approx(4.0)
+        assert _value(coord, "expected_energy_cost") is None
+
+
+def test_no_solve_without_pv_gives_net_import_not_unknown() -> None:
+    coord = _coordinator(view=None)
+    add_forecasts(coord, pv=None, has_pv=False)
+    assert _value(coord, "expected_pv") == 0.0
+    assert _value(coord, "expected_net_import") == pytest.approx(3.0)
+    assert _value(coord, "expected_net_export") == 0.0
+
+
+def test_no_solve_export_when_pv_exceeds_load() -> None:
+    coord = _coordinator(view=None)
+    add_forecasts(coord, pv=(2.0, 2.0))
+    assert _value(coord, "expected_net_import") == 0.0
+    assert _value(coord, "expected_net_export") == pytest.approx(1.0)
+
+
+def test_no_solve_pv_counts_only_the_remaining_intervals() -> None:
+    coord = _coordinator(view=None)
+    add_forecasts(coord)
+    coord.data["elapsed_intervals"] = 1
+    assert _value(coord, "expected_pv") == pytest.approx(0.5)
+
+
+def test_no_solve_without_load_forecast_stays_unknown() -> None:
+    coord = _coordinator(view=None)
+    add_forecasts(coord)
+    coord.today_forecast = None
+    for key in EXPECTATION_KEYS:
+        assert _value(coord, key) is None, key
+
+
+def test_solved_plan_values_ignore_the_forecasts() -> None:
+    plain = _coordinator()
+    forecast = _coordinator()
+    add_forecasts(forecast)
+    for key in EXPECTATION_KEYS:
+        assert _value(forecast, key) == _value(plain, key), key
