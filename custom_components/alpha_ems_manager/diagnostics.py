@@ -65,6 +65,7 @@ from .ems.emergency_reserve.runtime import (
 )
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_demand_resolve import resolve_device_demand
+from .ems.forecast.efficiency_resolve import rejected_learned
 from .ems.forecast.state import LearnedState
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.reconcile_summary import reconciliation_as_dict
@@ -73,7 +74,6 @@ from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import config_rule_statuses, options_from_config
 from .ems.tariffs.rule_status import OVERRIDE
 from .ems.tariffs.rules import CONFIRMED
-from .ems.forecast.efficiency_resolve import rejected_learned
 from .ems_bridge import entry_options, resolve_coordinator_efficiency
 from .ems_price_service import RefreshStatus
 from .ems_runner import airco_planning_state, boiler_planning_state
