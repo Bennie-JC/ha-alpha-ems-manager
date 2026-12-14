@@ -119,6 +119,7 @@ from .const import (
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
+    CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_POWER_ALT_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
@@ -323,11 +324,11 @@ from .ems.tariffs import parse_tax_table
 from .ems.tariffs.from_options import options_from_mapping
 from .ems.tariffs.registry import Profile, Registry, profile_at
 from .ems.tariffs.rule_status import OVERRIDE, tariff_rule_statuses
-from .ems.tariffs.rules import CONFIRMED, DUTCH_RULES
+from .ems.tariffs.rules import CONFIRMED
 from .ems.tariffs.terms import ProfileConfirmation, UserTerms, unconfirmed_kinds
 from .ems_runtime.outage_failsafe import async_clear_failsafe
 from .ems_runtime.outage_shadow import shadow_export_present
-from .ems_runtime.registry_notice import async_load_registry
+from .ems_runtime.registry_notice import async_load_registry, effective_rules
 from .ems_store import OutageApprovalStore
 from .energy_adapter import async_read_energy_prefs
 from .setup_profile import (
@@ -1476,7 +1477,7 @@ def _tariff_rules_placeholders(
         }
     reduction = str(options.get(CONF_TAX_REDUCTION_EUR_YEAR) or "").strip()
     statuses = tariff_rule_statuses(
-        DUTCH_RULES,
+        effective_rules(),
         today,
         energy_tax_override=parsed.energy_tax_override,
         tax_reduction_override=bool(reduction),
@@ -2508,6 +2509,7 @@ _GRID_SOURCE_KEYS: tuple[str, ...] = (
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
+    CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_FRANK_ENTRY_ID,
 )
@@ -2537,6 +2539,53 @@ OPTIONS_CATEGORIES: tuple[tuple[str, str | None, tuple[str, ...]], ...] = (
     ("preferences", None, ("preferences",)),
     ("advanced", None, ("control", "energy", "advanced")),
 )
+
+
+_ALWAYS_SOURCE_PAGES = frozenset({"grid", "solar", "battery"})
+#: Stored keys that show a category is in use, for the ones the profile may miss.
+_STORED_EV_KEYS: tuple[str, ...] = (
+    CONF_EV_POWER_ENTITY,
+    CONF_EV_CHARGER_ENTITY,
+    CONF_EV_SOC_ENTITY,
+    CONF_EV_STATE_ENTITY,
+)
+_STORED_HEATING_KEYS: tuple[str, ...] = (
+    CONF_AIRCO_DEVICE,
+    CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
+    CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
+    CONF_BOILER_DEVICE,
+    CONF_BOILER_TEMPERATURE_ENTITY,
+)
+_STORED_OUTAGE_KEYS: tuple[str, ...] = (
+    CONF_EMERGENCY_BACKUP_MAX_KW,
+    CONF_EMERGENCY_CRITICAL_LOAD_KW,
+    CONF_EMERGENCY_POSTCODE,
+    CONF_EMERGENCY_CALENDAR_ENTITY,
+)
+
+
+def _stored_categories(entry: Any) -> set[str]:
+    """Return the categories whose sources are already stored in the entry."""
+
+    def is_set(key: str) -> bool:
+        value = entry.options.get(key, entry.data.get(key))
+        return value not in (None, "", [], (), False)
+
+    found: set[str] = set()
+    if any(is_set(k) for k in _GRID_SOURCE_KEYS):
+        found.add("grid")
+    if any(is_set(k) for k in _SOLAR_SOURCE_KEYS):
+        found.add("solar")
+    if any(is_set(k) for k in _BATTERY_SOURCE_KEYS):
+        found.add("battery")
+    for category, keys in (
+        ("ev", _STORED_EV_KEYS),
+        ("heating", _STORED_HEATING_KEYS),
+        ("outage", _STORED_OUTAGE_KEYS),
+    ):
+        if any(is_set(k) for k in keys):
+            found.add(category)
+    return found
 
 
 def options_menu_steps(profile_categories: Iterable[str]) -> list[str]:
@@ -2569,12 +2618,21 @@ class AlphaEmsOptionsFlow(OptionsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Offer the categories that exist in the installation profile."""
+        """Offer the profile's and stored categories; the source pages always.
+
+        Grid, solar and battery select the sources, so a failed or narrow
+        discovery must never hide them.
+        """
+        try:
+            discovered = _categories_of(get_profile(self.hass), set())
+        except Exception:  # discovery must not block the menu
+            _LOGGER.debug("Discovery failed; offering the source pages anyway")
+            discovered = set()
+        categories = (
+            discovered | _stored_categories(self.config_entry) | _ALWAYS_SOURCE_PAGES
+        )
         return self.async_show_menu(
-            step_id="init",
-            menu_options=options_menu_steps(
-                _categories_of(get_profile(self.hass), set())
-            ),
+            step_id="init", menu_options=options_menu_steps(categories)
         )
 
     async def async_step_control(
@@ -3404,6 +3462,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 # state is recorded as an explicit None that shadows it.
                 for optional in (
                     CONF_DAILY_HOUSE_LOAD_ENTITY,
+                    CONF_GRID_IMPORT_ENERGY_ENTITY,
                     CONF_GRID_EXPORT_ENERGY_ENTITY,
                     CONF_PV_POWER_ENTITY,
                     CONF_SOLCAST_ENTRY_ID,
@@ -3494,6 +3553,12 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     CONF_GRID_POWER_SIGN,
                     default=current(CONF_GRID_POWER_SIGN, DEFAULT_GRID_POWER_SIGN),
                 ): _sign_selector(GRID_SIGN_OPTIONS, "grid_power_sign"),
+                vol.Optional(
+                    CONF_GRID_IMPORT_ENERGY_ENTITY,
+                    description={
+                        "suggested_value": current(CONF_GRID_IMPORT_ENERGY_ENTITY)
+                    },
+                ): _ENERGY_SELECTOR,
                 vol.Optional(
                     CONF_GRID_EXPORT_ENERGY_ENTITY,
                     description={
