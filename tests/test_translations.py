@@ -105,6 +105,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "daily_house_load_entity",
         "grid_power_entity",
         "grid_power_sign",
+        "grid_import_energy_entity",
         "grid_export_energy_entity",
         "frank_entry_id",
     ],
