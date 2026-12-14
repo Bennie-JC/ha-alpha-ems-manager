@@ -102,6 +102,12 @@ class ConfirmSupplierTermsRepairFlow(RepairsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
+        """Open the form; the start data is not a submitted form."""
+        return await self.async_step_confirm()
+
+    async def async_step_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
         entry = (
             self.hass.config_entries.async_get_entry(self._entry_id)
             if self._entry_id
@@ -143,7 +149,7 @@ class ConfirmSupplierTermsRepairFlow(RepairsFlow):
             )
             return self.async_create_entry(data={})
         return self.async_show_form(
-            step_id="init",
+            step_id="confirm",
             data_schema=vol.Schema({vol.Required("confirm_profile"): bool}),
             description_placeholders={
                 **dict.fromkeys(NOTICE_PLACEHOLDER_KEYS, "-"),
@@ -165,6 +171,12 @@ class DeviceFunctionRepairFlow(RepairsFlow):
         self._data = data
 
     async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Open the form; the start data is not a submitted form."""
+        return await self.async_step_confirm()
+
+    async def async_step_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         entry_id = self._data.get("entry_id")
@@ -194,7 +206,7 @@ class DeviceFunctionRepairFlow(RepairsFlow):
             )
             return self.async_create_entry(data={})
         return self.async_show_form(
-            step_id="init",
+            step_id="confirm",
             data_schema=vol.Schema(
                 {
                     vol.Required("role", default=suggested): selector.SelectSelector(
