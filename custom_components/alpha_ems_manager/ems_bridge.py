@@ -61,6 +61,7 @@ from .ems.optimizer.terminal import (
 )
 from .ems.planner.loop import PlannerInputs
 from .ems.tariffs.model import TariffRules, quarter_prices
+from .ems.tariffs.year_totals import YearTotals
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -188,6 +189,8 @@ class BridgeSnapshot:
     # when no quarter is netted; the weekly ledger caps netted exports with them.
     netting_quarters: tuple[bool, ...] = ()
     feed_in_prices: tuple[float | None, ...] = ()
+    # Year-to-date grid totals (recorder statistics, ledger fallback), or None.
+    year_totals: YearTotals | None = None
     # Legacy settings the LP honours: grid-charge switch, per-run minimum gain
     # (EUR), grid-charge margin (EUR/kWh) and the wear option (EUR per AC kWh
     # charged plus discharged). Neutral defaults change no existing construction.
