@@ -19,6 +19,8 @@ class RecoveryContext:
     floor_kwh: float
     shortfall_kwh: float
     soc_start_kwh: float
+    #: Recovery mode of the plan (``normal``, ``elevated_risk``, ``outage_imminent``).
+    mode: str | None = None
 
 
 @dataclass(frozen=True)

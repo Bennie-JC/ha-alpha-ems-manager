@@ -61,6 +61,10 @@ ALL_ENTITY_IDS = (
     # rows. Listed here rather than counted, so a *missing* one fails as loudly
     # as an extra one -- a length check alone passes on a swap.
     "sensor.alpha_ems_battery_return",
+    "sensor.alpha_ems_net_return_after_wear",
+    "sensor.alpha_ems_payback_total",
+    "sensor.alpha_ems_savings_versus_no_battery",
+    "sensor.alpha_ems_savings_versus_self_consumption",
     # The ten insight sensors (EMS next generation).
     "sensor.alpha_ems_next_action",
     "sensor.alpha_ems_decision_reason",
@@ -94,6 +98,16 @@ EMERGENCY_RESERVE_ENTITY_IDS = (
     "sensor.alpha_ems_emergency_reserve",
     "sensor.alpha_ems_emergency_reserve_energy",
     "sensor.alpha_ems_emergency_reserve_reason",
+)
+
+#: Entity ids of the sample devices in the exported dashboard's devices view.
+#: They belong to other integrations (the real view takes them from the discovery
+#: snapshot), so they are not part of ``ALL_ENTITY_IDS``.
+EXPORT_SAMPLE_DEVICE_ENTITY_IDS = (
+    "sensor.washing_machine_power",
+    "sensor.washing_machine_energy",
+    "sensor.tumble_dryer_power",
+    "sensor.water_heater_power",
 )
 
 #: Registered only when outage detection is configured, so they are not part of

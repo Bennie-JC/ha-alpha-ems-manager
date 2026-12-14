@@ -131,3 +131,115 @@ async def test_runner_context_is_none_without_shortfall(kw):
 
     problem, _ = await _status(**kw)
     assert _recovery_context(problem) is None
+
+
+# -- steering status when the recovery expires (#1785) --------------------------
+
+
+def _steering_coordinator(reason, *, own_mode_active=True, tariffs=None):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        control_mode="active",
+        entry=SimpleNamespace(data={}, options={}),
+        ems_live=SimpleNamespace(
+            own_mode_active=own_mode_active, reason=reason, blocked_reason=tariffs
+        ),
+        lp_plan_view=lambda: None,
+    )
+
+
+def _codes(coordinator, component):
+    from custom_components.alpha_ems_manager import steering_status as ss
+
+    return [b.code for b in ss.blockers_for(coordinator) if b.component == component]
+
+
+COMPONENTS = ("battery", "ev", "boiler", "airco")
+
+
+@pytest.mark.parametrize("component", COMPONENTS)
+def test_recovery_timeout_shows_timed_out_not_recovering(component):
+    codes = _codes(_steering_coordinator("recovery_timeout"), component)
+    assert f"{component}.recovery_timed_out" in codes
+    assert f"{component}.recovering" not in codes
+    assert f"{component}.not_planned" not in codes
+
+
+@pytest.mark.parametrize("component", COMPONENTS)
+def test_lp_recovering_is_unchanged(component):
+    codes = _codes(_steering_coordinator("lp_recovering"), component)
+    assert f"{component}.recovering" in codes
+    assert f"{component}.recovery_timed_out" not in codes
+
+
+@pytest.mark.parametrize("component", COMPONENTS)
+def test_gate_pending_still_shows_recovering(component):
+    codes = _codes(_steering_coordinator("lp_gate_pending"), component)
+    assert f"{component}.recovering" in codes
+    assert f"{component}.recovery_timed_out" not in codes
+    assert f"{component}.not_planned" not in codes
+
+
+@pytest.mark.parametrize("component", COMPONENTS)
+def test_outside_own_mode_neither_recovery_blocker_shows(component):
+    coordinator = _steering_coordinator("recovery_timeout", own_mode_active=False)
+    codes = _codes(coordinator, component)
+    assert f"{component}.recovery_timed_out" not in codes
+    assert f"{component}.recovering" not in codes
+
+
+def test_the_state_is_the_timed_out_status_of_the_battery():
+    from custom_components.alpha_ems_manager import steering_status as ss
+
+    report = ss.status_report(_steering_coordinator("recovery_timeout"))
+    assert report["state"] == "battery.recovery_timed_out"
+
+
+def test_tariff_unconfirmed_keeps_its_precedence_for_the_battery():
+    from custom_components.alpha_ems_manager.ems_runner import (
+        BLOCKED_UNCONFIRMED_TARIFFS,
+    )
+
+    coordinator = _steering_coordinator(
+        "recovery_timeout", tariffs=BLOCKED_UNCONFIRMED_TARIFFS
+    )
+    codes = _codes(coordinator, "battery")
+    assert "battery.tariffs_unconfirmed" in codes
+    assert "battery.recovery_timed_out" not in codes
+    assert "battery.recovering" not in codes
+
+
+@pytest.mark.parametrize("language", ["en", "nl"])
+def test_every_timed_out_key_has_a_text_in_both_languages(language):
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2] / "custom_components"
+    data = json.loads(
+        (root / "alpha_ems_manager" / "translations" / f"{language}.json").read_text(
+            "utf-8"
+        )
+    )
+    for component in (*COMPONENTS, "pv"):
+        for kind in ("blocker", "step"):
+            key = f"steering_status_{kind}_{component}_recovery_timed_out"
+            assert data["exceptions"][key]["message"].strip()
+        state = data["entity"]["sensor"]["steering_status"]["state"]
+        assert state[f"{component}_recovery_timed_out"].strip()
+
+
+def test_the_timed_out_texts_differ_from_the_recovering_texts():
+    import json
+    from pathlib import Path
+
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "custom_components/alpha_ems_manager/translations/en.json"
+    )
+    ex = json.loads(path.read_text("utf-8"))["exceptions"]
+    for component in COMPONENTS:
+        timed = ex[f"steering_status_blocker_{component}_recovery_timed_out"]
+        recovering = ex[f"steering_status_blocker_{component}_recovering"]
+        assert timed != recovering
+        assert "timed out" in timed["message"]

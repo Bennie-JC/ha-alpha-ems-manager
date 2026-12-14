@@ -16,7 +16,6 @@ service call site.
 
 Nothing is sent unless ALL of these hold:
 
-* the release constant ``EV_CONTROL_EXECUTION_AVAILABLE`` is true (shipped false);
 * the option ``ev_control_enabled`` is true (default false);
 * the control mode is ``active``;
 * the battery owner is ``automatic`` (an unknown owner state does not block).
@@ -52,7 +51,6 @@ from .const import (
     CONTROL_MODE_SHADOW,
     DEFAULT_EV_MAX_CURRENT_A,
     DEFAULT_EV_POWER_MAX_W,
-    EV_CONTROL_EXECUTION_AVAILABLE,
 )
 from .ems.ev.capabilities import (
     ChargerCapabilities,
@@ -450,9 +448,7 @@ async def async_write_ev(
     min_off_s: float = DEFAULT_MIN_OFF_S,
 ) -> EvWriteResult:
     """Send ``intent`` to the configured charger entities when every gate allows."""
-    permit = EV_CONTROL_EXECUTION_AVAILABLE and bool(
-        options.get(CONF_EV_CONTROL_ENABLED, False)
-    )
+    permit = bool(options.get(CONF_EV_CONTROL_ENABLED, False))
     denied = ev_permission(control_mode, permit, owner_state)
     if not denied.allowed:
         return _result(state, EvWriteResult(SKIPPED, denied.blocker_code))

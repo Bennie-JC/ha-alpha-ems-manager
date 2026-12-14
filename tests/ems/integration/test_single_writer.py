@@ -86,16 +86,6 @@ def service_recorder() -> ServiceCallRecorder:
     return recorder
 
 
-@pytest.fixture
-def released(monkeypatch):
-    monkeypatch.setattr(
-        "custom_components.alpha_ems_manager.const.BOILER_CONTROL_EXECUTION_AVAILABLE",
-        True,
-    )
-    monkeypatch.setattr(airco_write.const, "AIRCO_CONTROL_EXECUTION_AVAILABLE", True)
-    monkeypatch.setattr(easee_write, "EV_CONTROL_EXECUTION_AVAILABLE", True)
-
-
 def _cycle(hass, now=NOW, *, ev_read=(6.0, 6.0, 6.0), ev_state=None):
     """One cycle: every device writer once, plus the battery steps."""
     ev_state = ev_state if ev_state is not None else easee_write.EvWriteState()
@@ -144,7 +134,7 @@ def _cycle(hass, now=NOW, *, ev_read=(6.0, 6.0, 6.0), ev_state=None):
     return asyncio.run(run())
 
 
-def test_each_target_is_written_by_one_writer_per_cycle(released, service_recorder):
+def test_each_target_is_written_by_one_writer_per_cycle(service_recorder):
     results = _cycle(service_recorder.hass)
     assert {r.status for k, r in results.items()} == {"written"}
     targets = service_recorder.targets()
@@ -154,7 +144,7 @@ def test_each_target_is_written_by_one_writer_per_cycle(released, service_record
     assert len(set(targets)) == len(targets)
 
 
-def test_second_cycle_writes_nothing_twice(released, service_recorder):
+def test_second_cycle_writes_nothing_twice(service_recorder):
     """The same state object does not rewrite an unchanged value."""
     hass = service_recorder.hass
     boiler_state = boiler_write.BoilerWriteState()
@@ -196,7 +186,7 @@ def test_user_change_yields_then_ems_writes_after_the_window():
     assert state.yield_until is None
 
 
-def test_boiler_and_airco_make_no_call_while_yielding(released, service_recorder):
+def test_boiler_and_airco_make_no_call_while_yielding(service_recorder):
     hass = service_recorder.hass
 
     async def run():
@@ -228,9 +218,7 @@ def test_boiler_and_airco_make_no_call_while_yielding(released, service_recorder
     assert service_recorder.calls == []
 
 
-def test_ev_yields_to_an_external_change_until_the_window_passes(
-    released, service_recorder
-):
+def test_ev_yields_to_an_external_change_until_the_window_passes(service_recorder):
     hass = service_recorder.hass
     state = easee_write.EvWriteState()
     first = _cycle(hass, ev_state=state)
@@ -357,7 +345,7 @@ def _runner_cycle(service_recorder, mode):
 
 
 def test_trial_publishes_would_write_for_boiler_and_airco_without_calls(
-    released, service_recorder
+    service_recorder,
 ):
     runner = _runner_cycle(service_recorder, "trial")
     assert runner.would_write == {
@@ -367,12 +355,12 @@ def test_trial_publishes_would_write_for_boiler_and_airco_without_calls(
     assert service_recorder.calls == []
 
 
-def test_off_mode_makes_no_call_either(released, service_recorder):
+def test_off_mode_makes_no_call_either(service_recorder):
     _runner_cycle(service_recorder, "off")
     assert service_recorder.calls == []
 
 
-def test_active_with_permit_dispatches_boiler_and_airco(released, service_recorder):
+def test_active_with_permit_dispatches_boiler_and_airco(service_recorder):
     runner = _runner_cycle(service_recorder, "active")
     assert runner.would_write["boiler"]["mode"] == "active"
     assert {d for d, _s, _t in service_recorder.calls} == {"water_heater", "climate"}
@@ -381,7 +369,7 @@ def test_active_with_permit_dispatches_boiler_and_airco(released, service_record
     assert runner.boiler_write.last_written_c is not None
 
 
-def test_active_without_permit_makes_no_call(released, service_recorder):
+def test_active_without_permit_makes_no_call(service_recorder):
     from custom_components.alpha_ems_manager import ems_runner
 
     runner = ems_runner.ShadowRunner()

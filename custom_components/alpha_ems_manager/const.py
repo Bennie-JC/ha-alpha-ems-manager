@@ -739,9 +739,6 @@ CONF_EV_REQUIRED_ENERGY_KWH: Final = "ev_required_energy_kwh"
 CONF_EV_POWER_MIN_W: Final = "ev_power_min_w"
 CONF_EV_POWER_MAX_W: Final = "ev_power_max_w"
 DEFAULT_EV_PLANNING_ENABLED: Final = False
-#: Release gate of the EV charger write path (``easee_write.py``). Shipped False:
-#: no charger command can be sent until a release flips it on purpose.
-EV_CONTROL_EXECUTION_AVAILABLE: Final = False
 #: ``time_to_live`` (minutes, the service accepts 0-1080) sent with every EV
 #: charger limit write: a few write intervals long, so a live integration keeps
 #: renewing the limit (at half this age) and a stopped one lets it expire on the
@@ -822,9 +819,6 @@ DEFAULT_EXPORT_TAX_REFUND_EUR_KWH: Final = 0.0
 #: form; nothing reads it.
 CONF_BOILER_FORECAST_ENABLED: Final = "boiler_forecast_enabled"
 DEFAULT_BOILER_FORECAST_ENABLED: Final = False
-#: Release gate of the boiler write path (``boiler_write.py``). Shipped False: no
-#: boiler command can be sent until a release flips it on purpose.
-BOILER_CONTROL_EXECUTION_AVAILABLE: Final = False
 CONF_BOILER_CONTROL_ENABLED: Final = "boiler_control_enabled"
 CONF_BOILER_DEVICE: Final = "boiler_device"
 DEFAULT_BOILER_CONTROL_ENABLED: Final = False
@@ -1180,9 +1174,6 @@ CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY: Final = "airco_indoor_temperature_entity"
 CONF_AIRCO_POWER_MAX_KW: Final = "airco_power_max_kw"
 CONF_AIRCO_HEAT_BELOW_C: Final = "airco_heat_below_c"
 CONF_AIRCO_COOL_ABOVE_C: Final = "airco_cool_above_c"
-#: Release gate of the airco write path (`airco_write.py`). Shipped False: no
-#: airco command can be sent until a release flips it on purpose.
-AIRCO_CONTROL_EXECUTION_AVAILABLE: Final = False
 CONF_AIRCO_CONTROL_ENABLED: Final = "airco_control_enabled"
 CONF_AIRCO_DEVICE: Final = "airco_device"
 CONF_AIRCO_DEVICES: Final = "airco_devices"
@@ -1357,11 +1348,6 @@ DEFAULT_DRY_RUN: Final = False
 # existing dashboard exactly as it is.
 CONF_AUTO_DASHBOARD: Final = "auto_dashboard"
 DEFAULT_AUTO_DASHBOARD: Final = True
-
-#: Release flag for the extended AlphaESS dispatch features (mode 1, PV switch,
-#: curtail). Shipped false: the gate in ``alphaess_adapter`` stays closed until a
-#: release flips this after a model and firmware was verified on real hardware.
-ALPHAESS_EXTENDED_DISPATCH_AVAILABLE: Final = False
 
 #: Allowlist for the extended dispatch gate: comma-separated ``model|firmware``
 #: entries, matched exactly (case-insensitive). Empty allows nothing.
@@ -2672,6 +2658,12 @@ CONF_OTHER_ONE_TIME_CREDIT_EUR: Final = "other_one_time_credit_eur"
 #: different kinds of fact, and a date that survived a numeric selector would be a
 #: number nobody could read back.
 CONF_BATTERY_INVESTMENT_DATE: Final = "battery_investment_date"
+#: Optional invested amounts of the other devices, next to the battery amount
+#: above (which is reused as the battery figure). No default constants: an absent
+#: key means "unknown", never zero, and the same bound as the battery applies.
+CONF_BOILER_INVESTMENT_EUR: Final = "boiler_investment_eur"
+CONF_PV_INVESTMENT_EUR: Final = "pv_investment_eur"
+CONF_HEAT_PUMP_INVESTMENT_EUR: Final = "heat_pump_investment_eur"
 
 MAX_BATTERY_INVESTMENT_EUR: Final = 1_000_000.0
 
@@ -2929,6 +2921,16 @@ SENSOR_ECONOMIC_VALUE: Final = "economic_value"
 #:
 #: No ``state_class``, for the reason the other signed and derived figures omit one.
 SENSOR_BATTERY_ROI: Final = "battery_roi"
+#: Realised savings (sealed days of the measured ledger, never an LP plan).
+#: Net return after wear and payback (years), per device and in total.
+SENSOR_NET_RETURN_AFTER_WEAR: Final = "net_return_after_wear"
+SENSOR_PAYBACK_TOTAL: Final = "payback_total"
+SENSOR_PAYBACK_BATTERY: Final = "payback_battery"
+SENSOR_PAYBACK_BOILER: Final = "payback_boiler"
+SENSOR_PAYBACK_PV: Final = "payback_pv"
+SENSOR_PAYBACK_HEAT_PUMP: Final = "payback_heat_pump"
+SENSOR_SAVINGS_VS_NO_BATTERY: Final = "savings_vs_no_battery"
+SENSOR_SAVINGS_VS_SELF_CONSUMPTION: Final = "savings_vs_self_consumption"
 
 #: Insight sensors (EMS next generation). They read ``coordinator.insight``.
 SENSOR_NG_NEXT_ACTION: Final = "ng_next_action"
@@ -2966,6 +2968,8 @@ NG_FALLBACK_REASON_OPTIONS: Final = (
     "modelled_prices_only",
     "plan_missing",
     "recovering",
+    "recovery_timed_out",
+    "gate_pending",
     "selector_error",
     "steering_own",
     "no_solver",
@@ -5831,10 +5835,6 @@ STORAGE_LAYOUT_COMPAT: Final = False
 # --- Emergency reserve (shared constants; behaviour lives in ems/emergency_reserve)
 CONF_EMERGENCY_RESERVE_ENABLED: Final = "emergency_reserve_enabled"
 DEFAULT_EMERGENCY_RESERVE_ENABLED: Final = False
-CONF_EMERGENCY_HAS_BACKUP: Final = "emergency_has_backup"
-DEFAULT_EMERGENCY_HAS_BACKUP: Final = False
-CONF_EMERGENCY_BACKUP_MAX_KW: Final = "emergency_backup_max_kw"
-DEFAULT_EMERGENCY_BACKUP_MAX_KW: Final = None
 CONF_EMERGENCY_CRITICAL_LOAD_KW: Final = "emergency_critical_load_kw"
 DEFAULT_EMERGENCY_CRITICAL_LOAD_KW: Final = None
 #: Advanced override of the everyday (normal) emergency reserve, in percent of

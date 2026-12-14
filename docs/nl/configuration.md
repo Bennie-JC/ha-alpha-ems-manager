@@ -456,6 +456,12 @@ verwijder je het onder *Instellingen → Dashboards* en laad je de integratie op
 Andere dashboards worden nooit aangeraakt, en het dashboard blijft staan als je de
 integratie uitlaadt of verwijdert.
 
+**Apparaten per ruimte.** Het dashboard heeft een weergave *Apparaten per ruimte* met de
+apparaten van je energiedashboard: één sectie per ruimte, één kaart per apparaat, onder de echte
+apparaatnaam en functie. Weet Alpha EMS niet zeker wat een apparaat is, dan zegt de kaart dat en
+kun je in het herstelbericht *Apparaat … heeft een functie nodig* de rol kiezen. Zie
+[Dashboardvoorbeeld](dashboard.md#apparaten-per-ruimte).
+
 ### Weerentiteiten (optioneel)
 
 **Wat is dit?** Twee optionele `weather`-entiteiten (`weather_entity` en

@@ -73,7 +73,6 @@ def test_ordering_and_values():
 
 def test_constants():
     assert const.DEFAULT_EMERGENCY_RESERVE_ENABLED is False
-    assert const.DEFAULT_EMERGENCY_HAS_BACKUP is False
     assert "other" in const.EMERGENCY_DSO_CHOICES
     targets = ReserveTargets(
         const.DEFAULT_EMERGENCY_TARGET_NORMAL,

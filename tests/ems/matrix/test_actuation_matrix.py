@@ -25,17 +25,6 @@ NOW = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
 EV_DEVICE = "test-ev-charger-device"
 
 
-@pytest.fixture(autouse=True)
-def released(monkeypatch):
-    """Open the release gates, so the permit and the mode are what decides."""
-    monkeypatch.setattr(
-        "custom_components.alpha_ems_manager.const.BOILER_CONTROL_EXECUTION_AVAILABLE",
-        True,
-    )
-    monkeypatch.setattr(airco_write.const, "AIRCO_CONTROL_EXECUTION_AVAILABLE", True)
-    monkeypatch.setattr(easee_write, "EV_CONTROL_EXECUTION_AVAILABLE", True)
-
-
 class Rig:
     """The three fake devices and one write call per device."""
 

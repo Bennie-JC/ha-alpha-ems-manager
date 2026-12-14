@@ -4,7 +4,6 @@ Home Assistant adapter, kept outside the pure ``ems/`` core. It turns an
 :class:`AircoIntent` into exactly one service call, ``climate.set_temperature``,
 and only when ALL of these hold:
 
-* the release constant ``AIRCO_CONTROL_EXECUTION_AVAILABLE`` is true (shipped false);
 * the option ``airco_control_enabled`` is true (default false);
 * the control mode is ``active``.
 
@@ -31,7 +30,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from . import const
 from .const import CONF_AIRCO_CONTROL_ENABLED, CONTROL_MODE_ACTIVE
 from .ems.execution.airco import (
     AIRCO_MAX_OFFSET_C,
@@ -149,10 +147,7 @@ def airco_write_decision(
     device: str | None = None,
 ) -> AircoWriteDecision:
     """Return SKIPPED, INVALID, YIELD or WRITE; the first matching rule wins."""
-    if (
-        not const.AIRCO_CONTROL_EXECUTION_AVAILABLE
-        or options.get(CONF_AIRCO_CONTROL_ENABLED) is not True
-    ):
+    if options.get(CONF_AIRCO_CONTROL_ENABLED) is not True:
         return AircoWriteDecision(SKIPPED, "gate_closed")
     if control_mode != CONTROL_MODE_ACTIVE:
         return AircoWriteDecision(SKIPPED, "mode_not_active")

@@ -48,7 +48,7 @@ Open API.
 
 Mode 1 (PV-only charge) and the PV switch off (curtail, a mode-2 arm with the
 switch off) are executable only while `extended_dispatch_gate` is open. The gate
-needs the release constant, a non-empty model and firmware allowlist match, the
+needs a non-empty model and firmware allowlist match, the
 helper entities, and a PV-switch readback equal to the last commanded value.
 Unknown means refuse, and the mode-2-only behaviour stays.
 
