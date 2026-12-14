@@ -1,0 +1,89 @@
+{
+  "name": "cause_e_wallbox_vehicle",
+  "vendors": [
+    "Aurelia Drive",
+    "Lumenwerk"
+  ],
+  "language": "en",
+  "cause": "e",
+  "devices": [
+    {
+      "id": "dev_hub",
+      "name": "Lumenwerk Hub",
+      "manufacturer": "Lumenwerk",
+      "model": "LW-H"
+    },
+    {
+      "id": "dev_box",
+      "name": "Lumenwerk Wallbox",
+      "manufacturer": "Lumenwerk",
+      "model": "LW-W",
+      "via": "dev_hub"
+    },
+    {
+      "id": "dev_car",
+      "name": "Aurelia Drive Car",
+      "manufacturer": "Aurelia Drive",
+      "model": "AD-3"
+    }
+  ],
+  "entities": [
+    {
+      "entity_id": "sensor.wallbox_charging_power",
+      "name": "Charger power",
+      "device_id": "dev_box",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.aurelia_car_battery_level",
+      "name": "Vehicle battery level",
+      "device_id": "dev_car",
+      "device_class": "battery",
+      "unit": "%",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.aurelia_car_charging_power",
+      "name": "Vehicle charging power",
+      "device_id": "dev_car",
+      "device_class": "power",
+      "unit": "kW",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.alpha_ems_ev_charging_power",
+      "name": "Alpha EMS EV charging power",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    }
+  ],
+  "states": {
+    "sensor.wallbox_charging_power": "7000",
+    "sensor.aurelia_car_battery_level": "45",
+    "sensor.aurelia_car_charging_power": "7",
+    "sensor.alpha_ems_ev_charging_power": "7000"
+  },
+  "own_entities": [
+    "sensor.alpha_ems_ev_charging_power"
+  ],
+  "expected": {
+    "ev_soc": {
+      "entity": "sensor.aurelia_car_battery_level",
+      "min_confidence": "uncertain",
+      "never_select": [
+        "sensor.alpha_ems_ev_charging_power"
+      ]
+    },
+    "charger_power": {
+      "entity": "sensor.wallbox_charging_power",
+      "min_confidence": "likely",
+      "never_select": [
+        "sensor.aurelia_car_charging_power",
+        "sensor.alpha_ems_ev_charging_power"
+      ]
+    }
+  }
+}

@@ -167,24 +167,6 @@ bill. A higher risk level usually costs more, which is the price of the extra pr
 load when you did not enter one), limited by the backup maximum power. It is an estimate:
 real consumption during an outage can differ.
 
-## How the reserves combine
-
-The dynamic reserve, the emergency reserve and the outage backup hours are shown as one
-set on **Dynamic Battery Reserve** (attributes `reserve_source`, `effective_floor_*`,
-`emergency_floor_kwh`, `outage_backup_hours`). One unit set: stored DC energy in kWh (with a
-percent-of-capacity twin) and outage time in hours.
-
-- The **dynamic reserve** is the lowest stored energy the LP plan keeps over its horizon. It
-  has a value whenever an LP plan exists (`reserve_source` is `lp_plan`). Without an LP plan
-  the older backward recursion is used and flagged `legacy_projection`; without either the
-  state is unknown with an `unavailable_reason` (`no_plan_yet` or `no_reserve_projection`).
-- The **effective floor** is the largest of the active floors, never their sum, so having
-  both reserves active does not count the same energy twice. It never exceeds the battery
-  capacity, and `effective_floor_source` names the winner (`configured_min_soc`,
-  `emergency_reserve` or `dynamic_reserve`). While the emergency reserve is on, the
-  configured minimum is not a floor of its own.
-- This is read-only: nothing here changes what the planner or the inverter does.
-
 ## Privacy
 
 - Location, postcode and API key stay on this installation and are not written to

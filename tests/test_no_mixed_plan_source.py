@@ -21,7 +21,7 @@ from custom_components.alpha_ems_manager import sensor as sensor_module
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.ems_plan_view import LpPlanView
 
-from .planning_sensor_registry import NO_PLAN_SOURCE, PLANNING_SENSORS
+from .planning_sensor_registry import PLANNING_SENSORS
 from .test_lp_plan_source_sensors import (
     ANCHOR,
     _roi_coord,
@@ -78,7 +78,7 @@ def _dp_battery_plan():
         policy=DP_TEXT,
         policy_version=1,
     )
-    return SimpleNamespace(decision=decision, state=None, reserve_projection=None)
+    return SimpleNamespace(decision=decision, state=None)
 
 
 def _dp_target() -> dict:
@@ -164,13 +164,8 @@ def check_sensor(key: str, coord) -> None:
     """Assert one sensor's attributes are LP-sourced and DP-free."""
     spec = PLANNING_SENSORS[key]
     attrs = _description(key).attributes_fn(coord)
-    if key in NO_PLAN_SOURCE:
-        # The reserve legitimately publishes its own ``basis``, never an LP one.
-        assert "plan_source" not in attrs, key
-        assert attrs.get("basis") not in LP_BASES, key
-    else:
-        assert attrs.get("plan_source") == "lp", (key, attrs.get("plan_source"))
-        assert attrs.get("basis") in LP_BASES, (key, attrs.get("basis"))
+    assert attrs.get("plan_source") == "lp", (key, attrs.get("plan_source"))
+    assert attrs.get("basis") in LP_BASES, (key, attrs.get("basis"))
     for name in spec["lp_attributes"]:
         assert name in attrs, (key, name)
     for name in spec["dp_only_attributes"]:
@@ -210,8 +205,7 @@ def _check_registry_is_complete() -> None:
             continue
         if isinstance(attrs, dict) and "plan_source" in attrs:
             publishing.add(description.key)
-    assert publishing == set(PLANNING_SENSORS) - NO_PLAN_SOURCE
-    assert set(PLANNING_SENSORS) >= NO_PLAN_SOURCE
+    assert publishing == set(PLANNING_SENSORS)
 
 
 def test_registry_matches_the_sensors_publishing_plan_source(clock):
@@ -220,7 +214,7 @@ def test_registry_matches_the_sensors_publishing_plan_source(clock):
 
 def test_the_guard_passes_for_every_registered_key(clock):
     _all(_lp_coordinator())
-    assert len(PLANNING_SENSORS) == 10 and len(NO_PLAN_SOURCE) == 1
+    assert len(PLANNING_SENSORS) == 9
 
 
 # --- mutations: each DP leak must make the guard fail --------------------------

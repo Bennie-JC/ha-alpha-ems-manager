@@ -14,6 +14,7 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
 from .ems.insight.accounting import (
+    NetReturn,
     StepFlow,
     aggregate,
     battery_throughput_dc_kwh,
@@ -197,6 +198,8 @@ class NetReturnAccumulator:
         self._last_reset_day: datetime | None = None
         self._last_reset_month: datetime | None = None
         self._soc_revaluation: tuple[float | None, float | None] = (None, None)
+        #: Full day / month ``NetReturn`` of the last ``_totals`` call.
+        self._net: tuple[NetReturn | None, NetReturn | None] = (None, None)
         self.restored = False
 
     def to_dict(self, now: datetime, tz: tzinfo) -> dict[str, Any]:
@@ -229,6 +232,8 @@ class NetReturnAccumulator:
             "soc_revaluation_month_eur": self._soc_revaluation[1],
             "net_today_reset": self._last_reset_day,
             "net_month_reset": self._last_reset_month,
+            "net_today": self._net[0],
+            "net_month": self._net[1],
         }
 
     def sealed_days(self) -> tuple[SealedDay, ...]:
@@ -546,6 +551,7 @@ class NetReturnAccumulator:
         self._last_reset_day = midnight
         self._last_reset_month = midnight.replace(day=1)
         self._soc_revaluation = (None, None)
+        self._net = (None, None)
         if self._soc_start is None:
             return None, None
         # Stored energy is valued at the export price, never below zero.
@@ -555,6 +561,10 @@ class NetReturnAccumulator:
         self._soc_revaluation = (
             None if day is None else day.net.soc_adjust_eur,
             None if month is None else month.net.soc_adjust_eur,
+        )
+        self._net = (
+            None if day is None else day.net,
+            None if month is None else month.net,
         )
         return (
             None if day is None else day.net.realized_eur,

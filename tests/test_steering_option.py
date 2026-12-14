@@ -70,15 +70,14 @@ async def test_menu_lists_the_category_pages(
         "heating",
         "airco",
         "supplier",
-        "supplier_advanced",
         "economics",
-        "outage",
-        "outage_priorities",
         "emergency",
+        "outage_priorities",
         "preferences",
         "control",
         "energy",
         "advanced",
+        "supplier_advanced",
     ]
 
 

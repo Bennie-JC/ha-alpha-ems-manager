@@ -1425,6 +1425,10 @@ CONTROL_MAX_DURATION_MINUTES: Final = 480
 CONTROL_CUTOFF_MIN_PERCENT: Final = 4
 CONTROL_CUTOFF_MAX_PERCENT: Final = 100
 
+#: How often the floor hold left after a row end or stop is renewed. Well inside
+#: the 20/25-minute dead-man, so the hold never lapses between two renewals.
+FLOOR_HOLD_RENEW_MINUTES: Final = 10
+
 #: Percent represented by one bit of the device's cutoff register.
 #:
 #: The control surface converts percent to register bits by truncation, so a
@@ -1749,15 +1753,6 @@ SENSOR_BATTERY_OWNER: Final = "battery_owner"
 SENSOR_CAMPAIGN_STARTS_TODAY: Final = "campaign_starts_today"
 SENSOR_BATTERY_PLANNED_POWER: Final = "battery_planned_power"
 SENSOR_BATTERY_USABLE_ENERGY: Final = "battery_usable_energy"
-
-# Phase 7. One, and only one. The counterfactuals beside it -- the
-# same-interval-only requirement, the PV-blind requirement, the peak and the two
-# dependency figures -- are diagnostics, because a user acts on the requirement
-# and reads the rest only when asking why it moved. Its state is an **energy**:
-# the state of charge it implies is derived and travels as an attribute, matching
-# the rest of the project, where energy is the conserved quantity and a
-# percentage is a reading of it.
-SENSOR_DYNAMIC_RESERVE: Final = "dynamic_battery_reserve"
 
 # --- Logging ------------------------------------------------------------------
 

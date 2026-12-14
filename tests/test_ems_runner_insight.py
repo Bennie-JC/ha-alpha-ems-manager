@@ -478,3 +478,52 @@ def test_reason_mapping_values():
     for raw, want in cases.items():
         live = SimpleNamespace(chosen="alphaess_own", reason=raw)
         assert ems_runner.strategy_fields(live)[1] == want
+
+
+def test_net_return_objects_reach_the_snapshot_fields():
+    """Day and month ``NetReturn`` carry throughput and the components."""
+    acc = ems_runner.NetReturnAccumulator()
+    t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
+    assert acc.snapshot_fields()["net_today"] is None
+    _step(acc, t, _flows())
+    # Two quarters of 1 kW from the battery: 0.5 kWh DC, saves 0.5 * 0.30.
+    _step(acc, t + timedelta(minutes=15), _flows(0.0, 1000.0))
+    today, month = _step(acc, t + timedelta(minutes=30), _flows(0.0, 1000.0))
+    fields = acc.snapshot_fields()
+    net_today, net_month = fields["net_today"], fields["net_month"]
+    assert net_today.throughput_dc_kwh == pytest.approx(0.5)
+    assert net_month.throughput_dc_kwh == pytest.approx(0.5)
+    assert net_today.import_saving_eur == pytest.approx(0.5 * 0.30)
+    assert net_today.export_gain_eur == pytest.approx(0.0)
+    assert net_today.wear_eur == pytest.approx(0.0)
+    assert net_today.realized_eur == pytest.approx(today)
+    assert net_month.realized_eur == pytest.approx(month)
+    assert net_today.soc_adjust_eur == pytest.approx(
+        fields["soc_revaluation_today_eur"]
+    )
+
+
+def test_apply_totals_sets_net_objects_and_tolerates_no_snapshot():
+    acc = ems_runner.NetReturnAccumulator()
+    t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
+    _step(acc, t, _flows())
+    today, month = _step(acc, t + timedelta(minutes=15), _flows(0.0, 1000.0))
+    coord = MagicMock()
+    coord.insight = None
+    ems_runner._apply_totals(coord, today, month, (0.0, 0.0), acc.snapshot_fields())
+    assert coord.insight is None
+    coord.insight = build_snapshot(
+        None,
+        plan_start=None,
+        step_h=0.25,
+        import_price_now=None,
+        export_price_now=None,
+        active_strategy="off",
+        fallback_reason=None,
+        solve_time_ms=None,
+        net_today_eur=None,
+        net_month_eur=None,
+    )
+    ems_runner._apply_totals(coord, today, month, (0.0, 0.0), acc.snapshot_fields())
+    assert coord.insight.net_today.throughput_dc_kwh == pytest.approx(0.25)
+    assert coord.insight.net_month.throughput_dc_kwh == pytest.approx(0.25)

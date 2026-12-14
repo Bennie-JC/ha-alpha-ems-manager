@@ -153,7 +153,6 @@
           "supplier": "Leverancier en tarief",
           "supplier_advanced": "Leverancier: wettelijke waarden",
           "economics": "Leverancier: handel en economie",
-          "outage": "Noodstroom: storing",
           "outage_priorities": "Noodstroom: prioriteiten",
           "emergency": "Noodstroom: reserve",
           "preferences": "Voorkeuren",
@@ -350,20 +349,21 @@
       },
       "energy": {
         "title": "Energiedashboard",
-        "description": "Classificeer de apparaten van je Home Assistant-energiedashboard. Apparaten op nummer:\n{devices}\n\nZonder energiedashboard-configuratie is er niets te classificeren en wordt niets opgeslagen.",
+        "description": "Classificeer de apparaten van je Home Assistant-energiedashboard. Apparaten op volgorde (de velden hieronder volgen dezelfde volgorde):\n{devices}\n\nZonder energiedashboard-configuratie is er niets te classificeren en wordt niets opgeslagen.",
         "data": {
           "energy_prefill_sources": "Lege bronnen vullen vanuit het energiedashboard",
-          "device_role": "Rol van dit apparaat"
+          "device_role": "Functie van het apparaat met hetzelfde nummer in de lijst hierboven"
         },
         "data_description": {
           "energy_prefill_sources": "Standaard uit. Indien aan worden de net-, PV- en batterijvermogenssensoren van het energiedashboard opgeslagen in bronvelden die nog leeg zijn. Bestaande waarden worden nooit vervangen."
         }
       },
       "emergency": {
-        "title": "Noodreserve voor back-up",
-        "description": "Optioneel. Als dit aan staat, wordt de handmatige minimumreserve (minimale laadtoestand op de pagina Accuplanning) vervangen door de automatische noodreserve, die het risiconiveau volgt. De fysieke veiligheidsgrenzen van de accu blijven gelden. Locatie, postcode en API-sleutel blijven in deze installatie.",
+        "title": "Noodstroom",
+        "description": "Optioneel. Als dit aan staat, wordt de handmatige minimumreserve (minimale laadtoestand op de pagina Accuplanning) vervangen door de automatische noodreserve, die het risiconiveau volgt. De fysieke veiligheidsgrenzen van de accu blijven gelden. Locatie, postcode en API-sleutel blijven in deze installatie. Kies de ruimtes, apparaten en entiteiten die meedoen aan het beheer bij stroomuitval. Standaard is niets gekozen, en wat niet gekozen is, wordt nooit aangestuurd. Schaduwperiode: dag {shadow_days} van {required_days} vastgelegd. Automatische regeling blijft onbeschikbaar tot het vereiste aantal dagen is bereikt.",
         "data": {
           "emergency_reserve_enabled": "Noodreserve inschakelen",
+          "emergency_reserve_override_percent": "Override normale noodstroomreserve",
           "emergency_has_backup": "Accu heeft back-up-uitgang (EPS)",
           "emergency_backup_max_kw": "Maximaal back-upvermogen",
           "emergency_critical_load_kw": "Kritieke belasting",
@@ -377,10 +377,16 @@
           "emergency_target_winter": "Doel: winter",
           "emergency_target_elevated": "Doel: verhoogd risico",
           "emergency_target_storm": "Doel: storm",
-          "emergency_target_announced": "Doel: aangekondigde onderbreking"
+          "emergency_target_announced": "Doel: aangekondigde onderbreking",
+          "outage_areas": "Ruimtes",
+          "outage_devices": "Apparaten",
+          "outage_entities": "Entiteiten",
+          "outage_automatic_control": "Automatische regeling",
+          "outage_private_simulation_approved": "Privésimulatie goedgekeurd"
         },
         "data_description": {
           "emergency_reserve_enabled": "Standaard uit. Als dit aan staat, vervangt de automatische noodreserve de handmatige minimumreserve.",
+          "emergency_reserve_override_percent": "Optioneel. Forceert de gewone noodstroomreserve, in procenten van de batterij, in plaats van de geleerde suggestie of het ingestelde normale doel. De waarde blijft altijd tussen de batterijondergrens en het maximale laadniveau. Leeg laten om de geleerde suggestie te gebruiken zodra die betrouwbaar is, anders het ingestelde doel.",
           "emergency_has_backup": "Zet aan als je systeem het huis tijdens een storing van stroom kan voorzien.",
           "emergency_backup_max_kw": "Het maximale vermogen in kW van de back-up-uitgang. Optioneel.",
           "emergency_critical_load_kw": "De belasting in kW die je tijdens een storing wilt blijven voeden. Optioneel.",
@@ -394,20 +400,7 @@
           "emergency_target_winter": "Reserve in % in de winter.",
           "emergency_target_elevated": "Reserve in % bij verhoogd risico.",
           "emergency_target_storm": "Reserve in % als storm wordt verwacht.",
-          "emergency_target_announced": "Reserve in % vóór een aangekondigde onderbreking. Doelen mogen in deze volgorde niet dalen."
-        }
-      },
-      "outage": {
-        "title": "Stroomuitval",
-        "description": "Kies de ruimtes, apparaten en entiteiten die meedoen aan het beheer bij stroomuitval. Standaard is niets gekozen, en wat niet gekozen is, wordt nooit aangestuurd. Schaduwperiode: dag {shadow_days} van {required_days} vastgelegd. Automatische regeling blijft onbeschikbaar tot het vereiste aantal dagen is bereikt.",
-        "data": {
-          "outage_areas": "Ruimtes",
-          "outage_devices": "Apparaten",
-          "outage_entities": "Entiteiten",
-          "outage_automatic_control": "Automatische regeling",
-          "outage_private_simulation_approved": "Privésimulatie goedgekeurd"
-        },
-        "data_description": {
+          "emergency_target_announced": "Reserve in % vóór een aangekondigde onderbreking. Doelen mogen in deze volgorde niet dalen.",
           "outage_areas": "Ruimtes waarvan apparaten meegenomen mogen worden. Een ruimte kiezen kiest nooit de apparaten erin.",
           "outage_devices": "Apparaten die meedoen aan het beheer bij stroomuitval.",
           "outage_entities": "Losse entiteiten die meedoen aan het beheer bij stroomuitval.",
@@ -417,11 +410,8 @@
       },
       "outage_priorities": {
         "title": "Uitvalprioriteiten en aannames",
-        "description": "Stel per keer de prioriteit en toegestane acties van één gekozen doel in, kies het balansprofiel en pas de aannames aan. P0 kan nooit worden uitgeschakeld. Beschermde categorieën kun je toevoegen maar nooit verwijderen.",
+        "description": "Kies het balansprofiel en pas de aannames voor stroomuitval aan. Beschermde categorieën kun je toevoegen maar nooit verwijderen.",
         "data": {
-          "outage_target": "Doel",
-          "outage_target_priority": "Prioriteit",
-          "outage_target_actions": "Toegestane acties",
           "outage_balance_profile": "Balansprofiel",
           "outage_phase_limit_kw": "Limiet per fase (kW)",
           "outage_voltage_threshold_v": "Spanningsdrempel voor uitval (V)",
@@ -431,10 +421,7 @@
           "outage_protected_extra": "Beschermde categorieën"
         },
         "data_description": {
-          "outage_target": "Laat leeg om alleen het profiel en de aannames te wijzigen.",
-          "outage_target_actions": "Laat leeg om nooit op dit doel te ingrijpen.",
           "outage_protected_extra": "Basiscategorieën zijn altijd beschermd. Extra categorieën kun je alleen toevoegen.",
-          "outage_target_priority": "P0 is het meest kritiek, P4 wordt als eerste beperkt.",
           "outage_balance_profile": "Verschuift de aangenomen uitvalduur. Standaard intelligent.",
           "outage_phase_limit_kw": "Maximale belasting per fase op noodstroom. Standaard 3,3 kW.",
           "outage_voltage_threshold_v": "Onder deze fasespanning geldt het net als uitgevallen. Standaard 150 V.",
@@ -589,7 +576,6 @@
         "data": {
           "battery_efficiency_override": "Rendement-override (geavanceerd)",
           "boiler_kwh_day_override": "Boilerenergie overschrijven (geavanceerd)",
-          "emergency_reserve_override_percent": "Override normale noodstroomreserve (geavanceerd)",
           "ev_kwh_day_override": "EV-energie overschrijven (geavanceerd)",
           "grid_power_alt_entity": "Alternatieve netvermogensensor (geavanceerd)",
           "grid_source_override": "Bron netvermogen (geavanceerd)",
@@ -609,7 +595,6 @@
         "data_description": {
           "battery_efficiency_override": "Optioneel. Forceert het rendement heen en terug dat de planner gebruikt, in procenten (50 tot 100), in plaats van de geleerde of ingestelde waarde. Leeg laten om de geleerde waarde te gebruiken zodra die betrouwbaar is, anders de waarde hierboven.",
           "boiler_kwh_day_override": "Optioneel. Forceert de dagelijkse boilerenergie die de planner gebruikt, in kWh per dag, in plaats van de geleerde waarde. Laat leeg om de geleerde waarde te gebruiken zodra die betrouwbaar is, anders een veilige standaardwaarde.",
-          "emergency_reserve_override_percent": "Optioneel. Forceert de gewone noodstroomreserve, in procenten van de batterij, in plaats van de geleerde suggestie of het ingestelde normale doel. De waarde blijft altijd tussen de batterijondergrens en het maximale laadniveau. Leeg laten om de geleerde suggestie te gebruiken zodra die betrouwbaar is, anders het ingestelde doel.",
           "ev_kwh_day_override": "Optioneel. Forceert de dagelijkse laadenergie van de EV die de planner gebruikt, in kWh per dag, in plaats van de geleerde waarde. Laat leeg om de geleerde waarde te gebruiken zodra die betrouwbaar is, anders een veilige standaardwaarde.",
           "grid_power_alt_entity": "Optioneel. Een tweede sensor die hetzelfde netvermogen meet. De EMS vergelijkt hem met de ingestelde sensor en schakelt in automatische stand alleen over als hij duidelijk beter is.",
           "grid_source_override": "Automatisch volgt de vergelijking: de ingestelde sensor blijft, tenzij het alternatief duidelijk beter is. Primair of alternatief dwingt die sensor af.",
@@ -668,22 +653,6 @@
         "coteq": "Coteq",
         "rendo": "Rendo",
         "other": "Overig"
-      }
-    },
-    "outage_target_priority": {
-      "options": {
-        "p0": "P0 - Kritiek (nooit uitgeschakeld)",
-        "p1": "P1 - Essentieel",
-        "p2": "P2 - Belangrijk",
-        "p3": "P3 - Comfort",
-        "p4": "P4 - Optioneel (als eerste beperkt)"
-      }
-    },
-    "outage_target_actions": {
-      "options": {
-        "limit": "Vermogen beperken",
-        "pause": "Pauzeren",
-        "off": "Uitschakelen"
       }
     },
     "outage_balance_profile": {
@@ -1192,9 +1161,6 @@
       },
       "battery_usable_energy": {
         "name": "Bruikbare batterij-energie"
-      },
-      "dynamic_battery_reserve": {
-        "name": "Dynamische batterijreserve"
       },
       "minimum_soc_forecast": {
         "name": "Minimale SoC-voorspelling"

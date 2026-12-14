@@ -45,6 +45,7 @@ from custom_components.alpha_ems_manager.const import (
 )
 from custom_components.alpha_ems_manager.ems.outage.store import OUTAGE_STORAGE_KEY
 from custom_components.alpha_ems_manager.ems_runtime import registry_notice
+from custom_components.alpha_ems_manager.migration import map_permit_options
 from custom_components.alpha_ems_manager.sensor_provider import (
     REASON_SUPPLIER_UNCONFIRMED,
     REASON_SUPPLIER_UNRESOLVED,
@@ -160,9 +161,11 @@ async def test_options_kept_and_obsolete_keys_only_when_mapped(
         key: fx.OPTIONS[key] for key in RETIRED
     }
     # Every other key is still there.
-    assert set(options) - {"_retired_options", "migration_backup", "value_origin"} == {
-        k for k in fx.OPTIONS if k not in RETIRED
-    }
+    # The 2.9 step adds the per-device permits (#1921) next to ``value_origin``.
+    added = {"_retired_options", "migration_backup", "value_origin"} | set(
+        map_permit_options({})
+    )
+    assert set(options) - added == {k for k in fx.OPTIONS if k not in RETIRED}
 
 
 async def test_key_mapping_removes_only_mapped_keys(hass: HomeAssistant) -> None:

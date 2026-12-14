@@ -201,7 +201,7 @@ def _snapshot_at(now_utc: datetime, **over) -> InsightSnapshot:
     )
     acc.add(now_utc - timedelta(minutes=5), flows, 5.0, (0.3, 0.1), AMS, 0.0)
     acc.add(now_utc, flows, 5.0, (0.3, 0.1), AMS, 0.0)
-    return _snapshot(**acc.snapshot_fields(), **over)
+    return _snapshot(**{**acc.snapshot_fields(), **over})
 
 
 @pytest.mark.parametrize(
@@ -746,3 +746,22 @@ def test_decision_sensor_exposes_the_recovery_params() -> None:
         2.0,
         4.0,
     )
+
+
+def test_cycles_and_throughput_follow_the_accumulator_net_return() -> None:
+    """The snapshot filled from the accumulator drives the throughput sensors."""
+    now = datetime(2027, 1, 5, 12, 0, tzinfo=ZoneInfo("UTC"))
+    acc = NetReturnAccumulator()
+    flows = SimpleNamespace(
+        house_load_w=1000.0,
+        pv_w=0.0,
+        grid_import_w=0.0,
+        grid_export_w=0.0,
+        battery_charge_w=0.0,
+        battery_discharge_w=1000.0,
+    )
+    acc.add(now - timedelta(minutes=15), flows, 5.0, (0.3, 0.1), AMS, 0.0)
+    acc.add(now, flows, 5.0, (0.3, 0.1), AMS, 0.0)
+    snap = _snapshot(**acc.snapshot_fields())
+    assert snap.net_today.throughput_dc_kwh == pytest.approx(0.25)
+    assert snap.net_today.import_saving_eur == pytest.approx(0.25 * 0.3)
