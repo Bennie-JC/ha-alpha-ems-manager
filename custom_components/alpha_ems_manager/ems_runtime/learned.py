@@ -20,10 +20,14 @@ from ..const import (
     SOURCE_OVERRIDE_AUTO,
     SOURCE_OVERRIDE_PRIMARY,
 )
+from ..ems.discovery.capacity import (
+    CAPACITY_CONFIDENCE_LEARNED,
+    CAPACITY_SOURCE_LEARNED,
+)
 from ..ems.emergency_reserve.learned import OutageProfile, suggest_reserve
 from ..ems.emergency_reserve.runtime import targets_from_options
 from ..ems.energy.source_select import Candidate, SourceChoice, select_source
-from ..ems.forecast.battery_learn import BatteryEstimate, estimate
+from ..ems.forecast.battery_learn import BatteryEstimate, estimate, learn_capacity
 from ..ems.forecast.cop_learn import fit_cop, gate_cop
 from ..ems.forecast.device_roles import resolve_device_roles
 from ..ems.forecast.error_trend import (
@@ -138,9 +142,27 @@ async def learn_battery(coord: Any) -> None:
     try:
         store = coord.hass.data.get(EMS_STORE_DATA_KEY, {}).get(coord.entry.entry_id)
         capacity = getattr(coord.config, "battery_capacity_kwh", None)
-        if store is None or not capacity or capacity <= 0:
+        if store is None:
             return
         records = all_days(coord)
+        if not capacity or capacity <= 0:
+            # No configured capacity: propose one (``likely``, never confirmed).
+            # It is shown with its source; the planner keeps getting ``None``.
+            found = await coord.hass.async_add_executor_job(
+                lambda: learn_capacity(samples_from_records(records, 1.0))
+            )
+            if found is None:
+                return
+            proposal = BatteryEstimate(
+                None,
+                None,
+                found.capacity_kwh,
+                confidence={"capacity_kwh": round(1.0 - found.spread_frac, 4)},
+                capacity_source=CAPACITY_SOURCE_LEARNED,
+                capacity_confidence=CAPACITY_CONFIDENCE_LEARNED,
+            )
+            coord.learned_battery = proposal
+            return
 
         def _learn() -> BatteryEstimate:
             return estimate(samples_from_records(records, capacity), capacity)

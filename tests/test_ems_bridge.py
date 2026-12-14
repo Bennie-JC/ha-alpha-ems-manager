@@ -496,7 +496,11 @@ def test_capability_wires_into_the_problem():
     assert plain.curtail_write_path and plain.grid_charge_write_path
 
     cap = ActuatorCapability.from_specs(
-        BatterySpec(), InverterSpec(max_ac_kw=5.0, curtail_supported=False), None
+        BatterySpec(
+            capacity_kwh=10.0,
+        ),
+        InverterSpec(max_ac_kw=5.0, curtail_supported=False),
+        None,
     )
     r = b.build_problem_inputs(_snap(actuator_capability=cap))
     p = r.inputs.problem
@@ -615,7 +619,13 @@ def test_curtail_write_path_is_true_only_while_the_gate_is_open():
         ActuatorCapability,
     )
 
-    spec = (BatterySpec(), InverterSpec(max_ac_kw=5.0, curtail_supported=False), None)
+    spec = (
+        BatterySpec(
+            capacity_kwh=10.0,
+        ),
+        InverterSpec(max_ac_kw=5.0, curtail_supported=False),
+        None,
+    )
     closed = ActuatorCapability.from_specs(*spec)
     opened = ActuatorCapability.from_specs(*spec, extended_dispatch_open=True)
     shut = b.build_problem_inputs(_snap(actuator_capability=closed)).inputs.problem

@@ -35,6 +35,13 @@ from .const import (
     SIGN_GRID_NEGATIVE_IS_IMPORT,
     SIGN_GRID_POSITIVE_IS_IMPORT,
 )
+from .ems.discovery.capacity import (
+    SOURCE_ATTRIBUTE,
+    SOURCE_MODEL_TABLE,
+    SOURCE_REGISTER,
+    CapacityResolution,
+    resolve_capacity,
+)
 from .ems.discovery.confidence import Confidence, is_auto_accepted
 from .ems.discovery.profile import InstallationProfile
 from .ems.discovery.signs import (
@@ -50,6 +57,7 @@ from .ems.discovery.signs import (
 )
 from .ems.ev.const import CONF_EV_SOC_ENTITY, CONF_EV_STATE_ENTITY
 
+_CAPACITY_KINDS = (SOURCE_REGISTER, SOURCE_ATTRIBUTE, SOURCE_MODEL_TABLE)
 _BATTERY_FIELDS = (
     (CONF_BATTERY_CAPACITY_KWH, "capacity_kwh_net"),
     (CONF_BATTERY_MAX_CHARGE_KW, "max_charge_kw"),
@@ -98,6 +106,33 @@ def suggest_battery_options(
         if value is not None:
             suggestions[key] = value
     return suggestions
+
+
+def suggest_battery_capacity(
+    profile: InstallationProfile | None,
+    options: Mapping[str, Any],
+    data: Mapping[str, Any],
+    learned_kwh: float | None = None,
+) -> CapacityResolution:
+    """Resolve the battery capacity with source, confidence and a visible reason.
+
+    A stored capacity wins (an explicit ``None`` counts as not stored). Else the
+    sole accepted battery system's register or model table value, else a learned
+    value; with none of them the result is ``unconfirmed`` and carries no value.
+    """
+    stored = options.get(CONF_BATTERY_CAPACITY_KWH, data.get(CONF_BATTERY_CAPACITY_KWH))
+    item = None
+    systems = _accepted_systems(profile.batteries) if profile is not None else []
+    if len(systems) == 1:
+        item = systems[0].capacity_kwh_net
+    kind = getattr(getattr(item, "source", None), "kind", None)
+    return resolve_capacity(
+        stored if isinstance(stored, (int, float)) else None,
+        float(item.value) if item is not None else None,
+        kind if kind in _CAPACITY_KINDS else SOURCE_REGISTER,
+        item.confidence if item is not None else None,
+        learned_kwh,
+    )
 
 
 def suggest_sole_entry(
