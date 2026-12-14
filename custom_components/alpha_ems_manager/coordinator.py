@@ -49,6 +49,7 @@ from .alphaess_adapter import (
     ControlExecutionUnavailable,
     async_execute,
     discover,
+    dispatch_mode_of,
     dispatch_readback_compatible,
     extended_dispatch_gate,
     parse_extended_allowlist,
@@ -59,9 +60,11 @@ from .alphaess_device import (
     BOOLEAN_EXECUTION_OWNER,
     CONFLICTING_COMPANIONS,
     CONFLICTING_FAMILIES,
+    DISPATCH_CUTOFF_SOC,
     DISPATCH_DEADMAN_MINUTES,
     DISPATCH_DURATION,
     DISPATCH_ENABLE,
+    DISPATCH_MODE_SELECT,
     DISPATCH_MODE_SOC_CONTROL,
     DISPATCH_POWER,
     FAMILIES,
@@ -197,6 +200,7 @@ from .const import (
     CONF_USE_PV_FORECAST,
     CONF_USER_TERMS,
     CONTROL_CUTOFF_MIN_PERCENT,
+    CONTROL_DURATION_STEP_MINUTES,
     CONTROL_EXECUTION_AVAILABLE,
     CONTROL_HORIZON_MINUTES,
     CONTROL_LIVE_DISPATCH_INTENTS,
@@ -207,6 +211,7 @@ from .const import (
     CONTROL_MODE_OPTIONS,
     CONTROL_MODE_SHADOW,
     CONTROL_MODE_TRIAL,
+    CONTROL_REFUSE_FIELDS_NOT_VERIFIED,
     CONTROL_REFUSE_MARKER_NOT_VERIFIED,
     CONTROL_REFUSE_NO_CLAIMABLE_RUN,
     CONTROL_REFUSE_STOP_NOT_VERIFIED,
@@ -237,6 +242,7 @@ from .const import (
     DISPATCH_LIMIT_LOAD_ABOVE_FORECAST,
     DISPATCH_LIMIT_NONE,
     DISPATCH_POWER_DEADBAND_KW,
+    DISPATCH_POWER_STEP_KW,
     DOMAIN,  # noqa: F401  (patched by tests)
     ECONOMIC_ACTION_CHARGE,
     ECONOMIC_ACTION_MIXED_BUY,
@@ -270,6 +276,7 @@ from .const import (
     EXECUTION_STOP_SWITCHED_OFF,
     EXECUTION_STOP_TIMER_NOT_REFRESHED,
     EXECUTION_STOP_WINDOW_ENDED,
+    EXECUTION_VERIFY_DISPATCH_FIELDS,
     EXECUTION_VERIFY_DISPATCH_INACTIVE,
     EXECUTION_VERIFY_DISPATCH_SETPOINT,
     EXECUTION_VERIFY_FLOOR_HOLD,
@@ -2682,6 +2689,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pending_stage_one: tuple[Any, ...] = ()
         self._pending_stage_two: tuple[Any, ...] = ()
         self._pending_verify: str | None = None
+        #: The read-back that follows stage two (the arm and the sustain), where
+        #: ``_pending_verify`` follows stage one.
+        self._pending_verify_stage_two: str | None = None
         #: Whether the pending step list ends in an activation, so a *confirmed*
         #: physical start can be distinguished from a computed one. Activity says
         #: "started" only when a write carrying this actually succeeded.
@@ -7883,25 +7893,34 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             return True
         self._send_failure = None
-        try:
-            await async_execute(
-                self.hass,
-                steps,
-                intent=self._executing_intent(),
-                context_registry=self.own_contexts,
-            )
-        except (ControlExecutionUnavailable, ControlActionNotPermitted):
-            _LOGGER.warning("A Dispatch write was refused at the send site")
-            self._send_failure = BLOCK_COMMAND_FAILED
-            return False
-        except Exception:
-            _LOGGER.exception("A Dispatch write could not be sent")
-            self._send_failure = BLOCK_COMMAND_FAILED
-            return False
-        self._last_control_write = now
-        if verify is None:
-            return True
-        return self._staged_write_landed(verify)
+        # A field read-back that fails sends the same step set once more, and
+        # only once: a persistent fault must not double the writes every tick.
+        attempts = 2 if verify == EXECUTION_VERIFY_DISPATCH_FIELDS else 1
+        for _ in range(attempts):
+            try:
+                await async_execute(
+                    self.hass,
+                    steps,
+                    intent=self._executing_intent(),
+                    context_registry=self.own_contexts,
+                )
+            except (ControlExecutionUnavailable, ControlActionNotPermitted):
+                _LOGGER.warning("A Dispatch write was refused at the send site")
+                self._send_failure = BLOCK_COMMAND_FAILED
+                return False
+            except Exception:
+                _LOGGER.exception("A Dispatch write could not be sent")
+                self._send_failure = BLOCK_COMMAND_FAILED
+                return False
+            self._last_control_write = now
+            if verify is None:
+                return True
+            if verify == EXECUTION_VERIFY_DISPATCH_FIELDS:
+                if self._staged_write_landed(verify, steps):
+                    return True
+            else:
+                return self._staged_write_landed(verify)
+        return False
 
     @callback
     def _abandon_execution(self, now: datetime, reason: str | None) -> None:
@@ -8195,7 +8214,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         else:
             steps = plan_dispatch_floor_hold(wanted, duration)
-        if await self._async_send_locked(steps, now=now, verify=None):
+        if await self._async_send_locked(
+            steps, now=now, verify=EXECUTION_VERIFY_DISPATCH_FIELDS
+        ):
             self._floor_hold = (wanted, now)
 
     async def _async_enforce_floor_hold(self, now: datetime, snapshot: Any) -> str:
@@ -10221,6 +10242,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pending_stage_one = stage_one
         self._pending_stage_two = stage_two
         self._pending_verify = verify
+        self._pending_verify_stage_two = None
         self._pending_power_kw = None
         self._pending_command = None
         self._pending_snapshot = snapshot
@@ -15200,7 +15222,28 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             window.append(end > sunrise and start < sunset)
         return tuple(window)
 
-    def _staged_write_landed(self, verify: str) -> bool:
+    @staticmethod
+    def _expected_dispatch_fields(steps: tuple[Any, ...]) -> dict[str, Any]:
+        """Return the mode, power, cutoff and duration a step set wrote.
+
+        Only fields the steps actually carry appear, and the last write to a
+        field wins, so the expectation is exactly what was sent.
+        """
+        expected: dict[str, Any] = {}
+        for step in steps:
+            if step.option is not None and step.entity_id == DISPATCH_MODE_SELECT:
+                expected["mode"] = dispatch_mode_of(step.option)
+            elif step.value is None:
+                continue
+            elif step.entity_id == DISPATCH_POWER:
+                expected["power"] = step.value
+            elif step.entity_id == DISPATCH_CUTOFF_SOC:
+                expected["cutoff"] = step.value
+            elif step.entity_id == DISPATCH_DURATION:
+                expected["duration"] = step.value
+        return expected
+
+    def _staged_write_landed(self, verify: str, steps: tuple[Any, ...] = ()) -> bool:
         """Return whether stage one's write can be *read back*.
 
         **Positive tests only.** Anything that is not an observed success is a
@@ -15245,6 +15288,39 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._send_failure = (
                     BLOCK_ENTITY_UNAVAILABLE
                     if snapshot.dispatch_enabled is None or cutoff is None
+                    else BLOCK_READBACK_MISMATCH
+                )
+            return landed
+        if verify == EXECUTION_VERIFY_DISPATCH_FIELDS:
+            # All four volatile fields, from the snapshot taken above. Power is
+            # compared as sent (signed) within one actuator step, the
+            # cutoff within half a percent and the duration within one helper
+            # step, so the device's own rounding is not read as a fault.
+            expected = self._expected_dispatch_fields(steps)
+            readings = {
+                "mode": snapshot.dispatch_selected_mode,
+                "power": snapshot.dispatch_setpoint_kw,
+                "cutoff": snapshot.dispatch_cutoff_percent,
+                "duration": snapshot.dispatch_duration_minutes,
+            }
+            tolerance = {
+                "power": DISPATCH_POWER_STEP_KW,
+                "cutoff": 0.5,
+                "duration": float(CONTROL_DURATION_STEP_MINUTES) / 2,
+            }
+            landed = bool(expected)
+            for name, want in expected.items():
+                got = readings[name]
+                if got is None or want is None:
+                    landed = False
+                elif name == "mode":
+                    landed = landed and got == want
+                else:
+                    landed = landed and abs(got - want) < tolerance[name]
+            if not landed:
+                self._send_failure = (
+                    BLOCK_ENTITY_UNAVAILABLE
+                    if any(readings[name] is None for name in expected)
                     else BLOCK_READBACK_MISMATCH
                 )
             return landed
@@ -15378,6 +15454,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         stage_two = self._pending_stage_two
         verify = self._pending_verify
         landed = True
+        fields_unverified = False
         try:  # pragma: no cover - the barrier makes this unreachable
             # **The quarter-boundary sequence takes the lock too.**
             #
@@ -15415,13 +15492,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                     landed = verify is None or self._staged_write_landed(verify)
                 if landed and stage_two:
-                    await async_execute(
-                        self.hass,
-                        stage_two,
-                        intent=intent,
-                        context_registry=self.own_contexts,
-                    )
-                    sent = tuple(stage_two)
+                    # A stage-two read-back sends the same step set once more on
+                    # a mismatch, never a third time.
+                    stage_two_verify = getattr(self, "_pending_verify_stage_two", None)
+                    for _ in range(2 if stage_two_verify else 1):
+                        await async_execute(
+                            self.hass,
+                            stage_two,
+                            intent=intent,
+                            context_registry=self.own_contexts,
+                        )
+                        sent = tuple(stage_two)
+                        if stage_two_verify is None or self._staged_write_landed(
+                            stage_two_verify, stage_two
+                        ):
+                            fields_unverified = False
+                            break
+                        fields_unverified = True
                 self._note_write_timing(write_started, dt_util.now(), sent)
         except ControlExecutionUnavailable:
             # The expected outcome while the barrier stands, and recorded rather
@@ -15458,6 +15545,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             _mark_execution_error(report, "write_failed")
         else:
+            if fields_unverified:
+                # The write was sent twice and the dispatch fields still did not
+                # read back as sent: reported as not verified, never as success.
+                _mark_execution_error(report, CONTROL_REFUSE_FIELDS_NOT_VERIFIED)
+                _LOGGER.warning(
+                    "A dispatch write did not read back in mode, power, cutoff and "
+                    "duration after one retry"
+                )
+                return
             if not landed:
                 # **Stage two was withheld, and which failure it was matters.**
                 #
@@ -16001,6 +16097,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         stage_one: tuple[Any, ...] = ()
         stage_two: tuple[Any, ...] = ()
         verify: str | None = None
+        verify_stage_two: str | None = None
         # Whether this refresh would physically begin a dispatch, read from the
         # branch that plans one rather than inferred from the step list afterwards.
         arming = False
@@ -16053,6 +16150,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             )
         elif sustaining:
+            verify_stage_two = EXECUTION_VERIFY_DISPATCH_FIELDS
             # **A running run is always sustained.** Whether the commanded power
             # moved is a different question from whether the run continues, and
             # conflating them is the beta.24 fault: a charge holding steady at
@@ -16117,6 +16215,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # -- and a sign that does not match the admitted intent falls through
             # to no writes at all rather than being corrected into one.
             arming = True
+            verify_stage_two = EXECUTION_VERIFY_DISPATCH_FIELDS
             stage_two = plan_dispatch_arm(
                 mode=DISPATCH_MODE_SOC_CONTROL,
                 power_kw=setpoint.applied_kw,
@@ -16547,6 +16646,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pending_stage_one = stage_one
         self._pending_stage_two = stage_two
         self._pending_verify = verify
+        self._pending_verify_stage_two = verify_stage_two
         self._pending_power_kw = None if command is None else command.power_kw
         self._pending_command = command
         self._pending_snapshot = snapshot
