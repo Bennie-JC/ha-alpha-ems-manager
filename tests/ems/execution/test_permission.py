@@ -10,6 +10,7 @@ from custom_components.alpha_ems_manager.ems.execution.permission import (
     Permission,
     PermissionSafety,
     decide_permission,
+    unified_code,
 )
 
 # The package re-exports a function named like the module, so import by name.
@@ -115,3 +116,40 @@ def test_reserve_states(raised, floor, soc, allowed):
 
 def test_verify_failed_constant_exists():
     assert sb.BLOCKER_VERIFY_FAILED == "verify_failed"
+
+
+@pytest.mark.parametrize(
+    ("old", "mode", "new"),
+    [
+        ("mode_not_active", "off", "mode_off"),
+        ("mode_not_active", "trial", "mode_trial"),
+        ("control_disabled", "active", "not_permitted"),
+        ("execution_not_enabled", "active", "not_permitted"),
+        ("execution_unavailable", "active", "execution_unavailable"),
+        ("not_planned", "active", "not_planned"),
+    ],
+)
+def test_alias_table(old, mode, new):
+    assert unified_code(old, mode) == new
+
+
+def test_old_code_still_resolves():
+    assert sb.BLOCKER_MODE_NOT_ACTIVE == "mode_not_active"
+
+
+def test_unknown_soc_denies_reserve():
+    s = PermissionSafety(reserve_floor_kwh=2.0, soc_kwh=None)
+    p = decide_permission("active", True, s, "automatic")
+    assert p.blocker_code == "safety_reserve"
+
+
+@pytest.mark.parametrize("mode", ["off", "trial", "active"])
+@pytest.mark.parametrize("permit", [True, False])
+@pytest.mark.parametrize("owner", ["automatic", "external", "manual"])
+@pytest.mark.parametrize("safe", [True, False])
+def test_truth_table(mode, permit, owner, safe):
+    s = OK if safe else PermissionSafety(conflict=True)
+    p = decide_permission(mode, permit, s, owner)
+    should = mode == "active" and permit and owner == "automatic" and safe
+    assert p.allowed is should
+    assert (p.blocker_code is None) is should
