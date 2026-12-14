@@ -8,6 +8,7 @@ those a fact rather than an intention.
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import Final
 
 DOMAIN: Final = "alpha_ems_manager"
@@ -2432,6 +2433,17 @@ ECONOMIC_REASON_NEGATIVE_EXPORT: Final = "negative_export"
 ECONOMIC_REASON_RESERVE_RECOVERY: Final = "reserve_recovery"
 ECONOMIC_REASON_NO_ACTION: Final = "no_profitable_action"
 
+
+class PurchaseClass(StrEnum):
+    """Why a grid-charge target buys; decided without any price input."""
+
+    FINANCIAL = "financial"
+    #: Buying back up to the reserve floor (reported as ``reserve_recovery``).
+    RESERVE_RECOVERY = ECONOMIC_REASON_RESERVE_RECOVERY
+    #: A tiny buy with the reserve already met: never published.
+    PRECAUTIONARY_BLOCKED = "precautionary_blocked"
+
+
 #: Why nothing could be planned.
 ECONOMIC_UNAVAILABLE_LIMITS: Final = "economic_limits_unavailable"
 ECONOMIC_UNAVAILABLE_NO_SOC: Final = "economic_soc_unavailable"
@@ -2445,6 +2457,9 @@ ECONOMIC_UNAVAILABLE_HORIZON_EMPTY: Final = "economic_horizon_empty"
 #: four intervals long, and a wrong reason is worse than an unused one.
 ECONOMIC_UNAVAILABLE_TERMINAL_UNREACHABLE: Final = "economic_terminal_unreachable"
 
+#: The DP economic plan was removed; the section only reports this fixed reason.
+ECONOMIC_UNAVAILABLE_DP_REMOVED: Final = "dp_removed"
+
 ECONOMIC_UNAVAILABLE_REASONS: Final = (
     ECONOMIC_UNAVAILABLE_LIMITS,
     ECONOMIC_UNAVAILABLE_NO_SOC,
@@ -2452,6 +2467,7 @@ ECONOMIC_UNAVAILABLE_REASONS: Final = (
     ECONOMIC_UNAVAILABLE_NO_RESERVE,
     ECONOMIC_UNAVAILABLE_HORIZON_EMPTY,
     ECONOMIC_UNAVAILABLE_TERMINAL_UNREACHABLE,
+    ECONOMIC_UNAVAILABLE_DP_REMOVED,
 )
 
 #: Why the action the optimiser wants cannot be carried out.

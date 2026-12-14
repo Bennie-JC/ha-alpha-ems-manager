@@ -250,7 +250,7 @@ def test_bundled_frank_2027_is_a_confirmed_lower_bound():
     assert kinds["feed_in_markup"].value == 0.5
     assert kinds["feed_in_markup"].confirmed
     assert "minimaal 50 procent" in kinds["feed_in_markup"].note
-    assert set(kinds) == {"feed_in_markup"}
+    assert set(kinds) == {"feed_in_markup", "purchase_markup", "fixed_monthly"}
 
 
 def test_bundled_frank_2026_purchase_compensation_is_a_feed_in_markup():
@@ -264,6 +264,60 @@ def test_bundled_frank_2026_purchase_compensation_is_a_feed_in_markup():
     bonus = kinds["feed_in_bonus"]
     assert (bonus.value, bonus.unit, bonus.confirmed) == (0.15, "fraction", False)
     assert bonus.condition == "frank_panel_control_daytime"
+
+
+def _frank_2026():
+    reg = load_bundled()
+    profile = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
+    return reg, profile, {c.kind: c for c in profile.components}
+
+
+def test_frank_2026_purchase_markup_pins_value_vat_and_source():
+    _, _, kinds = _frank_2026()
+    c = kinds["purchase_markup"]
+    assert c.value == 0.01815
+    assert c.incl_vat is True
+    assert c.confirmed is False
+    assert c.source_url == "https://www.frankenergie.nl/nl/bang-voor-dynamisch5"
+    assert c.source_date == date(2026, 12, 13)
+    assert "43.56" in c.note
+
+
+def test_frank_2026_feed_in_markup_pins_value_vat_and_source():
+    _, _, kinds = _frank_2026()
+    c = kinds["feed_in_markup"]
+    assert c.value == 0.0182
+    assert c.incl_vat is False
+    assert c.confirmed is False
+    assert c.source_url.startswith("https://frankenergie.nl/")
+    assert c.source_date == date(2026, 12, 13)
+
+
+def test_frank_2026_fixed_monthly_is_unconfirmed_and_pinned():
+    _, _, kinds = _frank_2026()
+    c = kinds["fixed_monthly"]
+    assert (c.value, c.unit, c.incl_vat) == (7.0, "eur", False)
+    assert c.confirmed is False
+    assert c.status == "assumed"
+    assert c.source_url == "https://www.frankenergie.nl/nl/bang-voor-dynamisch5"
+    assert c.source_date == date(2026, 12, 13)
+    assert "confirmed" in c.note
+
+
+def test_frank_2026_unconfirmed_fixed_monthly_stays_out_of_the_calculator():
+    reg, _, _ = _frank_2026()
+    start = datetime(2026, 6, 1, 10, 0, tzinfo=UTC)
+    (t,) = supplier_quarter_tariffs(
+        [0.10],
+        [start],
+        reg,
+        "frank-energie",
+        "dynamic",
+        UTC,
+        energy_tax_excl=0.1,
+        vat=0.21,
+    )
+    assert t.fixed_monthly_eur == 0
 
 
 def test_frank_2026_markup_is_added_to_the_export_price_when_confirmed():
@@ -407,7 +461,11 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
         got[supplier] = {c.kind: c.value for c in profile.components}
         # Components whose value or VAT basis is not established stay in the
         # profile as unconfirmed (assumed) entries; see the pinned set below.
-    assert got["frank-energie"] == {"feed_in_markup": 0.5}
+    assert got["frank-energie"] == {
+        "feed_in_markup": 0.5,
+        "purchase_markup": None,
+        "fixed_monthly": None,
+    }
     assert got["zonneplan"] == {"feed_in_markup": 0.02, "feed_in_bonus": 0.1}
     assert got["tibber"] == {
         "purchase_markup": 0.018,
@@ -460,8 +518,8 @@ def test_bundled_over_confirmed_terms_are_assumed_with_unchanged_value(
     assert comp.note
 
 
-def test_bundled_data_version_is_seven():
-    assert load_bundled().data_version == 7
+def test_bundled_data_version_is_nine():
+    assert load_bundled().data_version == 9
 
 
 # --- optional contract type, price source and per-component status ---------
@@ -615,3 +673,19 @@ def test_same_kind_with_different_conditions_is_allowed():
         d["profiles"][0]["components"].append(comp)
 
     load_registry(_mut(add))
+
+
+def test_bundled_frank_2027_lists_missing_terms_never_as_zero():
+    reg = load_bundled()
+    profile = profile_at(reg, "frank-energie", "dynamic", date(2027, 6, 1))
+    kinds = {c.kind: c for c in profile.components}
+    assert set(kinds) == {"feed_in_markup", "purchase_markup", "fixed_monthly"}
+    for kind in ("purchase_markup", "fixed_monthly"):
+        assert kinds[kind].status == "missing"
+        assert kinds[kind].value is None
+        assert kinds[kind].confirmed is False
+        assert "not published" in kinds[kind].note
+    assert "left out" not in kinds["feed_in_markup"].note
+    # the 2026 profile is a different version and keeps its values
+    p26 = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
+    assert {c.kind: c for c in p26.components}["fixed_monthly"].value == 7.0

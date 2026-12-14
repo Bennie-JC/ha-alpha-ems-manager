@@ -287,3 +287,41 @@ def test_missing_and_unconfirmed_components_are_not_zero_filled():
     assert t.import_price == pytest.approx((0.1 + 0.02 + 0.1) * 1.21)
     assert t.net_feed_in == pytest.approx(0.1)
     assert t.fixed_monthly_eur == 0.0
+
+
+def test_missing_purchase_markup_is_never_priced_as_zero():
+    missing = comp("purchase_markup", None, confirmed=False)
+    missing["status"] = "missing"
+    fixed = comp("fixed_monthly", None, confirmed=False)
+    fixed["status"] = "missing"
+    starts = day_starts(date(2026, 6, 1))[:1]
+    [t] = calc(registry(profile([missing, fixed])), [0.1], starts)
+    # a missing term adds nothing and raises nothing (null value, never a 0 entry)
+    assert [c.value for c in calc_profile_components(missing, fixed)] == [None, None]
+    assert t.import_price == pytest.approx((0.1 + 0.1) * 1.21)
+    assert t.fixed_monthly_eur == 0.0
+
+
+def calc_profile_components(*components):
+    return registry(profile(list(components))).profiles[0].components
+
+
+def test_unconfirmed_fixed_monthly_is_reported_not_a_confirmed_zero():
+    reg = registry(
+        profile(
+            [
+                comp("purchase_markup", 0.02),
+                comp("fixed_monthly", 5.0, confirmed=False),
+                comp("feed_in_fee_fixed_month", 1.0, confirmed=False),
+            ]
+        )
+    )
+    (q,) = calc(reg, [0.1], day_starts(date(2026, 6, 1))[:1])
+    assert q.unconfirmed_kinds == ("feed_in_fee_fixed_month", "fixed_monthly")
+    assert q.fixed_monthly_eur == 0.0  # skipped, flagged by unconfirmed_kinds
+
+
+def test_fully_confirmed_profile_reports_no_unconfirmed_kinds():
+    reg = registry(profile([comp("fixed_monthly", 5.0)]))
+    (q,) = calc(reg, [0.1], day_starts(date(2026, 6, 1))[:1])
+    assert q.unconfirmed_kinds == ()
