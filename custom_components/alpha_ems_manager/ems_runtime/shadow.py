@@ -151,7 +151,7 @@ async def live_targets(
         await _arm_restart(coord, now)
         previous = dict(coord._execution_revisions)
         previous.update({i.get("plan_id"): i for i in published_before})
-        floor = _write_floor_kwh(coord)
+        floor = _current_step_floor_kwh(coord)
         targets = coord.ems_live.select(
             steering,
             outcome,
@@ -212,6 +212,18 @@ def sync_fallback_issues(coord: Any, steering: str) -> None:
         )
     for reason in delete:
         ir.async_delete_issue(coord.hass, DOMAIN, f"ems_fallback_{reason}")
+
+
+def _current_step_floor_kwh(coord: Any) -> float:
+    """Economic floor (kWh) of the current step from the snapshot's problem.
+
+    Falls back to the write floor when the snapshot carries none.
+    """
+    status = getattr(coord.ems_shadow, "recovery_status", None)
+    floor = status.get("floor_kwh") if isinstance(status, dict) else None
+    if isinstance(floor, (int, float)) and not isinstance(floor, bool):
+        return float(floor)
+    return _write_floor_kwh(coord)
 
 
 def _write_floor_kwh(coord: Any) -> float:

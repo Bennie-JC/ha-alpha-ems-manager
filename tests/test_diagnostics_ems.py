@@ -482,17 +482,34 @@ def test_purchase_class_counts_and_reserve_source_are_published() -> None:
     assert block["purchase_class_counts"] is None
     assert block["reserve_source"] is None
     selector = LiveSelector()
-    selector.purchase_class_counts["reserve_recovery"] = 2
+    selector.purchase_class_counts["reserve_recovery"] = 2  # stored old name
     runner.non_steerable_source = selector
     runner._emergency.reserve_source = "fallback"
     block = runner.diagnostics()
     assert block["purchase_class_counts"] == {
         "financial": 0,
-        "reserve_recovery": 2,
-        "precautionary_blocked": 0,
+        "reserve_recovery_buy": 2,
+        "precautionary_buy_blocked": 0,
     }
     assert block["reserve_source"] == "fallback"
     assert not list(_strings(block["purchase_class_counts"]))
+
+
+def test_stored_old_reason_names_are_rendered_under_the_canonical_name() -> None:
+    runner = _ran_runner(1)
+    selector = LiveSelector()
+    selector.purchase_class_counts = {
+        "financial": 1,
+        "reserve_recovery": 2,
+        "precautionary_blocked": 3,
+        "reserve_recovery_buy": 1,
+    }
+    runner.non_steerable_source = selector
+    assert runner.diagnostics()["purchase_class_counts"] == {
+        "financial": 1,
+        "reserve_recovery_buy": 3,
+        "precautionary_buy_blocked": 3,
+    }
 
 
 def test_reserve_recovery_block_is_none_before_a_run_and_numbers_after() -> None:
