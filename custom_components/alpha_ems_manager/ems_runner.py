@@ -1611,6 +1611,22 @@ def apply_strategy(
         _LOGGER.debug("Insight strategy update failed", exc_info=True)
 
 
+def _measured_soc_kwh(coordinator: Any) -> float | None:
+    """Measured stored energy in kWh; None without a usable percent or capacity."""
+    try:
+        percent = coordinator.read_soc_percent()
+        config = getattr(coordinator, "config", None)
+        capacity = getattr(config, "battery_capacity_kwh", None)
+        if percent is None or capacity is None:
+            return None
+        percent, capacity = float(percent), float(capacity)
+    except Exception:
+        return None
+    if not (math.isfinite(percent) and math.isfinite(capacity)) or capacity <= 0:
+        return None
+    return min(max(percent, 0.0), 100.0) / 100.0 * capacity
+
+
 def _apply_totals(
     coordinator: Any,
     today: float | None,
@@ -1824,6 +1840,8 @@ class ShadowRunner:
     extended_dispatch_open: bool = False
     #: Running net-return totals for the insight snapshot; in memory only.
     net_return: NetReturnAccumulator = field(default_factory=NetReturnAccumulator)
+    #: True once the missing-SoC-source warning was logged (one per run).
+    soc_source_warned: bool = False
     #: Emergency reserve sources and floors; inert while the feature is off.
     _emergency: EmergencyReserveRuntime = field(
         default_factory=EmergencyReserveRuntime, init=False
@@ -2110,6 +2128,7 @@ class ShadowRunner:
                 view,
                 problem.battery.wear_eur_per_dc_kwh,
                 quarter_prices,
+                _measured_soc_kwh(coordinator),
             )
             incomplete = self.net_return.incomplete_minutes(now, view.tz)
             if outcome.plan is None:
@@ -2213,10 +2232,12 @@ class ShadowRunner:
         view: Any,
         wear: float,
         quarter_prices: Mapping[datetime, tuple[float, float]] | None = None,
+        soc_kwh: float | None = None,
     ) -> tuple[float | None, float | None]:
         """Add this refresh's metered flows; ``(None, None)`` when unreadable.
 
         ``wear`` is the LP's DC wear rate, charged on DC discharge only.
+        ``soc_kwh`` is the measured stored energy (see ``_measured_soc_kwh``).
         """
         try:
             store = getattr(coordinator, "net_return_store", None)
@@ -2236,12 +2257,18 @@ class ShadowRunner:
             totals = self.net_return.add(
                 now,
                 flows,
-                getattr(coordinator, "soc_kwh", None),
+                soc_kwh,
                 price,
                 view.tz,
                 wear if _finite(wear) else 0.0,
                 quarter_prices,
             )
+            if self.net_return.no_soc_source and not self.soc_source_warned:
+                self.soc_source_warned = True
+                _LOGGER.warning(
+                    "Net return cannot start: the battery SoC or capacity is "
+                    "unavailable, so no day is accounted"
+                )
             if store is not None:
                 store.schedule_save(self.net_return.to_dict(now, view.tz))
             return totals

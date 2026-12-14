@@ -242,10 +242,10 @@ def test_net_totals_uses_the_problem_wear():
     runner.net_return = ems_runner.NetReturnAccumulator()
     view = SimpleNamespace(tz=TZ)
     t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
-    runner._net_totals(coord, t, (0.0, 0.0), view, 0.08)
+    runner._net_totals(coord, t, (0.0, 0.0), view, 0.08, None, 5.0)
     coord.read_flows.return_value = _flows(0.0, 4000.0)
     today, _ = runner._net_totals(
-        coord, t + timedelta(minutes=15), (0.0, 0.0), view, 0.08
+        coord, t + timedelta(minutes=15), (0.0, 0.0), view, 0.08, None, 5.0
     )
     assert today == pytest.approx(-0.08 * 1.0)
 
