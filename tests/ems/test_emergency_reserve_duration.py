@@ -58,3 +58,8 @@ def test_expected_load_mean_over_24h():
 def test_expected_load_unknown():
     assert expected_backup_load_kw([], 15, None) is None
     assert expected_backup_load_kw(None, 15, 0.0) is None
+
+
+def test_hours_use_discharge_efficiency():
+    assert _hours(discharge_efficiency=1.0) == 5.0
+    assert _hours(discharge_efficiency=0.5) == 2.5

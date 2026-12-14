@@ -4,6 +4,10 @@ from pathlib import Path
 
 import pytest
 
+from custom_components.alpha_ems_manager.const import (
+    ECONOMIC_REASON_RESERVE_RECOVERY,
+    canonical_reserve_reason,
+)
 from custom_components.alpha_ems_manager.ems.insight import explain
 from custom_components.alpha_ems_manager.ems.insight.explain import (
     REASON_KEYS,
@@ -105,3 +109,13 @@ def test_all_keys_reachable():
 
 def test_no_homeassistant_import():
     assert "homeassistant" not in Path(explain.__file__).read_text()
+
+
+def test_old_reason_names_render_as_the_canonical_key():
+    assert canonical_reserve_reason("reserve_recovery") == "reserve_recovery_buy"
+    assert (
+        canonical_reserve_reason("precautionary_blocked") == "precautionary_buy_blocked"
+    )
+    assert canonical_reserve_reason("reserve_recovery") in REASON_KEYS
+    assert canonical_reserve_reason("cheap_window") == "cheap_window"
+    assert ECONOMIC_REASON_RESERVE_RECOVERY in REASON_KEYS

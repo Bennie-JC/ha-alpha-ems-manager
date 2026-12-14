@@ -169,6 +169,30 @@ def discovery_profile(hass: HomeAssistant) -> InstallationProfile:
         return InstallationProfile()
 
 
+async def _async_history_days(hass: HomeAssistant, profile: Any) -> dict[str, int]:
+    """Recorded days per price-source candidate; read-only, ``{}`` on any problem."""
+    refs = [p.ref for p in profile.price_sources]
+    if not refs:
+        return {}
+    try:
+        from homeassistant.util import dt as dt_util
+
+        from .ems.discovery.history import build_history_evidence
+        from .ems.discovery.reader import build_own_context
+        from .option_suggestions import SIGN_HISTORY_HOURS, async_read_history
+
+        history = await async_read_history(hass, refs)
+        end = dt_util.utcnow().timestamp()
+        start = end - SIGN_HISTORY_HOURS * 3600
+        evidence = build_history_evidence(
+            history, refs, start, end, build_own_context(hass)
+        )
+    except Exception:  # history is optional evidence
+        _LOGGER.debug("Discovery history unavailable", exc_info=True)
+        return {}
+    return {ref: ev.days for ref, ev in evidence.items()}
+
+
 async def async_discovery_snapshot_profile(hass: HomeAssistant) -> Any:
     """Return the discovery ``InstallationProfile`` for the coordinator.
 
@@ -182,7 +206,14 @@ async def async_discovery_snapshot_profile(hass: HomeAssistant) -> Any:
         from .ems.discovery.classify import run_classifiers
         from .ems.discovery.reader import async_read_snapshot
 
-        return run_classifiers(await async_read_snapshot(hass))
+        snapshot = await async_read_snapshot(hass)
+        profile = run_classifiers(snapshot)
+        days = await _async_history_days(hass, profile)
+        if days:
+            from .ems.discovery.classify.misc import HistoryAvailability
+
+            profile = run_classifiers(snapshot, HistoryAvailability(days))
+        return profile
     except Exception:  # discovery must never break setup
         _LOGGER.warning("Installation discovery failed; using an empty profile")
         return DiscoveryProfile()

@@ -82,6 +82,11 @@ SENSOR_DISPATCH_TIME = "sensor.alphaess_dispatch_time"
 #: exists in software instead.
 SENSOR_MAX_FEED_TO_GRID = "sensor.alphaess_max_feed_to_grid"
 
+#: The inverter's own discharge cutoff register (battery minimum SoC), read
+#: only, in percent. It is the physical floor input of the reserve model. Not
+#: every inverter model exposes it; a missing one falls back to the default.
+NUMBER_DISCHARGE_CUTOFF_SOC = "number.alphaess_discharge_cutoff_soc"
+
 #: The restart and communication-loss reset. Required before any command is
 #: considered eligible: it covers the two cases Alpha EMS cannot cover from
 #: inside its own process.

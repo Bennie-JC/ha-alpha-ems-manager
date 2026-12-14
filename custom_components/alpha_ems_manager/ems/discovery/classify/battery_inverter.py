@@ -16,44 +16,58 @@ import math
 from typing import Any
 
 from ..confidence import Confidence, Discovered, Source, discovered
+from ..grouping import add_pseudo_devices, is_pseudo_id
 from ..profile import BatteryInfo, InverterInfo
 from ..snapshot import DeviceSnap, EntitySnap, RegistrySnapshot
 from ..specs import ModelSpec, lookup_spec
+from ..vocab import (
+    BATTERY_EXPORT as _EXPORT,
+)
+from ..vocab import (
+    BATTERY_IMPORT as _IMPORT,
+)
+from ..vocab import (
+    CHARGE as _CHARGE,
+)
+from ..vocab import (
+    CONTROL_DOMAINS as _CONTROL_DOMAINS,
+)
+from ..vocab import (
+    DISCHARGE as _DISCHARGE,
+)
+from ..vocab import (
+    EFFICIENCY as _EFFICIENCY,
+)
+from ..vocab import (
+    GROSS as _GROSS,
+)
+from ..vocab import (
+    INVERTER as _INVERTER,
+)
+from ..vocab import (
+    MAX as _MAX,
+)
+from ..vocab import (
+    MIN as _MIN,
+)
+from ..vocab import (
+    MODE as _MODE,
+)
+from ..vocab import (
+    NET as _NET,
+)
+from ..vocab import (
+    NOT_HOME_BATTERY as _NOT_HOME_BATTERY,
+)
+from ..vocab import (
+    ROUND_TRIP as _ROUND_TRIP,
+)
 from .grid_pv import _dev_class, _entity_tokens, _is_power, _tokens, _unit
 
 SOURCE_KIND = "classifier.battery_inverter"
 
 _POWER_TO_KW = {"w": 0.001, "kw": 1.0, "mw": 1000.0}
 _ENERGY_TO_KWH = {"wh": 0.001, "kwh": 1.0, "mwh": 1000.0}
-_INVERTER = frozenset({"inverter"})
-# Whole-word tokens of batteries that are not the home battery (EV, UPS and the
-# battery levels of personal devices such as phones and tablets).
-_NOT_HOME_BATTERY = frozenset(
-    {
-        "ev",
-        "ups",
-        "vehicle",
-        "car",
-        "charger",
-        "phone",
-        "smartphone",
-        "tablet",
-        "mobile",
-        "watch",
-    }
-)
-_CHARGE = frozenset({"charge", "charging"})
-_DISCHARGE = frozenset({"discharge", "discharging"})
-_NET = frozenset({"net", "usable", "available"})
-_GROSS = frozenset({"gross", "nominal", "rated", "total"})
-_MIN = frozenset({"min", "minimum", "reserve", "backup"})
-_MAX = frozenset({"max", "maximum", "upper"})
-_EXPORT = frozenset({"export", "feedin", "feed", "injection"})
-_IMPORT = frozenset({"import"})
-_MODE = frozenset({"mode", "operation", "operating", "working", "work"})
-_EFFICIENCY = frozenset({"efficiency"})
-_ROUND_TRIP = frozenset({"roundtrip", "round", "trip"})
-_CONTROL_DOMAINS = frozenset({"number", "select", "switch"})
 
 
 def _src(ref: str) -> Source:
@@ -88,6 +102,7 @@ class _View:
         for e in self.entities:
             if e.device_id:
                 self.by_device.setdefault(e.device_id, []).append(e)
+        self.pseudo_devices = add_pseudo_devices(self.by_device, self.entities)
 
     def chain(self, device_id: str | None) -> list[str]:
         """The device followed by its ``via_device`` ancestors (cycle safe)."""
@@ -138,6 +153,8 @@ def _is_soc(e: EntitySnap, view: _View) -> bool:
 def _inverter_devices(view: _View) -> set[str]:
     found = {d for d in view.devices if view.device_tokens(d) & _INVERTER}
     for d, ents in view.by_device.items():
+        if is_pseudo_id(d):
+            continue  # weak grouping is not consumed yet
         if any(_entity_tokens(e) & _INVERTER for e in ents):
             found.add(d)
     return found

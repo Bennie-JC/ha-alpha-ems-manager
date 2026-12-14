@@ -51,10 +51,6 @@ async def test_diagnostics_report_every_documented_section(
         # enforces it, and the calculation reads none of the provenance beside
         # it.
         "reserve",
-        # Phase 8. The least-cost way through the known horizon: what the
-        # optimizer wants, what implemented actuators could achieve, and why
-        # nothing is sent. Nothing here is executed.
-        "economic_plan",
         "insight",
         # Neutral contract comparison report (aggregates, component status,
         # disclaimers); empty with a reason while no quarter flows are offered.
@@ -891,6 +887,16 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert wired["protection_floor_percent"] == 12.0
     assert wired["write_floor_percent"] == 37.0
     assert wired["reserve_source"] == "last_good"
+    assert wired["floor_source"] == "default"
+    assert wired["floor_confirmed"] is False
+    hass.states.async_set(
+        "number.alphaess_discharge_cutoff_soc", "10", {"unit_of_measurement": "%"}
+    )
+    read = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "emergency_reserve"
+    ]
+    assert read["floor_source"] == "inverter_register"
+    assert read["floor_confirmed"] is True
 
 
 async def test_the_control_block_reports_the_extended_dispatch_gate(

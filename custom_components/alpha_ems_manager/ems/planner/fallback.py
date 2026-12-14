@@ -84,6 +84,9 @@ class FallbackChain:
         # zero, so the 3-cycle hysteresis applies.
         self.ok_streak = RECOVERY_CYCLES if resumed else 0
         self._seen_ok = False
+        # A solve attempt (ok or a real failure) has been seen since startup.
+        # Until then a plan-less round (status None) is neutral for the streak.
+        self._solved = False
 
     def update(
         self,
@@ -93,12 +96,19 @@ class FallbackChain:
         status = _lp_status(lp)
         if status == "ok":
             self._seen_ok = True
+            self._solved = True
             self.ok_streak = min(self.ok_streak + 1, RECOVERY_CYCLES)
         elif status == "idle":
             # Neutral: no solve happened, keep the streak. Without a prior ok
             # there is nothing to stay neutral about, so treat it as missing.
             if not self._seen_ok:
                 lp = None
+        elif status is None and not self._solved:
+            # No plan yet (inputs not ready) before the first solve attempt:
+            # keep a streak restored from a restart marker.
+            pass
         else:
+            if status is not None:
+                self._solved = True
             self.ok_streak = 0
         return choose(steering, lp, self.ok_streak)

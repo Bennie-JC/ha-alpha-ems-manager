@@ -81,7 +81,49 @@ def test_recovery_hysteresis():
 
 def test_none_resets_streak():
     chain = FallbackChain()
+    chain.update(Steering.EMS_LP, _lp("ok"))
     chain.update(Steering.EMS_LP, None)
+    assert chain.ok_streak == 0
+
+
+def test_resumed_first_round_without_plan_keeps_the_streak():
+    chain = FallbackChain(resumed=True)
+    assert chain.update(Steering.EMS_LP, None) == Choice(OWN, R.LP_MISSING)
+    assert chain.ok_streak == 3
+    assert chain.update(Steering.EMS_LP, _lp("ok")) == Choice("lp", R.LP_OK)
+
+
+def test_cold_chain_none_rounds_do_not_advance_the_streak():
+    chain = FallbackChain(resumed=False)
+    for _ in range(3):
+        assert chain.update(Steering.EMS_LP, None) == Choice(OWN, R.LP_MISSING)
+    assert chain.ok_streak == 0
+    sources = [chain.update(Steering.EMS_LP, _lp("ok")).source for _ in range(3)]
+    assert sources == [OWN, OWN, "lp"]
+
+
+@pytest.mark.parametrize("status", [*FAIL, "weird"])
+def test_resumed_failure_resets_the_streak(status):
+    chain = FallbackChain(resumed=True)
+    chain.update(Steering.EMS_LP, _lp(status))
+    assert chain.ok_streak == 0
+    assert chain.update(Steering.EMS_LP, _lp("ok")) == Choice(OWN, R.LP_RECOVERING)
+
+
+@pytest.mark.parametrize("status", ["timeout", "error", "weird"])
+def test_none_after_a_failure_resets_the_streak(status):
+    chain = FallbackChain(resumed=True)
+    chain.update(Steering.EMS_LP, _lp(status))
+    chain.update(Steering.EMS_LP, _lp("ok"))
+    assert chain.ok_streak == 1
+    assert chain.update(Steering.EMS_LP, None) == Choice(OWN, R.LP_MISSING)
+    assert chain.ok_streak == 0
+
+
+def test_none_after_an_ok_round_resets_the_streak():
+    chain = FallbackChain(resumed=True)
+    chain.update(Steering.EMS_LP, _lp("ok"))
+    assert chain.update(Steering.EMS_LP, None) == Choice(OWN, R.LP_MISSING)
     assert chain.ok_streak == 0
 
 
@@ -160,3 +202,12 @@ def test_a_failure_during_recovery_restarts_the_count():
         OWN, R.LP_INFEASIBLE
     )
     assert chain.update(Steering.EMS_LP, _lp("ok")) == Choice(OWN, R.LP_RECOVERING)
+
+
+def test_none_straight_after_a_failure_keeps_the_streak_at_zero():
+    chain = FallbackChain(resumed=True)
+    chain.update(Steering.EMS_LP, _lp("timeout"))
+    assert chain.update(Steering.EMS_LP, None) == Choice(OWN, R.LP_MISSING)
+    assert chain.ok_streak == 0
+    sources = [chain.update(Steering.EMS_LP, _lp("ok")).source for _ in range(3)]
+    assert sources == [OWN, OWN, "lp"]

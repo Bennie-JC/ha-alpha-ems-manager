@@ -15,6 +15,8 @@ from ...const import (
     MIN_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     MIN_LEARNED_EFFICIENCY_CONFIDENCE,
 )
+from ..provenance import SOURCE_DEFAULT_UNCONFIRMED, Sourced
+from .battery_learn import ROUND_TRIP_RANGE
 
 SOURCE_OVERRIDE = "override"
 SOURCE_LEARNED = "learned"
@@ -34,6 +36,13 @@ class EfficiencyResolution:
     value_pct: float
     source: str
     confidence: float | None
+
+    def as_sourced(self) -> Sourced:
+        """The same resolution as the shared provenance type."""
+        source = (
+            SOURCE_DEFAULT_UNCONFIRMED if self.source == SOURCE_DEFAULT else self.source
+        )
+        return Sourced(self.value_pct, source, self.confidence)
 
 
 def _clamp_pct(value: float) -> float:
@@ -71,3 +80,22 @@ def resolve_efficiency(
             _clamp_pct(learned_frac * 100.0), SOURCE_LEARNED, conf
         )
     return EfficiencyResolution(configured_pct, SOURCE_DEFAULT, conf)
+
+
+REJECTED_AT_BOUND = "at_bound"
+
+
+def rejected_learned(raw: Any, confidence: Any) -> tuple[float, str] | None:
+    """The learned round trip (percent) the learner rejected, and why.
+
+    A raw solution at or beyond ``ROUND_TRIP_RANGE`` gets confidence 0 from the
+    learner (implausible, not a measurement), so the LP never uses it. Returns
+    ``None`` when nothing was rejected.
+    """
+    value = _pct(raw)
+    conf = _pct(confidence)
+    if value is None or conf is None or conf >= MIN_LEARNED_EFFICIENCY_CONFIDENCE:
+        return None
+    if ROUND_TRIP_RANGE[0] < value < ROUND_TRIP_RANGE[1]:
+        return None
+    return round(value * 100.0, 2), REJECTED_AT_BOUND

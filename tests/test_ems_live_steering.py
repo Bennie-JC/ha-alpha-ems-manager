@@ -20,6 +20,7 @@ from custom_components.alpha_ems_manager.const import (
     CONTROL_EXECUTABLE_DISPATCH_MODES,
     CONTROL_MODE_OFF,
     CONTROL_MODE_SHADOW,
+    RESERVE_REASONS,
     STEERING_ALPHAESS_OWN,
     STEERING_EMS_LP,
 )
@@ -944,12 +945,12 @@ def test_recovery_target_carries_its_class_through_the_selector():
     # Start SoC 1.0 (previous step), floor 2.0, buy 0.5 <= shortfall.
     steps = [_soc_step(0, 1.0), _soc_step(1, 1.4, 0.5)]
     selector, out = _classified(steps, 2.0)
-    assert [t["purchase_class"] for t in out] == ["reserve_recovery"]
+    assert [t["purchase_class"] for t in out] == ["reserve_recovery_buy"]
     assert selector.precautionary_blocked_count == 0
     assert selector.purchase_class_counts == {
         "financial": 0,
-        "reserve_recovery": 1,
-        "precautionary_blocked": 0,
+        "reserve_recovery_buy": 1,
+        "precautionary_buy_blocked": 0,
     }
 
 
@@ -957,14 +958,14 @@ def test_tiny_precaution_buy_with_floor_met_is_not_published():
     steps = [_soc_step(0, 3.0), _soc_step(1, 3.1, 0.1)]
     selector, out = _classified(steps, 2.0)
     assert out == () and selector.precautionary_blocked_count == 1
-    assert selector.purchase_class_counts["precautionary_blocked"] == 1
+    assert selector.purchase_class_counts["precautionary_buy_blocked"] == 1
 
 
 def test_blocked_count_resets_each_selection():
     selector, _ = _classified([_soc_step(0, 3.0), _soc_step(1, 3.1, 0.1)], 2.0)
     selector.select(STEERING_EMS_LP, CHARGING, NOW, reserve_floor_kwh=0.0)
     assert selector.precautionary_blocked_count == 0
-    assert selector.purchase_class_counts["precautionary_blocked"] == 0
+    assert selector.purchase_class_counts["precautionary_buy_blocked"] == 0
 
 
 def test_large_buy_above_the_floor_is_financial():
@@ -1300,8 +1301,58 @@ def test_sensors_keep_the_plan_action_under_block_with_recovery_charge():
         reserve_floor_kwh=2.0,
         tariffs=UNCONFIRMED,
     )
-    assert [t["purchase_class"] for t in out] == ["reserve_recovery"]
+    assert [t["purchase_class"] for t in out] == ["reserve_recovery_buy"]
     assert not selector.own_mode_active
     action, reason = _live_sensors(selector, _outcome([_step(0, 0.5)]))
     assert action.native_value == "charge"
     assert reason.native_value == "blocked_unconfirmed_tariffs"
+
+
+# --- one reason vocabulary (issue #1710) -------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("soc", "buy", "floor", "reason"),
+    [
+        (1.0, 0.5, 2.0, "reserve_recovery_buy"),
+        (3.0, 0.5, 2.0, "financial"),
+    ],
+)
+def test_every_published_buy_has_a_reason(soc, buy, floor, reason):
+    steps = [_soc_step(0, soc), _soc_step(1, soc + buy, buy)]
+    _selector, out = _classified(steps, floor)
+    assert out and all(t["reason"] in RESERVE_REASONS for t in out)
+    assert out[0]["reason"] == reason
+
+
+def test_a_grid_charge_target_without_a_reason_is_rejected(monkeypatch):
+    real = ems_runner.lp_target_classified
+
+    def reasonless(*a, **kw):
+        target, cls = real(*a, **kw)
+        if target is not None:
+            target.pop("reason")
+        return target, cls
+
+    monkeypatch.setattr(ems_runner, "lp_target_classified", reasonless)
+    _selector, out = _classified([_soc_step(0, 3.0), _soc_step(1, 3.5, 0.5)], 2.0)
+    assert out == ()
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        None,
+        {"floor_kwh": None},
+        {"floor_kwh": 4.0, "active": False},
+        {"floor_kwh": 4.0, "active": True},
+    ],
+    ids=["no-status", "reserve-off", "reserve-on-not-raised", "reserve-on-raised"],
+)
+def test_the_selector_is_fed_the_floor_of_the_current_step(status):
+    coord = _coord(STEERING_EMS_LP, CHARGING)
+    coord.data = {}
+    coord.ems_shadow.recovery_status = status
+    out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
+    expected = 1.0 if not status or status["floor_kwh"] is None else 4.0
+    assert out[0]["reserve_floor_kwh"] == pytest.approx(expected)
