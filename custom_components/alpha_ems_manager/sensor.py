@@ -419,10 +419,27 @@ def _blocked_reason(coordinator: AlphaEmsCoordinator) -> str | None:
     return reason if reason in REASON_KEYS else None
 
 
+def _lp_not_steering(coordinator: AlphaEmsCoordinator) -> bool:
+    """True while the live selector hands the battery to the native mode."""
+    return (
+        getattr(getattr(coordinator, "ems_live", None), "own_mode_active", False)
+        is True
+    )
+
+
+def _ng_next_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
+    """The effective action: ``hold`` while the LP does not steer."""
+    if _lp_not_steering(coordinator):
+        return "hold"
+    return _ng_enum("next_action", NG_ACTION_OPTIONS)(coordinator)
+
+
 def _ng_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
     blocked = _blocked_reason(coordinator)
     if blocked is not None:
         return blocked
+    if _lp_not_steering(coordinator):
+        return "lp_not_steering"
     snapshot = _insight(coordinator)
     reason = None if snapshot is None else snapshot.next_action_reason
     key = None if reason is None else reason.reason_key
@@ -433,6 +450,12 @@ def _ng_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     if _blocked_reason(coordinator) is not None:
         live = coordinator.ems_live
         return {"binding": [], "missing": list(live.blocked_missing)}
+    if _lp_not_steering(coordinator):
+        return {
+            "binding": [],
+            "missing": [],
+            "fallback_reason": getattr(coordinator.ems_live, "reason", None),
+        }
     snapshot = _insight(coordinator)
     reason = None if snapshot is None else snapshot.next_action_reason
     if reason is None:
@@ -2890,7 +2913,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         device_class=SensorDeviceClass.ENUM,
         translation_key=SENSOR_NG_NEXT_ACTION,
         options=list(NG_ACTION_OPTIONS),
-        value_fn=_ng_enum("next_action", NG_ACTION_OPTIONS),
+        value_fn=_ng_next_action_value,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_DECISION_REASON,

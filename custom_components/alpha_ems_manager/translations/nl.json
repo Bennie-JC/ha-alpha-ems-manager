@@ -942,7 +942,8 @@
           "precautionary_buy_blocked": "Niet kopen: een kleine voorzorgsaankoop terwijl de reserve al op peil is",
           "reserve_source_fresh": "Reservedrempel uit actuele gegevens",
           "reserve_source_last_good": "Reservedrempel uit de laatste goede gegevens",
-          "reserve_source_fallback": "Reservedrempel uit de ingestelde normale reserve (terugval)"
+          "reserve_source_fallback": "Reservedrempel uit de ingestelde normale reserve (terugval)",
+          "lp_not_steering": "Geen sturing: de batterij draait in de eigen modus"
         }
       },
       "control_state": {

@@ -1232,3 +1232,76 @@ def test_a_marker_load_failure_still_arms_the_gate_as_a_cold_start(failing):
     live.arm_restart.assert_called_once_with(False)
     assert live.gate_pending
     assert out == () and live.reason == "lp_recovering"
+
+
+# --- the sensors show the effective decision while the LP does not steer -----
+
+
+def _live_sensors(selector, outcome=None):
+    from types import SimpleNamespace as NS
+
+    from custom_components.alpha_ems_manager.sensor import SENSORS, AlphaEmsSensor
+
+    # The plan's own view: a grid charge in step 0 and its raw reason.
+    insight = NS(
+        next_action="charge",
+        next_action_reason=NS(
+            reason_key="charge_cheap_vs_future", binding=(), params=()
+        ),
+    )
+    coordinator = NS(
+        insight=insight,
+        ems_live=selector,
+        hass=NS(data={}),
+        last_update_success=True,
+        entry=NS(entry_id="e1", title="t"),
+    )
+    by_key = {d.key: d for d in SENSORS}
+    return (
+        AlphaEmsSensor(coordinator, by_key["ng_next_action"]),
+        AlphaEmsSensor(coordinator, by_key["ng_decision_reason"]),
+    )
+
+
+def test_sensors_show_hold_and_lp_not_steering_while_recovering():
+    selector = _armed(False)
+    assert _gate_select(selector) == ()
+    action, reason = _live_sensors(selector, CHARGING)
+    assert action.native_value == "hold"
+    assert reason.native_value == "lp_not_steering"
+    assert reason.extra_state_attributes["fallback_reason"] == "lp_recovering"
+
+
+def test_sensors_show_hold_and_blocked_reason_when_tariff_block_ends_in_own_mode():
+    selector = ems_runner.LiveSelector()
+    assert _gate_select(selector, tariffs=UNCONFIRMED) == ()
+    assert selector.own_mode_active
+    action, reason = _live_sensors(selector, CHARGING)
+    assert action.native_value == "hold"
+    assert reason.native_value == "blocked_unconfirmed_tariffs"
+
+
+def test_sensors_keep_the_plan_action_while_the_lp_steers():
+    selector = ems_runner.LiveSelector()
+    assert len(_gate_select(selector)) == 1
+    assert not selector.own_mode_active
+    action, reason = _live_sensors(selector, CHARGING)
+    assert action.native_value == "charge"
+    assert reason.native_value == "charge_cheap_vs_future"
+
+
+def test_sensors_keep_the_plan_action_under_block_with_recovery_charge():
+    steps = [_soc_step(0, 1.0), _soc_step(1, 1.4, 0.5)]
+    selector = ems_runner.LiveSelector()
+    out = selector.select(
+        STEERING_EMS_LP,
+        _outcome(steps),
+        NOW,
+        reserve_floor_kwh=2.0,
+        tariffs=UNCONFIRMED,
+    )
+    assert [t["purchase_class"] for t in out] == ["reserve_recovery"]
+    assert not selector.own_mode_active
+    action, reason = _live_sensors(selector, _outcome([_step(0, 0.5)]))
+    assert action.native_value == "charge"
+    assert reason.native_value == "blocked_unconfirmed_tariffs"

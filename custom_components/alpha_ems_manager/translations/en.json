@@ -942,7 +942,8 @@
           "precautionary_buy_blocked": "Not buying: a tiny precautionary purchase while the reserve is already met",
           "reserve_source_fresh": "Reserve floor from current data",
           "reserve_source_last_good": "Reserve floor from the last good data",
-          "reserve_source_fallback": "Reserve floor from the configured normal reserve (fallback)"
+          "reserve_source_fallback": "Reserve floor from the configured normal reserve (fallback)",
+          "lp_not_steering": "Not steering: the battery runs in its own mode"
         }
       },
       "control_state": {

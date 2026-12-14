@@ -94,6 +94,7 @@ RUNNER_PRODUCED = {
     "reserve_source_fresh",
     "reserve_source_last_good",
     "reserve_source_fallback",
+    "lp_not_steering",
 }
 
 
