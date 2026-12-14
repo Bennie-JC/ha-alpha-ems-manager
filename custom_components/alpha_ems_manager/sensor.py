@@ -227,6 +227,7 @@ from .ems.execution.translate import (
     ACTION_SELF_CONSUME,
     _row,
 )
+from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.error_trend import MAX_WEEKS
 from .ems.forecast.error_trend import QUANTITIES as TREND_QUANTITIES
 from .ems.insight.accounting import equivalent_cycles
@@ -255,6 +256,7 @@ from .ems_plan_view import (
 )
 from .ems_runtime.health_collect import summarize
 from .ems_runtime.tariff_applied import last_applied
+from .entity_cleanup import remove_sensor_registry_entries
 from .plan import BatteryPlan
 from .realized import _basis_map
 from .sensor_provider import (
@@ -4072,6 +4074,30 @@ EMERGENCY_RESERVE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
 )
 
 
+def _has_deferrable_device(options: dict[str, Any]) -> bool:
+    """Whether at least one device has the deferrable role (as the start advice)."""
+    try:
+        roles = resolve_device_roles(options)
+    except Exception:
+        return False
+    return "deferrable" in roles.values()
+
+
+def _option_gated_sensor_keys() -> frozenset[str]:
+    """Keys created only for some options (the emergency reserve and the data-dependent payback sensors are left out).
+
+    A registry entry of such a key that is not created for the current options
+    is an orphan and is removed at setup.
+    """
+    return frozenset(
+        d.key
+        for d in (
+            *OUTAGE_SENSORS,
+            *(d for d in FORECAST_ERROR_TREND_SENSORS if d.key.endswith("_cop")),
+        )
+    ) | {SENSOR_NG_START_ADVICE_TIME}
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: AlphaEmsConfigEntry,
@@ -4094,6 +4120,12 @@ async def async_setup_entry(
     descriptions = descriptions + _expectation_descriptions(options, coordinator)
     if outage_detection_configured(options):
         descriptions = descriptions + OUTAGE_SENSORS
+    if not _has_deferrable_device(options):
+        descriptions = tuple(
+            d for d in descriptions if d.key != SENSOR_NG_START_ADVICE_TIME
+        )
+    created = {d.key for d in descriptions}
+    remove_sensor_registry_entries(hass, entry, _option_gated_sensor_keys() - created)
     async_add_entities(
         (AlphaEmsUnrecordedSensor if description.unrecorded else AlphaEmsSensor)(
             coordinator, description

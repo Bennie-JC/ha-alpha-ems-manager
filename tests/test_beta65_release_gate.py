@@ -120,7 +120,7 @@ async def test_broken_sensor_removal_turns_the_gate_red(
 
     with (
         patch(
-            "custom_components.alpha_ems_manager._remove_sensor_registry_entries",
+            "custom_components.alpha_ems_manager.remove_sensor_registry_entries",
             lambda *args, **kwargs: None,
         ),
         patch(

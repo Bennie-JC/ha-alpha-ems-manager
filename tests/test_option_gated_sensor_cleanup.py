@@ -1,0 +1,94 @@
+"""Option-gated sensors: orphan registry entries go, wanted ones stay (#2059, #2060)."""
+
+from __future__ import annotations
+
+import pytest
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.alpha_ems_manager.const import (
+    CONF_AIRCO_PLANNING_ENABLED,
+    CONF_DEVICE_ROLES,
+    DOMAIN,
+)
+from custom_components.alpha_ems_manager.entity_cleanup import (
+    remove_sensor_registry_entries,
+)
+
+from . import upgrade_fixtures as uf
+
+START_ADVICE = "ng_start_advice_time"
+COP_TREND = "forecast_error_trend_cop"
+
+
+def _entry(hass, mock_config_entry, **options) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=mock_config_entry.title,
+        data=mock_config_entry.data,
+        options={**mock_config_entry.options, **options},
+        version=mock_config_entry.version,
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+def _unique_ids(hass, entry) -> set[str]:
+    return {
+        row.unique_id
+        for row in er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    }
+
+
+async def _setup(hass, entry) -> None:
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_orphans_are_removed_without_options(
+    hass, mock_config_entry, source_entities
+) -> None:
+    entry = _entry(hass, mock_config_entry, **{CONF_AIRCO_PLANNING_ENABLED: False})
+    uf.register_sensor(hass, entry, START_ADVICE)
+    uf.register_sensor(hass, entry, COP_TREND)
+    await _setup(hass, entry)
+    ids = _unique_ids(hass, entry)
+    assert f"{entry.entry_id}_{START_ADVICE}" not in ids
+    assert f"{entry.entry_id}_{COP_TREND}" not in ids
+
+
+async def test_wanted_entries_are_kept_with_options(
+    hass, mock_config_entry, source_entities
+) -> None:
+    entry = _entry(
+        hass,
+        mock_config_entry,
+        **{
+            CONF_AIRCO_PLANNING_ENABLED: True,
+            CONF_DEVICE_ROLES: {"sensor.washer_energy": "deferrable"},
+        },
+    )
+    await _setup(hass, entry)
+    ids = _unique_ids(hass, entry)
+    assert f"{entry.entry_id}_{START_ADVICE}" in ids
+    assert f"{entry.entry_id}_{COP_TREND}" in ids
+
+
+async def test_cleanup_leaves_other_entries_alone(hass, mock_config_entry) -> None:
+    entry = _entry(hass, mock_config_entry)
+    other = _entry(hass, mock_config_entry)
+    uf.register_sensor(hass, entry, "short")
+    uf.register_sensor(hass, entry, "very_short")
+    uf.register_sensor(hass, other, "short")
+    remove_sensor_registry_entries(hass, entry, ("short",))
+    assert _unique_ids(hass, entry) == {f"{entry.entry_id}_very_short"}
+    assert _unique_ids(hass, other) == {f"{other.entry_id}_short"}
+
+
+@pytest.mark.parametrize("keys", [(), frozenset()])
+async def test_empty_keys_remove_nothing(hass, mock_config_entry, keys) -> None:
+    entry = _entry(hass, mock_config_entry)
+    uf.register_sensor(hass, entry, "short")
+    remove_sensor_registry_entries(hass, entry, keys)
+    assert _unique_ids(hass, entry) == {f"{entry.entry_id}_short"}

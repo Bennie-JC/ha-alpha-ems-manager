@@ -29,7 +29,6 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
@@ -83,6 +82,7 @@ from .ems_store import (
     EvWriteStore,
     OutageApprovalStore,
 )
+from .entity_cleanup import remove_sensor_registry_entries
 from .history_store import ForecastHistoryStore
 from .migration import (
     MIGRATION_BACKUP_KEY,
@@ -248,34 +248,15 @@ def _clear_fqp_notice(hass: HomeAssistant) -> None:
         ir.async_delete_issue(hass, DOMAIN, ISSUE_FQP_NO_LONGER_NEEDED)
 
 
-def _remove_sensor_registry_entries(
-    hass: HomeAssistant, entry: AlphaEmsConfigEntry, keys: tuple[str, ...]
-) -> None:
-    """Remove the sensor registry entries of ``keys`` for this config entry only.
-
-    Registry unique ids are ``<entry_id>_<key>``, so an entry matches by that
-    suffix, within the sensor platform of this integration.
-    """
-    if not keys:
-        return
-    registry = er.async_get(hass)
-    for registered in er.async_entries_for_config_entry(registry, entry.entry_id):
-        if registered.domain != "sensor" or registered.platform != DOMAIN:
-            continue
-        unique_id = registered.unique_id
-        if any(unique_id.endswith(f"_{key}") for key in keys):
-            registry.async_remove(registered.entity_id)
-
-
 def _migrate_2_4_to_2_5(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
     """Remove the three registry entries of the retired DP-tied sensors.
 
     The keys are plain string literals on purpose: the constants are gone with the
-    sensors. Registry unique ids are ``<entry_id>_<key>``, so an entry matches by
-    that suffix, and only within this config entry and the sensor platform. Nothing
+    sensors. Registry unique ids are ``<entry_id>_<key>``, matched exactly, and only
+    within this config entry and the sensor platform. Nothing
     else is removed: ``economic_value`` and ``battery_planned_power`` live on.
     """
-    _remove_sensor_registry_entries(
+    remove_sensor_registry_entries(
         hass,
         entry,
         ("battery_recommendation", "current_campaign", "last_campaign_result"),
@@ -458,7 +439,7 @@ def _migrate_2_8_to_2_9(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
             }
         options[MIGRATION_BACKUP_KEY] = marker
     hass.config_entries.async_update_entry(entry, options=options, minor_version=9)
-    _remove_sensor_registry_entries(hass, entry, _RETIRED_SENSOR_KEYS_2_9)
+    remove_sensor_registry_entries(hass, entry, _RETIRED_SENSOR_KEYS_2_9)
 
 
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
