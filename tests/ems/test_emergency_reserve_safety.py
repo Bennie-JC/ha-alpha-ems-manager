@@ -184,7 +184,6 @@ def test_sizing_stays_between_the_physical_floor_and_max_soc(
         capacity_kwh=10.0,
         physical_floor_frac=physical,
         max_soc_frac=max_soc,
-        has_backup=True,
         backup_max_kw=None,
         critical_load_kw=None,
         discharge_efficiency=0.95,

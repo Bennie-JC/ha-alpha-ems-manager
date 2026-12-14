@@ -828,7 +828,6 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     now = dt_util.utcnow()
     setup_integration.runtime_data.emergency_reserve = ReserveDecision(
         enabled=True,
-        has_backup=True,
         risk=RiskAssessment(
             level=RiskLevel.ANNOUNCED,
             reason_code="planned_interruption",

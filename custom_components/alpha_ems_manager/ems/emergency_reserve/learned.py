@@ -90,7 +90,6 @@ def suggest_reserve(
         capacity_kwh=capacity_kwh,
         physical_floor_frac=physical_floor_frac,
         max_soc_frac=max(user_cap_frac, physical_floor_frac),
-        has_backup=True,
         backup_max_kw=None,
         critical_load_kw=None,
         discharge_efficiency=discharge_efficiency,

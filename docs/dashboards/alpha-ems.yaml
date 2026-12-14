@@ -35,7 +35,19 @@ views:
         -%}
 
         {% if b is number %}**Benefit (estimate):** {{ ''%.2f'' | format(b) }} EUR{%
-        endif %}'
+        endif %}
+
+
+        **Recovery mode:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''recovery_mode'') | default(''-'', true) }}
+
+
+        **Reserve level:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''reserve_level'') | default(''-'', true) }}
+
+
+        **Level source:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''level_source'') | default(''-'', true) }}'
   - type: grid
     cards:
     - type: markdown
@@ -106,7 +118,7 @@ views:
   - type: grid
     cards:
     - type: history-graph
-      title: Power flows
+      title: 'Measured: power flows'
       hours_to_show: 24
       entities:
       - sensor.alpha_ems_house_load_power
@@ -117,9 +129,31 @@ views:
     cards:
     - type: gauge
       entity: sensor.alpha_ems_battery_soc
-      name: Battery
+      name: 'Measured: battery charge'
       min: 0
       max: 100
+  - type: grid
+    cards:
+    - type: conditional
+      conditions:
+      - condition: state
+        entity: sensor.alpha_ems_grid_power
+        state: unknown
+      card:
+        type: markdown
+        content: '**No data:** the source for this part reports ''unknown'' or ''unavailable''.
+          There is nothing to show right now.'
+  - type: grid
+    cards:
+    - type: conditional
+      conditions:
+      - condition: state
+        entity: sensor.alpha_ems_grid_power
+        state: unavailable
+      card:
+        type: markdown
+        content: '**No data:** the source for this part reports ''unknown'' or ''unavailable''.
+          There is nothing to show right now.'
 - type: sections
   title: Expectations
   path: expectations
@@ -149,11 +183,38 @@ views:
   - type: grid
     cards:
     - type: history-graph
-      title: Solar production
+      title: 'Measured: solar production'
       hours_to_show: 24
       entities:
       - sensor.alpha_ems_solar_power
+  - type: grid
+    cards:
+    - type: entities
+      title: 'Forecast: solar production'
+      entities:
       - sensor.alpha_ems_expected_pv
+  - type: grid
+    cards:
+    - type: conditional
+      conditions:
+      - condition: state
+        entity: sensor.alpha_ems_solar_power
+        state: unknown
+      card:
+        type: markdown
+        content: '**No data:** the source for this part reports ''unknown'' or ''unavailable''.
+          There is nothing to show right now.'
+  - type: grid
+    cards:
+    - type: conditional
+      conditions:
+      - condition: state
+        entity: sensor.alpha_ems_solar_power
+        state: unavailable
+      card:
+        type: markdown
+        content: '**No data:** the source for this part reports ''unknown'' or ''unavailable''.
+          There is nothing to show right now.'
 - type: sections
   title: Battery plan
   path: battery
@@ -162,7 +223,7 @@ views:
   - type: grid
     cards:
     - type: entities
-      title: Battery plan
+      title: 'Planned: battery plan'
       entities:
       - sensor.alpha_ems_next_planned_action
       - sensor.alpha_ems_economic_action
@@ -172,11 +233,39 @@ views:
   - type: grid
     cards:
     - type: history-graph
-      title: Battery state and plan
+      title: 'Measured: battery charge (SoC)'
       hours_to_show: 24
       entities:
       - sensor.alpha_ems_battery_soc
+  - type: grid
+    cards:
+    - type: history-graph
+      title: 'Planned: battery power'
+      hours_to_show: 24
+      entities:
       - sensor.alpha_ems_planned_battery_power
+  - type: grid
+    cards:
+    - type: conditional
+      conditions:
+      - condition: state
+        entity: sensor.alpha_ems_battery_soc
+        state: unknown
+      card:
+        type: markdown
+        content: '**No data:** the source for this part reports ''unknown'' or ''unavailable''.
+          There is nothing to show right now.'
+  - type: grid
+    cards:
+    - type: conditional
+      conditions:
+      - condition: state
+        entity: sensor.alpha_ems_battery_soc
+        state: unavailable
+      card:
+        type: markdown
+        content: '**No data:** the source for this part reports ''unknown'' or ''unavailable''.
+          There is nothing to show right now.'
 - type: sections
   title: EVs and charge plan
   path: ev
@@ -185,11 +274,33 @@ views:
   - type: grid
     cards:
     - type: entities
-      title: EV charge plan
+      title: 'Planned: EV charge plan'
       entities:
       - sensor.alpha_ems_ev_charge_plan
       - sensor.alpha_ems_ev_expected_soc_at_departure
       - sensor.alpha_ems_ev_decision_reason
+  - type: grid
+    cards:
+    - type: conditional
+      conditions:
+      - condition: state
+        entity: sensor.alpha_ems_ev_charge_plan
+        state: unknown
+      card:
+        type: markdown
+        content: '**No data:** the source for this part reports ''unknown'' or ''unavailable''.
+          There is nothing to show right now.'
+  - type: grid
+    cards:
+    - type: conditional
+      conditions:
+      - condition: state
+        entity: sensor.alpha_ems_ev_charge_plan
+        state: unavailable
+      card:
+        type: markdown
+        content: '**No data:** the source for this part reports ''unknown'' or ''unavailable''.
+          There is nothing to show right now.'
 - type: sections
   title: Buy and sell moments
   path: prices

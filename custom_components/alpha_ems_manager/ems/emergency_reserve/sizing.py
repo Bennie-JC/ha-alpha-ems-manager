@@ -90,7 +90,6 @@ def size_reserve(
     capacity_kwh: float,
     physical_floor_frac: float,
     max_soc_frac: float,
-    has_backup: bool,
     backup_max_kw: float | None,
     critical_load_kw: float | None,
     discharge_efficiency: float,
@@ -99,7 +98,6 @@ def size_reserve(
 ) -> tuple[float, ...]:
     """Return the emergency floor fraction per LP step.
 
-    Without a backup every step is 0.0 (the LP keeps its physical floor only).
     The reserve is the smaller of the level target and what the expected load
     over the risk window needs, never below ``physical_floor_frac`` and never
     above ``max_soc_frac``. Inside the window the assessed level applies;
@@ -110,8 +108,6 @@ def size_reserve(
     n = len(step_starts)
     if n == 0:
         return ()
-    if not has_backup:
-        return (0.0,) * n
     if len(load_kwh_per_step) != n:
         raise ValueError("load_kwh_per_step must match step_starts")
 
