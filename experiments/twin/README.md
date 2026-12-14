@@ -138,9 +138,12 @@ price, so tariff markups, energy tax and VAT still apply on top.
 * export = spot + export markup 0.0182, no energy tax, no VAT, not clipped (can be negative).
   `import_markup` and `export_markup` are separate parameters; `export_apply_markup` /
   `export_apply_vat` switch them on or off.
-* **2027 scenario** (main): no net metering. **2026 scenario**: net metering — per calendar
-  year the exported kWh are netted proportionally up to the imported kWh and valued at the
-  import price instead of the export price (`f = min(1, imp/exp)`, credit = `f·Σ exp_t (p_imp_t − p_exp_t)`).
+* **2027 scenario** (main): no net metering. **2026 scenario**: net metering, settled
+  chronologically per quarter like the product (`split_export`): an exported kWh is valued at
+  the import price instead of the export price while it fits in the year-to-date headroom
+  `max(0, ytd_import − ytd_export)` before that quarter; counters reset per calendar year.
+  `ytd_netting_room_kwh` sets the headroom a frame that starts mid-year carries into its first
+  year (default 0); it is the same for every strategy.
 * Fixed supplier costs and the annual tax reduction are per-day constants (default 0) added
   equally to every strategy, so they never change the ranking.
 
@@ -188,9 +191,11 @@ netting credit in 2026) subject to the energy balance, the SoC window and a term
   and the bands LP objective, minus the 1e-7 tie-break terms over all charge/discharge/curtail columns, is
   no better than that of `top`. A `top` run has no such comparison and is always `near-upper-bound`.
 * **2026 net-metering caveat**: the LP/MPC model netting per exported kWh (`nm_t ≤ exp_t`,
-  `Σ nm ≤ Σ imp` per year) and so choose the most valuable exports to net, while the simulator
-  nets proportionally. The optimisers' 2026 results are therefore **overestimated** (also because
-  grid-charged energy can be exported and netted); the LP is deliberately not made proportional.
+  `Σ nm ≤ Σ imp + room` per year, `room` = `ytd_netting_room_kwh` for the first year of a solve
+  from the frame's start) and so choose the most valuable exports to net, ignoring the order of
+  imports and exports, while the simulator settles chronologically per quarter. The optimisers'
+  2026 results are therefore **overestimated** (also because grid-charged energy can be exported
+  and netted); the yearly cap is a deliberate simplification.
 
 ## HA data formats and mapping
 

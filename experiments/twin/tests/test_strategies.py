@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from twin.frame import DT_H
 from twin.simulator import simulate
 from twin.strategies import NoBattery, PerfectForesightLP, SelfConsumption
 from twin.tariff import TariffParams
@@ -19,11 +20,27 @@ def test_self_consumption_never_imports_to_charge_or_exports_discharge(week, bat
     assert (s.loc[charging, "battery_kw"] <= (s["pv_kw"] - s["load_kw"] - battery.standby_kw)[charging] + 1e-9).all()
 
 
+def _ytd_netting_room_kwh(year, frame, battery) -> float:
+    """Netting headroom built up in ``year`` before ``frame`` starts, in kWh.
+
+    Taken from the synthetic year's own data: import minus export of the quarters
+    before the window, without a battery. A June week then starts with the room
+    January to May leaves, as a real household would, instead of zero.
+    """
+    before = year.loc[year.index < frame.index[0]]
+    if before.empty:
+        return 0.0
+    flows = simulate(before, TariffParams.scenario("2027"), battery, NoBattery()).steps
+    return max(0.0, float((flows["import_kw"] - flows["export_kw"]).sum()) * DT_H)
+
+
 @pytest.mark.parametrize("scenario", ["2027", "2026"])
 @pytest.mark.parametrize("which", ["week", "winter_week"])
-def test_lp_beats_self_consumption(request, battery, scenario, which):
+def test_lp_beats_self_consumption(request, year, battery, scenario, which):
     frame = request.getfixturevalue(which)
-    tariff = TariffParams.scenario(scenario)
+    # Both strategies settle with the same year-to-date room (only used in 2026).
+    room = _ytd_netting_room_kwh(year, frame, battery)
+    tariff = TariffParams.scenario(scenario, ytd_netting_room_kwh=room)
     base = simulate(frame, tariff, battery, SelfConsumption())
     lp_strat = PerfectForesightLP(frame, tariff, battery)
     lp = simulate(frame, tariff, battery, lp_strat)

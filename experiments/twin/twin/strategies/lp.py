@@ -38,9 +38,14 @@ discharge to the room PV leaves, grid charging to ``pv + L`` and makes PV above 
 (``cur``), exactly the rules the simulator enforces.
 
 Net metering (2026 scenario): variable ``nm_t <= exp_t`` with
-``sum(nm in year) <= sum(imp in year)`` and credit ``(p_imp_t - p_exp_t) * nm_t``;
-the LP therefore picks the most valuable exports to net (slightly optimistic compared
-with the simulator's proportional netting).
+``sum(nm in year) <= sum(imp in year) + room`` and credit
+``(p_imp_t - p_exp_t) * nm_t``. ``room`` is ``tariff.ytd_netting_room_kwh`` for the
+first year of a solve that starts at the frame's first step, 0 otherwise. The
+simulator settles chronologically per quarter (``TariffParams.net_metering_credit``):
+an export only nets against the year-to-date headroom
+``max(0, ytd_import - ytd_export)`` before it. The yearly cap is a known
+simplification of that: it ignores the order of imports and exports and lets the LP
+pick the most valuable exports to net, so it is optimistic against the simulator.
 
 Horizon: ``window_steps=None`` solves the whole frame once (terminal SoC = initial
 SoC). Otherwise it re-solves every ``commit_steps`` over ``window_steps`` with the
@@ -87,8 +92,12 @@ def solve_schedule(
     binary: bool = False,
     time_limit_s: float = 600.0,
     mip_gap: float | None = None,
+    netting_room_kwh: float = 0.0,
 ):
     """Solve the LP/MILP over arrays of equal length. Returns (c, d, info dict).
+
+    ``netting_room_kwh`` raises the first year's netting cap by the headroom built up
+    before these arrays (see ``TariffParams.ytd_netting_room_kwh``).
 
     ``eff_mode='bands'`` (MILP only) lets each step charge or discharge in exactly one power band
     at that band's efficiency, with the simulator's half-open band edges ``(lo, hi]``.
@@ -203,7 +212,9 @@ def solve_schedule(
         r += [nrow + gid, nrow + gid]
         c_ += [NM, IMP]
         v += [np.ones(n), -np.ones(n)]
-        rlo.append(np.full(len(uniq), -highspy.kHighsInf)), rup.append(np.zeros(len(uniq)))
+        cap = np.zeros(len(uniq))
+        cap[0] = max(0.0, netting_room_kwh) / DT_H  # kWh -> kW-steps, first year only
+        rlo.append(np.full(len(uniq), -highspy.kHighsInf)), rup.append(cap)
         nrow += len(uniq)
     if bands_mode:
         eps = 1e-6  # kW: reproduces the simulator's open lower band edge
@@ -349,6 +360,10 @@ class PerfectForesightLP(Strategy):
             self._load[s], self._pv[s], self._p_imp[s], self._p_exp[s], self._years[s], soc,
             self._battery, self._tariff, eff_mode=self._eff_mode, binary=self._binary,
             time_limit_s=self._time_limit, **({} if self._mip_gap is None else {"mip_gap": self._mip_gap}),
+            # The headroom from before the frame is known only at its start; a
+            # later window keeps the plain in-window cap (the simulator still
+            # settles chronologically).
+            netting_room_kwh=self._tariff.ytd_netting_room_kwh if i == 0 else 0.0,
         )
         self._plan, self._plan_start = (c - d)[:commit], i
         g = self.diagnostics

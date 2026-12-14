@@ -122,6 +122,30 @@ def test_tariff_net_metering_stops_in_2027_and_resets_per_year():
     )
 
 
+def test_tariff_net_metering_starting_room_applies_to_the_first_year_only():
+    p_imp, p_exp = np.full(3, 0.30), np.full(3, 0.10)
+    # Export first: without a starting room there is no headroom yet.
+    zero = TariffParams.scenario("2026")
+    assert (
+        zero.net_metering_credit([2025] * 2, [0, 0], [2, 2], p_imp[:2], p_exp[:2])
+        == 0.0
+    )
+    # 0.6 kWh of room from before the rows nets 0.6 of the 1.0 kWh exported.
+    t = TariffParams.scenario("2026", ytd_netting_room_kwh=0.6)
+    credit = t.net_metering_credit([2025] * 2, [0, 0], [2, 2], p_imp[:2], p_exp[:2])
+    assert credit == pytest.approx(0.6 * 0.20)
+    # A later year starts at zero again, room or not.
+    assert (
+        t.net_metering_credit([2025, 2026, 2026], [0, 0, 0], [0, 2, 2], p_imp, p_exp)
+        == 0.0
+    )
+    # A negative room is no room.
+    neg = TariffParams.scenario("2026", ytd_netting_room_kwh=-5.0)
+    assert (
+        neg.net_metering_credit([2025] * 2, [0, 0], [2, 2], p_imp[:2], p_exp[:2]) == 0.0
+    )
+
+
 def test_tariff_net_metering_equals_split_export_loop():
     t = TariffParams.scenario("2026")
     rng = np.random.default_rng(1)

@@ -58,6 +58,12 @@ class TariffParams:
     # Not controllable by a strategy; identical for every strategy (default 0).
     fixed_cost_eur_day: float = 0.0  # ASSUMPTION supplier fixed costs
     tax_reduction_eur_day: float = 0.0  # ASSUMPTION annual tax reduction per day
+    # Net-metering headroom (kWh, year-to-date import minus export) already built up
+    # before the frame's first quarter. A frame that starts mid-year (a June week)
+    # would otherwise start the year at zero room, as if January to May had no
+    # imports. It applies to the first calendar year of the frame only; every later
+    # year starts at zero. Same value for every strategy, so comparisons stay fair.
+    ytd_netting_room_kwh: float = 0.0
     # Per-quarter rule switch: where ``early_mask`` is True the ``early`` tariff applies
     # (prices and netting), elsewhere this one. Set with :meth:`with_early`.
     early: TariffParams | None = field(default=None, compare=False, repr=False)
@@ -106,7 +112,8 @@ class TariffParams:
         Rows must be in time order. Rows from ``NETTING_ENDS_YEAR`` on earn no
         credit. Earlier rows are walked chronologically with the production
         ``split_export`` (counters reset per year): export within the year-to-date
-        import headroom is credited at ``import price - export price``.
+        import headroom is credited at ``import price - export price``. The first
+        year of the rows starts with ``ytd_netting_room_kwh`` of headroom.
         """
         if self.early is not None:
             m = self.early_mask
@@ -128,11 +135,14 @@ class TariffParams:
         total = 0.0
         cur_year = None
         ytd_imp = ytd_exp = 0.0
+        room = max(0.0, float(self.ytd_netting_room_kwh))
         for y, i, e, g in zip(np.asarray(years), imp, exp, gain, strict=False):
             if y >= NETTING_ENDS_YEAR:
                 continue
             if y != cur_year:
-                cur_year, ytd_imp, ytd_exp = y, 0.0, 0.0
+                # Only the first year carries the room built up before the rows.
+                start = room if cur_year is None else 0.0
+                cur_year, ytd_imp, ytd_exp = y, start, 0.0
             at_import, _ = split_export(ytd_imp, ytd_exp, float(e))
             total += at_import * float(g)
             ytd_imp += float(i)

@@ -364,8 +364,11 @@ def main(argv=None) -> int:
     md += ems_lp_forecast_markdown(summary)
     if args.scenario == "2026":
         md += (
-            "\n2026 caveat: the LP/MPC model netting per exported kWh and pick the most valuable "
-            "exports to net, the simulator nets proportionally, so optimiser results are overestimated.\n"
+            "\n2026 caveat: the LP/MPC cap netting per year and pick the most "
+            "valuable exports to net, while the simulator settles chronologically "
+            "per quarter against the year-to-date headroom "
+            "(max(0, import - export) so far), so optimiser results are "
+            "overestimated.\n"
         )
     (out / "summary.md").write_text(md)
     (out / "REPORT.md").write_text(md + "\n" + breakdown_markdown(acc))
