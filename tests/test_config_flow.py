@@ -794,7 +794,7 @@ async def test_options_with_a_stale_frank_id_still_save(
     markers = {str(marker): marker for marker in result["data_schema"].schema}
     assert isinstance(markers[CONF_FRANK_ENTRY_ID], vol.Optional)
     suggested = markers[CONF_FRANK_ENTRY_ID].description["suggested_value"]
-    assert suggested is vol.UNDEFINED
+    assert suggested is None
 
     payload = grid_page_payload(frank_config_entry.entry_id)
     payload.pop(CONF_FRANK_ENTRY_ID)
@@ -871,7 +871,7 @@ async def test_sole_entry_is_suggested_only_for_a_never_stored_key(
     if (stored == "absent" and extra == 1) or (stored == "value" and extra):
         assert suggested == entries[0].entry_id
     else:
-        assert suggested in (None, vol.UNDEFINED)
+        assert suggested is None
 
 
 # --- Emergency reserve options step ---------------------------------------
