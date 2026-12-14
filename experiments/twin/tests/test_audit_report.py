@@ -159,6 +159,24 @@ def test_day_difference_is_the_sum_of_its_quarters(snap):
     assert sum(t["quarters"] for t in totals.values()) == len(report["costly_quarters"])
 
 
+def test_report_carries_strategy_totals_in_json_and_markdown(snap, tmp_path):
+    out = tmp_path / "out"
+    apr.main(["--data", str(snap[0]), "--out", str(out), "--terms", str(snap[1])])
+    r = json.loads((out / "report.json").read_text())
+    t = r["strategy_totals"]
+    day = r["days"][0]
+    assert list(t["year"]) == ["2026"] and list(t["month"]) == ["2026-06"]
+    for s, col in (
+        ("actual", "actual_cost_eur"),
+        ("hindsight", "hindsight_cost_eur"),
+        ("selfcons", "selfcons_cost_eur"),
+    ):
+        assert t["month"]["2026-06"][s]["cost_eur"] == pytest.approx(day[col], abs=1e-5)
+    md = (out / "report.md").read_text()
+    assert "## Totals per strategy (month)" in md
+    assert "| 2026 | actual |" in md
+
+
 def test_golden_end_to_end_report_is_stable(snap, tmp_path):
     out = tmp_path / "out"
     assert (
