@@ -477,7 +477,7 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
         "purchase_markup": 0.017,
         "feed_in_fee_per_kwh": 0.0,
     }
-    assert got["nextenergy"] == {"feed_in_fee_per_kwh": 0.0}
+    assert got["nextenergy"] == {"feed_in_fee_per_kwh": 0.0, "feed_in_markup": 0.5}
 
 
 _SOURCED_CONFIRMED = {
@@ -488,7 +488,7 @@ _SOURCED_CONFIRMED = {
     ("anwb-energie", 2026): set(),
     ("anwb-energie", 2027): {"feed_in_fee_per_kwh"},
     ("nextenergy", 2026): set(),
-    ("nextenergy", 2027): {"feed_in_fee_per_kwh"},
+    ("nextenergy", 2027): {"feed_in_fee_per_kwh", "feed_in_markup"},
 }
 
 
@@ -519,8 +519,8 @@ def test_bundled_over_confirmed_terms_are_assumed_with_unchanged_value(
     assert comp.note
 
 
-def test_bundled_data_version_is_nine():
-    assert load_bundled().data_version == 9
+def test_bundled_data_version_is_ten():
+    assert load_bundled().data_version == 10
 
 
 # --- optional contract type, price source and per-component status ---------

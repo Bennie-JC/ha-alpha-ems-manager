@@ -128,3 +128,46 @@ def test_the_confirmed_flag_follows_the_catalogue_component() -> None:
 def test_an_expired_or_unknown_profile_has_no_terms() -> None:
     assert terms_for_choice(_registry(), "acme", "dyn", date(2027, 1, 1)) == ()
     assert terms_for_choice(_registry(), "acme", "nope", date(2026, 6, 1)) == ()
+
+
+def test_nextenergy_2027_feed_in_is_floored_at_half_the_bare_price() -> None:
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.tariffs.calculator import (
+        supplier_quarter_tariffs,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+        load_bundled,
+    )
+
+    registry = load_bundled()
+    profile = next(
+        p
+        for p in registry.profiles
+        if p.supplier_id == "nextenergy" and p.valid_from == date(2027, 1, 1)
+    )
+    kinds = {c.kind for c in profile.components}
+    assert "feed_in_bonus" not in kinds
+    # Synthetic bare prices in EUR/kWh: high, low, zero and negative.
+    market = [0.30, 0.04, 0.0, -0.05]
+    starts = [datetime(2027, 3, 1, 12, 15 * i, tzinfo=UTC) for i in range(4)]
+    tariffs = supplier_quarter_tariffs(
+        market,
+        starts,
+        registry,
+        "nextenergy",
+        "dynamic",
+        UTC,
+        energy_tax_excl=0.1,
+        vat=0.21,
+    )
+    for m, t in zip(market, tariffs, strict=True):
+        assert t is not None
+        if m > 0:
+            assert t.net_feed_in >= 0.5 * m
+        else:
+            # The floor only lifts positive prices; it never pushes one lower.
+            # The page allows a negative hourly price (only the monthly average
+            # is never negative), so the quarter price passes through.
+            assert t.net_feed_in >= m
+            assert t.net_feed_in == pytest.approx(m)

@@ -72,6 +72,7 @@ FEED_IN_VAT_FLAG: dict[Key, bool] = {
     ("tibber", "2027-01-01", "feed_in_fee_per_kwh"): True,
     ("anwb-energie", "2027-01-01", "feed_in_fee_per_kwh"): True,
     ("nextenergy", "2027-01-01", "feed_in_fee_per_kwh"): True,
+    ("nextenergy", "2027-01-01", "feed_in_markup"): False,
 }
 
 PROFILES = [
