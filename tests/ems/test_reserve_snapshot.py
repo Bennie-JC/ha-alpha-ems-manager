@@ -1,0 +1,200 @@
+"""ReserveSnapshot: layers, ordering, unknown inputs and the rounding boundary."""
+
+from __future__ import annotations
+
+import ast
+import math
+from pathlib import Path
+
+import pytest
+
+from custom_components.alpha_ems_manager.alphaess_device import device_cutoff_percent
+from custom_components.alpha_ems_manager.ems.reserve_model import (
+    EmergencyState,
+    build_reserve_snapshot,
+    rounded_cutoff_percent,
+)
+
+PKG = Path(__file__).parents[2] / "custom_components" / "alpha_ems_manager"
+MODEL = PKG / "ems" / "reserve_model"
+STATES = list(EmergencyState)
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("outage", [False, True])
+@pytest.mark.parametrize("physical", [0.0, 4.0, 10.0, 10.2, 55.5, 100.0])
+@pytest.mark.parametrize("target", [None, 0.0, 5.0, 30.0, 99.0])
+def test_physical_le_economic_le_active(state, outage, physical, target):
+    s = build_reserve_snapshot(
+        physical_floor_percent=physical,
+        emergency_state=state,
+        economic_target_percent=target,
+        outage_confirmed=outage,
+    )
+    assert s.physical.floor_percent <= s.economic.floor_percent
+    assert s.economic.floor_percent <= s.active_floor_percent
+    assert s.rounded_write_floor_percent == rounded_cutoff_percent(
+        physical if outage else s.active_floor_percent
+    )
+
+
+def test_off_and_not_raised_ignore_the_target():
+    for state in (EmergencyState.OFF, EmergencyState.ON_NOT_RAISED):
+        s = build_reserve_snapshot(
+            physical_floor_percent=10.0,
+            emergency_state=state,
+            economic_target_percent=40.0,
+        )
+        assert s.active_floor_percent == 10.0
+
+
+def test_raised_higher_floor_wins_both_ways():
+    hi = build_reserve_snapshot(
+        physical_floor_percent=10.0,
+        emergency_state=EmergencyState.ON_RAISED,
+        economic_target_percent=40.0,
+    )
+    lo = build_reserve_snapshot(
+        physical_floor_percent=50.0,
+        emergency_state=EmergencyState.ON_RAISED,
+        economic_target_percent=40.0,
+    )
+    assert hi.active_floor_percent == 40.0
+    assert hi.economic.source == "emergency_reserve"
+    assert lo.active_floor_percent == 50.0
+
+
+def test_outage_writes_the_physical_floor_only():
+    s = build_reserve_snapshot(
+        physical_floor_percent=10.0,
+        emergency_state=EmergencyState.ON_RAISED,
+        economic_target_percent=40.0,
+        outage_confirmed=True,
+    )
+    assert s.rounded_write_floor_percent == 11
+    assert s.outage.active and s.outage.floor_percent == 10.0
+
+
+@pytest.mark.parametrize("bad", [None, math.nan, math.inf])
+def test_unknown_physical_gives_none_with_reason(bad):
+    s = build_reserve_snapshot(physical_floor_percent=bad)
+    assert s.physical.floor_percent is None
+    assert s.economic.floor_percent is None
+    assert s.active_floor_percent is None
+    assert s.rounded_write_floor_percent is None
+    assert s.usable_ac_kwh is None
+    assert s.reason and s.physical.reason
+
+
+def test_raised_without_target_falls_back_with_reason():
+    s = build_reserve_snapshot(
+        physical_floor_percent=10.0, emergency_state=EmergencyState.ON_RAISED
+    )
+    assert s.active_floor_percent == 10.0
+    assert s.economic.reason == "economic target unknown"
+
+
+def test_usable_energy_unknown_is_none_not_zero():
+    s = build_reserve_snapshot(physical_floor_percent=10.0, soc_percent=50.0)
+    assert s.usable_ac_kwh is None
+    assert s.reason
+
+
+def test_usable_energy_value_and_floor_at_zero():
+    kw = {
+        "capacity_kwh": 10.0,
+        "discharge_efficiency": 0.9,
+        "physical_floor_percent": 9.0,
+    }
+    s = build_reserve_snapshot(soc_percent=60.0, **kw)
+    assert s.usable_ac_kwh == pytest.approx(50 / 100 * 10 * 0.9)
+    s = build_reserve_snapshot(soc_percent=5.0, **kw)
+    assert s.usable_ac_kwh == 0.0
+
+
+def test_usable_energy_monotonic_and_bounded_by_capacity():
+    prev = -1.0
+    for soc in range(0, 101, 5):
+        s = build_reserve_snapshot(
+            physical_floor_percent=10.0,
+            soc_percent=float(soc),
+            capacity_kwh=10.0,
+            discharge_efficiency=1.0,
+        )
+        assert prev <= s.usable_ac_kwh <= 10.0
+        prev = s.usable_ac_kwh
+
+
+def test_floor_is_monotonic_in_physical_floor():
+    prev = -1
+    for f in range(0, 101):
+        w = build_reserve_snapshot(
+            physical_floor_percent=float(f)
+        ).rounded_write_floor_percent
+        assert prev <= w <= 100
+        prev = w
+
+
+@pytest.mark.parametrize("x", [0, 3.2, 4, 10, 10.0001, 99, 99.5, 100, 120])
+def test_rounding_is_idempotent_in_range_and_matches_device(x):
+    r = rounded_cutoff_percent(x)
+    assert 4 <= r <= 100
+    assert device_cutoff_percent(x) == r
+    assert r >= min(100, math.ceil(x) + 1) or r == 4
+
+
+def test_rounding_nonfinite_is_maximum():
+    assert rounded_cutoff_percent(math.nan) == 100
+
+
+def _is_ceil_call(node):
+    return isinstance(node, ast.Call) and (
+        (isinstance(node.func, ast.Attribute) and node.func.attr == "ceil")
+        or (isinstance(node.func, ast.Name) and node.func.id == "ceil")
+    )
+
+
+def _has_ceil_plus_one(tree):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            sides = (node.left, node.right)
+            if (
+                any(_is_ceil_call(s) for s in sides)
+                and any(isinstance(s, ast.Constant) and s.value == 1 for s in sides)
+                and any(w in ast.unparse(node).lower() for w in ("floor", "cutoff"))
+            ):
+                yield node
+
+
+def test_ceil_plus_one_lives_only_in_reserve_model():
+    offenders = []
+    for path in PKG.rglob("*.py"):
+        if MODEL in path.parents:
+            continue
+        for node in _has_ceil_plus_one(ast.parse(path.read_text())):
+            offenders.append(f"{path.relative_to(PKG)}:{node.lineno}")
+    assert not offenders, offenders
+    assert list(_has_ceil_plus_one(ast.parse((MODEL / "rounding.py").read_text())))
+
+
+def test_only_alphaess_device_imports_the_rounding_outside_the_model():
+    users = []
+    for path in PKG.rglob("*.py"):
+        if MODEL in path.parents:
+            continue
+        if "rounded_cutoff_percent" in path.read_text():
+            users.append(path.name)
+    assert users == ["alphaess_device.py"]
+
+
+def test_model_has_no_homeassistant_import_and_no_io():
+    banned_calls = {"open", "print"}
+    for path in MODEL.glob("*.py"):
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                assert not any(a.name.startswith("homeassistant") for a in node.names)
+            if isinstance(node, ast.ImportFrom):
+                assert not (node.module or "").startswith("homeassistant")
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                assert node.func.id not in banned_calls

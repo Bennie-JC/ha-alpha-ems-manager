@@ -64,6 +64,7 @@ from .const import (
     CONTROL_REFUSE_SERVICE_NOT_PERMITTED,
 )
 from .control import ControlIntent
+from .ems.reserve_model import rounded_cutoff_percent
 
 # --- the control surface ------------------------------------------------------
 
@@ -512,10 +513,7 @@ def device_cutoff_percent(floor_soc_percent: float) -> int:
     a charge the cutoff is an *upper* one, so the +1 here would permit charging a
     percent past the ceiling. See :func:`device_charge_cutoff_percent`.
     """
-    if not math.isfinite(floor_soc_percent):
-        return CONTROL_CUTOFF_MAX_PERCENT
-    target = math.ceil(floor_soc_percent) + 1
-    return min(CONTROL_CUTOFF_MAX_PERCENT, max(CONTROL_CUTOFF_MIN_PERCENT, target))
+    return rounded_cutoff_percent(floor_soc_percent)
 
 
 def device_charge_cutoff_percent(ceiling_soc_percent: float | None) -> int | None:
