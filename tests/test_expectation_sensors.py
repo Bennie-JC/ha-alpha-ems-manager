@@ -87,7 +87,10 @@ def _coordinator(view, ev: bool = False):
     return SimpleNamespace(
         lp_plan_view=lambda: view,
         display_plan_view=lambda: view,
-        today_forecast=SimpleNamespace(actual_so_far_kwh=ACTUAL_SO_FAR),
+        today_forecast=SimpleNamespace(
+            actual_so_far_kwh=ACTUAL_SO_FAR, forecast_remaining_kwh=None
+        ),
+        tomorrow_forecast=None,
         ev_configured=ev,
         data={},
     )
@@ -150,6 +153,12 @@ def test_sensors_are_unknown_without_a_plan() -> None:
             continue  # plan independent (#1364), see the blocked-state tests
         assert _value(coordinator, key) is None
         assert BY_KEY[key].attributes_fn(coordinator) == {}
+
+
+def test_forecast_only_day_is_unknown_when_remaining_forecast_is_none() -> None:
+    coordinator = _coordinator(None)
+    assert coordinator.today_forecast.forecast_remaining_kwh is None
+    assert sensor_module._forecast_only_day(coordinator, 0) is None
 
 
 def test_a_component_the_plan_does_not_carry_reads_unknown_not_zero() -> None:
@@ -299,7 +308,9 @@ def test_today_total_is_actual_plus_remaining() -> None:
 @pytest.mark.parametrize("actual", [None, -3.0, 0.0, 7.25])
 def test_invariant_holds_for_odd_actuals(actual) -> None:
     coordinator = _with_pv(_coordinator(_view(FULL_LOADS)))
-    coordinator.today_forecast = SimpleNamespace(actual_so_far_kwh=actual)
+    coordinator.today_forecast = SimpleNamespace(
+        actual_so_far_kwh=actual, forecast_remaining_kwh=None
+    )
     assert _total(coordinator, "measured_load_so_far") >= 0.0
     assert sensor_module._today_value(coordinator) == pytest.approx(
         _total(coordinator, "measured_load_so_far")
