@@ -44,6 +44,10 @@ entities:
   - entity: switch.<device>_ev_charge_now
 ```
 
+## Reservegrens en reden van de beslissing
+
+De weergave "Reserve en storingen" begint met de reservegrens en de regel die deze bepaalt (het reserveniveau en de bron van het niveau uit de beslissingsuitleg), gevolgd door de sensoren van de noodreserve. De kaart "Huidige beslissing" op de planweergave eindigt met de reden van de beslissing. Meldt de beslissing nog geen waarde, dan toont de kaart een uitleg in plaats van een onbekende status. De dispatchmodus en de vernieuwing ervan staan er nog niet bij: geen enkele sensor van de integratie meldt ze.
+
 ## Nettoresultaat
 
 ```yaml

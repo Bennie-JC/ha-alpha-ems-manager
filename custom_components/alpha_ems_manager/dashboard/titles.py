@@ -29,6 +29,14 @@ TITLES: dict[str, dict[str, str]] = {
         "plan_label_recovery_mode": "Herstelmodus",
         "plan_label_reserve_level": "Reserveniveau",
         "plan_label_level_source": "Bron van het niveau",
+        "plan_label_decision_reason": "Reden van de beslissing",
+        "plan_label_reserve_rule": "Regel die het niveau bepaalt",
+        "card_reserve_floor": "Reservegrens en regel",
+        "card_emergency_reserve": "Noodreserve",
+        "reserve_floor_unavailable": (
+            "**Geen reservegrens gemeld:** de beslissing heeft nog geen "
+            "reserveniveau doorgegeven. Er is nu niets om te tonen."
+        ),
         "plan_action_charge_grid": "Laden van het net",
         "plan_action_charge_pv": "Laden met zonnestroom",
         "plan_action_discharge": "Ontladen naar het huis",
@@ -90,6 +98,14 @@ TITLES: dict[str, dict[str, str]] = {
         "plan_label_recovery_mode": "Recovery mode",
         "plan_label_reserve_level": "Reserve level",
         "plan_label_level_source": "Level source",
+        "plan_label_decision_reason": "Decision reason",
+        "plan_label_reserve_rule": "Rule that set the level",
+        "card_reserve_floor": "Reserve floor and rule",
+        "card_emergency_reserve": "Emergency reserve",
+        "reserve_floor_unavailable": (
+            "**No reserve floor reported:** the decision has not passed on a "
+            "reserve level yet. There is nothing to show now."
+        ),
         "plan_action_charge_grid": "Charge from grid",
         "plan_action_charge_pv": "Charge from solar",
         "plan_action_discharge": "Discharge to the house",

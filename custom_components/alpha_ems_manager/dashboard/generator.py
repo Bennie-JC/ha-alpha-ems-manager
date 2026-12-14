@@ -86,7 +86,21 @@ _DECISION_TEMPLATE = """\
 
 **@LABEL_LEVEL@:** {{ state_attr('@E@', 'reserve_level') | default('-', true) }}
 
-**@LABEL_SOURCE@:** {{ state_attr('@E@', 'level_source') | default('-', true) }}"""
+**@LABEL_SOURCE@:** {{ state_attr('@E@', 'level_source') | default('-', true) }}
+@REASON@"""
+
+#: Reserve floor card (F-200): the one floor and the rule that set it, read from
+#: the decision explanation; an unreported value shows a reason text, never a
+#: bare unknown.
+_FLOOR_TEMPLATE = """\
+{% set lvl = state_attr('@E@', 'reserve_level') -%}
+{% if lvl is none or lvl == '' -%}
+@UNAVAILABLE@
+{%- else -%}
+**@LABEL_LEVEL@:** {{ lvl }}
+
+**@LABEL_RULE@:** {{ state_attr('@E@', 'level_source') | default('-', true) }}
+{%- endif %}"""
 
 _ROW = "- {{ as_timestamp(r['start']) | timestamp_custom('%H:%M') }} @TEXT@"
 _UPCOMING_TEMPLATE = (
@@ -150,6 +164,11 @@ def _plan_cards(
     explanation = e(const.SENSOR_NG_DECISION_EXPLANATION)
     plan = e(const.SENSOR_LP_PLAN_SERIES)
     reason = e(const.SENSOR_NG_DECISION_REASON)
+    reason_line = (
+        f"\n**{t('plan_label_decision_reason')}:** {{{{ states('{reason}') }}}}"
+        if reason is not None
+        else ""
+    )
     decision = None
     if explanation is not None:
         decision = {
@@ -165,6 +184,7 @@ def _plan_cards(
                     "LABEL_MODE": t("plan_label_recovery_mode"),
                     "LABEL_LEVEL": t("plan_label_reserve_level"),
                     "LABEL_SOURCE": t("plan_label_level_source"),
+                    "REASON": reason_line,
                 },
             ),
         }
@@ -545,6 +565,31 @@ def build_dashboard(
     views.append(("financial", t("view_financial"), "mdi:cash", financial))
 
     safety = []
+    if profile.has_battery:
+        explanation = e(const.SENSOR_NG_DECISION_EXPLANATION)
+        if explanation is not None:
+            floor = _fill(
+                _FLOOR_TEMPLATE,
+                {
+                    "E": explanation,
+                    "LABEL_LEVEL": t("plan_label_reserve_level"),
+                    "LABEL_RULE": t("plan_label_reserve_rule"),
+                    "UNAVAILABLE": t("reserve_floor_unavailable"),
+                },
+            )
+            safety.append(
+                {"type": "markdown", "title": t("card_reserve_floor"), "content": floor}
+            )
+        safety.append(
+            _entities(
+                keys(
+                    const.SENSOR_EMERGENCY_RESERVE_PERCENT,
+                    const.SENSOR_EMERGENCY_RESERVE_KWH,
+                    const.SENSOR_EMERGENCY_RESERVE_REASON,
+                ),
+                t("card_emergency_reserve"),
+            )
+        )
     if profile.has_outage_management:
         safety.append(_entities(keys(*_OUTAGE_KEYS), t("card_outage_management")))
     if safety:

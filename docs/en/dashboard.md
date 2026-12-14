@@ -43,6 +43,10 @@ entities:
   - entity: switch.<device>_ev_charge_now
 ```
 
+## Reserve floor and decision reason
+
+The "Reserve and outages" view starts with the reserve floor and the rule that set it (the reserve level and level source of the decision explanation), followed by the emergency reserve sensors. The "Current decision" card on the plan view ends with the decision reason. When the decision has not reported a value, the card shows an explanatory text instead of an unknown state. The dispatch mode and its renewal are not shown yet: no integration sensor reports them.
+
 ## Net return
 
 ```yaml
