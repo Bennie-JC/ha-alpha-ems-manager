@@ -509,10 +509,13 @@ def device_cutoff_percent(floor_soc_percent: float) -> int:
     conservative, and the decision layer's own clamp remains what actually bounds
     the energy.
 
-    ``floor_soc_percent`` is always the **physical** floor (see
-    ``physical_floor_percent`` in the emergency reserve runtime). The emergency
-    reserve is a planning bound only and never reaches this function, so in a
-    real grid outage the reserved energy stays available to the backup output.
+    ``floor_soc_percent`` is the **active** floor (``write_floor_percent`` of the
+    battery reserve): the level floor while the emergency reserve is on, and the
+    physical floor otherwise. ``physical_floor_percent`` is its lower bound, and
+    it is the whole floor during a confirmed grid outage, so the reserved energy
+    is released to the backup output down to the protection floor only. The value
+    reaches the device through the volatile dispatch cutoff, never through the
+    persistent discharge cutoff.
 
     **A charge must not use this.** Its rounding protects a *lower* bound, and on
     a charge the cutoff is an *upper* one, so the +1 here would permit charging a
