@@ -2119,6 +2119,8 @@ class ShadowRunner:
     #: Tariff assessment of the last run (read from the snapshot, never
     #: recomputed); ``None`` until a run happened, which the selector refuses.
     tariff_assessment: TariffAssessment | None = None
+    #: Start SoC before the LP clamp of the last run (recovery bookkeeping only).
+    measured_soc_kwh: float | None = None
     #: Where the shadow count of non-steerable quarters is read from (the live
     #: selector); ``None`` leaves it out of the diagnostics.
     non_steerable_source: Any = None
@@ -2220,6 +2222,7 @@ class ShadowRunner:
             _LOGGER.debug("tariff notice failed", exc_info=True)
         result = build_problem_inputs(snapshot)
         self.last_reason = result.reason
+        self.measured_soc_kwh = None
         if result.reason != OK or result.inputs is None:
             self.ev_reason = None
             self.ev_source = None
@@ -2231,6 +2234,9 @@ class ShadowRunner:
             coordinator, entry_options(coordinator), now, inputs
         )
         self._share_plan_limits(result.inputs.problem)
+        self.measured_soc_kwh = getattr(
+            result.inputs.problem, "recovery_soc0_kwh", None
+        )
         outcome = await coordinator.hass.async_add_executor_job(
             self.loop.step, now, inputs
         )
@@ -3259,7 +3265,10 @@ def _commanded_kw(plan: Any, anchor: datetime, now: datetime) -> float | None:
 
 
 def _first_charge_start_soc(
-    plan: Any, rows: Iterable[RowSpec], anchor: datetime
+    plan: Any,
+    rows: Iterable[RowSpec],
+    anchor: datetime,
+    measured_soc_kwh: float | None = None,
 ) -> float | None:
     """Start SoC (kWh) of the first executable charge row, ``None`` if unknown.
 
@@ -3267,6 +3276,9 @@ def _first_charge_start_soc(
     ``i`` is the previous step's value. For the very first step the start is
     the end SoC less the AC energy charged: an underestimate (conversion losses),
     which can only enlarge the shortfall and so never blocks a needed buy.
+    ``measured_soc_kwh`` is the SoC before the LP clamped it into its window; for
+    the very first step it replaces the derived start when it is lower, so a pack
+    below the minimum keeps its real shortfall.
     """
     try:
         first = next(
@@ -3278,7 +3290,10 @@ def _first_charge_start_soc(
         step = plan.steps[index]
         if index > 0:
             return float(plan.steps[index - 1].soc_kwh)
-        return float(step.soc_kwh - step.charge_ac_kwh + step.discharge_ac_kwh)
+        derived = float(step.soc_kwh - step.charge_ac_kwh + step.discharge_ac_kwh)
+        if measured_soc_kwh is not None and math.isfinite(measured_soc_kwh):
+            return min(derived, float(measured_soc_kwh))
+        return derived
     except Exception:
         return None
 
@@ -3425,6 +3440,7 @@ class LiveSelector:
         allow_grid_charging: bool = True,
         guard: InputGuard | None = None,
         tariffs: TariffAssessment | None = None,
+        measured_soc_kwh: float | None = None,
     ) -> tuple[dict[str, Any], ...]:
         """Run ``_select`` and log one INFO line when the chosen source changed."""
         try:
@@ -3438,6 +3454,7 @@ class LiveSelector:
                 allow_grid_charging,
                 guard,
                 tariffs,
+                measured_soc_kwh,
             )
         finally:
             self._log_source_change()
@@ -3469,6 +3486,7 @@ class LiveSelector:
         allow_grid_charging: bool = True,
         guard: InputGuard | None = None,
         tariffs: TariffAssessment | None = None,
+        measured_soc_kwh: float | None = None,
     ) -> tuple[dict[str, Any], ...]:
         """Return the targets to publish; none, in own mode, on any doubt.
 
@@ -3534,7 +3552,7 @@ class LiveSelector:
                 rows,
                 now,
                 reserve_floor_kwh,
-                _first_charge_start_soc(outcome.plan, rows, anchor),
+                _first_charge_start_soc(outcome.plan, rows, anchor, measured_soc_kwh),
             )
             if charge_class is PurchaseClass.PRECAUTIONARY_BLOCKED:
                 self.precautionary_blocked_count += 1
