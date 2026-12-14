@@ -46,6 +46,12 @@ KNOWN_OPTIONAL_SENSOR_KEYS: frozenset[str] = frozenset(
         "expected_net_import",
         "expected_net_export",
         "expected_energy_cost",
+        # Finance sensors (#2025): no measured savings and no investment on a
+        # synthetic install, so no net return or payback yet.
+        "savings_vs_no_battery",
+        "savings_vs_self_consumption",
+        "net_return_after_wear",
+        "payback_total",
         # No price data and no confirmed tariff on a synthetic install.
         "import_price",
         "export_price",

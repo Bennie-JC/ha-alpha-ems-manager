@@ -230,7 +230,7 @@ triaged.
   (read-back still shows its power and mode), or the remaining time reaches
   zero with the mode left undefined. Whether the inverter ends a dispatch
   exactly at zero is **unconfirmed** vendor behaviour.
-- Covered before install by: none yet (pending until #1890 merges).
+- Covered before install by: `tests/test_stage_b_quarter_overrun.py` (#1890).
 
 ## Final validation matrix
 
@@ -238,8 +238,7 @@ Run after installation and a full Home Assistant restart. The matrix shows
 the seven points of the final validation (directive D-0306). It only
 observes: every entry reads a sensor role or an inverter read-back. A
 `Covered before install by:` line names an automated gate under `tests/` or
-`scripts/`, or `none yet` when that gate is not merged; a gate that is not
-merged is marked "pending until #n merges".
+`scripts/`.
 
 ### F1. Automatic emergency reserve
 
@@ -259,8 +258,8 @@ merged is marked "pending until #n merges".
   goes below the higher floor.
 - Covered before install by: `tests/ems/test_emergency_reserve_runtime.py`,
   `tests/ems/test_emergency_reserve_safety.py`,
-  `tests/test_reserve_rule_matrix.py`. The recovery gate of #1845 is pending
-  until #1845 merges.
+  `tests/test_reserve_rule_matrix.py`,
+  `tests/test_beta65_release_gate.py` (#1845).
 
 ### F2. Battery protection
 
@@ -303,8 +302,8 @@ merged is marked "pending until #n merges".
 - Fail: an option lost or changed by the restart or the upgrade; a leftover
   option from an earlier release.
 - Covered before install by: `tests/test_config_flow.py`,
-  `tests/test_docs_release_readiness.py`. The upgrade gate of #1845 is pending
-  until #1845 merges.
+  `tests/test_docs_release_readiness.py`,
+  `tests/test_beta65_release_gate.py` (#1845).
 
 ### F5. Sensors
 
@@ -338,8 +337,8 @@ merged is marked "pending until #n merges".
 - Fail: history gone or truncated; learned data reset or not used after the
   restart.
 - Covered before install by: `tests/test_learned_data_guard.py`,
-  `tests/test_learned_data_upgrade.py`, `tests/test_learned_data_in_use.py`.
-  The release gate of #1873 is pending until #1873 merges.
+  `tests/test_learned_data_upgrade.py`, `tests/test_learned_data_in_use.py`,
+  `tests/test_learned_data_release_gate.py` (#1873).
 
 ## Reporting
 
