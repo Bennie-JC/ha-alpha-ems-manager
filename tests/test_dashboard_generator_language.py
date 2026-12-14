@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 import pytest
@@ -10,6 +11,7 @@ from custom_components.alpha_ems_manager.dashboard import (
     InstallationProfile,
     build_dashboard,
 )
+from custom_components.alpha_ems_manager.dashboard.profile_stub import DeviceView
 from custom_components.alpha_ems_manager.dashboard.titles import TITLES
 
 FULL = InstallationProfile(
@@ -19,6 +21,16 @@ FULL = InstallationProfile(
     has_heating_cooling=True,
     has_boiler=True,
     has_outage_management=True,
+    devices=(
+        DeviceView("Washer", "Kitchen", "washing_machine", "certain", ("sensor.w",)),
+        DeviceView("Dryer", None, "dryer", "certain", ("sensor.d",)),
+        DeviceView("Dish", None, "dishwasher", "certain", ("sensor.dw",)),
+        DeviceView("Tank", None, "boiler", "certain", ("sensor.b",)),
+        DeviceView("Car", None, "ev_charger", "certain", ("sensor.c",)),
+        DeviceView("Split", None, "air_conditioner", "certain", ("sensor.a",)),
+        DeviceView("Pump", None, "heat_pump", "certain", ("sensor.h",)),
+        DeviceView("Thing", None, "other", "uncertain", ("sensor.t",)),
+    ),
 )
 
 
@@ -84,7 +96,9 @@ def test_unknown_key_in_generator_fails_the_check():
 @pytest.mark.parametrize("language", ["nl", "en"])
 def test_language_gives_only_that_languages_titles(language):
     other = "en" if language == "nl" else "nl"
-    titles = _titles(build_dashboard(FULL, _resolve, language=language))
+    # Device names and areas are the user's own text, not titles.
+    profile = dataclasses.replace(FULL, devices=())
+    titles = _titles(build_dashboard(profile, _resolve, language=language))
     own = set(TITLES[language].values())
     assert titles
     assert set(titles) <= own

@@ -4,7 +4,6 @@
     "Pricewise"
   ],
   "language": "en",
-  "pending": "price-source classifier fix for cost, min/max and spread sensors not merged on this branch yet (P-912)",
   "cause": "b",
   "devices": [
     {
@@ -19,7 +18,6 @@
       "entity_id": "sensor.pricewise_current_price",
       "name": "Current electricity price",
       "device_id": "dev_tar",
-      "device_class": "monetary",
       "unit": "EUR/kWh"
     },
     {
@@ -34,26 +32,32 @@
       "entity_id": "sensor.pricewise_max_price",
       "name": "Maximum price today",
       "device_id": "dev_tar",
-      "device_class": "monetary",
       "unit": "EUR/kWh"
     },
     {
       "entity_id": "sensor.pricewise_min_price",
       "name": "Minimum price today",
       "device_id": "dev_tar",
-      "device_class": "monetary",
       "unit": "EUR/kWh"
     },
     {
       "entity_id": "sensor.pricewise_price_spread",
       "name": "Price spread",
       "device_id": "dev_tar",
-      "device_class": "monetary",
       "unit": "EUR/kWh"
     }
   ],
   "states": {
-    "sensor.pricewise_current_price": "0.21",
+    "sensor.pricewise_current_price": {
+      "state": "0.21",
+      "attributes": {
+        "raw_today": [
+          0.1,
+          0.21,
+          0.35
+        ]
+      }
+    },
     "sensor.pricewise_cost_today": "3.1",
     "sensor.pricewise_max_price": "0.35",
     "sensor.pricewise_min_price": "0.10",

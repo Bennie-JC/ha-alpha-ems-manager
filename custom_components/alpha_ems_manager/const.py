@@ -2966,6 +2966,8 @@ NG_FALLBACK_REASON_OPTIONS: Final = (
     "modelled_prices_only",
     "plan_missing",
     "recovering",
+    "recovery_timed_out",
+    "gate_pending",
     "selector_error",
     "steering_own",
     "no_solver",
@@ -5832,10 +5834,6 @@ STORAGE_LAYOUT_COMPAT: Final = False
 # --- Emergency reserve (shared constants; behaviour lives in ems/emergency_reserve)
 CONF_EMERGENCY_RESERVE_ENABLED: Final = "emergency_reserve_enabled"
 DEFAULT_EMERGENCY_RESERVE_ENABLED: Final = False
-CONF_EMERGENCY_HAS_BACKUP: Final = "emergency_has_backup"
-DEFAULT_EMERGENCY_HAS_BACKUP: Final = False
-CONF_EMERGENCY_BACKUP_MAX_KW: Final = "emergency_backup_max_kw"
-DEFAULT_EMERGENCY_BACKUP_MAX_KW: Final = None
 CONF_EMERGENCY_CRITICAL_LOAD_KW: Final = "emergency_critical_load_kw"
 DEFAULT_EMERGENCY_CRITICAL_LOAD_KW: Final = None
 #: Advanced override of the everyday (normal) emergency reserve, in percent of

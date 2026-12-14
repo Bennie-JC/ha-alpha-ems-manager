@@ -1064,6 +1064,36 @@ def test_guard_reserve_floor_not_in_place_gives_no_write():
     assert len(_gate_select(selector, reserve_ready=True)) == 1
 
 
+def test_reserve_not_ready_gate_reports_gate_pending_not_recovering():
+    selector = _armed(True)
+    assert _gate_select(selector, reserve_ready=False) == ()
+    assert selector.reason == "lp_gate_pending"
+    assert ems_runner.strategy_fields(selector)[1] == "gate_pending"
+
+
+def test_recovery_timeout_is_published_after_the_deadline_with_a_fake_clock():
+    selector = _armed(False)
+    cycle = timedelta(minutes=ems_runner.PLAN_CYCLE_MINUTES)
+    failing = _outcome([], status="infeasible")
+    # An ok solve opens the recovery; a failure resets the streak, so the three
+    # ok cycles of the hysteresis are never reached.
+    assert selector.select(STEERING_EMS_LP, CHARGING, NOW) == ()
+    deadline = selector.chain.recovery_deadline
+    assert deadline is not None
+    t = NOW + cycle
+    while t < deadline:
+        selector.select(STEERING_EMS_LP, failing, t - timedelta(seconds=1))
+        selector.select(STEERING_EMS_LP, CHARGING, t)
+        assert selector.reason == "lp_recovering"
+        t += 2 * cycle
+    selector.select(STEERING_EMS_LP, failing, deadline - timedelta(seconds=1))
+    selector.select(STEERING_EMS_LP, CHARGING, deadline)
+    assert selector.reason == "recovery_timeout"
+    assert ems_runner.strategy_fields(selector)[1] == "recovery_timed_out"
+    cause = selector.recovery_cause
+    assert cause is not None and cause.reloads == 0 and cause.last_failure
+
+
 def test_guard_unconfirmed_tariffs_publish_no_financial_target():
     selector = _armed(True)
     assert _gate_select(selector, tariffs=UNCONFIRMED) == ()
@@ -1463,6 +1493,9 @@ def test_each_failing_guard_blocks_a_restored_plan(guard, state):
     assert out == () and coord.ems_live.own_mode_active
     assert coord.ems_live.gate is not None
     assert getattr(coord.ems_live.gate, guard) is False
+    if guard in ("reserve_floor", "purchase_class_ok"):
+        # Both gate sites report their own reason, not the hysteresis wait.
+        assert coord.ems_live.reason == "lp_gate_pending"
     assert coord.ems_live.gate_pending
 
 

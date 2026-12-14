@@ -66,13 +66,13 @@ async def test_menu_lists_the_category_pages(
         "grid",
         "solar",
         "ev",
-        "ev_vehicle",
-        "heating",
+        "boiler",
         "airco",
         "supplier",
         "economics",
         "emergency",
         "outage_priorities",
+        "control_mode",
         "preferences",
         "advanced_menu",
     ]
@@ -109,7 +109,7 @@ async def test_each_value_is_saved_and_other_options_kept(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options[CONF_STEERING] == value
     for key, old in before.items():
-        if key == CONF_STEERING:
+        if key in (CONF_STEERING, "value_origin"):
             continue
         assert setup_integration.options[key] == old
 
