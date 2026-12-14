@@ -172,6 +172,17 @@ NOT_HOME_BATTERY = frozenset(
     | {"fahrzeug", "handy", "uhr"}  # de
     | {"vehicule", "voiture", "telephone", "montre"}  # fr
 )
+# Sibling-entity words that show the battery belongs to a vehicle.
+VEHICLE_EVIDENCE = frozenset(
+    {"plug", "plugged", "range", "mileage", "odometer", "tyre", "tire"}
+)
+# Name words of battery-powered sensors and gadgets (not a storage system).
+DEVICE_BATTERY = frozenset(
+    {"sensor", "detector", "remote", "thermostat", "lock", "tracker", "doorbell"}
+    | {"motion", "door", "window", "smoke", "sensors"}
+)
+# State-of-health / ageing words: a SoH value is not a state of charge.
+HEALTH = frozenset({"soh", "health", "degradation", "ageing", "aging", "wear"})
 CHARGE = frozenset({"charge", "charging", "laden", "opladen", "chargement"})
 DISCHARGE = frozenset(
     {"discharge", "discharging", "ontladen", "ontlading", "entladen", "decharge"}
