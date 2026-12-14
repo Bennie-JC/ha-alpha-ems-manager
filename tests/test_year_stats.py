@@ -71,6 +71,6 @@ def test_a_failing_query_returns_empty_lists() -> None:
         assert _read(_hass({"recorder"})) == ([], [])
 
 
-def test_manifest_after_dependencies_are_unchanged() -> None:
+def test_manifest_after_dependencies_are_pinned() -> None:
     manifest = json.loads(MANIFEST.read_text())
-    assert manifest["after_dependencies"] == ["energy", "lovelace"]
+    assert manifest["after_dependencies"] == ["energy", "lovelace", "recorder"]
