@@ -1724,3 +1724,67 @@ def test_selector_refuses_a_buy_without_a_financial_reason():
     assert out == ()
     assert selector.quarter_decisions[1].refusal == "purchase_without_reason"
     assert selector.purchase_class_counts["precautionary_buy_blocked"] == 1
+
+
+RESTART_GATE_KEYS = {
+    "marker_honoured",
+    "pending",
+    "ok_streak",
+    "recovery_cycles",
+    "restart_source",
+    "plan_restored",
+    "plan_age_minutes",
+}
+
+
+def _gate_diagnostics(live):
+    runner = ems_runner.ShadowRunner()
+    runner.last_outcome = PlannerOutcome(None, "ok", 1.0, "quarter")
+    runner.non_steerable_source = live
+    return runner.diagnostics()["restart_gate"]
+
+
+def test_restart_gate_is_null_when_not_evaluated():
+    assert _gate_diagnostics(ems_runner.LiveSelector()) is None
+    assert _gate_diagnostics(None) is None
+
+
+def test_restart_gate_key_set_is_exact():
+    coord, _, _ = _run_with_marker(timedelta(minutes=5))
+    block = _gate_diagnostics(coord.ems_live)
+    guards = set(coord.ems_live.gate.as_dict())
+    assert set(block) == guards | RESTART_GATE_KEYS
+    assert block["recovery_cycles"] == ems_runner.RECOVERY_CYCLES
+    assert all(isinstance(v, (bool, int, str, type(None))) for v in block.values())
+
+
+def test_restart_gate_cold_start_streak_grows_per_ok_solve():
+    coord, _, _ = _run_with_marker(None)
+    live = coord.ems_live
+    block = _gate_diagnostics(live)
+    assert block["restart_source"] == "cold"
+    assert block["plan_restored"] is False and block["plan_age_minutes"] is None
+    first = block["ok_streak"]
+    assert first < ems_runner.RECOVERY_CYCLES
+    asyncio.run(coord._async_live_targets(NOW + timedelta(minutes=15), MagicMock()))
+    assert _gate_diagnostics(live)["ok_streak"] == first + 1
+
+
+def test_restart_gate_marker_only_reports_marker():
+    coord, _, _ = _run_with_marker(timedelta(minutes=5))
+    block = _gate_diagnostics(coord.ems_live)
+    assert block["restart_source"] == "marker"
+    assert block["marker_honoured"] is True and block["plan_restored"] is False
+    assert block["ok_streak"] == ems_runner.RECOVERY_CYCLES
+
+
+def test_restart_gate_plan_restore_reports_plan_and_age():
+    live = ems_runner.LiveSelector()
+    live.arm_restart(True)
+    stamp = datetime.now(TZ) - timedelta(minutes=7)
+    live.restore_plan({"last_ok_at": stamp.isoformat()}, (None, None, None))
+    live.gate = ems_runner.FirstActionGate(True, True, True, True)
+    block = _gate_diagnostics(live)
+    assert block["restart_source"] == "plan"
+    assert block["plan_restored"] is True
+    assert block["plan_age_minutes"] in (7, 8)
