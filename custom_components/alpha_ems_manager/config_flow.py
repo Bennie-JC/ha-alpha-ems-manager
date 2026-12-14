@@ -341,7 +341,7 @@ from .setup_profile import (
 from .setup_wizard import WizardState, next_step, remaining_steps
 from .solcast_source import discover as discover_solcast
 from .solcast_source import read_facts
-from .supplier_catalogue import async_supplier_choices
+from .supplier_catalogue import async_supplier_choices, readable_name
 from .validation import (
     is_power_sensor,
     validate_energy_entity,
@@ -1135,14 +1135,14 @@ def _economics_schema(
                     "suggested_value": current(CONF_SUPPLIER_ID, DEFAULT_SUPPLIER_ID)
                     or None
                 },
-            ): _choice_selector(sorted({p.supplier_id for p in profiles})),
+            ): _readable_choice_selector(sorted({p.supplier_id for p in profiles})),
             vol.Optional(
                 CONF_CONTRACT_ID,
                 description={
                     "suggested_value": current(CONF_CONTRACT_ID, DEFAULT_CONTRACT_ID)
                     or None
                 },
-            ): _choice_selector(sorted({p.contract_id for p in profiles})),
+            ): _readable_choice_selector(sorted({p.contract_id for p in profiles})),
             # Opt-in daily fetch of the public supplier registry (default off).
             vol.Required(
                 CONF_REGISTRY_REMOTE_UPDATE,
@@ -1194,6 +1194,19 @@ def _economics_schema(
 
 
 def _choice_selector(options: list[str]) -> selector.SelectSelector:
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=options, mode=selector.SelectSelectorMode.DROPDOWN
+        )
+    )
+
+
+def _readable_choice_selector(ids: list[str]) -> selector.SelectSelector:
+    """Dropdown of ids shown with a readable label; the stored value is the id."""
+    options = sorted(
+        (selector.SelectOptionDict(value=i, label=readable_name(i)) for i in ids),
+        key=lambda o: (o["label"], o["value"]),
+    )
     return selector.SelectSelector(
         selector.SelectSelectorConfig(
             options=options, mode=selector.SelectSelectorMode.DROPDOWN
@@ -2110,7 +2123,10 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
             {
                 vol.Optional(_SUPPLIER_CHOICE): selector.SelectSelector(
                     selector.SelectSelectorConfig(
-                        options=[c.value for c in choices],
+                        options=[
+                            selector.SelectOptionDict(value=c.value, label=c.label)
+                            for c in choices
+                        ],
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
                 )

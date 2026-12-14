@@ -1369,8 +1369,12 @@
       "title": "Price supplier cannot be resolved"
     },
     "tariffs_unconfirmed": {
-      "description": "Alpha EMS cannot confirm these tariff items: {missing}. Until they are confirmed, the battery stays in self-consumption mode and no grid charging or export is planned or executed. This also applies briefly after a restart, until the first planning run. Open Alpha EMS Manager, choose Configure, go to the economics page and complete the items. This notice clears once the tariffs are confirmed.",
+      "description": "Alpha EMS cannot confirm these tariff items: {missing}. Until they are confirmed, the battery stays in self-consumption mode and no grid charging or export is planned or executed. This also applies briefly after a restart, until the first planning run. Open Alpha EMS Manager, choose Configure, go to the economics page and complete the items. If an item names supplier terms, the supplier has not published them for that period yet: trading stays blocked for those quarters until they are published and confirmed, while self-consumption continues. This notice clears once the tariffs are confirmed.",
       "title": "Tariffs are not confirmed: no grid trading"
+    },
+    "tariffs_unconfirmed_notice": {
+      "description": "Alpha EMS cannot confirm these supplier terms: {missing}. They do not affect trading, so the plan keeps running, but they are not included in any cost shown and are not counted as 0. Open Alpha EMS Manager, choose Configure, go to the economics page and confirm them. This notice clears once they are confirmed.",
+      "title": "Some supplier terms are not confirmed"
     }
   },
   "services": {

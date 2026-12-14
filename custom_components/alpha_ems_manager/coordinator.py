@@ -1991,7 +1991,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     #: mocks) see it; ``__init__`` assigns the real registry.
     own_contexts: OwnContextRegistry | None = None
 
-    #: The discovered installation profile, when a workstream has set one.
+    #: The discovery installation profile, set once by ``async_setup_entry``.
     #: Diagnostics export a redacted view; nothing computes it here.
     installation_profile: InstallationProfile | None = None
 

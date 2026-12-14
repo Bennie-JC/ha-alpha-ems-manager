@@ -28,6 +28,8 @@ _PV = frozenset({"pv", "solar", "photovoltaic", "panel", "panels"})
 _FORECAST = frozenset({"forecast", "estimate", "estimated", "predicted", "prediction"})
 _LOAD = frozenset({"house", "home", "household", "load", "consumption"})
 _INVERTER = frozenset({"inverter"})
+# Name tokens that signal a counter that resets every day.
+_DAILY = frozenset({"daily", "today", "day"})
 # A dedicated grid meter (P1 / smart meter) beats grid power read from an inverter.
 _METER = frozenset({"meter", "p1", "dsmr", "smartmeter", "slimme", "kwhmeter"})
 # PV string tokens of hybrid inverters, e.g. "pv1" or "mppt2".
@@ -157,6 +159,33 @@ def _export_counter(
     return _found(e.entity_id, combine(conf, Confidence.LIKELY), _src(e))
 
 
+def _daily_energy(
+    view: _View, house: EntitySnap, conf: Confidence
+) -> Discovered[str] | None:
+    """The one daily-reset energy total on the house-load device, else None.
+
+    Needs ``state_class: total`` plus a daily-reset signal (``last_reset``
+    attribute or a daily/today name token); a ``total_increasing`` lifetime
+    counter is never selected.
+    """
+    if not house.device_id:
+        return None
+    cands = []
+    for e in view.by_device.get(house.device_id, []):
+        if not _is_energy(e) or e.state_class != "total" or view.is_forecast(e):
+            continue
+        toks = _entity_tokens(e)
+        if toks & (_OTHER_ASSET | _PV | _GRID | _IMPORT | _EXPORT):
+            continue
+        attrs = {k.lower() for k in view.attrs.get(e.entity_id, {})}
+        if "last_reset" in attrs or toks & _DAILY:
+            cands.append(e)
+    if len(cands) != 1:
+        return None
+    e = cands[0]
+    return _found(e.entity_id, combine(conf, Confidence.LIKELY), _src(e))
+
+
 def _grid(view: _View) -> tuple[GridMeterInfo | None, str | None]:
     best: tuple[int, EntitySnap, Confidence] | None = None
     tied = False
@@ -255,7 +284,8 @@ def _house_load(
     ambiguous = len(cands) > 1
     conf = Confidence.UNCERTAIN if ambiguous else Confidence.LIKELY
     return HouseLoadInfo(
-        power_entity=_found(e.entity_id, conf, _src(e), confirm=ambiguous)
+        power_entity=_found(e.entity_id, conf, _src(e), confirm=ambiguous),
+        daily_energy_entity=None if ambiguous else _daily_energy(view, e, conf),
     )
 
 
