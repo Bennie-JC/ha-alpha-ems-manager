@@ -108,7 +108,7 @@ bandbreedte voor dit verzonnen huishouden, geen voorspelling voor het jouwe.
 Persoonlijke kortingen, ledenkortingen en bonusvoorwaarden staan niet in gepubliceerde
 gegevens. Die voer je zelf in:
 
-1. Open de opties van de integratie en ga naar de pagina Leverancier en prijzen.
+1. Open de opties van de integratie en ga naar het menu-item Leverancier en tarief (pagina Leverancier en prijzen).
 2. Kies je leverancier en open de stap waarin je de leveranciersvoorwaarden bevestigt.
 3. Bevestig per onderdeel het profiel zoals getoond, of voer je eigen waarde in. Een
    eigen waarde geldt als bevestigd.

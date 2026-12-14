@@ -49,6 +49,7 @@ EXPECTED_OPTIONS_MENU = (
     "outage_priorities",
     "emergency",
     "heating",
+    "airco",
     "supplier",
     "supplier_advanced",
     "economics",
@@ -855,3 +856,14 @@ def test_pinned_error_lists_stay_inside_the_ast_set() -> None:
         assert (key, "config") in found, f"{key} is pinned but no flow sets it"
     for key in OPTIONS_ERRORS:
         assert (key, "options") in found, f"{key} is pinned but no flow sets it"
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+async def test_menu_labels_stay_short(hass: HomeAssistant, language: str) -> None:
+    """Every options menu label is at most 40 characters."""
+    payload = await bundle(hass, language, "options")
+    prefix = f"component.{DOMAIN}.options.step.init.menu_options."
+    labels = {k: v for k, v in payload.items() if k.startswith(prefix)}
+    assert set(labels) == {prefix + page for page in EXPECTED_OPTIONS_MENU}
+    for key, label in labels.items():
+        assert len(label) <= 40, f"{key} is {len(label)} characters in {language}"

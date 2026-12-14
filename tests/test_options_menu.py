@@ -28,7 +28,7 @@ from custom_components.alpha_ems_manager.setup_profile import (
     set_profile_provider,
 )
 
-SOURCES = ["grid", "solar", "battery"]
+SOURCES = ["battery", "grid", "solar"]
 ALWAYS = [
     "supplier",
     "supplier_advanced",
@@ -73,11 +73,62 @@ def test_registry_lists_every_step_once() -> None:
     assert "sources" not in steps
 
 
+def test_registry_is_the_device_category_skeleton() -> None:
+    assert [c for c, _p, _s in OPTIONS_CATEGORIES] == [
+        "battery",
+        "grid",
+        "solar",
+        "ev",
+        "boiler",
+        "airco",
+        "supplier",
+        "emergency_power",
+        "preferences",
+        "advanced",
+    ]
+    steps = {step for _c, _p, group in OPTIONS_CATEGORIES for step in group}
+    # Every step id of the previous menu is still in the registry.
+    assert steps >= {
+        "grid",
+        "solar",
+        "battery",
+        "ev",
+        "ev_vehicle",
+        "heating",
+        "outage",
+        "outage_priorities",
+        "emergency",
+        "supplier",
+        "supplier_advanced",
+        "economics",
+        "preferences",
+        "control",
+        "energy",
+        "advanced",
+    }
+
+
+async def test_every_menu_item_opens_its_form(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    set_profile_provider(
+        lambda _hass: _profile("grid", "solar", "battery", "ev", "heating", "outage")
+    )
+    menu = await _menu(hass, setup_integration.entry_id)
+    steps = menu["menu_options"]
+    assert steps == [s for _c, _p, group in OPTIONS_CATEGORIES for s in group]
+    for step in steps:
+        await _page(hass, setup_integration.entry_id, step)
+
+
 def test_menu_steps_follow_the_profile() -> None:
     assert options_menu_steps([]) == ALWAYS
     assert options_menu_steps(["grid"]) == ["grid", *ALWAYS]
+    assert options_menu_steps(["heating"])[:2] == ["heating", "airco"]
     assert "ev" not in options_menu_steps(["grid", "solar"])
-    assert options_menu_steps(["outage"])[:3] == [
+    assert [
+        s for s in options_menu_steps(["outage"]) if "outage" in s or s == "emergency"
+    ] == [
         "outage",
         "outage_priorities",
         "emergency",
@@ -89,7 +140,7 @@ async def test_menu_shows_only_present_categories_and_advanced(
 ) -> None:
     set_profile_provider(lambda _hass: _profile("grid", "battery"))
     result = await _menu(hass, setup_integration.entry_id)
-    assert result["menu_options"] == ["grid", "solar", "battery", *ALWAYS]
+    assert result["menu_options"] == [*SOURCES, *ALWAYS]
 
 
 async def test_an_ev_marked_absent_hides_the_ev_category(
@@ -165,6 +216,8 @@ async def test_every_field_is_on_exactly_one_page(
     menu = await _menu(hass, setup_integration.entry_id)
     seen: dict[str, str] = {}
     for step in menu["menu_options"]:
+        if step == "airco":  # alias that renders the heating page
+            continue
         page = await _page(hass, setup_integration.entry_id, step)
         for marker in page["data_schema"].schema:
             key = str(marker)
