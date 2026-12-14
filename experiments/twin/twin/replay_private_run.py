@@ -46,7 +46,9 @@ from .tariff import TariffParams
 SCHEMA_VERSION = 1
 OUT_NAME = "replay_summary.json"
 SNAPSHOT_NAME = "snapshot.json"
-SCENARIO = "2027"
+SCENARIOS = ("auto", "2026", "2027")
+SCENARIO = "auto"  # default: netting rules before the local switch date, none after
+SWITCH_LOCAL = pd.Timestamp("2027-01-01")  # first local quarter without netting
 MIN_DAYS = 3  # a snapshot with fewer days is refused: too small to report aggregates
 TOL_EUR = 1e-6  # accounting identities (same numbers computed twice)
 # Objective vs realised cost over the first plan's own window. The realised run
@@ -79,6 +81,7 @@ COUNT_KEYS = ("charge", "discharge", "buy", "sell")
 # Allow-list of the output: every dict has exactly these keys.
 ALLOWED_KEYS = {
     "schema_version": None,
+    "scenario": None,
     "input_sha256": {"snapshot": None},
     "days": None,
     "end_soc_kwh": None,
@@ -175,9 +178,21 @@ def _r(x: float) -> float:
     return round(float(x), 4)
 
 
-def build_result(data: Path) -> dict:
+def scenario_tariff(frame: pd.DataFrame, scenario: str) -> TariffParams:
+    """Tariff for ``scenario``; ``auto`` switches per quarter at local midnight."""
+    if scenario not in SCENARIOS:
+        raise ValueError(f"unknown scenario {scenario!r}")
+    if scenario != "auto":
+        return TariffParams.scenario(scenario)
+    before = frame.index.tz_localize(None) < SWITCH_LOCAL
+    return TariffParams.scenario("2027").with_early(
+        TariffParams.scenario("2026"), before
+    )
+
+
+def build_result(data: Path, scenario: str = SCENARIO) -> dict:
     frame, battery, digest = load_snapshot(data)
-    tariff = TariffParams.scenario(SCENARIO)
+    tariff = scenario_tariff(frame, scenario)
     strat = EmsLP(battery, tariff)
     res = simulate(frame, tariff, battery, strat)
     s = res.summary
@@ -286,6 +301,7 @@ def build_result(data: Path) -> dict:
 
     return {
         "schema_version": SCHEMA_VERSION,
+        "scenario": scenario,
         "input_sha256": {"snapshot": digest},
         "days": math.ceil(len(frame) / 96),
         "end_soc_kwh": _r(s["end_soc_kwh"]),
@@ -342,13 +358,19 @@ def main(argv=None) -> int:
         required=True,
         help="output directory outside any git work tree and outside --data",
     )
+    ap.add_argument(
+        "--scenario",
+        choices=SCENARIOS,
+        default=SCENARIO,
+        help="tariff rules: auto = netting before 2027-01-01 local time, none after",
+    )
     args = ap.parse_args(argv)
     if not args.data:
         raise SystemExit("--data is required (or env TWIN_PRIVATE_DATA)")
     reason = refuse_out(Path(args.out), Path(args.data))
     if reason:
         raise SystemExit(reason)
-    result = build_result(Path(args.data))
+    result = build_result(Path(args.data), args.scenario)
     write_result(result, Path(args.out))
     failed = sum(c["status"] == "fail" for c in result["checks"].values())
     print(f"wrote {OUT_NAME} ({failed} failed checks)", file=sys.stderr)

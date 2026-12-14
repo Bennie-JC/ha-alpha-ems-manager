@@ -24,6 +24,9 @@ supplier sources. For each one record the link, the date and the quoted figure.
 A component stays `confirmed: false` until the page states figure, unit and VAT
 basis.
 
+Regenerate `registry_index.json` (its `sha256` and `data_version`) in the same
+commit as any change to `registry.json`; `test_shipped_index_matches_the_bundled_file` fails otherwise.
+
 ### 2. Sign and type test
 
 Run the sign and type test: every component kind must match its sign and
