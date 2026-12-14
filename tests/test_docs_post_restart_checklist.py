@@ -58,5 +58,5 @@ def test_document_has_no_iso_date() -> None:
 
 def test_release_readiness_links_the_checklist() -> None:
     text = READINESS.read_text(encoding="utf-8")
-    assert "passes after a full HA restart" in text.lower()
+    assert "passes after a full ha restart" in text.lower()
     assert "(POST_RESTART_CHECKLIST.md)" in text
