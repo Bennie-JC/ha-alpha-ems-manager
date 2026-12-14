@@ -5,7 +5,6 @@
     "Fahrmobil"
   ],
   "language": "de",
-  "pending": "classifier fix for vehicle and device-less SoC/SoH sensors not merged on this branch yet (P-911)",
   "cause": "a",
   "devices": [
     {
