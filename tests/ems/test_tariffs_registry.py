@@ -266,6 +266,60 @@ def test_bundled_frank_2026_purchase_compensation_is_a_feed_in_markup():
     assert bonus.condition == "frank_panel_control_daytime"
 
 
+def _frank_2026():
+    reg = load_bundled()
+    profile = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
+    return reg, profile, {c.kind: c for c in profile.components}
+
+
+def test_frank_2026_purchase_markup_pins_value_vat_and_source():
+    _, _, kinds = _frank_2026()
+    c = kinds["purchase_markup"]
+    assert c.value == 0.01815
+    assert c.incl_vat is True
+    assert c.confirmed is False
+    assert c.source_url == "https://www.frankenergie.nl/nl/bang-voor-dynamisch5"
+    assert c.source_date == date(2026, 12, 13)
+    assert "43.56" in c.note
+
+
+def test_frank_2026_feed_in_markup_pins_value_vat_and_source():
+    _, _, kinds = _frank_2026()
+    c = kinds["feed_in_markup"]
+    assert c.value == 0.0182
+    assert c.incl_vat is False
+    assert c.confirmed is False
+    assert c.source_url.startswith("https://frankenergie.nl/")
+    assert c.source_date == date(2026, 12, 13)
+
+
+def test_frank_2026_fixed_monthly_is_unconfirmed_and_pinned():
+    _, _, kinds = _frank_2026()
+    c = kinds["fixed_monthly"]
+    assert (c.value, c.unit, c.incl_vat) == (7.0, "eur", False)
+    assert c.confirmed is False
+    assert c.status == "assumed"
+    assert c.source_url == "https://www.frankenergie.nl/nl/bang-voor-dynamisch5"
+    assert c.source_date == date(2026, 12, 13)
+    assert "confirmed" in c.note
+
+
+def test_frank_2026_unconfirmed_fixed_monthly_stays_out_of_the_calculator():
+    reg, _, _ = _frank_2026()
+    start = datetime(2026, 6, 1, 10, 0, tzinfo=UTC)
+    (t,) = supplier_quarter_tariffs(
+        [0.10],
+        [start],
+        reg,
+        "frank-energie",
+        "dynamic",
+        UTC,
+        energy_tax_excl=0.1,
+        vat=0.21,
+    )
+    assert t.fixed_monthly_eur == 0
+
+
 def test_frank_2026_markup_is_added_to_the_export_price_when_confirmed():
     reg = load_bundled()
     profile = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
@@ -460,8 +514,8 @@ def test_bundled_over_confirmed_terms_are_assumed_with_unchanged_value(
     assert comp.note
 
 
-def test_bundled_data_version_is_six():
-    assert load_bundled().data_version == 6
+def test_bundled_data_version_is_seven():
+    assert load_bundled().data_version == 7
 
 
 # --- optional contract type, price source and per-component status ---------
