@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from custom_components.alpha_ems_manager.ems.emergency_reserve.risk import (
     RiskConfig,
     assess_risk,
@@ -172,3 +174,47 @@ def test_not_configured_is_ignored_silently():
     assert result.level is RiskLevel.NORMAL
     assert "knmi" not in result.reason
     assert result.reason_code == "normal"
+
+
+def _level_cases():
+    soon = interruption(NOW + 2 * H, NOW + 4 * H)
+    unplanned = interruption(NOW - H, NOW + 4 * H, planned=False)
+    return [
+        (RiskLevel.NORMAL, [], MILD),
+        (RiskLevel.WINTER, [], COLD),
+        (RiskLevel.ELEVATED, [report(warnings=[warn(WarningLevel.YELLOW)])], MILD),
+        (RiskLevel.ELEVATED, [report(interruptions=[unplanned])], MILD),
+        (RiskLevel.STORM, [report(warnings=[warn(WarningLevel.ORANGE)])], MILD),
+        (RiskLevel.ANNOUNCED, [report(interruptions=[soon])], MILD),
+    ]
+
+
+@pytest.mark.parametrize(("level", "reports", "temps"), _level_cases())
+def test_each_level_activates_and_falls_back_after_the_dwell(level, reports, temps):
+    state = assess_risk(NOW, reports, temps, None)
+    assert state.level is level
+    if level is RiskLevel.NORMAL:
+        return
+    # Source gone: held while the window is open or the dwell is not met.
+    soon_after = assess_risk(NOW + timedelta(minutes=30), [], MILD, state)
+    assert soon_after.level is level
+    # Window over and dwell met: back to normal.
+    done = assess_risk(NOW + 8 * H, [], MILD, state)
+    assert done.level is RiskLevel.NORMAL
+
+
+def test_expired_source_releases_its_level_at_once():
+    rep = report(warnings=[warn(WarningLevel.RED)], age=timedelta(minutes=5))
+    state = assess_risk(NOW, [rep], MILD, None)
+    assert state.level is RiskLevel.STORM
+    later = NOW + 3 * H  # report older than 2x max_age
+    released = assess_risk(later, [rep], MILD, state)
+    assert released.level is RiskLevel.NORMAL
+
+
+def test_missing_forecast_stays_normal_with_a_visible_reason():
+    for temps in (None, []):
+        result = assess_risk(NOW, [], temps, None)
+        assert result.level is RiskLevel.NORMAL
+        assert result.reason_code == "no_temperature_forecast"
+        assert "forecast" in result.reason
