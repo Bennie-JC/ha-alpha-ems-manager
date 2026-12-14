@@ -46,6 +46,12 @@ class SolveTimeout(SolveError):
 
 # Slack for the import >= export check (float noise on derived prices).
 _PRICE_ORDER_TOL = 1e-9
+# Normal recovery mode: length of the window (quarter steps) in which the
+# shortfall may wait for cheaper quarters, i.e. 8 hours. Long enough to catch
+# an overnight price dip, short enough that a low battery is not left low for
+# a day. The window is never shorter than the earliest reachable step.
+RECOVERY_WINDOW_STEPS_NORMAL = 32
+_RECOVERY_MODES = frozenset({"normal", "elevated_risk", "outage_imminent"})
 #: Cap on quarters fixed by the simultaneity re-solve, per step of the horizon.
 _MAX_EXCLUSION_PASSES = 4
 
@@ -165,6 +171,11 @@ class Problem:
     # carries; used only to size ``recovery_shortfall_kwh``. None (or a
     # non-finite value) falls back to ``soc0_kwh``. Never read by the LP.
     recovery_soc0_kwh: float | None = None
+    # Recovery mode when the start is below the minimum SoC: None or one of
+    # ``RecoveryMode`` ("normal", "elevated_risk", "outage_imminent"). Normal
+    # charges the shortfall in the cheapest quarters of a bounded window;
+    # every other value (and None) charges from the earliest reachable step.
+    recovery_mode: str | None = None
     # One flag per step: True charges from PV only in that step (grid_charge
     # fixed at 0, so charge_ac <= pv_used). None means no step is restricted.
     pv_only_charge: Sequence[bool] | None = None
@@ -487,6 +498,10 @@ def _validate(problem: Problem) -> None:
         len(problem.recovery_floor_frac) != n
     ):
         raise ValueError(f"recovery_floor_frac must have length {n}")
+    if problem.recovery_mode is not None and (
+        problem.recovery_mode not in _RECOVERY_MODES
+    ):
+        raise ValueError(f"unknown recovery_mode {problem.recovery_mode!r}")
     if problem.pv_only_charge is not None and len(problem.pv_only_charge) != n:
         raise ValueError(f"pv_only_charge must have length {n}")
     if (
@@ -721,9 +736,15 @@ def build_and_solve(
     slack_price = 0.0
     ub[idx["recovery_slack"]] = 0.0
     if problem.soc0_kwh < soc_lo - 1e-9:
-        t_end = _recovery_window_end(
+        t_reach = _recovery_window_end(
             problem, ub, idx, csegs, _zeroed, floors, step_grid_ok, flagged
         )
+        t_end = t_reach
+        if problem.recovery_mode == "normal":
+            t_deadline = min(n - 1, max(t_reach, RECOVERY_WINDOW_STEPS_NORMAL - 1))
+            window = [float(p) for p in problem.import_price[: t_deadline + 1]]
+            if max(window) - min(window) > _PRICE_ORDER_TOL:
+                t_end = t_deadline
         lb[idx["soc"][: t_end + 1]] = 0.0
         ub[idx["discharge_ac"][:, : t_end + 1]] = 0.0
         ub[idx["export"][: t_end + 1]] = 0.0

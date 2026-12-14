@@ -334,3 +334,100 @@ def test_recovery_failure_on_an_error_exit_returns_the_inputs() -> None:
     runtime._with_min_soc_recovery = broken
     inputs = _low_inputs()
     assert _run(runtime, options, inputs) is inputs
+
+
+# --- recovery window by mode -------------------------------------------------
+QN = 48
+Q_DIP = 20  # inside the bounded normal window (32 quarters)
+_BASE_PRICE = 0.30
+
+
+def _quarter_inputs(prices, mode) -> PlannerInputs:
+    base = _low_problem()
+    problem = replace(
+        base,
+        steps=QN,
+        step_h=0.25,
+        import_price=list(prices),
+        export_price=[0.0] * QN,
+        load_kwh=[0.0] * QN,
+        pv_kwh=[0.0] * QN,
+        recovery_mode=mode,
+    )
+    return replace(_inputs(problem), fallback_problem=replace(problem, steps=QN - 2))
+
+
+def _prices(dip_at=None, dip=0.05) -> list[float]:
+    prices = [_BASE_PRICE] * QN
+    if dip_at is not None:
+        prices[dip_at] = dip
+    return prices
+
+
+def _solve(state, prices, mode):
+    out = _prepare_state(state, _quarter_inputs(prices, mode))
+    sol = build_and_solve(out.problem)
+    assert sol.status == "Optimal"
+    return out.problem, sol
+
+
+def _t_reach(sol, floor_kwh) -> int:
+    return int(np.argmax(sol.soc_kwh >= floor_kwh - 1e-6))
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_normal_charges_the_cheapest_quarter_of_the_window(state) -> None:
+    _, sol = _solve(state, _prices(Q_DIP), "normal")
+    charge = np.asarray(sol.charge_ac_kwh)
+    assert charge[Q_DIP] > 1e-6
+    assert float(np.sum(charge[:Q_DIP])) <= 1e-6
+    assert sol.soc_kwh[Q_DIP] >= MIN_SOC * CAP - 1e-6
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_normal_dip_outside_the_window_is_not_waited_for(state) -> None:
+    p, sol = _solve(state, _prices(40), "normal")
+    charge = np.asarray(sol.charge_ac_kwh)
+    assert float(np.sum(charge[32:])) <= 1e-6
+    assert float(np.sum(charge)) >= p.recovery_grid_charge_kwh - 1e-6
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("mode", ["normal", "elevated_risk", None])
+def test_flat_prices_charge_at_once(state, mode) -> None:
+    _, sol = _solve(state, _prices(), mode)
+    charge = np.asarray(sol.charge_ac_kwh)
+    first = int(np.argmax(charge > 1e-6))
+    assert first == 0
+    ref = _solve(state, _prices(), None)[1]
+    assert np.allclose(charge, ref.charge_ac_kwh, atol=1e-6)
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_elevated_risk_does_not_wait_for_a_later_cheaper_quarter(state) -> None:
+    _, sol = _solve(state, _prices(Q_DIP), "elevated_risk")
+    charge = np.asarray(sol.charge_ac_kwh)
+    assert float(np.sum(charge[Q_DIP:])) <= 1e-6
+    ref = _solve(state, _prices(Q_DIP), None)[1]
+    assert np.allclose(charge, ref.charge_ac_kwh, atol=1e-6)
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("mode", ["normal", "elevated_risk", "outage_imminent"])
+def test_recovery_only_fills_the_shortfall_without_trading(state, mode) -> None:
+    p, sol = _solve(state, _prices(Q_DIP), mode)
+    assert float(np.sum(sol.discharge_ac_kwh)) <= 1e-6
+    assert float(np.sum(sol.export_kwh)) <= 1e-6
+    assert float(np.sum(sol.charge_ac_kwh)) <= p.recovery_grid_charge_kwh + 1e-6
+
+
+@pytest.mark.parametrize("mode", [None, "outage_imminent"])
+def test_other_modes_reproduce_the_default_solution(mode) -> None:
+    ref = _solve("off", _prices(Q_DIP), None)[1]
+    sol = _solve("off", _prices(Q_DIP), mode)[1]
+    assert np.allclose(sol.charge_ac_kwh, ref.charge_ac_kwh, atol=1e-9)
+
+
+def test_unknown_recovery_mode_is_rejected() -> None:
+    with pytest.raises(ValueError, match="recovery_mode"):
+        build_and_solve(_low_problem(recovery_mode="bogus"))
