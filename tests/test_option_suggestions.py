@@ -662,6 +662,7 @@ from custom_components.alpha_ems_manager.option_suggestions import (  # noqa: E4
     SUGGEST_AIRCO_POWER,
     SUGGEST_BOILER_ENTITY,
     SUGGEST_BOILER_POWER,
+    suggest_ev_fallback_options,
     suggest_ev_read_options,
     suggest_price_source,
     suggest_thermal_sources,
@@ -710,6 +711,53 @@ def test_stored_ev_values_and_explicit_none_are_never_suggested() -> None:
         _synthetic(), {CONF_EV_SOC_ENTITY: None}, {CONF_EV_POWER_ENTITY: "sensor.x"}
     )
     assert got == {CONF_EV_STATE_ENTITY: "binary_sensor.test_car_plug"}
+
+
+def _state(entity_id, unit="W", dc="power"):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        entity_id=entity_id,
+        attributes={"unit_of_measurement": unit, "device_class": dc},
+    )
+
+
+def test_ev_fallback_fills_only_keys_discovery_left_empty() -> None:
+    states = [_state("sensor.aaa_car_charging_power")]
+    assert (
+        suggest_ev_fallback_options(
+            _synthetic(), states, None, {}, {}, {CONF_EV_POWER_ENTITY: "sensor.x"}
+        )
+        == {}
+    )
+    assert suggest_ev_fallback_options(None, states, None, {}, {}, {}) == {
+        CONF_EV_POWER_ENTITY: "sensor.aaa_car_charging_power"
+    }
+    assert (
+        suggest_ev_fallback_options(
+            None, states, None, {CONF_EV_POWER_ENTITY: None}, {}, {}
+        )
+        == {}
+    )
+
+
+def test_ev_fallback_never_offers_own_or_home_battery_entities(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager.ems.discovery.own import (
+        build_own_context,
+    )
+
+    own = build_own_context(["abc"])
+    states = [_state("sensor.alpha_ems_ev_power")]
+    assert suggest_ev_fallback_options(None, states, own, {}, {}, {}) == {}
+    battery = {"battery": "sensor.house_battery_ev_power"}
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.option_suggestions."
+        "detected_source_entities",
+        lambda _profile: battery,
+    )
+    clash = [_state("sensor.house_battery_ev_power")]
+    assert suggest_ev_fallback_options(_synthetic(), clash, None, {}, {}, {}) == {}
+    assert suggest_ev_fallback_options(None, clash, None, {}, {}, {}) == {}
 
 
 def test_boiler_and_airco_are_suggested_at_reliable_confidence() -> None:

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import math
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -36,6 +36,7 @@ from .const import (
     SIGN_GRID_POSITIVE_IS_IMPORT,
 )
 from .ems.discovery.confidence import Confidence, is_auto_accepted
+from .ems.discovery.own import OwnContext
 from .ems.discovery.profile import InstallationProfile
 from .ems.discovery.signs import (
     CHARGE_POSITIVE,
@@ -49,6 +50,7 @@ from .ems.discovery.signs import (
     detect_grid_sign,
 )
 from .ems.ev.const import CONF_EV_SOC_ENTITY, CONF_EV_STATE_ENTITY
+from .ems.ev.detect import suggest_ev_entities
 
 _BATTERY_FIELDS = (
     (CONF_BATTERY_CAPACITY_KWH, "capacity_kwh_net"),
@@ -197,6 +199,34 @@ def suggest_ev_read_options(
         key: entity
         for key, entity in found.items()
         if entity is not None and key not in options and key not in data
+    }
+
+
+def suggest_ev_fallback_options(
+    profile: InstallationProfile | None,
+    states: Iterable[Any],
+    own: OwnContext | None,
+    options: Mapping[str, Any],
+    data: Mapping[str, Any],
+    discovered: Mapping[str, Any],
+) -> dict[str, str]:
+    """Return last-resort EV prefills from the legacy name matcher.
+
+    Only keys that discovery left empty and that were never stored are filled.
+    Own entities and the discovered home-battery, PV, grid and house-load
+    sensors are never offered. The result is a form prefill only; nothing here
+    is accepted automatically.
+    """
+    excluded = set(detected_source_entities(profile).values())
+    candidates = [
+        state
+        for state in states or ()
+        if getattr(state, "entity_id", None) not in excluded
+    ]
+    return {
+        key: entity_id
+        for key, entity_id in suggest_ev_entities(candidates, own=own).items()
+        if not discovered.get(key) and key not in options and key not in data
     }
 
 
