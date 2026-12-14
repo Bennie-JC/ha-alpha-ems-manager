@@ -32,6 +32,9 @@ class Coordinator:
         self.ems_shadow = ems_runner.ShadowRunner()
         self.insight = SimpleNamespace(net_today=None)
 
+    def priced_quarters(self):
+        return [(ems_runner._quarter_floor(self.now), 0.0, 0.2, 0.1)]
+
     def read_soc_percent(self):
         return self.percent
 
@@ -47,8 +50,9 @@ class Coordinator:
 
 
 def _refresh(coord, at):
-    soc = ems_runner._measured_soc_kwh(coord)
-    return coord.ems_shadow._net_totals(coord, at, (0.2, 0.1), VIEW, 0.0, None, soc)
+    coord.now = at
+    coord.ems_shadow.feed_net_return(coord, at, VIEW)
+    return coord.ems_shadow.net_totals
 
 
 def _code(coord, key="ng_net_return_today"):

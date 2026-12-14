@@ -184,15 +184,21 @@ def test_runner_restores_once_and_schedules_one_save_per_refresh() -> None:
     store = MagicMock()
     store.loaded = acc.to_dict(now, AMS)
     coordinator = SimpleNamespace(
-        net_return_store=store, read_flows=_flows, soc_kwh=4.9
+        net_return_store=store,
+        read_flows=_flows,
+        read_soc_percent=lambda: 49.0,
+        config=SimpleNamespace(battery_capacity_kwh=10.0),
+        priced_quarters=lambda: [
+            (now + timedelta(minutes=15 * k) - timedelta(minutes=30), 0.0, *PRICE)
+            for k in range(4)
+        ],
     )
     runner = object.__new__(ShadowRunner)
     runner.net_return = NetReturnAccumulator()
     view = SimpleNamespace(tz=AMS)
     for step in range(2):
-        _today, month = runner._net_totals(
-            coordinator, now + timedelta(minutes=5 * step), PRICE, view, 0.0
-        )
+        runner.feed_net_return(coordinator, now + timedelta(minutes=5 * step), view)
+    month = runner.net_totals[1]
     assert month is not None
     assert store.schedule_save.call_count == 2
     assert len(store.schedule_save.call_args[0][0]["flows"]) > 6
@@ -203,9 +209,14 @@ def test_runner_without_a_store_still_accounts() -> None:
 
     runner = object.__new__(ShadowRunner)
     runner.net_return = NetReturnAccumulator()
-    coordinator = SimpleNamespace(read_flows=_flows, soc_kwh=4.9)
+    coordinator = SimpleNamespace(
+        read_flows=_flows,
+        read_soc_percent=lambda: 49.0,
+        config=SimpleNamespace(battery_capacity_kwh=10.0),
+        priced_quarters=lambda: [],
+    )
     now = datetime(2027, 3, 10, 9, 0, tzinfo=AMS)
-    runner._net_totals(coordinator, now, PRICE, SimpleNamespace(tz=AMS), 0.0)
+    runner.feed_net_return(coordinator, now, SimpleNamespace(tz=AMS))
     assert runner.net_return.restored is True
 
 

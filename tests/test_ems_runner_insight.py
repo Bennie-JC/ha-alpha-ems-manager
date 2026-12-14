@@ -229,25 +229,34 @@ def test_accumulator_wear_matches_lp_rate():
     assert today == pytest.approx(-wear_dc * 1.0)
 
 
-def test_net_totals_uses_the_problem_wear():
-    class Config:
-        def __getattr__(self, name):
-            raise AssertionError(f"config.{name} must not be read")
-
+def test_feed_net_return_charges_the_configured_wear():
     coord = MagicMock()
-    coord.config = Config()
+    coord.config = SimpleNamespace(
+        battery_round_trip_efficiency_percent=100.0,
+        battery_throughput_cost_eur_per_kwh=0.04,
+        battery_capacity_kwh=10.0,
+    )
     coord.read_flows.return_value = _flows()
-    coord.soc_kwh = 5.0
+    coord.read_soc_percent.return_value = 50.0
+    coord.priced_quarters.return_value = []
     runner = ems_runner.ShadowRunner.__new__(ems_runner.ShadowRunner)
     runner.net_return = ems_runner.NetReturnAccumulator()
+    runner.plan_execution = MagicMock()
+    runner.net_totals = (None, None)
+    runner.soc_source_warned = False
     view = SimpleNamespace(tz=TZ)
     t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
-    runner._net_totals(coord, t, (0.0, 0.0), view, 0.08, None, 5.0)
+    price = (0.0, 0.0)
+    coord.priced_quarters.return_value = [(t, 0.0, 0.0, 0.0)]
+    runner.feed_net_return(coord, t, view)
     coord.read_flows.return_value = _flows(0.0, 4000.0)
-    today, _ = runner._net_totals(
-        coord, t + timedelta(minutes=15), (0.0, 0.0), view, 0.08, None, 5.0
-    )
-    assert today == pytest.approx(-0.08 * 1.0)
+    coord.priced_quarters.return_value = [
+        (t, 0.0, *price),
+        (t + timedelta(minutes=15), 0.0, *price),
+    ]
+    runner.feed_net_return(coord, t + timedelta(minutes=15), view)
+    # 1 kWh DC discharge at 0.04 * (1 + 1) EUR per DC kWh
+    assert runner.net_totals[0] == pytest.approx(-0.08 * 1.0)
 
 
 def test_today_resets_at_local_midnight_month_stays():
@@ -511,7 +520,8 @@ def test_apply_totals_sets_net_objects_and_tolerates_no_snapshot():
     coord = MagicMock()
     coord.insight = None
     ems_runner._apply_totals(coord, today, month, (0.0, 0.0), acc.snapshot_fields())
-    assert coord.insight is None
+    assert coord.insight is not None  # created before the first plan
+    assert coord.insight.net_today_eur == today
     coord.insight = build_snapshot(
         None,
         plan_start=None,

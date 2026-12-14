@@ -139,6 +139,7 @@ from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.insight.trading_gain import trading_gain_vs_self_consumption_eur
 from .ems.optimizer.hold_rounding import round_to_hold
+from .ems.optimizer.margins import wear_dc_from_ac_option
 from .ems.optimizer.model import recovery_shortfall_kwh
 from .ems.optimizer.result import (
     ObjectiveBreakdown,
@@ -1627,6 +1628,24 @@ def _measured_soc_kwh(coordinator: Any) -> float | None:
     return min(max(percent, 0.0), 100.0) / 100.0 * capacity
 
 
+def _configured_wear_dc(coordinator: Any) -> float:
+    """Configured wear (EUR per AC kWh) as the DC-discharge rate; 0 if unknown."""
+    try:
+        config = coordinator.config
+        rt = float(config.battery_round_trip_efficiency_percent)
+        eta = math.sqrt(rt / 100.0)
+        wear = wear_dc_from_ac_option(
+            max(
+                0.0, float(getattr(config, "battery_throughput_cost_eur_per_kwh", 0.0))
+            ),
+            eta,
+            eta,
+        )
+        return wear if math.isfinite(wear) else 0.0
+    except Exception:
+        return 0.0
+
+
 def _apply_totals(
     coordinator: Any,
     today: float | None,
@@ -1636,7 +1655,18 @@ def _apply_totals(
 ) -> None:
     current = getattr(coordinator, "insight", None)
     if current is None:
-        return
+        current = build_snapshot(
+            None,
+            plan_start=None,
+            step_h=0.25,
+            import_price_now=None,
+            export_price_now=None,
+            active_strategy="off",
+            fallback_reason=None,
+            solve_time_ms=None,
+            net_today_eur=None,
+            net_month_eur=None,
+        )
     changes = {
         "net_today_eur": today,
         "net_month_eur": month,
@@ -1840,6 +1870,8 @@ class ShadowRunner:
     extended_dispatch_open: bool = False
     #: Running net-return totals for the insight snapshot; in memory only.
     net_return: NetReturnAccumulator = field(default_factory=NetReturnAccumulator)
+    #: ``(today, month)`` totals of the last ``feed_net_return``; in memory only.
+    net_totals: tuple[float | None, float | None] = (None, None)
     #: True once the missing-SoC-source warning was logged (one per run).
     soc_source_warned: bool = False
     #: Emergency reserve sources and floors; inert while the feature is off.
@@ -2111,25 +2143,7 @@ class ShadowRunner:
         """
         try:
             problem = inputs.problem
-            price = (problem.import_price[0], problem.export_price[0])
-            anchor = _quarter_floor(now)
-            step = timedelta(hours=problem.step_h)
-            quarter_prices = {
-                anchor + i * step: (imp, exp)
-                for i, (imp, exp) in enumerate(
-                    zip(problem.import_price, problem.export_price, strict=False)
-                )
-                if _finite(imp) and _finite(exp)
-            }
-            today, month = self._net_totals(
-                coordinator,
-                now,
-                price,
-                view,
-                problem.battery.wear_eur_per_dc_kwh,
-                quarter_prices,
-                _measured_soc_kwh(coordinator),
-            )
+            today, month = self.net_totals
             incomplete = self.net_return.incomplete_minutes(now, view.tz)
             if outcome.plan is None:
                 _apply_totals(
@@ -2224,20 +2238,13 @@ class ShadowRunner:
             )
         coordinator.decision_explanation = explanation
 
-    def _net_totals(
-        self,
-        coordinator: Any,
-        now: datetime,
-        price: tuple[float, float],
-        view: Any,
-        wear: float,
-        quarter_prices: Mapping[datetime, tuple[float, float]] | None = None,
-        soc_kwh: float | None = None,
-    ) -> tuple[float | None, float | None]:
-        """Add this refresh's metered flows; ``(None, None)`` when unreadable.
+    def feed_net_return(self, coordinator: Any, now: datetime, view: Any) -> None:
+        """Add this refresh's metered flows to the accumulator; never raises.
 
-        ``wear`` is the LP's DC wear rate, charged on DC discharge only.
-        ``soc_kwh`` is the measured stored energy (see ``_measured_soc_kwh``).
+        Called once per coordinator refresh, independent of the LP: the flows
+        and the SoC are measured, the prices come from the price service
+        (``coordinator.current_prices``) and the wear from the configuration.
+        An interval without a price counts as incomplete minutes.
         """
         try:
             store = getattr(coordinator, "net_return_store", None)
@@ -2254,13 +2261,15 @@ class ShadowRunner:
                 )
             except Exception:
                 _LOGGER.debug("Plan-execution sample failed", exc_info=True)
-            totals = self.net_return.add(
+            quarter_prices = self._quarter_prices(coordinator)
+            price = quarter_prices.get(_quarter_floor(now))
+            self.net_totals = self.net_return.add(
                 now,
                 flows,
-                soc_kwh,
+                _measured_soc_kwh(coordinator),
                 price,
                 view.tz,
-                wear if _finite(wear) else 0.0,
+                _configured_wear_dc(coordinator),
                 quarter_prices,
             )
             if self.net_return.no_soc_source and not self.soc_source_warned:
@@ -2271,10 +2280,31 @@ class ShadowRunner:
                 )
             if store is not None:
                 store.schedule_save(self.net_return.to_dict(now, view.tz))
-            return totals
         except Exception:
             _LOGGER.debug("Net-return accounting failed", exc_info=True)
-            return None, None
+            self.net_totals = (None, None)
+        try:
+            _apply_totals(
+                coordinator,
+                *self.net_totals,
+                self.net_return.incomplete_minutes(now, view.tz),
+                self.net_return.snapshot_fields(),
+            )
+        except Exception:
+            _LOGGER.debug("Net-return insight update failed", exc_info=True)
+
+    @staticmethod
+    def _quarter_prices(coordinator: Any) -> dict[datetime, tuple[float, float]]:
+        """All-in ``(import, export)`` per quarter start from the price service."""
+        try:
+            rows = coordinator.priced_quarters()
+        except Exception:
+            return {}
+        return {
+            start: (float(imp), float(exp))
+            for start, _market, imp, exp in rows
+            if imp is not None and exp is not None and _finite(imp) and _finite(exp)
+        }
 
     def _record_committed(
         self,
