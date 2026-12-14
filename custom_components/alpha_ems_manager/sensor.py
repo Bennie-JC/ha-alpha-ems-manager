@@ -200,6 +200,7 @@ from .const import (
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
 from .data_provider.measured import measured_load_today
+from .ems.emergency_reserve.runtime import next_change_status
 from .ems.ev.expectation import REASON_PATTERN_UNRELIABLE, expected_ev_kwh
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
 from .ems.ev.plan_view import REASON_DISABLED
@@ -3685,10 +3686,21 @@ def _reserve_interruption_attributes(
 def _reserve_next_change_attributes(
     coordinator: AlphaEmsCoordinator,
 ) -> dict[str, Any]:
+    """Always carry ``status``, ``reason`` and ``horizon_end``.
+
+    The state is the timestamp of the next change; ``next_percent`` is added only
+    when a floor change is scheduled.
+    """
     decision = _reserve(coordinator)
-    if decision is None or decision.next_change_frac is None:
-        return {}
-    return {"next_percent": round(decision.next_change_frac * 100.0, 1)}
+    status, reason, horizon_end = next_change_status(decision)
+    attrs: dict[str, Any] = {
+        "status": status,
+        "reason": reason,
+        "horizon_end": _iso(horizon_end),
+    }
+    if decision is not None and decision.next_change_frac is not None:
+        attrs["next_percent"] = round(decision.next_change_frac * 100.0, 1)
+    return attrs
 
 
 def _reserve_sources_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
