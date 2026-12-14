@@ -11,6 +11,7 @@ from tests.entity_ids import (
     ALL_ENTITY_IDS,
     EMERGENCY_RESERVE_ENTITY_IDS,
     EXPECTATION_OPTIONAL_ENTITIES,
+    EXPORT_SAMPLE_DEVICE_ENTITY_IDS,
     OUTAGE_ENTITY_IDS,
     PAYBACK_DEVICE_ENTITY_IDS,
 )
@@ -45,6 +46,7 @@ def _unknown_ids(text: str) -> set[str]:
         | set(OUTAGE_ENTITY_IDS)
         | set(EMERGENCY_RESERVE_ENTITY_IDS)
         | set(PAYBACK_DEVICE_ENTITY_IDS)
+        | set(EXPORT_SAMPLE_DEVICE_ENTITY_IDS)
         | set(EXPECTATION_OPTIONAL_ENTITIES)
     )
     return set(ENTITY_ID.findall(text)) - known
@@ -65,7 +67,7 @@ def _view_cards(view: dict):
 
 def test_dashboard_has_unique_section_views():
     views = _load()["views"]
-    assert len(views) == 11
+    assert len(views) == 12
     assert len({view["path"] for view in views}) == len(views)
     assert {view["type"] for view in views} == {"sections"}
 

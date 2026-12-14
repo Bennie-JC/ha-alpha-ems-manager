@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from custom_components.alpha_ems_manager.dashboard import (
@@ -11,6 +13,7 @@ from custom_components.alpha_ems_manager.dashboard import (
     registry_resolver,
 )
 from custom_components.alpha_ems_manager.dashboard.generator import CORE_CARD_TYPES
+from custom_components.alpha_ems_manager.dashboard.profile_stub import DeviceView
 from tests.test_dashboard_yaml import CORE_CARDS
 
 ENTRY_ID = "synthetic_entry"
@@ -33,7 +36,7 @@ NO_EV = InstallationProfile(
 PV_ONLY = InstallationProfile(has_pv=True)
 
 #: Golden hash of the full profile; update on purpose when the layout changes.
-FULL_HASH = "08bbbe985b0aee35771eb1b08237ace219cc791e4d736574e89280440a27f902"
+FULL_HASH = "5b9b70d0b707f8145f43d7a6effdea194cf66917d0a038853a935a23f71278ef"
 
 
 class _Entry:
@@ -328,3 +331,93 @@ def test_payback_card_shows_value_or_reason():
 def test_net_return_and_savings_card_present():
     card = _card(_build(FULL), "Net return after wear and savings")
     assert len(card["entities"]) == 3
+
+
+# --- devices view (grouped by area) -----------------------------------------
+
+_DEVICES = (
+    DeviceView("Washer", "Living room", "washing_machine", "certain", ("sensor.w",)),
+    DeviceView("Dryer", "Living room", "dryer", "certain", ("sensor.d", "sensor.d2")),
+    DeviceView("Tank", None, "boiler", "uncertain", ("sensor.t",)),
+    DeviceView("Oven", "Attic", "other", "certain", ("sensor.o",)),
+    DeviceView("Silent", "Attic", "boiler", "certain", ()),
+)
+WITH_DEVICES = dataclasses.replace(FULL, devices=_DEVICES)
+
+
+def _devices_view(config):
+    return next(v for v in config["views"] if v["path"] == "devices")
+
+
+def _device_cards(view):
+    return [c for s in view["sections"] for c in s["cards"]]
+
+
+def test_devices_view_has_one_section_per_area_with_no_area_last():
+    view = _devices_view(build_dashboard(WITH_DEVICES, lambda k: f"sensor.x_{k}"))
+    headings = [s["cards"][0]["content"] for s in view["sections"]]
+    assert headings == ["## Attic", "## Living room", "## No area"]
+    living = [c["title"] for c in view["sections"][1]["cards"][1:]]
+    assert living == ["Dryer", "Washer"]
+
+
+def test_devices_view_uses_only_snapshot_entity_ids_and_core_device_cards():
+    view = _devices_view(build_dashboard(WITH_DEVICES, lambda k: f"sensor.x_{k}"))
+    cards = _device_cards(view)
+    assert {c["type"] for c in cards} <= CORE_CARD_TYPES
+    ids = {
+        e
+        for c in cards
+        if c["type"] == "entities"
+        for e in c["entities"]
+        if isinstance(e, str)
+    }
+    assert ids == {"sensor.w", "sensor.d", "sensor.d2", "sensor.t", "sensor.o"}
+    assert "device_" not in str(view).replace("Device", "")
+
+
+def test_unknown_or_uncertain_function_shows_a_note_under_its_own_name():
+    view = _devices_view(build_dashboard(WITH_DEVICES, lambda k: f"sensor.x_{k}"))
+    by_title = {c["title"]: c for c in _device_cards(view) if c["type"] == "entities"}
+    note = {"type": "section", "label": "Function unknown or uncertain"}
+    assert by_title["Tank"]["entities"][0] == note
+    assert by_title["Oven"]["entities"][0] == note
+    assert by_title["Washer"]["entities"][0]["label"] == "Washing machine"
+    assert "Silent" not in by_title
+
+
+def test_no_devices_means_no_devices_view_and_paths_are_unchanged():
+    plain = build_dashboard(FULL, lambda k: f"sensor.x_{k}")
+    with_devices = build_dashboard(WITH_DEVICES, lambda k: f"sensor.x_{k}")
+    assert "devices" not in [v["path"] for v in plain["views"]]
+    paths = [v["path"] for v in with_devices["views"] if v["path"] != "devices"]
+    assert paths == [v["path"] for v in plain["views"]]
+
+
+def test_devices_view_is_deterministic_regardless_of_input_order():
+    resolve = lambda k: f"sensor.x_{k}"  # noqa: E731
+    first = build_dashboard(WITH_DEVICES, resolve)
+    reordered = dataclasses.replace(FULL, devices=tuple(reversed(_DEVICES)))
+    assert config_hash(first) == config_hash(build_dashboard(WITH_DEVICES, resolve))
+    assert config_hash(first) == config_hash(build_dashboard(reordered, resolve))
+
+
+def test_devices_view_titles_exist_in_both_languages():
+    nl = _devices_view(build_dashboard(WITH_DEVICES, lambda k: k, language="nl"))
+    assert nl["title"] == "Apparaten per ruimte"
+    assert nl["sections"][-1]["cards"][0]["content"] == "## Geen ruimte"
+
+
+def test_reserve_status_card_shows_dispatch_mode_and_renewal():
+    config = build_dashboard(FULL, lambda k: f"sensor.x_{k}")
+    card = next(
+        c
+        for v in config["views"]
+        for s in v["sections"]
+        for c in s["cards"]
+        if c.get("title") == "Emergency reserve status"
+    )
+    for attribute in ("dispatch_mode", "floor_hold_next_renewal"):
+        assert f"'{attribute}'" in card["content"]
+    assert "no floor hold active" in card["content"]
+    assert "@" not in card["content"]

@@ -497,6 +497,11 @@ class NetReturnAccumulator:
         return float(today), float(month)
 
     @property
+    def first_day_in_progress(self) -> bool:
+        """True while a day is being accumulated and no day has been sealed yet."""
+        return self._day is not None and not self._sealed_days
+
+    @property
     def no_soc_source(self) -> bool:
         """True when the last refresh had no SoC and accounting cannot start."""
         return self._no_soc_source

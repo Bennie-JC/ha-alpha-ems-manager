@@ -22,6 +22,9 @@ from custom_components.alpha_ems_manager.const import (
 from .test_options_page_keys import ADVANCED_KEYS, BASIS_KEYS
 from .test_translations import EXPECTED_OPTIONS_MENU, TOP_MENU_HIDDEN
 
+#: Keys the 2.8 -> 2.9 step drops on purpose (removed backup input).
+RETIRED_2_9 = ("emergency_backup_max_kw",)
+
 #: Option keys as beta.63 stored them, with synthetic values only.
 OLD_OPTIONS: dict[str, Any] = {
     "has_pv": True,
@@ -80,13 +83,16 @@ async def test_no_option_key_or_value_is_lost(migrated) -> None:
     entry, before = migrated
     after = dict(entry.options)
     for key, value in before.items():
+        if key in RETIRED_2_9:
+            assert key not in after
+            continue
         assert key in after, f"{key} was dropped"
         assert after[key] == value, f"{key} changed"
 
 
 async def test_the_migration_only_adds_keys(migrated) -> None:
     entry, before = migrated
-    assert set(entry.options) >= set(before)
+    assert set(entry.options) >= set(before) - set(RETIRED_2_9)
     assert entry.options["value_origin"] == {}
     assert entry.options["airco_devices"] == ["climate.test_airco"]
 
@@ -107,8 +113,7 @@ async def test_every_options_page_opens_after_the_upgrade(
             result["flow_id"], {"next_step_id": page}
         )
         assert result["type"] is FlowResultType.FORM, (page, result)
-        # The airco entry of the menu opens the shared heating form.
-        assert result["step_id"] == ("heating" if page == "airco" else page)
+        assert result["step_id"] == page
         opened.append(page)
         hass.config_entries.options.async_abort(result["flow_id"])
     assert opened == list(EXPECTED_OPTIONS_MENU)

@@ -66,7 +66,7 @@ def _sensor(coordinator):
 def test_unknown_before_any_period_was_applied() -> None:
     sensor = _sensor(_coordinator())
     assert sensor.native_value is None
-    assert sensor.extra_state_attributes == {}
+    assert sensor.extra_state_attributes["unavailable_reason"] == "no_period_applied"
     assert sensor.available
 
 

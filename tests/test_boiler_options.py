@@ -23,7 +23,7 @@ from custom_components.alpha_ems_manager.const import (
 async def _control(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
     result = await hass.config_entries.options.async_init(entry_id)
     return await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "heating"}
+        result["flow_id"], {"next_step_id": "boiler"}
     )
 
 
@@ -43,8 +43,8 @@ async def test_defaults_are_documented_values(
     assert defaults[CONF_BOILER_PLANNING_ENABLED] is False
     assert defaults[CONF_BOILER_POWER_MAX_KW] == 2.0
     assert defaults[CONF_BOILER_VOLUME_L] == 200
-    # The temperature limits are on the preferences page.
-    assert CONF_BOILER_T_MIN_C not in defaults
+    # The temperature limits are on the boiler page too.
+    assert defaults[CONF_BOILER_T_MIN_C] == 45
     assert CONF_BOILER_TEMPERATURE_ENTITY not in defaults
     keys = {str(k) for k in result["data_schema"].schema}
     assert CONF_BOILER_TEMPERATURE_ENTITY in keys
@@ -53,10 +53,7 @@ async def test_defaults_are_documented_values(
 async def test_t_min_above_t_max_is_rejected(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    menu = await hass.config_entries.options.async_init(setup_integration.entry_id)
-    result = await hass.config_entries.options.async_configure(
-        menu["flow_id"], {"next_step_id": "preferences"}
-    )
+    result = await _control(hass, setup_integration.entry_id)
     defaults = {
         str(k): k.default()
         for k in result["data_schema"].schema
@@ -93,7 +90,7 @@ async def test_saving_keeps_every_other_key(
 
 
 def _kept(before: dict[str, Any]) -> set[str]:
-    skip = {CONF_BOILER_TEMPERATURE_ENTITY}
+    skip = {CONF_BOILER_TEMPERATURE_ENTITY, "value_origin"}
     return {k for k in before if k not in skip}
 
 

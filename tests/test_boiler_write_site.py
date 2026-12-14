@@ -46,22 +46,16 @@ def _hass() -> MagicMock:
     return hass
 
 
-@pytest.fixture
-def released(monkeypatch):
-    monkeypatch.setattr(
-        "custom_components.alpha_ems_manager.const.BOILER_CONTROL_EXECUTION_AVAILABLE",
-        True,
-    )
-
-
-def _write(hass, value, state, now=NOW, own=Decision.WRITE, **kw):
+def _write(
+    hass, value, state, now=NOW, own=Decision.WRITE, mode=CONTROL_MODE_ACTIVE, **kw
+):
     kw.setdefault("base_c", BASE)
     return asyncio.run(
         async_write_boiler_setpoint(
             hass,
             value,
             OPTIONS,
-            control_mode=CONTROL_MODE_ACTIVE,
+            control_mode=mode,
             ownership=own,
             state=state,
             now=now,
@@ -70,14 +64,14 @@ def _write(hass, value, state, now=NOW, own=Decision.WRITE, **kw):
     )
 
 
-def test_gate_closed_makes_no_call():
+def test_shadow_mode_makes_no_call():
     hass = _hass()
-    result = _write(hass, 55.0, BoilerWriteState())
+    result = _write(hass, 55.0, BoilerWriteState(), mode="shadow")
     assert result.status == SKIPPED
     hass.services.async_call.assert_not_called()
 
 
-def test_open_gate_calls_exactly_once(released):
+def test_open_gate_calls_exactly_once():
     hass = _hass()
     result = _write(hass, 55.0, BoilerWriteState())
     assert result.status == WRITTEN
@@ -89,19 +83,19 @@ def test_open_gate_calls_exactly_once(released):
     )
 
 
-def test_value_is_rounded_to_half_degrees(released):
+def test_value_is_rounded_to_half_degrees():
     result = _write(_hass(), 54.8, BoilerWriteState())
     assert result.payload["temperature"] == 55.0
 
 
-def test_writes_on_change_only(released):
+def test_writes_on_change_only():
     hass, state = _hass(), BoilerWriteState()
     assert _write(hass, 55.0, state).status == WRITTEN
     assert _write(hass, 55.0, state).status == UNCHANGED
     assert hass.services.async_call.await_count == 1
 
 
-def test_ttl_falls_back_to_the_base_value(released):
+def test_ttl_falls_back_to_the_base_value():
     hass, state = _hass(), BoilerWriteState()
     _write(hass, 55.0, state)
     early = _write(hass, None, state, now=NOW + timedelta(seconds=3599))
@@ -116,7 +110,7 @@ def test_ttl_falls_back_to_the_base_value(released):
     assert hass.services.async_call.await_count == 2
 
 
-def test_no_fallback_when_base_equals_last_write(released):
+def test_no_fallback_when_base_equals_last_write():
     hass, state = _hass(), BoilerWriteState()
     _write(hass, BASE, state)
     result = _write(hass, None, state, now=NOW + timedelta(hours=5))
@@ -124,14 +118,14 @@ def test_no_fallback_when_base_equals_last_write(released):
     assert hass.services.async_call.await_count == 1
 
 
-def test_no_fallback_when_nothing_was_written(released):
+def test_no_fallback_when_nothing_was_written():
     hass = _hass()
     result = _write(hass, None, BoilerWriteState(), now=NOW + timedelta(hours=5))
     assert result.status == UNCHANGED
     hass.services.async_call.assert_not_called()
 
 
-def test_yield_never_writes(released):
+def test_yield_never_writes():
     hass, state = _hass(), BoilerWriteState()
     _write(hass, 55.0, state)
     for value, now in ((50.0, NOW), (None, NOW + timedelta(hours=5))):
@@ -140,14 +134,14 @@ def test_yield_never_writes(released):
     assert hass.services.async_call.await_count == 1
 
 
-def test_violation_blocks_the_write(released):
+def test_violation_blocks_the_write():
     hass = _hass()
     result = _write(hass, 55.0, BoilerWriteState(), violations=("too_hot",))
     assert (result.status, result.detail) == (INVALID, "not_executable")
     hass.services.async_call.assert_not_called()
 
 
-def test_timeout_and_failure_are_contained(released, monkeypatch):
+def test_timeout_and_failure_are_contained(monkeypatch):
     state = BoilerWriteState()
     _write(_hass(), 50.0, state)
     hass = _hass()
@@ -206,12 +200,12 @@ def _cycle(
     return runner, hass
 
 
-def test_runner_gate_closed_calls_no_service():
-    _, hass = _cycle()
+def test_runner_shadow_mode_calls_no_service():
+    _, hass = _cycle(mode="shadow")
     hass.services.async_call.assert_not_called()
 
 
-def test_runner_writes_once_then_unchanged(released):
+def test_runner_writes_once_then_unchanged():
     runner, hass = _cycle()
     hass.services.async_call.assert_awaited_once()
     assert hass.services.async_call.await_args.args[2]["temperature"] == 60.0
@@ -228,12 +222,12 @@ def test_runner_writes_once_then_unchanged(released):
         {"options": {"boiler_control_enabled": True}},
     ],
 )
-def test_runner_blocked_inputs_write_nothing(released, kwargs):
+def test_runner_blocked_inputs_write_nothing(kwargs):
     _, hass = _cycle(**kwargs)
     hass.services.async_call.assert_not_called()
 
 
-def test_runner_open_yield_window_writes_nothing(released):
+def test_runner_open_yield_window_writes_nothing():
     runner = ems_runner.ShadowRunner()
     runner.boiler_ownership = OwnershipState(yield_until=NOW + timedelta(hours=1))
     _, hass = _cycle(runner=runner)
@@ -241,14 +235,14 @@ def test_runner_open_yield_window_writes_nothing(released):
     assert runner.boiler_write.last_result.status == YIELD
 
 
-def test_runner_exception_does_not_break_cycle(released):
+def test_runner_exception_does_not_break_cycle():
     runner = ems_runner.ShadowRunner()
     coord = SimpleNamespace(hass=None, control_mode=None, entry=None)
     inputs = SimpleNamespace(boiler=SimpleNamespace(t_min_c=45.0, t_max_c=60.0))
     asyncio.run(runner._write_boiler(coord, NOW, inputs, None))
 
 
-def test_changed_write_saves_once_and_unchanged_saves_nothing(released):
+def test_changed_write_saves_once_and_unchanged_saves_nothing():
     store = SimpleNamespace(async_save=AsyncMock())
     runner, _ = _cycle(store=store)
     store.async_save.assert_awaited_once_with(runner.boiler_write.snapshot())
@@ -257,13 +251,13 @@ def test_changed_write_saves_once_and_unchanged_saves_nothing(released):
     store.async_save.assert_awaited_once()
 
 
-def test_gate_closed_saves_nothing():
+def test_shadow_mode_saves_nothing():
     store = SimpleNamespace(async_save=AsyncMock())
-    _cycle(store=store)
+    _cycle(store=store, mode="shadow")
     store.async_save.assert_not_called()
 
 
-def test_failing_save_does_not_break_the_cycle(released):
+def test_failing_save_does_not_break_the_cycle():
     store = SimpleNamespace(async_save=AsyncMock(side_effect=OSError("disk")))
     runner, _ = _cycle(store=store)
     assert runner.boiler_write.last_written_c == 60.0
@@ -298,7 +292,7 @@ def test_restore_tolerates_corrupt_payload(data):
 # --- capability contract and read-back --------------------------------------
 
 
-def test_missing_entity_is_capability_not_available(released):
+def test_missing_entity_is_capability_not_available():
     hass = _hass()
     hass.states.get.return_value = None
     result = _write(hass, 55.0, BoilerWriteState())
@@ -314,7 +308,7 @@ def test_missing_entity_is_capability_not_available(released):
         ("eco", {"temperature": 50, "supported_features": 2}),
     ],
 )
-def test_no_settable_temperature_is_capability_not_available(released, state, attrs):
+def test_no_settable_temperature_is_capability_not_available(state, attrs):
     hass = _hass()
     hass.states.get.return_value = SimpleNamespace(state=state, attributes=attrs)
     result = _write(hass, 55.0, BoilerWriteState())
@@ -322,7 +316,7 @@ def test_no_settable_temperature_is_capability_not_available(released, state, at
     hass.services.async_call.assert_not_called()
 
 
-def test_value_is_clamped_to_the_device_limits(released):
+def test_value_is_clamped_to_the_device_limits():
     result = _write(_hass(), 80.0, BoilerWriteState(), base_c=BASE)
     assert result.status == INVALID  # outside the gate range: never sent
     hass = _hass()
@@ -331,7 +325,7 @@ def test_value_is_clamped_to_the_device_limits(released):
     assert (result.status, result.payload["temperature"]) == (WRITTEN, 55.0)
 
 
-def test_read_back_mismatch_is_failed_and_not_recorded(released):
+def test_read_back_mismatch_is_failed_and_not_recorded():
     hass, state = _hass(), BoilerWriteState()
     hass.services.async_call = AsyncMock()  # the device ignores the write
     result = _write(hass, 55.0, state)

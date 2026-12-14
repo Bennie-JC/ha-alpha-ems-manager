@@ -109,6 +109,16 @@ PAYBACK_DEVICE_ENTITY_IDS = (
     "sensor.alpha_ems_payback_heat_pump",
 )
 
+#: Entity ids of the sample devices in the exported dashboard's devices view.
+#: They belong to other integrations (the real view takes them from the discovery
+#: snapshot), so they are not part of ``ALL_ENTITY_IDS``.
+EXPORT_SAMPLE_DEVICE_ENTITY_IDS = (
+    "sensor.washing_machine_power",
+    "sensor.washing_machine_energy",
+    "sensor.tumble_dryer_power",
+    "sensor.water_heater_power",
+)
+
 #: Registered only when outage detection is configured, so they are not part of
 #: ALL_ENTITY_IDS (which every default setup must register).
 OUTAGE_ENTITY_IDS = (

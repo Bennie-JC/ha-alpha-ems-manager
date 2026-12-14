@@ -37,6 +37,9 @@ TITLES: dict[str, dict[str, str]] = {
         "reserve_row_level": "Niveau",
         "reserve_row_reason": "Reden",
         "reserve_row_enforcement": "Handhaving",
+        "reserve_row_dispatch_mode": "Dispatchmodus",
+        "reserve_row_hold_renewal": "Volgende vernieuwing van de vloerhold",
+        "reserve_hold_none": "geen vloerhold actief",
         "reserve_floor_unavailable": (
             "**Geen reservegrens gemeld:** de beslissing heeft nog geen "
             "reserveniveau doorgegeven. Er is nu niets om te tonen."
@@ -61,6 +64,16 @@ TITLES: dict[str, dict[str, str]] = {
         "view_financial": "Financieel resultaat",
         "view_reserve": "Reserve en storingen",
         "view_learning": "Leren en voorspelkwaliteit",
+        "view_devices": "Apparaten per ruimte",
+        "devices_no_area": "Geen ruimte",
+        "device_function_unknown": "Functie onbekend of onzeker",
+        "function_boiler": "Boiler",
+        "function_ev_charger": "Laadpaal",
+        "function_air_conditioner": "Airco",
+        "function_heat_pump": "Warmtepomp",
+        "function_washing_machine": "Wasmachine",
+        "function_dryer": "Droger",
+        "function_dishwasher": "Vaatwasser",
         "view_status": "Systeemstatus",
         "card_power_flows": "Gemeten: vermogensstromen",
         "card_battery": "Gemeten: batterijlading",
@@ -129,6 +142,9 @@ TITLES: dict[str, dict[str, str]] = {
         "reserve_row_level": "Level",
         "reserve_row_reason": "Reason",
         "reserve_row_enforcement": "Enforcement",
+        "reserve_row_dispatch_mode": "Dispatch mode",
+        "reserve_row_hold_renewal": "Next floor hold renewal",
+        "reserve_hold_none": "no floor hold active",
         "reserve_floor_unavailable": (
             "**No reserve floor reported:** the decision has not passed on a "
             "reserve level yet. There is nothing to show now."
@@ -153,6 +169,16 @@ TITLES: dict[str, dict[str, str]] = {
         "view_financial": "Financial result",
         "view_reserve": "Reserve and outages",
         "view_learning": "Learning and forecast quality",
+        "view_devices": "Devices by area",
+        "devices_no_area": "No area",
+        "device_function_unknown": "Function unknown or uncertain",
+        "function_boiler": "Boiler",
+        "function_ev_charger": "EV charger",
+        "function_air_conditioner": "Air conditioner",
+        "function_heat_pump": "Heat pump",
+        "function_washing_machine": "Washing machine",
+        "function_dryer": "Dryer",
+        "function_dishwasher": "Dishwasher",
         "view_status": "System status",
         "card_power_flows": "Measured: power flows",
         "card_battery": "Measured: battery charge",

@@ -87,15 +87,7 @@ def test_other_states() -> None:
     assert r.boiler_planning_state(coordinator, bad) == "invalid_options"
 
 
-@pytest.fixture
-def released(monkeypatch):
-    monkeypatch.setattr(
-        "custom_components.alpha_ems_manager.const.BOILER_CONTROL_EXECUTION_AVAILABLE",
-        True,
-    )
-
-
-def test_no_reading_makes_no_write(released) -> None:
+def test_no_reading_makes_no_write() -> None:
     options = {
         **ON,
         CONF_BOILER_CONTROL_ENABLED: True,

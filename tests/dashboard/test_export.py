@@ -107,3 +107,10 @@ def test_json_export_holds_no_states_or_owner_data(tmp_path):
     text = target.read_text(encoding="utf-8")
     assert "state" not in module.document()
     assert "owner" not in text.lower() and "hash" not in text.lower()
+
+
+def test_export_contains_the_devices_view_with_generic_names():
+    text = COMMITTED.read_text(encoding="utf-8")
+    assert "path: devices" in text
+    for generic in ("Washing machine", "Living room", "No area"):
+        assert generic in text

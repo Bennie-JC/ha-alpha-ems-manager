@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import json
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,9 +17,14 @@ from custom_components.alpha_ems_manager import steering_status as ss
 from custom_components.alpha_ems_manager.diagnostics import (
     async_get_config_entry_diagnostics,
 )
+from custom_components.alpha_ems_manager.ems.execution.actuator import WriteResult
+from custom_components.alpha_ems_manager.ems.execution.ledger import ActuatorLedger
 from custom_components.alpha_ems_manager.ems.status import (
     SteeringFacts,
     steering_blockers,
+)
+from custom_components.alpha_ems_manager.ems.status.device_blockers import (
+    device_codes,
 )
 from custom_components.alpha_ems_manager.ems_runner import BLOCKED_UNCONFIRMED_TARIFFS
 from custom_components.alpha_ems_manager.sensor import async_load_steering_texts
@@ -48,23 +54,13 @@ OPEN = SteeringFacts(
 
 
 def _release_all(monkeypatch) -> None:
-    for name in (
-        "CONTROL_EXECUTION_AVAILABLE",
-        "EV_CONTROL_EXECUTION_AVAILABLE",
-        "BOILER_CONTROL_EXECUTION_AVAILABLE",
-        "AIRCO_CONTROL_EXECUTION_AVAILABLE",
-    ):
+    for name in ("CONTROL_EXECUTION_AVAILABLE",):
         monkeypatch.setattr(sb, name, True)
 
 
 def _all_blockers(monkeypatch):
     """Every blocker the model can produce: all gates closed, all facts worst."""
-    for name in (
-        "CONTROL_EXECUTION_AVAILABLE",
-        "EV_CONTROL_EXECUTION_AVAILABLE",
-        "BOILER_CONTROL_EXECUTION_AVAILABLE",
-        "AIRCO_CONTROL_EXECUTION_AVAILABLE",
-    ):
+    for name in ("CONTROL_EXECUTION_AVAILABLE",):
         monkeypatch.setattr(sb, name, False)
     worst = SteeringFacts(
         outage_shadow_forced=True, outage_shadow_days=3, outage_required_days=7
@@ -74,6 +70,7 @@ def _all_blockers(monkeypatch):
         steering_blockers(worst)
         + steering_blockers(replace(worst, blocked_unconfirmed_tariffs=True))
         + steering_blockers(replace(worst, lp_recovering=True))
+        + steering_blockers(replace(worst, lp_recovery_timed_out=True))
     )
 
 
@@ -87,7 +84,7 @@ def _load(language: str) -> dict[str, str]:
 
 
 def test_state_options_cover_every_code_the_model_can_produce(monkeypatch) -> None:
-    codes = {b.code for b in _all_blockers(monkeypatch)}
+    codes = {b.code for b in _all_blockers(monkeypatch)} | set(device_codes())
     assert codes == set(ss.ALL_CODES)
 
 
@@ -101,6 +98,10 @@ def test_every_blocker_has_a_reason_and_step_text(monkeypatch, language) -> None
     for blocker in _all_blockers(monkeypatch):
         assert texts[ss.text_key(blocker.reason_key)].strip()
         assert texts[ss.text_key(blocker.step_key)].strip()
+    for code in device_codes():
+        component, name = code.split(".", 1)
+        assert texts[f"steering_status_blocker_{component}_{name}"].strip()
+        assert texts[f"steering_status_step_{component}_{name}"].strip()
 
 
 def _tariff_block_coordinator(reason):
@@ -148,6 +149,22 @@ def test_recovering_fallback_reports_recovering_not_no_plan(monkeypatch) -> None
     assert ss.build_facts(coordinator).lp_recovering is False
 
 
+def test_gate_pending_keeps_the_recovering_blocker_for_all_components(
+    monkeypatch,
+) -> None:
+    _release_all(monkeypatch)
+    live = SimpleNamespace(
+        blocked_reason=None, own_mode_active=True, reason="lp_gate_pending"
+    )
+    coordinator = SimpleNamespace(ems_live=live, lp_plan_view=lambda: None)
+    assert ss.build_facts(coordinator).lp_recovering is True
+    report = ss.status_report(coordinator, _load("en"))
+    codes_ = [b["code"] for b in report["blockers"]]
+    for component in ("battery", "ev", "boiler", "airco"):
+        assert f"{component}.recovering" in codes_, component
+    assert "battery.not_planned" not in codes_
+
+
 def test_nl_and_en_texts_differ() -> None:
     en, nl = _load("en"), _load("nl")
     assert set(en) == set(nl)
@@ -158,7 +175,7 @@ def test_all_gates_open_reports_steering(monkeypatch) -> None:
     _release_all(monkeypatch)
     monkeypatch.setattr(ss, "build_facts", lambda c: OPEN)
     report = ss.status_report(SimpleNamespace())
-    assert report == {"state": "steering", "blockers": []}
+    assert (report["state"], report["blockers"]) == ("steering", [])
 
 
 def test_blockers_are_listed_primary_first(monkeypatch) -> None:
@@ -234,3 +251,149 @@ async def test_diagnostics_include_the_steering_block(
     block = payload["steering"]
     assert block["state"] == block["blockers"][0]["code"]
     assert {"code", "component", "reason", "step"} <= set(block["blockers"][0])
+
+
+# -- per-device attributes (#1769) ---------------------------------------------
+
+_WHEN = datetime(2027, 1, 5, 10, 0, tzinfo=UTC)
+_DEVICE_KEYS = {
+    "blocker_code",
+    "blocker_text",
+    "next_step",
+    "last_write",
+    "last_verified",
+    "mode",
+    "permit",
+}
+
+
+@pytest.fixture(autouse=True)
+def _executable_step(monkeypatch):
+    """The economic action needs a live coordinator; the facts only need a flag."""
+    monkeypatch.setattr(ss, "_executable_action", lambda c: True)
+
+
+def _device_coordinator(*, mode="active", written=True, ledger=None, **flags):
+    result = SimpleNamespace(status="written", detail=None)
+    stamp = _WHEN if written else None
+    runner = SimpleNamespace(
+        ev_write=SimpleNamespace(written_at=stamp, last_result=result),
+        boiler_write=SimpleNamespace(last_written_at=stamp, last_result=result),
+        airco_units={
+            "synthetic-airco-a": SimpleNamespace(
+                last_written_at=stamp, last_result=result
+            ),
+            "synthetic-airco-b": SimpleNamespace(
+                last_written_at=None,
+                last_result=SimpleNamespace(status="skipped", detail="verify_failed"),
+            ),
+        },
+    )
+    options = {
+        "ev_control_enabled": True,
+        "boiler_control_enabled": True,
+        "airco_control_enabled": True,
+        "airco_devices": ["synthetic-airco-a", "synthetic-airco-b"],
+        "permit_pv_curtail": True,
+        **flags,
+    }
+    return SimpleNamespace(
+        control_mode=mode,
+        entry=SimpleNamespace(data={}, options=options),
+        config=SimpleNamespace(control_execution_enabled=True, dry_run=False),
+        battery_owner=SimpleNamespace(state="automatic"),
+        lp_plan_view=lambda: object(),
+        ems_live=SimpleNamespace(own_mode_active=False, reason=None),
+        ems_shadow=runner,
+        _last_control_write=stamp,
+        actuator_ledger=ledger,
+    )
+
+
+def test_devices_cover_all_five_kinds_with_the_seven_attributes() -> None:
+    devices = ss.status_report(_device_coordinator())["devices"]
+    assert list(devices) == ["battery", "ev", "boiler", "airco_1", "airco_2", "pv"]
+    for entry in devices.values():
+        assert set(entry) == _DEVICE_KEYS
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow", "trial", "bogus"])
+def test_devices_never_report_none_outside_the_active_mode(mode) -> None:
+    devices = ss.status_report(_device_coordinator(mode=mode))["devices"]
+    for key, entry in devices.items():
+        assert entry["blocker_code"] != "none", key
+        assert entry["blocker_code"].split(".")[1] in {"mode_off", "mode_trial"}
+        assert entry["mode"] == mode
+
+
+def test_a_written_permitted_device_has_no_blocker_and_a_write_time() -> None:
+    devices = ss.status_report(_device_coordinator())["devices"]
+    assert devices["ev"]["blocker_code"] == "none"
+    assert devices["ev"]["blocker_text"] == ""
+    assert devices["ev"]["last_write"] == _WHEN.isoformat()
+    assert devices["ev"]["permit"] is True
+    assert devices["airco_1"]["blocker_code"] == "none"
+
+
+def test_permitted_active_and_not_written_has_exactly_one_blocker() -> None:
+    devices = ss.status_report(_device_coordinator(written=False))["devices"]
+    for key in ("battery", "ev", "boiler", "airco_1", "pv"):
+        assert devices[key]["blocker_code"].endswith(".not_written"), key
+        assert devices[key]["last_write"] is None
+    assert devices["airco_2"]["blocker_code"] == "airco.verify_failed"
+
+
+def test_each_airco_has_its_own_entry() -> None:
+    devices = ss.status_report(_device_coordinator())["devices"]
+    assert devices["airco_1"]["blocker_code"] == "none"
+    assert devices["airco_2"]["blocker_code"] == "airco.verify_failed"
+    assert devices["airco_2"]["last_write"] is None
+
+
+def test_permit_off_is_not_permitted() -> None:
+    coordinator = _device_coordinator(ev_control_enabled=False, permit_pv_curtail=False)
+    devices = ss.status_report(coordinator)["devices"]
+    assert devices["ev"]["blocker_code"] == "ev.not_permitted"
+    assert devices["ev"]["permit"] is False
+    assert devices["pv"]["blocker_code"] == "pv.not_permitted"
+
+
+def test_last_verified_comes_from_the_actuator_ledger() -> None:
+    ledger = ActuatorLedger()
+    ledger.record("ev", WriteResult("verified", None, True, True))
+    ledger.record("boiler", WriteResult("error", "apply_failed", True, False))
+    devices = ss.status_report(_device_coordinator(ledger=ledger))["devices"]
+    assert devices["ev"]["last_verified"] == _WHEN.isoformat()
+    assert devices["boiler"]["last_verified"] is None
+
+
+def test_devices_use_the_translated_texts() -> None:
+    devices = ss.status_report(_device_coordinator(mode="off"), _load("nl"))["devices"]
+    assert "stuurmodus" in devices["ev"]["blocker_text"].lower()
+    assert devices["ev"]["next_step"]
+
+
+def test_devices_never_raise_without_data() -> None:
+    assert ss.device_report(SimpleNamespace()) is not None
+
+
+async def test_diagnostics_steering_block_has_the_devices_map(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    devices = payload["steering"]["devices"]
+    assert {"battery", "ev", "boiler", "airco_1", "pv"} <= set(devices)
+    for entry in devices.values():
+        assert set(entry) == _DEVICE_KEYS
+        assert entry["mode"] != "active"
+        assert entry["blocker_code"] != "none"
+
+
+async def test_sensor_attribute_carries_the_devices_map(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    state = hass.states.get(ENTITY)
+    assert state is not None
+    assert {"battery", "ev", "boiler", "airco_1", "pv"} <= set(
+        state.attributes["devices"]
+    )

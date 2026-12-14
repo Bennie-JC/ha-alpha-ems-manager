@@ -99,13 +99,19 @@ def test_no_soc_source_reason_and_single_warning(caplog):
     assert "no_soc_source" in UNAVAILABLE_REASONS
 
 
-def test_with_soc_but_no_data_yet_stays_no_day_data():
+def test_with_soc_and_a_started_day_the_first_day_is_in_progress():
     coord = Coordinator(50.0)
     _refresh(coord, datetime(2027, 1, 5, 10, 0, tzinfo=TZ))
-    assert _code(coord) == "no_day_data"
+    assert _code(coord) == "first_day_in_progress"
     coord.percent = None
     _refresh(coord, datetime(2027, 1, 5, 10, 15, tzinfo=TZ))
-    assert _code(coord) == "no_day_data"  # a SoC start exists already
+    assert _code(coord) == "first_day_in_progress"  # a SoC start exists already
+
+
+def test_with_soc_but_no_started_day_stays_no_day_data():
+    coord = Coordinator(50.0)
+    assert coord.ems_shadow.net_return.first_day_in_progress is False
+    assert _code(coord) == "no_day_data"
 
 
 def test_flag_resets_when_the_soc_returns():

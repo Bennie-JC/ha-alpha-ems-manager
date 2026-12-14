@@ -3963,3 +3963,22 @@ no evidence, and `None` means "no evidence", never "no error".
 An adaptive phase should read the stored evidence through the same boundary, and
 should check `model_version` and `model_params_hash` before pooling records: two
 different values there describe two different models.
+
+## Behaviour on HA restart, communication loss, fallback and missing plan
+
+All protection here is the **volatile floor hold**: dispatch mode 2, power 0 and
+the cutoff at the rounded reserve floor, renewed every `FLOOR_HOLD_RENEW_MINUTES`
+by the physical tick. It is enforced in own mode, in `lp_missing`/fallback and
+in the first cycles after an HA restart. Nothing persistent is written, and in
+the off and trial modes nothing is written at all.
+
+| Situation | Persistent / volatile | Source | Behaviour |
+|---|---|---|---|
+| HA restarts mid-dispatch | volatile | `_async_enforce_floor_hold` | The dispatch keeps running on the device; the first tick writes the hold again. |
+| Missing plan row or fallback | volatile | `_async_enforce_floor_hold` | Holds at the floor; the reserve plan does not need an LP result. |
+| HA or communication lost | volatile | device dead-man | **No persistent safety net exists.** The dispatch expires after its duration and the inverter returns to self-consumption. The only protection is the renewed hold up to that expiry. What the vendor does after that is unconfirmed. |
+| Contact returns after expiry | volatile | `_async_renew_floor_hold` | The whole hold is written again at once. |
+| Confirmed real outage | volatile | `_async_renew_floor_hold` | The cutoff falls to the protection floor. In the fake (which models an islanded inverter serving the house load in every mode, capped at `max_discharge_kw`) the reserve is then used down to that floor and not below. The hold never writes a discharge power. Real-inverter behaviour is unconfirmed. |
+
+The scenarios are in `tests/test_emergency_dispatch_scenarios.py`, parametrised
+over reserve off, on-not-raised and on-raised.

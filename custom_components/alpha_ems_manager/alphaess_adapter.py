@@ -61,7 +61,6 @@ from .alphaess_device import (
     dispatch_refusal,
 )
 from .const import (
-    ALPHAESS_EXTENDED_DISPATCH_AVAILABLE,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
     CONF_SCHEDULE_DISCHARGE_START,
@@ -671,8 +670,6 @@ def extended_dispatch_gate(
     Pure and fail closed: unknown or unreadable means refuse. A refusal keeps
     today's mode-2-only behaviour; this function writes nothing.
     """
-    if not ALPHAESS_EXTENDED_DISPATCH_AVAILABLE:
-        return GateResult(False, "release_flag_off")
     if not allowlist:
         return GateResult(False, "allowlist_empty")
     if snapshot is None:

@@ -72,3 +72,16 @@ def test_control_mode_round_trips_through_the_keymap() -> None:
         options = {"control_mode": mode, "other": 1}
         new, dropped = migration.apply_mapping(options)
         assert new == options and dropped == []
+
+
+def test_removed_backup_keys_are_not_mapped_and_load_unchanged() -> None:
+    old = {
+        "emergency_has_backup": True,
+        "emergency_backup_max_kw": 5.0,
+        "outage_detect_ups_bypass": "sensor.synthetic_ups",
+    }
+    for key in old:
+        assert key not in UNCHANGED_KEYS and key not in RENAMED_KEYS
+        assert key not in CONF_VALUES
+    new, dropped = migration.apply_mapping(dict(old))
+    assert new == old and dropped == []

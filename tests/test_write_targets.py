@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from custom_components.alpha_ems_manager import easee_write, write_targets
+from custom_components.alpha_ems_manager import write_targets
 from custom_components.alpha_ems_manager.alphaess_adapter import (
     ControlActionNotPermitted,
     async_execute,
@@ -315,7 +315,6 @@ def _ev_write(hass):
 
 
 def test_charger_default_and_override(monkeypatch) -> None:
-    monkeypatch.setattr(easee_write, "EV_CONTROL_EXECUTION_AVAILABLE", True)
     hass = _hass()
     _ev_write(hass)
     (domain, service, data) = _sent(hass)[0]
@@ -341,5 +340,4 @@ def test_charger_default_and_override(monkeypatch) -> None:
 def test_release_flag_and_shadow_default_untouched() -> None:
     from custom_components.alpha_ems_manager import const
 
-    assert easee_write.EV_CONTROL_EXECUTION_AVAILABLE is False
     assert const.CONTROL_MODE_SHADOW == "shadow"
