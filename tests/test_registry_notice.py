@@ -1021,3 +1021,32 @@ def test_runner_gives_no_terms_and_blocks_the_date_for_a_missing_component(at):
     opts = ems_runner._tariff_options(_cfg())
     assert opts.profile_terms == ()
     assert opts.unresolved_profile_dates == (date(2027, 2, 1),)
+
+
+def test_runner_extension_prices_each_quarter_with_its_own_profile(at, monkeypatch):
+    """The forecast extension after the supplier prices goes per quarter too."""
+    at(date(2026, 12, 31), _two_year_registry())
+    view, first, _starts, _ = _window_view()
+    view.price_history = {first: 0.10}
+
+    class _Forecaster:
+        def extend(self, **_kw):
+            return SimpleNamespace(series=SimpleNamespace(start=first, p50=[0.10] * 4))
+
+    monkeypatch.setattr(ems_runner, "PriceForecaster", _Forecaster)
+    # One supplier quarter (23:30 local); the extension adds 23:45, 00:00, 00:15.
+    _, exports = ems_runner._extend_prices(
+        _cfg(tariff_rules_from="2026-01-01", user_terms=_both_years_confirmed()),
+        view,
+        first,
+        first,
+        {},
+        [0.3],
+        [0.1],
+        horizon_steps=4,
+    )
+    assert exports == [
+        pytest.approx(0.13),
+        pytest.approx(0.15),
+        pytest.approx(0.15),
+    ]
