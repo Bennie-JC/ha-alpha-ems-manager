@@ -361,7 +361,7 @@ def _tariff_cfg(rules_from: str):
 def test_tariff_options_empty_date_applies_the_supplier_profile(monkeypatch):
     from custom_components.alpha_ems_manager.ems_runtime import registry_notice
 
-    terms = SimpleNamespace(
+    terms = registry_notice.ProfileTerms(
         purchase_margin=0.011,
         feed_in_compensation=0.002,
         feed_in_fee_per_kwh=0.003,
