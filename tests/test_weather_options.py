@@ -20,7 +20,7 @@ from custom_components.alpha_ems_manager.const import (
 async def _control(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
     result = await hass.config_entries.options.async_init(entry_id)
     return await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "heating"}
+        result["flow_id"], {"next_step_id": "airco"}
     )
 
 

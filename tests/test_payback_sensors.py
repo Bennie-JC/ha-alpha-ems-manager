@@ -1,0 +1,297 @@
+"""Net return after wear and payback sensors (per device and in total).
+
+All data is synthetic; the figures are derived by hand in the comments.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import date
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.alpha_ems_manager.data_provider.reasons import (
+    REASON_CODES,
+    REASON_FIRST_DAY_IN_PROGRESS,
+    REASON_NO_DAY_DATA,
+    REASON_NO_INVESTMENT,
+    REASON_NO_REALISED_BENEFIT,
+)
+from custom_components.alpha_ems_manager.ems.insight.returns import DAYS_PER_YEAR
+from custom_components.alpha_ems_manager.net_return import SealedDay
+from custom_components.alpha_ems_manager.sensor import (
+    SENSORS,
+    _payback_descriptions,
+)
+from custom_components.alpha_ems_manager.sensor_provider import (
+    NET_RETURN_AFTER_WEAR_KEY,
+    PAYBACK_DEVICE_KEYS,
+    PAYBACK_TOTAL_KEY,
+    SAVINGS_NO_BATTERY_KEY,
+    UNAVAILABLE_REASONS,
+    net_return_after_wear_reading,
+    payback_attributes,
+    payback_reading,
+    realised_savings,
+    unavailable_reason,
+)
+
+SENSOR_BY_KEY = {d.key: d for d in SENSORS}
+TRANSLATIONS = Path(__file__).parent.parent / "custom_components/alpha_ems_manager"
+TODAY = date(2026, 12, 14)
+BOUGHT = "2025-12-14"  # exactly 365 days before TODAY
+
+
+def _day(index, imp=2.0, exp=0.0, wear=-0.5):
+    return SealedDay(
+        f"2026-03-{index + 1:02d}", imp, exp, wear, 0.0, imp + exp + wear, 96, 0.0, True
+    )
+
+
+def _coordinator(days=(), *, config=None, first_day=False, no_soc=False):
+    fields = {"net_today": object() if first_day else None}
+    accumulator = SimpleNamespace(
+        sealed_days=lambda: tuple(days),
+        no_soc_source=no_soc,
+        snapshot_fields=lambda: fields,
+    )
+    return SimpleNamespace(
+        ems_shadow=SimpleNamespace(net_return=accumulator),
+        config=SimpleNamespace(**(config or {})),
+    )
+
+
+BATTERY_CONFIG = {
+    "battery_investment_eur": 6000.0,
+    "battery_subsidy_eur": 0.0,
+    "other_one_time_credit_eur": 0.0,
+    "battery_investment_date": BOUGHT,
+}
+
+
+def test_net_return_after_wear_is_savings_minus_wear_without_a_plan():
+    days = [_day(i) for i in range(3)]
+    coord = _coordinator(days)
+    net = net_return_after_wear_reading(coord)
+    savings = realised_savings(coord, SAVINGS_NO_BATTERY_KEY)
+    # 3 days x (2.0 import saving + 0 export gain) - 3 x 0.5 wear.
+    assert savings.value == pytest.approx(6.0)
+    assert net.value == pytest.approx(4.5)
+    assert net.value == pytest.approx(savings.value + 3 * -0.5)
+    attrs = SENSOR_BY_KEY[NET_RETURN_AFTER_WEAR_KEY].attributes_fn(coord)
+    assert attrs["wear_eur"] == pytest.approx(-1.5)
+    assert attrs["sealed_days"] == 3
+    assert attrs["unavailable_reason"] is None
+    assert not any(isinstance(v, (dict, list)) for v in attrs.values())
+
+
+def test_wear_is_included_when_it_is_zero():
+    net = net_return_after_wear_reading(_coordinator([_day(0, wear=0.0)]))
+    assert net.value == pytest.approx(2.0)
+
+
+def test_payback_battery_matches_the_hand_computed_case():
+    days = [_day(i) for i in range(5)]  # rate: (2.0 - 0.5) = 1.5 EUR per day
+    coord = _coordinator(days, config=BATTERY_CONFIG)
+    age_years = 365 / DAYS_PER_YEAR
+    residual = 6000.0 * (1 - age_years / 15.0)
+    expected_days = (6000.0 - residual) / 1.5
+    result = payback_reading(coord, "payback_battery", TODAY)
+    assert result.value == pytest.approx(expected_days / DAYS_PER_YEAR)
+    assert result.unit == "y"
+    attrs = payback_attributes(coord, "payback_battery", TODAY)
+    assert attrs["residual_value_eur"] == pytest.approx(residual)
+    assert attrs["depreciation_rule"] == "straight_line"
+    assert attrs["life_years"] == 15.0
+    assert attrs["provenance"] == "unconfirmed"
+    assert attrs["investment_eur"] == 6000.0
+    # The total counts the same single device and gives the same figure.
+    total = payback_reading(coord, PAYBACK_TOTAL_KEY, TODAY)
+    assert total.value == pytest.approx(result.value)
+
+
+def test_battery_investment_is_net_of_subsidy_and_credit():
+    config = {**BATTERY_CONFIG, "battery_subsidy_eur": 500.0}
+    config["other_one_time_credit_eur"] = 500.0
+    coord = _coordinator([_day(0)], config=config)
+    attrs = payback_attributes(coord, "payback_battery", TODAY)
+    assert attrs["investment_eur"] == 5000.0
+
+
+@pytest.mark.parametrize("sealed", [0, 1, 4])
+@pytest.mark.parametrize("with_amount", [False, True])
+def test_payback_over_zero_one_and_n_sealed_days(sealed, with_amount):
+    config = BATTERY_CONFIG if with_amount else {}
+    coord = _coordinator([_day(i) for i in range(sealed)], config=config)
+    for key in ("payback_battery", PAYBACK_TOTAL_KEY):
+        result = payback_reading(coord, key, TODAY)
+        if not with_amount:
+            assert (result.value, result.reason) == (None, REASON_NO_INVESTMENT)
+        elif sealed == 0:
+            assert (result.value, result.reason) == (None, REASON_NO_DAY_DATA)
+        else:
+            assert result.value is not None and result.reason is None
+
+
+def test_first_day_in_progress_is_the_reason_before_any_sealed_day():
+    coord = _coordinator([], config=BATTERY_CONFIG, first_day=True)
+    assert payback_reading(coord, "payback_battery", TODAY).reason == (
+        REASON_FIRST_DAY_IN_PROGRESS
+    )
+    assert net_return_after_wear_reading(coord).reason == REASON_FIRST_DAY_IN_PROGRESS
+
+
+@pytest.mark.parametrize(("imp", "exp"), [(0.2, 0.0), (0.0, 0.0)])
+def test_no_positive_rate_gives_a_reason_never_a_number(imp, exp):
+    # 0.2 import saving against 0.5 wear: a negative running rate.
+    coord = _coordinator(
+        [_day(i, imp=imp, exp=exp) for i in range(3)], config=BATTERY_CONFIG
+    )
+    result = payback_reading(coord, "payback_battery", TODAY)
+    assert result.value is None
+    assert result.reason == REASON_NO_REALISED_BENEFIT
+
+
+def test_a_missing_purchase_date_is_not_guessed():
+    config = {**BATTERY_CONFIG, "battery_investment_date": None}
+    coord = _coordinator([_day(0)], config=config)
+    result = payback_reading(coord, "payback_battery", TODAY)
+    assert (result.value, result.reason) == (None, REASON_NO_INVESTMENT)
+
+
+def test_nothing_left_to_recover_pays_back_in_zero_years():
+    # Bought today: residual equals the investment, so the open amount is 0.
+    config = {**BATTERY_CONFIG, "battery_investment_date": TODAY.isoformat()}
+    coord = _coordinator([_day(0)], config=config)
+    result = payback_reading(coord, "payback_battery", TODAY)
+    assert result.value == 0.0
+    assert payback_attributes(coord, "payback_battery", TODAY)["recovered"] is True
+
+
+def test_devices_without_a_measured_return_say_so_and_stay_out_of_the_total():
+    config = {
+        **BATTERY_CONFIG,
+        "boiler_investment_eur": 800.0,
+        "pv_investment_eur": 9000.0,
+    }
+    coord = _coordinator([_day(i) for i in range(5)], config=config)
+    assert payback_reading(coord, "payback_boiler", TODAY).reason == (
+        REASON_NO_REALISED_BENEFIT
+    )
+    assert payback_reading(coord, "payback_heat_pump", TODAY).reason == (
+        REASON_NO_INVESTMENT
+    )
+    attrs = payback_attributes(coord, PAYBACK_TOTAL_KEY, TODAY)
+    assert attrs["devices_included"] == ["battery"]
+    assert attrs["devices_without_measured_return"] == ["boiler", "pv"]
+    assert attrs["devices_without_investment"] == ["heat_pump"]
+    # The total equals the battery alone: devices without a measured return
+    # neither add investment nor benefit.
+    battery = payback_reading(coord, "payback_battery", TODAY)
+    assert payback_reading(coord, PAYBACK_TOTAL_KEY, TODAY).value == pytest.approx(
+        battery.value
+    )
+
+
+def test_total_without_any_known_amount_has_the_no_investment_reason():
+    coord = _coordinator([_day(0)], config={"boiler_investment_eur": 800.0})
+    result = payback_reading(coord, PAYBACK_TOTAL_KEY, TODAY)
+    assert (result.value, result.reason) == (None, REASON_NO_INVESTMENT)
+
+
+@pytest.mark.parametrize(
+    "key", [NET_RETURN_AFTER_WEAR_KEY, *PAYBACK_DEVICE_KEYS.values(), PAYBACK_TOTAL_KEY]
+)
+def test_sensors_without_a_value_carry_a_catalogue_reason(key):
+    coord = _coordinator([], config={"boiler_investment_eur": 800.0, **BATTERY_CONFIG})
+    sensor = SENSOR_BY_KEY.get(key) or _device_description(key)
+    assert sensor.value_fn(coord) is None
+    attrs = sensor.attributes_fn(coord)
+    assert attrs["unavailable_reason"] in REASON_CODES
+    assert attrs["unavailable_reason"] in UNAVAILABLE_REASONS
+    assert attrs["unavailable_reason_text"]
+    assert unavailable_reason(coord, key)["code"] == attrs["unavailable_reason"]
+
+
+def _device_description(key):
+    from custom_components.alpha_ems_manager.sensor import PAYBACK_DEVICE_SENSORS
+
+    return next(d for d in PAYBACK_DEVICE_SENSORS.values() if d.key == key)
+
+
+def test_payback_descriptions_exist_only_for_devices_with_an_amount():
+    none = _payback_descriptions(_coordinator(config={}))
+    assert none == ()
+    some = _payback_descriptions(
+        _coordinator(
+            config={"boiler_investment_eur": 800.0, "heat_pump_investment_eur": 0.0}
+        )
+    )
+    assert [d.key for d in some] == ["payback_boiler"]
+    everything = _payback_descriptions(
+        _coordinator(
+            config={
+                **BATTERY_CONFIG,
+                "boiler_investment_eur": 1.0,
+                "pv_investment_eur": 1.0,
+                "heat_pump_investment_eur": 1.0,
+            }
+        )
+    )
+    assert {d.key for d in everything} == set(PAYBACK_DEVICE_KEYS.values())
+
+
+def test_reasons_come_from_the_catalogue_and_have_en_and_nl_texts():
+    for code in (
+        REASON_NO_INVESTMENT,
+        REASON_NO_REALISED_BENEFIT,
+        REASON_FIRST_DAY_IN_PROGRESS,
+        REASON_NO_DAY_DATA,
+    ):
+        assert code in REASON_CODES
+        for language in ("en", "nl"):
+            tree = json.loads(
+                (TRANSLATIONS / "translations" / f"{language}.json").read_text()
+            )
+            text = tree["selector"]["unavailable_reason"]["options"][code]
+            assert isinstance(text, str) and text.strip()
+
+
+async def test_per_device_sensors_are_created_only_for_configured_amounts(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    registry = er.async_get(hass)
+    entry_id = setup_integration.entry_id
+
+    def unique_ids() -> set[str]:
+        return {
+            e.unique_id for e in er.async_entries_for_config_entry(registry, entry_id)
+        }
+
+    assert f"{entry_id}_payback_total" in unique_ids()
+    assert f"{entry_id}_net_return_after_wear" in unique_ids()
+    assert not any(
+        u.startswith(f"{entry_id}_payback_") and u != f"{entry_id}_payback_total"
+        for u in unique_ids()
+    )
+
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "battery_investment_eur": 5000.0,
+            "boiler_investment_eur": 700.0,
+        },
+    )
+    await hass.config_entries.async_reload(entry_id)
+    await hass.async_block_till_done()
+    ids = unique_ids()
+    assert f"{entry_id}_payback_battery" in ids
+    assert f"{entry_id}_payback_boiler" in ids
+    assert f"{entry_id}_payback_pv" not in ids
+    assert f"{entry_id}_payback_heat_pump" not in ids

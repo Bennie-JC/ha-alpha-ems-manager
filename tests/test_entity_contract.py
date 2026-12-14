@@ -152,6 +152,41 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": None,
         "icon": "mdi:cash-refund",
     },
+    # Realised savings (#1811): euros over the sealed days of the measured ledger.
+    # No state class: the oldest sealed day can age out, so the sum can fall.
+    "sensor.alpha_ems_savings_versus_no_battery": {
+        "unique_id_suffix": "savings_vs_no_battery",
+        "name": "Alpha EMS Savings versus no battery",
+        "unit": "EUR",
+        "device_class": "monetary",
+        "state_class": None,
+        "icon": "mdi:piggy-bank",
+    },
+    # #1814: net return after wear and the total payback are always created.
+    "sensor.alpha_ems_net_return_after_wear": {
+        "unique_id_suffix": "net_return_after_wear",
+        "name": "Alpha EMS Net return after wear",
+        "unit": "EUR",
+        "device_class": "monetary",
+        "state_class": None,
+        "icon": "mdi:cash-check",
+    },
+    "sensor.alpha_ems_payback_total": {
+        "unique_id_suffix": "payback_total",
+        "name": "Alpha EMS Payback total",
+        "unit": "y",
+        "device_class": None,
+        "state_class": None,
+        "icon": "mdi:timer-sand",
+    },
+    "sensor.alpha_ems_savings_versus_self_consumption": {
+        "unique_id_suffix": "savings_vs_self_consumption",
+        "name": "Alpha EMS Savings versus self-consumption",
+        "unit": "EUR",
+        "device_class": "monetary",
+        "state_class": None,
+        "icon": "mdi:piggy-bank-outline",
+    },
     # beta.42. Two rows for the campaign lifecycle, and two is the whole of it: the
     # log the operator reads is the **event**, and these publish only what a
     # dashboard and an automation need to see without subscribing to a bus.
@@ -345,7 +380,9 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # 58 -> 59 with the tariffs updated sensor (#1540).
     # 59 -> 57 with the retired learning days and forecast error yesterday
     # sensors (#1502), 57 -> 56 with the retired dynamic battery reserve sensor.
-    assert len(created) == 56
+    # 56 -> 58 with the two realised savings sensors (#1811), 58 -> 60 with the
+    # net return after wear and total payback sensors (#1814).
+    assert len(created) == 60
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
@@ -415,6 +452,12 @@ PHASE_EIGHT_ENTITIES = {
     "sensor.alpha_ems_economic_action",
     # #1119: why control is not steering; diagnostic, state is a blocker code.
     "sensor.alpha_ems_steering_status",
+    # #1811: realised savings over the sealed days.
+    "sensor.alpha_ems_savings_versus_no_battery",
+    "sensor.alpha_ems_savings_versus_self_consumption",
+    # #1814: always-created return and total payback sensors.
+    "sensor.alpha_ems_net_return_after_wear",
+    "sensor.alpha_ems_payback_total",
     *BETA_FORTY_TWO_ENTITIES,
     # beta.34, and it is one entity rather than a second attribute because the
     # two answer different questions. A single value publishing "current run or

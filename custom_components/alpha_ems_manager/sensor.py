@@ -86,6 +86,7 @@ from .activity import (
     logbook_payload,
     next_activity,
 )
+from .alphaess_device import DISPATCH_MODE_LABELS, GATED_DISPATCH_MODE_LABELS
 from .const import (
     ACCOUNTING_BASIS_LP,
     BATTERY_KW_PRECISION,
@@ -122,6 +123,7 @@ from .const import (
     EXECUTION_STATE_ARMED,
     EXECUTION_STATE_PREPARED,
     EXECUTION_STATE_RUNNING,
+    FLOOR_HOLD_RENEW_MINUTES,
     LEDGER_BASIS_UNCLASSIFIED,
     LP_NO_LOAD_SHIFTING_REASON,
     MAX_UPCOMING_CAMPAIGNS_PUBLISHED,
@@ -179,6 +181,7 @@ from .const import (
     SENSOR_LP_PLAN_SERIES,
     SENSOR_MEASURED_LOAD_SO_FAR,
     SENSOR_MINIMUM_SOC_FORECAST,
+    SENSOR_NET_RETURN_AFTER_WEAR,
     SENSOR_NEXT_PLANNED_ACTION,
     SENSOR_NG_ACTIVE_STRATEGY,
     SENSOR_NG_DECISION_EXPLANATION,
@@ -193,6 +196,13 @@ from .const import (
     SENSOR_NG_SOLVE_TIME,
     SENSOR_NG_START_ADVICE_TIME,
     SENSOR_NG_TARIFFS_UPDATED,
+    SENSOR_PAYBACK_BATTERY,
+    SENSOR_PAYBACK_BOILER,
+    SENSOR_PAYBACK_HEAT_PUMP,
+    SENSOR_PAYBACK_PV,
+    SENSOR_PAYBACK_TOTAL,
+    SENSOR_SAVINGS_VS_NO_BATTERY,
+    SENSOR_SAVINGS_VS_SELF_CONSUMPTION,
     SENSOR_SOLAR_POWER,
     SENSOR_SYSTEM_STATUS,
     SYSTEM_STATUS_OPTIONS,
@@ -200,6 +210,7 @@ from .const import (
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
 from .data_provider.measured import measured_load_today
+from .ems.emergency_reserve.runtime import next_change_status
 from .ems.ev.expectation import REASON_PATTERN_UNRELIABLE, expected_ev_kwh
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
 from .ems.ev.plan_view import REASON_DISABLED
@@ -246,7 +257,14 @@ from .plan import BatteryPlan
 from .realized import _basis_map
 from .sensor_provider import (
     battery_efficiency,
+    device_investments,
     household_load_today,
+    measured_sealed_days,
+    net_return_after_wear_reading,
+    payback_attributes,
+    payback_reading,
+    realised_savings,
+    realised_savings_attributes,
     unavailable_reason,
     unconfirmed_components,
 )
@@ -373,6 +391,25 @@ def _ng_enum(
         return raw if raw in options else None
 
     return value
+
+
+def _fallback_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Cause counters of the open recovery while the reason is ``recovery_timed_out``.
+
+    ``ok_solves`` and ``reloads`` are counts, ``last_failure`` the last failing
+    reason code; nothing else is published and the dict is empty otherwise.
+    """
+    snapshot = _insight(coordinator)
+    if getattr(snapshot, "fallback_reason", None) != "recovery_timed_out":
+        return {}
+    cause = getattr(getattr(coordinator, "ems_live", None), "recovery_cause", None)
+    if cause is None:
+        return {}
+    return {
+        "ok_solves": getattr(cause, "ok_solves", None),
+        "reloads": getattr(cause, "reloads", None),
+        "last_failure": getattr(cause, "last_failure", None),
+    }
 
 
 def _system_status(coordinator: AlphaEmsCoordinator) -> str | None:
@@ -1361,7 +1398,8 @@ def _fallback_meta(coordinator: AlphaEmsCoordinator) -> dict[str, str | None]:
     """Name the fallback state while the LP hands the battery to the native mode.
 
     Empty otherwise. ``unavailable_reason`` is ``lp_not_steering`` and
-    ``fallback_reason`` is the runner's reason (for example ``lp_recovering``).
+    ``fallback_reason`` is the runner's reason (for example ``lp_recovering``,
+    ``lp_gate_pending`` or ``recovery_timeout``).
     """
     if not _lp_not_steering(coordinator):
         return {}
@@ -2384,6 +2422,7 @@ _ECONOMIC_VALUE_FLAT = (
     "actionable_intervals",
     "tomorrow_prices_known",
     "lp_sealed_days",
+    "sealed_days",
     "sealed_through",
     "unavailable_reason",
 )
@@ -2568,6 +2607,111 @@ def _battery_roi_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     total actually covers is published rather than implied.
     """
     return coordinator.battery_return(dt_util.now().date())
+
+
+def _realised_savings_value(key: str) -> Callable[[AlphaEmsCoordinator], float | None]:
+    def value(coordinator: AlphaEmsCoordinator) -> float | None:
+        reading = realised_savings(coordinator, key)
+        return None if reading.value is None else round(reading.value, 2)
+
+    return value
+
+
+def _realised_savings_attributes(
+    key: str,
+) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    value_fn = _realised_savings_value(key)
+
+    def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        attrs = realised_savings_attributes(coordinator, key)
+        return _with_value_reason(coordinator, key, attrs, value_fn)
+
+    return attributes
+
+
+def _net_return_after_wear_value(coordinator: AlphaEmsCoordinator) -> float | None:
+    result = net_return_after_wear_reading(coordinator)
+    return None if result.value is None else round(result.value, 2)
+
+
+def _net_return_after_wear_attributes(
+    coordinator: AlphaEmsCoordinator,
+) -> dict[str, Any]:
+    result = net_return_after_wear_reading(coordinator)
+    days = measured_sealed_days(coordinator) or ()
+    # Flat attributes: the parts of the figure, never a nested mapping.
+    parts = result.basis if isinstance(result.basis, dict) else {}
+    attrs = {
+        "basis": "import_saving + export_gain + wear",
+        "import_saving_eur": parts.get("import_saving_eur"),
+        "export_gain_eur": parts.get("export_gain_eur"),
+        "wear_eur": parts.get("wear_eur"),
+        "sealed_days": len(days),
+        "period": result.period,
+    }
+    return _with_value_reason(
+        coordinator, SENSOR_NET_RETURN_AFTER_WEAR, attrs, _net_return_after_wear_value
+    )
+
+
+def _payback_value(key: str) -> Callable[[AlphaEmsCoordinator], float | None]:
+    def value(coordinator: AlphaEmsCoordinator) -> float | None:
+        result = payback_reading(coordinator, key)
+        return None if result.value is None else round(result.value, 2)
+
+    return value
+
+
+def _payback_attributes(key: str) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
+    value_fn = _payback_value(key)
+
+    def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+        return _with_value_reason(
+            coordinator, key, payback_attributes(coordinator, key), value_fn
+        )
+
+    return attributes
+
+
+def _payback_description(key: str, name: str, icon: str) -> AlphaEmsSensorDescription:
+    return AlphaEmsSensorDescription(
+        key=key,
+        name=name,
+        icon=icon,
+        # Years, no device class: Home Assistant's duration class has no years.
+        native_unit_of_measurement=UnitOfTime.YEARS,
+        value_fn=_payback_value(key),
+        attributes_fn=_payback_attributes(key),
+    )
+
+
+#: Payback per device; created only for a device with a configured amount.
+PAYBACK_DEVICE_SENSORS: dict[str, AlphaEmsSensorDescription] = {
+    "battery": _payback_description(
+        SENSOR_PAYBACK_BATTERY, "Payback battery", "mdi:battery-clock"
+    ),
+    "boiler": _payback_description(
+        SENSOR_PAYBACK_BOILER, "Payback boiler", "mdi:water-boiler"
+    ),
+    "pv": _payback_description(
+        SENSOR_PAYBACK_PV, "Payback solar panels", "mdi:solar-power"
+    ),
+    "heat_pump": _payback_description(
+        SENSOR_PAYBACK_HEAT_PUMP, "Payback heat pump", "mdi:heat-pump"
+    ),
+}
+
+
+def _payback_descriptions(
+    coordinator: AlphaEmsCoordinator,
+) -> tuple[AlphaEmsSensorDescription, ...]:
+    """The per-device payback sensors of the devices with a known amount."""
+    amounts = device_investments(coordinator)
+    return tuple(
+        description
+        for device, description in PAYBACK_DEVICE_SENSORS.items()
+        if amounts.get(device) is not None and amounts[device] > 0
+    )
 
 
 SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
@@ -2848,6 +2992,37 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         attributes_fn=_battery_roi_attributes,
     ),
     AlphaEmsSensorDescription(
+        key=SENSOR_SAVINGS_VS_NO_BATTERY,
+        name="Savings versus no battery",
+        icon="mdi:piggy-bank",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement=CURRENCY_EURO,
+        # Running total over the sealed days of the measured ledger. It can fall
+        # when the oldest sealed day ages out, so no state class.
+        value_fn=_realised_savings_value(SENSOR_SAVINGS_VS_NO_BATTERY),
+        attributes_fn=_realised_savings_attributes(SENSOR_SAVINGS_VS_NO_BATTERY),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_SAVINGS_VS_SELF_CONSUMPTION,
+        name="Savings versus self-consumption",
+        icon="mdi:piggy-bank-outline",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement=CURRENCY_EURO,
+        value_fn=_realised_savings_value(SENSOR_SAVINGS_VS_SELF_CONSUMPTION),
+        attributes_fn=_realised_savings_attributes(SENSOR_SAVINGS_VS_SELF_CONSUMPTION),
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NET_RETURN_AFTER_WEAR,
+        name="Net return after wear",
+        icon="mdi:cash-check",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement=CURRENCY_EURO,
+        # Over the sealed days kept, so it can fall when the oldest day ages out.
+        value_fn=_net_return_after_wear_value,
+        attributes_fn=_net_return_after_wear_attributes,
+    ),
+    _payback_description(SENSOR_PAYBACK_TOTAL, "Payback total", "mdi:timer-sand"),
+    AlphaEmsSensorDescription(
         key=SENSOR_NG_NEXT_ACTION,
         name="Next action",
         icon="mdi:battery-sync",
@@ -2924,6 +3099,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         translation_key=SENSOR_NG_FALLBACK_REASON,
         options=list(NG_FALLBACK_REASON_OPTIONS),
         value_fn=_ng_enum("fallback_reason", NG_FALLBACK_REASON_OPTIONS),
+        attributes_fn=_fallback_reason_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_SYSTEM_STATUS,
@@ -3601,6 +3777,33 @@ def _backup_hours_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]
     }
 
 
+def _dispatch_mode_label(raw: Any) -> str | None:
+    """Return the package label of a dispatch mode register value, or ``None``."""
+    if not isinstance(raw, (int, float)) or isinstance(raw, bool):
+        return None
+    mode = int(raw)
+    return {**GATED_DISPATCH_MODE_LABELS, **DISPATCH_MODE_LABELS}.get(mode, str(mode))
+
+
+def _floor_hold_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Read-only dispatch mode and floor-hold renewal (from the dispatch state)."""
+    hold = getattr(coordinator, "_floor_hold", None)
+    written = None if hold is None else hold[1]
+    renewal = (
+        None
+        if written is None
+        else written + timedelta(minutes=FLOOR_HOLD_RENEW_MINUTES)
+    )
+    return {
+        "dispatch_mode": _dispatch_mode_label(
+            getattr(coordinator, "dispatch_register_mode", None)
+        ),
+        "floor_hold_percent": None if hold is None else hold[0],
+        "floor_hold_written_at": _iso(written),
+        "floor_hold_next_renewal": _iso(renewal),
+    }
+
+
 def _reserve_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     decision = _reserve(coordinator)
     if decision is None:
@@ -3614,6 +3817,7 @@ def _reserve_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
         "window_end": _iso(risk.window_end),
         "enforcement_status": getattr(enforcement, "state", None),
         "enforcement_block_reason": getattr(enforcement, "block_reason", None),
+        **_floor_hold_attributes(coordinator),
     }
 
 
@@ -3664,10 +3868,21 @@ def _reserve_interruption_attributes(
 def _reserve_next_change_attributes(
     coordinator: AlphaEmsCoordinator,
 ) -> dict[str, Any]:
+    """Always carry ``status``, ``reason`` and ``horizon_end``.
+
+    The state is the timestamp of the next change; ``next_percent`` is added only
+    when a floor change is scheduled.
+    """
     decision = _reserve(coordinator)
-    if decision is None or decision.next_change_frac is None:
-        return {}
-    return {"next_percent": round(decision.next_change_frac * 100.0, 1)}
+    status, reason, horizon_end = next_change_status(decision)
+    attrs: dict[str, Any] = {
+        "status": status,
+        "reason": reason,
+        "horizon_end": _iso(horizon_end),
+    }
+    if decision is not None and decision.next_change_frac is not None:
+        attrs["next_percent"] = round(decision.next_change_frac * 100.0, 1)
+    return attrs
 
 
 def _reserve_sources_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -3808,6 +4023,7 @@ async def async_setup_entry(
     descriptions = descriptions + STEERING_SENSORS
     await async_load_steering_texts(hass)
     descriptions = descriptions + _trend_descriptions(options)
+    descriptions = descriptions + _payback_descriptions(coordinator)
     descriptions = descriptions + _expectation_descriptions(options, coordinator)
     if outage_detection_configured(options):
         descriptions = descriptions + OUTAGE_SENSORS

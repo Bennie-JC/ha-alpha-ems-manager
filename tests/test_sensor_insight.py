@@ -477,13 +477,37 @@ def test_month_sensor_shows_no_campaign_result_without_a_campaign() -> None:
 
 
 @pytest.mark.parametrize(
-    "reason", ["plan_missing", "recovering", "selector_error", "unknown_fallback"]
+    "reason",
+    [
+        "plan_missing",
+        "recovering",
+        "recovery_timed_out",
+        "gate_pending",
+        "selector_error",
+        "unknown_fallback",
+    ],
 )
 def test_fallback_reason_sensor_shows_new_options(reason):
     snap = _snapshot(
         next_action="export", fallback_reason=reason, active_strategy="native"
     )
     assert _sensor("ng_fallback_reason", snap).native_value == reason
+
+
+def test_fallback_reason_carries_the_recovery_cause_only_when_timed_out():
+    cause = SimpleNamespace(ok_solves=2, reloads=1, last_failure="lp_infeasible")
+    coordinator = SimpleNamespace(
+        insight=_snapshot(fallback_reason="recovery_timed_out"),
+        ems_live=SimpleNamespace(recovery_cause=cause),
+        entry=SimpleNamespace(entry_id="e1", title="t"),
+    )
+    attrs = NG["ng_fallback_reason"].attributes_fn(coordinator)
+    assert attrs == {"ok_solves": 2, "reloads": 1, "last_failure": "lp_infeasible"}
+    coordinator.insight = _snapshot(fallback_reason="recovering")
+    assert NG["ng_fallback_reason"].attributes_fn(coordinator) == {}
+    coordinator.insight = _snapshot(fallback_reason="recovery_timed_out")
+    coordinator.ems_live = SimpleNamespace(recovery_cause=None)
+    assert NG["ng_fallback_reason"].attributes_fn(coordinator) == {}
 
 
 # --- forecast error trend sensors (#910), synthetic data only ---------------
