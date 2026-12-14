@@ -267,6 +267,24 @@ def _price_source_card(
     }
 
 
+def _source_notes(entity: str | None, t: TitleLookup) -> list[dict[str, Any] | None]:
+    """Plain-language notes shown while ``entity`` is unknown or unavailable.
+
+    One conditional card per state (HA ANDs the conditions of one card). With
+    no registry entity there is nothing to watch, so no note is built.
+    """
+    if entity is None:
+        return []
+    return [
+        {
+            "type": "conditional",
+            "conditions": [{"condition": "state", "entity": entity, "state": state}],
+            "card": {"type": "markdown", "content": t("note_source_unavailable")},
+        }
+        for state in ("unknown", "unavailable")
+    ]
+
+
 def _entities(ids: list[str], title: str) -> dict[str, Any] | None:
     return {"type": "entities", "title": title, "entities": ids} if ids else None
 
@@ -359,9 +377,11 @@ def build_dashboard(
         flows.append(const.SENSOR_SOLAR_POWER)
     if profile.has_battery:
         flows.append(const.SENSOR_BATTERY_POWER)
+    # Measured values only: forecasts live in the expectations view.
     cards = [_history(keys(*flows), t("card_power_flows"))]
     if profile.has_battery:
         cards.append(_gauge(e(const.SENSOR_BATTERY_SOC), t("card_battery"), 100))
+    cards += _source_notes(e(const.SENSOR_GRID_POWER), t)
     views.append(("flows", t("view_flows"), "mdi:transmission-tower", cards))
 
     # Expectations today and tomorrow.
@@ -399,9 +419,11 @@ def build_dashboard(
                 "mdi:solar-power",
                 [
                     _history(
-                        keys(const.SENSOR_SOLAR_POWER, const.SENSOR_EXPECTED_PV),
+                        keys(const.SENSOR_SOLAR_POWER),
                         t("card_solar_production"),
-                    )
+                    ),
+                    _entities(keys(const.SENSOR_EXPECTED_PV), t("card_solar_forecast")),
+                    *_source_notes(e(const.SENSOR_SOLAR_POWER), t),
                 ],
             )
         )
@@ -424,12 +446,14 @@ def build_dashboard(
                         t("card_battery_plan"),
                     ),
                     _history(
-                        keys(
-                            const.SENSOR_BATTERY_SOC,
-                            const.SENSOR_BATTERY_PLANNED_POWER,
-                        ),
-                        t("card_battery_state_plan"),
+                        keys(const.SENSOR_BATTERY_SOC),
+                        t("card_battery_soc_measured"),
                     ),
+                    _history(
+                        keys(const.SENSOR_BATTERY_PLANNED_POWER),
+                        t("card_battery_power_planned"),
+                    ),
+                    *_source_notes(e(const.SENSOR_BATTERY_SOC), t),
                 ],
             )
         )
@@ -449,7 +473,8 @@ def build_dashboard(
                             const.SENSOR_EXPECTED_EV,
                         ),
                         t("card_ev_charge_plan"),
-                    )
+                    ),
+                    *_source_notes(e(const.SENSOR_EV_CHARGE_PLAN), t),
                 ],
             )
         )

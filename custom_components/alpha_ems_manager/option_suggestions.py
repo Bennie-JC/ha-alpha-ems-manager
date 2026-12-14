@@ -213,12 +213,15 @@ def suggest_price_source(profile: InstallationProfile | None) -> str | None:
     """Return the best generic market-price entity, whatever integration made it.
 
     Only a source with future prices and at least ``likely`` confidence counts;
-    the integration that provides it is never looked at.
+    the integration that provides it is never looked at. An export tariff is
+    never the market price, so only import or undirected sources count.
     """
     if profile is None:
         return None
     for source in profile.price_sources or ():
         if not source.has_future_prices:
+            continue
+        if getattr(source.direction, "value", None) == "export":
             continue
         if _usable_entity(source.kind) is not None:
             return str(source.ref)
