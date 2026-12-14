@@ -4,6 +4,30 @@ Levels (highest wins): announced > storm > elevated > winter > normal.
 Raising is immediate; lowering waits for the end of the risk window plus a
 minimum dwell. A stale source keeps counting for ``stale_factor`` times its
 ``max_age`` and is then dropped with an explicit reason.
+
+Per level (default targets), the source, the condition and the fall-back:
+
+========= ====== ================================================ ==============
+level     target source and condition                             fall-back
+========= ====== ================================================ ==============
+normal    30 %   default when nothing else is active              n/a
+winter    40 %   mean forecast outdoor temperature of the next    when the
+                 24 h below ``RiskConfig.winter_threshold_c``     condition ends,
+                 (5.0 C, see ``_season``); without a forecast     after the dwell
+                 the level stays normal, reason code
+                 ``no_temperature_forecast``
+elevated  60 %   yellow-or-higher wind, storm, thunderstorm or    window end
+                 ice warning within 12 h, or an ongoing           + 2 h dwell
+                 unplanned outage (``_warning_candidate``)
+storm     80 %   orange or red warning of those phenomena         window end
+                 within 12 h (``_warning_candidate``)             + 2 h dwell
+announced 100 %  planned interruption within 48 h or running      window end
+                 (``RiskConfig.lookahead``,                       + 2 h dwell
+                 ``_interruption_candidate``)
+========= ====== ================================================ ==============
+
+An expired source (older than ``stale_factor`` times ``max_age``) releases its
+level at once (``_apply_hysteresis``).
 """
 
 from __future__ import annotations
@@ -134,6 +158,13 @@ def _season(temps: Sequence[float] | None, config: RiskConfig) -> _Candidate:
                 ),
                 None,
             )
+    if not temps:
+        return _Candidate(
+            RiskLevel.NORMAL,
+            "no_temperature_forecast",
+            "no elevated risk; no outdoor temperature forecast available",
+            None,
+        )
     return _Candidate(RiskLevel.NORMAL, "normal", "no elevated risk", None)
 
 

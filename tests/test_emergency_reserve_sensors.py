@@ -54,7 +54,6 @@ def _decision() -> ReserveDecision:
     )
     return ReserveDecision(
         enabled=True,
-        has_backup=True,
         risk=RiskAssessment(
             RiskLevel.STORM,
             "storm_warning",

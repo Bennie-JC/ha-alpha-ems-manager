@@ -18,12 +18,15 @@ from ..const import (
 )
 from ..economic_snapshot import execution_revision
 from ..ems.emergency_reserve.runtime import emergency_enabled
+from ..ems.planner.fallback import RECOVERY_MAX_CYCLES
 from ..ems.planner.restart_marker import (
+    RECOVERY_STALE_FACTOR,
     build_marker,
     build_plan_snapshot,
     marker_valid,
     options_hash,
     plan_snapshot_valid,
+    recovery_record_valid,
 )
 from ..ems_restart_marker_store import RestartMarkerStore
 from ..ems_runner import (
@@ -61,6 +64,7 @@ async def _arm_restart(coord: Any, now: datetime) -> None:
     coord._restart_armed = True
     valid = False
     restored: tuple[Any, tuple[Any, Any, Any]] | None = None
+    recovery: tuple[datetime, int] | None = None
     try:
         from homeassistant.loader import async_get_integration
 
@@ -78,10 +82,21 @@ async def _arm_restart(coord: Any, now: datetime) -> None:
         ):
             restored = (raw, (release, opts, profile))
             coord._restart_plan_snapshot = dict(raw)
+        recovery = recovery_record_valid(
+            await store.async_load_recovery(),
+            now,
+            RECOVERY_STALE_FACTOR
+            * RECOVERY_MAX_CYCLES
+            * timedelta(minutes=PLAN_CYCLE_MINUTES),
+        )
+        coord._restart_recovery_saved = recovery
     except Exception:
         _LOGGER.debug("restart marker check failed; cold start", exc_info=True)
     try:
-        live.arm_restart(valid)
+        if recovery is None:
+            live.arm_restart(valid)
+        else:
+            live.arm_restart(valid, recovery)
     except Exception:
         _LOGGER.debug("arming the restart gate failed", exc_info=True)
     if restored is not None:
@@ -136,6 +151,40 @@ async def _save_marker(coord: Any, now: datetime) -> None:
         coord._restart_marker_saved_at = now
     except Exception:
         _LOGGER.debug("restart marker not written", exc_info=True)
+
+
+async def _save_recovery(coord: Any, now: datetime) -> None:
+    """Persist the recovery start and reload count; never raises.
+
+    Saved when a recovery opens or its reload count changes (at most once a
+    minute); cleared once the chain is back at ``lp_ok``.
+    """
+    store = getattr(coord, "_restart_marker_store", None)
+    if store is None:
+        return
+    try:
+        chain = coord.ems_live.chain
+        started = chain.recovery_started_at
+        saved = getattr(coord, "_restart_recovery_saved", None)
+        if started is None:
+            if saved is None:
+                return
+            await store.async_save_recovery(None)
+            coord._restart_recovery_saved = None
+            return
+        current = (started, int(chain.reloads))
+        if saved == current:
+            return
+        last = getattr(coord, "_restart_recovery_saved_at", None)
+        if last is not None and now - last < _MARKER_SAVE_EVERY:
+            return
+        await store.async_save_recovery(
+            {"started_at": started.isoformat(), "reloads": current[1]}
+        )
+        coord._restart_recovery_saved = current
+        coord._restart_recovery_saved_at = now
+    except Exception:
+        _LOGGER.debug("recovery record not written", exc_info=True)
 
 
 def _reserve_ready(coord: Any) -> bool:
@@ -225,6 +274,7 @@ async def live_targets(
             reserve_ready=_reserve_ready(coord),
         )
         await _save_marker(coord, now)
+        await _save_recovery(coord, now)
         try:
             coord.ems_shadow.plan_execution.command(
                 now, coord.ems_live.commanded_battery_kw
@@ -284,13 +334,16 @@ def _current_step_floor_kwh(coord: Any) -> float:
 def _write_floor_kwh(coord: Any) -> float:
     """The current write floor in kWh: protection or reserve, whichever rules.
 
-    Falls back to the raw manual minimum when no battery plan exists yet.
+    Uses the rounded write floor (where the device really stops). Falls back to
+    the raw manual minimum when no battery plan exists yet.
     """
     plan = getattr(coord, "battery_plan", None)
     state = getattr(plan, "state", None)
     if plan is not None and state is not None:
         try:
-            return float(state.limits.energy_for_soc(plan.reserve.write_floor_percent))
+            return float(
+                state.limits.energy_for_soc(plan.reserve.rounded_write_floor_percent)
+            )
         except Exception:
             _LOGGER.debug("write floor unavailable; manual minimum", exc_info=True)
     return coord.config.battery_capacity_kwh * (

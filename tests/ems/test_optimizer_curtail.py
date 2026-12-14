@@ -16,9 +16,11 @@ from custom_components.alpha_ems_manager.ems.optimizer import Problem, build_and
 
 DT = 0.25
 N = 8
-BAT = BatterySpec(bands=(EfficiencyBand(5.0, 0.95, 0.95),))
+BAT = BatterySpec(capacity_kwh=10.0, bands=(EfficiencyBand(5.0, 0.95, 0.95),))
 # Prohibitive wear: the battery never discharges, so only PV flows are tested.
-INERT = BatterySpec(bands=(EfficiencyBand(5.0, 0.95, 0.95),), wear_eur_per_dc_kwh=5.0)
+INERT = BatterySpec(
+    capacity_kwh=10.0, bands=(EfficiencyBand(5.0, 0.95, 0.95),), wear_eur_per_dc_kwh=5.0
+)
 # Long negative-price window: 24 quarters, window = steps 8..19 (invented values).
 WIN_BAT = BatterySpec(
     capacity_kwh=5.0,

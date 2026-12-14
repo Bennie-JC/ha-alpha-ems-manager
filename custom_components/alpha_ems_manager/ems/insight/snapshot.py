@@ -79,6 +79,8 @@ def build_snapshot(
     terminal_slope_eur_kwh: float | None = None,
     terminal_basis: str | None = None,
     recovery: RecoveryContext | None = None,
+    net_today: NetReturn | None = None,
+    net_month: NetReturn | None = None,
 ) -> InsightSnapshot:
     """Build the snapshot; step 0 of ``result`` is the current quarter.
 
@@ -96,6 +98,8 @@ def build_snapshot(
         "solve_time_ms": solve_time_ms,
         "net_today_eur": net_today_eur,
         "net_month_eur": net_month_eur,
+        "net_today": net_today,
+        "net_month": net_month,
         "incomplete_minutes_today": incomplete_minutes_today,
         "incomplete_minutes_month": incomplete_minutes_month,
         "soc_revaluation_today_eur": soc_revaluation_today_eur,

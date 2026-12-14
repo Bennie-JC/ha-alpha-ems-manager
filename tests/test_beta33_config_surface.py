@@ -49,6 +49,9 @@ async def economics_step(hass: HomeAssistant, entry: MockConfigEntry):
     """
     flow = await hass.config_entries.options.async_init(entry.entry_id)
     flow = await hass.config_entries.options.async_configure(
+        flow["flow_id"], {"next_step_id": "advanced_menu"}
+    )
+    flow = await hass.config_entries.options.async_configure(
         flow["flow_id"], {"next_step_id": "advanced"}
     )
     assert flow["step_id"] == "advanced"
@@ -138,6 +141,9 @@ async def test_cfg_006_the_execution_default_comes_from_its_constant(
     assert "DEFAULT_CONTROL_EXECUTION_ENABLED" in flow_source()
 
     flow = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    flow = await hass.config_entries.options.async_configure(
+        flow["flow_id"], {"next_step_id": "advanced_menu"}
+    )
     flow = await hass.config_entries.options.async_configure(
         flow["flow_id"], {"next_step_id": "control"}
     )

@@ -26,6 +26,11 @@ from custom_components.alpha_ems_manager.ems.optimizer import (
     Problem,
     solve_plan,
 )
+from custom_components.alpha_ems_manager.ems.optimizer.model import ComfortRequirement
+from custom_components.alpha_ems_manager.ems_bridge import (
+    JointDevice,
+    JointProblemBuilder,
+)
 
 DT = 0.25
 N = 192  # two days of quarters
@@ -327,3 +332,92 @@ def test_phase_rows_cost_nothing_when_the_limit_does_not_bind() -> None:
 def test_bad_phase_input_is_rejected(kw) -> None:
     with pytest.raises(ValueError, match="phase"):
         solve_plan(_problem([_ev()], **kw))
+
+
+def _jb_joint_base() -> Problem:
+    price = [0.10] * 8 + [0.30] * 8
+    return Problem(
+        steps=16,
+        step_h=DT,
+        import_price=price,
+        export_price=[0.05] * 16,
+        load_kwh=[0.1] * 16,
+        pv_kwh=[0.0] * 16,
+        battery=BAT,
+        inverter=INV,
+        soc0_kwh=5.0,
+    )
+
+
+def _jb_ev(name: str = "ev") -> EvCharger:
+    return EvCharger(
+        steps=16,
+        plugged_in=True,
+        departure_step=16,
+        required_kwh=2.0,
+        power_min_kw=0.0,
+        power_max_kw=4.0,
+        name=name,
+    )
+
+
+def _jb_airco(name: str) -> AircoLoad:
+    return AircoLoad(
+        steps=16,
+        t_out_c=(5.0,) * 16,
+        start_temp_c=21.0,
+        a=0.9,
+        b=0.05,
+        c=0.1,
+        power_max_kw=1.5,
+        name=name,
+    )
+
+
+def test_builder_without_devices_returns_the_problem_unchanged() -> None:
+    base = _jb_joint_base()
+    assert JointProblemBuilder(base).build() is base
+
+
+def test_builder_orders_devices_and_gives_every_one_an_intent() -> None:
+    base = _jb_joint_base()
+    builder = (
+        JointProblemBuilder(base)
+        .add_ev(_jb_ev())
+        .add(JointDevice("airco", _jb_airco("airco")))
+        .add(JointDevice("airco", _jb_airco("airco_2")))
+    )
+    problem = builder.build()
+    assert [x.spec.name for x in problem.loads] == ["airco", "airco_2", "ev"]
+    plan = builder.solve()
+    assert set(plan.intents) == {"airco", "airco_2", "ev"}
+    assert plan.intents["airco_2"].kind == "airco"
+    assert plan.intents["ev"].kind == "ev"
+    assert plan.intents["ev"].kw == plan.loads["ev"]
+    assert sum(plan.intents["ev"].kw) * DT == pytest.approx(2.0, abs=1e-4)
+
+
+def test_builder_applies_phase_and_comfort_rows() -> None:
+    base = replace(_jb_joint_base(), phase_limit_kw=(3.0, 3.0, 3.0))
+    req = ComfortRequirement("ev", end_step=16, hard_min_kwh=1.0)
+    builder = JointProblemBuilder(base).add(
+        JointDevice("ev", _jb_ev(), phases=(1,), comfort=(req,))
+    )
+    problem = builder.build()
+    assert problem.load_phases == {"ev": (1,)}
+    assert problem.comfort == (req,)
+    plan = builder.solve()
+    assert max(plan.loads["ev"]) <= 3.0 + TOL
+
+
+def test_builder_rejects_duplicate_names() -> None:
+    builder = JointProblemBuilder(_jb_joint_base()).add_ev(_jb_ev()).add_ev(_jb_ev())
+    with pytest.raises(ValueError, match="unique names"):
+        builder.build()
+
+
+def test_battery_only_plan_has_no_intents_and_matches_solve_plan() -> None:
+    base = _jb_joint_base()
+    plan = JointProblemBuilder(base).solve()
+    assert plan.intents == {}
+    assert plan.objective_eur == pytest.approx(solve_plan(base).objective_eur)

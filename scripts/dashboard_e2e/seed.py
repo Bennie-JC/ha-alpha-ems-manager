@@ -213,8 +213,43 @@ def price_store_document(entry_id: str, now: datetime) -> dict[str, Any]:
     }
 
 
-def entry_options(scenario: str) -> dict[str, Any]:
-    """Synthetic entry options: ``blocked`` (tariffs unset) or ``confirmed``."""
+#: Emergency-reserve states a seeded setup can start in. ``off``: feature off.
+#: ``on_not_raised``: on, every level target 0, so no floor sits above the
+#: protection floor. ``on_raised``: on with the default targets (normal 0.30), so
+#: the level floor sits above it and wins.
+EMERGENCY_RESERVE_STATES = ("off", "on_not_raised", "on_raised")
+_NOT_RAISED_TARGETS = {
+    "emergency_target_normal": 0.0,
+    "emergency_target_winter": 0.0,
+    "emergency_target_elevated": 0.0,
+    "emergency_target_storm": 0.0,
+    "emergency_target_announced": 0.0,
+}
+
+
+def reserve_options(emergency_reserve: str) -> dict[str, Any]:
+    """Options that put the seeded setup in one emergency-reserve state."""
+    if emergency_reserve == "off":
+        return {}
+    if emergency_reserve == "on_not_raised":
+        return {"emergency_reserve_enabled": True, **_NOT_RAISED_TARGETS}
+    if emergency_reserve == "on_raised":
+        return {"emergency_reserve_enabled": True}
+    raise ValueError(f"unknown emergency reserve state {emergency_reserve!r}")
+
+
+def entry_options(scenario: str, emergency_reserve: str = "off") -> dict[str, Any]:
+    """Synthetic entry options: ``blocked`` (tariffs unset) or ``confirmed``.
+
+    ``emergency_reserve`` is one of ``EMERGENCY_RESERVE_STATES``.
+    """
+    return {
+        **_scenario_options(scenario),
+        **reserve_options(emergency_reserve),
+    }
+
+
+def _scenario_options(scenario: str) -> dict[str, Any]:
     if scenario == "blocked":
         return {**fixture.BETA58_OPTIONS_FIXTURE, **PLAN_OPTIONS}
     if scenario == "confirmed":
@@ -228,7 +263,7 @@ def entry_options(scenario: str) -> dict[str, Any]:
         # simulated environment only. The control mode default stays shadow in the
         # package: the harness selects ``active`` over the API (see ``drive``).
         return {
-            **entry_options("confirmed"),
+            **_scenario_options("confirmed"),
             "control_execution_enabled": True,
         }
     raise ValueError(f"unknown scenario {scenario!r}")
@@ -258,10 +293,16 @@ def e2e_environment(scenario: str) -> dict[str, str]:
 
 
 def config_entries_store(
-    entry_id: str, frank_id: str, scenario: str = "blocked"
+    entry_id: str,
+    frank_id: str,
+    scenario: str = "blocked",
+    emergency_reserve: str = "off",
 ) -> dict:
     """The ``core.config_entries`` document with the synthetic EMS entry."""
-    merged = {**entry_options(scenario), "frank_entry_id": frank_id}
+    merged = {
+        **entry_options(scenario, emergency_reserve),
+        "frank_entry_id": frank_id,
+    }
     entries = [
         _entry(
             entry_id,
@@ -330,14 +371,21 @@ def copy_sim_inverter_stub(config_dir: Path) -> Path:
     )
 
 
-def seed_config_dir(config_dir: Path, port: int, scenario: str = "blocked") -> str:
+def seed_config_dir(
+    config_dir: Path,
+    port: int,
+    scenario: str = "blocked",
+    emergency_reserve: str = "off",
+) -> str:
     """Write configuration, entries, stores and integration; return the entry id."""
     entry_id = uuid.uuid4().hex.upper()[:26]
     frank_id = uuid.uuid4().hex.upper()[:26]
     storage = config_dir / ".storage"
     storage.mkdir(parents=True, exist_ok=True)
     documents = {
-        "core.config_entries": config_entries_store(entry_id, frank_id, scenario),
+        "core.config_entries": config_entries_store(
+            entry_id, frank_id, scenario, emergency_reserve
+        ),
         **fixture.plant_documents(entry_id),
         f"{DOMAIN}.{entry_id}.prices": price_store_document(
             entry_id, datetime.now(UTC)

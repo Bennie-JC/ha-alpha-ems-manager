@@ -663,6 +663,7 @@ def test_no_command_can_exist_before_the_window_opens() -> None:
         "revision": 1,
         "intent": "grid_charge",
         "purpose": "charge",
+        "purchase_class": "financial",
         "window_start": opens.isoformat(),
         "window_end": (opens + timedelta(hours=2)).isoformat(),
         "issued_at": (opens - timedelta(minutes=20)).isoformat(),

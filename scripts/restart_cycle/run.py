@@ -47,6 +47,12 @@ def build_parser() -> argparse.ArgumentParser:
         default="install",
         help="Scenario to run, or all (default: install).",
     )
+    parser.add_argument(
+        "--emergency-reserve",
+        choices=seed.EMERGENCY_RESERVE_STATES,
+        default="off",
+        help="Emergency-reserve state of the seeded setup (default: off).",
+    )
     parser.add_argument("--workdir", type=Path, default=None)
     parser.add_argument("--python", default=sys.executable)
     parser.add_argument("--timeout", type=int, default=boot.LOAD_TIMEOUT_S)

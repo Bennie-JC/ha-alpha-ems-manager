@@ -581,3 +581,39 @@ async def test_reserve_recovery_is_active_for_an_unblocked_low_start() -> None:
         "floor_kwh",
         "blocked_steps",
     }
+
+
+async def test_battery_capacity_block_shows_source_and_reason(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Capacity provenance reaches diagnostics: configured, learned, unconfirmed."""
+    from types import SimpleNamespace
+
+    coordinator = setup_integration.runtime_data
+    coordinator.installation_profile = None
+
+    coordinator.config = dataclasses.replace(
+        coordinator.config, battery_capacity_kwh=None
+    )
+    coordinator.learned_battery = None
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "battery_capacity"
+    ]
+    assert block["value_kwh"] is None and block["source"] == "unconfirmed"
+    assert block["confidence"] is None and block["reason"]
+
+    coordinator.learned_battery = SimpleNamespace(capacity_kwh=7.5)
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "battery_capacity"
+    ]
+    assert (block["value_kwh"], block["source"]) == (7.5, "learned")
+    assert block["confidence"] == "likely" and block["reason"] is None
+
+    coordinator.config = dataclasses.replace(
+        coordinator.config, battery_capacity_kwh=12.0
+    )
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "battery_capacity"
+    ]
+    assert (block["value_kwh"], block["source"]) == (12.0, "configured")
+    assert block["confidence"] == "certain"

@@ -1,5 +1,6 @@
 """The restart-cycle result model and JSON schema (no Home Assistant started)."""
 
+import argparse
 import json
 import re
 from pathlib import Path
@@ -91,7 +92,7 @@ def test_harness_seed_scenario_is_accepted_by_the_seed_module():
     from scripts.dashboard_e2e import seed
 
     assert seed.entry_options(scenarios.SEED_SCENARIO)
-    assert seed.e2e_environment(scenarios.SEED_SCENARIO) == {}
+    assert seed.e2e_environment(scenarios.SEED_SCENARIO)  # the write seam
     with pytest.raises(ValueError, match="unknown scenario"):
         seed.entry_options("install")  # a scenario name is not a seed variant
 
@@ -104,11 +105,14 @@ def test_prepare_seeds_with_the_seed_scenario(tmp_path, monkeypatch):
     monkeypatch.setattr(boot, "free_port", lambda: 1)
     monkeypatch.setattr(boot, "ensure_venv", lambda *a: tmp_path / "python")
     monkeypatch.setattr(
-        seed, "seed_config_dir", lambda cfg, port, scenario: seen.update(s=scenario)
+        seed,
+        "seed_config_dir",
+        lambda cfg, port, scenario, reserve: seen.update(s=scenario, r=reserve),
     )
     args = run.build_parser().parse_args(["--out", "x", "--workdir", str(tmp_path)])
     harness.prepare(args.workdir, "1", "python3", scenarios.SEED_SCENARIO)
-    assert seen["s"] == "confirmed"
+    assert seen["s"] == "charge_write"
+    assert seen["r"] == "off"
 
 
 def test_dashboard_export_check_passes_and_writes_json(tmp_path):
@@ -199,6 +203,7 @@ def test_dashboard_result_holds_only_counts(fixture):
 
 def test_restart_runs_the_dashboard_check_after_a_loaded_start(monkeypatch):
     seen = []
+    monkeypatch.setattr(scenarios, "post_restart_checks", lambda *a: None)
     monkeypatch.setattr(dashboard_check, "fetch_states", lambda *a: ["export"])
     monkeypatch.setattr(dashboard_check, "check_dashboard", lambda r, s: seen.append(s))
 
@@ -214,5 +219,5 @@ def test_restart_runs_the_dashboard_check_after_a_loaded_start(monkeypatch):
         def wait_settled(self, timeout):
             return "loaded"
 
-    scenarios._restart(_result(), Session(), 1, "")
+    scenarios._restart(_result(), Session(), 1, "", "install", argparse.Namespace())
     assert seen == [["export"]]

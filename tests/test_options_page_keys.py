@@ -52,6 +52,12 @@ ADVANCED_KEYS: dict[str, tuple[str, ...]] = {
         "pv_power_alt_entity",
         "pv_source_override",
     ),
+    # Write targets: the devices the EMS commands (control targets page).
+    "control_targets": (
+        "ev_charger_device",
+        "boiler_device",
+        "airco_device",
+    ),
 }
 
 # Conditionally rendered: needs a Solcast entry (and readable sites).
@@ -72,8 +78,21 @@ def test_every_key_is_in_exactly_one_list() -> None:
     assert len(keys) == len(set(keys))
 
 
+ADVANCED_PAGES = (
+    "control",
+    "energy",
+    "advanced",
+    "supplier_advanced",
+    "control_targets",
+)
+
+
 async def _page_keys(hass: HomeAssistant, entry_id: str, page: str) -> list[str]:
     result = await hass.config_entries.options.async_init(entry_id)
+    if page in ADVANCED_PAGES:
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "advanced_menu"}
+        )
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": page}
     )
@@ -96,9 +115,44 @@ async def test_basis_pages_render_only_their_basis_keys(
 async def test_the_advanced_page_renders_the_moved_and_alt_keys(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    keys = await _page_keys(hass, setup_integration.entry_id, "advanced")
+    keys: list[str] = []
+    for page in ADVANCED_PAGES:
+        keys += await _page_keys(hass, setup_integration.entry_id, page)
     assert set(_all(ADVANCED_KEYS)) <= set(keys)
     assert not set(keys) & set(_all(BASIS_KEYS))
+
+
+async def test_every_advanced_key_is_on_exactly_one_advanced_page(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    counts: dict[str, int] = {}
+    for page in ADVANCED_PAGES:
+        for key in await _page_keys(hass, setup_integration.entry_id, page):
+            counts[key] = counts.get(key, 0) + 1
+    for key in _all(ADVANCED_KEYS):
+        assert counts.get(key) == 1, (key, counts.get(key))
+
+
+async def test_control_targets_save_under_the_old_keys_and_leave_others(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    before = dict(setup_integration.options)
+    result = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "advanced_menu"}
+    )
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "control_targets"}
+    )
+    assert result["step_id"] == "control_targets"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"airco_device": "dev_airco", "boiler_device": "dev_boiler"}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["airco_device"] == "dev_airco"
+    assert setup_integration.options["boiler_device"] == "dev_boiler"
+    for key, value in before.items():
+        assert setup_integration.options[key] == value
 
 
 async def test_moved_keys_keep_their_value_when_a_basis_page_is_saved(
@@ -133,3 +187,54 @@ async def test_moved_keys_keep_their_value_when_a_basis_page_is_saved(
         assert result["type"] is FlowResultType.CREATE_ENTRY, (page, result)
         for key, value in stored.items():
             assert setup_integration.options[key] == value, (page, key)
+
+
+def test_advanced_page_texts_are_at_most_200_characters() -> None:
+    import json
+    from pathlib import Path
+
+    base = Path(__file__).parent.parent / "custom_components/alpha_ems_manager"
+    for language in ("en", "nl"):
+        steps = json.loads((base / "translations" / f"{language}.json").read_text())[
+            "options"
+        ]["step"]
+        for page in (*ADVANCED_PAGES, "advanced_menu"):
+            texts = {"title": steps[page]["title"]}
+            texts["description"] = steps[page].get("description", "")
+            for group in ("data", "data_description", "menu_options"):
+                texts |= {
+                    f"{group}.{k}": v for k, v in steps[page].get(group, {}).items()
+                }
+            for name, text in texts.items():
+                assert len(text) <= 200, (language, page, name, len(text))
+
+
+async def test_control_targets_are_prefilled_from_discovery(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from unittest.mock import patch
+
+    suggested = {"airco_device": "dev_discovered"}
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "boiler_device": "dev_stored"},
+    )
+    result = await hass.config_entries.options.async_init(setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "advanced_menu"}
+    )
+    with patch(
+        "custom_components.alpha_ems_manager.config_flow.AlphaEmsOptionsFlow."
+        "_control_target_suggestions",
+        return_value=suggested,
+    ):
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "control_targets"}
+        )
+    values = {
+        str(m): m.description["suggested_value"]
+        for m in result["data_schema"].schema
+        if m.description and "suggested_value" in m.description
+    }
+    assert values["airco_device"] == "dev_discovered"
+    assert values["boiler_device"] == "dev_stored"

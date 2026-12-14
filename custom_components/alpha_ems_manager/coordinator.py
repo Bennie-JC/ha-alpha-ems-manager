@@ -75,6 +75,7 @@ from .alphaess_device import (
     plan_dispatch_arm,
     plan_dispatch_cleanup,
     plan_dispatch_cutoff,
+    plan_dispatch_floor_hold,
     plan_dispatch_power,
     plan_dispatch_rearm,
     plan_dispatch_stop,
@@ -186,6 +187,7 @@ from .const import (
     CONF_TAX_REDUCTION_FROM,
     CONF_USE_PV_FORECAST,
     CONF_USER_TERMS,
+    CONTROL_CUTOFF_MIN_PERCENT,
     CONTROL_EXECUTION_AVAILABLE,
     CONTROL_HORIZON_MINUTES,
     CONTROL_LIVE_DISPATCH_INTENTS,
@@ -262,6 +264,7 @@ from .const import (
     EXECUTION_VERIFY_MARKER_ON,
     EXECUTION_VERIFY_NO_FAMILY_ACTIVE,
     EXECUTION_WITHDRAWAL_STOP_REASONS,
+    FLOOR_HOLD_RENEW_MINUTES,
     HOLD_REASON_QUARTER_SATISFIED,
     HOLD_REASON_RATE_BELOW_RESOLUTION,
     HOLD_WRITE_FAILURE_LIMIT,
@@ -672,11 +675,6 @@ from .realized import (
     realized_window,
     soc_series_to_energy,
 )
-from .reserve import (
-    ReserveProjection,
-    build_reserve_snapshot,
-    fingerprint_battery_config,
-)
 from .safety import (
     ControlContext,
     ExecutionDecision,
@@ -705,7 +703,6 @@ from .storage import (
     LearningStore,
     expected_quarters_for,
     index_for_start_utc,
-    interval_start_utc,
     utc_midnight,
 )
 from .storage_dual_write import _RUNTIME_KEYS, dual_write_sealed_day
@@ -863,10 +860,6 @@ _CONTROL_LOG = "control"
 #: silence a control warning or the other way round.
 _PV_LOG = "pv_forecast"
 _PRICE_LOG = "price_forecast"
-#: Throttle key for the reserve evidence layer, for the same reason as the four
-#: above it: a storage fault while recording a requirement must not silence a
-#: Solcast, price or control warning, and must not cost the refresh.
-_RESERVE_LOG = "reserve"
 #: Throttle key for the economic layer. Its own, for the same reason as the
 #: five above: the optimizer is the newest thing in the refresh and a fault in
 #: it must not silence a Solcast, price, reserve or control warning.
@@ -1839,40 +1832,6 @@ def plan_projection(
     return payload
 
 
-def _reserve_horizon_edges(
-    projection: ReserveProjection,
-    *,
-    today: date,
-    tomorrow: date,
-    today_interval_count: int,
-    tz: tzinfo,
-) -> tuple[datetime | None, datetime | None]:
-    """Return the absolute instants a reserve horizon spans.
-
-    The requirement is indexed by the plan's continuous chronological index,
-    which runs through today and straight on into tomorrow, so an index at or
-    beyond today's real length names an interval of tomorrow. Resolving that
-    needs the civil day and its real length -- 92, 96 or 100 -- which is exactly
-    the calendar knowledge the reserve module deliberately does not have, so it is
-    done here and handed in.
-
-    Absolute UTC throughout, and the end is the *start of the interval after* the
-    last one, so a horizon reports the instant it stops covering rather than the
-    beginning of its final quarter.
-    """
-    if not projection.intervals:
-        return None, None
-
-    def moment(index: int) -> datetime:
-        if index < today_interval_count:
-            return interval_start_utc(today, index, tz)
-        return interval_start_utc(tomorrow, index - today_interval_count, tz)
-
-    first = projection.intervals[0].index
-    last = projection.intervals[-1].index
-    return moment(first), moment(last) + timedelta(minutes=QUARTER_MINUTES)
-
-
 def _tally(counts: dict[str, int], key: str) -> None:
     """Increment ``key`` in a bounded counter mapping."""
     counts[key] = counts.get(key, 0) + 1
@@ -2668,6 +2627,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: does not, the timer is not being refreshed and the run is stopped.
         self._sustained_deadline: datetime | None = None
         self._sustained_run_id: str | None = None
+        #: The floor hold left running after a row end or stop: the rounded floor
+        #: it was written at and when it was last written. It is renewed by the
+        #: physical tick until a run takes over or no floor applies any more.
+        self._floor_hold: tuple[int, datetime] | None = None
         #: What the pending write would do, held between building and sending.
         self._pending_deadline: datetime | None = None
         self._pending_run_id: str | None = None
@@ -3396,6 +3359,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         snapshot = read_snapshot(self.hass, options=self._schedule_options)
         self._record_dispatch_start_sample(snapshot, now, cadence=CADENCE_PHYSICAL_TICK)
         self._observe_arm(snapshot, now)
+
+        await self._async_renew_floor_hold(now, snapshot)
 
         if ended is not None:
             # The row that was being executed has finished. Close it whatever
@@ -4262,7 +4227,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         min_soc = None
         if plan is not None and plan.state is not None:
             max_discharge_kw = plan.state.limits.max_discharge_kw
-            min_soc = plan.reserve.write_floor_percent
+            min_soc = plan.reserve.rounded_write_floor_percent
             headroom_kwh = max(
                 0.0,
                 plan.state.energy_kwh - plan.state.limits.energy_for_soc(min_soc),
@@ -7675,7 +7640,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # the conversion to a rate happens once, in :mod:`.dispatch`, against
             # the quarter's own remaining time.
             floor_kwh = plan.state.limits.energy_for_soc(
-                plan.reserve.write_floor_percent
+                plan.reserve.rounded_write_floor_percent
             )
             reserve_headroom_kwh = max(0.0, plan.state.energy_kwh - floor_kwh)
         return {
@@ -8081,6 +8046,66 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         await self._async_stop_dispatch(now, snapshot, reason, scope=STOP_SCOPE_ABORT)
 
+    async def _async_renew_floor_hold(self, now: datetime, snapshot: Any) -> None:
+        """Renew the floor hold before its dead-man expires, with the lock held.
+
+        **A one-shot hold would lapse.** After a row end with no next row the
+        dispatch is left at mode 2, power 0 and the floor cutoff; when its duration
+        runs out AlphaESS returns to self-consumption and can drain below the
+        reserve. So the physical tick re-decides the floor and re-writes the volatile
+        cutoff and duration every :data:`FLOOR_HOLD_RENEW_MINUTES` -- well inside the
+        20/25-minute dead-man, and at most a handful of writes per quarter. If the
+        dispatch is found inactive the whole hold is written again.
+
+        The hold ends when a run takes over (a record or a carried run exists) or
+        when no floor applies any more, which is when the resting cleanup runs.
+        """
+        hold = getattr(self, "_floor_hold", None)
+        if hold is None:
+            return
+        if self.store.execution_record is not None or self._carried is not None:
+            self._floor_hold = None
+            return
+        _floor, written_at = hold
+        active = bool(snapshot is not None and snapshot.dispatch_active)
+        due = (now - written_at).total_seconds() >= FLOOR_HOLD_RENEW_MINUTES * 60
+        if active and not due:
+            return
+        wanted = self._floor_hold_percent()
+        if wanted is None:
+            # No floor applies any more: the stop and the resting values.
+            if active and not await self._async_send_locked(
+                plan_dispatch_stop(),
+                now=now,
+                verify=EXECUTION_VERIFY_DISPATCH_INACTIVE,
+            ):
+                return
+            await self._async_send_locked(plan_dispatch_cleanup(), now=now, verify=None)
+            self._floor_hold = None
+            return
+        previous = None if snapshot is None else snapshot.dispatch_duration_minutes
+        duration = deadman_minutes(previous)
+        if active:
+            steps = plan_dispatch_cutoff(wanted) + plan_dispatch_rearm(duration)
+        else:
+            steps = plan_dispatch_floor_hold(wanted, duration)
+        if await self._async_send_locked(steps, now=now, verify=None):
+            self._floor_hold = (wanted, now)
+
+    @callback
+    def _floor_hold_percent(self) -> int | None:
+        """Return the rounded reserve floor a stop must hold, or ``None``.
+
+        ``None`` means no floor applies (no plan, or the floor is not above the
+        resting cutoff), so the cleanup to resting values is allowed.
+        """
+        data = getattr(self, "data", None)
+        plan = (data or {}).get("battery_plan")
+        if plan is None:
+            return None
+        floor = plan.reserve.rounded_write_floor_percent
+        return floor if floor > CONTROL_CUTOFF_MIN_PERCENT else None
+
     async def _async_stop_dispatch(
         self, now: datetime, snapshot: Any, reason: str | None, *, scope: str
     ) -> None:
@@ -8157,7 +8182,29 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if authority != DISPATCH_WRITE_NONE:
             self._note_lifecycle(LIFECYCLE_STOPPED, now)
         if authority == DISPATCH_WRITE_FULL:
-            await self._async_send_locked(plan_dispatch_cleanup(), now=now, verify=None)
+            floor = None if scope == STOP_SCOPE_ABORT else self._floor_hold_percent()
+            if floor is not None:
+                # **A floor hold, not the 4 % cleanup.** Resting values would let
+                # AlphaESS fall back to self-consumption and drain below the
+                # reserve once the dispatch expires.
+                await self._async_send_locked(
+                    plan_dispatch_floor_hold(
+                        floor,
+                        deadman_minutes(
+                            None
+                            if snapshot is None
+                            else snapshot.dispatch_duration_minutes
+                        ),
+                    ),
+                    now=now,
+                    verify=None,
+                )
+                self._floor_hold = (floor, now)
+            else:
+                self._floor_hold = None
+                await self._async_send_locked(
+                    plan_dispatch_cleanup(), now=now, verify=None
+                )
             self._note_lifecycle(LIFECYCLE_CLEANUP_COMPLETE, now)
 
         if scope == STOP_SCOPE_ABORT:
@@ -9537,17 +9584,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             absorb_surplus=absorb_surplus,
         )
 
-        await self._async_record_reserve_evidence_safely(
-            plan=plan,
-            now=now,
-            today=today,
-            tomorrow=tomorrow,
-            tz=tz,
-            today_interval_count=baseline_today.interval_count,
-            absorption_modelled=absorb_surplus,
-            absorption_reason=absorption_reason,
-        )
-
         # **Written once per past day, and only here. beta.42.**
         #
         # Same reasoning as the line above and the same seam: an entity read must
@@ -10777,9 +10813,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if floor_target is not None:
                 if soc_percent is None or plan_state is None:
                     reserve_breach = ReserveBreach.UNKNOWN
-                elif (
-                    plan_state.limits.energy_for_soc(soc_percent)
-                    <= floor_target.reserve_floor_kwh
+                elif plan_state.limits.energy_for_soc(soc_percent) <= max(
+                    floor_target.reserve_floor_kwh,
+                    # The device stops at the rounded write floor, so energy
+                    # below it is a breach even when the target floor is lower.
+                    plan_state.write_floor_energy_kwh,
                 ):
                     reserve_breach = ReserveBreach.YES
         self._reserve_breach = str(reserve_breach)
@@ -13918,121 +13956,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             model_grid_charge_margin_eur=None,
             model_throughput_cost_eur=None,
         )
-
-    async def _async_record_reserve_evidence_safely(
-        self,
-        *,
-        plan: BatteryPlan | None,
-        now: datetime,
-        today: date,
-        tomorrow: date,
-        tz: tzinfo,
-        today_interval_count: int,
-        absorption_modelled: bool,
-        absorption_reason: str,
-    ) -> None:
-        """Record what reserve was believed necessary, or say why it could not be.
-
-        Wrapped like every evidence step beside it: the learning history is the
-        irreplaceable half, so a fault here must never cost a refresh.
-        """
-        try:
-            await self._async_record_reserve_evidence(
-                plan=plan,
-                now=now,
-                today=today,
-                tomorrow=tomorrow,
-                tz=tz,
-                today_interval_count=today_interval_count,
-                absorption_modelled=absorption_modelled,
-                absorption_reason=absorption_reason,
-            )
-        except Exception:
-            self._log.warning(
-                _RESERVE_LOG,
-                (
-                    "Reserve evidence could not be recorded this refresh. The "
-                    "requirement itself and every other layer are unaffected; "
-                    "the record for this issuance is simply not stored"
-                ),
-            )
-            _LOGGER.debug("reserve evidence recording failed", exc_info=True)
-
-    async def _async_record_reserve_evidence(
-        self,
-        *,
-        plan: BatteryPlan | None,
-        now: datetime,
-        today: date,
-        tomorrow: date,
-        tz: tzinfo,
-        today_interval_count: int,
-        absorption_modelled: bool,
-        absorption_reason: str,
-    ) -> None:
-        """Store the requirement, and the configuration it was computed against.
-
-        **The configuration fingerprint is the whole reason this exists.** Both
-        forecasts are already persisted, so the arithmetic is reproducible -- but
-        capacity, the floor, the power limits and the efficiency live in the
-        config entry, which keeps no history. Without this, a user raising their
-        minimum state of charge would make every earlier belief unverifiable.
-
-        Change-triggered by content fingerprint, so ninety-six refreshes a day
-        against unchanged forecasts do not store ninety-six identical documents.
-        The absorption pair is stored verbatim and reaches no figure: the
-        projection below never saw it.
-        """
-        projection = None if plan is None else plan.reserve_projection
-        if projection is None:
-            return
-
-        try:
-            await self.history.async_ensure_days([today])
-        except Exception:
-            _LOGGER.debug("reserve evidence partitions unavailable", exc_info=True)
-            return
-
-        load_snapshots = self.history.snapshots(today)
-        pv_snapshot = self.history.latest_pv_snapshot(today)
-        start, end = _reserve_horizon_edges(
-            projection,
-            today=today,
-            tomorrow=tomorrow,
-            today_interval_count=today_interval_count,
-            tz=tz,
-        )
-        snapshot = build_reserve_snapshot(
-            projection,
-            issued_at=now,
-            target_day=today,
-            tz_key=str(tz),
-            floor_soc_percent=plan.reserve.configured_min_soc_percent,
-            config_fingerprint=fingerprint_battery_config(
-                capacity_kwh=self.config.battery_capacity_kwh,
-                min_soc_percent=self.config.battery_min_soc_percent,
-                max_charge_kw=self.config.battery_max_charge_kw,
-                max_discharge_kw=self.config.battery_max_discharge_kw,
-                round_trip_efficiency_percent=(
-                    resolve_coordinator_efficiency(self).value_pct
-                ),
-                max_soc_percent=BATTERY_MAX_SOC_PERCENT,
-            ),
-            horizon_start=start,
-            horizon_end=end,
-            same_interval_only=plan.reserve_same_interval_only,
-            pv_blind=plan.reserve_pv_blind,
-            load_fingerprint=(
-                load_snapshots[-1].fingerprint if load_snapshots else None
-            ),
-            pv_fingerprint=None if pv_snapshot is None else pv_snapshot.fingerprint,
-            pv_absorption_modelled=absorption_modelled,
-            pv_absorption_reason=absorption_reason,
-        )
-        if self.history.add_reserve_snapshot(snapshot):
-            # Debounced, like the three evidence layers beside it. Ninety-odd
-            # refreshes a day must not each force a document write.
-            self.history.schedule_save()
 
     async def _async_record_price_evidence_safely(
         self,

@@ -45,12 +45,8 @@ async def test_diagnostics_report_every_documented_section(
         "forecast_history",
         "battery_plan",
         "battery_efficiency",
+        "battery_capacity",
         "emergency_reserve_normal",
-        # Phase 7. How much stored energy the forecast says must remain
-        # available, and the counterfactuals it is bracketed by. Nothing
-        # enforces it, and the calculation reads none of the provenance beside
-        # it.
-        "reserve",
         "insight",
         # Neutral contract comparison report (aggregates, component status,
         # disclaimers); empty with a reason while no quarter flows are offered.
@@ -827,7 +823,6 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     now = dt_util.utcnow()
     setup_integration.runtime_data.emergency_reserve = ReserveDecision(
         enabled=True,
-        has_backup=True,
         risk=RiskAssessment(
             level=RiskLevel.ANNOUNCED,
             reason_code="planned_interruption",
@@ -870,7 +865,6 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     coordinator.data = {
         **(coordinator.data or {}),
         "battery_plan": SimpleNamespace(
-            reserve_projection=None,
             target_day=None,
             reserve=BatteryReserve(
                 configured_min_soc_percent=12.0,

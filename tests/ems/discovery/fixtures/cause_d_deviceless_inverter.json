@@ -1,0 +1,36 @@
+{
+  "name": "cause_d_deviceless_inverter",
+  "vendors": [
+    "Nordwatt"
+  ],
+  "language": "en",
+  "cause": "d",
+  "devices": [],
+  "entities": [
+    {
+      "entity_id": "sensor.nordwatt_inverter_power",
+      "name": "Nordwatt inverter AC power",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.nordwatt_inverter_daily_yield",
+      "name": "Inverter daily yield",
+      "device_class": "energy",
+      "unit": "kWh",
+      "state_class": "total_increasing"
+    }
+  ],
+  "states": {
+    "sensor.nordwatt_inverter_power": "3100",
+    "sensor.nordwatt_inverter_daily_yield": "14"
+  },
+  "expected": {
+    "pv_power": {
+      "entity": "sensor.nordwatt_inverter_power",
+      "min_confidence": "likely",
+      "never_select": []
+    }
+  }
+}

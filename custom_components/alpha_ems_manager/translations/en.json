@@ -151,15 +151,11 @@
           "heating": "Boiler",
           "airco": "Airco",
           "supplier": "Supplier and tariff",
-          "supplier_advanced": "Supplier: statutory values",
           "economics": "Supplier: trading and economics",
-          "outage": "Emergency power: outage",
           "outage_priorities": "Emergency power: priorities",
           "emergency": "Emergency power: reserve",
           "preferences": "Preferences",
-          "control": "Advanced: control",
-          "energy": "Advanced: energy dashboard",
-          "advanced": "Advanced: learned and overrides"
+          "advanced_menu": "Advanced"
         }
       },
       "grid": {
@@ -220,7 +216,7 @@
       },
       "control": {
         "title": "Advanced control",
-        "description": "How Alpha EMS should behave if it is ever allowed to act on its own recommendation. In this release only charging can be executed, and only when the Control Mode entity is Active and execution is enabled below. Discharge, export and curtailment are planned but not executed. Set the Control Mode entity to Shadow to watch what it would have done.",
+        "description": "How Alpha EMS acts on its own plan. Only charging is executed, and only when Control Mode is Active and execution is allowed below. Shadow mode shows what would have been sent.",
         "data": {
           "control_export_margin_percent": "Export safety margin",
           "grid_charge_budget_kwh": "Grid energy budget per charge run",
@@ -237,12 +233,12 @@
           "schedule_discharge_stop": "Schedule discharge stop entity"
         },
         "data_description": {
-          "control_export_margin_percent": "How far below your current house load a discharge command must stay, in percent. A forced discharge sets the battery's rate, so anything the house cannot use goes out to the grid -- and the inverter's own feed-in limit does not apply to it. If a command would exceed this, the whole command is refused rather than made smaller.",
-          "grid_charge_budget_kwh": "A commissioning limit on how much energy one charge run may buy from the grid, in kilowatt-hours. Leave it at zero to switch the limit off -- zero means no extra limit, not a ban on charging. The plan's own expected grid contribution is always the real ceiling; this can only ever stop a run earlier, which is what makes it useful for a first supervised run. Energy the sun puts into the battery does not count against it.",
-          "control_execution_enabled": "Your consent for Alpha EMS to write to the inverter. A charge command is sent only when this is on and the Control Mode entity is Active. Discharge, export and curtailment are not executed in this release, whatever this setting says. Set the Control Mode entity to Shadow to watch what would have been sent.",
+          "control_export_margin_percent": "Percent below the current house load that a discharge command must stay. A command that would exceed it is refused, not shrunk, so nothing unintended flows to the grid.",
+          "grid_charge_budget_kwh": "Commissioning limit on grid energy one charge run may buy, in kWh. Zero means no extra limit. The plan's own grid share stays the real ceiling; solar energy does not count.",
+          "control_execution_enabled": "Your consent for Alpha EMS to write to the inverter. A charge command is sent only when this is on and Control Mode is Active. Discharge, export and curtailment are not executed.",
           "dry_run": "Off by default. When on, the full control path runs but the command list is only logged and counted; nothing is written to the inverter, not even a stop or cleanup.",
-          "auto_dashboard": "On by default. Alpha EMS creates its own dashboard and updates it after an upgrade, but only while you have not changed it. Turn this off to stop creating and updating it; an existing dashboard is left as it is.",
-          "alphaess_extended_allowlist": "Empty by default, which keeps mode 2 only. Comma-separated model|firmware entries (as shown on the inverter device) that may use mode 1, the PV switch and curtail. Also needs the helper entities and a matching PV-switch readback. Unknown or unreadable means refuse.",
+          "auto_dashboard": "On by default. Alpha EMS creates its dashboard and updates it after an upgrade while you have not changed it. Off stops this; an existing dashboard is left as it is.",
+          "alphaess_extended_allowlist": "Empty keeps mode 2 only. Comma-separated model|firmware entries (as shown on the inverter device) that may use mode 1, the PV switch and curtail. Unknown or unreadable means refuse.",
           "horizon_extended_enabled": "Plan up to four days ahead instead of two, using a coarse PV and load estimate for days 3 and 4. It makes solves longer; when a solve times out the planner falls back to the 48 h horizon. Default off.",
           "pv_curtail_supported": "Turn on if your inverter can curtail PV output. It lets the planner consider curtailing PV output; curtailment itself is not executed in this release. Default off.",
           "schedule_enabled": "Off by default. When on, an active charge or discharge window of the inverter makes Alpha EMS stand down. Read only.",
@@ -320,7 +316,6 @@
           "ev_power_min_w": "Minimum charge power",
           "ev_power_max_w": "Maximum charge power",
           "ev_control_enabled": "Allow EV charger control",
-          "ev_charger_device": "Charger device",
           "ev_max_current_a": "Maximum charge current",
           "ev_soc_entity": "Battery level sensor",
           "ev_state_entity": "Charging state sensor",
@@ -337,7 +332,6 @@
           "ev_power_min_w": "The lowest power the charger can deliver while charging, in W.",
           "ev_power_max_w": "The highest power the charger can deliver, in W.",
           "ev_control_enabled": "Off by default. When on, and only in active control mode, the planned EV limit is sent to the charger device with one service call per changed limit. Writing to the EV charger is not enabled in this release.",
-          "ev_charger_device": "The Easee charger device that receives the circuit dynamic limit. Optional; without it nothing is sent.",
           "ev_max_current_a": "The ceiling, in A per phase, of any current sent to the charger.",
           "ev_soc_entity": "Optional. The sensor with the car's state of charge in %.",
           "ev_state_entity": "Optional. The sensor that reports whether the car is charging.",
@@ -350,20 +344,21 @@
       },
       "energy": {
         "title": "Energy dashboard",
-        "description": "Classify the devices of your Home Assistant energy dashboard. Devices by number:\n{devices}\n\nWithout an energy dashboard configuration there is nothing to classify and nothing is saved.",
+        "description": "Classify the devices of your Home Assistant energy dashboard, in the order of the fields below:\n{devices}\n\nWithout an energy dashboard configuration nothing is saved.",
         "data": {
           "energy_prefill_sources": "Fill empty sources from the energy dashboard",
-          "device_role": "Role of this device"
+          "device_role": "Function of the device with the same number in the list above"
         },
         "data_description": {
           "energy_prefill_sources": "Off by default. When on, the grid, PV and battery power sensors of the energy dashboard are stored in source fields that are still empty. Existing values are never replaced."
         }
       },
       "emergency": {
-        "title": "Emergency backup reserve",
-        "description": "Optional. When enabled, the manual minimum reserve (minimum state of charge on the Battery planning page) is replaced by the automatic emergency reserve, which follows the risk level. The physical safety limits of the battery stay in force. Location, postcode and API key stay on this installation.",
+        "title": "Emergency power",
+        "description": "Optional. When enabled, the manual minimum reserve (minimum state of charge on the Battery planning page) is replaced by the automatic emergency reserve, which follows the risk level. The physical safety limits of the battery stay in force. Location, postcode and API key stay on this installation. Choose the areas, devices and entities that take part in outage management. Nothing is selected by default, and anything not selected is never controlled. Shadow period: day {shadow_days} of {required_days} recorded. Automatic control stays unavailable until the required number of days is reached.",
         "data": {
           "emergency_reserve_enabled": "Enable the emergency reserve",
+          "emergency_reserve_override_percent": "Normal emergency reserve override",
           "emergency_has_backup": "Battery has backup (EPS) output",
           "emergency_backup_max_kw": "Backup maximum power",
           "emergency_critical_load_kw": "Critical load",
@@ -377,10 +372,16 @@
           "emergency_target_winter": "Target: winter",
           "emergency_target_elevated": "Target: elevated risk",
           "emergency_target_storm": "Target: storm",
-          "emergency_target_announced": "Target: announced interruption"
+          "emergency_target_announced": "Target: announced interruption",
+          "outage_areas": "Areas",
+          "outage_devices": "Devices",
+          "outage_entities": "Entities",
+          "outage_automatic_control": "Automatic control",
+          "outage_private_simulation_approved": "Private simulation approved"
         },
         "data_description": {
           "emergency_reserve_enabled": "Off by default. When on, the automatic emergency reserve replaces the manual minimum reserve.",
+          "emergency_reserve_override_percent": "Optional. Forces the everyday emergency reserve, in percent of the battery, instead of the learned suggestion or the configured normal target. It is still kept between the battery floor and the maximum charge level. Leave empty to use the learned suggestion once it is reliable, otherwise the configured target.",
           "emergency_has_backup": "Turn on if your system can power the house during an outage.",
           "emergency_backup_max_kw": "The most power, in kW, the backup output can deliver. Optional.",
           "emergency_critical_load_kw": "The load, in kW, you want to keep running during an outage. Optional.",
@@ -394,20 +395,7 @@
           "emergency_target_winter": "Reserve in % in winter.",
           "emergency_target_elevated": "Reserve in % at elevated risk.",
           "emergency_target_storm": "Reserve in % when a storm is expected.",
-          "emergency_target_announced": "Reserve in % before an announced interruption. Targets may not decrease in this order."
-        }
-      },
-      "outage": {
-        "title": "Outage management",
-        "description": "Choose the areas, devices and entities that take part in outage management. Nothing is selected by default, and anything not selected is never controlled. Shadow period: day {shadow_days} of {required_days} recorded. Automatic control stays unavailable until the required number of days is reached.",
-        "data": {
-          "outage_areas": "Areas",
-          "outage_devices": "Devices",
-          "outage_entities": "Entities",
-          "outage_automatic_control": "Automatic control",
-          "outage_private_simulation_approved": "Private simulation approved"
-        },
-        "data_description": {
+          "emergency_target_announced": "Reserve in % before an announced interruption. Targets may not decrease in this order.",
           "outage_areas": "Areas whose devices may be considered. Selecting an area never selects its devices.",
           "outage_devices": "Devices that take part in outage management.",
           "outage_entities": "Individual entities that take part in outage management.",
@@ -417,11 +405,8 @@
       },
       "outage_priorities": {
         "title": "Outage priorities and assumptions",
-        "description": "Set the priority and allowed actions of one selected target at a time, choose the balance profile and tune the assumptions. P0 can never be switched off. Protected categories can be added but never removed.",
+        "description": "Choose the balance profile and tune the outage assumptions. Protected categories can be added but never removed.",
         "data": {
-          "outage_target": "Target",
-          "outage_target_priority": "Priority",
-          "outage_target_actions": "Allowed actions",
           "outage_balance_profile": "Balance profile",
           "outage_phase_limit_kw": "Limit per phase (kW)",
           "outage_voltage_threshold_v": "Outage voltage threshold (V)",
@@ -431,10 +416,7 @@
           "outage_protected_extra": "Protected categories"
         },
         "data_description": {
-          "outage_target": "Leave empty to change only the profile and assumptions.",
-          "outage_target_actions": "Leave empty to never act on this target.",
           "outage_protected_extra": "Base categories are always protected. Extra categories can only be added.",
-          "outage_target_priority": "P0 is the most critical, P4 the first to be reduced.",
           "outage_balance_profile": "Shifts the assumed outage duration. The default is intelligent.",
           "outage_phase_limit_kw": "Maximum load per phase while on backup power. Default 3.3 kW.",
           "outage_voltage_threshold_v": "Below this phase voltage the grid counts as down. Default 150 V.",
@@ -496,7 +478,6 @@
           "airco_heat_below_c": "Heat below outdoor temperature",
           "airco_cool_above_c": "Cool above outdoor temperature",
           "airco_control_enabled": "Allow airco control",
-          "airco_device": "Airco device",
           "weather_load_enabled": "Weather-driven house load (shadow)",
           "weather_entity": "Weather entity (optional)",
           "weather_fallback_entity": "Second weather entity (optional)",
@@ -504,8 +485,7 @@
           "boiler_power_max_kw": "Boiler maximum electrical power",
           "boiler_volume_l": "Boiler volume",
           "boiler_temperature_entity": "Boiler temperature entity",
-          "boiler_control_enabled": "Allow boiler control",
-          "boiler_device": "Boiler device"
+          "boiler_control_enabled": "Allow boiler control"
         },
         "data_description": {
           "airco_planning_enabled": "Off by default. Adds the airco to the plan; nothing is sent to the airco in this release. Needs a local outdoor temperature entity.",
@@ -515,7 +495,6 @@
           "airco_heat_below_c": "The airco heats when the outdoor temperature is below this value (default 14 °C).",
           "airco_cool_above_c": "The airco cools when the outdoor temperature is above this value (default 18 °C). Must not be below the heating value; in between the airco is idle.",
           "airco_control_enabled": "Off by default. When on, and only in the active control mode, the planned airco setpoint is sent to the airco device with one service call per changed value; without a fresh plan for an hour it falls back to the base setpoint. Writing to the airco is not enabled in this release.",
-          "airco_device": "The airco device (with a climate entity) that receives the setpoint. Optional; without it nothing is sent.",
           "weather_load_enabled": "Off by default. Uses the weather forecast and the learned temperature signature as the house load of the plan. Falls back to the learned load on any problem, and is skipped while the airco is planned.",
           "weather_entity": "Primary weather entity (weather domain), the first source of the temperature forecast. A forecast older than 3 h (hourly) or 12 h (daily) is ignored.",
           "weather_fallback_entity": "Optional second weather entity, used when the primary one has no usable forecast. If neither works, Alpha EMS falls back to the last stored forecast, a seasonal profile and finally the current temperature.",
@@ -523,8 +502,7 @@
           "boiler_power_max_kw": "Maximum electrical power of the boiler element in kW (0.5 to 10, default 2.0; a rough estimate).",
           "boiler_volume_l": "Tank volume in litres (50 to 1000, default 200; a rough estimate).",
           "boiler_temperature_entity": "Optional local sensor with the tank temperature. Required for boiler planning: without a usable reading the boiler is not planned. Default empty.",
-          "boiler_control_enabled": "Off by default. When on, and only in active control mode, a boiler setpoint could be sent. Writing to the boiler is not enabled in this release; nothing is sent.",
-          "boiler_device": "The boiler's water heater device. Optional; this release sends nothing."
+          "boiler_control_enabled": "Off by default. When on, and only in active control mode, a boiler setpoint could be sent. Writing to the boiler is not enabled in this release; nothing is sent."
         }
       },
       "preferences": {
@@ -561,7 +539,7 @@
       },
       "supplier_advanced": {
         "title": "Statutory values - override only",
-        "description": "Statutory values and fees. Leave a field empty to use the automatic value; fill one in only to override it.\n\nAutomatic rules: the 2027 rules apply from {rules_from} (source: {rules_source}). Not confirmed: {rules_unconfirmed}. The rules date is selected automatically; you do not enter it.",
+        "description": "Statutory values and fees. Empty uses the automatic value. 2027 rules apply from {rules_from} (source: {rules_source}); not confirmed: {rules_unconfirmed}. The rules date is automatic.",
         "data": {
           "energy_tax_eur_kwh": "Energy tax (EUR/kWh)",
           "export_tax_refund_eur_kwh": "Export tax refund (EUR/kWh)",
@@ -577,19 +555,18 @@
           "export_tax_refund_eur_kwh": "Optional. Flat refund per exported kWh, applied from the rules date shown in the page description. Leave empty for the automatic value (none).",
           "export_floor_eur_kwh": "Optional. The lowest export price you expect to receive, after the feed-in fee. Leave empty for no floor. Applies from the rules date shown in the page description.",
           "feed_in_fee_eur_kwh": "Optional. A manual extra fee per exported kWh, added to the feed-in fee of the supplier profile. Leave empty for no extra fee (automatic). Applies from the rules date shown in the page description.",
-          "energy_tax_table": "Optional. Your own assumption, not an official figure: a JSON list of [valid-from date, EUR/kWh excl. VAT] rows in ascending date order, for example [[\"2026-01-01\", 0.0916], [\"2027-01-01\", 0.0880]] (invented values). Each quarter uses the row valid on its local date; before the first row the flat energy tax above applies. Leave empty for no table.",
+          "energy_tax_table": "Optional, your own assumption: JSON list of [valid-from date, EUR/kWh excl. VAT] rows in ascending order, e.g. [[\"2026-01-01\", 0.0916]] (invented). Empty means no table.",
           "tax_reduction_eur_year": "Optional. Your own yearly tax reduction (heffingskorting) in euros per year, used by the contract comparison instead of the built-in value. Leave empty to use the built-in value.",
           "tax_reduction_from": "Date (YYYY-MM-DD) from which your tax reduction applies. It applies to the whole calendar year of this date and to later years: 2027-07-01 counts for all of 2027. Ignored while the amount is empty.",
-          "registry_remote_update": "Off by default. When on, the integration fetches the public supplier registry once a day from raw.githubusercontent.com (no account, no key). A valid update is only cached and reported as a repair notice; nothing is applied until you confirm the supplier terms. Off means no network request."
+          "registry_remote_update": "Off by default. When on, the supplier registry is fetched once a day from raw.githubusercontent.com (no account). An update is only reported as a repair notice until you confirm."
         }
       },
       "advanced": {
         "title": "Advanced: learned values",
-        "description": "The EMS works these values out itself, so nothing here is required. Learned battery round-trip efficiency: {learned_efficiency}. Fill in an override only to force a value; clear it to go back to the learned one.",
+        "description": "Learned by the EMS; nothing here is required. Learned battery round-trip efficiency: {learned_efficiency}. Fill an override only to force a value; clear it to use the learned one.",
         "data": {
           "battery_efficiency_override": "Efficiency override (advanced)",
           "boiler_kwh_day_override": "Boiler energy override (advanced)",
-          "emergency_reserve_override_percent": "Normal emergency reserve override (advanced)",
           "ev_kwh_day_override": "EV energy override (advanced)",
           "grid_power_alt_entity": "Alternative grid power sensor (advanced)",
           "grid_source_override": "Grid power source (advanced)",
@@ -607,24 +584,48 @@
           "grid_export_energy_entity": "Cumulative grid export counter (optional)"
         },
         "data_description": {
-          "battery_efficiency_override": "Optional. Forces the round-trip efficiency the planner uses, in percent (50 to 100), instead of the learned or configured value. Leave empty to use the learned value once it is reliable, otherwise the figure above.",
+          "battery_efficiency_override": "Optional. Forces the round-trip efficiency the planner uses, in percent (50 to 100). Empty uses the learned value once it is reliable, otherwise the figure above.",
           "boiler_kwh_day_override": "Optional. Forces the daily boiler energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default.",
-          "emergency_reserve_override_percent": "Optional. Forces the everyday emergency reserve, in percent of the battery, instead of the learned suggestion or the configured normal target. It is still kept between the battery floor and the maximum charge level. Leave empty to use the learned suggestion once it is reliable, otherwise the configured target.",
           "ev_kwh_day_override": "Optional. Forces the daily EV charging energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default.",
           "grid_power_alt_entity": "Optional. A second sensor measuring the same grid power. The EMS compares it with the configured sensor and, in automatic mode, only switches when it is clearly better.",
           "grid_source_override": "Automatic follows the comparison: the configured sensor stays unless the alternative is clearly better. Primary or alternative forces that sensor.",
           "pv_power_alt_entity": "Optional. A second sensor measuring the same PV power. The EMS compares it with the configured sensor and, in automatic mode, only switches when it is clearly better.",
           "pv_source_override": "Automatic follows the comparison: the configured sensor stays unless the alternative is clearly better. Primary or alternative forces that sensor.",
-          "battery_throughput_cost_eur_per_kwh": "A cost, in euros per kilowatt-hour, charged on every kilowatt-hour that moves through the battery in either direction. The default is a small floor of 0.005 euro per kilowatt-hour, applied on both the energy charged and the energy discharged (per AC kWh), so flat or near-flat price curves do not cycle the battery. Set zero to switch it off. Upgrading replaces a stored zero with this default; any other value you set is kept. It is the only one of the three economic terms whose basis is throughput: the minimum gain per trade is charged once per run, and the grid-charge margin only on energy a charge actually causes to be bought. Set this and a plan has to earn more than the cycling it asks for, which suppresses long shallow round trips that clear every other test on volume alone. Charged linearly, which under-prices deep cycling and over-prices shallow cycling: real degradation is convex in depth, and modelling that honestly would need throughput-so-far as a fourth solver dimension. So it is a lever, not a wear model, and it was reachable only by hand-editing storage before this release.",
-          "grid_charge_margin_eur_per_kwh": "An additional economic requirement, in euros per kilowatt-hour, on the energy a charge actually causes to be bought from the grid. The default is a small floor of 0.005 euro per kilowatt-hour, applied on both the energy charged and the energy discharged (per AC kWh), so flat or near-flat price curves do not cycle the battery. Set zero to switch it off. Upgrading replaces a stored zero with this default; any other value you set is kept. It exists because the minimum gain per trade is a fixed amount: once a trade clears it the volume behind it is unconstrained, so a fourteen-kilowatt-hour round trip can be planned while earning under four cents a kilowatt-hour. Set this and every bought kilowatt-hour has to earn its keep, not just the trade as a whole. Four things are outside it by construction: your own solar entering the battery, the solar share of a quarter that mixes sun and grid, discharging to supply the house, and charging to protect the reserve -- keeping the house supplied outranks every economic figure. It is not a wear model.",
-          "minimum_trade_gain_eur": "How much a single charge or discharge has to earn before it is worth planning, in euros. Charged once per stretch of one action, not per kilowatt-hour, which is what stops a plan full of two-cent trades that wear the battery for nothing. Zero means take every trade the prices justify. This is not a wear model: it is your answer to \"how small is too small\". Charging to protect the reserve ignores it, because keeping the house supplied is not a trade -- and so does your own solar entering the battery, because nobody chose to do that.",
+          "battery_throughput_cost_eur_per_kwh": "Cost in euros per kWh charged on every kWh through the battery, both ways (default 0.005 floor). Zero switches it off. A lever against shallow cycling, not a wear model.",
+          "grid_charge_margin_eur_per_kwh": "Extra required gain in euros per kWh bought from the grid for charging (default 0.005 floor). Zero switches it off. Own solar, house supply and reserve charging are exempt.",
+          "minimum_trade_gain_eur": "Minimum gain in euros a single charge or discharge stretch must earn before it is planned. Zero takes every trade the prices justify. Reserve charging and own solar ignore it.",
           "own_price_source_enabled": "On by default. Prices are fetched from the sources below instead of requiring a Frank entry. Turn it off only to fall back on a Frank entry.",
           "own_price_source_order": "The sources to try, in order. Each source may be chosen once. Default: Nord Pool, then Energy-Charts.",
           "entsoe_token": "Optional. Only needed for ENTSO-E: you must request a free ENTSO-E API token yourself; this integration does not request one for you. The token is stored in your options and never logged.",
           "price_retention_days": "How many days of price history to keep. 0 keeps everything. Default 400.",
           "daily_house_load_entity": "Optional cumulative daily total in kWh, used only as an end-of-day cross-check.",
           "grid_import_energy_entity": "A total imported energy counter from the meter itself, in kWh. Optional and read-only; it is used only for the annual netting position. It never influences planning, trading or control.",
-          "grid_export_energy_entity": "A total exported energy counter from the meter itself, in kWh. Optional, and used only to audit reported export against what physically crossed the meter. It never influences planning, trading or control."
+          "grid_export_energy_entity": "A total exported energy counter from the meter, in kWh. Optional; only used to audit reported export. It never influences planning, trading or control."
+        }
+      },
+      "advanced_menu": {
+        "title": "Advanced",
+        "description": "Technical pages: learned values, overrides, margins, schedules, price source and control targets.",
+        "menu_options": {
+          "control": "Advanced: control",
+          "energy": "Advanced: energy dashboard",
+          "advanced": "Advanced: learned and overrides",
+          "supplier_advanced": "Supplier: statutory values",
+          "control_targets": "Advanced: control targets"
+        }
+      },
+      "control_targets": {
+        "title": "Control targets",
+        "description": "The devices Alpha EMS sends commands to. Filled in from discovery when empty; change them only if control goes to the wrong device.",
+        "data": {
+          "airco_device": "Airco device",
+          "boiler_device": "Boiler device",
+          "ev_charger_device": "Charger device"
+        },
+        "data_description": {
+          "airco_device": "The airco device (with a climate entity) that receives the setpoint. Optional; without it nothing is sent.",
+          "boiler_device": "The boiler's water heater device. Optional; this release sends nothing.",
+          "ev_charger_device": "The Easee charger device that receives the circuit dynamic limit. Optional; without it nothing is sent."
         }
       }
     }
@@ -668,22 +669,6 @@
         "coteq": "Coteq",
         "rendo": "Rendo",
         "other": "Other"
-      }
-    },
-    "outage_target_priority": {
-      "options": {
-        "p0": "P0 - Critical (never switched off)",
-        "p1": "P1 - Essential",
-        "p2": "P2 - Important",
-        "p3": "P3 - Comfort",
-        "p4": "P4 - Optional (reduced first)"
-      }
-    },
-    "outage_target_actions": {
-      "options": {
-        "limit": "Limit power",
-        "pause": "Pause",
-        "off": "Switch off"
       }
     },
     "outage_balance_profile": {
@@ -1192,9 +1177,6 @@
       },
       "battery_usable_energy": {
         "name": "Usable Battery Energy"
-      },
-      "dynamic_battery_reserve": {
-        "name": "Dynamic Battery Reserve"
       },
       "minimum_soc_forecast": {
         "name": "Minimum SoC Forecast"

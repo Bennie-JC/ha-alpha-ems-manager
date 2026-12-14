@@ -416,18 +416,14 @@ async def test_the_options_flow_still_opens_normally(
         "battery",
         "ev",
         "ev_vehicle",
-        "outage",
         "outage_priorities",
         "emergency",
         "heating",
         "airco",
         "supplier",
-        "supplier_advanced",
         "economics",
         "preferences",
-        "control",
-        "energy",
-        "advanced",
+        "advanced_menu",
     }
 
     for page in ("grid", "battery", "control"):

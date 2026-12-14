@@ -45,7 +45,6 @@ EXPECTED_OPTIONS_MENU = (
     "battery",
     "ev",
     "ev_vehicle",
-    "outage",
     "outage_priorities",
     "emergency",
     "heating",
@@ -57,15 +56,21 @@ EXPECTED_OPTIONS_MENU = (
     "control",
     "energy",
     "advanced",
+    "control_targets",
+)
+#: Pages behind the advanced menu entry rather than the top menu.
+TOP_MENU_HIDDEN = frozenset(
+    {"supplier_advanced", "control", "energy", "advanced", "control_targets"}
 )
 
 EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     "energy": ["energy_prefill_sources"],
+    # Write targets, auto-filled from discovery; the keys are the old ones.
+    "control_targets": ["ev_charger_device", "boiler_device", "airco_device"],
     # Overrides of learned values; the learned figure itself is a placeholder.
     "advanced": [
         "battery_efficiency_override",
         "boiler_kwh_day_override",
-        "emergency_reserve_override_percent",
         "ev_kwh_day_override",
         "grid_power_alt_entity",
         "grid_source_override",
@@ -86,6 +91,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     ],
     "emergency": [
         "emergency_reserve_enabled",
+        "emergency_reserve_override_percent",
         "emergency_has_backup",
         "emergency_backup_max_kw",
         "emergency_critical_load_kw",
@@ -100,8 +106,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "emergency_target_elevated",
         "emergency_target_storm",
         "emergency_target_announced",
-    ],
-    "outage": [
         "outage_areas",
         "outage_devices",
         "outage_entities",
@@ -109,9 +113,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "outage_private_simulation_approved",
     ],
     "outage_priorities": [
-        "outage_target",
-        "outage_target_priority",
-        "outage_target_actions",
         "outage_balance_profile",
         "outage_phase_limit_kw",
         "outage_voltage_threshold_v",
@@ -185,7 +186,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "ev_power_min_w",
         "ev_power_max_w",
         "ev_control_enabled",
-        "ev_charger_device",
         "ev_max_current_a",
         "ev_soc_entity",
         "ev_state_entity",
@@ -234,7 +234,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "airco_cool_above_c",
         "weather_load_enabled",
         "airco_control_enabled",
-        "airco_device",
         "boiler_planning_enabled",
         "boiler_power_max_kw",
         "boiler_volume_l",
@@ -242,7 +241,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "weather_entity",
         "weather_fallback_entity",
         "boiler_control_enabled",
-        "boiler_device",
     ],
     # Same keys as the wizard preferences step (shared schema helper).
     "preferences": [
@@ -318,7 +316,15 @@ async def rendered_options_pages(
     for page in EXPECTED_OPTIONS_MENU:
         result = await hass.config_entries.options.async_init(entry_id)
         assert result["type"] is FlowResultType.MENU, result
-        assert set(result["menu_options"]) == set(EXPECTED_OPTIONS_MENU)
+        assert set(result["menu_options"]) == (
+            set(EXPECTED_OPTIONS_MENU) - TOP_MENU_HIDDEN | {"advanced_menu"}
+        )
+        if page in TOP_MENU_HIDDEN:
+            result = await hass.config_entries.options.async_configure(
+                result["flow_id"], {"next_step_id": "advanced_menu"}
+            )
+            assert result["type"] is FlowResultType.MENU, result
+            assert set(result["menu_options"]) == TOP_MENU_HIDDEN
         result = await hass.config_entries.options.async_configure(
             result["flow_id"], {"next_step_id": page}
         )
@@ -348,9 +354,13 @@ async def test_every_options_field_has_a_label_and_a_description(
     menu_prefix = f"component.{DOMAIN}.options.step.init"
     assert f"{menu_prefix}.title" in payload
     for page in EXPECTED_OPTIONS_MENU:
-        entry = payload.get(f"{menu_prefix}.menu_options.{page}")
+        owner = "advanced_menu" if page in TOP_MENU_HIDDEN else "init"
+        entry = payload.get(
+            f"component.{DOMAIN}.options.step.{owner}.menu_options.{page}"
+        )
         assert entry, f"menu option {page} has no label in {language}"
         assert entry != page
+    assert payload.get(f"{menu_prefix}.menu_options.advanced_menu")
 
     for step, fields in EXPECTED_OPTIONS_FIELDS.items():
         prefix = f"component.{DOMAIN}.options.step.{step}"
@@ -389,17 +399,13 @@ async def test_the_outage_dropdown_choices_are_translated(
 ) -> None:
     """Every outage dropdown choice shows prose, not its internal value."""
     from custom_components.alpha_ems_manager.ems.outage.const import (
-        OUTAGE_ACTIONS,
         OUTAGE_BALANCE_PROFILES,
-        OUTAGE_PRIORITIES,
         OUTAGE_PROTECTED_BASE,
         OUTAGE_PROTECTED_OPTIONAL,
     )
 
     selectors = await bundle(hass, language, "selector")
     expected = {
-        "outage_target_priority": OUTAGE_PRIORITIES,
-        "outage_target_actions": OUTAGE_ACTIONS,
         "outage_balance_profile": OUTAGE_BALANCE_PROFILES,
         "outage_protected_extra": (*OUTAGE_PROTECTED_BASE, *OUTAGE_PROTECTED_OPTIONAL),
     }
@@ -647,9 +653,9 @@ pytestmark = pytest.mark.usefixtures("full_profile")
 
 @pytest.mark.parametrize("lang", ["en", "nl"])
 def test_outage_shadow_progress_placeholders_are_in_every_language(lang: str) -> None:
-    """The outage step and its gate error carry the day counters, or the form breaks."""
+    """The emergency-power step and its gate error carry the day counters."""
     data = _translations(lang)
-    step = data["options"]["step"]["outage"]["description"]
+    step = data["options"]["step"]["emergency"]["description"]
     error = data["options"]["error"]["auto_control_gate_closed"]
     for text in (step, error):
         assert "{shadow_days}" in text
@@ -865,7 +871,13 @@ async def test_menu_labels_stay_short(hass: HomeAssistant, language: str) -> Non
     payload = await bundle(hass, language, "options")
     prefix = f"component.{DOMAIN}.options.step.init.menu_options."
     labels = {k: v for k, v in payload.items() if k.startswith(prefix)}
-    assert set(labels) == {prefix + page for page in EXPECTED_OPTIONS_MENU}
+    sub = f"component.{DOMAIN}.options.step.advanced_menu.menu_options."
+    labels |= {k: v for k, v in payload.items() if k.startswith(sub)}
+    expected = {
+        (sub if page in TOP_MENU_HIDDEN else prefix) + page
+        for page in EXPECTED_OPTIONS_MENU
+    }
+    assert set(labels) == expected | {prefix + "advanced_menu"}
     for key, label in labels.items():
         assert len(label) <= 40, f"{key} is {len(label)} characters in {language}"
 

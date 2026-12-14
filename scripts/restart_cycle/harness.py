@@ -82,11 +82,17 @@ class Session:
         return proc.poll() is not None
 
 
-def prepare(workdir: Path | None, ha_version: str, python: str, scenario: str):
+def prepare(
+    workdir: Path | None,
+    ha_version: str,
+    python: str,
+    scenario: str,
+    emergency_reserve: str = "off",
+):
     """Create venv and a fresh seeded config dir; return an unstarted Session."""
     workdir = boot.resolve_workdir(workdir)
     where = boot.paths(workdir, ha_version)
     exe = boot.ensure_venv(where["venv"], python, ha_version)
     port = boot.free_port()
-    seed.seed_config_dir(where["config"], port, scenario)
+    seed.seed_config_dir(where["config"], port, scenario, emergency_reserve)
     return Session(workdir, where["config"], exe, port, scenario)

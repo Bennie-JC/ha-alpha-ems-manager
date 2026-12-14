@@ -1043,6 +1043,8 @@ MODE_DISCHARGE: Final = "discharge"
 #: become unqueryable within two releases.
 REASON_AT_RESERVE: Final = "at_reserve"
 REASON_BELOW_RESERVE: Final = "below_reserve"
+#: A grid charge with neither a financial nor a recovery reason is refused.
+REASON_PURCHASE_WITHOUT_REASON: Final = "purchase_without_reason"
 REASON_COVER_FORECAST_LOAD: Final = "forecast_load_and_available_energy"
 REASON_NO_FLEXIBILITY: Final = "no_flexibility_available"
 REASON_MISSING_SOC: Final = "missing_soc"
@@ -1136,6 +1138,15 @@ CONTROL_MODE_OPTIONS: Final = (
     CONTROL_MODE_ACTIVE,
 )
 
+#: Per-device consent to send commands (all default false). Until the options
+#: page writes them, ``migration.map_permit_options`` fills them once from the
+#: older per-device flags; ``permit_pv_curtail`` always starts false.
+CONF_PERMIT_BATTERY: Final = "permit_battery"
+CONF_PERMIT_EV: Final = "permit_ev"
+CONF_PERMIT_BOILER: Final = "permit_boiler"
+CONF_PERMIT_AIRCO: Final = "permit_airco"
+CONF_PERMIT_PV_CURTAIL: Final = "permit_pv_curtail"
+
 #: Who steers the battery (the planner), a different axis from the control mode
 #: above, which is only the permission to send. An entry without the key means
 #: the default steering.
@@ -1166,6 +1177,7 @@ CONF_AIRCO_COOL_ABOVE_C: Final = "airco_cool_above_c"
 AIRCO_CONTROL_EXECUTION_AVAILABLE: Final = False
 CONF_AIRCO_CONTROL_ENABLED: Final = "airco_control_enabled"
 CONF_AIRCO_DEVICE: Final = "airco_device"
+CONF_AIRCO_DEVICES: Final = "airco_devices"
 DEFAULT_AIRCO_CONTROL_ENABLED: Final = False
 
 #: Optional weather entities (``weather`` domain): the primary forecast source
@@ -1414,6 +1426,10 @@ CONTROL_MAX_DURATION_MINUTES: Final = 480
 #: Accepted range of the cutoff state-of-charge helper, in percent.
 CONTROL_CUTOFF_MIN_PERCENT: Final = 4
 CONTROL_CUTOFF_MAX_PERCENT: Final = 100
+
+#: How often the floor hold left after a row end or stop is renewed. Well inside
+#: the 20/25-minute dead-man, so the hold never lapses between two renewals.
+FLOOR_HOLD_RENEW_MINUTES: Final = 10
 
 #: Percent represented by one bit of the device's cutoff register.
 #:
@@ -1739,15 +1755,6 @@ SENSOR_BATTERY_OWNER: Final = "battery_owner"
 SENSOR_CAMPAIGN_STARTS_TODAY: Final = "campaign_starts_today"
 SENSOR_BATTERY_PLANNED_POWER: Final = "battery_planned_power"
 SENSOR_BATTERY_USABLE_ENERGY: Final = "battery_usable_energy"
-
-# Phase 7. One, and only one. The counterfactuals beside it -- the
-# same-interval-only requirement, the PV-blind requirement, the peak and the two
-# dependency figures -- are diagnostics, because a user acts on the requirement
-# and reads the rest only when asking why it moved. Its state is an **energy**:
-# the state of charge it implies is derived and travels as an attribute, matching
-# the rest of the project, where energy is the conserved quantity and a
-# percentage is a reading of it.
-SENSOR_DYNAMIC_RESERVE: Final = "dynamic_battery_reserve"
 
 # --- Logging ------------------------------------------------------------------
 

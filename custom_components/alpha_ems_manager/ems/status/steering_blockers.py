@@ -57,6 +57,19 @@ BLOCKER_NO_SHADOW_EXPORT = "no_shadow_export"
 BLOCKER_NOT_APPROVED = "simulation_not_approved"
 BLOCKER_SHADOW_PERIOD = "shadow_period"
 
+# Unified permission codes (see ``execution.permission``). Constants only: they
+# are not produced by ``steering_blockers()``.
+BLOCKER_MODE_OFF = "mode_off"
+BLOCKER_MODE_TRIAL = "mode_trial"
+BLOCKER_NOT_PERMITTED = "not_permitted"
+BLOCKER_FOREIGN_DISPATCH = "foreign_dispatch"
+BLOCKER_CAPABILITY_UNKNOWN = "capability_unknown"
+BLOCKER_CAPABILITY_NOT_AVAILABLE = "capability_not_available"
+BLOCKER_CONFLICT = "conflict"
+BLOCKER_COOLDOWN = "cooldown"
+BLOCKER_VERIFY_FAILED = "verify_failed"
+BLOCKER_SAFETY_PREFIX = "safety_"
+
 
 @dataclass(frozen=True)
 class SteeringFacts:

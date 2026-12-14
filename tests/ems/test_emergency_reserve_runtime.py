@@ -28,8 +28,11 @@ from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
     SourceStatus,
 )
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
+from custom_components.alpha_ems_manager.ems.forecast.weather import WeatherPoint
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
 from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
+from custom_components.alpha_ems_manager.ems_runtime.weather_refresh import WeatherState
+from custom_components.alpha_ems_manager.weather_source import WeatherFetch
 
 T0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
 NOW = T0 + timedelta(hours=10, minutes=7)
@@ -38,7 +41,7 @@ ON = {
     CONF_EMERGENCY_TARGET_NORMAL: 0.3,
 }
 
-STALE = {"emergency_has_backup": False, "emergency_backup_max_kw": 1.0}
+STALE = {"emergency_backup_max_kw": 1.0}
 
 
 def _fc(v: float) -> ForecastSeries:
@@ -530,7 +533,6 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
     section = rt.emergency_reserve_diagnostics(coord.emergency_reserve, NOW)
     assert set(section) == {
         "enabled",
-        "has_backup",
         "level",
         "reason",
         "percent",
@@ -875,3 +877,91 @@ async def test_outage_layer_releases_the_reserve_to_the_physical_floor(
     expected = (0.5 - 0.04) * 10.0 * eta
     assert decision.outage_available_kwh == pytest.approx(expected, abs=1e-3)
     assert decision.outage_hours == pytest.approx(expected / critical, abs=0.06)
+
+
+def _weather(temp: float, *, slot: str = "primary", start=NOW):
+    points = tuple(
+        WeatherPoint(
+            time=start + timedelta(hours=h),
+            temperature_c=temp,
+            temperature_low_c=None,
+            humidity_pct=None,
+            cloud_pct=None,
+            precip_mm=None,
+        )
+        for h in range(24)
+    )
+    fetch = WeatherFetch("weather.x", "hourly", NOW, points, None)
+    return WeatherState(**{slot: fetch})
+
+
+@pytest.fixture
+def cold_forecast():
+    return _weather(2.0)
+
+
+@pytest.fixture
+def mild_forecast():
+    return _weather(12.0)
+
+
+async def _decision(monkeypatch, options, weather, *sources):
+    _use(monkeypatch, *sources)
+    coord = _coord(options)
+    coord.weather = weather
+    out = await rt.EmergencyReserveRuntime().async_prepare(
+        coord, options, NOW, _inputs()
+    )
+    return coord.emergency_reserve, out
+
+
+@pytest.mark.parametrize("state", ["off", "on", "on_raised"])
+async def test_cold_forecast_makes_the_runtime_assessment_winter(
+    monkeypatch, cold_forecast, state
+):
+    options = {**ON, CONF_EMERGENCY_RESERVE_ENABLED: state != "off"}
+    sources = (_Source(_planned()),) if state == "on_raised" else ()
+    decision, _ = await _decision(monkeypatch, options, cold_forecast, *sources)
+    if state == "off":
+        assert decision is None
+    elif state == "on":
+        assert decision.risk.level is RiskLevel.WINTER
+        assert decision.risk.reason_code == "winter"
+        assert decision.current_reserve_frac > 0.3  # above the normal target
+    else:
+        assert decision.risk.level is RiskLevel.ANNOUNCED
+
+
+@pytest.mark.parametrize("state", ["off", "on", "on_raised"])
+async def test_mild_forecast_keeps_the_runtime_assessment_normal(
+    monkeypatch, mild_forecast, state
+):
+    options = {**ON, CONF_EMERGENCY_RESERVE_ENABLED: state != "off"}
+    sources = (_Source(_planned()),) if state == "on_raised" else ()
+    decision, _ = await _decision(monkeypatch, options, mild_forecast, *sources)
+    if state == "off":
+        assert decision is None
+    elif state == "on":
+        assert decision.risk.level is RiskLevel.NORMAL
+        assert decision.risk.reason_code == "normal"
+    else:
+        assert decision.risk.level is RiskLevel.ANNOUNCED
+
+
+async def test_secondary_forecast_is_used_when_the_primary_is_missing(
+    monkeypatch,
+):
+    weather = _weather(2.0, slot="secondary")
+    decision, _ = await _decision(monkeypatch, ON, weather)
+    assert decision.risk.level is RiskLevel.WINTER
+
+
+@pytest.mark.parametrize(
+    "weather", [None, WeatherState(), _weather(2.0, start=NOW - timedelta(days=3))]
+)
+async def test_no_usable_forecast_keeps_normal_with_a_visible_reason(
+    monkeypatch, weather
+):
+    decision, _ = await _decision(monkeypatch, ON, weather)
+    assert decision.risk.level is RiskLevel.NORMAL
+    assert decision.risk.reason_code == "no_temperature_forecast"
