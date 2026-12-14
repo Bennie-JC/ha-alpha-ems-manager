@@ -46,9 +46,22 @@ Net metering (2026 scenario): variable ``nm_t <= exp_t`` with
 first year of a solve that starts at the frame's first step, 0 otherwise. The
 simulator settles chronologically per quarter (``TariffParams.net_metering_credit``):
 an export only nets against the year-to-date headroom
-``max(0, ytd_import - ytd_export)`` before it. The yearly cap is a known
-simplification of that: it ignores the order of imports and exports and lets the LP
-pick the most valuable exports to net, so it is optimistic against the simulator.
+``max(0, ytd_import - ytd_export)`` before it, and every export (netted or not)
+consumes that room. The yearly cap ignores the order of imports and exports and lets
+the LP pick the most valuable exports to net, so it is optimistic against the
+simulator and, in 2026, no longer a true lower bound.
+
+``chronological_netting=True`` (off by default) models the settlement exactly:
+headroom ``R_t = R_{t-1} + imp_t - exp_t`` per year (first year from ``room``),
+``nm_t = min(exp_t, max(0, R_{t-1}))`` via one binary per step for ``max(0, R)``,
+plus import/export exclusivity binaries in every step (a wash import + export would
+otherwise net against the room). The credit then equals the settled credit of the
+LP's own flows (``info["netting_credit_eur"]``). Rows from ``NETTING_ENDS_YEAR`` earn
+nothing. It is a MILP: on a week it is orders of magnitude slower than the LP, hence
+opt-in, with the solver ``time_limit_s`` as the cap (the incumbent is feasible, so
+the credit identity holds even then). Remaining simplifications: a rolling window
+after the first starts with room 0 (the headroom built before it is not carried), and
+the plan is settled on the simulator's band efficiencies, not the LP's constant ones.
 
 Horizon: ``window_steps=None`` solves the whole frame once (terminal SoC = initial
 SoC). Otherwise it re-solves every ``commit_steps`` over ``window_steps`` with the
@@ -65,7 +78,7 @@ import numpy as np
 from ..battery import BatteryParams
 from ..frame import DT_H
 from ..simulator import Context, Info, State
-from ..tariff import TariffParams
+from ..tariff import NETTING_ENDS_YEAR, TariffParams
 from .base import Strategy
 
 
@@ -85,6 +98,88 @@ TIEBREAK_EUR = (
 )
 
 
+def _add_chrono_rows(mats, nrow, cols, neg_gain, years, net, battery, room_kw):
+    """Rows of the chronological netting room; returns the new row count.
+
+    The simulator settles quarter t as ``nm_t = min(exp_t, max(0, R_{t-1}))`` with the
+    year-to-date headroom ``R_t = R_{t-1} + imp_t - exp_t`` (reset to 0 each year, the
+    first year starting at ``room_kw``). All exports consume room, netted or not.
+    ``PM = max(0, RM)`` takes one binary per step (``PM <= RM + M(1-PB)``,
+    ``PM <= M*PB``), ``nm <= min(exp, PM_prev)``, and where netting costs money
+    (``p_imp < p_exp``) a second binary forces ``nm`` up to that min as well.
+    Rows from ``NETTING_ENDS_YEAR`` on earn no credit (``nm = 0``).
+    """
+    r, c_, v, rlo, rup, upper = mats
+    NM, RM, PM, PB, QB = (cols[k] for k in ("NM", "RM", "PM", "PB", "QB"))
+    IMP, EXP = cols["IMP"], cols["EXP"]
+    n = len(NM)
+    inf = highspy.kHighsInf
+    t = np.arange(n)
+    first = np.concatenate([[True], years[1:] != years[:-1]])
+    start = np.where(first, 0.0, np.nan)
+    start[0] = room_kw
+    # R_t - R_{t-1} - imp_t + exp_t = start_t (year starts) or 0
+    r += [nrow + t, nrow + t, nrow + t]
+    c_ += [RM, IMP, EXP]
+    v += [np.ones(n), -np.ones(n), np.ones(n)]
+    sub = t[~first]
+    r.append(nrow + sub), c_.append(RM[sub - 1]), v.append(-np.ones(len(sub)))
+    rlo.append(np.where(first, start, 0.0)), rup.append(np.where(first, start, 0.0))
+    nrow += n
+    # big-M: |R| can never exceed the start room plus the grid flow the balance allows
+    m_imp = np.maximum(-net, 0.0) + battery.max_charge_kw
+    m_exp = np.maximum(net, 0.0) + battery.max_discharge_kw
+    big = room_kw + np.cumsum(m_imp + m_exp) + 1.0
+    # PM >= RM, PM <= RM + M(1-PB), PM <= M*PB (PM >= 0 is the column bound)
+    for cc, vals, lo, hi in (
+        ([PM, RM], [1.0, -1.0], 0.0, inf),
+        ([PM, RM, PB], [1.0, -1.0, big], -inf, big),
+        ([PM, PB], [1.0, -big], -inf, 0.0),
+    ):
+        for col, val in zip(cc, vals, strict=True):
+            r.append(nrow + t), c_.append(col)
+            v.append(np.broadcast_to(np.asarray(val, float), (n,)).copy())
+        rlo.append(np.full(n, lo)), rup.append(np.full(n, hi))
+        nrow += n
+    # nm_t <= exp_t ; nm_t <= PM_{t-1} (the start room at year starts)
+    r += [nrow + t, nrow + t]
+    c_ += [NM, EXP]
+    v += [np.ones(n), -np.ones(n)]
+    rlo.append(np.full(n, -inf)), rup.append(np.zeros(n))
+    nrow += n
+    upper[NM] = np.where(first, start, inf)
+    upper[NM[years >= NETTING_ENDS_YEAR]] = 0.0
+    if len(sub):
+        r += [nrow + np.arange(len(sub))] * 2
+        c_ += [NM[sub], PM[sub - 1]]
+        v += [np.ones(len(sub)), -np.ones(len(sub))]
+        rlo.append(np.full(len(sub), -inf)), rup.append(np.zeros(len(sub)))
+        nrow += len(sub)
+    # where netting costs money the solver would net less: force nm up to the min.
+    # nm >= exp - M*q ; nm >= PM_prev - M*(1-q)  (PM_prev is the start at year starts)
+    for k, s_ in enumerate(neg_gain):
+        if years[s_] >= NETTING_ENDS_YEAR:
+            continue
+        m = big[s_] + m_exp[s_]
+        prev = room_kw if first[s_] else None
+        r += [[nrow]] * 3
+        c_ += [[NM[s_]], [EXP[s_]], [QB[k]]]
+        v += [[1.0], [-1.0], [m]]
+        rlo.append(np.array([0.0])), rup.append(np.array([inf]))
+        nrow += 1
+        r += [[nrow]] * (3 if prev is None else 2)
+        if prev is None:
+            c_ += [[NM[s_]], [PM[s_ - 1]], [QB[k]]]
+            v += [[1.0], [-1.0], [-m]]
+            rlo.append(np.array([-m])), rup.append(np.array([inf]))
+        else:
+            c_ += [[NM[s_]], [QB[k]]]
+            v += [[1.0], [-m]]
+            rlo.append(np.array([prev - m])), rup.append(np.array([inf]))
+        nrow += 1
+    return nrow
+
+
 def solve_schedule(
     load,
     pv,
@@ -102,11 +197,16 @@ def solve_schedule(
     time_limit_s: float = 600.0,
     mip_gap: float | None = None,
     netting_room_kwh: float = 0.0,
+    chronological_netting: bool = False,
 ):
     """Solve the LP/MILP over arrays of equal length. Returns (c, d, info dict).
 
     ``netting_room_kwh`` raises the first year's netting cap by the headroom built up
     before these arrays (see ``TariffParams.ytd_netting_room_kwh``).
+
+    ``chronological_netting=True`` (MILP, binaries per step) models the simulator's
+    quarter-by-quarter settlement exactly instead of the yearly cap; see the module
+    docstring.
 
     ``eff_mode='bands'`` (MILP only) lets each step charge or discharge in exactly
     one power band at that band's efficiency, with the simulator's half-open band
@@ -157,8 +257,23 @@ def solve_schedule(
     # simultaneous import and export ever profitable (and then unbounded), so only
     # those steps get a binary
     gsteps = np.flatnonzero(np.asarray(p_imp, float) < np.asarray(p_exp, float))
+    if netting and chronological_netting:
+        # chronological room: a wash import + export in the same step would net
+        # against the room in the LP, while the simulator settles only the net flow
+        gsteps = np.arange(n)
     GB = np.arange(len(gsteps)) + col
     col += len(gsteps)
+    chrono = bool(netting and chronological_netting)
+    if chrono:
+        # RM: year-to-date headroom after the step (free, kW-steps), PM = max(0, RM),
+        # PB: binary (RM > 0), QB: binary for steps where netting costs money
+        RM = np.arange(n) + col
+        PM = np.arange(n) + col + n
+        PB = np.arange(n) + col + 2 * n
+        col += 3 * n
+        neg_gain = np.flatnonzero(np.asarray(p_imp, float) < np.asarray(p_exp, float))
+        QB = np.arange(len(neg_gain)) + col
+        col += len(neg_gain)
     ncol = col
     # (columns, efficiency) pairs used by every row that touches charge /
     # discharge power
@@ -190,6 +305,10 @@ def solve_schedule(
         cost[SOC[-1]] -= terminal_value  # EUR per DC kWh left in the battery
     if netting:
         cost[NM] = -DT_H * (p_imp - p_exp)
+    if chrono:
+        lower[RM] = -highspy.kHighsInf
+        upper[PB] = 1.0
+        upper[QB] = 1.0
     if limit is not None:
         cost[CUR] = 1e-7  # tie-break: only curtail when it is needed or pays
         upper[CUR] = np.asarray(pv, float)
@@ -234,7 +353,7 @@ def solve_schedule(
             rup.append(np.asarray(pv, float) + limit),
         )
         nrow += n
-    if netting:
+    if netting and not chrono:
         r.append(nrow + t), c_.append(NM), v.append(np.ones(n))  # nm - exp <= 0
         r.append(nrow + t), c_.append(EXP), v.append(-np.ones(n))
         rlo.append(np.full(n, -highspy.kHighsInf)), rup.append(np.zeros(n))
@@ -249,6 +368,17 @@ def solve_schedule(
         cap[0] = max(0.0, netting_room_kwh) / DT_H  # kWh -> kW-steps, first year only
         rlo.append(np.full(len(uniq), -highspy.kHighsInf)), rup.append(cap)
         nrow += len(uniq)
+    if chrono:
+        nrow = _add_chrono_rows(
+            (r, c_, v, rlo, rup, upper),
+            nrow,
+            {"NM": NM, "RM": RM, "PM": PM, "PB": PB, "QB": QB, "IMP": IMP, "EXP": EXP},
+            neg_gain,
+            np.asarray(years),
+            np.asarray(pv, float) - np.asarray(load, float) - sb,
+            battery,
+            max(0.0, netting_room_kwh) / DT_H,
+        )
     if bands_mode:
         eps = 1e-6  # kW: reproduces the simulator's open lower band edge
         inf = highspy.kHighsInf
@@ -306,10 +436,14 @@ def solve_schedule(
     lp.row_lower_, lp.row_upper_ = np.concatenate(rlo), np.concatenate(rup)
     lp.a_matrix_.format_ = highspy.MatrixFormat.kColwise
     lp.a_matrix_.start_, lp.a_matrix_.index_, lp.a_matrix_.value_ = _csc(r, c_, v, ncol)
-    mixed = binary or len(gsteps) > 0
+    mixed = binary or len(gsteps) > 0 or chrono
     if mixed:
         integrality = [highspy.HighsVarType.kContinuous] * ncol
-        for cols in ([*bin_cols] if bands_mode else [Z] if binary else []) + [GB]:
+        extra = [PB, QB] if chrono else []
+        for cols in ([*bin_cols] if bands_mode else [Z] if binary else []) + [
+            GB,
+            *extra,
+        ]:
             for j in cols:
                 integrality[int(j)] = highspy.HighsVarType.kInteger
         lp.integrality_ = integrality
@@ -320,7 +454,7 @@ def solve_schedule(
     h.setOptionValue("threads", 1)
     if mixed:
         h.setOptionValue("mip_rel_gap", 1e-4 if mip_gap is None else float(mip_gap))
-    if bands_mode:
+    if bands_mode or chrono:
         # the lower band edge is lo + 1e-6: feasibility tolerances must be well
         # below that, or the
         # solver may sit "inside" the edge and take the higher band's efficiency
@@ -342,6 +476,11 @@ def solve_schedule(
     cur = np.clip(sol[CUR], 0, None) if limit is not None else np.zeros(n)
     # the 1e-7 tie-breaks sit in the objective on every power column (all band
     # columns sum to c / d)
+    credit = (
+        float(np.sum(DT_H * (np.asarray(p_imp) - np.asarray(p_exp)) * sol[NM]))
+        if netting
+        else 0.0
+    )
     tiebreak = TIEBREAK_EUR * float(c.sum() + d.sum() + cur.sum())
     return (
         c,
@@ -353,6 +492,9 @@ def solve_schedule(
             "solve_time_s": elapsed,
             "objective": h.getInfo().objective_function_value,
             "simultaneous_steps": simult,
+            "netting_credit_eur": credit,
+            "import_kw": np.clip(sol[IMP], 0, None),
+            "export_kw": np.clip(sol[EXP], 0, None),
         },
     )
 
@@ -373,7 +515,9 @@ class PerfectForesightLP(Strategy):
         eff_mode: str = "top",
         time_limit_s: float = 600.0,
         mip_gap: float | None = None,
+        chronological_netting: bool = False,
     ):
+        self._chrono = chronological_netting
         self._load = frame["load_kw"].to_numpy(float)
         self._pv = frame["pv_kw"].to_numpy(float)
         spot = frame["spot_eur_kwh"].to_numpy(float)
@@ -392,6 +536,7 @@ class PerfectForesightLP(Strategy):
             "statuses": set(),
             "objective_eur": 0.0,
             "tiebreak_eur": 0.0,
+            "netting_credit_eur": 0.0,
         }
         self._plan = np.zeros(0)
         self._plan_start = 0
@@ -439,6 +584,7 @@ class PerfectForesightLP(Strategy):
             # later window keeps the plain in-window cap (the simulator still
             # settles chronologically).
             netting_room_kwh=self._tariff.ytd_netting_room_kwh if i == 0 else 0.0,
+            chronological_netting=self._chrono,
         )
         self._plan, self._plan_start = (c - d)[:commit], i
         g = self.diagnostics
@@ -448,3 +594,4 @@ class PerfectForesightLP(Strategy):
         g["statuses"].add(info["status"])
         g["objective_eur"] += info["objective"]
         g["tiebreak_eur"] += info["tiebreak_eur"]
+        g["netting_credit_eur"] += info.get("netting_credit_eur", 0.0)

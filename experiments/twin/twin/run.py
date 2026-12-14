@@ -128,6 +128,7 @@ def build_strategy(name, frame, tariff, battery, args):
             binary=pf_binary(args),
             eff_mode=args.pf_eff_mode,
             mip_gap=args.pf_bound_gap if bands else None,
+            chronological_netting=getattr(args, "lp_chronological_netting", False),
         )
     if name == "ems_lp":
         from .strategies import EmsLP
@@ -359,6 +360,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="MILP: forbid simultaneous charge/discharge",
     )
     ap.add_argument(
+        "--lp-chronological-netting",
+        action="store_true",
+        help="perfect_foresight_lp (2026): model the simulator's chronological "
+        "netting room exactly (MILP, much slower); default is the yearly cap",
+    )
+    ap.add_argument(
         "--pf-eff-mode",
         default="top",
         choices=["top", "bands"],
@@ -511,6 +518,7 @@ def main(argv=None) -> int:
                 window_steps=window,
                 commit_steps=commit,
                 binary=args.lp_binary,
+                chronological_netting=getattr(args, "lp_chronological_netting", False),
             )
             top_res = simulate(frame, tariff, battery, top)
             top_raw = {
@@ -661,8 +669,9 @@ def main(argv=None) -> int:
             "\n2026 caveat: the LP/MPC cap netting per year and pick the most "
             "valuable exports to net, while the simulator settles chronologically "
             "per quarter against the year-to-date headroom "
-            "(max(0, import - export) so far), so optimiser results are "
-            "overestimated.\n"
+            "(max(0, import - export) so far; exports consume room), so optimiser "
+            "results are overestimated. `perfect_foresight_lp` models that room "
+            "exactly with `--lp-chronological-netting` (MILP, much slower).\n"
         )
     (out / "summary.md").write_text(md)
     (out / "REPORT.md").write_text(md + "\n" + breakdown_markdown(acc))
