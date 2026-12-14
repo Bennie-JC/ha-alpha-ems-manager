@@ -1184,3 +1184,25 @@ def test_call_site_passes_tariffs_and_input_guard_to_the_gate():
     )
     assert asyncio.run(coord._async_live_targets(NOW, MagicMock())) == ()
     assert coord.ems_live.gate.inputs_fresh is False
+
+
+@pytest.mark.parametrize("fault", [RuntimeError("boom"), AttributeError("arm_restart")])
+def test_a_fault_while_arming_the_restart_gate_keeps_lp_steering(fault):
+    coord = _gate_coord()
+    coord._restart_armed = False
+    live = coord.ems_live
+    seen = []
+    real_select = live.select
+
+    def spy(steering, outcome, *args, **kwargs):
+        seen.append(outcome)
+        return real_select(steering, outcome, *args, **kwargs)
+
+    live.select = spy
+    live.arm_restart = MagicMock(side_effect=fault)
+    _, patches = _marker_patches(None)
+    with patches[0], patches[1], patches[2]:
+        asyncio.run(coord._async_live_targets(NOW, MagicMock()))
+    # The selector still ran with the freshly solved plan; the cycle did not
+    # fall back to the native "no outcome" path.
+    assert seen and seen[-1] is not None
