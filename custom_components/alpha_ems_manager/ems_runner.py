@@ -70,6 +70,7 @@ from .const import (
     MIN_BOILER_VOLUME_L,
     MIN_CHARGE_CAMPAIGN_KWH,
     NG_FALLBACK_REASON_OPTIONS,
+    PurchaseClass,
 )
 from .easee_write import EvWriteState, async_write_ev_limit
 from .ems.emergency_reserve.runtime import (
@@ -93,6 +94,7 @@ from .ems.execution.capability import ActuatorCapability
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.executability import PlanLimits
 from .ems.execution.ownership import OwnershipState, decide
+from .ems.execution.purchase_class import classify_purchase
 from .ems.execution.steerability import NonSteerableStats, count_non_steerable
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import (
@@ -3152,25 +3154,42 @@ def lp_target(
     rows: Iterable[RowSpec],
     now: datetime,
     reserve_floor_kwh: float,
+    start_soc_kwh: float | None = None,
 ) -> dict[str, Any] | None:
     """Return a published-target dict from the executable charge rows, or ``None``.
 
     The dict has the shape ``execution.parse_target`` reads, so the unchanged
     admission path and safety layers see it like any legacy target. Rows that are
     not executable stay in the schedule marked as such and never become commands.
+    It carries ``purchase_class``; a ``precautionary_blocked`` target is ``None``.
     """
+    return lp_target_classified(rows, now, reserve_floor_kwh, start_soc_kwh)[0]
+
+
+def lp_target_classified(
+    rows: Iterable[RowSpec],
+    now: datetime,
+    reserve_floor_kwh: float,
+    start_soc_kwh: float | None = None,
+) -> tuple[dict[str, Any] | None, PurchaseClass | None]:
+    """``lp_target`` plus the purchase class (``None`` when there is no charge row)."""
     rows = tuple(rows)
     executable = [r for r in rows if r.action == ACTION_CHARGE and not r.not_executable]
     if not executable:
-        return None
+        return None, None
+    energy = sum(r.battery_kwh for r in executable)
+    purchase_class, kept_kwh = classify_purchase(
+        start_soc_kwh, reserve_floor_kwh, energy
+    )
+    if purchase_class is PurchaseClass.PRECAUTIONARY_BLOCKED:
+        return None, purchase_class
     start, end = executable[0].start, executable[-1].end
     schedule = [
         r.as_dict() for r in rows_for_intent(rows, LP_INTENT) if start <= r.start < end
     ]
-    energy = sum(r.battery_kwh for r in executable)
     hours = (end - start).total_seconds() / 3600.0
     first = executable[0]
-    return {
+    target = {
         "plan_id": _lp_plan_id(start),
         "campaign_id": lp_campaign_id(start),
         "campaign_end": end.isoformat(),
@@ -3181,7 +3200,7 @@ def lp_target(
         "window_end": end.isoformat(),
         "issued_at": now.isoformat(),
         "stale_after": (now + timedelta(minutes=LP_STALE_MINUTES)).isoformat(),
-        "battery_target_kwh": round(energy, 3),
+        "battery_target_kwh": round(kept_kwh, 3),
         "grid_target_kwh": None,
         "desired_grid_kw": round(first.desired_grid_kw, 3),
         "average_power_kw": round(energy / hours, 3) if hours > 0 else 0.0,
@@ -3190,7 +3209,9 @@ def lp_target(
         "charge_source": "grid",
         "quarter_schedule": schedule,
         "plan_source": SOURCE_LP,
+        "purchase_class": str(purchase_class),
     }
+    return target, purchase_class
 
 
 def lp_export_target(
@@ -3292,6 +3313,31 @@ def _commanded_kw(plan: Any, anchor: datetime, now: datetime) -> float | None:
         return None
 
 
+def _first_charge_start_soc(
+    plan: Any, rows: Iterable[RowSpec], anchor: datetime
+) -> float | None:
+    """Start SoC (kWh) of the first executable charge row, ``None`` if unknown.
+
+    ``StepPlan.soc_kwh`` is the SoC at the end of the step, so the start of step
+    ``i`` is the previous step's value. For the very first step the start is
+    the end SoC less the AC energy charged: an underestimate (conversion losses),
+    which can only enlarge the shortfall and so never blocks a needed buy.
+    """
+    try:
+        first = next(
+            r for r in rows if r.action == ACTION_CHARGE and not r.not_executable
+        )
+        index = int((first.start - anchor) / timedelta(minutes=15))
+        if index < 0:
+            return None
+        step = plan.steps[index]
+        if index > 0:
+            return float(plan.steps[index - 1].soc_kwh)
+        return float(step.soc_kwh - step.charge_ac_kwh + step.discharge_ac_kwh)
+    except Exception:
+        return None
+
+
 class LiveSelector:
     """Chooses between the LP's targets and the native mode, never sends anything.
 
@@ -3318,6 +3364,9 @@ class LiveSelector:
         #: Charge rows of the last ``select`` left out of the steered target
         #: because their quarter is priced by the local forecast.
         self.skipped_modelled_quarters: int = 0
+        #: Grid-charge targets of the last ``select`` withheld as a tiny
+        #: precautionary buy with the reserve already met.
+        self.precautionary_blocked_count: int = 0
         #: Battery power (kW, charge positive) of the LP step of the last
         #: ``select``; ``None`` unless the LP was chosen. Diagnostics only.
         self.commanded_battery_kw: float | None = None
@@ -3487,6 +3536,7 @@ class LiveSelector:
         self.blocked_missing = ()
         self.own_mode_active = False
         self.skipped_modelled_quarters = 0
+        self.precautionary_blocked_count = 0
         self.commanded_battery_kw = None
         try:
             mode = parse_steering(steering)
@@ -3510,14 +3560,13 @@ class LiveSelector:
             if stale is not None:
                 self._own_mode(stale)
                 return ()
-            if tariffs is None or not tariffs.confirmed:
-                # Second, independent safeguard next to the LP block: never
-                # publish a grid-charge or export target on unconfirmed tariffs,
-                # whatever the plan holds. Checked before any row is built.
+            blocked = tariffs is None or not tariffs.confirmed
+            if blocked:
+                # Second, independent safeguard next to the LP block. Under the
+                # block only a reserve-recovery grid charge may be published
+                # (filtered below); no financial charge and no export target.
                 self.blocked_reason = BLOCKED_UNCONFIRMED_TARIFFS
                 self.blocked_missing = () if tariffs is None else tariffs.reasons
-                self._own_mode(BLOCKED_UNCONFIRMED_TARIFFS)
-                return ()
             simultaneous = simultaneous_battery_reason(outcome.plan)
             if simultaneous is not None:
                 # Never execute a plan that charges and discharges at once.
@@ -3536,19 +3585,40 @@ class LiveSelector:
             )
             self.skipped_modelled_quarters = skipped
             self._measure_non_steerable(outcome.plan, rows, anchor)
-            targets = [
-                t
-                for t in (
-                    lp_target(rows, now, reserve_floor_kwh),
-                    lp_export_target(
-                        rows,
-                        now,
-                        reserve_floor_kwh,
-                        guard.modelled_starts if guard is not None else frozenset(),
-                    ),
+            charge_target, charge_class = lp_target_classified(
+                rows,
+                now,
+                reserve_floor_kwh,
+                _first_charge_start_soc(outcome.plan, rows, anchor),
+            )
+            if charge_class is PurchaseClass.PRECAUTIONARY_BLOCKED:
+                self.precautionary_blocked_count += 1
+            if blocked:
+                # The class comes from SoC and floor only, never from the
+                # target's ``purpose`` or ``compelled_kwh``. Export is not built.
+                targets = (
+                    [charge_target]
+                    if charge_target is not None
+                    and charge_class is PurchaseClass.RESERVE_RECOVERY
+                    else []
                 )
-                if t is not None
-            ]
+                if not targets:
+                    self._own_mode(BLOCKED_UNCONFIRMED_TARIFFS)
+                    return ()
+            else:
+                targets = [
+                    t
+                    for t in (
+                        charge_target,
+                        lp_export_target(
+                            rows,
+                            now,
+                            reserve_floor_kwh,
+                            guard.modelled_starts if guard is not None else frozenset(),
+                        ),
+                    )
+                    if t is not None
+                ]
             if not targets and skipped:
                 # Only modelled-price charge rows: no LP target, the native
                 # AlphaESS mode takes over.
