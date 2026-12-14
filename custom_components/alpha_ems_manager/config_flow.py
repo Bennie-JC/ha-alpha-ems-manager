@@ -3854,6 +3854,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 # Cleared field: no export limit.
                 data.pop(CONF_MAX_EXPORT_KW, None)
             for key in (
+                CONF_BATTERY_INVESTMENT_EUR,
+                CONF_BATTERY_SUBSIDY_EUR,
+                CONF_OTHER_ONE_TIME_CREDIT_EUR,
+                CONF_BATTERY_INVESTMENT_DATE,
                 CONF_BOILER_INVESTMENT_EUR,
                 CONF_PV_INVESTMENT_EUR,
                 CONF_HEAT_PUMP_INVESTMENT_EUR,
