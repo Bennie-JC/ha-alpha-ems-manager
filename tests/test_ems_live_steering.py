@@ -365,7 +365,6 @@ def test_coordinator_write_call_sites_are_unchanged():
         "_floor_enforcement_attempt",
         "_async_hold_at_zero",
         "_async_stop_dispatch",
-        "_floor_enforcement_attempt",
     }
     # The live hook itself reaches no write at all.
     assert not any(c == "_async_live_targets" for _, c in found)
