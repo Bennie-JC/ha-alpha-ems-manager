@@ -220,7 +220,7 @@ leidend. De teksten in de interface worden in een latere release gecorrigeerd.
 ## EV-laden
 
 Een EV-lader wordt aangestuurd via één generieke adapter, achter dezelfde poorten als de
-andere apparaten: de release-constante (uitgeleverd op uit), de optie **EV-lader sturen
+andere apparaten: de optie **EV-lader sturen
 toestaan** (standaard uit), stuurmodus `active` en een batterij-eigenaar die `automatic` is.
 Laden is ook geblokkeerd zolang de storingsstatus niet `normal` is. Zie
 [EV-laden](ev-charging.md).

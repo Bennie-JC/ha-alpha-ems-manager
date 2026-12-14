@@ -56,17 +56,11 @@ ALLOW = adapter.parse_extended_allowlist("G3-T10|1.2.3")
 
 
 def test_the_gate_ships_closed() -> None:
-    assert adapter.ALPHAESS_EXTENDED_DISPATCH_AVAILABLE is False
-    result = adapter.extended_dispatch_gate(_gate_snapshot(), ALLOW, True)
-    assert result == adapter.GateResult(False, "release_flag_off")
+    result = adapter.extended_dispatch_gate(_gate_snapshot(), frozenset(), True)
+    assert result == adapter.GateResult(False, "allowlist_empty")
 
 
-@pytest.fixture
-def released(monkeypatch):
-    monkeypatch.setattr(adapter, "ALPHAESS_EXTENDED_DISPATCH_AVAILABLE", True)
-
-
-def test_the_gate_opens_only_when_every_condition_holds(released) -> None:
+def test_the_gate_opens_only_when_every_condition_holds() -> None:
     result = adapter.extended_dispatch_gate(_gate_snapshot(), ALLOW, True)
     assert result == adapter.GateResult(True, "open")
 
@@ -101,13 +95,13 @@ def test_the_gate_opens_only_when_every_condition_holds(released) -> None:
         ),
     ],
 )
-def test_every_unknown_or_mismatch_refuses(released, snapshot, allow, last_pv, reason):
+def test_every_unknown_or_mismatch_refuses(snapshot, allow, last_pv, reason):
     assert adapter.extended_dispatch_gate(snapshot, allow, last_pv) == (
         adapter.GateResult(False, reason)
     )
 
 
-def test_a_lost_snapshot_closes_a_gate_that_was_open(released) -> None:
+def test_a_lost_snapshot_closes_a_gate_that_was_open() -> None:
     """Communication loss: no readback means refuse, never reuse the last verdict."""
     assert adapter.extended_dispatch_gate(_gate_snapshot(), ALLOW, True).open
     assert not adapter.extended_dispatch_gate(None, ALLOW, True).open
@@ -563,7 +557,6 @@ RESERVE_STATES = {
 
 
 def _open_gate(monkeypatch) -> adapter.GateResult:
-    monkeypatch.setattr(adapter, "ALPHAESS_EXTENDED_DISPATCH_AVAILABLE", True)
     return adapter.extended_dispatch_gate(_gate_snapshot(), ALLOW, True)
 
 
@@ -604,7 +597,6 @@ def test_no_curtail_in_trial_off_or_without_permit(
 def test_a_model_off_the_allowlist_is_capability_not_available(
     monkeypatch, allow
 ) -> None:
-    monkeypatch.setattr(adapter, "ALPHAESS_EXTENDED_DISPATCH_AVAILABLE", True)
     gate = adapter.extended_dispatch_gate(_gate_snapshot(), allow, True)
     perm = adapter.pv_curtail_permission(
         "active", True, "automatic", RESERVE_STATES["normal"], gate
@@ -613,7 +605,7 @@ def test_a_model_off_the_allowlist_is_capability_not_available(
 
 
 def test_the_shipped_closed_gate_refuses_curtail() -> None:
-    gate = adapter.extended_dispatch_gate(_gate_snapshot(), ALLOW, True)
+    gate = adapter.extended_dispatch_gate(_gate_snapshot(), frozenset(), True)
     perm = adapter.pv_curtail_permission(
         "active", True, "automatic", RESERVE_STATES["normal"], gate
     )

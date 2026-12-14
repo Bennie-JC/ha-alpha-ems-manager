@@ -10,7 +10,6 @@ from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
-    BOILER_CONTROL_EXECUTION_AVAILABLE,
     CONF_BOILER_CONTROL_ENABLED,
     CONF_BOILER_DEVICE,
     DEFAULT_BOILER_CONTROL_ENABLED,
@@ -37,7 +36,6 @@ async def open_ev(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
 
 def test_constant_and_default_are_off() -> None:
     assert DEFAULT_BOILER_CONTROL_ENABLED is False
-    assert BOILER_CONTROL_EXECUTION_AVAILABLE is False
 
 
 async def test_defaults_and_form(

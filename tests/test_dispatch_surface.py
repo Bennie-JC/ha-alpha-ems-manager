@@ -705,13 +705,6 @@ def _gate_snapshot(**over):
     return DeviceSnapshot(**base)
 
 
-@pytest.fixture
-def gate_released(monkeypatch):
-    from custom_components.alpha_ems_manager import alphaess_adapter
-
-    monkeypatch.setattr(alphaess_adapter, "ALPHAESS_EXTENDED_DISPATCH_AVAILABLE", True)
-
-
 _ALLOW = "G3-T10|1.2.3, other|9"
 
 
@@ -724,24 +717,22 @@ def _gate(snapshot, allow=_ALLOW, last=True):
     return extended_dispatch_gate(snapshot, parse_extended_allowlist(allow), last)
 
 
-def test_gate_refuses_with_default_options_and_release_flag():
+def test_gate_refuses_with_the_default_empty_allowlist():
     from custom_components.alpha_ems_manager.const import (
-        ALPHAESS_EXTENDED_DISPATCH_AVAILABLE,
         DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST,
     )
 
-    assert ALPHAESS_EXTENDED_DISPATCH_AVAILABLE is False
     assert DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST == ""
-    result = _gate(_gate_snapshot(), allow=_ALLOW)
-    assert (result.open, result.reason) == (False, "release_flag_off")
+    result = _gate(_gate_snapshot(), allow=DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST)
+    assert (result.open, result.reason) == (False, "allowlist_empty")
 
 
-def test_gate_refuses_an_empty_allowlist(gate_released):
+def test_gate_refuses_an_empty_allowlist():
     result = _gate(_gate_snapshot(), allow="")
     assert (result.open, result.reason) == (False, "allowlist_empty")
 
 
-def test_gate_opens_for_an_allowlisted_readback_match(gate_released):
+def test_gate_opens_for_an_allowlisted_readback_match():
     assert _gate(_gate_snapshot()).open is True
 
 
@@ -760,12 +751,12 @@ def test_gate_opens_for_an_allowlisted_readback_match(gate_released):
         ({}, None, "pv_switch_no_command"),
     ],
 )
-def test_gate_refuses_unknown_or_unreadable(gate_released, over, last, reason):
+def test_gate_refuses_unknown_or_unreadable(over, last, reason):
     result = _gate(_gate_snapshot(**over), last=last)
     assert (result.open, result.reason) == (False, reason)
 
 
-def test_gate_refuses_without_a_snapshot(gate_released):
+def test_gate_refuses_without_a_snapshot():
     assert _gate(None).reason == "snapshot_unavailable"
 
 

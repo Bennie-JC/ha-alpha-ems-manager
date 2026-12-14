@@ -40,12 +40,7 @@ OPEN = SteeringFacts(
 @pytest.fixture
 def released(monkeypatch):
     """Pretend every release-gate constant is open."""
-    for name in (
-        "CONTROL_EXECUTION_AVAILABLE",
-        "EV_CONTROL_EXECUTION_AVAILABLE",
-        "BOILER_CONTROL_EXECUTION_AVAILABLE",
-        "AIRCO_CONTROL_EXECUTION_AVAILABLE",
-    ):
+    for name in ("CONTROL_EXECUTION_AVAILABLE",):
         monkeypatch.setattr(sb, name, True)
 
 
@@ -117,15 +112,9 @@ def test_each_code_alone(released, change, code):
     assert code in codes(replace(OPEN, **change))
 
 
-@pytest.mark.parametrize("component", ["battery", "ev", "boiler", "airco"])
+@pytest.mark.parametrize("component", ["battery"])
 def test_release_gate_reported_whatever_the_options(monkeypatch, component):
-    name = {
-        "battery": "CONTROL_EXECUTION_AVAILABLE",
-        "ev": "EV_CONTROL_EXECUTION_AVAILABLE",
-        "boiler": "BOILER_CONTROL_EXECUTION_AVAILABLE",
-        "airco": "AIRCO_CONTROL_EXECUTION_AVAILABLE",
-    }[component]
-    monkeypatch.setattr(sb, name, False)
+    monkeypatch.setattr(sb, "CONTROL_EXECUTION_AVAILABLE", False)
     found = [
         b
         for b in steering_blockers(OPEN)
@@ -135,15 +124,8 @@ def test_release_gate_reported_whatever_the_options(monkeypatch, component):
     assert found[0].step_key == sb.STEP_NOT_AVAILABLE
 
 
-def test_release_gate_constants_are_read_not_copied():
-    assert const.EV_CONTROL_EXECUTION_AVAILABLE is sb.EV_CONTROL_EXECUTION_AVAILABLE
-    assert (
-        const.BOILER_CONTROL_EXECUTION_AVAILABLE
-        is sb.BOILER_CONTROL_EXECUTION_AVAILABLE
-    )
-    assert (
-        const.AIRCO_CONTROL_EXECUTION_AVAILABLE is sb.AIRCO_CONTROL_EXECUTION_AVAILABLE
-    )
+def test_release_gate_constant_is_read_not_copied():
+    assert const.CONTROL_EXECUTION_AVAILABLE is sb.CONTROL_EXECUTION_AVAILABLE
 
 
 def test_battery_order_deepest_first():

@@ -35,10 +35,10 @@ __init__.py::async_remove_entry::async_remove storage runs only when the user re
 ems_runtime/dashboard_sync.py::LovelaceBackend.async_save::async_save storage saves the generated dashboard config into the integration's own "alpha-ems" Lovelace dashboard, only when the live config is empty or still hashes to the stored hash; never touches another dashboard; no actuator effect
 ems_runtime/dashboard_sync.py::async_sync_dashboard::async_save storage saves the hash and integration version of the dashboard config we last wrote in our own store; no actuator effect
 alphaess_adapter.py::async_execute::async_call service the only inverter write; capability check, executable-set check and dispatch value check refuse first; its coordinator callers (`_async_send_locked` and the refresh path `_async_dispatch`) skip it entirely while the option dry_run (default off) is on; a test-only, fail-closed redirect to `sim_inverter` targets exists at send time (`write_targets.resolve_step`)
-easee_write.py::async_write_ev_limit.call::async_call service legacy device-specific EV charger write (deprecated, superseded by the generic adapter below, used only when no generic charger entity is configured), one literal call, payload carries time_to_live (EV_WRITE_TIME_TO_LIVE_MINUTES); needs release constant EV_CONTROL_EXECUTION_AVAILABLE (shipped false), option ev_control_enabled (default off) and control mode active; refuses while the battery owner is not automatic; writes on change only; yields for 4 h when the limit was changed externally; fails closed when the limit cannot be read; runs through the shared actuation layer (permission, read-back, one retry on a mismatch, then fallback `verify_failed`); the same test-only, fail-closed `sim_inverter` redirect applies to its call
-ev_adapter.py::_call_service::async_call service generic EV charger write of the configured switch, number or select entity through a fixed service table (the service domain must match the entity domain, else refused before the call); same gates as the legacy path: release constant EV_CONTROL_EXECUTION_AVAILABLE (shipped false), option ev_control_enabled (default off), control mode active and battery owner automatic; skips on a reported conflict, honours min-on and min-off times, writes on change only, yields for 4 h after an external change, fails closed when the read-back is unavailable; runs through the shared actuation layer: one retry on a read-back mismatch, then fallback `verify_failed`, a failing call is never retried
-boiler_write.py::async_write_boiler_setpoint::async_call service the only boiler write, one literal call to the water heater set-temperature service; needs release constant BOILER_CONTROL_EXECUTION_AVAILABLE (shipped false), option boiler_control_enabled (default off) and control mode active; writes on change only
-airco_write.py::async_write_airco_setpoint::async_call service the only airco write, one literal call to the climate set-temperature service; needs release constant AIRCO_CONTROL_EXECUTION_AVAILABLE (shipped false), option airco_control_enabled (default off) and control mode active; writes on change only; yields to an external change
+easee_write.py::async_write_ev_limit.call::async_call service legacy device-specific EV charger write (deprecated, superseded by the generic adapter below, used only when no generic charger entity is configured), one literal call, payload carries time_to_live (EV_WRITE_TIME_TO_LIVE_MINUTES); needs option ev_control_enabled (default off) and control mode active; refuses while the battery owner is not automatic; writes on change only; yields for 4 h when the limit was changed externally; fails closed when the limit cannot be read; runs through the shared actuation layer (permission, read-back, one retry on a mismatch, then fallback `verify_failed`); the same test-only, fail-closed `sim_inverter` redirect applies to its call
+ev_adapter.py::_call_service::async_call service generic EV charger write of the configured switch, number or select entity through a fixed service table (the service domain must match the entity domain, else refused before the call); same gates as the legacy path: option ev_control_enabled (default off), control mode active and battery owner automatic; skips on a reported conflict, honours min-on and min-off times, writes on change only, yields for 4 h after an external change, fails closed when the read-back is unavailable; runs through the shared actuation layer: one retry on a read-back mismatch, then fallback `verify_failed`, a failing call is never retried
+boiler_write.py::async_write_boiler_setpoint::async_call service the only boiler write, one literal call to the water heater set-temperature service; needs option boiler_control_enabled (default off) and control mode active; writes on change only
+airco_write.py::async_write_airco_setpoint::async_call service the only airco write, one literal call to the climate set-temperature service; needs option airco_control_enabled (default off) and control mode active; writes on change only; yields to an external change
 outage_write.py::HassServiceActuator._execute::async_call service generic outage actuator; applies only gate-approved actions (ApprovedAction) through a fixed switch, climate, number or select service table, one call per action, never retried; a failure or timeout is logged and returned as a failed result with an error code
 coordinator.py::AlphaEmsCoordinator._async_store_site_selection::async_update_entry config stores the chosen site in options; no actuator effect
 coordinator.py::AlphaEmsCoordinator.set_control_mode::async_update_entry config mirrors the selected control mode into the control_mode option; a mode change never turns on outage automatic control
@@ -129,17 +129,15 @@ only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`,
   `OUTAGE_EXECUTOR_WIRED` (`ems/outage/const.py`, shipped False) is False, because
   no runtime code executes the outage plan yet; the executor wiring change flips it.
 - The extended AlphaESS dispatch features (mode 1, PV switch, curtail) are behind
-  a gate in `alphaess_adapter.py::extended_dispatch_gate`: the release constant
-  `ALPHAESS_EXTENDED_DISPATCH_AVAILABLE` (shipped false), the option
+  a gate in `alphaess_adapter.py::extended_dispatch_gate`: the option
   `alphaess_extended_allowlist` (default empty, comma-separated `model|firmware`
   entries), the Hillview helper entities, and a PV-switch readback equal to the
   last commanded value. Unknown or unreadable means refuse; a refusal keeps the
   mode-2-only behaviour. The gate adds no write site; diagnostics report it as
   `control.extended_dispatch_gate`.
 - The EV charger write path is the generic adapter (`ev_adapter.py::_call_service`,
-  the single service call site). It is off by default and has four gates that must
-  all hold: the release constant `EV_CONTROL_EXECUTION_AVAILABLE` (shipped false),
-  the option `ev_control_enabled` (default false), control mode `active` and a
+  the single service call site). It is off by default and has three gates that must
+  all hold: the option `ev_control_enabled` (default false), control mode `active` and a
   battery owner that is `automatic`. It actuates the configured switch, number or
   select entity through a fixed service table (`switch` turn on/off, `number` set
   value, `select` select option); the service domain must equal the entity domain,
@@ -155,20 +153,18 @@ only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`,
   write site and every write still passes these gates. The owner confirms the
   service contract before any live use. See `docs/en/ev-charging.md`.
 - The boiler write path (`boiler_write.py`) is off by default and has the same
-  three gates: the release constant `BOILER_CONTROL_EXECUTION_AVAILABLE` (shipped
-  false), the option `boiler_control_enabled` (default false) and control mode
+  two gates: the option `boiler_control_enabled` (default false) and control mode
   `active`. It sends one literal service call, `water_heater.set_temperature`,
   with the keys `device_id` and `temperature`, only when the setpoint changed.
   Without a fresh intent for one hour it falls back to the owner's base setpoint.
   Option: `boiler_device` (device id, no default, nothing is sent without it).
   The owner confirms the service contract before any live use.
   The shadow runner now calls it once per cycle (`_write_boiler`), with the
-  gate still false, so nothing is written. There is no boiler read-back yet, so
+  control mode not `active` by default, so nothing is written. There is no boiler read-back yet, so
   an external change to the boiler is not detected; a yield happens only while
   a yield window is open.
 - The airco write path (`airco_write.py`) is off by default and has the same
-  three gates: the release constant `AIRCO_CONTROL_EXECUTION_AVAILABLE` (shipped
-  false), the option `airco_control_enabled` (default false) and control mode
+  two gates: the option `airco_control_enabled` (default false) and control mode
   `active`. It sends one literal service call, `climate.set_temperature`, with
   the keys `device_id` and `temperature` (plus `hvac_mode` for a heat or cool
   intent), only when the value changed, and yields to an external change.
@@ -240,7 +236,7 @@ is no middle step.
 - **Gate.** Mode 1 (PV-only charge), the PV switch off and curtail run only
   while `extended_dispatch_gate` is open. Every unknown, unreadable or
   mismatching input refuses, and a lost snapshot (communication loss) closes
-  an open gate. The release constant ships false.
+  an open gate. The allowlist ships empty, so the gate ships closed.
 - **Modes.** Mode 2 stays the only always-executable mode; mode 1 and a mode-2
   arm with the PV switch off are gated. Neither may jump from or to discharge:
   the state passes through hold, and a change inside the dwell is reported.

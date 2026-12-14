@@ -925,14 +925,14 @@ async def test_the_control_block_reports_the_extended_dispatch_gate(
 
     assert control["extended_dispatch_gate"] == {
         "open": False,
-        "reason": "release_flag_off",
+        "reason": "allowlist_empty",
     }
 
 
 async def test_the_gate_report_names_the_refusal_when_the_allowlist_is_set(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    """A configured allowlist still refuses while the release flag is off."""
+    """A configured allowlist still refuses when no snapshot can be read."""
     coordinator = setup_integration.runtime_data
     coordinator.config = replace(
         coordinator.config, alphaess_extended_allowlist="G3-T10|1.2.3"
@@ -940,7 +940,7 @@ async def test_the_gate_report_names_the_refusal_when_the_allowlist_is_set(
 
     report = coordinator._extended_dispatch_gate_report(None)
 
-    assert report == {"open": False, "reason": "release_flag_off"}
+    assert report == {"open": False, "reason": "snapshot_unavailable"}
 
 
 async def test_installation_profile_is_set_by_setup_and_has_no_entity_ids(

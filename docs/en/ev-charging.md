@@ -132,10 +132,9 @@ Planning and the validation of your entities are **read-only**: they read states
 nothing. Automatic control stays off until you enable it yourself. A charger command is sent
 only when all of these hold:
 
-1. the release constant for EV control is on (it ships off);
-2. the option **Allow EV charger control** (`ev_control_enabled`) is on (default off);
-3. the control mode is `active`;
-4. the battery owner is `automatic`.
+1. the option **Allow EV charger control** (`ev_control_enabled`) is on (default off);
+2. the control mode is `active`;
+3. the battery owner is `automatic`.
 
 The command goes through one generic adapter that calls the configured switch, number or
 select entity with a fixed service table; the service domain must match the entity domain.

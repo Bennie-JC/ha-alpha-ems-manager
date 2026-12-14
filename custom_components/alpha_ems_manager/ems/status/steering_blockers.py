@@ -14,11 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from ...const import (
-    AIRCO_CONTROL_EXECUTION_AVAILABLE,
-    BOILER_CONTROL_EXECUTION_AVAILABLE,
     CONTROL_EXECUTION_AVAILABLE,
     CONTROL_MODE_ACTIVE,
-    EV_CONTROL_EXECUTION_AVAILABLE,
     REFUSE_EXECUTION_NOT_ENABLED,
     REFUSE_EXECUTION_UNAVAILABLE,
     REFUSE_MODE_NOT_ACTIVE,
@@ -153,8 +150,6 @@ def _ev(f: SteeringFacts) -> list[Blocker]:
         out.append(_b(COMPONENT_EV, BLOCKER_RECOVERING))
     elif not f.lp_plan_exists:
         out.append(_b(COMPONENT_EV, BLOCKER_NOT_PLANNED))
-    if not EV_CONTROL_EXECUTION_AVAILABLE:
-        out.append(_not_available(COMPONENT_EV, BLOCKER_RELEASE_GATE))
     if f.mode != CONTROL_MODE_ACTIVE:
         out.append(_b(COMPONENT_EV, BLOCKER_MODE_NOT_ACTIVE))
     if not f.ev_control_enabled:
@@ -164,16 +159,12 @@ def _ev(f: SteeringFacts) -> list[Blocker]:
     return out
 
 
-def _simple(
-    component: str, available: bool, enabled: bool, f: SteeringFacts
-) -> list[Blocker]:
+def _simple(component: str, enabled: bool, f: SteeringFacts) -> list[Blocker]:
     out: list[Blocker] = []
     if f.lp_recovering:
         out.append(_b(component, BLOCKER_RECOVERING))
     elif not f.lp_plan_exists:
         out.append(_b(component, BLOCKER_NOT_PLANNED))
-    if not available:
-        out.append(_not_available(component, BLOCKER_RELEASE_GATE))
     if not enabled:
         out.append(_b(component, BLOCKER_CONTROL_DISABLED))
     return out
@@ -205,18 +196,8 @@ def steering_blockers(facts: SteeringFacts) -> tuple[Blocker, ...]:
     return tuple(
         _battery(facts)
         + _ev(facts)
-        + _simple(
-            COMPONENT_BOILER,
-            BOILER_CONTROL_EXECUTION_AVAILABLE,
-            facts.boiler_control_enabled,
-            facts,
-        )
-        + _simple(
-            COMPONENT_AIRCO,
-            AIRCO_CONTROL_EXECUTION_AVAILABLE,
-            facts.airco_control_enabled,
-            facts,
-        )
+        + _simple(COMPONENT_BOILER, facts.boiler_control_enabled, facts)
+        + _simple(COMPONENT_AIRCO, facts.airco_control_enabled, facts)
         + _outage(facts)
     )
 

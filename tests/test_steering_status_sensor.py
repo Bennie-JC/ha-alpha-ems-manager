@@ -48,23 +48,13 @@ OPEN = SteeringFacts(
 
 
 def _release_all(monkeypatch) -> None:
-    for name in (
-        "CONTROL_EXECUTION_AVAILABLE",
-        "EV_CONTROL_EXECUTION_AVAILABLE",
-        "BOILER_CONTROL_EXECUTION_AVAILABLE",
-        "AIRCO_CONTROL_EXECUTION_AVAILABLE",
-    ):
+    for name in ("CONTROL_EXECUTION_AVAILABLE",):
         monkeypatch.setattr(sb, name, True)
 
 
 def _all_blockers(monkeypatch):
     """Every blocker the model can produce: all gates closed, all facts worst."""
-    for name in (
-        "CONTROL_EXECUTION_AVAILABLE",
-        "EV_CONTROL_EXECUTION_AVAILABLE",
-        "BOILER_CONTROL_EXECUTION_AVAILABLE",
-        "AIRCO_CONTROL_EXECUTION_AVAILABLE",
-    ):
+    for name in ("CONTROL_EXECUTION_AVAILABLE",):
         monkeypatch.setattr(sb, name, False)
     worst = SteeringFacts(
         outage_shadow_forced=True, outage_shadow_days=3, outage_required_days=7

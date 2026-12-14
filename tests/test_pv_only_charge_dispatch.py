@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from custom_components.alpha_ems_manager import alphaess_adapter as adapter_mod
 from custom_components.alpha_ems_manager import coordinator as coord_mod
 from custom_components.alpha_ems_manager.alphaess_adapter import (
     ControlActionNotPermitted,
@@ -273,14 +272,13 @@ def test_pv_off_is_read_back_by_the_gate() -> None:
     snap.dispatch_enabled = snap.owner_marker = True
     snap.dispatch_selected_mode = "x"
     allow = frozenset({("m", "f")})
-    with patch.object(adapter_mod, "ALPHAESS_EXTENDED_DISPATCH_AVAILABLE", True):
-        snap.dispatch_pv_enabled = False
-        assert extended_dispatch_gate(snap, allow, False).open
-        snap.dispatch_pv_enabled = True  # the switch did not go off
-        assert (
-            extended_dispatch_gate(snap, allow, False).reason
-            == "pv_switch_readback_mismatch"
-        )
+    snap.dispatch_pv_enabled = False
+    assert extended_dispatch_gate(snap, allow, False).open
+    snap.dispatch_pv_enabled = True  # the switch did not go off
+    assert (
+        extended_dispatch_gate(snap, allow, False).reason
+        == "pv_switch_readback_mismatch"
+    )
 
 
 async def test_dry_run_sends_no_pv_off_step() -> None:

@@ -888,9 +888,6 @@
     "steering_status_step_ev_recovering": {
       "message": "Wacht op de volgende planronde; het plan herstelt zichzelf."
     },
-    "steering_status_blocker_ev_execution_unavailable": {
-      "message": "Deze versie schrijft niet naar de EV-lader."
-    },
     "steering_status_blocker_ev_mode_not_active": {
       "message": "Control Mode staat niet op Live, dus de EV-lader wordt niet aangestuurd."
     },
@@ -921,9 +918,6 @@
     "steering_status_step_boiler_recovering": {
       "message": "Wacht op de volgende planronde; het plan herstelt zichzelf."
     },
-    "steering_status_blocker_boiler_execution_unavailable": {
-      "message": "Deze versie schrijft niet naar de boiler."
-    },
     "steering_status_blocker_boiler_control_disabled": {
       "message": "Boilerbesturing staat uit in de opties."
     },
@@ -941,9 +935,6 @@
     },
     "steering_status_step_airco_recovering": {
       "message": "Wacht op de volgende planronde; het plan herstelt zichzelf."
-    },
-    "steering_status_blocker_airco_execution_unavailable": {
-      "message": "Deze versie schrijft niet naar de airco."
     },
     "steering_status_blocker_airco_control_disabled": {
       "message": "Aircobesturing staat uit in de opties."
@@ -1235,17 +1226,14 @@
           "battery_action_not_executable": "Batterij: nu niets te sturen",
           "ev_not_planned": "EV: geen plan",
           "ev_recovering": "EV: plan herstelt",
-          "ev_execution_unavailable": "EV: niet in deze versie",
           "ev_mode_not_active": "EV: Control Mode niet Live",
           "ev_control_disabled": "EV: besturing uit",
           "ev_owner_not_automatic": "EV: niet automatisch",
           "boiler_not_planned": "Boiler: geen plan",
           "boiler_recovering": "Boiler: plan herstelt",
-          "boiler_execution_unavailable": "Boiler: niet in deze versie",
           "boiler_control_disabled": "Boiler: besturing uit",
           "airco_not_planned": "Airco: geen plan",
           "airco_recovering": "Airco: plan herstelt",
-          "airco_execution_unavailable": "Airco: niet in deze versie",
           "airco_control_disabled": "Airco: besturing uit",
           "outage_shadow_forced": "Stroomuitval: terug naar schaduw",
           "outage_no_shadow_export": "Stroomuitval: geen schaduwdata",
