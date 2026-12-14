@@ -190,12 +190,19 @@ netting credit in 2026) subject to the energy balance, the SoC window and a term
   worse than the `top` result (1e-6 tolerance; SoC-adjusted total, or total cost on equal terminal SoC),
   and the bands LP objective, minus the 1e-7 tie-break terms over all charge/discharge/curtail columns, is
   no better than that of `top`. A `top` run has no such comparison and is always `near-upper-bound`.
-* **2026 net-metering caveat**: the LP/MPC model netting per exported kWh (`nm_t ≤ exp_t`,
+* **2026 net-metering caveat**: by default the LP/MPC model netting per exported kWh (`nm_t ≤ exp_t`,
   `Σ nm ≤ Σ imp + room` per year, `room` = `ytd_netting_room_kwh` for the first year of a solve
   from the frame's start) and so choose the most valuable exports to net, ignoring the order of
-  imports and exports, while the simulator settles chronologically per quarter. The optimisers'
-  2026 results are therefore **overestimated** (also because grid-charged energy can be exported
-  and netted); the yearly cap is a deliberate simplification.
+  imports and exports, while the simulator settles chronologically per quarter with room
+  `max(0, ytd_import - ytd_export)` (every export consumes room). The optimisers' 2026 results are
+  therefore **overestimated** (also because grid-charged energy can be exported and netted), and
+  `perfect_foresight_lp` is then no true lower bound. `--lp-chronological-netting`
+  (`PerfectForesightLP(chronological_netting=True)`) models the simulator's room exactly: a
+  cumulative headroom per quarter, binaries for `max(0, room)` and for import/export exclusivity, so
+  the LP's netting credit equals the settled credit of its own flows. It is a MILP and much slower
+  (a synthetic week hits a 60 s time limit against about a second for the LP), so it is opt-in; use
+  `time_limit_s` as the cap. Remaining simplifications: a rolling window after the first starts with
+  room 0, and the LP uses constant top-band efficiencies while the simulator uses the power bands.
 
 ## HA data formats and mapping
 
