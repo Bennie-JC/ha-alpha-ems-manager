@@ -29,6 +29,7 @@ from tests.test_ems_shadow_runner import (
     TZ,
     _coordinator,
     _view,
+    no_registry_cache,  # noqa: F401
 )
 
 COUNT = 96
@@ -168,6 +169,7 @@ def test_corrupt_state_gives_legacy():
     assert sources["pv"] == "legacy"
 
 
+@pytest.mark.usefixtures("no_registry_cache")
 def test_runner_exposes_pv_source():
     import asyncio
 

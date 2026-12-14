@@ -263,7 +263,7 @@
       },
       "supplier_terms": {
         "title": "Bevestig je leveranciersvoorwaarden",
-        "description": "Profiel {supplier} (bron: {source}). Controleer elk onderdeel hieronder met je eigen contract. Elke regel toont het bedrag, de eenheid en of btw is inbegrepen. Onderdelen met \"graag bevestigen\" worden nooit stilzwijgend toegepast: bevestig het profiel zoals getoond, of vul je eigen waarde in.\n\n{components_summary}\n\nNog open: {open}. Bevestig elk onderdeel hieronder of vul een bedrag in; tot dan telt het als 0 in de prijs.",
+        "description": "Profiel {supplier} (bron: {source}). Controleer elk onderdeel hieronder met je eigen contract. Elke regel toont het bedrag, de eenheid en of btw is inbegrepen. Onderdelen met \"graag bevestigen\" worden nooit stilzwijgend toegepast: bevestig het profiel zoals getoond, of vul je eigen waarde in.\n\n{components_summary}\n\nNog open: {open}. Bevestig elk onderdeel hieronder of vul een bedrag in; een open onderdeel wordt niet stilzwijgend toegepast; als het voor de beslissing telt, pauzeert de handel voor de betrokken kwartieren tot je het bevestigt of invult. Onderdelen die niets beslissen blijven weg uit de getoonde kosten.",
         "data": {
           "confirm_profile": "Ik heb deze onderdelen gecontroleerd en bevestig ze",
           "confirmed_conditions": "Bonusvoorwaarden die voor mij gelden",
@@ -1175,6 +1175,9 @@
       },
       "ng_start_advice_time": {
         "name": "Startadvies"
+      },
+      "ng_tariffs_updated": {
+        "name": "Tarieven bijgewerkt"
       },
       "ng_equivalent_cycles_today": {
         "name": "Equivalente cycli vandaag"

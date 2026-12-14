@@ -304,6 +304,7 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         "sensor.alpha_ems_equivalent_cycles_today": (
             f"{entry_id}_ng_equivalent_cycles_today"
         ),
+        "sensor.alpha_ems_tariffs_updated": f"{entry_id}_ng_tariffs_updated",  # #1540
         # Forecast error trend sensors (#910), additive.
         "sensor.alpha_ems_load_forecast_error_trend": (
             f"{entry_id}_forecast_error_trend_load"

@@ -31,10 +31,9 @@ def confirmed_tariffs(monkeypatch):
     monkeypatch.setattr(
         ems_runner, "assess_tariffs", lambda *a, **k: TariffAssessment(True)
     )
-    monkeypatch.setattr(
-        ems_runner,
-        "assess_tariffs_by_step",
-        lambda _options, _resolutions, starts, *a, **k: StepAssessment(
-            (False,) * len(starts), ((),) * len(starts)
-        ),
-    )
+
+    def all_steps_confirmed(options, resolutions, starts, *a, **k):
+        n = len(starts)
+        return StepAssessment((False,) * n, ((),) * n)
+
+    monkeypatch.setattr(ems_runner, "assess_tariffs_by_step", all_steps_confirmed)

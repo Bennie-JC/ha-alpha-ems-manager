@@ -1082,9 +1082,31 @@ def test_both_call_sites_pass_the_entry_id():
     import custom_components.alpha_ems_manager as pkg_init
 
     assert "async_prime_registry(hass, entry.entry_id)" in inspect.getsource(pkg_init)
-    assert "async_prime_registry(coordinator.hass, coordinator.entry.entry_id)" in (
-        inspect.getsource(ems_runner)
+    assert (
+        "async_prime_registry(coordinator.hass, _registry_entry_id(coordinator))"
+        in (inspect.getsource(ems_runner))
     )
+
+
+def test_runner_entry_id_comes_from_the_entry_and_is_none_without_one():
+    real = SimpleNamespace(entry=SimpleNamespace(entry_id="e1"))
+    assert ems_runner._registry_entry_id(real) == "e1"
+    bare = object.__new__(ems_runner.ShadowRunner)  # no ``entry`` attribute
+    assert ems_runner._registry_entry_id(bare) is None
+    assert ems_runner._registry_entry_id(SimpleNamespace(entry=None)) is None
+
+
+async def test_runner_prime_without_an_entry_loads_bundled_and_reads_no_cache(
+    cache_env,
+):
+    hass, records = cache_env
+    records["e1"] = _record(2)
+    await registry_notice.async_prime_registry(
+        hass, ems_runner._registry_entry_id(SimpleNamespace(hass=hass))
+    )
+    assert registry_notice.registry_state().source == "bundled"
+    assert registry_notice._registry().data_version == _bundled_version()
+    assert _FakeCache.loads == []
 
 
 # --- #1402: the plan window is priced per quarter -----------------------------

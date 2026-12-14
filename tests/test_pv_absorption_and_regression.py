@@ -475,6 +475,7 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_start_advice",  # #249
         "sensor.alpha_ems_steering_status",  # #1119
         "sensor.alpha_ems_system_status",
+        "sensor.alpha_ems_tariffs_updated",  # #1540
         "sensor.alpha_ems_usable_battery_energy",
     ]
 

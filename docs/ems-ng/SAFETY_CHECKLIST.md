@@ -69,6 +69,8 @@ ems_store.py::AircoWriteStore.async_save::async_save storage writes our own last
 ems_store.py::EmsLearnedStore.async_save::async_delay_save storage delayed write of our own learned-state store
 ems/tariffs/registry_source.py::async_check_registry_update::async_save storage hands the last attempt day and a validated candidate to our own registry-cache store; the candidate is never applied, no actuator effect
 ems/tariffs/registry_source.py::RegistryCache.async_save::async_save storage writes our own registry-cache store (last attempt day, validated candidate); never applied, no actuator effect
+ems/tariffs/registry_source.py::RegistryCache.async_set_last_applied::async_save storage merges the last auto-applied supplier period into our own registry-cache store; informational record for a sensor, no actuator effect
+ems_runtime/tariff_auto_confirm.py::async_auto_confirm::async_update_entry config adds the confirmation of a new period whose terms are unchanged (classify_update says same_terms) to the stored user terms; touches the user_terms option only, no actuator effect, idempotent so the reload it triggers happens once
 ems/outage/store.py::OutageConfigStore.async_save::async_save storage writes our own outage-configuration store (validated policy); no actuator effect
 ems/outage/store.py::OutageConfigStore.async_save_register::async_save storage writes the outage recovery register rows; no actuator effect
 config_flow.py::AlphaEmsOptionsFlow.async_step_outage::async_save storage options step saves the owner outage configuration to our own outage store; no actuator effect

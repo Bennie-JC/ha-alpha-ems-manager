@@ -438,9 +438,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     for reason in FallbackReason:
         ir.async_delete_issue(hass, DOMAIN, f"ems_fallback_{reason.value}")
 
-    from .ems_runtime.registry_notice import async_prime_registry
+    from .ems_runtime.registry_notice import async_load_registry, async_prime_registry
+    from .ems_runtime.tariff_auto_confirm import async_auto_confirm
 
     await async_prime_registry(hass, entry.entry_id)
+    await async_auto_confirm(hass, entry, await async_load_registry(hass))
     sweep_fallback_issues(hass)
     # The detected profile feeds diagnostics; a discovery failure gives an empty one.
     from .setup_profile import async_discovery_snapshot_profile

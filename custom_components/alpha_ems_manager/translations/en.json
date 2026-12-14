@@ -263,7 +263,7 @@
       },
       "supplier_terms": {
         "title": "Confirm your supplier terms",
-        "description": "Profile {supplier} (source: {source}). Check every component below against your own contract. Each line shows the amount, its unit and whether VAT is included. Components marked \"please confirm\" are never applied silently: confirm the profile as shown, or enter your own value.\n\n{components_summary}\n\nStill open: {open}. Confirm each one below or enter an amount; until then it counts as 0 in the price.",
+        "description": "Profile {supplier} (source: {source}). Check every component below against your own contract. Each line shows the amount, its unit and whether VAT is included. Components marked \"please confirm\" are never applied silently: confirm the profile as shown, or enter your own value.\n\n{components_summary}\n\nStill open: {open}. Confirm each one below or enter an amount; an open component is not applied silently; when it matters for a decision, trading pauses for the affected quarters until you confirm or fill it in. Non-blocking items are left out of the costs shown.",
         "data": {
           "confirm_profile": "I checked these components and confirm them",
           "confirmed_conditions": "Bonus conditions that apply to me",
@@ -1175,6 +1175,9 @@
       },
       "ng_start_advice_time": {
         "name": "Start advice"
+      },
+      "ng_tariffs_updated": {
+        "name": "Tariffs updated"
       },
       "ng_equivalent_cycles_today": {
         "name": "Equivalent cycles today"

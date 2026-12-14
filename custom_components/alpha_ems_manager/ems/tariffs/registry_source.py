@@ -99,6 +99,10 @@ class RegistryCache:
     async def async_save(self, data: dict[str, Any]) -> None:
         await self._store.async_save(data)
 
+    async def async_set_last_applied(self, record: dict[str, Any]) -> None:
+        """Merge the last auto-applied period into the record, keeping the rest."""
+        await self.async_save({**await self.async_load(), "last_applied": record})
+
 
 def load_cached(
     record: dict[str, Any], bundled: Registry, today: date
@@ -223,6 +227,7 @@ async def async_check_registry_update(
     from ...ems_runtime.registry_notice import async_reprime_registry
 
     await async_reprime_registry(hass, cache.entry_id)
+    await _auto_confirm_applied(hass, cache.entry_id)
     ir.async_create_issue(
         hass,
         DOMAIN,
@@ -233,6 +238,20 @@ async def async_check_registry_update(
         translation_placeholders={"version": str(version)},
     )
     return True
+
+
+async def _auto_confirm_applied(hass: HomeAssistant, entry_id: str) -> None:
+    """Auto-confirm unchanged terms of the catalogue that was just applied."""
+    entry = hass.config_entries.async_get_entry(entry_id)
+    if entry is None:
+        return
+    from ...ems_runtime.registry_notice import async_load_registry
+    from ...ems_runtime.tariff_auto_confirm import async_auto_confirm
+
+    try:
+        await async_auto_confirm(hass, entry, await async_load_registry(hass))
+    except OSError as err:
+        _LOGGER.warning("Supplier terms auto-confirm skipped: %s", err)
 
 
 def async_setup_registry_update(hass: HomeAssistant, entry: Any) -> Callable[[], None]:
