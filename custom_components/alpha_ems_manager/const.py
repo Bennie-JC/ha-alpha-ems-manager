@@ -717,6 +717,8 @@ CONF_EV_POWER_ENTITY: Final = "ev_power_entity"
 
 #: Role per device-consumption statistic id (dict[str, str]); absent = unclassified.
 CONF_DEVICE_ROLES: Final = "device_roles"
+#: Statistic ids whose role the user actively set or confirmed (list[str]).
+CONF_DEVICE_ROLES_CONFIRMED: Final = "device_roles_confirmed"
 #: Allowed device roles, in display order.
 DEVICE_ROLES: Final = ("base", "airco", "boiler", "ev", "deferrable", "ignore")
 #: Power entity per energy device (dict[str, str]): ``{stat_consumption: power

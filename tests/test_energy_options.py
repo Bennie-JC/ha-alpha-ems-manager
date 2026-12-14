@@ -14,6 +14,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_POWER_ENTITY,
     CONF_DEVICE_POWER_ENTITIES,
     CONF_DEVICE_ROLES,
+    CONF_DEVICE_ROLES_CONFIRMED,
     CONF_ENERGY_PREFILL_SOURCES,
     CONF_GRID_POWER_ENTITY,
     CONF_PV_POWER_ENTITY,
@@ -100,7 +101,7 @@ async def test_three_devices_three_selectors_and_roles_saved(
     assert opts[CONF_DEVICE_ROLES]["sensor.c_kwh"] == "ev"
     assert opts[CONF_DEVICE_ROLES]["sensor.b_kwh"] == "base"
     for key, value in before.items():
-        if key != CONF_DEVICE_ROLES:
+        if key not in (CONF_DEVICE_ROLES, "value_origin"):
             assert opts[key] == value
 
 
@@ -321,3 +322,81 @@ async def test_stored_roles_of_removed_devices_survive(
     roles = setup_integration.options[CONF_DEVICE_ROLES]
     assert roles["sensor.gone_kwh"] == "airco"
     assert roles["sensor.a_kwh"] == "airco"
+
+
+def _set_options(hass: HomeAssistant, entry: MockConfigEntry, **extra: Any) -> None:
+    hass.config_entries.async_update_entry(entry, options={**entry.options, **extra})
+
+
+async def test_save_unchanged_adds_nothing_to_marker(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    form = await open_energy(hass, setup_integration, PROPOSAL)
+    await save(hass, form, PROPOSAL, {})
+    assert CONF_DEVICE_ROLES_CONFIRMED not in setup_integration.options
+
+
+async def test_changed_role_is_added_to_marker(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    form = await open_energy(hass, setup_integration, PROPOSAL)
+    await save(hass, form, PROPOSAL, {"device_0": "airco"})
+    assert setup_integration.options[CONF_DEVICE_ROLES_CONFIRMED] == ["sensor.a_kwh"]
+    # Saving the same values again keeps the marker as it is.
+    form = await open_energy(hass, setup_integration, PROPOSAL)
+    await save(hass, form, PROPOSAL, {"device_0": "airco"})
+    assert setup_integration.options[CONF_DEVICE_ROLES_CONFIRMED] == ["sensor.a_kwh"]
+
+
+async def test_role_reverted_to_base_is_confirmed(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    _set_options(
+        hass,
+        setup_integration,
+        **{
+            CONF_DEVICE_ROLES: {"sensor.a_kwh": "airco"},
+            CONF_DEVICE_ROLES_CONFIRMED: ["sensor.a_kwh"],
+        },
+    )
+    form = await open_energy(hass, setup_integration, PROPOSAL)
+    await save(hass, form, PROPOSAL, {"device_0": "base"})
+    opts = setup_integration.options
+    assert opts[CONF_DEVICE_ROLES]["sensor.a_kwh"] == "base"
+    assert opts[CONF_DEVICE_ROLES_CONFIRMED] == ["sensor.a_kwh"]
+
+
+async def test_first_marker_write_is_seeded_from_stored_roles(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    _set_options(
+        hass, setup_integration, **{CONF_DEVICE_ROLES: {"sensor.a_kwh": "boiler"}}
+    )
+    assert CONF_DEVICE_ROLES_CONFIRMED not in setup_integration.options
+    form = await open_energy(hass, setup_integration, PROPOSAL)
+    await save(hass, form, PROPOSAL, {"device_2": "ev"})
+    assert setup_integration.options[CONF_DEVICE_ROLES_CONFIRMED] == [
+        "sensor.a_kwh",
+        "sensor.c_kwh",
+    ]
+
+
+async def test_fix_flow_choice_is_read_back_by_the_energy_step(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.repairs import DeviceFunctionRepairFlow
+
+    for stat_id, role in (("sensor.a_kwh", "deferrable"), ("sensor.c_kwh", "airco")):
+        flow = DeviceFunctionRepairFlow(
+            {"entry_id": setup_integration.entry_id, "stat_id": stat_id}
+        )
+        flow.hass = hass
+        await flow.async_step_init({"role": role})
+    form = await open_energy(hass, setup_integration, PROPOSAL)
+    defaults = {str(k): k.default() for k in form["data_schema"].schema}
+    assert defaults["device_0"] == "deferrable"
+    assert defaults["device_2"] == "airco"
+    await save(hass, form, PROPOSAL, {})
+    roles = setup_integration.options[CONF_DEVICE_ROLES]
+    assert roles["sensor.a_kwh"] == "deferrable"
+    assert roles["sensor.c_kwh"] == "airco"

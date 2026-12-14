@@ -16,7 +16,7 @@ import hashlib
 import logging
 import math
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from functools import partial
@@ -559,6 +559,7 @@ from .ems_runtime import (
 from .ems_runtime import (
     quality as insight_quality,
 )
+from .ems_runtime.device_functions import DeviceFunction
 from .ems_runtime.health_collect import run_health
 from .ems_runtime.learned import (
     SourceResolution,
@@ -1962,6 +1963,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     #: The discovery installation profile, set once by ``async_setup_entry``.
     #: Diagnostics export a redacted view; nothing computes it here.
     installation_profile: InstallationProfile | None = None
+
+    #: Display function per statistic id (memory only), read through
+    #: ``device_function_results``.
+    device_functions: Mapping[str, DeviceFunction] | None = None
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Initialise the coordinator for ``entry``."""
