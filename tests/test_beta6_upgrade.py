@@ -476,9 +476,10 @@ async def test_entering_the_values_through_options_makes_phase_three_work(
     seed(reloaded, history_before(DAY_ONE))
     await refresh_at(reloaded, local(DAY_ONE, 12, 15))
 
-    # 55 % of 10 kWh above a 25 % floor is 3 kWh DC.
+    # 55 % of 10 kWh above the rounded write floor (ceil(25) + 1 = 26 %) is
+    # 2.9 kWh DC, 2.755 kWh delivered at 95 % discharge efficiency (#1906).
     assert recommended_action(hass) == ACTION_DISCHARGE
-    assert float(hass.states.get(USABLE_ENERGY).state) == pytest.approx(2.85, abs=0.01)
+    assert float(hass.states.get(USABLE_ENERGY).state) == pytest.approx(2.755, abs=0.01)
     assert (
         hass.states.get(USABLE_ENERGY).attributes["configured_min_soc_percent"] == 25.0
     )
