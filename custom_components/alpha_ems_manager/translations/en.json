@@ -514,7 +514,7 @@
         "data_description": {
           "airco_planning_enabled": "Off by default. Adds the airco to the plan; nothing is sent to the airco in this release. Needs a local outdoor temperature entity.",
           "airco_outdoor_temperature_entity": "A local sensor or weather entity with the outdoor temperature. Read locally, no external service. Default empty.",
-          "airco_indoor_temperature_entity": "Optional indoor temperature sensor. Without it the plan starts from 22 °C.",
+          "airco_indoor_temperature_entity": "Indoor temperature sensor. Required for airco planning: without a readable value the airco is not planned.",
           "airco_power_max_kw": "Maximum electrical power of the airco in kW (0.5 to 10, default 2.0).",
           "airco_heat_below_c": "The airco heats when the outdoor temperature is below this value (default 14 °C).",
           "airco_cool_above_c": "The airco cools when the outdoor temperature is above this value (default 18 °C). Must not be below the heating value; in between the airco is idle.",

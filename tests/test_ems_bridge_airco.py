@@ -142,7 +142,10 @@ def test_gate_length_validated():
         )
 
 
-def _coord(states: dict[str, tuple[str, dict]]):
+def _coord(states: dict[str, tuple[str, dict]], *, indoor: bool = True):
+    if indoor:
+        states = {"sensor.in": ("21.0", {}), **states}
+
     def get(eid):
         if eid not in states:
             return None
@@ -155,6 +158,7 @@ def _coord(states: dict[str, tuple[str, dict]]):
 OPTS = {
     "airco_planning_enabled": True,
     "airco_outdoor_temperature_entity": "sensor.out",
+    "airco_indoor_temperature_entity": "sensor.in",
 }
 
 
@@ -168,10 +172,16 @@ def test_runner_reads_sensor_and_indoor():
 
 
 def test_runner_reads_weather_attribute():
-    c = _coord({"weather.home": ("sunny", {"temperature": 31.0})})
-    o = {**OPTS, "airco_outdoor_temperature_entity": "weather.home"}
+    c = _coord(
+        {"weather.home": ("sunny", {"temperature": 31.0}), "sensor.in": ("20.0", {})}
+    )
+    o = {
+        **OPTS,
+        "airco_outdoor_temperature_entity": "weather.home",
+        "airco_indoor_temperature_entity": "sensor.in",
+    }
     a = r.airco_from_options(c, o)
-    assert a.t_out_c[0] == 31.0 and a.start_temp_c == 22.0
+    assert a.t_out_c[0] == 31.0 and a.start_temp_c == 20.0
 
 
 def test_runner_off_or_absent():
@@ -231,9 +241,11 @@ LEARNED = {
 
 
 def _from_thermal(thermal):
-    c = _coord({"sensor.out": ("10.0", {})})
+    c = _coord({"sensor.out": ("10.0", {}), "sensor.in": ("21.0", {})})
     c.ems_learned = SimpleNamespace(thermal=thermal)
-    return r.airco_from_options(c, OPTS)
+    return r.airco_from_options(
+        c, {**OPTS, "airco_indoor_temperature_entity": "sensor.in"}
+    )
 
 
 def _load_for(thermal) -> AircoLoad:
