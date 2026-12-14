@@ -36,7 +36,7 @@ from custom_components.alpha_ems_manager import activity as activity_module
 from custom_components.alpha_ems_manager import execution as execution_module
 from custom_components.alpha_ems_manager.const import (
     ACTIVITY_CATEGORY_ECONOMIC_BUY,
-    CONTROL_MODE_SHADOW,
+    CONTROL_MODE_TRIAL,
     ECONOMIC_DIRECTION_CHARGE,
     ECONOMIC_EVENT_CANCELLED,
     ECONOMIC_EVENT_ERROR,
@@ -868,9 +868,9 @@ def test_switching_out_of_live_still_reports_from_the_shadow_side() -> None:
 
 
 async def stage_b_coordinator(hass: HomeAssistant, entry: MockConfigEntry) -> object:
-    """Return a loaded coordinator, with Shadow selected and nothing carried."""
+    """Return a loaded coordinator, with Trial selected and nothing carried."""
     coordinator = entry.runtime_data
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     coordinator._carried = None
     coordinator._last_ended = None
     coordinator.execution_targets = ()
@@ -886,7 +886,7 @@ def report_at(coordinator: object, now: datetime, targets: list[dict]) -> dict:
     """
     coordinator.execution_targets = tuple(targets)
     return coordinator._stage_b_report(
-        plan=None, snapshot=None, now=now, mode=CONTROL_MODE_SHADOW
+        plan=None, snapshot=None, now=now, mode=CONTROL_MODE_TRIAL
     )
 
 

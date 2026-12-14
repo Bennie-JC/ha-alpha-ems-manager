@@ -117,7 +117,9 @@ async def test_one_refresh_carries_a_measurement_all_the_way_to_a_recommendation
     assert plan.state.soc_percent == pytest.approx(55.0, abs=1e-9)
     assert plan.state.energy_kwh == 5.5
     assert plan.state.usable_energy_kwh == 3.5
-    assert plan.usable_energy_kwh == pytest.approx(3.5 * math.sqrt(0.9))
+    # The usable figure ends where the device stops discharging: the rounded
+    # write floor (ceil + 1 = 21 %), so 3.4 kWh DC rather than 3.5 (#1706).
+    assert plan.usable_energy_kwh == pytest.approx(3.4 * math.sqrt(0.9))
 
     # Policy -> clamp: the interval's 0.125 kWh is 0.5 kW, well inside 5 kW.
     assert plan.decision.action == ACTION_DISCHARGE
@@ -133,7 +135,7 @@ async def test_one_refresh_carries_a_measurement_all_the_way_to_a_recommendation
 
     # Coordinator data -> sensors.
     assert recommended_action(hass) == ACTION_DISCHARGE
-    assert float(hass.states.get(USABLE_ENERGY).state) == 3.32
+    assert float(hass.states.get(USABLE_ENERGY).state) == 3.23
 
     # Sensors -> diagnostics, which must not be able to disagree with them.
     with frozen(local(DAY_ONE, 12, 6)):
@@ -404,7 +406,7 @@ async def test_a_forecast_history_failure_does_not_take_the_battery_down(
 
     assert yesterday_view(hass).state == "unknown"
     assert recommended_action(hass) == ACTION_DISCHARGE
-    assert float(hass.states.get(USABLE_ENERGY).state) == 3.32
+    assert float(hass.states.get(USABLE_ENERGY).state) == 3.23
 
 
 async def test_a_battery_failure_does_not_take_the_forecast_evidence_down(
