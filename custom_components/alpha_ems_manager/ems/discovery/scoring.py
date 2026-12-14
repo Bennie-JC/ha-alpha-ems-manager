@@ -27,6 +27,18 @@ SCORE_LIKELY_MIN = 0.55
 # result ``uncertain``, whatever the top score is.
 SCORE_TIE_MARGIN = 0.10
 
+# Energy balance (``balance.py``): house = pv + grid + battery.
+# Largest mean absolute residual, as a fraction of the mean absolute house load.
+BALANCE_RESIDUAL_MAX_FRAC = 0.15
+# Smallest share of timestamps at which house and all chosen parts have a value.
+BALANCE_MIN_COVERAGE = 0.8
+# Smallest relative std of the house load; flatter data proves nothing.
+BALANCE_MIN_VARIATION = 0.05
+# A flipped sign must raise the residual at least this factor to count as rejected.
+BALANCE_SIGN_MARGIN = 2.0
+# |r| with an own entity's series at or above this marks a derived copy.
+DERIVED_COPY_CORR_MIN = 0.99
+
 # --- End of thresholds --------------------------------------------------------
 
 
