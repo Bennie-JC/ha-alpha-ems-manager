@@ -214,6 +214,7 @@ from .ems_bridge import (
     AircoInputs,
     BoilerInputs,
     BridgeSnapshot,
+    JointProblemBuilder,
     LaterOutlook,
     build_problem_inputs,
     entry_options,
@@ -2689,7 +2690,7 @@ class ShadowRunner:
         limit = import_limit_kw(options)
         if limit is not None:
             problem = replace(problem, max_import_kw=limit)
-        loads = (*problem.loads, ev.spec)
+        problem = JointProblemBuilder(problem).add_ev(ev.spec).build()
         fallback = inputs.fallback_problem
         if fallback is not None:
             try:
@@ -2704,7 +2705,7 @@ class ShadowRunner:
                 short = None
             # Without a matching EV spec the fallback would plan another problem.
             fallback = (
-                replace(fallback, loads=(*fallback.loads, short))
+                JointProblemBuilder(fallback).add_ev(short).build()
                 if short is not None
                 else None
             )
@@ -2712,7 +2713,7 @@ class ShadowRunner:
                 fallback = replace(fallback, max_import_kw=limit)
         return replace(
             inputs,
-            problem=replace(problem, loads=loads),
+            problem=problem,
             fallback_problem=fallback,
         )
 

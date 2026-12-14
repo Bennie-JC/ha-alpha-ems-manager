@@ -54,6 +54,7 @@ from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
 from .ems.optimizer.margins import effective_hurdle, wear_dc_from_ac_option
 from .ems.optimizer.model import Problem, clamp_exports
+from .ems.optimizer.result import DeviceIntent, PlanResult, solve_plan
 from .ems.optimizer.scenarios import expected_load_surplus, generate_scenarios
 from .ems.optimizer.terminal import (
     TerminalValue,
@@ -186,6 +187,8 @@ class BridgeSnapshot:
     later_outlook: LaterOutlook | None = None
     # Shadow-only airco load; None (default) adds no load.
     airco: AircoInputs | None = None
+    # Every airco unit; when set it takes the place of ``airco`` (one load each).
+    aircos: tuple[AircoInputs, ...] = ()
     # Shadow-only boiler input; None (default) means no boiler.
     boiler: BoilerInputs | None = None
     # Aligned with ``import_prices``: True for a quarter filled from the local
@@ -729,8 +732,7 @@ def _make_problem(
             terminal_basis = "scenario_tail"
     if terminal is None and terminal_basis != "none_unconfirmed_tariffs":
         terminal_basis = "none"
-    airco = _airco_load(snap.airco, steps, pv)
-    boiler = _boiler_load(snap.boiler, steps)
+    devices = snapshot_devices(snap, steps, pv)
     cap = snap.actuator_capability
     cap_fields: dict[str, Any] = {}
     if cap is not None:
@@ -763,7 +765,7 @@ def _make_problem(
         block_arbitrage=block_all,
         block_arbitrage_steps=block_steps,
         max_export_kw=snap.max_export_kw,
-        loads=tuple(x for x in (airco, boiler) if x is not None),
+        loads=tuple(d.load for d in devices),
         terminal=terminal,
         terminal_basis=terminal_basis,
         **cap_fields,
@@ -823,7 +825,10 @@ def _solar_gain(
 
 
 def _airco_load(
-    airco: AircoInputs | None, steps: int, pv_kwh: Sequence[float] | None = None
+    airco: AircoInputs | None,
+    steps: int,
+    pv_kwh: Sequence[float] | None = None,
+    name: str = "airco",
 ) -> AircoLoad | None:
     """One ``AircoLoad`` with heat/cool gated by the outdoor thresholds."""
     if airco is None or len(airco.t_out_c) < steps:
@@ -847,8 +852,100 @@ def _airco_load(
         heat_allowed=tuple(t < airco.heat_below_c for t in t_out),
         cool_allowed=tuple(t > airco.cool_above_c for t in t_out),
         gain_c=_solar_gain(pv_kwh, airco.solar_gain_c_per_step, steps),
+        name=name,
         **cop,
     )
+
+
+@dataclass(frozen=True)
+class JointDevice:
+    """One flexible device for the joint LP: its load module plus optional rows."""
+
+    kind: str
+    load: Any
+    phases: tuple[int, ...] | None = None
+    comfort: tuple[Any, ...] = ()
+
+
+_KIND_ORDER = {"airco": 0, "boiler": 1, "ev": 2}
+
+
+def snapshot_devices(
+    snap: BridgeSnapshot, steps: int, pv: Sequence[float] | None
+) -> list[JointDevice]:
+    """Enabled airco units (own load each, in unit order) and the boiler."""
+    units = snap.aircos or ((snap.airco,) if snap.airco is not None else ())
+    devices: list[JointDevice] = []
+    for i, unit in enumerate(units):
+        name = "airco" if i == 0 else f"airco_{i + 1}"
+        load = _airco_load(unit, steps, pv, name)
+        if load is not None:
+            devices.append(JointDevice("airco", load))
+    boiler = _boiler_load(snap.boiler, steps)
+    if boiler is not None:
+        devices.append(JointDevice("boiler", boiler))
+    return devices
+
+
+class JointProblemBuilder:
+    """Put battery, boiler, every airco unit and the EV into one ``Problem``.
+
+    Added devices join ``problem.loads`` in a fixed order (aircos in the order
+    added, then boiler, then EV) on the battery's time grid. Phase and comfort
+    rows of a device are merged into the problem. Without devices the problem
+    is returned unchanged. Pure data: no actuator wiring.
+    """
+
+    def __init__(self, problem: Problem) -> None:
+        self._problem = problem
+        self._devices: list[JointDevice] = []
+
+    def add(self, device: JointDevice) -> JointProblemBuilder:
+        self._devices.append(device)
+        return self
+
+    def add_ev(self, spec: Any) -> JointProblemBuilder:
+        """Add the EV load (``None`` adds nothing)."""
+        if spec is not None:
+            self._devices.append(JointDevice("ev", spec))
+        return self
+
+    def build(self) -> Problem:
+        problem = self._problem
+        if not self._devices:
+            return problem
+        ordered = sorted(self._devices, key=lambda d: _KIND_ORDER.get(d.kind, 99))
+        names = [x.spec.name for x in problem.loads]
+        names += [d.load.spec.name for d in ordered]
+        if len(set(names)) != len(names):
+            raise ValueError("joint loads need unique names")
+        changes: dict[str, Any] = {
+            "loads": (*problem.loads, *(d.load for d in ordered))
+        }
+        if any(d.phases is not None for d in ordered):
+            phases = dict(problem.load_phases or {})
+            phases.update(
+                {d.load.spec.name: d.phases for d in ordered if d.phases is not None}
+            )
+            changes["load_phases"] = phases
+        if any(d.comfort for d in ordered):
+            changes["comfort"] = (
+                *problem.comfort,
+                *(c for d in ordered for c in d.comfort),
+            )
+        return replace(problem, **changes)
+
+    def solve(self, *, time_limit_s: float | None = None) -> PlanResult:
+        """Solve the joint problem; the plan carries one intent per load."""
+        problem = self.build()
+        plan = solve_plan(problem, time_limit_s=time_limit_s)
+        kinds = {x.spec.name: "load" for x in problem.loads}
+        kinds.update({d.load.spec.name: d.kind for d in self._devices})
+        intents = {
+            name: DeviceIntent(name, kinds.get(name, "load"), kw)
+            for name, kw in plan.loads.items()
+        }
+        return replace(plan, intents=intents)
 
 
 def _curtail_allowed(snap: BridgeSnapshot) -> bool:
