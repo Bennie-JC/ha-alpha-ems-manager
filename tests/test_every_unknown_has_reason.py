@@ -215,11 +215,13 @@ def test_the_entity_publishes_the_default_reason_while_unknown() -> None:
     description = next(d for d in DESCRIPTIONS if d.key == "grid_power")
     entity = sensor_module.AlphaEmsSensor.__new__(sensor_module.AlphaEmsSensor)
     entity.entity_description = dataclasses.replace(
-        description, value_fn=lambda c: None
+        description, value_fn=lambda c: None, attributes_fn=None
     )
     entity.coordinator = _Empty(None)
     attrs = entity.extra_state_attributes
     assert attrs["unavailable_reason"] == "no_flows_yet"
     assert attrs["unavailable_reason_text"]
-    entity.entity_description = dataclasses.replace(description, value_fn=lambda c: 1.0)
+    entity.entity_description = dataclasses.replace(
+        description, value_fn=lambda c: 1.0, attributes_fn=None
+    )
     assert "unavailable_reason" not in entity.extra_state_attributes
