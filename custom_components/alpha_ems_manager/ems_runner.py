@@ -3109,6 +3109,8 @@ class ShadowRunner:
             "plan_execution": self.plan_execution.summary(),
             "non_steerable": self._non_steerable_block(),
             "reserve_recovery": self.recovery_status,
+            "purchase_class_counts": self._purchase_class_counts(),
+            "reserve_source": self._emergency.reserve_source,
         }
 
     def _share_plan_limits(self, problem: Any) -> None:
@@ -3127,6 +3129,10 @@ class ShadowRunner:
                 target.plan_limits = capability.plan_limits()
         except Exception:  # pragma: no cover - measurement must not affect the run
             _LOGGER.debug("plan limits for the shadow count failed", exc_info=True)
+
+    def _purchase_class_counts(self) -> dict[str, int] | None:
+        counts = getattr(self.non_steerable_source, "purchase_class_counts", None)
+        return None if counts is None else dict(counts)
 
     def _non_steerable_block(self) -> dict[str, Any] | None:
         stats = getattr(self.non_steerable_source, "non_steerable", None)
@@ -3255,6 +3261,11 @@ def mark_modelled_rows(
 def _rows_from(now: datetime, rows: Iterable[RowSpec]) -> tuple[RowSpec, ...]:
     """Drop the rows that already ended, so a reused plan keeps a stable window."""
     return tuple(r for r in rows if r.end > now)
+
+
+def _empty_purchase_counts() -> dict[str, int]:
+    """Zeroed per-class counters (diagnostics only)."""
+    return {str(c): 0 for c in PurchaseClass}
 
 
 def lp_target(
@@ -3499,6 +3510,8 @@ class LiveSelector:
         #: Grid-charge targets of the last ``select`` withheld as a tiny
         #: precautionary buy with the reserve already met.
         self.precautionary_blocked_count: int = 0
+        #: Grid-charge selections of the last ``select`` by purchase class.
+        self.purchase_class_counts: dict[str, int] = _empty_purchase_counts()
         #: Battery power (kW, charge positive) of the LP step of the last
         #: ``select``; ``None`` unless the LP was chosen. Diagnostics only.
         self.commanded_battery_kw: float | None = None
@@ -3672,6 +3685,7 @@ class LiveSelector:
         self.own_mode_active = False
         self.skipped_modelled_quarters = 0
         self.precautionary_blocked_count = 0
+        self.purchase_class_counts = _empty_purchase_counts()
         self.commanded_battery_kw = None
         try:
             mode = parse_steering(steering)
@@ -3726,6 +3740,8 @@ class LiveSelector:
                 reserve_floor_kwh,
                 _first_charge_start_soc(outcome.plan, rows, anchor, measured_soc_kwh),
             )
+            if charge_class is not None:
+                self.purchase_class_counts[str(charge_class)] += 1
             if charge_class is PurchaseClass.PRECAUTIONARY_BLOCKED:
                 self.precautionary_blocked_count += 1
             if blocked:

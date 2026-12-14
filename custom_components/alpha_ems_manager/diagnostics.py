@@ -1845,8 +1845,20 @@ async def async_get_config_entry_diagnostics(
         },
     }
     # No postcode, key, coordinates or entity ids: levels, numbers, source health.
+    battery_plan = (coordinator.data or {}).get("battery_plan")
+    plan_reserve = getattr(battery_plan, "reserve", None)
     report["emergency_reserve"] = emergency_reserve_diagnostics(
-        getattr(coordinator, "emergency_reserve", None), dt_util.utcnow()
+        getattr(coordinator, "emergency_reserve", None),
+        dt_util.utcnow(),
+        reserve_source=getattr(
+            getattr(getattr(coordinator, "ems_shadow", None), "_emergency", None),
+            "reserve_source",
+            None,
+        ),
+        protection_floor_percent=getattr(
+            plan_reserve, "configured_min_soc_percent", None
+        ),
+        write_floor_percent=getattr(plan_reserve, "write_floor_percent", None),
     )
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)

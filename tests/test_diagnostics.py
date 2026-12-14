@@ -808,7 +808,9 @@ async def test_the_privacy_scan_fails_on_an_injected_leak(
 
 
 async def test_emergency_reserve_section_reports_the_live_decision(
-    hass: HomeAssistant, setup_integration: MockConfigEntry
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Off: a bare section. With a decision on the coordinator: its figures."""
     from datetime import timedelta
@@ -863,6 +865,34 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert section["next_change_percent"] == 30.0
     assert section["sources"][0]["source"] == "calendar"
     assert section["sources"][0]["status"] == "ok"
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import diagnostics as diagnostics_module
+    from custom_components.alpha_ems_manager.battery import BatteryReserve
+
+    coordinator = setup_integration.runtime_data
+    coordinator.data = {
+        **(coordinator.data or {}),
+        "battery_plan": SimpleNamespace(
+            reserve_projection=None,
+            target_day=None,
+            reserve=BatteryReserve(
+                configured_min_soc_percent=12.0,
+                effective_min_soc_percent=12.0,
+                source="configured",
+                discharge_floor_percent=37.0,
+            ),
+        ),
+    }
+    coordinator.ems_shadow._emergency.reserve_source = "last_good"
+    # The plan section needs a full plan; only the reserve is under test here.
+    monkeypatch.setattr(diagnostics_module, "_battery_report", lambda *a, **k: {})
+    wired = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "emergency_reserve"
+    ]
+    assert wired["protection_floor_percent"] == 12.0
+    assert wired["write_floor_percent"] == 37.0
+    assert wired["reserve_source"] == "last_good"
 
 
 async def test_the_control_block_reports_the_extended_dispatch_gate(

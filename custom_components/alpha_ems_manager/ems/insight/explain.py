@@ -32,6 +32,11 @@ REASON_KEYS: tuple[str, ...] = (
     "limited_by_soc_bound",
     # Runner-produced (``LiveSelector``), never returned by ``explain_step``.
     "blocked_unconfirmed_tariffs",
+    "reserve_recovery_buy",
+    "precautionary_buy_blocked",
+    "reserve_source_fresh",
+    "reserve_source_last_good",
+    "reserve_source_fallback",
 )
 
 

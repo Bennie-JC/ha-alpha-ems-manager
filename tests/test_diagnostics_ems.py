@@ -15,7 +15,7 @@ from custom_components.alpha_ems_manager.ems.forecast.weather_fallback import (
     WeatherStatus,
 )
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
-from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
+from custom_components.alpha_ems_manager.ems_runner import LiveSelector, ShadowRunner
 
 ENTITY_ID = re.compile(r"^[a-z_]+\.[a-z0-9_]+$")
 CLOSED = {
@@ -474,6 +474,25 @@ async def test_emergency_reserve_normal_block(
         "emergency_reserve_normal"
     ]
     assert block["source"] == "override" and block["value"] == 60.0
+
+
+def test_purchase_class_counts_and_reserve_source_are_published() -> None:
+    runner = _ran_runner(1)
+    block = runner.diagnostics()
+    assert block["purchase_class_counts"] is None
+    assert block["reserve_source"] is None
+    selector = LiveSelector()
+    selector.purchase_class_counts["reserve_recovery"] = 2
+    runner.non_steerable_source = selector
+    runner._emergency.reserve_source = "fallback"
+    block = runner.diagnostics()
+    assert block["purchase_class_counts"] == {
+        "financial": 0,
+        "reserve_recovery": 2,
+        "precautionary_blocked": 0,
+    }
+    assert block["reserve_source"] == "fallback"
+    assert not list(_strings(block["purchase_class_counts"]))
 
 
 def test_reserve_recovery_block_is_none_before_a_run_and_numbers_after() -> None:
