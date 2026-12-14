@@ -20,11 +20,19 @@ from ..economic_snapshot import execution_revision
 from ..ems.emergency_reserve.runtime import emergency_enabled
 from ..ems.planner.restart_marker import (
     build_marker,
+    build_plan_snapshot,
     marker_valid,
     options_hash,
+    plan_snapshot_valid,
 )
 from ..ems_restart_marker_store import RestartMarkerStore
-from ..ems_runner import SOURCE_LP, apply_strategy, lp_suspended_now
+from ..ems_runner import (
+    LP_STALE_MINUTES,
+    SOURCE_LP,
+    apply_strategy,
+    lp_suspended_now,
+    plan_snapshot_columns,
+)
 from .registry_notice import resolve_supplier
 
 _LOGGER = logging.getLogger(__name__)
@@ -52,6 +60,7 @@ async def _arm_restart(coord: Any, now: datetime) -> None:
         return
     coord._restart_armed = True
     valid = False
+    restored: tuple[Any, tuple[Any, Any, Any]] | None = None
     try:
         from homeassistant.loader import async_get_integration
 
@@ -64,12 +73,43 @@ async def _arm_restart(coord: Any, now: datetime) -> None:
         valid = marker_valid(
             raw, now, release, opts, profile, timedelta(minutes=PLAN_CYCLE_MINUTES)
         )
+        if valid and plan_snapshot_valid(
+            raw, now, release, opts, profile, timedelta(minutes=LP_STALE_MINUTES)
+        ):
+            restored = (raw, (release, opts, profile))
+            coord._restart_plan_snapshot = dict(raw)
     except Exception:
         _LOGGER.debug("restart marker check failed; cold start", exc_info=True)
     try:
         live.arm_restart(valid)
     except Exception:
         _LOGGER.debug("arming the restart gate failed", exc_info=True)
+    if restored is not None:
+        try:
+            live.restore_plan(*restored)
+        except Exception:
+            _LOGGER.debug("restoring the stored plan failed", exc_info=True)
+
+
+def _plan_snapshot(
+    coord: Any, now: datetime, release: str, opts: str, profile: int | None
+) -> dict[str, Any] | None:
+    """A snapshot of the last fresh solve, once per solve quarter; else None."""
+    solve = coord.ems_live.fresh_solve()
+    if solve is None or solve[0].plan is None:
+        return None
+    outcome, solved_at = solve
+    quarter = solved_at.replace(
+        minute=solved_at.minute // 15 * 15, second=0, microsecond=0
+    )
+    if getattr(coord, "_restart_plan_saved_quarter", None) == quarter:
+        return None
+    steps = outcome.plan.steps
+    battery, grid = plan_snapshot_columns(outcome.plan, len(steps))
+    coord._restart_plan_saved_quarter = quarter
+    return build_plan_snapshot(
+        now, release, opts, profile, quarter, solved_at, battery, grid
+    )
 
 
 async def _save_marker(coord: Any, now: datetime) -> None:
@@ -83,7 +123,16 @@ async def _save_marker(coord: Any, now: datetime) -> None:
         return
     try:
         release, opts, profile = _marker_keys(coord)
-        await store.async_save_marker(build_marker(now, release, opts, profile))
+        marker = build_marker(now, release, opts, profile)
+        snapshot = _plan_snapshot(coord, now, release, opts, profile)
+        if snapshot is not None:
+            coord._restart_plan_snapshot = snapshot
+        kept = getattr(coord, "_restart_plan_snapshot", None)
+        if kept:
+            # One store, one document: the marker refresh keeps the plan.
+            await store.async_save_plan({**kept, **marker})
+        else:
+            await store.async_save_marker(marker)
         coord._restart_marker_saved_at = now
     except Exception:
         _LOGGER.debug("restart marker not written", exc_info=True)
@@ -149,6 +198,12 @@ async def live_targets(
             coord._sync_fallback_issues(steering)
             return targets
         await _arm_restart(coord, now)
+        try:
+            outcome = coord.ems_live.restored_outcome(
+                outcome, now, getattr(coord.ems_shadow, "measured_soc_kwh", None)
+            )
+        except Exception:
+            _LOGGER.debug("restored plan not offered", exc_info=True)
         previous = dict(coord._execution_revisions)
         previous.update({i.get("plan_id"): i for i in published_before})
         floor = _write_floor_kwh(coord)
