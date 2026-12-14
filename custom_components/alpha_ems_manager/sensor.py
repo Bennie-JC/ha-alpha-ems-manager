@@ -1576,6 +1576,9 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 #: Columns of ``AlphaEmsCoordinator.priced_quarters``.
 _IMPORT_COL = 2
+PRICE_SOURCE_PUBLISHED = "published"
+PRICE_SOURCE_MIXED = "mixed"
+PRICE_SOURCE_LOCAL_FORECAST = "local_forecast"
 _EXPORT_COL = 3
 
 
@@ -1603,17 +1606,37 @@ def _price_value(coordinator: AlphaEmsCoordinator, column: int) -> float | None:
     return _round_price(rows[0][column])
 
 
+def _price_source_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Return ``price_source`` and ``forecast_quarters`` of the planning horizon.
+
+    Read from the bridge snapshot's fill record: quarters beyond the supplier's
+    published prices are local forecast. Scalars only (#1422).
+    """
+    fill = getattr(getattr(coordinator, "ems_shadow", None), "price_fill", None)
+    total = int(fill.get("total_quarters") or 0) if isinstance(fill, dict) else 0
+    filled = int(fill.get("filled_quarters") or 0) if total else 0
+    if total == 0 or filled >= total:
+        source = PRICE_SOURCE_LOCAL_FORECAST
+    elif filled == 0:
+        source = PRICE_SOURCE_PUBLISHED
+    else:
+        source = PRICE_SOURCE_MIXED
+    return {"price_source": source, "forecast_quarters": filled}
+
+
 def _price_attributes(coordinator: AlphaEmsCoordinator, column: int) -> dict[str, Any]:
     """Return ``known_until`` and ``prices`` for the current and future quarters."""
+    source = _price_source_attributes(coordinator)
     rows = _price_rows(coordinator)
     known = [r[0] for r in rows if r[column] is not None]
     if not known:
-        return {"known_until": None, "prices": None}
+        return {"known_until": None, "prices": None, **source}
     first = rows[0][0]
     by_start = {r[0]: r[column] for r in rows}
     count = int((known[-1] - first) / _PRICE_STEP) + 1
     until = (known[-1] + _PRICE_STEP).isoformat()
     return {
+        **source,
         "known_until": until,
         "prices": {
             "start": first.isoformat(),

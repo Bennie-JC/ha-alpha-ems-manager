@@ -57,6 +57,10 @@ TITLES: dict[str, dict[str, str]] = {
         "card_expected_demand": "Verwachte vraag",
         "card_prices_start_advice": "Prijzen en startadvies",
         "card_prices": "Prijzen",
+        "card_price_source_note": (
+            "**Let op:** een deel van de prijzen is een lokale prognose en "
+            "geen bevestigde handelsprijs."
+        ),
         "card_net_return_today": "Nettorendement vandaag",
         "card_net_return_month": "Nettorendement deze maand",
         "card_battery_return_wear": "Batterijrendement en slijtage",
@@ -106,6 +110,10 @@ TITLES: dict[str, dict[str, str]] = {
         "card_expected_demand": "Expected demand",
         "card_prices_start_advice": "Prices and start advice",
         "card_prices": "Prices",
+        "card_price_source_note": (
+            "**Note:** some of the prices are a local forecast, not a "
+            "confirmed trading price."
+        ),
         "card_net_return_today": "Net return today",
         "card_net_return_month": "Net return this month",
         "card_battery_return_wear": "Battery return and wear",
