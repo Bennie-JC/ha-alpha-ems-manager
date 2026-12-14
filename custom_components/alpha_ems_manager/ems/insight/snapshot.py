@@ -15,6 +15,7 @@ from typing import Literal
 from ..optimizer.result import PlanResult
 from .accounting import NetReturn
 from .explain import Action, Explanation, _action, explain_step
+from .recovery_label import RecoveryContext, classify_recovery
 from .start_advice import StartAdvice
 
 Strategy = Literal["lp", "dp", "native", "off"]
@@ -77,8 +78,12 @@ def build_snapshot(
     net_month_reset: datetime | None = None,
     terminal_slope_eur_kwh: float | None = None,
     terminal_basis: str | None = None,
+    recovery: RecoveryContext | None = None,
 ) -> InsightSnapshot:
     """Build the snapshot; step 0 of ``result`` is the current quarter.
+
+    With ``recovery`` a step-0 grid charge inside the reserve-recovery budget
+    is labelled ``reserve_recovery_buy``; later steps are not shown here.
 
     ``plan_net_cost_eur`` is import + export + wear (real cash flows plus
     wear; export is negative revenue). Margin and spill penalty are virtual
@@ -121,6 +126,20 @@ def build_snapshot(
             export_price=export_price_now,
         )
         action = reason.action
+        if recovery is not None:
+            label = classify_recovery(result, recovery)[0]
+            if label is not None:
+                reason = Explanation(
+                    Action.CHARGE,
+                    "reserve_recovery_buy",
+                    (
+                        ("shortfall_kwh", recovery.shortfall_kwh),
+                        ("budget_kwh", label.remaining_kwh),
+                        ("floor_kwh", recovery.floor_kwh),
+                    ),
+                    reason.binding,
+                )
+                action = reason.action
     b = result.breakdown
     return InsightSnapshot(
         plan_horizon_end=horizon_end,

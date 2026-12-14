@@ -104,3 +104,22 @@ def test_runner_publishes_the_status_through_diagnostics():
     asyncio.run(runner.async_run(coord, RUNNER_NOW, _view_at(MIN_KWH + 3.0)))
     block = runner.diagnostics()["reserve_recovery"]
     assert block["active"] is False and block["budget_kwh"] == 0.0
+
+
+async def test_runner_context_from_the_problem():
+    from custom_components.alpha_ems_manager.ems_runner import _recovery_context
+
+    problem, status = await _status()
+    ctx = _recovery_context(problem)
+    assert ctx is not None
+    assert ctx.floor_kwh == pytest.approx(status["floor_kwh"])
+    assert ctx.shortfall_kwh == pytest.approx(1.0)
+    assert ctx.soc_start_kwh == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("kw", [{"grid": False}, {"path": False}, {"soc": 2.0}])
+async def test_runner_context_is_none_without_shortfall(kw):
+    from custom_components.alpha_ems_manager.ems_runner import _recovery_context
+
+    problem, _ = await _status(**kw)
+    assert _recovery_context(problem) is None
