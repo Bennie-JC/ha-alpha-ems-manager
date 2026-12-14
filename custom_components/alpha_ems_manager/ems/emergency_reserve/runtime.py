@@ -372,6 +372,22 @@ def _next_change(
     return None, None
 
 
+def forecast_temperatures_c(weather: Any, now: datetime) -> list[float]:
+    """Return the forecast outdoor temperatures of the next 24 h.
+
+    Uses the primary weather fetch the coordinator already holds, else the
+    secondary one; an empty list when neither has points in the window.
+    """
+    end = now + timedelta(hours=24)
+    for slot in ("primary", "secondary"):
+        fetch = getattr(weather, slot, None)
+        points = getattr(fetch, "points", None) or ()
+        temps = [p.temperature_c for p in points if now <= p.time < end]
+        if temps:
+            return temps
+    return []
+
+
 class EmergencyReserveRuntime:
     """Per-runner state of the emergency reserve: sources, last decision."""
 
@@ -545,7 +561,10 @@ class EmergencyReserveRuntime:
         reports = await self._sources_for(coordinator.hass, options).async_refresh(now)
         previous = getattr(coordinator, "emergency_reserve", None)
         assessment = assess_risk(
-            now, reports, None, None if previous is None else previous.risk
+            now,
+            reports,
+            forecast_temperatures_c(getattr(coordinator, "weather", None), now),
+            None if previous is None else previous.risk,
         )
         starts = _step_starts(now, problem.steps)
         eta = battery.bands[0].eta_discharge
