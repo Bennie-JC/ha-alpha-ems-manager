@@ -26,6 +26,7 @@ from .data_provider.reasons import (
     REASON_NO_INVESTMENT,
     REASON_NO_LEARNED_EFFICIENCY,
     REASON_NO_LEDGER_YET,
+    REASON_NO_PERIOD_APPLIED,
     REASON_NO_PLAN_YET,
     REASON_NO_PRICE_DATA,
     REASON_NO_PV,
@@ -225,6 +226,9 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     ),
     REASON_PLAN_NOT_AVAILABLE: "There is no current plan to take this value from.",
     REASON_NOT_PLANNED: "Nothing is planned for this period.",
+    REASON_NO_PERIOD_APPLIED: (
+        "No supplier period has been applied yet, so there is no update time to show."
+    ),
     REASON_PATTERN_UNRELIABLE: (
         "The charging history is too short or too irregular to expect a value."
     ),
@@ -352,6 +356,31 @@ def _start_advice_reason(coordinator: Any) -> str:
     return REASON_NO_DEFERRABLE_DEVICE
 
 
+#: Sensor keys of the plan sensors that read ``not_configured`` or ``not_planned``.
+EV_PLAN_KEYS = frozenset(
+    {"ev_charge_plan", "ev_expected_soc_at_departure", "expected_ev_need"}
+)
+BOILER_PLAN_KEY = "expected_boiler"
+FALLBACK_REASON_KEY = "ng_fallback_reason"
+TARIFFS_UPDATED_KEY = "ng_tariffs_updated"
+
+
+def _plan_sensor_reason(coordinator: Any, key: str) -> str:
+    """``not_configured`` without the device, else ``not_planned``."""
+    from .const import CONF_BOILER_PLANNING_ENABLED, CONF_EV_CHARGER_ENTITY
+    from .ems_bridge import entry_options
+
+    options = entry_options(coordinator)
+    if key == BOILER_PLAN_KEY:
+        present = options.get(CONF_BOILER_PLANNING_ENABLED, False) is True
+    else:
+        present = bool(
+            getattr(coordinator, "ev_configured", False)
+            or options.get(CONF_EV_CHARGER_ENTITY)
+        )
+    return REASON_NOT_PLANNED if present else REASON_NOT_CONFIGURED
+
+
 def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
     """Explain why sensor ``key`` is unknown; None for an unexplained key.
 
@@ -381,6 +410,14 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
         return reason_payload(REASON_PATTERN_UNRELIABLE)
     if key == START_ADVICE_KEY:
         return reason_payload(_start_advice_reason(coordinator))
+    if key == TARIFFS_UPDATED_KEY:
+        return reason_payload(REASON_NO_PERIOD_APPLIED)
+    if key == FALLBACK_REASON_KEY:
+        if getattr(coordinator, "insight", None) is None:
+            return reason_payload(REASON_NO_PLAN_YET)
+        return reason_payload(REASON_PLAN_NOT_AVAILABLE)
+    if key in EV_PLAN_KEYS or key == BOILER_PLAN_KEY:
+        return reason_payload(_plan_sensor_reason(coordinator, key))
     if key not in PRICE_KEYS:
         return None
     return reason_payload(price_unavailable_reason(coordinator) or REASON_NO_PRICE_DATA)

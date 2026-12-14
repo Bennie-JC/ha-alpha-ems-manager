@@ -115,7 +115,7 @@ def test_values_units_and_classes() -> None:
         "ng_plan_net_cost": -1.5,
         "ng_solve_time": 120.0,
         "ng_active_strategy": "lp",
-        "ng_fallback_reason": None,
+        "ng_fallback_reason": "none",
         "ng_net_return_today": 2.75,
         "ng_net_return_month": 10.0,
     }

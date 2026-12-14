@@ -375,6 +375,23 @@ def _ng_enum(
     return value
 
 
+def _ng_fallback_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
+    """The fallback reason; ``none`` while the LP plan is in use and nothing applies."""
+    raw = _ng_enum("fallback_reason", NG_FALLBACK_REASON_OPTIONS)(coordinator)
+    if raw is not None:
+        return raw
+    if _ng_field("active_strategy")(coordinator) == "lp":
+        return "none"
+    return None
+
+
+def _ng_fallback_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """The reason code and text while the state is unknown."""
+    return _with_value_reason(
+        coordinator, SENSOR_NG_FALLBACK_REASON, {}, _ng_fallback_reason_value
+    )
+
+
 def _system_status(coordinator: AlphaEmsCoordinator) -> str | None:
     """Worst health result; ``None`` until the first run."""
     summary = summarize(getattr(coordinator, "health_results", None))
@@ -607,7 +624,9 @@ def _ng_tariffs_updated_attributes(coordinator: AlphaEmsCoordinator) -> dict[str
     """Effective period and ids of the last applied period; never an amount."""
     record = last_applied(coordinator.hass, coordinator.entry.entry_id)
     if record is None:
-        return {}
+        return _with_value_reason(
+            coordinator, SENSOR_NG_TARIFFS_UPDATED, {}, lambda c: None
+        )
     return {
         "effective_from": record.get("valid_from"),
         "effective_to": record.get("valid_to"),
@@ -1504,18 +1523,33 @@ def _ev_charge_plan_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
     """Return the next block and the plan total in kWh (grid side)."""
     view = _ev_view(coordinator)
     if view is None:
-        return {}
-    return {
+        return _with_value_reason(
+            coordinator, SENSOR_EV_CHARGE_PLAN, {}, _ev_charge_plan_value
+        )
+    attrs: dict[str, Any] = {
         "next_start": None if view.next_start is None else view.next_start.isoformat(),
         "next_kwh": view.next_kwh,
         "planned_total_kwh": view.total_kwh,
     }
+    return _with_value_reason(
+        coordinator, SENSOR_EV_CHARGE_PLAN, attrs, _ev_charge_plan_value
+    )
 
 
 def _ev_expected_soc_value(coordinator: AlphaEmsCoordinator) -> float | None:
     """Return the expected EV SoC at departure in percent; unknown, never 0."""
     view = _ev_view(coordinator)
     return None if view is None else view.expected_soc_percent
+
+
+def _ev_expected_soc_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """The reason code and text while the expected SoC is unknown."""
+    return _with_value_reason(
+        coordinator,
+        SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE,
+        {},
+        _ev_expected_soc_value,
+    )
 
 
 def _ev_decision_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -2701,6 +2735,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         icon="mdi:battery-charging-high",
         native_unit_of_measurement=PERCENTAGE,
         value_fn=_ev_expected_soc_value,
+        attributes_fn=_ev_expected_soc_attributes,
         unrecorded=True,
     ),
     AlphaEmsSensorDescription(
@@ -2923,7 +2958,8 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         device_class=SensorDeviceClass.ENUM,
         translation_key=SENSOR_NG_FALLBACK_REASON,
         options=list(NG_FALLBACK_REASON_OPTIONS),
-        value_fn=_ng_enum("fallback_reason", NG_FALLBACK_REASON_OPTIONS),
+        value_fn=_ng_fallback_reason_value,
+        attributes_fn=_ng_fallback_reason_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_SYSTEM_STATUS,
@@ -3124,6 +3160,24 @@ def _expectation_field(
     return value
 
 
+_COMPONENT_REASON_KEYS = {"boiler": SENSOR_EXPECTED_BOILER, "ev": SENSOR_EXPECTED_EV}
+
+
+def _component_reason(
+    coordinator: AlphaEmsCoordinator,
+    field: str,
+    component: str | None,
+    attrs: dict[str, Any],
+) -> dict[str, Any]:
+    """Add the reason of the boiler and EV need sensors while they are unknown."""
+    key = _COMPONENT_REASON_KEYS.get(component or "")
+    if key is None:
+        return attrs
+    return _with_value_reason(
+        coordinator, key, attrs, _expectation_field(field, component)
+    )
+
+
 def _expectation_attributes(
     field: str, component: str | None = None
 ) -> Callable[[AlphaEmsCoordinator], dict[str, Any]]:
@@ -3132,15 +3186,20 @@ def _expectation_attributes(
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         tomorrow = _expectation_day_or_forecast(coordinator, 1)
         if tomorrow is None:
-            return {}
+            return _component_reason(coordinator, field, component, {})
         if component is None:
             raw = getattr(tomorrow, field)
         else:
             raw = tomorrow.components_kwh.get(component)
-        return {
-            "covers": "plan_remaining_today",
-            "tomorrow_kwh": None if raw is None else _round(raw),
-        }
+        return _component_reason(
+            coordinator,
+            field,
+            component,
+            {
+                "covers": "plan_remaining_today",
+                "tomorrow_kwh": None if raw is None else _round(raw),
+            },
+        )
 
     return attributes
 

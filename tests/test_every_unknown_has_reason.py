@@ -40,14 +40,10 @@ PENDING_REASON_KEYS: frozenset[str] = frozenset(
         "economic_action",
         "economic_value",
         "emergency_next_change",
-        "ev_charge_plan",
-        "ev_expected_soc_at_departure",
         "expected_base_load",
         "expected_base_load_today",
         "expected_base_load_tomorrow",
-        "expected_boiler",
         "expected_energy_cost",
-        "expected_ev_need",
         "expected_heating_cooling",
         "expected_house_load_today",
         "expected_house_load_tomorrow",
@@ -68,12 +64,10 @@ PENDING_REASON_KEYS: frozenset[str] = frozenset(
         "ng_active_strategy",
         "ng_decision_explanation",
         "ng_decision_reason",
-        "ng_fallback_reason",
         "ng_next_action",
         "ng_plan_horizon",
         "ng_plan_net_cost",
         "ng_solve_time",
-        "ng_tariffs_updated",
         "outage_autonomy",
         "outage_mode",
         "outage_savings",
@@ -191,3 +185,76 @@ def test_unreliable_ev_pattern_is_unknown_and_a_computed_zero_stays_zero(
     )
     assert description.value_fn(coordinator) == 0.0
     assert description.attributes_fn(coordinator)["unavailable_reason"] is None
+
+
+def _reason(key, coordinator) -> str | None:
+    payload = unavailable_reason(coordinator, key)
+    return None if payload is None else payload["code"]
+
+
+def test_fallback_reason_is_none_state_for_lp_and_reasoned_otherwise() -> None:
+    from custom_components.alpha_ems_manager.const import NG_FALLBACK_REASON_OPTIONS
+
+    description = next(d for d in DESCRIPTIONS if d.key == "ng_fallback_reason")
+    assert NG_FALLBACK_REASON_OPTIONS[-1] == "none"
+    coordinator = _Empty(None)
+    assert description.value_fn(coordinator) is None
+    assert description.attributes_fn(coordinator)["unavailable_reason"] == "no_plan_yet"
+    coordinator.insight = SimpleNamespace(active_strategy="lp", fallback_reason=None)
+    assert description.value_fn(coordinator) == "none"
+    coordinator.insight = SimpleNamespace(active_strategy="dp", fallback_reason=None)
+    assert description.value_fn(coordinator) is None
+    attrs = description.attributes_fn(coordinator)
+    assert attrs["unavailable_reason"] == "plan_not_available"
+    coordinator.insight = SimpleNamespace(
+        active_strategy="native", fallback_reason="solver_failed"
+    )
+    assert description.value_fn(coordinator) == "solver_failed"
+    assert description.attributes_fn(coordinator)["unavailable_reason"] is None
+
+
+def test_tariffs_updated_without_an_applied_period_has_its_own_reason(
+    monkeypatch,
+) -> None:
+    description = next(d for d in DESCRIPTIONS if d.key == "ng_tariffs_updated")
+    coordinator = _Empty(None)
+    coordinator.hass = None
+    monkeypatch.setattr(sensor_module, "last_applied", lambda hass, entry_id: None)
+    assert description.value_fn(coordinator) is None
+    attrs = description.attributes_fn(coordinator)
+    assert attrs["unavailable_reason"] == "no_period_applied"
+    assert "no_period_applied" in UNAVAILABLE_REASONS
+    monkeypatch.setattr(
+        sensor_module,
+        "last_applied",
+        lambda hass, entry_id: {"applied_at": "2026-01-01T00:00:00+00:00"},
+    )
+    assert description.value_fn(coordinator) is not None
+    assert description.attributes_fn(coordinator).get("unavailable_reason") is None
+
+
+@pytest.mark.parametrize(
+    ("key", "options", "expected"),
+    [
+        ("ev_charge_plan", {}, "not_configured"),
+        ("ev_charge_plan", {"ev_charger_entity": "switch.ev"}, "not_planned"),
+        ("ev_expected_soc_at_departure", {}, "not_configured"),
+        ("ev_expected_soc_at_departure", {"ev_charger_entity": "x.y"}, "not_planned"),
+        ("expected_ev_need", {}, "not_configured"),
+        ("expected_ev_need", {"ev_charger_entity": "x.y"}, "not_planned"),
+        ("expected_boiler", {}, "not_configured"),
+        ("expected_boiler", {"boiler_planning_enabled": True}, "not_planned"),
+    ],
+)
+def test_plan_sensors_say_not_configured_or_not_planned(
+    key, options, expected, monkeypatch
+):
+    monkeypatch.setattr(
+        sensor_module, "_expectation_day_or_forecast", lambda c, o: None
+    )
+    description = next(d for d in DESCRIPTIONS if d.key == key)
+    coordinator = _Empty(None)
+    coordinator.entry.options = options
+    assert description.value_fn(coordinator) is None
+    assert _reason(key, coordinator) == expected
+    assert description.attributes_fn(coordinator)["unavailable_reason"] == expected
