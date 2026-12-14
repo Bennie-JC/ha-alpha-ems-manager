@@ -18,6 +18,8 @@ from scripts.restart_cycle import harness
 from scripts.restart_cycle.result import RestartResult
 
 SCENARIO = "passthrough"
+#: Seed variant of ``scripts.dashboard_e2e.seed`` (confirmed tariffs, no write target).
+SEED_SCENARIO = "confirmed"
 
 
 def integration_version() -> str:
@@ -44,7 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def scenario_passthrough(result: RestartResult, args: argparse.Namespace) -> None:
     """Boot, restart, and require the entry to be loaded both times."""
-    session = harness.prepare(args.workdir, args.ha_version, args.python, SCENARIO)
+    session = harness.prepare(args.workdir, args.ha_version, args.python, SEED_SCENARIO)
     try:
         session.start()
         state = session.wait_settled(args.timeout)

@@ -75,3 +75,27 @@ def test_help_documents_options(capsys):
     assert stop.value.code == 0
     text = capsys.readouterr().out
     assert "--out" in text and "--ha-version" in text
+
+
+def test_harness_seed_scenario_is_accepted_by_the_seed_module():
+    from scripts.dashboard_e2e import seed
+
+    assert seed.entry_options(run.SEED_SCENARIO)
+    assert seed.e2e_environment(run.SEED_SCENARIO) == {}
+    with pytest.raises(ValueError, match="unknown scenario"):
+        seed.entry_options(run.SCENARIO)  # the result name is not a seed variant
+
+
+def test_prepare_seeds_with_the_seed_scenario(tmp_path, monkeypatch):
+    from scripts.dashboard_e2e import boot, seed
+    from scripts.restart_cycle import harness
+
+    seen = {}
+    monkeypatch.setattr(boot, "free_port", lambda: 1)
+    monkeypatch.setattr(boot, "ensure_venv", lambda *a: tmp_path / "python")
+    monkeypatch.setattr(
+        seed, "seed_config_dir", lambda cfg, port, scenario: seen.update(s=scenario)
+    )
+    args = run.build_parser().parse_args(["--out", "x", "--workdir", str(tmp_path)])
+    harness.prepare(args.workdir, "1", "python3", run.SEED_SCENARIO)
+    assert seen["s"] == "confirmed"
