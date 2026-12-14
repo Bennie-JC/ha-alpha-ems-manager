@@ -15,6 +15,8 @@ from datetime import datetime, timedelta
 from itertools import pairwise
 
 STANDBY_W_RANGE = (0.0, 150.0)
+#: Accepted learned round trip (open interval). A raw solution at or beyond 97 %
+#: is implausible, not a measurement: confidence drops to 0 and it is rejected.
 ROUND_TRIP_RANGE = (0.75, 0.97)
 CAPACITY_FRAC_RANGE = (0.7, 1.05)
 # One-way (charge or discharge) AC<->stored efficiency bounds.

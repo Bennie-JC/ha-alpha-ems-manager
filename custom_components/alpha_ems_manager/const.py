@@ -2440,7 +2440,7 @@ ECONOMIC_REASON_CHEAP_WINDOW: Final = "cheap_window"
 ECONOMIC_REASON_EXPENSIVE_WINDOW: Final = "expensive_window"
 ECONOMIC_REASON_MAKE_HEADROOM: Final = "make_headroom"
 ECONOMIC_REASON_NEGATIVE_EXPORT: Final = "negative_export"
-ECONOMIC_REASON_RESERVE_RECOVERY: Final = "reserve_recovery"
+ECONOMIC_REASON_RESERVE_RECOVERY: Final = "reserve_recovery_buy"
 ECONOMIC_REASON_NO_ACTION: Final = "no_profitable_action"
 
 
@@ -2448,10 +2448,25 @@ class PurchaseClass(StrEnum):
     """Why a grid-charge target buys; decided without any price input."""
 
     FINANCIAL = "financial"
-    #: Buying back up to the reserve floor (reported as ``reserve_recovery``).
+    #: Buying back up to the reserve floor (reported as ``reserve_recovery_buy``).
     RESERVE_RECOVERY = ECONOMIC_REASON_RESERVE_RECOVERY
     #: A tiny buy with the reserve already met: never published.
-    PRECAUTIONARY_BLOCKED = "precautionary_blocked"
+    PRECAUTIONARY_BLOCKED = "precautionary_buy_blocked"
+
+
+#: Every reason a grid-charge target may carry: one vocabulary.
+RESERVE_REASONS: Final = tuple(str(c) for c in PurchaseClass)
+
+#: Old reason names (stored history, older diagnostics) to the canonical name.
+RESERVE_REASON_ALIASES: Final = {
+    "reserve_recovery": ECONOMIC_REASON_RESERVE_RECOVERY,
+    "precautionary_blocked": str(PurchaseClass.PRECAUTIONARY_BLOCKED),
+}
+
+
+def canonical_reserve_reason(reason: str) -> str:
+    """Return the canonical name of a stored or published reserve reason."""
+    return RESERVE_REASON_ALIASES.get(reason, reason)
 
 
 #: Why nothing could be planned.
@@ -2467,9 +2482,6 @@ ECONOMIC_UNAVAILABLE_HORIZON_EMPTY: Final = "economic_horizon_empty"
 #: four intervals long, and a wrong reason is worse than an unused one.
 ECONOMIC_UNAVAILABLE_TERMINAL_UNREACHABLE: Final = "economic_terminal_unreachable"
 
-#: The DP economic plan was removed; the section only reports this fixed reason.
-ECONOMIC_UNAVAILABLE_DP_REMOVED: Final = "dp_removed"
-
 ECONOMIC_UNAVAILABLE_REASONS: Final = (
     ECONOMIC_UNAVAILABLE_LIMITS,
     ECONOMIC_UNAVAILABLE_NO_SOC,
@@ -2477,7 +2489,6 @@ ECONOMIC_UNAVAILABLE_REASONS: Final = (
     ECONOMIC_UNAVAILABLE_NO_RESERVE,
     ECONOMIC_UNAVAILABLE_HORIZON_EMPTY,
     ECONOMIC_UNAVAILABLE_TERMINAL_UNREACHABLE,
-    ECONOMIC_UNAVAILABLE_DP_REMOVED,
 )
 
 #: Why the action the optimiser wants cannot be carried out.
@@ -2898,7 +2909,8 @@ SENSOR_NG_ACTIVE_STRATEGY: Final = "ng_active_strategy"
 SENSOR_NG_FALLBACK_REASON: Final = "ng_fallback_reason"
 #: Worst result of the installation health checks (ok / warning / problem).
 SENSOR_SYSTEM_STATUS: Final = "system_status"
-#: Learned round-trip efficiency in percent, beside the configured value.
+#: Effective round-trip efficiency in percent (the value the LP uses), with its
+#: source; a learned value rejected at the 75-97 % bound is an attribute.
 SENSOR_BATTERY_EFFICIENCY: Final = "battery_efficiency"
 SYSTEM_STATUS_OPTIONS: Final = ("ok", "warning", "problem")
 SENSOR_NG_NET_RETURN_TODAY: Final = "ng_net_return_today"

@@ -863,15 +863,6 @@ def _off(series: ForecastSeries, start: datetime) -> int:
     return max(0, (start - s) // STEP) if start >= s else 10**9
 
 
-def coordinator_discharge_cutoff_percent(coordinator: Any) -> float | None:
-    """The inverter's discharge cutoff read through the coordinator's hass.
-
-    Read only. It lives here so the runner, which must import nothing from the
-    write adapter, can feed the physical floor.
-    """
-    return read_discharge_cutoff_percent(getattr(coordinator, "hass", None))
-
-
 def entry_options(coordinator: Any) -> dict[str, Any]:
     """The entry's data and options merged (options win); unusable reads as empty."""
     entry = getattr(coordinator, "entry", None)

@@ -138,7 +138,7 @@ def test_blocked_with_a_real_shortfall_publishes_only_the_recovery_target():
     selector, out = _recover(floor=5.0)
     assert len(out) == 1
     target = out[0]
-    assert target["purchase_class"] == "reserve_recovery"
+    assert target["purchase_class"] == "reserve_recovery_buy"
     assert target["battery_target_kwh"] <= 0.5 + 1e-9
     assert selector.blocked_reason == REASON
     assert selector.blocked_missing == UNCONFIRMED.reasons
@@ -163,7 +163,7 @@ def test_blocked_at_or_above_the_floor_publishes_nothing(floor):
 
 def test_blocked_with_no_assessment_still_allows_recovery_only():
     selector, out = _recover(floor=5.0, tariffs=None)
-    assert len(out) == 1 and out[0]["purchase_class"] == "reserve_recovery"
+    assert len(out) == 1 and out[0]["purchase_class"] == "reserve_recovery_buy"
     assert selector.blocked_reason == REASON and selector.blocked_missing == ()
 
 

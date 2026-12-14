@@ -237,6 +237,25 @@ def _clear_fqp_notice(hass: HomeAssistant) -> None:
         ir.async_delete_issue(hass, DOMAIN, ISSUE_FQP_NO_LONGER_NEEDED)
 
 
+def _remove_sensor_registry_entries(
+    hass: HomeAssistant, entry: AlphaEmsConfigEntry, keys: tuple[str, ...]
+) -> None:
+    """Remove the sensor registry entries of ``keys`` for this config entry only.
+
+    Registry unique ids are ``<entry_id>_<key>``, so an entry matches by that
+    suffix, within the sensor platform of this integration.
+    """
+    if not keys:
+        return
+    registry = er.async_get(hass)
+    for registered in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if registered.domain != "sensor" or registered.platform != DOMAIN:
+            continue
+        unique_id = registered.unique_id
+        if any(unique_id.endswith(f"_{key}") for key in keys):
+            registry.async_remove(registered.entity_id)
+
+
 def _migrate_2_4_to_2_5(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
     """Remove the three registry entries of the retired DP-tied sensors.
 
@@ -245,14 +264,11 @@ def _migrate_2_4_to_2_5(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     that suffix, and only within this config entry and the sensor platform. Nothing
     else is removed: ``economic_value`` and ``battery_planned_power`` live on.
     """
-    retired = ("battery_recommendation", "current_campaign", "last_campaign_result")
-    registry = er.async_get(hass)
-    for registered in er.async_entries_for_config_entry(registry, entry.entry_id):
-        if registered.domain != "sensor" or registered.platform != DOMAIN:
-            continue
-        unique_id = registered.unique_id
-        if any(unique_id.endswith(f"_{key}") for key in retired):
-            registry.async_remove(registered.entity_id)
+    _remove_sensor_registry_entries(
+        hass,
+        entry,
+        ("battery_recommendation", "current_campaign", "last_campaign_result"),
+    )
     hass.config_entries.async_update_entry(entry, minor_version=5)
 
 
@@ -381,15 +397,51 @@ def _migrate_2_7_to_2_8(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     hass.config_entries.async_update_entry(entry, options=options, minor_version=8)
 
 
-def _migrate_2_8_to_2_9(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
-    """Add an empty ``value_origin`` mapping (provenance of saved values).
+#: Sensor keys removed from the registry by the 2.8 -> 2.9 step (plain strings:
+#: the constants of removed features are gone). Filled by the issues that retire
+#: a sensor.
+_RETIRED_SENSOR_KEYS_2_9: tuple[str, ...] = ()
+#: Option keys dropped by the 2.8 -> 2.9 step and recorded in
+#: ``migration_backup["dropped"]`` (no notice; not the ``_RETIRED_OPTION_KEYS``
+#: mechanism of 2.6 -> 2.7).
+_RETIRED_OPTION_KEYS_2_9: tuple[str, ...] = ()
 
-    Add-only: nothing is removed, renamed or overwritten; an existing
-    ``value_origin`` is kept as it is.
+
+def _migrate_2_8_to_2_9(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Add an empty ``value_origin`` and apply the retirement tables.
+
+    ``value_origin`` is add-only; an existing one is kept. Option keys in
+    ``_RETIRED_OPTION_KEYS_2_9`` are dropped and recorded once in the
+    ``migration_backup`` marker (an existing marker is never rewritten except for
+    appending keys not yet recorded). Registry entries of
+    ``_RETIRED_SENSOR_KEYS_2_9`` are removed after the update.
     """
     options = dict(entry.options)
     options.setdefault("value_origin", {})
+    present = [key for key in _RETIRED_OPTION_KEYS_2_9 if key in options]
+    if present:
+        dropped = [
+            {"key": key, "value": options.pop(key), "target": None} for key in present
+        ]
+        marker = options.get(MIGRATION_BACKUP_KEY)
+        if isinstance(marker, dict):
+            recorded = {item.get("key") for item in marker.get("dropped", [])}
+            marker = {
+                **marker,
+                "dropped": [
+                    *marker.get("dropped", []),
+                    *(item for item in dropped if item["key"] not in recorded),
+                ],
+            }
+        else:
+            marker = {
+                "source_minor_version": entry.minor_version,
+                "timestamp": dt_util.utcnow().isoformat(),
+                "dropped": dropped,
+            }
+        options[MIGRATION_BACKUP_KEY] = marker
     hass.config_entries.async_update_entry(entry, options=options, minor_version=9)
+    _remove_sensor_registry_entries(hass, entry, _RETIRED_SENSOR_KEYS_2_9)
 
 
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
