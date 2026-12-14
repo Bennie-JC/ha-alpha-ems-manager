@@ -24,7 +24,7 @@ import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date
 from itertools import pairwise
-from typing import Any
+from typing import Any, ClassVar
 
 import voluptuous as vol
 from homeassistant.config_entries import (
@@ -327,6 +327,12 @@ from .ems_runtime.outage_shadow import shadow_export_present
 from .ems_runtime.registry_notice import async_load_registry, effective_rules
 from .ems_store import OutageApprovalStore
 from .energy_adapter import async_read_energy_prefs
+from .option_provenance import (
+    Origin,
+    origin_for,
+    origins_text,
+    record_user_origins,
+)
 from .setup_profile import (
     CONFIDENCE_LABELS,
     confidence_label,
@@ -2018,6 +2024,21 @@ _HEATING_KEYS: tuple[str, ...] = (
     CONF_BOILER_CONTROL_ENABLED,
     CONF_BOILER_DEVICE,
 )
+#: Write targets (the devices the EMS commands). They live only on the advanced
+#: "Control targets" page; the stored keys are the ones used before.
+_CONTROL_TARGET_KEYS: tuple[str, ...] = (
+    CONF_EV_CHARGER_DEVICE,
+    CONF_BOILER_DEVICE,
+    CONF_AIRCO_DEVICE,
+)
+#: Pages offered behind the single advanced menu entry.
+ADVANCED_MENU_STEPS: tuple[str, ...] = (
+    "control",
+    "energy",
+    "advanced",
+    "supplier_advanced",
+    "control_targets",
+)
 #: Boiler fields that the EV schema carries; the heating page owns them.
 _BOILER_KEYS_IN_EV_SCHEMA: tuple[str, ...] = (
     CONF_BOILER_CONTROL_ENABLED,
@@ -2706,7 +2727,7 @@ OPTIONS_CATEGORIES: tuple[tuple[str, str | None, tuple[str, ...]], ...] = (
     ("supplier", None, ("supplier", "economics")),
     ("emergency_power", "outage", ("emergency", "outage_priorities")),
     ("preferences", None, ("preferences",)),
-    ("advanced", None, ("control", "energy", "advanced", "supplier_advanced")),
+    ("advanced", None, ("advanced_menu",)),
 )
 
 
@@ -2784,6 +2805,78 @@ class AlphaEmsOptionsFlow(OptionsFlow):
     read flat. A second step costs one extra click and changes no storage.
     """
 
+    _origin_labels: dict[str, str] | None = None
+    _shown_defaults: ClassVar[dict[str, Any]] = {}
+
+    async def _async_load_origin_labels(self) -> None:
+        """Read the four origin labels in the user's language (en as fallback)."""
+        labels: dict[str, str] = {}
+        head = "component." + DOMAIN + ".selector.value_origin.options."
+        for language in ("en", self.hass.config.language):
+            try:
+                loaded = await async_get_translations(
+                    self.hass, language, "selector", [DOMAIN]
+                )
+            except Exception:  # labels are display text only
+                continue
+            for name, value in loaded.items():
+                if name.startswith(head):
+                    labels[name[len(head) :]] = value
+        self._origin_labels = labels
+
+    def _origin_placeholder(self, data_schema: Any) -> str:
+        """Return the compact origin text of the fields on a page."""
+        options = self.config_entry.options
+        learned: dict[str, Any] = {}
+        efficiency = getattr(
+            getattr(
+                getattr(self.config_entry, "runtime_data", None),
+                "learned_battery",
+                None,
+            ),
+            "round_trip",
+            None,
+        )
+        if isinstance(efficiency, (int, float)) and not isinstance(efficiency, bool):
+            learned["battery_efficiency_override"] = efficiency
+        origins: dict[str, Origin | None] = {}
+        for marker in getattr(data_schema, "schema", {}):
+            key = str(marker)
+            origin = origin_for(key, options, self.config_entry.data, None, learned)
+            description = getattr(marker, "description", None)
+            if (
+                origin is None
+                and isinstance(description, Mapping)
+                and description.get("suggested_value") not in (None, "", [])
+            ):
+                origin = Origin.AUTO  # discovered, not saved yet
+            if origin is not None:
+                origins[key] = origin
+        return origins_text(origins, self._origin_labels)
+
+    def async_show_form(self, **kwargs: Any) -> ConfigFlowResult:
+        """Add the ``origins`` placeholder to every page that has fields."""
+        schema = kwargs.get("data_schema")
+        if schema is not None and getattr(schema, "schema", None):
+            self._shown_defaults = {}
+            for marker in schema.schema:
+                default = getattr(marker, "default", vol.UNDEFINED)
+                if default is not vol.UNDEFINED and callable(default):
+                    self._shown_defaults[str(marker)] = default()
+            placeholders = dict(kwargs.get("description_placeholders") or {})
+            placeholders.setdefault("origins", self._origin_placeholder(schema))
+            kwargs["description_placeholders"] = placeholders
+        return super().async_show_form(**kwargs)
+
+    def async_create_entry(self, **kwargs: Any) -> ConfigFlowResult:
+        """Record ``user`` as the origin of every value the save changed."""
+        data = kwargs.get("data")
+        if isinstance(data, Mapping):
+            kwargs["data"] = record_user_origins(
+                self.config_entry.options, data, self._shown_defaults
+            )
+        return super().async_create_entry(**kwargs)
+
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -2792,6 +2885,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         Grid, solar and battery select the sources, so a failed or narrow
         discovery must never hide them.
         """
+        await self._async_load_origin_labels()
         try:
             discovered = _categories_of(get_profile(self.hass), set())
         except Exception:  # discovery must not block the menu
@@ -2803,6 +2897,98 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         return self.async_show_menu(
             step_id="init", menu_options=options_menu_steps(categories)
         )
+
+    async def async_step_advanced_menu(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Offer the technical pages: the one home of every advanced field."""
+        return self.async_show_menu(
+            step_id="advanced_menu", menu_options=list(ADVANCED_MENU_STEPS)
+        )
+
+    async def async_step_control_targets(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the devices the EMS writes to, pre-filled from discovery.
+
+        Stored values win; a discovered device is only suggested for a key that
+        was never stored. The keys are the ones the device pages used before.
+        """
+        entry = self.config_entry
+
+        def current(key: str, default: Any = None) -> Any:
+            return entry.options.get(key, entry.data.get(key, default))
+
+        schema = vol.Schema(
+            {
+                **_page_schema(
+                    _ev_schema(current, {}),
+                    (CONF_EV_CHARGER_DEVICE, CONF_BOILER_DEVICE),
+                ).schema,
+                **_page_schema(_control_schema(current), (CONF_AIRCO_DEVICE,)).schema,
+            }
+        )
+        if user_input is not None:
+            return self._save_merged(user_input, schema)
+        suggested = await self._control_target_suggestions()
+        return self.async_show_form(
+            step_id="control_targets",
+            data_schema=self.add_suggested_values_to_schema(
+                schema, {**suggested, **self._stored_targets()}
+            ),
+        )
+
+    def _stored_targets(self) -> dict[str, Any]:
+        """Return the stored write targets (a stored value beats a suggestion)."""
+        entry = self.config_entry
+        merged = {**entry.data, **entry.options}
+        return {
+            key: merged[key]
+            for key in _CONTROL_TARGET_KEYS
+            if merged.get(key) is not None
+        }
+
+    async def _control_target_suggestions(self) -> dict[str, str]:
+        """Return discovered devices for write targets never stored; {} on failure."""
+        entry = self.config_entry
+        try:
+            from homeassistant.helpers import entity_registry as er
+
+            from .ems.discovery.classify import run_classifiers
+            from .ems.discovery.reader import async_read_snapshot
+            from .option_suggestions import (
+                SUGGEST_AIRCO_ENTITY,
+                SUGGEST_BOILER_ENTITY,
+                suggest_thermal_sources,
+            )
+
+            profile = run_classifiers(await async_read_snapshot(self.hass))
+            thermal = suggest_thermal_sources(profile)
+            charger = next(
+                (
+                    c.power_entity
+                    for c in (profile.chargers or ())
+                    if getattr(c, "power_entity", None)
+                ),
+                None,
+            )
+            entities = {
+                CONF_AIRCO_DEVICE: thermal.get(SUGGEST_AIRCO_ENTITY),
+                CONF_BOILER_DEVICE: thermal.get(SUGGEST_BOILER_ENTITY),
+                CONF_EV_CHARGER_DEVICE: charger,
+            }
+            registry = er.async_get(self.hass)
+            found: dict[str, str] = {}
+            for key, entity_id in entities.items():
+                if not entity_id or key in entry.options or key in entry.data:
+                    continue
+                item = registry.async_get(entity_id)
+                if item is not None and item.device_id:
+                    found[key] = item.device_id
+            return found
+        except Exception:  # discovery must never break the form
+            _LOGGER.warning("Control target discovery failed; offering none")
+            return {}
 
     async def async_step_control(
         self, user_input: dict[str, Any] | None = None
@@ -2820,7 +3006,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
 
         schema = _page_schema(
             _control_schema(current),
-            (*_HEATING_KEYS, *_PREFERENCE_KEYS),
+            (*_HEATING_KEYS, *_PREFERENCE_KEYS, *_CONTROL_TARGET_KEYS),
             exclude=True,
         )
         if user_input is not None:
@@ -2934,9 +3120,17 @@ class AlphaEmsOptionsFlow(OptionsFlow):
 
         schema = vol.Schema(
             {
-                **_page_schema(_control_schema(current), _HEATING_KEYS).schema,
                 **_page_schema(
-                    _ev_schema(current, {}), _BOILER_KEYS_IN_EV_SCHEMA
+                    _control_schema(current),
+                    [k for k in _HEATING_KEYS if k not in _CONTROL_TARGET_KEYS],
+                ).schema,
+                **_page_schema(
+                    _ev_schema(current, {}),
+                    [
+                        k
+                        for k in _BOILER_KEYS_IN_EV_SCHEMA
+                        if k not in _CONTROL_TARGET_KEYS
+                    ],
                 ).schema,
             }
         )
@@ -3378,7 +3572,11 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 ): _POWER_SELECTOR,
                 **_page_schema(
                     _ev_schema(current, ev_hints),
-                    (*_BOILER_KEYS_IN_EV_SCHEMA, *_PREFERENCE_KEYS),
+                    (
+                        *_BOILER_KEYS_IN_EV_SCHEMA,
+                        *_PREFERENCE_KEYS,
+                        *_CONTROL_TARGET_KEYS,
+                    ),
                     exclude=True,
                 ).schema,
             }

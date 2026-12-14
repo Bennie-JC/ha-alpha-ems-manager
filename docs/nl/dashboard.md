@@ -44,6 +44,10 @@ entities:
   - entity: switch.<device>_ev_charge_now
 ```
 
+## Reservegrens en reden van de beslissing
+
+De weergave "Reserve en storingen" begint met de reservegrens en de regel die deze bepaalt (het reserveniveau en de bron van het niveau uit de beslissingsuitleg), gevolgd door de sensoren van de noodreserve. De kaart "Huidige beslissing" op de planweergave eindigt met de reden van de beslissing. Meldt de beslissing nog geen waarde, dan toont de kaart een uitleg in plaats van een onbekende status. De dispatchmodus en de vernieuwing ervan maken nog geen deel uit van deze weergave.
+
 ## Nettoresultaat
 
 ```yaml
@@ -147,6 +151,17 @@ nooit met de hand worden aangepast. Pas de generator aan en draai daarna
 `python scripts/export_dashboard.py` om het bestand te herschrijven (`--check` meldt alleen
 of het actueel is). Een test faalt als het vastgelegde bestand afwijkt van de uitvoer van
 de generator.
+
+## Het dashboard toepassen na installatie en herstart
+
+Elke release bevat het dashboard als twee bestanden: `alpha-ems.yaml` en `alpha-ems.json`
+(hetzelfde dashboard als JSON). Ze bevatten alleen weergaven, kaarten en entiteit-id's,
+geen standen en geen persoonsgegevens. Pas het dashboard toe direct nadat je een release
+hebt geïnstalleerd en Home Assistant hebt herstart: plak de YAML in de ruwe
+configuratie-editor van het dashboard, of laat je eigen script de JSON laden. De
+herstartcyclus (`python -m scripts.restart_cycle.run`) schrijft dezelfde JSON naast zijn
+resultaatbestand en de check `dashboard_export` faalt als de YAML niet actueel is.
+`python scripts/export_dashboard.py --json <pad>` schrijft de JSON met de hand.
 
 ## Releasecontrole
 

@@ -48,6 +48,9 @@ async def open_energy(
     hass: HomeAssistant, entry: MockConfigEntry, proposal: Any
 ) -> dict[str, Any]:
     result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "advanced_menu"}
+    )
     assert "energy" in result["menu_options"]
     with patch(READ, return_value=proposal):
         return await hass.config_entries.options.async_configure(

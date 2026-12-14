@@ -247,8 +247,52 @@ def test_decision_template_renders_with_and_without_benefit(benefit):
                 "alternative": "hold",
                 "benefit_eur": benefit,
             },
-        }
+        },
+        REASON: {"state": "ok", "attrs": {}},
     }
     out = _render(_plan_section()[0]["content"], states)
     assert "Charging now" in out
     assert ("0.46 EUR" in out) == (benefit is not None)
+
+
+def _reserve_cards():
+    entries = [_Entry(f"{ENTRY_ID}_{k}", f"sensor.reg_{k}") for k in sorted(_keys())]
+    config = build_dashboard(PROFILE, registry_resolver(entries, ENTRY_ID))
+    view = next(v for v in config["views"] if v["path"] == "reserve")
+    return [c for section in view["sections"] for c in section["cards"]]
+
+
+@pytest.mark.parametrize(
+    ("emergency", "level", "source", "expected"),
+    [
+        ("off", None, None, TITLES["en"]["reserve_floor_unavailable"]),
+        ("on_not_raised", 0.2, "user_minimum", "user_minimum"),
+        ("on_raised", 0.6, "emergency_reserve", "emergency_reserve"),
+    ],
+)
+def test_reserve_floor_card_shows_a_value_or_a_reason(
+    emergency, level, source, expected
+):
+    cards = _reserve_cards()
+    floor = [c for c in cards if c.get("title") == TITLES["en"]["card_reserve_floor"]]
+    assert floor and floor[0]["type"] == "markdown"
+    assert any(c.get("title") == TITLES["en"]["card_emergency_reserve"] for c in cards)
+    states = {EXPLANATION: {"state": "x", "attrs": {}}}
+    if level is not None:
+        states[EXPLANATION]["attrs"] = {"reserve_level": level, "level_source": source}
+    out = _render(floor[0]["content"], states)
+    assert expected in out
+    if level is not None:
+        assert str(level) in out
+
+
+def test_decision_card_shows_the_decision_reason():
+    out = _render(
+        _plan_section()[0]["content"],
+        {
+            EXPLANATION: {"state": "s", "attrs": {}},
+            REASON: {"state": "tariff_ok", "attrs": {}},
+        },
+    )
+    assert TITLES["en"]["plan_label_decision_reason"] in out
+    assert "tariff_ok" in out

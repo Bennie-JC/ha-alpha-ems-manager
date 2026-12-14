@@ -8,6 +8,7 @@ from pathlib import Path
 
 from tests.entity_ids import (
     ALL_ENTITY_IDS,
+    EMERGENCY_RESERVE_ENTITY_IDS,
     EXPECTATION_OPTIONAL_ENTITIES,
     OUTAGE_ENTITY_IDS,
 )
@@ -56,6 +57,7 @@ def test_export_only_references_registered_entities():
     known = (
         set(ALL_ENTITY_IDS)
         | set(OUTAGE_ENTITY_IDS)
+        | set(EMERGENCY_RESERVE_ENTITY_IDS)
         | set(EXPECTATION_OPTIONAL_ENTITIES)
         | {"binary_sensor.alpha_ems_problem"}
     )
@@ -73,3 +75,33 @@ def test_header_and_docs_explain_the_device_name_prefix():
         text = (ROOT / "docs" / lang / "dashboard.md").read_text(encoding="utf-8")
         assert "sensor.alpha_ems_manager_*" in text, lang
         assert "auto_dashboard" in text, lang
+
+
+def test_json_option_writes_the_parsed_yaml_and_check_is_unchanged(tmp_path, capsys):
+    import json
+
+    import yaml
+
+    module = _load_script()
+    module.TARGET = tmp_path / "alpha-ems.yaml"
+    module.TARGET.write_text("stale\n", encoding="utf-8")
+    target = tmp_path / "out" / "alpha-ems.json"
+    assert module.main(["--check", "--json", str(target)]) == 1
+    assert capsys.readouterr().out == (
+        f"{module.TARGET} is out of date; run scripts/export_dashboard.py\n"
+    )
+    assert module.TARGET.read_text(encoding="utf-8") == "stale\n"
+    exported = json.loads(target.read_text(encoding="utf-8"))
+    assert exported == yaml.safe_load(COMMITTED.read_text(encoding="utf-8"))
+    module.TARGET = COMMITTED
+    assert module.main(["--check"]) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_json_export_holds_no_states_or_owner_data(tmp_path):
+    module = _load_script()
+    target = tmp_path / "d.json"
+    module.main(["--json", str(target)])
+    text = target.read_text(encoding="utf-8")
+    assert "state" not in module.document()
+    assert "owner" not in text.lower() and "hash" not in text.lower()

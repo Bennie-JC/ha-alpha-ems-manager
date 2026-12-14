@@ -43,6 +43,10 @@ entities:
   - entity: switch.<device>_ev_charge_now
 ```
 
+## Reserve floor and decision reason
+
+The "Reserve and outages" view starts with the reserve floor and the rule that set it (the reserve level and level source of the decision explanation), followed by the emergency reserve sensors. The "Current decision" card on the plan view ends with the decision reason. When the decision has not reported a value, the card shows an explanatory text instead of an unknown state. The dispatch mode and its renewal are not part of this view yet.
+
 ## Net return
 
 ```yaml
@@ -142,6 +146,16 @@ generator output and that every entity id in it exists in the integration.
 never be edited by hand. Change the generator, then run `python scripts/export_dashboard.py`
 to rewrite the file (`--check` only reports whether it is up to date). A test fails when the
 committed file differs from the generator output.
+
+## Apply the dashboard after install and restart
+
+Every release carries the dashboard as two assets: `alpha-ems.yaml` and `alpha-ems.json`
+(the same dashboard as JSON). They hold only views, cards and entity ids, no states and no
+personal data. Right after you install a release and restart Home Assistant, apply the
+dashboard: paste the YAML in the dashboard raw configuration editor, or let your own script
+load the JSON. The restart-cycle run (`python -m scripts.restart_cycle.run`) writes the same
+JSON next to its result file and its `dashboard_export` check fails when the YAML is out of
+date. `python scripts/export_dashboard.py --json <path>` writes the JSON by hand.
 
 ## Release check
 

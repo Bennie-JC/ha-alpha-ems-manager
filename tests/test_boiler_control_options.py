@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-import voluptuous as vol
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -40,7 +39,8 @@ async def test_defaults_and_form(
     assert result["type"] is FlowResultType.FORM
     keys = {str(k): k for k in result["data_schema"].schema}
     assert keys[CONF_BOILER_CONTROL_ENABLED].default() is False
-    assert keys[CONF_BOILER_DEVICE].default is vol.UNDEFINED
+    # The write target moved to the advanced "Control targets" page.
+    assert CONF_BOILER_DEVICE not in keys
 
 
 async def test_saving_keeps_every_other_key(

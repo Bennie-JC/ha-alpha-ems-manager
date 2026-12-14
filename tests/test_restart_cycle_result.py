@@ -115,6 +115,37 @@ def test_prepare_seeds_with_the_seed_scenario(tmp_path, monkeypatch):
     assert seen["r"] == "off"
 
 
+def test_dashboard_export_check_passes_and_writes_json(tmp_path):
+    result = _result()
+    run.add_dashboard_export(result, tmp_path)
+    (check,) = result.checks
+    assert (check.name, check.ok) == ("dashboard_export", True), check.detail
+    data = json.loads((tmp_path / run.DASHBOARD_JSON_NAME).read_text())
+    assert "views" in data
+
+
+def test_dashboard_export_check_fails_when_yaml_is_out_of_date(tmp_path, monkeypatch):
+    from scripts import export_dashboard
+
+    stale = tmp_path / "alpha-ems.yaml"
+    stale.write_text("stale\n", encoding="utf-8")
+    monkeypatch.setattr(export_dashboard, "TARGET", stale)
+    result = _result()
+    run.add_dashboard_export(result, tmp_path / "out")
+    (check,) = result.checks
+    assert check.ok is False and "out of date" in check.detail
+    assert result.ok is False
+
+
+def test_run_adds_dashboard_export_to_every_result(tmp_path, monkeypatch):
+    _patch_install(monkeypatch, lambda result, args: result.add("c", True))
+    out = tmp_path / "r.json"
+    assert run.main(["--out", str(out)]) == 0
+    names = [c["name"] for c in json.loads(out.read_text())["results"][0]["checks"]]
+    assert names == ["c", "dashboard_export"]
+    assert (tmp_path / run.DASHBOARD_JSON_NAME).exists()
+
+
 # Class names appear in the counts by design; they are not state leaks.
 CLASS_WORDS = {"unknown", "unavailable"}
 
