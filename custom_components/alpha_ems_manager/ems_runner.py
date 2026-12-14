@@ -184,6 +184,7 @@ from .ems.planner.restart_marker import (
     plan_snapshot_valid,
 )
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
+from .ems.reserve_model.recovery_mode import resolve_recovery_mode
 from .ems.tariffs.all_in import AllInPriceService
 from .ems.tariffs.assessment import (
     TariffAssessment,
@@ -2672,7 +2673,7 @@ class ShadowRunner:
         assessment = self.tariff_assessment or TariffAssessment(False)
         segments = problem.battery.discharge_segments(problem.step_h)
         eta = segments[0].eta_discharge if segments else 1.0
-        coordinator.decision_explanation = explain_decision(
+        explanation = explain_decision(
             action,
             outcome.plan.steps[0],
             assessment,
@@ -2682,6 +2683,19 @@ class ShadowRunner:
             wear_eur_per_ac_kwh=problem.battery.wear_eur_per_dc_kwh / eta,
             recovery=recovery,
         )
+        reserve = getattr(coordinator, "emergency_reserve", None)
+        mode = resolve_recovery_mode(
+            None if reserve is None else reserve.risk.level,
+            self._emergency.reserve_source,
+        )
+        if mode is not None:
+            explanation = replace(
+                explanation,
+                recovery_mode=str(mode.mode),
+                reserve_level=mode.level.name.lower(),
+                level_source=mode.source,
+            )
+        coordinator.decision_explanation = explanation
 
     def _net_totals(
         self,
