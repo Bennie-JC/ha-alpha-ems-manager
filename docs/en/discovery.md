@@ -42,7 +42,7 @@ optional `Discovered` values defaulting to `None`.
 | `batteries` | `capacity_kwh_net`, `max_charge_kw`, `max_discharge_kw`, `sign_convention`, `soc_entity`, `power_entity`, `net_basis`, `round_trip_efficiency`, `inverter_ref` (plain string) |
 | `grid_meter` (single) | `power_entity`, `connection_limit_kw`, `sign_convention` |
 | `house_load` (single, no `ref`) | `power_entity` |
-| `pv` | `power_entity`, `peak_kwp` |
+| `pv` | `power_entity`, `peak_kwp`, `total_ref`, `string_refs`, `balance_ready` |
 | `pv_forecast` | `provider` |
 | `evs` | `soc_entity`, `capacity_kwh`, `plug_entity`, `charger_ref` (plain string) |
 | `chargers` | `max_power_kw`, `phases`, `power_entity`, `switch_entity`, `current_entity`, `current_min_a`, `current_max_a`, `steerable` |
@@ -128,8 +128,14 @@ names, so renamed entities with identical metadata give the same result.
 - **House load:** a power sensor with a load-like name that is not on the grid
   or PV device and not another asset or a net value. Several candidates give
   `uncertain`; no hint gives no house load.
-- **PV:** per device, a power or energy sensor with a PV-like name; forecast
-  sensors are excluded.
+- **PV:** per device, plus device-less sensors that carry a PV or inverter
+  name, a power or energy sensor with a PV-like name. Forecast sensors are
+  never a measurement. Total power and per-string power (`pv1`, `mppt2`) are
+  kept apart: a total is chosen and never counted together with its strings;
+  strings alone are listed in `string_refs` to be summed. When both exist the
+  profile carries `balance_ready` (`total_ref`, `string_refs`) so the balance
+  step can check for double counting. A hybrid inverter that is also the grid
+  device still yields PV.
 - **PV forecast:** an energy sensor with a forecast-like translation key or
   forecast-shaped attributes (`wh_period`, `forecast`); the provider is the
   config entry domain of its device.

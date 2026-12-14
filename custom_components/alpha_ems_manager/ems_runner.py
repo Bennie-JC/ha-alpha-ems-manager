@@ -3561,9 +3561,11 @@ def lp_export_target(
 
 #: Healthy cycles of LP steering before a fallback repair issue is deleted.
 NOTICE_CLEAR_CYCLES = 3
-#: Consecutive ``lp_recovering`` cycles before its repair issue is raised. A
-#: normal cold start needs ``RECOVERY_CYCLES`` (3) cycles; only a stall is news.
+#: Consecutive ``lp_recovering`` or ``lp_missing`` cycles (one shared count)
+#: before the repair issue is raised. A normal cold start reports ``lp_missing``
+#: first and needs ``RECOVERY_CYCLES`` (3) cycles; only a stall is news.
 RECOVERY_STALL_CYCLES = 10
+_STALL_REASONS = frozenset({"lp_recovering", "lp_missing"})
 SOURCE_OWN = "alphaess_own"
 
 
@@ -3586,8 +3588,9 @@ class FallbackNotices:
         self._lp_cycles = 0
         #: A reason seen for the first cycle that differs from the raised one.
         self._pending: str | None = None
-        #: Consecutive own-mode cycles whose reason is ``lp_recovering``.
-        self._recovering_cycles = 0
+        #: Consecutive own-mode cycles whose reason is ``lp_recovering`` or
+        #: ``lp_missing`` (shared count).
+        self._stall_cycles = 0
 
     def update(
         self,
@@ -3597,17 +3600,17 @@ class FallbackNotices:
     ) -> tuple[tuple[str, ...], tuple[str, ...]]:
         create: tuple[str, ...] = ()
         delete: tuple[str, ...] = ()
-        if own_mode and reason == "lp_recovering":
-            self._recovering_cycles += 1
+        stalling = own_mode and reason in _STALL_REASONS
+        if stalling:
+            self._stall_cycles += 1
         else:
-            self._recovering_cycles = 0
+            self._stall_cycles = 0
         if (
-            own_mode
-            and reason == "lp_recovering"
-            and self._recovering_cycles < RECOVERY_STALL_CYCLES
+            stalling
+            and self._stall_cycles < RECOVERY_STALL_CYCLES
             and reason not in self.raised
         ):
-            # Expected cold-start recovery: not raised until it stalls.
+            # Expected cold-start recovery or missing plan: raised only on a stall.
             self._lp_cycles = 0
             self._pending = None
         elif own_mode and reason:

@@ -65,10 +65,24 @@ class HouseLoadInfo:
 
 
 @dataclass(frozen=True)
+class PvBalanceReady:
+    """Marker for the balance step: one total next to its strings."""
+
+    total_ref: str
+    string_refs: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class PvInfo:
     ref: str
+    # The total when one exists, else the single string; never both. With
+    # several strings and no total it is empty and ``string_refs`` is summed.
     power_entity: D[str] | None = None
     peak_kwp: D[float] | None = None
+    total_ref: str | None = None
+    string_refs: tuple[str, ...] = ()
+    # Set only when a total and at least one string both exist.
+    balance_ready: PvBalanceReady | None = None
 
 
 @dataclass(frozen=True)
