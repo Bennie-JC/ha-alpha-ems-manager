@@ -25,6 +25,8 @@ Coordinator fields used per group:
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from scripts import verify_dashboard_entities as verify
@@ -155,21 +157,27 @@ def test_expectation_group_has_no_unknown(scenario):
     _assert_clean(_classify(_plan_coordinator(scenario), EXPECTATION))
 
 
-@pytest.mark.parametrize(
-    "scenario",
-    [
-        pytest.param(
-            SOLVED,
-            marks=_xfail(1615, "expected_energy_cost has no unavailable_reason"),
-        ),
-        pytest.param(
-            NO_SOLVE,
-            marks=_xfail(1615, "expected_energy_cost has no unavailable_reason"),
-        ),
-    ],
-)
-def test_allow_listed_financial_sensors_are_explained(scenario):
-    classes = _classify(_plan_coordinator(scenario), sorted(ALLOW_LIST))
+@pytest.mark.parametrize("scenario", [SOLVED, NO_SOLVE])
+def test_allow_listed_financial_sensors_are_explained(scenario, monkeypatch):
+    price_rig._resolver(monkeypatch, False, unconfirmed=True)
+    coord = _plan_coordinator(scenario)
+    coord.price_store = object()
+    coord.config = SimpleNamespace(
+        has_pv=True, supplier_id="acme", contract_id="dynamic", own_price_source=False
+    )
+    classes = _classify(coord, sorted(ALLOW_LIST))
     assert classes["unknown"] == []
     assert classes["unavailable"] == []
-    assert set(classes["unknown_explained"]) == ALLOW_LIST & set(KEYS)
+    # With a solved plan the expected cost has a value, so it needs no reason.
+    expected = ALLOW_LIST & set(KEYS)
+    if scenario == SOLVED:
+        expected = expected - {"expected_energy_cost"}
+    assert set(classes["unknown_explained"]) == expected
+
+
+def test_tariff_dependent_keys_equal_the_allow_list():
+    from custom_components.alpha_ems_manager.sensor_provider import (
+        TARIFF_DEPENDENT_KEYS,
+    )
+
+    assert TARIFF_DEPENDENT_KEYS == ALLOW_LIST
