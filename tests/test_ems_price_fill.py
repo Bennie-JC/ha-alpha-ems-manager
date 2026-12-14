@@ -234,6 +234,7 @@ def test_snapshot_blocks_trading_for_a_supplier_without_a_profile():
     assert code not in base.tariff_reasons
     unresolved = _snap(view, supplier_id="no_such_supplier", contract_id="no_contract")
     assert unresolved.tariffs_confirmed is False
+    assert unresolved.tariff_global_block is True
     assert code in unresolved.tariff_reasons
     # a supplier without a contract is not "configured": assessment unchanged
     half = _snap(view, supplier_id="no_such_supplier")
@@ -358,6 +359,8 @@ def test_snapshot_blocks_only_the_quarters_after_the_profile_ends(monkeypatch):
     assert any(snap.tariff_blocked_steps) and not all(snap.tariff_blocked_steps)
     assert "no_profile_for_date" in snap.tariff_reasons
     assert snap.tariffs_confirmed is False
+    # only the quarters are blocked, no reason that covers the whole window
+    assert snap.tariff_global_block is False
 
 
 def test_snapshot_mask_is_all_clear_when_the_profile_covers_the_window(monkeypatch):
