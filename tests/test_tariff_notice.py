@@ -103,6 +103,7 @@ def test_names_differ_per_language():
 def test_translations_exist_with_the_placeholder(lang):
     doc = json.loads((TRANSLATIONS / f"{lang}.json").read_text(encoding="utf-8"))
     issue = doc["issues"][ISSUE_ID]
+    assert "fix_flow" not in issue
     assert issue["title"] and "{missing}" in issue["description"]
     assert not re.search(r"\d", issue["description"].replace("{missing}", ""))
     assert "published" in issue["description"] or "gepubliceerd" in issue["description"]
@@ -299,6 +300,8 @@ def test_fixable_only_when_all_reasons_are_supplier_reasons(spies, reasons, fixa
     kwargs = create.call_args.kwargs
     assert kwargs["is_fixable"] is fixable
     assert kwargs.get("data") == ({"entry_id": "e1"} if fixable else None)
+    expected_key = tariff_notice.FIXABLE_TRANSLATION_KEY if fixable else ISSUE_ID
+    assert kwargs["translation_key"] == expected_key
 
 
 def test_no_assessment_or_no_entry_id_is_not_fixable(spies):
@@ -335,6 +338,15 @@ def test_fixability_or_entry_change_recreates_and_same_state_does_not(spies):
 @pytest.mark.parametrize("lang", ["en", "nl"])
 def test_tariffs_unconfirmed_has_a_fix_flow_translation(lang):
     data = json.loads((TRANSLATIONS / f"{lang}.json").read_text(encoding="utf-8"))
-    flow = data["issues"][ISSUE_ID]["fix_flow"]
+    flow = data["issues"][tariff_notice.FIXABLE_TRANSLATION_KEY]["fix_flow"]
     assert "confirm_profile" in flow["step"]["init"]["data"]
     assert "no_profile" in flow["abort"]
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_no_issue_translation_mixes_a_description_with_a_fix_flow(lang):
+    """Hassfest allows either a description or a fix flow per issue key."""
+    doc = json.loads((TRANSLATIONS / f"{lang}.json").read_text(encoding="utf-8"))
+    issues = doc["issues"]
+    assert not [k for k, v in issues.items() if "fix_flow" in v and "description" in v]
+    assert "fix_flow" in issues[tariff_notice.FIXABLE_TRANSLATION_KEY]

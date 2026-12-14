@@ -625,10 +625,11 @@ def test_price_supplier_issue_text_exists_in_en_and_nl():
         assert options["supplier_unconfirmed"]
         assert options["tariffs_unconfirmed"]
         unconfirmed = data["issues"]["supplier_profile_unconfirmed"]
-        assert unconfirmed["title"] and "{supplier}" in unconfirmed["description"]
+        text = unconfirmed["fix_flow"]["step"]["init"]["description"]
+        assert unconfirmed["title"] and "{supplier}" in text
         # No text may promise a last confirmed profile when none exists.
-        assert "last confirmed" not in unconfirmed["description"].lower()
-        assert "laatst bevestigd" not in unconfirmed["description"].lower()
+        assert "last confirmed" not in text.lower()
+        assert "laatst bevestigd" not in text.lower()
 
 
 pytestmark = pytest.mark.usefixtures("full_profile")

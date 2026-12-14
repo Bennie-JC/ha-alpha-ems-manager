@@ -24,6 +24,9 @@ from ..const import DOMAIN
 from ..ems.tariffs.assessment import TariffAssessment
 
 ISSUE_ID = "tariffs_unconfirmed"
+# Translation key of the fixable variant (a fixable issue carries a fix flow and
+# no plain description in the translations).
+FIXABLE_TRANSLATION_KEY = "tariffs_unconfirmed_supplier"
 NOTICE_ISSUE_ID = "tariffs_unconfirmed_notice"
 _LAST_KEY = f"{DOMAIN}_tariffs_unconfirmed_issue_state"
 _LAST_NOTICE_KEY = f"{DOMAIN}_tariffs_unconfirmed_notice_state"
@@ -100,7 +103,7 @@ def sync_tariff_issue(coord: Any, assessment: TariffAssessment | None) -> None:
             is_fixable=fixable,
             data={"entry_id": entry_id} if fixable else None,
             severity=ir.IssueSeverity.WARNING,
-            translation_key=ISSUE_ID,
+            translation_key=FIXABLE_TRANSLATION_KEY if fixable else ISSUE_ID,
             translation_placeholders={"missing": missing_items(reasons, language)},
         )
     else:
