@@ -167,6 +167,51 @@ def test_no_export_or_discharge_below_the_floor():
     assert raw.discharge_ac_kwh[: reach + 1].max() < 1e-9
 
 
+@pytest.mark.parametrize("soc0", [0.0, 1.0, 1.9])
+def test_below_floor_has_no_export_or_discharge_in_any_step(soc0):
+    # Confirmed-tariff style prices: dear quarters with a cheap one, and an
+    # export price that tempts the LP to sell PV and stored energy early.
+    p = _below(
+        soc0_kwh=soc0,
+        recovery_grid_charge_kwh=2.0 - soc0,
+        import_price=[0.4, 0.4, 0.1, 0.4, 0.4, 0.4, 0.4, 0.4],
+        export_price=[0.09] * N,
+        pv_kwh=[0.5] * N,
+    )
+    raw = m.build_and_solve(p)
+    assert raw.status == "Optimal"
+    # soc_kwh[t] is the SoC after step t; the step that starts below the floor
+    # is covered by the start value.
+    below = [
+        t for t in range(N) if (soc0 if t == 0 else raw.soc_kwh[t - 1]) < 2.0 - 1e-6
+    ]
+    assert below, "the start must be below the floor"
+    for t in below:
+        assert raw.export_kwh[t] < 1e-9, t
+        assert raw.discharge_ac_kwh[t] < 1e-9, t
+    for t in range(N):
+        if raw.soc_kwh[t] < 2.0 - 1e-6:
+            assert raw.export_kwh[t] < 1e-9, t
+            assert raw.discharge_ac_kwh[t] < 1e-9, t
+
+
+def test_start_at_floor_charges_from_grid_only_in_the_cheap_quarter():
+    p = _below(
+        soc0_kwh=2.0,
+        recovery_grid_charge_kwh=0.0,
+        import_price=[0.4, 0.4, 0.4, 0.4, 0.4, 0.4, 0.1, 0.4],
+        export_price=[0.05] * N,
+        load_kwh=[0.0] * 7 + [0.5],
+        pv_kwh=[0.0] * N,
+    )
+    raw = m.build_and_solve(p)
+    assert raw.status == "Optimal"
+    assert raw.charge_ac_kwh[6] > 1e-6
+    for t in range(N):
+        if t != 6:
+            assert raw.charge_ac_kwh[t] < 1e-9, t
+
+
 def test_unreachable_floor_is_feasible_and_charges_at_max():
     p = _below(
         steps=2,
