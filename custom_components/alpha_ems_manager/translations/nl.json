@@ -927,7 +927,7 @@
         "name": "Regelmodus",
         "state": {
           "off": "Uit",
-          "shadow": "Schaduw",
+          "trial": "Proef",
           "active": "Live"
         }
       }

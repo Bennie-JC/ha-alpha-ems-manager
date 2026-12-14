@@ -31,13 +31,14 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import AlphaEmsConfigEntry
 from .const import (
-    CONTROL_MODE_OFF,
+    CONF_CONTROL_MODE,
     CONTROL_MODE_OPTIONS,
     DOMAIN,
     NAME,
     SELECT_CONTROL_MODE,
 )
 from .coordinator import AlphaEmsCoordinator
+from .migration import map_control_mode
 
 
 async def async_setup_entry(
@@ -102,12 +103,14 @@ class AlphaEmsControlModeSelect(
         have been permissive.
         """
         await super().async_added_to_hass()
+        entry = self.coordinator.entry
         last = await self.async_get_last_state()
         restored = last.state if last is not None else None
-        if restored in CONTROL_MODE_OPTIONS:
-            self.coordinator.set_control_mode(restored)
-        else:
-            self.coordinator.set_control_mode(CONTROL_MODE_OFF)
+        # The option is the source of truth. Without one, the restored select
+        # state of beta.63/64 is mapped once (shadow -> trial, active only
+        # stays active when control execution was enabled).
+        mapped = map_control_mode(entry.options, restored)
+        self.coordinator.set_control_mode(mapped[CONF_CONTROL_MODE])
 
     async def async_select_option(self, option: str) -> None:
         """Change the mode and re-evaluate immediately.

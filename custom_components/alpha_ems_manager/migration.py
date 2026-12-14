@@ -18,12 +18,18 @@ from .const import (
     CONF_AIRCO_DEVICES,
     CONF_BOILER_CONTROL_ENABLED,
     CONF_CONTROL_EXECUTION_ENABLED,
+    CONF_CONTROL_MODE,
     CONF_EV_CONTROL_ENABLED,
     CONF_PERMIT_AIRCO,
     CONF_PERMIT_BATTERY,
     CONF_PERMIT_BOILER,
     CONF_PERMIT_EV,
     CONF_PERMIT_PV_CURTAIL,
+    CONTROL_MODE_ACTIVE,
+    CONTROL_MODE_OFF,
+    CONTROL_MODE_OPTIONS,
+    CONTROL_MODE_SHADOW,
+    CONTROL_MODE_TRIAL,
 )
 
 #: Option key written by the 2.5 -> 2.6 step before it changes anything.
@@ -93,4 +99,36 @@ def map_airco_devices(options: Mapping[str, Any]) -> dict[str, Any]:
     single = options.get(CONF_AIRCO_DEVICE)
     if isinstance(single, str) and single.strip():
         new_options.setdefault(CONF_AIRCO_DEVICES, [single.strip()])
+    return new_options
+
+
+def map_control_mode(
+    options: Mapping[str, Any], restored: str | None = None
+) -> dict[str, Any]:
+    """Return ``options`` with ``control_mode`` set once from the old state.
+
+    A stored ``control_mode`` option wins (a stored ``shadow`` becomes ``trial``,
+    an unknown value ``off``). Without one, the restored select state of
+    beta.63/64 is mapped: ``shadow`` becomes ``trial``; ``active`` stays
+    ``active`` only when ``control_execution_enabled`` is exactly ``True``,
+    otherwise it becomes ``trial``; anything else is ``off``. Nothing ever
+    migrates toward ``active`` implicitly and no other key changes.
+    """
+    new_options = dict(options)
+    if CONF_CONTROL_MODE in options:
+        stored = options[CONF_CONTROL_MODE]
+        if stored == CONTROL_MODE_SHADOW:
+            stored = CONTROL_MODE_TRIAL
+        new_options[CONF_CONTROL_MODE] = (
+            stored if stored in CONTROL_MODE_OPTIONS else CONTROL_MODE_OFF
+        )
+        return new_options
+    if restored in (CONTROL_MODE_SHADOW, CONTROL_MODE_TRIAL):
+        mode = CONTROL_MODE_TRIAL
+    elif restored == CONTROL_MODE_ACTIVE:
+        executed = options.get(CONF_CONTROL_EXECUTION_ENABLED) is True
+        mode = CONTROL_MODE_ACTIVE if executed else CONTROL_MODE_TRIAL
+    else:
+        mode = CONTROL_MODE_OFF
+    new_options[CONF_CONTROL_MODE] = mode
     return new_options
