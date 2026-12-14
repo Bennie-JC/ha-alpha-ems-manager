@@ -16,6 +16,7 @@ import math
 from typing import Any
 
 from ..confidence import Confidence, Discovered, Source, discovered
+from ..grouping import add_pseudo_devices
 from ..profile import BatteryInfo, InverterInfo
 from ..snapshot import DeviceSnap, EntitySnap, RegistrySnapshot
 from ..specs import ModelSpec, lookup_spec
@@ -101,6 +102,7 @@ class _View:
         for e in self.entities:
             if e.device_id:
                 self.by_device.setdefault(e.device_id, []).append(e)
+        self.pseudo_devices = add_pseudo_devices(self.by_device, self.entities)
 
     def chain(self, device_id: str | None) -> list[str]:
         """The device followed by its ``via_device`` ancestors (cycle safe)."""

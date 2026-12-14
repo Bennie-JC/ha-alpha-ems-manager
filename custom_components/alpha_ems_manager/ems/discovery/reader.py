@@ -109,6 +109,7 @@ def _entities(hass: HomeAssistant) -> tuple[EntitySnap, ...]:
                 entity_category=_enum_value(getattr(ent, "entity_category", None)),
                 translation_key=getattr(ent, "translation_key", None),
                 hidden=getattr(ent, "hidden_by", None) is not None,
+                config_entry_id=getattr(ent, "config_entry_id", None),
                 capabilities=_pairs(getattr(ent, "capabilities", None)),
             )
         )

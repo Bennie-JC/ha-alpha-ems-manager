@@ -12,6 +12,7 @@ import re
 from typing import Any
 
 from ..confidence import Confidence, Discovered, Source, combine, discovered
+from ..grouping import add_pseudo_devices
 from ..profile import GridMeterInfo, HouseLoadInfo, PvForecastInfo, PvInfo
 from ..snapshot import DeviceSnap, EntitySnap, RegistrySnapshot
 from ..vocab import (
@@ -122,6 +123,7 @@ class _View:
         for e in self.entities:
             if e.device_id:
                 self.by_device.setdefault(e.device_id, []).append(e)
+        self.pseudo_devices = add_pseudo_devices(self.by_device, self.entities)
 
     def device_tokens(self, device_id: str | None) -> frozenset[str]:
         d: DeviceSnap | None = self.devices.get(device_id or "")

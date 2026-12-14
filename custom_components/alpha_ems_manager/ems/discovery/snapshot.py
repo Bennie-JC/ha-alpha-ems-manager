@@ -38,6 +38,7 @@ class EntitySnap:
     entity_category: str | None = None
     translation_key: str | None = None
     hidden: bool = False
+    config_entry_id: str | None = None
     # Registry capabilities as sorted (key, value) pairs (hashable).
     capabilities: tuple[tuple[str, object], ...] = ()
 
