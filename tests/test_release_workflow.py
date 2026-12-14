@@ -63,6 +63,10 @@ def check(wf: dict, text: str) -> list[str]:
         problems.append("runs-on")
     if not job.get("timeout-minutes"):
         problems.append("timeout")
+    # In the job container the default run shell is dash, which has no
+    # pipefail (run 49410370038): run steps must default to bash.
+    if (job.get("defaults") or {}).get("run", {}).get("shell") != "bash":
+        problems.append("shell")
     names = _names(wf)
     try:
         if not names.index(PREFLIGHT) < names.index(TAG) < names.index(RELEASE_STEP):
@@ -145,6 +149,16 @@ def test_only_container_python_and_standard_library():
     assert pips == ["pip install -r requirements-test.txt"]
 
 
+def test_every_run_step_uses_bash_or_python():
+    # dash (the container default) rejects `set -o pipefail`; only bash (the
+    # job default) and python are valid shells in this job.
+    wf, _ = _real()
+    assert _job(wf)["defaults"] == {"run": {"shell": "bash"}}
+    for step in _job(wf)["steps"]:
+        if "run" in step:
+            assert step.get("shell", "bash") in {"bash", "python"}, step.get("name")
+
+
 def test_dashboard_is_exported_as_artifact_and_release_assets():
     wf, _ = _real()
     names = _names(wf)
@@ -177,6 +191,7 @@ MUTATIONS = {
     "ubuntu-latest": lambda wf, t: _job(wf).update({"runs-on": "ubuntu-latest"}),
     "reordered": lambda wf, t: _job(wf)["steps"].reverse(),
     "no timeout": lambda wf, t: _job(wf).pop("timeout-minutes"),
+    "no bash default": lambda wf, t: _job(wf).pop("defaults"),
     "wider permissions": lambda wf, t: wf["permissions"].update(actions="write"),
     "cli added": lambda wf, t: t + "\n" + BANNED_CLI + "release create\n",
     "ref guard dropped": lambda wf, t: _step(wf, PREFLIGHT).update(
