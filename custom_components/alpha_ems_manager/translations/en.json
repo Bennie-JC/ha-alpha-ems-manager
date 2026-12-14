@@ -1325,7 +1325,12 @@
         "name": "Emergency reserve energy"
       },
       "emergency_backup_hours": {
-        "name": "Emergency backup duration"
+        "name": "Emergency backup duration",
+        "state_attributes": {
+          "available_during_outage": {
+            "name": "Available during outage"
+          }
+        }
       },
       "emergency_reserve_cost": {
         "name": "Emergency reserve cost"

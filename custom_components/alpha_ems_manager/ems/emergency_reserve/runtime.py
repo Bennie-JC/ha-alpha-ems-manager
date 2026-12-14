@@ -41,6 +41,7 @@ from ...const import (
 )
 from ..optimizer.model import Problem, build_and_solve, recovery_shortfall_kwh
 from ..planner.loop import PlannerInputs, PlannerOutcome
+from ..reserve_model import EmergencyState, build_reserve_snapshot
 from .cost import reserve_cost
 from .duration import backup_hours, expected_backup_load_kw
 from .risk import assess_risk
@@ -565,6 +566,17 @@ class EmergencyReserveRuntime:
             has_backup=has_backup,
             backup_max_kw=backup_max,
         )
+        snapshot = build_reserve_snapshot(
+            physical_floor_percent=battery.min_soc_frac * 100.0,
+            emergency_state=(
+                EmergencyState.ON_RAISED if raised else EmergencyState.ON_NOT_RAISED
+            ),
+            soc_percent=soc_frac * 100.0,
+            capacity_kwh=battery.capacity_kwh,
+            discharge_efficiency=eta,
+            critical_load_kw=critical,
+            backup_max_kw=backup_max,
+        )
         change_at, change_frac = _next_change(starts, floors)
         window_end = assessment.window_end
         if change_at is None and window_end is not None and window_end > now:
@@ -582,6 +594,8 @@ class EmergencyReserveRuntime:
             next_change_frac=change_frac,
             cost_eur=None if previous is None else previous.cost_eur,
             sources=reports,
+            outage_available_kwh=snapshot.outage.available_kwh,
+            outage_hours=snapshot.outage.hours,
         )
         if not raised:
             return inputs
