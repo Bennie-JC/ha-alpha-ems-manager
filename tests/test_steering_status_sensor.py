@@ -70,8 +70,10 @@ def _all_blockers(monkeypatch):
         outage_shadow_forced=True, outage_shadow_days=3, outage_required_days=7
     )
     # The tariff block replaces ``battery.not_planned``, so cover both facts.
-    return steering_blockers(worst) + steering_blockers(
-        replace(worst, blocked_unconfirmed_tariffs=True)
+    return (
+        steering_blockers(worst)
+        + steering_blockers(replace(worst, blocked_unconfirmed_tariffs=True))
+        + steering_blockers(replace(worst, lp_recovering=True))
     )
 
 
@@ -128,6 +130,22 @@ def test_no_block_and_no_plan_still_reports_not_planned(monkeypatch) -> None:
         assert ss.build_facts(coordinator).blocked_unconfirmed_tariffs is False
         report = ss.status_report(coordinator, _load("en"))
         assert report["blockers"][0]["code"] == "battery.not_planned"
+
+
+def test_recovering_fallback_reports_recovering_not_no_plan(monkeypatch) -> None:
+    _release_all(monkeypatch)
+    live = SimpleNamespace(
+        blocked_reason=None, own_mode_active=True, reason="lp_recovering"
+    )
+    coordinator = SimpleNamespace(ems_live=live, lp_plan_view=lambda: None)
+    assert ss.build_facts(coordinator).lp_recovering is True
+    report = ss.status_report(coordinator, _load("en"))
+    codes_ = [b["code"] for b in report["blockers"]]
+    assert "battery.recovering" in codes_
+    assert "battery.not_planned" not in codes_
+    # Another fallback reason is not a recovery.
+    live.reason = "lp_missing"
+    assert ss.build_facts(coordinator).lp_recovering is False
 
 
 def test_nl_and_en_texts_differ() -> None:

@@ -50,6 +50,7 @@ STATE_STEERING = "steering"
 ALL_CODES = (
     "battery.tariffs_unconfirmed",
     "battery.not_planned",
+    "battery.recovering",
     "battery.execution_unavailable",
     "battery.mode_not_active",
     "battery.execution_not_enabled",
@@ -57,14 +58,17 @@ ALL_CODES = (
     "battery.owner_not_automatic",
     "battery.action_not_executable",
     "ev.not_planned",
+    "ev.recovering",
     "ev.execution_unavailable",
     "ev.mode_not_active",
     "ev.control_disabled",
     "ev.owner_not_automatic",
     "boiler.not_planned",
+    "boiler.recovering",
     "boiler.execution_unavailable",
     "boiler.control_disabled",
     "airco.not_planned",
+    "airco.recovering",
     "airco.execution_unavailable",
     "airco.control_disabled",
     "outage.shadow_forced",
@@ -119,6 +123,12 @@ def build_facts(coordinator: Any) -> SteeringFacts:
             is True,
             dry_run=getattr(config, "dry_run", True) is not False,
             lp_plan_exists=plan is not None,
+            lp_recovering=getattr(
+                getattr(coordinator, "ems_live", None), "own_mode_active", False
+            )
+            is True
+            and getattr(getattr(coordinator, "ems_live", None), "reason", None)
+            == "lp_recovering",
             blocked_unconfirmed_tariffs=getattr(
                 getattr(coordinator, "ems_live", None), "blocked_reason", None
             )

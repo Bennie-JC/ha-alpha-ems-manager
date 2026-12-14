@@ -1256,6 +1256,17 @@ def _open_kinds(profile: Profile, terms: UserTerms) -> tuple[str, ...]:
     return tuple(k for k in unconfirmed_kinds(profile) if k not in settled)
 
 
+def _override_selector(unit: str) -> selector.NumberSelector:
+    """Number box for one supplier-terms override, showing its own unit."""
+    return selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            step="any",
+            unit_of_measurement=unit,
+            mode=selector.NumberSelectorMode.BOX,
+        )
+    )
+
+
 def _supplier_terms_schema(profile: Profile, terms: UserTerms) -> vol.Schema:
     """Confirm/correct form: one number box per component, a condition list."""
     overrides = dict(terms.overrides_for(profile))
@@ -1288,7 +1299,7 @@ def _supplier_terms_schema(profile: Profile, terms: UserTerms) -> vol.Schema:
             _override_key(comp.kind),
             description={"suggested_value": overrides.get(comp.kind)},
         )
-        fields[key] = _TARIFF_PRICE_SELECTOR
+        fields[key] = _override_selector(_component_unit(comp, _COMPONENT_TEXT["en"]))
     return vol.Schema(fields)
 
 

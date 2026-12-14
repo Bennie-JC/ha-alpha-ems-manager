@@ -181,7 +181,8 @@ def lp_plan_projection(
     and ``basis``. ``StepPlan.soc_kwh`` is the DC SoC at the *end* of a step, so
     the energy before step ``k`` is ``soc0_kwh`` for ``k == 0`` and
     ``steps[k - 1].soc_kwh`` otherwise. The reserve floor is reached at the
-    anchor when ``soc0_kwh`` is at or below it, else at the end of the first step
+    anchor when ``soc0_kwh`` is at the floor (a start below it is reached at the end
+    of the first step at or above the floor), else at the end of the first step
     at or below it (never by crossing); otherwise ``reserve_floor_reason`` is
     ``not_reached_within_horizon``. ``purchase_blocks`` is the already computed
     ``(opens, closes)`` list.
@@ -227,7 +228,13 @@ def lp_plan_projection(
         payload["next_grid_purchase_end_at"] = iso_utc(ends)
 
     reached_at: datetime | None = None
-    if view.soc0_kwh <= floor_energy_kwh:
+    if view.soc0_kwh < floor_energy_kwh - 1e-6:
+        # Measured start below the floor: reached once a step ends at or above it.
+        for k, step in enumerate(steps):
+            if float(step.soc_kwh) >= floor_energy_kwh - 1e-6:
+                reached_at = view.anchor + timedelta(seconds=(k + 1) * step_s)
+                break
+    elif view.soc0_kwh <= floor_energy_kwh:
         reached_at = view.anchor
     else:
         for k, step in enumerate(steps):

@@ -397,7 +397,11 @@ def test_a_floor_just_below_the_ceiling_still_solves() -> None:
     assert result.inputs is not None
     plan = solve_plan(result.inputs.problem)
     lo = 10.0 * floor / 100.0
-    assert all(s.soc_kwh >= lo - 1e-6 for s in plan.steps)
+    # The measured start (5.0 kWh) is below this floor: the plan recovers to it
+    # and holds it, rather than assuming energy that is not in the battery.
+    assert result.inputs.problem.soc0_kwh == pytest.approx(5.0)
+    first = next(i for i, s in enumerate(plan.steps) if s.soc_kwh >= lo - 1e-6)
+    assert all(s.soc_kwh >= lo - 1e-6 for s in plan.steps[first:])
 
 
 def test_twenty_percent_is_a_default_and_not_a_rule() -> None:

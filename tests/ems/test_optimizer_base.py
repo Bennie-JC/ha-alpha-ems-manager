@@ -76,7 +76,7 @@ def test_night_charge_evening_discharge() -> None:
     assert s.charge_ac_kwh[72:88].sum() < 1e-9
 
 
-@pytest.mark.parametrize("soc0", [0.5, 9.9])
+@pytest.mark.parametrize("soc0", [-0.5, 9.9])
 def test_soc0_outside_window(soc0: float) -> None:
     with pytest.raises(ValueError, match="soc0_kwh"):
         build_and_solve(_problem(soc0=soc0))

@@ -96,3 +96,129 @@ def test_recovery_soc0_sizes_the_budget_but_not_the_lp():
     a, b = solve_plan(unblocked), solve_plan(other)
     assert a.steps == b.steps
     assert a.objective_eur == b.objective_eur
+
+
+# --- start below the minimum SoC: soft, charge-only recovery window ----------
+
+
+def _below(**kw) -> Problem:
+    base = {
+        "soc0_kwh": 1.0,
+        "allow_grid_charging": True,
+        "grid_charge_write_path": True,
+        "recovery_grid_charge_kwh": 1.0,
+        "import_price": [0.4, 0.4, 0.1, 0.4, 0.4, 0.4, 0.4, 0.4],
+        "export_price": [0.05] * N,
+    }
+    base.update(kw)
+    return _problem(**base)
+
+
+def test_shortfall_without_block():
+    p = _below(recovery_floor_frac=(0.2,) * N)
+    assert m.recovery_shortfall_kwh(p) == pytest.approx(1.0)
+    assert m._recovery_open(p)
+
+
+def test_shortfall_zero_without_permission_or_above_floor():
+    f = (0.2,) * N
+    assert (
+        m.recovery_shortfall_kwh(
+            _below(recovery_floor_frac=f, allow_grid_charging=False)
+        )
+        == 0.0
+    )
+    assert (
+        m.recovery_shortfall_kwh(
+            _below(recovery_floor_frac=f, grid_charge_write_path=False)
+        )
+        == 0.0
+    )
+    assert m.recovery_shortfall_kwh(_below(recovery_floor_frac=f, soc0_kwh=2.0)) == 0.0
+
+
+def test_start_below_floor_recovers_in_cheapest_quarters_without_block():
+    p = _below(
+        load_kwh=[0.0] * N,
+        max_import_kw=0.8,
+        import_price=[0.4, 0.4, 0.1, 0.4, 0.6, 0.4, 0.4, 0.4],
+    )
+    raw = m.build_and_solve(p)
+    assert raw.status == "Optimal"
+    assert raw.recovery_slack_kwh == pytest.approx(0.0, abs=1e-6)
+    # Window ends at step 5; the dearest quarter in it is charged the least.
+    assert raw.charge_ac_kwh[4] < raw.charge_ac_kwh[2] - 1e-6
+    assert raw.charge_ac_kwh[4] < raw.charge_ac_kwh[0] - 1e-6
+    assert raw.soc_kwh[5] >= 2.0 - 1e-6
+    assert (raw.soc_kwh[5:] >= 2.0 - 1e-6).all()
+    assert raw.discharge_ac_kwh[:6].max() < 1e-9
+
+
+def test_no_export_or_discharge_below_the_floor():
+    p = _below(
+        export_price=[0.39] * N,
+        pv_kwh=[2.0] * N,
+        import_price=[0.4] * N,
+    )
+    raw = m.build_and_solve(p)
+    assert raw.status == "Optimal"
+    reach = next(t for t in range(N) if raw.soc_kwh[t] >= 2.0 - 1e-6)
+    assert raw.export_kwh[: reach + 1].max() < 1e-9
+    assert raw.discharge_ac_kwh[: reach + 1].max() < 1e-9
+
+
+def test_unreachable_floor_is_feasible_and_charges_at_max():
+    p = _below(
+        steps=2,
+        import_price=[0.2, 0.2],
+        export_price=[0.1, 0.1],
+        load_kwh=[0.0, 0.0],
+        pv_kwh=[0.0, 0.0],
+        max_import_kw=0.4,
+        soc0_kwh=0.0,
+    )
+    raw = m.build_and_solve(p)
+    assert raw.status == "Optimal"
+    assert raw.recovery_slack_kwh > 0.5
+    assert raw.import_kwh[0] == pytest.approx(0.1)
+    assert raw.import_kwh[1] == pytest.approx(0.1)
+    assert raw.discharge_ac_kwh.max() < 1e-9
+
+
+def test_slack_penalty_is_not_in_the_reported_cost():
+    p = _below(
+        steps=2,
+        import_price=[0.2, 0.2],
+        export_price=[0.1, 0.1],
+        load_kwh=[0.0, 0.0],
+        pv_kwh=[0.0, 0.0],
+        max_import_kw=0.4,
+        soc0_kwh=0.0,
+    )
+    raw = m.build_and_solve(p)
+    assert raw.recovery_slack_kwh > 0
+    assert raw.objective == pytest.approx(0.2 * float(raw.import_kwh.sum()), abs=1e-6)
+
+
+def test_bridge_input_charges_gap_and_never_discharges_below_floor():
+    p = _below(
+        soc0_kwh=2.0,
+        recovery_soc0_kwh=1.0,
+        import_price=[0.4, 0.1, 0.4, 0.4, 0.4, 0.4, 0.4, 0.4],
+    )
+    raw = m.build_and_solve(p)
+    assert raw.status == "Optimal"
+    assert raw.charge_ac_kwh[0] >= 1.0 - 1e-6  # interim: gap charged in step 0
+    assert raw.soc_kwh.min() >= 2.0 - 1e-6
+
+
+def test_start_at_floor_is_unchanged_by_the_window():
+    base = _below(soc0_kwh=2.0)
+    raw = m.build_and_solve(base)
+    assert raw.recovery_slack_kwh == 0.0
+    assert raw.soc_kwh.min() >= 2.0 - 1e-6
+
+
+def test_soc_below_zero_is_rejected():
+    with pytest.raises(ValueError, match=r"soc0_kwh must lie"):
+        m.build_and_solve(_below(soc0_kwh=-0.5))

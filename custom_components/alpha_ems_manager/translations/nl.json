@@ -760,6 +760,12 @@
     "steering_status_step_battery_not_planned": {
       "message": "Wacht op de volgende planronde of controleer de diagnose op planner-problemen."
     },
+    "steering_status_blocker_battery_recovering": {
+      "message": "Het plan van de optimizer herstelt na een terugval, dus er wordt nog niets naar de batterij gestuurd."
+    },
+    "steering_status_step_battery_recovering": {
+      "message": "Wacht op de volgende planronde; het plan herstelt zichzelf."
+    },
     "steering_status_blocker_battery_execution_unavailable": {
       "message": "Deze versie bevat geen batterijcommando's."
     },
@@ -799,6 +805,12 @@
     "steering_status_step_ev_not_planned": {
       "message": "Wacht op de volgende planronde of controleer de diagnose op planner-problemen."
     },
+    "steering_status_blocker_ev_recovering": {
+      "message": "Het plan van de optimizer herstelt na een terugval, dus er wordt nog niets naar de EV-lader gestuurd."
+    },
+    "steering_status_step_ev_recovering": {
+      "message": "Wacht op de volgende planronde; het plan herstelt zichzelf."
+    },
     "steering_status_blocker_ev_execution_unavailable": {
       "message": "Deze versie schrijft niet naar de EV-lader."
     },
@@ -826,6 +838,12 @@
     "steering_status_step_boiler_not_planned": {
       "message": "Wacht op de volgende planronde of controleer de diagnose op planner-problemen."
     },
+    "steering_status_blocker_boiler_recovering": {
+      "message": "Het plan van de optimizer herstelt na een terugval, dus er wordt nog niets naar de boiler gestuurd."
+    },
+    "steering_status_step_boiler_recovering": {
+      "message": "Wacht op de volgende planronde; het plan herstelt zichzelf."
+    },
     "steering_status_blocker_boiler_execution_unavailable": {
       "message": "Deze versie schrijft niet naar de boiler."
     },
@@ -840,6 +858,12 @@
     },
     "steering_status_step_airco_not_planned": {
       "message": "Wacht op de volgende planronde of controleer de diagnose op planner-problemen."
+    },
+    "steering_status_blocker_airco_recovering": {
+      "message": "Het plan van de optimizer herstelt na een terugval, dus er wordt nog niets naar de airco gestuurd."
+    },
+    "steering_status_step_airco_recovering": {
+      "message": "Wacht op de volgende planronde; het plan herstelt zichzelf."
     },
     "steering_status_blocker_airco_execution_unavailable": {
       "message": "Deze versie schrijft niet naar de airco."
@@ -942,7 +966,8 @@
           "precautionary_buy_blocked": "Niet kopen: een kleine voorzorgsaankoop terwijl de reserve al op peil is",
           "reserve_source_fresh": "Reservedrempel uit actuele gegevens",
           "reserve_source_last_good": "Reservedrempel uit de laatste goede gegevens",
-          "reserve_source_fallback": "Reservedrempel uit de ingestelde normale reserve (terugval)"
+          "reserve_source_fallback": "Reservedrempel uit de ingestelde normale reserve (terugval)",
+          "lp_not_steering": "Geen sturing: de batterij draait in de eigen modus"
         }
       },
       "control_state": {
@@ -1124,6 +1149,7 @@
           "steering": "Aan het sturen",
           "battery_tariffs_unconfirmed": "Batterij: tarieven niet bevestigd",
           "battery_not_planned": "Batterij: geen plan",
+          "battery_recovering": "Batterij: plan herstelt",
           "battery_execution_unavailable": "Batterij: niet in deze versie",
           "battery_mode_not_active": "Batterij: Control Mode niet Live",
           "battery_execution_not_enabled": "Batterij: versturen niet aan",
@@ -1131,14 +1157,17 @@
           "battery_owner_not_automatic": "Batterij: niet automatisch",
           "battery_action_not_executable": "Batterij: nu niets te sturen",
           "ev_not_planned": "EV: geen plan",
+          "ev_recovering": "EV: plan herstelt",
           "ev_execution_unavailable": "EV: niet in deze versie",
           "ev_mode_not_active": "EV: Control Mode niet Live",
           "ev_control_disabled": "EV: besturing uit",
           "ev_owner_not_automatic": "EV: niet automatisch",
           "boiler_not_planned": "Boiler: geen plan",
+          "boiler_recovering": "Boiler: plan herstelt",
           "boiler_execution_unavailable": "Boiler: niet in deze versie",
           "boiler_control_disabled": "Boiler: besturing uit",
           "airco_not_planned": "Airco: geen plan",
+          "airco_recovering": "Airco: plan herstelt",
           "airco_execution_unavailable": "Airco: niet in deze versie",
           "airco_control_disabled": "Airco: besturing uit",
           "outage_shadow_forced": "Stroomuitval: terug naar schaduw",

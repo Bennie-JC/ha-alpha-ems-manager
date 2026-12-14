@@ -617,7 +617,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
     if netted:
         exports = _netting_exports(snap, imports, exports, off, ac)
     soc = min(
-        max(snap.soc_kwh, battery.capacity_kwh * battery.min_soc_frac),
+        max(snap.soc_kwh, 0.0),
         battery.capacity_kwh * battery.max_soc_frac,
     )
     hurdle, battery = _hurdle_and_wear(snap, battery)
