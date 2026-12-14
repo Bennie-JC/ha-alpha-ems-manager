@@ -16,8 +16,10 @@ the PR. The unrounded ``write_floor_percent`` is compared exactly.
 
 from __future__ import annotations
 
+import dataclasses
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from custom_components.alpha_ems_manager.battery import BatteryReserve
@@ -158,14 +160,10 @@ def test_all_floor_derivations_agree(state):
 
 
 def _with(problem: Problem, **kw) -> Problem:
-    import dataclasses
-
     return dataclasses.replace(problem, **kw)
 
 
 def _ub(problem: Problem):
-    import numpy as np
-
     # Column upper bounds are only read for charge reach; the floor is below
     # the start SoC in every state here, so an unbounded reach is equivalent.
     return np.full(1, 1e9)
