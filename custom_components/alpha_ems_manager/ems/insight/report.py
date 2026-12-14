@@ -38,6 +38,7 @@ FALLBACK_REASONS = frozenset(
         "steering_own",
         "no_solver",
         "runner_error",
+        "blocked_unconfirmed_tariffs",
         "unknown_fallback",
     }
 )
