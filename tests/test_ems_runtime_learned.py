@@ -70,7 +70,7 @@ _D0 = datetime(2026, 3, 2, tzinfo=UTC)
 
 def _gate_coord(*, champion=2.0, challenger_kwh=1.0, attrs=True, state=None):
     coord = SimpleNamespace(
-        entry=SimpleNamespace(data={}, options={}),
+        entry=SimpleNamespace(entry_id="entry-1", data={}, options={}),
         ems_learned=state or LearnedState(),
         ems_store=SimpleNamespace(async_save=lambda s: coord.saves.append(s)),
         saves=[],
@@ -157,7 +157,7 @@ def test_gate_adapter_failure_is_logged_not_raised():
 
 def test_flexible_roles_leave_the_gate_untouched():
     coord = _gate_coord()
-    coord.entry = SimpleNamespace(data={}, options={})
+    coord.entry = SimpleNamespace(entry_id="entry-1", data={}, options={})
     with patch.object(learned, "flex_roles", return_value=frozenset({"airco"})):
         _day(coord, 0, quarters=3)
     assert "load_score_day" not in coord.ems_learned.extra

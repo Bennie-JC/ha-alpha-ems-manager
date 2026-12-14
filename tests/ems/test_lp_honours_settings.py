@@ -227,7 +227,9 @@ def test_snapshot_reads_the_legacy_settings_from_the_config() -> None:
         grid_charge_margin_eur_per_kwh=0.03,
         battery_throughput_cost_eur_per_kwh=0.02,
     )
-    coord = SimpleNamespace(config=config, entry=SimpleNamespace(data={}, options={}))
+    coord = SimpleNamespace(
+        config=config, entry=SimpleNamespace(entry_id="entry-1", data={}, options={})
+    )
     snap = bridge.snapshot_from_coordinator(coord, datetime(2027, 1, 5, tzinfo=UTC))
     assert snap.allow_grid_charging is False
     assert snap.minimum_trade_gain_eur == 0.5
@@ -235,7 +237,7 @@ def test_snapshot_reads_the_legacy_settings_from_the_config() -> None:
     assert snap.battery_throughput_cost_eur_per_kwh == 0.02
     # No config at all: the legacy default (off) applies.
     bare = bridge.snapshot_from_coordinator(
-        SimpleNamespace(entry=SimpleNamespace(data={}, options={})),
+        SimpleNamespace(entry=SimpleNamespace(entry_id="entry-1", data={}, options={})),
         datetime(2027, 1, 5, tzinfo=UTC),
     )
     assert bare.allow_grid_charging is False
@@ -295,7 +297,8 @@ def test_solver_respects_max_export_kw() -> None:
 def test_snapshot_reads_max_export_kw_and_defaults_to_none() -> None:
     def snap_for(**cfg):
         coord = SimpleNamespace(
-            config=SimpleNamespace(**cfg), entry=SimpleNamespace(data={}, options={})
+            config=SimpleNamespace(**cfg),
+            entry=SimpleNamespace(entry_id="entry-1", data={}, options={}),
         )
         return bridge.snapshot_from_coordinator(coord, datetime(2027, 1, 5, tzinfo=UTC))
 
@@ -310,7 +313,7 @@ def test_snapshot_reads_max_export_kw_and_defaults_to_none() -> None:
 def test_negative_max_export_kw_reads_as_none(raw, expected) -> None:
     from custom_components.alpha_ems_manager.coordinator import SourceConfig
 
-    entry = SimpleNamespace(data={}, options={"max_export_kw": raw})
+    entry = SimpleNamespace(entry_id="entry-1", data={}, options={"max_export_kw": raw})
     assert SourceConfig.from_entry(entry).max_export_kw == expected
 
 

@@ -103,13 +103,29 @@ def test_unavailable_power_sensor_still_reported():
     assert r.fix_key == "health.sensor_unavailable"
 
 
-def test_battery_charge_keeps_the_short_limit():
+def test_battery_charge_steady_but_reported_is_not_stale():
     r = _sev(
         role="battery charge",
-        last_updated=NOW - timedelta(seconds=STALENESS_LIMIT_S + 1),
-        last_reported=NOW,
+        last_updated=NOW - timedelta(minutes=20),
+        last_reported=NOW - timedelta(minutes=1),
     )
+    assert (r.fix_key, r.severity) == ("health.sensors_ok", "ok")
+
+
+def test_battery_charge_not_reported_for_over_limit_is_stale():
+    old = NOW - timedelta(seconds=STALENESS_LIMIT_S + 1)
+    r = _sev(role="battery charge", last_updated=old, last_reported=old)
     assert r.fix_key == "health.sensor_stale"
+
+
+def test_battery_charge_falls_back_to_last_updated_for_short_limit():
+    stale = _sev(
+        role="battery charge",
+        last_updated=NOW - timedelta(seconds=STALENESS_LIMIT_S + 1),
+    )
+    fresh = _sev(role="battery charge", last_updated=NOW - timedelta(minutes=5))
+    assert stale.fix_key == "health.sensor_stale"
+    assert fresh.severity == "ok"
 
 
 def test_wrong_unit_detected():

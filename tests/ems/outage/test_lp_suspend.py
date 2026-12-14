@@ -44,7 +44,9 @@ def test_truth_table(auto: bool, confirmed: bool, recovering: bool) -> None:
 
 def _coord(state: str | None, *, auto: bool = True, gate: bool = True):
     return SimpleNamespace(
-        entry=SimpleNamespace(data={}, options={"outage_automatic_control": auto}),
+        entry=SimpleNamespace(
+            entry_id="entry-1", data={}, options={"outage_automatic_control": auto}
+        ),
         outage_approval={
             "simulation_approved": gate,
             "shadow_days": [f"2026-12-0{d}" for d in range(1, 8)],

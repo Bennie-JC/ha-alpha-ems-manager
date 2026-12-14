@@ -281,7 +281,9 @@ def test_curtail_defaults_off_for_existing_constructions():
 
 def test_snapshot_reads_curtail_option_from_entry_options():
     entry = SimpleNamespace(
-        data={}, options={"pv_curtail_supported": True, "steering": "alphaess_own"}
+        entry_id="entry-1",
+        data={},
+        options={"pv_curtail_supported": True, "steering": "alphaess_own"},
     )
     snap = b.snapshot_from_coordinator(SimpleNamespace(entry=entry), NOW)
     assert snap.pv_curtail_supported is True
@@ -464,7 +466,7 @@ def _coordinator_with_options(options):
     s = _snap()
     return SimpleNamespace(
         config=cfg,
-        entry=SimpleNamespace(data={}, options=options),
+        entry=SimpleNamespace(entry_id="entry-1", data={}, options=options),
         soc_kwh=5.0,
         market_prices=s.market_prices,
         prices_start=T0,
@@ -595,3 +597,10 @@ def test_non_netting_prices_are_not_haircut():
     off = (NOW - T0) // timedelta(minutes=15)
     exports, _ = b.clamp_exports(imports, exports)
     assert list(p.export_price) == exports[off : off + len(p.export_price)]
+
+
+def test_blocked_step_mask_defaults_empty_and_is_not_consumed_yet():
+    assert _snap().tariff_blocked_steps == ()
+    masked = _snap(tariff_blocked_steps=(False, True))
+    plain = b.build_problem_inputs(_snap())
+    assert b.build_problem_inputs(masked).inputs.problem == plain.inputs.problem

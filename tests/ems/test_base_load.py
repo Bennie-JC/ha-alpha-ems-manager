@@ -70,7 +70,7 @@ def _teach_coord(records, marker, thermal=None):
     from custom_components.alpha_ems_manager.ems.forecast.weather_obs import ObsBuffer
 
     roles = {CONF_DEVICE_ROLES: {"a": "airco", "b": "boiler"}}
-    coord.entry = SimpleNamespace(data={}, options=roles)
+    coord.entry = SimpleNamespace(entry_id="entry-1", data={}, options=roles)
     obs = ObsBuffer()
     moment = datetime(2026, 3, 27, tzinfo=UTC)
     while moment < datetime(2027, 1, 9, tzinfo=UTC):

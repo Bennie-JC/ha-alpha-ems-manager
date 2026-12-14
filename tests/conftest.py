@@ -13,6 +13,7 @@ if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 from datetime import date, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -762,3 +763,38 @@ def full_profile():
     set_profile_provider(lambda _hass: profile)
     yield profile
     set_profile_provider(None)
+
+
+@pytest.fixture(autouse=True)
+def _skip_registry_cache_for_fake_hass(request: pytest.FixtureRequest, monkeypatch):
+    """Runner tests with a fake ``hass`` have no store to read a cache from.
+
+    ``async_prime_registry`` adopts the entry's cached catalogue through a real
+    ``Store``; a ``SimpleNamespace`` hass cannot back one. Skip the adoption
+    for them. A coordinator built with ``object.__new__`` has no ``entry`` for
+    the runner's ``coordinator.entry.entry_id`` read: give the class a fallback
+    (a real ``__init__`` sets the instance attribute, which wins). The registry
+    source tests drive the real function and opt out.
+    """
+    if request.module.__name__.endswith(
+        ("test_registry_notice", "test_registry_source")
+    ):
+        return
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+    from custom_components.alpha_ems_manager.ems_runtime import registry_notice
+
+    monkeypatch.setattr(
+        AlphaEmsCoordinator,
+        "entry",
+        SimpleNamespace(entry_id="entry-1", options={}),
+        raising=False,
+    )
+
+    real = registry_notice._adopt_cache
+
+    async def adopt(hass, entry_id):
+        if isinstance(hass, SimpleNamespace):
+            return
+        await real(hass, entry_id)
+
+    monkeypatch.setattr(registry_notice, "_adopt_cache", adopt)

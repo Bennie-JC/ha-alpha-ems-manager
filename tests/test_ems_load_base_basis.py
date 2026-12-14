@@ -133,7 +133,7 @@ def test_ensure_load_basis_resets_only_on_a_change() -> None:
 
 
 def _teach(coord, flex_options, role_kwh, ev_kwh=None, ev_expected=False):
-    coord.entry = SimpleNamespace(data={}, options=flex_options)
+    coord.entry = SimpleNamespace(entry_id="entry-1", data={}, options=flex_options)
     result = SimpleNamespace(start_utc=NOW, energy_kwh=1.0)
     coord._ems_issued_load = {NOW: 0.8}
     learned_mod.teach_load(coord, result, ev_kwh, ev_expected, TZ, role_kwh)
@@ -179,7 +179,9 @@ def test_runner_adds_the_flexible_roles_back_to_the_learned_series() -> None:
 
     coord = _coord(_trained_state())
     coord.entry = SimpleNamespace(
-        data={}, options={CONF_DEVICE_ROLES: {"a": "airco", "b": "boiler"}}
+        entry_id="entry-1",
+        data={},
+        options={CONF_DEVICE_ROLES: {"a": "airco", "b": "boiler"}},
     )
     coord.store.learned_days.return_value = _role_days({"airco": 0.05, "boiler": 0.1})
     lifted = _snap_load(coord, view)
@@ -195,7 +197,9 @@ def test_runner_never_adds_a_modelled_role_twice(monkeypatch) -> None:
     base = _snap_load(_coord(_trained_state()), view)
     coord = _coord(_trained_state())
     coord.entry = SimpleNamespace(
-        data={}, options={CONF_DEVICE_ROLES: {"a": "airco", "b": "boiler"}}
+        entry_id="entry-1",
+        data={},
+        options={CONF_DEVICE_ROLES: {"a": "airco", "b": "boiler"}},
     )
     coord.store.learned_days.return_value = _role_days({"airco": 0.05, "boiler": 0.1})
     monkeypatch.setattr(ems_runner, "_modelled_roles", lambda *_: frozenset({"airco"}))
@@ -207,7 +211,7 @@ def test_without_roles_the_runner_load_is_unchanged() -> None:
 
     view = _view()
     coord = _coord(_trained_state())
-    coord.entry = SimpleNamespace(data={}, options={})
+    coord.entry = SimpleNamespace(entry_id="entry-1", data={}, options={})
     coord.store.learned_days.return_value = _role_days({"airco": 0.5})
     assert _snap_load(coord, view) == _snap_load(_coord(_trained_state()), view)
 
@@ -235,7 +239,7 @@ def test_runner_selector_matches_modelled_roles(monkeypatch) -> None:
     monkeypatch.setattr(ems_runner, "select_load_models", spy)
     coord = _coord(_trained_state())
     coord.entry = SimpleNamespace(
-        data={}, options={CONF_DEVICE_ROLES: {"sensor.ac": "airco"}}
+        entry_id="entry-1", data={}, options={CONF_DEVICE_ROLES: {"sensor.ac": "airco"}}
     )
     coord.ems_learned = LearnedState(
         load=_trained_state(),

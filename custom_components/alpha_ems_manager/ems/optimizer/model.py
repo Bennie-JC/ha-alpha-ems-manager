@@ -122,6 +122,14 @@ class Problem:
     # physical floor have no effect. Where the start SoC cannot reach a floor
     # in time it is capped to the reachable trajectory (never infeasible).
     emergency_floor_frac: tuple[float, ...] | None = None
+    # Optional per-step floor used only to size ``recovery_shortfall_kwh``; it
+    # never becomes an LP floor (``_applied_floors`` ignores it). None falls
+    # back to ``emergency_floor_frac``.
+    recovery_floor_frac: tuple[float, ...] | None = None
+    # Measured start SoC before the clamp into [min, max] that ``soc0_kwh``
+    # carries; used only to size ``recovery_shortfall_kwh``. None (or a
+    # non-finite value) falls back to ``soc0_kwh``. Never read by the LP.
+    recovery_soc0_kwh: float | None = None
     # One flag per step: True charges from PV only in that step (grid_charge
     # fixed at 0, so charge_ac <= pv_used). None means no step is restricted.
     pv_only_charge: Sequence[bool] | None = None
@@ -247,7 +255,11 @@ def recovery_shortfall_kwh(problem: Problem) -> float:
     proven write path, else 0.0. Derived from the floor and the start SoC,
     never from a price.
     """
-    frac = problem.emergency_floor_frac
+    frac = (
+        problem.recovery_floor_frac
+        if problem.recovery_floor_frac is not None
+        else problem.emergency_floor_frac
+    )
     if (
         not frac
         or not problem.block_arbitrage
@@ -258,7 +270,10 @@ def recovery_shortfall_kwh(problem: Problem) -> float:
     b = problem.battery
     cap = b.capacity_kwh
     want = min(max(float(frac[0]), 0.0) * cap, cap * b.max_soc_frac)
-    return max(0.0, want - float(problem.soc0_kwh))
+    soc = problem.recovery_soc0_kwh
+    if soc is None or not math.isfinite(soc):
+        soc = problem.soc0_kwh
+    return max(0.0, want - float(soc))
 
 
 def _applied_floors(
@@ -346,6 +361,10 @@ def _validate(problem: Problem) -> None:
         len(problem.emergency_floor_frac) != n
     ):
         raise ValueError(f"emergency_floor_frac must have length {n}")
+    if problem.recovery_floor_frac is not None and (
+        len(problem.recovery_floor_frac) != n
+    ):
+        raise ValueError(f"recovery_floor_frac must have length {n}")
     if problem.pv_only_charge is not None and len(problem.pv_only_charge) != n:
         raise ValueError(f"pv_only_charge must have length {n}")
     t = problem.terminal
@@ -569,6 +588,21 @@ def build_and_solve(
             gcols,
             [1.0] * len(gcols),
         )
+
+    measured = problem.recovery_soc0_kwh
+    if recovery and measured is not None and math.isfinite(measured):
+        # The pack is physically below the minimum SoC (``soc0_kwh`` was clamped
+        # up to it): the LP would see no need to charge. Require the gap to be
+        # charged from the first step on, within the recovery cap and the power
+        # the step can take. Never a SoC floor; no effect at or above the minimum.
+        gap = min(
+            max(0.0, soc_lo - float(measured)),
+            float(problem.recovery_grid_charge_kwh),
+        )
+        ccols0 = [int(c) for c in idx["charge_ac"][:, 0]]
+        gap = min(gap, float(sum(ub[c] for c in ccols0)))
+        if gap > 1e-9:
+            h.addRow(gap, inf, len(ccols0), ccols0, [1.0] * len(ccols0))
 
     if problem.terminal is not None:
         # v <= a_i + s_i * (soc_end - soc_lo) for every segment i

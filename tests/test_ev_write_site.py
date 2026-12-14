@@ -336,7 +336,7 @@ def test_timeout_is_recorded_and_state_unchanged(released, monkeypatch):
 def _coordinator(options, mode):
     coord = MagicMock(spec=AlphaEmsCoordinator)
     coord.hass = _hass()
-    coord.entry = SimpleNamespace(data={}, options=options)
+    coord.entry = SimpleNamespace(entry_id="entry-1", data={}, options=options)
     coord.control_mode = mode
     return coord
 
@@ -441,7 +441,7 @@ def test_runner_passes_none_when_the_attribute_is_absent(monkeypatch):
     monkeypatch.setattr(ems_runner, "async_write_ev_limit", spy)
     coord = SimpleNamespace(
         hass=_hass(),
-        entry=SimpleNamespace(data={}, options=_options()),
+        entry=SimpleNamespace(entry_id="entry-1", data={}, options=_options()),
         control_mode="active",
         own_contexts=None,
     )

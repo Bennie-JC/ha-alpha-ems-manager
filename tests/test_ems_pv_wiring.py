@@ -292,7 +292,7 @@ def _outlook_snapshot(day2=None, extended=False, view=None):
     coord = _coordinator()
     coord.config = SimpleNamespace(**ems_runner_config())
     coord.entry = SimpleNamespace(
-        data={}, options={"horizon_extended_enabled": extended}
+        entry_id="entry-1", data={}, options={"horizon_extended_enabled": extended}
     )
     return ems_runner.snapshot_from_refresh(coord, NOW, view)
 

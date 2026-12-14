@@ -128,6 +128,7 @@ def build_world(*, auto: bool) -> World:
     shadow.attach()
     coord = SimpleNamespace(
         entry=SimpleNamespace(
+            entry_id="entry-1",
             data={},
             options={"outage_automatic_control": auto, "steering": "ems_lp"},
         ),

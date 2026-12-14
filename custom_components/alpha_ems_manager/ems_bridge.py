@@ -191,6 +191,10 @@ class BridgeSnapshot:
     # names the unconfirmed inputs (no amounts).
     tariffs_confirmed: bool = True
     tariff_reasons: tuple[str, ...] = ()
+    # Aligned with ``import_prices``: True for a quarter whose own tariff is not
+    # confirmed (e.g. no profile for its date). Empty (default) means "derive
+    # from ``tariffs_confirmed``"; nothing consumes the mask yet.
+    tariff_blocked_steps: tuple[bool, ...] = ()
     minimum_trade_gain_eur: float = 0.0
     grid_charge_margin_eur_per_kwh: float = 0.0
     battery_throughput_cost_eur_per_kwh: float = 0.0
@@ -647,6 +651,7 @@ def _make_problem(
         battery=battery,
         inverter=InverterSpec(max_ac_kw=ac, curtail_supported=_curtail_allowed(snap)),
         soc0_kwh=soc,
+        recovery_soc0_kwh=snap.soc_kwh,
         hurdle_eur_kwh=hurdle,
         allow_grid_charging=snap.allow_grid_charging,
         block_arbitrage=not snap.tariffs_confirmed,

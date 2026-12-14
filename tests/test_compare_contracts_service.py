@@ -262,4 +262,95 @@ async def test_comparison_counts_only_conditions_confirmed_for_the_own_profile(
     other = {**confirmation, "valid_from": "2027-01-01"}
     _configure(coordinator, user_terms={"confirmations": [other]})
     unrelated = await _report(hass, setup_integration, _bonus_registry())
-    assert unrelated["contracts"] == []
+    assert unrelated["own_unconfirmed"]["kinds"] == []
+    assert (
+        unrelated["contracts"][1]["annual_cost_eur"]
+        == plain["contracts"][1]["annual_cost_eur"]
+    )
+    assert "own_unconfirmed" not in plain
+
+
+def _unconfirmed_registry(*components: Component) -> Registry:
+    src = Source("https://example.invalid", date(2027, 1, 5), date(2027, 1, 2))
+    confirmed = Component(
+        "purchase_markup", 0.02, "eur_per_kwh", True, None, True, None
+    )
+    profiles = (
+        Profile(
+            "demo", "own", date(2000, 1, 1), None, 1, src, "quarter", "no", components
+        ),
+        Profile(
+            "demo",
+            "other",
+            date(2000, 1, 1),
+            None,
+            1,
+            src,
+            "quarter",
+            "no",
+            (confirmed,),
+        ),
+    )
+    return Registry(1, 1, None, profiles)  # type: ignore[arg-type]
+
+
+def _unconfirmed_setup(coordinator) -> None:
+    _select(coordinator)
+    _configure(coordinator, user_terms={})
+    _seed(coordinator)
+
+
+async def test_unconfirmed_version_gives_an_indicative_flagged_report(
+    hass: HomeAssistant, setup_integration
+) -> None:
+    coordinator = setup_integration.runtime_data
+    _unconfirmed_setup(coordinator)
+    registry = _unconfirmed_registry(
+        Component("purchase_markup", 0.02, "eur_per_kwh", True, None, True, None),
+        Component("fixed_monthly", 5.0, "eur_per_month", True, None, False, None),
+    )
+    out = await _report(hass, setup_integration, registry)
+    assert [r["contract"] for r in out["contracts"]] == ["demo/own", "demo/other"]
+    assert out["own_unconfirmed"] == {
+        "reason": "supplier_profile_unconfirmed",
+        "kinds": ["fixed_monthly"],
+    }
+    assert out["basis"]["note"] == "indicative: supplier terms not confirmed"
+    assert "unavailable_reason" not in out
+    # The unconfirmed fixed monthly amount is counted, not dropped as 0.
+    own, other = out["contracts"]
+    assert own["annual_cost_eur"]["low"] > other["annual_cost_eur"]["low"]
+
+
+@pytest.mark.parametrize(
+    ("component", "kinds"),
+    [
+        (
+            Component(
+                "fixed_monthly",
+                None,
+                "eur_per_month",
+                True,
+                None,
+                False,
+                None,
+                "missing",
+            ),
+            ["fixed_monthly"],
+        ),
+        (
+            Component("purchase_markup", 0.02, "eur_per_kwh", True, None, False, None),
+            ["purchase_markup"],
+        ),
+    ],
+)
+async def test_unconfirmed_version_with_unknown_kind_gives_no_total(
+    hass: HomeAssistant, setup_integration, component: Component, kinds: list[str]
+) -> None:
+    coordinator = setup_integration.runtime_data
+    _unconfirmed_setup(coordinator)
+    out = await _report(hass, setup_integration, _unconfirmed_registry(component))
+    assert out["contracts"] == []
+    assert out["unavailable_reason"] == "supplier_profile_unconfirmed"
+    assert out["unknown_kinds"] == kinds
+    assert "own_unconfirmed" not in out

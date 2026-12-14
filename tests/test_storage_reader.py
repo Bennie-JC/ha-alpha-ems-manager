@@ -224,7 +224,7 @@ OPTIONS = {CONF_DEVICE_ROLES: {"a": "airco", "b": "boiler"}}
 
 def _runner_coord(records, marker):
     coord = _coord(_trained_state())
-    coord.entry = SimpleNamespace(data={}, options=OPTIONS)
+    coord.entry = SimpleNamespace(entry_id="entry-1", data={}, options=OPTIONS)
     source = _coord_for(records, marker)
     coord.store = source.store
     coord.storage_marker = source.storage_marker

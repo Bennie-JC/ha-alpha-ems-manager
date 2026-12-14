@@ -37,7 +37,7 @@ def _live_coordinator(steering: str, *, solver_available: bool = True):
             lambda: solver_available,
         )
     )
-    coord.entry = SimpleNamespace(options={"steering": steering})
+    coord.entry = SimpleNamespace(entry_id="entry-1", options={"steering": steering})
     coord._execution_revisions = {}
     coord._sync_fallback_issues = MagicMock()
     coord.config.battery_throughput_cost_eur_per_kwh = 0.0

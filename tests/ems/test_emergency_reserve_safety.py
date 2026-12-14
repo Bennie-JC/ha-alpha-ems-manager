@@ -48,6 +48,9 @@ from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
 )
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
 from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
+from custom_components.alpha_ems_manager.ems.optimizer.model import (
+    recovery_shortfall_kwh,
+)
 from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
 
 from .integration.conftest import requires_solver
@@ -98,7 +101,7 @@ class _Hass:
 def _coord(options):
     return SimpleNamespace(
         hass=_Hass(),
-        entry=SimpleNamespace(data={}, options=options),
+        entry=SimpleNamespace(entry_id="entry-1", data={}, options=options),
         emergency_reserve=None,
     )
 
@@ -541,8 +544,19 @@ async def test_feature_off_plan_is_identical_to_the_baseline(monkeypatch):
     options = {CONF_EMERGENCY_RESERVE_ENABLED: False, CONF_EMERGENCY_HAS_BACKUP: True}
     coord = _coord(options)
     out = await rt.EmergencyReserveRuntime().async_prepare(coord, options, NOW, inputs)
-    assert out is inputs
-    assert out.problem == baseline
+    # Identical to the baseline apart from exactly the min-SoC recovery fields.
+    assert (
+        dataclasses.replace(
+            out.problem, recovery_floor_frac=None, recovery_grid_charge_kwh=0.0
+        )
+        == baseline
+    )
+    assert (
+        out.problem.recovery_floor_frac
+        == (out.problem.battery.min_soc_frac,) * out.problem.steps
+    )
+    # No tariff block in the default inputs, so no recovery budget.
+    assert out.problem.recovery_grid_charge_kwh == 0.0
     assert out.problem.emergency_floor_frac is None
     assert coord.emergency_reserve is None
     assert called == []
@@ -552,3 +566,40 @@ async def test_feature_off_plan_is_identical_to_the_baseline(monkeypatch):
         ref = build_and_solve(baseline)
         assert sol.objective == pytest.approx(ref.objective)
         assert np.allclose(sol.soc_kwh, ref.soc_kwh)
+
+
+async def test_feature_off_min_soc_recovery_budget_under_the_tariff_block(
+    monkeypatch,
+):
+    called = []
+    monkeypatch.setattr(rt, "build_sources", lambda *a: called.append(a) or ())
+    # 10 kWh battery, 20 % minimum SoC (2 kWh), start at 1 kWh: 1 kWh short.
+    inputs = _inputs(soc_kwh=1.0, min_soc=20.0)
+    blocked = dataclasses.replace(
+        inputs.problem,
+        block_arbitrage=True,
+        allow_grid_charging=True,
+        grid_charge_write_path=True,
+    )
+    inputs = dataclasses.replace(inputs, problem=blocked, fallback_problem=None)
+    options = {CONF_EMERGENCY_RESERVE_ENABLED: False, CONF_EMERGENCY_HAS_BACKUP: True}
+    coord = _coord(options)
+    out = await rt.EmergencyReserveRuntime().async_prepare(coord, options, NOW, inputs)
+
+    p = out.problem
+    floor = (blocked.battery.min_soc_frac,) * blocked.steps
+    assert p.emergency_floor_frac is None
+    assert coord.emergency_reserve is None
+    assert called == []
+    assert p.recovery_floor_frac == floor
+    # Expected value from the model helper on the untouched input problem.
+    expected = recovery_shortfall_kwh(
+        dataclasses.replace(blocked, recovery_floor_frac=floor)
+    )
+    cap = blocked.battery.capacity_kwh
+    # soc0_kwh is clamped into [min, max]; the measured start SoC is 1.0 kWh.
+    assert blocked.recovery_soc0_kwh == pytest.approx(1.0)
+    shortfall = blocked.battery.min_soc_frac * cap - 1.0
+    assert p.recovery_grid_charge_kwh > 0
+    assert p.recovery_grid_charge_kwh == pytest.approx(expected)
+    assert p.recovery_grid_charge_kwh <= shortfall + 1e-9

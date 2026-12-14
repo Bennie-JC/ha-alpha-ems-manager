@@ -318,3 +318,33 @@ def test_override_replaces_only_its_field_and_keeps_others_unconfirmed():
     assert by_kind["purchase_markup"].value == 0.02
     assert not by_kind["feed_in_markup"].confirmed
     assert by_kind["feed_in_markup"].value is None  # a gap stays a gap, not 0
+
+
+def test_bundled_frank_2027_unconfirmed_kinds_are_the_missing_terms():
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+        load_bundled,
+        profile_at,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+        unconfirmed_kinds,
+    )
+
+    profile = profile_at(load_bundled(), "frank-energie", "dynamic", date(2027, 6, 1))
+    assert unconfirmed_kinds(profile) == ("fixed_monthly", "purchase_markup")
+
+
+def test_decision_relevant_kinds_come_from_the_registry_kinds():
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+        DECISION_RELEVANT_KINDS,
+        NON_BLOCKING_KINDS,
+        is_decision_relevant,
+    )
+
+    assert {"purchase_markup", "feed_in_markup", "feed_in_fee_per_kwh"} == (
+        DECISION_RELEVANT_KINDS
+    )
+    assert not DECISION_RELEVANT_KINDS & NON_BLOCKING_KINDS
+    assert is_decision_relevant("never_heard_of_it")
+    assert not is_decision_relevant("fixed_monthly")

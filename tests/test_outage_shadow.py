@@ -27,7 +27,7 @@ def _coord(options, states=None, soc=80.0):
     hass.states.get.side_effect = lambda e: (states or {}).get(e)
     return SimpleNamespace(
         hass=hass,
-        entry=SimpleNamespace(options=options),
+        entry=SimpleNamespace(entry_id="entry-1", options=options),
         config=SimpleNamespace(battery_capacity_kwh=10.0, battery_min_soc_percent=10),
         _read_soc_percent=lambda: soc,
     )

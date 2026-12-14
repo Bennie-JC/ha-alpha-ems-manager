@@ -32,7 +32,9 @@ def _coord(state="on", kw=3.0, options=None):
     states.get.return_value = None if state is None else SimpleNamespace(state=state)
     coord.hass.states = states
     coord.hass.services = MagicMock()
-    coord.entry = SimpleNamespace(data={}, options=OPTS if options is None else options)
+    coord.entry = SimpleNamespace(
+        entry_id="entry-1", data={}, options=OPTS if options is None else options
+    )
     return coord
 
 

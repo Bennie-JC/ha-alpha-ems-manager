@@ -44,7 +44,7 @@ def _grid(states: _States, volts: str, at: datetime) -> None:
 
 def _coordinator(options: dict, states: _States) -> AlphaEmsCoordinator:
     coordinator = object.__new__(AlphaEmsCoordinator)
-    coordinator.entry = SimpleNamespace(data={}, options=options)
+    coordinator.entry = SimpleNamespace(entry_id="entry-1", data={}, options=options)
     coordinator.hass = SimpleNamespace(states=states)
     coordinator._outage_publisher = None
     return coordinator

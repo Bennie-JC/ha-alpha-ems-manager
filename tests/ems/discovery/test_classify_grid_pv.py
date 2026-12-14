@@ -352,3 +352,207 @@ def test_hybrid_inverter_pv_string_is_pv_even_when_grid_device():
 def test_non_inverter_grid_device_is_not_pv():
     profile = _profile("grid_only")
     assert profile.pv == ()
+
+
+def _grid_with_counters(*counters):
+    """Grid device with a named power sensor plus (name, class, state) counters."""
+    b = Builder()
+    dev = b.device("p1", "P1 smart meter")
+    _power(b, "sensor.p1_power", dev, "grid_power")
+    for name, dclass, sclass in counters:
+        b.entity(
+            f"sensor.{name}",
+            device_id=dev,
+            category=None,
+            device_class=dclass,
+            unit="kWh",
+            state_class=sclass,
+        )
+    return b
+
+
+def _export_of(b, mutate=None):
+    snap = b.build("x").snapshot
+    if mutate:
+        snap = replace(snap, entities=tuple(mutate(e) for e in snap.entities))
+    return run_classifiers(snap).grid_meter.export_energy_entity
+
+
+def test_export_counter_found_with_confidence_and_source():
+    b = _grid_with_counters(
+        ("p1_energy_import", "energy", "total_increasing"),
+        ("p1_energy_export", "energy", "total_increasing"),
+    )
+    found = _export_of(b)
+    assert found.value == "sensor.p1_energy_export"
+    assert found.confidence is Confidence.LIKELY
+    assert found.source.ref is not None
+
+
+def test_export_counter_absent_when_none():
+    b = _grid_with_counters(("p1_energy_import", "energy", "total_increasing"))
+    assert _export_of(b) is None
+
+
+def test_export_counter_absent_when_several():
+    b = _grid_with_counters(
+        ("p1_energy_export_t1", "energy", "total_increasing"),
+        ("p1_energy_export_t2", "energy", "total_increasing"),
+    )
+    assert _export_of(b) is None
+
+
+@pytest.mark.parametrize(
+    ("dclass", "sclass"),
+    [("energy", "total"), ("energy", "measurement"), ("power", "total_increasing")],
+)
+def test_export_counter_wrong_kind_never_picked(dclass, sclass):
+    b = _grid_with_counters(("p1_energy_export", dclass, sclass))
+    assert _export_of(b) is None
+
+
+def test_export_counter_import_counter_never_picked():
+    b = _grid_with_counters(("p1_energy_import", "energy", "total_increasing"))
+    assert _export_of(b) is None
+    b = _grid_with_counters(("p1_import_not_export", "energy", "total_increasing"))
+    assert _export_of(b) is None
+
+
+@pytest.mark.parametrize("flag", ["disabled", "hidden"])
+def test_export_counter_disabled_or_hidden_never_picked(flag):
+    b = _grid_with_counters(("p1_energy_export", "energy", "total_increasing"))
+    assert (
+        _export_of(
+            b,
+            lambda e: (
+                replace(e, **{flag: True})
+                if e.entity_id == "sensor.p1_energy_export"
+                else e
+            ),
+        )
+        is None
+    )
+
+
+def test_export_counter_on_other_device_never_picked():
+    b = _grid_with_counters(("p1_energy_import", "energy", "total_increasing"))
+    other = b.device("other", "Other device")
+    b.entity(
+        "sensor.other_energy_export",
+        device_id=other,
+        category=None,
+        device_class="energy",
+        unit="kWh",
+        state_class="total_increasing",
+    )
+    assert _export_of(b) is None
+
+
+def _house_with_energy(*sensors):
+    """House device: load power plus (name, state class, attrs) energy sensors."""
+    b = Builder()
+    dev = b.device("house", "Home energy hub")
+    _power(b, "sensor.hub_power", dev, "house_load")
+    attrs = {}
+    for name, sclass, extra in sensors:
+        b.entity(
+            f"sensor.{name}",
+            device_id=dev,
+            category=None,
+            device_class="energy",
+            unit="kWh",
+            state_class=sclass,
+        )
+        attrs[f"sensor.{name}"] = extra
+    return b, attrs
+
+
+def _daily_of(b, attrs=None, mutate=None):
+    snap = b.build("x").snapshot
+    states = tuple(
+        replace(s, attributes=s.attributes + tuple((attrs or {}).get(s.entity_id, ())))
+        for s in snap.states
+    )
+    snap = replace(snap, states=states)
+    if mutate:
+        snap = replace(snap, entities=tuple(mutate(e) for e in snap.entities))
+    return run_classifiers(snap).house_load.daily_energy_entity
+
+
+def test_daily_total_with_last_reset_found():
+    b, attrs = _house_with_energy(
+        ("hub_energy", "total", (("last_reset", "2026-12-13T00:00:00"),))
+    )
+    found = _daily_of(b, attrs)
+    assert found.value == "sensor.hub_energy"
+    assert found.confidence is Confidence.LIKELY
+    assert found.source.ref == "dev_house"
+
+
+def test_daily_total_with_today_token_found():
+    b, attrs = _house_with_energy(("hub_energy_today", "total", ()))
+    assert _daily_of(b, attrs).value == "sensor.hub_energy_today"
+
+
+def test_daily_lifetime_counter_never_selected():
+    b, attrs = _house_with_energy(
+        ("hub_energy_today", "total_increasing", ()),
+        ("hub_energy_lifetime", "total_increasing", (("last_reset", "x"),)),
+    )
+    assert _daily_of(b, attrs) is None
+
+
+def test_daily_total_without_reset_signal_not_selected():
+    b, attrs = _house_with_energy(("hub_energy", "total", ()))
+    assert _daily_of(b, attrs) is None
+
+
+def test_daily_several_candidates_empty():
+    b, attrs = _house_with_energy(
+        ("hub_energy_today", "total", ()),
+        ("hub_energy_daily", "total", ()),
+    )
+    assert _daily_of(b, attrs) is None
+
+
+def test_daily_on_other_device_never_picked():
+    b, attrs = _house_with_energy()
+    other = b.device("other", "Other device")
+    b.entity(
+        "sensor.other_energy_today",
+        device_id=other,
+        category=None,
+        device_class="energy",
+        unit="kWh",
+        state_class="total",
+    )
+    assert _daily_of(b, attrs) is None
+
+
+def test_daily_other_asset_name_never_picked():
+    b, attrs = _house_with_energy(
+        ("hub_battery_today", "total", ()),
+    )
+    assert _daily_of(b, attrs) is None
+
+
+def test_daily_not_set_when_house_load_ambiguous():
+    b, attrs = _house_with_energy(("hub_energy_today", "total", ()))
+    _power(b, "sensor.other_house_power", "dev_house", "home_load")
+    assert _daily_of(b, attrs) is None
+
+
+def test_daily_disabled_never_picked():
+    b, attrs = _house_with_energy(("hub_energy_today", "total", ()))
+    assert (
+        _daily_of(
+            b,
+            attrs,
+            lambda e: (
+                replace(e, disabled=True)
+                if e.entity_id == "sensor.hub_energy_today"
+                else e
+            ),
+        )
+        is None
+    )

@@ -425,7 +425,7 @@ def _statutory_tax_missing(monkeypatch):
     )
     real = from_options.config_rule_statuses
     monkeypatch.setattr(
-        ems_runner, "config_rule_statuses", lambda c, d: real(c, d, rules)
+        ems_runner, "config_rule_statuses", lambda c, d, _r=None: real(c, d, rules)
     )
 
 
@@ -434,7 +434,7 @@ def test_tariff_fields_warning_silent_when_all_confirmed(caplog, monkeypatch):
 
     monkeypatch.setattr(ems_runner, "_tariff_fields_warned_on", None)
     ok = (FieldStatus("vat", "confirmed", 0.21, "x"),)
-    monkeypatch.setattr(ems_runner, "config_rule_statuses", lambda c, d: ok)
+    monkeypatch.setattr(ems_runner, "config_rule_statuses", lambda c, d, _r=None: ok)
     with caplog.at_level("WARNING", logger=ems_runner.__name__):
         ems_runner._warn_tariff_fields(_tax_cfg(""), NOW, TZ)
     assert _tax_warnings(caplog) == 0
