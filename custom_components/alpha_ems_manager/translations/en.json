@@ -404,8 +404,6 @@
         "data": {
           "emergency_reserve_enabled": "Enable the emergency reserve",
           "emergency_reserve_override_percent": "Normal emergency reserve override",
-          "emergency_has_backup": "Battery has backup (EPS) output",
-          "emergency_backup_max_kw": "Backup maximum power",
           "emergency_critical_load_kw": "Critical load",
           "emergency_latitude": "Latitude",
           "emergency_longitude": "Longitude",
@@ -427,8 +425,6 @@
         "data_description": {
           "emergency_reserve_enabled": "Off by default. When on, the automatic emergency reserve replaces the manual minimum reserve.",
           "emergency_reserve_override_percent": "Optional. Forces the everyday emergency reserve, in percent. Leave empty to use the learned or configured target.",
-          "emergency_has_backup": "Turn on if your system can power the house during an outage.",
-          "emergency_backup_max_kw": "The most power, in kW, the backup output can deliver. Optional.",
           "emergency_critical_load_kw": "The load, in kW, you want to keep running during an outage. Optional.",
           "emergency_latitude": "Defaults to the Home Assistant home location.",
           "emergency_longitude": "Defaults to the Home Assistant home location.",

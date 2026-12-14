@@ -39,6 +39,7 @@ from homeassistant.helpers import selector
 from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util import dt as dt_util
 
+from . import _RETIRED_OPTION_KEYS_2_9
 from .const import (
     BATTERY_MAX_SOC_PERCENT,
     BATTERY_SIGN_OPTIONS,
@@ -85,11 +86,9 @@ from .const import (
     CONF_DEVICE_ROLES,
     CONF_DEVICE_ROLES_CONFIRMED,
     CONF_DRY_RUN,
-    CONF_EMERGENCY_BACKUP_MAX_KW,
     CONF_EMERGENCY_CALENDAR_ENTITY,
     CONF_EMERGENCY_CRITICAL_LOAD_KW,
     CONF_EMERGENCY_DSO,
-    CONF_EMERGENCY_HAS_BACKUP,
     CONF_EMERGENCY_KNMI_API_KEY,
     CONF_EMERGENCY_LATITUDE,
     CONF_EMERGENCY_LONGITUDE,
@@ -194,7 +193,6 @@ from .const import (
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     DEFAULT_DRY_RUN,
     DEFAULT_EMERGENCY_DSO,
-    DEFAULT_EMERGENCY_HAS_BACKUP,
     DEFAULT_EMERGENCY_RESERVE_ENABLED,
     DEFAULT_EMERGENCY_TARGET_ANNOUNCED,
     DEFAULT_EMERGENCY_TARGET_ELEVATED,
@@ -2564,7 +2562,6 @@ _EMERGENCY_TARGET_DEFAULTS = (
 )
 # Optional keys: an emptied field is absent from the input and must be cleared.
 _EMERGENCY_OPTIONAL_KEYS = (
-    CONF_EMERGENCY_BACKUP_MAX_KW,
     CONF_EMERGENCY_CRITICAL_LOAD_KW,
     CONF_EMERGENCY_POSTCODE,
     CONF_EMERGENCY_KNMI_API_KEY,
@@ -2715,11 +2712,6 @@ def _emergency_schema(
             ),
         ): selector.BooleanSelector(),
         optional(CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT): _RESERVE_OVERRIDE_SELECTOR,
-        vol.Required(
-            CONF_EMERGENCY_HAS_BACKUP,
-            default=current(CONF_EMERGENCY_HAS_BACKUP, DEFAULT_EMERGENCY_HAS_BACKUP),
-        ): selector.BooleanSelector(),
-        optional(CONF_EMERGENCY_BACKUP_MAX_KW): kw,
         optional(CONF_EMERGENCY_CRITICAL_LOAD_KW): kw,
         vol.Required(
             CONF_EMERGENCY_LATITUDE,
@@ -2830,7 +2822,6 @@ _STORED_HEATING_KEYS: tuple[str, ...] = (
     CONF_BOILER_TEMPERATURE_ENTITY,
 )
 _STORED_OUTAGE_KEYS: tuple[str, ...] = (
-    CONF_EMERGENCY_BACKUP_MAX_KW,
     CONF_EMERGENCY_CRITICAL_LOAD_KW,
     CONF_EMERGENCY_POSTCODE,
     CONF_EMERGENCY_CALENDAR_ENTITY,
@@ -3434,6 +3425,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     k: v
                     for k, v in entry.options.items()
                     if k not in _EMERGENCY_OPTIONAL_KEYS
+                    and k not in _RETIRED_OPTION_KEYS_2_9
                 }
                 data.update(
                     {k: v for k, v in user_input.items() if k not in outage_keys}

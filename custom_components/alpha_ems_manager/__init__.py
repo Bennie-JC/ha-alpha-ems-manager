@@ -415,7 +415,11 @@ _RETIRED_SENSOR_KEYS_2_9: tuple[str, ...] = ("dynamic_battery_reserve",)
 #: Option keys dropped by the 2.8 -> 2.9 step and recorded in
 #: ``migration_backup["dropped"]`` (no notice; not the ``_RETIRED_OPTION_KEYS``
 #: mechanism of 2.6 -> 2.7).
-_RETIRED_OPTION_KEYS_2_9: tuple[str, ...] = ()
+_RETIRED_OPTION_KEYS_2_9: tuple[str, ...] = (
+    "emergency_has_backup",
+    "emergency_backup_max_kw",
+    "outage_detect_ups_bypass",
+)
 
 
 def _migrate_2_8_to_2_9(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
