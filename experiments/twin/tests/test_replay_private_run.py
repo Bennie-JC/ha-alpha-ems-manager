@@ -3,6 +3,7 @@
 import json
 import re
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -319,3 +320,73 @@ def test_a_2026_only_snapshot_equals_the_plain_2026_result(tmp_path):
     plain = rpr.build_result(root, "2026")
     auto.pop("scenario"), plain.pop("scenario")
     assert auto == plain
+
+
+def _with_fixed_costs(monkeypatch, eur_day=0.5, tax_reduction=0.1):
+    real = rpr.scenario_tariff
+
+    def tariff(frame, scenario):
+        t = real(frame, scenario)
+        return replace(
+            t,
+            fixed_cost_eur_day=eur_day,
+            tax_reduction_eur_day=tax_reduction,
+            early=t.early and replace(t.early, fixed_cost_eur_day=eur_day),
+        )
+
+    monkeypatch.setattr(rpr, "scenario_tariff", tariff)
+
+
+def _skew_summary(monkeypatch, key, factor=0.0):
+    """Make the simulator summary drop (or scale) one of its cost terms."""
+    real = rpr.simulate
+
+    def skewed(frame, tariff, battery, strat):
+        res = real(frame, tariff, battery, strat)
+        res.summary["total_cost_eur"] -= (
+            (1 - factor) * res.summary[key] * (1 if key == "fixed_costs_eur" else -1)
+        )
+        return res
+
+    monkeypatch.setattr(rpr, "simulate", skewed)
+
+
+def test_net_cost_passes_with_netting_and_fixed_costs(tmp_path, monkeypatch):
+    _with_fixed_costs(monkeypatch)
+    root = _surplus_snapshot(tmp_path, "2026-12-30T00:00:00")
+    res = rpr.build_result(root, "2026")
+    net = res["checks"]["net_cost"]
+    assert net["status"] == "pass"
+    real = rpr.simulate(*_sim_args(root, monkeypatch))
+    assert real.summary["fixed_costs_eur"] > 0
+    assert real.summary["netting_credit_eur"] > 0
+
+
+def _surplus_snapshot(tmp_path, start, pv_factor=4.0):
+    """Early imports, then a large PV surplus: netting credit > 0.
+
+    The year-to-date netting only credits exports that follow imports, so the
+    first quarters carry a load spike that the battery cannot cover.
+    """
+    root = _snapshot(tmp_path, start)
+    path = root / rpr.SNAPSHOT_NAME
+    doc = json.loads(path.read_text())
+    doc["pv_kwh"] = [v * pv_factor for v in doc["pv_kwh"]]
+    doc["load_kwh"][:8] = [10.0] * 8
+    path.write_text(json.dumps(doc))
+    return root
+
+
+def _sim_args(root, monkeypatch):
+    frame, battery, _ = rpr.load_snapshot(root)
+    tariff = rpr.scenario_tariff(frame, "2026")
+    return frame, tariff, battery, rpr.EmsLP(battery, tariff)
+
+
+@pytest.mark.parametrize("key", ["netting_credit_eur", "fixed_costs_eur"])
+def test_a_dropped_term_in_the_summary_fails_net_cost(tmp_path, monkeypatch, key):
+    _with_fixed_costs(monkeypatch)
+    root = _surplus_snapshot(tmp_path, "2026-12-30T00:00:00")
+    _skew_summary(monkeypatch, key)
+    res = rpr.build_result(root, "2026")
+    assert res["checks"]["net_cost"]["status"] == "fail"
