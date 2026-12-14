@@ -37,7 +37,9 @@ Your existing options carry over. The config entry moves from version 2.1 to
 In HACS, open **Alpha EMS Manager**, use the **⋮** menu and enable
 **Show beta versions** (on some HACS versions the toggle sits in the
 **Redownload** dialog). Without it HACS offers only the latest stable release,
-and none exists yet.
+and none exists yet. When beta versions are hidden, HACS shows a commit sha as
+the available update, so the update entity keeps offering an update after you
+installed a release tag.
 
 ## The `highspy` requirement
 

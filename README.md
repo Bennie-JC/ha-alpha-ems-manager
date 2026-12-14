@@ -203,7 +203,9 @@ Alpha EMS Manager is **not in the HACS default repository**, dus je voegt het to
    - **Repository:** `https://github.com/Bennie-JC/ha-alpha-ems-manager`
    - **Type:** `Integration`
 4. Klik **Add**, zoek daarna in HACS naar **Alpha EMS Manager** en installeer het.
-   Zet **Show beta versions** aan als `1.0.0-beta.65` niet wordt aangeboden.
+   Alle releases zijn pre-releases: zet **Show beta versions** aan als `1.0.0-beta.65`
+   niet wordt aangeboden. Zijn bètaversies verborgen, dan toont HACS een commit-sha als
+   beschikbare update en blijft de update-entiteit die aanbieden.
 5. **Herstart Home Assistant.**
 
 Aanmelding voor de standaardlijst van HACS volgt zodra er een stabiele 1.0-release is.
