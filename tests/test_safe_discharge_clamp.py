@@ -779,10 +779,12 @@ async def drive_control(
     from .test_battery_entities import drive
     from .test_control_modes import set_mode
 
+    coordinator = entry.runtime_data
+
     await set_mode(hass, mode)
     point_meter(hass, import_w)
-    await drive(entry.runtime_data)
-    return entry.runtime_data.control_report
+    await drive(coordinator)
+    return coordinator.control_report
 
 
 async def test_the_export_check_block_reports_every_stage(

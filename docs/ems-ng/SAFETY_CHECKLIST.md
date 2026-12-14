@@ -79,7 +79,7 @@ ems_runtime/tariff_auto_confirm.py::async_auto_confirm::async_update_entry confi
 repairs.py::ConfirmSupplierTermsRepairFlow.async_step_init::async_update_entry config repair fix flow stores the user's confirmation of the supplier profile in effect through the same helper as the options step; touches the user_terms option only, confirms only components of that profile and never a condition, no actuator effect
 ems/outage/store.py::OutageConfigStore.async_save::async_save storage writes our own outage-configuration store (validated policy); no actuator effect
 ems/outage/store.py::OutageConfigStore.async_save_register::async_save storage writes the outage recovery register rows; no actuator effect
-config_flow.py::AlphaEmsOptionsFlow.async_step_emergency::async_save storage options step saves the outage policy and approval to our own outage store; no actuator effect
+config_flow.py::AlphaEmsOptionsFlow.async_step_emergency::async_save storage options step saves the emergency reserve configuration to our own store; no actuator effect
 config_flow.py::AlphaEmsOptionsFlow.async_step_outage_priorities::async_save storage options step saves the outage priorities to our own outage store; no actuator effect
 ems_price_store.py::PriceStore.async_flush::async_save storage writes our own price-day store; no actuator effect
 ems_price_store.py::PriceStore.async_remove::async_remove storage deletes our own price-day store on entry removal

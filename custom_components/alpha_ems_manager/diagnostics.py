@@ -55,6 +55,8 @@ from .ems.emergency_reserve.runtime import (
     resolve_normal_reserve,
     targets_from_options,
 )
+from .ems.execution.decision import QuarterDecision
+from .ems.execution.decision import as_view as decision_view
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_demand_resolve import resolve_device_demand
 from .ems.forecast.efficiency_resolve import rejected_learned
@@ -1777,6 +1779,11 @@ async def async_get_config_entry_diagnostics(
     report["steering"] = status_report(coordinator, hass.data.get(STEERING_TEXTS_KEY))
     if ems_shadow_report is not None:
         report["ems_shadow"] = ems_shadow_report
+    # The frozen decision of the current quarter: what every consumer shows.
+    current_decision = getattr(coordinator, "current_quarter_decision", None)
+    decision_now = current_decision() if callable(current_decision) else None
+    if isinstance(decision_now, QuarterDecision):
+        report["quarter_decision"] = decision_view(decision_now)
     weather_status = getattr(getattr(coordinator, "weather", None), "status", None)
     if weather_status is not None:
         report["ems_weather"] = {

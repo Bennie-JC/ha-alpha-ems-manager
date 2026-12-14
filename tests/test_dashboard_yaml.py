@@ -9,6 +9,7 @@ import yaml
 
 from tests.entity_ids import (
     ALL_ENTITY_IDS,
+    EMERGENCY_RESERVE_ENTITY_IDS,
     EXPECTATION_OPTIONAL_ENTITIES,
     OUTAGE_ENTITY_IDS,
 )
@@ -41,6 +42,7 @@ def _unknown_ids(text: str) -> set[str]:
     known = (
         set(ALL_ENTITY_IDS)
         | set(OUTAGE_ENTITY_IDS)
+        | set(EMERGENCY_RESERVE_ENTITY_IDS)
         | set(EXPECTATION_OPTIONAL_ENTITIES)
     )
     return set(ENTITY_ID.findall(text)) - known

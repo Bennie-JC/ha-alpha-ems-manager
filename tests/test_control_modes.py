@@ -58,6 +58,7 @@ from custom_components.alpha_ems_manager.const import (
     REFUSE_NO_COMMANDS,
     REFUSE_UNSAFE,
 )
+from tests.phase3_decision import freeze_phase3_decision
 
 from .live_capability import assert_charge_only_capability
 
@@ -230,6 +231,7 @@ async def test_active_with_execution_enabled_still_cannot_execute(
     await hass.async_block_till_done()
 
     assert entry.runtime_data.config.control_execution_enabled is True
+    freeze_phase3_decision(entry.runtime_data)
 
     await set_mode(hass, CONTROL_MODE_ACTIVE)
     report = await refresh(hass, entry)
