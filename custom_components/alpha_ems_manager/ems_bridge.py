@@ -60,6 +60,7 @@ from .ems.optimizer.terminal import (
     terminal_from_scenarios,
 )
 from .ems.planner.loop import PlannerInputs
+from .ems.tariffs.marginal_export import marginal_export_prices
 from .ems.tariffs.model import TariffRules, quarter_prices
 from .ems.tariffs.year_totals import YearTotals
 
@@ -84,6 +85,7 @@ TERMINAL_SEED = 0
 # Under net metering export == import price, so a grid-charged export cycle has
 # zero price gain. This tie-break keeps the LP from planning it (EUR/kWh).
 NETTING_EXPORT_HAIRCUT_EUR_KWH = 0.0001
+_MARGINAL_FALLBACK_LOGGED = False
 
 
 @dataclass(frozen=True)
@@ -467,6 +469,47 @@ def build_problem_inputs(snapshot: BridgeSnapshot) -> BridgeResult:
         return BridgeResult(None, INVALID_CONFIG)
 
 
+def _netting_exports(
+    snap: BridgeSnapshot,
+    imports: list[float],
+    exports: list[float],
+    off: int,
+    ac_kw: float,
+) -> list[float]:
+    """Export prices of a netting window (non-final steps only).
+
+    With year totals and a feed-in series the per-quarter marginal export
+    price replaces the flat haircut; quarters still valued at the import price
+    keep the tiny tie-break. Without them the flat haircut applies everywhere.
+    """
+    global _MARGINAL_FALLBACK_LOGGED
+    totals = snap.year_totals
+    if totals is None or not snap.feed_in_prices or not snap.netting_quarters:
+        if not _MARGINAL_FALLBACK_LOGGED:
+            _MARGINAL_FALLBACK_LOGGED = True
+            _LOGGER.info("No year totals or feed-in prices; flat netting haircut")
+        return [e - NETTING_EXPORT_HAIRCUT_EUR_KWH for e in exports]
+    n = len(imports)
+    flags = list(snap.netting_quarters[off : off + n])
+    feed = list(snap.feed_in_prices[off : off + n])
+    flags += [False] * (n - len(flags))
+    feed += [None] * (n - len(feed))
+    feed = [f if _fin(f) else None for f in feed]
+    marginal = marginal_export_prices(
+        imports,
+        feed,
+        flags,
+        [max(0.0, ac_kw) * STEP.total_seconds() / 3600.0] * n,
+        totals.import_kwh,
+        totals.export_kwh,
+        partial_year=totals.partial_year,
+    )
+    return [
+        p - NETTING_EXPORT_HAIRCUT_EUR_KWH if p >= i else p
+        for p, i in zip(marginal.prices, imports, strict=True)
+    ]
+
+
 def _build(snap: BridgeSnapshot) -> BridgeResult:
     now = _utc(snap.now)
     if now is None:
@@ -525,11 +568,11 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
     exports, clamped = clamp_exports(imports, exports)
     if clamped:
         _LOGGER.info("Export price above import price at %d step(s); clamped", clamped)
-    if not final and snap.tariff is not None and snap.tariff.netting:
-        exports = [e - NETTING_EXPORT_HAIRCUT_EUR_KWH for e in exports]
     ac = snap.inverter_max_ac_kw
     if ac is None:
         ac = battery.max_charge_kw + battery.max_discharge_kw
+    if not final and snap.tariff is not None and snap.tariff.netting:
+        exports = _netting_exports(snap, imports, exports, off, ac)
     soc = min(
         max(snap.soc_kwh, battery.capacity_kwh * battery.min_soc_frac),
         battery.capacity_kwh * battery.max_soc_frac,
