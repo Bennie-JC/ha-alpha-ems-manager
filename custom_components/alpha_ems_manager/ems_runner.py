@@ -3749,8 +3749,9 @@ class LiveSelector:
     ) -> PlannerOutcome | None:
         """The outcome to select from: the restored plan while no solve exists.
 
-        Used only when the planner gave nothing (no outcome, or idle without a
-        plan of its own). A fresh solve ends the restored plan for good; an
+        Used only while no fresh solve holds a plan: the planner gave nothing, was
+        idle, or its fresh solve failed (timeout, infeasible, error). The
+        first fresh ok solve ends the restored plan for good; an
         expired or invalid snapshot is dropped and the outcome returned as is.
         Without a measured SoC the plan is not offered (its SoC path starts
         there) but kept for a later round. Never raises.
@@ -3762,7 +3763,7 @@ class LiveSelector:
             if status == "ok":
                 self._restored = None
                 return outcome
-            if outcome is not None and (status != "idle" or self._last_ok is not None):
+            if outcome is not None and self._last_ok is not None:
                 return outcome
             raw, keys = self._restored
             max_age = timedelta(minutes=LP_STALE_MINUTES)
