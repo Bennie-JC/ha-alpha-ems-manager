@@ -5137,7 +5137,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Reads the own price store and prices it with ``AllInPriceService`` and
         the runner's ``_tariff_options`` (supplier profile included), the pair the
-        LP uses. Empty, so the sensors are unknown, only when there is no store,
+        LP uses. A quarter whose local date has no resolved supplier profile
+        keeps its market price but no all-in price. Empty, so the sensors are
+        unknown, only when there is no store,
         no tariff options, pricing raised (the reason is kept in
         ``priced_quarters_error`` and logged once), or the store is empty; a
         market price is never shown as an all-in price. The sensors additionally
@@ -5148,8 +5150,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         a store write or an options change makes the next call recompute.
         """
         store = self.price_store
-        options = _runner_tariff_options(self.config)
-        if store is None or options is None:
+        if store is None:
+            return []
+        stored_days = tuple((day, store.get_day(day)) for day in store.days())
+        tz = dt_util.get_default_time_zone()
+        options = _runner_tariff_options(
+            self.config,
+            tz,
+            [
+                start
+                for _, stored in stored_days
+                if stored is not None
+                for start, _ in stored.prices
+            ],
+        )
+        if options is None:
             return []
         if getattr(self.config, "supplier_id", "") and price_unavailable_reason(
             self
@@ -5158,7 +5173,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # profile) is never priced from
             # the plain options: the sensors stay unknown with the reason set.
             return []
-        stored_days = tuple((day, store.get_day(day)) for day in store.days())
         key = (stored_days, options, effective_rules())
         cached = getattr(self, "_priced_quarters_cache", None)
         if cached is not None and cached[0] == key:
@@ -5172,6 +5186,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             rows = []
         else:
             self.priced_quarters_error = None
+        if options.unresolved_profile_dates:
+            # A quarter whose date has no supplier profile is never shown with a
+            # plain-option price: its all-in prices stay unknown (#1402).
+            unresolved = frozenset(options.unresolved_profile_dates)
+            rows = [
+                (start, market, None, None)
+                if start.astimezone(tz).date() in unresolved
+                else (start, market, imp, exp)
+                for start, market, imp, exp in rows
+            ]
         self._priced_quarters_cache = (key, rows)
         return rows
 
@@ -14653,11 +14677,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         applied twice. Without tariff options, or when pricing fails, the
         forecast is returned unchanged (the runner then decides as before).
         """
-        options = _runner_tariff_options(self.config)
-        if options is None:
-            return forecast
         usable = [i for i in forecast.intervals if i.market_price_eur_kwh is not None]
         if not usable:
+            return forecast
+        options = _runner_tariff_options(self.config, tz, [i.start_utc for i in usable])
+        if options is None:
             return forecast
         try:
             rows = AllInPriceService.quarters(
