@@ -144,6 +144,7 @@ REASON_NO_PLAN_YET = "no_plan_yet"
 REASON_NO_PV = "no_pv"
 REASON_NO_RESERVE_PROJECTION = "no_reserve_projection"
 REASON_NO_LEARNED_EFFICIENCY = "no_learned_efficiency"
+REASON_LEARNED_REJECTED = "learned_rejected"
 REASON_NO_LEDGER_YET = "no_ledger_yet"
 REASON_NO_DAY_DATA = "no_day_data"
 REASON_NO_USABLE_CAPACITY = "no_usable_capacity"
@@ -184,6 +185,10 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     REASON_NO_LEARNED_EFFICIENCY: (
         "The battery round-trip efficiency has not been learned yet; only the "
         "configured value is known."
+    ),
+    REASON_LEARNED_REJECTED: (
+        "The learned efficiency is not used by the plan, because of low "
+        "confidence or a manual override."
     ),
     REASON_NO_LEDGER_YET: (
         "The energy ledger has not produced a result yet, so there is no value to show."
@@ -292,6 +297,9 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
     Call it only while the state is None. Never raises.
     """
     if key == EFFICIENCY_KEY:
+        report = battery_efficiency(coordinator)
+        if report["learned_pct"] is not None and report["applied_source"] != "learned":
+            return reason_payload(REASON_LEARNED_REJECTED)
         return reason_payload(REASON_NO_LEARNED_EFFICIENCY)
     if key == EXPECTED_ENERGY_COST_KEY:
         if price_unavailable_reason(coordinator) == REASON_SUPPLIER_UNCONFIRMED:
@@ -318,6 +326,9 @@ def battery_efficiency(coordinator: Any) -> dict[str, Any]:
 
     Also ``source`` of the effective value, and ``learned_rejected`` with
     ``rejected_reason`` when the learner's raw value was rejected at its bound.
+    ``applied_pct``, ``applied_source`` and ``confidence`` come from the
+    resolution the plan uses; the learned value is applied only when
+    ``applied_source`` is ``learned``.
 
     Same source as the diagnostics block: ``gap_pct`` is learned minus
     configured, ``None`` while nothing is learned. Never raises.
@@ -332,6 +343,7 @@ def battery_efficiency(coordinator: Any) -> dict[str, Any]:
     learned = getattr(getattr(coordinator, "learned_battery", None), "round_trip", None)
     effective = None
     source = None
+    confidence = None
     rejected = None
     if isinstance(configured, (int, float)):
         try:
@@ -341,6 +353,7 @@ def battery_efficiency(coordinator: Any) -> dict[str, Any]:
             resolution = resolve_coordinator_efficiency(coordinator)
             effective = resolution.value_pct
             source = resolution.source
+            confidence = resolution.confidence
             lb = getattr(coordinator, "learned_battery", None)
             conf = getattr(lb, "confidence", None)
             rejected = rejected_learned(
@@ -348,11 +361,14 @@ def battery_efficiency(coordinator: Any) -> dict[str, Any]:
                 conf.get("round_trip") if isinstance(conf, dict) else None,
             )
         except Exception:
-            effective = source = rejected = None
+            effective = source = confidence = rejected = None
     report: dict[str, Any] = dict(
         efficiency_consistency(configured, learned, effective)
     )
     report["source"] = source
+    report["applied_pct"] = effective
+    report["applied_source"] = source
+    report["confidence"] = confidence
     report["learned_rejected"] = rejected[0] if rejected else None
     report["rejected_reason"] = rejected[1] if rejected else None
     return report
