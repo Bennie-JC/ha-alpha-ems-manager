@@ -53,3 +53,16 @@ def test_run_output_keys_and_label(tmp_path_factory, monkeypatch, week_fc, same,
 def test_does_not_import_the_twin_lp():
     src = open(ems_lp_module.__file__).read()
     assert "from .lp" not in src and "import lp" not in src and "solve_schedule" not in src
+
+
+def test_first_plan_length_is_recorded(week_fc):
+    from twin.battery import BatteryParams
+    from twin.simulator import simulate
+    from twin.strategies import EmsLP
+    from twin.tariff import TariffParams
+
+    tariff, battery = TariffParams.scenario("2027"), BatteryParams()
+    strat = EmsLP(battery, tariff)
+    simulate(week_fc.iloc[:288], tariff, battery, strat)
+    n = strat.diagnostics["objective_steps"]
+    assert 0 < n <= 192

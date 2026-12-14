@@ -154,6 +154,9 @@ class EmsLP(Strategy):
         self.last_plan = plan
         if g["solves"] == 0:
             g["objective_eur"] = plan.objective_eur  # plan made at the start of the run
+            # Length of that plan in quarters (prices known to the end of the day, capped at
+            # ``max_h``). The terminal value's median price is taken over exactly this window.
+            g["objective_steps"] = problem.steps
         g["solves"] += 1
         first = plan.steps[0]
         g["simultaneous_steps"] += int(0 in plan.simultaneous_steps)
