@@ -78,7 +78,7 @@ from .ems_store import (
     OutageApprovalStore,
 )
 from .history_store import ForecastHistoryStore
-from .migration import MIGRATION_BACKUP_KEY, apply_mapping
+from .migration import MIGRATION_BACKUP_KEY, apply_mapping, map_permit_options
 from .services import async_register_services, async_unregister_services
 from .storage import LearningStore
 from .storage_dual_write import converge_sealed_cursor
@@ -418,6 +418,7 @@ def _migrate_2_8_to_2_9(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     """
     options = dict(entry.options)
     options.setdefault("value_origin", {})
+    options = map_permit_options(options)
     present = [key for key in _RETIRED_OPTION_KEYS_2_9 if key in options]
     if present:
         dropped = [

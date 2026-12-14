@@ -128,6 +128,16 @@ async def test_bare_migration_changes_only_the_options(
         "supplier_id": "frank-energie",
         "contract_id": "dynamic",
         "value_origin": {},
+        **dict.fromkeys(
+            (
+                "permit_battery",
+                "permit_ev",
+                "permit_boiler",
+                "permit_airco",
+                "permit_pv_curtail",
+            ),
+            False,
+        ),
     }
     assert DEFAULT_STEERING == STEERING_EMS_LP
     assert (beta_entry.version, beta_entry.minor_version) == (2, 9)
