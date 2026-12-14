@@ -22,7 +22,14 @@ from custom_components.alpha_ems_manager.ems_bridge import (
     build_problem_inputs,
 )
 
-from .test_ems_shadow_runner import CONFIG_FIELDS, NOW, TODAY, TZ, _view
+from .test_ems_shadow_runner import (
+    CONFIG_FIELDS,
+    NOW,
+    TODAY,
+    TZ,
+    _view,
+    no_registry_cache,  # noqa: F401
+)
 
 STEP = timedelta(minutes=15)
 TARIFF = {
@@ -165,13 +172,14 @@ def test_short_supplier_series_now_yields_a_plan_instead_of_no_prices():
     assert build_problem_inputs(_snap(view)).reason == OK
 
 
+@pytest.mark.usefixtures("no_registry_cache")
 def test_runner_reports_price_fill_counts_and_enum():
     import asyncio
 
     from .test_ems_shadow_runner import _coordinator
 
     coord = _coordinator()
-    coord.entry = SimpleNamespace(data={}, options={})
+    coord.entry = SimpleNamespace(entry_id="test-entry", data={}, options={})
     coord.config = SimpleNamespace(**{**CONFIG_FIELDS, **TARIFF})
     runner = coord.ems_shadow
     asyncio.run(runner.async_run(coord, NOW, _view_with_supplier(20)))
