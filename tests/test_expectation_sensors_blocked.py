@@ -31,6 +31,7 @@ from custom_components.alpha_ems_manager.ems_runner import (
     STATUS_OK,
 )
 from custom_components.alpha_ems_manager.sensor_provider import HouseholdLoad
+from tests.synthetic import flat_day
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 from tests.test_lp_plan_source_sensors import decisions_from_view
 
@@ -57,9 +58,10 @@ DISPLAY_KEYS = (
     "expected_net_export",
     "expected_boiler",
     "expected_ev_need",
-    "measured_load_so_far",
-    "actual_load_so_far",
 )
+#: Measurements of the stored day: they read the meter record, not the plan, so a
+#: blocked or missing plan does not blank them.
+MEASURED_KEYS = ("measured_load_so_far", "actual_load_so_far")
 DISPLAYED_PLAN_KEYS = (
     "battery_planned_power",
     "next_planned_action",
@@ -137,7 +139,7 @@ def _coordinator(
     coord.ev_configured = True
     coord.config = SimpleNamespace(has_pv=True)
     coord.store = SimpleNamespace(
-        days={dt_util.now().date(): SimpleNamespace(baseline_total_kwh=1.5)}
+        days={dt_util.now().date(): flat_day(dt_util.now().date(), 1.5)}
     )
     return coord
 
@@ -208,7 +210,7 @@ def test_blocked_with_ok_plan_fills_expectation_and_measured_sensors(
 ) -> None:
     monkeypatch.setattr(dt_util, "utcnow", lambda: NOW)
     coord = _coordinator()
-    for key in DISPLAY_KEYS:
+    for key in (*DISPLAY_KEYS, *MEASURED_KEYS):
         if key in ALL_SENSORS:
             assert _value(coord, key) is not None, key
     assert _value(coord, "expected_pv") > 0

@@ -60,7 +60,14 @@ FORECAST_ERROR_ENTITIES = ("sensor.alpha_ems_forecast_error_yesterday",)
 #: The closed attribute surface. A debugging field cannot become part of the
 #: public contract by accident, and a removal is a visible change.
 # LP-fed since #637; the step attributes appear only while an LP plan covers now.
-PLANNED_POWER_ATTRIBUTES = {"sign_convention", "basis", "plan_source"}
+PLANNED_POWER_ATTRIBUTES = {
+    "sign_convention",
+    "basis",
+    "plan_source",
+    # beta.65: every unknown sensor explains itself.
+    "unavailable_reason",
+    "unavailable_reason_text",
+}
 USABLE_ENERGY_ATTRIBUTES = {
     "battery_soc_percent",
     "capacity_kwh",
