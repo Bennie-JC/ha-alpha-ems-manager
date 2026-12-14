@@ -199,6 +199,7 @@ from .const import (
     canonical_reserve_reason,
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
+from .data_provider.measured import measured_load_today
 from .ems.ev.expectation import expected_ev_kwh
 from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
 from .ems.ev.plan_view import REASON_DISABLED
@@ -3264,43 +3265,36 @@ def _plan_remaining_kwh(coordinator: AlphaEmsCoordinator) -> float | None:
 
 
 def _measured_so_far(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Whole-house energy measured so far today, EV included; None without a plan.
+    """Whole-house energy measured so far today, EV included.
 
+    Read from the day store, never from the plan; None without measured data.
     The house meter already contains the EV, so it is never added on top.
     """
-    split = _today_split(coordinator)
-    return None if split is None else _round(split["measured"])
+    value = measured_load_today(coordinator)["total"].value
+    return None if value is None else _round(value)
 
 
 def _measured_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """State that the measured total includes the EV and how it splits."""
-    split = _today_split(coordinator)
-    if split is None:
+    readings = measured_load_today(coordinator)
+    if readings["total"].value is None:
         return {}
-    measured = household_load_today(coordinator)
+    base = readings["base"].value
+    ev = readings["ev"].value
     return {
         "includes_ev": True,
-        "base_kwh": _round(measured.base_kwh),
-        "ev_kwh": _round(measured.ev_kwh),
+        "base_kwh": None if base is None else _round(base),
+        "ev_kwh": None if ev is None else _round(ev),
     }
 
 
 def _base_load_so_far(coordinator: AlphaEmsCoordinator) -> float | None:
     """Baseline energy of today so far: EV and flexible roles excluded.
 
-    Read from today's day record (the input of the forecast adaptation);
-    None without a plan or a record.
+    Read from the day store, never from the plan; None without measured data.
     """
-    if _expectation_day(coordinator, 0) is None:
-        return None
-    days = getattr(getattr(coordinator, "store", None), "days", None)
-    try:
-        record = None if days is None else days.get(dt_util.now().date())
-    except Exception:
-        record = None
-    if record is None:
-        return None
-    return _round(max(0.0, record.baseline_total_kwh))
+    value = measured_load_today(coordinator)["base"].value
+    return None if value is None else _round(value)
 
 
 def _base_load_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
