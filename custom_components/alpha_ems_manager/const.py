@@ -2119,6 +2119,12 @@ PRICE_EXPORT_BASIS_ADJUSTMENT: Final = "market_price_plus_adjustment"
 PRICE_EXPORT_BASIS_ADJUSTMENT_VAT: Final = "market_price_plus_adjustment_including_vat"
 PRICE_EXPORT_BASIS_UNKNOWN: Final = "unavailable"
 
+#: Valuation basis of export on the export price sensor (#2039). The sensor shows
+#: the supplier feed-in price; the planner values export with the marginal
+#: netting blend when year totals are available (static labels).
+EXPORT_BASIS_SUPPLIER_FEED_IN: Final = "supplier_feed_in"
+EXPORT_BASIS_MARGINAL_NETTING_BLEND: Final = "marginal_netting_blend"
+
 #: Optional explicit feed-in field. Absent from every block the live capture
 #: observed, and absent from Frank's pinned key set -- kept because Frank honours
 #: it if its upstream ever publishes one, and dropping the branch would silently

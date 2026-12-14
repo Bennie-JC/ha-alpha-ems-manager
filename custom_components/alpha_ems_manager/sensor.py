@@ -123,6 +123,8 @@ from .const import (
     EXECUTION_STATE_ARMED,
     EXECUTION_STATE_PREPARED,
     EXECUTION_STATE_RUNNING,
+    EXPORT_BASIS_MARGINAL_NETTING_BLEND,
+    EXPORT_BASIS_SUPPLIER_FEED_IN,
     FLOOR_HOLD_RENEW_MINUTES,
     LEDGER_BASIS_UNCLASSIFIED,
     LP_NO_LOAD_SHIFTING_REASON,
@@ -1824,6 +1826,10 @@ def _import_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]
 
 def _export_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     attrs = _price_attributes(coordinator, _EXPORT_COL)
+    # Name both export valuations: the sensor shows the supplier feed-in price,
+    # the planner uses the marginal netting blend when year totals are known.
+    attrs["export_basis"] = EXPORT_BASIS_SUPPLIER_FEED_IN
+    attrs["plan_export_basis"] = EXPORT_BASIS_MARGINAL_NETTING_BLEND
     return _with_reason(coordinator, SENSOR_EXPORT_PRICE, attrs, _EXPORT_COL)
 
 
