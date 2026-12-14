@@ -387,6 +387,65 @@ def mode_for(action: str | None, *, signed_power_kw: float) -> ModeChoice:
     )
 
 
+#: The situations of the dispatch mode table (``docs/en/dispatch-modes.md``).
+SITUATION_HOLD = "hold"
+SITUATION_GRID_CHARGE = "grid_charge"
+SITUATION_DISCHARGE_TO_FLOOR = "discharge_to_floor"
+SITUATION_SELF_CONSUME = "self_consume_above_floor"
+
+
+@dataclass(frozen=True, slots=True)
+class SituationMode:
+    """The dispatch surface one situation maps onto, and whether it may be sent."""
+
+    mode: int | None
+    #: Signed target power in kW, ``None`` when the caller supplies it (charge,
+    #: discharge). Positive discharges, negative charges.
+    power_kw: float | None
+    #: Cutoff SoC in percent (the floor for hold and discharge); ``None`` when no
+    #: mode is selected or the caller owns it (the charge ceiling).
+    cutoff_percent: int | None
+    reason: str
+    executable: bool
+
+
+def mode_for_situation(
+    situation: str | None, *, floor_percent: int | None
+) -> SituationMode:
+    """Return the dispatch mode for a situation. Pure, and price-blind.
+
+    Hold and discharge-to-floor are Mode 2 with the cutoff at the floor: hold
+    commands power 0 (the house is served by the grid), discharge never lets the
+    cutoff drop below the floor. Grid charge is Mode 2 with a negative power (see
+    :func:`mode_for`) and a caller-owned charge ceiling.
+    Self-consumption above the floor through a normal mode with
+    bounded power is **unconfirmed** against the vendor page and is not
+    executable: it gets no mode. An unknown situation or a missing floor selects
+    nothing.
+    """
+    executable = DISPATCH_MODE_SOC_CONTROL in CONTROL_EXECUTABLE_DISPATCH_MODES
+    if situation == SITUATION_SELF_CONSUME:
+        return SituationMode(
+            None, None, None, "self_consume_normal_mode_unconfirmed", False
+        )
+    if situation == SITUATION_GRID_CHARGE:
+        # The cutoff of a charge is the charge ceiling, which the caller owns.
+        return SituationMode(
+            DISPATCH_MODE_SOC_CONTROL, None, None, "grid_charge_mode_2", executable
+        )
+    if situation not in (SITUATION_HOLD, SITUATION_DISCHARGE_TO_FLOOR):
+        return SituationMode(None, None, None, "no_situation", False)
+    if floor_percent is None:
+        return SituationMode(None, None, None, "floor_unknown", False)
+    return SituationMode(
+        DISPATCH_MODE_SOC_CONTROL,
+        0.0 if situation == SITUATION_HOLD else None,
+        floor_percent,
+        f"{situation}_mode_2_cutoff_floor",
+        executable,
+    )
+
+
 def deadman_minutes(previous: float | None) -> int:
     """Return the duration to write so the vendor automation actually fires.
 

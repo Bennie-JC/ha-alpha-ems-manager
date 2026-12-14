@@ -1679,3 +1679,48 @@ def test_rearmed_selector_keeps_the_start_and_counts_reloads() -> None:
     third.select(STEERING_EMS_LP, CHARGING, NOW + limit, tariffs=CONFIRMED)
     assert third.reason == "recovery_timeout"
     assert third.recovery_cause.reloads == 2
+
+
+# --- purchase rule through the selector (issue #1834) -------------------------
+
+
+def _priced_problem(import_prices):
+    seg = SimpleNamespace(eta_charge=0.9, eta_discharge=0.9)
+    battery = SimpleNamespace(
+        charge_segments=lambda step_h: [seg],
+        discharge_segments=lambda step_h: [seg],
+        wear_eur_per_dc_kwh=0.03,
+    )
+    return SimpleNamespace(
+        battery=battery,
+        step_h=0.25,
+        import_price=import_prices,
+        export_price=[0.0] * len(import_prices),
+        hurdle_eur_kwh=0.01,
+    )
+
+
+def _priced(prices):
+    selector = ems_runner.LiveSelector()
+    selector.problem = _priced_problem(prices)
+    steps = [
+        _soc_step(0, 3.0),
+        _soc_step(1, 3.5, 0.5),
+        _soc_step(2, 3.5),
+        _soc_step(3, 3.5),
+    ]
+    out = selector.select(STEERING_EMS_LP, _outcome(steps), NOW, reserve_floor_kwh=2.0)
+    return selector, out
+
+
+def test_selector_publishes_a_buy_that_beats_the_break_even():
+    selector, out = _priced([0.10, 0.10, 0.32, 0.34])
+    assert [t["purchase_class"] for t in out] == ["financial"]
+    assert selector.quarter_decisions[1].refusal is None
+
+
+def test_selector_refuses_a_buy_without_a_financial_reason():
+    selector, out = _priced([0.30, 0.30, 0.31, 0.32])
+    assert out == ()
+    assert selector.quarter_decisions[1].refusal == "purchase_without_reason"
+    assert selector.purchase_class_counts["precautionary_buy_blocked"] == 1

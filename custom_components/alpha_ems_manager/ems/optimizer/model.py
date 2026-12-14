@@ -350,6 +350,91 @@ def recovery_shortfall_kwh(problem: Problem) -> float:
     return max(0.0, want - soc)
 
 
+def _recovery_step_room(
+    problem: Problem,
+    t: int,
+    import_cap: float,
+    budget: float,
+    step_grid_ok: list[bool],
+    flagged: list[bool],
+) -> tuple[float, float]:
+    """``(pv_t, ac_room)``: AC energy step ``t`` can send to the charger.
+
+    PV plus the grid import the step may use (the import cap, the blocked-tariff
+    budget), net of the house load.
+    """
+    grid = 0.0
+    if step_grid_ok[t] and not flagged[t]:
+        grid = import_cap
+        if _blocked(problem, t):
+            grid = min(grid, budget)
+    pv_t = max(float(problem.pv_kwh[t]), 0.0)
+    return pv_t, max(0.0, pv_t + grid - float(problem.load_kwh[t]))
+
+
+def _imminent_charge_floor(
+    problem: Problem,
+    ub: np.ndarray,
+    lb: np.ndarray,
+    idx: dict,
+    csegs: list,
+    zeroed: frozenset | set,
+    floors: tuple[float, ...] | None,
+    step_grid_ok: list[bool],
+    flagged: list[bool],
+    load_coeffs: list,
+    t_end: int,
+) -> list[float]:
+    """Per-step AC charge the ``outage_imminent`` mode forces up to ``t_end``.
+
+    Maximum safe power, whatever the price: per step the lower of the charger
+    column bounds and the room left by the import cap net of load. The sum is
+    capped at the shortfall to the floor at ``t_end``, so it never overshoots
+    and the bound stays reachable (the slack path covers the rest).
+    """
+    b = problem.battery
+    soc_lo = b.capacity_kwh * b.min_soc_frac
+    target = floors[t_end] if floors is not None else soc_lo
+    import_cap = (
+        float("inf")
+        if problem.max_import_kw is None
+        else problem.max_import_kw * problem.step_h
+    )
+    budget = (
+        float(problem.recovery_grid_charge_kwh)
+        if _any_blocked(problem)
+        else float("inf")
+    )
+    reach = float(problem.soc0_kwh)
+    out = [0.0] * problem.steps
+    for t in range(t_end + 1):
+        pv_t, room = _recovery_step_room(
+            problem, t, import_cap, budget, step_grid_ok, flagged
+        )
+        forced = sum(
+            float(coef[j, t]) * float(lb[c])
+            for mod, coef in zip(problem.loads, load_coeffs, strict=True)
+            for j, c in enumerate(idx[_load_key(mod)])
+        )
+        room = max(0.0, room - forced)
+        need_dc = max(0.0, target - (reach - b.standby_kw * problem.step_h))
+        ac = gain = 0.0
+        if ("charge_ac", t) not in zeroed:
+            for k, seg in enumerate(csegs):
+                take = min(float(ub[idx["charge_ac"][k, t]]), room - ac)
+                take = max(0.0, min(take, (need_dc - gain) / seg.eta_charge))
+                ac += take
+                gain += take * seg.eta_charge
+        out[t] = ac if ac > 1e-9 else 0.0
+        if _blocked(problem, t):
+            budget = max(0.0, budget - max(0.0, ac - pv_t))
+        reach = min(
+            b.capacity_kwh * b.max_soc_frac,
+            reach + gain - b.standby_kw * problem.step_h,
+        )
+    return out
+
+
 def _recovery_window_end(
     problem: Problem,
     ub: np.ndarray,
@@ -379,13 +464,9 @@ def _recovery_window_end(
     )
     reach = float(problem.soc0_kwh)
     for t in range(problem.steps):
-        grid = 0.0
-        if step_grid_ok[t] and not flagged[t]:
-            grid = import_cap
-            if _blocked(problem, t):
-                grid = min(grid, budget)
-        pv_t = max(float(problem.pv_kwh[t]), 0.0)
-        ac_left = max(0.0, pv_t + grid - float(problem.load_kwh[t]))
+        pv_t, ac_left = _recovery_step_room(
+            problem, t, import_cap, budget, step_grid_ok, flagged
+        )
         used = ac_left
         gain = 0.0
         if ("charge_ac", t) not in zeroed:
@@ -859,6 +940,16 @@ def build_and_solve(
             gcols,
             [1.0] * len(gcols),
         )
+
+    if t_end is not None and problem.recovery_mode == "outage_imminent":
+        forced = _imminent_charge_floor(
+            problem, ub, lb, idx, csegs, _zeroed, floors, step_grid_ok, flagged,
+            load_coeffs, t_end,
+        )  # fmt: skip
+        for t, kwh in enumerate(forced):
+            if kwh > 0.0:
+                ccols_t = [int(c) for c in idx["charge_ac"][:, t]]
+                h.addRow(kwh, inf, len(ccols_t), ccols_t, [1.0] * len(ccols_t))
 
     if t_end is not None:
         floor_end = floors[t_end] if floors is not None else soc_lo

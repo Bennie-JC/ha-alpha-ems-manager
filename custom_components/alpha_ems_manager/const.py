@@ -1043,6 +1043,8 @@ MODE_DISCHARGE: Final = "discharge"
 #: become unqueryable within two releases.
 REASON_AT_RESERVE: Final = "at_reserve"
 REASON_BELOW_RESERVE: Final = "below_reserve"
+#: A grid charge with neither a financial nor a recovery reason is refused.
+REASON_PURCHASE_WITHOUT_REASON: Final = "purchase_without_reason"
 REASON_COVER_FORECAST_LOAD: Final = "forecast_load_and_available_energy"
 REASON_NO_FLEXIBILITY: Final = "no_flexibility_available"
 REASON_MISSING_SOC: Final = "missing_soc"

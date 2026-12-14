@@ -287,6 +287,7 @@ def published_target(
         "revision": 1,
         "intent": EXECUTION_INTENT_GRID_CHARGE,
         "purpose": "charge",
+        "purchase_class": "financial",
         "window_start": opens.isoformat(),
         "window_end": closes.isoformat(),
         "issued_at": (opens - QUARTER if issued_at is None else issued_at).isoformat(),
