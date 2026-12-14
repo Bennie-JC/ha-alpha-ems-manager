@@ -15,11 +15,9 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from ...const import (
-    CONF_EMERGENCY_BACKUP_MAX_KW,
     CONF_EMERGENCY_CALENDAR_ENTITY,
     CONF_EMERGENCY_CRITICAL_LOAD_KW,
     CONF_EMERGENCY_DSO,
-    CONF_EMERGENCY_HAS_BACKUP,
     CONF_EMERGENCY_KNMI_API_KEY,
     CONF_EMERGENCY_LATITUDE,
     CONF_EMERGENCY_LONGITUDE,
@@ -32,9 +30,7 @@ from ...const import (
     CONF_EMERGENCY_TARGET_STORM,
     CONF_EMERGENCY_TARGET_WINTER,
     CONTROL_CUTOFF_MIN_PERCENT,
-    DEFAULT_EMERGENCY_BACKUP_MAX_KW,
     DEFAULT_EMERGENCY_CRITICAL_LOAD_KW,
-    DEFAULT_EMERGENCY_HAS_BACKUP,
     DEFAULT_EMERGENCY_RESERVE_ENABLED,
     DEFAULT_EMERGENCY_TARGET_ANNOUNCED,
     DEFAULT_EMERGENCY_TARGET_ELEVATED,
@@ -424,12 +420,6 @@ class EmergencyReserveRuntime:
             _LOGGER.warning("Emergency reserve skipped for this cycle", exc_info=True)
             self._floors = ()
             self.reserve_source = None
-            has_backup = (
-                options.get(CONF_EMERGENCY_HAS_BACKUP, DEFAULT_EMERGENCY_HAS_BACKUP)
-                is True
-            )
-            if not has_backup:
-                return inputs
             try:
                 return self._degraded(options, now, inputs)
             except Exception:
@@ -523,12 +513,10 @@ class EmergencyReserveRuntime:
     ) -> PlannerInputs:
         problem = inputs.problem
         battery = problem.battery
-        has_backup = (
-            options.get(CONF_EMERGENCY_HAS_BACKUP, DEFAULT_EMERGENCY_HAS_BACKUP) is True
-        )
-        backup_max = _number(
-            options.get(CONF_EMERGENCY_BACKUP_MAX_KW), DEFAULT_EMERGENCY_BACKUP_MAX_KW
-        )
+        # The backup and UPS options are retired: the automatic path always
+        # sizes with a backup output and no power cap.
+        has_backup = True
+        backup_max = None
         critical = _number(
             options.get(CONF_EMERGENCY_CRITICAL_LOAD_KW),
             DEFAULT_EMERGENCY_CRITICAL_LOAD_KW,
