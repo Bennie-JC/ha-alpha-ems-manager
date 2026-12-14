@@ -7,8 +7,7 @@ verify (``scripts/verify_dashboard_entities.classify``) must then report 0
 explicit allow-list of financial sensors, which must land in
 ``unknown_explained`` (an unknown state with a valid ``unavailable_reason``).
 
-Each group is a strict xfail while the issue that fixes it is open. Fixing the
-issue turns the xfail into an unexpected pass, so its marker has to go with it.
+No group is an expected failure any more: every group is asserted clean.
 
 Coordinator fields used per group:
 
@@ -79,7 +78,10 @@ def _price_coordinator(monkeypatch):
 
 def _plan_coordinator(scenario: str):
     view = "default" if scenario == SOLVED else None
-    return blocked_rig._coordinator(view=view)
+    coord = blocked_rig._coordinator(view=view)
+    if scenario == NO_SOLVE:
+        blocked_rig.add_forecasts(coord)
+    return coord
 
 
 def _states(coord, keys) -> list[dict]:
@@ -114,10 +116,6 @@ def _assert_clean(classes: dict[str, list[str]]) -> None:
     assert classes["missing"] == []
 
 
-def _xfail(issue: int, why: str):
-    return pytest.mark.xfail(strict=True, reason=f"#{issue}: {why}")
-
-
 SOLVED = "solved"
 NO_SOLVE = "no_solve"
 
@@ -136,16 +134,7 @@ def test_plan_group_stays_unknown_without_a_solve():
     assert {"battery_planned_power", "next_planned_action"} <= set(classes["unknown"])
 
 
-@pytest.mark.parametrize(
-    "scenario",
-    [
-        SOLVED,
-        pytest.param(
-            NO_SOLVE,
-            marks=_xfail(1619, "expected_base_load and expected_pv depend on a plan"),
-        ),
-    ],
-)
+@pytest.mark.parametrize("scenario", [SOLVED, NO_SOLVE])
 def test_expectation_group_has_no_unknown(scenario):
     _assert_clean(_classify(_plan_coordinator(scenario), EXPECTATION))
 

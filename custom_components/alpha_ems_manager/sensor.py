@@ -762,6 +762,54 @@ def _expectation_day(coordinator: AlphaEmsCoordinator, day_offset: int) -> Any:
     return expectation.today if day_offset == 0 else expectation.tomorrow
 
 
+@dataclass(frozen=True)
+class _ForecastDay:
+    """A forecast-only day: load and PV forecasts, no plan, no cost."""
+
+    base_kwh: float
+    total_kwh: float
+    pv_kwh: float
+    net_import_kwh: float
+    components_kwh: dict[str, float]
+    cost_eur: float | None = None
+
+
+def _forecast_only_day(coordinator: AlphaEmsCoordinator, day_offset: int) -> Any:
+    """Expectation of a day from the load and PV forecasts alone, else None.
+
+    Independent of the plan and of tariff confirmation. Today covers the part
+    still to come (as the plan expectation does), tomorrow the whole day. No
+    battery contribution and no cost are claimed.
+    """
+    data = coordinator.data or {}
+    if day_offset == 0:
+        load = coordinator.today_forecast
+        base = None if load is None else load.forecast_remaining_kwh
+        pv = data.get("pv_today")
+        start = data.get("elapsed_intervals")
+    else:
+        load = coordinator.tomorrow_forecast
+        base = load.total_kwh if load is not None and load.available else None
+        pv = data.get("pv_tomorrow")
+        start = 0
+    if base is None:
+        return None
+    pv_kwh = 0.0
+    if pv is not None and getattr(pv, "available", False):
+        first = start if isinstance(start, int) and start > 0 else 0
+        pv_kwh = sum(v for v in pv.intervals[first:] if v is not None)
+    base = max(0.0, base)
+    return _ForecastDay(base, base, pv_kwh, base - pv_kwh, {})
+
+
+def _expectation_day_or_forecast(coordinator: AlphaEmsCoordinator, day_offset: int):
+    """The plan expectation of a day, else the forecast-only day."""
+    day = _expectation_day(coordinator, day_offset)
+    if day is not None:
+        return day
+    return _forecast_only_day(coordinator, day_offset)
+
+
 def _legacy_source_attributes(
     coordinator: AlphaEmsCoordinator, day_offset: int
 ) -> dict[str, Any]:
@@ -3219,7 +3267,7 @@ def _expectation_field(
     """
 
     def value(coordinator: AlphaEmsCoordinator) -> float | None:
-        day = _expectation_day(coordinator, 0)
+        day = _expectation_day_or_forecast(coordinator, 0)
         if day is None:
             return None
         if component is None:
@@ -3236,7 +3284,7 @@ def _expectation_attributes(
     """Say what the state covers and give tomorrow's figure beside it."""
 
     def attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-        tomorrow = _expectation_day(coordinator, 1)
+        tomorrow = _expectation_day_or_forecast(coordinator, 1)
         if tomorrow is None:
             return {}
         if component is None:
@@ -3415,18 +3463,25 @@ def _has_pv(coordinator: AlphaEmsCoordinator) -> bool:
     return bool(getattr(config, "has_pv", False))
 
 
-def _net_import(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Net import of the plan today; unknown without PV (no import claim)."""
+def _net_day(coordinator: AlphaEmsCoordinator) -> Any:
     day = _expectation_day(coordinator, 0)
-    if day is None or not _has_pv(coordinator):
+    if day is None:
+        return _forecast_only_day(coordinator, 0)
+    return day if _has_pv(coordinator) else None
+
+
+def _net_import(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Net import today; a plan needs PV, the forecast-only day does not."""
+    day = _net_day(coordinator)
+    if day is None:
         return None
     return _round(max(0.0, day.net_import_kwh))
 
 
 def _net_export(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Net export of the plan today; unknown without PV (no export claim)."""
-    day = _expectation_day(coordinator, 0)
-    if day is None or not _has_pv(coordinator):
+    """Net export today; a plan needs PV, the forecast-only day does not."""
+    day = _net_day(coordinator)
+    if day is None:
         return None
     return _round(max(0.0, -day.net_import_kwh))
 
