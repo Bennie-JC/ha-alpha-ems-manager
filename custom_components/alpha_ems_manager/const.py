@@ -238,6 +238,12 @@ EMS_STORE_DATA_KEY: Final = f"{DOMAIN}_ems_store"
 LEDGER_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ledger"
 LEDGER_STORAGE_VERSION: Final = 1
 LEDGER_STORE_SAVE_DELAY: Final = 30
+
+#: Planner cadence in minutes; a restart marker older than one plan cycle is invalid.
+PLAN_CYCLE_MINUTES: Final = 15
+#: Last-good-plan marker (no plan data, no owner data) of one config entry.
+RESTART_MARKER_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.restart_marker"
+RESTART_MARKER_STORAGE_VERSION: Final = 1
 LEDGER_KEEP_WEEKS: Final = 30
 LEDGER_STORE_DATA_KEY: Final = f"{DOMAIN}_ledger_store"
 

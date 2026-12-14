@@ -757,6 +757,9 @@ def test_every_own_mode_reason_is_published_not_unknown_fallback():
         [
             "str(choice.reason)",
             "str(FallbackReason.LP_MISSING)",
+            # The first-action gate refuses with the existing recovering reason.
+            "str(FallbackReason.LP_RECOVERING)",
+            "str(FallbackReason.LP_RECOVERING)",
             "stale",
             "simultaneous",
             "BLOCKED_UNCONFIRMED_TARIFFS",

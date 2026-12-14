@@ -181,6 +181,7 @@ def test_the_coordinator_live_targets_hook_publishes_the_recovery_target():
     coord = _coord()
     coord.entry = SimpleNamespace(options={CONF_STEERING: STEERING_EMS_LP})
     coord.ems_live = ems_runner.LiveSelector()
+    coord._restart_armed = True  # the restart gate is tested on its own
     coord.ems_fallback_notices = ems_runner.FallbackNotices()
     coord._execution_revisions = {}
     coord.execution_targets = ()

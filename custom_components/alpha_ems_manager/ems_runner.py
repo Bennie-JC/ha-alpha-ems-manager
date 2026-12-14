@@ -162,6 +162,7 @@ from .ems.planner.fallback import (
     choose,
 )
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
+from .ems.planner.restart_marker import FirstActionGate
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
 from .ems.tariffs.all_in import AllInPriceService
 from .ems.tariffs.assessment import (
@@ -3121,6 +3122,19 @@ class ShadowRunner:
             "reserve_recovery": self.recovery_status,
             "purchase_class_counts": self._purchase_class_counts(),
             "reserve_source": self._emergency.reserve_source,
+            "restart_gate": self._restart_gate_block(),
+        }
+
+    def _restart_gate_block(self) -> dict[str, Any] | None:
+        """First-action gate of the last evaluation (booleans only); never raises."""
+        live = self.non_steerable_source
+        gate = getattr(live, "gate", None)
+        if not isinstance(gate, FirstActionGate):
+            return None
+        return {
+            **gate.as_dict(),
+            "marker_honoured": bool(getattr(live, "marker_honoured", False)),
+            "pending": bool(getattr(live, "gate_pending", False)),
         }
 
     def _share_plan_limits(self, problem: Any) -> None:
@@ -3540,6 +3554,19 @@ class LiveSelector:
         #: Quarter starts that grid-charged in the previous fresh plan (the
         #: hysteresis input of the charge-campaign minimum).
         self._prev_charge_starts: frozenset[datetime] = frozenset()
+        #: Restart gate: pending until the four guards passed once after a
+        #: start. ``gate`` is the diagnostics-visible result of the last
+        #: evaluation. Not armed (False) outside production wiring.
+        self.gate_pending: bool = False
+        self.gate: FirstActionGate | None = None
+        self.marker_honoured: bool = False
+
+    def arm_restart(self, marker_valid: bool) -> None:
+        """Arm the first-action gate; no valid marker means a cold start."""
+        self.chain = FallbackChain(resumed=marker_valid)
+        self.marker_honoured = marker_valid
+        self.gate_pending = True
+        self.gate = None
 
     def discard_plan(self) -> None:
         """Forget the held plan so the next ``select`` starts from a fresh solve."""
@@ -3636,6 +3663,7 @@ class LiveSelector:
         guard: InputGuard | None = None,
         tariffs: TariffAssessment | None = None,
         measured_soc_kwh: float | None = None,
+        reserve_ready: bool = True,
     ) -> tuple[dict[str, Any], ...]:
         """Run ``_select`` and log one INFO line when the chosen source changed."""
         try:
@@ -3650,6 +3678,7 @@ class LiveSelector:
                 guard,
                 tariffs,
                 measured_soc_kwh,
+                reserve_ready,
             )
         finally:
             self._log_source_change()
@@ -3682,6 +3711,7 @@ class LiveSelector:
         guard: InputGuard | None = None,
         tariffs: TariffAssessment | None = None,
         measured_soc_kwh: float | None = None,
+        reserve_ready: bool = True,
     ) -> tuple[dict[str, Any], ...]:
         """Return the targets to publish; none, in own mode, on any doubt.
 
@@ -3716,10 +3746,21 @@ class LiveSelector:
                 self._own_mode(str(FallbackReason.LP_MISSING))
                 return ()
             stale = stale_input_reason(guard, now)
+            blocked = tariffs is None or not tariffs.confirmed
+            if self.gate_pending:
+                # First-action gate: guards 1-3 are evaluated live, before any
+                # target is published; guard 4 follows once the rows exist.
+                self.gate = FirstActionGate(
+                    reserve_floor=bool(reserve_ready),
+                    tariff_confirmed=not blocked,
+                    inputs_fresh=stale is None,
+                )
             if stale is not None:
                 self._own_mode(stale)
                 return ()
-            blocked = tariffs is None or not tariffs.confirmed
+            if self.gate_pending and not reserve_ready:
+                self._own_mode(str(FallbackReason.LP_RECOVERING))
+                return ()
             if blocked:
                 # Second, independent safeguard next to the LP block. Under the
                 # block only a reserve-recovery grid charge may be published
@@ -3754,6 +3795,16 @@ class LiveSelector:
                 self.purchase_class_counts[str(charge_class)] += 1
             if charge_class is PurchaseClass.PRECAUTIONARY_BLOCKED:
                 self.precautionary_blocked_count += 1
+            if self.gate_pending and self.gate is not None:
+                self.gate = replace(
+                    self.gate,
+                    safety_buy=charge_class is not PurchaseClass.PRECAUTIONARY_BLOCKED,
+                )
+                if not self.gate.safety_buy:
+                    self._own_mode(str(FallbackReason.LP_RECOVERING))
+                    return ()
+                if self.gate.passed:
+                    self.gate_pending = False
             if blocked:
                 # The class comes from SoC and floor only, never from the
                 # target's ``purpose`` or ``compelled_kwh``. Export is not built.
