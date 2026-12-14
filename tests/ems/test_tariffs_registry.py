@@ -250,7 +250,7 @@ def test_bundled_frank_2027_is_a_confirmed_lower_bound():
     assert kinds["feed_in_markup"].value == 0.5
     assert kinds["feed_in_markup"].confirmed
     assert "minimaal 50 procent" in kinds["feed_in_markup"].note
-    assert set(kinds) == {"feed_in_markup"}
+    assert set(kinds) == {"feed_in_markup", "purchase_markup", "fixed_monthly"}
 
 
 def test_bundled_frank_2026_purchase_compensation_is_a_feed_in_markup():
@@ -461,7 +461,11 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
         got[supplier] = {c.kind: c.value for c in profile.components}
         # Components whose value or VAT basis is not established stay in the
         # profile as unconfirmed (assumed) entries; see the pinned set below.
-    assert got["frank-energie"] == {"feed_in_markup": 0.5}
+    assert got["frank-energie"] == {
+        "feed_in_markup": 0.5,
+        "purchase_markup": None,
+        "fixed_monthly": None,
+    }
     assert got["zonneplan"] == {"feed_in_markup": 0.02, "feed_in_bonus": 0.1}
     assert got["tibber"] == {
         "purchase_markup": 0.018,
@@ -514,8 +518,8 @@ def test_bundled_over_confirmed_terms_are_assumed_with_unchanged_value(
     assert comp.note
 
 
-def test_bundled_data_version_is_seven():
-    assert load_bundled().data_version == 7
+def test_bundled_data_version_is_nine():
+    assert load_bundled().data_version == 9
 
 
 # --- optional contract type, price source and per-component status ---------
@@ -669,3 +673,19 @@ def test_same_kind_with_different_conditions_is_allowed():
         d["profiles"][0]["components"].append(comp)
 
     load_registry(_mut(add))
+
+
+def test_bundled_frank_2027_lists_missing_terms_never_as_zero():
+    reg = load_bundled()
+    profile = profile_at(reg, "frank-energie", "dynamic", date(2027, 6, 1))
+    kinds = {c.kind: c for c in profile.components}
+    assert set(kinds) == {"feed_in_markup", "purchase_markup", "fixed_monthly"}
+    for kind in ("purchase_markup", "fixed_monthly"):
+        assert kinds[kind].status == "missing"
+        assert kinds[kind].value is None
+        assert kinds[kind].confirmed is False
+        assert "not published" in kinds[kind].note
+    assert "left out" not in kinds["feed_in_markup"].note
+    # the 2026 profile is a different version and keeps its values
+    p26 = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
+    assert {c.kind: c for c in p26.components}["fixed_monthly"].value == 7.0

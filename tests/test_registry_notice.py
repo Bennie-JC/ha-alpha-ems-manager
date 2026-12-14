@@ -166,9 +166,9 @@ def test_unresolved_profile_keeps_the_plain_path(at):
 def test_unconfirmed_components_are_not_priced():
     profile = _registry(confirmed=False).profiles[0]
     terms = profile_terms_excl_vat(profile)
-    assert dataclasses.replace(terms, unconfirmed=()) == ProfileTerms(
-        0.0, 0.0, 0.0, 0.0
-    )
+    assert dataclasses.replace(
+        terms, unconfirmed=(), unconfirmed_non_blocking=()
+    ) == ProfileTerms(0.0, 0.0, 0.0, 0.0)
 
 
 def test_fixed_monthly_fee_is_separate_and_never_per_kwh(at):
@@ -585,7 +585,7 @@ def test_unconfirmed_skip_leaves_confirmed_values_numerically_unchanged():
     )
     got = profile_terms_excl_vat(mixed)
     ref = profile_terms_excl_vat(only_confirmed)
-    assert dataclasses.replace(got, unconfirmed=()) == ref
+    assert dataclasses.replace(got, unconfirmed=(), unconfirmed_non_blocking=()) == ref
     assert got.unconfirmed == tuple(
         sorted({c.kind for c in mixed.components if not c.confirmed})
     )

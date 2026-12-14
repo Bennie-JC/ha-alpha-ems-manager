@@ -145,6 +145,7 @@
           "daily_house_load_entity": "Daily house load (validation, optional)",
           "grid_power_entity": "Grid power",
           "grid_power_sign": "Grid power sign convention",
+          "grid_import_energy_entity": "Cumulative grid import counter (optional)",
           "grid_export_energy_entity": "Cumulative grid export counter (optional)",
           "frank_entry_id": "Frank Quarter Prices instance"
         },
@@ -153,6 +154,7 @@
           "daily_house_load_entity": "Optional cumulative daily total in kWh, used only as an end-of-day cross-check.",
           "grid_power_entity": "Instantaneous grid exchange in W or kW.",
           "grid_power_sign": "Most Dutch meters report a positive value while importing.",
+          "grid_import_energy_entity": "A total imported energy counter from the meter itself, in kWh. Optional and read-only; it is used only for the annual netting position. It never influences planning, trading or control.",
           "grid_export_energy_entity": "A total exported energy counter from the meter itself, in kWh. Optional, and used only to audit reported export against what physically crossed the meter. It never influences planning, trading or control.",
           "frank_entry_id": "Optional. Frank Quarter Prices is only a fallback price source; leave this empty to use the built-in price engine alone."
         }
@@ -261,32 +263,38 @@
       },
       "supplier_terms": {
         "title": "Confirm your supplier terms",
-        "description": "Profile {supplier} (source: {source}). Check every component below against your own contract. Components marked UNCONFIRMED are never applied silently: confirm the profile as shown, or enter your own value.\n\n{components}\n\nStill open: {open}. Confirm each one below or enter an amount; until then it counts as 0 in the price.",
+        "description": "Profile {supplier} (source: {source}). Check every component below against your own contract. Each line shows the amount, its unit and whether VAT is included. Components marked \"please confirm\" are never applied silently: confirm the profile as shown, or enter your own value.\n\n{components_summary}\n\nStill open: {open}. Confirm each one below or enter an amount; until then it counts as 0 in the price.",
         "data": {
           "confirm_profile": "I checked these components and confirm them",
           "confirmed_conditions": "Bonus conditions that apply to me",
-          "confirm_purchase_markup": "Confirm purchase markup",
-          "confirm_feed_in_markup": "Confirm feed-in markup",
-          "confirm_feed_in_fee_per_kwh": "Confirm feed-in fee per kWh",
-          "confirm_feed_in_fee_fixed_month": "Confirm fixed feed-in fee per month",
-          "confirm_feed_in_bonus": "Confirm feed-in bonus",
-          "confirm_fixed_monthly": "Confirm fixed monthly fee",
-          "override_purchase_markup": "Your own value for purchase markup (optional)",
-          "override_feed_in_markup": "Your own value for feed-in markup (optional)",
-          "override_feed_in_fee_per_kwh": "Your own value for feed-in fee per kWh (optional)",
-          "override_feed_in_fee_fixed_month": "Your own value for fixed feed-in fee per month (optional)",
-          "override_feed_in_bonus": "Your own value for feed-in bonus (optional)",
-          "override_fixed_monthly": "Your own value for fixed monthly fee (optional)"
+          "confirm_purchase_markup": "Confirm purchase markup (EUR/kWh - VAT basis as listed above)",
+          "confirm_feed_in_markup": "Confirm feed-in markup (EUR/kWh - VAT basis as listed above)",
+          "confirm_feed_in_fee_per_kwh": "Confirm feed-in fee per kWh (EUR/kWh - VAT basis as listed above)",
+          "confirm_feed_in_fee_fixed_month": "Confirm fixed feed-in fee per month (EUR/month - VAT basis as listed above)",
+          "confirm_feed_in_bonus": "Confirm feed-in bonus (% or EUR/kWh - VAT basis as listed above)",
+          "confirm_fixed_monthly": "Confirm fixed monthly fee (EUR/month - VAT basis as listed above)",
+          "override_purchase_markup": "Your own purchase markup (EUR/kWh - VAT basis as listed above, optional)",
+          "override_feed_in_markup": "Your own feed-in markup (EUR/kWh - VAT basis as listed above, optional)",
+          "override_feed_in_fee_per_kwh": "Your own feed-in fee per kWh (EUR/kWh - VAT basis as listed above, optional)",
+          "override_feed_in_fee_fixed_month": "Your own fixed feed-in fee per month (EUR/month - VAT basis as listed above, optional)",
+          "override_feed_in_bonus": "Your own feed-in bonus (% or EUR/kWh - VAT basis as listed above, optional)",
+          "override_fixed_monthly": "Your own fixed monthly fee (EUR/month - VAT basis as listed above, optional)"
         },
         "data_description": {
-          "confirm_profile": "Leave off to keep the profile unconfirmed.",
+          "confirm_profile": "Leave off to keep the profile unchecked.",
           "confirmed_conditions": "Only confirmed bonus conditions count.",
-          "confirm_purchase_markup": "Confirm the catalogue value as it stands, or enter an amount in the field below.",
-          "confirm_feed_in_markup": "Confirm the catalogue value as it stands, or enter an amount in the field below.",
-          "confirm_feed_in_fee_per_kwh": "Confirm the catalogue value as it stands, or enter an amount in the field below.",
-          "confirm_feed_in_fee_fixed_month": "Confirm the catalogue value as it stands, or enter an amount in the field below.",
-          "confirm_feed_in_bonus": "Confirm the catalogue value as it stands, or enter an amount in the field below.",
-          "confirm_fixed_monthly": "Confirm the catalogue value as it stands, or enter an amount in the field below."
+          "confirm_purchase_markup": "The markup the supplier adds to the market price for each kWh you buy. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "confirm_feed_in_markup": "The amount the supplier pays you on top of the market price for each kWh you feed in. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "confirm_feed_in_fee_per_kwh": "A cost: the amount you pay for each kWh you feed in. It is subtracted from your feed-in compensation. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "confirm_feed_in_fee_fixed_month": "A cost: a fixed amount you pay per month for feeding in, regardless of volume. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "confirm_feed_in_bonus": "Extra compensation for feed-in that only counts when the bonus conditions apply to you. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "confirm_fixed_monthly": "A cost: the fixed amount you pay the supplier every month, regardless of usage. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "override_purchase_markup": "The markup the supplier adds to the market price for each kWh you buy. Leave empty to keep the catalogue value.",
+          "override_feed_in_markup": "The amount the supplier pays you on top of the market price for each kWh you feed in. Leave empty to keep the catalogue value.",
+          "override_feed_in_fee_per_kwh": "A cost: the amount you pay for each kWh you feed in. It is subtracted from your feed-in compensation. Leave empty to keep the catalogue value.",
+          "override_feed_in_fee_fixed_month": "A cost: a fixed amount you pay per month for feeding in, regardless of volume. Leave empty to keep the catalogue value.",
+          "override_feed_in_bonus": "Extra compensation for feed-in that only counts when the bonus conditions apply to you. Leave empty to keep the catalogue value.",
+          "override_fixed_monthly": "A cost: the fixed amount you pay the supplier every month, regardless of usage. Leave empty to keep the catalogue value."
         }
       },
       "ev": {
@@ -974,6 +982,7 @@
           "steering_own": "Own steering",
           "no_solver": "No solver available",
           "runner_error": "Runner error",
+          "blocked_unconfirmed_tariffs": "Not trading: tariffs not confirmed",
           "unknown_fallback": "Unknown fallback"
         }
       },
@@ -1369,8 +1378,12 @@
       "title": "Price supplier cannot be resolved"
     },
     "tariffs_unconfirmed": {
-      "description": "Alpha EMS cannot confirm these tariff items: {missing}. Until they are confirmed, the battery stays in self-consumption mode and no grid charging or export is planned or executed. This also applies briefly after a restart, until the first planning run. Open Alpha EMS Manager, choose Configure, go to the economics page and complete the items. This notice clears once the tariffs are confirmed.",
+      "description": "Alpha EMS cannot confirm these tariff items: {missing}. Until they are confirmed, the battery stays in self-consumption mode and no grid charging or export is planned or executed. This also applies briefly after a restart, until the first planning run. Open Alpha EMS Manager, choose Configure, go to the economics page and complete the items. If an item names supplier terms, the supplier has not published them for that period yet: trading stays blocked for those quarters until they are published and confirmed, while self-consumption continues. This notice clears once the tariffs are confirmed.",
       "title": "Tariffs are not confirmed: no grid trading"
+    },
+    "tariffs_unconfirmed_notice": {
+      "description": "Alpha EMS cannot confirm these supplier terms: {missing}. They do not affect trading, so the plan keeps running, but they are not included in any cost shown and are not counted as 0. Open Alpha EMS Manager, choose Configure, go to the economics page and confirm them. This notice clears once they are confirmed.",
+      "title": "Some supplier terms are not confirmed"
     }
   },
   "services": {

@@ -79,3 +79,40 @@ async def test_empty_discovery_skips_detected_step(hass: HomeAssistant) -> None:
     )
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["step_id"] != "detected"
+
+
+async def test_snapshot_profile_is_the_discovery_type(hass: HomeAssistant) -> None:
+    from custom_components.alpha_ems_manager.ems.discovery.profile import (
+        InstallationProfile as DiscoveryProfile,
+    )
+
+    profile = await setup_profile.async_discovery_snapshot_profile(hass)
+    assert isinstance(profile, DiscoveryProfile)
+
+
+async def test_snapshot_profile_from_a_synthetic_snapshot(
+    hass: HomeAssistant,
+) -> None:
+    snapshot = ALL_SCENARIOS["full"]().snapshot
+    with patch(
+        "custom_components.alpha_ems_manager.ems.discovery.reader.async_read_snapshot",
+        return_value=snapshot,
+    ):
+        profile = await setup_profile.async_discovery_snapshot_profile(hass)
+    assert profile == run_classifiers(snapshot)
+    assert profile.batteries
+
+
+async def test_snapshot_profile_discovery_error_gives_empty_profile(
+    hass: HomeAssistant,
+) -> None:
+    from custom_components.alpha_ems_manager.ems.discovery.profile import (
+        InstallationProfile as DiscoveryProfile,
+    )
+
+    with patch(
+        "custom_components.alpha_ems_manager.ems.discovery.reader.async_read_snapshot",
+        side_effect=RuntimeError("boom"),
+    ):
+        profile = await setup_profile.async_discovery_snapshot_profile(hass)
+    assert profile == DiscoveryProfile()

@@ -269,3 +269,47 @@ def test_user_tax_does_not_change_missing_vat() -> None:
     rules = replace(DUTCH_RULES, vat=RuleValue(0.21, ANNOUNCED, "x"))
     out = assess_tariffs(opts, None, date(2026, 12, 31), rule_set=rules, starts=_CROSS)
     assert out.reasons == ("missing_vat",)
+
+
+def test_bundled_frank_2027_blocks_with_one_reason_per_missing_term() -> None:
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+        load_bundled,
+        profile_at,
+    )
+
+    profile = profile_at(load_bundled(), "frank-energie", "dynamic", D27)
+    out = assess_tariffs(OPTS_TAX, Resolution(profile, False, ()), D27)
+    assert not out.confirmed
+    assert out.reasons == ("unconfirmed_supplier_profile:purchase_markup",)
+    assert out.notices == ("unconfirmed_supplier_profile:fixed_monthly",)
+
+
+_BLOCKING = ["purchase_markup", "feed_in_markup", "feed_in_fee_per_kwh", "mystery_kind"]
+_NON_BLOCKING = ["fixed_monthly", "feed_in_fee_fixed_month", "feed_in_bonus"]
+
+
+@pytest.mark.parametrize("kind", _NON_BLOCKING)
+def test_unconfirmed_non_decision_kind_only_raises_a_notice(kind: str) -> None:
+    res = _resolution(_comp("purchase_markup", True), _comp(kind, False))
+    out = assess_tariffs(OPTS_TAX, res, D26)
+    assert out.confirmed is True
+    assert out.reasons == ()
+    assert out.notices == (f"unconfirmed_supplier_profile:{kind}",)
+
+
+@pytest.mark.parametrize("kind", _BLOCKING)
+def test_unconfirmed_decision_kind_and_unknown_kind_block(kind: str) -> None:
+    res = _resolution(_comp(kind, False), _comp("fixed_monthly", False))
+    out = assess_tariffs(OPTS_TAX, res, D26)
+    assert out.confirmed is False
+    assert out.reasons == (f"unconfirmed_supplier_profile:{kind}",)
+    assert out.notices == ("unconfirmed_supplier_profile:fixed_monthly",)
+
+
+def test_unconfirmed_statutory_vat_still_blocks_with_only_notices() -> None:
+    unconfirmed_vat = replace(DUTCH_RULES, vat=RuleValue(None, MISSING, ""))
+    res = _resolution(_comp("fixed_monthly", False))
+    out = assess_tariffs(OPTS_TAX, res, D26, rule_set=unconfirmed_vat)
+    assert out.confirmed is False
+    assert "missing_vat" in out.reasons
+    assert out.notices == ("unconfirmed_supplier_profile:fixed_monthly",)
