@@ -156,7 +156,9 @@ def assess_tariffs_by_step(
     """Assess every price step on its own (``resolutions`` aligned with ``starts``).
 
     A step is blocked by ``no_profile_for_date`` (supplier configured but no
-    profile valid on its local date), ``profile_needs_confirmation`` (its
+    profile valid on its local date; a date covered by an unconfirmed profile
+    is not missing and gets the ``unconfirmed_supplier_profile*`` reasons
+    instead), ``profile_needs_confirmation`` (its
     resolution needs confirmation, the old-profile fallback included),
     ``unconfirmed_supplier_profile:<kind>`` or ``missing_energy_tax``. A step
     whose local date is in ``options.unresolved_profile_dates`` (no profile, or
@@ -174,15 +176,15 @@ def assess_tariffs_by_step(
         if supplier_configured and day in unresolved:
             reasons.add("no_profile_for_quarter")
         profile = resolution.profile if resolution else None
+        pending = resolution.pending if resolution is not None else None
         if profile is None:
-            if supplier_configured:
+            if supplier_configured and pending is None:
                 reasons.add("no_profile_for_date")
         else:
             reasons.update(
                 f"unconfirmed_supplier_profile:{k}"
                 for k in unconfirmed_kinds(profile, decision_relevant=True)
             )
-        pending = resolution.pending if resolution is not None else None
         if pending is not None:
             # The profile valid on this date is unconfirmed: never assess the
             # step through an older confirmed profile.
