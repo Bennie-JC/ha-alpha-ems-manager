@@ -159,3 +159,33 @@ def test_no_plan_drops_terminal_slope_and_basis():
     s = build(None, terminal_slope_eur_kwh=0.21, terminal_basis="horizon_tail")
     assert s.plan_terminal_slope_eur_kwh is None
     assert s.plan_terminal_basis is None
+
+
+def test_recovery_label_on_step_zero_with_params():
+    from custom_components.alpha_ems_manager.ems.insight.recovery_label import (
+        RecoveryContext,
+    )
+
+    first = step(charge_ac_kwh=1.0, soc_kwh=2.0)
+    ctx = RecoveryContext(floor_kwh=4.0, shortfall_kwh=3.0, soc_start_kwh=1.0)
+    s = build(plan(first=first), recovery=ctx)
+    r = s.next_action_reason
+    assert s.next_action is Action.CHARGE
+    assert r.reason_key == "reserve_recovery_buy"
+    assert dict(r.params) == {
+        "shortfall_kwh": 3.0, "budget_kwh": 3.0, "floor_kwh": 4.0,
+    }  # fmt: skip
+    assert build(plan(first=first)).next_action_reason.reason_key == (
+        "charge_cheap_vs_future"
+    )
+
+
+def test_recovery_label_not_applied_at_or_above_the_floor():
+    from custom_components.alpha_ems_manager.ems.insight.recovery_label import (
+        RecoveryContext,
+    )
+
+    first = step(charge_ac_kwh=1.0, soc_kwh=5.0)
+    ctx = RecoveryContext(floor_kwh=4.0, shortfall_kwh=3.0, soc_start_kwh=4.5)
+    s = build(plan(first=first), recovery=ctx)
+    assert s.next_action_reason.reason_key == "charge_cheap_vs_future"

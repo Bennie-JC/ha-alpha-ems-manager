@@ -652,3 +652,21 @@ def test_cycles_from_configured_capacity_without_plan() -> None:
     }
     sensor.coordinator.config = SimpleNamespace(battery_capacity_kwh=None)
     assert sensor.native_value is None
+
+
+def test_decision_sensor_exposes_the_recovery_params() -> None:
+    reason = Explanation(
+        Action.CHARGE,
+        "reserve_recovery_buy",
+        (("shortfall_kwh", 3.0), ("budget_kwh", 2.0), ("floor_kwh", 4.0)),
+        (),
+    )
+    snap = _snapshot(next_action_reason=reason)
+    sensor = _sensor("ng_decision_reason", snap)
+    assert sensor.native_value == "reserve_recovery_buy"
+    attrs = sensor.extra_state_attributes
+    assert (attrs["shortfall_kwh"], attrs["budget_kwh"], attrs["floor_kwh"]) == (
+        3.0,
+        2.0,
+        4.0,
+    )

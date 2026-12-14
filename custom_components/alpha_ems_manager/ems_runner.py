@@ -125,10 +125,12 @@ from .ems.insight.accounting import (
 from .ems.insight.decision_text import explain_decision
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
 from .ems.insight.plan_execution import PlanExecutionTrace
+from .ems.insight.recovery_label import RecoveryContext
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.insight.trading_gain import trading_gain_vs_self_consumption_eur
 from .ems.optimizer.hold_rounding import round_to_hold
+from .ems.optimizer.model import recovery_shortfall_kwh
 from .ems.optimizer.result import PlanResult, solve_plan
 from .ems.outage import const as outage_const
 from .ems.outage.const import CONF_OUTAGE_AUTOMATIC_CONTROL
@@ -876,6 +878,19 @@ def _quarter_floor(now: datetime) -> datetime:
     """The UTC start of the quarter hour that contains ``now``."""
     now_utc = now.astimezone(UTC)
     return now_utc - (now_utc - datetime(1970, 1, 1, tzinfo=UTC)) % _STEP
+
+
+def _recovery_context(problem: Any) -> RecoveryContext | None:
+    """Floor, shortfall and start SoC of the reserve recovery; ``None`` if none."""
+    floor = recovery_status(problem)["floor_kwh"]
+    shortfall = recovery_shortfall_kwh(problem)
+    if floor is None or shortfall <= 0:
+        return None
+    soc = float(problem.soc0_kwh)
+    measured = problem.recovery_soc0_kwh
+    if measured is not None and _finite(measured):
+        soc = min(soc, float(measured))
+    return RecoveryContext(float(floor), shortfall, soc)
 
 
 def _finite(x: Any) -> bool:
@@ -2576,6 +2591,7 @@ class ShadowRunner:
                     else problem.terminal.slopes_eur_kwh[0]
                 ),
                 terminal_basis=problem.terminal_basis,
+                recovery=_recovery_context(problem),
                 **self.net_return.snapshot_fields(),
             )
             self._set_decision_explanation(coordinator, inputs, outcome)
