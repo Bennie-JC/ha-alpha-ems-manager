@@ -37,7 +37,7 @@ PREFIX = "alpha_ems_"
 
 PRICE = ("import_price", "export_price")
 PLAN = (
-    "planned_battery_power",
+    "battery_planned_power",
     "next_planned_action",
     "ng_next_action",
     "lp_plan_series",
@@ -126,21 +126,14 @@ def test_price_group_has_no_unknown(monkeypatch):
     _assert_clean(_classify(_price_coordinator(monkeypatch), PRICE))
 
 
-@pytest.mark.parametrize(
-    "scenario",
-    [
-        pytest.param(
-            SOLVED,
-            marks=_xfail(1617, "next_planned_action stays unknown under the block"),
-        ),
-        pytest.param(
-            NO_SOLVE,
-            marks=_xfail(1617, "next_planned_action stays unknown under the block"),
-        ),
-    ],
-)
-def test_plan_group_has_no_unknown(scenario):
-    _assert_clean(_classify(_plan_coordinator(scenario), PLAN))
+def test_plan_group_has_no_unknown_with_a_solved_plan():
+    _assert_clean(_classify(_plan_coordinator(SOLVED), PLAN))
+
+
+def test_plan_group_stays_unknown_without_a_solve():
+    """No solved plan: nothing to display, so the plan sensors stay unknown."""
+    classes = _classify(_plan_coordinator(NO_SOLVE), PLAN)
+    assert {"battery_planned_power", "next_planned_action"} <= set(classes["unknown"])
 
 
 @pytest.mark.parametrize(

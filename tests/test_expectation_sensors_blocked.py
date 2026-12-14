@@ -59,12 +59,14 @@ DISPLAY_KEYS = (
     "measured_load_so_far",
     "actual_load_so_far",
 )
-PLAN_KEYS = (
-    "planned_battery_power",
+DISPLAYED_PLAN_KEYS = (
+    "battery_planned_power",
     "next_planned_action",
+    "lp_plan_series",
+)
+PLAN_KEYS = (
     "economic_action",
     "minimum_soc_forecast",
-    "lp_plan_series",
     "import_price",
     "export_price",
 )
@@ -112,7 +114,7 @@ def _coordinator(
 ):
     """A fake with the real names whose plan-view accessors are the real ones."""
     coord = MagicMock(spec=AlphaEmsCoordinator)
-    coord.ems_live = SimpleNamespace(source=source, blocked_reason=blocked)
+    coord.ems_live = SimpleNamespace(source=source, blocked_reason=blocked, reason=None)
     coord.ems_shadow = SimpleNamespace(
         last_plan_view=_view() if view == "default" else view,
         last_solve_status=solve_status,
@@ -122,6 +124,7 @@ def _coordinator(
         coord
     )
     coord.data = {}
+    coord.execution_targets = []
     coord.today_forecast = None
     coord.ev_configured = True
     coord.config = SimpleNamespace(has_pv=True)
@@ -135,11 +138,41 @@ def _value(coord, key: str):
     return ALL_SENSORS[key].value_fn(coord)
 
 
+def _attrs(coord, key: str) -> dict:
+    return ALL_SENSORS[key].attributes_fn(coord) or {}
+
+
 def _assert_plan_sensors_blank(coord) -> None:
+    """Sensors that keep reading the executed plan (``lp_plan_view``) stay blank.
+
+    The planned-power, next-action and series sensors are not in this group any
+    more: they describe the display-only plan, see
+    :func:`_assert_plan_sensors_displayed`. The price sensors follow in their own
+    issue.
+    """
     for key in PLAN_KEYS:
         if key in ALL_SENSORS:
             assert _value(coord, key) is None, key
     assert coord.lp_plan_view() is None
+
+
+def _assert_plan_sensors_displayed(coord) -> None:
+    """Under the block with a solved plan the plan sensors show it, unexecuted."""
+    for key in DISPLAYED_PLAN_KEYS:
+        assert _value(coord, key) is not None, key
+        attrs = _attrs(coord, key)
+        assert attrs["plan_executed"] is False, key
+        assert attrs["plan_display_reason"] == "tariffs_unconfirmed", key
+        assert attrs.get("unavailable_reason") is None, key
+    assert coord.lp_plan_view() is None
+
+
+def _assert_displayed_plan_sensors_unknown(coord) -> None:
+    for key in DISPLAYED_PLAN_KEYS:
+        assert _value(coord, key) is None, key
+        attrs = _attrs(coord, key)
+        assert "plan_executed" not in attrs, key
+        assert "plan_display_reason" not in attrs, key
 
 
 def test_blocked_with_ok_plan_fills_expectation_and_measured_sensors() -> None:
@@ -150,6 +183,7 @@ def test_blocked_with_ok_plan_fills_expectation_and_measured_sensors() -> None:
     assert _value(coord, "expected_pv") > 0
     assert _value(coord, "measured_load_so_far") == pytest.approx(1.5)
     _assert_plan_sensors_blank(coord)
+    _assert_plan_sensors_displayed(coord)
 
 
 def test_blocked_with_failed_latest_solve_keeps_everything_unknown() -> None:
@@ -158,6 +192,7 @@ def test_blocked_with_failed_latest_solve_keeps_everything_unknown() -> None:
         if key in ALL_SENSORS:
             assert _value(coord, key) is None, key
     _assert_plan_sensors_blank(coord)
+    _assert_displayed_plan_sensors_unknown(coord)
 
 
 def test_blocked_without_a_plan_view_keeps_everything_unknown() -> None:
@@ -167,6 +202,7 @@ def test_blocked_without_a_plan_view_keeps_everything_unknown() -> None:
         if key in ALL_SENSORS:
             assert _value(coord, key) is None, key
     _assert_plan_sensors_blank(coord)
+    _assert_displayed_plan_sensors_unknown(coord)
 
 
 def test_other_fallback_reason_keeps_everything_unknown() -> None:
@@ -175,12 +211,43 @@ def test_other_fallback_reason_keeps_everything_unknown() -> None:
         if key in ALL_SENSORS:
             assert _value(coord, key) is None, key
     _assert_plan_sensors_blank(coord)
+    _assert_displayed_plan_sensors_unknown(coord)
 
 
 def test_lp_source_is_unchanged() -> None:
     coord = _coordinator(source=SOURCE_LP, blocked=None)
     assert coord.display_plan_view() is coord.lp_plan_view()
     assert coord.display_plan_view() is not None
+    for key in DISPLAYED_PLAN_KEYS:
+        attrs = _attrs(coord, key)
+        assert "plan_executed" not in attrs, key
+        assert "plan_display_reason" not in attrs, key
+
+
+def test_display_plan_view_is_only_called_from_the_sensor_module() -> None:
+    from pathlib import Path
+
+    root = Path(sensor_module.__file__).parent
+    callers = {
+        p.name
+        for p in root.rglob("*.py")
+        if "display_plan_view" in p.read_text(encoding="utf-8")
+    }
+    assert callers == {"sensor.py", "coordinator.py"}
+    assert "def display_plan_view" in (root / "coordinator.py").read_text("utf-8")
+    assert "display_plan_view(" not in (root / "coordinator.py").read_text(
+        "utf-8"
+    ).replace("def display_plan_view(", "")
+
+
+def test_control_readers_work_when_display_plan_view_raises() -> None:
+    from custom_components.alpha_ems_manager import sensor_provider
+
+    coord = _coordinator(source=SOURCE_LP, blocked=None)
+    coord.display_plan_view.side_effect = AssertionError("control read it")
+    assert coord.lp_plan_view() is coord.ems_shadow.last_plan_view
+    assert sensor_provider._lp_today(coord) is not None
+    assert sensor_provider.reserve_view(coord)["source"] != "none"
 
 
 @pytest.mark.usefixtures("confirmed_tariffs")
