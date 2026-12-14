@@ -51,12 +51,6 @@ STATUTORY_LIMITS: dict[str, tuple[float, float]] = {
     "tax_reduction_eur_year": (0.0, 1500.0),
 }
 
-# Allowed statutory range per field (inclusive); review every year.
-STATUTORY_LIMITS: dict[str, tuple[float, float]] = {
-    "energy_tax_eur_kwh": (0.0, 0.20),
-    "tax_reduction_eur_year": (0.0, 1500.0),
-}
-
 REASON_BAD_URL = "bad_url"
 REASON_OVERSIZE = "oversize"
 REASON_BAD_HASH = "bad_hash"
@@ -141,18 +135,6 @@ def _check_limits(candidate: Registry) -> tuple[str, str] | None:
                     REASON_OUT_OF_RANGE,
                     f"{p.supplier_id}/{p.contract_id} {c.kind}={c.value} "
                     f"{c.unit} outside {low}..{high}",
-                )
-    return None
-
-
-def _check_statutory(candidate: Registry) -> tuple[str, str] | None:
-    for y in candidate.statutory_rules:
-        for name, (low, high) in STATUTORY_LIMITS.items():
-            value = getattr(y, name)
-            if not low <= value <= high:
-                return (
-                    REASON_OUT_OF_RANGE,
-                    f"statutory_rules {y.year} {name}={value} outside {low}..{high}",
                 )
     return None
 
