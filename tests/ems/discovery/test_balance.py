@@ -14,6 +14,7 @@ from custom_components.alpha_ems_manager.ems.discovery.own import build_own_cont
 from custom_components.alpha_ems_manager.ems.discovery.scoring import (
     BALANCE_MIN_COVERAGE,
     BALANCE_RESIDUAL_MAX_FRAC,
+    BALANCE_SIGN_MARGIN,
 )
 from custom_components.alpha_ems_manager.ems.discovery.signs import (
     DISCHARGE_POSITIVE,
@@ -155,3 +156,45 @@ def test_sign_candidates_helper():
         grid=d["sensor.acme_grid"], pv=d["sensor.acme_pv"], load=d["sensor.acme_house"]
     )
     assert det.grid is not None and det.battery is None
+
+
+def _fit_for(data):
+    from custom_components.alpha_ems_manager.ems.discovery.balance import _fit
+
+    return _fit(
+        data,
+        "sensor.acme_house",
+        "sensor.acme_grid",
+        "sensor.acme_pv",
+        "sensor.acme_bat",
+    )
+
+
+def test_flipped_grid_and_battery_sign_raise_residual_by_margin():
+    fit = _fit_for(_data())
+    assert fit.residual <= BALANCE_RESIDUAL_MAX_FRAC
+    assert fit.grid_flip >= BALANCE_SIGN_MARGIN * fit.residual
+    assert fit.battery_flip >= BALANCE_SIGN_MARGIN * fit.residual
+    assert fit.rejected
+
+
+def test_weak_battery_fails_only_on_the_sign_margin():
+    data = _data()
+    # Small battery flow: the balance fits well, but a flipped battery sign
+    # barely changes the residual, so the sign is not proven.
+    weak = [(t, 8 * math.sin(4 * math.pi * i / N)) for i, t in enumerate(TS)]
+    house = dict(data["sensor.acme_house"])
+    pv = dict(data["sensor.acme_pv"])
+    rnd = random.Random(3)
+    data["sensor.acme_bat"] = weak
+    data["sensor.acme_grid"] = [
+        (t, house[t] - pv[t] - b + rnd.uniform(-20, 20)) for t, b in weak
+    ]
+    fit = _fit_for(data)
+    assert fit.residual <= BALANCE_RESIDUAL_MAX_FRAC
+    assert fit.coverage >= BALANCE_MIN_COVERAGE
+    assert fit.battery_flip < BALANCE_SIGN_MARGIN * fit.residual
+    r = choose_combination(data, CANDS)
+    assert r.status == UNCONFIRMED
+    assert r.reason == "sign not proven by the balance"
+    assert r.house is None and r.battery_sign is None

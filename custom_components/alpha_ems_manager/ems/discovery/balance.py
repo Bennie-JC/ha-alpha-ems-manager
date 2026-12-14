@@ -67,6 +67,8 @@ class _Fit:
     coverage: float
     grid_sign: int
     battery_sign: int
+    grid_flip: float
+    battery_flip: float | None
     rejected: bool
 
 
@@ -223,8 +225,8 @@ def _fit(series, house, grid, pv, bat) -> _Fit | None:
     options = product((1, -1), (1, -1) if bat else (1,))
     sg, sb = min(options, key=lambda o: (residual(*o), -o[0], -o[1]))
     best = residual(sg, sb)
-    flips = [residual(-sg, sb)]
-    if bat:
-        flips.append(residual(sg, -sb))
+    grid_flip = residual(-sg, sb)
+    battery_flip = residual(sg, -sb) if bat else None
+    flips = [grid_flip] + ([battery_flip] if battery_flip is not None else [])
     rejected = all(f > best and f >= BALANCE_SIGN_MARGIN * best for f in flips)
-    return _Fit(best, coverage, sg, sb, rejected)
+    return _Fit(best, coverage, sg, sb, grid_flip, battery_flip, rejected)
