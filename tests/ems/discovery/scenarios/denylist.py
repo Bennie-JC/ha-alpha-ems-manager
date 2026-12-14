@@ -54,3 +54,24 @@ _PATTERNS = tuple((t, re.compile(t, re.IGNORECASE)) for t in DENYLIST_TOKENS)
 def find_denied(text: str) -> list[str]:
     """Return the deny-list tokens that match ``text`` (empty when clean)."""
     return [token for token, rx in _PATTERNS if rx.search(text)]
+
+
+def find_denied_in_json(doc: object) -> list[tuple[str, str]]:
+    """``(string, token)`` pairs for every denied token in a decoded JSON document.
+
+    Keys and values are scanned, so JSON register fixtures are held to the
+    same deny-list as the Python scenario catalog.
+    """
+    hits: list[tuple[str, str]] = []
+    stack = [doc]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            hits.extend((item, t) for t in find_denied(item))
+        elif isinstance(item, dict):
+            for key, value in item.items():
+                stack.append(str(key))
+                stack.append(value)
+        elif isinstance(item, (list, tuple)):
+            stack.extend(item)
+    return hits

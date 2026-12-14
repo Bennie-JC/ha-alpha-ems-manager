@@ -1,0 +1,104 @@
+{
+  "name": "cause_c_localized_meter",
+  "vendors": [
+    "Zonnetec"
+  ],
+  "language": "nl",
+  "cause": "c",
+  "devices": [
+    {
+      "id": "dev_slim",
+      "name": "Slimme meter",
+      "manufacturer": "Zonnetec",
+      "model": "ZT-P1"
+    }
+  ],
+  "entities": [
+    {
+      "entity_id": "sensor.slimme_meter_vermogen",
+      "name": "Slimme meter vermogen",
+      "device_id": "dev_slim",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.slimme_meter_afname_teller",
+      "name": "Energie afname teller",
+      "device_id": "dev_slim",
+      "device_class": "energy",
+      "unit": "kWh",
+      "state_class": "total_increasing"
+    },
+    {
+      "entity_id": "sensor.slimme_meter_teruglevering_teller",
+      "name": "Energie teruglevering teller",
+      "device_id": "dev_slim",
+      "device_class": "energy",
+      "unit": "kWh",
+      "state_class": "total_increasing"
+    },
+    {
+      "entity_id": "sensor.zonnepanelen_vermogen",
+      "name": "Zonnepanelen vermogen",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.alpha_ems_battery_soc",
+      "name": "Alpha EMS battery state of charge",
+      "device_class": "battery",
+      "unit": "%",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.alpha_ems_grid_power",
+      "name": "Alpha EMS grid power",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.alpha_ems_pv_power",
+      "name": "Alpha EMS solar power",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    }
+  ],
+  "states": {
+    "sensor.slimme_meter_vermogen": "450",
+    "sensor.slimme_meter_afname_teller": "1200",
+    "sensor.slimme_meter_teruglevering_teller": "800",
+    "sensor.zonnepanelen_vermogen": "1800",
+    "sensor.alpha_ems_battery_soc": "50",
+    "sensor.alpha_ems_grid_power": "100",
+    "sensor.alpha_ems_pv_power": "100"
+  },
+  "own_entities": [
+    "sensor.alpha_ems_battery_soc",
+    "sensor.alpha_ems_grid_power",
+    "sensor.alpha_ems_pv_power"
+  ],
+  "expected": {
+    "grid_power": {
+      "entity": "sensor.slimme_meter_vermogen",
+      "min_confidence": "likely",
+      "never_select": [
+        "sensor.alpha_ems_battery_soc",
+        "sensor.alpha_ems_grid_power",
+        "sensor.alpha_ems_pv_power"
+      ]
+    },
+    "pv_power": {
+      "entity": "sensor.zonnepanelen_vermogen",
+      "min_confidence": "likely",
+      "never_select": [
+        "sensor.alpha_ems_battery_soc",
+        "sensor.alpha_ems_grid_power",
+        "sensor.alpha_ems_pv_power"
+      ]
+    }
+  }
+}
