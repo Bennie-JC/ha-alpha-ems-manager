@@ -1,7 +1,6 @@
 import numpy as np
 import pandas as pd
 import pytest
-
 from twin.battery import BatteryParams, band_efficiency, max_ac_for_dc
 from twin.frame import validate_frame
 from twin.synthetic import generate
@@ -42,7 +41,9 @@ def test_validate_frame_rejects_gaps_and_nan(week):
 
 def test_battery_bands_and_inverse():
     b = BatteryParams()
-    assert band_efficiency(b.charge_eff_bands, 0.3) < band_efficiency(b.charge_eff_bands, 3.0)
+    assert band_efficiency(b.charge_eff_bands, 0.3) < band_efficiency(
+        b.charge_eff_bands, 3.0
+    )
     # charging round trip: AC for a given DC room inverts the forward conversion
     for room_kw in (0.1, 0.4, 2.0, 9.0):
         ac = max_ac_for_dc(b.charge_eff_bands, room_kw, True)
@@ -52,7 +53,7 @@ def test_battery_bands_and_inverse():
         ac = max_ac_for_dc(b.discharge_eff_bands, avail, False)
         assert ac / band_efficiency(b.discharge_eff_bands, ac) <= avail + 1e-9
     assert max_ac_for_dc(b.charge_eff_bands, 0.0, True) == 0.0
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="soc_min_frac"):
         BatteryParams(soc_min_frac=0.9, soc_max_frac=0.5)
 
 
@@ -64,13 +65,15 @@ def test_tariff_import_export_2027():
     assert t.export_price(-0.2) < 0  # unclipped
     flags = TariffParams(export_apply_markup=False, export_apply_vat=True)
     assert flags.export_price(0.10) == pytest.approx(0.10 * 1.21)
-    assert t.net_metering_credit([2025] * 2, [1, 1], [1, 1], [0.3, 0.3], [0.1, 0.1]) == 0.0
+    assert (
+        t.net_metering_credit([2025] * 2, [1, 1], [1, 1], [0.3, 0.3], [0.1, 0.1]) == 0.0
+    )
 
 
 def _loop_credit(years, imp_kw, exp_kw, p_imp, p_exp):
     split = _split_export()
     total, cy, yi, ye = 0.0, None, 0.0, 0.0
-    for y, i, e, pi, pe in zip(years, imp_kw, exp_kw, p_imp, p_exp):
+    for y, i, e, pi, pe in zip(years, imp_kw, exp_kw, p_imp, p_exp, strict=False):
         if y >= 2027:
             continue
         if y != cy:
@@ -86,7 +89,10 @@ def test_tariff_net_metering_is_chronological():
     assert t.energy_tax_eur_kwh == 0.0916 and t.net_metering
     p_imp, p_exp = np.full(4, 0.30), np.full(4, 0.10)
     # export early, import late: no headroom when exporting -> no credit
-    assert t.net_metering_credit([2025] * 4, [0, 0, 1, 1], [1, 1, 0, 0], p_imp, p_exp) == 0.0
+    assert (
+        t.net_metering_credit([2025] * 4, [0, 0, 1, 1], [1, 1, 0, 0], p_imp, p_exp)
+        == 0.0
+    )
     # import early, export late: exports netted up to the imports (0.5 kWh)
     credit = t.net_metering_credit([2025] * 4, [1, 1, 0, 0], [0, 0, 1, 1], p_imp, p_exp)
     assert credit == pytest.approx(0.5 * 0.20)
@@ -104,9 +110,16 @@ def test_tariff_net_metering_stops_in_2027_and_resets_per_year():
     t = TariffParams.scenario("2026")
     p_imp, p_exp = np.full(4, 0.30), np.full(4, 0.10)
     # 2026 imports do not carry into 2027, and 2027 rows earn nothing
-    assert t.net_metering_credit([2026, 2027, 2027, 2027], [4, 0, 0, 0], [0, 4, 4, 4], p_imp, p_exp) == 0.0
+    assert (
+        t.net_metering_credit(
+            [2026, 2027, 2027, 2027], [4, 0, 0, 0], [0, 4, 4, 4], p_imp, p_exp
+        )
+        == 0.0
+    )
     # counters reset per year: 2025 imports do not give 2026 headroom
-    assert t.net_metering_credit([2025, 2026], [4, 0], [0, 4], p_imp[:2], p_exp[:2]) == 0.0
+    assert (
+        t.net_metering_credit([2025, 2026], [4, 0], [0, 4], p_imp[:2], p_exp[:2]) == 0.0
+    )
 
 
 def test_tariff_net_metering_equals_split_export_loop():
@@ -130,7 +143,8 @@ def test_fixed_costs_are_per_day_constants():
 
 def test_tariff_import_matches_frank_all_in_price():
     t = TariffParams.scenario("2026")
-    # verified against Frank Energie allInPrice (2026-12-01): spot 0.16875, EB 0.0916, markup 0.015
+    # verified against Frank Energie allInPrice (2026-12-01):
+    # spot 0.16875, EB 0.0916, markup 0.015
     assert t.import_price(0.16875) == pytest.approx(0.33317, abs=5e-6)
     assert t.import_markup_eur_kwh == 0.015 and t.export_markup_eur_kwh == 0.0182
     assert TariffParams.scenario("2027").energy_tax_eur_kwh == 0.0880

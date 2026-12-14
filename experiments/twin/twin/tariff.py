@@ -16,7 +16,9 @@ NETTING_ENDS_YEAR = 2027
 
 def _split_export():
     """Production ``split_export`` (not re-exported by ``ems.tariffs``)."""
-    return importlib.import_module(f"{load_ems('tariffs').__name__}.netting_cap").split_export
+    return importlib.import_module(
+        f"{load_ems('tariffs').__name__}.netting_cap"
+    ).split_export
 
 
 @dataclass(frozen=True)
@@ -28,14 +30,17 @@ class TariffParams:
     PROPOSAL (ASSUMPTION), the 2026 value is the enacted one.
 
     import = (spot + import_markup + energy_tax) * (1 + vat)
-    export = (spot + export_markup [if export_apply_markup]) * (1 + vat [if export_apply_vat])
+    export = (spot + export_markup [if export_apply_markup])
+        * (1 + vat [if export_apply_vat])
 
     With ``net_metering`` (2026 scenario) exported kWh are, per calendar year, valued
     at the import price instead of the export price, up to the imported volume.
     """
 
     import_markup_eur_kwh: float = 0.015  # verified, excl. VAT
-    energy_tax_eur_kwh: float = 0.0880  # excl. VAT; 2027 value is a PROPOSAL (ASSUMPTION)
+    energy_tax_eur_kwh: float = (
+        0.0880  # excl. VAT; 2027 value is a PROPOSAL (ASSUMPTION)
+    )
     vat: float = 0.21  # ASSUMPTION
     export_markup_eur_kwh: float = 0.0182  # added to spot on export (no tax, no VAT)
     export_apply_markup: bool = True  # ASSUMPTION
@@ -46,7 +51,7 @@ class TariffParams:
     tax_reduction_eur_day: float = 0.0  # ASSUMPTION annual tax reduction per day
 
     @classmethod
-    def scenario(cls, name: str, **overrides) -> "TariffParams":
+    def scenario(cls, name: str, **overrides) -> TariffParams:
         if name == "2027":
             base = cls()
         elif name == "2026":
@@ -56,7 +61,9 @@ class TariffParams:
         return replace(base, **overrides)
 
     def import_price(self, spot):
-        return (spot + self.import_markup_eur_kwh + self.energy_tax_eur_kwh) * (1 + self.vat)
+        return (spot + self.import_markup_eur_kwh + self.energy_tax_eur_kwh) * (
+            1 + self.vat
+        )
 
     def export_price(self, spot):
         price = spot + (self.export_markup_eur_kwh if self.export_apply_markup else 0.0)
@@ -83,7 +90,7 @@ class TariffParams:
         total = 0.0
         cur_year = None
         ytd_imp = ytd_exp = 0.0
-        for y, i, e, g in zip(np.asarray(years), imp, exp, gain):
+        for y, i, e, g in zip(np.asarray(years), imp, exp, gain, strict=False):
             if y >= NETTING_ENDS_YEAR:
                 continue
             if y != cur_year:
