@@ -1851,3 +1851,67 @@ async def test_control_mode_page_defaults_are_all_off(
     }
     assert defaults["control_mode"] == "off"
     assert not any(v for k, v in defaults.items() if k.startswith("permit_"))
+
+
+def _battery_markers(result: dict[str, Any]) -> dict[str, Any]:
+    return {str(m): m for m in result["data_schema"].schema}
+
+
+async def test_battery_page_hides_the_minimum_soc_while_the_reserve_is_on(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    frank_config_entry: MockConfigEntry,
+) -> None:
+    """Reserve ON: no field, saves without it, the stored minimum survives."""
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            CONF_BATTERY_MIN_SOC_PERCENT: 35.0,
+            "emergency_reserve_enabled": True,
+        },
+    )
+    result = await open_options(hass, setup_integration.entry_id, "battery")
+    assert CONF_BATTERY_MIN_SOC_PERCENT not in _battery_markers(result)
+
+    full = options_payload(frank_config_entry.entry_id)
+    payload = {k: v for k, v in full.items() if k in SOURCE_PAGES["battery"]}
+    payload = battery_options_payload(**payload)
+    payload.pop(CONF_BATTERY_MIN_SOC_PERCENT)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], payload
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_BATTERY_MIN_SOC_PERCENT] == 35.0
+    assert result["data"]["emergency_reserve_enabled"] is True
+
+    # Reserve OFF again: the field returns with the earlier value, validated.
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "emergency_reserve_enabled": False},
+    )
+    result = await open_options(hass, setup_integration.entry_id, "battery")
+    marker = _battery_markers(result)[CONF_BATTERY_MIN_SOC_PERCENT]
+    assert marker.default() == 35.0
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {**payload, CONF_BATTERY_MIN_SOC_PERCENT: 100.0},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"][CONF_BATTERY_MIN_SOC_PERCENT] == "min_soc_not_below_max"
+
+
+async def test_battery_page_shows_the_minimum_soc_with_the_reserve_off(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Reserve OFF (the default): the field is shown as before."""
+    result = await open_options(hass, setup_integration.entry_id, "battery")
+    assert CONF_BATTERY_MIN_SOC_PERCENT in _battery_markers(result)
+
+
+def test_validate_battery_skips_an_absent_minimum() -> None:
+    """The ceiling check applies only when the field was submitted."""
+    from custom_components.alpha_ems_manager.config_flow import _validate_battery
+
+    assert _validate_battery({}) == {}
+    assert _validate_battery({CONF_BATTERY_MIN_SOC_PERCENT: 100.0})
