@@ -113,13 +113,26 @@ from .weather_select import learned_sigma_table
 def _tariff_rules_block(config: Any, today: date) -> dict[str, Any]:
     """Tariff rules only: the date and the per-field status, no installation data."""
     opts = options_from_config(config)
-    fields = config_rule_statuses(config, today, effective_rules())
+    rules = effective_rules()
+    fields = config_rule_statuses(config, today, rules)
+    # The same fields evaluated at a future rules_from; None when that date is
+    # unset or not later than today (then ``fields`` already shows the truth).
+    future = (
+        config_rule_statuses(config, opts.rules_from, rules)
+        if opts.rules_from and opts.rules_from > today
+        else None
+    )
     return {
         "rules_from": opts.rules_from.isoformat() if opts.rules_from else None,
         "rules_from_source": opts.rules_from_source,
         "fields": [
             {"name": f.name, "status": f.status, "value": f.value} for f in fields
         ],
+        "fields_at_rules_from": (
+            [{"name": f.name, "status": f.status, "value": f.value} for f in future]
+            if future is not None
+            else None
+        ),
         "confirmed": all(f.status in (CONFIRMED, OVERRIDE) for f in fields),
     }
 
