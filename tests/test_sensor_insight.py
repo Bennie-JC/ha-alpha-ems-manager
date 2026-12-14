@@ -62,6 +62,7 @@ def _sensor(key: str, insight, plan=None) -> AlphaEmsSensor:
     coordinator = SimpleNamespace(
         insight=insight,
         battery_plan=plan,
+        hass=SimpleNamespace(data={}),
         last_update_success=True,
         entry=SimpleNamespace(entry_id="e1", title="t"),
     )
@@ -82,7 +83,7 @@ def test_plan_horizon_attribute_follows_the_extended_option(extended, maximum) -
 
 
 def test_twelve_unique_sensors() -> None:
-    assert len(NG) == 12
+    assert len(NG) == 13
     ids = {_sensor(k, None).unique_id for k in NG}
     assert ids == {f"e1_{k}" for k in NG}
 
@@ -96,7 +97,11 @@ def test_no_snapshot_reports_none(key: str) -> None:
         assert isinstance(s.extra_state_attributes, dict)
     # A coordinator without the attribute at all behaves the same.
     bare = AlphaEmsSensor(
-        SimpleNamespace(entry=SimpleNamespace(entry_id="e1", title="t")), NG[key]
+        SimpleNamespace(
+            hass=SimpleNamespace(data={}),
+            entry=SimpleNamespace(entry_id="e1", title="t"),
+        ),
+        NG[key],
     )
     assert bare.native_value is None
 
