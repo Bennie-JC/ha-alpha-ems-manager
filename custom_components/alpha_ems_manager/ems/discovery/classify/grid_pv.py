@@ -12,6 +12,7 @@ import re
 from typing import Any
 
 from ..confidence import Confidence, Discovered, Source, combine, discovered
+from ..grouping import add_pseudo_devices, is_pseudo_id
 from ..profile import GridMeterInfo, HouseLoadInfo, PvForecastInfo, PvInfo
 from ..snapshot import DeviceSnap, EntitySnap, RegistrySnapshot
 from ..vocab import (
@@ -122,6 +123,7 @@ class _View:
         for e in self.entities:
             if e.device_id:
                 self.by_device.setdefault(e.device_id, []).append(e)
+        self.pseudo_devices = add_pseudo_devices(self.by_device, self.entities)
 
     def device_tokens(self, device_id: str | None) -> frozenset[str]:
         d: DeviceSnap | None = self.devices.get(device_id or "")
@@ -190,6 +192,8 @@ def _grid(view: _View) -> tuple[GridMeterInfo | None, str | None]:
     best: tuple[int, EntitySnap, Confidence] | None = None
     tied = False
     for device_id, ents in sorted(view.by_device.items()):
+        if is_pseudo_id(device_id):
+            continue  # weak grouping is not consumed yet
         power = [e for e in ents if _is_power(e) and not view.is_forecast(e)]
         counters = [e for e in ents if _is_counter(e)]
         imp = any(_entity_tokens(e) & _IMPORT for e in counters)
@@ -237,8 +241,8 @@ def _grid(view: _View) -> tuple[GridMeterInfo | None, str | None]:
 def _pv(view: _View, skip_devices: set[str]) -> tuple[PvInfo, ...]:
     out: list[PvInfo] = []
     for device_id, ents in sorted(view.by_device.items()):
-        if device_id in skip_devices:
-            continue
+        if device_id in skip_devices or is_pseudo_id(device_id):
+            continue  # weak grouping is not consumed yet
         pv_ents = [
             e
             for e in ents
