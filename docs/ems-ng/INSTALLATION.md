@@ -1,7 +1,7 @@
 # Installing or updating EMS Next Generation
 
 EMS Next Generation is part of Alpha EMS Manager `1.0.0-beta.65`. It is a
-pre-release, so HACS only offers it when beta versions are enabled.
+full release with a beta version name, so HACS offers it without any setting.
 
 ## Install through HACS
 

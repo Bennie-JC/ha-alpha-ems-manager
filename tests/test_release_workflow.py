@@ -50,7 +50,12 @@ def _names(wf: dict) -> list[str]:
 
 HACS_JSON = ROOT / "hacs.json"
 HACS_FORBIDDEN = ("zip_release", "filename", "hide_default_branch")
-BETA_PHRASE = "show beta versions"
+BETA_PHRASES = (
+    "show beta versions",
+    "beta versions are enabled",
+    "commit sha",
+    "enable-beta-versions",
+)
 BETA_DOCS = (
     "docs/en/installation.md",
     "docs/nl/installation.md",
@@ -140,8 +145,9 @@ def check(
             problems.append("hacs.json has " + key)
     docs = _real_docs() if docs is None else docs
     for name in BETA_DOCS:
-        if BETA_PHRASE in docs.get(name, "").lower():
-            problems.append(name + " has " + BETA_PHRASE)
+        for phrase in BETA_PHRASES:
+            if phrase in docs.get(name, "").lower():
+                problems.append(name + " has " + phrase)
     for banned in (BANNED_CLI, "jq", "GH_TOKEN", "concurrency", "secrets.", "cosign"):
         if banned in text:
             problems.append("banned " + banned)
@@ -290,7 +296,13 @@ def test_doc_with_beta_phrase_is_detected(name):
     wf, text = _real()
     docs = _real_docs()
     assert check(wf, text, docs=docs) == []
-    for extra in ("Enable **Show beta versions**.", "Zet **Show beta versions** aan."):
+    for extra in (
+        "Enable **Show beta versions**.",
+        "Zet **Show beta versions** aan.",
+        "HACS only offers it when beta versions are enabled.",
+        "HACS shows a commit sha as the update.",
+        "See [x](INSTALLATION.md#enable-beta-versions).",
+    ):
         bad = {**docs, name: docs[name] + "\n" + extra}
         assert check(wf, text, docs=bad) != []
 
