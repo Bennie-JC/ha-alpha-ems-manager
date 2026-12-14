@@ -94,6 +94,7 @@ from .ems.execution.airco import (
 )
 from .ems.execution.boiler import BoilerIntent, boiler_intent
 from .ems.execution.capability import ActuatorCapability
+from .ems.execution.decision import attach_decisions
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.executability import PlanLimits
 from .ems.execution.ownership import OwnershipState, decide
@@ -4019,6 +4020,10 @@ class LiveSelector:
             )
             self.skipped_modelled_quarters = skipped
             self._measure_non_steerable(outcome.plan, rows, anchor)
+            # One frozen decision per quarter; consumers still read the targets.
+            rows = attach_decisions(
+                rows, floor_kwh=reserve_floor_kwh, soc_kwh=measured_soc_kwh
+            )
             charge_target, charge_class = lp_target_classified(
                 rows,
                 now,
