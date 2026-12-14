@@ -78,9 +78,11 @@ def choose(
 class FallbackChain:
     """Tracks consecutive LP ok outcomes and applies recovery hysteresis."""
 
-    def __init__(self) -> None:
-        # Starts healthy so a working LP steers from the first cycle.
-        self.ok_streak = RECOVERY_CYCLES
+    def __init__(self, resumed: bool = True) -> None:
+        # ``resumed`` (default): a working LP steers from the first cycle. A
+        # cold start without a valid restart marker passes False and starts at
+        # zero, so the 3-cycle hysteresis applies.
+        self.ok_streak = RECOVERY_CYCLES if resumed else 0
         self._seen_ok = False
 
     def update(

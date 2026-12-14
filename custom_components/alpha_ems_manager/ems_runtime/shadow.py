@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.helpers import issue_registry as ir
@@ -13,12 +13,88 @@ from ..const import (
     DEFAULT_ALLOW_GRID_CHARGING,
     DEFAULT_STEERING,
     DOMAIN,
+    PLAN_CYCLE_MINUTES,
     STEERING_EMS_LP,
 )
 from ..economic_snapshot import execution_revision
-from ..ems_runner import apply_strategy, lp_suspended_now
+from ..ems.emergency_reserve.runtime import emergency_enabled
+from ..ems.planner.restart_marker import (
+    build_marker,
+    marker_valid,
+    options_hash,
+)
+from ..ems_restart_marker_store import RestartMarkerStore
+from ..ems_runner import SOURCE_LP, apply_strategy, lp_suspended_now
+from .registry_notice import resolve_supplier
 
 _LOGGER = logging.getLogger(__name__)
+
+#: A fresh marker is written at most this often (well inside one plan cycle).
+_MARKER_SAVE_EVERY = timedelta(minutes=1)
+
+
+def _marker_keys(coord: Any) -> tuple[str, str, int | None]:
+    """Release version, options hash and active supplier profile version."""
+    resolution = resolve_supplier(coord.config)
+    profile = None if resolution is None else resolution.profile
+    version = None if profile is None else int(profile.version)
+    return (
+        str(coord._restart_release_version),
+        options_hash(coord.entry.options),
+        version,
+    )
+
+
+async def _arm_restart(coord: Any, now: datetime) -> None:
+    """Load the marker once per start and arm the first-action gate; never raises."""
+    live = coord.ems_live
+    if getattr(coord, "_restart_armed", False):
+        return
+    coord._restart_armed = True
+    valid = False
+    try:
+        from homeassistant.loader import async_get_integration
+
+        integration = await async_get_integration(coord.hass, DOMAIN)
+        coord._restart_release_version = str(integration.version)
+        store = RestartMarkerStore(coord.hass, coord.entry.entry_id)
+        coord._restart_marker_store = store
+        raw = await store.async_load()
+        release, opts, profile = _marker_keys(coord)
+        valid = marker_valid(
+            raw, now, release, opts, profile, timedelta(minutes=PLAN_CYCLE_MINUTES)
+        )
+    except Exception:
+        _LOGGER.debug("restart marker check failed; cold start", exc_info=True)
+    live.arm_restart(valid)
+
+
+async def _save_marker(coord: Any, now: datetime) -> None:
+    """Write the marker after a cycle in which the LP steered; never raises."""
+    live = coord.ems_live
+    store = getattr(coord, "_restart_marker_store", None)
+    if store is None or live.source != SOURCE_LP or live.gate_pending:
+        return
+    last = getattr(coord, "_restart_marker_saved_at", None)
+    if last is not None and now - last < _MARKER_SAVE_EVERY:
+        return
+    try:
+        release, opts, profile = _marker_keys(coord)
+        await store.async_save_marker(build_marker(now, release, opts, profile))
+        coord._restart_marker_saved_at = now
+    except Exception:
+        _LOGGER.debug("restart marker not written", exc_info=True)
+
+
+def _reserve_ready(coord: Any) -> bool:
+    """Guard 1: the floor is known and an enabled emergency reserve has a source."""
+    plan = getattr(coord, "battery_plan", None)
+    if getattr(plan, "state", None) is None:
+        return False
+    if emergency_enabled(coord.entry.options):
+        runtime = getattr(coord.ems_shadow, "_emergency", None)
+        return getattr(runtime, "reserve_source", None) is not None
+    return True
 
 
 async def run_shadow(coord: Any, now: datetime, view: Any) -> Any:
@@ -69,6 +145,7 @@ async def live_targets(
             apply_strategy(coord, "native", "runner_error")
             coord._sync_fallback_issues(steering)
             return targets
+        await _arm_restart(coord, now)
         previous = dict(coord._execution_revisions)
         previous.update({i.get("plan_id"): i for i in published_before})
         floor = _write_floor_kwh(coord)
@@ -87,7 +164,9 @@ async def live_targets(
             guard=getattr(coord.ems_shadow, "input_guard", None),
             tariffs=getattr(coord.ems_shadow, "tariff_assessment", None),
             measured_soc_kwh=getattr(coord.ems_shadow, "measured_soc_kwh", None),
+            reserve_ready=_reserve_ready(coord),
         )
+        await _save_marker(coord, now)
         try:
             coord.ems_shadow.plan_execution.command(
                 now, coord.ems_live.commanded_battery_kw

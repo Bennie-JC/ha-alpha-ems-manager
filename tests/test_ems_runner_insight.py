@@ -59,6 +59,7 @@ def _live_coordinator(steering: str, *, solver_available: bool = True):
         grid_export_w=0.0,
     )
     coord.ems_live = ems_runner.LiveSelector()
+    coord._restart_armed = True  # the restart gate is tested on its own
     coord.insight = build_snapshot(
         None,
         plan_start=None,
