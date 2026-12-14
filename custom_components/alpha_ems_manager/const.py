@@ -1431,6 +1431,18 @@ CONTROL_CUTOFF_MAX_PERCENT: Final = 100
 #: the 20/25-minute dead-man, so the hold never lapses between two renewals.
 FLOOR_HOLD_RENEW_MINUTES: Final = 10
 
+#: Result of one own-mode floor enforcement attempt (the hold written when the
+#: EMS is not steering). Returned by the attempt and kept for diagnosis; retry,
+#: block reasons and repair notices belong to the failure handling, not here.
+FLOOR_ENFORCE_WRITTEN: Final = "written"
+FLOOR_ENFORCE_HELD: Final = "held"
+FLOOR_ENFORCE_NOT_OWN_MODE: Final = "not_own_mode"
+FLOOR_ENFORCE_NO_FLOOR: Final = "no_floor"
+FLOOR_ENFORCE_BUSY: Final = "run_in_progress"
+FLOOR_ENFORCE_NOT_OWNED: Final = "not_owned"
+FLOOR_ENFORCE_NOT_LIVE: Final = "not_live"
+FLOOR_ENFORCE_FAILED: Final = "send_failed"
+
 #: Percent represented by one bit of the device's cutoff register.
 #:
 #: The control surface converts percent to register bits by truncation, so a
@@ -4321,6 +4333,8 @@ EXECUTION_VERIFY_DISPATCH_INACTIVE: Final = "dispatch_inactive"
 #: float is deliberately not compared -- the helper quantises, and demanding
 #: equality would fail on the device's own rounding rather than on a real fault.
 EXECUTION_VERIFY_DISPATCH_SETPOINT: Final = "dispatch_setpoint"
+#: The floor hold reads back enabled with the cutoff at the rounded active floor.
+EXECUTION_VERIFY_FLOOR_HOLD: Final = "floor_hold"
 
 #: Stage one of the arm was sent and the marker did not read back on, so stage two
 #: -- which carries the activation -- was never sent and nothing was armed.
