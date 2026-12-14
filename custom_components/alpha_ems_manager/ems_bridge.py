@@ -488,7 +488,14 @@ def _netting_exports(
         if not _MARGINAL_FALLBACK_LOGGED:
             _MARGINAL_FALLBACK_LOGGED = True
             _LOGGER.info("No year totals or feed-in prices; flat netting haircut")
-        return [e - NETTING_EXPORT_HAIRCUT_EUR_KWH for e in exports]
+        flags = list(snap.netting_quarters[off : off + len(exports)])
+        if len(flags) < len(exports):
+            return [e - NETTING_EXPORT_HAIRCUT_EUR_KWH for e in exports]
+        # Quarters outside netting keep their feed-in price.
+        return [
+            e - NETTING_EXPORT_HAIRCUT_EUR_KWH if f else e
+            for e, f in zip(exports, flags, strict=True)
+        ]
     n = len(imports)
     flags = list(snap.netting_quarters[off : off + n])
     feed = list(snap.feed_in_prices[off : off + n])
@@ -508,6 +515,20 @@ def _netting_exports(
         p - NETTING_EXPORT_HAIRCUT_EUR_KWH if p >= i else p
         for p, i in zip(marginal.prices, imports, strict=True)
     ]
+
+
+def _legacy_netting_flags(
+    snap: BridgeSnapshot, off: int, steps: int
+) -> list[bool] | None:
+    """Per-quarter netting flags for the legacy path, or None to price as one.
+
+    Only a netting tariff with a full-length flag tuple splits the series; a
+    missing or short tuple keeps the single-tariff pricing.
+    """
+    if snap.tariff is None or not snap.tariff.netting:
+        return None
+    flags = list(snap.netting_quarters[off : off + steps])
+    return flags if len(flags) == steps else None
 
 
 def _build(snap: BridgeSnapshot) -> BridgeResult:
@@ -558,6 +579,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         if load is None or pv is None or not all(_fin(v) for v in (*load, *pv)):
             return BridgeResult(None, NO_FORECAST)
 
+    legacy_flags = None
     if final:
         imports = list(market)
         exports = list(snap.export_prices[off : off + steps])
@@ -565,6 +587,20 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
             return BridgeResult(None, NO_PRICES)
     else:
         imports, exports = quarter_prices(market, snap.tariff)
+        legacy_flags = _legacy_netting_flags(snap, off, steps)
+        if legacy_flags is not None:
+            # Quarters after the netting end date take the feed-in terms.
+            plain_imports, plain_exports = quarter_prices(
+                market, replace(snap.tariff, netting=False)
+            )
+            imports = [
+                a if f else b
+                for f, a, b in zip(legacy_flags, imports, plain_imports, strict=True)
+            ]
+            exports = [
+                a if f else b
+                for f, a, b in zip(legacy_flags, exports, plain_exports, strict=True)
+            ]
     exports, clamped = clamp_exports(imports, exports)
     if clamped:
         _LOGGER.info("Export price above import price at %d step(s); clamped", clamped)
@@ -576,6 +612,8 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         netted = any(snap.netting_quarters[off : off + steps])
     else:
         netted = snap.tariff is not None and snap.tariff.netting
+        if legacy_flags is not None:
+            netted = any(legacy_flags)
     if netted:
         exports = _netting_exports(snap, imports, exports, off, ac)
     soc = min(

@@ -780,5 +780,11 @@ def test_without_year_totals_or_feed_in_the_flat_haircut_remains():
         _net_snap(0.0, feed_in_prices=()),
     ):
         p = _problem(snap)
-        for i, e in zip(p.import_price, p.export_price, strict=True):
+        k = _first_2027(p)
+        for i, e in zip(p.import_price[:k], p.export_price[:k], strict=True):
             assert e == pytest.approx(i - b.NETTING_EXPORT_HAIRCUT_EUR_KWH)
+        # Quarters on or after the netting end date are priced without netting.
+        assert all(
+            e < i - 0.01
+            for i, e in zip(p.import_price[k:], p.export_price[k:], strict=True)
+        )
