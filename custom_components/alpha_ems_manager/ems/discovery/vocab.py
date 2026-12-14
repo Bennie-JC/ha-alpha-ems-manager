@@ -96,6 +96,8 @@ METER = frozenset(
     | {"zahler", "stromzahler", "stromzaehler"}  # de
     | {"compteur"}  # fr
 )
+# Per-phase sensor words ("phase 2", "fase 3"); "l1".."l3" are matched by regex.
+PHASE = frozenset({"phase", "phasen", "fase", "fases"})
 DAILY = frozenset(
     {"daily", "today", "day"}
     | {"dagelijks", "vandaag", "dag"}  # nl

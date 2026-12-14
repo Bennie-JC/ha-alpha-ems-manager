@@ -47,6 +47,15 @@ class GridMeterInfo:
     connection_limit_kw: D[float] | None = None
     sign_convention: D[str] | None = None
     export_energy_entity: D[str] | None = None
+    # Separate import and export power sensors; the signed value is
+    # ``import - export``. Only set when the meter has no single signed
+    # ``power_entity``; a lone directional sensor fills just its own side.
+    import_power_entity: D[str] | None = None
+    export_power_entity: D[str] | None = None
+    # Per-phase power sensors and every import/export energy counter found.
+    phase_power_entities: tuple[D[str], ...] = ()
+    import_energy_entities: tuple[D[str], ...] = ()
+    export_energy_entities: tuple[D[str], ...] = ()
 
 
 @dataclass(frozen=True)
