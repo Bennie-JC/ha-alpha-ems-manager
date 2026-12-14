@@ -108,3 +108,43 @@ def test_one_floor_rule_over_the_three_reserve_states(
     # A confirmed outage releases to the protection floor only.
     released = effective_discharge_floor_percent(lp_floor, level, outage_confirmed=True)
     assert released == lp_floor
+
+
+@pytest.mark.parametrize(
+    ("state", "floor"),
+    [("off", None), ("on_not_raised", 4.0), ("on_raised", 33.4)],
+)
+def test_usable_energy_is_zero_at_and_below_the_rounded_floor(state, floor) -> None:
+    """The device stops at ceil(floor)+1, so nothing below that is usable."""
+    base = _plan(20.0, floor)
+    assert base.reserve.rounded_write_floor_percent == device_cutoff_percent(
+        base.reserve.write_floor_percent
+    )
+    assert base.reserve.rounded_write_floor_percent > base.reserve.write_floor_percent
+    # The hard (configured) floor of 20 % still bounds the figure from below.
+    rounded = max(base.reserve.rounded_write_floor_percent, 20)
+    for soc, expect_usable in (
+        (rounded - 1.0, False),
+        (rounded, False),
+        (rounded + 1.0, True),
+    ):
+        plan = build_plan(
+            soc_percent=soc,
+            capacity_kwh=10.0,
+            max_charge_kw=5.0,
+            max_discharge_kw=5.0,
+            round_trip_efficiency_percent=90.0,
+            configured_min_soc_percent=20.0,
+            today_forecast=None,
+            tomorrow_forecast=None,
+            elapsed_intervals=0,
+            today=date(2026, 1, 1),
+            policy=HoldPolicy(),
+            discharge_floor_percent=floor,
+        )
+        assert (plan.usable_energy_kwh > 0.0) is expect_usable
+
+
+def test_cutoff_cases_are_unchanged() -> None:
+    assert device_cutoff_percent(20.0) == 21
+    assert device_cutoff_percent(20.4) == 22

@@ -69,9 +69,6 @@ ochtends niet vol te laden vanaf het net. Zie
 een zomernacht met een zonnige dag in het vooruitzicht hoeft de batterij niet de energie
 mee te dragen die de zon straks levert.
 
-⚠️ Kijk daarbij naar `replenishment_dependency_kwh` op
-`sensor.alpha_ems_dynamic_battery_reserve`. Dat zegt hoeveel van de verlaging op nog niet
-gearriveerde zon berust. Is dat getal groot, dan is de reserve ernaast optimistisch.
 
 ---
 

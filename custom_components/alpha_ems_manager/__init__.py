@@ -31,6 +31,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
+from .airco_write import restore_airco_units
 from .const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_CONTRACT_ID,
@@ -60,6 +61,7 @@ from .ems_runtime import (
     clear_deprecation_issues,
     clear_owner_issues,
     remove_retired_sensor_entries,
+    restore_learned_battery,
     sync_deprecation_issues,
 )
 from .ems_runtime.dashboard_sync import (
@@ -78,7 +80,12 @@ from .ems_store import (
     OutageApprovalStore,
 )
 from .history_store import ForecastHistoryStore
-from .migration import MIGRATION_BACKUP_KEY, apply_mapping
+from .migration import (
+    MIGRATION_BACKUP_KEY,
+    apply_mapping,
+    map_airco_devices,
+    map_permit_options,
+)
 from .services import async_register_services, async_unregister_services
 from .storage import LearningStore
 from .storage_dual_write import converge_sealed_cursor
@@ -400,7 +407,7 @@ def _migrate_2_7_to_2_8(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
 #: Sensor keys removed from the registry by the 2.8 -> 2.9 step (plain strings:
 #: the constants of removed features are gone). Filled by the issues that retire
 #: a sensor.
-_RETIRED_SENSOR_KEYS_2_9: tuple[str, ...] = ()
+_RETIRED_SENSOR_KEYS_2_9: tuple[str, ...] = ("dynamic_battery_reserve",)
 #: Option keys dropped by the 2.8 -> 2.9 step and recorded in
 #: ``migration_backup["dropped"]`` (no notice; not the ``_RETIRED_OPTION_KEYS``
 #: mechanism of 2.6 -> 2.7).
@@ -418,6 +425,8 @@ def _migrate_2_8_to_2_9(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     """
     options = dict(entry.options)
     options.setdefault("value_origin", {})
+    options = map_permit_options(options)
+    options = map_airco_devices(options)
     present = [key for key in _RETIRED_OPTION_KEYS_2_9 if key in options]
     if present:
         dropped = [
@@ -491,6 +500,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     ems_store = EmsLearnedStore(hass, entry.entry_id)
     coordinator.ems_learned = await ems_store.async_load()
     coordinator.ems_store = ems_store
+    restore_learned_battery(coordinator)
     hass.data.setdefault(EMS_STORE_DATA_KEY, {})[entry.entry_id] = ems_store
 
     # The last written EV charger limit is restored (never written) so an off
@@ -516,8 +526,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     )
     airco_write_store = AircoWriteStore(hass, entry.entry_id)
     coordinator.airco_write_store = airco_write_store
-    coordinator.ems_shadow.airco_write.restore(
-        await airco_write_store.async_load(), dt_util.utcnow()
+    airco_saved = await airco_write_store.async_load()
+    coordinator.ems_shadow.airco_write.restore(airco_saved, dt_util.utcnow())
+    restore_airco_units(
+        coordinator.ems_shadow.airco_units, airco_saved, dt_util.utcnow()
     )
 
     # The weekly shadow ledger has its own file; a missing or unreadable file

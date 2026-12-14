@@ -78,6 +78,7 @@ integratie niet starten.
 ### Daily house load (validation, optional)
 
 `daily_house_load_entity`
+**Waar?** Op de pagina Geavanceerd van de opties, niet op de netpagina.
 **Wat is dit?** Een dagteller van je huisverbruik in kWh.
 
 **Wat kies ik?** Heb je zo'n sensor, kies hem; anders laat je het leeg.
@@ -280,6 +281,7 @@ wat er echt is verkocht.
 ### Cumulative grid export counter (optional)
 
 `grid_export_energy_entity`
+**Waar?** Op de pagina Geavanceerd van de opties, niet op de netpagina.
 **Wat is dit?** Een oplopende teller van wat je in totaal hebt teruggeleverd, in kWh.
 
 **Eenheid:** Wh, kWh of MWh. **Verplicht:** nee.

@@ -689,6 +689,8 @@ GATE_CASES: tuple[tuple[str, dict[str, object]], ...] = (
     (INHIBIT_HOUSE_LOAD_UNUSABLE, {"house_load_w": None}),
     (INHIBIT_HOUSE_LOAD_STALE, {"house_load_age_seconds": 301.0}),
     (INHIBIT_AT_OR_BELOW_FLOOR, {"soc_percent": FLOOR_PERCENT}),
+    # Between the nominal and the rounded floor (ceil + 1): the device stops there.
+    (INHIBIT_AT_OR_BELOW_FLOOR, {"soc_percent": FLOOR_PERCENT + 1.0}),
     (INHIBIT_POWER_BELOW_DEVICE_MINIMUM, {"device_power_kw": 0.1}),
     (
         INHIBIT_POWER_ABOVE_DEVICE_MAXIMUM,

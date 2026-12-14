@@ -444,7 +444,7 @@ class EmergencyReserveRuntime:
     def _degraded(
         self, options: Mapping[str, Any], now: datetime, inputs: PlannerInputs
     ) -> PlannerInputs:
-        """Floors for a failed cycle with a backup: last good, else a flat normal."""
+        """Floors for a failed cycle: last good, else a flat normal."""
         problem = inputs.problem
         battery = problem.battery
         steps = problem.steps
@@ -536,9 +536,7 @@ class EmergencyReserveRuntime:
     ) -> PlannerInputs:
         problem = inputs.problem
         battery = problem.battery
-        # The backup and UPS options are retired: the automatic path always
-        # sizes with a backup output and no power cap.
-        has_backup = True
+        # The backup and UPS options are retired: no power cap is applied.
         backup_max = None
         critical = _number(
             options.get(CONF_EMERGENCY_CRITICAL_LOAD_KW),
@@ -567,7 +565,6 @@ class EmergencyReserveRuntime:
             capacity_kwh=battery.capacity_kwh,
             physical_floor_frac=battery.min_soc_frac,
             max_soc_frac=battery.max_soc_frac,
-            has_backup=has_backup,
             backup_max_kw=backup_max,
             critical_load_kw=critical,
             discharge_efficiency=eta,
@@ -585,7 +582,6 @@ class EmergencyReserveRuntime:
             physical_floor_frac=battery.min_soc_frac,
             backup_load_kw=load_kw,
             discharge_efficiency=eta,
-            has_backup=has_backup,
             backup_max_kw=backup_max,
         )
         snapshot = build_reserve_snapshot(
@@ -607,7 +603,6 @@ class EmergencyReserveRuntime:
         first = floors[0] if floors else 0.0
         coordinator.emergency_reserve = ReserveDecision(
             enabled=True,
-            has_backup=has_backup,
             risk=assessment,
             floor_frac_per_step=floors,
             current_reserve_frac=first,
@@ -691,7 +686,6 @@ def emergency_reserve_diagnostics(
         )
     return {
         "enabled": decision.enabled,
-        "has_backup": decision.has_backup,
         "level": risk.level.name.lower(),
         "reason": risk.reason_code,
         "percent": round(decision.current_reserve_frac * 100.0, 1),

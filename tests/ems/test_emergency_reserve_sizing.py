@@ -31,20 +31,12 @@ def _size(assessment, load=1.0, **over):
         "capacity_kwh": 10.0,
         "physical_floor_frac": 0.10,
         "max_soc_frac": 0.95,
-        "has_backup": True,
         "backup_max_kw": None,
         "critical_load_kw": None,
         "discharge_efficiency": 1.0,
     }
     kw.update(over)
     return size_reserve(assessment, TARGETS, **kw)
-
-
-def test_no_backup_all_zero():
-    out = _size(
-        _assess(RiskLevel.ANNOUNCED, T0, T0 + timedelta(hours=5)), has_backup=False
-    )
-    assert out == (0.0,) * len(STARTS)
 
 
 def test_small_load_below_target():
@@ -103,18 +95,3 @@ def test_open_window_uses_covered_hours():
     out = _size(_assess(RiskLevel.STORM, T0 + timedelta(hours=2)), load=0.5)
     assert out[-1] == pytest.approx(0.10 + 0.5 * 4 / 10)
     assert out[0] == out[1] == min(0.30, 0.10 + 0.2)
-
-
-@pytest.mark.parametrize(
-    "level", [RiskLevel.NORMAL, RiskLevel.ANNOUNCED, RiskLevel.STORM]
-)
-@pytest.mark.parametrize("physical", [0.0, 0.2])
-def test_no_backup_returns_zero_floors_for_every_level(level, physical):
-    # Documented contract: without a backup there is no reserve at all and the
-    # LP keeps only its physical (protection) floor.
-    out = _size(
-        _assess(level, T0, T0 + timedelta(hours=5)),
-        has_backup=False,
-        physical_floor_frac=physical,
-    )
-    assert out == (0.0,) * len(STARTS)

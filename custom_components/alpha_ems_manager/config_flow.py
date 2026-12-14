@@ -282,7 +282,6 @@ from .ems.ev.const import (
     DEFAULT_EV_TARGET_SOC,
     EV_DEPARTURE_DAY_KEYS,
 )
-from .ems.ev.detect import suggest_ev_entities
 from .ems.outage.const import (
     CONF_OUTAGE_AREAS,
     CONF_OUTAGE_AUTOMATIC_CONTROL,
@@ -2690,12 +2689,16 @@ def _emergency_schema(
 #: Source selections of each options page. Every flat key lives on one page only.
 _GRID_SOURCE_KEYS: tuple[str, ...] = (
     CONF_HOUSE_LOAD_ENTITY,
-    CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
+    CONF_FRANK_ENTRY_ID,
+)
+#: Technical optional meters. They live on the Advanced page only; the stored
+#: option keys are unchanged.
+_ADVANCED_METER_KEYS: tuple[str, ...] = (
+    CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
-    CONF_FRANK_ENTRY_ID,
 )
 _SOLAR_SOURCE_KEYS: tuple[str, ...] = (
     CONF_HAS_PV,
@@ -2762,7 +2765,7 @@ def _stored_categories(entry: Any) -> set[str]:
         return value not in (None, "", [], (), False)
 
     found: set[str] = set()
-    if any(is_set(k) for k in _GRID_SOURCE_KEYS):
+    if any(is_set(k) for k in (*_GRID_SOURCE_KEYS, *_ADVANCED_METER_KEYS)):
         found.add("grid")
     if any(is_set(k) for k in _SOLAR_SOURCE_KEYS):
         found.add("solar")
@@ -2874,12 +2877,31 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 ).schema,
             }
         )
+        hints = await self._grid_energy_suggestions()
+        meters = vol.Schema(
+            {
+                vol.Optional(
+                    key,
+                    description={"suggested_value": current(key) or hints.get(key)},
+                ): _ENERGY_SELECTOR
+                for key in _ADVANCED_METER_KEYS
+            }
+        )
+        schema = vol.Schema({**schema.schema, **meters.schema})
         errors: dict[str, str] = {}
         if user_input is not None:
             if CONF_OWN_PRICE_SOURCE_ORDER in user_input:
                 errors = _validate_price_source_order(user_input)
+            daily = user_input.get(CONF_DAILY_HOUSE_LOAD_ENTITY)
+            if daily and not errors:
+                error = validate_energy_entity(self.hass, daily)
+                if error:
+                    errors[CONF_DAILY_HOUSE_LOAD_ENTITY] = error
             if not errors:
                 merged = {**entry.options, **user_input}
+                for key in _ADVANCED_METER_KEYS:
+                    if key not in user_input:
+                        merged[key] = None
                 for key in _LEARNED_OVERRIDE_KEYS:
                     if key not in user_input:
                         merged[key] = None
@@ -3313,6 +3335,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         data[key] = flow.power
             return self.async_create_entry(title="", data=data)
 
+        snapshot = await self._energy_snapshot() if devices else None
         fields: dict[Any, Any] = {
             vol.Optional(
                 CONF_ENERGY_PREFILL_SOURCES,
@@ -3333,14 +3356,41 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 )
             )
         listing = "\n".join(
-            f"- device_{i}: {d.name or d.stat_consumption}"
-            for i, d in enumerate(devices)
+            self._energy_device_line(position, device, snapshot)
+            for position, device in enumerate(devices, start=1)
         )
         return self.async_show_form(
             step_id="energy",
             data_schema=vol.Schema(fields),
             description_placeholders={"devices": listing or "-"},
         )
+
+    async def _energy_snapshot(self) -> Any:
+        """Read the discovery snapshot; any failure counts as an empty one."""
+        from .ems.discovery.reader import async_read_snapshot
+        from .ems.discovery.snapshot import RegistrySnapshot
+
+        try:
+            return await async_read_snapshot(self.hass)
+        except Exception:  # the form must still render
+            return RegistrySnapshot()
+
+    def _energy_device_line(self, position: int, device: Any, snapshot: Any) -> str:
+        """Return ``<n>. <name> (<area>)``; the number is the list position."""
+        from .ems.discovery.display import resolve_display
+
+        stat_id = device.stat_consumption
+        state = self.hass.states.get(stat_id)
+        friendly = state.name if state is not None else None
+        info = resolve_display(
+            snapshot, stat_id, device.name, {stat_id: friendly} if friendly else None
+        )
+        name = info.name
+        if info.source == "fallback" and friendly and friendly.strip():
+            # The entity is not in the snapshot: use the state's friendly name.
+            name = friendly.strip()
+        area = f" ({info.area_name})" if info.area_name else ""
+        return f"{position}. {name}{area}"
 
     async def async_step_ev(
         self, user_input: dict[str, Any] | None = None
@@ -3368,11 +3418,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     merged[CONF_EV_POWER_ENTITY] = None
                 return self.async_create_entry(title="", data=merged)
 
-        # Discovery first, the token match as fallback; both only prefill.
-        ev_hints = {
-            **suggest_ev_entities(self.hass.states.async_all()),
-            **await self._ev_read_suggestions(),
-        }
+        # Discovery first; the legacy token match only fills what it left empty.
+        ev_hints = await self._ev_read_suggestions()
         schema = vol.Schema(
             {
                 vol.Optional(
@@ -3730,11 +3777,23 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         entry = self.config_entry
         try:
             from .ems.discovery.classify import run_classifiers
-            from .ems.discovery.reader import async_read_snapshot
-            from .option_suggestions import suggest_ev_read_options
+            from .ems.discovery.reader import async_read_snapshot, build_own_context
+            from .option_suggestions import (
+                suggest_ev_fallback_options,
+                suggest_ev_read_options,
+            )
 
             profile = run_classifiers(await async_read_snapshot(self.hass))
-            return suggest_ev_read_options(profile, entry.options, entry.data)
+            found = suggest_ev_read_options(profile, entry.options, entry.data)
+            fallback = suggest_ev_fallback_options(
+                profile,
+                self.hass.states.async_all(),
+                build_own_context(self.hass),
+                entry.options,
+                entry.data,
+                found,
+            )
+            return {**fallback, **found}
         except Exception:  # discovery must never break the form
             _LOGGER.warning("EV discovery failed; offering no suggestions")
             return {}

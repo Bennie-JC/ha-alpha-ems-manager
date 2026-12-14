@@ -164,29 +164,23 @@
       },
       "grid": {
         "title": "Grid and meter",
-        "description": "The grid connection and the house-load meter. Changing a source reloads the integration. Learned history is kept.\n\n{sign_hint}",
+        "description": "The grid connection and the house-load meter. Changing a source reloads the integration.\n\n{sign_hint}",
         "data": {
           "house_load_entity": "House load power",
-          "daily_house_load_entity": "Daily house load (validation, optional)",
           "grid_power_entity": "Grid power",
           "grid_power_sign": "Grid power sign convention",
-          "grid_import_energy_entity": "Cumulative grid import counter (optional)",
-          "grid_export_energy_entity": "Cumulative grid export counter (optional)",
           "frank_entry_id": "Frank Quarter Prices instance"
         },
         "data_description": {
           "house_load_entity": "Instantaneous household consumption in W or kW, independent of solar, battery and grid flows.",
-          "daily_house_load_entity": "Optional cumulative daily total in kWh, used only as an end-of-day cross-check.",
           "grid_power_entity": "Instantaneous grid exchange in W or kW.",
           "grid_power_sign": "Most Dutch meters report a positive value while importing.",
-          "grid_import_energy_entity": "A total imported energy counter from the meter itself, in kWh. Optional and read-only; it is used only for the annual netting position. It never influences planning, trading or control.",
-          "grid_export_energy_entity": "A total exported energy counter from the meter itself, in kWh. Optional, and used only to audit reported export against what physically crossed the meter. It never influences planning, trading or control.",
           "frank_entry_id": "Optional. Frank Quarter Prices is only a fallback price source; leave this empty to use the built-in price engine alone."
         }
       },
       "solar": {
         "title": "Solar",
-        "description": "The solar production sensor and the PV forecast source. Changing a source reloads the integration. Learned history is kept.",
+        "description": "The solar production sensor and the PV forecast source. Changing a source reloads the integration.",
         "data": {
           "has_pv": "This system has solar panels",
           "pv_power_entity": "PV production power",
@@ -196,15 +190,15 @@
         },
         "data_description": {
           "has_pv": "Turn this on to record solar production, use it in the energy-balance check, and compare it against the PV forecast.",
-          "pv_power_entity": "Required when this system has solar panels. Recorded per quarter-hour as evidence and compared against the forecast; it never changes the learned household load.",
-          "use_pv_forecast": "Requires a configured Solcast PV Forecast integration. When on, expected production is netted against predicted load, so the battery is not asked to supply energy the sun is already supplying.",
+          "pv_power_entity": "Required with solar panels. Recorded per quarter-hour and compared against the forecast.",
+          "use_pv_forecast": "Needs the Solcast PV Forecast integration. Expected production is netted against predicted load.",
           "solcast_entry_id": "Required when the PV forecast is enabled.",
-          "selected_solcast_site_ids": "Select every rooftop site in your Solcast account that feeds this AlphaESS system. Others -- a second property, someone else's array -- are left out of the plan. You are not asked which site connects to which inverter."
+          "selected_solcast_site_ids": "Select every Solcast rooftop site that feeds this system. Other sites are left out."
         }
       },
       "battery": {
         "title": "Home battery",
-        "description": "The battery sources and the battery's own limits, used to work out what it could do. Alpha EMS never sends a command to the battery. Leaving the capacity or a power limit empty keeps the battery planning unavailable rather than guessing; learned history and forecast evidence are untouched either way.\n\n{sign_hint}",
+        "description": "Battery sources and limits for planning. Nothing is ever sent to the battery.\n\n{sign_hint}",
         "data": {
           "battery_soc_entity": "Battery state of charge",
           "battery_power_entity": "Battery power",
@@ -218,9 +212,9 @@
           "battery_soc_entity": "A percentage sensor, for example AlphaESS SoC Battery.",
           "battery_power_entity": "Instantaneous battery power in W or kW.",
           "battery_power_sign": "AlphaESS reports a negative value while charging.",
-          "battery_capacity_kwh": "The usable energy of the pack itself, on the DC side, in kWh. Take the usable figure from your battery's data sheet rather than a charge or discharge test result, which is measured on the AC side and is a few per cent smaller. Nothing can work this out from a percentage sensor, so it has no default: leave it empty and the battery planning stays unavailable rather than guessing.",
-          "battery_min_soc_percent": "The lowest state of charge the planning uses. Without the emergency reserve it is a hard floor. With the emergency reserve on, the reserve rules apply and this value is not an absolute floor. 0 % is allowed and means no reserve of its own, in which case only your inverter's own floor applies.",
-          "battery_max_charge_kw": "The most the battery can be charged at, measured on the AC side, in kW. Usually the inverter's rating. No default, for the same reason as capacity.",
+          "battery_capacity_kwh": "Usable pack energy in kWh, from the data sheet. Empty keeps battery planning unavailable.",
+          "battery_min_soc_percent": "Lowest state of charge planning uses. With the emergency reserve on, the reserve rules apply.",
+          "battery_max_charge_kw": "Maximum charge power in kW (AC side), usually the inverter rating.",
           "battery_max_discharge_kw": "The most the battery can be discharged at, measured on the AC side, in kW. Usually the inverter's rating."
         }
       },
@@ -356,10 +350,10 @@
       },
       "energy": {
         "title": "Energy dashboard",
-        "description": "Classify the devices of your Home Assistant energy dashboard. Devices by number:\n{devices}\n\nWithout an energy dashboard configuration there is nothing to classify and nothing is saved.",
+        "description": "Classify the devices of your Home Assistant energy dashboard. Devices in order (the fields below follow the same order):\n{devices}\n\nWithout an energy dashboard configuration there is nothing to classify and nothing is saved.",
         "data": {
           "energy_prefill_sources": "Fill empty sources from the energy dashboard",
-          "device_role": "Role of this device"
+          "device_role": "Function of the device with the same number in the list above"
         },
         "data_description": {
           "energy_prefill_sources": "Off by default. When on, the grid, PV and battery power sensors of the energy dashboard are stored in source fields that are still empty. Existing values are never replaced."
@@ -607,7 +601,10 @@
           "own_price_source_enabled": "Use own price source",
           "own_price_source_order": "Price source order",
           "entsoe_token": "ENTSO-E token (optional)",
-          "price_retention_days": "Keep price history (days)"
+          "price_retention_days": "Keep price history (days)",
+          "daily_house_load_entity": "Daily house load (validation, optional)",
+          "grid_import_energy_entity": "Cumulative grid import counter (optional)",
+          "grid_export_energy_entity": "Cumulative grid export counter (optional)"
         },
         "data_description": {
           "battery_efficiency_override": "Optional. Forces the round-trip efficiency the planner uses, in percent (50 to 100), instead of the learned or configured value. Leave empty to use the learned value once it is reliable, otherwise the figure above.",
@@ -624,7 +621,10 @@
           "own_price_source_enabled": "On by default. Prices are fetched from the sources below instead of requiring a Frank entry. Turn it off only to fall back on a Frank entry.",
           "own_price_source_order": "The sources to try, in order. Each source may be chosen once. Default: Nord Pool, then Energy-Charts.",
           "entsoe_token": "Optional. Only needed for ENTSO-E: you must request a free ENTSO-E API token yourself; this integration does not request one for you. The token is stored in your options and never logged.",
-          "price_retention_days": "How many days of price history to keep. 0 keeps everything. Default 400."
+          "price_retention_days": "How many days of price history to keep. 0 keeps everything. Default 400.",
+          "daily_house_load_entity": "Optional cumulative daily total in kWh, used only as an end-of-day cross-check.",
+          "grid_import_energy_entity": "A total imported energy counter from the meter itself, in kWh. Optional and read-only; it is used only for the annual netting position. It never influences planning, trading or control.",
+          "grid_export_energy_entity": "A total exported energy counter from the meter itself, in kWh. Optional, and used only to audit reported export against what physically crossed the meter. It never influences planning, trading or control."
         }
       }
     }
@@ -1192,9 +1192,6 @@
       },
       "battery_usable_energy": {
         "name": "Usable Battery Energy"
-      },
-      "dynamic_battery_reserve": {
-        "name": "Dynamic Battery Reserve"
       },
       "minimum_soc_forecast": {
         "name": "Minimum SoC Forecast"

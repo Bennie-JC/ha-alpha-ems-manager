@@ -11,6 +11,14 @@ from custom_components.alpha_ems_manager.const import (
     DOMAIN,
 )
 
+PERMITS_OFF = {
+    "permit_battery": False,
+    "permit_ev": False,
+    "permit_boiler": False,
+    "permit_airco": False,
+    "permit_pv_curtail": False,
+}
+
 OPTIONS = {"a": 1, "nested": {"x": [1, 2]}, "unknown_future_key": "keep"}
 
 
@@ -30,7 +38,7 @@ async def test_minor_8_gains_empty_value_origin(hass: HomeAssistant) -> None:
     entry = _entry(hass)
     assert await async_migrate_entry(hass, entry) is True
     assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION == 9
-    assert dict(entry.options) == {**OPTIONS, "value_origin": {}}
+    assert dict(entry.options) == {**OPTIONS, "value_origin": {}, **PERMITS_OFF}
     assert dict(entry.data) == {"name": "Home"}
 
 
@@ -47,7 +55,7 @@ async def test_step_twice_changes_nothing(hass: HomeAssistant) -> None:
 async def test_existing_value_origin_is_kept(hass: HomeAssistant) -> None:
     entry = _entry(hass, options={"value_origin": {"k": "user"}})
     assert await async_migrate_entry(hass, entry) is True
-    assert dict(entry.options) == {"value_origin": {"k": "user"}}
+    assert dict(entry.options) == {"value_origin": {"k": "user"}, **PERMITS_OFF}
 
 
 async def test_minor_99_is_untouched(hass: HomeAssistant) -> None:
@@ -125,4 +133,5 @@ async def test_retired_option_appends_to_existing_marker_without_duplicate(
     assert dict(entry.options) == {
         "value_origin": {"k": "user"},
         "migration_backup": marker,
+        **PERMITS_OFF,
     }

@@ -233,9 +233,6 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         ),
         "sensor.alpha_ems_planned_battery_power": f"{entry_id}_battery_planned_power",
         "sensor.alpha_ems_usable_battery_energy": (f"{entry_id}_battery_usable_energy"),
-        "sensor.alpha_ems_dynamic_battery_reserve": (
-            f"{entry_id}_dynamic_battery_reserve"
-        ),
         "sensor.alpha_ems_economic_action": f"{entry_id}_economic_action",
         "sensor.alpha_ems_next_planned_action": (f"{entry_id}_next_planned_action"),
         "sensor.alpha_ems_minimum_soc_forecast": f"{entry_id}_minimum_soc_forecast",

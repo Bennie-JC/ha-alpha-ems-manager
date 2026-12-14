@@ -38,11 +38,11 @@ OPTIONS = {"control_horizon_minutes": 35, "custom": [1, 2]}
 
 
 def _opts(entry):
-    """Options without the backup marker written by the 2.5 -> 2.6 step."""
+    """Options without the backup marker and the add-only 2.9 keys."""
     return {
         k: v
         for k, v in entry.options.items()
-        if k not in ("migration_backup", "value_origin")
+        if k not in ("migration_backup", "value_origin") and not k.startswith("permit_")
     }
 
 
