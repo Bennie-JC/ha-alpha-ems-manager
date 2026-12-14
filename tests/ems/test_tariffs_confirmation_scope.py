@@ -188,3 +188,63 @@ def test_resolve_supplier_migrates_legacy_through_the_runtime_path(registry):
         with _on(D27):
             res = registry_notice.resolve_supplier(cfg)
         assert res.needs_confirmation
+
+
+def test_unconfirmed_2027_quarter_is_blocked_not_assessed_via_2026(registry):
+    """The profile valid on the step decides; a confirmed 2026 one never covers 2027."""
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        assess_tariffs_by_step,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
+        TariffOptions,
+    )
+
+    p26, p27 = _profiles(registry)
+    kinds26 = {c.kind for c in p26.components}
+    terms = UserTerms(confirmations=(_confirm(p26, components=kinds26),))
+    r26 = resolve(registry, terms, SUPPLIER, CONTRACT, D26)
+    r27 = resolve(registry, terms, SUPPLIER, CONTRACT, D27)
+    assert r27.profile is not None and r27.profile.valid_from == p26.valid_from
+    assert r27.pending is not None and r27.pending.valid_from == p27.valid_from
+    assert r26.pending is None
+    # the user's own energy tax keeps a statutory gap from masking the block
+    opts = TariffOptions(
+        rules_from=date(2026, 1, 1), energy_tax_table=((date(2026, 1, 1), 0.1),)
+    )
+    tz = ZoneInfo("Europe/Amsterdam")
+    starts = [
+        datetime(2026, 6, 1, 12, 0, tzinfo=tz),
+        datetime(2027, 6, 1, 12, 0, tzinfo=tz),
+    ]
+    out = assess_tariffs_by_step(opts, [r26, r27], starts, tz, supplier_configured=True)
+    assert out.blocked == (False, True)
+    assert "unconfirmed_supplier_profile:purchase_markup" in out.step_reasons[1]
+    assert out.step_reasons[0] == ()
+
+
+def test_pending_without_decision_relevant_gap_still_blocks_generically():
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        assess_tariffs_by_step,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import Resolution
+
+    tz = ZoneInfo("Europe/Amsterdam")
+    # reuse a real profile, keep only non-blocking components as the pending one
+    reg = load_bundled()
+    p27 = profile_at(reg, SUPPLIER, CONTRACT, D27)
+    assert p27 is not None
+    from dataclasses import replace
+
+    pending = replace(
+        p27,
+        components=tuple(c for c in p27.components if c.kind == "fixed_monthly"),
+    )
+    res = Resolution(None, True, ("x",), pending)
+    out = assess_tariffs_by_step(
+        None, [res], [datetime(2027, 6, 1, 12, tzinfo=tz)], tz, supplier_configured=True
+    )
+    assert "unconfirmed_supplier_profile" in out.step_reasons[0]

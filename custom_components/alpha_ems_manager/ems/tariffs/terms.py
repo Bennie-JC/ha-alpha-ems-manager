@@ -259,6 +259,9 @@ class Resolution:
     profile: Profile | None
     needs_confirmation: bool
     reasons: tuple[str, ...]
+    #: Profile valid on the date but not confirmed; ``profile`` may then be an
+    #: older confirmed one kept for display only. Assessment blocks on it.
+    pending: Profile | None = None
 
     @property
     def feed_in_fee_fixed_month_eur(self) -> float:
@@ -335,9 +338,9 @@ def resolve(
     ]
     old = _confirmed_fallback(registry, supplier_id, contract_id, terms)
     if old is None:
-        return Resolution(None, True, tuple(reasons))
+        return Resolution(None, True, tuple(reasons), current)
     applied, extra = _apply(old, terms)
-    return Resolution(applied, True, tuple(reasons + extra))
+    return Resolution(applied, True, tuple(reasons + extra), current)
 
 
 #: Kinds that never block trading when unconfirmed: fixed monthly amounts and
