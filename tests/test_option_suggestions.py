@@ -466,21 +466,21 @@ def _drop_grid_keys(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     )
 
 
-async def test_grid_form_suggests_and_writes_nothing(
+async def test_advanced_meters_form_suggests_and_writes_nothing(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     entry = setup_integration
     _drop_grid_keys(hass, entry)
     before = dict(entry.options)
     with patch(CLASSIFY, return_value=_grid_profile()):
-        result = await open_options(hass, entry.entry_id, "grid")
+        result = await open_options(hass, entry.entry_id, "advanced")
     fields = _fields(result)
     assert fields[CONF_GRID_EXPORT_ENERGY_ENTITY] == EXPORT_E
     assert fields[CONF_DAILY_HOUSE_LOAD_ENTITY] == DAILY_E
     assert dict(entry.options) == before
 
 
-async def test_grid_form_stored_none_and_value_are_not_overridden(
+async def test_advanced_meters_form_stored_none_and_value_are_not_overridden(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     entry = setup_integration
@@ -494,18 +494,18 @@ async def test_grid_form_stored_none_and_value_are_not_overridden(
         },
     )
     with patch(CLASSIFY, return_value=_grid_profile()):
-        result = await open_options(hass, entry.entry_id, "grid")
+        result = await open_options(hass, entry.entry_id, "advanced")
     fields = _fields(result)
     assert fields[CONF_GRID_EXPORT_ENERGY_ENTITY] is None
     assert fields[CONF_DAILY_HOUSE_LOAD_ENTITY] == "sensor.mine"
 
 
-async def test_grid_form_survives_a_discovery_failure(
+async def test_advanced_meters_form_survives_a_discovery_failure(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     _drop_grid_keys(hass, setup_integration)
     with patch(CLASSIFY, side_effect=RuntimeError("boom")):
-        result = await open_options(hass, setup_integration.entry_id, "grid")
+        result = await open_options(hass, setup_integration.entry_id, "advanced")
     assert result["type"] is FlowResultType.FORM
     assert _fields(result)[CONF_GRID_EXPORT_ENERGY_ENTITY] is None
 
