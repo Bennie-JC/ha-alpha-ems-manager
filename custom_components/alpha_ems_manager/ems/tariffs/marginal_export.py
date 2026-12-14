@@ -1,0 +1,74 @@
+"""Marginal export price per quarter under net metering (pure, no HA).
+
+Under netting a quarter's export is valued at the import price while the
+remaining own annual import volume (the headroom) lasts and at the feed-in
+price above it. Quarters without netting (from 1 January 2027) use their own
+feed-in price and no headroom carries over into or past them.
+
+Simplifications (documented on purpose):
+
+* The price of a quarter is piecewise constant: the capacity-weighted mix of
+  import price (the part of ``export_capacity_kwh`` within headroom) and
+  feed-in price (the rest). It is not the true marginal price per kWh.
+* The headroom before quarter ``i`` is
+  ``max(0, year_import - year_export + sum(planned_import[:i]))`` minus what
+  earlier quarters could consume at their full export capacity. The plan
+  itself changes the planned import; by default ``planned_import_kwh`` is all
+  zeros, which avoids that circularity.
+* A quarter whose feed-in price is unknown (``None``) keeps its import price;
+  the caller decides what to do with it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from .netting_cap import split_export
+
+
+@dataclass(frozen=True)
+class MarginalExport:
+    """Per-quarter export prices; ``partial_year`` is passed through."""
+
+    prices: tuple[float, ...]
+    partial_year: bool
+
+
+def marginal_export_prices(
+    import_prices: Sequence[float],
+    feed_in_prices: Sequence[float | None],
+    netting_flags: Sequence[bool],
+    export_capacity_kwh: Sequence[float],
+    year_import_kwh: float,
+    year_export_kwh: float,
+    planned_import_kwh: Sequence[float] | None = None,
+    partial_year: bool = False,
+) -> MarginalExport:
+    """Return the export price the LP should use per quarter."""
+    n = len(import_prices)
+    planned = planned_import_kwh if planned_import_kwh is not None else [0.0] * n
+    remaining = max(0.0, year_import_kwh - year_export_kwh)
+    carrying = True
+    prices: list[float] = []
+    for i in range(n):
+        imp = import_prices[i]
+        feed = feed_in_prices[i]
+        if not netting_flags[i]:
+            carrying = False
+            remaining = 0.0
+            prices.append(imp if feed is None else min(feed, imp))
+            continue
+        if not carrying:
+            remaining = 0.0
+        cap = max(0.0, export_capacity_kwh[i])
+        at_import, at_feed = split_export(remaining, 0.0, cap)
+        if feed is None:
+            price = imp
+        elif cap > 0:
+            price = (at_import * imp + at_feed * feed) / cap
+        else:
+            price = imp if remaining > 0 else feed
+        prices.append(min(price, imp))
+        remaining = max(0.0, remaining - at_import + max(0.0, planned[i]))
+    return MarginalExport(tuple(prices), partial_year)
