@@ -124,6 +124,9 @@ def test_the_controller_imports_no_price_or_economic_module() -> None:
         # already uses -- a stable name for one accepted run, not a source of
         # judgement about it.
         "hashlib",
+        # Standard library only: the ``ReserveBreach`` string enum added in #1468.
+        # A closed set of names, not a source of judgement about price or value.
+        "enum",
         "typing",
         "__future__",
     }, sorted(imported)
