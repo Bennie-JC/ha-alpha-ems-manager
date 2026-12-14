@@ -125,7 +125,11 @@ from .ems.insight.accounting import (
 from .ems.insight.decision_text import explain_decision
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
 from .ems.insight.plan_execution import PlanExecutionTrace
-from .ems.insight.recovery_label import RecoveryContext
+from .ems.insight.recovery_label import (
+    RecoveryContext,
+    RecoveryStep,
+    classify_recovery,
+)
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.insight.trading_gain import trading_gain_vs_self_consumption_eur
@@ -891,6 +895,20 @@ def _recovery_context(problem: Any) -> RecoveryContext | None:
     if measured is not None and _finite(measured):
         soc = min(soc, float(measured))
     return RecoveryContext(float(floor), shortfall, soc)
+
+
+def _recovery_plan_block(
+    steps: tuple[RecoveryStep | None, ...],
+) -> dict[str, Any]:
+    """Plan-derived recovery numbers; the only string is the reason key."""
+    n = sum(1 for st in steps if st is not None)
+    first = steps[0] if steps else None
+    last = next((st for st in reversed(steps) if st is not None), None)
+    return {
+        "recovery_steps": n,
+        "current_reason_key": None if first is None else "reserve_recovery_buy",
+        "remaining_budget_kwh": 0.0 if last is None else float(last.remaining_kwh),
+    }
 
 
 def _finite(x: Any) -> bool:
@@ -2272,6 +2290,8 @@ class ShadowRunner:
     measured_soc_kwh: float | None = None
     #: Reserve-recovery status of the last run (diagnostics only).
     recovery_status: dict[str, Any] | None = None
+    #: Plan-derived recovery fields of the last plan (diagnostics only).
+    recovery_plan: dict[str, Any] | None = None
     #: Where the shadow count of non-steerable quarters is read from (the live
     #: selector); ``None`` leaves it out of the diagnostics.
     non_steerable_source: Any = None
@@ -2394,6 +2414,7 @@ class ShadowRunner:
         self.last_reason = result.reason
         self.measured_soc_kwh = None
         self.recovery_status = None
+        self.recovery_plan = None
         if result.reason != OK or result.inputs is None:
             self.ev_reason = None
             self.ev_source = None
@@ -2570,6 +2591,13 @@ class ShadowRunner:
                     self.net_return.snapshot_fields(),
                 )
                 return
+            recovery_ctx = _recovery_context(problem)
+            recovery_steps = (
+                classify_recovery(outcome.plan, recovery_ctx)
+                if recovery_ctx is not None
+                else ()
+            )
+            self.recovery_plan = _recovery_plan_block(recovery_steps)
             strategy, reason = strategy_fields(getattr(coordinator, "ems_live", None))
             coordinator.insight = build_snapshot(
                 outcome.plan,
@@ -2591,15 +2619,24 @@ class ShadowRunner:
                     else problem.terminal.slopes_eur_kwh[0]
                 ),
                 terminal_basis=problem.terminal_basis,
-                recovery=_recovery_context(problem),
+                recovery=recovery_ctx,
                 **self.net_return.snapshot_fields(),
             )
-            self._set_decision_explanation(coordinator, inputs, outcome)
+            self._set_decision_explanation(
+                coordinator,
+                inputs,
+                outcome,
+                recovery_steps[0] if recovery_steps else None,
+            )
         except Exception:
             _LOGGER.debug("Insight snapshot failed", exc_info=True)
 
     def _set_decision_explanation(
-        self, coordinator: Any, inputs: Any, outcome: Any
+        self,
+        coordinator: Any,
+        inputs: Any,
+        outcome: Any,
+        recovery: RecoveryStep | None = None,
     ) -> None:
         """Set ``coordinator.decision_explanation`` for ``ng_decision_explanation``.
 
@@ -2622,6 +2659,7 @@ class ShadowRunner:
             import_price=problem.import_price[0],
             export_price=problem.export_price[0],
             wear_eur_per_ac_kwh=problem.battery.wear_eur_per_dc_kwh / eta,
+            recovery=recovery,
         )
 
     def _net_totals(
@@ -3135,7 +3173,11 @@ class ShadowRunner:
             "last_input_reason": self.last_reason,
             "plan_execution": self.plan_execution.summary(),
             "non_steerable": self._non_steerable_block(),
-            "reserve_recovery": self.recovery_status,
+            "reserve_recovery": (
+                self.recovery_status
+                if self.recovery_plan is None or self.recovery_status is None
+                else {**self.recovery_status, **self.recovery_plan}
+            ),
             "purchase_class_counts": self._purchase_class_counts(),
             "reserve_source": self._emergency.reserve_source,
             "restart_gate": self._restart_gate_block(),

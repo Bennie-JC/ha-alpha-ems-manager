@@ -93,13 +93,21 @@ def test_runner_publishes_the_status_through_diagnostics():
     assert runner.recovery_status is None
     asyncio.run(runner.async_run(coord, RUNNER_NOW, _view_at(SOC_KWH)))
     block = runner.diagnostics()["reserve_recovery"]
-    assert set(block) == KEYS
+    assert set(block) == KEYS | {
+        "recovery_steps",
+        "current_reason_key",
+        "remaining_budget_kwh",
+    }
     assert block["active"] is True and block["charge_only"] is True
     assert block["budget_kwh"] == pytest.approx(SHORTFALL)
     assert block["measured_soc_kwh"] == pytest.approx(SOC_KWH)
     assert block["floor_kwh"] == pytest.approx(MIN_KWH)
-    for value in block.values():
-        assert isinstance(value, (bool, int, float))
+    assert isinstance(block["recovery_steps"], int)
+    assert block["current_reason_key"] in ("reserve_recovery_buy", None)
+    assert isinstance(block["remaining_budget_kwh"], float)
+    for key, value in block.items():
+        if key != "current_reason_key":
+            assert isinstance(value, (bool, int, float))
     # A pack inside its window: recovery is closed, and the status follows it.
     asyncio.run(runner.async_run(coord, RUNNER_NOW, _view_at(MIN_KWH + 3.0)))
     block = runner.diagnostics()["reserve_recovery"]

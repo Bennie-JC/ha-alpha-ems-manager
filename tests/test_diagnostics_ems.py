@@ -516,6 +516,27 @@ def test_reserve_recovery_block_is_none_before_a_run_and_numbers_after() -> None
         "blocked_steps",
     }
     assert not list(_strings(block))
+    runner.recovery_plan = {
+        "recovery_steps": 3,
+        "current_reason_key": "reserve_recovery_buy",
+        "remaining_budget_kwh": 0.5,
+    }
+    block = runner.diagnostics()["reserve_recovery"]
+    assert set(block) == {
+        "active",
+        "charge_only",
+        "budget_kwh",
+        "measured_soc_kwh",
+        "floor_kwh",
+        "blocked_steps",
+        "recovery_steps",
+        "current_reason_key",
+        "remaining_budget_kwh",
+    }
+    assert isinstance(block["recovery_steps"], int)
+    assert list(_strings(block)) == ["reserve_recovery_buy"]
+    runner.recovery_plan = None
+    assert len(runner.diagnostics()["reserve_recovery"]) == 6
 
 
 async def test_reserve_recovery_is_active_for_an_unblocked_low_start() -> None:

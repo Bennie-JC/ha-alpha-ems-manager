@@ -107,3 +107,31 @@ def test_idle_alternative_moves_battery_flow_to_grid() -> None:
     )
     assert chosen.import_cost_eur == 0.4
     assert idle.import_cost_eur == 0.0 and idle.export_revenue_eur == 0.0
+
+
+def test_recovery_charge_states_reserve_restore_without_euro() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.recovery_label import (
+        RecoveryStep,
+    )
+
+    step = _step(charge_ac_kwh=1.0, soc_kwh=6.0)
+    plain = _explain(step, Action.CHARGE, CONFIRMED)
+    out = _explain(step, Action.CHARGE, CONFIRMED, recovery=RecoveryStep(2.0, 2.0))
+    assert "restores the reserve" in out.text_en
+    assert "reserve" in out.text_nl
+    assert "€" not in out.text_en + out.text_nl
+    assert out.benefit_eur is None
+    assert len(out.text_en) <= MAX_STATE_CHARS
+    assert len(out.text_nl) <= MAX_STATE_CHARS
+    assert "reserve" not in plain.text_en
+
+
+def test_recovery_ignored_unless_charge() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.recovery_label import (
+        RecoveryStep,
+    )
+
+    step = _step(discharge_ac_kwh=1.0, soc_kwh=4.0)
+    base = _explain(step, Action.DISCHARGE, CONFIRMED)
+    out = _explain(step, Action.DISCHARGE, CONFIRMED, recovery=RecoveryStep(1.0, 1.0))
+    assert out == base
