@@ -871,10 +871,24 @@ async def test_the_gate_report_names_the_refusal_when_the_allowlist_is_set(
     assert report == {"open": False, "reason": "release_flag_off"}
 
 
+async def test_installation_profile_is_set_by_setup_and_has_no_entity_ids(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Setup fills the profile: the block is non-null and holds no entity id."""
+    import re
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    block = payload["installation_profile"]
+    assert block is not None
+    assert not re.search(r"\b[a-z_]+\.[a-z0-9_]+\b", repr(block).replace("'", " "))
+
+
 async def test_installation_profile_is_null_without_a_profile(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     """No profile on the coordinator: the block is present and null."""
+    setup_integration.runtime_data.installation_profile = None
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
 
     assert payload["installation_profile"] is None

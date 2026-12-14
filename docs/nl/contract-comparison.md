@@ -54,7 +54,7 @@ Velden op het hoogste niveau:
 | `basis` | Aanwezig als er kwartieren zijn gevonden: `days` (aantal gebruikte dagen) en `flows` (beschrijving van de invoer) |
 | `contracts` | Eén item per contract |
 | `truncated` | `true` als er meer contracten waren dan het rapport bevat |
-| `unavailable_reason` | Alleen bij een lege `contracts`: `no_supplier_selected` (geen leverancier of contract gekozen), `terms_invalid` (je opgeslagen voorwaarden zijn onleesbaar), `own_profile_unavailable` (geen profiel van jouw contract geldt op de referentiedatum), `invalid_inputs` (de opgeslagen stromen waren onleesbaar) of `no_flow_data` |
+| `unavailable_reason` | Alleen bij een lege `contracts`: `no_supplier_selected` (geen leverancier of contract gekozen), `terms_invalid` (je opgeslagen voorwaarden zijn onleesbaar), `own_profile_unavailable` (geen profiel van jouw contract geldt op de referentiedatum), `supplier_profile_unconfirmed` (de geldende profielversie is niet bevestigd en een component is onbekend of beslissingsrelevant; `unknown_kinds` noemt ze), `invalid_inputs` (de opgeslagen stromen waren onleesbaar) of `no_flow_data` |
 
 Velden per contract:
 

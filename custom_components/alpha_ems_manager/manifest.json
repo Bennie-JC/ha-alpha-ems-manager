@@ -3,7 +3,8 @@
   "name": "Alpha EMS Manager",
   "after_dependencies": [
     "energy",
-    "lovelace"
+    "lovelace",
+    "recorder"
   ],
   "codeowners": [
     "@Bennie-JC"

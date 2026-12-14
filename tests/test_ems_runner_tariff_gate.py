@@ -84,7 +84,7 @@ def _snap(monkeypatch, timeline):
 def test_window_in_a_year_without_profile_blocks_trading(monkeypatch):
     snap = _snap(monkeypatch, _timeline(_profile(1, "2026-01-01", "2027-01-01")))
     assert snap.tariffs_confirmed is False
-    assert "no_profile_for_quarter:2027-01-05" in snap.tariff_reasons
+    assert "no_profile_for_date" in snap.tariff_reasons
 
 
 def test_unconfirmed_new_version_blocks_trading(monkeypatch):
@@ -93,11 +93,11 @@ def test_unconfirmed_new_version_blocks_trading(monkeypatch):
     )
     snap = _snap(monkeypatch, tl)
     assert snap.tariffs_confirmed is False
-    assert "profile_needs_confirmation:2027-01-05" in snap.tariff_reasons
+    assert "profile_needs_confirmation" in snap.tariff_reasons
 
 
 def test_confirmed_profile_for_the_window_keeps_trading_on(monkeypatch):
     tl = _timeline(_profile(2, "2027-01-01", None), confirmed=((2, "2027-01-01"),))
     snap = _snap(monkeypatch, tl)
-    new = ("profile_needs_confirmation", "no_profile_for_quarter")
+    new = ("profile_needs_confirmation", "no_profile_for_date")
     assert not [r for r in snap.tariff_reasons if r.startswith(new)]

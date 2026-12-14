@@ -614,7 +614,7 @@ blijft de oude waarde bewaard. Een andere waarde invullen werkt wel gewoon.
 
 ### Tariefregels en leverancier (optioneel)
 
-**Wat is dit?** De optionele tariefvelden op de pagina Leverancier en prijzen: de energiebelasting (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, je eigen heffingskorting per jaar (`tax_reduction_eur_year` met `tax_reduction_from`: gebruikt door de contractvergelijking vanaf het kalenderjaar van die datum; leeg betekent de ingebouwde waarde) en de leverancierskeuze (`supplier_id`, `contract_id`).
+**Wat is dit?** De optionele wettelijke velden op de pagina "Wettelijke waarden - alleen overschrijven" (leeg betekent automatisch): de energiebelasting (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, je eigen heffingskorting per jaar (`tax_reduction_eur_year` met `tax_reduction_from`: gebruikt door de contractvergelijking vanaf het kalenderjaar van die datum; leeg betekent de ingebouwde waarde). De leverancierskeuze (`supplier_id`, `contract_id`) blijft op de pagina Leverancier en prijzen.
 
 **Leeg laten?** Dan worden de leveranciersvoorwaarden niet gebruikt. De tariefregeldatum is geen veld: de regels worden automatisch gekozen en de paginabeschrijving toont de geldende datum, de bron (automatisch of een opgeslagen overschrijving) en de velden die niet bevestigd zijn. Een datum die een oudere versie heeft opgeslagen blijft gelden als overschrijving; leverancier en contract kies je samen of laat je allebei leeg.
 

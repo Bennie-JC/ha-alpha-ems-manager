@@ -19,6 +19,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_EMERGENCY_POSTCODE,
     CONF_EMERGENCY_RESERVE_ENABLED,
     CONF_EMERGENCY_TARGET_NORMAL,
+    EXECUTION_INTENT_GRID_CHARGE,
 )
 from custom_components.alpha_ems_manager.ems.emergency_reserve import runtime as rt
 from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
@@ -45,10 +46,10 @@ def _fc(v: float) -> ForecastSeries:
     return ForecastSeries(T0, T0, 15, p, p, p)
 
 
-def _inputs(min_soc: float = 0.0):
+def _inputs(min_soc: float = 0.0, soc_kwh: float = 5.0, **extra):
     snap = b.BridgeSnapshot(
         now=NOW,
-        soc_kwh=5.0,
+        soc_kwh=soc_kwh,
         battery_capacity_kwh=10.0,
         battery_min_soc_percent=min_soc,
         battery_max_charge_kw=5.0,
@@ -61,6 +62,7 @@ def _inputs(min_soc: float = 0.0):
         tariff=TariffRules(
             energy_tax=0.1, purchase_margin=0.015, export_adjustment=0.0182
         ),
+        **extra,
     )
     result = b.build_problem_inputs(snap)
     assert result.inputs is not None
@@ -136,9 +138,56 @@ async def test_feature_off_leaves_inputs_and_decision_untouched():
     inputs = _inputs(min_soc=20.0)
     coord = _coord({})
     out = await rt.EmergencyReserveRuntime().async_prepare(coord, {}, NOW, inputs)
-    assert out is inputs
     assert out.problem.emergency_floor_frac is None
     assert coord.emergency_reserve is None
+
+
+def _recovery_inputs(*, block=True, soc=1.0, grid=True, path=True):
+    """Built through the real bridge: the LP start SoC is clamped to the minimum."""
+    kinds = (EXECUTION_INTENT_GRID_CHARGE,) if path else ()
+    cap = SimpleNamespace(
+        max_power_kw=5.0, uncommandable_actions=(), executable_row_kinds=kinds
+    )
+    return _inputs(
+        min_soc=20.0,
+        soc_kwh=soc,
+        tariffs_confirmed=not block,
+        allow_grid_charging=grid,
+        actuator_capability=cap,
+    )
+
+
+async def _off(inputs):
+    return await rt.EmergencyReserveRuntime().async_prepare(_coord({}), {}, NOW, inputs)
+
+
+async def test_reserve_off_block_on_fills_recovery_from_min_soc():
+    out = await _off(_recovery_inputs())
+    # min 20% of 10 kWh = 2.0, measured SoC 1.0 -> 1.0 kWh shortfall; the LP
+    # start SoC itself stays clamped at the minimum and no LP floor is added.
+    assert out.problem.soc0_kwh == pytest.approx(2.0)
+    assert out.problem.recovery_grid_charge_kwh == pytest.approx(1.0)
+    assert out.problem.emergency_floor_frac is None
+    assert out.problem.recovery_floor_frac == (0.2,) * out.problem.steps
+    fb = out.fallback_problem
+    if fb is not None:
+        assert fb.recovery_grid_charge_kwh == pytest.approx(1.0)
+        assert fb.emergency_floor_frac is None
+
+
+@pytest.mark.parametrize(
+    "kw", [{"block": False}, {"grid": False}, {"path": False}, {"soc": 2.0}]
+)
+async def test_reserve_off_recovery_budget_is_zero_otherwise(kw):
+    out = await _off(_recovery_inputs(**kw))
+    assert out.problem.recovery_grid_charge_kwh == 0.0
+
+
+async def test_reserve_off_recovery_is_capped_by_max_soc():
+    out = await _off(_recovery_inputs(soc=0.0))
+    p = out.problem
+    cap = p.battery.capacity_kwh
+    assert p.recovery_grid_charge_kwh <= cap * p.battery.max_soc_frac - p.soc0_kwh
 
 
 async def test_calendar_interruption_raises_the_floor_and_fills_the_decision(
@@ -626,10 +675,32 @@ async def test_feature_off_clears_the_last_good_value(monkeypatch):
     runtime, _, _, _ = await _good_then_failure(monkeypatch)
     inputs = _inputs()
     off = await runtime.async_prepare(_coord({}), {}, NOW, inputs)
-    assert off is inputs
+    assert off.problem.emergency_floor_frac is None
     assert runtime._last_good is None
     assert runtime.reserve_source is None
     # Re-enabling with a failing calculation never replays the old value.
     out = await runtime.async_prepare(_coord(ON), ON, NOW, _inputs())
     assert runtime.reserve_source == "fallback"
     assert out.problem.emergency_floor_frac == (0.3,) * out.problem.steps
+
+
+async def test_reserve_off_leaves_the_lp_result_unchanged():
+    import dataclasses
+
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+
+    inputs = _recovery_inputs(block=False)
+    out = await _off(inputs)
+    before, after = solve_plan(inputs.problem), solve_plan(out.problem)
+    assert before.steps == after.steps
+    assert before.objective_eur == after.objective_eur
+    # Block on: only the recovery fields differ; start SoC and floors stay.
+    blocked = _recovery_inputs()
+    out = await _off(blocked)
+    expected = dataclasses.replace(
+        blocked.problem,
+        recovery_floor_frac=out.problem.recovery_floor_frac,
+        recovery_grid_charge_kwh=out.problem.recovery_grid_charge_kwh,
+    )
+    assert out.problem == expected
+    assert out.problem.recovery_grid_charge_kwh > 0

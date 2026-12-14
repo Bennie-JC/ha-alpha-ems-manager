@@ -18,7 +18,7 @@
       "battery_double_tax": "unknown",
       "components": [
         {"kind": "purchase_markup", "value": 0.02, "unit": "eur_per_kwh", "incl_vat": true, "condition": null, "confirmed": true, "note": null},
-        {"kind": "fixed_monthly", "value": 5.5, "unit": "eur_per_month", "incl_vat": true, "condition": null, "confirmed": false, "note": "invented"}
+        {"kind": "fixed_monthly", "value": 5.5, "unit": "eur", "incl_vat": true, "condition": null, "confirmed": false, "note": "invented"}
       ]
     },
     {

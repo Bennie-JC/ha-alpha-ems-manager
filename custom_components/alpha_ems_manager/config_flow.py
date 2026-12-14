@@ -19,6 +19,7 @@ Two selection styles are used deliberately:
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date
@@ -35,6 +36,7 @@ from homeassistant.config_entries import (
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -118,6 +120,7 @@ from .const import (
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
+    CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_POWER_ALT_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
@@ -195,8 +198,6 @@ from .const import (
     DEFAULT_EV_POWER_MIN_W,
     DEFAULT_EV_REQUIRED_ENERGY_KWH,
     DEFAULT_EXPORT_FLOOR_EUR_KWH,
-    DEFAULT_EXPORT_TAX_REFUND_EUR_KWH,
-    DEFAULT_FEED_IN_FEE_EUR_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_POWER_SIGN,
@@ -322,11 +323,11 @@ from .ems.tariffs import parse_tax_table
 from .ems.tariffs.from_options import options_from_mapping
 from .ems.tariffs.registry import Profile, Registry, profile_at
 from .ems.tariffs.rule_status import OVERRIDE, tariff_rule_statuses
-from .ems.tariffs.rules import CONFIRMED, DUTCH_RULES
+from .ems.tariffs.rules import CONFIRMED
 from .ems.tariffs.terms import ProfileConfirmation, UserTerms, unconfirmed_kinds
 from .ems_runtime.outage_failsafe import async_clear_failsafe
 from .ems_runtime.outage_shadow import shadow_export_present
-from .ems_runtime.registry_notice import async_load_registry
+from .ems_runtime.registry_notice import async_load_registry, effective_rules
 from .ems_store import OutageApprovalStore
 from .energy_adapter import async_read_energy_prefs
 from .setup_profile import (
@@ -340,13 +341,15 @@ from .setup_profile import (
 from .setup_wizard import WizardState, next_step, remaining_steps
 from .solcast_source import discover as discover_solcast
 from .solcast_source import read_facts
-from .supplier_catalogue import async_supplier_choices
+from .supplier_catalogue import async_supplier_choices, readable_name
 from .validation import (
     is_power_sensor,
     validate_energy_entity,
     validate_percentage_entity,
     validate_power_entity,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 # Filtered by domain only, deliberately *not* by ``device_class``.
 #
@@ -1089,11 +1092,12 @@ def _economics_schema(
                 CONF_ENERGY_TAX_EUR_KWH,
                 description={"suggested_value": current(CONF_ENERGY_TAX_EUR_KWH, None)},
             ): _TARIFF_PRICE_SELECTOR,
-            vol.Required(
+            # Empty means automatic: no stored key, the default applies.
+            vol.Optional(
                 CONF_EXPORT_TAX_REFUND_EUR_KWH,
-                default=current(
-                    CONF_EXPORT_TAX_REFUND_EUR_KWH, DEFAULT_EXPORT_TAX_REFUND_EUR_KWH
-                ),
+                description={
+                    "suggested_value": current(CONF_EXPORT_TAX_REFUND_EUR_KWH, None)
+                },
             ): _TARIFF_PRICE_SELECTOR,
             # No default: a number box cannot hold an empty default. A cleared
             # field vanishes from user_input; async_step_economics stores "".
@@ -1105,9 +1109,11 @@ def _economics_schema(
                     )
                 },
             ): _TARIFF_PRICE_SELECTOR,
-            vol.Required(
+            vol.Optional(
                 CONF_FEED_IN_FEE_EUR_KWH,
-                default=current(CONF_FEED_IN_FEE_EUR_KWH, DEFAULT_FEED_IN_FEE_EUR_KWH),
+                description={
+                    "suggested_value": current(CONF_FEED_IN_FEE_EUR_KWH, None)
+                },
             ): _TARIFF_PRICE_SELECTOR,
             vol.Optional(
                 CONF_ENERGY_TAX_TABLE,
@@ -1132,14 +1138,14 @@ def _economics_schema(
                     "suggested_value": current(CONF_SUPPLIER_ID, DEFAULT_SUPPLIER_ID)
                     or None
                 },
-            ): _choice_selector(sorted({p.supplier_id for p in profiles})),
+            ): _readable_choice_selector(sorted({p.supplier_id for p in profiles})),
             vol.Optional(
                 CONF_CONTRACT_ID,
                 description={
                     "suggested_value": current(CONF_CONTRACT_ID, DEFAULT_CONTRACT_ID)
                     or None
                 },
-            ): _choice_selector(sorted({p.contract_id for p in profiles})),
+            ): _readable_choice_selector(sorted({p.contract_id for p in profiles})),
             # Opt-in daily fetch of the public supplier registry (default off).
             vol.Required(
                 CONF_REGISTRY_REMOTE_UPDATE,
@@ -1191,6 +1197,19 @@ def _economics_schema(
 
 
 def _choice_selector(options: list[str]) -> selector.SelectSelector:
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=options, mode=selector.SelectSelectorMode.DROPDOWN
+        )
+    )
+
+
+def _readable_choice_selector(ids: list[str]) -> selector.SelectSelector:
+    """Dropdown of ids shown with a readable label; the stored value is the id."""
+    options = sorted(
+        (selector.SelectOptionDict(value=i, label=readable_name(i)) for i in ids),
+        key=lambda o: (o["label"], o["value"]),
+    )
     return selector.SelectSelector(
         selector.SelectSelectorConfig(
             options=options, mode=selector.SelectSelectorMode.DROPDOWN
@@ -1267,19 +1286,107 @@ def _supplier_terms_schema(profile: Profile, terms: UserTerms) -> vol.Schema:
     return vol.Schema(fields)
 
 
-def _describe_components(profile: Profile, terms: UserTerms) -> str:
-    """List every component, marking the ones the user still has to confirm."""
+_COMPONENT_TEXT: dict[str, dict[str, Any]] = {
+    "en": {
+        "status": {
+            "confirmed": "confirmed",
+            "corrected": "corrected by you",
+            "unconfirmed": "please confirm",
+        },
+        "kinds": {
+            "purchase_markup": "Purchase markup",
+            "feed_in_markup": "Feed-in markup",
+            "feed_in_fee_per_kwh": "Feed-in fee per kWh",
+            "feed_in_fee_fixed_month": "Fixed feed-in fee per month",
+            "feed_in_bonus": "Feed-in bonus",
+            "fixed_monthly": "Fixed monthly fee",
+        },
+        "missing": "no catalogue value",
+        "incl": "incl. VAT",
+        "excl": "excl. VAT",
+        "month": "month",
+        "of_tariff": "% of the supply tariff",
+        "needs": "applies if: {condition}",
+        "source": "source: {source}",
+    },
+    "nl": {
+        "status": {
+            "confirmed": "bevestigd",
+            "corrected": "door jou aangepast",
+            "unconfirmed": "graag bevestigen",
+        },
+        "kinds": {
+            "purchase_markup": "Inkoopopslag",
+            "feed_in_markup": "Terugleveropslag",
+            "feed_in_fee_per_kwh": "Terugleverkosten per kWh",
+            "feed_in_fee_fixed_month": "Vaste terugleverkosten per maand",
+            "feed_in_bonus": "Terugleverbonus",
+            "fixed_monthly": "Vast maandbedrag",
+        },
+        "missing": "geen waarde in de catalogus",
+        "incl": "incl. btw",
+        "excl": "excl. btw",
+        "month": "maand",
+        "of_tariff": "% van het leveringstarief",
+        "needs": "geldt als: {condition}",
+        "source": "bron: {source}",
+    },
+}
+
+
+def _component_unit(comp: Any, text: Mapping[str, Any]) -> str:
+    """Unit label of a component, with the per-month suffix for fixed amounts."""
+    if comp.unit == "eur_per_kwh":
+        return "EUR/kWh"
+    if comp.unit == "eur":
+        return f"EUR/{text['month']}" if "fixed" in comp.kind else "EUR"
+    if comp.unit == "fraction_of_supply_tariff":
+        return text["of_tariff"]
+    return "%" if comp.unit == "fraction" else comp.unit
+
+
+def _describe_components(
+    profile: Profile, terms: UserTerms, language: str = "en"
+) -> str:
+    """List every component with unit, VAT basis and a plain-language status."""
+    text = _COMPONENT_TEXT.get(language.split("-")[0], _COMPONENT_TEXT["en"])
     overrides = dict(terms.overrides)
     lines = []
     for comp in profile.components:
         if comp.kind in overrides:
             mark = "corrected"
         else:
-            mark = "confirmed" if comp.confirmed else "UNCONFIRMED"
-        extra = f", needs {comp.condition}" if comp.condition else ""
-        shown = "missing" if comp.value is None else comp.value
-        lines.append(f"- {comp.kind}: {shown} {comp.unit} ({mark}{extra})")
+            mark = "confirmed" if comp.confirmed else "unconfirmed"
+        label = text["kinds"].get(comp.kind, comp.kind)
+        if comp.value is None:
+            amount = text["missing"]
+        else:
+            is_pct = comp.unit in ("fraction", "fraction_of_supply_tariff")
+            shown = comp.value * 100 if is_pct else comp.value
+            amount = f"{shown:g} {_component_unit(comp, text)}"
+            amount += f" {text['incl'] if comp.incl_vat else text['excl']}"
+        parts = [text["status"][mark]]
+        if comp.condition:
+            parts.append(text["needs"].format(condition=comp.condition))
+        if comp.source_url:
+            when = f" ({comp.source_date.isoformat()})" if comp.source_date else ""
+            parts.append(text["source"].format(source=f"{comp.source_url}{when}"))
+        lines.append(f"- {label}: {amount} - {'; '.join(parts)}")
     return "\n".join(lines)
+
+
+def _supplier_terms_placeholders(
+    profile: Profile, terms: UserTerms, language: str
+) -> dict[str, str]:
+    """Every placeholder the supplier_terms step texts may use."""
+    summary = _describe_components(profile, terms, language)
+    return {
+        "supplier": f"{profile.supplier_id} / {profile.contract_id}",
+        "components": summary,
+        "components_summary": summary,
+        "open": ", ".join(_open_kinds(profile, terms)) or "-",
+        "source": profile.source.url,
+    }
 
 
 def _validate_price_source_order(user_input: dict[str, Any]) -> dict[str, str]:
@@ -1322,6 +1429,11 @@ def _validate_tariff(user_input: dict[str, Any]) -> dict[str, str]:
     order_errors = _validate_price_source_order(user_input)
     if order_errors:
         return order_errors
+    return _validate_statutory(user_input)
+
+
+def _validate_statutory(user_input: dict[str, Any]) -> dict[str, str]:
+    """Return form errors for the statutory fields of the advanced supplier page."""
     reduction_errors = _validate_tax_reduction(user_input)
     if reduction_errors:
         return reduction_errors
@@ -1372,7 +1484,7 @@ def _tariff_rules_placeholders(
         }
     reduction = str(options.get(CONF_TAX_REDUCTION_EUR_YEAR) or "").strip()
     statuses = tariff_rule_statuses(
-        DUTCH_RULES,
+        effective_rules(),
         today,
         energy_tax_override=parsed.energy_tax_override,
         tax_reduction_override=bool(reduction),
@@ -1394,6 +1506,7 @@ BATTERY_HARDWARE_KEYS = (
 
 def _battery_planning_schema(
     current: Callable[[str, Any], Any] | None = None,
+    suggestions: Mapping[str, Any] | None = None,
 ) -> vol.Schema:
     """Return the battery-planning fields.
 
@@ -1404,7 +1517,11 @@ def _battery_planning_schema(
     an earlier release has none of them, and forcing all three to be entered
     before a minimum state of charge could be changed would be a worse form than
     one that lets a user fill them in when they have the figures to hand.
+
+    ``suggestions`` holds discovered values for keys that were never stored; they
+    only prefill the form and are written when the user submits.
     """
+    suggestions = suggestions or {}
     if current is None:
         return vol.Schema(
             {
@@ -1422,7 +1539,10 @@ def _battery_planning_schema(
             vol.Optional(
                 CONF_BATTERY_CAPACITY_KWH,
                 description={
-                    "suggested_value": current(CONF_BATTERY_CAPACITY_KWH, None)
+                    "suggested_value": current(
+                        CONF_BATTERY_CAPACITY_KWH,
+                        suggestions.get(CONF_BATTERY_CAPACITY_KWH),
+                    )
                 },
             ): _CAPACITY_SELECTOR,
             vol.Required(
@@ -1434,13 +1554,19 @@ def _battery_planning_schema(
             vol.Optional(
                 CONF_BATTERY_MAX_CHARGE_KW,
                 description={
-                    "suggested_value": current(CONF_BATTERY_MAX_CHARGE_KW, None)
+                    "suggested_value": current(
+                        CONF_BATTERY_MAX_CHARGE_KW,
+                        suggestions.get(CONF_BATTERY_MAX_CHARGE_KW),
+                    )
                 },
             ): _BATTERY_POWER_SELECTOR,
             vol.Optional(
                 CONF_BATTERY_MAX_DISCHARGE_KW,
                 description={
-                    "suggested_value": current(CONF_BATTERY_MAX_DISCHARGE_KW, None)
+                    "suggested_value": current(
+                        CONF_BATTERY_MAX_DISCHARGE_KW,
+                        suggestions.get(CONF_BATTERY_MAX_DISCHARGE_KW),
+                    )
                 },
             ): _BATTERY_POWER_SELECTOR,
         }
@@ -1813,6 +1939,16 @@ _BOILER_KEYS_IN_EV_SCHEMA: tuple[str, ...] = (
 #: Fields of the supplier and prices page; the rest of the economic schema stays
 #: on the economics page.
 _SUPPLIER_PAGE_KEYS: tuple[str, ...] = (
+    CONF_SUPPLIER_ID,
+    CONF_CONTRACT_ID,
+    CONF_OWN_PRICE_SOURCE_ENABLED,
+    CONF_OWN_PRICE_SOURCE_ORDER,
+    CONF_ENTSOE_TOKEN,
+    CONF_PRICE_RETENTION_DAYS,
+)
+#: Statutory values and fees of the advanced supplier page, in form order. Empty
+#: means automatic.
+_SUPPLIER_ADVANCED_KEYS: tuple[str, ...] = (
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
     CONF_EXPORT_FLOOR_EUR_KWH,
@@ -1820,13 +1956,7 @@ _SUPPLIER_PAGE_KEYS: tuple[str, ...] = (
     CONF_ENERGY_TAX_TABLE,
     CONF_TAX_REDUCTION_EUR_YEAR,
     CONF_TAX_REDUCTION_FROM,
-    CONF_SUPPLIER_ID,
-    CONF_CONTRACT_ID,
     CONF_REGISTRY_REMOTE_UPDATE,
-    CONF_OWN_PRICE_SOURCE_ENABLED,
-    CONF_OWN_PRICE_SOURCE_ORDER,
-    CONF_ENTSOE_TOKEN,
-    CONF_PRICE_RETENTION_DAYS,
 )
 
 
@@ -2093,7 +2223,10 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
             {
                 vol.Optional(_SUPPLIER_CHOICE): selector.SelectSelector(
                     selector.SelectSelectorConfig(
-                        options=[c.value for c in choices],
+                        options=[
+                            selector.SelectOptionDict(value=c.value, label=c.label)
+                            for c in choices
+                        ],
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
                 )
@@ -2387,6 +2520,7 @@ _GRID_SOURCE_KEYS: tuple[str, ...] = (
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
+    CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_FRANK_ENTRY_ID,
 )
@@ -2412,10 +2546,57 @@ OPTIONS_CATEGORIES: tuple[tuple[str, str | None, tuple[str, ...]], ...] = (
     ("ev", "ev", ("ev", "ev_vehicle")),
     ("heating", "heating", ("heating",)),
     ("outage", "outage", ("outage", "outage_priorities", "emergency")),
-    ("supplier", None, ("supplier", "economics")),
+    ("supplier", None, ("supplier", "supplier_advanced", "economics")),
     ("preferences", None, ("preferences",)),
     ("advanced", None, ("control", "energy", "advanced")),
 )
+
+
+_ALWAYS_SOURCE_PAGES = frozenset({"grid", "solar", "battery"})
+#: Stored keys that show a category is in use, for the ones the profile may miss.
+_STORED_EV_KEYS: tuple[str, ...] = (
+    CONF_EV_POWER_ENTITY,
+    CONF_EV_CHARGER_ENTITY,
+    CONF_EV_SOC_ENTITY,
+    CONF_EV_STATE_ENTITY,
+)
+_STORED_HEATING_KEYS: tuple[str, ...] = (
+    CONF_AIRCO_DEVICE,
+    CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
+    CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
+    CONF_BOILER_DEVICE,
+    CONF_BOILER_TEMPERATURE_ENTITY,
+)
+_STORED_OUTAGE_KEYS: tuple[str, ...] = (
+    CONF_EMERGENCY_BACKUP_MAX_KW,
+    CONF_EMERGENCY_CRITICAL_LOAD_KW,
+    CONF_EMERGENCY_POSTCODE,
+    CONF_EMERGENCY_CALENDAR_ENTITY,
+)
+
+
+def _stored_categories(entry: Any) -> set[str]:
+    """Return the categories whose sources are already stored in the entry."""
+
+    def is_set(key: str) -> bool:
+        value = entry.options.get(key, entry.data.get(key))
+        return value not in (None, "", [], (), False)
+
+    found: set[str] = set()
+    if any(is_set(k) for k in _GRID_SOURCE_KEYS):
+        found.add("grid")
+    if any(is_set(k) for k in _SOLAR_SOURCE_KEYS):
+        found.add("solar")
+    if any(is_set(k) for k in _BATTERY_SOURCE_KEYS):
+        found.add("battery")
+    for category, keys in (
+        ("ev", _STORED_EV_KEYS),
+        ("heating", _STORED_HEATING_KEYS),
+        ("outage", _STORED_OUTAGE_KEYS),
+    ):
+        if any(is_set(k) for k in keys):
+            found.add(category)
+    return found
 
 
 def options_menu_steps(profile_categories: Iterable[str]) -> list[str]:
@@ -2448,12 +2629,21 @@ class AlphaEmsOptionsFlow(OptionsFlow):
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Offer the categories that exist in the installation profile."""
+        """Offer the profile's and stored categories; the source pages always.
+
+        Grid, solar and battery select the sources, so a failed or narrow
+        discovery must never hide them.
+        """
+        try:
+            discovered = _categories_of(get_profile(self.hass), set())
+        except Exception:  # discovery must not block the menu
+            _LOGGER.debug("Discovery failed; offering the source pages anyway")
+            discovered = set()
+        categories = (
+            discovered | _stored_categories(self.config_entry) | _ALWAYS_SOURCE_PAGES
+        )
         return self.async_show_menu(
-            step_id="init",
-            menu_options=options_menu_steps(
-                _categories_of(get_profile(self.hass), set())
-            ),
+            step_id="init", menu_options=options_menu_steps(categories)
         )
 
     async def async_step_control(
@@ -3051,7 +3241,9 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             return entry.options.get(key, entry.data.get(key, default))
 
         schema = _page_schema(
-            _economics_schema(current), _SUPPLIER_PAGE_KEYS, exclude=True
+            _economics_schema(current),
+            (*_SUPPLIER_PAGE_KEYS, *_SUPPLIER_ADVANCED_KEYS),
+            exclude=True,
         )
         if user_input is not None:
             data = {**entry.options, **user_input}
@@ -3078,7 +3270,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         schema = _page_schema(_economics_schema(current, registry), _SUPPLIER_PAGE_KEYS)
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = _validate_tariff(user_input) or _validate_supplier(
+            errors = _validate_price_source_order(user_input) or _validate_supplier(
                 registry, user_input, today
             )
             if not errors:
@@ -3089,11 +3281,6 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         data.pop(key, None)
                 if CONF_SUPPLIER_ID not in data:
                     data.pop(CONF_USER_TERMS, None)
-                if CONF_ENERGY_TAX_EUR_KWH not in user_input:
-                    # Cleared field: statutory rate, no stored override.
-                    data.pop(CONF_ENERGY_TAX_EUR_KWH, None)
-                if CONF_EXPORT_FLOOR_EUR_KWH not in user_input:
-                    data[CONF_EXPORT_FLOOR_EUR_KWH] = DEFAULT_EXPORT_FLOOR_EUR_KWH
                 if CONF_ENTSOE_TOKEN not in user_input:
                     # Cleared field: no token.
                     data.pop(CONF_ENTSOE_TOKEN, None)
@@ -3105,12 +3292,6 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 data[CONF_PRICE_RETENTION_DAYS] = int(
                     user_input[CONF_PRICE_RETENTION_DAYS]
                 )
-                # Not a form field: keep a stored override, never wipe it.
-                data[CONF_TARIFF_RULES_FROM] = str(
-                    data.get(CONF_TARIFF_RULES_FROM) or ""
-                ).strip()
-                for key in (CONF_TAX_REDUCTION_EUR_YEAR, CONF_TAX_REDUCTION_FROM):
-                    data[key] = str(data.get(key) or "").strip()
                 if CONF_SUPPLIER_ID in data:
                     self._pending_options = data
                     return await self.async_step_supplier_terms()
@@ -3118,6 +3299,46 @@ class AlphaEmsOptionsFlow(OptionsFlow):
 
         return self.async_show_form(
             step_id="supplier",
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
+            errors=errors,
+        )
+
+    async def async_step_supplier_advanced(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the statutory values and fees; empty means automatic."""
+        entry = self.config_entry
+
+        def current(key: str, default: Any = None) -> Any:
+            return entry.options.get(key, entry.data.get(key, default))
+
+        today = dt_util.now().date()
+        schema = _page_schema(_economics_schema(current), _SUPPLIER_ADVANCED_KEYS)
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            errors = _validate_statutory(user_input)
+            if not errors:
+                data = {**entry.options, **user_input}
+                for key in (
+                    CONF_ENERGY_TAX_EUR_KWH,
+                    CONF_EXPORT_TAX_REFUND_EUR_KWH,
+                    CONF_FEED_IN_FEE_EUR_KWH,
+                ):
+                    if key not in user_input:
+                        # Cleared field: automatic value, no stored override.
+                        data.pop(key, None)
+                if CONF_EXPORT_FLOOR_EUR_KWH not in user_input:
+                    data[CONF_EXPORT_FLOOR_EUR_KWH] = DEFAULT_EXPORT_FLOOR_EUR_KWH
+                # Not a form field: keep a stored override, never wipe it.
+                data[CONF_TARIFF_RULES_FROM] = str(
+                    data.get(CONF_TARIFF_RULES_FROM) or ""
+                ).strip()
+                for key in (CONF_TAX_REDUCTION_EUR_YEAR, CONF_TAX_REDUCTION_FROM):
+                    data[key] = str(data.get(key) or "").strip()
+                return self.async_create_entry(title="", data=data)
+
+        return self.async_show_form(
+            step_id="supplier_advanced",
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
             errors=errors,
             description_placeholders=_tariff_rules_placeholders(
@@ -3195,12 +3416,9 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         return self.async_show_form(
             step_id="supplier_terms",
             data_schema=_supplier_terms_schema(profile, terms),
-            description_placeholders={
-                "supplier": f"{profile.supplier_id} / {profile.contract_id}",
-                "components": _describe_components(profile, terms),
-                "open": ", ".join(_open_kinds(profile, terms)) or "-",
-                "source": profile.source.url,
-            },
+            description_placeholders=_supplier_terms_placeholders(
+                profile, terms, self.hass.config.language
+            ),
         )
 
     async def async_step_battery(
@@ -3219,15 +3437,101 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             _BATTERY_SOURCE_KEYS,
             user_input,
             extra_schema=_battery_planning_schema,
+            suggestions=await self._battery_suggestions(),
             extra_validate=_validate_battery,
             extra_cleared=BATTERY_HARDWARE_KEYS,
+            sign_hint=await self._sign_hint(CONF_BATTERY_POWER_SIGN, user_input),
         )
+
+    async def _sign_hint(self, key: str, user_input: dict[str, Any] | None) -> str:
+        """Return the translated sign suggestion for ``key``; "" when there is none.
+
+        Text only: nothing is written and the form default stays as it is. Every
+        failure (no recorder, no history, a recorder error, a timeout) is "no
+        suggestion", so the page renders unchanged.
+        """
+        if user_input is not None:
+            return ""
+        entry = self.config_entry
+        try:
+            from .ems.discovery.classify import run_classifiers
+            from .ems.discovery.reader import async_read_snapshot
+            from .option_suggestions import (
+                async_read_history,
+                sign_history_entities,
+                suggest_signs,
+            )
+
+            options, data = entry.options, entry.data
+            history = await async_read_history(
+                self.hass, sign_history_entities(options, data)
+            )
+            if not history:
+                return ""
+            profile = run_classifiers(await async_read_snapshot(self.hass))
+            picked = [
+                s
+                for s in suggest_signs(profile, options, data, history)
+                if s.key == key
+            ]
+            if not picked:
+                return ""
+            texts: dict[str, str] = {}
+            for language in ("en", self.hass.config.language):
+                loaded = await async_get_translations(
+                    self.hass, language, "exceptions", [DOMAIN]
+                )
+                head = f"component.{DOMAIN}.exceptions."
+                for name, value in loaded.items():
+                    if name.startswith(head + "sign_") and name.endswith(".message"):
+                        texts[name[len(head) : -len(".message")]] = value
+            suggestion = picked[0]
+            base = key.removesuffix("_power_sign")
+            basis = texts[f"sign_basis_{suggestion.basis}"]
+            return texts[f"sign_hint_{base}_{suggestion.value}"].format(basis=basis)
+        except Exception:  # a suggestion must never break the form
+            _LOGGER.debug("Sign suggestion failed; offering none", exc_info=True)
+            return ""
+
+    async def _battery_suggestions(self) -> dict[str, Any]:
+        """Return discovered battery figures for keys never stored; {} on failure."""
+        entry = self.config_entry
+        try:
+            from .ems.discovery.classify import run_classifiers
+            from .ems.discovery.reader import async_read_snapshot
+            from .option_suggestions import suggest_battery_options
+
+            profile = run_classifiers(await async_read_snapshot(self.hass))
+            return suggest_battery_options(profile, entry.options, entry.data)
+        except Exception:  # discovery must never break the form
+            _LOGGER.warning("Battery discovery failed; offering no suggestions")
+            return {}
+
+    async def _grid_energy_suggestions(self) -> dict[str, Any]:
+        """Return discovered export meter and daily total for keys never stored."""
+        entry = self.config_entry
+        try:
+            from .ems.discovery.classify import run_classifiers
+            from .ems.discovery.reader import async_read_snapshot
+            from .option_suggestions import suggest_grid_energy_options
+
+            profile = run_classifiers(await async_read_snapshot(self.hass))
+            return suggest_grid_energy_options(profile, entry.options, entry.data)
+        except Exception:  # discovery must never break the form
+            _LOGGER.warning("Grid discovery failed; offering no suggestions")
+            return {}
 
     async def async_step_grid(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Show and validate the grid and meter selections."""
-        return await self._sources_page("grid", _GRID_SOURCE_KEYS, user_input)
+        return await self._sources_page(
+            "grid",
+            _GRID_SOURCE_KEYS,
+            user_input,
+            suggestions=await self._grid_energy_suggestions(),
+            sign_hint=await self._sign_hint(CONF_GRID_POWER_SIGN, user_input),
+        )
 
     async def async_step_solar(
         self, user_input: dict[str, Any] | None = None
@@ -3241,13 +3545,16 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         keys: tuple[str, ...],
         user_input: dict[str, Any] | None,
         *,
-        extra_schema: Callable[[Callable[[str, Any], Any]], vol.Schema] | None = None,
+        extra_schema: Callable[..., vol.Schema] | None = None,
+        suggestions: Mapping[str, Any] | None = None,
         extra_validate: Callable[[dict[str, Any]], dict[str, str]] | None = None,
         extra_cleared: tuple[str, ...] = (),
+        sign_hint: str = "",
     ) -> ConfigFlowResult:
         """Show one category page made of the source selections in ``keys``."""
         entry = self.config_entry
         errors: dict[str, str] = {}
+        hints = suggestions or {}
 
         def current(key: str, default: Any = None) -> Any:
             return entry.options.get(key, entry.data.get(key, default))
@@ -3270,6 +3577,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 # state is recorded as an explicit None that shadows it.
                 for optional in (
                     CONF_DAILY_HOUSE_LOAD_ENTITY,
+                    CONF_GRID_IMPORT_ENERGY_ENTITY,
                     CONF_GRID_EXPORT_ENERGY_ENTITY,
                     CONF_PV_POWER_ENTITY,
                     CONF_SOLCAST_ENTRY_ID,
@@ -3325,6 +3633,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     CONF_DAILY_HOUSE_LOAD_ENTITY,
                     description={
                         "suggested_value": current(CONF_DAILY_HOUSE_LOAD_ENTITY)
+                        or hints.get(CONF_DAILY_HOUSE_LOAD_ENTITY)
                     },
                 ): _ENERGY_SELECTOR,
                 vol.Optional(
@@ -3361,9 +3670,16 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     default=current(CONF_GRID_POWER_SIGN, DEFAULT_GRID_POWER_SIGN),
                 ): _sign_selector(GRID_SIGN_OPTIONS, "grid_power_sign"),
                 vol.Optional(
+                    CONF_GRID_IMPORT_ENERGY_ENTITY,
+                    description={
+                        "suggested_value": current(CONF_GRID_IMPORT_ENERGY_ENTITY)
+                    },
+                ): _ENERGY_SELECTOR,
+                vol.Optional(
                     CONF_GRID_EXPORT_ENERGY_ENTITY,
                     description={
                         "suggested_value": current(CONF_GRID_EXPORT_ENERGY_ENTITY)
+                        or hints.get(CONF_GRID_EXPORT_ENERGY_ENTITY)
                     },
                 ): _ENERGY_SELECTOR,
                 **frank_field,
@@ -3403,7 +3719,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             }
         )
         if extra_schema is not None:
-            schema = schema.extend(extra_schema(current).schema)
+            schema = schema.extend(extra_schema(current, suggestions).schema)
 
         # Which rooftop sites belong to this installation. Offered only when the
         # boundary is usable and sites could actually be read, so the form never
@@ -3459,6 +3775,9 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
             errors=errors,
+            description_placeholders=(
+                {"sign_hint": sign_hint} if step_id in ("grid", "battery") else None
+            ),
         )
 
     def _validate(
