@@ -211,9 +211,9 @@ def test_extension_prices_go_through_the_service(monkeypatch):
     calls = []
     real = AllInPriceService.prices
 
-    def spy(market, starts, options, tz):
+    def spy(market, starts, options, tz, *rules):
         calls.append(len(market))
-        return real(market, starts, options, tz)
+        return real(market, starts, options, tz, *rules)
 
     monkeypatch.setattr(ems_runner.AllInPriceService, "prices", staticmethod(spy))
     import tests.test_ems_price_fill as fill

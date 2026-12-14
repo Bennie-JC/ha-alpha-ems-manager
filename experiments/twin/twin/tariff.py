@@ -33,6 +33,15 @@ class TariffParams:
     export = (spot + export_markup [if export_apply_markup])
         * (1 + vat [if export_apply_vat])
 
+    Export basis (matches ``ems.tariffs.calculator._tariff_for``): feed-in carries no
+    VAT, so the export markup is added to the spot price as a flat EUR/kWh amount
+    (``incl_vat`` false on the ``feed_in_markup`` component) and is never multiplied
+    by ``1 + vat``. The import markup is the opposite case: the product stores it
+    as 0.01815 incl. VAT and divides by ``1 + vat`` (= 0.015 excl.). The export
+    markup 0.0182 is Frank's published figure; its own VAT basis is unconfirmed in the
+    registry, and it is NOT 0.015 x 1.21. ``tests/test_tariff_parity.py`` pins the
+    twin prices to the product functions.
+
     With ``net_metering`` (2026 scenario) exported kWh are, per calendar year, valued
     at the import price instead of the export price, up to the imported volume.
     """
