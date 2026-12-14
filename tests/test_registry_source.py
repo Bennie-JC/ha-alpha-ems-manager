@@ -106,6 +106,8 @@ def test_url_constants_pass_the_allow_list():
 
 
 def test_shipped_index_matches_the_bundled_file():
+    # Guard: any registry.json change must regenerate registry_index.json
+    # (sha256 of the file bytes and data_version) in the same commit.
     raw = (DATA_DIR / "registry.json").read_bytes()
     index = json.loads((DATA_DIR / "registry_index.json").read_text())
     assert index["sha256"] == hashlib.sha256(raw).hexdigest()
