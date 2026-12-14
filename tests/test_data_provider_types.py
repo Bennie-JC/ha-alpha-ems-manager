@@ -56,7 +56,9 @@ def test_reason_codes():
         "no_investment_configured",
         "no_realised_benefit",
     }
-    assert set(reasons.REASON_CODES) == expected
+    assert expected <= set(reasons.REASON_CODES)
+    # The catalogue also holds every code of sensor_provider.
+    assert {"no_soc_source", "no_plan_yet", "no_pv"} <= set(reasons.REASON_CODES)
 
 
 def test_no_homeassistant_import():
