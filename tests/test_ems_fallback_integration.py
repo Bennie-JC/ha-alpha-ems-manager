@@ -116,14 +116,14 @@ def test_one_issue_over_five_cycles_deleted_after_three_lp_cycles(issues):
     for _ in range(12):
         _run(coord)
         sources.append(coord.ems_live.source)
-        if sources[-1] == "lp" and delete.call_count >= 2:
+        if sources[-1] == "lp" and delete.call_count >= 1:
             break
     assert sources[-1] == "lp"
-    # One state shows one notice: the recovery reason replaced the failure
-    # notice, and the LP streak then cleared the recovery notice.
+    # The short recovery raises no notice of its own; the LP streak clears the
+    # failure notice.
     cleared = [c.args[2] for c in delete.call_args_list]
-    assert cleared == ["ems_fallback_no_solver", "ems_fallback_lp_recovering"]
-    assert create.call_count == 2
+    assert cleared == ["ems_fallback_no_solver"]
+    assert create.call_count == 1
 
 
 @pytest.mark.parametrize("mode", [CONTROL_MODE_OFF, CONTROL_MODE_SHADOW])
@@ -837,3 +837,40 @@ def test_three_lp_cycles_still_clear_the_raised_notice_after_a_swap():
     assert notices.update(False, None, True) == ((), ())
     assert notices.update(False, None, True) == ((), ("inputs_missing",))
     assert notices.raised == set()
+
+
+def test_lp_recovering_is_raised_only_when_the_recovery_stalls():
+    notices = ems_runner.FallbackNotices()
+    for _ in range(ems_runner.RECOVERY_STALL_CYCLES - 1):
+        assert notices.update(True, "lp_recovering", False) == ((), ())
+    assert notices.update(True, "lp_recovering", False) == (
+        ("lp_recovering",),
+        (),
+    )
+    assert notices.update(True, "lp_recovering", False) == ((), ())
+
+
+def test_a_normal_recovery_never_raises_and_a_other_reason_resets_the_count():
+    notices = ems_runner.FallbackNotices()
+    for _ in range(3):
+        assert notices.update(True, "lp_recovering", False) == ((), ())
+    assert notices.update(False, None, True) == ((), ())
+    for _ in range(9):
+        assert notices.update(True, "lp_recovering", False) == ((), ())
+    assert notices.update(True, "solver_failed", False)[0] == ("solver_failed",)
+    notices = ems_runner.FallbackNotices()
+    for _ in range(9):
+        notices.update(True, "lp_recovering", False)
+    assert notices.update(True, "no_plan", False)[0] == ("no_plan",)
+    for _ in range(9):
+        assert notices.update(True, "lp_recovering", False)[0] == ()
+
+
+def test_a_raised_recovering_notice_clears_after_lp_steering():
+    notices = ems_runner.FallbackNotices()
+    for _ in range(ems_runner.RECOVERY_STALL_CYCLES):
+        notices.update(True, "lp_recovering", False)
+    deleted = ()
+    for _ in range(ems_runner.NOTICE_CLEAR_CYCLES):
+        deleted = notices.update(False, None, True)[1]
+    assert deleted == ("lp_recovering",)
