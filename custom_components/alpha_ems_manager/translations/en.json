@@ -1135,12 +1135,25 @@
           "modelled_prices_only": "Only modelled prices",
           "plan_missing": "No plan available",
           "recovering": "Recovering the plan",
+          "recovery_timed_out": "Recovery timed out",
+          "gate_pending": "Waiting for the start checks",
           "selector_error": "Strategy selector error",
           "steering_own": "Own steering",
           "no_solver": "No solver available",
           "runner_error": "Runner error",
           "blocked_unconfirmed_tariffs": "Not trading: tariffs not confirmed",
           "unknown_fallback": "Unknown fallback"
+        },
+        "state_attributes": {
+          "ok_solves": {
+            "name": "Successful solves"
+          },
+          "reloads": {
+            "name": "Reloads"
+          },
+          "last_failure": {
+            "name": "Last failure"
+          }
         }
       },
       "battery_efficiency": {

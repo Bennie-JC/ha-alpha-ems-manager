@@ -1135,12 +1135,25 @@
           "modelled_prices_only": "Alleen gemodelleerde prijzen",
           "plan_missing": "Geen plan beschikbaar",
           "recovering": "Plan herstellen",
+          "recovery_timed_out": "Herstel verlopen",
+          "gate_pending": "Wacht op de startcontroles",
           "selector_error": "Fout in strategiekeuze",
           "steering_own": "Eigen sturing",
           "no_solver": "Geen solver beschikbaar",
           "runner_error": "Fout in runner",
           "blocked_unconfirmed_tariffs": "Geen handel: tarieven niet bevestigd",
           "unknown_fallback": "Onbekende terugval"
+        },
+        "state_attributes": {
+          "ok_solves": {
+            "name": "Geslaagde berekeningen"
+          },
+          "reloads": {
+            "name": "Herladingen"
+          },
+          "last_failure": {
+            "name": "Laatste fout"
+          }
         }
       },
       "battery_efficiency": {
