@@ -2384,6 +2384,7 @@ _ECONOMIC_VALUE_FLAT = (
     "actionable_intervals",
     "tomorrow_prices_known",
     "lp_sealed_days",
+    "sealed_days",
     "sealed_through",
     "unavailable_reason",
 )

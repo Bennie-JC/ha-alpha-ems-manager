@@ -624,6 +624,35 @@ def test_ledger_sensors_without_day_data_say_no_day_data(key, kwargs):
     assert reason["code"] == "no_day_data"
 
 
+@pytest.mark.parametrize("key", ["ng_net_return_today", "ng_net_return_month"])
+@pytest.mark.parametrize(
+    ("started", "sealed", "code"),
+    [
+        (True, False, "first_day_in_progress"),
+        (False, False, "no_day_data"),
+        (True, True, "no_day_data"),
+    ],
+)
+def test_net_return_reason_follows_the_accumulator_day_state(
+    key, started, sealed, code
+):
+    coord = ledger_coordinator(net_today=None, net_month=None)
+    coord.ems_shadow = SimpleNamespace(
+        net_return=SimpleNamespace(
+            no_soc_source=False, first_day_in_progress=started and not sealed
+        )
+    )
+    assert unavailable_reason(coord, key)["code"] == code
+
+
+def test_no_soc_source_wins_over_first_day_in_progress():
+    coord = ledger_coordinator(net_today=None)
+    coord.ems_shadow = SimpleNamespace(
+        net_return=SimpleNamespace(no_soc_source=True, first_day_in_progress=True)
+    )
+    assert unavailable_reason(coord, "ng_net_return_today")["code"] == "no_soc_source"
+
+
 def test_cycles_without_capacity_say_no_usable_capacity():
     reason = unavailable_reason(
         ledger_coordinator(capacity=None), "ng_equivalent_cycles_today"
