@@ -34,6 +34,10 @@ GATE_TESTS: tuple[str, ...] = (
     "tests/test_beta65_release_gate.py",
     "tests/test_upgrade_fixtures.py",
     "tests/test_migration_2_9.py",
+    "tests/test_learned_data_guard.py",
+    "tests/test_learned_data_upgrade.py",
+    "tests/test_learned_data_in_use.py",
+    "tests/test_learned_data_release_gate.py",
 )
 
 BUILDERS = [uf.beta63_entry, uf.beta64_entry]
