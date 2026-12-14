@@ -475,9 +475,12 @@ def _pv_only_coordinator(sent, *, stop_lands=True):
 
     from custom_components.alpha_ems_manager.const import (
         EXECUTION_INTENT_PV_ONLY_CHARGE,
+        OWNERSHIP_OWNED,
     )
 
     coord = object.__new__(coord_mod.AlphaEmsCoordinator)
+    # Ownership is not under test here: the stop sequence is.
+    coord._ownership_now = lambda snapshot, now: OWNERSHIP_OWNED
     # The record as an older release wrote it: the intent, and no action.
     coord.store = SimpleNamespace(
         execution_record={"intent": EXECUTION_INTENT_PV_ONLY_CHARGE, "action": None}
@@ -715,3 +718,58 @@ def test_sweep_runs_after_the_registry_prime_and_before_the_first_refresh():
     prime = src.index("await async_prime_registry(hass)")
     sweep = src.index("sweep_fallback_issues(hass)")
     assert prime < sweep < src.index("async_config_entry_first_refresh")
+
+
+def _published(reason: str) -> str | None:
+    live = SimpleNamespace(chosen="alphaess_own", reason=reason)
+    return ems_runner.strategy_fields(live)[1]
+
+
+def test_every_own_mode_reason_is_published_not_unknown_fallback():
+    """Pin all ``_own_mode`` call sites and every reason they can pass."""
+    import inspect
+
+    from custom_components.alpha_ems_manager.const import NG_FALLBACK_REASON_OPTIONS
+    from custom_components.alpha_ems_manager.ems.execution.translate import (
+        SIMULTANEOUS_BATTERY,
+    )
+    from custom_components.alpha_ems_manager.ems.planner.fallback import (
+        FallbackReason,
+    )
+
+    tree = ast.parse(inspect.getsource(ems_runner))
+    args = sorted(
+        ast.unparse(n.args[0])
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+        and isinstance(n.func, ast.Attribute)
+        and n.func.attr == "_own_mode"
+    )
+    # A new call site fails here until its reason is added below and mapped.
+    assert args == sorted(
+        [
+            "str(choice.reason)",
+            "str(FallbackReason.LP_MISSING)",
+            "stale",
+            "simultaneous",
+            "BLOCKED_UNCONFIRMED_TARIFFS",
+            "'modelled_prices_only'",
+            "'selector_error'",
+        ]
+    )
+    # ``lp_ok`` is a steering state: the selector never passes it to _own_mode.
+    selector = {str(r) for r in FallbackReason} - {str(FallbackReason.LP_OK)}
+    reasons = selector | {
+        str(FallbackReason.LP_MISSING),
+        "stale_prices",
+        "stale_pv_forecast",
+        SIMULTANEOUS_BATTERY,
+        ems_runner.BLOCKED_UNCONFIRMED_TARIFFS,
+        "modelled_prices_only",
+        "selector_error",
+    }
+    for reason in sorted(reasons):
+        published = _published(reason)
+        assert published in NG_FALLBACK_REASON_OPTIONS, reason
+        assert published != "unknown_fallback", reason
+    assert _published("blocked_unconfirmed_tariffs") == "blocked_unconfirmed_tariffs"

@@ -225,9 +225,11 @@ def _warn_tariff_fields(cfg: Any, now: datetime, tz: tzinfo) -> None:
     today = now.astimezone(tz).date()
     if _tariff_fields_warned_on == today:
         return
+    from .ems_runtime.registry_notice import effective_rules
+
     open_fields = [
         f"{f.name} ({f.status})"
-        for f in config_rule_statuses(cfg, today)
+        for f in config_rule_statuses(cfg, today, effective_rules())
         if f.status in ("missing", "announced")
     ]
     if not open_fields:
@@ -763,7 +765,11 @@ def _extend_prices(
         starts = [first + _STEP * i for i in range(n, horizon_steps)]
         offset = (first - series.start) // _STEP
         market = [series.p50[offset + i] for i in range(n, horizon_steps)]
-        return AllInPriceService.prices(market, starts, opts, view.tz)
+        from .ems_runtime.registry_notice import effective_rules
+
+        return AllInPriceService.prices(
+            market, starts, opts, view.tz, effective_rules()
+        )
     except Exception as err:
         _LOGGER.warning(
             "EMS price extension failed, keeping supplier prices (%s: %s)",
@@ -791,7 +797,11 @@ def _tariff_prices(
     if opts is None:
         return imports, exports
     market = [by_start[at].market_price_eur_kwh for at in starts]
-    return priced_intervals(market, starts, opts, view.tz, imports, exports)
+    from .ems_runtime.registry_notice import effective_rules
+
+    return priced_intervals(
+        market, starts, opts, view.tz, imports, exports, effective_rules()
+    )
 
 
 def _netting_context(
@@ -1331,13 +1341,14 @@ def snapshot_from_refresh(
     )
     imports, exports = imports + add_imp, exports + add_exp
 
-    from .ems_runtime.registry_notice import resolve_supplier
+    from .ems_runtime.registry_notice import effective_rules, resolve_supplier
 
     plan_starts = [first + _STEP * i for i in range(len(imports))]
     assessment = assess_tariffs(
         _tariff_options(cfg, view.tz, plan_starts),
         resolve_supplier(cfg),
         local_date=now.astimezone(view.tz).date(),
+        rule_set=effective_rules(),
         import_prices=imports,
         export_prices=exports,
         starts=plan_starts,
@@ -1965,6 +1976,7 @@ _FALLBACK_REASON_MAP = {
     "no_solver": "no_solver",
     "selector_error": "selector_error",
     "runner_error": "runner_error",
+    "lp_simultaneous_battery": "solver_failed",
 }
 
 

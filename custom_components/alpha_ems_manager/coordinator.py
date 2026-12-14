@@ -551,6 +551,7 @@ from .ems_runtime.learned import (
 from .ems_runtime.load_models import teach_load_models
 from .ems_runtime.price_notice import PriceNotice, sync_price_issue
 from .ems_runtime.prices import update_price_history
+from .ems_runtime.registry_notice import effective_rules
 from .ems_runtime.roles import (
     build_role_accumulators,
     pair_role_quarter,
@@ -1981,7 +1982,7 @@ def _price_stored_days(
     starts = [start for start, _ in quarters]
     market = [price for _, price in quarters]
     rows = AllInPriceService.quarters(
-        market, starts, options, dt_util.get_default_time_zone()
+        market, starts, options, dt_util.get_default_time_zone(), effective_rules()
     )
     return [(r.start, r.market, r.import_price, r.export_price) for r in rows]
 
@@ -5169,7 +5170,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # profile) is never priced from
             # the plain options: the sensors stay unknown with the reason set.
             return []
-        key = (stored_days, options)
+        key = (stored_days, options, effective_rules())
         cached = getattr(self, "_priced_quarters_cache", None)
         if cached is not None and cached[0] == key:
             return cached[1]
@@ -9388,7 +9389,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _sync_tariff_rules_issue(self, today: date) -> None:
         """Track unconfirmed tariff rules; raise or clear the repair issue."""
         self.tariff_rules_missing = tariff_rules_missing(
-            getattr(self.config, "tariff_rules_from", ""), today
+            getattr(self.config, "tariff_rules_from", ""), today, effective_rules()
         )
         sync_tariff_rules_issue(self.hass, self.tariff_rules_missing)
 
@@ -13746,6 +13747,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 dt_util.get_default_time_zone(),
                 [i.import_price_eur_kwh for i in placed],
                 [i.export_price_eur_kwh for i in placed],
+                effective_rules(),
             )
             for interval, b, s in zip(placed, priced_buy, priced_sell, strict=True):
                 buy[interval.index] = b
@@ -14674,6 +14676,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 [i.start_utc for i in usable],
                 options,
                 tz,
+                effective_rules(),
             )
         except ValueError:
             return forecast
