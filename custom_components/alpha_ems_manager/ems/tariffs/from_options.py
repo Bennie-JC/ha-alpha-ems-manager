@@ -23,6 +23,13 @@ from .rules import (
     rules_for,
 )
 
+# Fallback for an option the caller left unset (no supplier profile applied).
+# These are the numeric values the pricing always used when they were omitted;
+# they are named here, not hidden in `TariffRules`. A caller with a profile
+# passes its own terms (`purchase_margin_eur_kwh`, `export_adjustment_eur_kwh`).
+_UNSET_PURCHASE_MARGIN_EUR_KWH = 0.015
+_UNSET_EXPORT_ADJUSTMENT_EUR_KWH = 0.0182
+
 
 def _year_in_table(day: date, rules: RuleSet) -> bool:
     return bool(rules.years) and rules.years[0].year <= day.year <= rules.years[-1].year
@@ -69,8 +76,9 @@ class TariffOptions:
     export_floor_eur_kwh: float | None = None
     feed_in_fee_eur_kwh: float = 0.0
     energy_tax_table: tuple[tuple[date, float], ...] = ()
-    #: Supplier profile terms, excl. VAT. ``None`` keeps the ``TariffRules``
-    #: default; set only when a confirmed supplier profile is applied. The
+    #: Supplier profile terms, excl. VAT. ``None`` uses the named fallback
+    #: constants in this module; set only when a confirmed supplier profile is
+    #: applied. The
     #: export adjustment holds the profile's feed-in compensation (markup plus
     #: bonus) only; its per-kWh fee is ``feed_in_fee_profile_eur_kwh`` and adds to
     #: the user's ``feed_in_fee_eur_kwh``. The fixed monthly fee is informational:
@@ -318,24 +326,36 @@ def _price_segments(
             unconfirmed.extend([True] * (j - i))
             i = j
             continue
-        extra: dict[str, float] = {}
-        if options.purchase_margin_eur_kwh is not None:
-            extra["purchase_margin"] = options.purchase_margin_eur_kwh
+        # Source: the profile term when set, else the named fallback.
+        margin = (
+            options.purchase_margin_eur_kwh
+            if options.purchase_margin_eur_kwh is not None
+            else _UNSET_PURCHASE_MARGIN_EUR_KWH
+        )
+        adjustment = (
+            options.export_adjustment_eur_kwh
+            if options.export_adjustment_eur_kwh is not None
+            else _UNSET_EXPORT_ADJUSTMENT_EUR_KWH
+        )
         if is_post:
-            if options.export_adjustment_eur_kwh is not None:
-                extra["export_adjustment"] = options.export_adjustment_eur_kwh
             rules = TariffRules(
                 energy_tax=tax,
+                purchase_margin=margin,
+                export_adjustment=adjustment,
                 netting=False,
                 export_tax_refund=options.export_tax_refund_eur_kwh,
                 export_floor=options.export_floor_eur_kwh,
                 feed_in_fee=options.feed_in_fee_eur_kwh
                 + (options.feed_in_fee_profile_eur_kwh or 0.0),
                 export_floor_fraction=options.export_floor_fraction_profile or 0.0,
-                **extra,
             )
         else:
-            rules = TariffRules(energy_tax=tax, netting=netting, **extra)
+            rules = TariffRules(
+                energy_tax=tax,
+                purchase_margin=margin,
+                export_adjustment=adjustment,
+                netting=netting,
+            )
         imp, exp = quarter_prices(market[i:j], rules)
         imports.extend(imp)
         exports.extend(exp)

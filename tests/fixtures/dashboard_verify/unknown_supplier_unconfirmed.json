@@ -1,0 +1,214 @@
+[
+ {
+  "attributes": {},
+  "entity_id": "binary_sensor.alpha_ems_problem",
+  "state": "off"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_grid_power",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_dynamic_battery_reserve",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_expected_net_export",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_export_price",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_expected_pv",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_battery_power",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_decision_reason",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_battery_throughput",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_expected_net_import",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_next_planned_action",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_outage_state",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_outage_status",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_forecast_reliability",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_start_advice",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_net_return_today",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_battery_return",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_solar_power",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_expected_house_load_tomorrow",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_net_return_this_month",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_expected_energy_cost",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_expected_ev_charging_tomorrow",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_outage_savings",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_planned_battery_power",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_ev_charge_plan",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_house_load_power",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_outage_autonomy",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_expected_base_load",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_equivalent_cycles_today",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_minimum_soc_forecast",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_outage_mode",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_battery_soc",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_usable_battery_energy",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_economic_action",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_expected_base_load_tomorrow_without_ev",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_expected_base_load_today_without_ev",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_expected_house_load_today",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_ev_decision_reason",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_system_status",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_expected_ev_charging_today",
+  "state": "1.5"
+ },
+ {
+  "attributes": {},
+  "entity_id": "sensor.alpha_ems_ev_expected_soc_at_departure",
+  "state": "1.5"
+ },
+ {
+  "attributes": {
+   "unavailable_reason": "supplier_unconfirmed"
+  },
+  "entity_id": "sensor.alpha_ems_import_price",
+  "state": "unknown"
+ }
+]

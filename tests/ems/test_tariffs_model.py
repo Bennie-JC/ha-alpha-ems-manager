@@ -12,7 +12,7 @@ from custom_components.alpha_ems_manager.ems.tariffs import (
     quarter_prices,
 )
 
-RULES = TariffRules(energy_tax=0.10)
+RULES = TariffRules(energy_tax=0.10, purchase_margin=0.015, export_adjustment=0.0182)
 
 
 def test_import_price() -> None:
@@ -118,3 +118,40 @@ def test_fraction_floor_then_absolute_floor_and_netting() -> None:
     netting = dataclasses.replace(rules, netting=True)
     imp, exp = quarter_prices([0.20], netting)
     assert exp == imp
+
+
+def test_margin_and_export_adjustment_are_required() -> None:
+    with pytest.raises(TypeError):
+        TariffRules(energy_tax=0.1)  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        TariffRules(  # type: ignore[call-arg]
+            energy_tax=0.1, purchase_margin=0.0
+        )
+
+
+def test_no_ems_module_defaults_to_the_frank_terms() -> None:
+    """No dataclass field or keyword default in ems/ carries the Frank values."""
+    import ast
+    import pathlib
+
+    import custom_components.alpha_ems_manager.ems as ems_pkg
+
+    bad: list[str] = []
+    for path in pathlib.Path(ems_pkg.__file__).parent.rglob("*.py"):
+        tree = ast.parse(path.read_text())
+        for node in ast.walk(tree):
+            defaults: list[ast.expr | None] = []
+            if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                if node.target.id in ("purchase_margin", "export_adjustment"):
+                    defaults.append(node.value)
+            elif isinstance(node, ast.arguments):
+                names = [
+                    a.arg for a in node.args[len(node.args) - len(node.defaults) :]
+                ]
+                for name, d in zip(names, node.defaults, strict=True):
+                    if name in ("purchase_margin", "export_adjustment"):
+                        defaults.append(d)
+            for d in defaults:
+                if isinstance(d, ast.Constant) and d.value in (0.015, 0.0182):
+                    bad.append(f"{path.name}:{d.lineno}")
+    assert not bad
