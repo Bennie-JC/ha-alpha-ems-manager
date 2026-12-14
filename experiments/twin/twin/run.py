@@ -187,6 +187,10 @@ def pessimistic_frame(frame, scale: float):
     return out
 
 
+#: Solver name used as the prefix of the MPC solve-time keys in ``timings.json``.
+_SOLVER = "highs"
+
+
 def _savings_cell(value):
     """The savings cell: ``None`` as is, a number with two decimals."""
     return value if value is None else format(value, ".2f")
@@ -466,8 +470,10 @@ def main(argv=None) -> int:
                     failures=d["failures"],
                     step_mean_ms=round(st.mean() * 1e3, 2),
                     step_p95_ms=round(np.percentile(st, 95) * 1e3, 2),
-                    highs_mean_ms=round(ht.mean() * 1e3, 2),
-                    highs_p95_ms=round(np.percentile(ht, 95) * 1e3, 2),
+                    **{
+                        f"{_SOLVER}_mean_ms": round(ht.mean() * 1e3, 2),
+                        f"{_SOLVER}_p95_ms": round(np.percentile(ht, 95) * 1e3, 2),
+                    },
                 )
                 res.summary["mpc_failed_solves"] = d["failures"]
             else:
