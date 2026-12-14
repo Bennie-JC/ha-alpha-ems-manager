@@ -89,6 +89,62 @@ def suggest_battery_options(
     return suggestions
 
 
+def _usable_entity(item: Any) -> str | None:
+    """Return the entity id of an accepted, not lowest-confidence item, else None."""
+    if item is None or not is_auto_accepted(item):
+        return None
+    if item.confidence.rank <= Confidence.UNCERTAIN.rank or not item.value:
+        return None
+    return str(item.value)
+
+
+def _first_entity(sections: Sequence[Any], attr: str) -> str | None:
+    for section in sections:
+        entity = _usable_entity(getattr(section, attr, None))
+        if entity is not None:
+            return entity
+    return None
+
+
+def detected_source_entities(
+    profile: InstallationProfile | None,
+) -> dict[str, str]:
+    """Return the discovered battery, PV, grid and house-load sensors by option key.
+
+    Items that need confirmation or have the lowest confidence are left out.
+    """
+    if profile is None:
+        return {}
+    grid = [profile.grid_meter] if profile.grid_meter is not None else []
+    load = [profile.house_load] if profile.house_load is not None else []
+    batteries = list(profile.batteries or ())
+    found = {
+        CONF_BATTERY_SOC_ENTITY: _first_entity(batteries, "soc_entity"),
+        CONF_BATTERY_POWER_ENTITY: _first_entity(batteries, "power_entity"),
+        CONF_PV_POWER_ENTITY: _first_entity(list(profile.pv or ()), "power_entity"),
+        CONF_GRID_POWER_ENTITY: _first_entity(grid, "power_entity"),
+        CONF_HOUSE_LOAD_ENTITY: _first_entity(load, "power_entity"),
+    }
+    return {key: entity for key, entity in found.items() if entity is not None}
+
+
+def suggest_source_options(
+    profile: InstallationProfile | None,
+    options: Mapping[str, Any],
+    data: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Return discovered source sensors for keys that were never stored.
+
+    A key present in ``options`` or ``data`` -- an explicit ``None`` included --
+    is never suggested.
+    """
+    return {
+        key: entity
+        for key, entity in detected_source_entities(profile).items()
+        if key not in options and key not in data
+    }
+
+
 def suggest_grid_energy_options(
     profile: InstallationProfile | None,
     options: Mapping[str, Any],

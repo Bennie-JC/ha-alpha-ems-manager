@@ -2265,9 +2265,21 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Show the detected profile and create the entry from it."""
         if user_input is not None:
+            state = self._wizard()
+            # Accepted detections for sensors the wizard did not ask about; a
+            # value the user entered or rejected is never replaced.
+            detected = {
+                key: entity
+                for key, entity in state.profile.sources
+                if key not in state.draft
+                and not (
+                    key == CONF_GRID_POWER_ENTITY
+                    and ("grid", "power_entity") in state.rejected
+                )
+            }
             return self.async_create_entry(
                 title=DEFAULT_INSTANCE_NAME,
-                data={CONF_NAME: DEFAULT_INSTANCE_NAME, **self._wizard().draft},
+                data={CONF_NAME: DEFAULT_INSTANCE_NAME, **detected, **state.draft},
             )
         profile = self._wizard().profile
         summary = ", ".join(profile.categories()) or "-"
@@ -3437,7 +3449,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             _BATTERY_SOURCE_KEYS,
             user_input,
             extra_schema=_battery_planning_schema,
-            suggestions=await self._battery_suggestions(),
+            suggestions={
+                **await self._source_suggestions(),
+                **await self._battery_suggestions(),
+            },
             extra_validate=_validate_battery,
             extra_cleared=BATTERY_HARDWARE_KEYS,
             sign_hint=await self._sign_hint(CONF_BATTERY_POWER_SIGN, user_input),
@@ -3507,6 +3522,20 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             _LOGGER.warning("Battery discovery failed; offering no suggestions")
             return {}
 
+    async def _source_suggestions(self) -> dict[str, Any]:
+        """Return discovered source sensors for keys never stored; {} on failure."""
+        entry = self.config_entry
+        try:
+            from .ems.discovery.classify import run_classifiers
+            from .ems.discovery.reader import async_read_snapshot
+            from .option_suggestions import suggest_source_options
+
+            profile = run_classifiers(await async_read_snapshot(self.hass))
+            return suggest_source_options(profile, entry.options, entry.data)
+        except Exception:  # discovery must never break the form
+            _LOGGER.warning("Source discovery failed; offering no suggestions")
+            return {}
+
     async def _grid_energy_suggestions(self) -> dict[str, Any]:
         """Return discovered export meter and daily total for keys never stored."""
         entry = self.config_entry
@@ -3529,7 +3558,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             "grid",
             _GRID_SOURCE_KEYS,
             user_input,
-            suggestions=await self._grid_energy_suggestions(),
+            suggestions={
+                **await self._source_suggestions(),
+                **await self._grid_energy_suggestions(),
+            },
             sign_hint=await self._sign_hint(CONF_GRID_POWER_SIGN, user_input),
         )
 
@@ -3537,7 +3569,12 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Show and validate the solar selections and the PV forecast."""
-        return await self._sources_page("solar", _SOLAR_SOURCE_KEYS, user_input)
+        return await self._sources_page(
+            "solar",
+            _SOLAR_SOURCE_KEYS,
+            user_input,
+            suggestions=await self._source_suggestions(),
+        )
 
     async def _sources_page(
         self,
@@ -3628,6 +3665,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 vol.Required(
                     CONF_HOUSE_LOAD_ENTITY,
                     default=current(CONF_HOUSE_LOAD_ENTITY),
+                    description={
+                        "suggested_value": current(CONF_HOUSE_LOAD_ENTITY)
+                        or hints.get(CONF_HOUSE_LOAD_ENTITY)
+                    },
                 ): _POWER_SELECTOR,
                 vol.Optional(
                     CONF_DAILY_HOUSE_LOAD_ENTITY,
@@ -3643,10 +3684,18 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 vol.Required(
                     CONF_BATTERY_SOC_ENTITY,
                     default=current(CONF_BATTERY_SOC_ENTITY),
+                    description={
+                        "suggested_value": current(CONF_BATTERY_SOC_ENTITY)
+                        or hints.get(CONF_BATTERY_SOC_ENTITY)
+                    },
                 ): _BATTERY_SELECTOR,
                 vol.Required(
                     CONF_BATTERY_POWER_ENTITY,
                     default=current(CONF_BATTERY_POWER_ENTITY),
+                    description={
+                        "suggested_value": current(CONF_BATTERY_POWER_ENTITY)
+                        or hints.get(CONF_BATTERY_POWER_ENTITY)
+                    },
                 ): _POWER_SELECTOR,
                 vol.Required(
                     CONF_BATTERY_POWER_SIGN,
@@ -3659,11 +3708,18 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 ): selector.BooleanSelector(),
                 vol.Optional(
                     CONF_PV_POWER_ENTITY,
-                    description={"suggested_value": current(CONF_PV_POWER_ENTITY)},
+                    description={
+                        "suggested_value": current(CONF_PV_POWER_ENTITY)
+                        or hints.get(CONF_PV_POWER_ENTITY)
+                    },
                 ): _POWER_SELECTOR,
                 vol.Required(
                     CONF_GRID_POWER_ENTITY,
                     default=current(CONF_GRID_POWER_ENTITY),
+                    description={
+                        "suggested_value": current(CONF_GRID_POWER_ENTITY)
+                        or hints.get(CONF_GRID_POWER_ENTITY)
+                    },
                 ): _POWER_SELECTOR,
                 vol.Required(
                     CONF_GRID_POWER_SIGN,
