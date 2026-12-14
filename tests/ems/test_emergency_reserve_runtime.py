@@ -837,3 +837,36 @@ async def test_retired_backup_options_are_ignored_by_the_reserve(
     if source.report is not None:
         assert max(floors) > 0.3  # backup-sized, not capped at 1 kW
     assert out.problem.battery.min_soc_frac == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize("state", ["off", "on_not_raised", "on_raised"])
+@pytest.mark.parametrize("critical", [2.0, None])
+async def test_outage_layer_releases_the_reserve_to_the_physical_floor(
+    monkeypatch, state, critical
+):
+    sources = (_Source(_planned()),) if state == "on_raised" else ()
+    _use(monkeypatch, *sources)
+    options = {} if state == "off" else dict(ON)
+    if state == "on_not_raised":
+        options[CONF_EMERGENCY_TARGET_NORMAL] = 0.0
+    if critical is not None:
+        options["emergency_critical_load_kw"] = critical
+    inputs = _inputs(min_soc=10.0, soc_kwh=5.0)
+    coord = _coord(options)
+    out = await rt.EmergencyReserveRuntime().async_prepare(coord, options, NOW, inputs)
+    decision = coord.emergency_reserve
+    if state == "off":
+        assert decision is None
+        return
+    floors = out.problem.emergency_floor_frac
+    raised = floors is not None and max(floors) > 0.1 + 1e-9
+    assert raised is (state == "on_raised")
+    if critical is None:
+        assert decision.outage_available_kwh is None
+        assert decision.outage_hours is None
+        return
+    eta = out.problem.battery.bands[0].eta_discharge
+    # Only the physical floor (10 %) counts, never the raised economic floor.
+    expected = (0.5 - 0.1) * 10.0 * eta
+    assert decision.outage_available_kwh == pytest.approx(expected, abs=1e-3)
+    assert decision.outage_hours == pytest.approx(expected / critical, abs=0.06)
