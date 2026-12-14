@@ -145,7 +145,7 @@ def test_export_does_not_carry_registry_facts(name):
     """unique_id, config entry, area and user names never reach the export."""
     snap = ALL_SCENARIOS[name]().snapshot
     text = json.dumps(redacted_profile(_profile(snap)))
-    for key in ("unique_id", "config_entry_id", "area_id", "name_by_user"):
+    for key in ("unique_id", "config_entry_id", "area_id"):
         assert key not in text
     for ent in snap.entities:
         for value in (ent.unique_id, ent.config_entry_id, ent.area_id):

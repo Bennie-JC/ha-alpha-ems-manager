@@ -13,6 +13,12 @@ class ConfigEntrySnap:
 
 
 @dataclass(frozen=True)
+class AreaSnap:
+    area_id: str
+    name: str = ""
+
+
+@dataclass(frozen=True)
 class DeviceSnap:
     device_id: str
     name: str = ""
@@ -49,8 +55,7 @@ class EntitySnap:
     unique_id: str | None = None
     config_entry_id: str | None = None
     has_entity_name: bool | None = None
-    # The name the user gave the entity (registry `name`).
-    name_by_user: str | None = None
+    name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -67,3 +72,4 @@ class RegistrySnapshot:
     devices: tuple[DeviceSnap, ...] = ()
     entities: tuple[EntitySnap, ...] = ()
     states: tuple[StateSnap, ...] = ()
+    areas: tuple[AreaSnap, ...] = ()

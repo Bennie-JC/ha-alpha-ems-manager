@@ -16,11 +16,13 @@ import json
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from ...const import DOMAIN
 from .snapshot import (
+    AreaSnap,
     ConfigEntrySnap,
     DeviceSnap,
     EntitySnap,
@@ -64,6 +66,18 @@ def _config_entries(hass: HomeAssistant) -> tuple[ConfigEntrySnap, ...]:
         )
         for entry in hass.config_entries.async_entries()
     )
+
+
+def _areas(hass: HomeAssistant) -> tuple[AreaSnap, ...]:
+    registry = ar.async_get(hass)
+    out = [
+        AreaSnap(
+            area_id=str(area.id),
+            name=str(getattr(area, "name", "") or ""),
+        )
+        for area in registry.areas.values()
+    ]
+    return tuple(sorted(out, key=lambda a: a.area_id))
 
 
 def _devices(hass: HomeAssistant) -> tuple[DeviceSnap, ...]:
@@ -122,7 +136,7 @@ def _entities(hass: HomeAssistant) -> tuple[EntitySnap, ...]:
                 unique_id=_opt_str(getattr(ent, "unique_id", None)),
                 config_entry_id=_opt_str(getattr(ent, "config_entry_id", None)),
                 has_entity_name=getattr(ent, "has_entity_name", None),
-                name_by_user=getattr(ent, "name", None),
+                name=getattr(ent, "name", None),
             )
         )
     return tuple(sorted(out, key=lambda e: e.entity_id))
@@ -163,6 +177,7 @@ def read_snapshot(hass: HomeAssistant) -> RegistrySnapshot:
         devices=_devices(hass),
         entities=entities,
         states=_states(hass, wanted),
+        areas=_areas(hass),
     )
 
 
