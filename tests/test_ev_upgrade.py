@@ -15,6 +15,7 @@ from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
+    CONF_CONTROL_MODE,
     CONF_EV_CHARGER_ENTITY,
     CONF_EV_PLANNING_ENABLED,
     CONF_EV_POWER_MAX_W,
@@ -22,6 +23,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_STEERING,
     CONFIG_ENTRY_MINOR_VERSION,
     CONFIG_ENTRY_VERSION,
+    CONTROL_MODE_OFF,
     DEFAULT_EV_PLANNING_ENABLED,
     DEFAULT_STEERING,
     DOMAIN,
@@ -89,7 +91,11 @@ async def test_setup_changes_neither_data_nor_options(
         CONFIG_ENTRY_MINOR_VERSION,
     )
     assert dict(stored.data) == before_data
-    assert dict(stored.options) == before_options
+    # The control-mode select records its mode once on setup (#1751). It starts
+    # ``off``; nothing else in the options changes.
+    options = dict(stored.options)
+    assert options.pop(CONF_CONTROL_MODE) == CONTROL_MODE_OFF
+    assert options == before_options
 
 
 async def test_an_older_minor_adds_only_the_steering_key(
@@ -113,6 +119,12 @@ async def test_an_older_minor_adds_only_the_steering_key(
     options = dict(stored.options)
     # The 2.5 -> 2.6 step records a backup marker; it is not an EV key.
     assert options.pop("migration_backup")["source_minor_version"] == 5
+    # The 2.8 -> 2.9 step adds the four permits (all false without old flags) and
+    # the control-mode select records ``off`` on setup (#1751).
+    assert options.pop(CONF_CONTROL_MODE) == CONTROL_MODE_OFF
+    permits = {k: options.pop(k) for k in list(options) if k.startswith("permit_")}
+    assert permits
+    assert not any(permits.values())
     assert options == {
         **OPTIONS,
         "own_price_source_enabled": True,
@@ -204,8 +216,13 @@ async def test_ev_options_set_then_cleared_keep_the_unrelated_keys(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
 
-    unrelated = {k: v for k, v in stored.options.items() if k not in EV_KEYS}
+    # ``control_mode`` is recorded by the select on setup (#1751) and
+    # ``value_origin`` by the EV page for the EV keys it wrote; neither is
+    # an unrelated key being changed.
+    ignored = EV_KEYS | {CONF_CONTROL_MODE, "value_origin"}
+    unrelated = {k: v for k, v in stored.options.items() if k not in ignored}
     assert unrelated == OPTIONS
+    assert stored.options[CONF_CONTROL_MODE] == CONTROL_MODE_OFF
     assert stored.options[CONF_EV_PLANNING_ENABLED] is False
     assert CONF_EV_CHARGER_ENTITY not in stored.options
     assert dict(stored.data) == before_data
