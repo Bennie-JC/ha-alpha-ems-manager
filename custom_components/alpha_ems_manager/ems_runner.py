@@ -1386,7 +1386,7 @@ def snapshot_from_refresh(
         supplier_configured=supplier_configured,
     )
     by_step = assess_tariffs_by_step(
-        _tariff_options(cfg),
+        _tariff_options(cfg, view.tz, plan_starts),
         resolve_timeline(cfg, view.tz).resolutions(plan_starts),
         plan_starts,
         view.tz,

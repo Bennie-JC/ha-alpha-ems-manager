@@ -376,3 +376,25 @@ def test_snapshot_mask_is_all_clear_when_the_profile_covers_the_window(monkeypat
     snap = _snap(_view(), supplier_id="s", contract_id="c", user_terms=CONFIRMED)
     assert snap.tariff_blocked_steps == (False,) * len(snap.import_prices)
     assert "no_profile_for_date" not in snap.tariff_reasons
+
+
+def test_snapshot_blocks_quarters_of_an_incomplete_profile_per_step(monkeypatch):
+    # The profile covers every date (the timeline resolves it) but lacks a
+    # mandatory component: its dates are unresolved, so every quarter blocks at
+    # step level, with no window-wide reason.
+    from custom_components.alpha_ems_manager.ems_runtime import registry_notice
+
+    _edge_registry(monkeypatch, valid_to="2027-12-31")
+    real = registry_notice.profile_terms_excl_vat
+    monkeypatch.setattr(
+        registry_notice,
+        "profile_terms_excl_vat",
+        lambda profile: dataclasses.replace(
+            real(profile), missing=("purchase_markup",)
+        ),
+    )
+    snap = _snap(_view(), supplier_id="s", contract_id="c", user_terms=CONFIRMED)
+    assert snap.tariff_blocked_steps == (True,) * len(snap.import_prices)
+    assert "no_profile_for_quarter" in snap.tariff_reasons
+    assert snap.tariffs_confirmed is False
+    assert snap.tariff_global_block is False
