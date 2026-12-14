@@ -1348,11 +1348,43 @@
     },
     "supplier_profile": {
       "title": "Leveranciersprofiel moet worden bevestigd",
-      "description": "Het tariefprofiel van {supplier} is gewijzigd of heeft een onbevestigde component ({reasons}). De prijzen blijven het laatst bevestigde profiel gebruiken. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden om het nieuwe profiel toe te passen."
+      "description": "Het tariefprofiel van {supplier} is gewijzigd of heeft een onbevestigde component ({reasons}). De prijzen blijven het laatst bevestigde profiel gebruiken. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden om het nieuwe profiel toe te passen.",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Bevestig het leveranciersprofiel",
+            "description": "Profiel van {supplier}, versie {version}.\n\nOnderdelen (waarde, teken, btw-basis):\n{components}\n\nBron: {source_url} (gedateerd {source_date}).\n\nBevestigen slaat uw bevestiging van deze onderdelen voor deze profielversie op. Een bonus die van een voorwaarde afhangt wordt hier niet bevestigd; doe dat in de integratie-opties.",
+            "data": {
+              "confirm_profile": "Ik heb deze voorwaarden met de bron vergeleken en bevestig ze"
+            }
+          }
+        },
+        "abort": {
+          "no_profile": "Er geldt vandaag geen leveranciersprofiel, dus er is niets te bevestigen. Controleer de leverancier in de integratie-opties.",
+          "entry_not_found": "De integratie-invoer van deze melding bestaat niet meer.",
+          "not_confirmed": "Er is niets bevestigd. De melding blijft staan tot het profiel is bevestigd."
+        }
+      }
     },
     "supplier_profile_unconfirmed": {
       "title": "Leveranciersprofiel moet worden bevestigd",
-      "description": "Het tariefprofiel van {supplier} is nog niet bevestigd ({reasons}) en er is geen eerder bevestigde versie, dus de import- en exportprijssensoren blijven onbekend (reden: supplier_unconfirmed) en handelen is geblokkeerd. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden. Deze melding verdwijnt zodra het profiel is bevestigd."
+      "description": "Het tariefprofiel van {supplier} is nog niet bevestigd ({reasons}) en er is geen eerder bevestigde versie, dus de import- en exportprijssensoren blijven onbekend (reden: supplier_unconfirmed) en handelen is geblokkeerd. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden. Deze melding verdwijnt zodra het profiel is bevestigd.",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Bevestig het leveranciersprofiel",
+            "description": "Profiel van {supplier}, versie {version}.\n\nOnderdelen (waarde, teken, btw-basis):\n{components}\n\nBron: {source_url} (gedateerd {source_date}).\n\nBevestigen slaat uw bevestiging van deze onderdelen voor deze profielversie op. Een bonus die van een voorwaarde afhangt wordt hier niet bevestigd; doe dat in de integratie-opties.",
+            "data": {
+              "confirm_profile": "Ik heb deze voorwaarden met de bron vergeleken en bevestig ze"
+            }
+          }
+        },
+        "abort": {
+          "no_profile": "Er geldt vandaag geen leveranciersprofiel, dus er is niets te bevestigen. Controleer de leverancier in de integratie-opties.",
+          "entry_not_found": "De integratie-invoer van deze melding bestaat niet meer.",
+          "not_confirmed": "Er is niets bevestigd. De melding blijft staan tot het profiel is bevestigd."
+        }
+      }
     },
     "tariff_registry_invalid": {
       "title": "Leveranciersregister is niet het bedoelde register",
