@@ -28,7 +28,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_STEERING,
     CONFIG_ENTRY_MINOR_VERSION,
     CONTROL_MODE_ACTIVE,
-    CONTROL_MODE_SHADOW,
+    CONTROL_MODE_TRIAL,
     STEERING_EMS_LP,
 )
 from custom_components.alpha_ems_manager.dashboard.generator import build_dashboard
@@ -122,14 +122,15 @@ def _dashboard_profile(case: Case) -> DashboardProfile:
 def _expected_views(case: Case) -> set[str]:
     views = {"plan", "flows", "expectations", "prices", "financial", "learning"}
     views.add("status")
+    # The reserve view shows the reserve floor and rule (needs a battery, #1966)
+    # and the outage-management cards (needs a UPS).
+    if case.has("battery") or case.has("ups"):
+        views.add("reserve")
     for flag, view in (("pv", "solar"), ("battery", "battery"), ("ev", "ev")):
         if case.has(flag):
             views.add(view)
     if case.has("heat_pump") or case.has("boiler"):
         views.add("thermal")
-    # The reserve view shows the outage-management cards, so it needs a UPS.
-    if case.has("ups"):
-        views.add("reserve")
     return views
 
 
@@ -326,7 +327,7 @@ async def _assert_case(
     await _check_options(hass, entry, case)
     _check_dashboard(case)
     _check_lp(case)
-    await _drive_charge_campaign(hass, entry, frank, surface, CONTROL_MODE_SHADOW)
+    await _drive_charge_campaign(hass, entry, frank, surface, CONTROL_MODE_TRIAL)
     assert_no_writes(writes)
     _check_health(entry)
 
@@ -386,9 +387,7 @@ async def test_shadow_guard_detects_a_write(
     hass, matrix_case, writes, source_entities, frank, surface, matrix_entry
 ) -> None:
     """A write inside shadow mode makes ``assert_no_writes`` fail."""
-    await _drive_charge_campaign(
-        hass, matrix_entry, frank, surface, CONTROL_MODE_SHADOW
-    )
+    await _drive_charge_campaign(hass, matrix_entry, frank, surface, CONTROL_MODE_TRIAL)
     assert_no_writes(writes)
     hass.services.async_register("number", "set_value", AsyncMock())
     await hass.services.async_call(

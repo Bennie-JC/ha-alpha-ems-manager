@@ -154,6 +154,7 @@
           "economics": "Leverancier: handel en economie",
           "outage_priorities": "Noodstroom: prioriteiten",
           "emergency": "Noodstroom: reserve",
+          "control_mode": "Regelmodus en toestemmingen",
           "preferences": "Voorkeuren",
           "advanced_menu": "Geavanceerd"
         }
@@ -230,7 +231,10 @@
           "schedule_charge_start": "Entiteit start laadschema",
           "schedule_charge_stop": "Entiteit einde laadschema",
           "schedule_discharge_start": "Entiteit start ontlaadschema",
-          "schedule_discharge_stop": "Entiteit einde ontlaadschema"
+          "schedule_discharge_stop": "Entiteit einde ontlaadschema",
+          "ev_control_enabled": "EV-lader aansturen toestaan",
+          "airco_control_enabled": "Airco aansturen toestaan",
+          "boiler_control_enabled": "Boilerbesturing toestaan"
         },
         "data_description": {
           "control_export_margin_percent": "Percentage onder de huidige huisbelasting waar een ontlaadcommando onder moet blijven. Een commando dat dit overschrijdt wordt geweigerd, niet verkleind, zodat er niets ongewilds het net op gaat.",
@@ -245,7 +249,10 @@
           "schedule_charge_start": "Time- of input_datetime-entiteit met het begin van het laadvenster van de omvormer.",
           "schedule_charge_stop": "Time- of input_datetime-entiteit met het einde van het laadvenster van de omvormer.",
           "schedule_discharge_start": "Time- of input_datetime-entiteit met het begin van het ontlaadvenster van de omvormer.",
-          "schedule_discharge_stop": "Time- of input_datetime-entiteit met het einde van het ontlaadvenster van de omvormer."
+          "schedule_discharge_stop": "Time- of input_datetime-entiteit met het einde van het ontlaadvenster van de omvormer.",
+          "ev_control_enabled": "Standaard uit. Indien aan, en alleen in de actieve regelmodus, wordt de geplande EV-limiet met één serviceaanroep per gewijzigde limiet naar het laderapparaat gestuurd. Schrijven naar de EV-lader is in deze versie niet ingeschakeld.",
+          "airco_control_enabled": "Standaard uit. Indien aan, en alleen in de actieve regelmodus, wordt het geplande airco-setpoint met één serviceaanroep per gewijzigde waarde naar het airco-apparaat gestuurd; zonder vers plan valt het na een uur terug op het basissetpoint. Schrijven naar de airco is in deze versie niet ingeschakeld.",
+          "boiler_control_enabled": "Standaard uit. Indien aan, en alleen in actieve regelmodus, zou een boilersetpoint verstuurd kunnen worden. Schrijven naar de boiler is in deze versie niet ingeschakeld; er wordt niets verstuurd."
         }
       },
       "economics": {
@@ -315,7 +322,6 @@
           "ev_charger_entity": "Laderentiteit",
           "ev_power_min_w": "Minimaal laadvermogen",
           "ev_power_max_w": "Maximaal laadvermogen",
-          "ev_control_enabled": "EV-lader aansturen toestaan",
           "ev_max_current_a": "Maximale laadstroom",
           "ev_soc_entity": "Accuniveau-sensor",
           "ev_state_entity": "Laadstatus-sensor",
@@ -331,7 +337,6 @@
           "ev_charger_entity": "De entiteit die je EV-lader bestuurt of weergeeft. Optioneel.",
           "ev_power_min_w": "Het laagste vermogen in W waarmee de lader kan laden.",
           "ev_power_max_w": "Het hoogste vermogen in W dat de lader kan leveren.",
-          "ev_control_enabled": "Standaard uit. Indien aan, en alleen in de actieve regelmodus, wordt de geplande EV-limiet met één serviceaanroep per gewijzigde limiet naar het laderapparaat gestuurd. Schrijven naar de EV-lader is in deze versie niet ingeschakeld.",
           "ev_max_current_a": "Het maximum in A per fase van elke stroom die naar de lader wordt gestuurd.",
           "ev_soc_entity": "Optioneel. De sensor met de laadtoestand van de auto in %.",
           "ev_state_entity": "Optioneel. De sensor die aangeeft of de auto laadt.",
@@ -477,15 +482,13 @@
           "airco_power_max_kw": "Maximaal elektrisch vermogen airco",
           "airco_heat_below_c": "Verwarmen onder buitentemperatuur",
           "airco_cool_above_c": "Koelen boven buitentemperatuur",
-          "airco_control_enabled": "Airco aansturen toestaan",
           "weather_load_enabled": "Weergestuurd huisverbruik (schaduw)",
           "weather_entity": "Weerentiteit (optioneel)",
           "weather_fallback_entity": "Tweede weerentiteit (optioneel)",
           "boiler_planning_enabled": "Boiler plannen (schaduw)",
           "boiler_power_max_kw": "Maximaal elektrisch vermogen boiler",
           "boiler_volume_l": "Boilerinhoud",
-          "boiler_temperature_entity": "Boilertemperatuur-entiteit",
-          "boiler_control_enabled": "Boilerbesturing toestaan"
+          "boiler_temperature_entity": "Boilertemperatuur-entiteit"
         },
         "data_description": {
           "airco_planning_enabled": "Standaard uit. Voegt de airco toe aan het plan; in deze versie wordt niets naar de airco gestuurd. Vereist een lokale buitentemperatuur-entiteit.",
@@ -494,15 +497,13 @@
           "airco_power_max_kw": "Maximaal elektrisch vermogen van de airco in kW (0,5 tot 10, standaard 2,0).",
           "airco_heat_below_c": "De airco verwarmt als de buitentemperatuur onder deze waarde ligt (standaard 14 °C).",
           "airco_cool_above_c": "De airco koelt als de buitentemperatuur boven deze waarde ligt (standaard 18 °C). Mag niet onder de verwarmwaarde liggen; daartussen staat de airco uit.",
-          "airco_control_enabled": "Standaard uit. Indien aan, en alleen in de actieve regelmodus, wordt het geplande airco-setpoint met één serviceaanroep per gewijzigde waarde naar het airco-apparaat gestuurd; zonder vers plan valt het na een uur terug op het basissetpoint. Schrijven naar de airco is in deze versie niet ingeschakeld.",
           "weather_load_enabled": "Standaard uit. Gebruikt de weersverwachting en de geleerde temperatuursignatuur als huisverbruik van het plan. Valt bij elk probleem terug op het geleerde verbruik en wordt overgeslagen zolang de airco wordt gepland.",
           "weather_entity": "Primaire weerentiteit (domein weather), de eerste bron van de temperatuurvoorspelling. Een voorspelling ouder dan 3 uur (uurlijks) of 12 uur (dagelijks) wordt genegeerd.",
           "weather_fallback_entity": "Optionele tweede weerentiteit, gebruikt als de primaire geen bruikbare voorspelling heeft. Werkt geen van beide, dan valt Alpha EMS terug op de laatst opgeslagen voorspelling, een seizoensprofiel en ten slotte de huidige temperatuur.",
           "boiler_planning_enabled": "Standaard uit. Bereidt de boilerinvoer voor het plan voor; in deze versie wordt niets naar de boiler gestuurd. De waarden hieronder zijn ruwe schattingen, niet gemeten.",
           "boiler_power_max_kw": "Maximaal elektrisch vermogen van het boilerelement in kW (0,5 tot 10, standaard 2,0; een ruwe schatting).",
           "boiler_volume_l": "Inhoud van het vat in liter (50 tot 1000, standaard 200; een ruwe schatting).",
-          "boiler_temperature_entity": "Optionele lokale sensor met de vattemperatuur. Vereist voor boilerplanning: zonder bruikbare meting wordt de boiler niet gepland. Standaard leeg.",
-          "boiler_control_enabled": "Standaard uit. Indien aan, en alleen in actieve regelmodus, zou een boilersetpoint verstuurd kunnen worden. Schrijven naar de boiler is in deze versie niet ingeschakeld; er wordt niets verstuurd."
+          "boiler_temperature_entity": "Optionele lokale sensor met de vattemperatuur. Vereist voor boilerplanning: zonder bruikbare meting wordt de boiler niet gepland. Standaard leeg."
         }
       },
       "preferences": {
@@ -627,6 +628,28 @@
           "boiler_device": "Het water_heater-apparaat van de boiler. Optioneel; deze release verstuurt niets.",
           "ev_charger_device": "Het Easee-laderapparaat dat de dynamische circuitlimiet ontvangt. Optioneel; zonder wordt niets verstuurd."
         }
+      },
+      "control_mode": {
+        "title": "Regelmodus en toestemmingen",
+        "description": "Eén plek voor wat Alpha EMS mag doen. De regelmodus is de hoofdschakelaar: Uit verstuurt niets, Proef plant en controleert zonder te sturen, Live mag opdrachten sturen. Een toestemming geldt per apparaat; een apparaat zonder toestemming krijgt nooit een opdracht. Opslaan van deze pagina verandert de automatische regeling bij een stroomstoring nooit.\n\n{origins}",
+        "data": {
+          "control_mode": "Regelmodus",
+          "permit_battery": "Toestemming: batterij",
+          "permit_ev": "Toestemming: EV-lader",
+          "permit_boiler": "Toestemming: boiler",
+          "permit_airco": "Toestemming: airco",
+          "permit_pv_curtail": "Toestemming: PV-begrenzing",
+          "airco_devices": "Airco-apparaten"
+        },
+        "data_description": {
+          "control_mode": "Standaard uit. Proef toont wat er verstuurd zou worden; Live mag opdrachten sturen voor apparaten met toestemming.",
+          "permit_battery": "Standaard uit. Staat opdrachten aan de batterij toe.",
+          "permit_ev": "Standaard uit. Staat opdrachten aan de EV-lader toe.",
+          "permit_boiler": "Standaard uit. Staat opdrachten aan de boiler toe.",
+          "permit_airco": "Standaard uit. Staat opdrachten aan de airco-apparaten toe.",
+          "permit_pv_curtail": "Standaard uit. Staat PV-begrenzingsopdrachten toe.",
+          "airco_devices": "De airco-apparaten (met een climate-entiteit) die een setpoint mogen krijgen. Optioneel; zonder wordt niets verstuurd."
+        }
       }
     }
   },
@@ -716,6 +739,13 @@
         "learned": "geleerd",
         "unconfirmed": "onbevestigd",
         "user": "door jou ingesteld"
+      }
+    },
+    "control_mode": {
+      "options": {
+        "off": "Uit",
+        "trial": "Proef",
+        "active": "Live"
       }
     }
   },

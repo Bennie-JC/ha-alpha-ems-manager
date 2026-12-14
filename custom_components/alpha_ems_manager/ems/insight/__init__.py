@@ -11,13 +11,16 @@ from .accounting import (
 )
 from .decision_benefit import ActionCost, DecisionBenefit, decision_benefit
 from .decision_text import DecisionExplanation, explain_decision
+from .returns import DeviceReturn, ReturnSummary
 
 __all__ = [
     "ActionCost",
     "DecisionBenefit",
     "DecisionExplanation",
+    "DeviceReturn",
     "NetReturn",
     "PeriodReturn",
+    "ReturnSummary",
     "StepFlow",
     "StepPrice",
     "aggregate",

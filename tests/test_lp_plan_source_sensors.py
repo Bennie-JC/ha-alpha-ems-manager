@@ -45,6 +45,10 @@ def _provider_from_forecast(monkeypatch):
         return HouseholdLoad(total_kwh=value, base_kwh=value, ev_kwh=0.0)
 
     monkeypatch.setattr(sensor_module, "household_load_today", load)
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.data_provider.measured.household_load_today",
+        load,
+    )
 
 
 def _step(i: int, imp: float = 0.0, exp: float = 0.0):
@@ -1100,6 +1104,12 @@ def _with_measured(monkeypatch, total, ev, base=None):
     monkeypatch.setattr(
         sensor_module,
         "household_load_today",
+        lambda _c: HouseholdLoad(
+            total_kwh=total, base_kwh=total - ev if base is None else base, ev_kwh=ev
+        ),
+    )
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.data_provider.measured.household_load_today",
         lambda _c: HouseholdLoad(
             total_kwh=total, base_kwh=total - ev if base is None else base, ev_kwh=ev
         ),

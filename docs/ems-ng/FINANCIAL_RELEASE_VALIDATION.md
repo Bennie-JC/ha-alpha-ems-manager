@@ -4,6 +4,8 @@ Every release completes this checklist step before it ships. Money decisions
 (what a supplier pays for feed-in, what a term costs) must be backed by evidence
 outside the code, and the tests below keep the catalogue honest.
 
+Definitions of every money figure: [FINANCIAL_DEFINITIONS.md](FINANCIAL_DEFINITIONS.md).
+
 ## Rules
 
 - This document is generic. No installation data, household figures, measured

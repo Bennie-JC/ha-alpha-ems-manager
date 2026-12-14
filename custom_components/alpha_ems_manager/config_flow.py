@@ -45,6 +45,7 @@ from .const import (
     CONF_AIRCO_CONTROL_ENABLED,
     CONF_AIRCO_COOL_ABOVE_C,
     CONF_AIRCO_DEVICE,
+    CONF_AIRCO_DEVICES,
     CONF_AIRCO_HEAT_BELOW_C,
     CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
     CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
@@ -78,6 +79,7 @@ from .const import (
     CONF_CONTRACT_ID,
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
+    CONF_CONTROL_MODE,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_DEVICE_POWER_ENTITIES,
     CONF_DEVICE_ROLES,
@@ -135,6 +137,11 @@ from .const import (
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_OWN_PRICE_SOURCE_ORDER,
+    CONF_PERMIT_AIRCO,
+    CONF_PERMIT_BATTERY,
+    CONF_PERMIT_BOILER,
+    CONF_PERMIT_EV,
+    CONF_PERMIT_PV_CURTAIL,
     CONF_PRICE_RETENTION_DAYS,
     CONF_PV_CURTAIL_SUPPORTED,
     CONF_PV_POWER_ALT_ENTITY,
@@ -160,6 +167,10 @@ from .const import (
     CONF_WEATHER_LOAD_ENABLED,
     CONFIG_ENTRY_MINOR_VERSION,
     CONFIG_ENTRY_VERSION,
+    CONTROL_MODE_OFF,
+    CONTROL_MODE_OPTIONS,
+    CONTROL_MODE_SHADOW,
+    CONTROL_MODE_TRIAL,
     DEFAULT_AIRCO_CONTROL_ENABLED,
     DEFAULT_AIRCO_COOL_ABOVE_C,
     DEFAULT_AIRCO_HEAT_BELOW_C,
@@ -712,6 +723,7 @@ def _control_schema(
 
 
 _AIRCO_OPTIONAL_ENTITY_KEYS = (
+    CONF_AIRCO_DEVICES,
     CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
     CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
     CONF_BOILER_TEMPERATURE_ENTITY,
@@ -1998,6 +2010,59 @@ def _page_schema(
     )
 
 
+#: The consent page: the central control mode, one permit per device and the
+#: airco device list. It only writes options; the readers live elsewhere.
+_PERMIT_KEYS: tuple[str, ...] = (
+    CONF_PERMIT_BATTERY,
+    CONF_PERMIT_EV,
+    CONF_PERMIT_BOILER,
+    CONF_PERMIT_AIRCO,
+    CONF_PERMIT_PV_CURTAIL,
+)
+#: Older per-device consent flags. The permits replace them on screen, so they
+#: moved to the advanced control page; the stored keys are unchanged.
+_LEGACY_CONSENT_KEYS: tuple[str, ...] = (
+    CONF_EV_CONTROL_ENABLED,
+    CONF_AIRCO_CONTROL_ENABLED,
+    CONF_BOILER_CONTROL_ENABLED,
+)
+
+
+def _control_mode_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
+    """Return the control mode, permit and airco device list schema."""
+    mode = current(CONF_CONTROL_MODE, CONTROL_MODE_OFF)
+    if mode == CONTROL_MODE_SHADOW:
+        mode = CONTROL_MODE_TRIAL
+    if mode not in CONTROL_MODE_OPTIONS:
+        mode = CONTROL_MODE_OFF
+    fields: dict[Any, Any] = {
+        vol.Required(CONF_CONTROL_MODE, default=mode): _sign_selector(
+            CONTROL_MODE_OPTIONS, "control_mode"
+        )
+    }
+    for key in _PERMIT_KEYS:
+        fields[vol.Required(key, default=current(key, False) is True)] = (
+            selector.BooleanSelector()
+        )
+    devices = current(CONF_AIRCO_DEVICES, None)
+    fields[
+        vol.Optional(
+            CONF_AIRCO_DEVICES,
+            description={
+                "suggested_value": [d for d in devices if isinstance(d, str)]
+                if isinstance(devices, (list, tuple))
+                else []
+            },
+        )
+    ] = selector.DeviceSelector(
+        selector.DeviceSelectorConfig(
+            multiple=True,
+            entity=selector.EntityFilterSelectorConfig(domain="climate"),
+        )
+    )
+    return vol.Schema(fields)
+
+
 #: Fields that live on the preferences page (shared with the wizard step).
 _PREFERENCE_KEYS: tuple[str, ...] = (
     CONF_STEERING,
@@ -2728,6 +2793,7 @@ OPTIONS_CATEGORIES: tuple[tuple[str, str | None, tuple[str, ...]], ...] = (
     ("airco", "heating", ("airco",)),
     ("supplier", None, ("supplier", "economics")),
     ("emergency_power", "outage", ("emergency", "outage_priorities")),
+    ("control_mode", None, ("control_mode",)),
     ("preferences", None, ("preferences",)),
     ("advanced", None, ("advanced_menu",)),
 )
@@ -2908,6 +2974,27 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             step_id="advanced_menu", menu_options=list(ADVANCED_MENU_STEPS)
         )
 
+    async def async_step_control_mode(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the control mode, the permits and the airco device list.
+
+        Only options are written, merged into the stored ones, so a key that is
+        not on this page (outage automatic control included) is never changed.
+        """
+        entry = self.config_entry
+
+        def current(key: str, default: Any = None) -> Any:
+            return entry.options.get(key, entry.data.get(key, default))
+
+        schema = _control_mode_schema(current)
+        if user_input is not None:
+            return self._save_merged(user_input, schema)
+        return self.async_show_form(
+            step_id="control_mode",
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
+        )
+
     async def async_step_control_targets(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -3006,10 +3093,23 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         def current(key: str, default: Any = None) -> Any:
             return entry.options.get(key, entry.data.get(key, default))
 
-        schema = _page_schema(
-            _control_schema(current),
-            (*_HEATING_KEYS, *_PREFERENCE_KEYS, *_CONTROL_TARGET_KEYS),
-            exclude=True,
+        schema = vol.Schema(
+            {
+                **_page_schema(
+                    _control_schema(current),
+                    (*_HEATING_KEYS, *_PREFERENCE_KEYS, *_CONTROL_TARGET_KEYS),
+                    exclude=True,
+                ).schema,
+                # The older per-device flags, hidden here now that the consent
+                # page carries one permit per device.
+                **_page_schema(
+                    _control_schema(current), (CONF_AIRCO_CONTROL_ENABLED,)
+                ).schema,
+                **_page_schema(
+                    _ev_schema(current, {}),
+                    (CONF_EV_CONTROL_ENABLED, CONF_BOILER_CONTROL_ENABLED),
+                ).schema,
+            }
         )
         if user_input is not None:
             return self._save_merged(user_input, schema)
@@ -3124,7 +3224,12 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             {
                 **_page_schema(
                     _control_schema(current),
-                    [k for k in _HEATING_KEYS if k not in _CONTROL_TARGET_KEYS],
+                    [
+                        k
+                        for k in _HEATING_KEYS
+                        if k not in _CONTROL_TARGET_KEYS
+                        and k not in _LEGACY_CONSENT_KEYS
+                    ],
                 ).schema,
                 **_page_schema(
                     _ev_schema(current, {}),
@@ -3132,6 +3237,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         k
                         for k in _BOILER_KEYS_IN_EV_SCHEMA
                         if k not in _CONTROL_TARGET_KEYS
+                        and k not in _LEGACY_CONSENT_KEYS
                     ],
                 ).schema,
             }
@@ -3590,6 +3696,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         *_BOILER_KEYS_IN_EV_SCHEMA,
                         *_PREFERENCE_KEYS,
                         *_CONTROL_TARGET_KEYS,
+                        *_LEGACY_CONSENT_KEYS,
                     ),
                     exclude=True,
                 ).schema,
