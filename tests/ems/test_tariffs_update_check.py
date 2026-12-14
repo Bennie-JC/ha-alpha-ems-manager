@@ -11,7 +11,10 @@ from pathlib import Path
 import pytest
 
 from custom_components.alpha_ems_manager.ems.tariffs import update_check as uc
-from custom_components.alpha_ems_manager.ems.tariffs.registry import load_registry
+from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+    LegalRate,
+    load_registry,
+)
 from custom_components.alpha_ems_manager.ems.tariffs.update_check import (
     REGISTRY_UPDATE_HOST,
     is_allowed_url,
@@ -217,3 +220,89 @@ def test_module_has_no_network_or_ha_import():
             roots.add((node.module or "").split(".")[0])
     banned = {"homeassistant", "socket", "requests", "aiohttp", "http", "urllib3"}
     assert not roots & banned
+
+
+def _legal(**over):
+    rate = {
+        "kind": "energy_tax",
+        "value": 0.05,
+        "valid_from": "2026-01-01",
+        "valid_to": "2027-01-01",
+        "source_url": "https://example.invalid/rates",
+        "retrieved_at": "2026-12-01",
+        "status": "confirmed",
+    }
+    rate.update(over)
+    return rate
+
+
+def _legal_doc(*rates):
+    doc = _doc()
+    doc["schema_version"] = 2
+    doc["legal_rates"] = list(rates)
+    return doc
+
+
+def _applied(**over):
+    rate = _legal(**over)
+    return LegalRate(
+        kind=rate["kind"],
+        value=rate["value"],
+        valid_from=date.fromisoformat(rate["valid_from"]),
+        valid_to=date.fromisoformat(rate["valid_to"]) if rate["valid_to"] else None,
+        source_url=rate["source_url"],
+        retrieved_at=date.fromisoformat(rate["retrieved_at"]),
+        status=rate["status"],
+    )
+
+
+def test_schema_2_update_with_legal_rates_is_accepted():
+    result = _run(_legal_doc(_legal()))
+    assert result.accepted
+    assert result.registry.legal_rates[0].kind == "energy_tax"
+
+
+@pytest.mark.parametrize(
+    ("kind", "value"),
+    [("energy_tax", 5.0), ("vat", 0.9), ("tax_credit", 99999.0), ("netting", 1.5)],
+)
+def test_legal_rate_out_of_range_is_rejected(kind, value):
+    result = _run(_legal_doc(_legal(kind=kind, value=value)))
+    assert result.reason == uc.REASON_OUT_OF_RANGE
+    assert kind in result.detail
+
+
+def test_legal_rate_at_the_limit_is_accepted():
+    assert _run(_legal_doc(_legal(kind="vat", value=0.5))).accepted
+
+
+def test_rewritten_applied_legal_rate_value_is_rejected():
+    result = _run(_legal_doc(_legal(value=0.06)), applied_legal_rates=[_applied()])
+    assert result.reason == uc.REASON_HISTORY_REWRITE
+
+
+def test_rewritten_applied_legal_rate_period_is_rejected():
+    result = _run(
+        _legal_doc(_legal(valid_to="2026-09-01")), applied_legal_rates=[_applied()]
+    )
+    assert result.reason == uc.REASON_HISTORY_REWRITE
+
+
+def test_removed_applied_legal_rate_is_rejected():
+    result = _run(_legal_doc(), applied_legal_rates=[_applied()])
+    assert result.reason == uc.REASON_HISTORY_REWRITE
+
+
+def test_unchanged_applied_legal_rate_is_accepted():
+    assert _run(_legal_doc(_legal()), applied_legal_rates=[_applied()]).accepted
+
+
+def test_future_legal_rate_may_be_revised():
+    applied = _applied(valid_from="2027-01-01", valid_to=None)
+    doc = _legal_doc(_legal(valid_from="2027-01-01", valid_to=None, value=0.07))
+    assert _run(doc, applied_legal_rates=[applied]).accepted
+
+
+def test_legal_rate_schema_errors_reject_the_update():
+    result = _run(_legal_doc(_legal(source_url=None)))
+    assert result.reason == uc.REASON_SCHEMA

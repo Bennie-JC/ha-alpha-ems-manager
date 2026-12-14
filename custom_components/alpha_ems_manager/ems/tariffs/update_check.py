@@ -21,7 +21,7 @@ from datetime import date
 from typing import Any
 from urllib.parse import urlsplit
 
-from .registry import Profile, Registry, load_registry
+from .registry import LegalRate, Profile, Registry, load_registry
 
 REGISTRY_UPDATE_HOST = "raw.githubusercontent.com"
 MAX_UPDATE_BYTES = 256 * 1024
@@ -35,6 +35,15 @@ VALUE_LIMITS: dict[str, tuple[float, float]] = {
     "feed_in_bonus": (0.0, 0.20),
     "feed_in_fee_fixed_month": (0.0, 100.0),
     "fixed_monthly": (0.0, 100.0),
+}
+
+# Allowed value range per legal-rate kind (inclusive): energy tax in EUR/kWh,
+# tax credit in EUR/year, VAT and netting share as fractions.
+LEGAL_RATE_LIMITS: dict[str, tuple[float, float]] = {
+    "energy_tax": (0.0, 0.5),
+    "tax_credit": (0.0, 2000.0),
+    "vat": (0.0, 0.5),
+    "netting": (0.0, 1.0),
 }
 
 REASON_BAD_URL = "bad_url"
@@ -118,6 +127,35 @@ def _check_limits(candidate: Registry) -> tuple[str, str] | None:
     return None
 
 
+def _check_legal_limits(candidate: Registry) -> tuple[str, str] | None:
+    for r in candidate.legal_rates:
+        low, high = LEGAL_RATE_LIMITS[r.kind]
+        if not low <= r.value <= high:
+            return (
+                REASON_OUT_OF_RANGE,
+                f"legal rate {r.kind} from {r.valid_from} value={r.value} "
+                f"outside {low}..{high}",
+            )
+    return None
+
+
+def _check_legal_history(
+    candidate: Registry, applied: Sequence[LegalRate], today: date
+) -> tuple[str, str] | None:
+    cand = {(r.kind, r.valid_from): r for r in candidate.legal_rates}
+    for old in applied:
+        if old.valid_from > today:
+            continue  # not started yet: may still be revised
+        new = cand.get((old.kind, old.valid_from))
+        if new is None or new.valid_to != old.valid_to or new.value != old.value:
+            return (
+                REASON_HISTORY_REWRITE,
+                f"legal rate {old.kind} from {old.valid_from} "
+                "was already applied and is changed or removed",
+            )
+    return None
+
+
 def _check_jumps(candidate: Registry, bundled: Registry) -> tuple[str, str] | None:
     for p in candidate.profiles:
         earlier = [
@@ -180,6 +218,7 @@ def validate_update(
     applied_history: Sequence[Profile],
     today: date,
     url: str | None = None,
+    applied_legal_rates: Sequence[LegalRate] = (),
 ) -> UpdateResult:
     """Validate a downloaded update; return the candidate or the bundled registry."""
     if url is not None and not is_allowed_url(url):
@@ -220,6 +259,8 @@ def validate_update(
         _check_limits(candidate),
         _check_jumps(candidate, bundled),
         _check_history(candidate, applied_history, today),
+        _check_legal_limits(candidate),
+        _check_legal_history(candidate, applied_legal_rates, today),
     ):
         if check is not None:
             return _reject(bundled, *check)

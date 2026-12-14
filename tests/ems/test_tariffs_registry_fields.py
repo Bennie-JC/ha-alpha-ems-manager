@@ -43,6 +43,9 @@ EXPECTED: dict[ROW, dict[CompKey, tuple[float, str, bool, bool]]] = {
     },
     ("frank-energie", D("2027-01-01")): {
         ("feed_in_markup", None): (0.5, "compensation", False, True),
+        # Not published for 2027: stored as missing (value None), never as 0.
+        ("purchase_markup", None): (None, "supplier_cost", False, False),
+        ("fixed_monthly", None): (None, "fixed_cost", False, False),
     },
     ("zonneplan", D("2026-01-01")): {
         ("feed_in_markup", None): (0.02, "compensation", True, True),
