@@ -595,3 +595,10 @@ def test_non_netting_prices_are_not_haircut():
     off = (NOW - T0) // timedelta(minutes=15)
     exports, _ = b.clamp_exports(imports, exports)
     assert list(p.export_price) == exports[off : off + len(p.export_price)]
+
+
+def test_blocked_step_mask_defaults_empty_and_is_not_consumed_yet():
+    assert _snap().tariff_blocked_steps == ()
+    masked = _snap(tariff_blocked_steps=(False, True))
+    plain = b.build_problem_inputs(_snap())
+    assert b.build_problem_inputs(masked).inputs.problem == plain.inputs.problem

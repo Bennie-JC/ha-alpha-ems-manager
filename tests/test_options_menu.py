@@ -12,6 +12,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.config_flow import (
     OPTIONS_CATEGORIES,
+    _stored_categories,
     options_menu_steps,
 )
 from custom_components.alpha_ems_manager.const import (
@@ -27,6 +28,7 @@ from custom_components.alpha_ems_manager.setup_profile import (
     set_profile_provider,
 )
 
+SOURCES = ["grid", "solar", "battery"]
 ALWAYS = ["supplier", "economics", "preferences", "control", "energy", "advanced"]
 
 
@@ -79,7 +81,7 @@ async def test_menu_shows_only_present_categories_and_advanced(
 ) -> None:
     set_profile_provider(lambda _hass: _profile("grid", "battery"))
     result = await _menu(hass, setup_integration.entry_id)
-    assert result["menu_options"] == ["grid", "battery", *ALWAYS]
+    assert result["menu_options"] == ["grid", "solar", "battery", *ALWAYS]
 
 
 async def test_an_ev_marked_absent_hides_the_ev_category(
@@ -93,7 +95,46 @@ async def test_an_ev_marked_absent_hides_the_ev_category(
     )
     set_profile_provider(lambda _hass: profile)
     result = await _menu(hass, setup_integration.entry_id)
-    assert result["menu_options"] == ["grid", *ALWAYS]
+    assert result["menu_options"] == SOURCES + ALWAYS
+
+
+def _bare_entry(**options: Any) -> MockConfigEntry:
+    return MockConfigEntry(domain="alpha_ems_manager", data={}, options=options)
+
+
+async def test_empty_profile_still_offers_source_pages(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    set_profile_provider(lambda _hass: _profile())
+    result = await _menu(hass, setup_integration.entry_id)
+    for step in (*SOURCES, "supplier", "preferences", "advanced"):
+        assert step in result["menu_options"]
+
+
+def test_stored_grid_key_with_empty_profile_offers_grid() -> None:
+    entry = _bare_entry(**{CONF_GRID_POWER_ENTITY: "sensor.grid"})
+    assert "grid" in _stored_categories(entry)
+    assert _stored_categories(_bare_entry()) == set()
+
+
+def test_ev_heating_outage_hidden_without_profile_or_keys() -> None:
+    assert not {"ev", "heating", "outage"} & _stored_categories(_bare_entry())
+    steps = options_menu_steps({"grid", "solar", "battery"})
+    assert not {"ev", "heating", "outage"} & set(steps)
+    stored = _stored_categories(_bare_entry(**{CONF_EV_POWER_ENTITY: "sensor.ev"}))
+    assert stored == {"ev"}
+
+
+async def test_discovery_raising_keeps_source_pages(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    def _boom(_hass: HomeAssistant) -> InstallationProfile:
+        raise RuntimeError("discovery failed")
+
+    set_profile_provider(_boom)
+    result = await _menu(hass, setup_integration.entry_id)
+    for step in SOURCES:
+        assert step in result["menu_options"]
 
 
 async def test_a_hidden_category_cannot_be_opened(
