@@ -64,8 +64,10 @@ def _profile(*categories: str) -> InstallationProfile:
         "ev": ("present", True),
         "heating": ("boiler_present", True),
     }
+    # The grid meter is detected as a source, so the missing step stays out.
     return InstallationProfile(
-        tuple(ProfileItem(c, *values[c], 0.95, "test") for c in categories)
+        tuple(ProfileItem(c, *values[c], 0.95, "test") for c in categories),
+        sources=(("grid_power_entity", "sensor.det_grid"),),
     )
 
 
@@ -217,9 +219,17 @@ def test_slider_maps_to_steering(value, expected) -> None:
     assert steering_for_slider(value) == expected
 
 
-async def test_ev_answered_yes_in_missing_step_gets_preferences(hass) -> None:
-    """The EV is absent from the profile but confirmed in the missing step."""
-    result = await _to_supplier(hass, "grid", ev_answer=True)
+async def test_ev_absent_from_the_profile_is_not_asked(hass) -> None:
+    """An undetected EV has a safe default (none): no missing step, no EV fields."""
+    result = await _to_supplier(hass, "grid")
+    assert result["step_id"] == "supplier"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "summary"
+
+
+async def test_ev_detected_present_gets_preferences(hass) -> None:
+    """A detected EV gets its preference fields without a missing step."""
+    result = await _to_supplier(hass, "grid", "ev")
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["step_id"] == "preferences"
     assert {str(k) for k in result["data_schema"].schema} == {
@@ -236,7 +246,8 @@ async def test_ev_present_false_in_profile_skips_preferences(hass) -> None:
             ProfileItem("solar", "peak_kw", 5.0, 0.95, "test"),
             ProfileItem("battery", "capacity_kwh", 10.0, 0.95, "test"),
             ProfileItem("ev", "present", False, 0.95, "test"),
-        )
+        ),
+        sources=(("grid_power_entity", "sensor.det_grid"),),
     )
     set_profile_provider(lambda _hass: profile)
     result = await hass.config_entries.flow.async_init(
