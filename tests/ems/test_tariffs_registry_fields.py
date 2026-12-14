@@ -89,6 +89,7 @@ EXPECTED: dict[ROW, dict[CompKey, tuple[float | None, str, bool, bool]]] = {
     },
     ("nextenergy", D("2027-01-01")): {
         ("feed_in_fee_per_kwh", None): (0.0, "cost", True, True),
+        ("feed_in_markup", None): (0.5, "compensation", False, True),
     },
 }
 

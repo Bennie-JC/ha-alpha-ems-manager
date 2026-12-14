@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "data_version": 9,
+  "data_version": 10,
   "generated_at": "2026-12-14T00:00:00+00:00",
   "statutory_rules": [
     {
@@ -347,7 +347,7 @@
           "condition": null,
           "confirmed": false,
           "status": "assumed",
-          "note": "Unconfirmed: one of two figures on the page, picked by assumption, and no VAT basis stated. Source quote: 'Per 1 januari 2027 verlagen wij onze inkoopkosten per kWh naar € 0,015 voor aansluitingen zonder teruglevering'; 0.017 is the figure for connections with feed-in (the page's second figure), chosen because this integration targets homes with PV or a battery; the schema holds one purchase_markup. VAT treatment is not stated; incl_vat=true is the nearest schema value. Retrieved 2026-12-12. fixed_monthly and feed_in_markup are unconfirmed and left out."
+          "note": "Unconfirmed: one of two figures on the page, picked by assumption, and no VAT basis stated (unverified). Applies to connections with feed-in only. Source https://www.anwb.nl/energie/wat-kost-1-kwh, figures: EUR 0.015 without feed-in, EUR 0.017 with feed-in. Source quote: 'Per 1 januari 2027 verlagen wij onze inkoopkosten per kWh naar € 0,015 voor aansluitingen zonder teruglevering'; 0.017 is the figure for connections with feed-in (the page's second figure), chosen because this integration targets homes with PV or a battery; the schema holds one purchase_markup. VAT treatment is not stated; incl_vat=true is the nearest schema value. Retrieved 2026-12-12. fixed_monthly and feed_in_markup are unconfirmed and left out."
         },
         {
           "kind": "feed_in_fee_per_kwh",
@@ -404,7 +404,7 @@
       "version": 1,
       "source": {
         "url": "https://www.nextenergy.nl/2027",
-        "retrieved_at": "2026-12-12",
+        "retrieved_at": "2026-12-14",
         "doc_date": null
       },
       "resolution": "quarter",
@@ -417,7 +417,16 @@
           "incl_vat": true,
           "condition": null,
           "confirmed": true,
-          "note": "Source quote: 'Nee, bij NextEnergy betaal je geen terugleverkosten.' Retrieved 2026-12-12. purchase_markup, fixed_monthly, feed_in_markup and feed_in_bonus are unconfirmed and left out (the Zonnebonus is per year and does not fit the per-kWh field)."
+          "note": "Source quote: 'Nee, bij NextEnergy betaal je geen terugleverkosten.' Retrieved 2026-12-14. purchase_markup and fixed_monthly are unpublished for 2027 and left out, never read as 0. No feed_in_bonus: the Zonnebonus (max EUR 75 per contract year) lapses with a battery, V2G or a wind turbine, and the EMS user has a battery, so it does not apply; the schema also has no per-year unit and the calculator refuses fraction bonuses."
+        },
+        {
+          "kind": "feed_in_markup",
+          "value": 0.5,
+          "unit": "fraction_of_supply_tariff",
+          "incl_vat": false,
+          "condition": null,
+          "confirmed": true,
+          "note": "Confirmed lower bound, not an exact value: at least 50% of the bare supply price per hour, excl. energy tax and VAT, never negative over a month. Source https://www.nextenergy.nl/2027, retrieved 2026-12-14."
         }
       ]
     }
