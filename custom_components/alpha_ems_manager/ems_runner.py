@@ -3798,9 +3798,10 @@ class LiveSelector:
             if self.gate_pending and self.gate is not None:
                 self.gate = replace(
                     self.gate,
-                    safety_buy=charge_class is not PurchaseClass.PRECAUTIONARY_BLOCKED,
+                    purchase_class_ok=charge_class
+                    is not PurchaseClass.PRECAUTIONARY_BLOCKED,
                 )
-                if not self.gate.safety_buy:
+                if not self.gate.purchase_class_ok:
                     self._own_mode(str(FallbackReason.LP_RECOVERING))
                     return ()
                 if self.gate.passed:

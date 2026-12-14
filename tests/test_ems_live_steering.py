@@ -1057,12 +1057,12 @@ def test_guard_stale_inputs_give_no_write():
     assert selector.gate is not None and selector.gate.inputs_fresh is False
 
 
-def test_guard_safety_buy_blocked_gives_no_write():
+def test_guard_purchase_class_blocked_gives_no_write():
     selector = _armed(True)
     steps = [_soc_step(0, 3.0), _soc_step(1, 3.1, 0.1)]
     out = _gate_select(selector, _outcome(steps), reserve_floor_kwh=2.0)
     assert out == () and selector.own_mode_active and selector.gate_pending
-    assert selector.gate is not None and selector.gate.safety_buy is False
+    assert selector.gate is not None and selector.gate.purchase_class_ok is False
 
 
 def test_unarmed_selector_keeps_todays_behaviour():
@@ -1184,3 +1184,51 @@ def test_call_site_passes_tariffs_and_input_guard_to_the_gate():
     )
     assert asyncio.run(coord._async_live_targets(NOW, MagicMock())) == ()
     assert coord.ems_live.gate.inputs_fresh is False
+
+
+@pytest.mark.parametrize("fault", [RuntimeError("boom"), AttributeError("arm_restart")])
+def test_a_fault_while_arming_the_restart_gate_keeps_lp_steering(fault):
+    coord = _gate_coord()
+    coord._restart_armed = False
+    live = coord.ems_live
+    seen = []
+    real_select = live.select
+
+    def spy(steering, outcome, *args, **kwargs):
+        seen.append(outcome)
+        return real_select(steering, outcome, *args, **kwargs)
+
+    live.select = spy
+    live.arm_restart = MagicMock(side_effect=fault)
+    _, patches = _marker_patches(None)
+    with patches[0], patches[1], patches[2]:
+        asyncio.run(coord._async_live_targets(NOW, MagicMock()))
+    # The selector still ran with the freshly solved plan; the cycle did not
+    # fall back to the native "no outcome" path.
+    assert seen and seen[-1] is not None
+
+
+@pytest.mark.parametrize("failing", ["async_load", "integration"])
+def test_a_marker_load_failure_still_arms_the_gate_as_a_cold_start(failing):
+    coord = _gate_coord()
+    coord._restart_armed = False
+    live = coord.ems_live
+    live.arm_restart = MagicMock(wraps=live.arm_restart)
+    store, patches = _marker_patches(None)
+    if failing == "async_load":
+        store.async_load = AsyncMock(side_effect=RuntimeError("store down"))
+        with patches[0], patches[1], patches[2]:
+            out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
+    else:
+        with (
+            patches[0],
+            patch(
+                "homeassistant.loader.async_get_integration",
+                AsyncMock(side_effect=RuntimeError("no integration")),
+            ),
+            patches[2],
+        ):
+            out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
+    live.arm_restart.assert_called_once_with(False)
+    assert live.gate_pending
+    assert out == () and live.reason == "lp_recovering"

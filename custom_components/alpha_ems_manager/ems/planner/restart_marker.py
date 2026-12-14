@@ -71,7 +71,7 @@ class FirstActionGate:
     reserve_floor: bool = False
     tariff_confirmed: bool = False
     inputs_fresh: bool = False
-    safety_buy: bool = False
+    purchase_class_ok: bool = False
 
     @property
     def passed(self) -> bool:
@@ -79,7 +79,7 @@ class FirstActionGate:
             self.reserve_floor
             and self.tariff_confirmed
             and self.inputs_fresh
-            and self.safety_buy
+            and self.purchase_class_ok
         )
 
     def as_dict(self) -> dict[str, bool]:
@@ -87,6 +87,6 @@ class FirstActionGate:
             "reserve_floor": self.reserve_floor,
             "tariff_confirmed": self.tariff_confirmed,
             "inputs_fresh": self.inputs_fresh,
-            "safety_buy": self.safety_buy,
+            "purchase_class_ok": self.purchase_class_ok,
             "passed": self.passed,
         }
