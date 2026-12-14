@@ -416,7 +416,6 @@ async def test_the_options_flow_still_opens_normally(
         "battery",
         "ev",
         "ev_vehicle",
-        "outage",
         "outage_priorities",
         "emergency",
         "heating",

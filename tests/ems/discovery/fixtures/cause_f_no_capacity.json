@@ -1,0 +1,50 @@
+{
+  "name": "cause_f_no_capacity",
+  "vendors": [
+    "Voltara"
+  ],
+  "language": "en",
+  "cause": "f",
+  "devices": [
+    {
+      "id": "dev_bat",
+      "name": "Voltara Store",
+      "manufacturer": "Voltara",
+      "model": "VS-1"
+    }
+  ],
+  "entities": [
+    {
+      "entity_id": "sensor.voltara_store_soc",
+      "name": "Battery state of charge",
+      "device_id": "dev_bat",
+      "device_class": "battery",
+      "unit": "%",
+      "state_class": "measurement"
+    },
+    {
+      "entity_id": "sensor.voltara_store_power",
+      "name": "Battery power",
+      "device_id": "dev_bat",
+      "device_class": "power",
+      "unit": "W",
+      "state_class": "measurement"
+    }
+  ],
+  "states": {
+    "sensor.voltara_store_soc": "40",
+    "sensor.voltara_store_power": "-300"
+  },
+  "expected": {
+    "battery_soc": {
+      "entity": "sensor.voltara_store_soc",
+      "min_confidence": "likely",
+      "never_select": []
+    },
+    "battery_capacity_kwh": {
+      "entity": null,
+      "min_confidence": "likely",
+      "never_select": []
+    }
+  }
+}

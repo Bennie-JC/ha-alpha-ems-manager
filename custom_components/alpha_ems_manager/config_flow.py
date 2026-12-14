@@ -291,10 +291,8 @@ from .ems.outage.const import (
     CONF_OUTAGE_DURATION_P90_HOURS,
     CONF_OUTAGE_ENTITIES,
     CONF_OUTAGE_PROTECTED_EXTRA,
-    OUTAGE_ACTIONS,
     OUTAGE_ASSUMPTION_RANGES,
     OUTAGE_BALANCE_PROFILES,
-    OUTAGE_PRIORITIES,
     OUTAGE_PROTECTED_BASE,
     OUTAGE_PROTECTED_OPTIONAL,
     PRIORITY_P2,
@@ -1674,7 +1672,6 @@ def _battery_planning_schema(
 _LEARNED_OVERRIDE_KEYS: tuple[str, ...] = (
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BOILER_KWH_DAY_OVERRIDE,
-    CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT,
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_GRID_POWER_ALT_ENTITY,
     CONF_PV_POWER_ALT_ENTITY,
@@ -1701,14 +1698,6 @@ def _learned_override_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
                     "suggested_value": current(CONF_BOILER_KWH_DAY_OVERRIDE, None)
                 },
             ): _BOILER_DEMAND_SELECTOR,
-            vol.Optional(
-                CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT,
-                description={
-                    "suggested_value": current(
-                        CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT, None
-                    )
-                },
-            ): _RESERVE_OVERRIDE_SELECTOR,
             vol.Optional(
                 CONF_EV_KWH_DAY_OVERRIDE,
                 description={
@@ -2526,9 +2515,6 @@ _OUTAGE_KINDS = (
     (CONF_OUTAGE_ENTITIES, KIND_ENTITY),
 )
 
-CONF_OUTAGE_TARGET = "outage_target"
-CONF_OUTAGE_TARGET_PRIORITY = "outage_target_priority"
-CONF_OUTAGE_TARGET_ACTIONS = "outage_target_actions"
 _OUTAGE_ASSUMPTION_KEYS = tuple(OUTAGE_ASSUMPTION_RANGES)
 
 
@@ -2543,7 +2529,7 @@ def _outage_protected(stored: Any) -> list[str]:
 def _outage_priorities_schema(
     policy: OutagePolicy, current: Callable[[str, Any], Any]
 ) -> vol.Schema:
-    """Return the priorities form: one target at a time, profile, assumptions."""
+    """Return the priorities form: balance profile, assumptions, protected."""
 
     def select(
         options: list[str],
@@ -2570,17 +2556,6 @@ def _outage_priorities_schema(
         )
 
     fields: dict[Any, Any] = {
-        vol.Optional(CONF_OUTAGE_TARGET): select(
-            [f"{t.kind}:{t.target_id}" for t in policy.targets]
-        ),
-        vol.Optional(CONF_OUTAGE_TARGET_PRIORITY): select(
-            list(OUTAGE_PRIORITIES), translation_key=CONF_OUTAGE_TARGET_PRIORITY
-        ),
-        vol.Optional(CONF_OUTAGE_TARGET_ACTIONS, default=[]): select(
-            list(OUTAGE_ACTIONS),
-            multiple=True,
-            translation_key=CONF_OUTAGE_TARGET_ACTIONS,
-        ),
         vol.Required(
             CONF_OUTAGE_BALANCE_PROFILE, default=policy.balance_profile
         ): select(
@@ -2636,6 +2611,7 @@ def _emergency_schema(
                 CONF_EMERGENCY_RESERVE_ENABLED, DEFAULT_EMERGENCY_RESERVE_ENABLED
             ),
         ): selector.BooleanSelector(),
+        optional(CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT): _RESERVE_OVERRIDE_SELECTOR,
         vol.Required(
             CONF_EMERGENCY_HAS_BACKUP,
             default=current(CONF_EMERGENCY_HAS_BACKUP, DEFAULT_EMERGENCY_HAS_BACKUP),
@@ -2727,10 +2703,10 @@ OPTIONS_CATEGORIES: tuple[tuple[str, str | None, tuple[str, ...]], ...] = (
     # Boiler and airco share the heating page until their fields are split.
     ("boiler", "heating", ("heating",)),
     ("airco", "heating", ("airco",)),
-    ("supplier", None, ("supplier", "supplier_advanced", "economics")),
-    ("emergency_power", "outage", ("outage", "outage_priorities", "emergency")),
+    ("supplier", None, ("supplier", "economics")),
+    ("emergency_power", "outage", ("emergency", "outage_priorities")),
     ("preferences", None, ("preferences",)),
-    ("advanced", None, ("control", "energy", "advanced")),
+    ("advanced", None, ("control", "energy", "advanced", "supplier_advanced")),
 )
 
 
@@ -3034,68 +3010,22 @@ class AlphaEmsOptionsFlow(OptionsFlow):
     async def async_step_emergency(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Show and validate the emergency backup reserve settings.
+        """Show and validate the emergency-power page: reserve and outage.
 
-        Off by default. Targets are stored as fractions; an emptied optional
-        field is dropped from the stored options so it can be cleared.
+        One page holds the emergency reserve settings (including the reserve
+        override) and the outage selection. Off by default. Targets are stored
+        as fractions; an emptied optional field is dropped from the stored
+        options so it can be cleared. The outage selection lives in the outage
+        store, not in the entry options.
         """
         entry = self.config_entry
 
         def current(key: str, default: Any = None) -> Any:
             return entry.options.get(key, entry.data.get(key, default))
 
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            postcode = str(user_input.get(CONF_EMERGENCY_POSTCODE) or "").strip()
-            if postcode and not (
-                len(postcode) == 4 and postcode.isascii() and postcode.isdigit()
-            ):
-                errors[CONF_EMERGENCY_POSTCODE] = "invalid_postcode"
-            targets = [user_input[key] for key in _EMERGENCY_TARGET_KEYS]
-            if any(not 0 <= value <= 100 for value in targets) or any(
-                later < earlier for earlier, later in pairwise(targets)
-            ):
-                errors[CONF_EMERGENCY_TARGET_NORMAL] = "invalid_emergency_targets"
-            if not errors:
-                data = {
-                    k: v
-                    for k, v in entry.options.items()
-                    if k not in _EMERGENCY_OPTIONAL_KEYS
-                }
-                data.update(user_input)
-                if postcode:
-                    data[CONF_EMERGENCY_POSTCODE] = postcode
-                else:
-                    data.pop(CONF_EMERGENCY_POSTCODE, None)
-                for key in _EMERGENCY_TARGET_KEYS:
-                    data[key] = float(user_input[key]) / 100
-                for key in _EMERGENCY_OPTIONAL_KEYS:
-                    if data.get(key) in (None, ""):
-                        data.pop(key, None)
-                return self.async_create_entry(title="", data=data)
-
-        home = (self.hass.config.latitude, self.hass.config.longitude)
-        return self.async_show_form(
-            step_id="emergency",
-            data_schema=self.add_suggested_values_to_schema(
-                _emergency_schema(current, home), user_input
-            ),
-            errors=errors,
-        )
-
-    async def async_step_outage(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Select the areas, devices and entities that take part in outages.
-
-        Nothing is selected by default and unselected targets are never
-        controlled. The selection lives in the outage store, not in the entry
-        options. A target that stays selected keeps its stored priority and
-        actions; a new one starts with an empty allowed-action set.
-        """
-        store = OutageConfigStore(self.hass, self.config_entry.entry_id)
+        store = OutageConfigStore(self.hass, entry.entry_id)
         policy = await store.async_load()
-        approval_store = OutageApprovalStore(self.hass, self.config_entry.entry_id)
+        approval_store = OutageApprovalStore(self.hass, entry.entry_id)
         approval = await approval_store.async_load()
         approved = approval.get("simulation_approved") is True
         failsafe_latched = approval.get("shadow_forced") is True
@@ -3108,14 +3038,25 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         # Shown in the step description and the gate error: how far the shadow
         # period is and how long it has to be.
         days_recorded = shadow_day_count(approval)
-        days_required = required_shadow_days(self.config_entry.options)
+        days_required = required_shadow_days(entry.options)
         errors: dict[str, str] = {}
         if user_input is not None:
+            postcode = str(user_input.get(CONF_EMERGENCY_POSTCODE) or "").strip()
+            if postcode and not (
+                len(postcode) == 4 and postcode.isascii() and postcode.isdigit()
+            ):
+                errors[CONF_EMERGENCY_POSTCODE] = "invalid_postcode"
+            targets = [user_input[key] for key in _EMERGENCY_TARGET_KEYS]
+            if any(not 0 <= value <= 100 for value in targets) or any(
+                later < earlier for earlier, later in pairwise(targets)
+            ):
+                errors[CONF_EMERGENCY_TARGET_NORMAL] = "invalid_emergency_targets"
+
             existing = {(t.kind, t.target_id): t for t in policy.targets}
-            targets: list[TargetPolicy] = []
+            outage_targets: list[TargetPolicy] = []
             for key, kind in _OUTAGE_KINDS:
                 for target_id in dict.fromkeys(user_input.get(key) or []):
-                    targets.append(
+                    outage_targets.append(
                         existing.get((kind, target_id))
                         or TargetPolicy(target_id, kind, PRIORITY_P2)
                     )
@@ -3126,7 +3067,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             if want_auto and not can_enable_auto_control(
                 shadow_export_present=shadow_export_present(
                     getattr(
-                        getattr(self.config_entry, "runtime_data", None),
+                        getattr(entry, "runtime_data", None),
                         "outage_shadow",
                         None,
                     )
@@ -3138,7 +3079,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 errors[CONF_OUTAGE_AUTOMATIC_CONTROL] = "auto_control_gate_closed"
             try:
                 new_policy = validate_policy(
-                    to_dict(OutagePolicy(tuple(targets), policy.balance_profile))
+                    to_dict(OutagePolicy(tuple(outage_targets), policy.balance_profile))
                 )
             except PolicyError:
                 errors["base"] = "invalid_outage_selection"
@@ -3158,7 +3099,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     # place that clears the failsafe latch.
                     await async_clear_failsafe(self.hass, approval_store)
                     approval = {**approval, "shadow_forced": False}
-                runtime = getattr(self.config_entry, "runtime_data", None)
+                runtime = getattr(entry, "runtime_data", None)
                 if runtime is not None and hasattr(runtime, "outage_approval"):
                     runtime.outage_approval = {
                         **(runtime.outage_approval or {}),
@@ -3166,25 +3107,52 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         "simulation_approved": want_approved,
                         "approved_at": None,
                     }
-                data = dict(self.config_entry.options)
+                # Outage-page keys are not options; the reserve override is
+                # an option that may be cleared by leaving it empty.
+                outage_keys = {key for key, _ in _OUTAGE_KINDS} | {
+                    CONF_OUTAGE_AUTOMATIC_CONTROL,
+                    CONF_OUTAGE_PRIVATE_SIMULATION_APPROVED,
+                }
+                data = {
+                    k: v
+                    for k, v in entry.options.items()
+                    if k not in _EMERGENCY_OPTIONAL_KEYS
+                }
+                data.update(
+                    {k: v for k, v in user_input.items() if k not in outage_keys}
+                )
+                if postcode:
+                    data[CONF_EMERGENCY_POSTCODE] = postcode
+                else:
+                    data.pop(CONF_EMERGENCY_POSTCODE, None)
+                for key in _EMERGENCY_TARGET_KEYS:
+                    data[key] = float(user_input[key]) / 100
+                for key in _EMERGENCY_OPTIONAL_KEYS:
+                    if data.get(key) in (None, ""):
+                        data.pop(key, None)
+                if (
+                    CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT not in user_input
+                    and CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT in data
+                ):
+                    data[CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT] = None
                 if want_auto or CONF_OUTAGE_AUTOMATIC_CONTROL in data:
                     data[CONF_OUTAGE_AUTOMATIC_CONTROL] = want_auto
                 return self.async_create_entry(title="", data=data)
 
-        return self.async_show_form(
-            step_id="outage",
-            data_schema=self.add_suggested_values_to_schema(
-                _outage_schema(
+        home = (self.hass.config.latitude, self.hass.config.longitude)
+        schema = vol.Schema(
+            {
+                **_emergency_schema(current, home).schema,
+                **_outage_schema(
                     selected,
-                    bool(
-                        self.config_entry.options.get(
-                            CONF_OUTAGE_AUTOMATIC_CONTROL, False
-                        )
-                    ),
+                    bool(entry.options.get(CONF_OUTAGE_AUTOMATIC_CONTROL, False)),
                     approved,
-                ),
-                user_input,
-            ),
+                ).schema,
+            }
+        )
+        return self.async_show_form(
+            step_id="emergency",
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
             errors=errors,
             description_placeholders={
                 "shadow_days": str(days_recorded),
@@ -3195,10 +3163,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
     async def async_step_outage_priorities(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Set priority and actions per target, the balance profile and assumptions.
+        """Set the balance profile and the outage assumptions.
 
-        One selected target is edited per submit. P0 with action ``off`` is
-        rejected by the policy schema, assumptions are range-checked, and the
+        Per-target priority and actions are not edited here; assumptions are
+        range-checked, and the
         protected list is the union of the base categories, the stored extras
         and the submitted ones, so it can grow but never shrink.
         """
@@ -3213,28 +3181,6 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         if user_input is not None:
             new_policy: OutagePolicy | None = None
             targets = list(policy.targets)
-            chosen = user_input.get(CONF_OUTAGE_TARGET)
-            if chosen:
-                kind, _, target_id = str(chosen).partition(":")
-                priority = user_input.get(CONF_OUTAGE_TARGET_PRIORITY)
-                index = next(
-                    (
-                        i
-                        for i, t in enumerate(targets)
-                        if (t.kind, t.target_id) == (kind, target_id)
-                    ),
-                    None,
-                )
-                if index is None or not priority:
-                    errors["base"] = "invalid_outage_policy"
-                else:
-                    targets[index] = TargetPolicy(
-                        target_id,
-                        kind,
-                        priority,
-                        frozenset(user_input.get(CONF_OUTAGE_TARGET_ACTIONS) or ()),
-                        targets[index].essential_control,
-                    )
             if not errors:
                 try:
                     new_policy = validate_policy(
@@ -3335,6 +3281,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         data[key] = flow.power
             return self.async_create_entry(title="", data=data)
 
+        snapshot = await self._energy_snapshot() if devices else None
         fields: dict[Any, Any] = {
             vol.Optional(
                 CONF_ENERGY_PREFILL_SOURCES,
@@ -3355,14 +3302,41 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 )
             )
         listing = "\n".join(
-            f"- device_{i}: {d.name or d.stat_consumption}"
-            for i, d in enumerate(devices)
+            self._energy_device_line(position, device, snapshot)
+            for position, device in enumerate(devices, start=1)
         )
         return self.async_show_form(
             step_id="energy",
             data_schema=vol.Schema(fields),
             description_placeholders={"devices": listing or "-"},
         )
+
+    async def _energy_snapshot(self) -> Any:
+        """Read the discovery snapshot; any failure counts as an empty one."""
+        from .ems.discovery.reader import async_read_snapshot
+        from .ems.discovery.snapshot import RegistrySnapshot
+
+        try:
+            return await async_read_snapshot(self.hass)
+        except Exception:  # the form must still render
+            return RegistrySnapshot()
+
+    def _energy_device_line(self, position: int, device: Any, snapshot: Any) -> str:
+        """Return ``<n>. <name> (<area>)``; the number is the list position."""
+        from .ems.discovery.display import resolve_display
+
+        stat_id = device.stat_consumption
+        state = self.hass.states.get(stat_id)
+        friendly = state.name if state is not None else None
+        info = resolve_display(
+            snapshot, stat_id, device.name, {stat_id: friendly} if friendly else None
+        )
+        name = info.name
+        if info.source == "fallback" and friendly and friendly.strip():
+            # The entity is not in the snapshot: use the state's friendly name.
+            name = friendly.strip()
+        area = f" ({info.area_name})" if info.area_name else ""
+        return f"{position}. {name}{area}"
 
     async def async_step_ev(
         self, user_input: dict[str, Any] | None = None

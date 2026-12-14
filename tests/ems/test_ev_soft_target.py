@@ -40,7 +40,11 @@ def solve(load, imp, soc0=0.0001, frozen=True, **kw):
         export_price=[min(p, 0.0) for p in imp],
         load_kwh=[0.0] * N,
         pv_kwh=[0.0] * N,
-        battery=BatterySpec(capacity_kwh=0.001) if frozen else BatterySpec(),
+        battery=BatterySpec(capacity_kwh=0.001)
+        if frozen
+        else BatterySpec(
+            capacity_kwh=10.0,
+        ),
         inverter=INV,
         soc0_kwh=soc0,
         loads=[load],

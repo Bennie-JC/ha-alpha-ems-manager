@@ -19,7 +19,12 @@ from typing import Any
 import numpy as np
 from homeassistant.util import dt as dt_util
 
-from .airco_write import AircoWriteState, async_write_airco_setpoint
+from .airco_write import (
+    AircoWriteState,
+    async_write_airco_setpoint,
+    observed_setpoint,
+    snapshot_airco_units,
+)
 from .boiler_write import BoilerWriteState, async_write_boiler_setpoint
 from .const import (
     AIRCO_LEARNED_A_MAX,
@@ -93,6 +98,7 @@ from .ems.execution.airco import (
     AircoIntent,
     airco_intent,
 )
+from .ems.execution.airco_devices import read_airco_devices
 from .ems.execution.boiler import BoilerIntent, boiler_intent
 from .ems.execution.capability import ActuatorCapability
 from .ems.execution.decision import QuarterDecision, attach_decisions
@@ -1815,6 +1821,11 @@ class ShadowRunner:
     #: Last-written airco setpoint, the yield window (memory only) and intent.
     airco_write: AircoWriteState = field(default_factory=AircoWriteState)
     airco_ownership: OwnershipState = field(default_factory=OwnershipState)
+    #: Per-unit state keyed by entity id. The first unit configured shares its
+    #: state and yield window with ``airco_write`` / ``airco_ownership``.
+    airco_units: dict[str, AircoWriteState] = field(default_factory=dict)
+    airco_ownerships: dict[str, OwnershipState] = field(default_factory=dict)
+    _airco_primary: str | None = None
     _airco_intent: AircoIntent | None = None
 
     def sync_suspension(self, coordinator: Any) -> None:
@@ -2486,39 +2497,79 @@ class ShadowRunner:
         stand-in until a real source is confirmed. There is no airco read-back,
         so a yield happens only while a yield window is open.
         """
-        before = (self.airco_write.last_written, self.airco_write.last_written_at)
+        before = self._airco_marks()
         try:
             airco = getattr(inputs, "airco", None)
             if airco is None:
                 return
             intent = self._airco_intent_for(now, outcome, inputs)
-            decision, self.airco_ownership = decide(
-                self.airco_ownership,
-                None,
-                None,
-                now,
-                tolerance=0.5,
-            )
             base_c = min(
                 max(float(airco.start_temp_c), BASE_SETPOINT_MIN_C),
                 BASE_SETPOINT_MAX_C,
             )
-            await async_write_airco_setpoint(
-                coordinator.hass,
-                intent,
-                ev_options(coordinator),
-                control_mode=coordinator.control_mode,
-                ownership=decision,
-                state=self.airco_write,
-                now=now,
-                base_c=base_c,
-                violations=(),
-            )
+            options = ev_options(coordinator)
+            for device in dict.fromkeys(read_airco_devices(options)):
+                try:
+                    await self._write_airco_unit(
+                        coordinator, device, intent, options, now, base_c
+                    )
+                except Exception:
+                    _LOGGER.debug("Airco unit write failed", exc_info=True)
         except Exception:
             _LOGGER.debug("Airco write failed", exc_info=True)
-        after = (self.airco_write.last_written, self.airco_write.last_written_at)
-        if before != after:
+        if before != self._airco_marks():
             await self._persist_airco_write(coordinator)
+
+    def _airco_marks(self) -> tuple[Any, ...]:
+        return tuple(
+            (d, s.last_written, s.last_written_at)
+            for d, s in sorted(self.airco_units.items())
+            if s.last_written is not None
+        )
+
+    async def _write_airco_unit(
+        self,
+        coordinator: Any,
+        device: str,
+        intent: AircoIntent | None,
+        options: Any,
+        now: datetime,
+        base_c: float,
+    ) -> None:
+        """Write one unit with its own state, yield window and read-back."""
+        hass = coordinator.hass
+        if device not in self.airco_units:
+            if self._airco_primary is None:
+                self._airco_primary = device
+                self.airco_units[device] = self.airco_write
+                self.airco_ownerships[device] = self.airco_ownership
+            else:
+                self.airco_units[device] = AircoWriteState()
+        state = self.airco_units[device]
+        ownership = self.airco_ownerships.get(device, OwnershipState())
+        written = state.last_written[1] if state.last_written else None
+        decision, ownership = decide(
+            ownership,
+            written,
+            observed_setpoint(hass, device) if written is not None else None,
+            now,
+            tolerance=0.5,
+        )
+        self.airco_ownerships[device] = ownership
+        if device == self._airco_primary:
+            self.airco_ownership = ownership
+        await async_write_airco_setpoint(
+            hass,
+            intent,
+            options,
+            control_mode=coordinator.control_mode,
+            ownership=decision,
+            state=state,
+            now=now,
+            base_c=base_c,
+            violations=(),
+            device=device,
+        )
 
     async def _persist_boiler_write(self, coordinator: Any) -> None:
         """Store the last written boiler setpoint so a restart can clear it."""
@@ -2536,7 +2587,9 @@ class ShadowRunner:
         if store is None:
             return
         try:
-            await store.async_save(self.airco_write.snapshot())
+            await store.async_save(
+                snapshot_airco_units(self.airco_units, self.airco_write)
+            )
         except Exception:
             _LOGGER.debug("Airco write state not persisted", exc_info=True)
 

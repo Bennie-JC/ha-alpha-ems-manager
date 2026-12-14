@@ -35,6 +35,11 @@ from ..const import (
 #: The load forecast-error trend sensor is generated per quantity in ``sensor.py``.
 _TREND_LOAD = "forecast_error_trend_load"
 
+#: The diagnostics-only reserve sensor (plain strings: its constant is gone) and
+#: the emergency-reserve sensor that replaces it.
+_RETIRED_DYNAMIC_RESERVE = "dynamic_battery_reserve"
+_EMERGENCY_RESERVE_KWH = "emergency_reserve_kwh"
+
 #: (deprecated sensor key, replacement entity key). The replacement is named in
 #: the issue text and in the sensor's ``deprecated_use`` attribute.
 DEPRECATED_SENSORS: tuple[tuple[str, str], ...] = (
@@ -43,6 +48,7 @@ DEPRECATED_SENSORS: tuple[tuple[str, str], ...] = (
     (SENSOR_NG_THROUGHPUT_TODAY, SENSOR_BATTERY_THROUGHPUT),
     (SENSOR_LEARNING_CONFIDENCE, _TREND_LOAD),
     (SENSOR_FORECAST_ERROR_WINDOW, SENSOR_FORECAST_RELIABILITY),
+    (_RETIRED_DYNAMIC_RESERVE, _EMERGENCY_RESERVE_KWH),
 )
 
 #: Sensors that are gone: no entity is created any more. Their notice is raised
@@ -58,6 +64,7 @@ RETIRED_SENSORS = frozenset(
         SENSOR_NG_THROUGHPUT_TODAY,
         SENSOR_LEARNING_DAYS,
         SENSOR_FORECAST_ERROR_YESTERDAY,
+        _RETIRED_DYNAMIC_RESERVE,
     }
 )
 

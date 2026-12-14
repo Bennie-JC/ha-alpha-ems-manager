@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import fields, is_dataclass
 
 import pytest
@@ -11,8 +12,8 @@ from custom_components.alpha_ems_manager.ems.discovery.classify import run_class
 from custom_components.alpha_ems_manager.option_suggestions import (
     detected_source_entities,
 )
-from tests.ems.discovery.scenarios import ALL_SCENARIOS, find_denied
-from tests.ems.discovery.scenarios.denylist import DENYLIST_TOKENS
+from tests.ems.discovery.scenarios import ALL_SCENARIOS, find_denied, loader
+from tests.ems.discovery.scenarios.denylist import DENYLIST_TOKENS, find_denied_in_json
 
 NAMES = sorted(ALL_SCENARIOS)
 
@@ -103,6 +104,20 @@ def test_no_fixture_string_matches_denylist(name):
     for st in ALL_SCENARIOS[name]().snapshot.states:
         for key, value in st.attributes:
             assert find_denied(f"{key} {value}") == []
+
+
+@pytest.mark.parametrize("path", loader.fixture_paths(), ids=lambda p: p.stem)
+def test_json_fixture_strings_match_no_denylist_token(path):
+    assert find_denied_in_json(json.loads(path.read_text(encoding="utf-8"))) == []
+
+
+def test_json_denylist_scan_finds_keys_and_nested_values():
+    doc = {"a": [{"name": "My Victron box"}], "http://x": "ok"}
+    assert sorted(t for _, t in find_denied_in_json(doc)) == [
+        r"\bhttps?://",
+        "victron",
+    ]
+    assert find_denied_in_json({"name": "Vendor A"}) == []
 
 
 def test_denylist_helper_detects_tokens():
