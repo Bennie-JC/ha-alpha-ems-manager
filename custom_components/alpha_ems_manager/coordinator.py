@@ -10777,9 +10777,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if floor_target is not None:
                 if soc_percent is None or plan_state is None:
                     reserve_breach = ReserveBreach.UNKNOWN
-                elif (
-                    plan_state.limits.energy_for_soc(soc_percent)
-                    <= floor_target.reserve_floor_kwh
+                elif plan_state.limits.energy_for_soc(soc_percent) <= max(
+                    floor_target.reserve_floor_kwh,
+                    # The device stops at the rounded write floor, so energy
+                    # below it is a breach even when the target floor is lower.
+                    plan_state.write_floor_energy_kwh,
                 ):
                     reserve_breach = ReserveBreach.YES
         self._reserve_breach = str(reserve_breach)

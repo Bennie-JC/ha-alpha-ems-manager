@@ -35,7 +35,7 @@ from custom_components.alpha_ems_manager.diagnostics import (
     async_get_config_entry_diagnostics,
 )
 
-from .conftest import BATTERY_SOC, HOUSE_LOAD, set_sensor
+from .conftest import BATTERY_POWER, BATTERY_SOC, HOUSE_LOAD, set_sensor
 from .forecast_helpers import (
     NORMAL,
     frozen,
@@ -664,7 +664,14 @@ async def test_the_planning_figures_survive_an_options_edit(
     assert result["step_id"] == "battery"
     await hass.config_entries.options.async_configure(
         result["flow_id"],
-        battery_options_payload(**{CONF_BATTERY_MIN_SOC_PERCENT: 35.0}),
+        battery_options_payload(
+            **{
+                # The page requires its sources; the replaced options held none.
+                "battery_soc_entity": BATTERY_SOC,
+                "battery_power_entity": BATTERY_POWER,
+                CONF_BATTERY_MIN_SOC_PERCENT: 35.0,
+            }
+        ),
     )
     await hass.async_block_till_done()
 
