@@ -53,7 +53,7 @@ async def sync(hass, backend, *, version="1.0", enabled=True, **extra):
         hass,
         ENTRY,
         enabled=enabled,
-        profile=PROFILE,
+        profile=extra.pop("profile", PROFILE),
         version=version,
         backend=backend,
         resolve=resolve,
@@ -435,3 +435,136 @@ def test_device_views_from_coordinator_results() -> None:
         DeviceView("Boiler", "Garage", "boiler", "certain", ("sensor.a",)),
     )
     assert ds._device_views(SimpleNamespace()) == ()
+
+
+def _registry_entry(hass: HomeAssistant):
+    from types import SimpleNamespace
+
+    entry = _entry()
+    entry.runtime_data.device_functions = {
+        "stat": SimpleNamespace(
+            name="Boiler",
+            area="Garage",
+            function="boiler",
+            confidence="certain",
+            entity_ids=("sensor.boiler",),
+        )
+    }
+    return entry
+
+
+def _fire_registry(hass, kind, data):
+    from homeassistant.helpers import area_registry as ar
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+
+    event = {
+        "device": dr.EVENT_DEVICE_REGISTRY_UPDATED,
+        "entity": er.EVENT_ENTITY_REGISTRY_UPDATED,
+        "area": ar.EVENT_AREA_REGISTRY_UPDATED,
+    }[kind]
+    hass.bus.async_fire(event, {"action": "update", **data})
+
+
+async def test_registry_burst_causes_one_sync_and_unload_removes_it(
+    hass: HomeAssistant,
+) -> None:
+    from datetime import timedelta
+    from unittest.mock import AsyncMock, patch
+
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    entry = _registry_entry(hass)
+    with (
+        patch.object(ds, "async_run_dashboard_sync", AsyncMock()) as run_mock,
+        patch.object(ds, "async_apply_device_functions", AsyncMock()) as apply_mock,
+    ):
+        unsub = ds.async_track_registry_changes(hass, entry)
+        # Unrelated entity: ignored.
+        _fire_registry(hass, "entity", {"entity_id": "sensor.other"})
+        await hass.async_block_till_done()
+        later = dt_util.utcnow() + timedelta(seconds=ds.REGISTRY_DEBOUNCE_SECONDS + 1)
+        async_fire_time_changed(hass, later)
+        await hass.async_block_till_done()
+        run_mock.assert_not_awaited()
+        # A burst of related events: one sync.
+        for _ in range(3):
+            _fire_registry(hass, "entity", {"entity_id": "sensor.boiler"})
+        _fire_registry(hass, "area", {"area_id": "garage"})
+        await hass.async_block_till_done()
+        run_mock.assert_not_awaited()  # still debouncing
+        async_fire_time_changed(hass, later)
+        await hass.async_block_till_done()
+        run_mock.assert_awaited_once_with(hass, entry)
+        apply_mock.assert_awaited_once_with(hass, entry)
+        # After unload nothing is scheduled any more.
+        _fire_registry(hass, "entity", {"entity_id": "sensor.boiler"})
+        unsub()
+        async_fire_time_changed(hass, later + timedelta(seconds=60))
+        await hass.async_block_till_done()
+        assert run_mock.await_count == 1
+
+
+async def test_registry_change_ignores_non_updates_and_unlisted_devices(
+    hass: HomeAssistant,
+) -> None:
+    from datetime import timedelta
+    from unittest.mock import AsyncMock, patch
+
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    entry = _registry_entry(hass)
+    with (
+        patch.object(ds, "async_run_dashboard_sync", AsyncMock()) as run_mock,
+        patch.object(ds, "async_apply_device_functions", AsyncMock()),
+    ):
+        unsub = ds.async_track_registry_changes(hass, entry)
+        hass.bus.async_fire(
+            dr.EVENT_DEVICE_REGISTRY_UPDATED,
+            {"action": "update", "device_id": "not-listed"},
+        )
+        hass.bus.async_fire(
+            "entity_registry_updated",
+            {"action": "create", "entity_id": "sensor.boiler"},
+        )
+        await hass.async_block_till_done()
+        async_fire_time_changed(
+            hass, dt_util.utcnow() + timedelta(seconds=ds.REGISTRY_DEBOUNCE_SECONDS + 1)
+        )
+        await hass.async_block_till_done()
+        run_mock.assert_not_awaited()
+        unsub()
+
+
+async def test_registry_rename_updates_untouched_and_keeps_edited_dashboard(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A changed profile regenerates an owned dashboard, never an edited one.
+
+    The generator does not render devices yet, so it is made to show them.
+    """
+    import dataclasses
+
+    def build(profile, resolve, language="en"):
+        return {"devices": [(d.name, d.area) for d in profile.devices]}
+
+    monkeypatch.setattr(ds, "build_dashboard", build)
+    backend = FakeBackend()
+    view = DeviceView("Boiler", "Garage", "boiler", "certain", ("sensor.b",))
+    profile = dataclasses.replace(PROFILE, devices=(view,))
+    moved = dataclasses.replace(
+        profile,
+        devices=(DeviceView("Tank", "Shed", "boiler", "certain", ("sensor.b",)),),
+    )
+    await sync(hass, backend, profile=profile)
+    assert await sync(hass, backend, profile=moved) is DashboardAction.UPDATE
+    assert backend.live == {"devices": [("Tank", "Shed")]}
+    assert await sync(hass, backend, profile=moved) is DashboardAction.UNCHANGED
+    edited = {"edited": True}
+    backend.live = edited
+    assert await sync(hass, backend, profile=profile) is DashboardAction.OWNER_MODIFIED
+    assert backend.live == edited
+    assert issue(hass) is not None

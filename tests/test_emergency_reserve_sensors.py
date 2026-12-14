@@ -91,9 +91,10 @@ def _decision() -> ReserveDecision:
     )
 
 
-def _sensor(key: str, decision) -> AlphaEmsSensor:
+def _sensor(key: str, decision, enforcement=None) -> AlphaEmsSensor:
     coordinator = SimpleNamespace(
         emergency_reserve=decision,
+        reserve_enforcement=enforcement,
         last_update_success=True,
         entry=SimpleNamespace(entry_id="e1", title="t", data={}, options={}),
     )
@@ -160,6 +161,8 @@ def test_attributes() -> None:
         "reason_code": "storm_warning",
         "window_start": NOW.isoformat(),
         "window_end": (NOW + timedelta(hours=6)).isoformat(),
+        "enforcement_status": None,
+        "enforcement_block_reason": None,
     }
     warn = _sensor(SENSOR_EMERGENCY_WEATHER_WARNINGS, _decision())
     assert warn.extra_state_attributes["warnings"] == [
@@ -279,3 +282,34 @@ def test_backup_hours_outage_attribute_needs_a_critical_load(
     )
     sensor = _sensor(SENSOR_EMERGENCY_BACKUP_HOURS, decision)
     assert sensor.extra_state_attributes == expected
+
+
+def test_enforcement_status_shows_failure_and_clears_on_success() -> None:
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.enforcement_status import (  # noqa: E501
+        ReserveEnforcementStatus,
+    )
+
+    def attrs(status):
+        return _sensor(
+            SENSOR_EMERGENCY_RESERVE_REASON, _decision(), status
+        ).extra_state_attributes
+
+    failed = attrs(ReserveEnforcementStatus("failed", "command_failed", 3))
+    assert failed["enforcement_status"] == "failed"
+    assert failed["enforcement_block_reason"] == "command_failed"
+    ok = attrs(ReserveEnforcementStatus())
+    assert ok["enforcement_status"] == "ok"
+    assert ok["enforcement_block_reason"] is None
+
+
+@pytest.mark.parametrize("level", list(RiskLevel))
+def test_reason_sensor_reports_every_level_and_off(level) -> None:
+    decision = _decision()
+    risk = dataclasses.replace(
+        decision.risk, level=level, reason_code=f"code_{level.name}"
+    )
+    attrs = _sensor(
+        SENSOR_EMERGENCY_RESERVE_REASON, dataclasses.replace(decision, risk=risk)
+    ).extra_state_attributes
+    assert attrs["level"] == level.name.lower()
+    assert attrs["reason_code"] == f"code_{level.name}"

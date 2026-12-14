@@ -3604,11 +3604,14 @@ def _reserve_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
     if decision is None:
         return {}
     risk = decision.risk
+    enforcement = getattr(coordinator, "reserve_enforcement", None)
     return {
         "level": risk.level.name.lower(),
         "reason_code": risk.reason_code,
         "window_start": _iso(risk.window_start),
         "window_end": _iso(risk.window_end),
+        "enforcement_status": getattr(enforcement, "state", None),
+        "enforcement_block_reason": getattr(enforcement, "block_reason", None),
     }
 
 
