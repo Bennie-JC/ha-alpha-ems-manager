@@ -20,6 +20,7 @@ import numpy as np
 from homeassistant.util import dt as dt_util
 
 from .airco_write import AircoWriteState, async_write_airco_setpoint
+from .alphaess_adapter import read_discharge_cutoff_percent
 from .boiler_write import BoilerWriteState, async_write_boiler_setpoint
 from .const import (
     AIRCO_LEARNED_A_MAX,
@@ -1442,7 +1443,9 @@ def snapshot_from_refresh(
         soc_kwh=soc,
         battery_capacity_kwh=cfg.battery_capacity_kwh,
         battery_min_soc_percent=physical_floor_percent(
-            cfg.battery_min_soc_percent, entry_options(coordinator)
+            cfg.battery_min_soc_percent,
+            entry_options(coordinator),
+            read_discharge_cutoff_percent(getattr(coordinator, "hass", None)),
         ),
         battery_max_charge_kw=cfg.battery_max_charge_kw,
         battery_max_discharge_kw=cfg.battery_max_discharge_kw,

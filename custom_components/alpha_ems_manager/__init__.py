@@ -381,6 +381,17 @@ def _migrate_2_7_to_2_8(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     hass.config_entries.async_update_entry(entry, options=options, minor_version=8)
 
 
+def _migrate_2_8_to_2_9(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Add an empty ``value_origin`` mapping (provenance of saved values).
+
+    Add-only: nothing is removed, renamed or overwritten; an existing
+    ``value_origin`` is kept as it is.
+    """
+    options = dict(entry.options)
+    options.setdefault("value_origin", {})
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=9)
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
 _MINOR_STEPS = {
     (2, 1): _migrate_2_1_to_2_2,
@@ -390,6 +401,7 @@ _MINOR_STEPS = {
     (2, 5): _migrate_2_5_to_2_6,
     (2, 6): _migrate_2_6_to_2_7,
     (2, 7): _migrate_2_7_to_2_8,
+    (2, 8): _migrate_2_8_to_2_9,
 }
 
 

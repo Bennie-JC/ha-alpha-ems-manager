@@ -297,6 +297,8 @@ async def test_battery_efficiency_block(
         "effective_pct",
         "gap_pct",
         "learned_raw",
+        "learned_rejected",
+        "rejected_reason",
         "resolved",
     }
     assert block["resolved"] == {
@@ -306,6 +308,8 @@ async def test_battery_efficiency_block(
     }
     assert block["learned_pct"] is None
     assert block["learned_raw"] is None
+    assert block["learned_rejected"] is None
+    assert block["rejected_reason"] is None
     assert block["gap_pct"] is None
     assert block["effective_pct"] == block["configured_pct"]
 

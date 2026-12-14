@@ -125,7 +125,7 @@ def test_confirmed_state_reaches_the_plan_floor(monkeypatch) -> None:
         mod, "resolve_coordinator_efficiency", lambda c: SimpleNamespace(value_pct=90)
     )
     monkeypatch.setattr(mod, "load_forecast_from", lambda *a, **k: None)
-    monkeypatch.setattr(mod, "physical_floor_percent", lambda v, o: v)
+    monkeypatch.setattr(mod, "physical_floor_percent", lambda v, o, d=None: v)
 
     def floor_at(now, volts):
         _grid(states, volts, now)

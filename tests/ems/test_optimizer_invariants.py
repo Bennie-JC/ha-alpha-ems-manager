@@ -420,3 +420,30 @@ def test_netting_haircut_keeps_pv_self_consumption_via_the_battery() -> None:
     assert float(np.sum(s.discharge_ac_kwh)) == pytest.approx(
         float(np.sum(ref.discharge_ac_kwh)), abs=1e-3
     )
+
+
+# SHA-256 of ``json.dumps(plan.to_dict(), sort_keys=True)`` for the battery-only
+# problems below, taken from the beta.64 code before the phase and comfort rows.
+_BETA64_PLAN_HASHES = {
+    0: "59ae149d035762ab50f91228ad691c07a1e64ef374061e3cf76c526baaf25bd1",
+    3: "4fc0c42176c947b4ee467b24ae42d561011f591febe78c4657e058d293bd04b8",
+}
+
+
+@pytest.mark.parametrize("seed", sorted(_BETA64_PLAN_HASHES))
+def test_battery_only_plan_equals_beta64(seed: int) -> None:
+    import hashlib
+    import json
+
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+
+    base = _day_problem(seed, wear=0.02)
+    plan = solve_plan(base)
+    digest = hashlib.sha256(
+        json.dumps(plan.to_dict(), sort_keys=True).encode()
+    ).hexdigest()
+    assert digest == _BETA64_PLAN_HASHES[seed]
+    assert "comfort_slack_kwh" not in plan.to_dict()
+    # Explicitly empty new inputs change nothing either.
+    explicit = Problem(**{**base.__dict__, "phase_limit_kw": None, "comfort": ()})
+    assert solve_plan(explicit).to_dict() == plan.to_dict()

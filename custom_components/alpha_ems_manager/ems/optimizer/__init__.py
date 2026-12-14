@@ -2,6 +2,7 @@
 
 from .margins import effective_hurdle, explain
 from .model import (
+    ComfortRequirement,
     Problem,
     RawSolution,
     SolveError,
@@ -13,6 +14,7 @@ from .result import ObjectiveBreakdown, PlanResult, StepPlan, solve_plan
 from .terminal import TerminalValue, terminal_from_outlook, terminal_from_scenarios
 
 __all__ = [
+    "ComfortRequirement",
     "ObjectiveBreakdown",
     "PlanResult",
     "Problem",
