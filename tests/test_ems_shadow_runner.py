@@ -19,6 +19,7 @@ from custom_components.alpha_ems_manager.coordinator import (
     SourceConfig,
 )
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerLoop
+from custom_components.alpha_ems_manager.ems_runtime import registry_notice
 from custom_components.alpha_ems_manager.forecast import DayForecast
 from custom_components.alpha_ems_manager.price_forecast import (
     PriceForecast,
@@ -28,7 +29,7 @@ from custom_components.alpha_ems_manager.pv_forecast import PvForecast
 from custom_components.alpha_ems_manager.storage import interval_start_utc
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
-pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
+pytestmark = pytest.mark.usefixtures("confirmed_tariffs", "no_registry_cache")
 
 TZ = ZoneInfo("Europe/Amsterdam")
 TODAY = date(2027, 1, 5)
@@ -115,6 +116,23 @@ def _view(prices_days: int = 2, pv_available: bool = True) -> ems_runner.Refresh
     )
 
 
+class _EmptyRegistryCache:
+    """Stands in for ``RegistryCache``: no stored update, no ``.storage`` access."""
+
+    def __init__(self, hass, entry_id: str) -> None:
+        self.entry_id = entry_id
+
+    async def async_load(self) -> dict:
+        return {}
+
+
+@pytest.fixture
+def no_registry_cache(monkeypatch):
+    """Rigs built with ``_coordinator`` have no storage: the registry priming that
+    ``ShadowRunner.async_run`` does sees an empty cache for ``test-entry``."""
+    monkeypatch.setattr(registry_notice, "RegistryCache", _EmptyRegistryCache)
+
+
 def _coordinator(solver=None, writes: MagicMock | None = None):
     """A real ``AlphaEmsCoordinator`` instance without running its __init__."""
 
@@ -124,8 +142,11 @@ def _coordinator(solver=None, writes: MagicMock | None = None):
     coord = AlphaEmsCoordinator.__new__(AlphaEmsCoordinator)
     coord.hass = SimpleNamespace(
         async_add_executor_job=run_job,
-        config=SimpleNamespace(path=lambda *parts: "/nonexistent/" + "/".join(parts)),
+        config=SimpleNamespace(
+            path=lambda *parts: "/nonexistent/" + "/".join(parts),
+        ),
     )
+    coord.entry = SimpleNamespace(entry_id="test-entry", data={}, options={})
     coord.config = SimpleNamespace(**CONFIG_FIELDS)
     coord.writes = writes
     solve = solver or (lambda p, s: SimpleNamespace(steps=p.steps))
