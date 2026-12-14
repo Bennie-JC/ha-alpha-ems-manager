@@ -1,6 +1,6 @@
-"""Post-hoc audit of EMS decisions on a private snapshot export (steps 1-2).
+"""Post-hoc audit of EMS decisions on a private snapshot export (steps 1-3).
 
-    python -m twin.audit_private_run --data /data --out /out
+    python -m twin.audit_private_run --data /data --out /out [--terms /terms.json]
 
 Runs on PRIVATE data. ``--data`` (or ``TWIN_PRIVATE_DATA``) is a read-only
 snapshot directory (schema: ``audit_loader``). ``--out`` is checked with
@@ -22,6 +22,7 @@ from pathlib import Path
 
 from .audit_flows import balance_summary, reconstruct_flows
 from .audit_loader import INPUT_NAMES, load_snapshot_dir
+from .audit_prices import check_price_parity, load_terms, price_summary
 from .ems_private_run import _is_hex64, refuse_out
 from .private_run import check_output
 
@@ -52,6 +53,12 @@ FLOW_KEYS = (
     "decision_export",
     "decision_idle",
 )
+PRICE_KEYS = (
+    "quarters_checked",
+    "quarters_unpriced",
+    "quarters_parity_failed",
+    "price_delta_max_eur_kwh",
+)
 ALLOWED_KEYS = {
     "schema_version": None,
     "input_sha256": dict.fromkeys(INPUT_KEYS),
@@ -59,6 +66,7 @@ ALLOWED_KEYS = {
     "n_states": None,
     "data_quality": dict.fromkeys(QUALITY_KEYS),
     "flows": dict.fromkeys(FLOW_KEYS),
+    "prices": dict.fromkeys(PRICE_KEYS),
 }
 
 
@@ -66,16 +74,22 @@ def check_schema(result: dict) -> None:
     """Refuse a result whose keys differ from ``ALLOWED_KEYS``; errors name a path."""
     if set(result) != set(ALLOWED_KEYS):
         raise ValueError("unexpected keys at /")
-    for k in ("input_sha256", "data_quality", "flows"):
+    for k in ("input_sha256", "data_quality", "flows", "prices"):
         if set(result[k]) != set(ALLOWED_KEYS[k]):
             raise ValueError(f"unexpected keys at /{k}")
     if not all(_is_hex64(v) for v in result["input_sha256"].values()):
         raise ValueError("input_sha256 values must be 64-hex digests")
 
 
-def build_result(data: Path) -> dict:
+def build_result(data: Path, terms_path: Path | None = None) -> dict:
+    """Run the audit steps; the price step needs ``terms_path`` (else keys are None)."""
     frame, meta = load_snapshot_dir(data)
     meta["flows"] = balance_summary(reconstruct_flows(frame))
+    if terms_path is None:
+        meta["prices"] = dict.fromkeys(PRICE_KEYS)
+    else:
+        prices = check_price_parity(frame, load_terms(terms_path))
+        meta["prices"] = price_summary(prices)
     meta["input_sha256"] = {Path(n).stem: h for n, h in meta["input_sha256"].items()}
     return {"schema_version": SCHEMA_VERSION, **meta}
 
@@ -105,13 +119,18 @@ def main(argv=None) -> int:
         required=True,
         help="output directory outside any git work tree and outside --data",
     )
+    ap.add_argument(
+        "--terms",
+        default=os.environ.get("TWIN_AUDIT_TERMS"),
+        help="supplier terms JSON outside the repo (default: env TWIN_AUDIT_TERMS)",
+    )
     args = ap.parse_args(argv)
     if not args.data:
         raise SystemExit("--data is required (or env TWIN_PRIVATE_DATA)")
     reason = refuse_out(Path(args.out), Path(args.data))
     if reason:
         raise SystemExit(reason)
-    result = build_result(Path(args.data))
+    result = build_result(Path(args.data), Path(args.terms) if args.terms else None)
     write_result(result, Path(args.out))
     print(f"wrote {OUT_NAME}", file=sys.stderr)
     return 0

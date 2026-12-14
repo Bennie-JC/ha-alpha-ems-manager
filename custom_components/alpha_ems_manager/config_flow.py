@@ -335,7 +335,7 @@ from .setup_profile import (
     confidence_label,
     get_profile,
     item_id,
-    missing_items,
+    required_missing_items,
     spec_for,
 )
 from .setup_wizard import WizardState, next_step, remaining_steps
@@ -2007,7 +2007,7 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
             needed = {"safety", "supplier"}
             if profile.items:
                 needed.add("detected")
-            if missing_items(profile):
+            if required_missing_items(profile):
                 needed.add("missing")
             # Which preferences apply depends on the missing-step answers, so
             # the step is decided when it is reached and skipped when empty.
@@ -2154,7 +2154,7 @@ class AlphaEmsConfigFlow(ConfigFlow, domain=DOMAIN):
         state = self._wizard()
         wanted = [
             ck
-            for ck in missing_items(state.profile, state.rejected)
+            for ck in required_missing_items(state.profile, state.rejected)
             # Already confirmed in the safety step, which always runs first.
             if spec_for(*ck).storage_key not in _SAFETY_KEYS
         ]

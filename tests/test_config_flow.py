@@ -148,6 +148,17 @@ async def submit_sources(
 # -- guided setup ------------------------------------------------------------
 
 
+SAFETY_INPUT: dict[str, Any] = {
+    CONF_BATTERY_CAPACITY_KWH: 10.0,
+    CONF_BATTERY_MAX_CHARGE_KW: 5.0,
+    CONF_BATTERY_MAX_DISCHARGE_KW: 5.0,
+    "grid_connection_kw": 10.0,
+    CONF_BATTERY_MIN_SOC_PERCENT: DEFAULT_BATTERY_MIN_SOC_PERCENT,
+    CONF_BATTERY_POWER_SIGN: DEFAULT_BATTERY_POWER_SIGN,
+    CONF_GRID_POWER_SIGN: DEFAULT_GRID_POWER_SIGN,
+}
+
+
 async def _guided_setup(hass: HomeAssistant) -> dict[str, Any]:
     """Run the guided flow up to its summary step."""
     flow = hass.config_entries.flow
@@ -155,10 +166,11 @@ async def _guided_setup(hass: HomeAssistant) -> dict[str, Any]:
     assert result["step_id"] == "welcome"
     assert not result["data_schema"].schema
     result = await flow.async_configure(result["flow_id"], {})
+    hass.states.async_set("sensor.grid_power", "100", {"unit_of_measurement": "W"})
     while result["step_id"] != "summary":
         payload: dict[str, Any] = {}
         if result["step_id"] == "missing":
-            payload = {"solar_peak_kw": 5.0}
+            payload = {"grid_power_entity": "sensor.grid_power"}
         if result["step_id"] == "safety":
             payload = {
                 CONF_BATTERY_CAPACITY_KWH: 10.0,
@@ -194,6 +206,7 @@ async def test_the_summary_stores_detected_sources(hass: HomeAssistant) -> None:
     sources = (
         ("battery_soc_entity", "sensor.det_soc"),
         ("pv_power_entity", "sensor.det_pv"),
+        ("grid_power_entity", "sensor.det_grid"),
     )
     set_profile_provider(lambda _hass: WizardProfile(sources=sources))
     try:
@@ -202,8 +215,7 @@ async def test_the_summary_stores_detected_sources(hass: HomeAssistant) -> None:
         result = await flow.async_configure(result["flow_id"], {})
         while result["step_id"] != "summary":
             payload: dict[str, Any] = {}
-            if result["step_id"] == "missing":
-                payload = {"solar_peak_kw": 5.0, "ev_present": False}
+            assert result["step_id"] != "missing"
             if result["step_id"] == "safety":
                 payload = {
                     CONF_BATTERY_CAPACITY_KWH: 10.0,
@@ -221,6 +233,57 @@ async def test_the_summary_stores_detected_sources(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"]["battery_soc_entity"] == "sensor.det_soc"
     assert result["data"]["pv_power_entity"] == "sensor.det_pv"
+
+
+async def test_a_complete_detection_skips_the_missing_step(
+    hass: HomeAssistant,
+) -> None:
+    """Safety then supplier reach the summary; the missing step never shows."""
+    from custom_components.alpha_ems_manager.setup_profile import (
+        InstallationProfile as WizardProfile,
+    )
+    from custom_components.alpha_ems_manager.setup_profile import (
+        set_profile_provider,
+    )
+
+    set_profile_provider(
+        lambda _hass: WizardProfile(sources=(("grid_power_entity", "sensor.det_grid"),))
+    )
+    try:
+        flow = hass.config_entries.flow
+        result = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+        result = await flow.async_configure(result["flow_id"], {})
+        assert result["step_id"] == "safety"
+        result = await flow.async_configure(result["flow_id"], SAFETY_INPUT)
+        assert result["step_id"] == "supplier"
+        result = await flow.async_configure(result["flow_id"], {})
+        assert result["step_id"] == "summary"
+    finally:
+        set_profile_provider(None)
+
+
+async def test_an_undetected_grid_meter_still_asks_the_missing_step(
+    hass: HomeAssistant,
+) -> None:
+    """No grid meter and no safe default: the missing step asks for it."""
+    from custom_components.alpha_ems_manager.setup_profile import (
+        InstallationProfile as WizardProfile,
+    )
+    from custom_components.alpha_ems_manager.setup_profile import (
+        set_profile_provider,
+    )
+
+    set_profile_provider(lambda _hass: WizardProfile())
+    try:
+        flow = hass.config_entries.flow
+        result = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+        result = await flow.async_configure(result["flow_id"], {})
+        assert result["step_id"] == "safety"
+        result = await flow.async_configure(result["flow_id"], SAFETY_INPUT)
+        assert result["step_id"] == "missing"
+        assert {str(k) for k in result["data_schema"].schema} == {"grid_power_entity"}
+    finally:
+        set_profile_provider(None)
 
 
 async def test_a_second_instance_can_be_added(hass: HomeAssistant) -> None:
