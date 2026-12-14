@@ -526,7 +526,7 @@
           "boiler_planning_enabled": "Standaard uit. Bereidt de boilerinvoer voor het plan voor; in deze versie wordt niets naar de boiler gestuurd. De waarden hieronder zijn ruwe schattingen, niet gemeten.",
           "boiler_power_max_kw": "Maximaal elektrisch vermogen van het boilerelement in kW (0,5 tot 10, standaard 2,0; een ruwe schatting).",
           "boiler_volume_l": "Inhoud van het vat in liter (50 tot 1000, standaard 200; een ruwe schatting).",
-          "boiler_temperature_entity": "Optionele lokale sensor met de vattemperatuur. Zonder bruikbare meting start het plan op 55 °C. Standaard leeg.",
+          "boiler_temperature_entity": "Optionele lokale sensor met de vattemperatuur. Vereist voor boilerplanning: zonder bruikbare meting wordt de boiler niet gepland. Standaard leeg.",
           "boiler_control_enabled": "Standaard uit. Indien aan, en alleen in actieve regelmodus, zou een boilersetpoint verstuurd kunnen worden. Schrijven naar de boiler is in deze versie niet ingeschakeld; er wordt niets verstuurd.",
           "boiler_device": "Het water_heater-apparaat van de boiler. Optioneel; deze release verstuurt niets."
         }

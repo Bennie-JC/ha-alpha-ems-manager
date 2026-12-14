@@ -28,7 +28,6 @@ from .const import (
     AIRCO_OUTDOOR_RANGE_C,
     BOILER_AMBIENT_C,
     BOILER_DAILY_DRAW_KWH_TH,
-    BOILER_DEFAULT_START_TEMP_C,
     BOILER_LEGIONELLA_MIN_C,
     BOILER_LOSS_PER_STEP,
     BOILER_TEMP_RANGE_C,
@@ -219,6 +218,7 @@ _LOGGER = logging.getLogger(__name__)
 
 _airco_unreadable_logged = False
 _boiler_invalid_logged = False
+_boiler_no_signal_logged = False
 
 #: Local date of the last tariff-fields warning (one per day).
 _tariff_fields_warned_on: date | None = None
@@ -280,18 +280,19 @@ def _boiler_number(value: Any, lo: float, hi: float) -> float | None:
     return number if math.isfinite(number) and lo <= number <= hi else None
 
 
-def boiler_from_options(
-    coordinator: Any, options: Mapping[str, Any], horizon_steps: int = MAX_STEPS
-) -> BoilerInputs | None:
-    """Boiler buffer inputs; ``None`` when off or any option value is invalid.
+BOILER_STATE_OFF = "off"
+BOILER_STATE_INVALID_OPTIONS = "invalid_options"
+BOILER_STATE_NO_SIGNAL = "no_temperature_signal"
+BOILER_STATE_ACTIVE = "active"
 
-    Never raises. An invalid value logs one INFO line per process (no entity
-    id). The temperature entity is optional: unreadable means the default
-    start temperature.
-    """
-    global _boiler_invalid_logged
+
+def _boiler_build(
+    coordinator: Any, options: Mapping[str, Any], horizon_steps: int
+) -> tuple[str, BoilerInputs | None]:
+    """Planning state and, only when ``active``, the buffer inputs. Never raises."""
+    global _boiler_invalid_logged, _boiler_no_signal_logged
     if options.get(CONF_BOILER_PLANNING_ENABLED, False) is not True:
-        return None
+        return BOILER_STATE_OFF, None
     power = _boiler_number(
         options.get(CONF_BOILER_POWER_MAX_KW, DEFAULT_BOILER_POWER_MAX_KW),
         MIN_BOILER_POWER_MAX_KW,
@@ -323,24 +324,48 @@ def boiler_from_options(
         if not _boiler_invalid_logged:
             _boiler_invalid_logged = True
             _LOGGER.info("Boiler planning is on but its options are invalid")
-        return None
+        return BOILER_STATE_INVALID_OPTIONS, None
     start = _temperature(
         coordinator,
         options.get(CONF_BOILER_TEMPERATURE_ENTITY),
         bounds=BOILER_TEMP_RANGE_C,
     )
-    return BoilerInputs(
+    if start is None:
+        if not _boiler_no_signal_logged:
+            _boiler_no_signal_logged = True
+            _LOGGER.info("Boiler planning is on but no temperature reading exists")
+        return BOILER_STATE_NO_SIGNAL, None
+    return BOILER_STATE_ACTIVE, BoilerInputs(
         power_max_kw=power,
         volume_l=volume,
         t_min_c=t_min,
         t_max_c=t_max,
-        start_temp_c=BOILER_DEFAULT_START_TEMP_C if start is None else start,
+        start_temp_c=start,
         loss_per_step=BOILER_LOSS_PER_STEP,
         t_amb_c=(BOILER_AMBIENT_C,) * horizon_steps,
         draw_kwh_th=(BOILER_DAILY_DRAW_KWH_TH / 96,) * horizon_steps,
         legionella_min_c=BOILER_LEGIONELLA_MIN_C,
         legionella_by_step=None,
     )
+
+
+def boiler_planning_state(coordinator: Any, options: Mapping[str, Any]) -> str:
+    """Why boiler planning is on or off (off, invalid_options, ...)."""
+    return _boiler_build(coordinator, options, 1)[0]
+
+
+def boiler_from_options(
+    coordinator: Any, options: Mapping[str, Any], horizon_steps: int = MAX_STEPS
+) -> BoilerInputs | None:
+    """Boiler buffer inputs; ``None`` unless planning is on, the options are valid
+    and a real temperature reading exists.
+
+    Never raises. An invalid value or a missing reading logs one INFO line per
+    process (no entity id). The temperature entity is required for planning:
+    there is no default start temperature, so an unreadable sensor means no LP
+    boiler load and no write intent.
+    """
+    return _boiler_build(coordinator, options, horizon_steps)[1]
 
 
 def observed_outdoor_c(coordinator: Any, options: Mapping[str, Any]) -> float | None:
