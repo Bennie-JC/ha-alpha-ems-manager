@@ -61,7 +61,14 @@ BLOCKED_UNCONFIRMED_TARIFFS = "blocked_unconfirmed_tariffs"
 PLAN_QUARTERS_ATTR = "quarters"
 PLAN_STEP_MINUTES_ATTR = "step_minutes"
 #: Decision explanation sensor attributes read by the decision card.
-EXPLANATION_ATTRS = ("action", "alternative", "benefit_eur")
+EXPLANATION_ATTRS = (
+    "action",
+    "alternative",
+    "benefit_eur",
+    "recovery_mode",
+    "reserve_level",
+    "level_source",
+)
 #: Number of planned actions listed.
 UPCOMING_ACTIONS = 8
 
@@ -73,7 +80,13 @@ _DECISION_TEMPLATE = """\
 **@LABEL_ALT@:** {{ state_attr('@E@', 'alternative') }}
 
 {% set b = state_attr('@E@', 'benefit_eur') -%}
-{% if b is number %}**@LABEL_BENEFIT@:** {{ '%.2f' | format(b) }} EUR{% endif %}"""
+{% if b is number %}**@LABEL_BENEFIT@:** {{ '%.2f' | format(b) }} EUR{% endif %}
+
+**@LABEL_MODE@:** {{ state_attr('@E@', 'recovery_mode') | default('-', true) }}
+
+**@LABEL_LEVEL@:** {{ state_attr('@E@', 'reserve_level') | default('-', true) }}
+
+**@LABEL_SOURCE@:** {{ state_attr('@E@', 'level_source') | default('-', true) }}"""
 
 _ROW = "- {{ as_timestamp(r['start']) | timestamp_custom('%H:%M') }} @TEXT@"
 _UPCOMING_TEMPLATE = (
@@ -149,6 +162,9 @@ def _plan_cards(
                     "LABEL_ACTION": t("plan_label_action"),
                     "LABEL_ALT": t("plan_label_alternative"),
                     "LABEL_BENEFIT": t("plan_label_benefit"),
+                    "LABEL_MODE": t("plan_label_recovery_mode"),
+                    "LABEL_LEVEL": t("plan_label_reserve_level"),
+                    "LABEL_SOURCE": t("plan_label_level_source"),
                 },
             ),
         }

@@ -154,12 +154,52 @@ def test_empty_future_arrays_do_not_count():
     assert not p.has_future_prices
 
 
-def test_running_cost_monetary_sensor_is_uncertain():
+def test_running_cost_aggregate_and_spread_sensors_are_not_tariffs():
     b = Builder()
+    _price(b, "tariff_now", raw_today=[0.1, 0.2])
     _price(b, "cost", unit="EUR", dev_class="monetary")
-    (p,) = classify_misc(b.build("x").snapshot)["price_sources"]
-    assert p.kind.value == "monetary"
-    assert p.kind.confidence is Confidence.UNCERTAIN
+    _price(b, "daily_cost", unit="EUR/kWh")
+    _price(b, "price_min")
+    _price(b, "price_max")
+    _price(b, "price_spread")
+    _price(b, "price_average")
+    b.entity(
+        "sensor.energy_bill", device_id=None, category=None, unit="EUR/kWh",
+        state_class="total_increasing",
+    )  # fmt: skip
+    prices = classify_misc(b.build("x").snapshot)["price_sources"]
+    assert [p.ref for p in prices] == ["sensor.tariff_now"]
+
+
+def test_import_and_export_tariffs_are_distinct():
+    b = Builder()
+    _price(b, "import_price", raw_today=[0.1])
+    _price(b, "export_price", raw_today=[0.05])
+    _price(b, "plain_price")
+    by_ref = {p.ref: p for p in classify_misc(b.build("x").snapshot)["price_sources"]}
+    assert by_ref["sensor.import_price"].direction.value == "import"
+    assert by_ref["sensor.export_price"].direction.value == "export"
+    assert by_ref["sensor.plain_price"].direction is None
+
+
+def test_tariff_enum_is_a_source_only_with_tariff_options():
+    b = Builder()
+    for name, opts in (("tariff", ["peak", "off_peak"]), ("tariff_mode", ["a", "b"])):
+        b.entity(f"sensor.{name}", device_id=None, category=None, device_class="enum")
+        _set_attrs(b, f"sensor.{name}", options=opts)
+    prices = classify_misc(b.build("x").snapshot)["price_sources"]
+    assert [p.ref for p in prices] == ["sensor.tariff"]
+    assert prices[0].kind.value == "tariff_period"
+
+
+def test_own_price_sensor_is_never_a_source():
+    from custom_components.alpha_ems_manager.ems.discovery.own import OwnContext
+
+    b = Builder()
+    _price(b, "market_price")
+    _price(b, "alpha_ems_manager_price")
+    own = OwnContext("test_integration", frozenset(), "")
+    assert classify_misc(b.build("x").snapshot, None, own)["price_sources"] == ()
 
 
 def test_non_price_sensors_are_ignored():
