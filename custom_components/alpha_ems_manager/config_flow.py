@@ -1650,6 +1650,25 @@ def _battery_planning_schema(
                 vol.Required(CONF_BATTERY_MAX_DISCHARGE_KW): _BATTERY_POWER_SELECTOR,
             }
         )
+    # With the emergency reserve ON the reserve sets the floor, so the manual
+    # minimum is not offered. It is only left out of the form: the stored value
+    # stays in the options (the save merges onto them), and switching the reserve
+    # OFF shows it again. The flag is read from the stored options.
+    reserve_on = bool(
+        current(CONF_EMERGENCY_RESERVE_ENABLED, DEFAULT_EMERGENCY_RESERVE_ENABLED)
+    )
+    min_soc_field: dict[Any, Any] = (
+        {}
+        if reserve_on
+        else {
+            vol.Required(
+                CONF_BATTERY_MIN_SOC_PERCENT,
+                default=current(
+                    CONF_BATTERY_MIN_SOC_PERCENT, DEFAULT_BATTERY_MIN_SOC_PERCENT
+                ),
+            ): _MIN_SOC_SELECTOR
+        }
+    )
     return vol.Schema(
         {
             vol.Optional(
@@ -1661,12 +1680,7 @@ def _battery_planning_schema(
                     )
                 },
             ): _CAPACITY_SELECTOR,
-            vol.Required(
-                CONF_BATTERY_MIN_SOC_PERCENT,
-                default=current(
-                    CONF_BATTERY_MIN_SOC_PERCENT, DEFAULT_BATTERY_MIN_SOC_PERCENT
-                ),
-            ): _MIN_SOC_SELECTOR,
+            **min_soc_field,
             vol.Optional(
                 CONF_BATTERY_MAX_CHARGE_KW,
                 description={
@@ -1759,6 +1773,7 @@ def _validate_battery(user_input: dict[str, Any]) -> dict[str, str]:
     unchanged when a later phase makes the ceiling configurable.
     """
     errors: dict[str, str] = {}
+    # Absent while the emergency reserve is ON: the field is not shown then.
     minimum = user_input.get(CONF_BATTERY_MIN_SOC_PERCENT)
     if (
         isinstance(minimum, (int, float))
