@@ -114,7 +114,8 @@ def core_update(result: RestartResult, args: argparse.Namespace) -> None:
         result.add("process_stopped", stopped, "hass process exited")
         if not stopped:
             return
-        where = boot.paths(boot.resolve_workdir(args.workdir), second)
+        # The session's own workdir: resolve_workdir(None) would make a new temp dir.
+        where = boot.paths(session.workdir, second)
         session.exe = boot.ensure_venv(where["venv"], args.python, second)
         session.start()
         state = session.wait_settled(args.timeout)

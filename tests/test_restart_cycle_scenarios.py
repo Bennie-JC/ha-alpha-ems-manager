@@ -135,6 +135,7 @@ def test_all_writes_one_entry_per_scenario(tmp_path, monkeypatch):
 class FakeSession:
     def __init__(self, log, config):
         self.log, self.config = log, config
+        self.workdir = config
         self.exe = "venv-a"
 
     def start(self):
@@ -154,12 +155,15 @@ def test_core_update_restarts_on_a_different_version_and_records_both(
     log = []
     session = FakeSession(log, tmp_path)
     monkeypatch.setattr(scenarios.harness, "prepare", lambda *a: session)
-    monkeypatch.setattr(scenarios.boot, "resolve_workdir", lambda w: tmp_path)
-    monkeypatch.setattr(
-        scenarios.boot, "ensure_venv", lambda venv, py, ver: f"venv-{ver}"
-    )
+    venvs = []
+
+    def ensure_venv(venv, py, ver):
+        venvs.append(venv)
+        return f"venv-{ver}"
+
+    monkeypatch.setattr(scenarios.boot, "ensure_venv", ensure_venv)
     args = argparse.Namespace(
-        workdir=tmp_path,
+        workdir=None,  # harness.prepare made the session's own temp dir
         python="python3",
         timeout=1,
         ha_version="2026.2.3",
@@ -173,6 +177,8 @@ def test_core_update_restarts_on_a_different_version_and_records_both(
     assert doc["ha_version"] == "2025.1.0"
     assert doc["ha_version_after"] == "2026.2.3"
     assert result.ok and result.checks[-1].name == "integration_loaded"
+    # The second venv shares the session's workdir (logs, cleanup), no new temp dir.
+    assert venvs == [session.workdir / "venv-2026.2.3"]
 
 
 def test_core_update_with_equal_versions_fails(tmp_path):
