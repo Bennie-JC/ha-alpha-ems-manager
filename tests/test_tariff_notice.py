@@ -270,3 +270,71 @@ def test_profile_terms_flag_non_blocking_unconfirmed_amounts():
     assert "fixed_monthly" in terms.unconfirmed_non_blocking
     assert "purchase_markup" not in terms.unconfirmed_non_blocking
     assert "purchase_markup" in terms.unconfirmed
+
+
+def _fixable_coord(entry_id="e1"):
+    coord = _coord()
+    coord.entry = SimpleNamespace(entry_id=entry_id)
+    return coord
+
+
+@pytest.mark.parametrize(
+    ("reasons", "fixable"),
+    [
+        (("unconfirmed_supplier_profile",), True),
+        (
+            ("unconfirmed_supplier_profile:fixed_fee", "unconfirmed_supplier_profile"),
+            True,
+        ),
+        (("unconfirmed_supplier_profile", "missing_vat"), False),
+        (("no_tariff_options",), False),
+        (("x_unconfirmed_supplier_profile",), False),
+        (("unconfirmed_supplier_profilex",), False),
+        ((), False),
+    ],
+)
+def test_fixable_only_when_all_reasons_are_supplier_reasons(spies, reasons, fixable):
+    create, _ = spies
+    sync_tariff_issue(_fixable_coord(), TariffAssessment(False, reasons))
+    kwargs = create.call_args.kwargs
+    assert kwargs["is_fixable"] is fixable
+    assert kwargs.get("data") == ({"entry_id": "e1"} if fixable else None)
+
+
+def test_no_assessment_or_no_entry_id_is_not_fixable(spies):
+    create, _ = spies
+    sync_tariff_issue(_fixable_coord(), None)
+    assert create.call_args.kwargs["is_fixable"] is False
+    supplier = TariffAssessment(False, ("unconfirmed_supplier_profile",))
+    sync_tariff_issue(_coord(), supplier)  # no entry attribute at all
+    assert create.call_args.kwargs["is_fixable"] is False
+
+
+def test_fixability_or_entry_change_recreates_and_same_state_does_not(spies):
+    create, _ = spies
+    supplier = TariffAssessment(False, ("unconfirmed_supplier_profile",))
+    coord = _fixable_coord("e1")
+    sync_tariff_issue(coord, supplier)
+    sync_tariff_issue(coord, supplier)
+    assert create.call_count == 1
+    # a second entry syncing: the most recent sync wins on the single issue
+    other = _fixable_coord("e2")
+    other.hass = coord.hass
+    sync_tariff_issue(other, supplier)
+    assert create.call_count == 2
+    assert create.call_args.kwargs["data"] == {"entry_id": "e2"}
+    assert {c.args[2] for c in create.call_args_list} == {ISSUE_ID}
+    # another reason joins: no longer fixable, re-created
+    sync_tariff_issue(
+        other, TariffAssessment(False, ("unconfirmed_supplier_profile", "missing_vat"))
+    )
+    assert create.call_count == 3
+    assert create.call_args.kwargs["is_fixable"] is False
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_tariffs_unconfirmed_has_a_fix_flow_translation(lang):
+    data = json.loads((TRANSLATIONS / f"{lang}.json").read_text(encoding="utf-8"))
+    flow = data["issues"][ISSUE_ID]["fix_flow"]
+    assert "confirm_profile" in flow["step"]["init"]["data"]
+    assert "no_profile" in flow["abort"]

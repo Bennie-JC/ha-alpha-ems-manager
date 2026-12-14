@@ -1,4 +1,6 @@
-"""Fix flow of the repair issue ``supplier_profile_unconfirmed``.
+"""Fix flow of the repair issues ``supplier_profile_unconfirmed`` and
+``tariffs_unconfirmed`` (the latter only when the supplier profile is its sole
+cause).
 
 One confirm action stores the same confirmation the options step
 ``supplier_terms`` stores, through ``UserTerms.confirm_profile``. The flow
@@ -20,6 +22,7 @@ from .const import CONF_CONTRACT_ID, CONF_SUPPLIER_ID, CONF_USER_TERMS, DOMAIN
 from .ems.tariffs.registry import Profile, direction_of, profile_at
 from .ems.tariffs.terms import UserTerms, unconfirmed_kinds
 from .ems_runtime.registry_notice import ISSUE_ID, async_load_registry
+from .ems_runtime.tariff_notice import ISSUE_ID as TARIFFS_ISSUE_ID
 
 _SIGN = {"compensation": "compensation", "conditional_bonus": "compensation"}
 
@@ -52,7 +55,7 @@ async def async_create_fix_flow(
     hass: HomeAssistant, issue_id: str, data: dict[str, Any] | None
 ) -> RepairsFlow:
     """Return the fix flow of ``issue_id``; an unknown id is an error."""
-    if issue_id != ISSUE_ID:
+    if issue_id not in (ISSUE_ID, TARIFFS_ISSUE_ID):
         raise ValueError(f"unknown repair issue: {issue_id}")
     return ConfirmSupplierTermsRepairFlow((data or {}).get("entry_id"))
 
