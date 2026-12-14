@@ -13,21 +13,26 @@ keeps registers, SoC and the call list, so each scenario can assert:
 
 Every scenario is parametrised over the three reserve states (off, on-not-raised,
 on-raised). Level transitions and the HA restart are driven by the helpers here.
-The HA restart uses the fake's rebuild of the HA side plus a planner that lost
-its memory (``restart_entry``); the integration's own restart gate belongs to
-#1838 and is not exercised here.
+The HA restart is a real config-entry unload and setup (``restart_entry``): the
+fake keeps its registers while its HA side is rebuilt, the integration builds a
+new coordinator, and the integration's own first-action gate (#1838) is driven
+through the live steering hook of that new coordinator.
 """
 
 from __future__ import annotations
 
 import math
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import numpy as np
 import pytest
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_CUTOFF_SOC,
@@ -43,10 +48,19 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     plan_dispatch_power,
     plan_dispatch_rearm,
 )
+from custom_components.alpha_ems_manager.const import (
+    CONF_ALLOW_GRID_CHARGING,
+    CONF_STEERING,
+    STEERING_EMS_LP,
+)
 from custom_components.alpha_ems_manager.dispatch import deadman_minutes
 from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
 
+from .conftest import TEST_TIMEZONE
 from .fakes import FakeAlphaEss
+from .tariff_fixtures import confirmed_tariffs  # noqa: F401
+from .test_ems_live_steering import CHARGING, CONFIRMED
+from .test_ems_live_steering import NOW as LIVE_NOW
 from .test_lp_recovery_charge import (
     CAP,
     MIN_SOC,
@@ -57,6 +71,7 @@ from .test_lp_recovery_charge import (
     _options,
     _runtime,
 )
+from .test_restart_scenarios import FakeStore
 
 NOW = datetime(2027, 1, 5, 10, 7, tzinfo=UTC)
 QUARTER_MIN = 15
@@ -189,19 +204,74 @@ class Driver:
             await self.quarter(mode)
 
 
-def restart_entry(hass: HomeAssistant, fake: FakeAlphaEss, driver: Driver) -> None:
-    """HA restarts: its states are lost and rebuilt, the planner forgets its past.
+async def restart_entry(
+    hass: HomeAssistant, entry: MockConfigEntry, fake: FakeAlphaEss, driver: Driver
+) -> Any:
+    """HA restarts: a real config-entry unload and setup, the planner forgets.
 
     The fake keeps its registers, the running dispatch and the SoC, as the real
-    inverter does. The driver keeps only what is measured (the SoC) and what is
-    read back from the registers.
+    inverter does; only its HA side is rebuilt. The driver keeps only what is
+    measured (the SoC) and what is read back from the registers. Returns the
+    new coordinator (its restart gate is not armed yet).
     """
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.NOT_LOADED
     for entity_id in VOLATILE:
         hass.states.async_remove(entity_id)
     fake.restart_ha(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
     driver._last_power = None
     driver._last_duration = None
     driver._holding = False
+    return entry.runtime_data
+
+
+async def _live_rounds(coord: Any, state: str, rounds: int) -> list[tuple]:
+    """Run the integration's live steering hook; return the targets per round.
+
+    The planner result is scripted (a charging plan) and the marker store is
+    empty, so this is a cold start: the first-action gate must hold the first
+    rounds back. The reserve state sets the floor the gate and rows are built on.
+    """
+    store = FakeStore(None)
+    floors = {"off": 20.0, "on_not_raised": 20.0, "on_raised": 40.0}
+    coord.ems_shadow.tariff_assessment = CONFIRMED
+    coord.ems_shadow.measured_soc_kwh = 1.0  # below the floor: a recovery charge
+    coord.data = {
+        "battery_plan": SimpleNamespace(
+            state=SimpleNamespace(
+                limits=SimpleNamespace(energy_for_soc=lambda p: p / 10.0)
+            ),
+            reserve=SimpleNamespace(rounded_write_floor_percent=floors[state]),
+        )
+    }
+    if state != "off":
+        coord.ems_shadow._emergency = SimpleNamespace(reserve_source="fresh")
+    out: list[tuple] = []
+    with (
+        patch(
+            "custom_components.alpha_ems_manager.ems_runtime.shadow.RestartMarkerStore",
+            return_value=store,
+        ),
+        patch(
+            "homeassistant.loader.async_get_integration",
+            AsyncMock(return_value=SimpleNamespace(version="1.0.0")),
+        ),
+        patch(
+            "custom_components.alpha_ems_manager.ems_runtime.shadow.emergency_enabled",
+            return_value=state != "off",
+        ),
+        patch.object(coord.ems_shadow, "async_run", AsyncMock(return_value=CHARGING)),
+    ):
+        for i in range(rounds):
+            targets = await coord._async_live_targets(
+                LIVE_NOW + i * timedelta(minutes=QUARTER_MIN), MagicMock()
+            )
+            out.append(tuple(targets))
+    return out
 
 
 def _make(hass: HomeAssistant, state: str, soc_kwh: float = 1.0):
@@ -348,43 +418,81 @@ async def test_transition_up_switches_to_the_higher_mode_power(
 # --- HA restart mid-recovery ---------------------------------------------------
 
 
+@pytest.fixture
+async def entry(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, source_entities: None
+) -> MockConfigEntry:
+    """A real, loaded config entry that steers with the LP."""
+    await hass.config.async_set_time_zone(TEST_TIMEZONE)
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry,
+        options={
+            **mock_config_entry.options,
+            CONF_STEERING: STEERING_EMS_LP,
+            CONF_ALLOW_GRID_CHARGING: True,
+        },
+    )
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    return mock_config_entry
+
+
+@pytest.mark.usefixtures("confirmed_tariffs")
 @pytest.mark.parametrize("state", STATES)
 async def test_ha_restart_mid_charge_resumes_from_the_measured_soc(
-    hass: HomeAssistant, state: str
+    hass: HomeAssistant, entry: MockConfigEntry, state: str
 ) -> None:
     fake, driver = _make(hass, state, soc_kwh=0.0)
     # 1.5 kWh to go at 1.25 kWh per quarter (5 kW): restart after the first.
     await driver.run(["outage_imminent"])
     assert 0.0 < driver.soc_kwh < FLOOR_KWH
     soc_before = fake.soc
-    writes_before = fake.total_writes
-    restart_entry(hass, fake, driver)
+    old = entry.runtime_data
+    coord = await restart_entry(hass, entry, fake, driver)
+    assert coord is not old  # a real new coordinator, not the old object
     assert fake.soc == soc_before  # the pack keeps its charge
     assert fake.inverter_mode() == "dispatch"  # the dispatch keeps running
     assert hass.states.get(DISPATCH_POWER) is not None  # HA state rebuilt
+    # The new coordinator's own first refresh armed the gate: a cold start.
+    assert coord.ems_live.gate_pending
+    assert coord.ems_live.restart_source == "cold"
+    # The integration's own gate holds the first actions of the new start: no
+    # target for the first rounds, so nothing is written to the inverter.
+    writes_before = fake.total_writes
+    targets = await _live_rounds(coord, state, 4)
+    steered = [bool(t) for t in targets]
+    assert not steered[0] and steered[-1], steered
+    assert steered == sorted(steered)  # held first, then steering, never back
+    assert not coord.ems_live.gate_pending  # satisfied at the third round
+    assert fake.total_writes == writes_before  # held rounds wrote nothing
+    # Once the gate is satisfied the recovery resumes from the measured SoC:
+    # only what was left, nothing twice.
     await driver.run(["outage_imminent"] * 4)
-    # Resumed from the measured SoC: only what was left, nothing twice.
     assert driver.charged_kwh == pytest.approx(FLOOR_KWH, abs=1e-3)
     assert driver.soc_kwh <= FLOOR_KWH + 1e-3
     assert driver.powers[1] > 0
-    # The restart itself rewrote nothing persistent and no arm sequence ran
-    # while the dispatch was still on (at most the power change and the renewal).
-    assert fake.total_writes >= writes_before
     assert fake.writes(DISPATCH_MODE_SELECT) <= 2  # no second arm sequence
     assert fake.writes(DISPATCH_CUTOFF_SOC) <= 2
     _no_persistent_write(fake)
 
 
+@pytest.mark.usefixtures("confirmed_tariffs")
 @pytest.mark.parametrize("state", STATES)
 async def test_ha_restart_after_the_charge_finished_charges_nothing(
-    hass: HomeAssistant, state: str
+    hass: HomeAssistant, entry: MockConfigEntry, state: str
 ) -> None:
     fake, driver = _make(hass, state)
     await driver.run(["elevated_risk"] * 4)
     assert driver.soc_kwh == pytest.approx(FLOOR_KWH, abs=1e-3)
     charged = driver.charged_kwh
-    restart_entry(hass, fake, driver)
+    writes_before = fake.total_writes
+    await restart_entry(hass, entry, fake, driver)
     await driver.run(["elevated_risk"] * 4)
     assert driver.charged_kwh == pytest.approx(charged, abs=1e-6)
     assert all(kw == 0.0 for kw in driver.powers[4:])
+    # Only the volatile floor hold is re-issued (power 0), never a charge arm.
+    hold = plan_dispatch_floor_hold(math.ceil(FLOOR_KWH / CAP * 100.0), 20)
+    assert fake.total_writes <= writes_before + len(hold)
+    assert fake.registers[DISPATCH_POWER] == 0.0
     _no_persistent_write(fake)
