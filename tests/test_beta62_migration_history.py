@@ -160,7 +160,7 @@ async def test_options_kept_and_obsolete_keys_only_when_mapped(
         key: fx.OPTIONS[key] for key in RETIRED
     }
     # Every other key is still there.
-    assert set(options) - {"_retired_options", "migration_backup"} == {
+    assert set(options) - {"_retired_options", "migration_backup", "value_origin"} == {
         k for k in fx.OPTIONS if k not in RETIRED
     }
 
@@ -196,8 +196,8 @@ async def test_second_run_is_a_no_op(hass: HomeAssistant, hass_storage) -> None:
     assert hass_storage == first["stores"]
 
 
-async def test_minor_8_entry_is_not_modified(hass: HomeAssistant, hass_storage) -> None:
-    entry = _entry(hass, minor=8)
+async def test_minor_9_entry_is_not_modified(hass: HomeAssistant, hass_storage) -> None:
+    entry = _entry(hass, minor=9)
     _seed_registry(hass, entry)
     _seed_stores(hass_storage)
     before = _state(hass, entry, hass_storage)
