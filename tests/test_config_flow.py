@@ -31,6 +31,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
+    CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
     CONF_HAS_PV,
@@ -107,6 +108,7 @@ SOURCE_PAGES: dict[str, tuple[str, ...]] = {
         CONF_DAILY_HOUSE_LOAD_ENTITY,
         CONF_GRID_POWER_ENTITY,
         CONF_GRID_POWER_SIGN,
+        CONF_GRID_IMPORT_ENERGY_ENTITY,
         CONF_GRID_EXPORT_ENERGY_ENTITY,
         CONF_FRANK_ENTRY_ID,
     ),
@@ -257,10 +259,11 @@ async def test_the_options_form_renders(
     }
     # Every source listed in the README as changeable, plus the Solcast slot,
     # which is always rendered but only required when the forecast is enabled,
-    # and the beta.48 export counter, which is rendered always and required never.
+    # and the optional import and export counters, rendered always and required never.
     assert keys == set(options_payload(frank_config_entry.entry_id)) | {
         CONF_SOLCAST_ENTRY_ID,
         CONF_GRID_EXPORT_ENERGY_ENTITY,
+        CONF_GRID_IMPORT_ENERGY_ENTITY,
     }
 
 
@@ -383,6 +386,41 @@ async def test_clearing_the_optional_validation_sensor_removes_it(
     # falls back to entry.data, so a missing key would restore the old value.
     assert setup_integration.options[CONF_DAILY_HOUSE_LOAD_ENTITY] is None
     assert setup_integration.runtime_data.config.daily_house_load_entity is None
+
+
+async def test_grid_import_counter_is_optional_stored_and_clearable(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    frank_config_entry: MockConfigEntry,
+) -> None:
+    """The import counter renders first, reaches the config and clears to None."""
+    result = await open_options(hass, setup_integration.entry_id, "grid")
+    markers = list(result["data_schema"].schema)
+    names = [str(m) for m in markers]
+    assert names.index(CONF_GRID_IMPORT_ENERGY_ENTITY) < names.index(
+        CONF_GRID_EXPORT_ENERGY_ENTITY
+    )
+    marker = markers[names.index(CONF_GRID_IMPORT_ENERGY_ENTITY)]
+    assert isinstance(marker, vol.Optional)
+    assert setup_integration.runtime_data.config.grid_import_energy_entity is None
+
+    set_sensor(hass, "sensor.p1_import_total", 100, "kWh", "energy")
+    payload = options_payload(
+        frank_config_entry.entry_id,
+        **{CONF_GRID_IMPORT_ENERGY_ENTITY: "sensor.p1_import_total"},
+    )
+    await submit_sources(hass, setup_integration.entry_id, payload)
+    await hass.async_block_till_done()
+    assert (
+        setup_integration.runtime_data.config.grid_import_energy_entity
+        == "sensor.p1_import_total"
+    )
+
+    payload.pop(CONF_GRID_IMPORT_ENERGY_ENTITY)
+    await submit_sources(hass, setup_integration.entry_id, payload)
+    await hass.async_block_till_done()
+    assert setup_integration.options[CONF_GRID_IMPORT_ENERGY_ENTITY] is None
+    assert setup_integration.runtime_data.config.grid_import_energy_entity is None
 
 
 async def test_reload_after_options_creates_no_duplicate_entities(

@@ -145,6 +145,7 @@
           "daily_house_load_entity": "Dagelijks huisverbruik (validatie, optioneel)",
           "grid_power_entity": "Netvermogen",
           "grid_power_sign": "Tekenconventie netvermogen",
+          "grid_import_energy_entity": "Cumulatieve afnamemeter (optioneel)",
           "grid_export_energy_entity": "Cumulatieve teruglevermeter (optioneel)",
           "frank_entry_id": "Frank Quarter Prices-instantie"
         },
@@ -153,6 +154,7 @@
           "daily_house_load_entity": "Optioneel cumulatief dagtotaal in kWh, alleen als controle aan het eind van de dag.",
           "grid_power_entity": "Momentane netuitwisseling in W of kW.",
           "grid_power_sign": "De meeste Nederlandse meters rapporteren tijdens afname een positieve waarde.",
+          "grid_import_energy_entity": "Een totaalteller voor afgenomen energie van de meter zelf, in kWh. Optioneel en alleen-lezen; wordt alleen gebruikt voor de jaarlijkse saldering. Heeft geen invloed op planning, handel of aansturing.",
           "grid_export_energy_entity": "Een totaalteller voor teruggeleverde energie van de meter zelf, in kWh. Optioneel, en wordt alleen gebruikt om de gerapporteerde teruglevering te toetsen aan wat er fysiek over de meter ging. Heeft geen invloed op planning, handel of aansturing.",
           "frank_entry_id": "Optioneel. Frank Quarter Prices is alleen een terugvalbron voor prijzen; laat dit leeg om alleen de ingebouwde prijsmotor te gebruiken."
         }
