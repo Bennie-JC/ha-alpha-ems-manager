@@ -44,6 +44,7 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_ev_decision_reason",  # #1007
     "sensor.alpha_ems_planned_battery_power",
     "sensor.alpha_ems_usable_battery_energy",
+    "sensor.alpha_ems_dynamic_battery_reserve",
     "sensor.alpha_ems_economic_action",
     "sensor.alpha_ems_next_planned_action",
     "sensor.alpha_ems_minimum_soc_forecast",  # #529
