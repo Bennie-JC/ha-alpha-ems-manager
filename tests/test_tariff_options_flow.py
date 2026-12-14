@@ -481,6 +481,7 @@ async def test_terms_form_shows_nothing_open_once_settled(
             "confirm_profile": True,
             "confirm_purchase_markup": True,
             "confirm_feed_in_markup": True,
+            "confirm_fixed_monthly": True,
             "confirm_feed_in_bonus": True,
             "confirmed_conditions": ["frank_panel_control_daytime"],
         },
