@@ -341,3 +341,25 @@ async def test_supplier_step_dropdown_shows_labels_and_keeps_values(hass) -> Non
         {"value": "acme/dynamic", "label": "Acme - Dynamic"},
         {"value": "acme/fixed", "label": "Acme - Fixed"},
     ]
+
+
+async def test_options_supplier_dropdowns_show_labels_sorted_by_label(
+    hass, setup_integration
+) -> None:
+    from .test_config_flow import open_options
+
+    result = await open_options(hass, setup_integration.entry_id, "supplier")
+    schema = result["data_schema"].schema
+    for key in ("supplier_id", "contract_id"):
+        options = next(v for k, v in schema.items() if str(k) == key).config["options"]
+        assert options
+        for option in options:
+            assert option["label"]
+            assert (
+                option["label"]
+                == " ".join(
+                    option["value"].replace("_", " ").replace("-", " ").split()
+                ).title()
+            )
+        keys = [(o["label"], o["value"]) for o in options]
+        assert keys == sorted(keys)
