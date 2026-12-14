@@ -21,6 +21,12 @@ EMS_TESTS = "tests/ems"
 # Helper module without test functions: not a test module, never run.
 EXCLUDED = ("tests/planning_sensor_registry.py",)
 XDIST_WORKERS = "4"
+# The tests above cannot see a live installation: name the post-install check.
+NEXT_STEP_NOTE = (
+    "after install/restart: python scripts/verify_dashboard_entities.py "
+    "<states.json> [--prefix P] (every dashboard entity exists, none unexplained "
+    "unknown)"
+)
 
 
 def build_commands(guard_text: str) -> list[list[str]]:
@@ -56,6 +62,7 @@ def run_parts(
         code = runner([*prefix, *args])
         print(f"{'pass' if code == 0 else 'fail'}: {' '.join(args)} (exit {code})")
         failed = failed or code != 0
+    print(NEXT_STEP_NOTE)
     print(f"programme health: {'fail' if failed else 'pass'}")
     return 1 if failed else 0
 
