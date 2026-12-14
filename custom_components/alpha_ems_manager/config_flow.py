@@ -119,6 +119,7 @@ from .const import (
     CONF_GRID_CHARGE_BUDGET_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
+    CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_POWER_ALT_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
@@ -2508,6 +2509,7 @@ _GRID_SOURCE_KEYS: tuple[str, ...] = (
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
+    CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_FRANK_ENTRY_ID,
 )
@@ -3404,6 +3406,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 # state is recorded as an explicit None that shadows it.
                 for optional in (
                     CONF_DAILY_HOUSE_LOAD_ENTITY,
+                    CONF_GRID_IMPORT_ENERGY_ENTITY,
                     CONF_GRID_EXPORT_ENERGY_ENTITY,
                     CONF_PV_POWER_ENTITY,
                     CONF_SOLCAST_ENTRY_ID,
@@ -3494,6 +3497,12 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     CONF_GRID_POWER_SIGN,
                     default=current(CONF_GRID_POWER_SIGN, DEFAULT_GRID_POWER_SIGN),
                 ): _sign_selector(GRID_SIGN_OPTIONS, "grid_power_sign"),
+                vol.Optional(
+                    CONF_GRID_IMPORT_ENERGY_ENTITY,
+                    description={
+                        "suggested_value": current(CONF_GRID_IMPORT_ENERGY_ENTITY)
+                    },
+                ): _ENERGY_SELECTOR,
                 vol.Optional(
                     CONF_GRID_EXPORT_ENERGY_ENTITY,
                     description={
