@@ -33,7 +33,7 @@ rather than by construction, and it is refused explicitly: see
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Any
 
@@ -46,6 +46,7 @@ from .const import (
     CONSTRAINT_MAX_SOC,
     CONSTRAINT_MIN_SOC,
 )
+from .ems.execution.decision import QuarterDecision
 from .plan import BatteryPlan
 
 #: Constraint names that mean the *energy* limit bound rather than a power one.
@@ -220,3 +221,38 @@ def translate(
         policy=decision.policy,
         policy_version=decision.policy_version,
     )
+
+
+#: Intent actions a decision action may carry out; everything else is a mismatch.
+_DECISION_CARRIES = {
+    "charge": frozenset({"charge"}),
+    "discharge": frozenset({"discharge", "export", "self_consume"}),
+}
+
+
+def align_with_decision(
+    intent: ControlIntent | None, decision: QuarterDecision | None
+) -> ControlIntent | None:
+    """Return ``intent`` only as far as the frozen quarter decision allows.
+
+    The decision is the single source of what a quarter does. An intent that
+    moves the battery in a direction the decision does not show (a charge beside
+    a hold, a discharge beside a charge) is dropped, and a charge never exceeds
+    the decision's power. A rest (zero energy) always passes. Without a decision
+    the intent is returned unchanged.
+    """
+    if intent is None or decision is None:
+        return intent
+    if not intent.moves_battery:
+        return intent
+    if intent.action not in _DECISION_CARRIES.get(decision.action, frozenset()):
+        return None
+    if intent.action == "charge" and intent.average_power_kw > decision.power_kw:
+        if decision.power_kw <= 0.0:
+            return None
+        return replace(
+            intent,
+            average_power_kw=decision.power_kw,
+            energy_ac_kwh=decision.power_kw * intent.interval_hours,
+        )
+    return intent

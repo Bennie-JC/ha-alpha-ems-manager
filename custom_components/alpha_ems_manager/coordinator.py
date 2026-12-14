@@ -444,7 +444,7 @@ from .const import (
     TICK_STOPPED_QUARTER_EXPIRED,
     TICK_STOPPED_TARGET_REACHED,
 )
-from .control import translate
+from .control import align_with_decision, translate
 from .dispatch import (
     ChargeLimits,
     QuarterProgress,
@@ -468,6 +468,7 @@ from .ems.emergency_reserve.runtime import (
     physical_floor_percent,
 )
 from .ems.emergency_reserve.types import ReserveDecision
+from .ems.execution.decision import decision_at
 from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.error_trend import ErrorTrend
@@ -5207,6 +5208,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.ems_live.source != SOURCE_LP:
             return None
         return self.ems_shadow.last_plan_view
+
+    @callback
+    def current_quarter_decision(self, now: datetime | None = None) -> Any:
+        """Return the frozen decision of the quarter containing ``now``, or ``None``.
+
+        The one thing the dashboard, diagnostics and control intent read for
+        what the current quarter does. Only while an LP plan is shown.
+        """
+        live = self.ems_live
+        if live.source != SOURCE_LP and live.blocked_reason != (
+            BLOCKED_UNCONFIRMED_TARIFFS
+        ):
+            return None
+        decisions = live.quarter_decisions
+        if not isinstance(decisions, tuple):
+            return None
+        return decision_at(decisions, dt_util.utcnow() if now is None else now)
 
     @callback
     def display_plan_view(self) -> LpPlanView | None:
@@ -15497,6 +15515,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         if intent is None and not stage_b_holds_the_run:
             intent = translate(plan, now=now, horizon_minutes=CONTROL_HORIZON_MINUTES)
+        # The frozen decision is the only source of what this quarter does: an
+        # intent that disagrees with it (a charge beside a hold) is dropped.
+        intent = align_with_decision(intent, self.current_quarter_decision(now))
         requested = build_command(intent) if intent is not None else None
 
         # One context, read once, describing the *requested* command. The export

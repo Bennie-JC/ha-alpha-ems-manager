@@ -12,6 +12,7 @@ tests/test_ev_write_site.py
 tests/test_entity_contract.py
 tests/test_no_dp_references.py
 tests/test_beta47_observation.py
+tests/test_decision_layer_guard.py
 #
 # Node ids: the file also holds slower rig or mutation tests.
 tests/test_safe_discharge_clamp.py::test_the_entity_count_and_the_economic_contract_are_untouched
