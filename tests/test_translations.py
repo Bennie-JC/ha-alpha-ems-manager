@@ -1002,3 +1002,12 @@ def test_detected_step_explains_that_certain_roles_are_not_asked(lang: str) -> N
     assert "{detected}" in step["description"]
     assert ORIGIN_LABELS[lang]["asked"] in step["description"]
     assert set(ORIGIN_LABELS["en"]) == set(ORIGIN_LABELS["nl"])
+
+
+def test_reserve_enforcement_repair_text_exists_in_both_languages() -> None:
+    """The repair notice of the reserve floor names the cause via {reason}."""
+    for lang in ("en", "nl"):
+        issue = _translation_file(lang)["issues"]["reserve_enforcement_failed"]
+        assert issue["title"].strip()
+        assert "{reason}" in issue["description"]
+        assert "fix_flow" not in issue

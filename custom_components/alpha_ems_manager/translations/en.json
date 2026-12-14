@@ -210,7 +210,7 @@
           "battery_power_entity": "Instantaneous battery power in W or kW.",
           "battery_power_sign": "AlphaESS reports a negative value while charging.",
           "battery_capacity_kwh": "Usable pack energy in kWh, from the data sheet. Empty keeps battery planning unavailable.",
-          "battery_min_soc_percent": "Lowest state of charge planning uses. With the emergency reserve on, the reserve rules apply.",
+          "battery_min_soc_percent": "Hard floor with the reserve off. Hidden with it on: the automatic reserve decides. Device protection always applies.",
           "battery_max_charge_kw": "Maximum charge power in kW (AC side), usually the inverter rating.",
           "battery_max_discharge_kw": "The most the battery can be discharged at, measured on the AC side, in kW. Usually the inverter's rating."
         }
@@ -1432,6 +1432,10 @@
     "ems_fallback": {
       "title": "EMS fallback: AlphaESS own mode",
       "description": "The EMS planner cannot steer (reason: {reason}). No new plans are admitted and the AlphaESS device returns to its own mode once any active run has ended. This notice clears after the planner has steered again for 3 cycles."
+    },
+    "reserve_enforcement_failed": {
+      "title": "Battery reserve floor not enforced",
+      "description": "The reserve floor could not be set on or read back from the inverter ({reason}). Check the AlphaESS integration and the inverter entities in Home Assistant. This notice clears by itself after the next successful enforcement; no step in the vendor app is needed."
     },
     "battery_owner": {
       "title": "Battery control is paused",
