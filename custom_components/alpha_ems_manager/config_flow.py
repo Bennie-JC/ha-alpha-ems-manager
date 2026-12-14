@@ -3776,6 +3776,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         def current(key: str, default: Any = None) -> Any:
             return entry.options.get(key, entry.data.get(key, default))
 
+        from .option_suggestions import suggest_sole_entry
+
         frank_options = _entry_options(self.hass, DOMAIN_FRANK)
 
         if user_input is not None:
@@ -3829,7 +3831,14 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     CONF_FRANK_ENTRY_ID,
                     description={
                         "suggested_value": _valid_default(
-                            current(CONF_FRANK_ENTRY_ID), frank_options
+                            current(CONF_FRANK_ENTRY_ID)
+                            or suggest_sole_entry(
+                                CONF_FRANK_ENTRY_ID,
+                                frank_options,
+                                entry.options,
+                                entry.data,
+                            ),
+                            frank_options,
                         )
                     },
                 )
@@ -3935,7 +3944,14 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     CONF_SOLCAST_ENTRY_ID,
                     description={
                         "suggested_value": _valid_default(
-                            current(CONF_SOLCAST_ENTRY_ID), solcast_options
+                            current(CONF_SOLCAST_ENTRY_ID)
+                            or suggest_sole_entry(
+                                CONF_SOLCAST_ENTRY_ID,
+                                solcast_options,
+                                entry.options,
+                                entry.data,
+                            ),
+                            solcast_options,
                         )
                     },
                 ): selector.SelectSelector(

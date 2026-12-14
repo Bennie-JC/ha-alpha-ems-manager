@@ -44,6 +44,8 @@ from custom_components.alpha_ems_manager.const import (
     DEFAULT_BATTERY_POWER_SIGN,
     DEFAULT_GRID_POWER_SIGN,
     DOMAIN,
+    DOMAIN_FRANK,
+    DOMAIN_SOLCAST,
     SIGN_BATTERY_POSITIVE_IS_CHARGE,
     SIGN_GRID_NEGATIVE_IS_IMPORT,
 )
@@ -805,6 +807,56 @@ async def test_options_with_frank_offer_an_optional_field(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options[CONF_FRANK_ENTRY_ID] is None
+
+
+def _sources_suggestion(result: dict[str, Any], key: str) -> Any:
+    markers = {str(marker): marker for marker in result["data_schema"].schema}
+    if key not in markers:
+        return None
+    return markers[key].description["suggested_value"]
+
+
+@pytest.mark.parametrize(
+    ("key", "domain"),
+    [(CONF_FRANK_ENTRY_ID, DOMAIN_FRANK), (CONF_SOLCAST_ENTRY_ID, DOMAIN_SOLCAST)],
+)
+@pytest.mark.parametrize("stored", ["absent", "none", "value"])
+@pytest.mark.parametrize("extra", [0, 1, 2])
+async def test_sole_entry_is_suggested_only_for_a_never_stored_key(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    key: str,
+    domain: str,
+    stored: str,
+    extra: int,
+) -> None:
+    """One entry and a never-stored key is suggested; stored values always win."""
+    for entry in hass.config_entries.async_entries(domain):
+        await hass.config_entries.async_remove(entry.entry_id)
+    entries = [
+        MockConfigEntry(domain=domain, title=f"Entry {i}", unique_id=f"u{i}")
+        for i in range(extra)
+    ]
+    for entry in entries:
+        entry.add_to_hass(hass)
+    data = {k: v for k, v in setup_integration.data.items() if k != key}
+    options = {k: v for k, v in setup_integration.options.items() if k != key}
+    if stored == "none":
+        options[key] = None
+    elif stored == "value":
+        options[key] = entries[0].entry_id if entries else "gone"
+    hass.config_entries.async_update_entry(
+        setup_integration, data=data, options=options
+    )
+
+    page = "grid" if key == CONF_FRANK_ENTRY_ID else "solar"
+    result = await open_options(hass, setup_integration.entry_id, page)
+    suggested = _sources_suggestion(result, key)
+
+    if (stored == "absent" and extra == 1) or (stored == "value" and extra):
+        assert suggested == entries[0].entry_id
+    else:
+        assert suggested in (None, vol.UNDEFINED)
 
 
 # --- Emergency reserve options step ---------------------------------------
