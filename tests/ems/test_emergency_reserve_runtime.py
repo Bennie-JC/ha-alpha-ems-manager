@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -136,9 +137,60 @@ async def test_feature_off_leaves_inputs_and_decision_untouched():
     inputs = _inputs(min_soc=20.0)
     coord = _coord({})
     out = await rt.EmergencyReserveRuntime().async_prepare(coord, {}, NOW, inputs)
-    assert out is inputs
     assert out.problem.emergency_floor_frac is None
     assert coord.emergency_reserve is None
+
+
+def _recovery_inputs(*, block=True, soc=1.0, grid=True, path=True):
+    inputs = _inputs(min_soc=20.0)
+
+    def mod(p):
+        return dataclasses.replace(
+            p,
+            soc0_kwh=soc,
+            block_arbitrage=block,
+            allow_grid_charging=grid,
+            grid_charge_write_path=path,
+        )
+
+    return dataclasses.replace(
+        inputs,
+        problem=mod(inputs.problem),
+        fallback_problem=None
+        if inputs.fallback_problem is None
+        else mod(inputs.fallback_problem),
+    )
+
+
+async def _off(inputs):
+    return await rt.EmergencyReserveRuntime().async_prepare(_coord({}), {}, NOW, inputs)
+
+
+async def test_reserve_off_block_on_fills_recovery_from_min_soc():
+    out = await _off(_recovery_inputs())
+    # min 20% of 10 kWh = 2.0, SoC 1.0 -> 1.0 kWh shortfall; no LP floor.
+    assert out.problem.recovery_grid_charge_kwh == pytest.approx(1.0)
+    assert out.problem.emergency_floor_frac is None
+    assert out.problem.recovery_floor_frac == (0.2,) * out.problem.steps
+    fb = out.fallback_problem
+    if fb is not None:
+        assert fb.recovery_grid_charge_kwh == pytest.approx(1.0)
+        assert fb.emergency_floor_frac is None
+
+
+@pytest.mark.parametrize(
+    "kw", [{"block": False}, {"grid": False}, {"path": False}, {"soc": 2.0}]
+)
+async def test_reserve_off_recovery_budget_is_zero_otherwise(kw):
+    out = await _off(_recovery_inputs(**kw))
+    assert out.problem.recovery_grid_charge_kwh == 0.0
+
+
+async def test_reserve_off_recovery_is_capped_by_max_soc():
+    out = await _off(_recovery_inputs(soc=0.0))
+    p = out.problem
+    cap = p.battery.capacity_kwh
+    assert p.recovery_grid_charge_kwh <= cap * p.battery.max_soc_frac - p.soc0_kwh
 
 
 async def test_calendar_interruption_raises_the_floor_and_fills_the_decision(
@@ -626,7 +678,7 @@ async def test_feature_off_clears_the_last_good_value(monkeypatch):
     runtime, _, _, _ = await _good_then_failure(monkeypatch)
     inputs = _inputs()
     off = await runtime.async_prepare(_coord({}), {}, NOW, inputs)
-    assert off is inputs
+    assert off.problem.emergency_floor_frac is None
     assert runtime._last_good is None
     assert runtime.reserve_source is None
     # Re-enabling with a failing calculation never replays the old value.

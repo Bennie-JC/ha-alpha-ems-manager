@@ -122,6 +122,10 @@ class Problem:
     # physical floor have no effect. Where the start SoC cannot reach a floor
     # in time it is capped to the reachable trajectory (never infeasible).
     emergency_floor_frac: tuple[float, ...] | None = None
+    # Optional per-step floor used only to size ``recovery_shortfall_kwh``; it
+    # never becomes an LP floor (``_applied_floors`` ignores it). None falls
+    # back to ``emergency_floor_frac``.
+    recovery_floor_frac: tuple[float, ...] | None = None
     # One flag per step: True charges from PV only in that step (grid_charge
     # fixed at 0, so charge_ac <= pv_used). None means no step is restricted.
     pv_only_charge: Sequence[bool] | None = None
@@ -247,7 +251,11 @@ def recovery_shortfall_kwh(problem: Problem) -> float:
     proven write path, else 0.0. Derived from the floor and the start SoC,
     never from a price.
     """
-    frac = problem.emergency_floor_frac
+    frac = (
+        problem.recovery_floor_frac
+        if problem.recovery_floor_frac is not None
+        else problem.emergency_floor_frac
+    )
     if (
         not frac
         or not problem.block_arbitrage
@@ -346,6 +354,10 @@ def _validate(problem: Problem) -> None:
         len(problem.emergency_floor_frac) != n
     ):
         raise ValueError(f"emergency_floor_frac must have length {n}")
+    if problem.recovery_floor_frac is not None and (
+        len(problem.recovery_floor_frac) != n
+    ):
+        raise ValueError(f"recovery_floor_frac must have length {n}")
     if problem.pv_only_charge is not None and len(problem.pv_only_charge) != n:
         raise ValueError(f"pv_only_charge must have length {n}")
     t = problem.terminal
