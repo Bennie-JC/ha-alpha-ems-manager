@@ -1,5 +1,18 @@
 name: Nightly
 
+# Programme preview: besides the full suite on main, the nightly runs the full
+# suite on a merge preview of the programme branch and the latest main. Set the
+# repository variable PROGRAMME_BRANCH (for example agent/ems-beta66) to switch
+# it on; an empty variable skips the leg. Programme branches get no CI on PRs or
+# pushes, so this is where integration drift with main shows up the next day.
+# The leg calls ci.yml with programme_ref; each job checks out that branch and
+# the .github/actions/merge-main action merges origin/main into it. On a
+# conflict the merge step fails with "programme branch conflicts with main:
+# <files>" and aborts the merge, so the nightly run is red. The job name must not
+# start with "Nightly full suite": scripts/ci_skip.py counts that prefix as a
+# real run on main. It has no needs on nightly-gate, because the gate only
+# looks at main while the programme branch keeps moving.
+
 on:
   schedule:
     # Repo-specific spread slot, so projects do not all start at the same time.
@@ -47,3 +60,10 @@ jobs:
     needs: nightly-gate
     if: needs.nightly-gate.outputs.run == 'true'
     uses: ./.github/workflows/restart-cycle.yml
+
+  programme-preview:
+    name: Nightly programme preview
+    if: vars.PROGRAMME_BRANCH != ''
+    uses: ./.github/workflows/ci.yml
+    with:
+      programme_ref: ${{ vars.PROGRAMME_BRANCH }}
