@@ -743,13 +743,47 @@ def test_integration_runner_seeds_the_beta58_entry_as_a_disabled_2_1_entry(tmp_p
     ).exists()
 
 
+def _seam_bindings(tree) -> dict[tuple[str, str], tuple[str, str]]:
+    """``domain, service, _ = resolve_step("<lit>", "<lit>", ...)`` -> literal pair.
+
+    Keyed by the bound (domain, service) variable names. Only a ``resolve_step``
+    call whose first two arguments are string literals is recognised.
+    """
+    import ast
+
+    out: dict[tuple[str, str], tuple[str, str]] = {}
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name)
+            and node.value.func.id == "resolve_step"
+            and len(node.targets) == 1
+            and isinstance(node.targets[0], ast.Tuple)
+        ):
+            continue
+        names, args = node.targets[0].elts, node.value.args[:2]
+        if (
+            len(names) >= 2
+            and all(isinstance(n, ast.Name) for n in names[:2])
+            and len(args) == 2
+            and all(
+                isinstance(a, ast.Constant) and isinstance(a.value, str) for a in args
+            )
+        ):
+            out[(names[0].id, names[1].id)] = (args[0].value, args[1].value)
+    return out
+
+
 def _async_call_sites(path: Path) -> tuple[set[tuple[str, str]], int]:
     """Literal (domain, service) pairs of ``hass.services.async_call`` and the rest."""
     import ast
 
     literal: set[tuple[str, str]] = set()
     dynamic = 0
-    for node in ast.walk(ast.parse(path.read_text())):
+    tree = ast.parse(path.read_text())
+    seam = _seam_bindings(tree)
+    for node in ast.walk(tree):
         if not (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
@@ -762,6 +796,12 @@ def _async_call_sites(path: Path) -> tuple[set[tuple[str, str]], int]:
             isinstance(a, ast.Constant) and isinstance(a.value, str) for a in args
         ):
             literal.add((args[0].value, args[1].value))
+        elif (
+            len(args) == 2
+            and all(isinstance(a, ast.Name) for a in args)
+            and (args[0].id, args[1].id) in seam
+        ):
+            literal.add(seam[(args[0].id, args[1].id)])
         else:
             dynamic += 1
     return literal, dynamic
@@ -810,3 +850,26 @@ def test_no_other_module_calls_a_service_than_the_stubbed_writes_and_the_reads()
     reads = set(runner.READ_SERVICES)
     assert not reads & set(runner.WRITE_SERVICES)
     assert ("weather", "get_forecasts") in reads
+
+
+def test_async_call_site_scan_accepts_the_seam_but_not_a_bare_variable(tmp_path):
+    seam = tmp_path / "seam.py"
+    seam.write_text(
+        "async def f(hass, data):\n"
+        '    domain, service, _ = resolve_step("easee", "set_x", None)\n'
+        "    await hass.services.async_call(domain, service, data)\n"
+    )
+    assert _async_call_sites(seam) == ({("easee", "set_x")}, 0)
+    bare = tmp_path / "bare.py"
+    bare.write_text(
+        "async def f(hass, data, domain, service):\n"
+        "    await hass.services.async_call(domain, service, data)\n"
+    )
+    assert _async_call_sites(bare) == (set(), 1)
+    nonlit = tmp_path / "nonlit.py"
+    nonlit.write_text(
+        "async def f(hass, data, step):\n"
+        "    domain, service, _ = resolve_step(step.domain, step.service, None)\n"
+        "    await hass.services.async_call(domain, service, data)\n"
+    )
+    assert _async_call_sites(nonlit) == (set(), 1)
