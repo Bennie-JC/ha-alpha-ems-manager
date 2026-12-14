@@ -393,12 +393,20 @@ class EmergencyReserveRuntime:
                 is True
             )
             if not has_backup:
-                return inputs
+                return self._safe_min_soc_recovery(inputs)
             try:
                 return self._degraded(options, now, inputs)
             except Exception:
                 _LOGGER.warning("Emergency reserve fallback failed", exc_info=True)
-                return inputs
+                return self._safe_min_soc_recovery(inputs)
+
+    def _safe_min_soc_recovery(self, inputs: PlannerInputs) -> PlannerInputs:
+        """Min-SoC recovery on an error exit; the inputs unchanged on any failure."""
+        try:
+            return self._with_min_soc_recovery(inputs)
+        except Exception:
+            _LOGGER.warning("Min-SoC recovery skipped for this cycle", exc_info=True)
+            return inputs
 
     def _degraded(
         self, options: Mapping[str, Any], now: datetime, inputs: PlannerInputs
@@ -433,7 +441,10 @@ class EmergencyReserveRuntime:
 
     @staticmethod
     def _with_min_soc_recovery(inputs: PlannerInputs) -> PlannerInputs:
-        """Reserve off: size the recovery budget from the configured minimum SoC.
+        """Size the recovery budget from the configured minimum SoC.
+
+        Used where no reserve floor is applied: reserve off, on but not raised,
+        or a failed cycle without a usable floor.
 
         Sets only ``recovery_floor_frac`` (never an LP floor) and the budget,
         which stays 0.0 unless the tariff block, grid charging and a proven
@@ -461,7 +472,12 @@ class EmergencyReserveRuntime:
         fallback = inputs.fallback_problem
 
         def apply(p: Any, frac: tuple[float, ...]) -> Any:
-            p = dataclasses.replace(p, emergency_floor_frac=frac)
+            # The higher of the minimum SoC and the reserve floor wins.
+            p = dataclasses.replace(
+                p,
+                emergency_floor_frac=frac,
+                recovery_floor_frac=tuple(max(p.battery.min_soc_frac, f) for f in frac),
+            )
             # Under the tariff block a reserve shortfall may be recovered from
             # the grid, capped at the shortfall; 0.0 when the block is off.
             return dataclasses.replace(
@@ -560,7 +576,7 @@ class EmergencyReserveRuntime:
             sources=reports,
         )
         if not raised:
-            return inputs
+            return self._with_min_soc_recovery(inputs)
         return self._with_floors(inputs, floors)
 
     async def async_finish(
