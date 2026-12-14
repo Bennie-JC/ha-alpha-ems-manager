@@ -2780,7 +2780,38 @@ class ShadowRunner:
             "restart_source": str(live.restart_source),
             "plan_restored": live._restored is not None,
             "plan_age_minutes": live.restored_plan_age_minutes(dt_util.utcnow()),
+            **self._recovery_block(live.chain),
         }
+
+    @staticmethod
+    def _recovery_block(chain: Any) -> dict[str, Any]:
+        """Open recovery: start, deadline and cause counters; nulls when closed."""
+        empty: dict[str, Any] = {
+            "recovery_started_at": None,
+            "recovery_deadline": None,
+            "recovery_cause": None,
+        }
+        try:
+            started = chain.recovery_started_at
+            if started is None:
+                return empty
+            deadline = chain.recovery_deadline
+            cause = chain.cause
+            return {
+                "recovery_started_at": started.isoformat(),
+                "recovery_deadline": None if deadline is None else deadline.isoformat(),
+                "recovery_cause": (
+                    None
+                    if cause is None
+                    else {
+                        "ok_solves": int(cause.ok_solves),
+                        "reloads": int(cause.reloads),
+                        "last_failure": cause.last_failure,
+                    }
+                ),
+            }
+        except Exception:
+            return empty
 
     def _share_plan_limits(self, problem: Any) -> None:
         """Hand the limits of this run's problem to the shadow count; never raises."""

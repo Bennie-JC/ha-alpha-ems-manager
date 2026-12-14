@@ -124,13 +124,17 @@ class FallbackChain:
             return None
         return RecoveryCause(self._ok_solves, self.reloads, self._last_failure)
 
-    def _deadline_passed(self, now: datetime | None) -> bool:
-        if now is None or self.cycle_minutes is None:
-            return False
-        if self.recovery_started_at is None:
-            return False
+    @property
+    def recovery_deadline(self) -> datetime | None:
+        """When the open recovery times out (``None`` when none is open)."""
+        if self.cycle_minutes is None or self.recovery_started_at is None:
+            return None
         limit = RECOVERY_MAX_CYCLES * timedelta(minutes=self.cycle_minutes)
-        return now >= self.recovery_started_at + limit
+        return self.recovery_started_at + limit
+
+    def _deadline_passed(self, now: datetime | None) -> bool:
+        deadline = self.recovery_deadline
+        return now is not None and deadline is not None and now >= deadline
 
     def update(
         self,
