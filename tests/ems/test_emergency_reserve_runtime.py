@@ -125,11 +125,12 @@ def test_physical_floor_follows_the_manual_value_only_when_off():
     assert (
         rt.physical_floor_percent(20.0, {CONF_EMERGENCY_RESERVE_ENABLED: False}) == 20.0
     )
-    assert rt.physical_floor_percent(20.0, ON) == 20.0
+    assert rt.physical_floor_percent(20.0, ON) == 4.0
 
 
 def test_physical_floor_with_reserve_on_keeps_the_protection_floor():
-    assert rt.physical_floor_percent(20.0, ON) == 20.0
+    assert rt.physical_floor_percent(20.0, ON) == 4.0
+    assert rt.physical_floor_percent(90.0, ON, 30.0) == 4.0
     assert rt.physical_floor_percent(0.0, ON) == 4.0
     assert rt.physical_floor_percent(2.0, ON) == 4.0
 
@@ -799,6 +800,9 @@ _STATES = {"off": {}, "on_not_raised": ON, "on_raised": _RAISED}
 def test_physical_floor_is_max_of_minimum_and_device_limit(
     state, configured, device, expected, source, confirmed
 ):
+    if state != "off":
+        # Reserve ON: protection floor only; minimum and device limit ignored.
+        expected, source, confirmed = 4.0, "default", False
     floor = rt.physical_floor(configured, _STATES[state], device)
     assert (floor.percent, floor.source, floor.confirmed) == (
         expected,
@@ -811,6 +815,7 @@ def test_physical_floor_is_max_of_minimum_and_device_limit(
 def test_missing_register_keeps_the_previous_floor_per_state():
     assert rt.physical_floor(2.0, {}, None).percent == 2.0
     assert rt.physical_floor(2.0, ON, None).percent == 4.0
+    assert rt.physical_floor(20.0, ON, None).percent == 4.0
 
 
 @pytest.mark.parametrize(
@@ -866,7 +871,7 @@ async def test_outage_layer_releases_the_reserve_to_the_physical_floor(
         assert decision.outage_hours is None
         return
     eta = out.problem.battery.bands[0].eta_discharge
-    # Only the physical floor (10 %) counts, never the raised economic floor.
-    expected = (0.5 - 0.1) * 10.0 * eta
+    # Only the protection floor (4 %) counts, never the economic floor.
+    expected = (0.5 - 0.04) * 10.0 * eta
     assert decision.outage_available_kwh == pytest.approx(expected, abs=1e-3)
     assert decision.outage_hours == pytest.approx(expected / critical, abs=0.06)
