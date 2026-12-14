@@ -45,9 +45,6 @@ jobs:
           key: pip-${{ runner.os }}-py3.13-bookworm-${{ hashFiles('requirements-test.txt') }}
           restore-keys: |
             pip-${{ runner.os }}-py3.13-bookworm-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.13"
       - name: Guard and preflight
         shell: python
         env:
