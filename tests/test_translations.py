@@ -44,6 +44,7 @@ EXPECTED_OPTIONS_MENU = (
     "emergency",
     "heating",
     "supplier",
+    "supplier_advanced",
     "economics",
     "preferences",
     "control",
@@ -240,6 +241,15 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     ],
     # Supplier, tariff and price-source fields.
     "supplier": [
+        "supplier_id",
+        "contract_id",
+        "own_price_source_enabled",
+        "own_price_source_order",
+        "entsoe_token",
+        "price_retention_days",
+    ],
+    # Statutory values and fees; empty means automatic.
+    "supplier_advanced": [
         "energy_tax_eur_kwh",
         "export_tax_refund_eur_kwh",
         "export_floor_eur_kwh",
@@ -247,13 +257,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "energy_tax_table",
         "tax_reduction_eur_year",
         "tax_reduction_from",
-        "supplier_id",
-        "contract_id",
         "registry_remote_update",
-        "own_price_source_enabled",
-        "own_price_source_order",
-        "entsoe_token",
-        "price_retention_days",
     ],
 }
 

@@ -72,6 +72,7 @@ async def test_menu_lists_the_category_pages(
         "outage_priorities",
         "emergency",
         "supplier",
+        "supplier_advanced",
         "economics",
         "preferences",
         "control",

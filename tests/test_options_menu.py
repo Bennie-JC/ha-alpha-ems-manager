@@ -29,7 +29,15 @@ from custom_components.alpha_ems_manager.setup_profile import (
 )
 
 SOURCES = ["grid", "solar", "battery"]
-ALWAYS = ["supplier", "economics", "preferences", "control", "energy", "advanced"]
+ALWAYS = [
+    "supplier",
+    "supplier_advanced",
+    "economics",
+    "preferences",
+    "control",
+    "energy",
+    "advanced",
+]
 
 
 def _profile(*categories: str) -> InstallationProfile:
@@ -313,6 +321,9 @@ async def test_moved_fields_live_on_their_new_page(
     assert {"boiler_t_min_c", "ev_departure_time"} <= pages["preferences"]
     assert "supplier_id" in pages["supplier"]
     assert "tariff_rules_from" not in pages["supplier"]
+    assert "energy_tax_eur_kwh" in pages["supplier_advanced"]
+    assert not {"energy_tax_eur_kwh", "feed_in_fee_eur_kwh"} & pages["supplier"]
+    assert not {"energy_tax_eur_kwh", "feed_in_fee_eur_kwh"} & pages["economics"]
     assert "max_export_kw" in pages["economics"]
     assert not {"airco_heat_below_c", "boiler_t_min_c", "steering"} & pages["control"]
     assert not {"supplier_id", "entsoe_token"} & pages["economics"]
@@ -494,13 +505,16 @@ async def test_supplier_page_validates_and_leaves_trading_keys_alone(
     full_profile: InstallationProfile,
 ) -> None:
     bad = await _submit(
-        hass, setup_integration.entry_id, "supplier", {"tax_reduction_from": "nope"}
+        hass,
+        setup_integration.entry_id,
+        "supplier_advanced",
+        {"tax_reduction_from": "nope"},
     )
     assert bad["type"] is FlowResultType.FORM
     assert bad["errors"] == {"base": "invalid_date"}
 
     before = dict(setup_integration.options)
-    result = await _submit(hass, setup_integration.entry_id, "supplier")
+    result = await _submit(hass, setup_integration.entry_id, "supplier_advanced")
     assert result["type"] is FlowResultType.CREATE_ENTRY
     for key in ("minimum_trade_gain_eur", "max_export_kw", "allow_grid_charging"):
         assert setup_integration.options.get(key) == before.get(key)
