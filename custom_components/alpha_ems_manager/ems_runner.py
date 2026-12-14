@@ -105,7 +105,7 @@ from .ems.execution.decision import QuarterDecision, attach_decisions
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.executability import PlanLimits
 from .ems.execution.ownership import OwnershipState, decide
-from .ems.execution.purchase_class import classify_purchase
+from .ems.execution.purchase_class import PurchaseMarket, classify_purchase
 from .ems.execution.steerability import NonSteerableStats, count_non_steerable
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import (
@@ -3001,14 +3001,26 @@ def lp_target_classified(
     reserve_floor_kwh: float,
     start_soc_kwh: float | None = None,
 ) -> tuple[dict[str, Any] | None, PurchaseClass | None]:
-    """``lp_target`` plus the purchase class (``None`` when there is no charge row)."""
+    """``lp_target`` plus the purchase class (``None`` when there is no charge row).
+
+    A charge row whose frozen decision refused it (no financial or recovery
+    reason) is not part of the target; if every row is refused the class is
+    ``precautionary_buy_blocked`` and nothing is published.
+    """
     rows = tuple(rows)
-    executable = [r for r in rows if r.action == ACTION_CHARGE and not r.not_executable]
+    charging = [r for r in rows if r.action == ACTION_CHARGE and not r.not_executable]
+    executable = [r for r in charging if not (r.decision and r.decision.refusal)]
     if not executable:
-        return None, None
+        return (None, PurchaseClass.PRECAUTIONARY_BLOCKED) if charging else (None, None)
     energy = sum(r.battery_kwh for r in executable)
     purchase_class, kept_kwh = classify_purchase(
-        start_soc_kwh, reserve_floor_kwh, energy
+        start_soc_kwh,
+        reserve_floor_kwh,
+        energy,
+        trading=any(
+            r.grid_export_target_kwh > 0 or r.grid_export_caused_kwh > 0
+            for r in executable
+        ),
     )
     if purchase_class is PurchaseClass.PRECAUTIONARY_BLOCKED:
         return None, purchase_class
@@ -3379,6 +3391,42 @@ class LiveSelector:
         except Exception:  # pragma: no cover - measurement must not affect steering
             _LOGGER.debug("non-steerable measurement failed", exc_info=True)
 
+    def _purchase_markets(self, anchor: datetime) -> dict[datetime, PurchaseMarket]:
+        """Prices and losses per quarter start, from this solve's own problem.
+
+        Uses the LP's parameters (eta, wear, hurdle). The best later price is the
+        highest import or export price of a later step. Empty without a problem
+        (restored plan): the legacy SoC-only rule then applies. Never raises.
+        """
+        problem = self.problem
+        if problem is None:
+            return {}
+        anchor = _quarter_floor(anchor)
+        try:
+            battery = problem.battery
+            step_h = problem.step_h
+            eta_c = battery.charge_segments(step_h)[0].eta_charge
+            eta_d = battery.discharge_segments(step_h)[0].eta_discharge
+            wear = float(battery.wear_eur_per_dc_kwh)
+            hurdle = float(problem.hurdle_eur_kwh)
+            later = [
+                max(float(i), float(e))
+                for i, e in zip(
+                    problem.import_price, problem.export_price, strict=False
+                )
+            ]
+            out: dict[datetime, PurchaseMarket] = {}
+            best: float | None = None
+            for k in range(len(later) - 1, -1, -1):
+                out[anchor + k * _STEP] = PurchaseMarket(
+                    float(problem.import_price[k]), best, eta_c, eta_d, wear, hurdle
+                )
+                best = later[k] if best is None else max(best, later[k])
+            return out
+        except Exception:  # pragma: no cover - falls back to the legacy rule
+            _LOGGER.debug("purchase markets failed", exc_info=True)
+            return {}
+
     def _hold_rounded(
         self,
         outcome: PlannerOutcome,
@@ -3591,6 +3639,13 @@ class LiveSelector:
                 plan_id=None
                 if first_charge is None
                 else _lp_plan_id(first_charge.start),
+                markets=(
+                    self._purchase_markets(anchor)
+                    if anchor is not None
+                    and outcome.status == "ok"
+                    and outcome.trigger != RESTORED_TRIGGER
+                    else None
+                ),
             )
             self.quarter_decisions = tuple(r.decision for r in rows if r.decision)
             charge_target, charge_class = lp_target_classified(

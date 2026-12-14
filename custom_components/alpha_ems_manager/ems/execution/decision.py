@@ -14,11 +14,11 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from ...const import REASON_BELOW_RESERVE, PurchaseClass
-from .purchase_class import classify_purchase
+from .purchase_class import PurchaseMarket, purchase_verdict
 from .translate import ACTION_CHARGE, ACTION_HOLD, STEP_H
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
     from datetime import datetime
 
     from .translate import RowSpec
@@ -35,6 +35,8 @@ class QuarterDecision:
     purchase_class: PurchaseClass | None
     floor_kwh: float
     plan_id: str | None
+    #: Named reason when the purchase rule refused the charge, else ``None``.
+    refusal: str | None = None
 
 
 def _finite(value: float | None) -> float | None:
@@ -49,6 +51,7 @@ def decide_quarter(
     floor_kwh: float,
     soc_kwh: float | None,
     plan_id: str | None = None,
+    market: PurchaseMarket | None = None,
 ) -> QuarterDecision:
     """Fold the LP ``row`` and the reserve floor into one decision.
 
@@ -57,7 +60,8 @@ def decide_quarter(
     target (``classify_purchase``): a recovery charge cut to the shortfall, or a
     larger financial buy kept whole; without a charge row the quarter holds,
     with ``below_reserve`` as the veto reason. ``floor_kwh`` is the
-    already-resolved reserve floor.
+    already-resolved reserve floor. With a ``market`` a charge that is neither
+    recovery nor financially justified is refused (held, with ``refusal`` set).
     """
     floor = max(0.0, _finite(floor_kwh) or 0.0)
     soc = _finite(soc_kwh)
@@ -65,7 +69,14 @@ def decide_quarter(
     power = row.battery_kwh / STEP_H if charging else 0.0
     purchase_class = None
     if charging:
-        purchase_class, kept = classify_purchase(soc, floor, row.battery_kwh)
+        verdict = purchase_verdict(
+            soc,
+            floor,
+            row.battery_kwh,
+            market,
+            trading=row.grid_export_target_kwh > 0 or row.grid_export_caused_kwh > 0,
+        )
+        purchase_class, kept = verdict.purchase_class, verdict.kept_kwh
         if purchase_class is PurchaseClass.PRECAUTIONARY_BLOCKED:
             return QuarterDecision(
                 row.start,
@@ -75,6 +86,7 @@ def decide_quarter(
                 purchase_class,
                 floor,
                 plan_id,
+                verdict.refusal,
             )
         power = kept / STEP_H
     below = soc is not None and soc < floor
@@ -96,11 +108,13 @@ def attach_decisions(
     floor_kwh: float,
     soc_kwh: float | None,
     plan_id: str | None = None,
+    markets: Mapping[datetime, PurchaseMarket] | None = None,
 ) -> tuple[RowSpec, ...]:
     """Return ``rows`` with exactly one frozen decision on each.
 
     The measured SoC belongs to the first quarter only; later quarters have no
     measurement and follow the LP row. A row that already has a decision keeps it.
+    ``markets`` maps a quarter start to the prices its purchase is judged on.
     """
     out = []
     for index, row in enumerate(rows):
@@ -112,6 +126,7 @@ def attach_decisions(
                     floor_kwh=floor_kwh,
                     soc_kwh=soc_kwh if index == 0 else None,
                     plan_id=plan_id,
+                    market=None if markets is None else markets.get(row.start),
                 ),
             )
         out.append(row)
