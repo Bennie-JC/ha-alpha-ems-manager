@@ -388,6 +388,75 @@ def _state_invalid(state: RegistryState) -> bool:
     return state.reason in _INVALID_REASONS
 
 
+_COST_DIRECTIONS = ("supplier_cost", "cost", "fixed_cost")
+
+
+def profile_term_groups(
+    profile: Profile | None, terms: UserTerms
+) -> dict[str, list[dict[str, Any]]] | None:
+    """The components of ``profile`` in three labelled groups (``None`` without one).
+
+    ``compensation``: money the supplier pays per exported kWh (positive for the
+    customer). ``costs``: what the customer pays (supplier margin, feed-in fee,
+    fixed amounts); values stay positive, the group carries the sign meaning.
+    ``conditional_bonus``: compensation that applies only when its condition
+    holds; each entry names the ``condition``. Every entry has ``kind``,
+    ``value`` (``None`` when the catalogue has none), ``unit`` and the
+    confirmation ``status`` (confirmed, unconfirmed or missing).
+    """
+    status_of: dict[str, str] = {}
+    if profile is None:
+        return None
+    for row in (field_status(profile, terms) or {}).get("fields", []):
+        status_of[row["kind"]] = row["status"]
+    groups: dict[str, list[dict[str, Any]]] = {
+        "compensation": [],
+        "costs": [],
+        "conditional_bonus": [],
+    }
+    for comp in profile.components:
+        direction = direction_of(comp.kind)
+        entry: dict[str, Any] = {
+            "kind": comp.kind,
+            "value": comp.value,
+            "unit": comp.unit,
+            "status": status_of.get(comp.kind, "unconfirmed"),
+        }
+        if direction == "compensation":
+            groups["compensation"].append(entry)
+        elif direction == "conditional_bonus":
+            entry["condition"] = comp.condition
+            groups["conditional_bonus"].append(entry)
+        elif direction in _COST_DIRECTIONS:
+            groups["costs"].append(entry)
+    return groups
+
+
+def _fmt_term(entry: dict[str, Any]) -> str:
+    value = entry["value"]
+    if value is None:
+        amount = "unknown"
+    elif entry["unit"] in (FRACTION_UNIT, "fraction"):
+        amount = f"{value * 100:g}%"
+    else:
+        amount = f"{value:g} {entry['unit']}"
+    text = f"{entry['kind']} {amount}"
+    if entry.get("condition"):
+        text += f" if {entry['condition']}"
+    if entry["status"] != "confirmed":
+        text += f" ({entry['status']})"
+    return text
+
+
+def term_group_texts(profile: Profile | None, terms: UserTerms) -> dict[str, str]:
+    """Notice placeholders: one line per group, ``-`` when the group is empty."""
+    groups = profile_term_groups(profile, terms) or {}
+    return {
+        key: "; ".join(_fmt_term(e) for e in groups.get(key, [])) or "-"
+        for key in ("compensation", "costs", "conditional_bonus")
+    }
+
+
 def _profile_fields(
     supplier: str, contract: str, cfg: Any, today: date
 ) -> dict[str, Any]:
@@ -399,12 +468,12 @@ def _profile_fields(
         terms = _load_terms(cfg, _BUNDLED, today)
     except ValueError:
         return out
-    out["current"] = field_status(
-        profile_at(_BUNDLED, supplier, contract, today), terms
-    )
-    out["year_2027"] = field_status(
-        profile_at(_BUNDLED, supplier, contract, max(today, date(2027, 1, 1))), terms
-    )
+    for key, day in (("current", today), ("year_2027", max(today, date(2027, 1, 1)))):
+        profile = profile_at(_BUNDLED, supplier, contract, day)
+        status = field_status(profile, terms)
+        if status is not None:
+            status["groups"] = profile_term_groups(profile, terms)
+        out[key] = status
     return out
 
 
@@ -485,6 +554,15 @@ def sync_registry_issue(coord: Any) -> None:
     resolution = resolve_supplier(cfg)
     needs = resolution is not None and resolution.needs_confirmation
     reasons = "; ".join(resolution.reasons) if resolution else ""
+    groups = {"compensation": "-", "costs": "-", "conditional_bonus": "-"}
+    if resolution is not None:
+        try:
+            groups = term_group_texts(
+                resolution.pending or resolution.profile,
+                _load_terms(cfg, _BUNDLED, dt_util.now().date()),
+            )
+        except ValueError:
+            pass
     # Without any confirmed version to fall back on the prices stay unknown, so
     # that state gets its own text; one issue id either way.
     key = None
@@ -507,6 +585,7 @@ def sync_registry_issue(coord: Any) -> None:
             translation_placeholders={
                 "supplier": f"{cfg.supplier_id} / {cfg.contract_id}",
                 "reasons": reasons,
+                **groups,
             },
         )
     else:
