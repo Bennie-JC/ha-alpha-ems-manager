@@ -24,6 +24,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from .alphaess_adapter import read_discharge_cutoff_percent
 from .const import (
     AIRCO_THERMAL_A,
     AIRCO_THERMAL_B,
@@ -897,7 +898,9 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         soc_kwh=g("soc_kwh"),
         battery_capacity_kwh=c("battery_capacity_kwh"),
         battery_min_soc_percent=physical_floor_percent(
-            c("battery_min_soc_percent", 0.0), options
+            c("battery_min_soc_percent", 0.0),
+            options,
+            read_discharge_cutoff_percent(getattr(coordinator, "hass", None)),
         ),
         battery_max_charge_kw=c("battery_max_charge_kw"),
         battery_max_discharge_kw=c("battery_max_discharge_kw"),
