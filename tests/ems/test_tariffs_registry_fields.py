@@ -28,8 +28,8 @@ D = date.fromisoformat
 ROW = tuple[str, date]
 CompKey = tuple[str, str | None]
 
-# (value, direction, incl_vat, confirmed)
-EXPECTED: dict[ROW, dict[CompKey, tuple[float, str, bool, bool]]] = {
+# (value, direction, incl_vat, confirmed); value None = deliberately missing
+EXPECTED: dict[ROW, dict[CompKey, tuple[float | None, str, bool, bool]]] = {
     ("frank-energie", D("2026-01-01")): {
         ("purchase_markup", None): (0.01815, "supplier_cost", True, False),
         ("feed_in_markup", None): (0.0182, "compensation", False, False),
@@ -42,6 +42,9 @@ EXPECTED: dict[ROW, dict[CompKey, tuple[float, str, bool, bool]]] = {
         ),
     },
     ("frank-energie", D("2027-01-01")): {
+        # Unpublished: the registry lists these as missing (null, never 0).
+        ("purchase_markup", None): (None, "supplier_cost", False, False),
+        ("fixed_monthly", None): (None, "fixed_cost", False, False),
         ("feed_in_markup", None): (0.5, "compensation", False, True),
     },
     ("zonneplan", D("2026-01-01")): {

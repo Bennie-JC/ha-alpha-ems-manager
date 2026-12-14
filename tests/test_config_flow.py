@@ -31,6 +31,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
+    CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
     CONF_HAS_PV,
@@ -107,6 +108,7 @@ SOURCE_PAGES: dict[str, tuple[str, ...]] = {
         CONF_DAILY_HOUSE_LOAD_ENTITY,
         CONF_GRID_POWER_ENTITY,
         CONF_GRID_POWER_SIGN,
+        CONF_GRID_IMPORT_ENERGY_ENTITY,
         CONF_GRID_EXPORT_ENERGY_ENTITY,
         CONF_FRANK_ENTRY_ID,
     ),
@@ -178,6 +180,47 @@ async def test_the_guided_setup_creates_the_entry(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Alpha EMS"
     assert result["data"][CONF_BATTERY_CAPACITY_KWH] == 10.0
+
+
+async def test_the_summary_stores_detected_sources(hass: HomeAssistant) -> None:
+    """Accepted detected sensors reach the entry data; the draft still wins."""
+    from custom_components.alpha_ems_manager.setup_profile import (
+        InstallationProfile as WizardProfile,
+    )
+    from custom_components.alpha_ems_manager.setup_profile import (
+        set_profile_provider,
+    )
+
+    sources = (
+        ("battery_soc_entity", "sensor.det_soc"),
+        ("pv_power_entity", "sensor.det_pv"),
+    )
+    set_profile_provider(lambda _hass: WizardProfile(sources=sources))
+    try:
+        flow = hass.config_entries.flow
+        result = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+        result = await flow.async_configure(result["flow_id"], {})
+        while result["step_id"] != "summary":
+            payload: dict[str, Any] = {}
+            if result["step_id"] == "missing":
+                payload = {"solar_peak_kw": 5.0, "ev_present": False}
+            if result["step_id"] == "safety":
+                payload = {
+                    CONF_BATTERY_CAPACITY_KWH: 10.0,
+                    CONF_BATTERY_MAX_CHARGE_KW: 5.0,
+                    CONF_BATTERY_MAX_DISCHARGE_KW: 5.0,
+                    "grid_connection_kw": 10.0,
+                    CONF_BATTERY_MIN_SOC_PERCENT: DEFAULT_BATTERY_MIN_SOC_PERCENT,
+                    CONF_BATTERY_POWER_SIGN: DEFAULT_BATTERY_POWER_SIGN,
+                    CONF_GRID_POWER_SIGN: DEFAULT_GRID_POWER_SIGN,
+                }
+            result = await flow.async_configure(result["flow_id"], payload)
+        result = await flow.async_configure(result["flow_id"], {})
+    finally:
+        set_profile_provider(None)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["battery_soc_entity"] == "sensor.det_soc"
+    assert result["data"]["pv_power_entity"] == "sensor.det_pv"
 
 
 async def test_a_second_instance_can_be_added(hass: HomeAssistant) -> None:
@@ -257,10 +300,11 @@ async def test_the_options_form_renders(
     }
     # Every source listed in the README as changeable, plus the Solcast slot,
     # which is always rendered but only required when the forecast is enabled,
-    # and the beta.48 export counter, which is rendered always and required never.
+    # and the optional import and export counters, rendered always and required never.
     assert keys == set(options_payload(frank_config_entry.entry_id)) | {
         CONF_SOLCAST_ENTRY_ID,
         CONF_GRID_EXPORT_ENERGY_ENTITY,
+        CONF_GRID_IMPORT_ENERGY_ENTITY,
     }
 
 
@@ -383,6 +427,41 @@ async def test_clearing_the_optional_validation_sensor_removes_it(
     # falls back to entry.data, so a missing key would restore the old value.
     assert setup_integration.options[CONF_DAILY_HOUSE_LOAD_ENTITY] is None
     assert setup_integration.runtime_data.config.daily_house_load_entity is None
+
+
+async def test_grid_import_counter_is_optional_stored_and_clearable(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    frank_config_entry: MockConfigEntry,
+) -> None:
+    """The import counter renders first, reaches the config and clears to None."""
+    result = await open_options(hass, setup_integration.entry_id, "grid")
+    markers = list(result["data_schema"].schema)
+    names = [str(m) for m in markers]
+    assert names.index(CONF_GRID_IMPORT_ENERGY_ENTITY) < names.index(
+        CONF_GRID_EXPORT_ENERGY_ENTITY
+    )
+    marker = markers[names.index(CONF_GRID_IMPORT_ENERGY_ENTITY)]
+    assert isinstance(marker, vol.Optional)
+    assert setup_integration.runtime_data.config.grid_import_energy_entity is None
+
+    set_sensor(hass, "sensor.p1_import_total", 100, "kWh", "energy")
+    payload = options_payload(
+        frank_config_entry.entry_id,
+        **{CONF_GRID_IMPORT_ENERGY_ENTITY: "sensor.p1_import_total"},
+    )
+    await submit_sources(hass, setup_integration.entry_id, payload)
+    await hass.async_block_till_done()
+    assert (
+        setup_integration.runtime_data.config.grid_import_energy_entity
+        == "sensor.p1_import_total"
+    )
+
+    payload.pop(CONF_GRID_IMPORT_ENERGY_ENTITY)
+    await submit_sources(hass, setup_integration.entry_id, payload)
+    await hass.async_block_till_done()
+    assert setup_integration.options[CONF_GRID_IMPORT_ENERGY_ENTITY] is None
+    assert setup_integration.runtime_data.config.grid_import_energy_entity is None
 
 
 async def test_reload_after_options_creates_no_duplicate_entities(

@@ -601,7 +601,7 @@ Entering a different value works normally.
 
 ### Tariff rules and supplier (optional)
 
-**What is this?** The optional tariff fields on the supplier and prices page: the energy tax (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, your own yearly tax reduction (`tax_reduction_eur_year` with `tax_reduction_from`: used by the contract comparison from the calendar year of that date; empty means the built-in value), and the supplier choice (`supplier_id`, `contract_id`).
+**What is this?** The optional statutory fields on the "Statutory values - override only" page (empty means automatic): the energy tax (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, your own yearly tax reduction (`tax_reduction_eur_year` with `tax_reduction_from`: used by the contract comparison from the calendar year of that date; empty means the built-in value). The supplier choice (`supplier_id`, `contract_id`) stays on the supplier and prices page.
 
 **Leave it empty?** Then the supplier terms are simply not used. The tariff rules date is not a field: the rules are selected automatically, and the page description shows the active date, its source (automatic or a stored override) and the fields that are not confirmed. A date stored by an older version stays in force as an override; supplier and contract must be chosen together or both left empty.
 

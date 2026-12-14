@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -22,6 +22,11 @@ from custom_components.alpha_ems_manager.ems.tariffs.update_check import (
 DATA_DIR = Path(rs.__file__).parent / "data"
 EXAMPLE = Path(__file__).parent / "ems" / "data" / "registry_example.json"
 NOW = datetime(2026, 12, 12, 8, 0, tzinfo=UTC)
+NOW_FN = lambda: NOW  # noqa: E731
+REPRIME = (
+    "custom_components.alpha_ems_manager.ems_runtime.registry_notice"
+    ".async_reprime_registry"
+)
 
 
 class _Resp:
@@ -57,6 +62,7 @@ class _Session:
 def _hass():
     hass = MagicMock()
     hass.async_add_executor_job = AsyncMock(side_effect=lambda f, *a: f(*a))
+    hass.config_entries.async_get_entry.return_value = None  # no auto-confirm
     return hass
 
 
@@ -89,6 +95,7 @@ def _invented_bundled():
 
 class _Cache:
     def __init__(self, state=None):
+        self.entry_id = "e1"
         self.state = state or {}
         self.saved: list[dict] = []
 
@@ -153,18 +160,88 @@ def test_option_on_schedules_a_daily_check():
     entry.async_create_background_task.call_args.args[1].close()
 
 
-async def test_valid_update_is_cached_and_surfaced_not_applied():
+async def test_valid_update_is_cached_and_applied_by_the_reprime():
     raw, index = _candidate()
     session, cache = _session(raw, index), _Cache()
-    with patch.object(rs.ir, "async_create_issue") as create:
+    with (
+        patch.object(rs.ir, "async_create_issue") as create,
+        patch(REPRIME, new=AsyncMock()) as reprime,
+    ):
         assert await rs.async_check_registry_update(
             _hass(), cache, session, lambda: NOW
         )
     assert session.calls == [const.REGISTRY_INDEX_URL, const.REGISTRY_DATA_URL]
     assert cache.state["candidate_version"] == 3
     assert cache.state["candidate"]["data_version"] == 3
+    assert cache.state["candidate_raw"] == raw.decode()
+    assert cache.state["candidate_sha256"] == hashlib.sha256(raw).hexdigest()
+    reprime.assert_awaited_once()
+    assert reprime.await_args.args[1] == cache.entry_id
     assert create.call_args.args[2] == rs.ISSUE_ID
     assert create.call_args.kwargs["is_fixable"] is False
+
+
+async def test_no_reprime_for_a_rejected_or_failed_update():
+    raw, index = _candidate(mutate=lambda d: d.update(schema_version=99))
+    with patch(REPRIME, new=AsyncMock()) as reprime:
+        await rs.async_check_registry_update(
+            _hass(), _Cache(), _session(raw, index), lambda: NOW
+        )
+        failing = _Session({const.REGISTRY_INDEX_URL: TimeoutError()})
+        await rs.async_check_registry_update(_hass(), _Cache(), failing, lambda: NOW)
+    reprime.assert_not_awaited()
+
+
+async def test_failed_download_keeps_the_last_good_cache():
+    raw, index = _candidate()
+    cache = _Cache()
+    with patch.object(rs.ir, "async_create_issue"), patch(REPRIME, new=AsyncMock()):
+        await rs.async_check_registry_update(
+            _hass(), cache, _session(raw, index), NOW_FN
+        )
+        good = {k: v for k, v in cache.state.items() if k != "last_attempt"}
+        later = lambda: datetime(2026, 12, 13, 8, 0, tzinfo=UTC)  # noqa: E731
+        failing = _Session({const.REGISTRY_INDEX_URL: TimeoutError()})
+        await rs.async_check_registry_update(_hass(), cache, failing, later)
+        bad_raw, bad_index = _candidate(mutate=lambda d: d.update(schema_version=99))
+        later2 = lambda: datetime(2026, 12, 14, 8, 0, tzinfo=UTC)  # noqa: E731
+        await rs.async_check_registry_update(
+            _hass(), cache, _session(bad_raw, bad_index), later2
+        )
+    for key, value in good.items():
+        if key != "fetched_at":
+            assert cache.state[key] == value
+    assert cache.state["candidate_raw"] == raw.decode()
+
+
+def test_load_cached_round_trips_and_names_the_reason():
+    raw, _ = _candidate(version=3)
+    digest = hashlib.sha256(raw).hexdigest()
+    record = {
+        "candidate_version": 3,
+        "candidate_raw": raw.decode(),
+        "candidate_sha256": digest,
+    }
+    bundled = rs.load_bundled()
+    today = NOW.date()
+    registry, state = rs.load_cached(record, bundled, today)
+    assert registry.data_version == 3 and state.source == "cached"
+    assert rs.load_cached({}, bundled, today) == rs.CACHE_ABSENT
+    assert (
+        rs.load_cached({**record, "candidate_sha256": "0" * 64}, bundled, today)
+        == rs.CACHE_HASH_MISMATCH
+    )
+    assert (
+        rs.load_cached({**record, "candidate_version": 4}, bundled, today)
+        == rs.CACHE_CORRUPT
+    )
+    stale, _ = _candidate(version=1)
+    old = {
+        "candidate_version": 1,
+        "candidate_raw": stale.decode(),
+        "candidate_sha256": hashlib.sha256(stale).hexdigest(),
+    }
+    assert rs.load_cached(old, bundled, today) == rs.CACHE_STALE
 
 
 async def test_invalid_update_is_ignored_and_bundled_stays():
@@ -259,3 +336,123 @@ def test_fetch_timeout_is_set():
 @pytest.mark.parametrize("raw", [b"", b"[]", b'{"data_version": true, "sha256": "a"}'])
 def test_bad_index_is_rejected(raw):
     assert rs._parse_index(raw) is None
+
+
+# --- auto-confirm after an accepted update (through the real call site) ------
+
+_LOAD_REGISTRY = (
+    "custom_components.alpha_ems_manager.ems_runtime.registry_notice"
+    ".async_load_registry"
+)
+
+
+def _applied_catalogue(new_markup: float):
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+        Component,
+        Profile,
+        Registry,
+        Source,
+    )
+
+    def comp(value, confirmed=False):
+        return Component(
+            "purchase_markup", value, "eur_per_kwh", True, None, confirmed, None
+        )
+
+    def prof(version, start, end, markup):
+        return Profile(
+            "sup",
+            "con",
+            start,
+            end,
+            version,
+            Source("https://example.invalid/a", date(2026, 1, 1), None),
+            "quarter",
+            "unknown",
+            (comp(markup),),
+        )
+
+    return Registry(
+        1,
+        3,
+        datetime(2026, 12, 1, tzinfo=UTC),
+        (
+            prof(1, date(2026, 1, 1), date(2026, 12, 1), 0.02),
+            prof(2, date(2026, 12, 1), None, new_markup),
+        ),
+    )
+
+
+async def _accepted_update(hass, new_markup: float, cache_state=None):
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+        ProfileConfirmation,
+        UserTerms,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime import (
+        tariff_auto_confirm as ac,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime.tariff_applied import (
+        last_applied,
+    )
+
+    terms = UserTerms(
+        confirmations=(
+            ProfileConfirmation(1, date(2026, 1, 1), frozenset({"purchase_markup"})),
+        )
+    )
+    entry = MockConfigEntry(
+        domain=const.DOMAIN,
+        options={
+            const.CONF_SUPPLIER_ID: "sup",
+            const.CONF_CONTRACT_ID: "con",
+            const.CONF_USER_TERMS: terms.to_dict(),
+        },
+    )
+    entry.add_to_hass(hass)
+    cache = rs.RegistryCache(hass, entry.entry_id)
+    if cache_state:
+        await cache.async_save(cache_state)
+    raw, index = _candidate()
+    registry = _applied_catalogue(new_markup)
+    with (
+        patch.object(rs.ir, "async_create_issue"),
+        patch(REPRIME, new=AsyncMock()),
+        patch(_LOAD_REGISTRY, new=AsyncMock(return_value=registry)),
+        patch.object(
+            ac.dt_util, "now", return_value=datetime(2026, 12, 20, 9, tzinfo=UTC)
+        ),
+    ):
+        assert await rs.async_check_registry_update(
+            hass, cache, _session(raw, index), lambda: NOW
+        )
+    confirmed = [
+        c["version"] for c in entry.options[const.CONF_USER_TERMS]["confirmations"]
+    ]
+    return confirmed, last_applied(hass, entry.entry_id), cache
+
+
+async def test_accepted_update_auto_confirms_a_same_terms_period(hass):
+    confirmed, record, cache = await _accepted_update(hass, 0.02)
+    assert confirmed == [1, 2]
+    assert record is not None and record["version"] == 2
+    assert record["catalogue_data_version"] == 3
+    assert (await cache.async_load())["last_applied"] == record
+
+
+async def test_accepted_update_leaves_a_materially_different_period(hass):
+    confirmed, record, cache = await _accepted_update(hass, 0.05)
+    assert confirmed == [1]
+    assert record is None
+    assert "last_applied" not in await cache.async_load()
+
+
+async def test_candidate_save_keeps_last_applied(hass):
+    kept = {"version": 1, "applied_at": "2026-06-01T00:00:00+00:00"}
+    _, _, cache = await _accepted_update(hass, 0.05, {"last_applied": kept})
+    state = await cache.async_load()
+    assert state["last_applied"] == kept
+    assert state["candidate_version"] == 3
