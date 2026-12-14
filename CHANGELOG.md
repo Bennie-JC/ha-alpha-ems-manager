@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > Note: installation figures in the entries below (battery size, floor, power, derived
 > energies) are neutral example values, recomputed where the arithmetic still applies.
 
+## [Unreleased] — 1.0.0-beta.64 (program in progress)
+
+- Program branch for 1.0.0-beta.64: integration branch for the follow-ups after 1.0.0-beta.63. The final pull request to `main` runs the full CI.
+
 ## [1.0.0-beta.63] - 2026-12-14
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.63.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.63.md).
