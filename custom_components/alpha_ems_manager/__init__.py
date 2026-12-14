@@ -31,6 +31,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
+from .airco_write import restore_airco_units
 from .const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_CONTRACT_ID,
@@ -79,7 +80,12 @@ from .ems_store import (
     OutageApprovalStore,
 )
 from .history_store import ForecastHistoryStore
-from .migration import MIGRATION_BACKUP_KEY, apply_mapping, map_permit_options
+from .migration import (
+    MIGRATION_BACKUP_KEY,
+    apply_mapping,
+    map_airco_devices,
+    map_permit_options,
+)
 from .services import async_register_services, async_unregister_services
 from .storage import LearningStore
 from .storage_dual_write import converge_sealed_cursor
@@ -420,6 +426,7 @@ def _migrate_2_8_to_2_9(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     options = dict(entry.options)
     options.setdefault("value_origin", {})
     options = map_permit_options(options)
+    options = map_airco_devices(options)
     present = [key for key in _RETIRED_OPTION_KEYS_2_9 if key in options]
     if present:
         dropped = [
@@ -519,8 +526,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     )
     airco_write_store = AircoWriteStore(hass, entry.entry_id)
     coordinator.airco_write_store = airco_write_store
-    coordinator.ems_shadow.airco_write.restore(
-        await airco_write_store.async_load(), dt_util.utcnow()
+    airco_saved = await airco_write_store.async_load()
+    coordinator.ems_shadow.airco_write.restore(airco_saved, dt_util.utcnow())
+    restore_airco_units(
+        coordinator.ems_shadow.airco_units, airco_saved, dt_util.utcnow()
     )
 
     # The weekly shadow ledger has its own file; a missing or unreadable file
