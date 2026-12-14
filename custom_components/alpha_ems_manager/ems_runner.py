@@ -1258,6 +1258,7 @@ def snapshot_from_refresh(
         tariffs_confirmed=assessment.confirmed and by_step.confirmed,
         tariff_reasons=tuple(sorted({*assessment.reasons, *by_step.reasons})),
         tariff_blocked_steps=by_step.blocked,
+        tariff_global_block=not assessment.confirmed,
         soc_kwh=soc,
         battery_capacity_kwh=cfg.battery_capacity_kwh,
         battery_min_soc_percent=physical_floor_percent(
