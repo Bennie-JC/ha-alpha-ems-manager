@@ -23,6 +23,7 @@ import custom_components.alpha_ems_manager as integration
 from custom_components.alpha_ems_manager import async_migrate_entry
 from custom_components.alpha_ems_manager.config_flow import AlphaEmsConfigFlow
 from custom_components.alpha_ems_manager.const import (
+    CONF_CONTROL_MODE,
     CONF_FRANK_ENTRY_ID,
     CONF_STEERING,
     CONFIG_ENTRY_VERSION,
@@ -307,7 +308,9 @@ def _assert_downgrade_safe(
 ) -> None:
     _, ems_key = _storage_keys(entry.entry_id)
     assert (entry.version, entry.minor_version) == (2, 9)
-    assert dict(entry.options) == options_before
+    # The control select writes the single control mode once at startup, and a
+    # fresh entry maps to ``off`` (never toward ``active``). Nothing else moves.
+    assert dict(entry.options) == {**options_before, CONF_CONTROL_MODE: "off"}
     assert json.dumps(storage[ems_key], sort_keys=True) == raw_before
 
 

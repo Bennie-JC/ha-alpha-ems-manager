@@ -23,6 +23,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager.const import (
+    CONF_CONTROL_MODE,
     DOMAIN,
     FORECAST_STORAGE_MINOR_VERSION,
     FORECAST_STORAGE_VERSION,
@@ -244,9 +245,12 @@ async def _assert_intact(
     # The 2.5 -> 2.6 step also records its backup marker (never an EV key).
     backup = entry.options["migration_backup"]
     assert backup["source_minor_version"] <= 5
+    assert entry.options[CONF_CONTROL_MODE] == "off"
     assert set(entry.options) - set(expected) == set(MINOR2_NEW_OPTIONS) | {
         "migration_backup",
         "value_origin",
+        # The single control mode, written once at startup as ``off``.
+        CONF_CONTROL_MODE,
         *map_permit_options({}),
     }
 

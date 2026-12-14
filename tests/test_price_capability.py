@@ -818,3 +818,23 @@ def test_the_signal_states_map_only_to_on_and_off(
     ):
         hass.states.async_set(entity_id, state, {})
         assert tomorrow_is_published(hass, capability) is expected
+
+
+async def test_a_data_only_change_reloads_the_entry_but_a_mode_change_does_not(
+    hass: HomeAssistant,
+) -> None:
+    """The update listener must reload on entry data, not only on options."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import _reload_unless_mode_only
+
+    entry = SimpleNamespace(options={"a": 1}, data={CONF_FRANK_ENTRY_ID: "x"})
+    listener = _reload_unless_mode_only(dict(entry.options), dict(entry.data))
+    with patch("custom_components.alpha_ems_manager.async_reload_entry") as reload:
+        await listener(hass, entry)
+        entry.options = {"a": 1, "control_mode": "trial"}
+        await listener(hass, entry)
+        reload.assert_not_called()
+        entry.data = {CONF_FRANK_ENTRY_ID: "other"}
+        await listener(hass, entry)
+        reload.assert_called_once()

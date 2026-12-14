@@ -189,14 +189,20 @@ def test_ceil_plus_one_lives_only_in_reserve_model():
     assert list(_has_ceil_plus_one(ast.parse((MODEL / "rounding.py").read_text())))
 
 
-def test_only_alphaess_device_imports_the_rounding_outside_the_model():
+def test_only_the_floor_consumers_import_the_rounding_outside_the_model():
+    """The +1 rounding lives in the model; these modules call it, never copy it.
+
+    ``battery.py`` (usable energy) and ``safety.py`` (the export check) use the
+    same function as the device write so that one floor gives one cutoff (#1906).
+    The test above keeps the arithmetic itself in ``rounding.py`` only.
+    """
     users = []
     for path in PKG.rglob("*.py"):
         if MODEL in path.parents:
             continue
         if "rounded_cutoff_percent" in path.read_text():
             users.append(path.name)
-    assert users == ["alphaess_device.py"]
+    assert sorted(users) == ["alphaess_device.py", "battery.py", "safety.py"]
 
 
 def test_model_has_no_homeassistant_import_and_no_io():

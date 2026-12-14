@@ -614,7 +614,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     entry.async_on_unload(async_track_language_change(hass, entry))
     entry.async_on_unload(async_track_registry_changes(hass, entry))
     entry.async_on_unload(
-        entry.add_update_listener(_reload_unless_mode_only(dict(entry.options)))
+        entry.add_update_listener(
+            _reload_unless_mode_only(dict(entry.options), dict(entry.data))
+        )
     )
     if not hass.services.has_service(DOMAIN, SERVICE_TAKE_OVER):
         async_register_services(hass)
@@ -705,17 +707,20 @@ def _without_mode(options: Mapping[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in options.items() if k != CONF_CONTROL_MODE}
 
 
-def _reload_unless_mode_only(initial: Mapping[str, Any]):
+def _reload_unless_mode_only(
+    initial: Mapping[str, Any], initial_data: Mapping[str, Any] | None = None
+):
     """Return an update listener that skips a reload for a mode-only change.
 
     The ``control_mode`` select mirrors the option and writes it live; the new
-    mode is applied in place, so reloading the entry would only drop state.
+    mode is applied in place, so reloading the entry would only drop state. Any
+    other change reloads, including a change of the entry data (a reconfigure).
     """
-    seen = _without_mode(initial)
+    seen = (_without_mode(initial), dict(initial_data or {}))
 
     async def _listener(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
         nonlocal seen
-        current = _without_mode(entry.options)
+        current = (_without_mode(entry.options), dict(entry.data))
         if current == seen:
             return
         seen = current

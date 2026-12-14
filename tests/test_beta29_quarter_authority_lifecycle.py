@@ -491,8 +491,22 @@ async def test_target_reached_stops_the_quarter_with_no_carried_run(
     await coordinator._async_physical_tick(local(NORMAL, 10, 46))
 
     assert coordinator._last_tick_reason == TICK_STOPPED_TARGET_REACHED
-    assert hass.states.get(DISPATCH_ENABLE).state == "off"
-    assert hass.states.get(BOOLEAN_EXECUTION_OWNER).state == "off"
+    assert_resting_at_the_floor(hass, coordinator)
+
+
+def assert_resting_at_the_floor(hass: HomeAssistant, coordinator) -> None:
+    """The stop ended the quarter and left the volatile floor hold, not the cleanup.
+
+    These setups are Live (mode ``active`` plus the command-sending permit) and a
+    reserve floor applies, so a row end with no next row writes the floor hold
+    (#1972): dispatch stays on at power 0 with the floor as cutoff, and the
+    ownership marker stays because the hold is still ours. The dispatch is not
+    left running a charge or export.
+    """
+    assert coordinator._floor_hold is not None
+    assert hass.states.get(DISPATCH_ENABLE).state == "on"
+    assert float(hass.states.get(DISPATCH_POWER).state) == 0.0
+    assert hass.states.get(BOOLEAN_EXECUTION_OWNER).state == "on"
 
 
 async def test_the_quarter_still_ends_at_its_own_end_with_no_run(
@@ -509,7 +523,7 @@ async def test_the_quarter_still_ends_at_its_own_end_with_no_run(
     await coordinator._async_physical_tick(local(NORMAL, 11, 0))
 
     assert coordinator._quarter is None
-    assert hass.states.get(DISPATCH_ENABLE).state == "off"
+    assert_resting_at_the_floor(hass, coordinator)
     row = list(coordinator._completed_quarters)[-1]
     assert row["completion_reason"] == QUARTER_END_EXPIRED
 

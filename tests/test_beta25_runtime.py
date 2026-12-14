@@ -36,7 +36,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_POWER,
 )
 from custom_components.alpha_ems_manager.const import (
-    CONTROL_MODE_SHADOW,
+    CONTROL_MODE_TRIAL,
     DISPATCH_POWER_DEADBAND_KW,
     EXECUTION_STOP_TIMER_NOT_REFRESHED,
     OWNERSHIP_DEGRADED,
@@ -324,7 +324,7 @@ async def test_the_tick_writes_nothing_outside_live(
     from .test_control_modes import set_mode
 
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     live_surface.calls.clear()
 
     await coordinator._async_physical_tick(local(NORMAL, 10, 46))
@@ -348,7 +348,30 @@ async def test_the_tick_writes_nothing_without_an_owned_run(
 
     await coordinator._async_physical_tick(local(NORMAL, 10, 1))
 
-    assert live_surface.calls == []
+    # The setup is Live: control mode ``active`` plus the command-sending permit
+    # (``CONF_CONTROL_EXECUTION_ENABLED``), with no run and no quarter. That is
+    # exactly where the volatile floor hold (#1837) is allowed to write: dispatch
+    # mode 2, power 0, the floor as cutoff, the dead-man duration, PV on and the
+    # dispatch switch on. Nothing else may be written: no ownership marker, no
+    # persistent (flash) cutoff, no correction of a setpoint.
+    floor, _written_at = coordinator._floor_hold
+    assert [(c.service, c.data["entity_id"]) for c in live_surface.calls] == [
+        ("select_option", "input_select.alphaess_helper_dispatch_mode"),
+        ("set_value", "input_number.alphaess_helper_dispatch_power"),
+        ("set_value", "input_number.alphaess_helper_dispatch_cutoff_soc"),
+        ("set_value", "input_number.alphaess_helper_dispatch_duration"),
+        ("turn_on", "input_boolean.alphaess_helper_dispatch_pv_switch"),
+        ("turn_on", "input_boolean.alphaess_helper_dispatch"),
+    ]
+    by_entity = {c.data["entity_id"]: c.data for c in live_surface.calls}
+    assert (
+        by_entity["input_select.alphaess_helper_dispatch_mode"]["option"]
+        == (DISPATCH_MODE_LABELS[2])
+    )
+    assert by_entity["input_number.alphaess_helper_dispatch_power"]["value"] == 0.0
+    assert by_entity["input_number.alphaess_helper_dispatch_cutoff_soc"]["value"] == (
+        float(floor)
+    )
     # **The three reasons beta.27 split out of ``no_owned_run``.** That one string
     # covered "nothing is admitted", "nothing is armed" and "we cannot prove this
     # is ours" -- and reporting them as one is what made the live beta.26
