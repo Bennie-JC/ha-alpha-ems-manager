@@ -537,10 +537,15 @@ def test_translations_name_the_new_options():
 
     for lang in ("en", "nl"):
         path = COMPONENT_DIR / "translations" / f"{lang}.json"
-        step = json.loads(path.read_text("utf-8"))["options"]["step"]["ev"]
-        for key in ("ev_control_enabled", "ev_charger_device", "ev_max_current_a"):
-            assert step["data"][key]
-            assert step["data_description"][key]
+        steps = json.loads(path.read_text("utf-8"))["options"]["step"]
+        # The charger device moved to the control targets step.
+        for step_id, key in (
+            ("ev", "ev_control_enabled"),
+            ("control_targets", "ev_charger_device"),
+            ("ev", "ev_max_current_a"),
+        ):
+            assert steps[step_id]["data"][key]
+            assert steps[step_id]["data_description"][key]
 
 
 # -- time to live and restore after a restart ---------------------------------
