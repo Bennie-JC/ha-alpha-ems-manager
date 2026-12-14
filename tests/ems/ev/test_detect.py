@@ -47,3 +47,22 @@ def test_empty_and_malformed_input() -> None:
     assert suggest_ev_entities([]) == {}
     assert suggest_ev_entities(None) == {}
     assert suggest_ev_entities([SimpleNamespace(entity_id=None, attributes=None)]) == {}
+
+
+def test_own_entities_are_never_suggested():
+    from custom_components.alpha_ems_manager.ems.discovery.own import (
+        build_own_context,
+    )
+
+    own = build_own_context(["e1"])
+    states = [
+        *STATES,
+        st(
+            "sensor.alpha_ems_ev_charger_power",
+            device_class="power",
+            unit_of_measurement="kW",
+        ),
+    ]
+    result = suggest_ev_entities(states, own=own)
+    assert "sensor.alpha_ems_ev_charger_power" not in result.values()
+    assert result == suggest_ev_entities(STATES, own=own)
