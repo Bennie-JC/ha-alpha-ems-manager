@@ -21,7 +21,10 @@ from typing import Any
 import pytest
 from homeassistant.core import HomeAssistant
 
-from custom_components.alpha_ems_manager import async_migrate_entry
+from custom_components.alpha_ems_manager import (
+    _RETIRED_OPTION_KEYS_2_9,
+    async_migrate_entry,
+)
 from custom_components.alpha_ems_manager import ems_bridge as b
 from custom_components.alpha_ems_manager.const import (
     CONF_EMERGENCY_RESERVE_ENABLED,
@@ -279,6 +282,9 @@ async def test_seeded_learned_data_survives_upgrade_and_restart(
 
     # Options outside the retired set are untouched by migration and setup.
     for key, value in options_before.items():
+        if key in _RETIRED_OPTION_KEYS_2_9:
+            assert key not in entry.options, key
+            continue
         assert dict(entry.options).get(key) == value, key
 
     await _assert_reserve_decision(reserve, dict(entry.options), monkeypatch)

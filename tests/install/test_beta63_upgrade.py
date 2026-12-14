@@ -98,12 +98,6 @@ async def test_beta63_upgrade_first_cycle_writes_nothing(
 async def test_beta63_migrated_options_write_once_in_active(
     hass: HomeAssistant, monkeypatch
 ) -> None:
-    monkeypatch.setattr(
-        "custom_components.alpha_ems_manager.const.BOILER_CONTROL_EXECUTION_AVAILABLE",
-        True,
-    )
-    monkeypatch.setattr(airco_write.const, "AIRCO_CONTROL_EXECUTION_AVAILABLE", True)
-    monkeypatch.setattr(easee_write, "EV_CONTROL_EXECUTION_AVAILABLE", True)
     rig = Rig(hass)
     entry = _entry()
     entry.add_to_hass(hass)

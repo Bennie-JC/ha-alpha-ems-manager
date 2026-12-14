@@ -449,6 +449,11 @@ issue *Alpha EMS dashboard was changed*. To get the new dashboard, delete it in
 *Settings → Dashboards* and reload the integration. Other dashboards are never
 touched, and the dashboard stays when you unload or remove the integration.
 
+**Devices by area.** The dashboard has a *Devices by area* view with the devices of your
+energy dashboard: one section per area, one card per device, shown under the real device name
+and function. When Alpha EMS cannot tell for sure what a device is, the card says so and a repair
+issue *Device … needs a role* lets you choose its role. See [Dashboard example](dashboard.md#devices-by-area).
+
 ### Weather entities (optional)
 
 **What is this?** Two optional `weather` entities (`weather_entity` and

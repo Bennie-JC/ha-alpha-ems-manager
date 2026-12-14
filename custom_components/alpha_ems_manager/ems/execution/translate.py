@@ -107,6 +107,9 @@ class RowSpec:
     #: Curtail marker, not an intent: this quarter wants the PV switch off. Only
     #: executable while the extended-dispatch gate is open.
     pv_off: bool = False
+    #: This charge row restores the reserve (it sits inside the shortfall); every
+    #: other charge row is a trade row. Set by ``decision.mark_recovery_rows``.
+    recovery: bool = False
     #: The frozen decision for this quarter (``decision.attach_decisions``);
     #: not part of ``as_dict``.
     decision: QuarterDecision | None = field(default=None, compare=False)
@@ -125,6 +128,8 @@ class RowSpec:
         }
         if self.pv_off:
             out["pv_off"] = True
+        if self.recovery:
+            out["recovery"] = True
         return out
 
 

@@ -130,3 +130,16 @@ def classify_purchase(
         soc_kwh, current_floor_kwh, target_kwh, market, trading=trading
     )
     return verdict.purchase_class, verdict.kept_kwh
+
+
+def recovery_verdict(energy_kwh: float, shortfall_kwh: float) -> PurchaseVerdict:
+    """Verdict of rows already marked as recovery: always ``RESERVE_RECOVERY``.
+
+    Never financial, whatever the neighbouring rows; the published energy is cut
+    to the shortfall. Trade rows are judged separately by
+    :func:`purchase_verdict` (no SoC, so never recovery).
+    """
+    shortfall = shortfall_kwh if math.isfinite(shortfall_kwh) else 0.0
+    return PurchaseVerdict(
+        PurchaseClass.RESERVE_RECOVERY, max(0.0, min(energy_kwh, shortfall))
+    )

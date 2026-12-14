@@ -10,7 +10,6 @@ from homeassistant.data_entry_flow import FlowResultType
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
-    BOILER_CONTROL_EXECUTION_AVAILABLE,
     CONF_BOILER_CONTROL_ENABLED,
     CONF_BOILER_DEVICE,
     DEFAULT_BOILER_CONTROL_ENABLED,
@@ -31,13 +30,12 @@ async def open_control(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
 async def open_ev(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
     result = await hass.config_entries.options.async_init(entry_id)
     return await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "heating"}
+        result["flow_id"], {"next_step_id": "boiler"}
     )
 
 
 def test_constant_and_default_are_off() -> None:
     assert DEFAULT_BOILER_CONTROL_ENABLED is False
-    assert BOILER_CONTROL_EXECUTION_AVAILABLE is False
 
 
 async def test_defaults_and_form(
@@ -49,9 +47,9 @@ async def test_defaults_and_form(
     keys = {str(k): k for k in result["data_schema"].schema}
     assert keys[CONF_BOILER_CONTROL_ENABLED].default() is False
     # The heating page no longer shows the flag (the permit replaces it).
-    heating = await open_ev(hass, setup_integration.entry_id)
+    boiler = await open_ev(hass, setup_integration.entry_id)
     assert CONF_BOILER_CONTROL_ENABLED not in {
-        str(k) for k in heating["data_schema"].schema
+        str(k) for k in boiler["data_schema"].schema
     }
     # The write target moved to the advanced "Control targets" page.
     assert CONF_BOILER_DEVICE not in keys

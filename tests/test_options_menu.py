@@ -107,8 +107,8 @@ def test_registry_is_the_device_category_skeleton() -> None:
         "solar",
         "battery",
         "ev",
-        "ev_vehicle",
-        "heating",
+        "boiler",
+        "airco",
         "outage_priorities",
         "emergency",
         "supplier",
@@ -141,7 +141,7 @@ async def test_every_menu_item_opens_its_form(
 def test_menu_steps_follow_the_profile() -> None:
     assert options_menu_steps([]) == ALWAYS
     assert options_menu_steps(["grid"]) == ["grid", *ALWAYS]
-    assert options_menu_steps(["heating"])[:2] == ["heating", "airco"]
+    assert options_menu_steps(["heating"])[:2] == ["boiler", "airco"]
     assert "ev" not in options_menu_steps(["grid", "solar"])
     assert [
         s for s in options_menu_steps(["outage"]) if "outage" in s or s == "emergency"
@@ -232,8 +232,6 @@ async def test_every_field_is_on_exactly_one_page(
     menu = await _menu(hass, setup_integration.entry_id)
     seen: dict[str, str] = {}
     for step in _expand(menu["menu_options"]):
-        if step == "airco":  # alias that renders the heating page
-            continue
         page = await _page(hass, setup_integration.entry_id, step)
         for marker in page["data_schema"].schema:
             key = str(marker)
@@ -388,13 +386,22 @@ async def test_moved_fields_live_on_their_new_page(
     for step in _expand(menu_steps):
         page = await _page(hass, setup_integration.entry_id, step)
         pages[step] = {str(m) for m in page["data_schema"].schema}
-    assert {"airco_heat_below_c", "boiler_volume_l"} <= pages["heating"]
-    assert {"boiler_device", "airco_device", "ev_charger_device"} == pages[
-        "control_targets"
-    ]
-    assert not {"boiler_device", "airco_device"} & pages["heating"]
-    assert "ev_charger_device" not in pages["ev"]
-    assert {"boiler_t_min_c", "ev_departure_time"} <= pages["preferences"]
+    assert "airco_heat_below_c" in pages["airco"]
+    assert {"boiler_volume_l", "boiler_t_min_c"} <= pages["boiler"]
+    assert {
+        "boiler_device",
+        "airco_device",
+        "ev_charger_device",
+        "ev_charger_entity",
+        "ev_charge_switch_entity",
+        "ev_current_number_entity",
+        "ev_power_number_entity",
+        "ev_mode_select_entity",
+    } == pages["control_targets"]
+    assert not {"boiler_device", "airco_device"} & (pages["boiler"] | pages["airco"])
+    assert not {"ev_charger_device", "ev_charger_entity"} & pages["ev"]
+    assert {"ev_departure_time", "ev_battery_kwh"} <= pages["ev"]
+    assert pages["preferences"] == {"savings_vs_comfort"}
     assert "supplier_id" in pages["supplier"]
     assert "tariff_rules_from" not in pages["supplier"]
     assert "energy_tax_eur_kwh" in pages["supplier_advanced"]
@@ -413,10 +420,11 @@ async def test_heating_page_is_hidden_without_heating(
 ) -> None:
     set_profile_provider(lambda _hass: _profile("grid"))
     assert (
-        "heating" not in (await _menu(hass, setup_integration.entry_id))["menu_options"]
+        "boiler" not in (await _menu(hass, setup_integration.entry_id))["menu_options"]
     )
     set_profile_provider(lambda _hass: _profile("grid", "heating"))
-    assert "heating" in (await _menu(hass, setup_integration.entry_id))["menu_options"]
+    menu = (await _menu(hass, setup_integration.entry_id))["menu_options"]
+    assert "boiler" in menu and "airco" in menu
 
 
 async def test_heating_saves_flat_keys_and_clears_an_entity(
@@ -436,7 +444,7 @@ async def test_heating_saves_flat_keys_and_clears_an_entity(
     result = await _submit(
         hass,
         setup_integration.entry_id,
-        "heating",
+        "airco",
         {"airco_heat_below_c": 8, "airco_cool_above_c": 24},
         drop=("weather_entity",),
     )
@@ -457,7 +465,7 @@ async def test_heating_rejects_cooling_below_heating_threshold(
     result = await _submit(
         hass,
         setup_integration.entry_id,
-        "heating",
+        "airco",
         {"airco_heat_below_c": 20, "airco_cool_above_c": 18},
     )
     assert result["type"] is FlowResultType.FORM
@@ -490,15 +498,14 @@ async def test_preferences_maps_the_slider_to_steering(
         hass,
         setup_integration.entry_id,
         "preferences",
-        {"savings_vs_comfort": slider, "boiler_t_min_c": 40, "boiler_t_max_c": 55},
+        {"savings_vs_comfort": slider},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options["steering"] == steering
-    assert setup_integration.options["boiler_t_max_c"] == 55
     assert "savings_vs_comfort" not in setup_integration.options
 
 
-async def test_preferences_rejects_boiler_min_above_max(
+async def test_boiler_page_rejects_min_above_max(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,
     full_profile: InstallationProfile,
@@ -506,7 +513,7 @@ async def test_preferences_rejects_boiler_min_above_max(
     result = await _submit(
         hass,
         setup_integration.entry_id,
-        "preferences",
+        "boiler",
         {"boiler_t_min_c": 60, "boiler_t_max_c": 45},
     )
     assert result["type"] is FlowResultType.FORM
@@ -521,7 +528,7 @@ async def test_preferences_page_and_wizard_share_one_helper(
     from custom_components.alpha_ems_manager.config_flow import _preferences_schema
 
     page = await _page(hass, setup_integration.entry_id, "preferences")
-    shared = _preferences_schema({"battery", "heating", "ev"})
+    shared = _preferences_schema({"battery"})
     assert [str(m) for m in page["data_schema"].schema] == [
         str(m) for m in shared.schema
     ]

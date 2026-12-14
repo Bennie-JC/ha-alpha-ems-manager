@@ -24,7 +24,7 @@ from custom_components.alpha_ems_manager.config_flow import (
 from custom_components.alpha_ems_manager.const import (
     CONF_AIRCO_PLANNING_ENABLED,
     CONF_BOILER_PLANNING_ENABLED,
-    CONF_EV_CHARGER_ENTITY,
+    CONF_EV_PLANNING_ENABLED,
     CONF_STEERING,
     CONFIG_ENTRY_MINOR_VERSION,
     CONTROL_MODE_ACTIVE,
@@ -81,7 +81,8 @@ def _confirmed_health_terms(monkeypatch):
 #: Entity-selection keys that exist only for one kind of hardware. The grid,
 #: solar and battery pages are always listed (#1580, f69b188), so only the
 #: hardware-dependent EV page is pinned here.
-_HARDWARE_KEYS = {"ev": {CONF_EV_CHARGER_ENTITY}}
+#: The charger write target lives on the always-present control targets page.
+_HARDWARE_KEYS = {"ev": {CONF_EV_PLANNING_ENABLED}}
 #: Options-menu step that exists only when the hardware is present.
 _STEP_OF_FLAG = {"ev": "ev"}
 
@@ -246,7 +247,7 @@ async def _check_options(hass: HomeAssistant, entry, case: Case) -> None:
             assert step not in steps
             assert not (_HARDWARE_KEYS[flag] & keys), flag
     if not (case.has("boiler") or case.has("heat_pump")):
-        assert "heating" not in steps
+        assert not {"boiler", "airco"} & set(steps)
         assert not ({CONF_BOILER_PLANNING_ENABLED, CONF_AIRCO_PLANNING_ENABLED} & keys)
 
 

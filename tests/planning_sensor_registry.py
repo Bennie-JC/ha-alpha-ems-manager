@@ -36,6 +36,7 @@ PLANNING_SENSORS: dict[str, dict[str, tuple[str, ...]]] = {
             "plan_source",
             "basis",
             "lp_sealed_days",
+            "sealed_days",
             "lp_incomplete_days",
         ),
         "dp_only_attributes": ("requested_mode", "dp_provenance"),

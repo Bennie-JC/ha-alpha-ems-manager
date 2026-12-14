@@ -32,6 +32,9 @@ from custom_components.alpha_ems_manager.dashboard import (  # noqa: E402
     InstallationProfile,
     build_dashboard,
 )
+from custom_components.alpha_ems_manager.dashboard.profile_stub import (  # noqa: E402
+    DeviceView,
+)
 
 EN_TRANSLATIONS = (
     ROOT / "custom_components" / "alpha_ems_manager" / "translations" / "en.json"
@@ -57,6 +60,31 @@ FULL_PROFILE = InstallationProfile(
     has_heating_cooling=True,
     has_boiler=True,
     has_outage_management=True,
+    # Generic sample devices: the real view lists the devices of the energy
+    # dashboard, with the ids confirmed by the registry reader.
+    devices=(
+        DeviceView(
+            "Washing machine",
+            "Living room",
+            "washing_machine",
+            "certain",
+            ("sensor.washing_machine_power", "sensor.washing_machine_energy"),
+        ),
+        DeviceView(
+            "Tumble dryer",
+            "Living room",
+            "dryer",
+            "certain",
+            ("sensor.tumble_dryer_power",),
+        ),
+        DeviceView(
+            "Water heater",
+            None,
+            "boiler",
+            "uncertain",
+            ("sensor.water_heater_power",),
+        ),
+    ),
 )
 
 

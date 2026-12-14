@@ -38,7 +38,6 @@ from typing import Any
 
 from homeassistant.helpers import entity_registry as er
 
-from . import const
 from .const import (
     BOILER_SETPOINT_MAX_C,
     BOILER_SETPOINT_MIN_C,
@@ -89,8 +88,6 @@ def boiler_write_decision(
     ownership: Decision,
 ) -> BoilerWriteDecision:
     """Return SKIPPED, INVALID, YIELD or WRITE; the first matching rule wins."""
-    if not const.BOILER_CONTROL_EXECUTION_AVAILABLE:
-        return BoilerWriteDecision(SKIPPED, "gate_closed")
     if options.get(CONF_BOILER_CONTROL_ENABLED) is not True:
         return BoilerWriteDecision(SKIPPED, "gate_closed")
     if control_mode != CONTROL_MODE_ACTIVE:

@@ -22,6 +22,8 @@ REASON_SUPPLIER_UNRESOLVED = "supplier_unresolved"
 REASON_SUPPLIER_UNCONFIRMED = "supplier_unconfirmed"
 REASON_TARIFFS_UNCONFIRMED = "tariffs_unconfirmed"
 REASON_NO_PRICE_DATA = "no_price_data"
+REASON_NO_PERIOD_APPLIED = "no_period_applied"
+REASON_NO_HEALTH_CHECK_YET = "no_health_check_yet"
 REASON_NO_TARIFF_RULES = "no_tariff_rules"
 REASON_PRICE_CALCULATION_FAILED = "price_calculation_failed"
 REASON_NO_PLAN_YET = "no_plan_yet"
@@ -32,6 +34,7 @@ REASON_NO_LEDGER_YET = "no_ledger_yet"
 REASON_NO_DAY_DATA = "no_day_data"
 REASON_NO_SOC_SOURCE = "no_soc_source"
 REASON_NO_USABLE_CAPACITY = "no_usable_capacity"
+REASON_NO_SELF_CONSUMPTION_BASELINE = "no_self_consumption_baseline"
 # Same value as ems.ev.expectation.REASON_PATTERN_UNRELIABLE (pure module, no import).
 REASON_PATTERN_UNRELIABLE = "pattern_unreliable"
 
@@ -43,6 +46,8 @@ REASON_CODES = frozenset(
         REASON_SUPPLIER_UNCONFIRMED,
         REASON_TARIFFS_UNCONFIRMED,
         REASON_NO_PRICE_DATA,
+        REASON_NO_PERIOD_APPLIED,
+        REASON_NO_HEALTH_CHECK_YET,
         REASON_NO_TARIFF_RULES,
         REASON_PRICE_CALCULATION_FAILED,
         REASON_NO_PLAN_YET,
@@ -53,6 +58,7 @@ REASON_CODES = frozenset(
         REASON_NO_DAY_DATA,
         REASON_NO_SOC_SOURCE,
         REASON_NO_USABLE_CAPACITY,
+        REASON_NO_SELF_CONSUMPTION_BASELINE,
         REASON_NO_FLOWS_YET,
         REASON_NOT_CONFIGURED,
         REASON_NO_DEFERRABLE_DEVICE,

@@ -301,7 +301,6 @@ def _snapshot(pv_enabled):
 def test_gate_is_open_when_pv_readback_matches_last_command(
     monkeypatch, readback, command
 ):
-    monkeypatch.setattr(adapter, "ALPHAESS_EXTENDED_DISPATCH_AVAILABLE", True)
     allow = adapter.parse_extended_allowlist("G3-T10|1.2.3")
     assert adapter.extended_dispatch_gate(
         _snapshot(readback), allow, command
@@ -312,7 +311,6 @@ def test_gate_is_open_when_pv_readback_matches_last_command(
 def test_gate_refuses_when_pv_readback_differs_from_last_command(
     monkeypatch, readback, command
 ):
-    monkeypatch.setattr(adapter, "ALPHAESS_EXTENDED_DISPATCH_AVAILABLE", True)
     allow = adapter.parse_extended_allowlist("G3-T10|1.2.3")
     assert adapter.extended_dispatch_gate(
         _snapshot(readback), allow, command

@@ -380,7 +380,9 @@ def _sealed_day(
     )
 
 
-def _roi_coord(steering: str, sealed, *, view=None, dp_total: float = 99.0):
+def _roi_coord(
+    steering: str, sealed, *, view=None, dp_total: float = 99.0, started=None
+):
     coord = SimpleNamespace()
     coord.config = SimpleNamespace(
         battery_investment_eur=600.0,
@@ -389,11 +391,13 @@ def _roi_coord(steering: str, sealed, *, view=None, dp_total: float = 99.0):
         battery_investment_date=None,
     )
     coord.entry = SimpleNamespace(options={"steering": steering})
-    coord.ems_shadow = SimpleNamespace(
-        net_return=SimpleNamespace(sealed_days=lambda: tuple(sealed))
-    )
+    net_return = SimpleNamespace(sealed_days=lambda: tuple(sealed))
+    if started is not None:
+        net_return.first_day_in_progress = started and not sealed
+    coord.ems_shadow = SimpleNamespace(net_return=net_return)
     coord.lp_plan_view = lambda: view
     coord.display_plan_view = coord.lp_plan_view
+    coord._lp_empty_reason = AlphaEmsCoordinator._lp_empty_reason.__get__(coord)
     coord._accounting_start = lambda today: None
     coord.lifetime_benefit = lambda today, since=None: {
         "cumulative_realised_benefit_eur": dp_total,
@@ -1217,3 +1221,31 @@ def test_economic_value_sensor_state_follows_the_payload():
         sensor_module._economic_value_attributes(coord)["unavailable_reason"]
         == "no_finalised_days"
     )
+
+
+@pytest.mark.parametrize(
+    ("sealed_count", "started", "reason"),
+    [
+        (0, True, "first_day_in_progress"),
+        (0, False, "no_finalised_days"),
+        (1, True, None),
+        (3, True, None),
+    ],
+)
+def test_lp_ledger_figures_explain_the_empty_state_and_name_the_basis(
+    sealed_count, started, reason
+):
+    sealed = _three_days()[:sealed_count]
+    coord = _ev_coord("ems_lp", sealed)
+    coord.ems_shadow.net_return.first_day_in_progress = started and not sealed
+    roi = _roi(coord)
+    value = _ev(coord)
+    assert roi["basis"] == "lp_ledger"
+    assert roi["sealed_days"] == sealed_count
+    assert value["sealed_days"] == sealed_count
+    assert roi["unavailable_reason"] == reason if not sealed else True
+    assert value["unavailable_reason"] == reason
+    assert roi["available"] is bool(sealed)
+    assert (value["state"] is not None) is bool(sealed)
+    if not sealed:
+        assert value["state"] is None and roi["unavailable_reason"]

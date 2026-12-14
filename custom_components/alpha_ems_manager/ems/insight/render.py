@@ -17,4 +17,10 @@ def render_reason(explanation: Explanation, strings: Mapping[str, str]) -> str:
     if not explanation.params:
         return text
     params = ", ".join(f"{k} {v:.3f}" for k, v in explanation.params)
+    if explanation.mode is not None:
+        params = (
+            f"{params}, mode {explanation.mode}"
+            if params
+            else f"mode {explanation.mode}"
+        )
     return f"{text} ({params})"

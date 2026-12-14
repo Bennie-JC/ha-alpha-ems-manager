@@ -372,6 +372,32 @@ def _next_change(
     return None, None
 
 
+#: ``status`` values of the next-change attribute set.
+NEXT_CHANGE_SCHEDULED = "scheduled"
+NEXT_CHANGE_NONE_PLANNED = "no_change_planned"
+NEXT_CHANGE_UNAVAILABLE = "reserve_unavailable"
+
+
+def next_change_status(
+    decision: ReserveDecision | None,
+) -> tuple[str, str | None, datetime | None]:
+    """``(status, reason, horizon_end)`` explaining the next-change state.
+
+    A timestamp state is ``scheduled`` (no reason). Without one the reason says
+    why: the reserve is off or has no decision (``reserve_disabled``), every
+    source failed (``sources_unavailable``) or the floor is constant over the
+    horizon (``level_constant_over_horizon``).
+    """
+    if decision is None or not decision.enabled:
+        return NEXT_CHANGE_UNAVAILABLE, "reserve_disabled", None
+    horizon_end = decision.horizon_end
+    if decision.next_change_at is not None:
+        return NEXT_CHANGE_SCHEDULED, None, horizon_end
+    if decision.sources and not any(str(r.status) == "ok" for r in decision.sources):
+        return NEXT_CHANGE_UNAVAILABLE, "sources_unavailable", horizon_end
+    return NEXT_CHANGE_NONE_PLANNED, "level_constant_over_horizon", horizon_end
+
+
 def forecast_temperatures_c(weather: Any, now: datetime) -> list[float]:
     """Return the forecast outdoor temperatures of the next 24 h.
 
@@ -633,6 +659,7 @@ class EmergencyReserveRuntime:
             sources=reports,
             outage_available_kwh=snapshot.outage.available_kwh,
             outage_hours=snapshot.outage.hours,
+            horizon_end=(starts[-1] + timedelta(minutes=_STEP_MIN) if starts else None),
         )
         if not raised:
             return self._with_min_soc_recovery(inputs)
@@ -688,8 +715,14 @@ def emergency_reserve_diagnostics(
     floor_confirmed: bool | None = None,
 ) -> dict[str, Any]:
     """The diagnostics section: no postcode, key, coordinates or entity ids."""
+    status, status_reason, horizon_end = next_change_status(decision)
     if decision is None:
-        return {"enabled": False}
+        return {
+            "enabled": False,
+            "next_change_status": status,
+            "next_change_status_reason": status_reason,
+            "next_change_horizon_end": None,
+        }
     risk = decision.risk
     sources = []
     for report in decision.sources:
@@ -720,6 +753,11 @@ def emergency_reserve_diagnostics(
             None
             if decision.next_change_frac is None
             else round(decision.next_change_frac * 100.0, 1)
+        ),
+        "next_change_status": status,
+        "next_change_status_reason": status_reason,
+        "next_change_horizon_end": (
+            None if horizon_end is None else horizon_end.isoformat()
         ),
         "sources": sources,
         # Reserve versus protection: the reserve floor is ``percent``; the
