@@ -516,6 +516,10 @@ async def test_an_unchanged_refresh_touches_no_storage_at_all(
     seed(coordinator, history_before(NORMAL))
     await refresh_at(coordinator, local(NORMAL, 10, 5))
 
+    # A long-running install: the one-off "no plan yet" repair issue is raised
+    # long before this hot path, so its first raise is not a storage write here.
+    coordinator.ems_fallback_notices.raised = {"lp_missing"}
+
     with (
         patch(
             "homeassistant.helpers.storage.Store.async_load",

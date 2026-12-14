@@ -119,12 +119,15 @@ def _fixture(entry):
     )
 
 
-def test_pseudo_devices_do_not_change_classification_results():
+def test_pseudo_devices_do_not_change_pv_and_inverter_results():
     with_entry, without = _fixture("e1"), _fixture(None)
     v1, v2 = grid_pv._View(with_entry), grid_pv._View(without)
     assert v1.pseudo_devices and not v2.pseudo_devices
-    assert grid_pv._grid(v1) == grid_pv._grid(v2)
-    assert grid_pv._pv(v1, set()) == grid_pv._pv(v2, set()) == ()
+    # Device-less PV sensors take part with or without grouping; only the
+    # ref differs (the group id versus the pooled device-less bucket).
+    pv1, pv2 = grid_pv._pv(v1, set()), grid_pv._pv(v2, set())
+    assert [p.power_entity.value for p in pv1] == ["sensor.acme_inverter"]
+    assert [p.power_entity.value for p in pv2] == ["sensor.acme_inverter"]
     b1, b2 = battery_inverter._View(with_entry), battery_inverter._View(without)
     assert battery_inverter._inverter_devices(b1) == (
         battery_inverter._inverter_devices(b2)

@@ -57,15 +57,19 @@ _BATTERY_FIELDS = (
 )
 
 
-def _total(batteries: tuple[Any, ...], attr: str) -> float | None:
-    """Sum ``attr`` over all batteries; None unless every one has an accepted value."""
-    total = 0.0
-    for battery in batteries:
-        item = getattr(battery, attr)
-        if item is None or not is_auto_accepted(item):
-            return None
-        total += float(item.value)
-    return total if total > 0 else None
+def _accepted_systems(batteries: Sequence[Any]) -> list[Any]:
+    """Battery systems that are accepted: a SoC sensor that needs confirming is not."""
+    return [
+        b for b in batteries if b.soc_entity is None or is_auto_accepted(b.soc_entity)
+    ]
+
+
+def _value(battery: Any, attr: str) -> float | None:
+    item = getattr(battery, attr)
+    if item is None or not is_auto_accepted(item):
+        return None
+    value = float(item.value)
+    return value if value > 0 else None
 
 
 def suggest_battery_options(
@@ -76,16 +80,21 @@ def suggest_battery_options(
     """Return suggested battery option values for keys that were never stored.
 
     A key present in ``options`` or ``data`` -- including an explicit ``None``
-    the user left by clearing the field -- is never suggested.
+    the user left by clearing the field -- is never suggested. Unless exactly one
+    battery system is accepted the result is empty (zero or several systems:
+    the wizard asks); values of several systems are never summed.
     """
     if profile is None or not profile.batteries:
         return {}
-    batteries = tuple(profile.batteries)
+    systems = _accepted_systems(profile.batteries)
+    if len(systems) != 1:
+        return {}
+    battery = systems[0]
     suggestions: dict[str, Any] = {}
     for key, attr in _BATTERY_FIELDS:
         if key in options or key in data:
             continue
-        value = _total(batteries, attr)
+        value = _value(battery, attr)
         if value is not None:
             suggestions[key] = value
     return suggestions

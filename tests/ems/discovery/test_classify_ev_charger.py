@@ -43,7 +43,14 @@ def test_scenarios_with_ev_give_vehicle_and_charger():
 
 def test_scenarios_without_ev_give_none():
     for name, make in ALL_SCENARIOS.items():
-        if name in ("full", "ev_only", "alphaess_extended"):
+        if name in (
+            "full",
+            "ev_only",
+            "alphaess_extended",
+            "vehicle_integration",
+            "charger_hub",
+            "vehicle_and_charger_apart",
+        ):
             continue
         out = classify_ev_charger(make().snapshot)
         assert out == {"evs": (), "chargers": ()}, name
@@ -190,3 +197,80 @@ def test_synthetic_market_price_snapshot_baseline():
     assert charger.power_entity.value == "sensor.test_wallbox_power"
     assert ev.soc_entity.confidence is Confidence.LIKELY
     assert charger.power_entity.confidence is Confidence.LIKELY
+
+
+def test_vehicle_without_ev_token_is_a_vehicle():
+    out = classify_ev_charger(ALL_SCENARIOS["vehicle_integration"]().snapshot)
+    (ev,) = out["evs"]
+    assert ev.soc_entity.value == "sensor.test_roadster_battery_level"
+    # Its own charging power is the vehicle's, not a charger.
+    assert out["chargers"] == ()
+
+
+def test_charger_power_comes_from_the_hub_device():
+    (c,) = classify_ev_charger(ALL_SCENARIOS["charger_hub"]().snapshot)["chargers"]
+    assert c.power_entity.value == "sensor.test_hub_wallbox_power"
+    assert c.switch_entity.value == "switch.test_wallbox_enable"
+    assert c.current_entity.value == "number.test_wallbox_current"
+
+
+def test_hub_power_ambiguity_stays_unresolved():
+    snap = ALL_SCENARIOS["charger_hub"]().snapshot
+    hub = next(d for d in snap.devices if d.name == "Test hub")
+    extra = replace(
+        next(e for e in snap.entities if e.entity_id.endswith("hub_wallbox_power")),
+        entity_id="sensor.test_hub_wallbox_other_power",
+    )
+    snap = replace(snap, entities=(*snap.entities, extra))
+    assert hub
+    (c,) = classify_ev_charger(snap)["chargers"]
+    assert c.power_entity is None
+    assert c.switch_entity.value == "switch.test_wallbox_enable"
+
+
+def test_vehicle_and_charger_from_different_integrations():
+    out = classify_ev_charger(ALL_SCENARIOS["vehicle_and_charger_apart"]().snapshot)
+    (ev,) = out["evs"]
+    (c,) = out["chargers"]
+    assert ev.soc_entity.value == "sensor.test_roadster_battery_level"
+    assert ev.plug_entity.value == "binary_sensor.test_roadster_plugged"
+    assert ev.soc_entity.confidence is Confidence.LIKELY
+    assert c.power_entity.value == "sensor.test_wallbox_power"
+    assert ev.charger_ref is None  # no relation, no shared config entry
+
+
+def test_vehicle_links_to_charger_by_shared_config_entry():
+    snap = ALL_SCENARIOS["vehicle_and_charger_apart"]().snapshot
+    car = next(d for d in snap.devices if d.name == "Test roadster")
+    snap = replace(
+        snap,
+        devices=tuple(
+            replace(d, config_entry_ids=car.config_entry_ids) for d in snap.devices
+        ),
+    )
+    (ev,) = classify_ev_charger(snap)["evs"]
+    assert ev.charger_ref == "dev_wallbox"
+
+
+def test_two_linked_chargers_leave_the_vehicle_link_empty():
+    snap = ALL_SCENARIOS["vehicle_and_charger_apart"]().snapshot
+    car = next(d for d in snap.devices if d.name == "Test roadster")
+    b = Builder()
+    wb2 = b.device("wallbox2", "Test wallbox two")
+    b.entity("switch.test_wallbox2_enable", device_id=wb2, category=None, state="on")
+    wb2_dev = replace(b.devices[0], config_entry_ids=car.config_entry_ids)
+    snap = replace(
+        snap,
+        devices=(
+            *(replace(d, config_entry_ids=car.config_entry_ids) for d in snap.devices),
+            wb2_dev,
+        ),
+        entities=(*snap.entities, *b.entities),
+    )
+    (ev,) = classify_ev_charger(snap)["evs"]
+    assert ev.charger_ref is None
+
+
+def test_home_battery_is_not_a_vehicle():
+    out = classify_ev_charger(ALL_SCENARIOS["alphaess_standard"]().snapshot)
+    assert out == {"evs": (), "chargers": ()}

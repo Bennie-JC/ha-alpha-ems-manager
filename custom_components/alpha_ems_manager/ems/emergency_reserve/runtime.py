@@ -101,18 +101,24 @@ def physical_floor(
 ) -> PhysicalFloor:
     """The physical SoC floor in percent that the LP and the inverter use.
 
-    The configured minimum is the economic layer's desired minimum, not a
-    physical value. The physical floor is the inverter's own discharge cutoff
-    (never below the absolute minimum ``CONTROL_CUTOFF_MIN_PERCENT``); the
-    configured minimum still applies when it is higher. A missing or unreadable
-    device limit (``None``) gives source ``default``, unconfirmed, and the
-    behaviour from before: the configured minimum, kept at or above the
-    absolute minimum while the emergency reserve is on.
+    One rule. Reserve OFF: the manual minimum, raised to the inverter's own
+    discharge cutoff when that is readable (never below
+    ``CONTROL_CUTOFF_MIN_PERCENT``). Reserve ON: the protection floor only; the
+    manual minimum is ignored and the automatic level floors sit above it. An
+    unreadable device limit (``None``) gives source ``default``, unconfirmed.
     """
+    if emergency_enabled(options):
+        # Reserve ON: the protection floor only. The manual minimum and the
+        # inverter's current register (which the enforced level floor itself
+        # writes) never feed it; the level floors sit above it.
+        snapshot = build_reserve_snapshot(
+            manual_min_percent=None, emergency_state=EmergencyState.ON_NOT_RAISED
+        )
+        return PhysicalFloor(
+            float(snapshot.physical.floor_percent), FLOOR_SOURCE_DEFAULT, False
+        )
     configured = configured_min_soc_percent
     if device_limit_percent is None:
-        if emergency_enabled(options):
-            configured = max(configured, float(CONTROL_CUTOFF_MIN_PERCENT))
         return PhysicalFloor(configured, FLOOR_SOURCE_DEFAULT, False)
     device = max(float(device_limit_percent), float(CONTROL_CUTOFF_MIN_PERCENT))
     return PhysicalFloor(max(configured, device), FLOOR_SOURCE_INVERTER_REGISTER, True)
@@ -425,7 +431,15 @@ class EmergencyReserveRuntime:
                 return self._degraded(options, now, inputs)
             except Exception:
                 _LOGGER.warning("Emergency reserve fallback failed", exc_info=True)
-                return inputs
+                return self._safe_min_soc_recovery(inputs)
+
+    def _safe_min_soc_recovery(self, inputs: PlannerInputs) -> PlannerInputs:
+        """Min-SoC recovery on an error exit; the inputs unchanged on any failure."""
+        try:
+            return self._with_min_soc_recovery(inputs)
+        except Exception:
+            _LOGGER.warning("Min-SoC recovery skipped for this cycle", exc_info=True)
+            return inputs
 
     def _degraded(
         self, options: Mapping[str, Any], now: datetime, inputs: PlannerInputs
@@ -460,7 +474,10 @@ class EmergencyReserveRuntime:
 
     @staticmethod
     def _with_min_soc_recovery(inputs: PlannerInputs) -> PlannerInputs:
-        """Reserve off: size the recovery budget from the configured minimum SoC.
+        """Size the recovery budget from the configured minimum SoC.
+
+        Used where no reserve floor is applied: reserve off, on but not raised,
+        or a failed cycle without a usable floor.
 
         Sets only ``recovery_floor_frac`` (never an LP floor) and the budget,
         which stays 0.0 unless the tariff block, grid charging and a proven
@@ -488,7 +505,12 @@ class EmergencyReserveRuntime:
         fallback = inputs.fallback_problem
 
         def apply(p: Any, frac: tuple[float, ...]) -> Any:
-            p = dataclasses.replace(p, emergency_floor_frac=frac)
+            # The higher of the minimum SoC and the reserve floor wins.
+            p = dataclasses.replace(
+                p,
+                emergency_floor_frac=frac,
+                recovery_floor_frac=tuple(max(p.battery.min_soc_frac, f) for f in frac),
+            )
             # Under the tariff block a reserve shortfall may be recovered from
             # the grid, capped at the shortfall; 0.0 when the block is off.
             return dataclasses.replace(
@@ -567,10 +589,11 @@ class EmergencyReserveRuntime:
             backup_max_kw=backup_max,
         )
         snapshot = build_reserve_snapshot(
-            physical_floor_percent=battery.min_soc_frac * 100.0,
+            manual_min_percent=None,
             emergency_state=(
                 EmergencyState.ON_RAISED if raised else EmergencyState.ON_NOT_RAISED
             ),
+            level_target_percent=(floors[0] * 100.0 if floors else None),
             soc_percent=soc_frac * 100.0,
             capacity_kwh=battery.capacity_kwh,
             discharge_efficiency=eta,
@@ -598,7 +621,7 @@ class EmergencyReserveRuntime:
             outage_hours=snapshot.outage.hours,
         )
         if not raised:
-            return inputs
+            return self._with_min_soc_recovery(inputs)
         return self._with_floors(inputs, floors)
 
     async def async_finish(

@@ -1113,6 +1113,7 @@ def _marker_patches(raw):
     store = MagicMock()
     store.async_load = AsyncMock(return_value=raw)
     store.async_save_marker = AsyncMock()
+    store.async_save_plan = AsyncMock()
     integration = SimpleNamespace(version="1.0.0")
     return store, (
         patch(
@@ -1156,14 +1157,20 @@ def _run_with_marker(raw):
 def test_valid_marker_steers_at_the_first_cycle_and_is_rewritten():
     coord, store, out = _run_with_marker(timedelta(minutes=5))
     assert len(out) == 1 and coord.ems_live.source == "lp"
-    store.async_save_marker.assert_awaited_once()
-    saved = store.async_save_marker.await_args.args[0]
-    assert set(saved) == {
+    # A fresh solve writes the marker keys together with the plan snapshot.
+    store.async_save_plan.assert_awaited_once()
+    store.async_save_marker.assert_not_awaited()
+    saved = store.async_save_plan.await_args.args[0]
+    assert {
         "last_ok_at",
         "release_version",
         "options_hash",
         "profile_version",
-    }
+        "plan_anchor",
+        "battery_kwh",
+        "grid_kwh",
+    } <= set(saved)
+    assert saved["battery_kwh"] == [0.5, 0.5, 0.0, 0.0, 0.4]
 
 
 @pytest.mark.parametrize("age", [timedelta(minutes=16), None])
@@ -1306,6 +1313,266 @@ def test_sensors_keep_the_plan_action_under_block_with_recovery_charge():
     action, reason = _live_sensors(selector, _outcome([_step(0, 0.5)]))
     assert action.native_value == "charge"
     assert reason.native_value == "blocked_unconfirmed_tariffs"
+
+
+# --- stored plan at startup (issue #1728) -------------------------------------
+
+RESERVE_STATES = ["off", "on_not_raised", "on_raised"]
+
+
+def _snapshot(solved_ago=timedelta(minutes=5), anchor=None, coord=None, battery=None):
+    from custom_components.alpha_ems_manager.ems.planner.restart_marker import (
+        build_plan_snapshot,
+        options_hash,
+    )
+
+    coord = coord or _gate_coord()
+    anchor = anchor or datetime(2027, 1, 5, 9, 45, tzinfo=TZ)
+    return build_plan_snapshot(
+        NOW,
+        "1.0.0",
+        options_hash(coord.entry.options),
+        None,
+        anchor,
+        NOW - solved_ago,
+        battery or [0.5, 0.5, 0.5, 0.0, 0.4, 0.0],
+        battery or [0.5, 0.5, 0.5, 0.0, 0.4, 0.0],
+    )
+
+
+def _run_restored(raw, state="off", mutate=None):
+    """Start with a stored snapshot and a planner that has no plan yet."""
+    coord = _gate_coord()
+    coord._restart_armed = False
+    coord.ems_shadow.async_run = AsyncMock(return_value=None)
+    # Below the floor (2.0 or 4.0 kWh): the first charge is a reserve recovery.
+    coord.ems_shadow.measured_soc_kwh = 1.0
+    floors = {"off": 20.0, "on_not_raised": 20.0, "on_raised": 40.0}
+    coord.data = {
+        "battery_plan": SimpleNamespace(
+            state=SimpleNamespace(
+                limits=SimpleNamespace(energy_for_soc=lambda p: p / 10.0)
+            ),
+            reserve=SimpleNamespace(write_floor_percent=floors[state]),
+        )
+    }
+    if state != "off":
+        coord.entry.options["emergency_reserve_enabled"] = True
+        coord.ems_shadow._emergency = SimpleNamespace(reserve_source="fresh")
+    if mutate is not None:
+        mutate(coord)
+    store, patches = _marker_patches(raw(coord) if callable(raw) else raw)
+    with (
+        patches[0],
+        patches[1],
+        patches[2],
+        patch(
+            "custom_components.alpha_ems_manager.ems_runtime.shadow.emergency_enabled",
+            return_value=state != "off",
+        ),
+    ):
+        out = asyncio.run(coord._async_live_targets(NOW, MagicMock()))
+    return coord, store, out
+
+
+@pytest.mark.parametrize("state", RESERVE_STATES)
+def test_a_valid_stored_plan_steers_from_the_first_cycle(state):
+    coord, store, out = _run_restored(lambda c: _snapshot(coord=c), state)
+    assert coord.ems_live.source == "lp" and len(out) == 1
+    assert out[0]["reserve_floor_kwh"] == (4.0 if state == "on_raised" else 2.0)
+    # The first action passed the gate; nothing fresh was solved, so the
+    # restored plan is not written back as if it were a solve.
+    assert coord.ems_live.gate is not None and coord.ems_live.gate.passed
+    assert coord.ems_live.fresh_solve() is None
+    store.async_save_plan.assert_awaited_once()
+    assert (
+        store.async_save_plan.await_args.args[0]["battery_kwh"]
+        == [
+            0.5,
+            0.5,
+            0.0,
+            0.4,
+            0.0,
+        ][:0]
+        + _snapshot()["battery_kwh"]
+    )
+
+
+def test_only_the_remaining_quarters_from_now_are_used():
+    from custom_components.alpha_ems_manager.ems_runner import _plan_from_snapshot
+
+    raw = _snapshot()
+    # Anchor 09:45, now 10:07: the 09:45 quarter is gone, five remain.
+    assert raw["plan_anchor"] == datetime(2027, 1, 5, 10, 0, tzinfo=TZ).isoformat()
+    plan = _plan_from_snapshot(raw, NOW, 1.0)
+    assert [s.charge_ac_kwh for s in plan.steps] == [0.5, 0.5, 0.0, 0.4, 0.0]
+    later = _plan_from_snapshot(raw, NOW + timedelta(minutes=30), 1.0)
+    assert [s.charge_ac_kwh for s in later.steps] == [0.0, 0.4, 0.0]
+    _, _, out = _run_restored(raw)
+    rows = parse_target(out[0]).quarter_schedule
+    assert rows[0].start == datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
+    assert [r.battery_kwh for r in rows] == [0.5, 0.5]  # the first charge run
+
+
+@pytest.mark.parametrize("state", RESERVE_STATES)
+@pytest.mark.parametrize(
+    "guard",
+    ["reserve_floor", "tariff_confirmed", "inputs_fresh", "purchase_class_ok"],
+)
+def test_each_failing_guard_blocks_a_restored_plan(guard, state):
+    def mutate(coord):
+        if guard == "reserve_floor":
+            coord.data = {}
+        elif guard == "tariff_confirmed":
+            coord.ems_shadow.tariff_assessment = UNCONFIRMED
+            coord.ems_shadow.measured_soc_kwh = 5.0
+        elif guard == "inputs_fresh":
+            coord.ems_shadow.input_guard = ems_runner.InputGuard(
+                prices_updated_at=NOW - timedelta(days=30)
+            )
+        else:
+            # Above the floor: the first charge would be a precautionary buy.
+            coord.ems_shadow.measured_soc_kwh = 5.0
+
+    # A tiny buy above the floor is the precautionary one the gate refuses.
+    battery = [0.0, 0.1, 0.0, 0.0, 0.0, 0.0] if guard == "purchase_class_ok" else None
+    coord, _, out = _run_restored(
+        lambda c: _snapshot(coord=c, battery=battery), state, mutate
+    )
+    assert out == () and coord.ems_live.own_mode_active
+    assert coord.ems_live.gate is not None
+    assert getattr(coord.ems_live.gate, guard) is False
+    assert coord.ems_live.gate_pending
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        None,
+        "junk",
+        {"last_ok_at": NOW.isoformat()},  # marker without a plan
+        lambda c: _snapshot(solved_ago=timedelta(minutes=45), coord=c),
+    ],
+    ids=["missing", "malformed", "marker_only", "old"],
+)
+def test_no_usable_stored_plan_is_a_cold_start_without_error(raw):
+    coord, _, out = _run_restored(raw)
+    assert out == () and coord.ems_live.own_mode_active
+    assert coord.ems_live.reason == "lp_missing"
+
+
+def test_a_marker_only_start_keeps_todays_streak_behaviour():
+    from custom_components.alpha_ems_manager.ems.planner.restart_marker import (
+        build_marker,
+        options_hash,
+    )
+
+    coord = _gate_coord()
+    marker = build_marker(
+        NOW - timedelta(minutes=5), "1.0.0", options_hash(coord.entry.options), None
+    )
+    coord, _, out = _run_restored(marker)
+    assert out == () and coord.ems_live.marker_honoured
+    assert coord.ems_live.reason == "lp_missing"
+
+
+def test_an_expired_stored_plan_is_dropped_for_own_mode():
+    selector = ems_runner.LiveSelector()
+    raw = _snapshot()
+    selector.restore_plan(raw, ("1.0.0", raw["options_hash"], None))
+    assert selector.restored_outcome(None, NOW, 1.0) is not None
+    assert selector.restored_outcome(None, NOW + timedelta(minutes=40), 1.0) is None
+    assert selector.restored_outcome(None, NOW, 1.0) is None  # dropped for good
+
+
+def test_a_fresh_solve_replaces_the_stored_plan():
+    selector = ems_runner.LiveSelector()
+    raw = _snapshot()
+    selector.restore_plan(raw, ("1.0.0", raw["options_hash"], None))
+    assert selector.restored_outcome(CHARGING, NOW, 1.0) is CHARGING
+    assert selector.restored_outcome(None, NOW, 1.0) is None
+
+
+@pytest.mark.parametrize("status", ["timeout", "infeasible", "error", "no_solver"])
+def test_a_failed_fresh_solve_keeps_the_stored_plan_while_valid(status):
+    selector = ems_runner.LiveSelector()
+    raw = _snapshot()
+    selector.restore_plan(raw, ("1.0.0", raw["options_hash"], None))
+    failed = ems_runner.PlannerOutcome(None, status, 1.0, "initial")
+    restored = selector.restored_outcome(failed, NOW, 1.0)
+    assert restored is not None and restored.trigger == ems_runner.RESTORED_TRIGGER
+    # Past the age limit the stored plan is dropped: the failed outcome stays.
+    late = NOW + timedelta(minutes=40)
+    assert selector.restored_outcome(failed, late, 1.0) is failed
+    assert selector.restored_outcome(failed, NOW, 1.0) is failed
+
+
+def test_the_fresh_ok_solve_replaces_the_stored_plan_at_once():
+    selector = ems_runner.LiveSelector()
+    raw = _snapshot()
+    selector.restore_plan(raw, ("1.0.0", raw["options_hash"], None))
+    assert selector.restored_outcome(CHARGING, NOW, 1.0) is CHARGING
+    failed = ems_runner.PlannerOutcome(None, "timeout", 1.0, "quarter")
+    assert selector.restored_outcome(failed, NOW, 1.0) is failed
+
+
+@pytest.mark.parametrize("state", RESERVE_STATES)
+def test_a_failed_first_solve_keeps_the_stored_plan_steering(state):
+    def failing(coord):
+        coord.ems_shadow.async_run = AsyncMock(
+            return_value=ems_runner.PlannerOutcome(None, "infeasible", 1.0, "initial")
+        )
+
+    coord, _, out = _run_restored(lambda c: _snapshot(coord=c), state, failing)
+    assert coord.ems_live.source == "lp" and len(out) == 1
+    assert out[0]["reserve_floor_kwh"] == (4.0 if state == "on_raised" else 2.0)
+
+
+@pytest.mark.parametrize("state", RESERVE_STATES)
+def test_a_fresh_solve_replaces_the_stored_plan_at_the_call_site(state):
+    def fresh(coord):
+        coord.ems_shadow.async_run = AsyncMock(return_value=CHARGING)
+
+    coord, _, _ = _run_restored(lambda c: _snapshot(coord=c), state, fresh)
+    assert coord.ems_live._restored is None
+    assert coord.ems_live.fresh_solve() is not None
+
+
+def test_the_plan_snapshot_is_written_once_per_quarter_after_a_fresh_solve():
+    coord, store, _ = _run_with_marker(timedelta(minutes=5))
+    assert store.async_save_plan.await_count == 1
+    store.async_save_plan.reset_mock()
+    # Same quarter, past the one-minute throttle: marker refreshed, plan kept.
+    later = NOW + timedelta(minutes=2)
+    with (
+        patch(
+            "custom_components.alpha_ems_manager.ems_runtime.shadow.RestartMarkerStore",
+            return_value=store,
+        ),
+        patch(
+            "custom_components.alpha_ems_manager.ems_runtime.shadow.resolve_supplier",
+            return_value=None,
+        ),
+    ):
+        asyncio.run(coord._async_live_targets(later, MagicMock()))
+        assert store.async_save_plan.await_count == 1
+        kept = store.async_save_plan.await_args.args[0]
+        assert kept["battery_kwh"] == [0.5, 0.5, 0.0, 0.0, 0.4]
+        assert kept["last_ok_at"] == later.isoformat()
+        # Inside the throttle: no write at all.
+        asyncio.run(
+            coord._async_live_targets(later + timedelta(seconds=10), MagicMock())
+        )
+        assert store.async_save_plan.await_count == 1
+
+
+def test_a_stored_plan_is_not_used_without_a_measured_soc():
+    selector = ems_runner.LiveSelector()
+    raw = _snapshot()
+    selector.restore_plan(raw, ("1.0.0", raw["options_hash"], None))
+    assert selector.restored_outcome(None, NOW, None) is None
+    # Kept for a later round once the SoC is known.
+    assert selector.restored_outcome(None, NOW, 1.0) is not None
 
 
 # --- one reason vocabulary (issue #1710) -------------------------------------

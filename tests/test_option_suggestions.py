@@ -106,10 +106,33 @@ def test_only_auto_accepted_values_are_suggested() -> None:
     }
 
 
-def test_several_batteries_are_summed_only_when_all_report() -> None:
+def test_zero_systems_give_nothing() -> None:
+    assert suggest_battery_options(_profile(), {}, {}) == {}
+
+
+def test_one_system_is_suggested_from_that_system() -> None:
+    battery = BatteryInfo(ref="b1", capacity_kwh_net=_d(5.0), soc_entity=_d("sensor.a"))
+    assert suggest_battery_options(_profile(battery), {}, {}) == {
+        CONF_BATTERY_CAPACITY_KWH: 5.0
+    }
+
+
+def test_two_systems_are_never_summed() -> None:
     second = BatteryInfo(ref="b2", capacity_kwh_net=_d(5.0))
-    assert suggest_battery_options(_profile(FULL, second), {}, {}) == {
-        CONF_BATTERY_CAPACITY_KWH: 15.0
+    assert suggest_battery_options(_profile(FULL, second), {}, {}) == {}
+
+
+def test_unconfirmed_system_does_not_count_as_accepted() -> None:
+    unsure = BatteryInfo(
+        ref="b2",
+        capacity_kwh_net=_d(5.0),
+        soc_entity=_d("sensor.b", Confidence.UNCERTAIN, needs_confirmation=True),
+    )
+    assert suggest_battery_options(_profile(unsure), {}, {}) == {}
+    assert suggest_battery_options(_profile(FULL, unsure), {}, {}) == {
+        CONF_BATTERY_CAPACITY_KWH: 10.0,
+        CONF_BATTERY_MAX_CHARGE_KW: 5.0,
+        CONF_BATTERY_MAX_DISCHARGE_KW: 4.0,
     }
 
 
