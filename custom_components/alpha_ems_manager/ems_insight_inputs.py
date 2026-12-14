@@ -135,6 +135,8 @@ def build_missed_problem(
         pv_kwh=[a.pv_kwh for a in actuals],
         battery=battery,
         inverter=replace(inverter, curtail_supported=allow_curtail),
+        # Intentionally clamped to the floor: this replays history, it is not the
+        # live start (the live Problem starts from the measured SoC).
         soc0_kwh=min(max(soc0, floor_kwh), ceil_kwh),
         max_export_kw=max_export_kw,
         terminal=TerminalValue(
