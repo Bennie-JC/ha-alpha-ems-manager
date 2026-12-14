@@ -51,7 +51,13 @@ def test_scenarios_with_thermal_give_expected_items():
 def test_scenarios_without_thermal_give_none():
     # Includes the inverter's diagnostic temperature sensor.
     for name, make in ALL_SCENARIOS.items():
-        if name in ("full", "heat_pump", "boiler_only", "car_climate"):
+        if name in (
+            "full",
+            "heat_pump",
+            "boiler_only",
+            "car_climate",
+            "alphaess_extended",
+        ):
             continue
         out = classify_thermal(make().snapshot)
         assert out == {"climate": (), "boilers": (), "temperatures": ()}, name
@@ -182,3 +188,19 @@ def test_car_climate_is_not_an_air_conditioner_but_real_one_is():
     items = classify_thermal(snap)["climate"]
     assert [c.climate_entity.value for c in items] == ["climate.test_ac"]
     assert items[0].kind.value == "air_conditioner"
+
+
+def test_synthetic_market_price_snapshot_baseline():
+    from tests.ems.discovery.scenarios.builders import (
+        SYNTHETIC_MARKET_PRICE_EV_SNAPSHOT,
+    )
+
+    profile = run_classifiers(SYNTHETIC_MARKET_PRICE_EV_SNAPSHOT)
+    (boiler,) = profile.boilers
+    (airco,) = profile.climate
+    assert boiler.entity.value == "water_heater.test_boiler"
+    assert boiler.power_entity.value == "sensor.test_boiler_power"
+    assert airco.climate_entity.value == "climate.test_airco"
+    assert airco.power_entity.value == "sensor.test_airco_power"
+    assert boiler.entity.confidence is Confidence.LIKELY
+    assert airco.climate_entity.confidence is Confidence.LIKELY

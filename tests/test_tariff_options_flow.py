@@ -43,15 +43,23 @@ TARIFF_KEYS = {
 }
 
 
-async def open_economics(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
+async def open_economics(
+    hass: HomeAssistant, entry_id: str, step: str = "supplier_advanced"
+) -> dict[str, Any]:
     result = await hass.config_entries.options.async_init(entry_id)
     return await hass.config_entries.options.async_configure(
-        result["flow_id"], {"next_step_id": "supplier"}
+        result["flow_id"], {"next_step_id": step}
     )
 
 
-async def submit(hass: HomeAssistant, entry_id: str, **tariff: Any) -> dict[str, Any]:
-    form = await open_economics(hass, entry_id)
+async def submit(
+    hass: HomeAssistant, entry_id: str, *, step: str | None = None, **tariff: Any
+) -> dict[str, Any]:
+    """Submit the statutory page, or the supplier page when a supplier is given."""
+    if step is None:
+        picked = {CONF_SUPPLIER_ID, CONF_CONTRACT_ID} & set(tariff)
+        step = "supplier" if picked else "supplier_advanced"
+    form = await open_economics(hass, entry_id, step)
     return await hass.config_entries.options.async_configure(form["flow_id"], tariff)
 
 
@@ -64,14 +72,24 @@ async def test_form_shows_the_three_fields_with_defaults(
     schema = form["data_schema"].schema
     assert {str(k) for k in schema} >= TARIFF_KEYS
     defaults = {str(k): k.default() for k in schema if k.default is not vol.UNDEFINED}
+    assert [str(k) for k in schema] == [
+        CONF_ENERGY_TAX_EUR_KWH,
+        CONF_EXPORT_TAX_REFUND_EUR_KWH,
+        CONF_EXPORT_FLOOR_EUR_KWH,
+        CONF_FEED_IN_FEE_EUR_KWH,
+        CONF_ENERGY_TAX_TABLE,
+        "tax_reduction_eur_year",
+        "tax_reduction_from",
+        "registry_remote_update",
+    ]
     assert CONF_TARIFF_RULES_FROM not in {str(k) for k in schema}
     assert CONF_ENERGY_TAX_EUR_KWH not in defaults
     tax_key = next(k for k in schema if str(k) == CONF_ENERGY_TAX_EUR_KWH)
     assert tax_key.default is vol.UNDEFINED
     assert tax_key.description is None or not tax_key.description.get("suggested_value")
-    assert defaults[CONF_EXPORT_TAX_REFUND_EUR_KWH] == 0.0
+    for key in (CONF_EXPORT_TAX_REFUND_EUR_KWH, CONF_FEED_IN_FEE_EUR_KWH):
+        assert key not in defaults
     assert defaults[CONF_ENERGY_TAX_TABLE] == ""
-    assert defaults[CONF_FEED_IN_FEE_EUR_KWH] == 0.0
     floor_key = next(k for k in schema if str(k) == CONF_EXPORT_FLOOR_EUR_KWH)
     assert floor_key.default is vol.UNDEFINED
 
@@ -84,11 +102,49 @@ async def test_saving_untouched_stores_the_defaults(
     options = setup_integration.options
     assert options[CONF_TARIFF_RULES_FROM] == ""
     assert CONF_ENERGY_TAX_EUR_KWH not in options
-    assert options[CONF_EXPORT_TAX_REFUND_EUR_KWH] == 0.0
+    assert CONF_EXPORT_TAX_REFUND_EUR_KWH not in options
+    assert CONF_FEED_IN_FEE_EUR_KWH not in options
     assert options[CONF_ENERGY_TAX_TABLE] == ""
     assert options[CONF_EXPORT_FLOOR_EUR_KWH] == ""
-    assert options[CONF_FEED_IN_FEE_EUR_KWH] == 0.0
     assert setup_integration.version == CONFIG_ENTRY_VERSION
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        CONF_ENERGY_TAX_EUR_KWH,
+        CONF_EXPORT_TAX_REFUND_EUR_KWH,
+        CONF_FEED_IN_FEE_EUR_KWH,
+    ],
+)
+async def test_clearing_an_automatic_field_removes_the_stored_key(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, key: str
+) -> None:
+    await submit(hass, setup_integration.entry_id, **{key: 0.05})
+    assert setup_integration.options[key] == 0.05
+    result = await submit(hass, setup_integration.entry_id)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert key not in setup_integration.options
+
+
+async def test_legacy_stored_values_are_shown_on_the_advanced_page(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    legacy = {
+        CONF_ENERGY_TAX_EUR_KWH: 0.11,
+        CONF_EXPORT_TAX_REFUND_EUR_KWH: 0.02,
+        CONF_EXPORT_FLOOR_EUR_KWH: 0.01,
+        CONF_FEED_IN_FEE_EUR_KWH: 0.03,
+    }
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **legacy}
+    )
+    form = await open_economics(hass, setup_integration.entry_id)
+    suggested = {
+        str(k): (k.description or {}).get("suggested_value")
+        for k in form["data_schema"].schema
+    }
+    assert {k: suggested[k] for k in legacy} == legacy
 
 
 async def test_valid_values_are_stored(
@@ -283,7 +339,7 @@ async def test_cleared_floor_is_stored_as_off(
 async def test_no_supplier_stores_nothing_and_skips_the_terms_step(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    result = await submit(hass, setup_integration.entry_id)
+    result = await submit(hass, setup_integration.entry_id, step="supplier")
     assert result["type"] is FlowResultType.CREATE_ENTRY
     for key in (CONF_SUPPLIER_ID, CONF_CONTRACT_ID, CONF_USER_TERMS):
         assert key not in setup_integration.options
@@ -337,7 +393,7 @@ async def test_supplier_shows_components_and_stores_confirmation_and_correction(
     assert options[CONF_SUPPLIER_ID] == "frank-energie"
     assert options[CONF_CONTRACT_ID] == "dynamic"
     terms = UserTerms.from_dict(options[CONF_USER_TERMS])
-    assert dict(terms.overrides) == {"purchase_markup": 0.01}
+    assert dict(terms.profile_overrides[0].values) == {"purchase_markup": 0.01}
     assert len(terms.confirmations) == 1
     assert terms.confirmations[0].version == 1
 
@@ -355,7 +411,7 @@ async def test_clearing_the_supplier_drops_stored_terms(
         step["flow_id"], {"confirm_profile": False}
     )
     assert setup_integration.options[CONF_USER_TERMS]["confirmations"] == []
-    result = await submit(hass, setup_integration.entry_id)
+    result = await submit(hass, setup_integration.entry_id, step="supplier")
     assert result["type"] is FlowResultType.CREATE_ENTRY
     for key in (CONF_SUPPLIER_ID, CONF_CONTRACT_ID, CONF_USER_TERMS):
         assert key not in setup_integration.options
@@ -463,7 +519,7 @@ async def test_terms_form_lists_open_components_and_stores_confirmation(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     terms = UserTerms.from_dict(setup_integration.options[CONF_USER_TERMS])
     assert terms.confirmations[0].components == frozenset({"purchase_markup"})
-    assert dict(terms.overrides) == {"feed_in_markup": 0.01}
+    assert dict(terms.profile_overrides[0].values) == {"feed_in_markup": 0.01}
 
 
 async def test_terms_form_shows_nothing_open_once_settled(

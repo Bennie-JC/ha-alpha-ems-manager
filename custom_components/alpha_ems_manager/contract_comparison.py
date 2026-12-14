@@ -83,7 +83,7 @@ def _indicative_profile(
     component without a value, or a decision-relevant one, is ``unknown``, so
     the caller never prices the own contract with it left out or at 0.
     """
-    overrides = dict(terms.overrides)
+    overrides = dict(terms.overrides_for(current))
     used: list[Component] = []
     unknown: set[str] = set()
     indicative: set[str] = set()

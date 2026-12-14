@@ -449,3 +449,26 @@ async def test_emergency_reserve_normal_block(
         "emergency_reserve_normal"
     ]
     assert block["source"] == "override" and block["value"] == 60.0
+
+
+def test_reserve_recovery_block_is_none_before_a_run_and_numbers_after() -> None:
+    runner = _ran_runner(1)
+    assert runner.diagnostics()["reserve_recovery"] is None
+    runner.recovery_status = {
+        "active": True,
+        "charge_only": True,
+        "budget_kwh": 1.0,
+        "measured_soc_kwh": 1.0,
+        "floor_kwh": 2.0,
+        "blocked_steps": 4,
+    }
+    block = runner.diagnostics()["reserve_recovery"]
+    assert set(block) == {
+        "active",
+        "charge_only",
+        "budget_kwh",
+        "measured_soc_kwh",
+        "floor_kwh",
+        "blocked_steps",
+    }
+    assert not list(_strings(block))
