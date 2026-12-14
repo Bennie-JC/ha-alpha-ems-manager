@@ -383,9 +383,11 @@ def generate_history(
     """Synthetic history with a known balance.
 
     ``params``: ``load`` (entity id), ``sources`` (entity ids), ``unit``,
-    ``start``, ``step``, ``points``, ``amplitude``. Sources are shifted sine
-    waves; the load series is exactly their sum, so the balance residual
-    ``load - sum(sources)`` is zero at every point.
+    ``start``, ``step``, ``points``, ``amplitude``, ``signed`` (sources that
+    swing around zero, like a grid meter) and ``decoys`` (unrelated series).
+    Sources are shifted sine waves; the load series is exactly their sum, so
+    the balance residual ``load - sum(sources)`` is zero at every point.
+    ``candidates`` (role -> ids, decoys first) feeds the balance test.
     """
     start = float(params.get("start", 0.0))
     step = float(params.get("step", 300.0))
@@ -393,15 +395,22 @@ def generate_history(
     amp = float(params.get("amplitude", 1000.0))
     unit = params.get("unit", "W")
     sources = list(params["sources"])
-    series: dict[str, list[tuple[float, float]]] = {s: [] for s in sources}
+    signed = set(params.get("signed", ()))
+    decoys = list(params.get("decoys", ()))
+    series: dict[str, list[tuple[float, float]]] = {s: [] for s in sources + decoys}
     series[params["load"]] = []
     for k in range(points):
         ts = start + k * step
         total = 0.0
         for n, sid in enumerate(sources):
-            value = round(amp * (1.5 + math.sin(2 * math.pi * k / points + n)), 3)
+            offset = 0.0 if sid in signed else 1.5
+            value = round(amp * (offset + math.sin(2 * math.pi * k / points + n)), 3)
             series[sid].append((ts, value))
             total += value
+        for n, did in enumerate(decoys):
+            # Unrelated shapes (other frequency and phase): they never balance.
+            wave = math.sin(6 * math.pi * k / points + n + 2)
+            series[did].append((ts, round(amp * (1.2 + wave), 3)))
         series[params["load"]].append((ts, round(total, 3)))
     return {eid: (unit, s) for eid, s in series.items()}
 

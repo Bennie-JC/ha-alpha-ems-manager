@@ -10,7 +10,11 @@ from __future__ import annotations
 
 import pytest
 
-from custom_components.alpha_ems_manager.ems.discovery import Confidence, own
+from custom_components.alpha_ems_manager.ems.discovery import (
+    Confidence,
+    balance,
+    own,
+)
 from custom_components.alpha_ems_manager.ems.discovery.capacity import (
     SOURCE_UNCONFIRMED,
     resolve_capacity,
@@ -142,6 +146,21 @@ def test_generated_history_has_a_known_balance(params):
     assert set(found) == set(hist)
 
 
+def _balance_candidates(fx):
+    return (fx.history_params or {}).get("candidates")
+
+
+@pytest.mark.parametrize("name", [n for n in NAMES if _balance_candidates(FIXTURES[n])])
+def test_balance_picks_the_balancing_combination(name):
+    params = FIXTURES[name].history_params
+    hist = loader.generate_history(params)
+    series = {eid: samples for eid, (_, samples) in hist.items()}
+    result = balance.choose_combination(series, params["candidates"])
+    assert result.status == balance.CONFIRMED, result.reason
+    assert result.house == params["load"]
+    assert {result.grid, result.pv} == set(params["sources"])
+
+
 # --- cause f: capacity ---------------------------------------------------------
 
 
@@ -166,12 +185,22 @@ def test_mutation_without_own_exclusion_fails_the_suite(monkeypatch):
     assert failing, "own-exclusion mutation went unnoticed by every fixture"
 
 
+def _first_candidate(series, candidates, own=None, own_series=None):
+    """The mutation: take the first candidate of every role, no balance check."""
+    pick = {role: (ids[0] if ids else None) for role, ids in candidates.items()}
+    return balance.BalanceResult(
+        balance.CONFIRMED,
+        house=pick.get("house"),
+        grid=pick.get("grid"),
+        pv=pick.get("pv"),
+        battery=pick.get("battery"),
+    )
+
+
 def test_mutation_balance_choose_combination_first_candidate(monkeypatch):
-    balance = pytest.importorskip(
-        "custom_components.alpha_ems_manager.ems.discovery.balance",
-        reason="balance step (P-914) is not merged on this branch yet",
-    )
-    monkeypatch.setattr(
-        balance, "choose_combination", lambda candidates, *a, **k: candidates[0]
-    )
-    assert any(_run(fx) for fx in loader.load_all().values() if not fx.pending)
+    # Decoys come first in every candidate list, so a first-candidate pick is wrong.
+    assert any(_balance_candidates(fx) for fx in FIXTURES.values())
+    monkeypatch.setattr(balance, "choose_combination", _first_candidate)
+    names = [n for n in NAMES if _balance_candidates(FIXTURES[n])]
+    with pytest.raises(AssertionError):
+        test_balance_picks_the_balancing_combination(names[0])
