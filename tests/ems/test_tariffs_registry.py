@@ -519,8 +519,8 @@ def test_bundled_over_confirmed_terms_are_assumed_with_unchanged_value(
     assert comp.note
 
 
-def test_bundled_data_version_is_ten():
-    assert load_bundled().data_version == 10
+def test_bundled_data_version_is_eleven():
+    assert load_bundled().data_version == 11
 
 
 # --- optional contract type, price source and per-component status ---------
