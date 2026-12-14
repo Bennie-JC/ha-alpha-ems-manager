@@ -697,6 +697,13 @@ def test_price_source_without_future_prices_or_low_confidence_is_skipped() -> No
     assert suggest_price_source(replace(profile, price_sources=(low,))) is None
 
 
+def test_export_tariff_is_never_the_suggested_market_price() -> None:
+    profile = _synthetic()
+    source = profile.price_sources[0]
+    export = replace(source, direction=replace(source.kind, value="export"))
+    assert suggest_price_source(replace(profile, price_sources=(export,))) is None
+
+
 def test_ev_soc_plug_and_charger_power_are_suggested_read_only() -> None:
     assert suggest_ev_read_options(_synthetic(), {}, {}) == {
         CONF_EV_SOC_ENTITY: "sensor.test_car_soc",
