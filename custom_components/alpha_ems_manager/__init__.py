@@ -442,6 +442,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
 
     await async_prime_registry(hass)
     sweep_fallback_issues(hass)
+    # The detected profile feeds diagnostics; a discovery failure gives an empty one.
+    from .setup_profile import async_discovery_snapshot_profile
+
+    coordinator.installation_profile = await async_discovery_snapshot_profile(hass)
     await coordinator.async_config_entry_first_refresh()
     # Also covers an options change: the update listener reloads the entry.
     run_health(coordinator)
