@@ -26,12 +26,25 @@ jobs:
   publish-release:
     name: publish-release
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    # The dashboard export installs requirements-test.txt (lru-dict has no 3.13
+    # wheel), so the job needs the full Python image with gcc and headers.
+    container: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
+    env:
+      PIP_CACHE_DIR: /github/home/.cache/pip
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           fetch-tags: true
+      - name: Trust the checkout inside the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/cache@v4
+        with:
+          path: /github/home/.cache/pip
+          key: pip-${{ runner.os }}-py3.13-bookworm-${{ hashFiles('requirements-test.txt') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py3.13-bookworm-
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"

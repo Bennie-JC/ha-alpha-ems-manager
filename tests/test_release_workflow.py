@@ -135,6 +135,7 @@ def test_only_setup_python_and_standard_library():
     uses = [s["uses"] for s in _job(wf)["steps"] if "uses" in s]
     assert uses == [
         "actions/checkout@v5",
+        "actions/cache@v4",
         "actions/setup-python@v6",
         "actions/upload-artifact@v4",
     ]
