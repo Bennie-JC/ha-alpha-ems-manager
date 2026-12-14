@@ -85,7 +85,7 @@ def _coordinator(hass: HomeAssistant, reserve, *, mode=const.CONTROL_MODE_ACTIVE
             await hass.services.async_call(
                 step.domain, step.service, data, blocking=True
             )
-        return verify is None or coord._staged_write_landed(verify)
+        return verify is None or coord._staged_write_landed(verify, steps)
 
     coord._async_send_locked = send
     return coord

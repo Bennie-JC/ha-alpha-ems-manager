@@ -4348,10 +4348,18 @@ EXECUTION_VERIFY_DISPATCH_INACTIVE: Final = "dispatch_inactive"
 EXECUTION_VERIFY_DISPATCH_SETPOINT: Final = "dispatch_setpoint"
 #: The floor hold reads back enabled with the cutoff at the rounded active floor.
 EXECUTION_VERIFY_FLOOR_HOLD: Final = "floor_hold"
+#: A dispatch write read back in all four volatile fields it carries: mode, power,
+#: cutoff and duration. Read from the snapshot already taken, never from a second
+#: read; power is compared as signed and cutoff and duration within the device's
+#: own rounding. A mismatch is retried once and then reported as not verified.
+EXECUTION_VERIFY_DISPATCH_FIELDS: Final = "dispatch_fields"
 
 #: Stage one of the arm was sent and the marker did not read back on, so stage two
 #: -- which carries the activation -- was never sent and nothing was armed.
 CONTROL_REFUSE_MARKER_NOT_VERIFIED: Final = "marker_not_verified"
+#: A dispatch write was sent twice and its mode, power, cutoff or duration still
+#: did not read back as sent.
+CONTROL_REFUSE_FIELDS_NOT_VERIFIED: Final = "fields_not_verified"
 #: Stage one of the stop was sent and the dispatch did not read back inactive, so
 #: the cleanup was withheld and the ownership evidence was kept for a retry.
 CONTROL_REFUSE_STOP_NOT_VERIFIED: Final = "stop_not_verified"
