@@ -209,7 +209,7 @@
           "battery_power_entity": "Momentaan accuvermogen in W of kW.",
           "battery_power_sign": "AlphaESS rapporteert tijdens laden een negatieve waarde.",
           "battery_capacity_kwh": "Bruikbare energie van de accu in kWh, uit het datablad. Leeg: accuplanning blijft onbeschikbaar.",
-          "battery_min_soc_percent": "Laagste laadtoestand die de planning gebruikt. Met noodreserve aan gelden de reserveregels.",
+          "battery_min_soc_percent": "Harde ondergrens bij reserve uit; bij aan is het veld verborgen en beslist de reserve. Apparaatbeveiliging geldt altijd.",
           "battery_max_charge_kw": "Maximaal laadvermogen in kW (AC-zijde), meestal het vermogen van de omvormer.",
           "battery_max_discharge_kw": "Het maximale ontlaadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer."
         }
@@ -1121,6 +1121,7 @@
       "ng_fallback_reason": {
         "name": "Reden terugval",
         "state": {
+          "none": "Geen terugval",
           "solver_failed": "Oplosser mislukt",
           "solver_timeout": "Oplosser te traag",
           "inputs_missing": "Invoer ontbreekt",
@@ -1130,12 +1131,25 @@
           "modelled_prices_only": "Alleen gemodelleerde prijzen",
           "plan_missing": "Geen plan beschikbaar",
           "recovering": "Plan herstellen",
+          "recovery_timed_out": "Herstel verlopen",
+          "gate_pending": "Wacht op de startcontroles",
           "selector_error": "Fout in strategiekeuze",
           "steering_own": "Eigen sturing",
           "no_solver": "Geen solver beschikbaar",
           "runner_error": "Fout in runner",
           "blocked_unconfirmed_tariffs": "Geen handel: tarieven niet bevestigd",
           "unknown_fallback": "Onbekende terugval"
+        },
+        "state_attributes": {
+          "ok_solves": {
+            "name": "Geslaagde berekeningen"
+          },
+          "reloads": {
+            "name": "Herladingen"
+          },
+          "last_failure": {
+            "name": "Laatste fout"
+          }
         }
       },
       "battery_efficiency": {
@@ -1204,6 +1218,15 @@
         "state_attributes": {
           "next_percent": {
             "name": "Volgende reserve"
+          },
+          "status": {
+            "name": "Status"
+          },
+          "reason": {
+            "name": "Reden"
+          },
+          "horizon_end": {
+            "name": "Einde horizon"
           }
         }
       },
@@ -1306,7 +1329,18 @@
         "name": "Batterijrendement"
       },
       "ng_decision_explanation": {
-        "name": "Toelichting besluit"
+        "name": "Toelichting besluit",
+        "state_attributes": {
+          "recovery_mode": {
+            "name": "Herstelmodus"
+          },
+          "reserve_level": {
+            "name": "Reservelevel"
+          },
+          "level_source": {
+            "name": "Bron van het level"
+          }
+        }
       },
       "ng_plan_horizon": {
         "name": "Planhorizon"
@@ -1427,6 +1461,10 @@
     "ems_fallback": {
       "title": "EMS-terugval: eigen modus van AlphaESS",
       "description": "De EMS-planner kan niet sturen (reden: {reason}). Er worden geen nieuwe plannen toegelaten en het AlphaESS-apparaat keert terug naar zijn eigen modus zodra een lopende run is afgelopen. Deze melding verdwijnt nadat de planner weer 3 cycli heeft gestuurd."
+    },
+    "reserve_enforcement_failed": {
+      "title": "Reservedrempel van de batterij niet afgedwongen",
+      "description": "De reservedrempel kon niet op de omvormer worden ingesteld of van de omvormer worden teruggelezen ({reason}). Controleer de AlphaESS-integratie en de omvormerentiteiten in Home Assistant. Deze melding verdwijnt vanzelf na de volgende geslaagde afdwinging; een stap in de app van de fabrikant is niet nodig."
     },
     "battery_owner": {
       "title": "Batterijsturing is gepauzeerd",

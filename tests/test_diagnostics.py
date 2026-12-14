@@ -820,6 +820,9 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     off = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert off["emergency_reserve"] == {
         "enabled": False,
+        "next_change_status": "reserve_unavailable",
+        "next_change_status_reason": "reserve_disabled",
+        "next_change_horizon_end": None,
         "enforcement": {"status": "ok", "block_reason": None, "attempts": 0},
     }
 
@@ -841,6 +844,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
         backup_hours=5.5,
         next_change_at=now + timedelta(hours=4),
         next_change_frac=0.3,
+        horizon_end=now + timedelta(hours=24),
         cost_eur=0.42,
         sources=(
             SourceReport(
@@ -857,6 +861,9 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert section["percent"] == 100.0 and section["kwh"] == 10.0
     assert section["backup_hours"] == 5.5 and section["cost_eur"] == 0.42
     assert section["next_change_percent"] == 30.0
+    assert section["next_change_status"] == "scheduled"
+    assert section["next_change_status_reason"] is None
+    assert section["next_change_horizon_end"] == (now + timedelta(hours=24)).isoformat()
     assert section["sources"][0]["source"] == "calendar"
     assert section["sources"][0]["status"] == "ok"
     from custom_components.alpha_ems_manager.ems.emergency_reserve.enforcement_status import (  # noqa: E501

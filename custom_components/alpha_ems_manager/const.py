@@ -2966,6 +2966,8 @@ NG_FALLBACK_REASON_OPTIONS: Final = (
     "modelled_prices_only",
     "plan_missing",
     "recovering",
+    "recovery_timed_out",
+    "gate_pending",
     "selector_error",
     "steering_own",
     "no_solver",
