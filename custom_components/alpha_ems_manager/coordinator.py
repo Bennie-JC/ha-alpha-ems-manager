@@ -264,9 +264,18 @@ from .const import (
     EXECUTION_STOP_WINDOW_ENDED,
     EXECUTION_VERIFY_DISPATCH_INACTIVE,
     EXECUTION_VERIFY_DISPATCH_SETPOINT,
+    EXECUTION_VERIFY_FLOOR_HOLD,
     EXECUTION_VERIFY_MARKER_ON,
     EXECUTION_VERIFY_NO_FAMILY_ACTIVE,
     EXECUTION_WITHDRAWAL_STOP_REASONS,
+    FLOOR_ENFORCE_BUSY,
+    FLOOR_ENFORCE_FAILED,
+    FLOOR_ENFORCE_HELD,
+    FLOOR_ENFORCE_NO_FLOOR,
+    FLOOR_ENFORCE_NOT_LIVE,
+    FLOOR_ENFORCE_NOT_OWN_MODE,
+    FLOOR_ENFORCE_NOT_OWNED,
+    FLOOR_ENFORCE_WRITTEN,
     FLOOR_HOLD_RENEW_MINUTES,
     HOLD_REASON_QUARTER_SATISFIED,
     HOLD_REASON_RATE_BELOW_RESOLUTION,
@@ -2640,6 +2649,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: it was written at and when it was last written. It is renewed by the
         #: physical tick until a run takes over or no floor applies any more.
         self._floor_hold: tuple[int, datetime] | None = None
+        #: The result of the last own-mode floor enforcement attempt, and when.
+        self._floor_enforcement: tuple[str, datetime] | None = None
         #: What the pending write would do, held between building and sending.
         self._pending_deadline: datetime | None = None
         self._pending_run_id: str | None = None
@@ -3370,6 +3381,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._observe_arm(snapshot, now)
 
         await self._async_renew_floor_hold(now, snapshot)
+        if ended is None and quarter is None and run is None:
+            await self._async_enforce_floor_hold(now, snapshot)
+            if getattr(self, "_floor_hold", None) is not None:
+                # The hold is the authority for what is running; the orphan stop
+                # below must not turn it back into the 4 % cleanup.
+                self._note_tick(now, TICK_SKIPPED_NO_QUARTER)
+                return
 
         if ended is not None:
             # The row that was being executed has finished. Close it whatever
@@ -8092,12 +8110,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.store.execution_record is not None or self._carried is not None:
             self._floor_hold = None
             return
-        _floor, written_at = hold
+        held_floor, written_at = hold
         active = bool(snapshot is not None and snapshot.dispatch_active)
         due = (now - written_at).total_seconds() >= FLOOR_HOLD_RENEW_MINUTES * 60
-        if active and not due:
-            return
         wanted = self._floor_hold_percent()
+        # A moved floor (a level change, an outage confirmed, the grid back) is
+        # re-sent at once; an unchanged one waits for the renewal. Both are
+        # volatile dispatch registers, never the persistent cutoff.
+        moved = wanted is not None and wanted != held_floor
+        if active and not due and not moved:
+            return
         if wanted is None:
             # No floor applies any more: the stop and the resting values.
             if active and not await self._async_send_locked(
@@ -8117,6 +8139,64 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             steps = plan_dispatch_floor_hold(wanted, duration)
         if await self._async_send_locked(steps, now=now, verify=None):
             self._floor_hold = (wanted, now)
+
+    async def _async_enforce_floor_hold(self, now: datetime, snapshot: Any) -> str:
+        """Start the floor hold when the EMS is not steering; return the result.
+
+        **The floor must hold when the planner cannot steer.** In own mode
+        (fallback, ``lp_missing``, and the first cycles after an HA restart, when
+        the in-memory hold is gone) nothing arms a dispatch, so AlphaESS runs
+        its native mode and may drain below the reserve. This writes the same
+        volatile floor hold as a row end does (mode 2, power 0, cutoff at the
+        rounded active floor), through the same locked send site, and
+        :meth:`_async_renew_floor_hold` keeps it alive from then on. It never
+        writes the persistent discharge cutoff.
+
+        Gates, in order: the controller is live (off and trial refuse), own mode
+        is active, no run or record is executing, a floor applies, and a dispatch
+        that is running is ours. The write is read back (enabled, and the cutoff
+        as sent). Idempotent: with a hold in place this writes nothing, the
+        renewal owns it. Retry and block reasons are not decided here; the caller
+        gets the result of this attempt.
+        """
+        result = await self._floor_enforcement_attempt(now, snapshot)
+        self._floor_enforcement = (result, now)
+        return result
+
+    async def _floor_enforcement_attempt(self, now: datetime, snapshot: Any) -> str:
+        if self.control_mode != CONTROL_MODE_ACTIVE:
+            return FLOOR_ENFORCE_NOT_LIVE
+        if not self.config.control_execution_enabled:
+            return FLOOR_ENFORCE_NOT_LIVE
+        if not getattr(getattr(self, "ems_live", None), "own_mode_active", False):
+            return FLOOR_ENFORCE_NOT_OWN_MODE
+        if (
+            self.store.execution_record is not None
+            or self._carried is not None
+            or self._quarter is not None
+        ):
+            return FLOOR_ENFORCE_BUSY
+        if getattr(self, "_floor_hold", None) is not None:
+            return FLOOR_ENFORCE_HELD
+        wanted = self._floor_hold_percent()
+        if wanted is None:
+            return FLOOR_ENFORCE_NO_FLOOR
+        active = bool(snapshot is not None and snapshot.dispatch_active)
+        if active and self._ownership_now(snapshot, now) != OWNERSHIP_OWNED:
+            return FLOOR_ENFORCE_NOT_OWNED
+        duration = deadman_minutes(
+            None if snapshot is None else snapshot.dispatch_duration_minutes
+        )
+        if not await self._async_send_locked(
+            plan_dispatch_floor_hold(wanted, duration),
+            now=now,
+            verify=EXECUTION_VERIFY_FLOOR_HOLD,
+        ):
+            # Either the send was refused or it did not read back; the hold is
+            # not recorded, so the next tick attempts again.
+            return FLOOR_ENFORCE_FAILED
+        self._floor_hold = (wanted, now)
+        return FLOOR_ENFORCE_WRITTEN
 
     @callback
     def _floor_hold_percent(self) -> int | None:
@@ -15064,6 +15144,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # and demanding equality would fail on the device's own rounding.
             setpoint = snapshot.dispatch_setpoint_kw
             return setpoint is not None and setpoint <= 0.0
+        if verify == EXECUTION_VERIFY_FLOOR_HOLD:
+            # The floor hold reads back enabled, with the cutoff as sent. The
+            # cutoff is the rounded active floor, which is what was written.
+            floor = self._floor_hold_percent()
+            cutoff = snapshot.dispatch_cutoff_percent
+            return (
+                floor is not None
+                and snapshot.dispatch_enabled is True
+                and cutoff is not None
+                and abs(cutoff - floor) < 0.5
+            )
         return False  # pragma: no cover - an unknown check fails closed
 
     async def _async_dispatch(

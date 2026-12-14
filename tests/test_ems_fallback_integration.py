@@ -913,3 +913,67 @@ def test_another_reason_resets_the_missing_count_and_raises_at_once():
     assert notices.update(True, "solver_failed", False)[0] == ("solver_failed",)
     for _ in range(ems_runner.RECOVERY_STALL_CYCLES - 1):
         assert notices.update(True, "lp_missing", False)[0] == ()
+
+
+def _own_mode_coord(mode, floor_plan):
+    """A fallen-back coordinator, with the attributes the floor enforcement reads."""
+    coord = _issue_coord(STEERING_EMS_LP, NO_SOLVER)
+    assert _run(coord) == () and coord.ems_live.own_mode_active
+    coord.control_mode = mode
+    coord.config = SimpleNamespace(control_execution_enabled=True, dry_run=False)
+    coord.store = SimpleNamespace(execution_record=None)
+    coord._carried = None
+    coord._quarter = None
+    coord._floor_hold = None
+    coord.data = {"battery_plan": floor_plan}
+    coord._ownership_now = lambda snapshot, now: OWNERSHIP_OWNED
+    return coord
+
+
+@pytest.mark.parametrize("floor", [11, 31], ids=["on-not-raised", "on-raised"])
+@pytest.mark.parametrize("mode", [CONTROL_MODE_OFF, CONTROL_MODE_SHADOW])
+def test_own_mode_floor_enforcement_is_silent_in_off_and_shadow(issues, mode, floor):
+    from custom_components.alpha_ems_manager.battery import BatteryReserve
+
+    reserve = BatteryReserve(
+        configured_min_soc_percent=floor - 1,
+        effective_min_soc_percent=floor - 1,
+        source="configured",
+    )
+    coord = _own_mode_coord(mode, SimpleNamespace(reserve=reserve))
+    execute = AsyncMock()
+    with patch.object(coord_mod, "async_execute", execute):
+        result = asyncio.run(coord._async_enforce_floor_hold(NOW, None))
+    assert result == "not_live"
+    execute.assert_not_called()
+    assert coord._floor_hold is None
+
+
+@pytest.mark.parametrize("floor", [11, 31], ids=["on-not-raised", "on-raised"])
+def test_own_mode_writes_the_floor_hold_when_control_is_active(issues, floor):
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        plan_dispatch_floor_hold,
+    )
+    from custom_components.alpha_ems_manager.battery import BatteryReserve
+    from custom_components.alpha_ems_manager.const import CONTROL_MODE_ACTIVE
+
+    reserve = BatteryReserve(
+        configured_min_soc_percent=floor - 1,
+        effective_min_soc_percent=floor - 1,
+        source="configured",
+    )
+    coord = _own_mode_coord(CONTROL_MODE_ACTIVE, SimpleNamespace(reserve=reserve))
+    sent = []
+
+    async def send(steps, *, now, verify):
+        sent.append(steps)
+        return True
+
+    coord._async_send_locked = send
+    snapshot = SimpleNamespace(dispatch_active=False, dispatch_duration_minutes=None)
+    result = asyncio.run(coord._async_enforce_floor_hold(NOW, snapshot))
+    assert result == "written"
+    assert sent == [plan_dispatch_floor_hold(floor, 20)]
+    # Idempotent: the standing hold is not sent again.
+    assert asyncio.run(coord._async_enforce_floor_hold(NOW, snapshot)) == "held"
+    assert len(sent) == 1

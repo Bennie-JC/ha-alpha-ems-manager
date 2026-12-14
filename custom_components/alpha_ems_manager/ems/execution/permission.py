@@ -14,8 +14,11 @@ from ..status.steering_blockers import (
     BLOCKER_CAPABILITY_NOT_AVAILABLE,
     BLOCKER_CAPABILITY_UNKNOWN,
     BLOCKER_CONFLICT,
+    BLOCKER_CONTROL_DISABLED,
     BLOCKER_COOLDOWN,
+    BLOCKER_EXECUTION_NOT_ENABLED,
     BLOCKER_FOREIGN_DISPATCH,
+    BLOCKER_MODE_NOT_ACTIVE,
     BLOCKER_MODE_OFF,
     BLOCKER_MODE_TRIAL,
     BLOCKER_NOT_PERMITTED,
@@ -50,7 +53,8 @@ class PermissionSafety:
 
     reserve_floor_kwh: float = 0.0
     reserve_raised: bool = False
-    soc_kwh: float = 0.0
+    #: None means the state of charge is unknown (the reserve cannot be proven).
+    soc_kwh: float | None = 0.0
     conflict: bool = False
     cooldown: bool = False
     tariffs_confirmed: bool = True
@@ -64,7 +68,23 @@ def _deny(code: str) -> Permission:
 
 def reserve_ok(safety: PermissionSafety) -> bool:
     """The reserve holds when the state of charge is not below the floor."""
+    if safety.soc_kwh is None:
+        return False
     return safety.soc_kwh >= safety.reserve_floor_kwh
+
+
+def unified_code(code: str, mode: str | None = None) -> str:
+    """Map an old blocker code to its unified code (old codes stay valid).
+
+    ``mode_not_active`` becomes ``mode_off`` or ``mode_trial`` by mode;
+    ``control_disabled`` and ``execution_not_enabled`` become ``not_permitted``.
+    ``execution_unavailable`` and every other code are returned unchanged.
+    """
+    if code == BLOCKER_MODE_NOT_ACTIVE:
+        return BLOCKER_MODE_TRIAL if mode == MODE_TRIAL else BLOCKER_MODE_OFF
+    if code in (BLOCKER_CONTROL_DISABLED, BLOCKER_EXECUTION_NOT_ENABLED):
+        return BLOCKER_NOT_PERMITTED
+    return code
 
 
 def decide_permission(
