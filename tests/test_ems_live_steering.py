@@ -107,6 +107,25 @@ def _select(steering, outcome, selector=None, **kw):
     return selector, out
 
 
+def test_selector_attaches_one_decision_per_quarter_with_floor_and_plan_id():
+    selector, out = _select(
+        STEERING_EMS_LP,
+        CHARGING,
+        reserve_floor_kwh=3.0,
+        measured_soc_kwh=2.5,
+        revision=execution_revision,
+        previous={},
+    )
+    decisions = selector.quarter_decisions
+    assert len(decisions) == 5
+    assert all(d.floor_kwh == 3.0 for d in decisions)
+    # The plan id is the one the published target carries.
+    assert {d.plan_id for d in decisions} == {out[0]["plan_id"]}
+    # The measured SoC reaches the first quarter: a recovery charge.
+    assert decisions[0].reason == "reserve_recovery_buy"
+    assert decisions[0].action == "charge"
+
+
 def test_own_steering_never_returns_the_legacy_targets():
     # Steering to the AlphaESS own mode admits nothing new (issue #52).
     selector, out = _select(STEERING_ALPHAESS_OWN, CHARGING)
