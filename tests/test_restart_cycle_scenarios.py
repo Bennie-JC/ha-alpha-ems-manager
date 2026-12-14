@@ -132,11 +132,21 @@ def test_all_writes_one_entry_per_scenario(tmp_path, monkeypatch):
     assert data["ok"] is False
 
 
+@pytest.fixture(autouse=True)
+def _no_dashboard_fetch(monkeypatch):
+    """No running Home Assistant here: the post-restart check sees a full export."""
+    monkeypatch.setattr(scenarios.dashboard_check, "fetch_states", lambda *a: [])
+    monkeypatch.setattr(
+        scenarios.dashboard_check, "check_dashboard", lambda result, states: None
+    )
+
+
 class FakeSession:
     def __init__(self, log, config):
         self.log, self.config = log, config
         self.workdir = config
         self.exe = "venv-a"
+        self.base_url, self.access = "http://x", "t"
 
     def start(self):
         self.log.append(("start", self.exe))
