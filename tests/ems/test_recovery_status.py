@@ -243,3 +243,135 @@ def test_the_timed_out_texts_differ_from_the_recovering_texts():
         recovering = ex[f"steering_status_blocker_{component}_recovering"]
         assert timed != recovering
         assert "timed out" in timed["message"]
+
+
+# -- the timed-out text names the cause (#1785 step 4) --------------------------
+
+
+def _texts(language):
+    import json
+    from pathlib import Path
+
+    path = (
+        Path(__file__).resolve().parents[2]
+        / f"custom_components/alpha_ems_manager/translations/{language}.json"
+    )
+    ex = json.loads(path.read_text("utf-8"))["exceptions"]
+    return {k: v["message"] for k, v in ex.items() if k.startswith("steering_status_")}
+
+
+def _timed_out_coordinator(cause="default"):
+    from types import SimpleNamespace
+
+    coordinator = _steering_coordinator("recovery_timeout")
+    if cause == "default":
+        cause = SimpleNamespace(ok_solves=2, reloads=1, last_failure="infeasible")
+    coordinator.ems_live.recovery_cause = cause
+    # Permit the devices, so the recovery blocker is the one that shows.
+    coordinator.config = SimpleNamespace(control_execution_enabled=True, dry_run=False)
+    coordinator.battery_owner = SimpleNamespace(state="automatic")
+    coordinator.entry.options = {
+        "ev_control_enabled": True,
+        "boiler_control_enabled": True,
+        "airco_control_enabled": True,
+    }
+    return coordinator
+
+
+def _reason(coordinator, component, texts):
+    from custom_components.alpha_ems_manager import steering_status as ss
+
+    report = ss.status_report(coordinator, texts)
+    return next(b["reason"] for b in report["blockers"] if b["component"] == component)
+
+
+@pytest.mark.parametrize("language", ["en", "nl"])
+@pytest.mark.parametrize("component", COMPONENTS)
+def test_timed_out_reason_names_the_cause(component, language):
+    reason = _reason(_timed_out_coordinator(), component, _texts(language))
+    assert "infeasible" in reason
+    assert "2" in reason and "1" in reason
+    assert "{" not in reason and "}" not in reason
+
+
+@pytest.mark.parametrize("language", ["en", "nl"])
+@pytest.mark.parametrize("component", [*COMPONENTS, "pv"])
+def test_the_cause_text_has_the_same_placeholders_in_both_languages(
+    component, language
+):
+    import re
+
+    key = f"steering_status_blocker_{component}_recovery_timed_out_cause"
+    found = set(re.findall(r"\{(\w+)\}", _texts(language)[key]))
+    assert found == {"ok_solves", "reloads", "last_failure"}
+
+
+def _incomplete_causes():
+    from types import SimpleNamespace
+
+    return {
+        "no_cause": None,
+        "no_failure": SimpleNamespace(ok_solves=2, reloads=1, last_failure=None),
+        "blank_failure": SimpleNamespace(ok_solves=2, reloads=1, last_failure="  "),
+        "no_solves": SimpleNamespace(ok_solves=None, reloads=1, last_failure="x"),
+        "bool_reloads": SimpleNamespace(ok_solves=2, reloads=True, last_failure="x"),
+        "empty_object": object(),
+    }
+
+
+@pytest.mark.parametrize("language", ["en", "nl"])
+@pytest.mark.parametrize("name", list(_incomplete_causes()))
+@pytest.mark.parametrize("component", COMPONENTS)
+def test_unknown_cause_falls_back_to_the_generic_text(component, name, language):
+    texts = _texts(language)
+    coordinator = _timed_out_coordinator(_incomplete_causes()[name])
+    reason = _reason(coordinator, component, texts)
+    assert reason == texts[f"steering_status_blocker_{component}_recovery_timed_out"]
+    assert reason.strip() and "{" not in reason and "None" not in reason
+
+
+def test_missing_recovery_cause_attribute_is_the_generic_text():
+    coordinator = _steering_coordinator("recovery_timeout")
+    texts = _texts("en")
+    assert (
+        _reason(coordinator, "battery", texts)
+        == texts["steering_status_blocker_battery_recovery_timed_out"]
+    )
+
+
+def test_cause_is_not_shown_while_only_recovering():
+    coordinator = _timed_out_coordinator()
+    coordinator.ems_live.reason = "lp_recovering"
+    texts = _texts("en")
+    for component in COMPONENTS:
+        assert (
+            _reason(coordinator, component, texts)
+            == texts[f"steering_status_blocker_{component}_recovering"]
+        )
+
+
+@pytest.mark.parametrize("component", COMPONENTS)
+def test_device_report_names_the_cause(component):
+    from custom_components.alpha_ems_manager import steering_status as ss
+
+    texts = _texts("en")
+    device = ss.device_report(_timed_out_coordinator(), texts)[
+        "airco_1" if component == "airco" else component
+    ]
+    assert device["blocker_code"] == f"{component}.recovery_timed_out"
+    assert "infeasible" in device["blocker_text"]
+    assert "{" not in device["blocker_text"]
+
+
+@pytest.mark.parametrize("component", COMPONENTS)
+def test_device_report_unknown_cause_is_generic(component):
+    from custom_components.alpha_ems_manager import steering_status as ss
+
+    texts = _texts("en")
+    device = ss.device_report(_timed_out_coordinator(None), texts)[
+        "airco_1" if component == "airco" else component
+    ]
+    assert (
+        device["blocker_text"]
+        == texts[f"steering_status_blocker_{component}_recovery_timed_out"]
+    )
