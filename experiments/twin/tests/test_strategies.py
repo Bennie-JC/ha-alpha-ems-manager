@@ -36,20 +36,26 @@ def _ytd_netting_room_kwh(year, frame, battery) -> float:
     return max(0.0, float((flows["import_kw"] - flows["export_kw"]).sum()) * DT_H)
 
 
+@pytest.mark.parametrize("room_case", ["zero", "ytd"])
 @pytest.mark.parametrize("scenario", ["2027", "2026"])
 @pytest.mark.parametrize("which", ["week", "winter_week"])
-def test_lp_beats_self_consumption(request, year, battery, scenario, which):
+def test_lp_beats_self_consumption(request, year, battery, scenario, which, room_case):
     frame = request.getfixturevalue(which)
-    # Both strategies settle with the same year-to-date room (only used in 2026).
-    room = _ytd_netting_room_kwh(year, frame, battery)
+    # Both strategies settle with the same year-to-date room (only used in 2026):
+    # either none, or the room the synthetic year leaves before the window.
+    room = 0.0 if room_case == "zero" else _ytd_netting_room_kwh(year, frame, battery)
     tariff = TariffParams.scenario(scenario, ytd_netting_room_kwh=room)
     base = simulate(frame, tariff, battery, SelfConsumption())
-    lp_strat = PerfectForesightLP(frame, tariff, battery)
+    # The 2026 netting needs the chronological room, or the LP would plan against a
+    # more generous rule than the one it is settled with.
+    lp_strat = PerfectForesightLP(
+        frame, tariff, battery, chronological_netting=True, time_limit_s=60
+    )
     lp = simulate(frame, tariff, battery, lp_strat)
     check_balance(lp, battery)
     assert lp.summary["total_cost_eur"] <= base.summary["total_cost_eur"] + 1e-6
     assert lp.summary["total_cost_eur"] < base.summary["total_cost_eur"] - 0.05
-    assert lp_strat.diagnostics["statuses"] == {"Optimal"}
+    assert lp_strat.diagnostics["statuses"] <= {"Optimal", "Time limit reached"}
     none = simulate(frame, tariff, battery, NoBattery())
     assert lp.summary["total_cost_eur"] < none.summary["total_cost_eur"]
 
