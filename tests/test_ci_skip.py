@@ -246,9 +246,13 @@ def test_nightly_workflow_shape():
     assert on["schedule"] == [{"cron": "29 4 * * *"}]
     gate = wf["jobs"]["nightly-gate"]["steps"][-1]
     assert gate["run"] == "python scripts/ci_skip.py nightly --max-age-days 7"
-    assert set(wf["jobs"]) == {"nightly-gate", "full-suite"}
+    assert set(wf["jobs"]) == {"nightly-gate", "full-suite", "restart-cycle"}
     full = wf["jobs"]["full-suite"]
     assert full["name"] == "Nightly full suite"
     assert full["uses"] == "./.github/workflows/ci.yml"
     assert full["needs"] == "nightly-gate"
     assert full["if"] == "needs.nightly-gate.outputs.run == 'true'"
+    restart = wf["jobs"]["restart-cycle"]
+    assert restart["needs"] == "nightly-gate"
+    assert restart["if"] == "needs.nightly-gate.outputs.run == 'true'"
+    assert restart["uses"] == "./.github/workflows/restart-cycle.yml"

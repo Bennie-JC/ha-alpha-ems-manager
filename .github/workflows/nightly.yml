@@ -41,3 +41,9 @@ jobs:
     needs: nightly-gate
     if: needs.nightly-gate.outputs.run == 'true'
     uses: ./.github/workflows/ci.yml
+
+  restart-cycle:
+    name: Nightly restart cycle
+    needs: nightly-gate
+    if: needs.nightly-gate.outputs.run == 'true'
+    uses: ./.github/workflows/restart-cycle.yml
