@@ -375,6 +375,25 @@ def _ng_enum(
     return value
 
 
+def _fallback_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Cause counters of the open recovery while the reason is ``recovery_timed_out``.
+
+    ``ok_solves`` and ``reloads`` are counts, ``last_failure`` the last failing
+    reason code; nothing else is published and the dict is empty otherwise.
+    """
+    snapshot = _insight(coordinator)
+    if getattr(snapshot, "fallback_reason", None) != "recovery_timed_out":
+        return {}
+    cause = getattr(getattr(coordinator, "ems_live", None), "recovery_cause", None)
+    if cause is None:
+        return {}
+    return {
+        "ok_solves": getattr(cause, "ok_solves", None),
+        "reloads": getattr(cause, "reloads", None),
+        "last_failure": getattr(cause, "last_failure", None),
+    }
+
+
 def _system_status(coordinator: AlphaEmsCoordinator) -> str | None:
     """Worst health result; ``None`` until the first run."""
     summary = summarize(getattr(coordinator, "health_results", None))
@@ -1361,7 +1380,8 @@ def _fallback_meta(coordinator: AlphaEmsCoordinator) -> dict[str, str | None]:
     """Name the fallback state while the LP hands the battery to the native mode.
 
     Empty otherwise. ``unavailable_reason`` is ``lp_not_steering`` and
-    ``fallback_reason`` is the runner's reason (for example ``lp_recovering``).
+    ``fallback_reason`` is the runner's reason (for example ``lp_recovering``,
+    ``lp_gate_pending`` or ``recovery_timeout``).
     """
     if not _lp_not_steering(coordinator):
         return {}
@@ -2924,6 +2944,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         translation_key=SENSOR_NG_FALLBACK_REASON,
         options=list(NG_FALLBACK_REASON_OPTIONS),
         value_fn=_ng_enum("fallback_reason", NG_FALLBACK_REASON_OPTIONS),
+        attributes_fn=_fallback_reason_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_SYSTEM_STATUS,
