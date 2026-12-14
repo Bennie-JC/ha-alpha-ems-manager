@@ -304,3 +304,24 @@ def test_missing_purchase_markup_is_never_priced_as_zero():
 
 def calc_profile_components(*components):
     return registry(profile(list(components))).profiles[0].components
+
+
+def test_unconfirmed_fixed_monthly_is_reported_not_a_confirmed_zero():
+    reg = registry(
+        profile(
+            [
+                comp("purchase_markup", 0.02),
+                comp("fixed_monthly", 5.0, confirmed=False),
+                comp("feed_in_fee_fixed_month", 1.0, confirmed=False),
+            ]
+        )
+    )
+    (q,) = calc(reg, [0.1], day_starts(date(2026, 6, 1))[:1])
+    assert q.unconfirmed_kinds == ("feed_in_fee_fixed_month", "fixed_monthly")
+    assert q.fixed_monthly_eur == 0.0  # skipped, flagged by unconfirmed_kinds
+
+
+def test_fully_confirmed_profile_reports_no_unconfirmed_kinds():
+    reg = registry(profile([comp("fixed_monthly", 5.0)]))
+    (q,) = calc(reg, [0.1], day_starts(date(2026, 6, 1))[:1])
+    assert q.unconfirmed_kinds == ()

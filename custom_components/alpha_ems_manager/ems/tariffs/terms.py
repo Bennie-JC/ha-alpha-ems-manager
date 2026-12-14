@@ -14,7 +14,14 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 
-from .registry import COMPONENT_KINDS, Component, Profile, Registry, profile_at
+from .registry import (
+    COMPONENT_KINDS,
+    FEED_IN_PER_KWH_KINDS,
+    Component,
+    Profile,
+    Registry,
+    profile_at,
+)
 from .rules import CONFIRMED, DUTCH_RULES, RuleSet, rules_at
 
 
@@ -333,11 +340,49 @@ def resolve(
     return Resolution(applied, True, tuple(reasons + extra))
 
 
-def unconfirmed_kinds(profile: Profile | None) -> tuple[str, ...]:
-    """Kinds of the unconfirmed components of ``profile`` (sorted, no amounts)."""
+#: Kinds that never block trading when unconfirmed: fixed monthly amounts and
+#: the conditional (one-off style) bonus. They are shown as a notice and are
+#: never counted as 0. Every other kind, including an unknown one, is
+#: decision-relevant. Energy tax and VAT are statutory rules, not components;
+#: they keep blocking through ``assessment._statutory_status``.
+NON_BLOCKING_KINDS = frozenset(
+    {"fixed_monthly", "feed_in_fee_fixed_month", "feed_in_bonus"}
+)
+#: The registry kinds that decide the LP prices: the purchase markup and every
+#: per-kWh feed-in kind except the conditional bonus.
+DECISION_RELEVANT_KINDS = frozenset({"purchase_markup"} | FEED_IN_PER_KWH_KINDS) - (
+    NON_BLOCKING_KINDS
+)
+
+
+def is_decision_relevant(kind: str) -> bool:
+    """True for every kind except the non-blocking ones (unknown kinds block)."""
+    return kind not in NON_BLOCKING_KINDS
+
+
+def unconfirmed_kinds(
+    profile: Profile | None, decision_relevant: bool | None = None
+) -> tuple[str, ...]:
+    """Kinds of the unconfirmed components of ``profile`` (sorted, no amounts).
+
+    ``decision_relevant`` True keeps only the kinds that block trading, False
+    only the non-blocking ones, None (default) all of them.
+    """
     if profile is None:
         return ()
-    return tuple(sorted({c.kind for c in profile.components if not c.confirmed}))
+    return tuple(
+        sorted(
+            {
+                c.kind
+                for c in profile.components
+                if not c.confirmed
+                and (
+                    decision_relevant is None
+                    or is_decision_relevant(c.kind) == decision_relevant
+                )
+            }
+        )
+    )
 
 
 def field_status(profile: Profile | None, terms: UserTerms) -> dict[str, Any] | None:

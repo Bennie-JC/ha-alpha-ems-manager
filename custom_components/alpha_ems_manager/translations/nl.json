@@ -1377,6 +1377,10 @@
     "tariffs_unconfirmed": {
       "description": "Alpha EMS kan deze tariefonderdelen niet bevestigen: {missing}. Tot ze bevestigd zijn blijft de batterij in eigen verbruik en wordt er niet van het net geladen of teruggeleverd, noch gepland noch uitgevoerd. Dit geldt ook kort na een herstart, tot de eerste planningsronde. Open Alpha EMS Manager, kies Configureren, ga naar de economiepagina en vul de onderdelen aan. Staat bij een onderdeel leveranciersvoorwaarden, dan heeft de leverancier die voor die periode nog niet gepubliceerd: de handel blijft voor die kwartieren geblokkeerd tot ze gepubliceerd en bevestigd zijn, terwijl het eigen verbruik doorgaat. Deze melding verdwijnt zodra de tarieven bevestigd zijn.",
       "title": "Tarieven zijn niet bevestigd: geen netshandel"
+    },
+    "tariffs_unconfirmed_notice": {
+      "description": "Alpha EMS kan deze leveranciersvoorwaarden niet bevestigen: {missing}. Ze hebben geen invloed op de handel, dus de planning loopt door, maar ze zitten niet in getoonde kosten en tellen niet als 0 mee. Open Alpha EMS Manager, kies Configureren, ga naar de economiepagina en bevestig ze. Deze melding verdwijnt zodra ze bevestigd zijn.",
+      "title": "Sommige leveranciersvoorwaarden zijn niet bevestigd"
     }
   },
   "services": {

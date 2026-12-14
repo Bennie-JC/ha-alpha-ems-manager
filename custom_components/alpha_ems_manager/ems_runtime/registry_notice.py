@@ -164,7 +164,10 @@ class ProfileTerms:
     unconfirmed: tuple[str, ...] = ()
     # Kinds of the components skipped because they are unconfirmed. They add
     # nothing to the values above (no amount is invented); this makes the skip
-    # visible.
+    # visible: a value above that lacks such a kind is unknown, not a 0.
+    #: The part of ``unconfirmed`` that does not block trading (fixed monthly
+    #: amounts, bonuses); they raise a notice only.
+    unconfirmed_non_blocking: tuple[str, ...] = ()
 
 
 def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
@@ -198,6 +201,7 @@ def profile_terms_excl_vat(profile: Profile) -> ProfileTerms:
         fixed,
         markup_fraction(profile),
         unconfirmed_kinds(profile),
+        unconfirmed_kinds(profile, decision_relevant=False),
     )
 
 

@@ -207,9 +207,12 @@ def test_missing_frank_2027_terms_raise_and_confirming_clears(spies):
     opts = TariffOptions(rules_from=date(2027, 1, 1), energy_tax_eur_kwh=0.12)
     coord = _coord("en")
     sync_tariff_issue(coord, assess_tariffs(opts, Resolution(profile, False, ()), day))
-    create.assert_called_once()
-    missing = create.call_args.kwargs["translation_placeholders"]["missing"]
-    assert "fixed monthly" in missing and "purchase markup" in missing
+    blocking = [c for c in create.call_args_list if c.args[2] == tariff_notice.ISSUE_ID]
+    assert len(blocking) == 1
+    missing = blocking[0].kwargs["translation_placeholders"]["missing"]
+    assert "purchase markup" in missing and "fixed monthly" not in missing
+    notice = [c for c in create.call_args_list if c.args[2] != tariff_notice.ISSUE_ID]
+    assert "fixed monthly" in notice[0].kwargs["translation_placeholders"]["missing"]
     # every component confirmed: the issue is cleared
     from dataclasses import replace
 
@@ -221,4 +224,48 @@ def test_missing_frank_2027_terms_raise_and_confirming_clears(spies):
         ),
     )
     sync_tariff_issue(coord, assess_tariffs(opts, Resolution(ok, False, ()), day))
-    delete.assert_called_once()
+    assert {c.args[2] for c in delete.call_args_list} == {
+        tariff_notice.ISSUE_ID,
+        tariff_notice.NOTICE_ISSUE_ID,
+    }
+
+
+def test_non_blocking_notice_raises_its_own_issue_while_confirmed(spies):
+    create, delete = spies
+    coord = _coord()
+    ok = TariffAssessment(True, (), ("unconfirmed_supplier_profile:fixed_monthly",))
+    sync_tariff_issue(coord, ok)
+    sync_tariff_issue(coord, ok)
+    notice = [
+        c for c in create.call_args_list if c.args[2] == "tariffs_unconfirmed_notice"
+    ]
+    assert len(notice) == 1
+    assert "fixed monthly" in notice[0].kwargs["translation_placeholders"]["missing"]
+    assert all(c.args[2] != tariff_notice.ISSUE_ID for c in create.call_args_list)
+    sync_tariff_issue(coord, TariffAssessment(True))
+    assert any(c.args[2] == "tariffs_unconfirmed_notice" for c in delete.call_args_list)
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_notice_translation_exists(lang):
+    path = Path(tariff_notice.__file__).parents[1] / "translations" / f"{lang}.json"
+    issue = json.loads(path.read_text())["issues"]["tariffs_unconfirmed_notice"]
+    assert "{missing}" in issue["description"] and issue["title"]
+
+
+def test_profile_terms_flag_non_blocking_unconfirmed_amounts():
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+        load_bundled,
+        profile_at,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime.registry_notice import (
+        profile_terms_excl_vat,
+    )
+
+    profile = profile_at(load_bundled(), "frank-energie", "dynamic", date(2027, 3, 1))
+    terms = profile_terms_excl_vat(profile)
+    assert "fixed_monthly" in terms.unconfirmed_non_blocking
+    assert "purchase_markup" not in terms.unconfirmed_non_blocking
+    assert "purchase_markup" in terms.unconfirmed
