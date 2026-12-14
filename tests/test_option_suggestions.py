@@ -33,6 +33,7 @@ from custom_components.alpha_ems_manager.ems.discovery.profile import (
     GridMeterInfo,
     HouseLoadInfo,
     InstallationProfile,
+    PvInfo,
 )
 from custom_components.alpha_ems_manager.option_suggestions import (
     async_read_history,
@@ -40,6 +41,7 @@ from custom_components.alpha_ems_manager.option_suggestions import (
     suggest_battery_options,
     suggest_grid_energy_options,
     suggest_signs,
+    suggest_source_options,
 )
 
 from .test_config_flow import open_options
@@ -483,3 +485,136 @@ async def test_grid_form_survives_a_discovery_failure(
         result = await open_options(hass, setup_integration.entry_id, "grid")
     assert result["type"] is FlowResultType.FORM
     assert _fields(result)[CONF_GRID_EXPORT_ENERGY_ENTITY] is None
+
+
+# --- battery, PV, grid and house-load source sensors -------------------------
+
+SOC_E, BPOW_E = "sensor.alpha_soc", "sensor.alpha_battery_power"
+PV_E, GRID_E, LOAD_E = "sensor.alpha_pv_power", "sensor.p1_power", "sensor.house_w"
+ALL_SOURCES = {
+    CONF_BATTERY_SOC_ENTITY: SOC_E,
+    CONF_BATTERY_POWER_ENTITY: BPOW_E,
+    CONF_PV_POWER_ENTITY: PV_E,
+    CONF_GRID_POWER_ENTITY: GRID_E,
+    CONF_HOUSE_LOAD_ENTITY: LOAD_E,
+}
+
+
+def _source_profile(conf: Confidence = Confidence.CERTAIN) -> InstallationProfile:
+    return InstallationProfile(
+        batteries=(
+            BatteryInfo(
+                ref="b", soc_entity=_d(SOC_E, conf), power_entity=_d(BPOW_E, conf)
+            ),
+        ),
+        pv=(PvInfo(ref="p", power_entity=_d(PV_E, conf)),),
+        grid_meter=GridMeterInfo(ref="g", power_entity=_d(GRID_E, conf)),
+        house_load=HouseLoadInfo(power_entity=_d(LOAD_E, conf)),
+    )
+
+
+def test_source_entities_are_suggested() -> None:
+    assert suggest_source_options(_source_profile(), {}, {}) == ALL_SOURCES
+
+
+def test_source_stored_value_or_none_wins() -> None:
+    result = suggest_source_options(
+        _source_profile(),
+        {CONF_PV_POWER_ENTITY: None, CONF_GRID_POWER_ENTITY: "sensor.mine"},
+        {CONF_BATTERY_SOC_ENTITY: "sensor.old"},
+    )
+    assert result == {
+        CONF_BATTERY_POWER_ENTITY: BPOW_E,
+        CONF_HOUSE_LOAD_ENTITY: LOAD_E,
+    }
+
+
+def test_source_lowest_confidence_and_unconfirmed_are_skipped() -> None:
+    assert suggest_source_options(_source_profile(Confidence.UNCERTAIN), {}, {}) == {}
+    likely = suggest_source_options(_source_profile(Confidence.LIKELY), {}, {})
+    assert likely == ALL_SOURCES
+    unconfirmed = InstallationProfile(
+        grid_meter=GridMeterInfo(
+            ref="g", power_entity=_d(GRID_E, needs_confirmation=True)
+        )
+    )
+    assert suggest_source_options(unconfirmed, {}, {}) == {}
+
+
+def test_source_no_profile_gives_nothing() -> None:
+    assert suggest_source_options(None, {}, {}) == {}
+    assert suggest_source_options(InstallationProfile(), {}, {}) == {}
+
+
+def _drop_source_keys(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    keys = tuple(ALL_SOURCES)
+    hass.config_entries.async_update_entry(
+        entry,
+        data={k: v for k, v in entry.data.items() if k not in keys},
+        options={k: v for k, v in entry.options.items() if k not in keys},
+    )
+
+
+async def test_source_pages_suggest_and_write_nothing(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    entry = setup_integration
+    _drop_source_keys(hass, entry)
+    before = dict(entry.options)
+    with patch(CLASSIFY, return_value=_source_profile()):
+        pages = {
+            p: _fields(await open_options(hass, entry.entry_id, p))
+            for p in ("grid", "solar", "battery")
+        }
+    assert pages["grid"][CONF_GRID_POWER_ENTITY] == GRID_E
+    assert pages["grid"][CONF_HOUSE_LOAD_ENTITY] == LOAD_E
+    assert pages["solar"][CONF_PV_POWER_ENTITY] == PV_E
+    assert pages["battery"][CONF_BATTERY_SOC_ENTITY] == SOC_E
+    assert pages["battery"][CONF_BATTERY_POWER_ENTITY] == BPOW_E
+    assert dict(entry.options) == before
+
+
+async def test_source_page_stored_none_is_not_overridden(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    entry = setup_integration
+    _drop_source_keys(hass, entry)
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, CONF_PV_POWER_ENTITY: None}
+    )
+    with patch(CLASSIFY, return_value=_source_profile()):
+        result = await open_options(hass, entry.entry_id, "solar")
+    assert _fields(result)[CONF_PV_POWER_ENTITY] is None
+
+
+async def test_source_page_submitted_value_beats_suggestion(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    entry = setup_integration
+    _drop_source_keys(hass, entry)
+    hass.states.async_set(
+        "sensor.mine_w", "5", {"unit_of_measurement": "W", "device_class": "power"}
+    )
+    with patch(CLASSIFY, return_value=_source_profile()):
+        result = await open_options(hass, entry.entry_id, "solar")
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                "has_pv": True,
+                CONF_PV_POWER_ENTITY: "sensor.mine_w",
+                "use_pv_forecast": False,
+            },
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_PV_POWER_ENTITY] == "sensor.mine_w"
+
+
+async def test_source_pages_survive_a_discovery_failure(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    _drop_source_keys(hass, setup_integration)
+    with patch(CLASSIFY, side_effect=RuntimeError("boom")):
+        for page in ("grid", "solar", "battery"):
+            result = await open_options(hass, setup_integration.entry_id, page)
+            assert result["type"] is FlowResultType.FORM
+    assert _fields(result)[CONF_BATTERY_SOC_ENTITY] is None
