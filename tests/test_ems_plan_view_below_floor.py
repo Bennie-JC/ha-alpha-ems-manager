@@ -1,4 +1,4 @@
-"""Plan view and reserve view with a measured start below the reserve floor."""
+"""Plan view with a measured start below the reserve floor."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from custom_components.alpha_ems_manager.ems_plan_view import (
     LpPlanView,
     lp_plan_projection,
 )
-from custom_components.alpha_ems_manager.sensor_provider import reserve_view
 
 ANCHOR = datetime(2030, 1, 10, 0, 0, tzinfo=UTC)
 FLOOR = 2.0
@@ -72,18 +71,6 @@ def test_start_above_the_floor_is_reached_when_a_step_drops_to_it():
         payload["reserve_floor_reached_at"]
         == (ANCHOR + timedelta(minutes=30)).isoformat()
     )
-
-
-def test_minimum_soc_forecast_shows_the_measured_start_below_the_floor():
-    view = _view(1.0, (1.5, 2.0, 3.0))
-    coord = SimpleNamespace(
-        config=SimpleNamespace(battery_capacity_kwh=10.0, battery_min_soc_percent=20),
-        data={},
-        lp_plan_view=lambda: view,
-        emergency_reserve=None,
-    )
-    out = reserve_view(coord)
-    assert out["dynamic_reserve_kwh"] == pytest.approx(1.0)
 
 
 def test_committed_baseline_runs_from_a_start_below_the_floor():

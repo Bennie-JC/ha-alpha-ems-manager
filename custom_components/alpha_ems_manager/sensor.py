@@ -142,7 +142,6 @@ from .const import (
     SENSOR_BATTERY_USABLE_ENERGY,
     SENSOR_CAMPAIGN_STARTS_TODAY,
     SENSOR_CONTROL_STATE,
-    SENSOR_DYNAMIC_RESERVE,
     SENSOR_ECONOMIC_ACTION,
     SENSOR_ECONOMIC_VALUE,
     SENSOR_EMERGENCY_BACKUP_HOURS,
@@ -242,12 +241,9 @@ from .ems_runtime.health_collect import summarize
 from .ems_runtime.tariff_applied import last_applied
 from .plan import BatteryPlan
 from .realized import _basis_map
-from .reserve import RESERVE_BASIS, shortfall
 from .sensor_provider import (
-    UNAVAILABLE_REASONS,
     battery_efficiency,
     household_load_today,
-    reserve_view,
     unavailable_reason,
     unconfirmed_components,
 )
@@ -325,7 +321,6 @@ _DISPLAY_PRECISION: dict[str, int] = {
             "expected_boiler",
             "expected_ev_need",
             "battery_usable_energy",
-            "dynamic_battery_reserve",
         ),
         2,
     ),
@@ -1138,21 +1133,6 @@ def _usable_energy_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
         "coverage_hours": _round(plan.coverage_hours, 2),
         "basis": _USABLE_ENERGY_BASIS,
     }
-
-
-def _dynamic_reserve_value(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Return the calculated requirement, in DC kWh.
-
-    An **energy**, because that is the quantity the model conserves and the one a
-    person compares against ``Usable Battery Energy``. The state of charge it
-    implies is derived and travels as an attribute, never the other way round.
-
-    ``None`` -- published as ``unknown`` -- whenever the recursion could not
-    reach the present: no forecast, an unforecast interval inside the horizon, or
-    no usable battery configuration. Never a fabricated zero, which would read as
-    "nothing is needed" rather than "nothing is known".
-    """
-    return reserve_view(coordinator, _plan(coordinator))["dynamic_reserve_kwh"]
 
 
 def _executing_view(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -2212,72 +2192,6 @@ def _economic_instant(day: Any, index: int, today_count: int, tz: Any) -> Any:
     )
 
 
-def _reserve_view_attributes(view: dict[str, Any]) -> dict[str, Any]:
-    """The flat values of :func:`reserve_view` the dynamic reserve entity shows."""
-    reason = None if view["unavailable_reason"] is None else view["unavailable_reason"]
-    return {
-        "reserve_source": view["source"],
-        "effective_floor_kwh": view["effective_floor_kwh"],
-        "effective_floor_percent": view["effective_floor_percent"],
-        "effective_floor_source": view["effective_floor_source"],
-        "emergency_floor_kwh": view["emergency_floor_kwh"],
-        "outage_backup_hours": view["outage_backup_hours"],
-        "unavailable_reason": reason,
-        "unavailable_reason_text": (
-            None if reason is None else UNAVAILABLE_REASONS[reason]
-        ),
-    }
-
-
-def _dynamic_reserve_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Return the eight flat values behind the requirement.
-
-    Eight, which is the cap. The counterfactuals this figure is bracketed by, the
-    peak, the per-interval detail, the constraint tallies and the provenance are
-    all in diagnostics: a requirement with six ways of being wrong has no
-    business unpacking all six into an entity.
-
-    ``replenishment_dependency_kwh`` earns its slot because it is the one number
-    a user can act on -- how much of the reduction rests on forecast sunshine
-    arriving. On a sunny midday it is large, and that is the signal that the
-    figure beside it is optimistic.
-    """
-    plan = _plan(coordinator)
-    view = reserve_view(coordinator, plan)
-    if plan is None or plan.reserve_projection is None:
-        return {"basis": RESERVE_BASIS, **_reserve_view_attributes(view)}
-    projection = plan.reserve_projection
-    required = projection.required_now_dc_kwh
-    raw_percent = projection.required_now_soc_percent
-    same = (
-        None
-        if plan.reserve_same_interval_only is None
-        else plan.reserve_same_interval_only.required_now_dc_kwh
-    )
-    return {
-        "required_reserve_soc_percent": _round(
-            None if raw_percent is None else min(raw_percent, 100.0),
-            BATTERY_SOC_PRECISION,
-        ),
-        "required_reserve_raw_kwh": _round(required, BATTERY_KWH_PRECISION),
-        "required_reserve_raw_percent": _round(raw_percent, BATTERY_SOC_PRECISION),
-        "configured_min_soc_percent": plan.reserve.configured_min_soc_percent,
-        "reserve_shortfall_kwh": shortfall(projection, plan.state)[
-            "reserve_shortfall_kwh"
-        ],
-        "reserve_reachable": projection.reachable,
-        "replenishment_dependency_kwh": (
-            None
-            if same is None or required is None
-            else _round(same - required, BATTERY_KWH_PRECISION)
-        ),
-        "lower_bound_reason": projection.lower_bound_reason,
-        "intervals_evaluated": projection.intervals_evaluated,
-        "basis": RESERVE_BASIS,
-        **_reserve_view_attributes(view),
-    }
-
-
 _SIGN_CONVENTION: str = (
     "positive is energy into the battery; this is the plan's own convention and "
     "is unrelated to the configured battery power sign, which describes the "
@@ -2720,19 +2634,6 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=_usable_energy_value,
         attributes_fn=_usable_energy_attributes,
-    ),
-    AlphaEmsSensorDescription(
-        key=SENSOR_DYNAMIC_RESERVE,
-        name="Dynamic Battery Reserve",
-        icon="mdi:battery-lock",
-        # A stored-energy level, exactly like Usable Battery Energy, and
-        # deliberately not ENERGY: a requirement is not consumption and has no
-        # business on the Energy dashboard.
-        device_class=SensorDeviceClass.ENERGY_STORAGE,
-        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
-        state_class=SensorStateClass.MEASUREMENT,
-        value_fn=_dynamic_reserve_value,
-        attributes_fn=_dynamic_reserve_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_ECONOMIC_ACTION,

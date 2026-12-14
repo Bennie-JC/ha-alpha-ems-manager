@@ -29,6 +29,7 @@ from custom_components.alpha_ems_manager.const import (
     STORAGE_MINOR_VERSION,
     STORAGE_VERSION,
 )
+from custom_components.alpha_ems_manager.migration import map_permit_options
 
 from .conftest import TEST_TIMEZONE, set_sensor
 from .fixtures.beta58_seed import (
@@ -109,7 +110,6 @@ BETA58_ENTITY_IDS = [
     "select.test_ems_control_mode",
     "sensor.test_ems_battery_return",
     "sensor.test_ems_control_state",
-    "sensor.test_ems_dynamic_battery_reserve",
     "sensor.test_ems_economic_action",
     "sensor.test_ems_economic_value",
     "sensor.test_ems_expected_house_load_today",
@@ -247,6 +247,7 @@ async def _assert_intact(
     assert set(entry.options) - set(expected) == set(MINOR2_NEW_OPTIONS) | {
         "migration_backup",
         "value_origin",
+        *map_permit_options({}),
     }
 
     # No beta.58 entity is gone or renamed (later entities may be added).

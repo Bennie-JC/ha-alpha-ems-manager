@@ -61,6 +61,7 @@ from .ems_runtime import (
     clear_deprecation_issues,
     clear_owner_issues,
     remove_retired_sensor_entries,
+    restore_learned_battery,
     sync_deprecation_issues,
 )
 from .ems_runtime.dashboard_sync import (
@@ -406,7 +407,7 @@ def _migrate_2_7_to_2_8(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
 #: Sensor keys removed from the registry by the 2.8 -> 2.9 step (plain strings:
 #: the constants of removed features are gone). Filled by the issues that retire
 #: a sensor.
-_RETIRED_SENSOR_KEYS_2_9: tuple[str, ...] = ()
+_RETIRED_SENSOR_KEYS_2_9: tuple[str, ...] = ("dynamic_battery_reserve",)
 #: Option keys dropped by the 2.8 -> 2.9 step and recorded in
 #: ``migration_backup["dropped"]`` (no notice; not the ``_RETIRED_OPTION_KEYS``
 #: mechanism of 2.6 -> 2.7).
@@ -499,6 +500,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     ems_store = EmsLearnedStore(hass, entry.entry_id)
     coordinator.ems_learned = await ems_store.async_load()
     coordinator.ems_store = ems_store
+    restore_learned_battery(coordinator)
     hass.data.setdefault(EMS_STORE_DATA_KEY, {})[entry.entry_id] = ems_store
 
     # The last written EV charger limit is restored (never written) so an off

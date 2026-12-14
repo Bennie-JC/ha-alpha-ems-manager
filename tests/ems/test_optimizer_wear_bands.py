@@ -23,6 +23,7 @@ ONE_BAND = (EfficiencyBand(5.0, 0.95, 0.95),)
 
 
 def _battery(wear=0.0, bands=ONE_BAND, **kw):
+    kw.setdefault("capacity_kwh", 10.0)
     return BatterySpec(bands=bands, wear_eur_per_dc_kwh=wear, **kw)
 
 
