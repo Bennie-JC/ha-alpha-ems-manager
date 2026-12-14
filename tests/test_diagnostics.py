@@ -81,6 +81,8 @@ async def test_diagnostics_report_every_documented_section(
         "steering",
         # Installation health checks: status, counts and failing check ids.
         "health",
+        # Where wear, minimum trade gain and grid margin came from (#1712).
+        "parameter_provenance",
     }
 
 
@@ -1029,3 +1031,43 @@ async def test_diagnostics_do_not_leak_registry_names(
     for name in names:
         assert name not in dumped
     assert "Quuxfrob" not in dumped
+
+
+async def test_parameter_provenance_reports_defaults_and_overrides(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The block carries value, unit and source, and matches what the planner reads."""
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "parameter_provenance"
+    ]
+    assert block["wear"]["value"] == 0.005
+    assert block["wear"]["unit"] == "EUR/kWh throughput"
+    assert block["minimum_trade_gain"]["value"] == 0.10
+    assert block["minimum_trade_gain"]["unit"] == "EUR/run"
+    assert block["grid_charge_margin"]["value"] == 0.0
+    assert block["grid_charge_margin"]["unit"] == "EUR/kWh grid"
+    assert {b["source"] for b in block.values()} == {"default_unconfirmed"}
+
+    # Stored values are overrides, and the planner's config reads the same numbers.
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "battery_throughput_cost_eur_per_kwh": 0.0,
+            "minimum_trade_gain_eur": 0.25,
+            "grid_charge_margin_eur_per_kwh": 0.02,
+        },
+    )
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "parameter_provenance"
+    ]
+    assert {b["source"] for b in block.values()} == {"override"}
+    config = SourceConfig.from_entry(setup_integration)
+    assert block["wear"]["value"] == config.battery_throughput_cost_eur_per_kwh == 0.0
+    assert block["minimum_trade_gain"]["value"] == config.minimum_trade_gain_eur
+    assert block["grid_charge_margin"]["value"] == (
+        config.grid_charge_margin_eur_per_kwh
+    )
+    assert config.minimum_trade_gain_eur == 0.25
