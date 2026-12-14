@@ -176,6 +176,7 @@ from .ems.tariffs.from_options import (
     priced_intervals,
     priced_intervals_checked,
 )
+from .ems.tariffs.model import TariffRules
 from .ems.tariffs.rules import DUTCH_RULES, netting_active_at
 from .ems.tariffs.year_totals import (
     StatPoint,
@@ -520,6 +521,12 @@ def airco_from_options(
 
 
 _STEP = timedelta(minutes=15)
+
+# Neutral placeholder (import = export = market). Never a supplier assumption:
+# used only for the display-only plan while tariffs are unconfirmed.
+_UNCONFIRMED_PLACEHOLDER_RULES = TariffRules(
+    energy_tax=0.0, purchase_margin=0.0, export_adjustment=0.0, vat=0.0
+)
 LOAD_SOURCE_LEARNED = "learned"
 LOAD_SOURCE_LEGACY = "legacy"
 LOAD_SOURCE_WEATHER = "weather"
@@ -1334,6 +1341,19 @@ def snapshot_from_refresh(
         at += _STEP
     if imports:
         imports, exports = _tariff_prices(cfg, view, first, by_start, imports, exports)
+    market: list[float] = []
+    if not imports:
+        # No all-in price (supplier unconfirmed): plan on market prices with the
+        # neutral placeholder rules; the tariff block keeps the plan display-only.
+        at = first
+        while (interval := by_start.get(at)) is not None:
+            price = getattr(interval, "market_price_eur_kwh", None)
+            if price is None:
+                break
+            # Display-only plan: a negative quarter would reward grid import,
+            # so the placeholder price is floored at zero.
+            market.append(max(price, 0.0))
+            at += _STEP
     supplier_steps = len(imports)
     netting_quarters, feed_in_prices = _netting_context(
         cfg, view, first, by_start, supplier_steps
@@ -1374,6 +1394,9 @@ def snapshot_from_refresh(
         export_prices=exports,
         supplier_configured=supplier_configured,
     )
+    if assessment.confirmed and by_step.confirmed:
+        # Never plan on placeholder rules once the tariffs are confirmed.
+        market = []
     learned = getattr(coordinator, "learned_battery", None)
     learned_confidence = getattr(learned, "confidence", None)
     return BridgeSnapshot(
@@ -1401,11 +1424,14 @@ def snapshot_from_refresh(
         battery_efficiency_override_percent=getattr(
             cfg, "battery_efficiency_override_percent", None
         ),
-        prices_start=first if imports else None,
+        prices_start=first if (imports or market) else None,
+        market_prices=tuple(market),
+        tariff=_UNCONFIRMED_PLACEHOLDER_RULES if market else None,
         load_forecast=load,
         pv_forecast=pv,
-        import_prices=tuple(imports),
-        export_prices=tuple(exports),
+        # None selects the bridge's market + tariff path (empty would be final).
+        import_prices=tuple(imports) if imports or not market else None,
+        export_prices=tuple(exports) if imports or not market else None,
         netting_quarters=netting_quarters,
         feed_in_prices=feed_in_prices,
         year_totals=resolve_year_totals(
