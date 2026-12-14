@@ -42,9 +42,9 @@ from custom_components.alpha_ems_manager.repairs import (
     async_create_fix_flow,
 )
 
-PLUG = "sensor.plug_kwh"
-WASHER = "sensor.washer_kwh"
-HEAT = "sensor.heat_kwh"
+PLUG = "sensor.synthetic_plug_energy"
+WASHER = "sensor.synthetic_washer_energy"
+HEAT = "sensor.synthetic_heat_energy"
 EXTERNAL = "alpha:external_kwh"
 
 
@@ -156,22 +156,58 @@ async def apply(hass: HomeAssistant, entry: MockConfigEntry, snap=None) -> None:
         await async_apply_device_functions(hass, entry)
 
 
-async def test_defaulted_base_with_uncertain_result_raises_one_issue(
+def stale_issue(hass: HomeAssistant, entry_id: str, stat_id: str) -> str:
+    """Create an issue as beta.65 did and return its id."""
+    stale = issue_id(entry_id, stat_id)
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        stale,
+        is_fixable=True,
+        data={"entry_id": entry_id, "stat_id": stat_id, "suggested_role": "base"},
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="device_function_unconfirmed",
+        translation_placeholders={"name": "Plug", "area": "Hall"},
+    )
+    return stale
+
+
+async def test_uncertain_unconfirmed_device_raises_no_issue(
     hass: HomeAssistant,
 ) -> None:
-    entry = entry_for(hass, options(**{PLUG: "base", WASHER: "base"}))
+    opts = options(**{PLUG: "base", WASHER: "base"})
+    entry = entry_for(hass, opts)
     await apply(hass, entry)
-    # Only the uncertain plug: the washer is likely, so it raises nothing.
-    assert issues(hass) == {issue_id(entry.entry_id, PLUG)}
-    assert set(entry.runtime_data.device_functions) == {PLUG, WASHER}
-    issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id(entry.entry_id, PLUG))
-    assert issue.is_fixable
-    placeholders = issue.translation_placeholders
-    assert placeholders == {"name": "Plug", "area": "Hall"}
-    assert PLUG not in str(placeholders)
-    # Running twice gives the same issues.
+    assert issues(hass) == set()
+    assert not [i for d, i in ir.async_get(hass).issues if d == DOMAIN]
+    results = entry.runtime_data.device_functions
+    assert set(results) == {PLUG, WASHER}
+    assert results[PLUG].confidence is Confidence.UNCERTAIN
+    # Roles and the confirmed marker are untouched; the device stays on base.
+    assert entry.options == opts
+    assert CONF_DEVICE_ROLES_CONFIRMED not in entry.options
+    assert entry.options[CONF_DEVICE_ROLES][PLUG] == "base"
+
+
+async def test_existing_issues_of_the_entry_are_deleted_on_setup(
+    hass: HomeAssistant,
+) -> None:
+    entry = entry_for(hass, options(**{PLUG: "base"}))
+    other = entry_for(hass, options(**{PLUG: "base"}))
+    stale_issue(hass, entry.entry_id, PLUG)
+    stale_issue(hass, entry.entry_id, "sensor.synthetic_gone_energy")
+    kept = stale_issue(hass, other.entry_id, PLUG)
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "supplier_profile",
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="supplier_profile",
+    )
     await apply(hass, entry)
-    assert issues(hass) == {issue_id(entry.entry_id, PLUG)}
+    assert issues(hass) == {kept}
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "supplier_profile")
 
 
 async def test_explicit_non_base_role_raises_no_issue(hass: HomeAssistant) -> None:
@@ -195,17 +231,9 @@ async def test_external_statistic_raises_no_issue(hass: HomeAssistant) -> None:
     assert entry.runtime_data.device_functions == {}
 
 
-async def test_vanished_device_loses_its_issue(hass: HomeAssistant) -> None:
-    entry = entry_for(hass, options(**{PLUG: "base"}))
-    await apply(hass, entry)
-    assert issues(hass) == {issue_id(entry.entry_id, PLUG)}
-    await apply(hass, entry, RegistrySnapshot())
-    assert issues(hass) == set()
-
-
 async def test_failure_never_raises_and_clears(hass: HomeAssistant) -> None:
     entry = entry_for(hass, options(**{PLUG: "base"}))
-    await apply(hass, entry)
+    stale_issue(hass, entry.entry_id, PLUG)
     with patch(
         "custom_components.alpha_ems_manager.ems.discovery.reader.async_read_snapshot",
         side_effect=RuntimeError("boom"),
@@ -219,18 +247,15 @@ async def test_fix_flow_writes_role_and_marker_and_round_trips(
     hass: HomeAssistant,
 ) -> None:
     entry = entry_for(hass, options(**{PLUG: "base", WASHER: "boiler"}))
-    await apply(hass, entry)
-    data = (
-        ir.async_get(hass).async_get_issue(DOMAIN, issue_id(entry.entry_id, PLUG)).data
-    )
-    flow = await async_create_fix_flow(hass, issue_id(entry.entry_id, PLUG), data)
+    stale = stale_issue(hass, entry.entry_id, PLUG)
+    data = ir.async_get(hass).async_get_issue(DOMAIN, stale).data
+    flow = await async_create_fix_flow(hass, stale, data)
     assert isinstance(flow, DeviceFunctionRepairFlow)
     flow.hass = hass
     form = await flow.async_step_init()
     assert form["type"] is FlowResultType.FORM
     selector = form["data_schema"].schema["role"]
     assert list(selector.config["options"]) == list(DEVICE_ROLES)
-    assert form["description_placeholders"]["name"] == "Plug"
     assert PLUG not in str(form["description_placeholders"])
     # An out-of-set value is refused and writes nothing.
     bad = await flow.async_step_init({"role": "washing_machine"})
