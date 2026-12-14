@@ -64,6 +64,14 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "grid_source_override",
         "pv_power_alt_entity",
         "pv_source_override",
+        # Technical economics and price-source settings.
+        "minimum_trade_gain_eur",
+        "grid_charge_margin_eur_per_kwh",
+        "battery_throughput_cost_eur_per_kwh",
+        "own_price_source_enabled",
+        "own_price_source_order",
+        "entsoe_token",
+        "price_retention_days",
     ],
     "emergency": [
         "emergency_reserve_enabled",
@@ -200,10 +208,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     ],
     # Trading and battery economics; the supplier and tariff fields are on `supplier`.
     "economics": [
-        "minimum_trade_gain_eur",
-        "grid_charge_margin_eur_per_kwh",
         "max_export_kw",
-        "battery_throughput_cost_eur_per_kwh",
         "allow_grid_charging",
         "allow_battery_export",
         "battery_investment_eur",
@@ -243,10 +248,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     "supplier": [
         "supplier_id",
         "contract_id",
-        "own_price_source_enabled",
-        "own_price_source_order",
-        "entsoe_token",
-        "price_retention_days",
     ],
     # Statutory values and fees; empty means automatic.
     "supplier_advanced": [
