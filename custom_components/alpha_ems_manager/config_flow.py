@@ -1267,7 +1267,9 @@ def _override_selector(unit: str) -> selector.NumberSelector:
     )
 
 
-def _supplier_terms_schema(profile: Profile, terms: UserTerms) -> vol.Schema:
+def _supplier_terms_schema(
+    profile: Profile, terms: UserTerms, language: str = "en"
+) -> vol.Schema:
     """Confirm/correct form: one number box per component, a condition list."""
     overrides = dict(terms.overrides_for(profile))
     fields: dict[Any, Any] = {
@@ -1286,6 +1288,7 @@ def _supplier_terms_schema(profile: Profile, terms: UserTerms) -> vol.Schema:
         ] = selector.SelectSelector(
             selector.SelectSelectorConfig(options=conditions, multiple=True)
         )
+    text = _COMPONENT_TEXT.get(language, _COMPONENT_TEXT["en"])
     unconfirmed = set(unconfirmed_kinds(profile))
     for comp in profile.components:
         if comp.kind in unconfirmed and comp.value is not None:
@@ -1299,7 +1302,7 @@ def _supplier_terms_schema(profile: Profile, terms: UserTerms) -> vol.Schema:
             _override_key(comp.kind),
             description={"suggested_value": overrides.get(comp.kind)},
         )
-        fields[key] = _override_selector(_component_unit(comp, _COMPONENT_TEXT["en"]))
+        fields[key] = _override_selector(_component_unit(comp, text))
     return vol.Schema(fields)
 
 
@@ -3599,7 +3602,9 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             return self.async_create_entry(title="", data=data)
         return self.async_show_form(
             step_id="supplier_terms",
-            data_schema=_supplier_terms_schema(profile, terms),
+            data_schema=_supplier_terms_schema(
+                profile, terms, self.hass.config.language
+            ),
             description_placeholders=_supplier_terms_placeholders(
                 profile, terms, self.hass.config.language
             ),
