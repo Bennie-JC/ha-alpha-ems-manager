@@ -8,13 +8,18 @@ on:
     branches: [main]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      programme_ref:
+        description: Programme branch to merge with the latest main (nightly preview); empty runs the checked-out ref as is.
+        type: string
+        default: ''
 
 permissions:
   contents: read
   actions: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref_type }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref_type }}-${{ github.ref }}-${{ inputs.programme_ref }}
   # Only superseded PR runs are cancelled; a running main or tag run never is.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -32,6 +37,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.programme_ref }}
+          fetch-depth: 0
+      - name: Merge the latest main into the programme branch
+        if: inputs.programme_ref != ''
+        uses: ./.github/actions/merge-main
 
       - uses: actions/setup-python@v6
         with:
@@ -76,6 +87,7 @@ jobs:
           SHA: ${{ github.sha }}
           REF_TYPE: ${{ github.ref_type }}
           EVENT_NAME: ${{ github.event_name }}
+          PROGRAMME_REF: ${{ inputs.programme_ref }}
         run: python scripts/ci_skip.py push
 
   test:
@@ -99,6 +111,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.programme_ref }}
           # `tests/test_metadata.py` walks `git log HEAD --tags` to prove no commit
           # credits an author it should not. Under the default depth-1 checkout that
           # log is empty, so the guard passed by having nothing to look at.
@@ -107,6 +120,9 @@ jobs:
       # refuses the repository (dubious ownership) without this.
       - name: Trust the checkout inside the container
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Merge the latest main into the programme branch
+        if: inputs.programme_ref != ''
+        uses: ./.github/actions/merge-main
 
       # setup-python is not used here: Python 3.13 comes from the container image.
       # The pip cache keeps the compiled lru-dict wheel between runs.
@@ -218,8 +234,14 @@ jobs:
       PIP_CACHE_DIR: /github/home/.cache/pip
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.programme_ref }}
+          fetch-depth: 0
       - name: Trust the checkout inside the container
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Merge the latest main into the programme branch
+        if: inputs.programme_ref != ''
+        uses: ./.github/actions/merge-main
       - uses: actions/cache@v4
         with:
           path: /github/home/.cache/pip
@@ -260,6 +282,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.programme_ref }}
+          fetch-depth: 0
+      - name: Merge the latest main into the programme branch
+        if: inputs.programme_ref != ''
+        uses: ./.github/actions/merge-main
 
       # Home Assistant's own manifest/structure validator. This is the check a
       # HACS default submission is measured against, so it runs on every push.
@@ -271,6 +299,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.programme_ref }}
+          fetch-depth: 0
+      - name: Merge the latest main into the programme branch
+        if: inputs.programme_ref != ''
+        uses: ./.github/actions/merge-main
 
       - uses: hacs/action@main
         with:
@@ -288,6 +322,12 @@ jobs:
       HA_IMAGE: ghcr.io/home-assistant/home-assistant:2026.11.0
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.programme_ref }}
+          fetch-depth: 0
+      - name: Merge the latest main into the programme branch
+        if: inputs.programme_ref != ''
+        uses: ./.github/actions/merge-main
       - name: Read the highspy pin from manifest.json
         run: >-
           echo "HIGHSPY_PIN=$(python3 -c "import json;print(next(r for r in json.load(open('custom_components/alpha_ems_manager/manifest.json'))['requirements'] if r.startswith('highspy==')))")" >> "$GITHUB_ENV"
@@ -321,6 +361,12 @@ jobs:
       HA_IMAGE: ghcr.io/home-assistant/home-assistant:2026.11.0
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.programme_ref }}
+          fetch-depth: 0
+      - name: Merge the latest main into the programme branch
+        if: inputs.programme_ref != ''
+        uses: ./.github/actions/merge-main
       - name: Read the highspy pin from manifest.json
         run: >-
           echo "HIGHSPY_PIN=$(python3 -c "import json;print(next(r for r in json.load(open('custom_components/alpha_ems_manager/manifest.json'))['requirements'] if r.startswith('highspy==')))")" >> "$GITHUB_ENV"
@@ -352,6 +398,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.programme_ref }}
+          fetch-depth: 0
+      - name: Merge the latest main into the programme branch
+        if: inputs.programme_ref != ''
+        uses: ./.github/actions/merge-main
       - name: Read the highspy pin from manifest.json
         run: >-
           echo "HIGHSPY_PIN=$(python3 -c "import json;print(next(r for r in json.load(open('custom_components/alpha_ems_manager/manifest.json'))['requirements'] if r.startswith('highspy==')))")" >> "$GITHUB_ENV"
@@ -378,7 +430,11 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ inputs.programme_ref }}
           fetch-depth: 0
+      - name: Merge the latest main into the programme branch
+        if: inputs.programme_ref != ''
+        uses: ./.github/actions/merge-main
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
@@ -400,8 +456,14 @@ jobs:
       PYTHONHASHSEED: "0"
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.programme_ref }}
+          fetch-depth: 0
       - name: Trust the checkout inside the container
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Merge the latest main into the programme branch
+        if: inputs.programme_ref != ''
+        uses: ./.github/actions/merge-main
       # Only the download/wheel cache is shared; the virtualenv itself is fresh.
       - uses: actions/cache@v4
         with:

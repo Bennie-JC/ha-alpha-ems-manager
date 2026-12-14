@@ -1,0 +1,19 @@
+name: Merge main into the checkout
+description: >-
+  Merge the latest origin/main into the checked-out programme branch (merge
+  preview). A conflict names the files, aborts the merge and fails the step.
+runs:
+  using: composite
+  steps:
+    - name: Merge origin/main
+      shell: bash
+      run: |
+        set -euo pipefail
+        git fetch origin main
+        if ! git -c user.name=ci -c user.email=ci@users.noreply.github.com \
+          merge --no-edit origin/main; then
+          files=$(git diff --name-only --diff-filter=U | paste -sd ' ' -)
+          echo "::error::programme branch conflicts with main: ${files}"
+          git merge --abort
+          exit 1
+        fi
