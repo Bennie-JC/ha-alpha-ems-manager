@@ -18,7 +18,7 @@ import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
-from custom_components.alpha_ems_manager.const import CONTROL_MODE_SHADOW
+from custom_components.alpha_ems_manager.const import CONTROL_MODE_TRIAL
 from custom_components.alpha_ems_manager.dashboard.generator import build_dashboard
 from custom_components.alpha_ems_manager.ems.discovery.classify import (
     run_classifiers,
@@ -94,12 +94,12 @@ async def run_proof(
 
     # 4. Shadow steering: decisions are computed, nothing is written.
     recorded.clear()
-    await _drive_charge_campaign(hass, entry, frank, surface, CONTROL_MODE_SHADOW)
+    await _drive_charge_campaign(hass, entry, frank, surface, CONTROL_MODE_TRIAL)
     coordinator = entry.runtime_data  # the campaign reloads the entry
     assert_no_writes(recorded)
     record(
         "shadow",
-        coordinator.control_mode == CONTROL_MODE_SHADOW,
+        coordinator.control_mode == CONTROL_MODE_TRIAL,
         writes=len(recorded),
     )
 

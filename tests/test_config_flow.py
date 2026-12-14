@@ -1801,3 +1801,53 @@ async def test_discovered_entry_shows_as_automatically_found_until_saved(
     assert setup_integration.options["value_origin"][CONF_FRANK_ENTRY_ID] == "user"
     result = await open_options(hass, setup_integration.entry_id, "grid")
     assert "set by you: " in result["description_placeholders"]["origins"]
+
+
+async def _control_mode_page(hass: HomeAssistant, entry_id: str) -> dict[str, Any]:
+    result = await hass.config_entries.options.async_init(entry_id)
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "control_mode"}
+    )
+
+
+async def test_control_mode_page_save_keeps_outage_automatic_control_off(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "outage_automatic_control": False},
+    )
+    await hass.async_block_till_done()
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    assert page["type"] is FlowResultType.FORM
+    result = await hass.config_entries.options.async_configure(
+        page["flow_id"],
+        {
+            "control_mode": "active",
+            "permit_battery": True,
+            "permit_ev": False,
+            "permit_boiler": False,
+            "permit_airco": True,
+            "permit_pv_curtail": False,
+            "airco_devices": ["dev1", "dev2"],
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    options = setup_integration.options
+    assert options["outage_automatic_control"] is False
+    assert options["control_mode"] == "active"
+    assert options["permit_battery"] is True
+    assert options["airco_devices"] == ["dev1", "dev2"]
+
+
+async def test_control_mode_page_defaults_are_all_off(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    page = await _control_mode_page(hass, setup_integration.entry_id)
+    defaults = {
+        str(k): k.default()
+        for k in page["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert defaults["control_mode"] == "off"
+    assert not any(v for k, v in defaults.items() if k.startswith("permit_"))

@@ -33,6 +33,7 @@ SOURCES = ["battery", "grid", "solar"]
 ALWAYS = [
     "supplier",
     "economics",
+    "control_mode",
     "preferences",
     "advanced_menu",
 ]
@@ -95,6 +96,7 @@ def test_registry_is_the_device_category_skeleton() -> None:
         "airco",
         "supplier",
         "emergency_power",
+        "control_mode",
         "preferences",
         "advanced",
     ]
@@ -276,8 +278,10 @@ async def test_saving_one_page_keeps_the_other_pages_values(
         },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+    # The saved page records its own value origins; every other value stays.
     for key, value in before.items():
-        assert setup_integration.options[key] == value
+        if key != "value_origin":
+            assert setup_integration.options[key] == value
 
 
 async def test_ev_entity_equal_to_house_load_is_rejected_on_the_ev_page(
