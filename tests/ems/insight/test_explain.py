@@ -119,3 +119,24 @@ def test_old_reason_names_render_as_the_canonical_key():
     assert canonical_reserve_reason("reserve_recovery") in REASON_KEYS
     assert canonical_reserve_reason("cheap_window") == "cheap_window"
     assert ECONOMIC_REASON_RESERVE_RECOVERY in REASON_KEYS
+
+
+@pytest.mark.parametrize("mode", ["normal", "elevated_risk", "outage_imminent"])
+def test_recovery_row_is_reserve_recovery_buy_with_its_mode(mode):
+    from custom_components.alpha_ems_manager.ems.insight.render import render_reason
+
+    e = explain_step(
+        plan(charge_ac_kwh=1.0),
+        import_price=0.3,
+        export_price=0.05,
+        recovery_mode=mode,
+    )
+    assert e.reason_key == "reserve_recovery_buy"
+    assert e.mode == mode
+    assert "charge_cheap_vs_future" not in e.reason_key
+    assert f"mode {mode}" in render_reason(e, {})
+
+
+def test_a_trade_row_keeps_charge_cheap_vs_future_without_a_mode():
+    e = explain_step(plan(charge_ac_kwh=1.0), import_price=0.3, export_price=0.05)
+    assert e.reason_key == "charge_cheap_vs_future" and e.mode is None
