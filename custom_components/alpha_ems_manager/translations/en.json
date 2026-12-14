@@ -980,6 +980,7 @@
           "steering_own": "Own steering",
           "no_solver": "No solver available",
           "runner_error": "Runner error",
+          "blocked_unconfirmed_tariffs": "Not trading: tariffs not confirmed",
           "unknown_fallback": "Unknown fallback"
         }
       },

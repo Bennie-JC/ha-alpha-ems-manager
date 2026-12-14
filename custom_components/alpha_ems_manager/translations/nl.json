@@ -980,6 +980,7 @@
           "steering_own": "Eigen sturing",
           "no_solver": "Geen solver beschikbaar",
           "runner_error": "Fout in runner",
+          "blocked_unconfirmed_tariffs": "Geen handel: tarieven niet bevestigd",
           "unknown_fallback": "Onbekende terugval"
         }
       },
