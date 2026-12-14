@@ -570,7 +570,10 @@ def _ng_start_advice_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
 def _ng_tariffs_updated(coordinator: AlphaEmsCoordinator) -> datetime | None:
     """When the last supplier period was auto-applied, or ``None`` before any."""
     record = last_applied(coordinator.hass, coordinator.entry.entry_id)
-    return None if record is None else datetime.fromisoformat(record["applied_at"])
+    try:
+        return datetime.fromisoformat(record["applied_at"]) if record else None
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def _ng_tariffs_updated_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:

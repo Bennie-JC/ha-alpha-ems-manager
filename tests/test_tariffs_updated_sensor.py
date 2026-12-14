@@ -92,6 +92,16 @@ def test_attributes_never_carry_an_amount() -> None:
     assert not any("eur" in key or "price" in key for key in attrs)
 
 
+def test_a_malformed_applied_at_reports_none() -> None:
+    for broken in ({"applied_at": "not a time"}, {"applied_at": None}, {}):
+        coordinator = _coordinator()
+        record = {k: v for k, v in RECORD.items() if k != "applied_at"}
+        set_last_applied(coordinator.hass, "e1", {**record, **broken})
+        sensor = _sensor(coordinator)
+        assert sensor.native_value is None
+        assert sensor.extra_state_attributes["supplier_id"] == "supplier-a"
+
+
 def test_other_entry_record_is_not_shown() -> None:
     coordinator = _coordinator()
     set_last_applied(coordinator.hass, "other", RECORD)
