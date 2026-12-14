@@ -490,7 +490,7 @@ def load_bundled(path: Path | None = None) -> Registry:
 class RegistryState:
     """Which registry is in use; ``reason`` is a short code, never file content."""
 
-    source: str  # "override" | "bundled" | "none"
+    source: str  # "override" | "cached" | "bundled" | "none"
     reason: str | None = None
 
 

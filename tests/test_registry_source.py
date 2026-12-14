@@ -22,6 +22,11 @@ from custom_components.alpha_ems_manager.ems.tariffs.update_check import (
 DATA_DIR = Path(rs.__file__).parent / "data"
 EXAMPLE = Path(__file__).parent / "ems" / "data" / "registry_example.json"
 NOW = datetime(2026, 12, 12, 8, 0, tzinfo=UTC)
+NOW_FN = lambda: NOW  # noqa: E731
+REPRIME = (
+    "custom_components.alpha_ems_manager.ems_runtime.registry_notice"
+    ".async_reprime_registry"
+)
 
 
 class _Resp:
@@ -89,6 +94,7 @@ def _invented_bundled():
 
 class _Cache:
     def __init__(self, state=None):
+        self.entry_id = "e1"
         self.state = state or {}
         self.saved: list[dict] = []
 
@@ -153,18 +159,88 @@ def test_option_on_schedules_a_daily_check():
     entry.async_create_background_task.call_args.args[1].close()
 
 
-async def test_valid_update_is_cached_and_surfaced_not_applied():
+async def test_valid_update_is_cached_and_applied_by_the_reprime():
     raw, index = _candidate()
     session, cache = _session(raw, index), _Cache()
-    with patch.object(rs.ir, "async_create_issue") as create:
+    with (
+        patch.object(rs.ir, "async_create_issue") as create,
+        patch(REPRIME, new=AsyncMock()) as reprime,
+    ):
         assert await rs.async_check_registry_update(
             _hass(), cache, session, lambda: NOW
         )
     assert session.calls == [const.REGISTRY_INDEX_URL, const.REGISTRY_DATA_URL]
     assert cache.state["candidate_version"] == 3
     assert cache.state["candidate"]["data_version"] == 3
+    assert cache.state["candidate_raw"] == raw.decode()
+    assert cache.state["candidate_sha256"] == hashlib.sha256(raw).hexdigest()
+    reprime.assert_awaited_once()
+    assert reprime.await_args.args[1] == cache.entry_id
     assert create.call_args.args[2] == rs.ISSUE_ID
     assert create.call_args.kwargs["is_fixable"] is False
+
+
+async def test_no_reprime_for_a_rejected_or_failed_update():
+    raw, index = _candidate(mutate=lambda d: d.update(schema_version=99))
+    with patch(REPRIME, new=AsyncMock()) as reprime:
+        await rs.async_check_registry_update(
+            _hass(), _Cache(), _session(raw, index), lambda: NOW
+        )
+        failing = _Session({const.REGISTRY_INDEX_URL: TimeoutError()})
+        await rs.async_check_registry_update(_hass(), _Cache(), failing, lambda: NOW)
+    reprime.assert_not_awaited()
+
+
+async def test_failed_download_keeps_the_last_good_cache():
+    raw, index = _candidate()
+    cache = _Cache()
+    with patch.object(rs.ir, "async_create_issue"), patch(REPRIME, new=AsyncMock()):
+        await rs.async_check_registry_update(
+            _hass(), cache, _session(raw, index), NOW_FN
+        )
+        good = {k: v for k, v in cache.state.items() if k != "last_attempt"}
+        later = lambda: datetime(2026, 12, 13, 8, 0, tzinfo=UTC)  # noqa: E731
+        failing = _Session({const.REGISTRY_INDEX_URL: TimeoutError()})
+        await rs.async_check_registry_update(_hass(), cache, failing, later)
+        bad_raw, bad_index = _candidate(mutate=lambda d: d.update(schema_version=99))
+        later2 = lambda: datetime(2026, 12, 14, 8, 0, tzinfo=UTC)  # noqa: E731
+        await rs.async_check_registry_update(
+            _hass(), cache, _session(bad_raw, bad_index), later2
+        )
+    for key, value in good.items():
+        if key != "fetched_at":
+            assert cache.state[key] == value
+    assert cache.state["candidate_raw"] == raw.decode()
+
+
+def test_load_cached_round_trips_and_names_the_reason():
+    raw, _ = _candidate(version=3)
+    digest = hashlib.sha256(raw).hexdigest()
+    record = {
+        "candidate_version": 3,
+        "candidate_raw": raw.decode(),
+        "candidate_sha256": digest,
+    }
+    bundled = rs.load_bundled()
+    today = NOW.date()
+    registry, state = rs.load_cached(record, bundled, today)
+    assert registry.data_version == 3 and state.source == "cached"
+    assert rs.load_cached({}, bundled, today) == rs.CACHE_ABSENT
+    assert (
+        rs.load_cached({**record, "candidate_sha256": "0" * 64}, bundled, today)
+        == rs.CACHE_HASH_MISMATCH
+    )
+    assert (
+        rs.load_cached({**record, "candidate_version": 4}, bundled, today)
+        == rs.CACHE_CORRUPT
+    )
+    stale, _ = _candidate(version=1)
+    old = {
+        "candidate_version": 1,
+        "candidate_raw": stale.decode(),
+        "candidate_sha256": hashlib.sha256(stale).hexdigest(),
+    }
+    assert rs.load_cached(old, bundled, today) == rs.CACHE_STALE
 
 
 async def test_invalid_update_is_ignored_and_bundled_stays():

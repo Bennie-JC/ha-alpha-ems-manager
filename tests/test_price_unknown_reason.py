@@ -67,7 +67,9 @@ def test_an_empty_store_says_no_price_data(key, monkeypatch):
         options_from_config,
     )
 
-    monkeypatch.setattr(module, "_runner_tariff_options", options_from_config)
+    monkeypatch.setattr(
+        module, "_runner_tariff_options", lambda cfg, *a, **k: options_from_config(cfg)
+    )
     config = SimpleNamespace(
         tariff_rules_from="2027-01-01",
         energy_tax_eur_kwh=0.1,

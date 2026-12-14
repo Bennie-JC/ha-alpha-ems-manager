@@ -440,7 +440,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
 
     from .ems_runtime.registry_notice import async_prime_registry
 
-    await async_prime_registry(hass)
+    await async_prime_registry(hass, entry.entry_id)
     sweep_fallback_issues(hass)
     # The detected profile feeds diagnostics; a discovery failure gives an empty one.
     from .setup_profile import async_discovery_snapshot_profile

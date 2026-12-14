@@ -651,34 +651,55 @@ def _day_values(forecast: Any) -> list[float | None] | None:
     return values or None
 
 
-def _tariff_options(cfg: Any) -> TariffOptions | None:
+def _tariff_options(
+    cfg: Any,
+    tz: tzinfo | None = None,
+    starts: Iterable[datetime] | None = None,
+) -> TariffOptions | None:
     """The tariff options of the config (automatic rules when no date is set).
 
-    With no ``supplier_id`` this is the plain option path. With a
-    supplier whose profile resolves, the profile's terms replace the default
-    margin and feed-in terms (compensation and per-kWh fee
-    kept apart); the energy tax stays the user's own option and is applied once
-    by the shared price builder.
+    With no ``supplier_id`` this is the plain option path. With a supplier the
+    profile is resolved per quarter of the window (``starts``, UTC quarter
+    starts; ``tz`` the local zone): ``profile_terms`` holds one row per distinct
+    resolved profile (its margin, feed-in compensation and fees replace the
+    default terms for the quarters it covers) and ``unresolved_profile_dates``
+    lists the local dates with no profile. Those dates are priced on the plain
+    path, never with another period's profile. Without ``starts`` the window is
+    the current instant. The energy tax stays the user's own option and is
+    applied once by the shared price builder.
     """
     base = options_from_config(cfg)
     if base is None or not getattr(cfg, "supplier_id", ""):
         return base
-    from .ems_runtime.registry_notice import (
-        profile_terms_excl_vat,
-        resolve_supplier,
-    )
+    from .ems_runtime.registry_notice import profile_terms_excl_vat, resolve_timeline
 
-    resolution = resolve_supplier(cfg)
-    if resolution is None or resolution.profile is None:
-        return base
-    terms = profile_terms_excl_vat(resolution.profile)
+    if tz is None:
+        tz = dt_util.DEFAULT_TIME_ZONE
+    window = list(starts) if starts is not None else []
+    if not window:
+        now = dt_util.now()
+        window = [now if now.tzinfo is not None else now.replace(tzinfo=tz)]
+    timeline = resolve_timeline(cfg, tz)
+    rows: dict[date, tuple[date, float, float, float, float, float]] = {}
+    unresolved: set[date] = set()
+    for start, resolution in zip(window, timeline.resolutions(window), strict=True):
+        profile = resolution.profile
+        if profile is None:
+            unresolved.add(timeline.local_date(start))
+        elif profile.valid_from not in rows:
+            terms = profile_terms_excl_vat(profile)
+            rows[profile.valid_from] = (
+                profile.valid_from,
+                terms.purchase_margin,
+                terms.feed_in_compensation,
+                terms.feed_in_fee_per_kwh,
+                terms.feed_in_fee_fixed_month_eur,
+                terms.feed_in_floor_fraction,
+            )
     return replace(
         base,
-        purchase_margin_eur_kwh=terms.purchase_margin,
-        export_adjustment_eur_kwh=terms.feed_in_compensation,
-        feed_in_fee_profile_eur_kwh=terms.feed_in_fee_per_kwh,
-        feed_in_fee_fixed_month_eur=terms.feed_in_fee_fixed_month_eur,
-        export_floor_fraction_profile=terms.feed_in_floor_fraction,
+        profile_terms=tuple(rows[k] for k in sorted(rows)),
+        unresolved_profile_dates=tuple(sorted(unresolved)),
     )
 
 
@@ -702,7 +723,8 @@ def _extend_prices(
     n = len(imports)
     if not imports or n >= horizon_steps or not view.price_history:
         return [], []
-    opts = _tariff_options(cfg)
+    ext_starts = [first + _STEP * i for i in range(n, horizon_steps)]
+    opts = _tariff_options(cfg, view.tz, ext_starts)
     if opts is None:
         return [], []
     gap = first + _STEP * n
@@ -751,10 +773,10 @@ def _tariff_prices(
     Opt-in: unset options return the finished prices untouched. An interval
     without a market price keeps its finished price.
     """
-    opts = _tariff_options(cfg)
+    starts = [first + _STEP * i for i in range(len(imports))]
+    opts = _tariff_options(cfg, view.tz, starts)
     if opts is None:
         return imports, exports
-    starts = [first + _STEP * i for i in range(len(imports))]
     market = [by_start[at].market_price_eur_kwh for at in starts]
     from .ems_runtime.registry_notice import effective_rules
 
@@ -2098,6 +2120,8 @@ class ShadowRunner:
     #: Tariff assessment of the last run (read from the snapshot, never
     #: recomputed); ``None`` until a run happened, which the selector refuses.
     tariff_assessment: TariffAssessment | None = None
+    #: Start SoC before the LP clamp of the last run (recovery bookkeeping only).
+    measured_soc_kwh: float | None = None
     #: Where the shadow count of non-steerable quarters is read from (the live
     #: selector); ``None`` leaves it out of the diagnostics.
     non_steerable_source: Any = None
@@ -2169,7 +2193,7 @@ class ShadowRunner:
             sync_registry_issue,
         )
 
-        await async_prime_registry(coordinator.hass)
+        await async_prime_registry(coordinator.hass, coordinator.entry.entry_id)
         sync_registry_issue(coordinator)
         sync_price_supplier_issue(coordinator)
         source = sources.get("load")
@@ -2199,6 +2223,7 @@ class ShadowRunner:
             _LOGGER.debug("tariff notice failed", exc_info=True)
         result = build_problem_inputs(snapshot)
         self.last_reason = result.reason
+        self.measured_soc_kwh = None
         if result.reason != OK or result.inputs is None:
             self.ev_reason = None
             self.ev_source = None
@@ -2210,6 +2235,9 @@ class ShadowRunner:
             coordinator, entry_options(coordinator), now, inputs
         )
         self._share_plan_limits(result.inputs.problem)
+        self.measured_soc_kwh = getattr(
+            result.inputs.problem, "recovery_soc0_kwh", None
+        )
         outcome = await coordinator.hass.async_add_executor_job(
             self.loop.step, now, inputs
         )
@@ -3198,11 +3226,19 @@ class FallbackNotices:
     ``update`` returns the reasons to raise and the reasons to delete. A reason is
     raised once however many cycles it lasts and all are deleted after the LP has
     steered for ``NOTICE_CLEAR_CYCLES`` consecutive cycles.
+
+    When the own-mode reason changes while another reason is raised, the old
+    notice is replaced by the new one so one state shows one notice. The change
+    is held for one cycle: a different reason must be seen on two consecutive
+    cycles before it replaces the raised one, so two reasons that alternate
+    every cycle keep the first notice and never clear and re-raise.
     """
 
     def __init__(self) -> None:
         self.raised: set[str] = set()
         self._lp_cycles = 0
+        #: A reason seen for the first cycle that differs from the raised one.
+        self._pending: str | None = None
 
     def update(
         self,
@@ -3214,16 +3250,24 @@ class FallbackNotices:
         delete: tuple[str, ...] = ()
         if own_mode and reason:
             self._lp_cycles = 0
-            if reason not in self.raised:
-                self.raised.add(reason)
-                create = (reason,)
-        elif lp_steering:
-            self._lp_cycles += 1
-            if self._lp_cycles >= NOTICE_CLEAR_CYCLES and self.raised:
+            if reason in self.raised:
+                self._pending = None
+            elif not self.raised or self._pending == reason:
                 delete = tuple(sorted(self.raised))
-                self.raised.clear()
+                self.raised = {reason}
+                self._pending = None
+                create = (reason,)
+            else:
+                self._pending = reason
         else:
-            self._lp_cycles = 0
+            self._pending = None
+            if lp_steering:
+                self._lp_cycles += 1
+                if self._lp_cycles >= NOTICE_CLEAR_CYCLES and self.raised:
+                    delete = tuple(sorted(self.raised))
+                    self.raised.clear()
+            else:
+                self._lp_cycles = 0
         return create, delete
 
 
@@ -3238,7 +3282,10 @@ def _commanded_kw(plan: Any, anchor: datetime, now: datetime) -> float | None:
 
 
 def _first_charge_start_soc(
-    plan: Any, rows: Iterable[RowSpec], anchor: datetime
+    plan: Any,
+    rows: Iterable[RowSpec],
+    anchor: datetime,
+    measured_soc_kwh: float | None = None,
 ) -> float | None:
     """Start SoC (kWh) of the first executable charge row, ``None`` if unknown.
 
@@ -3246,6 +3293,9 @@ def _first_charge_start_soc(
     ``i`` is the previous step's value. For the very first step the start is
     the end SoC less the AC energy charged: an underestimate (conversion losses),
     which can only enlarge the shortfall and so never blocks a needed buy.
+    ``measured_soc_kwh`` is the SoC before the LP clamped it into its window; for
+    the very first step it replaces the derived start when it is lower, so a pack
+    below the minimum keeps its real shortfall.
     """
     try:
         first = next(
@@ -3257,7 +3307,10 @@ def _first_charge_start_soc(
         step = plan.steps[index]
         if index > 0:
             return float(plan.steps[index - 1].soc_kwh)
-        return float(step.soc_kwh - step.charge_ac_kwh + step.discharge_ac_kwh)
+        derived = float(step.soc_kwh - step.charge_ac_kwh + step.discharge_ac_kwh)
+        if measured_soc_kwh is not None and math.isfinite(measured_soc_kwh):
+            return min(derived, float(measured_soc_kwh))
+        return derived
     except Exception:
         return None
 
@@ -3404,6 +3457,7 @@ class LiveSelector:
         allow_grid_charging: bool = True,
         guard: InputGuard | None = None,
         tariffs: TariffAssessment | None = None,
+        measured_soc_kwh: float | None = None,
     ) -> tuple[dict[str, Any], ...]:
         """Run ``_select`` and log one INFO line when the chosen source changed."""
         try:
@@ -3417,6 +3471,7 @@ class LiveSelector:
                 allow_grid_charging,
                 guard,
                 tariffs,
+                measured_soc_kwh,
             )
         finally:
             self._log_source_change()
@@ -3448,6 +3503,7 @@ class LiveSelector:
         allow_grid_charging: bool = True,
         guard: InputGuard | None = None,
         tariffs: TariffAssessment | None = None,
+        measured_soc_kwh: float | None = None,
     ) -> tuple[dict[str, Any], ...]:
         """Return the targets to publish; none, in own mode, on any doubt.
 
@@ -3513,7 +3569,7 @@ class LiveSelector:
                 rows,
                 now,
                 reserve_floor_kwh,
-                _first_charge_start_soc(outcome.plan, rows, anchor),
+                _first_charge_start_soc(outcome.plan, rows, anchor, measured_soc_kwh),
             )
             if charge_class is PurchaseClass.PRECAUTIONARY_BLOCKED:
                 self.precautionary_blocked_count += 1

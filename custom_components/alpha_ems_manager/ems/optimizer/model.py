@@ -617,6 +617,21 @@ def build_and_solve(
             [1.0] * len(gcols),
         )
 
+    measured = problem.recovery_soc0_kwh
+    if recovery and measured is not None and math.isfinite(measured):
+        # The pack is physically below the minimum SoC (``soc0_kwh`` was clamped
+        # up to it): the LP would see no need to charge. Require the gap to be
+        # charged from the first step on, within the recovery cap and the power
+        # the step can take. Never a SoC floor; no effect at or above the minimum.
+        gap = min(
+            max(0.0, soc_lo - float(measured)),
+            float(problem.recovery_grid_charge_kwh),
+        )
+        ccols0 = [int(c) for c in idx["charge_ac"][:, 0]]
+        gap = min(gap, float(sum(ub[c] for c in ccols0)))
+        if gap > 1e-9:
+            h.addRow(gap, inf, len(ccols0), ccols0, [1.0] * len(ccols0))
+
     if problem.terminal is not None:
         # v <= a_i + s_i * (soc_end - soc_lo) for every segment i
         for a, slope in zip(
