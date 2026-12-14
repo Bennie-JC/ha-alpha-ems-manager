@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from custom_components.alpha_ems_manager import ems_bridge as b
+from custom_components.alpha_ems_manager.ems.emergency_reserve.types import RiskLevel
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
 from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
 from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
@@ -839,3 +840,19 @@ def test_without_year_totals_or_feed_in_the_flat_haircut_remains():
             e < i - 0.01
             for i, e in zip(p.import_price[k:], p.export_price[k:], strict=True)
         )
+
+
+@pytest.mark.parametrize(
+    ("level", "mode"),
+    [
+        (RiskLevel.NORMAL, "normal"),
+        (RiskLevel.ELEVATED, "elevated_risk"),
+        (RiskLevel.ANNOUNCED, "outage_imminent"),
+        (None, None),
+    ],
+)
+def test_reserve_risk_level_sets_the_problem_recovery_mode(level, mode):
+    result = b.build_problem_inputs(
+        _snap(reserve_risk_level=level, reserve_source="test")
+    )
+    assert result.inputs.problem.recovery_mode == mode

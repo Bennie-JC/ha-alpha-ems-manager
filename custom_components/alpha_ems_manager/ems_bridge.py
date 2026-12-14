@@ -42,6 +42,7 @@ from .ems.assets.battery import BatterySpec, EfficiencyBand
 from .ems.assets.boiler_buffer import BoilerBufferLoad
 from .ems.assets.pv import InverterSpec
 from .ems.emergency_reserve.runtime import physical_floor_percent
+from .ems.emergency_reserve.types import RiskLevel
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import ACTION_CHARGE, RowSpec
 from .ems.forecast.battery_learn import (
@@ -61,6 +62,7 @@ from .ems.optimizer.terminal import (
     terminal_from_scenarios,
 )
 from .ems.planner.loop import PlannerInputs
+from .ems.reserve_model.recovery_mode import resolve_recovery_mode
 from .ems.tariffs.marginal_export import marginal_export_prices
 from .ems.tariffs.model import TariffRules, quarter_prices
 from .ems.tariffs.year_totals import YearTotals
@@ -173,6 +175,9 @@ class BridgeSnapshot:
     # Shadow-LP only: the PV-curtail option and the steering mode it depends on.
     # Off/legacy defaults keep every existing construction unchanged.
     pv_curtail_supported: bool = False
+    # Emergency-reserve risk level and its source; None: no recovery mode.
+    reserve_risk_level: RiskLevel | None = None
+    reserve_source: str | None = None
     steering: str = DEFAULT_STEERING
     # Terminal value of the stored energy from the trailing 24 h of the horizon.
     terminal_enabled: bool = True
@@ -740,6 +745,7 @@ def _make_problem(
         ):
             cap_fields["pv_only_charge"] = (True,) * steps
     block_all, block_steps = _arbitrage_block(snap, steps)
+    mode = resolve_recovery_mode(snap.reserve_risk_level, snap.reserve_source)
     return Problem(
         steps=steps,
         step_h=STEP_H,
@@ -751,6 +757,7 @@ def _make_problem(
         inverter=InverterSpec(max_ac_kw=ac, curtail_supported=_curtail_allowed(snap)),
         soc0_kwh=soc,
         recovery_soc0_kwh=snap.soc_kwh,
+        recovery_mode=None if mode is None else str(mode.mode),
         hurdle_eur_kwh=hurdle,
         allow_grid_charging=snap.allow_grid_charging,
         block_arbitrage=block_all,
