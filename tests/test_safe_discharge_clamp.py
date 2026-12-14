@@ -1015,8 +1015,9 @@ async def test_the_entity_count_and_the_economic_contract_are_untouched(
     # 30 -> 31 with the steering status sensor (#1119).
     # 31 -> 29 with the retired learning days and forecast error yesterday
     # sensors (#1502), 29 -> 28 with the retired dynamic battery reserve sensor.
-    # 28 -> 30 with the two realised savings sensors (#1811).
-    assert len(CONTRACT) == 30
+    # 28 -> 30 with the two realised savings sensors (#1811), 30 -> 32 with the
+    # net return after wear and total payback sensors (#1814).
+    assert len(CONTRACT) == 32
     assert "safety_limited" not in ECONOMIC_ATTRIBUTES
 
     economic = hass.states.get("sensor.alpha_ems_economic_action")

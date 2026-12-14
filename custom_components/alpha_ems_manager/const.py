@@ -2936,6 +2936,13 @@ SENSOR_ECONOMIC_VALUE: Final = "economic_value"
 #: No ``state_class``, for the reason the other signed and derived figures omit one.
 SENSOR_BATTERY_ROI: Final = "battery_roi"
 #: Realised savings (sealed days of the measured ledger, never an LP plan).
+#: Net return after wear and payback (years), per device and in total.
+SENSOR_NET_RETURN_AFTER_WEAR: Final = "net_return_after_wear"
+SENSOR_PAYBACK_TOTAL: Final = "payback_total"
+SENSOR_PAYBACK_BATTERY: Final = "payback_battery"
+SENSOR_PAYBACK_BOILER: Final = "payback_boiler"
+SENSOR_PAYBACK_PV: Final = "payback_pv"
+SENSOR_PAYBACK_HEAT_PUMP: Final = "payback_heat_pump"
 SENSOR_SAVINGS_VS_NO_BATTERY: Final = "savings_vs_no_battery"
 SENSOR_SAVINGS_VS_SELF_CONSUMPTION: Final = "savings_vs_self_consumption"
 

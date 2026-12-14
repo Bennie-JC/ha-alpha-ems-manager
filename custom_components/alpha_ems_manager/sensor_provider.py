@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
 from homeassistant.util import dt as dt_util
@@ -50,7 +51,14 @@ from .data_provider.reasons import (
 from .data_provider.types import Kind, Reading, reading
 from .ems.energy.load_flow import DEFAULT_TOLERANCE_KWH, assert_sums, separate
 from .ems.insight.accounting import NetReturn
-from .ems.insight.returns import savings_vs_baseline
+from .ems.insight.returns import (
+    DAYS_PER_YEAR,
+    DeviceReturn,
+    device_return,
+    net_return_after_wear,
+    savings_vs_baseline,
+    summarize,
+)
 
 #: Tolerance of the sum invariant, in kWh.
 SUM_TOLERANCE_KWH = 1e-6
@@ -269,6 +277,27 @@ SAVINGS_SELF_CONSUMPTION_KEY = "savings_vs_self_consumption"
 REALISED_SAVINGS_KEYS = frozenset(
     {SAVINGS_NO_BATTERY_KEY, SAVINGS_SELF_CONSUMPTION_KEY}
 )
+#: Net return after wear, and the payback sensors (per device and total).
+NET_RETURN_AFTER_WEAR_KEY = "net_return_after_wear"
+PAYBACK_TOTAL_KEY = "payback_total"
+#: Device -> payback sensor key. Only the battery has a measured return in
+#: the ledger; the other devices have an amount but no realised return yet.
+PAYBACK_DEVICE_KEYS: dict[str, str] = {
+    "battery": "payback_battery",
+    "boiler": "payback_boiler",
+    "pv": "payback_pv",
+    "heat_pump": "payback_heat_pump",
+}
+PAYBACK_KEYS = frozenset({PAYBACK_TOTAL_KEY, *PAYBACK_DEVICE_KEYS.values()})
+#: Devices whose realised return the measured ledger can attribute.
+MEASURED_RETURN_DEVICES = frozenset({"battery"})
+#: Config fields holding the invested amount per device.
+_INVESTMENT_FIELDS: dict[str, str] = {
+    "battery": "battery_investment_eur",
+    "boiler": "boiler_investment_eur",
+    "pv": "pv_investment_eur",
+    "heat_pump": "heat_pump_investment_eur",
+}
 
 #: Start-advice sensor key and the two expected-EV keys.
 START_ADVICE_KEY = "ng_start_advice_time"
@@ -396,6 +425,12 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
     if key in REALISED_SAVINGS_KEYS:
         reading = realised_savings(coordinator, key)
         return reason_payload(reading.reason) if reading.reason else None
+    if key == NET_RETURN_AFTER_WEAR_KEY:
+        reading = net_return_after_wear_reading(coordinator)
+        return reason_payload(reading.reason) if reading.reason else None
+    if key in PAYBACK_KEYS:
+        reading = payback_reading(coordinator, key)
+        return reason_payload(reading.reason) if reading.reason else None
     if key in EV_EXPECTED_KEYS:
         return reason_payload(REASON_PATTERN_UNRELIABLE)
     if key == START_ADVICE_KEY:
@@ -405,7 +440,7 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
     return reason_payload(price_unavailable_reason(coordinator) or REASON_NO_PRICE_DATA)
 
 
-def _sealed_days(coordinator: Any) -> tuple[Any, ...] | None:
+def measured_sealed_days(coordinator: Any) -> tuple[Any, ...] | None:
     """Sealed days of the measured net-return ledger; ``None`` without one.
 
     Never the LP plan: the accumulator is fed from the metered flows alone.
@@ -415,6 +450,254 @@ def _sealed_days(coordinator: Any) -> tuple[Any, ...] | None:
         return tuple(accumulator.sealed_days())
     except Exception:
         return None
+
+
+def _no_sealed_day_reason(coordinator: Any) -> str:
+    """Why no day is sealed: no SoC source, the first day still running, or no data."""
+    accumulator = coordinator.ems_shadow.net_return
+    if getattr(accumulator, "no_soc_source", False) is True:
+        return REASON_NO_SOC_SOURCE
+    try:
+        if accumulator.snapshot_fields().get("net_today") is not None:
+            return REASON_FIRST_DAY_IN_PROGRESS
+    except Exception:
+        pass
+    return REASON_NO_DAY_DATA
+
+
+def _summed_net(days: tuple[Any, ...]) -> NetReturn:
+    return NetReturn(
+        math.fsum(d.import_saving_eur for d in days),
+        math.fsum(d.export_gain_eur for d in days),
+        math.fsum(d.wear_eur for d in days),
+        math.fsum(d.soc_adjust_eur for d in days),
+        math.fsum(d.total_eur for d in days),
+    )
+
+
+def net_return_after_wear_reading(coordinator: Any) -> Reading:
+    """Import saving plus export gain plus wear (stored negative) over sealed days.
+
+    Wear is included even when zero; conversion losses are already inside the
+    realised grid flows. It never reads a plan.
+    """
+    days = measured_sealed_days(coordinator)
+    if days is None:
+        return reading(
+            "net_return_after_wear",
+            Kind.REALISED,
+            None,
+            "EUR",
+            reason=REASON_NO_LEDGER_YET,
+        )
+    if not days:
+        return reading(
+            "net_return_after_wear",
+            Kind.REALISED,
+            None,
+            "EUR",
+            reason=_no_sealed_day_reason(coordinator),
+        )
+    return net_return_after_wear(
+        _summed_net(days), period=f"{days[0].date}/{days[-1].date}"
+    )
+
+
+def _config_number(coordinator: Any, name: str) -> float | None:
+    value = getattr(getattr(coordinator, "config", None), name, None)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def device_investments(coordinator: Any) -> dict[str, float | None]:
+    """Invested amount per device; the battery's is net of subsidy and credit.
+
+    ``None`` means unknown, never zero.
+    """
+    amounts = {
+        device: _config_number(coordinator, name)
+        for device, name in _INVESTMENT_FIELDS.items()
+    }
+    gross = amounts["battery"]
+    if gross is not None:
+        subsidy = _config_number(coordinator, "battery_subsidy_eur") or 0.0
+        credit = _config_number(coordinator, "other_one_time_credit_eur") or 0.0
+        amounts["battery"] = gross - subsidy - credit
+    return amounts
+
+
+def _investment_date(coordinator: Any, device: str) -> date | None:
+    """Purchase date; only the battery has one configured."""
+    if device != "battery":
+        return None
+    raw = getattr(getattr(coordinator, "config", None), "battery_investment_date", None)
+    try:
+        return date.fromisoformat(raw) if isinstance(raw, str) else None
+    except ValueError:
+        return None
+
+
+def _device_returns(
+    coordinator: Any, today: date
+) -> tuple[dict[str, DeviceReturn], int, str | None]:
+    """DeviceReturn of every device with a known investment and a measured return."""
+    days = measured_sealed_days(coordinator)
+    if days is None:
+        return {}, 0, REASON_NO_LEDGER_YET
+    if not days:
+        return {}, 0, _no_sealed_day_reason(coordinator)
+    net = _summed_net(days)
+    period = f"{days[0].date}/{days[-1].date}"
+    investments = device_investments(coordinator)
+    result: dict[str, DeviceReturn] = {}
+    for device in MEASURED_RETURN_DEVICES:
+        if not _known_investment(investments.get(device)):
+            continue
+        result[device] = device_return(
+            device,
+            net,
+            period_days=float(len(days)),
+            investment_eur=investments[device],
+            invested_on=_investment_date(coordinator, device),
+            as_of=today,
+            device_class=device,
+            period=period,
+        )
+    return result, len(days), None
+
+
+def _known_investment(amount: float | None) -> bool:
+    return amount is not None and amount > 0
+
+
+def _years(days_reading: Reading) -> Reading:
+    """The same payback in years (a unit change, not a second calculation)."""
+    value = None if days_reading.value is None else days_reading.value / DAYS_PER_YEAR
+    return reading(
+        "payback_time",
+        Kind.REALISED,
+        value,
+        "y",
+        period=days_reading.period,
+        reason=days_reading.reason,
+        basis=days_reading.basis,
+    )
+
+
+def payback_reading(coordinator: Any, key: str, today: date | None = None) -> Reading:
+    """Expected payback in years, per device or in total (kind realised).
+
+    A number only with a known investment, a purchase date and a positive
+    running net-return rate over the sealed days; otherwise a catalogue reason,
+    never a guess. A device without a measured return in the ledger (boiler, PV,
+    heat pump) has an amount but nothing to recover it with: ``no_realised_benefit``.
+    The total counts only devices with a known amount and a measured return.
+    """
+    today = today or dt_util.now().date()
+    investments = device_investments(coordinator)
+    device = next((d for d, k in PAYBACK_DEVICE_KEYS.items() if k == key), None)
+    if device is not None and not _known_investment(investments.get(device)):
+        return _years_none(REASON_NO_INVESTMENT)
+    if device is not None and device not in MEASURED_RETURN_DEVICES:
+        return _years_none(REASON_NO_REALISED_BENEFIT)
+    counted = [d for d in MEASURED_RETURN_DEVICES if _known_investment(investments[d])]
+    if device is None and not counted:
+        return _years_none(REASON_NO_INVESTMENT)
+    returns, sealed, empty_reason = _device_returns(coordinator, today)
+    if empty_reason is not None:
+        return _years_none(empty_reason)
+    if device is not None:
+        return _years(returns[device].payback_days)
+    summary = summarize(
+        returns.values(),
+        {d: investments[d] for d in returns},
+        period_days=float(sealed),
+    )
+    return _years(summary.total.payback_days)
+
+
+def _years_none(reason: str) -> Reading:
+    return reading("payback_time", Kind.REALISED, None, "y", reason=reason)
+
+
+def payback_attributes(
+    coordinator: Any, key: str, today: date | None = None
+) -> dict[str, Any]:
+    """Residual value with its provenance, basis and (for the total) the devices."""
+    today = today or dt_util.now().date()
+    investments = device_investments(coordinator)
+    returns, sealed, _reason = _device_returns(coordinator, today)
+    device = next((d for d, k in PAYBACK_DEVICE_KEYS.items() if k == key), None)
+    if device is None:
+        included = sorted(returns)
+        return {
+            "devices_included": included,
+            "basis": "net_return_after_wear",
+            "devices_without_investment": sorted(
+                d for d, a in investments.items() if not _known_investment(a)
+            ),
+            "devices_without_measured_return": sorted(
+                d
+                for d, a in investments.items()
+                if _known_investment(a) and d not in MEASURED_RETURN_DEVICES
+            ),
+            "residual_value_eur": _total_residual(returns, investments, sealed),
+            **_provenance(returns.values()),
+            "sealed_days": sealed,
+        }
+    one = returns.get(device)
+    residual = one.residual_value if one is not None else None
+    payback = one.payback_days if one is not None else None
+    return {
+        "investment_eur": investments.get(device),
+        "residual_value_eur": None if residual is None else residual.value,
+        **_provenance([one] if one is not None else []),
+        "recovered": _recovered(payback),
+        "sealed_days": sealed,
+    }
+
+
+def _recovered(payback: Reading | None) -> bool | None:
+    basis = None if payback is None else payback.basis
+    return basis.get("recovered") if isinstance(basis, dict) else None
+
+
+def _total_residual(
+    returns: dict[str, DeviceReturn],
+    investments: dict[str, float | None],
+    sealed: int,
+) -> float | None:
+    if not returns or not sealed:
+        return None
+    summary = summarize(
+        returns.values(),
+        {d: investments[d] for d in returns},
+        period_days=float(sealed),
+    )
+    return summary.total.residual_value.value
+
+
+def _provenance(items: Any) -> dict[str, Any]:
+    """Flat attributes: the depreciation rule and where its life comes from.
+
+    ``provenance`` is the origin of the life (the documented default is an
+    unconfirmed assumption, a user-entered life is ``user``).
+    """
+    for item in items:
+        basis = item.residual_value.basis
+        if isinstance(basis, dict) and "origin" in basis:
+            origin = basis["origin"]
+            return {
+                "depreciation_rule": "straight_line",
+                "life_years": basis.get("life_years"),
+                "provenance": getattr(origin, "value", str(origin)),
+            }
+    return {
+        "depreciation_rule": "straight_line",
+        "life_years": None,
+        "provenance": None,
+    }
 
 
 def realised_savings(coordinator: Any, key: str) -> Reading:
@@ -427,7 +710,7 @@ def realised_savings(coordinator: Any, key: str) -> Reading:
     baseline count, on both sides. Both go through ``returns.savings_vs_baseline``.
     Without a value there is a catalogue reason, never a zero. Never raises.
     """
-    days = _sealed_days(coordinator)
+    days = measured_sealed_days(coordinator)
     quantity = (
         "savings_vs_self_consumption"
         if key == SAVINGS_SELF_CONSUMPTION_KEY
@@ -447,10 +730,8 @@ def realised_savings(coordinator: Any, key: str) -> Reading:
                 if key == SAVINGS_SELF_CONSUMPTION_KEY
                 else REASON_NO_DAY_DATA
             )
-        elif getattr(coordinator.ems_shadow.net_return, "no_soc_source", False) is True:
-            code = REASON_NO_SOC_SOURCE
         else:
-            code = REASON_NO_DAY_DATA
+            code = _no_sealed_day_reason(coordinator)
         return reading(quantity, Kind.REALISED, None, "EUR", reason=code)
     net = NetReturn(
         math.fsum(d.import_saving_eur for d in used),
@@ -471,7 +752,7 @@ def realised_savings(coordinator: Any, key: str) -> Reading:
 
 def realised_savings_attributes(coordinator: Any, key: str) -> dict[str, Any]:
     """Basis, sealed days and period of a realised savings figure."""
-    days = _sealed_days(coordinator) or ()
+    days = measured_sealed_days(coordinator) or ()
     if key == SAVINGS_SELF_CONSUMPTION_KEY:
         days = tuple(d for d in days if d.self_consumption_realized_eur is not None)
     result = realised_savings(coordinator, key)
