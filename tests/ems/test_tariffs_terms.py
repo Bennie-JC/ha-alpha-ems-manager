@@ -333,3 +333,18 @@ def test_bundled_frank_2027_unconfirmed_kinds_are_the_missing_terms():
 
     profile = profile_at(load_bundled(), "frank-energie", "dynamic", date(2027, 6, 1))
     assert unconfirmed_kinds(profile) == ("fixed_monthly", "purchase_markup")
+
+
+def test_decision_relevant_kinds_come_from_the_registry_kinds():
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+        DECISION_RELEVANT_KINDS,
+        NON_BLOCKING_KINDS,
+        is_decision_relevant,
+    )
+
+    assert {"purchase_markup", "feed_in_markup", "feed_in_fee_per_kwh"} == (
+        DECISION_RELEVANT_KINDS
+    )
+    assert not DECISION_RELEVANT_KINDS & NON_BLOCKING_KINDS
+    assert is_decision_relevant("never_heard_of_it")
+    assert not is_decision_relevant("fixed_monthly")
