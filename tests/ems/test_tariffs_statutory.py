@@ -7,6 +7,7 @@ import hashlib
 import json
 from datetime import date
 from pathlib import Path
+from urllib.parse import urlparse
 
 import pytest
 
@@ -146,7 +147,7 @@ def test_bundled_index_matches_file_and_version():
     data = Path(load_bundled.__globals__["BUNDLED_PATH"])
     index = json.loads((data.parent / "registry_index.json").read_text())
     assert index["sha256"] == hashlib.sha256(data.read_bytes()).hexdigest()
-    assert index["data_version"] == load_bundled().data_version == 10
+    assert index["data_version"] == load_bundled().data_version == 11
 
 
 def _update(block):
@@ -184,3 +185,13 @@ def test_update_accepts_in_range_block():
     result, _ = _update([copy.deepcopy(_year())])
     assert result.accepted
     assert result.registry.statutory_rules[0].energy_tax_eur_kwh == 0.05
+
+
+def test_bundled_2027_stays_announced_with_official_source():
+    entry = next(y for y in load_bundled().statutory_rules if y.year == 2027)
+    assert entry.status == "announced"
+    assert entry.energy_tax_eur_kwh == 0.088
+    assert entry.tax_reduction_eur_year == 519.58
+    assert urlparse(entry.source_url).hostname == "www.eerstekamer.nl"
+    assert "secondary" not in entry.note.lower()
+    assert "rijksoverheid.nl" in entry.note

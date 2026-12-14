@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "data_version": 10,
+  "data_version": 11,
   "generated_at": "2026-12-14T00:00:00+00:00",
   "statutory_rules": [
     {
@@ -19,7 +19,9 @@
       "energy_tax_eur_kwh": 0.088,
       "tax_reduction_eur_year": 519.58,
       "status": "announced",
-      "note": "Passed the Tweede Kamer on 2026-11-12; the Eerste Kamer has not decided. Per connection, excl. VAT; from secondary sources only. Re-check against the Belastingdienst table."
+      "source_url": "https://www.eerstekamer.nl/wetsvoorstel/37022_belastingplan_2027",
+      "source_date": "2026-12-14",
+      "note": "Belastingplan 2027 (bill 37.022): passed the Tweede Kamer on 2026-11-12; the Eerste Kamer vote is not yet in the Staatsblad, so this stays announced. Per connection, excl. VAT. The reduction of 519.58 is confirmed excl. VAT by https://www.rijksoverheid.nl/documenten/vraag-en-antwoord/energie-thuis/opbouw-energierekening. The energy tax of 0.088 was seen in the fiscal key table via a search result and not opened directly. Re-check against the Belastingdienst table."
     }
   ],
   "profiles": [
@@ -320,7 +322,7 @@
           "incl_vat": true,
           "condition": null,
           "confirmed": false,
-          "note": "Evidence review run 2026-12-13: stays unconfirmed. The page states no VAT basis, and the asterisk changes the figure per 2027-01-01. Candidate evidence, retrieved 2026-12-13: Source quote: 'betaal je over elke kilowattuur altijd de inkoopkosten (€0,018*)'; the asterisk lowers it per 2027-01-01 (see the 2027 profile). The page does not state VAT; incl_vat=true is the nearest schema value. Retrieved 2026-12-13.",
+          "note": "Evidence review run 2026-12-13: stays unconfirmed. The page states no VAT basis, and the asterisk changes the figure per 2027-01-01. Candidate evidence, retrieved 2026-12-13: Source https://www.anwb.nl/energie/wat-kost-1-kwh, quote: 'betaal je over elke kilowattuur altijd de inkoopkosten (€0,018*)'; the asterisk lowers it per 2027-01-01 (see the 2027 profile). The page does not state VAT; incl_vat=true is the nearest schema value. Retrieved 2026-12-13.",
           "status": "assumed"
         }
       ]
