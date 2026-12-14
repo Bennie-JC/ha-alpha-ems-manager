@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **53 sensors, one binary sensor, one select and one switch** — 56 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
+**In one sentence:** Alpha EMS creates **56 sensors, one binary sensor, one select and one switch** — 59 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
 
-<!-- entity-count: 56 -->
+<!-- entity-count: 59 -->
 
 ## Why this matters
 
@@ -407,6 +407,18 @@ LP plan and the learned models. No sensor or dashboard card recomputes it.
 `sensor.alpha_ems_expected_base_load` — kWh
 
 The load that is not one of the planned flexible devices.
+
+`sensor.alpha_ems_expected_base_load_today_without_ev` — kWh
+
+The expected base load of today without EV charging.
+
+`sensor.alpha_ems_expected_base_load_tomorrow_without_ev` — kWh
+
+The expected base load of tomorrow without EV charging.
+
+`sensor.alpha_ems_tariffs_updated` — timestamp (diagnostic)
+
+When the last supplier period was applied automatically; empty before any. Its attributes name the effective period and ids, never an amount.
 
 `sensor.alpha_ems_expected_pv` — kWh
 

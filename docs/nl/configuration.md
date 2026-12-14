@@ -331,7 +331,7 @@ apparatuur bevat; leverancier, voorkeuren en geavanceerd zijn altijd zichtbaar. 
 en weerinstellingen staan nu bij Verwarming, koeling en warm water; de sturingskeuze, de
 boilertemperaturen, de vertrektijd en de energie van de auto bij Voorkeuren (dezelfde velden als
 de stap in de installatiewizard); de tarief-, leveranciers- en prijsbronvelden bij Leverancier en
-prijzen. Elke instelling
+prijzen en Geavanceerd. Elke instelling
 staat op precies één pagina. De vroegere pagina *Bronnen* is verdeeld over Net en meter, Zon,
 Thuisaccu en Elektrische auto en lader; *Accuplanning* is onderdeel van Thuisaccu. Opgeslagen
 waarden en sleutels blijven ongewijzigd.
@@ -414,7 +414,7 @@ worden.
 **Eenheid:** kWh. **Bereik:** 0,0 – 50,0, stap 0,1. **Standaard:** `0.0`.
 
 ⚠️ **`0` betekent: geen limiet — niet: niet kopen.** Wil je niet van het net kopen, zet
-dan *Allow buying from the grid* uit op de Economie-pagina.
+dan *Allow buying from the grid* uit op de pagina Handel en accu-economie.
 
 **Wanneer aanpassen?** *Alleen aanpassen als* je bewust een plafond per sessie wilt.
 
@@ -504,21 +504,43 @@ bovengrens.
 
 ---
 
-## Economie (Economics)
+## Leverancier en prijzen, economie en geavanceerd
 
-Negen instellingen. **Vijf beïnvloeden het plan, vier alleen de rapportage.**
+De leveranciers- en prijsinstellingen staan op vijf optiestappen. Ze scheiden wat **jij
+bevestigt** (je contractgegevens) van wat **automatisch** gaat (wettelijke waarden) en van de
+technische instellingen, die nu onder **Geavanceerd** staan.
 
-| Instelling | Sleutel | Beïnvloedt |
+| Stap-id | Paginatitel | Velden |
 |---|---|---|
-| Minimum gain per trade | `minimum_trade_gain_eur` | **het plan** |
-| Extra margin per grid-charged kWh | `grid_charge_margin_eur_per_kwh` | **het plan** |
-| Battery wear cost per kWh | `battery_throughput_cost_eur_per_kwh` | **het plan** |
-| Allow buying from the grid | `allow_grid_charging` | **het plan** |
-| Allow selling from the battery | `allow_battery_export` | **het plan** |
-| Battery investment (gross) | `battery_investment_eur` | alleen rapportage |
-| Subsidy received | `battery_subsidy_eur` | alleen rapportage |
-| Other one-time credit | `other_one_time_credit_eur` | alleen rapportage |
-| Purchase date | `battery_investment_date` | alleen rapportage |
+| `supplier` | Leverancier en prijzen | `supplier_id`, `contract_id` |
+| `supplier_terms` | Bevestig je leveranciersvoorwaarden | `confirm_profile`, `confirmed_conditions`, `confirm_*` en `override_*` per component |
+| `supplier_advanced` | Wettelijke waarden - alleen overschrijven | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update` |
+| `economics` | Handel en accu-economie | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date` |
+| `advanced` | Geavanceerd: geleerde waarden | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, plus de bron- en overschrijfvelden van de besturing en sensoren |
+
+**Jij bevestigt** je contractgegevens op `supplier` en `supplier_terms`. **Automatisch** zijn de
+wettelijke waarden (energiebelasting, teruggave exportbelasting, ondergrens teruglevering,
+terugleverkosten, heffingskorting): ze staan alleen om te overschrijven op `supplier_advanced`,
+en een leeg veld betekent automatisch. De technische handelsinstellingen (slijtagekosten, extra
+marge, minimale winst) en de prijsbronnen (eigen prijsbron, ENTSO-E-token, prijshistorie) staan
+onder `advanced`.
+
+De pagina `economics` heeft zeven velden. **Drie beïnvloeden het plan** (`max_export_kw`,
+`allow_grid_charging`, `allow_battery_export`) en **vier alleen de rapportage**. `max_export_kw`
+is de exportlimiet van je aansluiting in kW.
+
+| Instelling | Sleutel | Pagina | Beïnvloedt |
+|---|---|---|---|
+| Site export limit (kW) | `max_export_kw` | `economics` | **het plan** |
+| Allow buying from the grid | `allow_grid_charging` | `economics` | **het plan** |
+| Allow selling from the battery | `allow_battery_export` | `economics` | **het plan** |
+| Minimum gain per trade | `minimum_trade_gain_eur` | `advanced` | **het plan** |
+| Extra margin per grid-charged kWh | `grid_charge_margin_eur_per_kwh` | `advanced` | **het plan** |
+| Battery wear cost per kWh | `battery_throughput_cost_eur_per_kwh` | `advanced` | **het plan** |
+| Battery investment (gross) | `battery_investment_eur` | `economics` | alleen rapportage |
+| Subsidy received | `battery_subsidy_eur` | `economics` | alleen rapportage |
+| Other one-time credit | `other_one_time_credit_eur` | `economics` | alleen rapportage |
+| Purchase date | `battery_investment_date` | `economics` | alleen rapportage |
 
 Dat onderscheid is belangrijk: je investeringsbedrag invullen verandert **niets** aan
 wanneer je batterij handelt. Het bepaalt alleen wat de sensor *Battery Return* laat zien.
