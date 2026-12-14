@@ -986,3 +986,12 @@ def test_en_and_nl_json_have_identical_key_sets() -> None:
     dutch = _leaf_keys(_translation_file("nl"))
     assert english - dutch == set(), "missing in nl"
     assert dutch - english == set(), "missing in en"
+
+
+def test_reserve_enforcement_repair_text_exists_in_both_languages() -> None:
+    """The repair notice of the reserve floor names the cause via {reason}."""
+    for lang in ("en", "nl"):
+        issue = _translation_file(lang)["issues"]["reserve_enforcement_failed"]
+        assert issue["title"].strip()
+        assert "{reason}" in issue["description"]
+        assert "fix_flow" not in issue

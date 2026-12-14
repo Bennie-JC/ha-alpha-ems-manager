@@ -210,7 +210,7 @@
           "battery_power_entity": "Momentaan accuvermogen in W of kW.",
           "battery_power_sign": "AlphaESS rapporteert tijdens laden een negatieve waarde.",
           "battery_capacity_kwh": "Bruikbare energie van de accu in kWh, uit het datablad. Leeg: accuplanning blijft onbeschikbaar.",
-          "battery_min_soc_percent": "Laagste laadtoestand die de planning gebruikt. Met noodreserve aan gelden de reserveregels.",
+          "battery_min_soc_percent": "Harde ondergrens bij reserve uit; bij aan is het veld verborgen en beslist de reserve. Apparaatbeveiliging geldt altijd.",
           "battery_max_charge_kw": "Maximaal laadvermogen in kW (AC-zijde), meestal het vermogen van de omvormer.",
           "battery_max_discharge_kw": "Het maximale ontlaadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer."
         }
@@ -1466,6 +1466,10 @@
     "ems_fallback": {
       "title": "EMS-terugval: eigen modus van AlphaESS",
       "description": "De EMS-planner kan niet sturen (reden: {reason}). Er worden geen nieuwe plannen toegelaten en het AlphaESS-apparaat keert terug naar zijn eigen modus zodra een lopende run is afgelopen. Deze melding verdwijnt nadat de planner weer 3 cycli heeft gestuurd."
+    },
+    "reserve_enforcement_failed": {
+      "title": "Reservedrempel van de batterij niet afgedwongen",
+      "description": "De reservedrempel kon niet op de omvormer worden ingesteld of van de omvormer worden teruggelezen ({reason}). Controleer de AlphaESS-integratie en de omvormerentiteiten in Home Assistant. Deze melding verdwijnt vanzelf na de volgende geslaagde afdwinging; een stap in de app van de fabrikant is niet nodig."
     },
     "battery_owner": {
       "title": "Batterijsturing is gepauzeerd",

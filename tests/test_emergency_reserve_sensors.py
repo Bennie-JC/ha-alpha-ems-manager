@@ -171,6 +171,10 @@ def test_attributes() -> None:
         "window_end": (NOW + timedelta(hours=6)).isoformat(),
         "enforcement_status": None,
         "enforcement_block_reason": None,
+        "dispatch_mode": None,
+        "floor_hold_percent": None,
+        "floor_hold_written_at": None,
+        "floor_hold_next_renewal": None,
     }
     warn = _sensor(SENSOR_EMERGENCY_WEATHER_WARNINGS, _decision())
     assert warn.extra_state_attributes["warnings"] == [
@@ -313,6 +317,26 @@ def test_enforcement_status_shows_failure_and_clears_on_success() -> None:
     ok = attrs(ReserveEnforcementStatus())
     assert ok["enforcement_status"] == "ok"
     assert ok["enforcement_block_reason"] is None
+
+
+def test_dispatch_mode_and_floor_hold_renewal_are_read_only_attributes() -> None:
+    from custom_components.alpha_ems_manager.const import FLOOR_HOLD_RENEW_MINUTES
+
+    sensor = _sensor(SENSOR_EMERGENCY_RESERVE_REASON, _decision())
+    coordinator = sensor.coordinator
+    coordinator.dispatch_register_mode = 2.0
+    coordinator._floor_hold = (15, NOW)
+    attrs = sensor.extra_state_attributes
+    assert attrs["dispatch_mode"] == "State of Charge Control (2)"
+    assert attrs["floor_hold_percent"] == 15
+    assert attrs["floor_hold_written_at"] == NOW.isoformat()
+    renewal = NOW + timedelta(minutes=FLOOR_HOLD_RENEW_MINUTES)
+    assert attrs["floor_hold_next_renewal"] == renewal.isoformat()
+    # An unlabelled register value shows its number; a missing one shows none.
+    coordinator.dispatch_register_mode = 9.0
+    assert sensor.extra_state_attributes["dispatch_mode"] == "9"
+    coordinator.dispatch_register_mode = None
+    assert sensor.extra_state_attributes["dispatch_mode"] is None
 
 
 @pytest.mark.parametrize("level", list(RiskLevel))

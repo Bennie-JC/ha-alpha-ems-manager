@@ -86,6 +86,7 @@ from .activity import (
     logbook_payload,
     next_activity,
 )
+from .alphaess_device import DISPATCH_MODE_LABELS, GATED_DISPATCH_MODE_LABELS
 from .const import (
     ACCOUNTING_BASIS_LP,
     BATTERY_KW_PRECISION,
@@ -122,6 +123,7 @@ from .const import (
     EXECUTION_STATE_ARMED,
     EXECUTION_STATE_PREPARED,
     EXECUTION_STATE_RUNNING,
+    FLOOR_HOLD_RENEW_MINUTES,
     LEDGER_BASIS_UNCLASSIFIED,
     LP_NO_LOAD_SHIFTING_REASON,
     MAX_UPCOMING_CAMPAIGNS_PUBLISHED,
@@ -2405,6 +2407,7 @@ _ECONOMIC_VALUE_FLAT = (
     "actionable_intervals",
     "tomorrow_prices_known",
     "lp_sealed_days",
+    "sealed_days",
     "sealed_through",
     "unavailable_reason",
 )
@@ -3623,6 +3626,33 @@ def _backup_hours_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]
     }
 
 
+def _dispatch_mode_label(raw: Any) -> str | None:
+    """Return the package label of a dispatch mode register value, or ``None``."""
+    if not isinstance(raw, (int, float)) or isinstance(raw, bool):
+        return None
+    mode = int(raw)
+    return {**GATED_DISPATCH_MODE_LABELS, **DISPATCH_MODE_LABELS}.get(mode, str(mode))
+
+
+def _floor_hold_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Read-only dispatch mode and floor-hold renewal (from the dispatch state)."""
+    hold = getattr(coordinator, "_floor_hold", None)
+    written = None if hold is None else hold[1]
+    renewal = (
+        None
+        if written is None
+        else written + timedelta(minutes=FLOOR_HOLD_RENEW_MINUTES)
+    )
+    return {
+        "dispatch_mode": _dispatch_mode_label(
+            getattr(coordinator, "dispatch_register_mode", None)
+        ),
+        "floor_hold_percent": None if hold is None else hold[0],
+        "floor_hold_written_at": _iso(written),
+        "floor_hold_next_renewal": _iso(renewal),
+    }
+
+
 def _reserve_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     decision = _reserve(coordinator)
     if decision is None:
@@ -3636,6 +3666,7 @@ def _reserve_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
         "window_end": _iso(risk.window_end),
         "enforcement_status": getattr(enforcement, "state", None),
         "enforcement_block_reason": getattr(enforcement, "block_reason", None),
+        **_floor_hold_attributes(coordinator),
     }
 
 
