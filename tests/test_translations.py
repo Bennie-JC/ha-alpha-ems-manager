@@ -746,6 +746,26 @@ def test_supplier_terms_override_unit_matches_the_component_and_label(
         assert unit.replace("month", month) in labels[key], (lang, key)
 
 
+@pytest.mark.parametrize(
+    ("language", "word"),
+    [("nl", "maand"), ("en", "month"), ("xx", "month")],
+)
+def test_supplier_terms_override_unit_follows_the_language(
+    language: str, word: str
+) -> None:
+    profile = _synthetic_terms_profile()
+    schema = _supplier_terms_schema(profile, UserTerms(), language).schema
+    units = {
+        str(m): v.config["unit_of_measurement"]
+        for m, v in schema.items()
+        if str(m).startswith("override_")
+    }
+    assert units["override_fixed_monthly"] == f"EUR/{word}"
+    assert units["override_feed_in_fee_fixed_month"] == f"EUR/{word}"
+    if language == "nl":
+        assert not any("month" in unit for unit in units.values())
+
+
 def test_supplier_terms_en_and_nl_have_the_same_keys() -> None:
     en, nl = _supplier_terms_texts("en"), _supplier_terms_texts("nl")
     assert set(en) == set(nl)
