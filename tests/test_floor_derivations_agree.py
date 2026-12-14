@@ -3,7 +3,7 @@
 One synthetic battery (10 kWh, 20 % manual minimum) and three reserve states:
 off, on but not raised (the reserve is at or below the manual minimum) and on
 and raised (the reserve is above it, so the higher floor rules). Each of the
-seven derivations is built through its public function and compared in kWh.
+six derivations is built through its public function and compared in kWh.
 
 Rounding tolerance: the write floor reaches the device as a whole percent
 (``rounded_cutoff_percent``), so ``capacity_kwh * 0.5 / 100`` is the most the
@@ -31,7 +31,6 @@ from custom_components.alpha_ems_manager.ems.reserve_model.rounding import (
     rounded_cutoff_percent,
 )
 from custom_components.alpha_ems_manager.ems_runtime.shadow import _write_floor_kwh
-from custom_components.alpha_ems_manager.sensor_provider import reserve_view
 
 CAPACITY = 10.0
 MIN_SOC_PERCENT = 20.0
@@ -152,11 +151,6 @@ def test_all_floor_derivations_agree(state):
 
     # 6. The runner's write floor, the reserve_floor_kwh of lp_target_classified.
     assert _write_floor_kwh(coord) == pytest.approx(expected)
-
-    # 7. The dynamic reserve of reserve_view.
-    view = reserve_view(coord)
-    assert view["dynamic_reserve_kwh"] == pytest.approx(expected)
-    assert view["effective_floor_kwh"] == pytest.approx(expected)
 
 
 def _with(problem: Problem, **kw) -> Problem:

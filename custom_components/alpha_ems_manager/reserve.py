@@ -803,6 +803,60 @@ def build_reserve_reachable(
     )
 
 
+def build_reserve_same_interval_only(
+    *,
+    limits: BatteryLimits,
+    floor_energy_kwh: float,
+    demands: Sequence[IntervalDemand],
+) -> ReserveProjection:
+    """Return the superseded definition, as a diagnostic counterfactual.
+
+    Production still reduces simultaneous demand -- the netting is untouched --
+    but forecast surplus credits nothing across intervals. This is the
+    requirement *if forecast surplus cannot replenish the battery*, and it is
+    published so the cost of the relaxation that replaced it is measured rather
+    than argued.
+
+    **Phase 7 never substitutes this for the authoritative figure**, for any
+    reason, including a live absorption flag. A later policy phase may use it as
+    evidence when deciding how conservatively to act.
+    """
+    return _build(
+        limits=limits,
+        floor_energy_kwh=floor_energy_kwh,
+        demands=demands,
+        credit_surplus=False,
+    )
+
+
+def build_reserve_pv_blind(
+    *,
+    limits: BatteryLimits,
+    floor_energy_kwh: float,
+    demands: Sequence[IntervalDemand],
+) -> ReserveProjection:
+    """Return the requirement with no production at all: the upper bracket.
+
+    Not a forecast of darkness -- a counterfactual that answers "how much of this
+    reserve do I owe to the sun", in one subtraction.
+    """
+    blind = tuple(
+        IntervalDemand(
+            index=demand.index,
+            baseline_kwh=demand.baseline_kwh,
+            filled=demand.filled,
+            pv_kwh=None,
+        )
+        for demand in demands
+    )
+    return _build(
+        limits=limits,
+        floor_energy_kwh=floor_energy_kwh,
+        demands=blind,
+        credit_surplus=False,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class UncertaintyMargin:
     """How much room above the floor the forecast's own error justifies.

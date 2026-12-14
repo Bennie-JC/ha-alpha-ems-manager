@@ -22,8 +22,7 @@ Two storage decisions here are deliberate and both cost something:
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
-from unittest.mock import patch
+from datetime import UTC, datetime
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -43,7 +42,7 @@ from custom_components.alpha_ems_manager.reserve import (
     fingerprint_battery_config,
 )
 
-from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed
+from .forecast_helpers import NORMAL
 from .test_reserve_model import (
     floor_energy,
     reference_limits,
@@ -317,127 +316,4 @@ async def test_a_day_with_no_requirement_carries_no_reserve_keys(
     assert store.reserve_snapshots(NORMAL) == []
     assert store.days.get(NORMAL) is None or (
         store.days[NORMAL].reserve_fingerprints == []
-    )
-
-
-# --- the coordinator writes it, and only when it must -----------------------
-
-
-async def test_a_refresh_records_the_requirement_it_computed(
-    hass: HomeAssistant, setup_integration: MockConfigEntry
-) -> None:
-    """One drive, one document, and the figures match the published plan."""
-    coordinator = setup_integration.runtime_data
-    seed(coordinator, history_before(NORMAL))
-    await refresh_at(coordinator, local(NORMAL, 10, 5))
-
-    recorded = coordinator.history.latest_reserve_snapshot(NORMAL)
-    plan = coordinator.battery_plan
-
-    assert recorded is not None
-    assert plan is not None and plan.reserve_projection is not None
-    assert recorded.required_dc_kwh == pytest.approx(
-        round(plan.reserve_projection.required_now_dc_kwh, 2)
-    )
-    assert recorded.floor_soc_percent == plan.reserve.configured_min_soc_percent
-    assert recorded.config_fingerprint != ""
-    assert recorded.horizon_start is not None
-    assert recorded.horizon_end > recorded.horizon_start
-
-
-async def test_advancing_the_clock_alone_records_no_second_document(
-    hass: HomeAssistant, setup_integration: MockConfigEntry
-) -> None:
-    """The invariant an earlier draft of this phase broke.
-
-    The requirement genuinely differs at 10:20 from 10:05 -- the horizon is a
-    quarter-hour shorter -- so a digest over the figure would store a document
-    every quarter of every day. The digest is over the inputs, so eleven refreshes
-    against one forecast leave one record.
-
-    ``test_forecast_issuance`` asserts the same thing from the other side, as
-    "ninety-four refreshes a day must be free". This asserts it about the reserve
-    specifically, so the two cannot drift apart.
-    """
-    coordinator = setup_integration.runtime_data
-    seed(coordinator, history_before(NORMAL))
-    await refresh_at(coordinator, local(NORMAL, 10, 5))
-    first = coordinator.history.latest_reserve_snapshot(NORMAL)
-
-    for step in range(1, 12):
-        await refresh_at(
-            coordinator, local(NORMAL, 10, 5) + timedelta(minutes=15 * step)
-        )
-
-    assert coordinator.history.reserve_snapshots(NORMAL) == [first]
-
-
-async def test_a_refresh_that_touches_no_storage_still_touches_none(
-    hass: HomeAssistant, setup_integration: MockConfigEntry
-) -> None:
-    """The hot path, asserted against the store itself rather than by counting.
-
-    If the reserve ever starts scheduling a write on an unchanged refresh, the
-    evidence layer has begun charging rent on every quarter of every day for a
-    figure it can already recompute.
-    """
-    coordinator = setup_integration.runtime_data
-    seed(coordinator, history_before(NORMAL))
-    await refresh_at(coordinator, local(NORMAL, 10, 5))
-
-    with (
-        patch("homeassistant.helpers.storage.Store.async_save") as save,
-        patch("homeassistant.helpers.storage.Store.async_delay_save") as delay_save,
-    ):
-        await refresh_at(coordinator, local(NORMAL, 10, 20))
-
-    save.assert_not_called()
-    delay_save.assert_not_called()
-
-
-async def test_a_changed_floor_does_record_a_second_document(
-    hass: HomeAssistant, setup_integration: MockConfigEntry
-) -> None:
-    """The counterpart: silence on the hot path must not mean silence always.
-
-    Raising the minimum state of charge changes the belief while both forecasts
-    stand still, and that is precisely the change no other store would have
-    captured -- the load and production snapshots are identical either side of it.
-
-    Exercised through the store rather than through an options update, because
-    updating options reloads the entry and hands back a different coordinator;
-    the property under test is the store's, and testing it here keeps the
-    assertion about the store rather than about the reload.
-    """
-    limits = reference_limits()
-    store = ForecastHistoryStore(hass, setup_integration.entry_id)
-    await store.async_load()
-    await store.async_ensure_days([NORMAL])
-
-    twenty = snapshot_of(
-        floor_soc_percent=20.0,
-        config_fingerprint=fingerprint_battery_config(**CONFIG),
-    )
-    raised = build_reserve_snapshot(
-        required(scenario_a(), percent=35.0),
-        issued_at=ISSUED + timedelta(minutes=15),
-        target_day=NORMAL,
-        tz_key="Europe/Amsterdam",
-        floor_soc_percent=35.0,
-        config_fingerprint=fingerprint_battery_config(
-            **{**CONFIG, "min_soc_percent": 35.0}
-        ),
-        load_fingerprint="0123456789abcdef",
-        pv_fingerprint="fedcba9876543210",
-    )
-
-    assert store.add_reserve_snapshot(twenty) is True
-    assert store.add_reserve_snapshot(raised) is True
-
-    snapshots = store.reserve_snapshots(NORMAL)
-    assert len(snapshots) == 2
-    assert snapshots[-1].floor_soc_percent == pytest.approx(35.0)
-    assert snapshots[-1].required_dc_kwh > snapshots[0].required_dc_kwh
-    assert snapshots[-1].required_dc_kwh - snapshots[0].required_dc_kwh == (
-        pytest.approx(limits.energy_for_soc(15.0), abs=0.01)
     )

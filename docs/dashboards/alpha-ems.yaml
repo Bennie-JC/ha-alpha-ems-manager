@@ -355,13 +355,6 @@ views:
   - type: grid
     cards:
     - type: entities
-      title: Emergency reserve
-      entities:
-      - sensor.alpha_ems_emergency_reserve_energy
-      - sensor.alpha_ems_emergency_reserve
-  - type: grid
-    cards:
-    - type: entities
       title: Outage management
       entities:
       - sensor.alpha_ems_outage_state

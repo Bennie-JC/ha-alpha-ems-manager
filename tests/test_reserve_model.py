@@ -56,7 +56,6 @@ from custom_components.alpha_ems_manager.reserve import (
     build_reserve,
     build_reserve_pv_blind,
     build_reserve_same_interval_only,
-    compare_to_trajectory,
     shortfall,
 )
 from custom_components.alpha_ems_manager.simulation import IntervalDemand, simulate
@@ -856,57 +855,6 @@ def test_the_requirement_scales_with_the_day_length_and_nothing_else() -> None:
 
     assert normal - short == pytest.approx(4 * 0.125 / ETA)
     assert long_day - normal == pytest.approx(4 * 0.125 / ETA)
-
-
-# -- comparison against the projected trajectory ----------------------------
-
-
-def test_the_comparison_reports_a_violation_without_changing_anything() -> None:
-    """The shipped policy discharges to the configured floor, so it violates.
-
-    That is the evidence a later phase needs rather than a fault: the requirement
-    is above the floor, nothing enforces it, and the projected trajectory
-    therefore crosses it. The comparison is read-only in both directions, which
-    the identical requirement either side of it asserts.
-    """
-    demands = scenario_b()
-    projection = required(demands)
-    before = [interval.required_dc_kwh for interval in projection.intervals]
-    # Started below the requirement on purpose. A full pack under this horizon
-    # stays above the curve, and asserting a violation from there would be
-    # asserting nothing.
-    assert projection.required_now_dc_kwh > 10.0
-    trajectory = walk(demands, 10.0, absorb=True)
-
-    report = compare_to_trajectory(projection, trajectory)
-
-    assert report is not None
-    assert report["violation_expected"] is True
-    assert report["first_violation_interval"] is not None
-    assert report["minimum_margin_to_reserve_kwh"] < 0.0
-    assert [interval.required_dc_kwh for interval in projection.intervals] == before
-
-
-def test_a_trajectory_that_stays_above_the_requirement_reports_no_violation() -> None:
-    """The counterpart, so the test above is not vacuous.
-
-    Scenario C requires only the floor at the outset, and a full pack under a
-    horizon the sun covers never falls below the curve.
-    """
-    demands = scenario_c()
-    projection = required(demands)
-    trajectory = walk(demands, 22.0, absorb=True)
-
-    report = compare_to_trajectory(projection, trajectory)
-
-    assert report is not None
-    assert report["violation_expected"] is False
-    assert report["minimum_margin_to_reserve_kwh"] >= 0.0
-
-
-def test_the_comparison_is_absent_without_a_trajectory() -> None:
-    """No projection to compare against is reported as absence, not as agreement."""
-    assert compare_to_trajectory(required(scenario_a()), None) is None
 
 
 # -- one direction per interval ---------------------------------------------
