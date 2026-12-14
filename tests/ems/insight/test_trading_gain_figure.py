@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from types import SimpleNamespace
 
@@ -12,6 +13,10 @@ from custom_components.alpha_ems_manager.ems.insight.decision_text import (
     TRADING_GAIN_TEXT_NL,
 )
 from custom_components.alpha_ems_manager.ems.insight.report import insight_report
+from custom_components.alpha_ems_manager.ems.insight.self_consumption_compare import (
+    lp_result,
+    simulate_self_consumption,
+)
 from custom_components.alpha_ems_manager.ems.insight.trading_gain import (
     TRADING_GAIN_EPSILON_EUR,
     trading_gain_vs_self_consumption_eur,
@@ -126,3 +131,45 @@ def test_runner_stores_and_clears_the_figure():
         coordinator, inputs, _outcome(SimpleNamespace(raw=sol), fallback=True)
     )
     assert "trading_gain" not in coordinator.insight_reports
+
+
+def _loads_problem(loads, pv=0.0):
+    from tests.ems.test_optimizer_loads import _problem as loads_problem
+
+    p = loads_problem(loads)
+    return dataclasses.replace(
+        p,
+        import_price=[0.3] * p.steps,
+        export_price=[0.1] * p.steps,
+        pv_kwh=[pv] * p.steps,
+        soc0_kwh=0.0,
+    )
+
+
+@pytest.mark.parametrize(
+    "loads",
+    [
+        [("boiler", 0.0, 2.0, 1.0)],
+        [("airco", 0.0, 1.5, 1.2), ("ev", 0.0, 3.0, 2.0)],
+    ],
+)
+@pytest.mark.parametrize("pv", [0.0, 0.1])
+def test_flexible_loads_do_not_bias_the_gain_with_flat_prices(loads, pv):
+    from tests.ems.test_optimizer_loads import PowerLoad
+
+    problem = _loads_problem([PowerLoad(*a) for a in loads], pv)
+    sol = build_and_solve(problem)
+    assert sol.load_kw  # the loads really are in the LP
+    gain = trading_gain_vs_self_consumption_eur(problem, sol)
+    assert gain == pytest.approx(0.0, abs=1e-6)
+
+
+def test_without_flexible_loads_in_reference_the_gain_would_be_biased():
+    from tests.ems.test_optimizer_loads import PowerLoad
+
+    problem = _loads_problem([PowerLoad("boiler", 1.0, 2.0)])
+    sol = build_and_solve(problem)
+    biased = lp_result(problem, sol, 0.0).net_eur - (
+        simulate_self_consumption(problem, 0.0).net_eur
+    )
+    assert abs(biased) > 0.1

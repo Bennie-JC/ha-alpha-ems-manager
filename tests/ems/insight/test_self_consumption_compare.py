@@ -163,3 +163,21 @@ def test_pessimism_rejects_bad_factors():
         Pessimism(efficiency_factor=1.1)
     with pytest.raises(ValueError, match="must be"):
         Pessimism(wear_factor=0.5)
+
+
+def test_flex_load_default_is_zero_and_length_is_checked():
+    problem = _problem(("flat",))
+    zeros = [0.0] * problem.steps
+    base = simulate_self_consumption(problem, 0.0)
+    same = simulate_self_consumption(problem, 0.0, zeros)
+    assert same.net_eur == base.net_eur
+    with pytest.raises(ValueError, match="flex_load_kwh"):
+        simulate_self_consumption(problem, 0.0, [0.0])
+
+
+def test_flex_load_is_added_to_the_step_load():
+    problem = _problem(("flat",), pv_scale=0.0, soc0=0.0)
+    flex = [0.3] * problem.steps
+    base = simulate_self_consumption(problem, 0.0)
+    more = simulate_self_consumption(problem, 0.0, flex)
+    assert more.import_cost_eur > base.import_cost_eur
