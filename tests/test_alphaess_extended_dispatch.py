@@ -462,7 +462,7 @@ def test_the_floor_hold_is_renewed_before_it_expires_and_never_lapses(
             assert DISPATCH_DURATION in step_ids
             assert DISPATCH_CUTOFF_SOC in step_ids
             assert DISPATCH_ENABLE not in step_ids  # volatile re-arm only
-            assert DISPATCH_POWER not in step_ids
+            assert step_ids[:2] == [DISPATCH_MODE_SELECT, DISPATCH_POWER]
             duration = 20.0 if duration == 25.0 else 25.0
             expires = t + timedelta(minutes=duration)
             if minute <= 15:

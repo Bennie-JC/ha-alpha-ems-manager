@@ -21,6 +21,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_MODE_SELECT,
     DISPATCH_MODE_SOC_CONTROL,
     DISPATCH_POWER,
+    dispatch_mode_step,
     plan_dispatch_arm,
     plan_dispatch_cutoff,
     plan_dispatch_power,
@@ -67,10 +68,11 @@ async def _arm(hass: HomeAssistant, fake) -> None:
     )
 
 
-async def _sustain(hass: HomeAssistant, fake, *, power_moved: bool = False) -> None:
-    """The sustain as the coordinator composes it: power only when it moved, then
-    the cutoff, then the alternating dead-man."""
-    steps = plan_dispatch_power(POWER_KW) if power_moved else ()
+async def _sustain(hass: HomeAssistant, fake) -> None:
+    """The sustain as the coordinator composes it: mode, power, the cutoff, then
+    the alternating dead-man (P-1033: all volatile registers every renewal)."""
+    steps = (dispatch_mode_step(DISPATCH_MODE_SOC_CONTROL),)
+    steps += plan_dispatch_power(POWER_KW)
     steps += plan_dispatch_cutoff(CUTOFF)
     steps += plan_dispatch_rearm(deadman_minutes(fake.registers[DISPATCH_DURATION]))
     await _apply(hass, steps)
@@ -153,9 +155,6 @@ async def test_case2_floor_hold_renewal_rewrites_a_reset_duration_and_cutoff(
     _assert_only_dispatch_writes(fake)
 
 
-_P1033 = "P-1033"
-
-
 @pytest.mark.parametrize(
     ("entity_id", "reset_value", "expected"),
     [
@@ -164,18 +163,12 @@ _P1033 = "P-1033"
             0.0,
             POWER_KW,
             id="power",
-            marks=pytest.mark.xfail(
-                strict=True, reason=f"{_P1033}: sustain writes power only on a move"
-            ),
         ),
         pytest.param(
             DISPATCH_MODE_SELECT,
             DISPATCH_MODE_LABELS[6],
             MODE_LABEL,
             id="mode",
-            marks=pytest.mark.xfail(
-                strict=True, reason=f"{_P1033}: sustain never writes the mode"
-            ),
         ),
     ],
 )
