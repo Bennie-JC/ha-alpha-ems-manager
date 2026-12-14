@@ -1,6 +1,10 @@
-"""Post-hoc audit of EMS decisions on a private snapshot export (steps 1-3).
+"""Post-hoc audit of EMS decisions on a private snapshot export (steps 1-5).
 
     python -m twin.audit_private_run --data /data --out /out [--terms /terms.json]
+
+With ``--terms`` it also writes the PRIVATE daily report ``report.json`` and
+``report.md`` (``audit_report``; per-quarter values, so ``check_output`` is not
+used on it, only the ``refuse_out`` destination guard).
 
 Runs on PRIVATE data. ``--data`` (or ``TWIN_PRIVATE_DATA``) is a read-only
 snapshot directory (schema: ``audit_loader``). ``--out`` is checked with
@@ -20,6 +24,7 @@ import os
 import sys
 from pathlib import Path
 
+from .audit_classify import classify_quarters
 from .audit_flows import balance_summary, reconstruct_flows
 from .audit_hindsight import SUMMARY_KEYS as HINDSIGHT_KEYS
 from .audit_hindsight import hindsight_audit, hindsight_summary
@@ -28,8 +33,8 @@ from .audit_prices import (
     check_price_parity,
     load_terms,
     price_summary,
-    rebuild_prices,
 )
+from .audit_report import build_report, write_report
 from .ems_private_run import _is_hex64, refuse_out
 from .private_run import check_output
 
@@ -89,8 +94,14 @@ def check_schema(result: dict) -> None:
         raise ValueError("input_sha256 values must be 64-hex digests")
 
 
-def build_result(data: Path, terms_path: Path | None = None) -> dict:
-    """Run the audit steps; the price step needs ``terms_path`` (else keys are None)."""
+def build_result(
+    data: Path, terms_path: Path | None = None, report: dict | None = None
+) -> dict:
+    """Run the audit steps; the price step needs ``terms_path`` (else keys are None).
+
+    When ``report`` is a dict it is filled with the PRIVATE daily report (see
+    ``audit_report``); it never becomes part of the returned summary.
+    """
     frame, meta = load_snapshot_dir(data)
     flows = reconstruct_flows(frame)
     meta["flows"] = balance_summary(flows)
@@ -99,9 +110,13 @@ def build_result(data: Path, terms_path: Path | None = None) -> dict:
         meta["hindsight"] = dict.fromkeys(HINDSIGHT_KEYS)
     else:
         terms = load_terms(terms_path)
-        meta["prices"] = price_summary(check_price_parity(frame, terms))
-        _, days = hindsight_audit(frame, flows, rebuild_prices(frame, terms))
+        parity = check_price_parity(frame, terms)
+        meta["prices"] = price_summary(parity)
+        quarters, days = hindsight_audit(frame, flows, parity)
         meta["hindsight"] = hindsight_summary(days)
+        if report is not None:
+            classified = classify_quarters(frame, flows, parity, quarters)
+            report.update(build_report(quarters, days, classified))
     meta["input_sha256"] = {Path(n).stem: h for n, h in meta["input_sha256"].items()}
     return {"schema_version": SCHEMA_VERSION, **meta}
 
@@ -142,9 +157,17 @@ def main(argv=None) -> int:
     reason = refuse_out(Path(args.out), Path(args.data))
     if reason:
         raise SystemExit(reason)
-    result = build_result(Path(args.data), Path(args.terms) if args.terms else None)
+    report: dict = {}
+    result = build_result(
+        Path(args.data), Path(args.terms) if args.terms else None, report
+    )
     write_result(result, Path(args.out))
-    print(f"wrote {OUT_NAME}", file=sys.stderr)
+    written = [OUT_NAME]
+    if report:
+        written += [
+            p.name for p in write_report(report, Path(args.out), Path(args.data))
+        ]
+    print("wrote " + ", ".join(written), file=sys.stderr)
     return 0
 
 

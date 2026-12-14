@@ -518,3 +518,26 @@ read-only snapshot folder (`states.json`, `history.json`, `statistics.json` and 
 roles to entities; see the module docstring) and writes `outage_summary.json`: monthly aggregates of mode hours,
 the sha256 of each input, thin groups hidden. `--out` must lie outside any git work tree and the data folder;
 `--data` defaults to `TWIN_PRIVATE_DATA`. The synthetic fixture is `tests/fixtures/outage_snapshot/`.
+
+## Audit of EMS decisions on a private snapshot (`twin.audit_private_run`)
+
+```
+python -m twin.audit_private_run --data /data --out /out --terms /terms.json
+```
+
+`--data` is a read-only snapshot directory (schema in `twin/audit_loader.py`), `--terms` the supplier terms JSON
+(see `terms.example.json`), both outside the repo. `--out` is refused before anything is read or written when it is
+inside a git work tree or inside `--data`. Without `--terms` only `audit_load_summary.json` (counts and aggregates,
+checked by `check_output`) is written.
+
+With `--terms` the tool also writes a daily report, `report.json` and `report.md`: per day the actual cost, the
+hindsight optimum and the self-consumption baseline with the result against each, the costly quarters (regret above
+`COSTLY_REGRET_EUR`) each in one class, the totals per class and the forecast uncertainty per track (PV, load, price,
+EV). The class rules are ordered and documented in `twin/audit_classify.py`; the thresholds are named constants. Optional
+diagnostics columns carry the forecasts (`pv_forecast_kwh`, `load_forecast_kwh`, `ev_forecast_kwh`, `ev_kwh`,
+`price_forecast_eur_kwh`); a missing forecast never produces an error class. Prices: the annual netting cap in 2026,
+per quarter from 1 January 2027, as in the price step.
+
+The report holds per-quarter values by design, so it is private data: `check_output` is not used on it. Its only
+protection is the destination guard (`refuse_out`) in `write_report`, which is tested to write nothing on refusal.
+Never copy the report into the repo.

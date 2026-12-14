@@ -221,7 +221,7 @@ def _snapshot(tmp_path):
 def test_loader_carries_used_prices_and_private_run_reports_counts(tmp_path):
     d = _snapshot(tmp_path)
     frame, _ = al.load_snapshot_dir(d)
-    assert list(frame.columns[-2:]) == list(al.OPTIONAL_DIAGNOSTICS_COLUMNS)
+    assert list(frame.columns[-2:]) == ["import_eur_kwh_used", "export_eur_kwh_used"]
     terms = tmp_path / "terms.json"
     terms.write_text(json.dumps(TERMS))
     res = apr.build_result(d, terms)

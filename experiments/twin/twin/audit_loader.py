@@ -10,7 +10,9 @@ columns and keys are ignored; the required ones below are strict.
     ``time``, ``battery_soc_pct``, ``price_eur_kwh``
 ``diagnostics.json`` ``{"records": [{"time", "decision", "target_w"}, ...]}``
                      optional per record: ``import_eur_kwh_used``,
-                     ``export_eur_kwh_used`` (the prices the EMS used)
+                     ``export_eur_kwh_used`` (the prices the EMS used) and the
+                     forecast tracks ``pv_forecast_kwh``, ``load_forecast_kwh``,
+                     ``ev_forecast_kwh``, ``ev_kwh``, ``price_forecast_eur_kwh``
 ``states.json``      ``{"states": {<key>: <value>, ...}}``; only the number of
                      keys is reported (values are never copied anywhere).
 
@@ -47,7 +49,17 @@ HISTORY_COLUMNS = ("battery_soc_pct", "price_eur_kwh")
 DIAGNOSTICS_COLUMNS = ("decision", "target_w")
 FRAME_COLUMNS = STATISTICS_COLUMNS + HISTORY_COLUMNS + DIAGNOSTICS_COLUMNS
 # Prices the EMS used; carried into the frame only when the diagnostics hold them.
-OPTIONAL_DIAGNOSTICS_COLUMNS = ("import_eur_kwh_used", "export_eur_kwh_used")
+OPTIONAL_DIAGNOSTICS_COLUMNS = (
+    "import_eur_kwh_used",
+    "export_eur_kwh_used",
+    # forecast tracks of the decision, read by ``audit_classify`` (kWh per quarter,
+    # price in EUR/kWh); ``ev_kwh`` is the measured EV energy of the quarter
+    "pv_forecast_kwh",
+    "load_forecast_kwh",
+    "ev_forecast_kwh",
+    "ev_kwh",
+    "price_forecast_eur_kwh",
+)
 
 
 def _quarters(values, name: str) -> pd.DatetimeIndex:
