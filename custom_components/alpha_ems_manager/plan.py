@@ -578,8 +578,8 @@ def plan_as_dict(plan: BatteryPlan, tz: Any = None) -> dict[str, Any]:
         "available": plan.available,
         "unavailable_reason": plan.unavailable_reason,
         "controls_nothing": (
-            "Phase 3 is observation only: this plan is never executed, and the "
-            "integration issues no command to the battery"
+            "this plan is informational; execution is decided by the LP path and "
+            "reserve_guard (which can hold), see the ems_shadow diagnostics section"
         ),
         "inputs": {
             "soc_percent": plan.inputs.soc_percent,
