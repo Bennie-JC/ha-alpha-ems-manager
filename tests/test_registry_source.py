@@ -388,10 +388,12 @@ def _applied_catalogue(new_markup: float):
 async def _accepted_update(hass, new_markup: float, cache_state=None):
     from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-    from custom_components.alpha_ems_manager.ems.tariffs import auto_confirm as ac
     from custom_components.alpha_ems_manager.ems.tariffs.terms import (
         ProfileConfirmation,
         UserTerms,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime import (
+        tariff_auto_confirm as ac,
     )
     from custom_components.alpha_ems_manager.ems_runtime.tariff_applied import (
         last_applied,

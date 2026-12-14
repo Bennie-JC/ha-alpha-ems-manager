@@ -17,11 +17,11 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from ...const import CONF_CONTRACT_ID, CONF_SUPPLIER_ID, CONF_USER_TERMS
-from .registry import Profile, Registry, profile_at
-from .registry_source import RegistryCache
-from .terms import ProfileConfirmation, UserTerms, _confirmed_fallback
-from .update_class import classify_update
+from ..const import CONF_CONTRACT_ID, CONF_SUPPLIER_ID, CONF_USER_TERMS
+from ..ems.tariffs.registry import Profile, Registry, profile_at
+from ..ems.tariffs.registry_source import RegistryCache
+from ..ems.tariffs.terms import ProfileConfirmation, UserTerms, _confirmed_fallback
+from ..ems.tariffs.update_class import classify_update
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -72,7 +72,7 @@ async def async_auto_confirm(
 
     True when a confirmation was added. Fills the sensor mirror from the store.
     """
-    from ...ems_runtime.tariff_applied import set_last_applied
+    from .tariff_applied import set_last_applied
 
     cache = RegistryCache(hass, entry.entry_id)
     stored = (await cache.async_load()).get("last_applied")

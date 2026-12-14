@@ -17,7 +17,6 @@ from custom_components.alpha_ems_manager.const import (
     CONF_USER_TERMS,
     DOMAIN,
 )
-from custom_components.alpha_ems_manager.ems.tariffs import auto_confirm as ac
 from custom_components.alpha_ems_manager.ems.tariffs.registry import (
     Component,
     Profile,
@@ -31,6 +30,9 @@ from custom_components.alpha_ems_manager.ems.tariffs.terms import (
     ProfileConfirmation,
     UserTerms,
     resolve,
+)
+from custom_components.alpha_ems_manager.ems_runtime import (
+    tariff_auto_confirm as ac,
 )
 from custom_components.alpha_ems_manager.ems_runtime.tariff_applied import (
     last_applied,
