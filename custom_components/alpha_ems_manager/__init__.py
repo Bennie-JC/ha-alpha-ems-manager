@@ -400,7 +400,7 @@ def _migrate_2_7_to_2_8(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
 #: Sensor keys removed from the registry by the 2.8 -> 2.9 step (plain strings:
 #: the constants of removed features are gone). Filled by the issues that retire
 #: a sensor.
-_RETIRED_SENSOR_KEYS_2_9: tuple[str, ...] = ()
+_RETIRED_SENSOR_KEYS_2_9: tuple[str, ...] = ("dynamic_battery_reserve",)
 #: Option keys dropped by the 2.8 -> 2.9 step and recorded in
 #: ``migration_backup["dropped"]`` (no notice; not the ``_RETIRED_OPTION_KEYS``
 #: mechanism of 2.6 -> 2.7).

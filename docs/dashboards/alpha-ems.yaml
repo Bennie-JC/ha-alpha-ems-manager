@@ -357,7 +357,8 @@ views:
     - type: entities
       title: Emergency reserve
       entities:
-      - sensor.alpha_ems_dynamic_battery_reserve
+      - sensor.alpha_ems_emergency_reserve_energy
+      - sensor.alpha_ems_emergency_reserve
   - type: grid
     cards:
     - type: entities

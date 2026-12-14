@@ -531,7 +531,13 @@ def build_dashboard(
     safety = []
     if profile.has_battery:
         safety.append(
-            _entities(keys(const.SENSOR_DYNAMIC_RESERVE), t("card_emergency_reserve"))
+            _entities(
+                keys(
+                    const.SENSOR_EMERGENCY_RESERVE_KWH,
+                    const.SENSOR_EMERGENCY_RESERVE_PERCENT,
+                ),
+                t("card_emergency_reserve"),
+            )
         )
     if profile.has_outage_management:
         safety.append(_entities(keys(*_OUTAGE_KEYS), t("card_outage_management")))
