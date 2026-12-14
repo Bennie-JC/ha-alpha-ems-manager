@@ -19,6 +19,9 @@ from custom_components.alpha_ems_manager.const import (
 )
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.economic_snapshot import EconomicInterval
+from custom_components.alpha_ems_manager.ems.execution.decision import (
+    QuarterDecision,
+)
 from custom_components.alpha_ems_manager.ems_plan_view import (
     LpPlanView,
     build_plan_view,
@@ -76,13 +79,45 @@ def lp_charge_target(start: datetime, end: datetime, kwh: float = 3.0) -> dict:
     }
 
 
+def decisions_from_view(view):
+    """One frozen decision per LP step, as the runner attaches them."""
+    if view is None:
+        return ()
+    out = []
+    for i, step in enumerate(view.plan.steps):
+        net = float(getattr(step, "charge_ac_kwh", 0.0)) - float(
+            getattr(step, "discharge_ac_kwh", 0.0)
+        )
+        action = "charge" if net > 0 else "discharge" if net < 0 else "hold"
+        out.append(
+            QuarterDecision(
+                view.anchor + timedelta(hours=view.step_h * i),
+                action,
+                abs(net) / view.step_h,
+                None,
+                None,
+                0.0,
+                None,
+            )
+        )
+    return tuple(out)
+
+
 def fake_coordinator(
     *, source: str, view: LpPlanView | None, targets=(), reason="lp_ok"
 ):
     """A coordinator fake with the real names; the DP outcome is unavailable."""
     coord = MagicMock(spec=AlphaEmsCoordinator)
-    coord.ems_live = SimpleNamespace(source=source, reason=reason)
+    coord.ems_live = SimpleNamespace(
+        source=source,
+        reason=reason,
+        blocked_reason=None,
+        quarter_decisions=decisions_from_view(view),
+    )
     coord.ems_shadow = SimpleNamespace(last_plan_view=view)
+    coord.current_quarter_decision.side_effect = lambda now=None: (
+        AlphaEmsCoordinator.current_quarter_decision(coord, now)
+    )
     coord.execution_targets = tuple(targets)
     coord.data = {}
     coord.lp_plan_view.side_effect = lambda: view if source == "lp" else None
@@ -535,11 +570,11 @@ def test_lp_discharging_and_idle_steps(monkeypatch):
     assert power.value_fn(coord) == -2.0
     _at(monkeypatch, ANCHOR + timedelta(minutes=5))
     assert power.value_fn(coord) == 0.0
-    # Past the horizon the last step is used (clamped), before the anchor the first.
+    # Outside the decided quarters there is no decision, so unknown.
     _at(monkeypatch, ANCHOR + timedelta(hours=9))
-    assert power.value_fn(coord) == -2.0
+    assert power.value_fn(coord) is None
     _at(monkeypatch, ANCHOR - timedelta(minutes=3))
-    assert power.value_fn(coord) == 0.0
+    assert power.value_fn(coord) is None
 
 
 def test_planned_power_is_unknown_without_an_lp_plan(monkeypatch):

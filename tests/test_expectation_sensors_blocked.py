@@ -32,6 +32,7 @@ from custom_components.alpha_ems_manager.ems_runner import (
 )
 from custom_components.alpha_ems_manager.sensor_provider import HouseholdLoad
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
+from tests.test_lp_plan_source_sensors import decisions_from_view
 
 TZ = ZoneInfo("Europe/Amsterdam")
 N = 192
@@ -112,10 +113,19 @@ def _coordinator(
 ):
     """A fake with the real names whose plan-view accessors are the real ones."""
     coord = MagicMock(spec=AlphaEmsCoordinator)
-    coord.ems_live = SimpleNamespace(source=source, blocked_reason=blocked, reason=None)
+    plan_view = _view() if view == "default" else view
+    coord.ems_live = SimpleNamespace(
+        source=source,
+        blocked_reason=blocked,
+        reason=None,
+        quarter_decisions=decisions_from_view(plan_view),
+    )
     coord.ems_shadow = SimpleNamespace(
-        last_plan_view=_view() if view == "default" else view,
+        last_plan_view=plan_view,
         last_solve_status=solve_status,
+    )
+    coord.current_quarter_decision.side_effect = lambda now=None: (
+        AlphaEmsCoordinator.current_quarter_decision(coord, now)
     )
     coord.lp_plan_view.side_effect = lambda: AlphaEmsCoordinator.lp_plan_view(coord)
     coord.display_plan_view.side_effect = lambda: AlphaEmsCoordinator.display_plan_view(
@@ -193,7 +203,10 @@ def _assert_displayed_plan_sensors_unknown(coord) -> None:
         assert "plan_display_reason" not in attrs, key
 
 
-def test_blocked_with_ok_plan_fills_expectation_and_measured_sensors() -> None:
+def test_blocked_with_ok_plan_fills_expectation_and_measured_sensors(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(dt_util, "utcnow", lambda: NOW)
     coord = _coordinator()
     for key in DISPLAY_KEYS:
         if key in ALL_SENSORS:

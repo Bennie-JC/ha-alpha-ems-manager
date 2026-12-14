@@ -39,6 +39,7 @@ from typing import Any
 
 from .battery import INTERVAL_HOURS
 from .const import (
+    ACTION_DISCHARGE,
     ACTION_HOLD,
     BATTERY_KW_PRECISION,
     BATTERY_KWH_PRECISION,
@@ -256,3 +257,46 @@ def align_with_decision(
             energy_ac_kwh=decision.power_kw * intent.interval_hours,
         )
     return intent
+
+
+def decision_intent(
+    plan: BatteryPlan | None,
+    decision: QuarterDecision | None,
+    *,
+    now: datetime,
+    horizon_minutes: int,
+) -> ControlIntent | None:
+    """Build the intent a quarter decision asks for when Stage B has none.
+
+    The decision is the only source of action, power and reason: a discharge
+    decision gives a discharge intent at the decision's power, a hold gives a
+    rest, and everything else (a charge belongs to Stage B, no decision means
+    no opinion) gives ``None``. The plan only supplies the interval identity,
+    the floor and the ceiling.
+    """
+    if plan is None or decision is None or plan.state is None:
+        return None
+    if plan.target_day is None or plan.start_index is None:
+        return None
+    if decision.action == ACTION_HOLD:
+        power_kw = 0.0
+    elif decision.action == ACTION_DISCHARGE and decision.power_kw > 0.0:
+        power_kw = decision.power_kw
+    else:
+        return None
+    return ControlIntent(
+        action=decision.action,
+        energy_ac_kwh=power_kw * INTERVAL_HOURS,
+        average_power_kw=power_kw,
+        interval_hours=INTERVAL_HOURS,
+        floor_soc_percent=plan.reserve.write_floor_percent,
+        ceiling_soc_percent=plan.state.limits.max_soc_percent,
+        energy_limit_bound=False,
+        horizon_minutes=int(horizon_minutes),
+        target_day=plan.target_day,
+        start_index=int(plan.start_index),
+        built_at=now,
+        reason=decision.reason or decision.action,
+        policy="quarter_decision",
+        policy_version=1,
+    )

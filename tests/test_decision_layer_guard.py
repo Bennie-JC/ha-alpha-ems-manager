@@ -20,6 +20,7 @@ from custom_components.alpha_ems_manager.control import (
     ControlIntent,
     align_with_decision,
 )
+from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.dispatch import quantise_kw
 from custom_components.alpha_ems_manager.ems.execution.decision import (
     as_view,
@@ -59,6 +60,11 @@ def _intent(action, kw, *, holds=False) -> ControlIntent:
         policy_version=1,
         holds_at_zero=holds,
     )
+
+
+@pytest.fixture(autouse=True)
+def _clock(monkeypatch):
+    monkeypatch.setattr(sensor.dt_util, "utcnow", lambda: T0 + timedelta(minutes=1))
 
 
 def _coordinator(decision):
@@ -127,17 +133,91 @@ def test_decision_at_picks_the_quarter_containing_now():
     assert decision_at((d,), T0 + timedelta(minutes=15)) is None
 
 
+def _bare_coordinator(decisions, *, source="lp"):
+    """A real coordinator class without its constructor, with the decision store."""
+    coord = object.__new__(AlphaEmsCoordinator)
+    coord.ems_live = SimpleNamespace(
+        source=source, blocked_reason=None, quarter_decisions=decisions
+    )
+    return coord
+
+
+def _plan():
+    return SimpleNamespace(
+        state=SimpleNamespace(limits=SimpleNamespace(max_soc_percent=100.0)),
+        reserve=SimpleNamespace(write_floor_percent=20.0),
+        target_day=date(2027, 1, 5),
+        start_index=8,
+        # A Phase-3 decision that disagrees with the frozen one: it must not be read.
+        decision=SimpleNamespace(
+            action=ACTION_DISCHARGE, reason="plan_says_discharge", decided=True
+        ),
+    )
+
+
+def _executed(coord, stage_b, *, holds=False):
+    return coord._resolve_intent(
+        stage_b, plan=_plan(), now=T0, stage_b_holds_the_run=holds
+    )
+
+
+def test_coordinator_executes_what_the_dashboard_shows():
+    # Below the floor with recovery: shown and executed are both a charge.
+    d = decide_quarter(_row(kwh=0.5), floor_kwh=2.0, soc_kwh=1.6)
+    coord = _bare_coordinator((d,))
+    shown = sensor._planned_power_value(coord)
+    executed = _executed(coord, _intent(ACTION_CHARGE, 9.0))
+    assert shown is not None and shown > 0
+    assert executed.action == as_view(d)["action"] == ACTION_CHARGE
+    assert quantise_kw(executed.average_power_kw) <= quantise_kw(shown)
+    # A hold decision shows 0 and executes no charge, whatever Stage B asked for.
+    held = decide_quarter(_row(ACTION_HOLD, 0.0), floor_kwh=2.0, soc_kwh=5.0)
+    coord = _bare_coordinator((held,))
+    assert sensor._planned_power_value(coord) == 0.0
+    assert _executed(coord, _intent(ACTION_CHARGE, 3.0)) is None
+
+
+def test_fallback_intent_comes_from_the_decision_not_the_plan():
+    # The plan's own decision says discharge; the frozen decision says hold.
+    held = decide_quarter(_row(ACTION_HOLD, 0.0), floor_kwh=2.0, soc_kwh=5.0)
+    intent = _executed(_bare_coordinator((held,)), None)
+    assert intent is not None and intent.action == ACTION_HOLD
+    assert intent.average_power_kw == 0.0 and intent.reason == ACTION_HOLD
+    # A discharge decision executes at the displayed power.
+    dis = decide_quarter(_row(ACTION_DISCHARGE, 1.0), floor_kwh=2.0, soc_kwh=5.0)
+    coord = _bare_coordinator((dis,))
+    intent = _executed(coord, None)
+    assert intent.action == ACTION_DISCHARGE
+    assert intent.average_power_kw == pytest.approx(-sensor._planned_power_value(coord))
+    # No decision: no opinion, never the plan's.
+    assert _executed(_bare_coordinator(()), None) is None
+    # Stage B holding the run keeps the fallback silent.
+    assert _executed(_bare_coordinator((dis,)), None, holds=True) is None
+
+
+def test_displayed_and_executed_agree_for_every_action():
+    for action, kwh in (
+        (ACTION_CHARGE, 1.0),
+        (ACTION_DISCHARGE, 1.0),
+        (ACTION_HOLD, 0),
+    ):
+        d = decide_quarter(_row(action, kwh), floor_kwh=0.0, soc_kwh=None)
+        coord = _bare_coordinator((d,))
+        shown = sensor._planned_power_value(coord)
+        stage_b = _intent(action, abs(shown)) if action != ACTION_HOLD else None
+        executed = _executed(coord, stage_b)
+        got = 0.0 if executed is None else executed.average_power_kw
+        sign = -1.0 if action == ACTION_DISCHARGE else 1.0
+        assert quantise_kw(sign * got) == quantise_kw(shown), action
+
+
 def test_consumers_read_the_decision_not_the_plan_decision():
-    # The planned power sensor, the decision sensor and diagnostics go through
-    # the decision accessor; none of them reads ``plan.decision.action``.
     for name in ("sensor.py", "diagnostics.py", "steering_status.py"):
         text = (PKG / name).read_text()
         assert not re.search(r"\.decision\.(action|reason|request)", text), name
     assert "current_quarter_decision" in (PKG / "sensor.py").read_text()
     assert "current_quarter_decision" in (PKG / "diagnostics.py").read_text()
+    # The executed intent never goes through the Phase-3 projection.
     coordinator = (PKG / "coordinator.py").read_text()
-    assert "align_with_decision(intent," in coordinator
-    # Every intent that reaches the command is aligned before build_command.
-    assert coordinator.index("align_with_decision(intent,") < coordinator.index(
-        "requested = build_command(intent)"
-    )
+    assert "translate(plan" not in coordinator
+    assert "from .control import align_with_decision, decision_intent" in coordinator

@@ -1083,34 +1083,33 @@ def _quarter_decision(coordinator: AlphaEmsCoordinator) -> QuarterDecision | Non
 
 
 def _planned_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Return the LP plan's battery power for the current step in kW.
+    """Return the frozen decision's battery power for the current quarter in kW.
 
     Positive for charging, negative for discharging: the sign convention is the
     plan's own and is unrelated to the configured ``battery_power_sign``. ``None``
-    (``unknown``) when there is no LP plan.
+    (``unknown``) when there is no decision.
     """
     decision = _quarter_decision(coordinator)
-    if decision is not None:
-        return _round(signed_power_kw(decision), BATTERY_KW_PRECISION)
-    current = _lp_current_step(coordinator, display=True)
-    if current is None:
+    if decision is None:
         return None
-    return _round(current[1], BATTERY_KW_PRECISION)
+    return _round(signed_power_kw(decision), BATTERY_KW_PRECISION)
 
 
 def _planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Return the LP step's power facts, or only the conventions without a plan."""
-    current = _lp_current_step(coordinator, display=True)
-    if current is None:
+    """Return the decision's power facts, or only the conventions without one."""
+    decision = _quarter_decision(coordinator)
+    if decision is None:
         return {
             "basis": _PLANNED_POWER_BASIS,
             "sign_convention": _SIGN_CONVENTION,
             "plan_source": PLAN_SOURCE_LP,
         }
-    decision = _quarter_decision(coordinator)
     return {
-        **_lp_step_attributes(current, coordinator),
-        **({} if decision is None else {"decision": decision_view(decision)}),
+        "planned_power_kw": _round(signed_power_kw(decision), BATTERY_KW_PRECISION),
+        "step_start": decision.start.isoformat(),
+        "sign_convention": _SIGN_CONVENTION,
+        **_plan_meta(coordinator),
+        "decision": decision_view(decision),
         **_display_only_meta(coordinator),
     }
 

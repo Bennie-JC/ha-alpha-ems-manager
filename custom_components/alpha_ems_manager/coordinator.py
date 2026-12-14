@@ -444,7 +444,7 @@ from .const import (
     TICK_STOPPED_QUARTER_EXPIRED,
     TICK_STOPPED_TARGET_REACHED,
 )
-from .control import align_with_decision, translate
+from .control import align_with_decision, decision_intent
 from .dispatch import (
     ChargeLimits,
     QuarterProgress,
@@ -9748,6 +9748,29 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.store.schedule_save()
 
     @callback
+    def _resolve_intent(
+        self,
+        stage_b_intent: Any,
+        *,
+        plan: Any,
+        now: datetime,
+        stage_b_holds_the_run: bool,
+    ) -> Any:
+        """Return the one intent that is executed, read from the frozen decision.
+
+        Stage B's intent is kept only as far as the quarter decision allows; with
+        none (and no run held) the decision itself builds it. There is no other
+        source: the Phase-3 plan decision is not consulted.
+        """
+        decision = self.current_quarter_decision(now)
+        intent = stage_b_intent
+        if intent is None and not stage_b_holds_the_run:
+            intent = decision_intent(
+                plan, decision, now=now, horizon_minutes=CONTROL_HORIZON_MINUTES
+            )
+        return align_with_decision(intent, decision)
+
+    @callback
     def _stage_b_intent(self, *, plan: Any, now: datetime) -> Any:
         """Return the ``ControlIntent`` Stage B wants, or ``None``.
 
@@ -15494,7 +15517,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Until beta.20 the command was always the reserve-guard one, so Stage B's
         # power reached no actuator and opening the barrier would have armed a
         # discharge while the economic plan asked to buy.
-        intent = charge_intent
         # **The reserve guard is suppressed while Stage B holds a run**, and this
         # is one of the two changes that make charge-only Live safe rather than
         # merely intended.
@@ -15513,11 +15535,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ownership_state in (OWNERSHIP_OWNED, OWNERSHIP_UNPROVEN)
             and self.store.execution_record is not None
         )
-        if intent is None and not stage_b_holds_the_run:
-            intent = translate(plan, now=now, horizon_minutes=CONTROL_HORIZON_MINUTES)
-        # The frozen decision is the only source of what this quarter does: an
-        # intent that disagrees with it (a charge beside a hold) is dropped.
-        intent = align_with_decision(intent, self.current_quarter_decision(now))
+        intent = self._resolve_intent(
+            charge_intent,
+            plan=plan,
+            now=now,
+            stage_b_holds_the_run=stage_b_holds_the_run,
+        )
         requested = build_command(intent) if intent is not None else None
 
         # One context, read once, describing the *requested* command. The export
