@@ -1,15 +1,14 @@
-import numpy as np
 import pytest
-
+from test_simulator import check_balance
 from twin.frame import DT_H
 from twin.simulator import simulate
 from twin.strategies import NoBattery, PerfectForesightLP, SelfConsumption
 from twin.tariff import TariffParams
 
-from test_simulator import check_balance
 
-
-def test_self_consumption_never_imports_to_charge_or_exports_discharge(week, battery, tariff):
+def test_self_consumption_never_imports_to_charge_or_exports_discharge(
+    week, battery, tariff
+):
     res = simulate(week, tariff, battery, SelfConsumption())
     s = res.steps
     charging = s["battery_kw"] > 1e-9
@@ -17,7 +16,10 @@ def test_self_consumption_never_imports_to_charge_or_exports_discharge(week, bat
     assert charging.any() and discharging.any()
     assert (s.loc[charging, "import_kw"] < 1e-9).all()
     assert (s.loc[discharging, "export_kw"] < 1e-9).all()
-    assert (s.loc[charging, "battery_kw"] <= (s["pv_kw"] - s["load_kw"] - battery.standby_kw)[charging] + 1e-9).all()
+    assert (
+        s.loc[charging, "battery_kw"]
+        <= (s["pv_kw"] - s["load_kw"] - battery.standby_kw)[charging] + 1e-9
+    ).all()
 
 
 def _ytd_netting_room_kwh(year, frame, battery) -> float:
@@ -53,7 +55,9 @@ def test_lp_beats_self_consumption(request, year, battery, scenario, which):
 
 
 def test_lp_rolling_windows_run_and_respect_limits(week, battery, tariff):
-    strat = PerfectForesightLP(week, tariff, battery, window_steps=3 * 96, commit_steps=96)
+    strat = PerfectForesightLP(
+        week, tariff, battery, window_steps=3 * 96, commit_steps=96
+    )
     res = simulate(week, tariff, battery, strat)
     check_balance(res, battery)
     assert strat.diagnostics["solves"] == 7
@@ -70,7 +74,9 @@ def test_lp_binary_excludes_simultaneous_charge_discharge(week, battery, tariff)
     assert strat.diagnostics["simultaneous_steps"] == 0
     relaxed = PerfectForesightLP(short, tariff, battery)
     res2 = simulate(short, tariff, battery, relaxed)
-    assert res.summary["total_cost_eur"] == pytest.approx(res2.summary["total_cost_eur"], abs=0.2)
+    assert res.summary["total_cost_eur"] == pytest.approx(
+        res2.summary["total_cost_eur"], abs=0.2
+    )
 
 
 def test_lp_terminal_soc_not_below_start(week, battery, tariff):
