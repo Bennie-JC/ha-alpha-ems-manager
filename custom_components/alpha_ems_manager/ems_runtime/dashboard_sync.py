@@ -34,7 +34,9 @@ from ..dashboard import (
     decide_dashboard_action,
     registry_resolver,
 )
+from ..dashboard.profile_stub import DeviceView
 from ..dashboard.titles import DEFAULT_LANGUAGE, normalize_language
+from .device_functions import device_function_results
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -244,12 +246,32 @@ async def async_sync_dashboard(
     return action
 
 
-def profile_from_config(config: Any) -> InstallationProfile:
+def profile_from_config(
+    config: Any, devices: tuple[DeviceView, ...] = ()
+) -> InstallationProfile:
     """The equipment the dashboard shows, from the effective source config."""
     return InstallationProfile(
         has_pv=bool(config.has_pv),
         has_battery=bool(config.battery_soc_entity),
         has_ev=bool(config.ev_power_entity),
+        has_heating_cooling=bool(config.has_heating_cooling),
+        has_boiler=bool(config.has_boiler),
+        has_outage_management=bool(config.has_outage_management),
+        devices=tuple(devices),
+    )
+
+
+def _device_views(coordinator: Any) -> tuple[DeviceView, ...]:
+    """Stored device-function results as profile views."""
+    return tuple(
+        DeviceView(
+            name=r.name,
+            area=r.area,
+            function=str(r.function),
+            confidence=str(getattr(r.confidence, "value", r.confidence)),
+            entity_ids=tuple(r.entity_ids),
+        )
+        for r in device_function_results(coordinator)
     )
 
 
@@ -268,7 +290,7 @@ async def async_run_dashboard_sync(hass: Any, entry: Any) -> None:
             hass,
             entry.entry_id,
             enabled=bool(config.auto_dashboard),
-            profile=profile_from_config(config),
+            profile=profile_from_config(config, _device_views(entry.runtime_data)),
             version=str(integration.version),
             resolve=resolver,
             language=getattr(hass.config, "language", None) or DEFAULT_LANGUAGE,
