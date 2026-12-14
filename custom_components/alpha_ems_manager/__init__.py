@@ -70,6 +70,7 @@ from .ems_runtime import (
 from .ems_runtime.dashboard_sync import (
     async_run_dashboard_sync,
     async_track_language_change,
+    async_track_registry_changes,
     clear_dashboard_issue,
     dashboard_store,
 )
@@ -607,6 +608,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
             )
         )
     entry.async_on_unload(async_track_language_change(hass, entry))
+    entry.async_on_unload(async_track_registry_changes(hass, entry))
     entry.async_on_unload(
         entry.add_update_listener(_reload_unless_mode_only(dict(entry.options)))
     )
