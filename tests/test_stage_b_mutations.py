@@ -112,6 +112,8 @@ def test_letting_the_controller_read_a_price_is_caught() -> None:
         "control",
         "dataclasses",
         "datetime",
+        # ``enum`` (stdlib, for ``ReserveBreach``) carries no economics.
+        "enum",
         "typing",
         "__future__",
     }, sorted(imported)

@@ -261,6 +261,8 @@ def _coordinator(sent: list, intent: str, *, stop_lands: bool = True):
         return next(results, True)
 
     coord._async_send_locked = send
+    # Every stop is gated on ownership since #1469; this dispatch is ours.
+    coord._ownership_now = lambda snapshot, now: const.OWNERSHIP_OWNED
     for name in (
         "_note_lifecycle",
         "_abandon_execution",
