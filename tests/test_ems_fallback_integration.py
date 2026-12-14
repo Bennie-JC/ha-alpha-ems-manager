@@ -712,6 +712,6 @@ def test_sweep_runs_after_the_registry_prime_and_before_the_first_refresh():
         if isinstance(n, ast.AsyncFunctionDef) and n.name == "async_setup_entry"
     )
     src = ast.unparse(setup)
-    prime = src.index("await async_prime_registry(hass)")
+    prime = src.index("await async_prime_registry(hass, entry.entry_id)")
     sweep = src.index("sweep_fallback_issues(hass)")
     assert prime < sweep < src.index("async_config_entry_first_refresh")

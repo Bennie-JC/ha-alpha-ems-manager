@@ -4,14 +4,17 @@ With ``registry_remote_update`` off nothing here runs: no session is taken and
 no request is made. With it on, one attempt per day downloads the small index
 and the data file (HTTPS, allow-listed host, timeout, size cap), validates the
 file with ``update_check.validate_update`` and caches an accepted candidate in
-its own store. A cached candidate is never applied silently: it only raises the
-repair notice that points to the existing confirmation on the economics page.
-Any failure logs once and leaves the bundled registry in place.
+its own store. An accepted candidate is applied in the same process through
+``registry_notice.async_reprime_registry`` and at every later prime
+(``load_cached`` re-validates the stored text first). Materially different
+profiles still need the existing confirmation on the economics page. Any failure
+logs once and leaves the registry in force (the last good one) in place.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 from collections.abc import Callable
@@ -35,9 +38,15 @@ from ...const import (
     REGISTRY_DATA_URL,
     REGISTRY_INDEX_URL,
 )
-from .registry import Registry, load_bundled
+from .registry import Registry, RegistryState, load_bundled
 from .update_check import (
     MAX_UPDATE_BYTES,
+    REASON_BAD_HASH,
+    REASON_NON_FINITE,
+    REASON_NOT_JSON,
+    REASON_OVERSIZE,
+    REASON_SCHEMA,
+    REASON_STALE_VERSION,
     UpdateResult,
     is_allowed_url,
     validate_update,
@@ -50,11 +59,33 @@ MAX_INDEX_BYTES = 4 * 1024
 CHECK_INTERVAL = timedelta(days=1)
 ISSUE_ID = "registry_update_available"
 
+#: Why a stored candidate is not used. The first two are normal and stay silent;
+#: every other code is logged and raises the invalid-registry notice.
+CACHE_ABSENT = "cache_absent"
+CACHE_STALE = "cache_stale"
+CACHE_HASH_MISMATCH = "cache_hash_mismatch"
+CACHE_CORRUPT = "cache_corrupt"
+CACHE_SCHEMA = "cache_schema"
+CACHE_REJECTED = "cache_rejected"
+CACHE_SILENT_REASONS = frozenset({CACHE_ABSENT, CACHE_STALE})
+CACHE_INVALID_REASONS = frozenset(
+    {CACHE_HASH_MISMATCH, CACHE_CORRUPT, CACHE_SCHEMA, CACHE_REJECTED}
+)
+_VALIDATION_TO_CACHE = {
+    REASON_BAD_HASH: CACHE_HASH_MISMATCH,
+    REASON_NOT_JSON: CACHE_CORRUPT,
+    REASON_NON_FINITE: CACHE_CORRUPT,
+    REASON_OVERSIZE: CACHE_CORRUPT,
+    REASON_SCHEMA: CACHE_SCHEMA,
+    REASON_STALE_VERSION: CACHE_STALE,
+}
+
 
 class RegistryCache:
-    """Own ``.storage`` file holding the last validated candidate (not applied)."""
+    """Own ``.storage`` file holding the last validated candidate."""
 
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+        self.entry_id = entry_id
         self._store: Store[dict[str, Any]] = Store(
             hass,
             REGISTRY_CACHE_STORAGE_VERSION,
@@ -67,6 +98,33 @@ class RegistryCache:
 
     async def async_save(self, data: dict[str, Any]) -> None:
         await self._store.async_save(data)
+
+
+def load_cached(
+    record: dict[str, Any], bundled: Registry, today: date
+) -> tuple[Registry, RegistryState] | str:
+    """Re-validate the stored candidate; the registry and its state, or a reason code.
+
+    Pure apart from hashing and parsing: call it in the executor. The stored
+    text is checked against the stored sha256, the schema and the plausibility
+    limits, and must carry a ``data_version`` higher than the bundled one. A
+    record without stored text (written before applying existed) counts as
+    absent.
+    """
+    raw_text = record.get("candidate_raw")
+    digest = record.get("candidate_sha256")
+    if not isinstance(raw_text, str) or not isinstance(digest, str):
+        return CACHE_ABSENT
+    try:
+        raw = raw_text.encode("utf-8")
+    except UnicodeError:
+        return CACHE_CORRUPT
+    result = validate_update(raw, digest, bundled, (), today)
+    if not result.accepted:
+        return _VALIDATION_TO_CACHE.get(result.reason or "", CACHE_REJECTED)
+    if record.get("candidate_version") != result.registry.data_version:
+        return CACHE_CORRUPT
+    return result.registry, RegistryState(source="cached")
 
 
 async def _get_bytes(
@@ -148,16 +206,23 @@ async def async_check_registry_update(
         _LOGGER.warning("Supplier registry update ignored: %s", result.reason)
         return False
     version = result.registry.data_version
-    if state.get("candidate_version") == version:
+    if state.get("candidate_version") == version and state.get("candidate_raw"):
         return False
+    # Only a validated candidate ever replaces the record: a failed download or a
+    # rejected file returned above and left the last good one on disk.
     await cache.async_save(
         {
             **state,
             "candidate_version": version,
             "candidate": json.loads(raw.decode("utf-8")),
+            "candidate_raw": raw.decode("utf-8"),
+            "candidate_sha256": hashlib.sha256(raw).hexdigest(),
             "fetched_at": stamp.isoformat(),
         }
     )
+    from ...ems_runtime.registry_notice import async_reprime_registry
+
+    await async_reprime_registry(hass, cache.entry_id)
     ir.async_create_issue(
         hass,
         DOMAIN,

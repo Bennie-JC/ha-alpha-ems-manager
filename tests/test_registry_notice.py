@@ -8,6 +8,7 @@ import json
 from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -865,3 +866,200 @@ def test_zonneplan_live_path_gives_compensation_and_skips_fraction_bonus(day):
     _, exports = quarter_prices([0.10], rules)
     # The 10% fraction bonus is not a flat amount in the live path: pinned.
     assert exports[0] == pytest.approx(0.12)
+
+
+# --- cached registry update: apply, fallback, several entries ----------------------
+
+
+class _FakeCache:
+    """Stands in for ``RegistryCache``: one record per entry id, no storage."""
+
+    records: ClassVar[dict[str, dict]] = {}
+    loads: ClassVar[list[str]] = []
+
+    def __init__(self, hass, entry_id: str) -> None:
+        self.entry_id = entry_id
+
+    async def async_load(self) -> dict:
+        type(self).loads.append(self.entry_id)
+        return dict(type(self).records.get(self.entry_id, {}))
+
+
+EXAMPLE = Path(__file__).parent / "ems" / "data" / "registry_example.json"
+
+
+def _record(version_bump: int = 1, mutate=None, text: str | None = None) -> dict:
+    import hashlib
+
+    # Synthetic catalogue: the shipped file is not used as a candidate body.
+    doc = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    doc["data_version"] = _bundled_version() + version_bump
+    if mutate:
+        mutate(doc)
+    raw = text if text is not None else json.dumps(doc)
+    return {
+        "candidate_version": doc["data_version"],
+        "candidate_raw": raw,
+        "candidate_sha256": hashlib.sha256(raw.encode()).hexdigest(),
+    }
+
+
+@pytest.fixture
+def cache_env(monkeypatch, tmp_path):
+    _reset(monkeypatch)
+    monkeypatch.setattr(registry_notice, "RegistryCache", _FakeCache)
+    monkeypatch.setattr(_FakeCache, "records", {})
+    monkeypatch.setattr(_FakeCache, "loads", [])
+    registry_notice._CACHE_CHECKED.clear()
+    return _ThreadHass(tmp_path / "absent.json"), _FakeCache.records
+
+
+def _reset_state() -> None:
+    registry_notice._BUNDLED = None
+    registry_notice._STATE = registry_notice.RegistryState("none", "x")
+
+
+def _bundled_version() -> int:
+    return json.loads(BUNDLED.read_text(encoding="utf-8"))["data_version"]
+
+
+async def test_valid_cache_is_applied_at_the_first_prime(cache_env):
+    hass, records = cache_env
+    records["e1"] = _record(2)
+    cfg = _cfg(supplier_id="example-energy", contract_id="dynamic-basic")
+    await registry_notice.async_prime_registry(_ThreadHass(Path("/none")))
+    assert resolve_supplier(cfg).profile is None  # not in the shipped catalogue
+    _reset_state()
+    await registry_notice.async_prime_registry(hass, "e1")
+    assert registry_notice.registry_state() == registry_notice.RegistryState("cached")
+    assert registry_notice._registry().data_version == _bundled_version() + 2
+    resolution = resolve_supplier(cfg)  # a period only the cached file carries
+    assert resolution.needs_confirmation  # seen, but still awaits confirmation
+
+
+async def test_prime_without_entry_id_never_reads_a_cache(cache_env):
+    hass, records = cache_env
+    records["e1"] = _record(2)
+    await registry_notice.async_prime_registry(hass)
+    assert registry_notice.registry_state().source == "bundled"
+    assert _FakeCache.loads == []
+
+
+@pytest.mark.parametrize(
+    ("make", "reason"),
+    [
+        (lambda: {**_record(), "candidate_sha256": "0" * 64}, "cache_hash_mismatch"),
+        (
+            lambda: _record(mutate=lambda d: d.update(schema_version=99)),
+            "cache_schema",
+        ),
+        (lambda: _record(text="{not json"), "cache_corrupt"),
+    ],
+)
+async def test_bad_cache_falls_back_logs_once_and_raises_the_notice(
+    cache_env, spies, caplog, make, reason
+):
+    hass, records = cache_env
+    records["e1"] = make()
+    await registry_notice.async_prime_registry(hass, "e1")
+    await registry_notice.async_prime_registry(hass, "e1")  # no second read or log
+    state = registry_notice.registry_state()
+    assert state.source == "bundled"
+    assert state.reason == reason
+    assert registry_notice._registry().data_version == _bundled_version()
+    assert caplog.text.count("Cached registry update ignored") == 1
+    assert _FakeCache.loads == ["e1"]
+    create, _delete = spies
+    data: dict = {}
+    registry_notice._sync_invalid_issue(MagicMock(), data, "e1")
+    assert create.call_args.kwargs["translation_placeholders"] == {"reason": reason}
+
+
+async def test_cache_older_than_bundled_is_ignored_without_a_notice(cache_env, caplog):
+    hass, records = cache_env
+    records["e1"] = _record(0)  # same data_version as the bundled file
+    await registry_notice.async_prime_registry(hass, "e1")
+    state = registry_notice.registry_state()
+    assert state.source == "bundled"
+    assert not registry_notice._state_invalid(state)
+    assert "Cached registry update ignored" not in caplog.text
+
+
+async def test_record_without_stored_text_counts_as_absent(cache_env, caplog):
+    hass, records = cache_env
+    records["e1"] = {"candidate_version": 9, "candidate": {"data_version": 9}}
+    await registry_notice.async_prime_registry(hass, "e1")
+    assert registry_notice.registry_state().source == "bundled"
+    assert "Cached registry update ignored" not in caplog.text
+
+
+@pytest.mark.parametrize("order", [("hi", "lo"), ("lo", "hi")])
+async def test_highest_valid_data_version_wins_whatever_the_prime_order(
+    cache_env, order
+):
+    hass, records = cache_env
+    records["hi"], records["lo"] = _record(3), _record(1)
+    for entry in order:
+        await registry_notice.async_prime_registry(hass, entry)
+    assert registry_notice._registry().data_version == _bundled_version() + 3
+    assert registry_notice.registry_state().source == "cached"
+
+
+async def test_invalid_higher_cache_and_tie_never_win(cache_env):
+    hass, records = cache_env
+    records["ok"] = _record(2)
+    records["bad"] = {**_record(5), "candidate_sha256": "f" * 64}
+    records["tie"] = _record(2, mutate=lambda d: d.update(generated_at="2020-01-01"))
+    for entry in ("ok", "bad", "tie"):
+        await registry_notice.async_prime_registry(hass, entry)
+    registry = registry_notice._registry()
+    assert registry.data_version == _bundled_version() + 2
+    assert registry.generated_at.year != 2020  # the tie kept the one in force
+
+
+async def test_reprime_applies_in_the_same_process_and_a_bad_one_keeps_it(cache_env):
+    hass, records = cache_env
+    await registry_notice.async_prime_registry(hass, "e1")
+    assert registry_notice.registry_state().source == "bundled"
+    records["e1"] = _record(2)
+    await registry_notice.async_reprime_registry(hass, "e1")
+    assert registry_notice._registry().data_version == _bundled_version() + 2
+    records["e1"] = {**_record(4), "candidate_sha256": "0" * 64}
+    await registry_notice.async_reprime_registry(hass, "e1")
+    assert registry_notice._registry().data_version == _bundled_version() + 2
+    assert registry_notice.registry_state().source == "cached"
+    assert registry_notice._state_invalid(registry_notice.registry_state())
+    records["e1"] = _record(6)
+    await registry_notice.async_reprime_registry(hass, "e1")
+    assert registry_notice._registry().data_version == _bundled_version() + 6
+    assert registry_notice.registry_state() == registry_notice.RegistryState("cached")
+
+
+async def test_reprime_before_any_prime_does_a_full_prime(cache_env):
+    hass, records = cache_env
+    records["e1"] = _record(2)
+    await registry_notice.async_reprime_registry(hass, "e1")
+    assert registry_notice.registry_state().source == "cached"
+
+
+async def test_a_valid_override_outranks_the_cache(monkeypatch, tmp_path):
+    _reset(monkeypatch)
+    monkeypatch.setattr(registry_notice, "RegistryCache", _FakeCache)
+    monkeypatch.setattr(_FakeCache, "records", {"e1": _record(2)})
+    monkeypatch.setattr(_FakeCache, "loads", [])
+    path = tmp_path / "registry_override.json"
+    path.write_text(json.dumps(_override_doc()), encoding="utf-8")
+    await registry_notice.async_prime_registry(_ThreadHass(path), "e1")
+    assert registry_notice.registry_state().source == "override"
+    assert registry_notice._registry().data_version == 987654
+
+
+def test_both_call_sites_pass_the_entry_id():
+    import inspect
+
+    import custom_components.alpha_ems_manager as pkg_init
+
+    assert "async_prime_registry(hass, entry.entry_id)" in inspect.getsource(pkg_init)
+    assert "async_prime_registry(coordinator.hass, coordinator.entry.entry_id)" in (
+        inspect.getsource(ems_runner)
+    )

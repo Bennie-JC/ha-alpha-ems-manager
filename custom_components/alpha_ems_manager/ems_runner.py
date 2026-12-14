@@ -2135,7 +2135,7 @@ class ShadowRunner:
             sync_registry_issue,
         )
 
-        await async_prime_registry(coordinator.hass)
+        await async_prime_registry(coordinator.hass, coordinator.entry.entry_id)
         sync_registry_issue(coordinator)
         sync_price_supplier_issue(coordinator)
         source = sources.get("load")
