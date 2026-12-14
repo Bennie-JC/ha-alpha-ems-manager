@@ -148,3 +148,29 @@ def test_a_pack_inside_its_window_is_not_forced_to_charge():
         coord.ems_shadow.async_run(coord, RUNNER_NOW, _view_at(MIN_KWH + 3.0))
     )
     assert sum(s.grid_charge_kwh for s in outcome.plan.steps) == pytest.approx(0.0)
+
+
+def test_a_charge_beyond_the_shortfall_is_refused_under_the_block():
+    """The runner's recovery filter: a financial purchase never passes."""
+    coord = _coord()
+    outcome, _selector, _targets, now = _cycle(coord, _view_at(SOC_KWH))
+    first = outcome.plan.steps[0]
+    big = dataclasses.replace(
+        first,
+        charge_ac_kwh=first.charge_ac_kwh + 4.0,
+        soc_kwh=first.soc_kwh + 4.0,
+    )
+    plan = dataclasses.replace(outcome.plan, steps=(big, *outcome.plan.steps[1:]))
+    selector = ems_runner.LiveSelector()
+    targets = selector.select(
+        STEERING_EMS_LP,
+        dataclasses.replace(outcome, plan=plan),
+        now,
+        reserve_floor_kwh=MIN_KWH,
+        allow_grid_charging=True,
+        guard=coord.ems_shadow.input_guard,
+        tariffs=coord.ems_shadow.tariff_assessment,
+        **_measured(coord),
+    )
+    assert targets == ()
+    assert selector.reason == REASON
