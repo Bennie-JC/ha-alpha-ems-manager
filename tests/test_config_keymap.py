@@ -62,3 +62,13 @@ def test_permit_keys_are_unchanged_keys_and_start_false() -> None:
     # Round trip: mapping again keeps every value.
     once = migration.map_permit_options({"ev_control_enabled": True})
     assert migration.map_permit_options(once) == once
+
+
+def test_control_mode_round_trips_through_the_keymap() -> None:
+    assert const.CONF_CONTROL_MODE == "control_mode"
+    assert "control_mode" in UNCHANGED_KEYS
+    assert "control_mode" not in RENAMED_KEYS
+    for mode in ("off", "trial", "active"):
+        options = {"control_mode": mode, "other": 1}
+        new, dropped = migration.apply_mapping(options)
+        assert new == options and dropped == []

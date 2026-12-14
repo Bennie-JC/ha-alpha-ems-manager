@@ -529,7 +529,7 @@ def test_fallback_table_native_at_negative_prices_is_documented_behaviour() -> N
     does not change the choice, and no target is admitted.
     """
     params = inspect.signature(choose).parameters
-    assert list(params) == ["steering", "lp", "ok_streak"]
+    assert list(params) == ["steering", "lp", "ok_streak", "deadline_passed"]
     selector = ems_runner.LiveSelector()
     negative_price_plan = CHARGING  # grid charge quarters, i.e. cheap or negative
     assert selector.select(STEERING_EMS_LP, _ERROR, _NOW) == ()

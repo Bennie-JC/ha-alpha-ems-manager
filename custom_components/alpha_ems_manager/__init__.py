@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Mapping
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP
@@ -35,6 +37,7 @@ from .airco_write import restore_airco_units
 from .const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_CONTRACT_ID,
+    CONF_CONTROL_MODE,
     CONF_FRANK_ENTRY_ID,
     CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_STEERING,
@@ -601,7 +604,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
             )
         )
     entry.async_on_unload(async_track_language_change(hass, entry))
-    entry.async_on_unload(entry.add_update_listener(async_reload_entry))
+    entry.async_on_unload(
+        entry.add_update_listener(_reload_unless_mode_only(dict(entry.options)))
+    )
     if not hass.services.has_service(DOMAIN, SERVICE_TAKE_OVER):
         async_register_services(hass)
     return True
@@ -681,6 +686,30 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     history = ForecastHistoryStore(hass, entry.entry_id)
     await history.async_load()
     await history.async_remove()
+
+
+def _without_mode(options: Mapping[str, Any]) -> dict[str, Any]:
+    """Return ``options`` without the ``control_mode`` key."""
+    return {k: v for k, v in options.items() if k != CONF_CONTROL_MODE}
+
+
+def _reload_unless_mode_only(initial: Mapping[str, Any]):
+    """Return an update listener that skips a reload for a mode-only change.
+
+    The ``control_mode`` select mirrors the option and writes it live; the new
+    mode is applied in place, so reloading the entry would only drop state.
+    """
+    seen = _without_mode(initial)
+
+    async def _listener(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+        nonlocal seen
+        current = _without_mode(entry.options)
+        if current == seen:
+            return
+        seen = current
+        await async_reload_entry(hass, entry)
+
+    return _listener
 
 
 async def async_reload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:

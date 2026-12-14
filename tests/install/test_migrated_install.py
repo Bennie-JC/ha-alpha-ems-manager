@@ -112,6 +112,37 @@ async def test_migrated_beta59_entry_loads_without_errors(
     assert not errors, [r.getMessage() for r in errors]
 
 
+@pytest.mark.parametrize(
+    "emergency",
+    [
+        {},
+        {"emergency_reserve_enabled": True},
+        {"emergency_reserve_enabled": True, "emergency_reserve_override_percent": 60},
+    ],
+    ids=["reserve-off", "reserve-on", "reserve-on-raised"],
+)
+async def test_migrated_entry_gets_control_mode_off_and_nothing_else_moves(
+    hass: HomeAssistant,
+    source_entities,
+    emergency: dict,
+) -> None:
+    """A beta.59 entry has no mode: it starts ``off``, outage control stays off."""
+    entry = _beta59_entry()
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, **emergency}
+    )
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.options["control_mode"] == "off"
+    assert not entry.options.get("outage_automatic_control", False)
+    for key, value in emergency.items():
+        assert entry.options[key] == value
+    assert entry.options["control_horizon_minutes"] == 45
+
+
 async def test_migration_alone_raises_the_fqp_notice(hass: HomeAssistant) -> None:
     entry = _beta59_entry()
     entry.add_to_hass(hass)

@@ -1129,12 +1129,18 @@ CONTROL_EXECUTION_AVAILABLE: Final = bool(CONTROL_EXECUTABLE_ACTIONS)
 #: "would this have been safe, and what exactly would it have sent". ``active``
 #: adds only the final authorization step.
 CONTROL_MODE_OFF: Final = "off"
+#: ``shadow`` is the pre-beta.65 name of ``trial``; it is still accepted as
+#: input and coerced to ``trial``, but it is no longer an option.
 CONTROL_MODE_SHADOW: Final = "shadow"
+CONTROL_MODE_TRIAL: Final = "trial"
 CONTROL_MODE_ACTIVE: Final = "active"
+
+#: Config-entry option that holds the central control mode (default ``off``).
+CONF_CONTROL_MODE: Final = "control_mode"
 
 CONTROL_MODE_OPTIONS: Final = (
     CONTROL_MODE_OFF,
-    CONTROL_MODE_SHADOW,
+    CONTROL_MODE_TRIAL,
     CONTROL_MODE_ACTIVE,
 )
 

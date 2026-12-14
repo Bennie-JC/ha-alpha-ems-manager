@@ -144,6 +144,7 @@ from .const import (
     CONF_CONTRACT_ID,
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
+    CONF_CONTROL_MODE,
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_DRY_RUN,
     CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT,
@@ -196,6 +197,8 @@ from .const import (
     CONTROL_MODE_ACTIVE,
     CONTROL_MODE_OFF,
     CONTROL_MODE_OPTIONS,
+    CONTROL_MODE_SHADOW,
+    CONTROL_MODE_TRIAL,
     CONTROL_REFUSE_MARKER_NOT_VERIFIED,
     CONTROL_REFUSE_NO_CLAIMABLE_RUN,
     CONTROL_REFUSE_STOP_NOT_VERIFIED,
@@ -8892,8 +8895,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @callback
     def set_control_mode(self, mode: str) -> None:
-        """Select a control mode, falling back to off for anything unknown."""
+        """Select a control mode and persist it as the ``control_mode`` option.
+
+        ``shadow`` is coerced to ``trial``; anything unknown becomes ``off``.
+        """
+        if mode == CONTROL_MODE_SHADOW:
+            mode = CONTROL_MODE_TRIAL
         self.control_mode = mode if mode in CONTROL_MODE_OPTIONS else CONTROL_MODE_OFF
+        if self.entry.options.get(CONF_CONTROL_MODE) != self.control_mode:
+            self.hass.config_entries.async_update_entry(
+                self.entry,
+                options={**self.entry.options, CONF_CONTROL_MODE: self.control_mode},
+            )
 
     def _read_soc_percent(self) -> float | None:
         """Return the battery state of charge in percent, or ``None``.

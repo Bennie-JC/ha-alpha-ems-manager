@@ -486,7 +486,7 @@ async def test_the_control_mode_reads_live_while_its_value_stays_active(
     )
 
     assert CONTROL_MODE_ACTIVE == "active"
-    assert CONTROL_MODE_OPTIONS == ("off", "shadow", "active")
+    assert CONTROL_MODE_OPTIONS == ("off", "trial", "active")
 
     for language, expected in (("en", "Live"), ("nl", "Live")):
         states = await bundle(hass, language, "entity")
@@ -494,8 +494,8 @@ async def test_the_control_mode_reads_live_while_its_value_stays_active(
         assert states.get(key) == expected, states
     english = await bundle(hass, "en", "entity")
     assert (
-        english["component.alpha_ems_manager.entity.select.control_mode.state.shadow"]
-        == "Shadow"
+        english["component.alpha_ems_manager.entity.select.control_mode.state.trial"]
+        == "Trial"
     )
 
 

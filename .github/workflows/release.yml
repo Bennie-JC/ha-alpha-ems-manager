@@ -109,9 +109,9 @@ jobs:
               notes_text = notes.read_text(encoding="utf-8")
           except UnicodeDecodeError:
               fail("release notes file %s is not valid UTF-8" % notes)
-          # Release gates 7-10 (docs/ems-ng/RELEASE_READINESS.md): each needs a
+          # Release gates 7-11 (docs/ems-ng/RELEASE_READINESS.md): each needs a
           # line "Gate N: pass" or "Gate N: evidence <reference>" in the notes.
-          for gate in range(7, 11):
+          for gate in range(7, 12):
               pattern = r"^\s*(?:[-*]\s+)?Gate %d: (?:pass\b|evidence\s+\S)" % gate
               if not re.search(pattern, notes_text, re.M):
                   fail("release notes %s lack a pass line for gate %d" % (notes, gate))

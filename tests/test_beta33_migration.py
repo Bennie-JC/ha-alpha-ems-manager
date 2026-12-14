@@ -26,7 +26,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_CONTROL_HORIZON_MINUTES,
     CONFIG_ENTRY_VERSION,
     CONTROL_HORIZON_MINUTES,
-    CONTROL_MODE_SHADOW,
+    CONTROL_MODE_TRIAL,
     DOMAIN,
 )
 from tests.phase3_decision import freeze_phase3_decision
@@ -81,7 +81,7 @@ async def test_migrate_002_a_stored_sixty_is_inert_at_the_control_intent(
     await hass.services.async_call(
         "select",
         "select_option",
-        {"entity_id": "select.alpha_ems_control_mode", "option": CONTROL_MODE_SHADOW},
+        {"entity_id": "select.alpha_ems_control_mode", "option": CONTROL_MODE_TRIAL},
         blocking=True,
     )
     await hass.async_block_till_done()
