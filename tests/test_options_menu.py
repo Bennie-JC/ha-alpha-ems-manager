@@ -190,7 +190,7 @@ async def test_stored_values_prefill_unchanged(
     for step, key in expected.items():
         page = await _page(hass, setup_integration.entry_id, step)
         marker = next(m for m in page["data_schema"].schema if str(m) == key)
-        assert marker.default() == stored[key]
+        assert marker.description["suggested_value"] == stored[key]
 
 
 async def test_saving_one_page_keeps_the_other_pages_values(
