@@ -622,6 +622,7 @@ def test_price_supplier_issue_text_exists_in_en_and_nl():
         options = data["selector"]["unavailable_reason"]["options"]
         assert options["no_supplier"] and options["supplier_unresolved"]
         assert options["supplier_unconfirmed"]
+        assert options["tariffs_unconfirmed"]
         unconfirmed = data["issues"]["supplier_profile_unconfirmed"]
         assert unconfirmed["title"] and "{supplier}" in unconfirmed["description"]
         # No text may promise a last confirmed profile when none exists.

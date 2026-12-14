@@ -3395,7 +3395,14 @@ def _forecast_reliability(coordinator: AlphaEmsCoordinator) -> float | None:
     return round(max(0.0, min(100.0, 100.0 - abs(bias))), 1)
 
 
+def _energy_cost_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    return _with_value_reason(
+        coordinator, SENSOR_EXPECTED_ENERGY_COST, {}, _energy_cost
+    )
+
+
 _PLAIN_ATTRIBUTES: dict[str, Callable[[AlphaEmsCoordinator], dict[str, Any]]] = {
+    SENSOR_EXPECTED_ENERGY_COST: _energy_cost_attributes,
     SENSOR_ACTUAL_LOAD_SO_FAR: _base_load_attributes,
     SENSOR_MEASURED_LOAD_SO_FAR: _measured_attributes,
 }
