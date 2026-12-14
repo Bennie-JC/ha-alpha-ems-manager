@@ -150,7 +150,11 @@ def test_all_floor_derivations_agree(state):
     )
 
     # 6. The runner's write floor, the reserve_floor_kwh of lp_target_classified.
-    assert _write_floor_kwh(coord) == pytest.approx(expected)
+    # Since #1906 it is the rounded cutoff, where the device really stops, so it
+    # is the floor plus the deliberate ceil(floor) + 1 percent margin.
+    cutoff = rounded_cutoff_percent(_reserve(reserve_kwh).write_floor_percent)
+    assert _write_floor_kwh(coord) == pytest.approx(cutoff / 100.0 * CAPACITY)
+    assert expected <= _write_floor_kwh(coord) <= expected + 2 * CAPACITY / 100.0
 
 
 def _with(problem: Problem, **kw) -> Problem:
