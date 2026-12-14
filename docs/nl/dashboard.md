@@ -48,6 +48,14 @@ entities:
 
 De weergave "Reserve en storingen" begint met de reservegrens en de regel die deze bepaalt (het reserveniveau en de bron van het niveau uit de beslissingsuitleg), gevolgd door de sensoren van de noodreserve. De kaart "Huidige beslissing" op de planweergave eindigt met de reden van de beslissing. Meldt de beslissing nog geen waarde, dan toont de kaart een uitleg in plaats van een onbekende status. De dispatchmodus en de vernieuwing ervan maken nog geen deel uit van deze weergave.
 
+## Herstelmodus, niveau en bron
+
+De weergave "Reserve en storingen" heeft ook een kaart "Herstel en reserve" met de herstelmodus, het reserveniveau en de bron van het niveau uit de beslissingsuitleg, en één regel over de stand van de noodreserve: uit (er wordt geen reserve aangehouden), aan maar niet verhoogd (klaar, niveau `normal` of `winter`) of verhoogd (het getoonde niveau is de hogere reservegrens en de bron noemt de reserve).
+
+## Nettorendement, besparing en terugverdientijd
+
+De financiële weergave toont naast de kaarten met het nettoresultaat een kaart met het nettorendement na slijtage en de besparing ten opzichte van geen batterij en van eigen verbruik. De kaart "Terugverdientijd" toont de terugverdientijd in jaren, totaal en per apparaat met een investeringsbedrag. Alleen de batterij heeft een gemeten rendement, dus een terugverdientijd die niet te berekenen is (bijvoorbeeld `no_realised_benefit` of `no_investment_configured`) toont de redenstekst uit het attribuut `unavailable_reason_text` van de sensor, nooit een kale onbekende status.
+
 ## Nettoresultaat
 
 ```yaml

@@ -33,7 +33,7 @@ NO_EV = InstallationProfile(
 PV_ONLY = InstallationProfile(has_pv=True)
 
 #: Golden hash of the full profile; update on purpose when the layout changes.
-FULL_HASH = "e528279f546f47e309dd1cc4ea00bc1efaf8a74071b8e998c5ea6d45ad0c11ec"
+FULL_HASH = "08bbbe985b0aee35771eb1b08237ace219cc791e4d736574e89280440a27f902"
 
 
 class _Entry:
@@ -240,3 +240,91 @@ def test_half_the_sources_missing_builds_without_notes_for_them():
         if is_note:
             assert card["conditions"][0]["entity"] in present
     assert build_dashboard(FULL, registry_resolver([], ENTRY_ID))["views"] == []
+
+
+def _card(config, title):
+    return next(c for c in _cards(config) if c.get("title") == title)
+
+
+def _render(content, states, attrs):
+    from jinja2 import Environment
+
+    env = Environment()
+    env.globals["states"] = lambda entity: states.get(entity, "unknown")
+    env.globals["state_attr"] = lambda entity, name: attrs.get(entity, {}).get(name)
+    return env.from_string(content).render()
+
+
+RESERVE_STATES = [
+    pytest.param(
+        "unavailable",
+        {"recovery_mode": "normal", "reserve_level": "normal", "level_source": "none"},
+        "Emergency reserve off",
+        id="off",
+    ),
+    pytest.param(
+        "30.0",
+        {"recovery_mode": "normal", "reserve_level": "winter", "level_source": "seed"},
+        "on, not raised",
+        id="on-not-raised",
+    ),
+    pytest.param(
+        "60.0",
+        {
+            "recovery_mode": "elevated_risk",
+            "reserve_level": "storm",
+            "level_source": "reserve",
+        },
+        "Emergency reserve raised",
+        id="on-raised",
+    ),
+]
+
+
+@pytest.mark.parametrize(("reserve_state", "attrs", "line"), RESERVE_STATES)
+def test_recovery_card_per_reserve_state(reserve_state, attrs, line):
+    config = _build(FULL)
+    card = _card(config, "Recovery and reserve")
+    explanation = "sensor.reg_ng_decision_explanation"
+    reserve = "sensor.reg_emergency_reserve_percent"
+    text = _render(card["content"], {reserve: reserve_state}, {explanation: attrs})
+    for value in attrs.values():
+        assert value in text
+    assert line in text
+    others = {"Emergency reserve off", "on, not raised", "Emergency reserve raised"}
+    assert not any(other in text for other in others - {line})
+    assert "floor" not in text.replace("higher reserve floor", "")
+
+
+def test_recovery_card_absent_without_battery():
+    assert "Recovery and reserve" not in {
+        c.get("title") for c in _cards(_build(PV_ONLY))
+    }
+
+
+def test_payback_card_shows_value_or_reason():
+    card = _card(_build(FULL), "Payback")
+    total = "sensor.reg_payback_total"
+    battery = "sensor.reg_payback_battery"
+    boiler = "sensor.reg_payback_boiler"
+    text = _render(
+        card["content"],
+        {total: "7.5", battery: "6.0", boiler: "unknown"},
+        {
+            boiler: {
+                "unavailable_reason": "no_investment_configured",
+                "unavailable_reason_text": "No investment amount is set.",
+            },
+        },
+    )
+    assert "7.5 years" in text
+    assert "6.0 years" in text
+    assert "No investment amount is set." in text
+    # A sensor without any reason still never renders blank.
+    assert "Cannot be computed (no reason reported)" in text
+    assert "unknown" not in text
+
+
+def test_net_return_and_savings_card_present():
+    card = _card(_build(FULL), "Net return after wear and savings")
+    assert len(card["entities"]) == 3

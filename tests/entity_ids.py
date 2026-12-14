@@ -100,6 +100,15 @@ EMERGENCY_RESERVE_ENTITY_IDS = (
     "sensor.alpha_ems_emergency_reserve_reason",
 )
 
+#: Per-device payback sensors (#1880). Each exists only for a device with a
+#: configured investment amount, so they are not part of ``ALL_ENTITY_IDS``.
+PAYBACK_DEVICE_ENTITY_IDS = (
+    "sensor.alpha_ems_payback_battery",
+    "sensor.alpha_ems_payback_boiler",
+    "sensor.alpha_ems_payback_solar_panels",
+    "sensor.alpha_ems_payback_heat_pump",
+)
+
 #: Registered only when outage detection is configured, so they are not part of
 #: ALL_ENTITY_IDS (which every default setup must register).
 OUTAGE_ENTITY_IDS = (

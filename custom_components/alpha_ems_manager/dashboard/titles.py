@@ -85,6 +85,25 @@ TITLES: dict[str, dict[str, str]] = {
         "card_net_return_today": "Nettorendement vandaag",
         "card_net_return_month": "Nettorendement deze maand",
         "card_battery_return_wear": "Batterijrendement en slijtage",
+        "card_recovery": "Herstel en reserve",
+        "recovery_reserve_off": "**Noodreserve uit:** er is geen reserve gereserveerd.",
+        "recovery_reserve_armed": (
+            "**Noodreserve aan, niet verhoogd:** de reserve staat klaar maar is "
+            "nu niet opgehoogd."
+        ),
+        "recovery_reserve_raised": (
+            "**Noodreserve verhoogd:** het getoonde niveau is de hogere "
+            "reservegrens en de bron noemt de reserve."
+        ),
+        "card_net_return_savings": "Nettorendement na slijtage en besparing",
+        "card_payback": "Terugverdientijd",
+        "payback_total": "Totaal",
+        "payback_battery": "Batterij",
+        "payback_boiler": "Boiler",
+        "payback_pv": "Zonnepanelen",
+        "payback_heat_pump": "Warmtepomp",
+        "payback_years": "jaar",
+        "payback_no_reason": "Niet te berekenen (geen reden gemeld)",
         "card_outage_management": "Storingsbeheer",
         "card_learning": "Leren",
         "card_system_status": "Systeemstatus en problemen",
@@ -158,6 +177,25 @@ TITLES: dict[str, dict[str, str]] = {
         "card_net_return_today": "Net return today",
         "card_net_return_month": "Net return this month",
         "card_battery_return_wear": "Battery return and wear",
+        "card_recovery": "Recovery and reserve",
+        "recovery_reserve_off": "**Emergency reserve off:** no reserve is held back.",
+        "recovery_reserve_armed": (
+            "**Emergency reserve on, not raised:** the reserve is armed but "
+            "not raised right now."
+        ),
+        "recovery_reserve_raised": (
+            "**Emergency reserve raised:** the level shown is the higher "
+            "reserve floor and the source names the reserve."
+        ),
+        "card_net_return_savings": "Net return after wear and savings",
+        "card_payback": "Payback",
+        "payback_total": "Total",
+        "payback_battery": "Battery",
+        "payback_boiler": "Boiler",
+        "payback_pv": "Solar panels",
+        "payback_heat_pump": "Heat pump",
+        "payback_years": "years",
+        "payback_no_reason": "Cannot be computed (no reason reported)",
         "card_outage_management": "Outage management",
         "card_learning": "Learning",
         "card_system_status": "System status and problems",

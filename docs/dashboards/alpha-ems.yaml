@@ -356,6 +356,56 @@ views:
       stat_type: change
   - type: grid
     cards:
+    - type: markdown
+      title: Payback
+      content: '**Total:** {% if states(''sensor.alpha_ems_payback_total'') in [''unknown'',
+        ''unavailable'', ''none'', ''''] -%}{{ state_attr(''sensor.alpha_ems_payback_total'',
+        ''unavailable_reason_text'') | default(state_attr(''sensor.alpha_ems_payback_total'',
+        ''unavailable_reason''), true) | default(''Cannot be computed (no reason reported)'',
+        true) }}{%- else -%}{{ states(''sensor.alpha_ems_payback_total'') }} years{%-
+        endif %}
+
+
+        **Battery:** {% if states(''sensor.alpha_ems_payback_battery'') in [''unknown'',
+        ''unavailable'', ''none'', ''''] -%}{{ state_attr(''sensor.alpha_ems_payback_battery'',
+        ''unavailable_reason_text'') | default(state_attr(''sensor.alpha_ems_payback_battery'',
+        ''unavailable_reason''), true) | default(''Cannot be computed (no reason reported)'',
+        true) }}{%- else -%}{{ states(''sensor.alpha_ems_payback_battery'') }} years{%-
+        endif %}
+
+
+        **Boiler:** {% if states(''sensor.alpha_ems_payback_boiler'') in [''unknown'',
+        ''unavailable'', ''none'', ''''] -%}{{ state_attr(''sensor.alpha_ems_payback_boiler'',
+        ''unavailable_reason_text'') | default(state_attr(''sensor.alpha_ems_payback_boiler'',
+        ''unavailable_reason''), true) | default(''Cannot be computed (no reason reported)'',
+        true) }}{%- else -%}{{ states(''sensor.alpha_ems_payback_boiler'') }} years{%-
+        endif %}
+
+
+        **Solar panels:** {% if states(''sensor.alpha_ems_payback_solar_panels'')
+        in [''unknown'', ''unavailable'', ''none'', ''''] -%}{{ state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''unavailable_reason_text'') | default(state_attr(''sensor.alpha_ems_payback_solar_panels'',
+        ''unavailable_reason''), true) | default(''Cannot be computed (no reason reported)'',
+        true) }}{%- else -%}{{ states(''sensor.alpha_ems_payback_solar_panels'') }}
+        years{%- endif %}
+
+
+        **Heat pump:** {% if states(''sensor.alpha_ems_payback_heat_pump'') in [''unknown'',
+        ''unavailable'', ''none'', ''''] -%}{{ state_attr(''sensor.alpha_ems_payback_heat_pump'',
+        ''unavailable_reason_text'') | default(state_attr(''sensor.alpha_ems_payback_heat_pump'',
+        ''unavailable_reason''), true) | default(''Cannot be computed (no reason reported)'',
+        true) }}{%- else -%}{{ states(''sensor.alpha_ems_payback_heat_pump'') }} years{%-
+        endif %}'
+  - type: grid
+    cards:
+    - type: entities
+      title: Net return after wear and savings
+      entities:
+      - sensor.alpha_ems_net_return_after_wear
+      - sensor.alpha_ems_savings_versus_no_battery
+      - sensor.alpha_ems_savings_versus_self_consumption
+  - type: grid
+    cards:
     - type: entities
       title: Battery return and wear
       entities:
@@ -390,12 +440,61 @@ views:
         {%- endif %}'
   - type: grid
     cards:
+    - type: markdown
+      title: Recovery and reserve
+      content: '**Recovery mode:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''recovery_mode'') | default(''-'', true) }}
+
+
+        **Reserve level:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''reserve_level'') | default(''-'', true) }}
+
+
+        **Level source:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''level_source'') | default(''-'', true) }}
+
+
+        {% if states(''sensor.alpha_ems_emergency_reserve'') in [''unknown'', ''unavailable'',
+        ''none'', ''''] -%}
+
+        **Emergency reserve off:** no reserve is held back.
+
+        {%- elif state_attr(''sensor.alpha_ems_decision_explanation'', ''reserve_level'')
+        in [''normal'', ''winter'', none, ''''] -%}
+
+        **Emergency reserve on, not raised:** the reserve is armed but not raised
+        right now.
+
+        {%- else -%}
+
+        **Emergency reserve raised:** the level shown is the higher reserve floor
+        and the source names the reserve.
+
+        {%- endif %}'
+  - type: grid
+    cards:
     - type: entities
       title: Emergency reserve
       entities:
       - sensor.alpha_ems_emergency_reserve
       - sensor.alpha_ems_emergency_reserve_energy
       - sensor.alpha_ems_emergency_reserve_reason
+  - type: grid
+    cards:
+    - type: markdown
+      title: Emergency reserve status
+      content: '**Level:** {{ state_attr(''sensor.alpha_ems_emergency_reserve_reason'',
+        ''level'') | default(''-'', true) }}
+
+
+        **Reason:** {{ state_attr(''sensor.alpha_ems_emergency_reserve_reason'', ''reason_code'')
+        | default(''-'', true) }}
+
+
+        **Enforcement:** {{ state_attr(''sensor.alpha_ems_emergency_reserve_reason'',
+        ''enforcement_status'') | default(''-'', true) }}{% if state_attr(''sensor.alpha_ems_emergency_reserve_reason'',
+        ''enforcement_block_reason'') %} ({{ state_attr(''sensor.alpha_ems_emergency_reserve_reason'',
+        ''enforcement_block_reason'') }}){% endif %}'
   - type: grid
     cards:
     - type: entities

@@ -11,6 +11,7 @@ from tests.entity_ids import (
     EMERGENCY_RESERVE_ENTITY_IDS,
     EXPECTATION_OPTIONAL_ENTITIES,
     OUTAGE_ENTITY_IDS,
+    PAYBACK_DEVICE_ENTITY_IDS,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -58,6 +59,7 @@ def test_export_only_references_registered_entities():
         set(ALL_ENTITY_IDS)
         | set(OUTAGE_ENTITY_IDS)
         | set(EMERGENCY_RESERVE_ENTITY_IDS)
+        | set(PAYBACK_DEVICE_ENTITY_IDS)
         | set(EXPECTATION_OPTIONAL_ENTITIES)
         | {"binary_sensor.alpha_ems_problem"}
     )

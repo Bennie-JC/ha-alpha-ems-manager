@@ -47,7 +47,13 @@ entities:
 
 The "Reserve and outages" view starts with the reserve floor and the rule that set it (the reserve level and level source of the decision explanation), followed by the emergency reserve sensors. The "Current decision" card on the plan view ends with the decision reason. When the decision has not reported a value, the card shows an explanatory text instead of an unknown state. The dispatch mode and its renewal are not part of this view yet.
 
-## Net return
+## Recovery mode, level and source
+
+The "Reserve and outages" view also has a "Recovery and reserve" card with the recovery mode, the reserve level and the level source of the decision explanation, and one line that tells the state of the emergency reserve: off (no reserve is held back), on but not raised (armed, level `normal` or `winter`), or raised (the level shown is the higher reserve floor and the source names the reserve).
+
+## Net return, savings and payback
+
+The financial view shows, next to the net return cards, a card with the net return after wear and the savings versus no battery and versus self-consumption. The "Payback" card lists the payback in years in total and per device that has an investment amount. Only the battery has a measured return, so a payback that cannot be computed (for example `no_realised_benefit` or `no_investment_configured`) shows the reason text from the `unavailable_reason_text` attribute of the sensor, never a bare unknown.
 
 ```yaml
 type: horizontal-stack

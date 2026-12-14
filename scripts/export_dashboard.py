@@ -74,7 +74,9 @@ def default_entity_ids() -> dict[str, str]:
     for name in dir(sensor_module):
         if not name.endswith("SENSORS"):
             continue
-        for description in getattr(sensor_module, name):
+        group = getattr(sensor_module, name)
+        # A group is a tuple of descriptions or a mapping (device -> description).
+        for description in group.values() if isinstance(group, dict) else group:
             label = description.name
             if not isinstance(label, str):
                 label = translated.get(description.translation_key, {}).get("name")
