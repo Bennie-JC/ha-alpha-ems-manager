@@ -62,18 +62,19 @@ async def test_menu_lists_the_category_pages(
     result = await hass.config_entries.options.async_init(setup_integration.entry_id)
     assert result["type"] is FlowResultType.MENU
     assert result["menu_options"] == [
+        "battery",
         "grid",
         "solar",
-        "battery",
         "ev",
         "ev_vehicle",
         "heating",
-        "outage",
-        "outage_priorities",
-        "emergency",
+        "airco",
         "supplier",
         "supplier_advanced",
         "economics",
+        "outage",
+        "outage_priorities",
+        "emergency",
         "preferences",
         "control",
         "energy",

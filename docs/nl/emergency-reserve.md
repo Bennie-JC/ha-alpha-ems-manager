@@ -8,7 +8,7 @@ stroom kan voorzien. Wanneer ingeschakeld houdt Alpha EMS een deel van de batter
 vrijgegeven als het risico voorbij is.
 
 De functie staat **standaard uit**. Niets op deze pagina verandert het gedrag totdat je haar
-inschakelt in de opties (pagina **Noodreserve voor back-up**).
+inschakelt in de opties (pagina **Noodreserve voor back-up**, menu-item *Noodstroom: reserve*).
 
 ## Drie verschillende grenzen
 
@@ -79,7 +79,7 @@ van het risico gelden.
 
 ## Configuratievelden
 
-Alle velden staan op de optiepagina **Noodreserve voor back-up**; zie ook
+Alle velden staan op de optiepagina **Noodreserve voor back-up** (menu-item *Noodstroom: reserve*); zie ook
 [Configuratie](configuration.md#noodreserve-voor-back-up).
 
 | Veld | Betekenis |

@@ -19,6 +19,10 @@ counts, the ground truth for classifier tests). Names are synthetic only.
   PV, battery, grid meter and house load, invented ids only
 * ``scenario_alphaess_extended`` - the standard set plus an extra EV charger
   and a boiler (synthetic additions only)
+* ``scenario_hybrid_no_device`` - F4: hybrid inverter entities without any
+  registry device (SoC, SoH, power); one battery
+* ``scenario_device_batteries_only`` - F5: sensor, UPS and phone batteries only
+* ``scenario_vehicle_integration`` - F6: a vehicle whose name has no ``ev`` token
 * ``scenario_noisy``       - duplicate sensors, unknown units, a unit with a
   differing case (``KW``/``wh``) and a disabled entity
 """
@@ -26,6 +30,7 @@ counts, the ground truth for classifier tests). Names are synthetic only.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 
 from .builders import (
     Builder,
@@ -237,6 +242,71 @@ def scenario_noisy() -> Scenario:
     return b.build("noisy")
 
 
+def scenario_hybrid_no_device() -> Scenario:
+    """F4: a hybrid inverter that registers no device at all."""
+    b = Builder()
+    for eid, dc, unit, state in (
+        ("sensor.hyb_battery_soc", "battery", "%", "55"),
+        ("sensor.hyb_battery_soh", "battery", "%", "97"),
+        ("sensor.hyb_battery_power", "power", "W", "-500"),
+        ("sensor.hyb_pv_power", "power", "W", "1200"),
+    ):
+        b.entity(
+            eid,
+            device_id=None,
+            category="battery" if eid.endswith("_soc") else None,
+            device_class=dc,
+            unit=unit,
+            state_class="measurement",
+            state=state,
+        )
+    b.entities[:] = [replace(e, config_entry_id="entry_hyb") for e in b.entities]
+    return b.build("hybrid_no_device")
+
+
+def scenario_device_batteries_only() -> Scenario:
+    """F5: only device batteries: a door sensor, a UPS and a phone."""
+    b = Builder()
+    add_grid_meter(b)
+    add_ups(b)
+    for key, model in (("door_sensor", "Model S"), ("phone", "Model P")):
+        dev = b.device(key, f"Test {key}", model=model)
+        b.entity(
+            f"sensor.test_{key}_battery",
+            device_id=dev,
+            category=None,
+            device_class="battery",
+            unit="%",
+            state_class="measurement",
+            state="80",
+        )
+    return b.build("device_batteries_only")
+
+
+def scenario_vehicle_integration() -> Scenario:
+    """F6: a vehicle integration whose names carry no ``ev`` token."""
+    b = Builder()
+    inv = add_inverter(b)
+    add_battery(b, inv)
+    dev = b.device("roadster", "Test roadster", model="Model R")
+    for suffix, dc, unit, state in (
+        ("battery_level", "battery", "%", "62"),
+        ("range", "distance", "km", "310"),
+        ("mileage", "distance", "km", "12000"),
+        ("charging_power", "power", "kW", "0"),
+    ):
+        b.entity(
+            f"sensor.test_roadster_{suffix}",
+            device_id=dev,
+            category=None,
+            device_class=dc,
+            unit=unit,
+            state_class="measurement",
+            state=state,
+        )
+    return b.build("vehicle_integration")
+
+
 ALL_SCENARIOS: dict[str, Callable[[], Scenario]] = {
     f.__name__.removeprefix("scenario_"): f
     for f in (
@@ -252,6 +322,9 @@ ALL_SCENARIOS: dict[str, Callable[[], Scenario]] = {
         scenario_car_climate,
         scenario_alphaess_standard,
         scenario_alphaess_extended,
+        scenario_hybrid_no_device,
+        scenario_device_batteries_only,
+        scenario_vehicle_integration,
         scenario_noisy,
     )
 }

@@ -418,7 +418,7 @@ A missing override file is normal and is not an error.
 
 **No network at startup.** The integration never downloads tariff data while it starts. Without your action it only reads the two local files.
 
-**Optional remote update.** The switch `registry_remote_update` (on the Statutory values - override only page, `supplier_advanced`) is **off by default**. Only when you switch it on does the integration check the public registry of this project. A downloaded file passes the same strict validation and is never applied without your confirmation.
+**Optional remote update.** The switch `registry_remote_update` (on the Statutory values - override only page, menu entry *Supplier: statutory values*, `supplier_advanced`) is **off by default**. Only when you switch it on does the integration check the public registry of this project. A downloaded file passes the same strict validation and is never applied without your confirmation.
 
 **Tax reduction.** If your own tax reduction (heffingskorting) differs from the bundled value, set it in the options: `tax_reduction_eur_year` (EUR per year) and `tax_reduction_from` (an ISO date, from which it applies). Both stay empty by default; empty means the bundled value applies. Only the contract comparison reads them.
 

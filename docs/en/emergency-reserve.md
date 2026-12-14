@@ -7,7 +7,7 @@ When enabled, Alpha EMS holds back part of the battery as an **emergency reserve
 grows with the risk of a power cut and is released again when the risk has passed.
 
 The feature is **off by default**. Nothing in this page changes behaviour until you enable
-it in the options (**Emergency backup reserve** page).
+it in the options (**Emergency backup reserve** page, menu entry *Emergency power: reserve*).
 
 ## Three different limits
 
@@ -76,7 +76,7 @@ source (for example `stale_source:<name>`), so a failing feed never silently loo
 
 ## Configuration fields
 
-All fields are on the **Emergency backup reserve** options page; see also
+All fields are on the **Emergency backup reserve** options page (menu entry *Emergency power: reserve*); see also
 [Configuration](configuration.md#emergency-backup-reserve).
 
 | Field | Meaning |

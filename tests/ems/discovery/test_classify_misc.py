@@ -76,7 +76,7 @@ def test_ups_lists_runtime_in_seconds():
 
 def test_scenarios_without_ups_list_none():
     for name, make in ALL_SCENARIOS.items():
-        if name in ("ups_only", "full"):
+        if name in ("ups_only", "full", "device_batteries_only"):
             continue
         out = classify_misc(make().snapshot)
         assert out["ups"] == (), name

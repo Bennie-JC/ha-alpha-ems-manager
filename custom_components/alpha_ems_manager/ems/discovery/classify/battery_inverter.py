@@ -33,6 +33,9 @@ from ..vocab import (
     CONTROL_DOMAINS as _CONTROL_DOMAINS,
 )
 from ..vocab import (
+    DEVICE_BATTERY as _DEVICE_BATTERY,
+)
+from ..vocab import (
     DISCHARGE as _DISCHARGE,
 )
 from ..vocab import (
@@ -40,6 +43,9 @@ from ..vocab import (
 )
 from ..vocab import (
     GROSS as _GROSS,
+)
+from ..vocab import (
+    HEALTH as _HEALTH,
 )
 from ..vocab import (
     INVERTER as _INVERTER,
@@ -62,7 +68,17 @@ from ..vocab import (
 from ..vocab import (
     ROUND_TRIP as _ROUND_TRIP,
 )
-from .grid_pv import _dev_class, _entity_tokens, _is_power, _tokens, _unit
+from ..vocab import (
+    VEHICLE_EVIDENCE as _VEHICLE_EVIDENCE,
+)
+from .grid_pv import (
+    _dev_class,
+    _entity_tokens,
+    _is_counter,
+    _is_power,
+    _tokens,
+    _unit,
+)
 
 SOURCE_KIND = "classifier.battery_inverter"
 
@@ -141,13 +157,60 @@ class _View:
 
 
 def _is_soc(e: EntitySnap, view: _View) -> bool:
+    toks = view.tokens(e)
+    own = _entity_tokens(e)
+    # A state-of-health value is not a state of charge.
+    if own & _HEALTH and not own & ({"soc", "charge", "level"}):
+        return False
     return (
         e.domain in ("sensor", "")
         and e.entity_category is None
         and _dev_class(e) == "battery"
         and _unit(e) == "%"
-        and not (view.tokens(e) & _NOT_HOME_BATTERY)
+        and not (toks & _NOT_HOME_BATTERY)
     )
+
+
+def _group_of(view: _View, e: EntitySnap) -> str:
+    """The real device, else the pseudo-device, else the entity itself."""
+    if e.device_id:
+        return e.device_id
+    for pid, ents in view.by_device.items():
+        if is_pseudo_id(pid) and any(x.entity_id == e.entity_id for x in ents):
+            return pid
+    return e.entity_id
+
+
+def _group_entities(view: _View, ref: str) -> list[EntitySnap]:
+    return view.by_device.get(ref, [])
+
+
+def _is_vehicle(view: _View, ref: str) -> bool:
+    return any(
+        _entity_tokens(e) & _VEHICLE_EVIDENCE for e in _group_entities(view, ref)
+    )
+
+
+def _has_storage_evidence(view: _View, ref: str) -> bool:
+    """A power sensor, charge/discharge counters or storage controls."""
+    for e in _group_entities(view, ref):
+        toks = _entity_tokens(e)
+        if e.domain in ("sensor", "") and e.entity_category is None:
+            if _is_power(e) and not toks & {"forecast", "estimate"}:
+                return True
+            if _is_counter(e) and toks & (_CHARGE | _DISCHARGE):
+                return True
+        elif e.domain in _CONTROL_DOMAINS and _capability(e, toks) is not None:
+            return True
+    return False
+
+
+def _is_gadget(view: _View, ref: str) -> bool:
+    """Name evidence that a battery without storage evidence is a gadget."""
+    names = view.device_tokens(ref) | frozenset().union(
+        *(_entity_tokens(e) for e in _group_entities(view, ref))
+    )
+    return bool(names & _DEVICE_BATTERY)
 
 
 def _inverter_devices(view: _View) -> set[str]:
@@ -326,7 +389,7 @@ def _battery(
     inverter_ids: set[str],
     specs: Any,
 ) -> tuple[BatteryInfo, str | None]:
-    dev_id = soc[0].device_id
+    dev_id = soc[0].device_id or (ref if is_pseudo_id(ref) else None)
     chain = view.chain(dev_id)
     inverter_ref = next((d for d in chain if d in inverter_ids), None)
     own = [dev_id] if dev_id else []
@@ -334,7 +397,7 @@ def _battery(
     shared = inverter_ref == dev_id
     src = _src(ref)
 
-    ambiguous = len(soc) > 1
+    ambiguous = len(soc) > 1 or not _has_storage_evidence(view, ref)
     soc_found = discovered(
         soc[0].entity_id,
         Confidence.UNCERTAIN if ambiguous else Confidence.LIKELY,
@@ -434,11 +497,17 @@ def classify_battery_inverter(
     groups: dict[str, list[EntitySnap]] = {}
     for e in view.entities:
         if _is_soc(e, view):
-            groups.setdefault(e.device_id or e.entity_id, []).append(e)
+            groups.setdefault(_group_of(view, e), []).append(e)
 
     batteries = []
     hybrid: set[str] = set()
     for ref in sorted(groups):
+        # Vehicles and gadgets are excluded by evidence; a lone SoC without
+        # storage evidence stays as an uncertain battery that needs confirming.
+        if _is_vehicle(view, ref) or (
+            not _has_storage_evidence(view, ref) and _is_gadget(view, ref)
+        ):
+            continue
         info, inv = _battery(view, ref, groups[ref], inverter_ids, specs)
         batteries.append(info)
         if inv == ref:
