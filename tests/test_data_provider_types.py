@@ -68,3 +68,17 @@ def test_no_homeassistant_import():
             elif isinstance(node, ast.ImportFrom):
                 names = [node.module or ""]
             assert not any(n.split(".")[0] == "homeassistant" for n in names), path
+
+
+def test_every_reason_code_has_english_en_and_nl_text():
+    import json
+
+    from custom_components.alpha_ems_manager import sensor_provider
+
+    root = Path(sensor_provider.__file__).parent / "translations"
+    codes = set(reasons.REASON_CODES)
+    assert codes == set(sensor_provider.UNAVAILABLE_REASONS)
+    for lang in ("en", "nl"):
+        data = json.loads((root / f"{lang}.json").read_text())
+        options = data["selector"]["unavailable_reason"]["options"]
+        assert codes <= set(options), (lang, codes - set(options))

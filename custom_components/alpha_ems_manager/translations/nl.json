@@ -771,7 +771,16 @@
         "no_ledger_yet": "De energieboekhouding heeft nog geen resultaat opgeleverd, dus er is geen waarde om te tonen.",
         "no_day_data": "De boekhouding heeft nog geen gegevens voor deze periode, dus er is geen waarde om te tonen.",
         "no_soc_source": "De laadtoestand of capaciteit van de batterij is niet beschikbaar, dus het nettorendement kan nog niet worden bijgehouden.",
-        "no_usable_capacity": "De batterijcapaciteit is niet bekend, dus equivalente cycli kunnen niet worden berekend."
+        "no_usable_capacity": "De batterijcapaciteit is niet bekend, dus equivalente cycli kunnen niet worden berekend.",
+        "no_flows_yet": "Er zijn nog geen energiestromen gemeten.",
+        "not_configured": "Dit is niet ingesteld, dus er is geen waarde om te tonen.",
+        "no_deferrable_device": "Er is geen uitstelbaar apparaat ingesteld, dus er valt niets te plannen.",
+        "learning_in_progress": "Het systeem leert deze waarde nog, dus hij is nog niet beschikbaar.",
+        "plan_not_available": "Er is geen actueel plan om deze waarde uit te halen.",
+        "not_planned": "Voor deze periode is niets gepland.",
+        "first_day_in_progress": "De eerste dag loopt nog, dus er is nog geen volledige waarde.",
+        "no_investment_configured": "Er is geen investeringsbedrag ingesteld, dus er is geen rendement om te tonen.",
+        "no_realised_benefit": "Er is nog geen voordeel gerealiseerd, dus er is geen terugverdientijd om te tonen."
       }
     },
     "value_origin": {

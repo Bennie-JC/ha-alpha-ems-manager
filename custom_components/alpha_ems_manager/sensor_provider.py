@@ -132,23 +132,34 @@ def _lp_today(coordinator: Any) -> Any:
 
 #: Reason codes of ``unavailable_reason``. One fixed set, reused by every sensor
 #: that explains an unknown state; the plain-language text sits next to the code.
-REASON_OWN_PRICE_SOURCE_OFF = "own_price_source_off"
-REASON_NO_SUPPLIER = "no_supplier"
-REASON_SUPPLIER_UNRESOLVED = "supplier_unresolved"
-REASON_SUPPLIER_UNCONFIRMED = "supplier_unconfirmed"
-REASON_TARIFFS_UNCONFIRMED = "tariffs_unconfirmed"
-REASON_NO_PRICE_DATA = "no_price_data"
-REASON_NO_TARIFF_RULES = "no_tariff_rules"
-REASON_PRICE_CALCULATION_FAILED = "price_calculation_failed"
-REASON_NO_PLAN_YET = "no_plan_yet"
-REASON_NO_PV = "no_pv"
-REASON_NO_RESERVE_PROJECTION = "no_reserve_projection"
-REASON_NO_LEARNED_EFFICIENCY = "no_learned_efficiency"
-REASON_LEARNED_REJECTED = "learned_rejected"
-REASON_NO_LEDGER_YET = "no_ledger_yet"
-REASON_NO_DAY_DATA = "no_day_data"
-REASON_NO_SOC_SOURCE = "no_soc_source"
-REASON_NO_USABLE_CAPACITY = "no_usable_capacity"
+from .data_provider.reasons import (  # noqa: F401  re-exported
+    REASON_FIRST_DAY_IN_PROGRESS,
+    REASON_LEARNED_REJECTED,
+    REASON_LEARNING_IN_PROGRESS,
+    REASON_NOT_CONFIGURED,
+    REASON_NOT_PLANNED,
+    REASON_NO_DAY_DATA,
+    REASON_NO_DEFERRABLE_DEVICE,
+    REASON_NO_FLOWS_YET,
+    REASON_NO_INVESTMENT,
+    REASON_NO_LEARNED_EFFICIENCY,
+    REASON_NO_LEDGER_YET,
+    REASON_NO_PLAN_YET,
+    REASON_NO_PRICE_DATA,
+    REASON_NO_PV,
+    REASON_NO_REALISED_BENEFIT,
+    REASON_NO_RESERVE_PROJECTION,
+    REASON_NO_SOC_SOURCE,
+    REASON_NO_SUPPLIER,
+    REASON_NO_TARIFF_RULES,
+    REASON_NO_USABLE_CAPACITY,
+    REASON_OWN_PRICE_SOURCE_OFF,
+    REASON_PLAN_NOT_AVAILABLE,
+    REASON_PRICE_CALCULATION_FAILED,
+    REASON_SUPPLIER_UNCONFIRMED,
+    REASON_SUPPLIER_UNRESOLVED,
+    REASON_TARIFFS_UNCONFIRMED,
+)
 
 UNAVAILABLE_REASONS: dict[str, str] = {
     REASON_OWN_PRICE_SOURCE_OFF: (
@@ -203,6 +214,25 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     ),
     REASON_NO_USABLE_CAPACITY: (
         "The battery capacity is not known, so equivalent cycles cannot be calculated."
+    ),
+    REASON_NO_FLOWS_YET: "No energy flows have been measured yet.",
+    REASON_NOT_CONFIGURED: "This is not configured, so there is no value to show.",
+    REASON_NO_DEFERRABLE_DEVICE: (
+        "No deferrable device is set up, so there is nothing to plan."
+    ),
+    REASON_LEARNING_IN_PROGRESS: (
+        "The system is still learning this value, so it is not available yet."
+    ),
+    REASON_PLAN_NOT_AVAILABLE: "There is no current plan to take this value from.",
+    REASON_NOT_PLANNED: "Nothing is planned for this period.",
+    REASON_FIRST_DAY_IN_PROGRESS: (
+        "The first day is still in progress, so there is no complete value yet."
+    ),
+    REASON_NO_INVESTMENT: (
+        "No investment amount is configured, so there is no return to show."
+    ),
+    REASON_NO_REALISED_BENEFIT: (
+        "No benefit has been realised yet, so there is no payback to show."
     ),
 }
 
