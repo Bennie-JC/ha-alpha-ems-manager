@@ -173,6 +173,24 @@ def assess_tariffs_by_step(
                 f"unconfirmed_supplier_profile:{k}"
                 for k in unconfirmed_kinds(profile, decision_relevant=True)
             )
+        pending = resolution.pending if resolution is not None else None
+        if pending is not None:
+            # The profile valid on this date is unconfirmed: never assess the
+            # step through an older confirmed profile.
+            kinds = unconfirmed_kinds(pending, decision_relevant=True)
+            if kinds:
+                reasons.update(f"unconfirmed_supplier_profile:{k}" for k in kinds)
+            else:
+                reasons.add("unconfirmed_supplier_profile")
+        pending = resolution.pending if resolution is not None else None
+        if pending is not None:
+            # The profile valid on this date is unconfirmed: never assess the
+            # step through an older confirmed profile.
+            kinds = unconfirmed_kinds(pending, decision_relevant=True)
+            if kinds:
+                reasons.update(f"unconfirmed_supplier_profile:{k}" for k in kinds)
+            else:
+                reasons.add("unconfirmed_supplier_profile")
         if resolution is not None and resolution.needs_confirmation:
             reasons.add("profile_needs_confirmation")
         reasons.update(
