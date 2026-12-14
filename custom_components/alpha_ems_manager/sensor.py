@@ -195,6 +195,7 @@ from .const import (
     SENSOR_NG_PLAN_NET_COST,
     SENSOR_NG_SOLVE_TIME,
     SENSOR_NG_START_ADVICE_TIME,
+    SENSOR_NG_TARIFFS_UPDATED,
     SENSOR_SOLAR_POWER,
     SENSOR_SYSTEM_STATUS,
     SYSTEM_STATUS_OPTIONS,
@@ -240,6 +241,7 @@ from .ems_plan_view import (
 )
 from .ems_runtime.deprecation_notices import deprecated_use
 from .ems_runtime.health_collect import summarize
+from .ems_runtime.tariff_applied import last_applied
 from .plan import BatteryPlan
 from .realized import _basis_map
 from .reserve import RESERVE_BASIS, shortfall
@@ -562,6 +564,27 @@ def _ng_start_advice_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
         "end": start + length * timedelta(minutes=15),
         "cost_eur": advice.cost_eur,
         "saving_eur": advice.saving_eur,
+    }
+
+
+def _ng_tariffs_updated(coordinator: AlphaEmsCoordinator) -> datetime | None:
+    """When the last supplier period was auto-applied, or ``None`` before any."""
+    record = last_applied(coordinator.hass, coordinator.entry.entry_id)
+    return None if record is None else datetime.fromisoformat(record["applied_at"])
+
+
+def _ng_tariffs_updated_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Effective period and ids of the last applied period; never an amount."""
+    record = last_applied(coordinator.hass, coordinator.entry.entry_id)
+    if record is None:
+        return {}
+    return {
+        "effective_from": record.get("valid_from"),
+        "effective_to": record.get("valid_to"),
+        "supplier_id": record.get("supplier_id"),
+        "contract_id": record.get("contract_id"),
+        "profile_version": record.get("version"),
+        "catalogue_data_version": record.get("catalogue_data_version"),
     }
 
 
@@ -2992,6 +3015,15 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         value_fn=_ng_field("start_advice_at"),
         attributes_fn=_ng_start_advice_attributes,
         available_fn=_ng_start_advice_available,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_NG_TARIFFS_UPDATED,
+        name="Tariffs updated",
+        icon="mdi:update",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_ng_tariffs_updated,
+        attributes_fn=_ng_tariffs_updated_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_EQUIVALENT_CYCLES_TODAY,

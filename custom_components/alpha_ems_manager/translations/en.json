@@ -1173,6 +1173,9 @@
       "ng_start_advice_time": {
         "name": "Start advice"
       },
+      "ng_tariffs_updated": {
+        "name": "Tariffs updated"
+      },
       "ng_equivalent_cycles_today": {
         "name": "Equivalent cycles today"
       },
