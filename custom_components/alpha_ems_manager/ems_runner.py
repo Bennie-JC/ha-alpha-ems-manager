@@ -217,6 +217,7 @@ from .ems_bridge import (
     LaterOutlook,
     build_problem_inputs,
     entry_options,
+    ev_phase_indices,
     solve_joint,
 )
 from .ems_history import (
@@ -231,7 +232,12 @@ from .ems_history import (
 )
 from .ems_ledger_store import NettingYtd
 from .ems_plan_view import LpPlanView, build_plan_view
-from .ev_adapter import EvAdapterState, async_write_ev, ev_capabilities
+from .ev_adapter import (
+    EvAdapterState,
+    async_write_ev,
+    ev_capabilities,
+    ev_phase_count,
+)
 from .net_return import (
     _STEP,
     LEDGER_DAYS,  # noqa: F401  (re-exported for callers and tests)
@@ -2705,7 +2711,8 @@ class ShadowRunner:
         limit = import_limit_kw(options)
         if limit is not None:
             problem = replace(problem, max_import_kw=limit)
-        problem = JointProblemBuilder(problem).add_ev(ev.spec).build()
+        ev_rows = ev_phase_indices(ev_phase_count(options))
+        problem = JointProblemBuilder(problem).add_ev(ev.spec, phases=ev_rows).build()
         fallback = inputs.fallback_problem
         if fallback is not None:
             try:
@@ -2720,7 +2727,7 @@ class ShadowRunner:
                 short = None
             # Without a matching EV spec the fallback would plan another problem.
             fallback = (
-                JointProblemBuilder(fallback).add_ev(short).build()
+                JointProblemBuilder(fallback).add_ev(short, phases=ev_rows).build()
                 if short is not None
                 else None
             )
