@@ -141,3 +141,5 @@ class ReserveDecision:
     #: load. ``None`` without a critical-load input.
     outage_available_kwh: float | None = None
     outage_hours: float | None = None
+    #: End of the horizon the floors were computed over (``None`` when unknown).
+    horizon_end: datetime | None = None

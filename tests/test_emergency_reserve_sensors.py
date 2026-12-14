@@ -151,7 +151,15 @@ def test_no_decision_is_unavailable_never_zero(key) -> None:
     sensor = _sensor(key, None)
     assert not sensor.available
     assert sensor.native_value is None
-    assert sensor.extra_state_attributes == {}
+    if key == SENSOR_EMERGENCY_NEXT_CHANGE:
+        # Never an empty set: the status says why there is no change.
+        assert sensor.extra_state_attributes == {
+            "status": "reserve_unavailable",
+            "reason": "reserve_disabled",
+            "horizon_end": None,
+        }
+    else:
+        assert sensor.extra_state_attributes == {}
 
 
 def test_attributes() -> None:
@@ -187,7 +195,12 @@ def test_attributes() -> None:
         }
     ]
     nxt = _sensor(SENSOR_EMERGENCY_NEXT_CHANGE, _decision())
-    assert nxt.extra_state_attributes == {"next_percent": 30.0}
+    assert nxt.extra_state_attributes == {
+        "status": "scheduled",
+        "reason": None,
+        "horizon_end": None,
+        "next_percent": 30.0,
+    }
     src = _sensor(SENSOR_EMERGENCY_SOURCES, _decision()).extra_state_attributes
     assert src["sources"]["knmi"]["status"] == "ok"
     assert src["sources"]["knmi"]["detail"] == "fine"
@@ -337,3 +350,56 @@ def test_reason_sensor_reports_every_level_and_off(level) -> None:
     ).extra_state_attributes
     assert attrs["level"] == level.name.lower()
     assert attrs["reason_code"] == f"code_{level.name}"
+
+
+HORIZON_END = NOW + timedelta(hours=24)
+
+
+def _case(kind: str) -> ReserveDecision | None:
+    """Reserve off, on and not raised, on and raised."""
+    base = _decision()
+    if kind == "off":
+        return None
+    if kind == "not_raised":
+        return dataclasses.replace(
+            base,
+            floor_frac_per_step=(0.2, 0.2),
+            current_reserve_frac=0.2,
+            next_change_at=None,
+            next_change_frac=None,
+            horizon_end=HORIZON_END,
+        )
+    return dataclasses.replace(base, horizon_end=HORIZON_END)
+
+
+@pytest.mark.parametrize(
+    ("kind", "status", "reason", "percent"),
+    [
+        ("off", "reserve_unavailable", "reserve_disabled", None),
+        ("not_raised", "no_change_planned", "level_constant_over_horizon", None),
+        ("raised", "scheduled", None, 30.0),
+    ],
+)
+def test_next_change_always_carries_status_reason_and_horizon_end(
+    kind, status, reason, percent
+):
+    attrs = _sensor(SENSOR_EMERGENCY_NEXT_CHANGE, _case(kind)).extra_state_attributes
+    assert attrs["status"] == status
+    assert attrs["reason"] == reason
+    assert attrs.get("next_percent") == percent
+    assert attrs["horizon_end"] == (None if kind == "off" else HORIZON_END.isoformat())
+
+
+def test_constant_floor_has_an_empty_state_and_a_reason():
+    sensor = _sensor(SENSOR_EMERGENCY_NEXT_CHANGE, _case("not_raised"))
+    assert sensor.native_value is None
+
+
+def test_all_sources_failing_without_a_change_is_reserve_unavailable():
+    decision = dataclasses.replace(
+        _case("not_raised"),
+        sources=(SourceReport("x", SourceStatus.ERROR, None, timedelta(hours=1)),),
+    )
+    attrs = _sensor(SENSOR_EMERGENCY_NEXT_CHANGE, decision).extra_state_attributes
+    assert attrs["status"] == "reserve_unavailable"
+    assert attrs["reason"] == "sources_unavailable"

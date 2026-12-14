@@ -1126,6 +1126,7 @@
       "ng_fallback_reason": {
         "name": "Fallback reason",
         "state": {
+          "none": "No fallback",
           "solver_failed": "Solver failed",
           "solver_timeout": "Solver timed out",
           "inputs_missing": "Inputs missing",
@@ -1135,12 +1136,25 @@
           "modelled_prices_only": "Only modelled prices",
           "plan_missing": "No plan available",
           "recovering": "Recovering the plan",
+          "recovery_timed_out": "Recovery timed out",
+          "gate_pending": "Waiting for the start checks",
           "selector_error": "Strategy selector error",
           "steering_own": "Own steering",
           "no_solver": "No solver available",
           "runner_error": "Runner error",
           "blocked_unconfirmed_tariffs": "Not trading: tariffs not confirmed",
           "unknown_fallback": "Unknown fallback"
+        },
+        "state_attributes": {
+          "ok_solves": {
+            "name": "Successful solves"
+          },
+          "reloads": {
+            "name": "Reloads"
+          },
+          "last_failure": {
+            "name": "Last failure"
+          }
         }
       },
       "battery_efficiency": {
@@ -1209,6 +1223,15 @@
         "state_attributes": {
           "next_percent": {
             "name": "Next reserve"
+          },
+          "status": {
+            "name": "Status"
+          },
+          "reason": {
+            "name": "Reason"
+          },
+          "horizon_end": {
+            "name": "Horizon end"
           }
         }
       },
@@ -1311,7 +1334,18 @@
         "name": "Battery Return"
       },
       "ng_decision_explanation": {
-        "name": "Decision explanation"
+        "name": "Decision explanation",
+        "state_attributes": {
+          "recovery_mode": {
+            "name": "Recovery mode"
+          },
+          "reserve_level": {
+            "name": "Reserve level"
+          },
+          "level_source": {
+            "name": "Level source"
+          }
+        }
       },
       "ng_plan_horizon": {
         "name": "Plan horizon"

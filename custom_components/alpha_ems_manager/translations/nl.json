@@ -1126,6 +1126,7 @@
       "ng_fallback_reason": {
         "name": "Reden terugval",
         "state": {
+          "none": "Geen terugval",
           "solver_failed": "Oplosser mislukt",
           "solver_timeout": "Oplosser te traag",
           "inputs_missing": "Invoer ontbreekt",
@@ -1135,12 +1136,25 @@
           "modelled_prices_only": "Alleen gemodelleerde prijzen",
           "plan_missing": "Geen plan beschikbaar",
           "recovering": "Plan herstellen",
+          "recovery_timed_out": "Herstel verlopen",
+          "gate_pending": "Wacht op de startcontroles",
           "selector_error": "Fout in strategiekeuze",
           "steering_own": "Eigen sturing",
           "no_solver": "Geen solver beschikbaar",
           "runner_error": "Fout in runner",
           "blocked_unconfirmed_tariffs": "Geen handel: tarieven niet bevestigd",
           "unknown_fallback": "Onbekende terugval"
+        },
+        "state_attributes": {
+          "ok_solves": {
+            "name": "Geslaagde berekeningen"
+          },
+          "reloads": {
+            "name": "Herladingen"
+          },
+          "last_failure": {
+            "name": "Laatste fout"
+          }
         }
       },
       "battery_efficiency": {
@@ -1209,6 +1223,15 @@
         "state_attributes": {
           "next_percent": {
             "name": "Volgende reserve"
+          },
+          "status": {
+            "name": "Status"
+          },
+          "reason": {
+            "name": "Reden"
+          },
+          "horizon_end": {
+            "name": "Einde horizon"
           }
         }
       },
@@ -1311,7 +1334,18 @@
         "name": "Batterijrendement"
       },
       "ng_decision_explanation": {
-        "name": "Toelichting besluit"
+        "name": "Toelichting besluit",
+        "state_attributes": {
+          "recovery_mode": {
+            "name": "Herstelmodus"
+          },
+          "reserve_level": {
+            "name": "Reservelevel"
+          },
+          "level_source": {
+            "name": "Bron van het level"
+          }
+        }
       },
       "ng_plan_horizon": {
         "name": "Planhorizon"
