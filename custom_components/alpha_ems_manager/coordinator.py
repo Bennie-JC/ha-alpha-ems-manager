@@ -69,6 +69,7 @@ from .alphaess_device import (
     action_refusal,
     build_command,
     device_power_kw,
+    dispatch_mode_step,
     dispatch_refusal,
     limit_command,
     plan_arm_parameters,
@@ -8184,7 +8185,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         previous = None if snapshot is None else snapshot.dispatch_duration_minutes
         duration = deadman_minutes(previous)
         if active:
-            steps = plan_dispatch_cutoff(wanted) + plan_dispatch_rearm(duration)
+            # Mode 2, power 0, cutoff, duration: every volatile register a reset
+            # could change, as the full hold writes them (minus enable and PV).
+            steps = (
+                dispatch_mode_step(DISPATCH_MODE_SOC_CONTROL),
+                *plan_dispatch_power(0.0),
+                *plan_dispatch_cutoff(wanted),
+                *plan_dispatch_rearm(duration),
+            )
         else:
             steps = plan_dispatch_floor_hold(wanted, duration)
         if await self._async_send_locked(steps, now=now, verify=None):
@@ -16056,8 +16064,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # the same deadband decision the sixty-second tick makes, from the
             # same pure function -- so the two writers cannot disagree about what
             # "moved" means.
-            stage_two = ()
-            if setpoint is not None and setpoint.update_needed:
+            #
+            # **Self-healing renewal (P-1033).** The mode and the power are
+            # volatile dispatch registers an external reset can change mid-run, so
+            # the renewal rewrites them as the start does: mode, power, cutoff,
+            # dead-man. One renewal per economic cadence, never a write storm.
+            stage_two = (dispatch_mode_step(DISPATCH_MODE_SOC_CONTROL),)
+            if setpoint is not None:
                 stage_two += plan_dispatch_power(setpoint.applied_kw)
             stage_two += plan_dispatch_cutoff(command.cutoff_soc_percent)
             # **The dead-man cadence, and only here.** A sixty-second correction
