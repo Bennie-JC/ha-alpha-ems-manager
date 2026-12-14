@@ -91,6 +91,22 @@ def suggest_battery_options(
     return suggestions
 
 
+def suggest_sole_entry(
+    key: str,
+    entries: Sequence[Mapping[str, Any]],
+    options: Mapping[str, Any],
+    data: Mapping[str, Any],
+) -> str | None:
+    """Return the id of the only selectable config entry for a never-stored key.
+
+    Zero or several entries give no suggestion. A key present in ``options`` or
+    ``data`` -- including an explicit ``None`` -- is never overridden.
+    """
+    if key in options or key in data or len(entries) != 1:
+        return None
+    return str(entries[0]["value"])
+
+
 def _usable_entity(item: Any) -> str | None:
     """Return the entity id of an accepted, not lowest-confidence item, else None."""
     if item is None or not is_auto_accepted(item):
