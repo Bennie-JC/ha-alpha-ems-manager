@@ -1244,14 +1244,13 @@ def snapshot_from_refresh(
 
     from .ems_runtime.registry_notice import resolve_supplier
 
-    plan_starts = [first + _STEP * i for i in range(len(imports))]
     assessment = assess_tariffs(
-        _tariff_options(cfg, view.tz, plan_starts),
+        _tariff_options(cfg),
         resolve_supplier(cfg),
         local_date=now.astimezone(view.tz).date(),
         import_prices=imports,
         export_prices=exports,
-        starts=plan_starts,
+        starts=[first + _STEP * i for i in range(len(imports))],
         tz=view.tz,
         supplier_configured=bool(
             getattr(cfg, "supplier_id", "") and getattr(cfg, "contract_id", "")
