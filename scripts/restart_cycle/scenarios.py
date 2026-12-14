@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from scripts.dashboard_e2e import boot, seed
-from scripts.restart_cycle import harness, versions
+from scripts.restart_cycle import dashboard_check, harness, versions
 from scripts.restart_cycle.result import RestartResult
 
 #: Seed variant of ``scripts.dashboard_e2e.seed`` (confirmed tariffs, no write target).
@@ -51,6 +51,10 @@ def _restart(
     state = session.wait_settled(timeout)
     result.add("restart_settled", state == "loaded", f"entry state: {state}")
     check_after_restart(result, state)
+    if state == "loaded":
+        dashboard_check.check_dashboard(
+            result, dashboard_check.fetch_states(session.base_url, session.access)
+        )
     return True
 
 
