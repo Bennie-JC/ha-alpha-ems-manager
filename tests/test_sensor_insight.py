@@ -715,7 +715,10 @@ def test_decision_explanation_unconfirmed_and_unknown() -> None:
     attrs = _explanation_sensor("en", _explanation(False)).extra_state_attributes
     assert attrs["benefit_eur"] is None and attrs["tariffs_confirmed"] is False
     assert _explanation_sensor("en", None).native_value is None
-    assert _explanation_sensor("en", None).extra_state_attributes == {}
+    assert (
+        _explanation_sensor("en", None).extra_state_attributes["unavailable_reason"]
+        == "no_plan_yet"
+    )
 
 
 def test_cycles_from_configured_capacity_without_plan() -> None:

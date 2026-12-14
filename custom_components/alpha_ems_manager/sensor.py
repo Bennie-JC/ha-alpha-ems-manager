@@ -4169,7 +4169,11 @@ class AlphaEmsSensor(CoordinatorEntity[AlphaEmsCoordinator], SensorEntity):
             if description.attributes_fn is None
             else dict(description.attributes_fn(self.coordinator))
         )
-        if attrs.get("unavailable_reason") is None and self.native_value is None:
+        if (
+            attrs.get("unavailable_reason") is None
+            and self.available
+            and self.native_value is None
+        ):
             reason = unavailable_reason(self.coordinator, description.key)
             if reason is not None:
                 _write_reason(attrs, reason)
