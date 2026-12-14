@@ -24,7 +24,7 @@ inverter.
 __init__.py::_migrate_2_1_to_2_2::async_update_entry config one-off options schema migration at setup; touches options only
 __init__.py::_migrate_2_2_to_2_3::async_update_entry config one-off options schema migration at setup; rewrites a stored legacy_dp steering to ems_lp, touches options only
 __init__.py::_migrate_2_3_to_2_4::async_update_entry config one-off options schema migration at setup; adds the own-engine and Frank supplier options for an FQP setup, never overwrites, touches options only
-__init__.py::_migrate_2_4_to_2_5::async_remove storage one-off registry cleanup at setup; removes only the three retired DP-tied sensor entries of this config entry (matched by unique_id suffix), nothing else
+__init__.py::_remove_sensor_registry_entries::async_remove storage one-off registry cleanup at setup; removes only the retired sensor entries of this config entry (matched by unique_id suffix), nothing else
 __init__.py::_migrate_2_4_to_2_5::async_update_entry config one-off minor-version bump after the registry cleanup; touches nothing else
 __init__.py::_migrate_2_5_to_2_6::async_update_entry config one-off options schema migration at setup; writes the backup marker, applies the key mapping, sets the default battery throughput cost when absent, bumps the minor version; touches options only
 __init__.py::_migrate_2_6_to_2_7::async_update_entry config one-off options migration at setup; moves two retired option keys into _retired_options, touches options only
@@ -55,6 +55,7 @@ ems_store.py::EmsLearnedStore.async_flush::async_save storage writes our own lea
 ems_store.py::EmsLearnedStore.async_remove::async_remove storage method sharing the name; deletes our own store on entry removal
 ems_restart_marker_store.py::RestartMarkerStore.async_save_marker::async_save storage writes the last-good-plan marker (timestamp, release, options hash, profile version; marker only) after an LP cycle; no actuator effect
 ems_restart_marker_store.py::RestartMarkerStore.async_save_plan::async_save storage writes the last-valid-plan snapshot (compact per-quarter kWh, no owner data) next to the marker; no actuator effect
+ems_restart_marker_store.py::RestartMarkerStore.async_save_recovery::async_save storage writes the recovery start and reload count (timestamp and counter only, no plan data); no actuator effect
 ems_runner.py::ShadowRunner._persist_ev_write::async_save storage hands the last written EV limit to our own EV write-state store; no actuator effect, the charger is not called
 ems_store.py::EvWriteStore.async_remove::async_remove storage method sharing the name; deletes our own EV write-state store on entry removal
 ems_store.py::EvWriteStore.async_save::async_save storage writes our own last-written EV limit store; restoring it never writes to the charger

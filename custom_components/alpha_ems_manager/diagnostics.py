@@ -26,6 +26,7 @@ from .alphaess_adapter import read_discharge_cutoff_percent
 from .const import (
     BATTERY_KW_PRECISION,
     BATTERY_MAX_SOC_PERCENT,
+    CONF_BATTERY_CAPACITY_KWH,
     CONFIG_ENTRY_VERSION,
     FORECAST_MATCHER_VERSION,
     FORECAST_MAX_SNAPSHOTS_PER_TARGET,
@@ -88,6 +89,7 @@ from .forecast_history import (
 from .frank_source import FrankCapability, read_current_prices
 from .frank_source import discover as discover_frank
 from .metrics import compute_window, window_from_summaries
+from .option_suggestions import suggest_battery_capacity
 from .plan import plan_as_dict
 from .policy import DEFAULT_POLICY, SHIPPED_POLICIES
 from .price_forecast import PriceForecast
@@ -813,6 +815,31 @@ def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
         "confidence": resolution.confidence,
     }
     return report
+
+
+def _battery_capacity_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Battery capacity with provenance: ``value_kwh``, ``source``, ``confidence``.
+
+    Configured, else discovered (register, attribute or model table), else the
+    learned ``likely`` proposal, else ``unconfirmed`` with a ``reason``. There
+    is no default value. Read-only: the planner keeps its own reader.
+    """
+    configured = getattr(coordinator.config, "battery_capacity_kwh", None)
+    learned = getattr(
+        getattr(coordinator, "learned_battery", None), "capacity_kwh", None
+    )
+    resolution = suggest_battery_capacity(
+        getattr(coordinator, "installation_profile", None),
+        {CONF_BATTERY_CAPACITY_KWH: configured},
+        {},
+        learned if isinstance(learned, (int, float)) else None,
+    )
+    return {
+        "value_kwh": resolution.value_kwh,
+        "source": resolution.source,
+        "confidence": resolution.confidence,
+        "reason": resolution.reason,
+    }
 
 
 def _learned_reserve_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -1548,6 +1575,8 @@ async def async_get_config_entry_diagnostics(
         "battery_plan": _battery_report(coordinator, tz),
         # Configured, learned and effective round-trip efficiency (percent).
         "battery_efficiency": _battery_efficiency_report(coordinator),
+        # Battery capacity: value, source, confidence and, when missing, why.
+        "battery_capacity": _battery_capacity_report(coordinator),
         # The normal emergency reserve: value, source and confidence.
         "emergency_reserve_normal": _learned_reserve_report(coordinator),
         # Insight: plan summary, net return, forecast quality, missed value.

@@ -45,6 +45,7 @@ async def test_diagnostics_report_every_documented_section(
         "forecast_history",
         "battery_plan",
         "battery_efficiency",
+        "battery_capacity",
         "emergency_reserve_normal",
         "insight",
         # Neutral contract comparison report (aggregates, component status,

@@ -15,6 +15,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from ..capacity import SOURCE_MODEL_TABLE, SOURCE_REGISTER
 from ..confidence import Confidence, Discovered, Source, discovered
 from ..grouping import add_pseudo_devices, is_pseudo_id
 from ..profile import BatteryInfo, InverterInfo
@@ -435,14 +436,30 @@ def _battery(
     def pick(
         spec_value: float | None,
         sensor: tuple[float, Confidence] | None,
+        kind: str | None = None,
     ) -> Discovered[float] | None:
+        # ``kind`` names the provenance: a verified table row is ``model_table``,
+        # a sensor is a ``register``; an unverified row stays uncertain.
         if spec_value is not None and verified:
-            return discovered(spec_value, Confidence.CERTAIN, src, safety_critical=True)
+            return discovered(
+                spec_value,
+                Confidence.CERTAIN,
+                Source(SOURCE_MODEL_TABLE, src.ref) if kind else src,
+                safety_critical=True,
+            )
         if sensor is not None:
-            return discovered(sensor[0], sensor[1], src, safety_critical=True)
+            return discovered(
+                sensor[0],
+                sensor[1],
+                Source(SOURCE_REGISTER, src.ref) if kind else src,
+                safety_critical=True,
+            )
         if spec_value is not None:
             return discovered(
-                spec_value, Confidence.UNCERTAIN, src, safety_critical=True
+                spec_value,
+                Confidence.UNCERTAIN,
+                Source(SOURCE_MODEL_TABLE, src.ref) if kind else src,
+                safety_critical=True,
             )
         return None
 
@@ -475,6 +492,7 @@ def _battery(
         capacity_kwh_net=pick(
             spec.capacity_kwh_net if spec else None,
             (cap[0], cap[2]) if cap else None,
+            "capacity",
         ),
         max_charge_kw=pick(spec.max_charge_kw if spec else None, charge),
         max_discharge_kw=pick(spec.max_discharge_kw if spec else None, discharge),

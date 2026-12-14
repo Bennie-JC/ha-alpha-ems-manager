@@ -15,7 +15,12 @@ BANDS = (EfficiencyBand(2.0, 0.97, 0.97), EfficiencyBand(5.0, 0.94, 0.94))
 
 
 def spec(**kw) -> BatterySpec:
-    base = {"max_charge_kw": 5.0, "max_discharge_kw": 4.0, "bands": BANDS}
+    base = {
+        "capacity_kwh": 10.0,
+        "max_charge_kw": 5.0,
+        "max_discharge_kw": 4.0,
+        "bands": BANDS,
+    }
     base.update(kw)
     return BatterySpec(**base)
 
@@ -117,4 +122,9 @@ def test_single_wear_field_and_frozen():
 
 
 def test_defaults_are_valid():
-    assert BatterySpec().usable_kwh > 0
+    assert (
+        BatterySpec(
+            capacity_kwh=10.0,
+        ).usable_kwh
+        > 0
+    )
