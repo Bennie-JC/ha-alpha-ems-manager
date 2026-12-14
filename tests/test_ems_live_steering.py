@@ -364,6 +364,7 @@ def test_coordinator_write_call_sites_are_unchanged():
         "_async_renew_floor_hold",
         "_async_hold_at_zero",
         "_async_stop_dispatch",
+        "_floor_enforcement_attempt",
     }
     # The live hook itself reaches no write at all.
     assert not any(c == "_async_live_targets" for _, c in found)
@@ -1762,7 +1763,7 @@ def test_restart_gate_cold_start_streak_grows_per_ok_solve():
     coord, _, _ = _run_with_marker(None)
     live = coord.ems_live
     block = _gate_diagnostics(live)
-    assert block["restart_source"] == "cold"
+    assert block["restart_source"] == "cold" and block["pending"] is True
     assert block["plan_restored"] is False and block["plan_age_minutes"] is None
     first = block["ok_streak"]
     assert first < ems_runner.RECOVERY_CYCLES

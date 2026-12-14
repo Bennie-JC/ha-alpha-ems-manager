@@ -2766,7 +2766,11 @@ class ShadowRunner:
         live = self.non_steerable_source
         gate = getattr(live, "gate", None)
         if not isinstance(gate, FirstActionGate):
-            return None
+            # Armed but not yet evaluated (a cold start still counting its
+            # streak): show the guards as not passed. Never armed: nothing.
+            if not isinstance(live, LiveSelector) or not live.gate_pending:
+                return None
+            gate = FirstActionGate()
         return {
             **gate.as_dict(),
             "marker_honoured": bool(getattr(live, "marker_honoured", False)),
