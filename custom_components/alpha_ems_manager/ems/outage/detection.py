@@ -116,15 +116,3 @@ def evaluate_work_mode(
     if value.strip().lower() in ("unknown", "unavailable", "none"):
         return SourceState.UNKNOWN
     return SourceState.GOOD
-
-
-def evaluate_ups_bypass(
-    reading: SourceReading | None,
-    threshold_v: float = DEFAULT_THRESHOLD_V,
-    max_age_s: float = DEFAULT_DETECTION_MAX_AGE_S,
-) -> SourceState:
-    """BAD when the UPS input/bypass voltage is below threshold."""
-    number = _number(reading, max_age_s)
-    if number is None:
-        return SourceState.UNKNOWN
-    return SourceState.BAD if number < threshold_v else SourceState.GOOD

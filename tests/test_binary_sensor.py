@@ -179,7 +179,7 @@ async def test_grid_outage_entities_exist_only_when_detection_is_configured(
         setup_integration,
         options={
             **setup_integration.options,
-            "outage_detect_ups_bypass": "sensor.invented_ups",
+            "outage_detect_inverter_work_mode": "sensor.test_invented_mode",
         },
     )
     await hass.config_entries.async_reload(setup_integration.entry_id)
