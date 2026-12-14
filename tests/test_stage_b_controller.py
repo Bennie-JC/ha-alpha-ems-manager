@@ -85,6 +85,7 @@ def raw_target(**overrides) -> dict:
         "revision": 1,
         "intent": EXECUTION_INTENT_GRID_CHARGE,
         "purpose": "charge",
+        "purchase_class": "financial",
         "window_start": OPENS.isoformat(),
         "window_end": CLOSES.isoformat(),
         "issued_at": ISSUED.isoformat(),
