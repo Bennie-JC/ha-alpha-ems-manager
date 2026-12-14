@@ -686,3 +686,90 @@ async def test_the_limit_is_clamped_into_the_device_range(hass, monkeypatch) -> 
     )
     run_actuation(act, adapter.PvCurtailIntent(-50.0), perm, clock=_no_sleep)
     assert float(hass.states.get(pv.entity_id).state) == 0.0
+
+
+# -- per-situation dispatch mode table (docs/en/dispatch-modes.md) ----------
+
+
+def _apply(fake, steps) -> None:
+    """Replay planned steps on the fake the way the services would."""
+    for s in steps:
+        if s.entity_id == DISPATCH_MODE_SELECT:
+            fake.write(s.entity_id, s.option)
+        elif s.service == "set_value":
+            fake.write(s.entity_id, float(s.value))
+        else:
+            fake.write(s.entity_id, s.service == "turn_on")
+
+
+def _arm(fake, situation, floor, power=None):
+    from custom_components.alpha_ems_manager import dispatch as d
+    from custom_components.alpha_ems_manager.alphaess_device import plan_dispatch_arm
+
+    choice = d.mode_for_situation(situation, floor_percent=floor)
+    assert choice.executable and choice.mode == 2
+    _apply(
+        fake,
+        plan_dispatch_arm(
+            mode=choice.mode,
+            power_kw=choice.power_kw if power is None else power,
+            cutoff_soc_percent=choice.cutoff_percent,
+            duration_minutes=20,
+        ),
+    )
+    return choice
+
+
+def test_the_situation_table_selects_mode_two_at_the_floor() -> None:
+    from custom_components.alpha_ems_manager import dispatch as d
+
+    hold = d.mode_for_situation(d.SITUATION_HOLD, floor_percent=15)
+    assert (hold.mode, hold.power_kw, hold.cutoff_percent) == (2, 0.0, 15)
+    dis = d.mode_for_situation(d.SITUATION_DISCHARGE_TO_FLOOR, floor_percent=15)
+    assert (dis.mode, dis.cutoff_percent, dis.executable) == (2, 15, True)
+    assert d.mode_for_situation(d.SITUATION_GRID_CHARGE, floor_percent=None).mode == 2
+
+
+def test_self_consumption_above_the_floor_stays_unconfirmed() -> None:
+    from custom_components.alpha_ems_manager import dispatch as d
+
+    c = d.mode_for_situation(d.SITUATION_SELF_CONSUME, floor_percent=15)
+    assert c.mode is None and c.executable is False
+    assert "unconfirmed" in c.reason
+    assert frozenset({2}) == const.CONTROL_EXECUTABLE_DISPATCH_MODES
+
+
+def test_no_floor_or_unknown_situation_selects_nothing() -> None:
+    from custom_components.alpha_ems_manager import dispatch as d
+
+    assert d.mode_for_situation(d.SITUATION_HOLD, floor_percent=None).mode is None
+    assert d.mode_for_situation("bogus", floor_percent=15).mode is None
+    assert d.mode_for_situation(None, floor_percent=15).executable is False
+
+
+async def test_hold_commands_zero_power_so_the_house_uses_the_grid(hass) -> None:
+    from custom_components.alpha_ems_manager import dispatch as d
+    from tests.fakes import FakeAlphaEss
+
+    fake = FakeAlphaEss(hass)
+    _arm(fake, d.SITUATION_HOLD, 15)
+    regs = fake.read_back()
+    # Dispatching at zero battery power: the battery neither charges nor
+    # discharges, so the house load is served by the grid (and PV).
+    assert fake.inverter_mode() == "dispatch"
+    assert regs[DISPATCH_POWER] == 0.0
+    assert regs[DISPATCH_CUTOFF_SOC] == 15.0
+
+
+async def test_discharge_never_goes_below_the_floor_cutoff(hass) -> None:
+    from custom_components.alpha_ems_manager import dispatch as d
+    from tests.fakes import FakeAlphaEss
+
+    fake = FakeAlphaEss(hass)
+    _arm(fake, d.SITUATION_DISCHARGE_TO_FLOOR, 20, power=2.0)
+    regs = fake.read_back()
+    assert regs[DISPATCH_POWER] == 2.0
+    assert regs[DISPATCH_CUTOFF_SOC] >= 20.0
+    # Every cutoff ever written stays at or above the floor.
+    cutoffs = [v for e, v in fake.write_log if e == DISPATCH_CUTOFF_SOC]
+    assert cutoffs and min(cutoffs) >= 20.0
