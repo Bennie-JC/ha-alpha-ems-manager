@@ -258,10 +258,10 @@ async def test_fix_flow_writes_role_and_marker_and_round_trips(
     assert list(selector.config["options"]) == list(DEVICE_ROLES)
     assert PLUG not in str(form["description_placeholders"])
     # An out-of-set value is refused and writes nothing.
-    bad = await flow.async_step_init({"role": "washing_machine"})
+    bad = await flow.async_step_confirm({"role": "washing_machine"})
     assert bad["type"] is FlowResultType.ABORT
     assert entry.options[CONF_DEVICE_ROLES][PLUG] == "base"
-    done = await flow.async_step_init({"role": "base"})
+    done = await flow.async_step_confirm({"role": "base"})
     assert done["type"] is FlowResultType.CREATE_ENTRY
     # Explicit base: marker seeded with the other non-base role, plus this id.
     assert set(entry.options[CONF_DEVICE_ROLES_CONFIRMED]) == {PLUG, WASHER}
@@ -280,7 +280,7 @@ async def test_fix_flow_preselects_suggested_role(hass: HomeAssistant) -> None:
     flow.hass = hass
     form = await flow.async_step_init()
     assert next(iter(form["data_schema"].schema)).default() == "airco"
-    await flow.async_step_init({"role": "airco"})
+    await flow.async_step_confirm({"role": "airco"})
     assert entry.options[CONF_DEVICE_ROLES][HEAT] == "airco"
 
 
@@ -294,3 +294,63 @@ async def test_unknown_entry_aborts(hass: HomeAssistant) -> None:
 async def test_unknown_issue_id_is_still_an_error(hass: HomeAssistant) -> None:
     with pytest.raises(ValueError, match="unknown repair issue"):
         await async_create_fix_flow(hass, "nonsense", None)
+
+
+async def _manager_start(hass: HomeAssistant, entry: MockConfigEntry, stat_id: str):
+    """Start the fix flow the way the repairs panel does: through the manager."""
+    from homeassistant.components.repairs.issue_handler import RepairsFlowManager
+    from homeassistant.setup import async_setup_component
+
+    from custom_components.alpha_ems_manager import repairs
+
+    assert await async_setup_component(hass, "repairs", {})
+    # Register this integration's repairs platform (as HA does on load).
+    hass.data["repairs"]["platforms"] = {DOMAIN: repairs}
+    manager = RepairsFlowManager(hass)
+    result = await manager.async_init(
+        DOMAIN, data={"issue_id": issue_id(entry.entry_id, stat_id)}
+    )
+    return manager, result
+
+
+async def test_manager_start_shows_the_confirm_form_and_submit_writes(
+    hass: HomeAssistant,
+) -> None:
+    stat = "sensor.test_plug_energy_import_2"
+    entry = entry_for(hass, options(**{stat: "base", WASHER: "boiler"}))
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id(entry.entry_id, stat),
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="device_function_unconfirmed",
+        data={"entry_id": entry.entry_id, "stat_id": stat, "suggested_role": "airco"},
+    )
+    manager, result = await _manager_start(hass, entry, stat)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "confirm"
+    # The manager's schema refuses an invalid role before the step runs.
+    from homeassistant.data_entry_flow import InvalidData
+
+    with pytest.raises(InvalidData):
+        await manager.async_configure(result["flow_id"], {"role": "nonsense"})
+    assert entry.options[CONF_DEVICE_ROLES][stat] == "base"
+    # A fresh start, then a valid submit.
+    result = await manager.async_init(
+        DOMAIN, data={"issue_id": issue_id(entry.entry_id, stat)}
+    )
+    assert result["step_id"] == "confirm"
+    done = await manager.async_configure(result["flow_id"], {"role": "airco"})
+    assert done["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_DEVICE_ROLES][stat] == "airco"
+    assert stat in entry.options[CONF_DEVICE_ROLES_CONFIRMED]
+
+
+async def test_init_ignores_its_user_input(hass: HomeAssistant) -> None:
+    entry = entry_for(hass, options(**{PLUG: "base"}))
+    flow = DeviceFunctionRepairFlow({"entry_id": entry.entry_id, "stat_id": PLUG})
+    flow.hass = hass
+    result = await flow.async_step_init({"issue_id": "x"})
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "confirm"
