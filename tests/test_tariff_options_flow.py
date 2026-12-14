@@ -323,7 +323,9 @@ async def test_supplier_shows_components_and_stores_confirmation_and_correction(
     )
     assert step["type"] is FlowResultType.FORM
     assert step["step_id"] == "supplier_terms"
-    assert "UNCONFIRMED" in step["description_placeholders"]["components"]
+    shown = step["description_placeholders"]["components_summary"]
+    assert "UNCONFIRMED" not in shown.upper()
+    assert "please confirm" in shown
     # Nothing is stored before the terms step is submitted.
     assert dict(setup_integration.options) == before
     result = await hass.config_entries.options.async_configure(
