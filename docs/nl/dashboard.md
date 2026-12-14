@@ -52,6 +52,14 @@ De weergave "Reserve en storingen" begint met de reservegrens en de regel die de
 
 De weergave "Apparaten per ruimte" toont de apparaten van je energiedashboard, met één sectie per ruimte (op naam gesorteerd, apparaten zonder ruimte onderaan onder "Geen ruimte"). Elk apparaat heeft een eigen kaart met de naam van het apparaat, de functie (bijvoorbeeld wasmachine of boiler) en de entiteiten. Dat zijn de entiteiten die Alpha EMS in het entiteitenregister heeft bevestigd; er wordt er niet één uit een naam afgeleid. Weet Alpha EMS niet zeker wat een apparaat is, dan toont de kaart de apparaatnaam met de opmerking "Functie onbekend of onzeker". Kies de rol in het herstelbericht *Apparaat … heeft een functie nodig* (*Instellingen → Systeem → Herstellen*); je keuze blijft bewaard en de weergave volgt na de volgende dashboardupdate. Zonder apparaten wordt de weergave niet gemaakt. De voorbeeld-YAML gebruikt algemene namen zoals "Washing machine" en "Living room".
 
+## Herstelmodus, niveau en bron
+
+De weergave "Reserve en storingen" heeft ook een kaart "Herstel en reserve" met de herstelmodus, het reserveniveau en de bron van het niveau uit de beslissingsuitleg, en één regel over de stand van de noodreserve: uit (er wordt geen reserve aangehouden), aan maar niet verhoogd (klaar, niveau `normal` of `winter`) of verhoogd (het getoonde niveau is de hogere reservegrens en de bron noemt de reserve).
+
+## Nettorendement, besparing en terugverdientijd
+
+De financiële weergave toont naast de kaarten met het nettoresultaat een kaart met het nettorendement na slijtage en de besparing ten opzichte van geen batterij en van eigen verbruik. De kaart "Terugverdientijd" toont de terugverdientijd in jaren, totaal en per apparaat met een investeringsbedrag. Alleen de batterij heeft een gemeten rendement, dus een terugverdientijd die niet te berekenen is (bijvoorbeeld `no_realised_benefit` of `no_investment_configured`) toont de redenstekst uit het attribuut `unavailable_reason_text` van de sensor, nooit een kale onbekende status.
+
 ## Nettoresultaat
 
 ```yaml

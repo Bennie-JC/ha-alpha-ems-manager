@@ -100,6 +100,15 @@ EMERGENCY_RESERVE_ENTITY_IDS = (
     "sensor.alpha_ems_emergency_reserve_reason",
 )
 
+#: Per-device payback sensors (#1880). Each exists only for a device with a
+#: configured investment amount, so they are not part of ``ALL_ENTITY_IDS``.
+PAYBACK_DEVICE_ENTITY_IDS = (
+    "sensor.alpha_ems_payback_battery",
+    "sensor.alpha_ems_payback_boiler",
+    "sensor.alpha_ems_payback_solar_panels",
+    "sensor.alpha_ems_payback_heat_pump",
+)
+
 #: Entity ids of the sample devices in the exported dashboard's devices view.
 #: They belong to other integrations (the real view takes them from the discovery
 #: snapshot), so they are not part of ``ALL_ENTITY_IDS``.

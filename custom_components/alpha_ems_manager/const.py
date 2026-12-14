@@ -2976,6 +2976,7 @@ NG_FALLBACK_REASON_OPTIONS: Final = (
     "runner_error",
     "blocked_unconfirmed_tariffs",
     "unknown_fallback",
+    "none",
 )
 
 #: Sanity cap on the age of the price data (minutes since the price source last

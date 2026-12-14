@@ -158,7 +158,11 @@ def test_sensors_are_unknown_without_a_plan() -> None:
         if key.startswith("expected_base_load_"):
             continue  # plan independent (#1364), see the blocked-state tests
         assert _value(coordinator, key) is None
-        assert BY_KEY[key].attributes_fn(coordinator) == {}
+        attrs = BY_KEY[key].attributes_fn(coordinator)
+        if key in ("expected_boiler", "expected_ev_need"):
+            assert attrs["unavailable_reason"] in ("not_configured", "not_planned")
+            attrs = {k: v for k, v in attrs.items() if not k.startswith("unavail")}
+        assert attrs == {}
 
 
 def test_forecast_only_day_is_unknown_when_remaining_forecast_is_none() -> None:

@@ -114,6 +114,45 @@ _FLOOR_TEMPLATE = """\
 **@LABEL_RULE@:** {{ state_attr('@E@', 'level_source') | default('-', true) }}
 {%- endif %}"""
 
+#: Recovery card (#1880): mode, level and source of the decision explanation and
+#: whether the emergency reserve is off, armed but not raised, or raised. The
+#: reserve sensor is unavailable while the emergency reserve is off; a raised
+#: reserve is a level above ``normal`` and ``winter``.
+_RECOVERY_TEMPLATE = """\
+**@LABEL_MODE@:** {{ state_attr('@E@', 'recovery_mode') | default('-', true) }}
+
+**@LABEL_LEVEL@:** {{ state_attr('@E@', 'reserve_level') | default('-', true) }}
+
+**@LABEL_SOURCE@:** {{ state_attr('@E@', 'level_source') | default('-', true) }}
+
+{% if states('@R@') in ['unknown', 'unavailable', 'none', ''] -%}
+@OFF@
+{%- elif state_attr('@E@', 'reserve_level') in ['normal', 'winter', none, ''] -%}
+@ARMED@
+{%- else -%}
+@RAISED@
+{%- endif %}"""
+
+#: One row of the payback card: the value in years, or the reason the sensor
+#: publishes while the payback cannot be computed (never a bare unknown).
+_PAYBACK_ROW = (
+    "**@LABEL@:** {% if states('@E@') in ['unknown', 'unavailable', 'none', ''] -%}"
+    "{{ state_attr('@E@', 'unavailable_reason_text') "
+    "| default(state_attr('@E@', 'unavailable_reason'), true) "
+    "| default('@NO_REASON@', true) }}"
+    "{%- else -%}{{ states('@E@') }} @YEARS@{%- endif %}"
+)
+
+#: Payback rows: sensor key, label key and the profile flag the device needs
+#: (``None`` for the total).
+_PAYBACK_ROWS: tuple[tuple[str, str, str | None], ...] = (
+    (const.SENSOR_PAYBACK_TOTAL, "payback_total", None),
+    (const.SENSOR_PAYBACK_BATTERY, "payback_battery", "has_battery"),
+    (const.SENSOR_PAYBACK_BOILER, "payback_boiler", "has_boiler"),
+    (const.SENSOR_PAYBACK_PV, "payback_pv", "has_pv"),
+    (const.SENSOR_PAYBACK_HEAT_PUMP, "payback_heat_pump", "has_heating_cooling"),
+)
+
 _RESERVE_STATUS_TEMPLATE = """\
 **@LABEL_LEVEL@:** {{ state_attr('@E@', 'level') | default('-', true) }}
 
@@ -632,7 +671,38 @@ def build_dashboard(
             "change",
         ),
     ]
+    payback_rows = [
+        _fill(
+            _PAYBACK_ROW,
+            {
+                "LABEL": t(label),
+                "E": entity,
+                "NO_REASON": t("payback_no_reason"),
+                "YEARS": t("payback_years"),
+            },
+        )
+        for key, label, flag in _PAYBACK_ROWS
+        if (flag is None or getattr(profile, flag)) and (entity := e(key)) is not None
+    ]
+    if payback_rows:
+        financial.append(
+            {
+                "type": "markdown",
+                "title": t("card_payback"),
+                "content": "\n\n".join(payback_rows),
+            }
+        )
     if profile.has_battery:
+        financial.append(
+            _entities(
+                keys(
+                    const.SENSOR_NET_RETURN_AFTER_WEAR,
+                    const.SENSOR_SAVINGS_VS_NO_BATTERY,
+                    const.SENSOR_SAVINGS_VS_SELF_CONSUMPTION,
+                ),
+                t("card_net_return_savings"),
+            )
+        )
         financial.append(
             _entities(
                 keys(
@@ -661,6 +731,27 @@ def build_dashboard(
             safety.append(
                 {"type": "markdown", "title": t("card_reserve_floor"), "content": floor}
             )
+            reserve_state = e(const.SENSOR_EMERGENCY_RESERVE_PERCENT)
+            if reserve_state is not None:
+                safety.append(
+                    {
+                        "type": "markdown",
+                        "title": t("card_recovery"),
+                        "content": _fill(
+                            _RECOVERY_TEMPLATE,
+                            {
+                                "E": explanation,
+                                "R": reserve_state,
+                                "LABEL_MODE": t("plan_label_recovery_mode"),
+                                "LABEL_LEVEL": t("plan_label_reserve_level"),
+                                "LABEL_SOURCE": t("plan_label_level_source"),
+                                "OFF": t("recovery_reserve_off"),
+                                "ARMED": t("recovery_reserve_armed"),
+                                "RAISED": t("recovery_reserve_raised"),
+                            },
+                        ),
+                    }
+                )
         safety.append(
             _entities(
                 keys(
