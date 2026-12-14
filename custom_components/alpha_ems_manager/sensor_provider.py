@@ -365,6 +365,14 @@ def unconfirmed_components(coordinator: Any) -> tuple[str, ...]:
         return ()
 
 
+def net_return_first_day_in_progress(coordinator: Any) -> bool:
+    """True while the accumulator has a started day and no sealed day; never raises."""
+    try:
+        return coordinator.ems_shadow.net_return.first_day_in_progress is True
+    except Exception:
+        return False
+
+
 def _ledger_reason(coordinator: Any, key: str) -> str:
     """Code for a ledger-based sensor, tied to the None branch of its value."""
     snapshot = getattr(coordinator, "insight", None)
@@ -376,6 +384,8 @@ def _ledger_reason(coordinator: Any, key: str) -> str:
                 return REASON_NO_SOC_SOURCE
         except Exception:
             pass
+        if net_return_first_day_in_progress(coordinator):
+            return REASON_FIRST_DAY_IN_PROGRESS
         return REASON_NO_DAY_DATA
     net = getattr(snapshot, "net_today", None)
     if net is None or getattr(net, "throughput_dc_kwh", None) is None:

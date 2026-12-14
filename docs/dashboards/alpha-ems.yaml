@@ -398,6 +398,33 @@ views:
       - sensor.alpha_ems_emergency_reserve_reason
   - type: grid
     cards:
+    - type: markdown
+      title: Emergency reserve status
+      content: '**Level:** {{ state_attr(''sensor.alpha_ems_emergency_reserve_reason'',
+        ''level'') | default(''-'', true) }}
+
+
+        **Reason:** {{ state_attr(''sensor.alpha_ems_emergency_reserve_reason'', ''reason_code'')
+        | default(''-'', true) }}
+
+
+        **Enforcement:** {{ state_attr(''sensor.alpha_ems_emergency_reserve_reason'',
+        ''enforcement_status'') | default(''-'', true) }}{% if state_attr(''sensor.alpha_ems_emergency_reserve_reason'',
+        ''enforcement_block_reason'') %} ({{ state_attr(''sensor.alpha_ems_emergency_reserve_reason'',
+        ''enforcement_block_reason'') }}){% endif %}
+
+
+        **Dispatch mode:** {{ state_attr(''sensor.alpha_ems_emergency_reserve_reason'',
+        ''dispatch_mode'') | default(''-'', true) }}
+
+
+        {% set due = state_attr(''sensor.alpha_ems_emergency_reserve_reason'', ''floor_hold_next_renewal'')
+        -%}
+
+        **Next floor hold renewal:** {% if due %}{{ as_timestamp(due) | timestamp_custom(''%H:%M'')
+        }}{% else %}no floor hold active{% endif %}'
+  - type: grid
+    cards:
     - type: entities
       title: Outage management
       entities:
@@ -406,6 +433,38 @@ views:
       - sensor.alpha_ems_outage_autonomy
       - sensor.alpha_ems_outage_savings
       - sensor.alpha_ems_outage_status
+- type: sections
+  title: Devices by area
+  path: devices
+  icon: mdi:devices
+  sections:
+  - type: grid
+    cards:
+    - type: markdown
+      content: '## Living room'
+    - type: entities
+      title: Tumble dryer
+      entities:
+      - type: section
+        label: Dryer
+      - sensor.tumble_dryer_power
+    - type: entities
+      title: Washing machine
+      entities:
+      - type: section
+        label: Washing machine
+      - sensor.washing_machine_power
+      - sensor.washing_machine_energy
+  - type: grid
+    cards:
+    - type: markdown
+      content: '## No area'
+    - type: entities
+      title: Water heater
+      entities:
+      - type: section
+        label: Function unknown or uncertain
+      - sensor.water_heater_power
 - type: sections
   title: Learning and forecast quality
   path: learning

@@ -64,6 +64,8 @@ KNOWN_OPTIONAL_SENSOR_KEYS: frozenset[str] = frozenset(
         "forecast_error_trend_pv",
         "forecast_reliability",
         "battery_efficiency",
+        # Needs the emergency reserve, off in the synthetic installs.
+        "emergency_backup_hours",
         # No EV configured.
         "ev_charge_plan",
         "ev_expected_soc_at_departure",
@@ -77,6 +79,10 @@ KNOWN_SYNTHETIC_ISSUE_IDS: frozenset[str] = frozenset({"ems_fallback_lp_missing"
 _BASE_OPTIONS: dict[str, Any] = {
     "synthetic_marker": "upgrade-fixture",
     "unknown_future_key": "keep",
+    # Backup/UPS settings of beta.63/64; the 2.9 migration drops them.
+    "emergency_has_backup": True,
+    "emergency_backup_max_kw": 5.0,
+    "outage_detect_ups_bypass": "sensor.synthetic_ups",
 }
 
 

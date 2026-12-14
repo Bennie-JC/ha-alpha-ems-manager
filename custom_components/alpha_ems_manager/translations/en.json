@@ -12,7 +12,7 @@
       },
       "detected": {
         "title": "Detected installation",
-        "description": "This is what was found in your installation, with how sure we are:\n{detected}\nMark the items that are wrong; you will be asked for them next.",
+        "description": "This is what was found in your installation, with how sure we are:\n{detected}\nItems that are certain are accepted without asking. Mark the items marked \"please confirm\" that are wrong; you will be asked for them next.",
         "data": {
           "wrong_items": "Wrong items"
         },
@@ -146,9 +146,7 @@
           "battery": "Battery",
           "grid": "Grid and meter",
           "solar": "Solar",
-          "ev": "EV: charger",
-          "ev_vehicle": "EV: vehicle and charging",
-          "heating": "Boiler",
+          "ev": "EV",
           "airco": "Airco",
           "supplier": "Supplier and tariff",
           "economics": "Supplier: trading and economics",
@@ -156,7 +154,8 @@
           "emergency": "Emergency power: reserve",
           "control_mode": "Control mode and permits",
           "preferences": "Preferences",
-          "advanced_menu": "Advanced"
+          "advanced_menu": "Advanced",
+          "boiler": "Boiler"
         }
       },
       "grid": {
@@ -210,7 +209,7 @@
           "battery_power_entity": "Instantaneous battery power in W or kW.",
           "battery_power_sign": "AlphaESS reports a negative value while charging.",
           "battery_capacity_kwh": "Usable pack energy in kWh, from the data sheet. Empty keeps battery planning unavailable.",
-          "battery_min_soc_percent": "Lowest state of charge planning uses. With the emergency reserve on, the reserve rules apply.",
+          "battery_min_soc_percent": "Hard floor with the reserve off. Hidden with it on: the automatic reserve decides. Device protection always applies.",
           "battery_max_charge_kw": "Maximum charge power in kW (AC side), usually the inverter rating.",
           "battery_max_discharge_kw": "The most the battery can be discharged at, measured on the AC side, in kW. Usually the inverter's rating."
         }
@@ -325,32 +324,60 @@
         "data": {
           "ev_power_entity": "EV charger power (optional)",
           "ev_planning_enabled": "Plan EV charging",
-          "ev_charger_entity": "Charger entity",
           "ev_power_min_w": "Minimum charge power",
           "ev_power_max_w": "Maximum charge power",
           "ev_max_current_a": "Maximum charge current",
           "ev_soc_entity": "Battery level sensor",
           "ev_state_entity": "Charging state sensor",
           "ev_energy_added_entity": "Energy added sensor",
-          "ev_charge_switch_entity": "Charge switch",
-          "ev_current_number_entity": "Charge current number",
-          "ev_power_number_entity": "Charge power number",
-          "ev_mode_select_entity": "Charge mode select"
+          "ev_departure_time": "Default departure time (weekdays)",
+          "ev_required_energy_kwh": "Required energy",
+          "ev_battery_kwh": "Net battery capacity",
+          "ev_min_soc": "Minimum state of charge",
+          "ev_target_soc": "Target state of charge",
+          "ev_charge_limit": "Car charge limit",
+          "ev_charge_efficiency": "Charge efficiency",
+          "ev_phases": "Number of phases",
+          "ev_departure_mon": "Departure Monday",
+          "ev_departure_tue": "Departure Tuesday",
+          "ev_departure_wed": "Departure Wednesday",
+          "ev_departure_thu": "Departure Thursday",
+          "ev_departure_fri": "Departure Friday",
+          "ev_departure_sat": "Departure Saturday",
+          "ev_departure_sun": "Departure Sunday",
+          "ev_manual_kwh": "Manual energy need",
+          "ev_manual_km": "Manual distance need",
+          "ev_kwh_per_100km": "Consumption",
+          "ev_grid_import_limit_kw": "Grid import limit"
         },
         "data_description": {
           "ev_power_entity": "Optional flexible load. Learned demand excludes EV charging when this is set.",
           "ev_planning_enabled": "Off by default. When on, EV charging is included in planning.",
-          "ev_charger_entity": "The entity that controls or represents your EV charger. Optional.",
           "ev_power_min_w": "The lowest power the charger can deliver while charging, in W.",
           "ev_power_max_w": "The highest power the charger can deliver, in W.",
           "ev_max_current_a": "The ceiling, in A per phase, of any current sent to the charger.",
           "ev_soc_entity": "Optional. The sensor with the car's state of charge in %.",
           "ev_state_entity": "Optional. The sensor that reports whether the car is charging.",
           "ev_energy_added_entity": "Optional. The sensor with the energy added in the current session, in kWh.",
-          "ev_charge_switch_entity": "Optional. A switch that starts and stops charging, for the generic adapter.",
-          "ev_current_number_entity": "Optional. A number entity that sets the charge current, for the generic adapter.",
-          "ev_power_number_entity": "Optional. A number entity that sets the charge power, for the generic adapter.",
-          "ev_mode_select_entity": "Optional. A select entity that sets the charger mode, for the generic adapter."
+          "ev_departure_time": "The time of day by which the vehicle should be charged.",
+          "ev_required_energy_kwh": "The energy, in kWh, the vehicle needs by the departure time.",
+          "ev_battery_kwh": "Usable (net) battery capacity of the car, in kWh.",
+          "ev_min_soc": "Never plan the battery below this state of charge, in %.",
+          "ev_target_soc": "The state of charge to reach by departure, in %.",
+          "ev_charge_limit": "The maximum the car itself will charge to, in %.",
+          "ev_charge_efficiency": "Share of the energy from the grid that ends up in the battery, in %.",
+          "ev_phases": "The number of phases used for charging: 1 or 3.",
+          "ev_departure_mon": "Optional. Leave empty to use the default departure time.",
+          "ev_departure_tue": "Optional. Leave empty to use the default departure time.",
+          "ev_departure_wed": "Optional. Leave empty to use the default departure time.",
+          "ev_departure_thu": "Optional. Leave empty to use the default departure time.",
+          "ev_departure_fri": "Optional. Leave empty to use the default departure time.",
+          "ev_departure_sat": "Optional. Leave empty to use the default departure time.",
+          "ev_departure_sun": "Optional. Leave empty to use the default departure time.",
+          "ev_manual_kwh": "Optional. Energy the car needs, used only when no state-of-charge sensor is set.",
+          "ev_manual_km": "Optional. Distance to be driven, used only when no state-of-charge sensor is set. Needs the consumption.",
+          "ev_kwh_per_100km": "Optional. The car's consumption, needed with a distance.",
+          "ev_grid_import_limit_kw": "Optional. The maximum grid import in kW while charging."
         }
       },
       "energy": {
@@ -410,8 +437,6 @@
         "data": {
           "emergency_reserve_enabled": "Enable the emergency reserve",
           "emergency_reserve_override_percent": "Normal emergency reserve override",
-          "emergency_has_backup": "Battery has backup (EPS) output",
-          "emergency_backup_max_kw": "Backup maximum power",
           "emergency_critical_load_kw": "Critical load",
           "emergency_latitude": "Latitude",
           "emergency_longitude": "Longitude",
@@ -433,8 +458,6 @@
         "data_description": {
           "emergency_reserve_enabled": "Off by default. When on, the automatic emergency reserve replaces the manual minimum reserve.",
           "emergency_reserve_override_percent": "Optional. Forces the everyday emergency reserve, in percent. Leave empty to use the learned or configured target.",
-          "emergency_has_backup": "Turn on if your system can power the house during an outage.",
-          "emergency_backup_max_kw": "The most power, in kW, the backup output can deliver. Optional.",
           "emergency_critical_load_kw": "The load, in kW, you want to keep running during an outage. Optional.",
           "emergency_latitude": "Defaults to the Home Assistant home location.",
           "emergency_longitude": "Defaults to the Home Assistant home location.",
@@ -476,100 +499,16 @@
           "outage_min_dwell_minutes": "Minimum time before switching to another mode. Default 20 minutes."
         }
       },
-      "ev_vehicle": {
-        "title": "EV vehicle and charging",
-        "description": "Vehicle and charging parameters. State of charge values are in %. Weekday departure times are optional.\n\n{origins}",
-        "data": {
-          "ev_battery_kwh": "Net battery capacity",
-          "ev_min_soc": "Minimum state of charge",
-          "ev_target_soc": "Target state of charge",
-          "ev_charge_limit": "Car charge limit",
-          "ev_charge_efficiency": "Charge efficiency",
-          "ev_phases": "Number of phases",
-          "ev_departure_mon": "Departure Monday",
-          "ev_departure_tue": "Departure Tuesday",
-          "ev_departure_wed": "Departure Wednesday",
-          "ev_departure_thu": "Departure Thursday",
-          "ev_departure_fri": "Departure Friday",
-          "ev_departure_sat": "Departure Saturday",
-          "ev_departure_sun": "Departure Sunday",
-          "ev_manual_kwh": "Manual energy need",
-          "ev_manual_km": "Manual distance need",
-          "ev_kwh_per_100km": "Consumption",
-          "ev_grid_import_limit_kw": "Grid import limit"
-        },
-        "data_description": {
-          "ev_battery_kwh": "Usable (net) battery capacity of the car, in kWh.",
-          "ev_min_soc": "Never plan the battery below this state of charge, in %.",
-          "ev_target_soc": "The state of charge to reach by departure, in %.",
-          "ev_charge_limit": "The maximum the car itself will charge to, in %.",
-          "ev_charge_efficiency": "Share of the energy from the grid that ends up in the battery, in %.",
-          "ev_phases": "The number of phases used for charging: 1 or 3.",
-          "ev_departure_mon": "Optional. Leave empty to use the default departure time.",
-          "ev_departure_tue": "Optional. Leave empty to use the default departure time.",
-          "ev_departure_wed": "Optional. Leave empty to use the default departure time.",
-          "ev_departure_thu": "Optional. Leave empty to use the default departure time.",
-          "ev_departure_fri": "Optional. Leave empty to use the default departure time.",
-          "ev_departure_sat": "Optional. Leave empty to use the default departure time.",
-          "ev_departure_sun": "Optional. Leave empty to use the default departure time.",
-          "ev_manual_kwh": "Optional. Energy the car needs, used only when no state-of-charge sensor is set.",
-          "ev_manual_km": "Optional. Distance to be driven, used only when no state-of-charge sensor is set. Needs the consumption.",
-          "ev_kwh_per_100km": "Optional. The car's consumption, needed with a distance.",
-          "ev_grid_import_limit_kw": "Optional. The maximum grid import in kW while charging."
-        }
-      },
-      "heating": {
-        "title": "Heating, cooling and hot water",
-        "description": "Airco, boiler and weather settings that steer heating, cooling and hot water planning.\n\n{origins}",
-        "data": {
-          "airco_planning_enabled": "Plan the airco (shadow)",
-          "airco_outdoor_temperature_entity": "Airco outdoor temperature entity",
-          "airco_indoor_temperature_entity": "Airco indoor temperature entity",
-          "airco_power_max_kw": "Airco maximum electrical power",
-          "airco_heat_below_c": "Heat below outdoor temperature",
-          "airco_cool_above_c": "Cool above outdoor temperature",
-          "weather_load_enabled": "Weather-driven house load (shadow)",
-          "weather_entity": "Weather entity (optional)",
-          "weather_fallback_entity": "Second weather entity (optional)",
-          "boiler_planning_enabled": "Plan the boiler (shadow)",
-          "boiler_power_max_kw": "Boiler maximum electrical power",
-          "boiler_volume_l": "Boiler volume",
-          "boiler_temperature_entity": "Boiler temperature entity"
-        },
-        "data_description": {
-          "airco_planning_enabled": "Off by default. Adds the airco to the plan; nothing is sent to it. Needs a local outdoor temperature entity.",
-          "airco_outdoor_temperature_entity": "A local sensor or weather entity with the outdoor temperature. Read locally, no external service. Default empty.",
-          "airco_indoor_temperature_entity": "Indoor temperature sensor. Required for airco planning: without a readable value the airco is not planned.",
-          "airco_power_max_kw": "Maximum electrical power of the airco in kW (0.5 to 10, default 2.0).",
-          "airco_heat_below_c": "The airco heats when the outdoor temperature is below this value (default 14 °C).",
-          "airco_cool_above_c": "The airco cools above this outdoor temperature (default 18 °C). Not below the heating value; in between it is idle.",
-          "weather_load_enabled": "Off by default. Uses the weather forecast and learned temperature signature as house load. Falls back to learned load.",
-          "weather_entity": "Primary weather entity for the temperature forecast. Forecasts older than 3 h (hourly) or 12 h (daily) are ignored.",
-          "weather_fallback_entity": "Optional second weather entity, used when the primary has no usable forecast. Else the last stored forecast is used.",
-          "boiler_planning_enabled": "Off by default. Prepares the boiler input for the plan; nothing is sent to the boiler. Values below are rough estimates.",
-          "boiler_power_max_kw": "Maximum electrical power of the boiler element in kW (0.5 to 10, default 2.0; a rough estimate).",
-          "boiler_volume_l": "Tank volume in litres (50 to 1000, default 200; a rough estimate).",
-          "boiler_temperature_entity": "Optional local tank temperature sensor. Needed for boiler planning: without a usable reading the boiler is not planned."
-        }
-      },
       "preferences": {
         "title": "Preferences",
         "description": "Your comfort and savings preferences. Only equipment found in your installation is asked about.\n\n{origins}",
         "data": {
           "savings_vs_comfort": "Savings versus comfort",
-          "steering": "Who steers",
-          "boiler_t_min_c": "Boiler minimum temperature",
-          "boiler_t_max_c": "Boiler maximum temperature",
-          "ev_departure_time": "Default departure time (weekdays)",
-          "ev_required_energy_kwh": "Required energy"
+          "steering": "Who steers"
         },
         "data_description": {
           "savings_vs_comfort": "0 to 100. From 50 upwards the optimiser steers the battery for savings; below 50 the inverter keeps its own control.",
-          "steering": "The planner that decides what the battery does. EMS LP is the shared optimizer (default); AlphaESS own: the inverter.",
-          "boiler_t_min_c": "Lowest acceptable tank temperature in °C (30 to 85, default 45; a rough estimate).",
-          "boiler_t_max_c": "Highest allowed tank temperature in °C (30 to 85, default 65). At least 60 °C and not below the minimum.",
-          "ev_departure_time": "The time of day by which the vehicle should be charged.",
-          "ev_required_energy_kwh": "The energy, in kWh, the vehicle needs by the departure time."
+          "steering": "The planner that decides what the battery does. EMS LP is the shared optimizer (default); AlphaESS own: the inverter."
         }
       },
       "supplier": {
@@ -667,12 +606,22 @@
         "data": {
           "airco_device": "Airco device",
           "boiler_device": "Boiler device",
-          "ev_charger_device": "Charger device"
+          "ev_charger_device": "Charger device",
+          "ev_charger_entity": "Charger entity",
+          "ev_charge_switch_entity": "Charge switch",
+          "ev_current_number_entity": "Charge current number",
+          "ev_power_number_entity": "Charge power number",
+          "ev_mode_select_entity": "Charge mode select"
         },
         "data_description": {
           "airco_device": "The airco device (with a climate entity) that receives the setpoint. Optional; without it nothing is sent.",
           "boiler_device": "The boiler's water heater device. Optional; this release sends nothing.",
-          "ev_charger_device": "The Easee charger device that receives the circuit dynamic limit. Optional; without it nothing is sent."
+          "ev_charger_device": "The Easee charger device that receives the circuit dynamic limit. Optional; without it nothing is sent.",
+          "ev_charger_entity": "The entity that controls or represents your EV charger. Optional.",
+          "ev_charge_switch_entity": "Optional. A switch that starts and stops charging, for the generic adapter.",
+          "ev_current_number_entity": "Optional. A number entity that sets the charge current, for the generic adapter.",
+          "ev_power_number_entity": "Optional. A number entity that sets the charge power, for the generic adapter.",
+          "ev_mode_select_entity": "Optional. A select entity that sets the charger mode, for the generic adapter."
         }
       },
       "control_mode": {
@@ -695,6 +644,52 @@
           "permit_airco": "Off by default. Allows commands to the airco devices.",
           "permit_pv_curtail": "Off by default. Allows PV curtailment commands.",
           "airco_devices": "The airco devices (with a climate entity) that may receive a setpoint. Optional; without any nothing is sent."
+        }
+      },
+      "boiler": {
+        "title": "Boiler",
+        "description": "Boiler planning inputs and temperatures. Nothing is sent to the boiler from this page.\n\n{origins}",
+        "data": {
+          "boiler_planning_enabled": "Plan the boiler (shadow)",
+          "boiler_power_max_kw": "Boiler maximum electrical power",
+          "boiler_volume_l": "Boiler volume",
+          "boiler_temperature_entity": "Boiler temperature entity",
+          "boiler_t_min_c": "Boiler minimum temperature",
+          "boiler_t_max_c": "Boiler maximum temperature"
+        },
+        "data_description": {
+          "boiler_planning_enabled": "Off by default. Prepares the boiler input for the plan; nothing is sent to the boiler. Values below are rough estimates.",
+          "boiler_power_max_kw": "Maximum electrical power of the boiler element in kW (0.5 to 10, default 2.0; a rough estimate).",
+          "boiler_volume_l": "Tank volume in litres (50 to 1000, default 200; a rough estimate).",
+          "boiler_temperature_entity": "Optional local tank temperature sensor. Needed for boiler planning: without a usable reading the boiler is not planned.",
+          "boiler_t_min_c": "Lowest acceptable tank temperature in °C (30 to 85, default 45; a rough estimate).",
+          "boiler_t_max_c": "Highest allowed tank temperature in °C (30 to 85, default 65). At least 60 °C and not below the minimum."
+        }
+      },
+      "airco": {
+        "title": "Airco",
+        "description": "Airco planning inputs and the weather settings. Nothing is sent to the airco from this page.\n\n{origins}",
+        "data": {
+          "airco_planning_enabled": "Plan the airco (shadow)",
+          "airco_outdoor_temperature_entity": "Airco outdoor temperature entity",
+          "airco_indoor_temperature_entity": "Airco indoor temperature entity",
+          "airco_power_max_kw": "Airco maximum electrical power",
+          "airco_heat_below_c": "Heat below outdoor temperature",
+          "airco_cool_above_c": "Cool above outdoor temperature",
+          "weather_load_enabled": "Weather-driven house load (shadow)",
+          "weather_entity": "Weather entity (optional)",
+          "weather_fallback_entity": "Second weather entity (optional)"
+        },
+        "data_description": {
+          "airco_planning_enabled": "Off by default. Adds the airco to the plan; nothing is sent to it. Needs a local outdoor temperature entity.",
+          "airco_outdoor_temperature_entity": "A local sensor or weather entity with the outdoor temperature. Read locally, no external service. Default empty.",
+          "airco_indoor_temperature_entity": "Indoor temperature sensor. Required for airco planning: without a readable value the airco is not planned.",
+          "airco_power_max_kw": "Maximum electrical power of the airco in kW (0.5 to 10, default 2.0).",
+          "airco_heat_below_c": "The airco heats when the outdoor temperature is below this value (default 14 °C).",
+          "airco_cool_above_c": "The airco cools above this outdoor temperature (default 18 °C). Not below the heating value; in between it is idle.",
+          "weather_load_enabled": "Off by default. Uses the weather forecast and learned temperature signature as house load. Falls back to learned load.",
+          "weather_entity": "Primary weather entity for the temperature forecast. Forecasts older than 3 h (hourly) or 12 h (daily) are ignored.",
+          "weather_fallback_entity": "Optional second weather entity, used when the primary has no usable forecast. Else the last stored forecast is used."
         }
       }
     }
@@ -1133,6 +1128,7 @@
       "ng_fallback_reason": {
         "name": "Fallback reason",
         "state": {
+          "none": "No fallback",
           "solver_failed": "Solver failed",
           "solver_timeout": "Solver timed out",
           "inputs_missing": "Inputs missing",
@@ -1142,12 +1138,25 @@
           "modelled_prices_only": "Only modelled prices",
           "plan_missing": "No plan available",
           "recovering": "Recovering the plan",
+          "recovery_timed_out": "Recovery timed out",
+          "gate_pending": "Waiting for the start checks",
           "selector_error": "Strategy selector error",
           "steering_own": "Own steering",
           "no_solver": "No solver available",
           "runner_error": "Runner error",
           "blocked_unconfirmed_tariffs": "Not trading: tariffs not confirmed",
           "unknown_fallback": "Unknown fallback"
+        },
+        "state_attributes": {
+          "ok_solves": {
+            "name": "Successful solves"
+          },
+          "reloads": {
+            "name": "Reloads"
+          },
+          "last_failure": {
+            "name": "Last failure"
+          }
         }
       },
       "battery_efficiency": {
@@ -1216,6 +1225,15 @@
         "state_attributes": {
           "next_percent": {
             "name": "Next reserve"
+          },
+          "status": {
+            "name": "Status"
+          },
+          "reason": {
+            "name": "Reason"
+          },
+          "horizon_end": {
+            "name": "Horizon end"
           }
         }
       },
@@ -1342,7 +1360,18 @@
         "name": "Savings versus self-consumption"
       },
       "ng_decision_explanation": {
-        "name": "Decision explanation"
+        "name": "Decision explanation",
+        "state_attributes": {
+          "recovery_mode": {
+            "name": "Recovery mode"
+          },
+          "reserve_level": {
+            "name": "Reserve level"
+          },
+          "level_source": {
+            "name": "Level source"
+          }
+        }
       },
       "ng_plan_horizon": {
         "name": "Plan horizon"
@@ -1463,6 +1492,10 @@
     "ems_fallback": {
       "title": "EMS fallback: AlphaESS own mode",
       "description": "The EMS planner cannot steer (reason: {reason}). No new plans are admitted and the AlphaESS device returns to its own mode once any active run has ended. This notice clears after the planner has steered again for 3 cycles."
+    },
+    "reserve_enforcement_failed": {
+      "title": "Battery reserve floor not enforced",
+      "description": "The reserve floor could not be set on or read back from the inverter ({reason}). Check the AlphaESS integration and the inverter entities in Home Assistant. This notice clears by itself after the next successful enforcement; no step in the vendor app is needed."
     },
     "battery_owner": {
       "title": "Battery control is paused",

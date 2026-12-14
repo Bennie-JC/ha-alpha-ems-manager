@@ -1564,12 +1564,17 @@ _SOURCE_TO_STRATEGY = {"lp": "lp", "alphaess_own": "native"}
 BLOCKED_UNCONFIRMED_TARIFFS = "blocked_unconfirmed_tariffs"
 
 #: Internal selector / runner reasons -> published ``NG_FALLBACK_REASON_OPTIONS``.
+#: Runner reason while the first-action gate holds the LP back. A plain runner
+#: reason, not a chain reason; ``steering_status`` still treats it as recovering.
+LP_GATE_PENDING = "lp_gate_pending"
+
 _FALLBACK_REASON_MAP = {
     "steering_own": "steering_own",
     "lp_recovering": "recovering",
-    # Until the runner publishes its own option (later proposal), a timed-out
-    # recovery shows as recovering.
-    "recovery_timeout": "recovering",
+    "recovery_timeout": "recovery_timed_out",
+    # The first-action gate holds the LP back (reserve not ready, or a
+    # precautionary purchase blocked): not the hysteresis wait of lp_recovering.
+    LP_GATE_PENDING: "gate_pending",
     "lp_missing": "plan_missing",
     "lp_timeout": "solver_timeout",
     "lp_infeasible": "solver_failed",
@@ -3299,6 +3304,16 @@ class FallbackNotices:
     ) -> tuple[tuple[str, ...], tuple[str, ...]]:
         create: tuple[str, ...] = ()
         delete: tuple[str, ...] = ()
+        if own_mode and reason == LP_GATE_PENDING:
+            # The gate resolves itself once the reserve is ready and a stuck gate
+            # is bounded by the chain's recovery deadline (``recovery_timeout``,
+            # raised below as any other reason). Its cycles therefore neither
+            # count towards the stall nor raise a notice: the stall counter stays
+            # a backstop for ``lp_recovering`` and ``lp_missing`` only.
+            self._stall_cycles = 0
+            self._lp_cycles = 0
+            self._pending = None
+            return create, delete
         stalling = own_mode and reason in _STALL_REASONS
         if stalling:
             self._stall_cycles += 1
@@ -3768,7 +3783,7 @@ class LiveSelector:
                 self._own_mode(stale)
                 return ()
             if self.gate_pending and not reserve_ready:
-                self._own_mode(str(FallbackReason.LP_RECOVERING))
+                self._own_mode(LP_GATE_PENDING)
                 return ()
             if blocked:
                 # Second, independent safeguard next to the LP block. Under the
@@ -3832,7 +3847,7 @@ class LiveSelector:
                     is not PurchaseClass.PRECAUTIONARY_BLOCKED,
                 )
                 if not self.gate.purchase_class_ok:
-                    self._own_mode(str(FallbackReason.LP_RECOVERING))
+                    self._own_mode(LP_GATE_PENDING)
                     return ()
                 if self.gate.passed:
                     self.gate_pending = False

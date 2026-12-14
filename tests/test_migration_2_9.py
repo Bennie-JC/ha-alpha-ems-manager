@@ -135,3 +135,21 @@ async def test_retired_option_appends_to_existing_marker_without_duplicate(
         "migration_backup": marker,
         **PERMITS_OFF,
     }
+
+
+async def test_backup_and_ups_keys_are_dropped_and_recorded_once(
+    hass: HomeAssistant,
+) -> None:
+    old = {
+        "emergency_has_backup": True,
+        "emergency_backup_max_kw": 5.0,
+        "outage_detect_ups_bypass": "sensor.synthetic_ups",
+    }
+    entry = _entry(hass, options={**OPTIONS, **old})
+    assert await async_migrate_entry(hass, entry) is True
+    options = dict(entry.options)
+    assert not set(old) & set(options)
+    dropped = {d["key"]: d["value"] for d in options["migration_backup"]["dropped"]}
+    assert dropped == old
+    assert len(options["migration_backup"]["dropped"]) == 3
+    assert options["unknown_future_key"] == "keep"

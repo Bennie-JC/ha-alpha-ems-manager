@@ -733,8 +733,10 @@ from .safety import (
     safe_discharge_power_kw,
 )
 from .sensor_provider import (
+    REASON_FIRST_DAY_IN_PROGRESS,
     REASON_SUPPLIER_UNCONFIRMED,
     REASON_SUPPLIER_UNRESOLVED,
+    net_return_first_day_in_progress,
     price_unavailable_reason,
 )
 from .soc_coherence import SocCoherenceMonitor
@@ -2719,6 +2721,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: it was written at and when it was last written. It is renewed by the
         #: physical tick until a run takes over or no floor applies any more.
         self._floor_hold: tuple[int, datetime] | None = None
+        #: The dispatch mode register as the physical tick last read it (shown
+        #: read-only on the reserve status card; never used to decide anything).
+        self.dispatch_register_mode: float | None = None
         #: The result of the last own-mode floor enforcement attempt, and when.
         self._floor_enforcement: tuple[str, datetime] | None = None
         #: What the pending write would do, held between building and sending.
@@ -3447,6 +3452,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         quarter = self._quarter
         run = self._carried
         snapshot = read_snapshot(self.hass, options=self._schedule_options)
+        self.dispatch_register_mode = getattr(snapshot, "dispatch_mode", None)
         self._record_dispatch_start_sample(snapshot, now, cadence=CADENCE_PHYSICAL_TICK)
         self._observe_arm(snapshot, now)
 
@@ -5170,17 +5176,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             before = since is not None and bool(self._lp_ledger_days(today, None))
             return {
                 **payload,
-                "unavailable_reason": (
-                    ROI_UNAVAILABLE_BEFORE_INVESTMENT
-                    if before
-                    else ROI_UNAVAILABLE_NO_HISTORY
-                ),
+                "unavailable_reason": self._lp_empty_reason(before),
+                "sealed_days": 0,
             }
         return {
             "available": True,
             "state": round(sum(sealed.realized_eur for _, sealed in days), 2),
             "unavailable_reason": None,
             "lp_sealed_days": len(days),
+            "sealed_days": len(days),
             "sealed_through": max(day for day, _ in days).isoformat(),
         }
 
@@ -13353,6 +13357,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 days.append((day, sealed))
         return days
 
+    def _lp_empty_reason(self, before_investment: bool) -> str:
+        """Reason for an LP ledger figure without a sealed day in the period.
+
+        ``first_day_in_progress`` while the accumulator has a started day and
+        none sealed; otherwise the no-history code.
+        """
+        if before_investment:
+            return ROI_UNAVAILABLE_BEFORE_INVESTMENT
+        if net_return_first_day_in_progress(self):
+            return REASON_FIRST_DAY_IN_PROGRESS
+        return ROI_UNAVAILABLE_NO_HISTORY
+
     @callback
     def _battery_return_lp(
         self,
@@ -13382,12 +13398,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "basis": ACCOUNTING_BASIS_LP,
             "plan_source": PLAN_SOURCE_LP,
             "lp_sealed_days": len(days),
+            "sealed_days": len(days),
             "lp_incomplete_days": incomplete,
         }
         if not days:
             return {
                 "available": False,
-                "unavailable_reason": ROI_UNAVAILABLE_NO_HISTORY,
+                "unavailable_reason": self._lp_empty_reason(False),
                 **base,
             }
         first = min(known)
