@@ -2707,6 +2707,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: it was written at and when it was last written. It is renewed by the
         #: physical tick until a run takes over or no floor applies any more.
         self._floor_hold: tuple[int, datetime] | None = None
+        #: The dispatch mode register as the physical tick last read it (shown
+        #: read-only on the reserve status card; never used to decide anything).
+        self.dispatch_register_mode: float | None = None
         #: The result of the last own-mode floor enforcement attempt, and when.
         self._floor_enforcement: tuple[str, datetime] | None = None
         #: What the pending write would do, held between building and sending.
@@ -3435,6 +3438,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         quarter = self._quarter
         run = self._carried
         snapshot = read_snapshot(self.hass, options=self._schedule_options)
+        self.dispatch_register_mode = getattr(snapshot, "dispatch_mode", None)
         self._record_dispatch_start_sample(snapshot, now, cadence=CADENCE_PHYSICAL_TICK)
         self._observe_arm(snapshot, now)
 

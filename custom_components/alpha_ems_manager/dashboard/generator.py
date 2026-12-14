@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from .. import const
-from .profile_stub import InstallationProfile
+from .profile_stub import DeviceView, InstallationProfile
 from .titles import TitleLookup, title_lookup
 
 _LOGGER = logging.getLogger(__name__)
@@ -35,6 +35,18 @@ CORE_CARD_TYPES: frozenset[str] = frozenset(
         "conditional",
     }
 )
+
+#: Device functions the devices view names, mapped to their title key. Any other
+#: function, or an uncertain one, shows under the device name with a short note.
+_FUNCTION_TITLES: dict[str, str] = {
+    "boiler": "function_boiler",
+    "ev_charger": "function_ev_charger",
+    "air_conditioner": "function_air_conditioner",
+    "heat_pump": "function_heat_pump",
+    "washing_machine": "function_washing_machine",
+    "dryer": "function_dryer",
+    "dishwasher": "function_dishwasher",
+}
 
 #: Outage sensors (registered only when outage detection is configured) and the
 #: problem binary sensor have no ``SENSOR_*`` constant in ``const.py``; their
@@ -110,7 +122,14 @@ _RESERVE_STATUS_TEMPLATE = """\
 **@LABEL_ENFORCEMENT@:** \
 {{ state_attr('@E@', 'enforcement_status') | default('-', true) }}\
 {% if state_attr('@E@', 'enforcement_block_reason') %} \
-({{ state_attr('@E@', 'enforcement_block_reason') }}){% endif %}"""
+({{ state_attr('@E@', 'enforcement_block_reason') }}){% endif %}
+
+**@LABEL_MODE@:** {{ state_attr('@E@', 'dispatch_mode') | default('-', true) }}
+
+{% set due = state_attr('@E@', 'floor_hold_next_renewal') -%}
+**@LABEL_RENEWAL@:** \
+{% if due %}{{ as_timestamp(due) | timestamp_custom('%H:%M') }}\
+{% else %}@NO_HOLD@{% endif %}"""
 
 _ROW = "- {{ as_timestamp(r['start']) | timestamp_custom('%H:%M') }} @TEXT@"
 _UPCOMING_TEMPLATE = (
@@ -317,6 +336,58 @@ def _source_notes(entity: str | None, t: TitleLookup) -> list[dict[str, Any] | N
 
 def _entities(ids: list[str], title: str) -> dict[str, Any] | None:
     return {"type": "entities", "title": title, "entities": ids} if ids else None
+
+
+def _device_card(device: DeviceView, t: TitleLookup) -> dict[str, Any] | None:
+    """One entities card per device: its own name, function and entity ids.
+
+    The ids are the literal ones from the discovery snapshot, used as given.
+    """
+    if not device.entity_ids:
+        return None
+    key = _FUNCTION_TITLES.get(device.function)
+    certain = device.confidence == "certain" or device.confidence == "likely"
+    label = t(key) if key is not None and certain else t("device_function_unknown")
+    return {
+        "type": "entities",
+        "title": device.name,
+        "entities": [
+            {"type": "section", "label": label},
+            *device.entity_ids,
+        ],
+    }
+
+
+def _devices_view(
+    devices: tuple[DeviceView, ...], t: TitleLookup
+) -> dict[str, Any] | None:
+    """The devices view: one section per area (by name, no area last)."""
+    by_area: dict[str | None, list[DeviceView]] = {}
+    for device in devices:
+        area = (device.area or "").strip() or None
+        by_area.setdefault(area, []).append(device)
+    order = sorted((a for a in by_area if a is not None), key=lambda a: (a.lower(), a))
+    if None in by_area:
+        order.append(None)
+    sections = []
+    for area in order:
+        members = sorted(by_area[area], key=lambda d: (d.name.lower(), d.name))
+        cards = [c for c in (_device_card(d, t) for d in members) if c is not None]
+        if not cards:
+            continue
+        heading = t("devices_no_area") if area is None else area
+        sections.append(
+            _section([{"type": "markdown", "content": f"## {heading}"}, *cards])
+        )
+    if not sections:
+        return None
+    return {
+        "type": "sections",
+        "title": t("view_devices"),
+        "path": "devices",
+        "icon": "mdi:devices",
+        "sections": sections,
+    }
 
 
 def _gauge(entity: str | None, name: str, maximum: int) -> dict[str, Any] | None:
@@ -615,6 +686,9 @@ def build_dashboard(
                             "LABEL_LEVEL": t("reserve_row_level"),
                             "LABEL_REASON": t("reserve_row_reason"),
                             "LABEL_ENFORCEMENT": t("reserve_row_enforcement"),
+                            "LABEL_MODE": t("reserve_row_dispatch_mode"),
+                            "LABEL_RENEWAL": t("reserve_row_hold_renewal"),
+                            "NO_HOLD": t("reserve_hold_none"),
                         },
                     ),
                 }
@@ -663,6 +737,13 @@ def build_dashboard(
                 "sections": [_section([card]) for card in cards],
             }
         )
+    devices_view = _devices_view(profile.devices, t)
+    if devices_view is not None:
+        # After the reserve view, before learning: no existing path moves.
+        at = next(
+            (i for i, v in enumerate(built) if v["path"] == "learning"), len(built)
+        )
+        built.insert(at, devices_view)
     return {"title": t("dashboard"), "views": built}
 
 
