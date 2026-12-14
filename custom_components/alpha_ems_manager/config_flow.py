@@ -1454,6 +1454,26 @@ def _supplier_terms_placeholders(
     }
 
 
+def _optional_fields(
+    schema: vol.Schema, current: Callable[[str, Any], Any]
+) -> vol.Schema:
+    """Return ``schema`` with every field Optional, the stored value suggested.
+
+    Used for fields moved onto a page that never required them: submitting the
+    page without one must leave its stored value alone.
+    """
+    out: dict[Any, Any] = {}
+    for marker, validator in schema.schema.items():
+        default = marker.default
+        suggested = current(
+            str(marker), None if default is vol.UNDEFINED else default()
+        )
+        out[vol.Optional(str(marker), description={"suggested_value": suggested})] = (
+            validator
+        )
+    return vol.Schema(out)
+
+
 def _validate_price_source_order(user_input: dict[str, Any]) -> dict[str, str]:
     """Reject an empty, unknown or duplicated own-price-source order."""
     order = user_input.get(CONF_OWN_PRICE_SOURCE_ORDER)
@@ -2006,6 +2026,13 @@ _BOILER_KEYS_IN_EV_SCHEMA: tuple[str, ...] = (
 _SUPPLIER_PAGE_KEYS: tuple[str, ...] = (
     CONF_SUPPLIER_ID,
     CONF_CONTRACT_ID,
+)
+#: Technical economic fields and price-source settings of the Advanced page, in
+#: form order. Same option keys and defaults as before; only the page moved.
+_ADVANCED_MOVED_KEYS: tuple[str, ...] = (
+    CONF_MINIMUM_TRADE_GAIN_EUR,
+    CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
+    CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_ENTSOE_TOKEN,
@@ -2818,16 +2845,43 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         def current(key: str, default: Any = None) -> Any:
             return entry.options.get(key, entry.data.get(key, default))
 
-        schema = _learned_override_schema(current)
+        schema = vol.Schema(
+            {
+                **_learned_override_schema(current).schema,
+                **_optional_fields(
+                    _page_schema(_economics_schema(current), _ADVANCED_MOVED_KEYS),
+                    current,
+                ).schema,
+            }
+        )
+        errors: dict[str, str] = {}
         if user_input is not None:
-            merged = {**entry.options, **user_input}
-            for key in _LEARNED_OVERRIDE_KEYS:
-                if key not in user_input:
-                    merged[key] = None
-            return self.async_create_entry(title="", data=merged)
+            if CONF_OWN_PRICE_SOURCE_ORDER in user_input:
+                errors = _validate_price_source_order(user_input)
+            if not errors:
+                merged = {**entry.options, **user_input}
+                for key in _LEARNED_OVERRIDE_KEYS:
+                    if key not in user_input:
+                        merged[key] = None
+                # Moved fields are never popped: an absent key keeps its
+                # stored value. Only normalise what was submitted.
+                if CONF_ENTSOE_TOKEN in user_input:
+                    merged[CONF_ENTSOE_TOKEN] = str(
+                        user_input[CONF_ENTSOE_TOKEN] or ""
+                    ).strip()
+                if CONF_OWN_PRICE_SOURCE_ORDER in user_input:
+                    merged[CONF_OWN_PRICE_SOURCE_ORDER] = list(
+                        user_input[CONF_OWN_PRICE_SOURCE_ORDER]
+                    )
+                if CONF_PRICE_RETENTION_DAYS in user_input:
+                    merged[CONF_PRICE_RETENTION_DAYS] = int(
+                        user_input[CONF_PRICE_RETENTION_DAYS]
+                    )
+                return self.async_create_entry(title="", data=merged)
         return self.async_show_form(
             step_id="advanced",
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
+            errors=errors,
             description_placeholders=self._learned_placeholders(),
         )
 
@@ -3381,7 +3435,11 @@ class AlphaEmsOptionsFlow(OptionsFlow):
 
         schema = _page_schema(
             _economics_schema(current),
-            (*_SUPPLIER_PAGE_KEYS, *_SUPPLIER_ADVANCED_KEYS),
+            (
+                *_SUPPLIER_PAGE_KEYS,
+                *_SUPPLIER_ADVANCED_KEYS,
+                *_ADVANCED_MOVED_KEYS,
+            ),
             exclude=True,
         )
         if user_input is not None:
@@ -3409,9 +3467,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         schema = _page_schema(_economics_schema(current, registry), _SUPPLIER_PAGE_KEYS)
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = _validate_price_source_order(user_input) or _validate_supplier(
-                registry, user_input, today
-            )
+            errors = _validate_supplier(registry, user_input, today)
             if not errors:
                 data = {**entry.options, **user_input}
                 for key in (CONF_SUPPLIER_ID, CONF_CONTRACT_ID):
@@ -3420,17 +3476,6 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         data.pop(key, None)
                 if CONF_SUPPLIER_ID not in data:
                     data.pop(CONF_USER_TERMS, None)
-                if CONF_ENTSOE_TOKEN not in user_input:
-                    # Cleared field: no token.
-                    data.pop(CONF_ENTSOE_TOKEN, None)
-                else:
-                    data[CONF_ENTSOE_TOKEN] = str(data[CONF_ENTSOE_TOKEN]).strip()
-                data[CONF_OWN_PRICE_SOURCE_ORDER] = list(
-                    user_input[CONF_OWN_PRICE_SOURCE_ORDER]
-                )
-                data[CONF_PRICE_RETENTION_DAYS] = int(
-                    user_input[CONF_PRICE_RETENTION_DAYS]
-                )
                 if CONF_SUPPLIER_ID in data:
                     self._pending_options = data
                     return await self.async_step_supplier_terms()
