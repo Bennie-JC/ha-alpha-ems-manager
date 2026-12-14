@@ -60,6 +60,7 @@ from .ems_runtime import (
     clear_deprecation_issues,
     clear_owner_issues,
     remove_retired_sensor_entries,
+    restore_learned_battery,
     sync_deprecation_issues,
 )
 from .ems_runtime.dashboard_sync import (
@@ -492,6 +493,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     ems_store = EmsLearnedStore(hass, entry.entry_id)
     coordinator.ems_learned = await ems_store.async_load()
     coordinator.ems_store = ems_store
+    restore_learned_battery(coordinator)
     hass.data.setdefault(EMS_STORE_DATA_KEY, {})[entry.entry_id] = ems_store
 
     # The last written EV charger limit is restored (never written) so an off
