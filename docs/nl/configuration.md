@@ -415,7 +415,7 @@ worden.
 **Eenheid:** kWh. **Bereik:** 0,0 – 50,0, stap 0,1. **Standaard:** `0.0`.
 
 ⚠️ **`0` betekent: geen limiet — niet: niet kopen.** Wil je niet van het net kopen, zet
-dan *Allow buying from the grid* uit op de pagina Handel en accu-economie.
+dan *Allow buying from the grid* uit op de pagina Handel en accu-economie (menu-item *Leverancier: handel en economie*).
 
 **Wanneer aanpassen?** *Alleen aanpassen als* je bewust een plafond per sessie wilt.
 
@@ -511,13 +511,13 @@ De leveranciers- en prijsinstellingen staan op vijf optiestappen. Ze scheiden wa
 bevestigt** (je contractgegevens) van wat **automatisch** gaat (wettelijke waarden) en van de
 technische instellingen, die nu onder **Geavanceerd** staan.
 
-| Stap-id | Paginatitel | Velden |
-|---|---|---|
-| `supplier` | Leverancier en prijzen | `supplier_id`, `contract_id` |
-| `supplier_terms` | Bevestig je leveranciersvoorwaarden | `confirm_profile`, `confirmed_conditions`, `confirm_*` en `override_*` per component |
-| `supplier_advanced` | Wettelijke waarden - alleen overschrijven | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update` |
-| `economics` | Handel en accu-economie | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date` |
-| `advanced` | Geavanceerd: geleerde waarden | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, plus de bron- en overschrijfvelden van de besturing en sensoren |
+| Stap-id | Menu-item | Paginatitel | Velden |
+|---|---|---|---|
+| `supplier` | Leverancier en tarief | Leverancier en prijzen | `supplier_id`, `contract_id` |
+| `supplier_terms` | (vanaf de pagina Leverancier) | Bevestig je leveranciersvoorwaarden | `confirm_profile`, `confirmed_conditions`, `confirm_*` en `override_*` per component |
+| `supplier_advanced` | Leverancier: wettelijke waarden | Wettelijke waarden - alleen overschrijven | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update` |
+| `economics` | Leverancier: handel en economie | Handel en accu-economie | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date` |
+| `advanced` | Geavanceerd: geleerd en overrides | Geavanceerd: geleerde waarden | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, plus de bron- en overschrijfvelden van de besturing en sensoren |
 
 **Jij bevestigt** je contractgegevens op `supplier` en `supplier_terms`. **Automatisch** zijn de
 wettelijke waarden (energiebelasting, teruggave exportbelasting, ondergrens teruglevering,
@@ -637,7 +637,7 @@ blijft de oude waarde bewaard. Een andere waarde invullen werkt wel gewoon.
 
 ### Tariefregels en leverancier (optioneel)
 
-**Wat is dit?** De optionele wettelijke velden op de pagina "Wettelijke waarden - alleen overschrijven" (leeg betekent automatisch): de energiebelasting (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, je eigen heffingskorting per jaar (`tax_reduction_eur_year` met `tax_reduction_from`: gebruikt door de contractvergelijking vanaf het kalenderjaar van die datum; leeg betekent de ingebouwde waarde). De leverancierskeuze (`supplier_id`, `contract_id`) blijft op de pagina Leverancier en prijzen.
+**Wat is dit?** De optionele wettelijke velden op de pagina "Wettelijke waarden - alleen overschrijven" (menu-item *Leverancier: wettelijke waarden*) (leeg betekent automatisch): de energiebelasting (`energy_tax_eur_kwh`, `energy_tax_table`), `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, je eigen heffingskorting per jaar (`tax_reduction_eur_year` met `tax_reduction_from`: gebruikt door de contractvergelijking vanaf het kalenderjaar van die datum; leeg betekent de ingebouwde waarde). De leverancierskeuze (`supplier_id`, `contract_id`) blijft op de pagina Leverancier en prijzen.
 
 **Leeg laten?** Dan worden de leveranciersvoorwaarden niet gebruikt. De tariefregeldatum is geen veld: de regels worden automatisch gekozen en de paginabeschrijving toont de geldende datum, de bron (automatisch of een opgeslagen overschrijving) en de velden die niet bevestigd zijn. Een datum die een oudere versie heeft opgeslagen blijft gelden als overschrijving; leverancier en contract kies je samen of laat je allebei leeg.
 
