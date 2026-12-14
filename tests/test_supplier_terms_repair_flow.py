@@ -103,6 +103,10 @@ def _flow(hass: HomeAssistant, entry_id: str | None):
 async def test_factory_routes_on_the_issue_id(hass: HomeAssistant) -> None:
     flow = await repairs.async_create_fix_flow(hass, ISSUE_ID, {"entry_id": "e1"})
     assert isinstance(flow, repairs.ConfirmSupplierTermsRepairFlow)
+    tariffs = await repairs.async_create_fix_flow(
+        hass, "tariffs_unconfirmed", {"entry_id": "e1"}
+    )
+    assert isinstance(tariffs, repairs.ConfirmSupplierTermsRepairFlow)
     with pytest.raises(ValueError, match="unknown repair issue"):
         await repairs.async_create_fix_flow(hass, "something_else", None)
 

@@ -6,6 +6,12 @@ writes nothing to the device; the issue registry is not a write site of
 ``tests/test_ems_write_sites.py``. The text names the missing items only, never
 an amount. Other notices of the price chain (for example both price sources
 down) add their own issue id and state key; they share nothing but this pattern.
+
+The issue is fixable (with the supplier confirmation flow of ``repairs.py``)
+only when every reason is a supplier-profile reason. It stays ONE global issue:
+its state lives in ``hass.data``, not per config entry. With several entries the
+issue ``data`` holds the entry id of the most recent sync that raised or changed
+it, and the flow acts on that entry only.
 """
 
 from __future__ import annotations
@@ -37,7 +43,13 @@ _NAMES: dict[str, dict[str, str]] = {
 }
 _SUPPLIER = {"en": "supplier terms", "nl": "leveranciersvoorwaarden"}
 _NO_ASSESSMENT = {"en": "tariff assessment", "nl": "tariefbeoordeling"}
+_SUPPLIER_REASON = "unconfirmed_supplier_profile"
 _PREFIX = "unconfirmed_supplier_profile:"
+
+
+def is_supplier_reason(code: str) -> bool:
+    """Whether ``code`` is exactly the bare or kind-suffixed supplier reason."""
+    return code == _SUPPLIER_REASON or code.startswith(_PREFIX)
 
 
 def missing_items(reasons: tuple[str, ...], language: str = "en") -> str:
@@ -66,7 +78,16 @@ def sync_tariff_issue(coord: Any, assessment: TariffAssessment | None) -> None:
     _sync_notice(hass, assessment)
     unconfirmed = assessment is None or not assessment.confirmed
     reasons = () if assessment is None else assessment.reasons
-    state = (True, reasons) if unconfirmed else (False, ())
+    entry_id = getattr(getattr(coord, "entry", None), "entry_id", None)
+    fixable = (
+        unconfirmed
+        and bool(reasons)
+        and bool(entry_id)
+        and all(is_supplier_reason(r) for r in reasons)
+    )
+    if not fixable:
+        entry_id = None
+    state = (True, reasons, fixable, entry_id) if unconfirmed else (False, ())
     if hass.data.get(_LAST_KEY) == state:
         return
     hass.data[_LAST_KEY] = state
@@ -76,7 +97,8 @@ def sync_tariff_issue(coord: Any, assessment: TariffAssessment | None) -> None:
             hass,
             DOMAIN,
             ISSUE_ID,
-            is_fixable=False,
+            is_fixable=fixable,
+            data={"entry_id": entry_id} if fixable else None,
             severity=ir.IssueSeverity.WARNING,
             translation_key=ISSUE_ID,
             translation_placeholders={"missing": missing_items(reasons, language)},

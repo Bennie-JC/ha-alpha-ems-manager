@@ -1464,7 +1464,23 @@
     },
     "tariffs_unconfirmed": {
       "description": "Alpha EMS cannot confirm these tariff items: {missing}. Until they are confirmed, the battery stays in self-consumption mode and no grid charging or export is planned or executed. This also applies briefly after a restart, until the first planning run. Open Alpha EMS Manager, choose Configure, go to the economics page and complete the items. If an item names supplier terms, the supplier has not published them for that period yet: trading stays blocked for those quarters until they are published and confirmed, while self-consumption continues. This notice clears once the tariffs are confirmed.",
-      "title": "Tariffs are not confirmed: no grid trading"
+      "title": "Tariffs are not confirmed: no grid trading",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Confirm the supplier profile",
+            "description": "Profile of {supplier}, version {version}.\n\nComponents (value, sign, VAT basis):\n{components}\n\nSource: {source_url} (dated {source_date}).\n\nConfirming stores your confirmation of these components for this profile version. A bonus that depends on a condition is not confirmed here; do that in the integration options.",
+            "data": {
+              "confirm_profile": "I have checked these terms against the source and confirm them"
+            }
+          }
+        },
+        "abort": {
+          "no_profile": "No supplier profile applies today, so there is nothing to confirm. Check the supplier in the integration options.",
+          "entry_not_found": "The integration entry of this notice no longer exists.",
+          "not_confirmed": "Nothing was confirmed. The notice stays until the profile is confirmed."
+        }
+      }
     },
     "tariffs_unconfirmed_notice": {
       "description": "Alpha EMS cannot confirm these supplier terms: {missing}. They do not affect trading, so the plan keeps running, but they are not included in any cost shown and are not counted as 0. Open Alpha EMS Manager, choose Configure, go to the economics page and confirm them. This notice clears once they are confirmed.",
