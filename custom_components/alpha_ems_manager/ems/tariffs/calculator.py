@@ -19,6 +19,7 @@ from .registry import (
     feed_in_sign,
     profile_at,
 )
+from .terms import unconfirmed_kinds
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +36,9 @@ class QuarterTariff:
     earns: bool
     fixed_monthly_eur: float
     feed_in_fixed_month_eur: float
+    #: Kinds of unconfirmed components skipped in the amounts above. Those
+    #: amounts then miss them: they are unknown, not a confirmed 0.
+    unconfirmed_kinds: tuple[str, ...] = ()
 
 
 # Kinds that are added as EUR/kWh; a fraction unit would be silently wrong.
@@ -119,6 +123,7 @@ def _tariff_for(
         earns=net > 0.0,
         fixed_monthly_eur=fixed,
         feed_in_fixed_month_eur=_sum(profile, "feed_in_fee_fixed_month"),
+        unconfirmed_kinds=unconfirmed_kinds(profile),
     )
 
 
