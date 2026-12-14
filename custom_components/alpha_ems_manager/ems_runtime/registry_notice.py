@@ -28,7 +28,7 @@ from ..ems.tariffs.registry import (
     load_effective,
     profile_at,
 )
-from ..ems.tariffs.rules import DUTCH_RULES
+from ..ems.tariffs.rules import DUTCH_RULES, RuleSet, rules_from_registry
 from ..ems.tariffs.terms import (
     Resolution,
     UserTerms,
@@ -88,6 +88,15 @@ async def async_load_registry(hass: HomeAssistant) -> Registry:
     """
     await async_prime_registry(hass)
     return _registry()
+
+
+def effective_rules() -> RuleSet:
+    """The statutory rule set: registry ``statutory_rules`` over the constants.
+
+    Never touches the disk. Before the registry is loaded, or when it carries no
+    block, this is ``DUTCH_RULES`` itself.
+    """
+    return rules_from_registry(_BUNDLED, DUTCH_RULES)
 
 
 def _registry() -> Registry:
@@ -290,7 +299,7 @@ def registry_health(cfg: Any, today: date) -> dict[str, Any]:
         and profile.valid_to is not None
         and profile.valid_to <= today
     )
-    uncertain = list(uncertain_terms(resolution, local_date=today))
+    uncertain = list(uncertain_terms(resolution, effective_rules(), today))
     if supplier and contract and profile is None:
         uncertain.append("unconfirmed_supplier_profile")
     return {
