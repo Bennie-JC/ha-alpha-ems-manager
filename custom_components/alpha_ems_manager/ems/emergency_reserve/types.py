@@ -138,3 +138,7 @@ class ReserveDecision:
     next_change_frac: float | None
     cost_eur: float | None
     sources: tuple[SourceReport, ...]
+    #: Outage layer: kWh above the physical floor and hours at the critical
+    #: load. ``None`` without a critical-load input.
+    outage_available_kwh: float | None = None
+    outage_hours: float | None = None

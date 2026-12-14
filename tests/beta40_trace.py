@@ -55,7 +55,7 @@ ROUND_TRIP_EFFICIENCY: Final = 0.9
 MIN_SOC_PERCENT: Final = 20.0
 FLOOR_DC_KWH: Final = 4.32
 
-# == the lattice, from data.economic_plan.solver ===========================
+# == the lattice, from the beta.40 diagnostics download (solver) ==========
 
 #: ``solver.bucket_kwh`` and ``solver.buckets``, with ``bucket_rule``
 #: ``aligned_to_peak_power``. One bucket of *charge* is therefore
@@ -171,7 +171,7 @@ RECONCILIATION_ERROR_EUR: Final = 0.0
 
 # == the published schedule, verbatim ====================================
 
-#: ``economic_plan.execution_targets[0].quarter_schedule``, as
+#: the beta.40 diagnostics download's ``execution_targets[0].quarter_schedule``, as
 #: ``(import_price_eur_kwh, battery_kwh, grid_authorised_kwh)`` per interval from
 #: 49 to 66. The three 2.50 rows are the three cheapest prices in the window, which
 #: is the evidence that the optimiser already concentrates its purchase; the fifteen

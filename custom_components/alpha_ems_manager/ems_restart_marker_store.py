@@ -1,4 +1,4 @@
-"""Small store for the last-good-plan marker (no plan data, no owner data)."""
+"""Small store for the last-good-plan marker and plan snapshot (no owner data)."""
 
 from __future__ import annotations
 
@@ -36,3 +36,10 @@ class RestartMarkerStore:
             await self._store.async_save(marker)
         except Exception:
             _LOGGER.debug("restart marker not saved", exc_info=True)
+
+    async def async_save_plan(self, snapshot: dict[str, Any]) -> None:
+        """Write the marker keys and the plan snapshot together; never raises."""
+        try:
+            await self._store.async_save(snapshot)
+        except Exception:
+            _LOGGER.debug("plan snapshot not saved", exc_info=True)
