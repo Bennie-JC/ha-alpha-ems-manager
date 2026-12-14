@@ -105,6 +105,7 @@ def test_translations_exist_with_the_placeholder(lang):
     issue = doc["issues"][ISSUE_ID]
     assert issue["title"] and "{missing}" in issue["description"]
     assert not re.search(r"\d", issue["description"].replace("{missing}", ""))
+    assert "published" in issue["description"] or "gepubliceerd" in issue["description"]
     assert doc["entity"]["sensor"]["ng_decision_reason"]["state"][
         "blocked_unconfirmed_tariffs"
     ]
@@ -152,13 +153,13 @@ def test_a_component_counts_only_after_confirm_or_amount():
     )
 
     # the conditional feed_in_bonus is dropped until its condition is confirmed
-    all_open = ("feed_in_markup", "purchase_markup")
+    all_open = ("feed_in_markup", "fixed_monthly", "purchase_markup")
     assert unconfirmed_kinds(_frank(UserTerms()).profile) == all_open
     one = _frank(UserTerms(), components={"purchase_markup"})
-    assert unconfirmed_kinds(one.profile) == ("feed_in_markup",)
+    assert unconfirmed_kinds(one.profile) == ("feed_in_markup", "fixed_monthly")
     amount = _frank(
         UserTerms(overrides=(("feed_in_markup", 0.01),)),
-        components={"purchase_markup"},
+        components={"purchase_markup", "fixed_monthly"},
     )
     assert unconfirmed_kinds(amount.profile) == ()
     # the trading guard stays: any open component keeps the tariffs unconfirmed
@@ -185,3 +186,39 @@ def test_confirmed_components_round_trip_and_reject_bad_input():
         raw = {"version": 1, "valid_from": "2026-01-01", "components": bad}
         with pytest.raises(ValueError, match="components"):
             UserTerms.from_dict({"confirmations": [raw]})
+
+
+def test_missing_frank_2027_terms_raise_and_confirming_clears(spies):
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems.tariffs import (
+        TariffOptions,
+        assess_tariffs,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+        load_bundled,
+        profile_at,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import Resolution
+
+    create, delete = spies
+    day = date(2027, 3, 1)
+    profile = profile_at(load_bundled(), "frank-energie", "dynamic", day)
+    opts = TariffOptions(rules_from=date(2027, 1, 1), energy_tax_eur_kwh=0.12)
+    coord = _coord("en")
+    sync_tariff_issue(coord, assess_tariffs(opts, Resolution(profile, False, ()), day))
+    create.assert_called_once()
+    missing = create.call_args.kwargs["translation_placeholders"]["missing"]
+    assert "fixed monthly" in missing and "purchase markup" in missing
+    # every component confirmed: the issue is cleared
+    from dataclasses import replace
+
+    ok = replace(
+        profile,
+        components=tuple(
+            replace(c, confirmed=True, value=c.value if c.value is not None else 0.01)
+            for c in profile.components
+        ),
+    )
+    sync_tariff_issue(coord, assess_tariffs(opts, Resolution(ok, False, ()), day))
+    delete.assert_called_once()

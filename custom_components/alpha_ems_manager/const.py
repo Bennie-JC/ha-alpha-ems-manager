@@ -8,6 +8,7 @@ those a fact rather than an intention.
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import Final
 
 DOMAIN: Final = "alpha_ems_manager"
@@ -2431,6 +2432,17 @@ ECONOMIC_REASON_MAKE_HEADROOM: Final = "make_headroom"
 ECONOMIC_REASON_NEGATIVE_EXPORT: Final = "negative_export"
 ECONOMIC_REASON_RESERVE_RECOVERY: Final = "reserve_recovery"
 ECONOMIC_REASON_NO_ACTION: Final = "no_profitable_action"
+
+
+class PurchaseClass(StrEnum):
+    """Why a grid-charge target buys; decided without any price input."""
+
+    FINANCIAL = "financial"
+    #: Buying back up to the reserve floor (reported as ``reserve_recovery``).
+    RESERVE_RECOVERY = ECONOMIC_REASON_RESERVE_RECOVERY
+    #: A tiny buy with the reserve already met: never published.
+    PRECAUTIONARY_BLOCKED = "precautionary_blocked"
+
 
 #: Why nothing could be planned.
 ECONOMIC_UNAVAILABLE_LIMITS: Final = "economic_limits_unavailable"

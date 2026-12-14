@@ -287,3 +287,20 @@ def test_missing_and_unconfirmed_components_are_not_zero_filled():
     assert t.import_price == pytest.approx((0.1 + 0.02 + 0.1) * 1.21)
     assert t.net_feed_in == pytest.approx(0.1)
     assert t.fixed_monthly_eur == 0.0
+
+
+def test_missing_purchase_markup_is_never_priced_as_zero():
+    missing = comp("purchase_markup", None, confirmed=False)
+    missing["status"] = "missing"
+    fixed = comp("fixed_monthly", None, confirmed=False)
+    fixed["status"] = "missing"
+    starts = day_starts(date(2026, 6, 1))[:1]
+    [t] = calc(registry(profile([missing, fixed])), [0.1], starts)
+    # a missing term adds nothing and raises nothing (null value, never a 0 entry)
+    assert [c.value for c in calc_profile_components(missing, fixed)] == [None, None]
+    assert t.import_price == pytest.approx((0.1 + 0.1) * 1.21)
+    assert t.fixed_monthly_eur == 0.0
+
+
+def calc_profile_components(*components):
+    return registry(profile(list(components))).profiles[0].components

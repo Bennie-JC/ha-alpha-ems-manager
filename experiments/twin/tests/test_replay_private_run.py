@@ -164,3 +164,46 @@ def test_missing_data_is_refused(tmp_path, monkeypatch):
     with pytest.raises(SystemExit, match="--data is required"):
         rpr.main(["--out", str(tmp_path / "o")])
     assert not (tmp_path / "o").exists()
+
+
+def test_objective_window_is_the_plans_own_length(data, monkeypatch):
+    seen = {}
+    real = rpr.EmsLP
+
+    class Spy(real):
+        def decide(self, state, info):
+            out = super().decide(state, info)
+            seen["steps"] = self.diagnostics.get("objective_steps")
+            return out
+
+    monkeypatch.setattr(rpr, "EmsLP", Spy)
+    rpr.build_result(data)
+    # prices known to the end of the day, not the 192 cap
+    assert 0 < seen["steps"] < 192
+
+
+def test_a_perturbed_objective_is_reported_as_fail(data, monkeypatch):
+    real = rpr.EmsLP
+
+    class Skewed(real):
+        def decide(self, state, info):
+            out = super().decide(state, info)
+            # far beyond floor + fraction of gross
+            self.diagnostics["objective_eur"] += 0.5
+            return out
+
+    monkeypatch.setattr(rpr, "EmsLP", Skewed)
+    assert rpr.build_result(data)["checks"]["lp_objective"]["status"] == "fail"
+
+
+def test_a_wrong_window_length_is_reported_as_fail(data, monkeypatch):
+    real = rpr.EmsLP
+
+    class Longer(real):
+        def decide(self, state, info):
+            out = super().decide(state, info)
+            self.diagnostics["objective_steps"] = 192
+            return out
+
+    monkeypatch.setattr(rpr, "EmsLP", Longer)
+    assert rpr.build_result(data)["checks"]["lp_objective"]["status"] == "fail"
