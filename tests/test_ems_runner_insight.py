@@ -41,6 +41,8 @@ def _live_coordinator(steering: str, *, solver_available: bool = True):
     coord._execution_revisions = {}
     coord._sync_fallback_issues = MagicMock()
     coord.config.battery_throughput_cost_eur_per_kwh = 0.0
+    # Confirmed tariffs: the 2027 statutory energy tax is only announced.
+    coord.config.energy_tax_eur_kwh = 0.10
     coord.soc_kwh = 5.0
     coord.read_flows = lambda: PowerFlows(
         house_load_w=1000.0,
