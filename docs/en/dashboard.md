@@ -51,7 +51,13 @@ The "Reserve and outages" view starts with the reserve floor and the rule that s
 
 The "Devices by area" view lists the devices of your energy dashboard, one section per area (sorted by name, devices without an area last under "No area"). Each device has its own card with the device name, its function (for example washing machine or boiler) and its entities. The entities are the ones Alpha EMS confirmed in the entity registry; none is guessed from a name. When Alpha EMS is not sure what a device is, the card shows the device name with the note "Function unknown or uncertain". Choose its role in the repair issue *Device … needs a role* (*Settings → System → Repairs*); your choice is kept, and the view follows after the next dashboard update. Without devices the view is not created. The sample YAML below uses generic names such as "Washing machine" and "Living room".
 
-## Net return
+## Recovery mode, level and source
+
+The "Reserve and outages" view also has a "Recovery and reserve" card with the recovery mode, the reserve level and the level source of the decision explanation, and one line that tells the state of the emergency reserve: off (no reserve is held back), on but not raised (armed, level `normal` or `winter`), or raised (the level shown is the higher reserve floor and the source names the reserve).
+
+## Net return, savings and payback
+
+The financial view shows, next to the net return cards, a card with the net return after wear and the savings versus no battery and versus self-consumption. The "Payback" card lists the payback in years in total and per device that has an investment amount. Only the battery has a measured return, so a payback that cannot be computed (for example `no_realised_benefit` or `no_investment_configured`) shows the reason text from the `unavailable_reason_text` attribute of the sensor, never a bare unknown.
 
 ```yaml
 type: horizontal-stack
