@@ -603,7 +603,12 @@ class EmergencyReserveRuntime:
 
 
 def emergency_reserve_diagnostics(
-    decision: ReserveDecision | None, now: datetime | None = None
+    decision: ReserveDecision | None,
+    now: datetime | None = None,
+    *,
+    reserve_source: str | None = None,
+    protection_floor_percent: float | None = None,
+    write_floor_percent: float | None = None,
 ) -> dict[str, Any]:
     """The diagnostics section: no postcode, key, coordinates or entity ids."""
     if decision is None:
@@ -641,4 +646,10 @@ def emergency_reserve_diagnostics(
             else round(decision.next_change_frac * 100.0, 1)
         ),
         "sources": sources,
+        # Reserve versus protection: the reserve floor is ``percent``; the
+        # protection floor is the user's minimum; the write floor is what the
+        # inverter gets (max of both).
+        "reserve_source": reserve_source,
+        "protection_floor_percent": protection_floor_percent,
+        "write_floor_percent": write_floor_percent,
     }

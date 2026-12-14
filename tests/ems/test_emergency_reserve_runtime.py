@@ -485,10 +485,24 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
         "next_change_at",
         "next_change_percent",
         "sources",
+        "reserve_source",
+        "protection_floor_percent",
+        "write_floor_percent",
     }
+    assert section["reserve_source"] is None
     assert section["level"] == "announced"
     assert section["sources"] == [{"source": "fake", "status": "ok", "age_min": 0.0}]
     assert rt.emergency_reserve_diagnostics(None) == {"enabled": False}
+    floors = rt.emergency_reserve_diagnostics(
+        coord.emergency_reserve,
+        NOW,
+        reserve_source="last_good",
+        protection_floor_percent=10.0,
+        write_floor_percent=40.0,
+    )
+    assert floors["reserve_source"] == "last_good"
+    assert floors["protection_floor_percent"] == 10.0
+    assert floors["write_floor_percent"] == 40.0
 
 
 # --- The normal reserve: override, learned suggestion or configured target ---

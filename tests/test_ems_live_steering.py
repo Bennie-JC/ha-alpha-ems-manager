@@ -945,24 +945,32 @@ def test_recovery_target_carries_its_class_through_the_selector():
     selector, out = _classified(steps, 2.0)
     assert [t["purchase_class"] for t in out] == ["reserve_recovery"]
     assert selector.precautionary_blocked_count == 0
+    assert selector.purchase_class_counts == {
+        "financial": 0,
+        "reserve_recovery": 1,
+        "precautionary_blocked": 0,
+    }
 
 
 def test_tiny_precaution_buy_with_floor_met_is_not_published():
     steps = [_soc_step(0, 3.0), _soc_step(1, 3.1, 0.1)]
     selector, out = _classified(steps, 2.0)
     assert out == () and selector.precautionary_blocked_count == 1
+    assert selector.purchase_class_counts["precautionary_blocked"] == 1
 
 
 def test_blocked_count_resets_each_selection():
     selector, _ = _classified([_soc_step(0, 3.0), _soc_step(1, 3.1, 0.1)], 2.0)
     selector.select(STEERING_EMS_LP, CHARGING, NOW, reserve_floor_kwh=0.0)
     assert selector.precautionary_blocked_count == 0
+    assert selector.purchase_class_counts["precautionary_blocked"] == 0
 
 
 def test_large_buy_above_the_floor_is_financial():
     steps = [_soc_step(0, 3.0), _soc_step(1, 3.5, 0.5)]
-    _, out = _classified(steps, 2.0)
+    selector, out = _classified(steps, 2.0)
     assert [t["purchase_class"] for t in out] == ["financial"]
+    assert selector.purchase_class_counts["financial"] == 1
 
 
 def test_first_step_start_soc_is_end_less_charge():

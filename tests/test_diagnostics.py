@@ -863,6 +863,9 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert section["next_change_percent"] == 30.0
     assert section["sources"][0]["source"] == "calendar"
     assert section["sources"][0]["status"] == "ok"
+    assert {"reserve_source", "protection_floor_percent", "write_floor_percent"} <= set(
+        section
+    )
 
 
 async def test_the_control_block_reports_the_extended_dispatch_gate(

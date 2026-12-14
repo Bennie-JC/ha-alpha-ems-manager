@@ -937,7 +937,12 @@
           "curtail_export_limit": "Curtailing solar: the export limit is reached",
           "curtail_no_room": "Curtailing solar: nowhere to put the energy",
           "limited_by_soc_bound": "Limited by the battery charge limits",
-          "blocked_unconfirmed_tariffs": "Not trading: the tariffs are not confirmed"
+          "blocked_unconfirmed_tariffs": "Not trading: the tariffs are not confirmed",
+          "reserve_recovery_buy": "Buying to restore the emergency reserve (allowed without confirmed tariffs)",
+          "precautionary_buy_blocked": "Not buying: a tiny precautionary purchase while the reserve is already met",
+          "reserve_source_fresh": "Reserve floor from current data",
+          "reserve_source_last_good": "Reserve floor from the last good data",
+          "reserve_source_fallback": "Reserve floor from the configured normal reserve (fallback)"
         }
       },
       "control_state": {

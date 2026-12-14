@@ -937,7 +937,12 @@
           "curtail_export_limit": "Zonnestroom begrenzen: de terugleverlimiet is bereikt",
           "curtail_no_room": "Zonnestroom begrenzen: geen plek voor de energie",
           "limited_by_soc_bound": "Beperkt door de laadgrenzen van de batterij",
-          "blocked_unconfirmed_tariffs": "Geen handel: de tarieven zijn niet bevestigd"
+          "blocked_unconfirmed_tariffs": "Geen handel: de tarieven zijn niet bevestigd",
+          "reserve_recovery_buy": "Bijkopen om de noodreserve te herstellen (toegestaan zonder bevestigde tarieven)",
+          "precautionary_buy_blocked": "Niet kopen: een kleine voorzorgsaankoop terwijl de reserve al op peil is",
+          "reserve_source_fresh": "Reservedrempel uit actuele gegevens",
+          "reserve_source_last_good": "Reservedrempel uit de laatste goede gegevens",
+          "reserve_source_fallback": "Reservedrempel uit de ingestelde normale reserve (terugval)"
         }
       },
       "control_state": {
