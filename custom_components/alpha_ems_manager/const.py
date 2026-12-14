@@ -2672,6 +2672,12 @@ CONF_OTHER_ONE_TIME_CREDIT_EUR: Final = "other_one_time_credit_eur"
 #: different kinds of fact, and a date that survived a numeric selector would be a
 #: number nobody could read back.
 CONF_BATTERY_INVESTMENT_DATE: Final = "battery_investment_date"
+#: Optional invested amounts of the other devices, next to the battery amount
+#: above (which is reused as the battery figure). No default constants: an absent
+#: key means "unknown", never zero, and the same bound as the battery applies.
+CONF_BOILER_INVESTMENT_EUR: Final = "boiler_investment_eur"
+CONF_PV_INVESTMENT_EUR: Final = "pv_investment_eur"
+CONF_HEAT_PUMP_INVESTMENT_EUR: Final = "heat_pump_investment_eur"
 
 MAX_BATTERY_INVESTMENT_EUR: Final = 1_000_000.0
 

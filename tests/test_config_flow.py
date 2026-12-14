@@ -1915,3 +1915,104 @@ def test_validate_battery_skips_an_absent_minimum() -> None:
 
     assert _validate_battery({}) == {}
     assert _validate_battery({CONF_BATTERY_MIN_SOC_PERCENT: 100.0})
+
+
+_INVESTMENT_KEYS = (
+    "battery_investment_eur",
+    "boiler_investment_eur",
+    "pv_investment_eur",
+    "heat_pump_investment_eur",
+)
+
+
+async def test_economics_has_the_optional_investment_fields_after_the_date(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The three new amounts are optional, have no default and follow the date."""
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    markers = {str(m): m for m in result["data_schema"].schema}
+    order = list(markers)
+    date_at = order.index("battery_investment_date")
+    assert order[date_at + 1 : date_at + 4] == [
+        "boiler_investment_eur",
+        "pv_investment_eur",
+        "heat_pump_investment_eur",
+    ]
+    for key in order[date_at + 1 : date_at + 4]:
+        assert isinstance(markers[key], vol.Optional)
+        assert markers[key].default is vol.UNDEFINED
+
+
+@pytest.mark.parametrize("key", _INVESTMENT_KEYS)
+@pytest.mark.parametrize(
+    ("amount", "accepted"),
+    [
+        (0.0, True),
+        (1.0, True),
+        (12345.0, True),
+        (1_000_000.0, True),
+        (-1.0, False),
+        (1_000_000.5, False),
+    ],
+)
+async def test_investment_amount_bounds_for_all_four_devices(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    key: str,
+    amount: float,
+    accepted: bool,
+) -> None:
+    """[0, 1,000,000] EUR is accepted and stored unchanged; outside is rejected."""
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    schema = result["data_schema"]
+    defaults = {
+        str(m): m.default() for m in schema.schema if m.default is not vol.UNDEFINED
+    }
+    if not accepted:
+        with pytest.raises(vol.Invalid):
+            schema({**defaults, key: amount})
+        return
+    await hass.config_entries.options.async_configure(
+        result["flow_id"], {**defaults, key: amount}
+    )
+    await hass.async_block_till_done()
+    assert setup_integration.options[key] == amount
+
+
+async def test_an_emptied_investment_field_is_removed_not_zeroed(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Saving with a field empty drops a previously stored amount."""
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "boiler_investment_eur": 111.0,
+            "pv_investment_eur": 222.0,
+            "heat_pump_investment_eur": 333.0,
+        },
+    )
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    defaults = {
+        str(m): m.default()
+        for m in result["data_schema"].schema
+        if m.default is not vol.UNDEFINED
+    }
+    await hass.config_entries.options.async_configure(
+        result["flow_id"], {**defaults, "pv_investment_eur": 222.0}
+    )
+    await hass.async_block_till_done()
+    options = setup_integration.options
+    assert options["pv_investment_eur"] == 222.0
+    assert "boiler_investment_eur" not in options
+    assert "heat_pump_investment_eur" not in options
+
+
+async def test_config_dataclass_exposes_none_for_absent_investments(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Absent amounts are None on the config, never 0."""
+    config = setup_integration.runtime_data.config
+    assert config.boiler_investment_eur is None
+    assert config.pv_investment_eur is None
+    assert config.heat_pump_investment_eur is None

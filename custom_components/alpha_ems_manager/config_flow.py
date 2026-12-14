@@ -59,6 +59,9 @@ from .const import (
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
+    CONF_BOILER_INVESTMENT_EUR,
+    CONF_HEAT_PUMP_INVESTMENT_EUR,
+    CONF_PV_INVESTMENT_EUR,
     CONF_BATTERY_MAX_CHARGE_KW,
     CONF_BATTERY_MAX_DISCHARGE_KW,
     CONF_BATTERY_MIN_SOC_PERCENT,
@@ -1103,6 +1106,24 @@ def _economics_schema(
                     "suggested_value": current(CONF_BATTERY_INVESTMENT_DATE, None)
                 },
             ): selector.DateSelector(),
+            # Optional invested amounts of the other devices. No default: empty
+            # means unknown and nothing is stored (never 0).
+            vol.Optional(
+                CONF_BOILER_INVESTMENT_EUR,
+                description={
+                    "suggested_value": current(CONF_BOILER_INVESTMENT_EUR, None)
+                },
+            ): _INVESTMENT_SELECTOR,
+            vol.Optional(
+                CONF_PV_INVESTMENT_EUR,
+                description={"suggested_value": current(CONF_PV_INVESTMENT_EUR, None)},
+            ): _INVESTMENT_SELECTOR,
+            vol.Optional(
+                CONF_HEAT_PUMP_INVESTMENT_EUR,
+                description={
+                    "suggested_value": current(CONF_HEAT_PUMP_INVESTMENT_EUR, None)
+                },
+            ): _INVESTMENT_SELECTOR,
             # Tariff options. The rules date is not a field: the rules are
             # automatic, a stored ``tariff_rules_from`` stays an override and is
             # shown read-only in the page description.
@@ -3800,6 +3821,14 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             if CONF_MAX_EXPORT_KW not in user_input:
                 # Cleared field: no export limit.
                 data.pop(CONF_MAX_EXPORT_KW, None)
+            for key in (
+                CONF_BOILER_INVESTMENT_EUR,
+                CONF_PV_INVESTMENT_EUR,
+                CONF_HEAT_PUMP_INVESTMENT_EUR,
+            ):
+                if key not in user_input:
+                    # Cleared field: unknown, never a stored 0.
+                    data.pop(key, None)
             return self.async_create_entry(title="", data=data)
         return self.async_show_form(
             step_id="economics",

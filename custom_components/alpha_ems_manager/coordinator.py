@@ -138,6 +138,9 @@ from .const import (
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
+    CONF_BOILER_INVESTMENT_EUR,
+    CONF_HEAT_PUMP_INVESTMENT_EUR,
+    CONF_PV_INVESTMENT_EUR,
     CONF_BATTERY_MAX_CHARGE_KW,
     CONF_BATTERY_MAX_DISCHARGE_KW,
     CONF_BATTERY_MIN_SOC_PERCENT,
@@ -1103,6 +1106,10 @@ class SourceConfig:
     battery_subsidy_eur: float | None
     other_one_time_credit_eur: float | None
     battery_investment_date: str | None
+    #: Optional per-device amounts (None = unknown, never 0).
+    boiler_investment_eur: float | None = None
+    pv_investment_eur: float | None = None
+    heat_pump_investment_eur: float | None = None
     #: Tariff options for the shadow runner prices. Off (empty date, None) means
     #: the runner keeps the prices the price forecast finished.
     tariff_rules_from: str = ""
@@ -1269,6 +1276,11 @@ class SourceConfig:
                 value(CONF_OTHER_ONE_TIME_CREDIT_EUR)
             ),
             battery_investment_date=_optional_date(value(CONF_BATTERY_INVESTMENT_DATE)),
+            boiler_investment_eur=_optional_number(value(CONF_BOILER_INVESTMENT_EUR)),
+            pv_investment_eur=_optional_number(value(CONF_PV_INVESTMENT_EUR)),
+            heat_pump_investment_eur=_optional_number(
+                value(CONF_HEAT_PUMP_INVESTMENT_EUR)
+            ),
             tariff_rules_from=str(value(CONF_TARIFF_RULES_FROM) or ""),
             tax_reduction_eur_year=str(value(CONF_TAX_REDUCTION_EUR_YEAR) or ""),
             tax_reduction_from=str(value(CONF_TAX_REDUCTION_FROM) or ""),
