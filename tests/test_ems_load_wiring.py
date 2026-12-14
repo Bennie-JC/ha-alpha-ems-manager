@@ -269,6 +269,7 @@ def test_no_double_counting():
         extra={
             "airco_planning_enabled": True,
             "airco_outdoor_temperature_entity": "sensor.test_out",
+            "airco_indoor_temperature_entity": "sensor.test_in",
         }
     )
     coord.hass = SimpleNamespace(

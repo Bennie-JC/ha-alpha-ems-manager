@@ -514,7 +514,7 @@
         "data_description": {
           "airco_planning_enabled": "Standaard uit. Voegt de airco toe aan het plan; in deze versie wordt niets naar de airco gestuurd. Vereist een lokale buitentemperatuur-entiteit.",
           "airco_outdoor_temperature_entity": "Een lokale sensor- of weer-entiteit met de buitentemperatuur. Lokaal gelezen, geen externe dienst. Standaard leeg.",
-          "airco_indoor_temperature_entity": "Optionele binnentemperatuursensor. Zonder start het plan op 22 °C.",
+          "airco_indoor_temperature_entity": "Binnentemperatuursensor. Nodig voor airco-planning: zonder leesbare waarde wordt de airco niet gepland.",
           "airco_power_max_kw": "Maximaal elektrisch vermogen van de airco in kW (0,5 tot 10, standaard 2,0).",
           "airco_heat_below_c": "De airco verwarmt als de buitentemperatuur onder deze waarde ligt (standaard 14 °C).",
           "airco_cool_above_c": "De airco koelt als de buitentemperatuur boven deze waarde ligt (standaard 18 °C). Mag niet onder de verwarmwaarde liggen; daartussen staat de airco uit.",

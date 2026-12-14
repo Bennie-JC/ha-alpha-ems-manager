@@ -22,7 +22,6 @@ from homeassistant.util import dt as dt_util
 from .airco_write import AircoWriteState, async_write_airco_setpoint
 from .boiler_write import BoilerWriteState, async_write_boiler_setpoint
 from .const import (
-    AIRCO_DEFAULT_START_TEMP_C,
     AIRCO_LEARNED_A_MAX,
     AIRCO_LEARNED_A_MIN,
     AIRCO_OUTDOOR_RANGE_C,
@@ -217,6 +216,7 @@ from .year_stats import async_read_year_points
 _LOGGER = logging.getLogger(__name__)
 
 _airco_unreadable_logged = False
+_airco_no_indoor_logged = False
 _boiler_invalid_logged = False
 _boiler_no_signal_logged = False
 
@@ -426,6 +426,20 @@ def learned_airco_params(
     return abc, modes[0], modes[1]
 
 
+def airco_planning_state(coordinator: Any, options: Mapping[str, Any]) -> str:
+    """Why airco planning is on or off (off, no_outdoor_signal, ...)."""
+    if options.get(CONF_AIRCO_PLANNING_ENABLED, False) is not True:
+        return "off"
+    if (
+        _temperature(coordinator, options.get(CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY))
+        is None
+    ):
+        return "no_outdoor_signal"
+    if observed_indoor_c(coordinator, options) is None:
+        return "no_indoor_signal"
+    return "active"
+
+
 def airco_from_options(
     coordinator: Any,
     options: Mapping[str, Any],
@@ -434,7 +448,11 @@ def airco_from_options(
     now: datetime | None = None,
     weather: Any = None,
 ) -> AircoInputs | None:
-    """Local airco inputs; ``None`` when off or the outdoor reading is unusable.
+    """Local airco inputs; ``None`` when off or a real reading is missing.
+
+    Both the outdoor and the indoor temperature must be readable: there is no
+    default indoor start temperature, so an unreadable indoor sensor means no
+    LP airco load and no write intent.
 
     The outdoor series is the one current reading repeated for every horizon
     step, unless ``weather`` (the runtime weather state) and ``now`` are given
@@ -442,7 +460,7 @@ def airco_from_options(
     repeated reading and ``weather.status`` is updated. No network. An unreadable
     outdoor entity logs one INFO line per process, without the entity id.
     """
-    global _airco_unreadable_logged
+    global _airco_unreadable_logged, _airco_no_indoor_logged
     if options.get(CONF_AIRCO_PLANNING_ENABLED, False) is not True:
         return None
     outdoor = _temperature(
@@ -458,6 +476,13 @@ def airco_from_options(
     indoor = _temperature(
         coordinator, options.get(CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY)
     )
+    if indoor is None:
+        if not _airco_no_indoor_logged:
+            _airco_no_indoor_logged = True
+            _LOGGER.info(
+                "Airco planning is on but the indoor temperature is unreadable"
+            )
+        return None
     thermal = getattr(getattr(coordinator, "ems_learned", None), "thermal", None)
     abc, cop_heating, cop_cooling = learned_airco_params(thermal)
     t_out_c = (outdoor,) * horizon_steps
@@ -478,7 +503,7 @@ def airco_from_options(
             _LOGGER.debug("Weather selection failed", exc_info=True)
     return AircoInputs(
         t_out_c=t_out_c,
-        start_temp_c=AIRCO_DEFAULT_START_TEMP_C if indoor is None else indoor,
+        start_temp_c=indoor,
         power_max_kw=float(
             options.get(CONF_AIRCO_POWER_MAX_KW, DEFAULT_AIRCO_POWER_MAX_KW)
         ),

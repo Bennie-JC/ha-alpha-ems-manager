@@ -1183,8 +1183,6 @@ DEFAULT_AIRCO_HEAT_BELOW_C: Final = 14.0
 DEFAULT_AIRCO_COOL_ABOVE_C: Final = 18.0
 MIN_AIRCO_POWER_MAX_KW: Final = 0.5
 MAX_AIRCO_POWER_MAX_KW: Final = 10.0
-#: Indoor start temperature when no indoor entity is readable (band midpoint).
-AIRCO_DEFAULT_START_TEMP_C: Final = 22.0
 #: Rough synthetic thermal constants of the airco model (T[t+1] = A*T[t] +
 #: B*q - B*q_cool + C*T_out). An estimate, not calibrated: real values need
 #: calibration outside git.
