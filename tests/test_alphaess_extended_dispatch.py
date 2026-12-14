@@ -17,12 +17,17 @@ from custom_components.alpha_ems_manager import alphaess_adapter as adapter
 from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager import coordinator as coord_mod
 from custom_components.alpha_ems_manager.alphaess_device import (
+    DISPATCH_CUTOFF_SOC,
+    DISPATCH_DURATION,
     DISPATCH_ENABLE,
+    DISPATCH_MODE_SELECT,
+    DISPATCH_POWER,
     DISPATCH_PV_SWITCH,
     device_charge_cutoff_percent,
     device_cutoff_percent,
     device_power_kw,
     plan_dispatch_cleanup,
+    plan_dispatch_floor_hold,
     plan_dispatch_stop,
 )
 from custom_components.alpha_ems_manager.ems.execution.executability import (
@@ -324,5 +329,72 @@ def test_a_failed_stop_keeps_the_pv_switch_untouched_until_it_lands() -> None:
 def test_the_restore_plans_are_pure_and_write_no_flash_backed_register() -> None:
     assert plan_dispatch_stop() == plan_dispatch_stop()
     assert plan_dispatch_cleanup() == plan_dispatch_cleanup()
-    for step in plan_dispatch_stop() + plan_dispatch_cleanup():
+    assert plan_dispatch_floor_hold(20, 20) == plan_dispatch_floor_hold(20, 20)
+    for step in (
+        plan_dispatch_stop()
+        + plan_dispatch_cleanup()
+        + plan_dispatch_floor_hold(20, 20)
+    ):
         assert not step.entity_id.endswith("max_feed_to_grid")
+
+
+def _reserve(configured: float, discharge_floor: float | None):
+    from custom_components.alpha_ems_manager.battery import BatteryReserve
+
+    return BatteryReserve(
+        configured_min_soc_percent=configured,
+        effective_min_soc_percent=configured,
+        source=const.RESERVE_CONFIGURED,
+        discharge_floor_percent=discharge_floor,
+    )
+
+
+# emergency reserve: off (no floor beyond the resting cutoff), on-not-raised
+# (the configured floor), on-raised (a higher emergency floor).
+_RESERVES = [
+    pytest.param(None, None, id="no-plan-reserve-off"),
+    pytest.param(_reserve(0, None), None, id="off"),
+    pytest.param(_reserve(10, None), 11, id="on-not-raised"),
+    pytest.param(_reserve(10, 30), 31, id="on-raised"),
+]
+
+
+@pytest.mark.parametrize("scope", [const.STOP_SCOPE_ROW, const.STOP_SCOPE_CAMPAIGN])
+@pytest.mark.parametrize(("reserve", "expected_floor"), _RESERVES)
+def test_end_of_row_keeps_a_floor_hold_when_a_floor_applies(
+    reserve, expected_floor, scope
+) -> None:
+    sent: list = []
+    coord = _coordinator(sent, const.EXECUTION_INTENT_GRID_CHARGE)
+    coord.data = (
+        {} if reserve is None else {"battery_plan": SimpleNamespace(reserve=reserve)}
+    )
+    written: list = []
+    base_send = coord._async_send_locked
+
+    async def send(steps, *, now, verify):
+        written.append(steps)
+        return await base_send(steps, now=now, verify=verify)
+
+    coord._async_send_locked = send
+    asyncio.run(
+        coord._async_stop_dispatch(
+            NOW, MagicMock(dispatch_duration_minutes=20.0), "row", scope=scope
+        )
+    )
+    assert len(written) == 2
+    assert written[0] == plan_dispatch_stop()
+    second = written[1]
+    if expected_floor is None:
+        assert second == plan_dispatch_cleanup()
+        return
+    # A hold: mode 2, power 0, cutoff at the floor, enable last, volatile only.
+    assert second == plan_dispatch_floor_hold(expected_floor, 25)
+    by_entity = {s.entity_id: s for s in second}
+    assert by_entity[DISPATCH_POWER].value == 0.0
+    assert by_entity[DISPATCH_CUTOFF_SOC].value == float(expected_floor)
+    assert by_entity[DISPATCH_DURATION].value == 25.0
+    assert DISPATCH_MODE_SELECT in by_entity
+    assert second[-1].entity_id == DISPATCH_ENABLE
+    assert len(second) <= 6  # bounded writes per stop
+    assert all(not s.entity_id.endswith("max_feed_to_grid") for s in second)

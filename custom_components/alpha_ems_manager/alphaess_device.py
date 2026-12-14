@@ -1333,6 +1333,27 @@ def plan_dispatch_cleanup() -> tuple[CommandStep, ...]:
     )
 
 
+def plan_dispatch_floor_hold(
+    floor_soc_percent: int, duration_minutes: int
+) -> tuple[CommandStep, ...]:
+    """Return the volatile dispatch writes that hold the battery at the floor.
+
+    Mode 2, power 0, cutoff at the (already rounded) reserve floor, PV on. Used at
+    a row end with no next row and on a stop instead of :func:`plan_dispatch_cleanup`
+    when a floor applies: after a dispatch expires AlphaESS returns to normal
+    operation and can self-consume below the reserve. Every step is a dispatch
+    register, never a flash-backed one, and the marker is left alone: the hold is
+    still ours.
+    """
+    return plan_dispatch_arm(
+        mode=DISPATCH_MODE_SOC_CONTROL,
+        power_kw=0.0,
+        cutoff_soc_percent=floor_soc_percent,
+        duration_minutes=duration_minutes,
+        pv_enabled=True,
+    )
+
+
 def plan_release_marker() -> tuple[CommandStep, ...]:
     """Return the single step that clears a stale marker.
 

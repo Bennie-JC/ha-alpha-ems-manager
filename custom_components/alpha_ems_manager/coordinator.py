@@ -75,6 +75,7 @@ from .alphaess_device import (
     plan_dispatch_arm,
     plan_dispatch_cleanup,
     plan_dispatch_cutoff,
+    plan_dispatch_floor_hold,
     plan_dispatch_power,
     plan_dispatch_rearm,
     plan_dispatch_stop,
@@ -186,6 +187,7 @@ from .const import (
     CONF_TAX_REDUCTION_FROM,
     CONF_USE_PV_FORECAST,
     CONF_USER_TERMS,
+    CONTROL_CUTOFF_MIN_PERCENT,
     CONTROL_EXECUTION_AVAILABLE,
     CONTROL_HORIZON_MINUTES,
     CONTROL_LIVE_DISPATCH_INTENTS,
@@ -8081,6 +8083,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         await self._async_stop_dispatch(now, snapshot, reason, scope=STOP_SCOPE_ABORT)
 
+    @callback
+    def _floor_hold_percent(self) -> int | None:
+        """Return the rounded reserve floor a stop must hold, or ``None``.
+
+        ``None`` means no floor applies (no plan, or the floor is not above the
+        resting cutoff), so the cleanup to resting values is allowed.
+        """
+        data = getattr(self, "data", None)
+        plan = (data or {}).get("battery_plan")
+        if plan is None:
+            return None
+        floor = plan.reserve.rounded_write_floor_percent
+        return floor if floor > CONTROL_CUTOFF_MIN_PERCENT else None
+
     async def _async_stop_dispatch(
         self, now: datetime, snapshot: Any, reason: str | None, *, scope: str
     ) -> None:
@@ -8157,7 +8173,27 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if authority != DISPATCH_WRITE_NONE:
             self._note_lifecycle(LIFECYCLE_STOPPED, now)
         if authority == DISPATCH_WRITE_FULL:
-            await self._async_send_locked(plan_dispatch_cleanup(), now=now, verify=None)
+            floor = self._floor_hold_percent()
+            if floor is not None:
+                # **A floor hold, not the 4 % cleanup.** Resting values would let
+                # AlphaESS fall back to self-consumption and drain below the
+                # reserve once the dispatch expires.
+                await self._async_send_locked(
+                    plan_dispatch_floor_hold(
+                        floor,
+                        deadman_minutes(
+                            None
+                            if snapshot is None
+                            else snapshot.dispatch_duration_minutes
+                        ),
+                    ),
+                    now=now,
+                    verify=None,
+                )
+            else:
+                await self._async_send_locked(
+                    plan_dispatch_cleanup(), now=now, verify=None
+                )
             self._note_lifecycle(LIFECYCLE_CLEANUP_COMPLETE, now)
 
         if scope == STOP_SCOPE_ABORT:
