@@ -323,7 +323,9 @@ async def test_a_sizing_error_is_contained(monkeypatch):
     out = await rt.EmergencyReserveRuntime().async_prepare(
         _coord(options), options, NOW, inputs
     )
-    assert out is inputs
+    # No reserve floor is imposed; only the min-SoC recovery value is set.
+    assert out.problem.emergency_floor_frac is None
+    assert out.problem.recovery_floor_frac is not None
 
 
 def test_build_sources_without_a_session_only_has_the_calendar():
@@ -732,9 +734,9 @@ async def test_failure_on_a_first_cycle_uses_the_fallback_clamped(monkeypatch):
 
 async def test_failure_without_a_backup_imposes_no_floors(monkeypatch):
     options = {**ON, CONF_EMERGENCY_HAS_BACKUP: False}
-    runtime, _, out, inputs = await _good_then_failure(monkeypatch, options)
-    assert out is inputs
+    runtime, _, out, _ = await _good_then_failure(monkeypatch, options)
     assert out.problem.emergency_floor_frac is None
+    assert out.problem.recovery_floor_frac is not None
     assert runtime.reserve_source is None
 
 
