@@ -147,6 +147,7 @@ REASON_NO_LEARNED_EFFICIENCY = "no_learned_efficiency"
 REASON_LEARNED_REJECTED = "learned_rejected"
 REASON_NO_LEDGER_YET = "no_ledger_yet"
 REASON_NO_DAY_DATA = "no_day_data"
+REASON_NO_SOC_SOURCE = "no_soc_source"
 REASON_NO_USABLE_CAPACITY = "no_usable_capacity"
 
 UNAVAILABLE_REASONS: dict[str, str] = {
@@ -195,6 +196,10 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     ),
     REASON_NO_DAY_DATA: (
         "The ledger has no data for this period yet, so there is no value to show."
+    ),
+    REASON_NO_SOC_SOURCE: (
+        "The battery state of charge or capacity is not available, so the net "
+        "return cannot be accounted yet."
     ),
     REASON_NO_USABLE_CAPACITY: (
         "The battery capacity is not known, so equivalent cycles cannot be calculated."
@@ -284,6 +289,11 @@ def _ledger_reason(coordinator: Any, key: str) -> str:
     if snapshot is None:
         return REASON_NO_LEDGER_YET
     if key in NET_RETURN_KEYS:
+        try:
+            if coordinator.ems_shadow.net_return.no_soc_source is True:
+                return REASON_NO_SOC_SOURCE
+        except Exception:
+            pass
         return REASON_NO_DAY_DATA
     net = getattr(snapshot, "net_today", None)
     if net is None or getattr(net, "throughput_dc_kwh", None) is None:

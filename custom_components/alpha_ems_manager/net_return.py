@@ -182,6 +182,8 @@ class NetReturnAccumulator:
         #: started in an earlier quarter finds that quarter's price.
         self._known_prices: dict[datetime, tuple[float, float]] = {}
         self._soc_start: float | None = None
+        #: True while the last ``add`` had no SoC and no SoC start exists.
+        self._no_soc_source = False
         self._last_at: datetime | None = None
         #: Last seen local date (ISO); a change triggers the sealing.
         self._day: str | None = None
@@ -441,6 +443,11 @@ class NetReturnAccumulator:
         )
         return float(today), float(month)
 
+    @property
+    def no_soc_source(self) -> bool:
+        """True when the last refresh had no SoC and accounting cannot start."""
+        return self._no_soc_source
+
     def add(
         self,
         now: datetime,
@@ -465,6 +472,7 @@ class NetReturnAccumulator:
             horizon = _quarter_floor(now) - timedelta(hours=2)
             for key in [k for k in self._known_prices if k < horizon]:
                 del self._known_prices[key]
+        self._no_soc_source = soc_kwh is None and self._soc_start is None
         if soc_kwh is not None and self._soc_start is None:
             self._soc_start = soc_kwh
         if previous is not None and soc_kwh is not None:
