@@ -73,6 +73,7 @@ from .ems.tariffs.rule_status import OVERRIDE
 from .ems.tariffs.rules import CONFIRMED
 from .ems_bridge import entry_options, resolve_coordinator_efficiency
 from .ems_price_service import RefreshStatus
+from .ems_runner import boiler_planning_state
 from .ems_runtime.health_collect import summarize
 from .ems_runtime.registry_notice import (
     async_load_registry,
@@ -1015,6 +1016,11 @@ def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "devices": devices,
         "resolved": resolved,
         "share_sum": round(min(1.0, sum(shares)), 4),
+        # Why a device is or is not planned: ``no_temperature_signal`` means
+        # planning is on but no real tank reading exists.
+        "planning_state": {
+            "boiler": boiler_planning_state(coordinator, entry_options(coordinator))
+        },
     }
 
 

@@ -27,6 +27,8 @@ from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
 
 T0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
 ON = {CONF_BOILER_PLANNING_ENABLED: True}
+SIGNAL = {**ON, CONF_BOILER_TEMPERATURE_ENTITY: "sensor.tank"}
+TANK = {"sensor.tank": "51.5"}
 
 
 def _coord(states: dict[str, str]):
@@ -61,12 +63,12 @@ def test_flag_must_be_true_not_truthy() -> None:
 
 
 def test_flag_on_defaults() -> None:
-    inp = r.boiler_from_options(_coord({}), ON)
+    inp = r.boiler_from_options(_coord(TANK), SIGNAL)
     assert inp is not None
     assert inp.volume_l == 200
     assert (inp.t_min_c, inp.t_max_c) == (45, 65)
     assert inp.power_max_kw == 2.0
-    assert inp.start_temp_c == 55.0
+    assert inp.start_temp_c == 51.5
     assert len(inp.t_amb_c) == len(inp.draw_kwh_th) == b.MAX_STEPS == 192
     assert inp.legionella_by_step is None
     assert math.isclose(sum(inp.draw_kwh_th[:96]), 4.0)
@@ -74,20 +76,20 @@ def test_flag_on_defaults() -> None:
 
 @pytest.mark.parametrize(
     ("state", "expected"),
-    [("51.5", 51.5), ("unavailable", 55.0), ("150", 55.0), ("-5", 55.0), ("nan", 55.0)],
+    [("51.5", 51.5), ("unavailable", None), ("150", None), ("-5", None), ("nan", None)],
 )
-def test_start_temp_from_entity_and_fallback(state, expected) -> None:
-    opts = {**ON, CONF_BOILER_TEMPERATURE_ENTITY: "sensor.tank"}
-    inp = r.boiler_from_options(_coord({"sensor.tank": state}), opts)
-    assert inp is not None
-    assert inp.start_temp_c == expected
+def test_start_temp_from_entity_and_no_signal(state, expected) -> None:
+    inp = r.boiler_from_options(_coord({"sensor.tank": state}), SIGNAL)
+    if expected is None:
+        assert inp is None
+    else:
+        assert inp is not None
+        assert inp.start_temp_c == expected
 
 
-def test_missing_entity_state_falls_back() -> None:
+def test_missing_entity_state_gives_no_boiler() -> None:
     opts = {**ON, CONF_BOILER_TEMPERATURE_ENTITY: "sensor.gone"}
-    inp = r.boiler_from_options(_coord({}), opts)
-    assert inp is not None
-    assert inp.start_temp_c == 55.0
+    assert r.boiler_from_options(_coord({}), opts) is None
 
 
 @pytest.mark.parametrize(
@@ -110,7 +112,7 @@ def test_invalid_values_leave_the_boiler_out(bad) -> None:
 
 
 def test_default_inputs_build_a_valid_buffer() -> None:
-    inp = r.boiler_from_options(_coord({}), ON)
+    inp = r.boiler_from_options(_coord(TANK), SIGNAL)
     assert inp is not None
     BoilerBufferLoad(
         steps=len(inp.t_amb_c),
@@ -266,6 +268,6 @@ def test_comfort_band_is_met() -> None:
 
 
 def test_boiler_role_is_modelled_only_when_valid() -> None:
-    assert r._modelled_roles(_coord({}), ON) == {"boiler"}
+    assert r._modelled_roles(_coord(TANK), SIGNAL) == {"boiler"}
     assert r._modelled_roles(_coord({}), {}) == frozenset()
     assert r._modelled_roles(_coord({}), {**ON, CONF_BOILER_VOLUME_L: 0}) == set()

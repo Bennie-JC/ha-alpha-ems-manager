@@ -526,7 +526,7 @@
           "boiler_planning_enabled": "Off by default. Prepares the boiler input for the plan; nothing is sent to the boiler in this release. The values below are rough estimates, not measured.",
           "boiler_power_max_kw": "Maximum electrical power of the boiler element in kW (0.5 to 10, default 2.0; a rough estimate).",
           "boiler_volume_l": "Tank volume in litres (50 to 1000, default 200; a rough estimate).",
-          "boiler_temperature_entity": "Optional local sensor with the tank temperature. Without a usable reading the plan starts from 55 °C. Default empty.",
+          "boiler_temperature_entity": "Optional local sensor with the tank temperature. Required for boiler planning: without a usable reading the boiler is not planned. Default empty.",
           "boiler_control_enabled": "Off by default. When on, and only in active control mode, a boiler setpoint could be sent. Writing to the boiler is not enabled in this release; nothing is sent.",
           "boiler_device": "The boiler's water heater device. Optional; this release sends nothing."
         }

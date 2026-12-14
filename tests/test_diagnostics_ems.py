@@ -392,6 +392,7 @@ async def test_device_demand_block_defaults_and_override(
     assert block["resolved"]["boiler"]["source"] == "default"
     assert block["resolved"]["ev"]["source"] == "default"
     assert block["share_sum"] <= 1.0
+    assert block["planning_state"]["boiler"] == "off"
 
     coordinator = setup_integration.runtime_data
     coordinator.ems_learned = replace(
@@ -421,6 +422,15 @@ async def test_device_demand_block_defaults_and_override(
     assert block["resolved"]["boiler"]["value"] == 4.0
     assert block["resolved"]["ev"]["source"] == "default"  # low confidence
     assert block["share_sum"] == 0.9
+
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "boiler_planning_enabled": True},
+    )
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "learning"
+    ]["device_demand"]
+    assert block["planning_state"]["boiler"] == "no_temperature_signal"
 
 
 async def test_emergency_reserve_normal_block(
