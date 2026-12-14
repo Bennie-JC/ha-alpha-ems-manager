@@ -1,0 +1,58 @@
+name: Restart cycle
+
+# Runs every restart-cycle scenario against a real Home Assistant and uploads the
+# result JSON. Slow, so it is opt-in: a PR runs it only with the ci:heavy label;
+# workflow_dispatch always runs it. The nightly runs it by calling this workflow
+# from nightly.yml after its gate (no schedule trigger of its own, so the nightly
+# stays skipped when nothing changed). In a called workflow github.event_name is
+# the event of the caller, so the nightly arrives here as "schedule". Not a
+# required check: a job skipped by its condition never blocks a merge.
+on:
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    branches: ["agent/ems-beta*", "release/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  restart-cycle:
+    name: Restart cycle (real HA, all scenarios)
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'schedule' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'ci:heavy') ||
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:heavy'))
+    runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
+    # The full Python image has gcc and headers (lru-dict has no 3.13 wheel); the
+    # pool runners have neither. Same image as the EMS-NG CI jobs.
+    container: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
+    env:
+      PIP_CACHE_DIR: /github/home/.cache/pip
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          # The upgrade scenarios resolve the release tags.
+          fetch-depth: 0
+      - name: Trust the checkout inside the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/cache@v4
+        with:
+          path: /github/home/.cache/pip
+          key: pip-${{ runner.os }}-py3.13-bookworm-${{ hashFiles('requirements-test.txt') }}
+          restore-keys: |
+            pip-${{ runner.os }}-py3.13-bookworm-
+      - name: Install the harness
+        run: pip install -r requirements-test.txt
+      - name: Run the restart cycle
+        run: python -m scripts.restart_cycle.run --scenario all --out "$RUNNER_TEMP/restart-cycle/result.json"
+      - name: Upload the result JSON
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: restart-cycle
+          path: ${{ runner.temp }}/restart-cycle
+          if-no-files-found: warn

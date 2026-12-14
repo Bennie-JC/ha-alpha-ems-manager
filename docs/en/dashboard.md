@@ -147,6 +147,16 @@ never be edited by hand. Change the generator, then run `python scripts/export_d
 to rewrite the file (`--check` only reports whether it is up to date). A test fails when the
 committed file differs from the generator output.
 
+## Apply the dashboard after install and restart
+
+Every release carries the dashboard as two assets: `alpha-ems.yaml` and `alpha-ems.json`
+(the same dashboard as JSON). They hold only views, cards and entity ids, no states and no
+personal data. Right after you install a release and restart Home Assistant, apply the
+dashboard: paste the YAML in the dashboard raw configuration editor, or let your own script
+load the JSON. The restart-cycle run (`python -m scripts.restart_cycle.run`) writes the same
+JSON next to its result file and its `dashboard_export` check fails when the YAML is out of
+date. `python scripts/export_dashboard.py --json <path>` writes the JSON by hand.
+
 ## Release check
 
 Before a release, check the managed dashboard against a real Home Assistant:

@@ -6,7 +6,9 @@ generic ``sensor.alpha_ems_<key>`` entity ids, so users who switch off
 ``auto_dashboard`` can paste it into a manual dashboard.
 
 Usage: ``python scripts/export_dashboard.py`` rewrites the committed file;
-``--check`` only reports whether it is up to date.
+``--check`` only reports whether it is up to date. ``--json PATH`` also writes the
+same dashboard as JSON (the parsed YAML document: views and cards with entity ids,
+no states and no owner data), for the release and the restart-cycle artifact.
 """
 
 from __future__ import annotations
@@ -90,11 +92,35 @@ def render() -> str:
     return HEADER + yaml.safe_dump(config, sort_keys=False, allow_unicode=True)
 
 
+def document() -> dict:
+    """Return the export as a plain dict, equal to the parsed YAML file."""
+    return yaml.safe_load(render())
+
+
+def is_current() -> bool:
+    """True when the committed YAML equals the generator output."""
+    current = TARGET.read_text(encoding="utf-8") if TARGET.exists() else ""
+    return current == render()
+
+
+def write_json(path: Path) -> Path:
+    """Write the export as JSON to ``path`` and return it."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(document(), indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    return path
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="do not write")
+    parser.add_argument("--json", type=Path, help="also write the dashboard as JSON")
     args = parser.parse_args(argv)
     text = render()
+    if args.json:
+        write_json(args.json)
     if args.check:
         current = TARGET.read_text(encoding="utf-8") if TARGET.exists() else ""
         if current != text:

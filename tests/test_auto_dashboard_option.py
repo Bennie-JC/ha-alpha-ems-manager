@@ -32,6 +32,9 @@ async def test_the_control_page_offers_the_option_default_on(
 ) -> None:
     result = await hass.config_entries.options.async_init(setup_integration.entry_id)
     result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "advanced_menu"}
+    )
+    result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"next_step_id": "control"}
     )
     defaults: dict[str, Any] = {

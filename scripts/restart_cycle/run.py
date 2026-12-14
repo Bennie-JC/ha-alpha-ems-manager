@@ -63,12 +63,40 @@ def scenario_names(choice: str) -> list[str]:
     return list(scenarios.SCENARIOS) if choice == "all" else [choice]
 
 
+DASHBOARD_JSON_NAME = "alpha-ems-dashboard.json"
+
+
+def add_dashboard_export(result: RestartResult, out_dir: Path) -> None:
+    """Add the ``dashboard_export`` check and write the dashboard JSON to out_dir.
+
+    Fails when ``docs/dashboards/alpha-ems.yaml`` is out of date.
+    """
+    try:
+        from scripts import export_dashboard
+
+        target = export_dashboard.write_json(Path(out_dir) / DASHBOARD_JSON_NAME)
+        current = export_dashboard.is_current()
+    except Exception as err:
+        result.add("dashboard_export", False, f"{type(err).__name__}: {err}")
+        return
+    if current:
+        result.add("dashboard_export", True, f"dashboard JSON written to {target.name}")
+    else:
+        result.add(
+            "dashboard_export",
+            False,
+            "docs/dashboards/alpha-ems.yaml is out of date; "
+            "run scripts/export_dashboard.py",
+        )
+
+
 def run_scenario(name: str, args: argparse.Namespace) -> RestartResult:
     result = RestartResult(name, args.ha_version, integration_version())
     try:
         scenarios.SCENARIOS[name].run(result, args)
     except Exception as err:  # the JSON is written even when the harness breaks
         result.add("harness", False, f"{type(err).__name__}: {err}")
+    add_dashboard_export(result, args.out.parent)
     return result
 
 
