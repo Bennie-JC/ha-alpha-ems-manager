@@ -95,6 +95,64 @@ class ProfileConfirmation:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class ProfileOverrides:
+    """The user's own component values for ONE profile (version, valid_from).
+
+    An override never applies to another profile: a value entered for the
+    profile of one year must not fill a gap in the profile of the next.
+    """
+
+    version: int
+    valid_from: date
+    values: tuple[tuple[str, float], ...] = ()
+
+    def __post_init__(self) -> None:
+        for kind, value in self.values:
+            if kind not in COMPONENT_KINDS:
+                raise ValueError(f"overrides has unknown kind {kind!r}")
+            _number(value, f"overrides.{kind}")
+
+    @property
+    def key(self) -> tuple[int, date]:
+        return (self.version, self.valid_from)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "version": self.version,
+            "valid_from": self.valid_from.isoformat(),
+            "values": dict(self.values),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> ProfileOverrides:
+        if not isinstance(data, Mapping):
+            raise ValueError(f"profile overrides must be an object, got {data!r}")
+        version = data.get("version")
+        if isinstance(version, bool) or not isinstance(version, int):
+            raise ValueError(f"overrides version must be an integer, got {version!r}")
+        raw_from = data.get("valid_from")
+        try:
+            valid_from = date.fromisoformat(raw_from)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"overrides valid_from must be an ISO date, got {raw_from!r}"
+            ) from None
+        return cls(version, valid_from, _override_values(data.get("values", {})))
+
+
+def _override_values(raw: Any) -> tuple[tuple[str, float], ...]:
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"overrides must be an object, got {raw!r}")
+    values = tuple(
+        sorted((str(k), _number(v, f"overrides.{k}")) for k, v in raw.items())
+    )
+    for kind, _ in values:
+        if kind not in COMPONENT_KINDS:
+            raise ValueError(f"overrides has unknown kind {kind!r}")
+    return values
+
+
 def _str_list(raw: Any, name: str) -> list[str]:
     if not isinstance(raw, list | tuple | set | frozenset) or not all(
         isinstance(c, str) and c for c in raw
@@ -137,27 +195,65 @@ def _legacy_confirmation(
     return ProfileConfirmation(version, current.valid_from, components, conditions)
 
 
+def _legacy_overrides(
+    values: tuple[tuple[str, float], ...],
+    registry: Registry | None,
+    supplier_id: str,
+    contract_id: str,
+    today: date | None,
+) -> tuple[ProfileOverrides, ...]:
+    """Attach stored flat overrides to the profile valid today, or drop them.
+
+    Without a registry or such a profile the values are dropped rather than
+    applied to a profile they were not entered for.
+    """
+    if not values or registry is None or today is None:
+        return ()
+    current = profile_at(registry, supplier_id, contract_id, today)
+    if current is None:
+        return ()
+    return (ProfileOverrides(current.version, current.valid_from, values),)
+
+
 @dataclass(frozen=True, slots=True)
 class UserTerms:
     """The user's own contract terms.
 
-    ``overrides`` maps a component kind to the user's own value (a personal
-    discount or deviating markup). An override counts as confirmed.
+    ``profile_overrides`` holds the user's own component values (a personal
+    discount or deviating markup), one entry per profile; an override counts as
+    confirmed for that profile only, see ``ProfileOverrides``.
     ``confirmations`` holds what the user confirmed, one entry per profile
     (version and valid_from); see ``ProfileConfirmation``.
     """
 
-    overrides: tuple[tuple[str, float], ...] = ()
+    profile_overrides: tuple[ProfileOverrides, ...] = ()
     slim_terugleveren: bool = False
     smart_battery_bonus: bool = False
     yearly_volume_kwh: float | None = None
     confirmations: tuple[ProfileConfirmation, ...] = ()
 
     def __post_init__(self) -> None:
-        for kind, value in self.overrides:
-            if kind not in COMPONENT_KINDS:
-                raise ValueError(f"overrides has unknown kind {kind!r}")
-            _number(value, f"overrides.{kind}")
+        if len({o.key for o in self.profile_overrides}) != len(self.profile_overrides):
+            raise ValueError("profile_overrides has a duplicate profile")
+
+    def overrides_for(self, profile: Profile | None) -> tuple[tuple[str, float], ...]:
+        """The overrides entered for exactly this profile, else empty."""
+        if profile is None:
+            return ()
+        for item in self.profile_overrides:
+            if item.key == (profile.version, profile.valid_from):
+                return item.values
+        return ()
+
+    def with_overrides(
+        self, profile: Profile, values: tuple[tuple[str, float], ...]
+    ) -> UserTerms:
+        """Replace the overrides of ``profile``; other profiles stay untouched."""
+        key = (profile.version, profile.valid_from)
+        kept = tuple(o for o in self.profile_overrides if o.key != key)
+        if values:
+            kept = (*kept, ProfileOverrides(*key, tuple(sorted(values))))
+        return replace(self, profile_overrides=tuple(sorted(kept, key=lambda o: o.key)))
 
     def confirmation_for(self, profile: Profile | None) -> ProfileConfirmation | None:
         """The confirmation of exactly this profile, else ``None``."""
@@ -196,7 +292,7 @@ class UserTerms:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "overrides": dict(self.overrides),
+            "profile_overrides": [o.to_dict() for o in self.profile_overrides],
             "slim_terugleveren": self.slim_terugleveren,
             "smart_battery_bonus": self.smart_battery_bonus,
             "yearly_volume_kwh": self.yearly_volume_kwh,
@@ -219,9 +315,7 @@ class UserTerms:
         raw_over = data.get("overrides", {})
         if not isinstance(raw_over, Mapping):
             raise ValueError(f"overrides must be an object, got {raw_over!r}")
-        overrides = tuple(
-            sorted((str(k), _number(v, f"overrides.{k}")) for k, v in raw_over.items())
-        )
+        flat_overrides = _override_values(raw_over)
         volume = data.get("yearly_volume_kwh")
         if volume is not None:
             volume = _number(volume, "yearly_volume_kwh")
@@ -239,8 +333,17 @@ class UserTerms:
             confs = () if legacy is None else (legacy,)
         if len({c.key for c in confs}) != len(confs):
             raise ValueError("confirmations has a duplicate profile")
+        if "profile_overrides" in data:
+            raw_po = data["profile_overrides"]
+            if not isinstance(raw_po, list | tuple):
+                raise ValueError(f"profile_overrides must be a list, got {raw_po!r}")
+            scoped = tuple(ProfileOverrides.from_dict(o) for o in raw_po)
+        else:
+            scoped = _legacy_overrides(
+                flat_overrides, registry, supplier_id, contract_id, today
+            )
         return cls(
-            overrides=overrides,
+            profile_overrides=tuple(sorted(scoped, key=lambda o: o.key)),
             slim_terugleveren=_bool(
                 data.get("slim_terugleveren", False), "slim_terugleveren"
             ),
@@ -293,7 +396,7 @@ def _confirmed_fallback(
 
 def _apply(profile: Profile, terms: UserTerms) -> tuple[Profile, list[str]]:
     """Apply overrides and bonus gating; return the profile and reasons."""
-    overrides = dict(terms.overrides)
+    overrides = dict(terms.overrides_for(profile))
     reasons: list[str] = []
     used: list[Component] = []
     confirmed_conditions = terms.conditions_for(profile)
@@ -401,7 +504,7 @@ def field_status(profile: Profile | None, terms: UserTerms) -> dict[str, Any] | 
     """
     if profile is None:
         return None
-    overrides = dict(terms.overrides)
+    overrides = dict(terms.overrides_for(profile))
     confirmed_components = terms.components_for(profile)
     confirmed_conditions = terms.conditions_for(profile)
     rows: list[dict[str, str]] = []

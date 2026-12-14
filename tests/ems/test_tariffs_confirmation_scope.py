@@ -14,6 +14,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.registry import (
 )
 from custom_components.alpha_ems_manager.ems.tariffs.terms import (
     ProfileConfirmation,
+    ProfileOverrides,
     UserTerms,
     field_status,
     resolve,
@@ -95,7 +96,9 @@ def test_confirmation_of_each_profile_is_independent(registry):
 def test_round_trip_is_stable(registry):
     p26, p27 = _profiles(registry)
     terms = UserTerms(
-        overrides=(("purchase_markup", 0.01),),
+        profile_overrides=(
+            ProfileOverrides(p26.version, p26.valid_from, (("purchase_markup", 0.01),)),
+        ),
         confirmations=(
             _confirm(p26, {"purchase_markup"}, {"c"}),
             _confirm(p27, set(), set()),
@@ -248,3 +251,61 @@ def test_pending_without_decision_relevant_gap_still_blocks_generically():
         None, [res], [datetime(2027, 6, 1, 12, tzinfo=tz)], tz, supplier_configured=True
     )
     assert "unconfirmed_supplier_profile" in out.step_reasons[0]
+
+
+# --- overrides are scoped to one profile ------------------------------------
+
+
+def test_override_of_one_profile_does_not_reach_the_next(registry):
+    p26, p27 = _profiles(registry)
+    terms = UserTerms().with_overrides(p26, (("purchase_markup", 0.01),))
+    assert dict(terms.overrides_for(p26)) == {"purchase_markup": 0.01}
+    assert terms.overrides_for(p27) == ()
+    assert terms.overrides_for(None) == ()
+    rows27 = {r["kind"]: r for r in field_status(p27, terms)["fields"]}
+    assert rows27["purchase_markup"]["source"] == "catalogue"
+    rows26 = {r["kind"]: r for r in field_status(p26, terms)["fields"]}
+    assert rows26["purchase_markup"] == {
+        "kind": "purchase_markup",
+        "status": "confirmed",
+        "source": "override",
+    }
+
+
+def test_with_overrides_keeps_other_profiles_and_removes_on_empty(registry):
+    p26, p27 = _profiles(registry)
+    terms = UserTerms().with_overrides(p26, (("purchase_markup", 0.01),))
+    terms = terms.with_overrides(p27, (("fixed_monthly", 4.0),))
+    terms = terms.with_overrides(p27, (("fixed_monthly", 5.0),))
+    assert dict(terms.overrides_for(p26)) == {"purchase_markup": 0.01}
+    assert dict(terms.overrides_for(p27)) == {"fixed_monthly": 5.0}
+    cleared = terms.with_overrides(p26, ())
+    assert cleared.overrides_for(p26) == ()
+    assert dict(cleared.overrides_for(p27)) == {"fixed_monthly": 5.0}
+
+
+def test_flat_overrides_migrate_to_the_profile_valid_today(registry):
+    p26, p27 = _profiles(registry)
+    flat = {"overrides": {"purchase_markup": 0.01}}
+    terms = UserTerms.from_dict(
+        flat, registry=registry, supplier_id=SUPPLIER, contract_id=CONTRACT, today=D26
+    )
+    assert dict(terms.overrides_for(p26)) == {"purchase_markup": 0.01}
+    assert terms.overrides_for(p27) == ()
+    assert "overrides" not in terms.to_dict()
+    assert UserTerms.from_dict(terms.to_dict()) == terms
+
+
+def test_flat_overrides_without_a_profile_are_dropped(registry):
+    flat = {"overrides": {"purchase_markup": 0.01}}
+    assert UserTerms.from_dict(flat).profile_overrides == ()
+    unknown = UserTerms.from_dict(
+        flat, registry=registry, supplier_id="nope", contract_id="x", today=D26
+    )
+    assert unknown.profile_overrides == ()
+
+
+def test_duplicate_profile_overrides_are_rejected():
+    raw = {"version": 1, "valid_from": "2026-01-01", "values": {}}
+    with pytest.raises(ValueError, match="duplicate"):
+        UserTerms.from_dict({"profile_overrides": [raw, raw]})
