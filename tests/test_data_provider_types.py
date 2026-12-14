@@ -53,6 +53,8 @@ def test_reason_codes():
         "not_planned",
         "learned_rejected",
         "first_day_in_progress",
+        "no_investment_configured",
+        "no_realised_benefit",
     }
     assert set(reasons.REASON_CODES) == expected
 

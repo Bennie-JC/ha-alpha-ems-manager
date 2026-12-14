@@ -177,6 +177,14 @@ def test_init_still_exports_accounting_aggregate():
     assert aggregate is accounting.aggregate
 
 
+# Pure modules above the ems package that insight may import (no Home Assistant).
+_PURE_PARENT_MODULES = {
+    "data_provider.types",
+    "data_provider.reasons",
+    "option_provenance",
+}
+
+
 def _violations(root: Path) -> list[str]:
     found = []
     for path in sorted(root.rglob("*.py")):
@@ -197,7 +205,7 @@ def _violations(root: Path) -> list[str]:
                     top == "homeassistant"
                     or bare.startswith("custom_components")
                     or (n.startswith("..") and top in {"coordinator", "const"})
-                    or n.startswith("...")
+                    or (n.startswith("...") and bare not in _PURE_PARENT_MODULES)
                 ):
                     found.append(f"{path.name}: {n}")
     return found

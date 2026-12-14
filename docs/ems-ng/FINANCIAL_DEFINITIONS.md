@@ -1,0 +1,63 @@
+# Financial definitions
+
+One source of truth for the money figures. The code is
+`custom_components/alpha_ems_manager/ems/insight/returns.py`; sensors call it and
+do not recompute. It composes `accounting.NetReturn` (import saving, export gain,
+wear) and never receives an LP plan type. Nothing here is a forecast: every
+quantity below has kind `realised` (a `Reading` of `Kind.REALISED`).
+
+Signs: a positive number is money earned or saved, a negative number is a cost.
+Unit: EUR unless stated. A quantity without a value carries a reason code and is
+never replaced by a guess or a zero.
+
+## Quantities
+
+| Quantity | Formula | Unit | Kind |
+|---|---|---|---|
+| `savings_vs_no_battery` | import saving + export gain, versus no battery and no smart boiler (gross of wear) | EUR | realised |
+| `savings_vs_self_consumption` | net return after wear of the system minus that of plain self-consumption over the same flows | EUR | realised |
+| `net_return_after_wear` | import saving + export gain + wear (wear is stored negative) | EUR | realised |
+| `residual_value` | investment x max(0, 1 - age / life) | EUR | realised |
+| `payback_time` | (investment - residual value) / running net-return rate per day | days | realised |
+
+Totals are the sum over devices. A total residual value or payback is
+unavailable (reason, no partial sum) when any device has no known investment.
+
+## Net return, wear and losses
+
+Import saving and export gain are measured against the no-battery baseline of
+`accounting.baseline_step` (negative export prices are curtailed in the
+baseline). Wear is always included, also when zero; it is never dropped.
+Conversion losses are already inside the realised grid flows, so they are not
+subtracted again. `roundtrip_loss_kwh` reports the loss in kWh from the
+efficiency band of the battery at the given power (`EfficiencyBand`,
+`BatterySpec.roundtrip_efficiency_at`) and is carried in the reading basis.
+The SoC revaluation (`soc_adjust_eur`) is not part of the realised return.
+
+Netting: under net metering the import and export prices of a step are the
+effective prices of that step as supplied by the caller; this module applies
+them as given and does not model netting itself.
+
+## Residual value (straight-line depreciation)
+
+`residual = investment x max(0, 1 - age_years / life_years)`, age counted from
+the investment date (365.25 days per year), never negative, never above the
+investment (age before purchase counts as 0).
+
+Provenance is in `basis["origin"]`: `Origin.USER` when the user entered the life,
+`Origin.UNCONFIRMED` for the documented default life. Defaults
+(`DEFAULT_LIFE_YEARS`: battery 15 years, smart boiler 15 years, other 15 years)
+are unconfirmed assumptions, not measurements.
+Limits: no market price, no capacity fade, no maintenance; it is a simple rule.
+Unknown or non-positive investment (or missing investment date) gives the reason
+`no_investment_configured`.
+
+## Payback
+
+Running rate = net return after wear of the period / days in the period.
+
+- Investment unknown or <= 0: reason `no_investment_configured`.
+- Rate zero, negative or unknown: reason `no_realised_benefit`.
+- Investment - residual value <= 0 (already recovered): value 0 days with
+  `basis["recovered"] = True`.
+- Otherwise: (investment - residual) / rate, in days.
