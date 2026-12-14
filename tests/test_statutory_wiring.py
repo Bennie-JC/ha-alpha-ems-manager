@@ -6,6 +6,7 @@ with the constants-only result.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -38,6 +39,14 @@ from custom_components.alpha_ems_manager.ems.tariffs.rules import (
     rules_from_registry,
 )
 from custom_components.alpha_ems_manager.ems_runtime import registry_notice
+from custom_components.alpha_ems_manager.price_forecast import (
+    PriceForecast,
+    PriceInterval,
+)
+
+from .test_ems_price_fill import _snap, _view_with_supplier
+from .test_ems_shadow_runner import _view
+from .test_price_sensors import make_store
 
 EXAMPLE = Path(__file__).parent / "ems" / "data" / "registry_example.json"
 INVENTED_TAX = 0.05
@@ -172,3 +181,170 @@ def test_year_absent_from_constants_and_block_is_missing():
     assert tariff_rules_missing("", date(2035, 1, 1), DUTCH_RULES) is True
     reg = _registry()
     assert tariff_rules_missing("", date(2035, 1, 1), rules_from_registry(reg)) is True
+
+
+# --- Every remaining call site of the statutory rules (lesson 21e670f2) -------
+
+_AUTO_CFG = SimpleNamespace(tariff_rules_from="", feed_in_fee_eur_kwh=0.02)
+
+
+def _both(monkeypatch, run):
+    """``run()`` with the constants only, then with the registry block."""
+    monkeypatch.setattr(registry_notice, "_BUNDLED", None)
+    without = run()
+    monkeypatch.setattr(registry_notice, "_BUNDLED", _registry())
+    return without, run()
+
+
+def test_runner_snapshot_prices_and_extension_follow_the_registry(monkeypatch):
+    view = _view_with_supplier(20)
+    const, block = _both(
+        monkeypatch, lambda: _snap(view, energy_tax_eur_kwh=None).import_prices
+    )
+    assert len(const) == len(block) > 20
+    # Supplier quarters (_tariff_prices) and forecast quarters (_extend_prices).
+    for k in (0, 19, 20, len(const) - 1):
+        assert const[k] - block[k] == pytest.approx((0.0880 - INVENTED_TAX) * 1.21)
+
+
+def test_runner_assessment_follows_the_registry_status(monkeypatch):
+    const, block = _both(
+        monkeypatch,
+        lambda: _snap(_view(), energy_tax_eur_kwh=None).tariff_reasons,
+    )
+    assert any("energy_tax" in r for r in const)  # 2027 announced
+    assert not any("energy_tax" in r for r in block)  # registry confirms it
+
+
+def test_runner_tariff_field_warning_follows_the_registry(monkeypatch, caplog):
+    caplog.set_level("WARNING")
+
+    def warn():
+        caplog.clear()
+        monkeypatch.setattr(ems_runner, "_tariff_fields_warned_on", None)
+        ems_runner._warn_tariff_fields(
+            _AUTO_CFG, datetime(2027, 6, 1, 10, 0, tzinfo=UTC), TZ
+        )
+        return caplog.text
+
+    const, block = _both(monkeypatch, warn)
+    assert "energy_tax_eur_kwh (announced)" in const
+    assert "energy_tax_eur_kwh" not in block
+
+
+def test_coordinator_priced_quarters_follow_the_registry(monkeypatch):
+    def run():
+        state = MagicMock()
+        state.price_store = make_store()  # an invented day in 2030
+        state.config = _AUTO_CFG
+        state.priced_quarters_error = None
+        state._priced_quarters_cache = None
+        return AlphaEmsCoordinator.priced_quarters(state)
+
+    const, block = _both(monkeypatch, run)
+    assert const and len(const) == len(block)
+    assert const[0][2] - block[0][2] == pytest.approx((0.0880 - INVENTED_TAX) * 1.21)
+
+
+def test_coordinator_priced_quarters_cache_keys_on_the_rules(monkeypatch):
+    state = MagicMock()
+    state.price_store = make_store()
+    state.config = _AUTO_CFG
+    state.priced_quarters_error = None
+    state._priced_quarters_cache = None
+    monkeypatch.setattr(registry_notice, "_BUNDLED", None)
+    first = AlphaEmsCoordinator.priced_quarters(state)
+    monkeypatch.setattr(registry_notice, "_BUNDLED", _registry())
+    assert AlphaEmsCoordinator.priced_quarters(state) != first
+
+
+def _forecast():
+    start = datetime(2027, 6, 1, 10, 0, tzinfo=UTC)
+    return PriceForecast(
+        tz_key="Europe/Amsterdam",
+        intervals=(
+            PriceInterval(
+                index=0,
+                start_utc=start,
+                end_utc=start + timedelta(minutes=15),
+                source_resolution_minutes=15,
+                source_day=DAY,
+                market_price_eur_kwh=0.10,
+            ),
+        ),
+    )
+
+
+def test_coordinator_all_in_forecast_follows_the_registry(monkeypatch):
+    def run():
+        state = MagicMock()
+        state.config = _AUTO_CFG
+        out = AlphaEmsCoordinator._all_in_forecast(state, _forecast(), TZ)
+        return out.intervals[0].import_price_eur_kwh
+
+    const, block = _both(monkeypatch, run)
+    assert const - block == pytest.approx((0.0880 - INVENTED_TAX) * 1.21)
+
+
+def test_coordinator_day_prices_follow_the_registry(monkeypatch):
+    def run():
+        state = MagicMock()
+        state.config = _AUTO_CFG
+        state.price_forecasts = {DAY: _forecast()}
+        buy, _sell, _basis = AlphaEmsCoordinator._prices_for_day(state, DAY, 96)
+        return buy[0]
+
+    const, block = _both(monkeypatch, run)
+    assert const - block == pytest.approx((0.0880 - INVENTED_TAX) * 1.21)
+
+
+def test_registry_health_uncertain_follows_the_registry(monkeypatch):
+    const, block = _both(
+        monkeypatch,
+        lambda: registry_notice.registry_health(_AUTO_CFG, DAY)["uncertain"],
+    )
+    assert "energy_tax_eur_kwh" in const
+    assert "energy_tax_eur_kwh" not in block
+
+
+def test_contract_comparison_uses_the_registry_rules(monkeypatch):
+    from custom_components.alpha_ems_manager import contract_comparison as cc
+
+    reg = _registry()
+    plain = dataclasses.replace(reg, statutory_rules=())
+    profile = reg.profiles[-1]  # the open-ended invented 2027 profile
+    n = 2 * 96
+    inputs = {
+        "market": [0.1] * n,
+        "years": [2027] * n,
+        "dates": [DAY] * n,
+        "imports": [50.0] * n,
+        "exports": [20.0] * n,
+        "days": 2,
+    }
+    monkeypatch.setattr(cc, "comparison_inputs", lambda coordinator: inputs)
+    terms = {
+        "confirmations": [
+            {"version": profile.version, "valid_from": profile.valid_from.isoformat()}
+        ]
+    }
+    coord = SimpleNamespace(
+        config=SimpleNamespace(
+            supplier_id=profile.supplier_id,
+            contract_id=profile.contract_id,
+            user_terms=terms,
+        )
+    )
+
+    def energy_tax(report):
+        own = report["contracts"][0]
+        return next(c for c in own["components"] if c["name"] == "energy_tax")
+
+    with_block = cc.build_comparison(coord, reg, DAY)
+    constants = cc.build_comparison(coord, plain, DAY)
+    assert energy_tax(constants)["status"] == "unconfirmed"  # 2027 announced
+    assert energy_tax(with_block)["status"] == "confirmed"
+    assert (
+        with_block["contracts"][0]["annual_cost_eur"]
+        != constants["contracts"][0]["annual_cost_eur"]
+    )
