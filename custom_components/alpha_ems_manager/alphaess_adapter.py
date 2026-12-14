@@ -49,7 +49,6 @@ from .alphaess_device import (
     DISPATCH_PV_SWITCH,
     DISPATCH_TIMER,
     FAMILIES,
-    NUMBER_DISCHARGE_CUTOFF_SOC,
     OWNERSHIP_PROVABLE,
     REQUIRED_ENTITIES,
     SENSOR_DISPATCH_ACTIVE_POWER,
@@ -80,6 +79,7 @@ from .const import (
 )
 from .ems.execution.schedule_window import schedule_window_active
 from .execution import instant_of
+from .discharge_cutoff_read import read_discharge_cutoff_percent  # noqa: F401
 from .normalization import parse_numeric
 from .own_context import OwnContextRegistry
 from .write_targets import resolve_step
@@ -504,31 +504,6 @@ def marker_verified_on(hass: HomeAssistant) -> bool:
 def _numeric_state(hass: HomeAssistant, entity_id: str) -> float | None:
     """Return an entity's state as a finite number, or ``None``."""
     return parse_numeric(_state_of(hass, entity_id))
-
-
-@callback
-def read_discharge_cutoff_percent(hass: HomeAssistant | None) -> float | None:
-    """The inverter's own discharge cutoff in percent, or ``None``. Read only.
-
-    ``None`` for a missing, unavailable or non-numeric register, for a unit
-    other than percent (a value in another unit is never read as percent) and
-    for a value outside 0..100. Never raises.
-    """
-    if hass is None:
-        return None
-    try:
-        state = hass.states.get(NUMBER_DISCHARGE_CUTOFF_SOC)
-        if state is None:
-            return None
-        unit = state.attributes.get("unit_of_measurement")
-        if unit not in (None, "", "%"):
-            return None
-        value = parse_numeric(state.state)
-    except Exception:
-        return None
-    if value is None or not 0.0 <= value <= 100.0:
-        return None
-    return value
 
 
 @callback

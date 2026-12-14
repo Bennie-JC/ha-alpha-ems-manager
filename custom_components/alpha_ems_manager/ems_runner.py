@@ -20,7 +20,7 @@ import numpy as np
 from homeassistant.util import dt as dt_util
 
 from .airco_write import AircoWriteState, async_write_airco_setpoint
-from .alphaess_adapter import read_discharge_cutoff_percent
+from .discharge_cutoff_read import read_discharge_cutoff_percent
 from .boiler_write import BoilerWriteState, async_write_boiler_setpoint
 from .const import (
     AIRCO_LEARNED_A_MAX,
