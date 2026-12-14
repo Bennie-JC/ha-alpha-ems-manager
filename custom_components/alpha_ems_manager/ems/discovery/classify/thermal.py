@@ -7,6 +7,10 @@ for meaning (only as references).
 
 * Heat pump versus air-conditioning is ``likely`` only when the hvac modes (or
   name tokens) and a power sensor on the same device agree, else ``uncertain``.
+* A climate entity of a vehicle is no air conditioner. It is excluded by
+  evidence, not by its name: its device (or a sibling entity on the same device
+  or config entry) carries plug, range, mileage or tyre evidence
+  of a vehicle; a vehicle name token is only an extra signal.
 * Indoor versus outdoor comes from the climate entity's ``current_temperature``
   source or a translation key; otherwise the role is ``other`` (``uncertain``).
 * Weather-platform temperatures can look like outdoor sensors: ``likely`` at
@@ -21,6 +25,7 @@ from typing import Any
 from ..confidence import Confidence, Discovered, Source, discovered
 from ..profile import BoilerInfo, ClimateInfo, TemperatureInfo
 from ..snapshot import EntitySnap, RegistrySnapshot
+from ..vocab import VEHICLE_EVIDENCE as _VEHICLE_EVIDENCE
 from .grid_pv import _POWER_UNITS, _dev_class, _entity_tokens, _tokens, _unit
 
 SOURCE_KIND = "classifier.thermal"
@@ -123,6 +128,28 @@ def classify_thermal(snapshot: RegistrySnapshot) -> dict[str, Any]:
                 return e
         return None
 
+    # Vehicle evidence: plug, range, mileage ... entities. A battery level
+    # alone is not evidence: thermostats and remotes carry one too.
+    vehicle_devs: set[str] = set()
+    vehicle_entries: set[str] = set()
+    for e in live:
+        if not _entity_tokens(e) & _VEHICLE_EVIDENCE:
+            continue
+        if e.device_id:
+            vehicle_devs.add(e.device_id)
+        if e.config_entry_id:
+            vehicle_entries.add(e.config_entry_id)
+    for d in snapshot.devices:
+        if d.device_id in vehicle_devs:
+            vehicle_entries.update(d.config_entry_ids)
+    device_entries = {d.device_id: set(d.config_entry_ids) for d in snapshot.devices}
+
+    def is_vehicle_climate(e: EntitySnap) -> bool:
+        entries = set(device_entries.get(e.device_id or "", ()))
+        if e.config_entry_id:
+            entries.add(e.config_entry_id)
+        return (e.device_id or "") in vehicle_devs or bool(entries & vehicle_entries)
+
     boiler_refs: dict[str, list[EntitySnap]] = {}
     climates: list[EntitySnap] = []
     for e in live:
@@ -135,7 +162,9 @@ def classify_thermal(snapshot: RegistrySnapshot) -> dict[str, Any]:
         )
         if is_boiler:
             boiler_refs.setdefault(ref, []).append(e)
-        elif e.domain == "climate" and not toks & _VEHICLE:
+        elif (
+            e.domain == "climate" and not toks & _VEHICLE and not is_vehicle_climate(e)
+        ):
             climates.append(e)
     boiler_devs = {r for r in boiler_refs if r in by_device}
 

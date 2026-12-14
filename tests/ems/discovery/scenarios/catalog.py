@@ -23,6 +23,10 @@ counts, the ground truth for classifier tests). Names are synthetic only.
   registry device (SoC, SoH, power); one battery
 * ``scenario_device_batteries_only`` - F5: sensor, UPS and phone batteries only
 * ``scenario_vehicle_integration`` - F6: a vehicle whose name has no ``ev`` token
+* ``scenario_charger_hub`` - F7: a charger whose power sensor sits on a
+  hub device linked by via_device
+* ``scenario_vehicle_and_charger_apart`` - F8: a vehicle and a charger from
+  different integrations, no link between them
 * ``scenario_noisy``       - duplicate sensors, unknown units, a unit with a
   differing case (``KW``/``wh``) and a disabled entity
 """
@@ -307,6 +311,57 @@ def scenario_vehicle_integration() -> Scenario:
     return b.build("vehicle_integration")
 
 
+def scenario_charger_hub() -> Scenario:
+    """F7: charger controls on one device, its power sensor on a hub device."""
+    b = Builder()
+    hub = b.device("hub", "Test hub", model="Model H")
+    b.entity(
+        "sensor.test_hub_wallbox_power",
+        device_id=hub,
+        category="charger",
+        device_class="power",
+        unit="W",
+        state_class="measurement",
+    )
+    b.entity("sensor.test_hub_uptime", device_id=hub, category=None, state="5")
+    wb = b.device("wallbox", "Test wallbox", via=hub)
+    b.entity("switch.test_wallbox_enable", device_id=wb, category=None, state="on")
+    b.entity(
+        "number.test_wallbox_current",
+        device_id=wb,
+        category=None,
+        unit="A",
+        entity_category="config",
+        state="10",
+    )
+    return b.build("charger_hub")
+
+
+def scenario_vehicle_and_charger_apart() -> Scenario:
+    """F8: vehicle and charger come from different integrations."""
+    b = Builder()
+    car = b.device("roadster", "Test roadster", model="Model R", domain="car_cloud")
+    b.entity(
+        "sensor.test_roadster_battery_level", device_id=car, category="ev",
+        device_class="battery", unit="%", state_class="measurement", state="55",
+    )  # fmt: skip
+    b.entity(
+        "binary_sensor.test_roadster_plugged", device_id=car, category=None,
+        device_class="plug", state="off",
+    )  # fmt: skip
+    b.entity(
+        "sensor.test_roadster_range", device_id=car, category=None,
+        device_class="distance", unit="km", state="240",
+    )  # fmt: skip
+    wb = b.device("wallbox", "Test wallbox", model="Model W", domain="wallbox_cloud")
+    b.entity(
+        "sensor.test_wallbox_power", device_id=wb, category="charger",
+        device_class="power", unit="W", state_class="measurement",
+    )  # fmt: skip
+    b.entity("switch.test_wallbox_enable", device_id=wb, category=None, state="on")
+    return b.build("vehicle_and_charger_apart")
+
+
 ALL_SCENARIOS: dict[str, Callable[[], Scenario]] = {
     f.__name__.removeprefix("scenario_"): f
     for f in (
@@ -325,6 +380,8 @@ ALL_SCENARIOS: dict[str, Callable[[], Scenario]] = {
         scenario_hybrid_no_device,
         scenario_device_batteries_only,
         scenario_vehicle_integration,
+        scenario_charger_hub,
+        scenario_vehicle_and_charger_apart,
         scenario_noisy,
     )
 }

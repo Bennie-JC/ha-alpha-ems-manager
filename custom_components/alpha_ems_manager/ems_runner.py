@@ -3560,9 +3560,11 @@ def lp_export_target(
 
 #: Healthy cycles of LP steering before a fallback repair issue is deleted.
 NOTICE_CLEAR_CYCLES = 3
-#: Consecutive ``lp_recovering`` cycles before its repair issue is raised. A
-#: normal cold start needs ``RECOVERY_CYCLES`` (3) cycles; only a stall is news.
+#: Consecutive ``lp_recovering`` or ``lp_missing`` cycles (one shared count)
+#: before the repair issue is raised. A normal cold start reports ``lp_missing``
+#: first and needs ``RECOVERY_CYCLES`` (3) cycles; only a stall is news.
 RECOVERY_STALL_CYCLES = 10
+_STALL_REASONS = frozenset({"lp_recovering", "lp_missing"})
 SOURCE_OWN = "alphaess_own"
 
 
@@ -3585,8 +3587,9 @@ class FallbackNotices:
         self._lp_cycles = 0
         #: A reason seen for the first cycle that differs from the raised one.
         self._pending: str | None = None
-        #: Consecutive own-mode cycles whose reason is ``lp_recovering``.
-        self._recovering_cycles = 0
+        #: Consecutive own-mode cycles whose reason is ``lp_recovering`` or
+        #: ``lp_missing`` (shared count).
+        self._stall_cycles = 0
 
     def update(
         self,
@@ -3596,17 +3599,17 @@ class FallbackNotices:
     ) -> tuple[tuple[str, ...], tuple[str, ...]]:
         create: tuple[str, ...] = ()
         delete: tuple[str, ...] = ()
-        if own_mode and reason == "lp_recovering":
-            self._recovering_cycles += 1
+        stalling = own_mode and reason in _STALL_REASONS
+        if stalling:
+            self._stall_cycles += 1
         else:
-            self._recovering_cycles = 0
+            self._stall_cycles = 0
         if (
-            own_mode
-            and reason == "lp_recovering"
-            and self._recovering_cycles < RECOVERY_STALL_CYCLES
+            stalling
+            and self._stall_cycles < RECOVERY_STALL_CYCLES
             and reason not in self.raised
         ):
-            # Expected cold-start recovery: not raised until it stalls.
+            # Expected cold-start recovery or missing plan: raised only on a stall.
             self._lp_cycles = 0
             self._pending = None
         elif own_mode and reason:
@@ -3746,8 +3749,9 @@ class LiveSelector:
     ) -> PlannerOutcome | None:
         """The outcome to select from: the restored plan while no solve exists.
 
-        Used only when the planner gave nothing (no outcome, or idle without a
-        plan of its own). A fresh solve ends the restored plan for good; an
+        Used only while no fresh solve holds a plan: the planner gave nothing, was
+        idle, or its fresh solve failed (timeout, infeasible, error). The
+        first fresh ok solve ends the restored plan for good; an
         expired or invalid snapshot is dropped and the outcome returned as is.
         Without a measured SoC the plan is not offered (its SoC path starts
         there) but kept for a later round. Never raises.
@@ -3759,7 +3763,7 @@ class LiveSelector:
             if status == "ok":
                 self._restored = None
                 return outcome
-            if outcome is not None and (status != "idle" or self._last_ok is not None):
+            if outcome is not None and self._last_ok is not None:
                 return outcome
             raw, keys = self._restored
             max_age = timedelta(minutes=LP_STALE_MINUTES)

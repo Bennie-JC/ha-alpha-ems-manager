@@ -1493,6 +1493,51 @@ def test_a_fresh_solve_replaces_the_stored_plan():
     assert selector.restored_outcome(None, NOW, 1.0) is None
 
 
+@pytest.mark.parametrize("status", ["timeout", "infeasible", "error", "no_solver"])
+def test_a_failed_fresh_solve_keeps_the_stored_plan_while_valid(status):
+    selector = ems_runner.LiveSelector()
+    raw = _snapshot()
+    selector.restore_plan(raw, ("1.0.0", raw["options_hash"], None))
+    failed = ems_runner.PlannerOutcome(None, status, 1.0, "initial")
+    restored = selector.restored_outcome(failed, NOW, 1.0)
+    assert restored is not None and restored.trigger == ems_runner.RESTORED_TRIGGER
+    # Past the age limit the stored plan is dropped: the failed outcome stays.
+    late = NOW + timedelta(minutes=40)
+    assert selector.restored_outcome(failed, late, 1.0) is failed
+    assert selector.restored_outcome(failed, NOW, 1.0) is failed
+
+
+def test_the_fresh_ok_solve_replaces_the_stored_plan_at_once():
+    selector = ems_runner.LiveSelector()
+    raw = _snapshot()
+    selector.restore_plan(raw, ("1.0.0", raw["options_hash"], None))
+    assert selector.restored_outcome(CHARGING, NOW, 1.0) is CHARGING
+    failed = ems_runner.PlannerOutcome(None, "timeout", 1.0, "quarter")
+    assert selector.restored_outcome(failed, NOW, 1.0) is failed
+
+
+@pytest.mark.parametrize("state", RESERVE_STATES)
+def test_a_failed_first_solve_keeps_the_stored_plan_steering(state):
+    def failing(coord):
+        coord.ems_shadow.async_run = AsyncMock(
+            return_value=ems_runner.PlannerOutcome(None, "infeasible", 1.0, "initial")
+        )
+
+    coord, _, out = _run_restored(lambda c: _snapshot(coord=c), state, failing)
+    assert coord.ems_live.source == "lp" and len(out) == 1
+    assert out[0]["reserve_floor_kwh"] == (4.0 if state == "on_raised" else 2.0)
+
+
+@pytest.mark.parametrize("state", RESERVE_STATES)
+def test_a_fresh_solve_replaces_the_stored_plan_at_the_call_site(state):
+    def fresh(coord):
+        coord.ems_shadow.async_run = AsyncMock(return_value=CHARGING)
+
+    coord, _, _ = _run_restored(lambda c: _snapshot(coord=c), state, fresh)
+    assert coord.ems_live._restored is None
+    assert coord.ems_live.fresh_solve() is not None
+
+
 def test_the_plan_snapshot_is_written_once_per_quarter_after_a_fresh_solve():
     coord, store, _ = _run_with_marker(timedelta(minutes=5))
     assert store.async_save_plan.await_count == 1
