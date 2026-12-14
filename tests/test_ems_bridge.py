@@ -126,6 +126,14 @@ def test_masked_plan_keeps_early_quarters_free_and_blocks_the_tail():
     assert sol.charge_ac_kwh[k:].sum() == pytest.approx(0.0, abs=1e-9)
 
 
+@pytest.mark.parametrize(
+    "reason", ["profile_needs_confirmation", "no_profile_for_date"]
+)
+def test_unconfirmed_or_missing_quarter_profile_blocks_arbitrage(reason):
+    r = b.build_problem_inputs(_snap(tariffs_confirmed=False, tariff_reasons=(reason,)))
+    assert r.inputs is not None and r.inputs.problem.block_arbitrage is True
+
+
 def test_short_horizon_is_cut_to_available_data():
     r = b.build_problem_inputs(_snap(market_prices=(0.1,) * (40 + 100)))
     assert r.inputs is not None and r.inputs.problem.steps == 100

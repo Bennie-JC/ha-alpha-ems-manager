@@ -384,3 +384,13 @@ def test_by_step_global_reasons_make_the_window_unconfirmed():
 def test_by_step_rejects_misaligned_input():
     with pytest.raises(ValueError, match="same length"):
         _by_step([_resolution(_comp("purchase_markup", True))])
+
+
+def test_by_step_unconfirmed_new_version_blocks_its_quarters():
+    ok = _resolution(_comp("purchase_markup", True))
+    needs = Resolution(ok.profile, True, ("profile version 2 is not confirmed",))
+    out = _by_step([ok, needs, needs])
+    assert out.blocked == (False, True, True)
+    assert out.step_reasons[1] == ("profile_needs_confirmation",)
+    assert out.reasons == ("profile_needs_confirmation",)
+    assert not out.confirmed

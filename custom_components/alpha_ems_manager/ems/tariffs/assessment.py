@@ -153,8 +153,10 @@ def assess_tariffs_by_step(
     """Assess every price step on its own (``resolutions`` aligned with ``starts``).
 
     A step is blocked by ``no_profile_for_date`` (supplier configured but no
-    profile valid on its local date), ``unconfirmed_supplier_profile:<kind>``
-    or ``missing_energy_tax``. Window-wide reasons stay global.
+    profile valid on its local date), ``profile_needs_confirmation`` (its
+    resolution needs confirmation, the old-profile fallback included),
+    ``unconfirmed_supplier_profile:<kind>`` or ``missing_energy_tax``.
+    Window-wide reasons stay global.
     """
     if len(resolutions) != len(starts):
         raise ValueError("resolutions and starts must have the same length")
@@ -171,6 +173,8 @@ def assess_tariffs_by_step(
                 f"unconfirmed_supplier_profile:{k}"
                 for k in unconfirmed_kinds(profile, decision_relevant=True)
             )
+        if resolution is not None and resolution.needs_confirmation:
+            reasons.add("profile_needs_confirmation")
         reasons.update(
             _statutory_status(resolution, rule_set, [day], options) - {"missing_vat"}
         )
