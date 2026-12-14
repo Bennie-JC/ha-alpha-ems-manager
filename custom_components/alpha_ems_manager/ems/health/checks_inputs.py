@@ -29,7 +29,8 @@ SENSORS_KEY = "sensors"
 BALANCE_KEY = "balance"
 UNAVAILABLE_STATES = frozenset({"unavailable", "unknown"})
 #: Roles that are power readings (not battery charge): a constant value is
-#: normal, so staleness is judged on the last report over a 24 h limit.
+#: normal, so they get a 24 h limit. Every role is judged on the last report
+#: (falling back to the last change), so a steady value is not stale.
 POWER_ROLES = frozenset({"battery power", "house load", "solar power", "grid power"})
 
 
@@ -72,12 +73,8 @@ def _result(
 
 
 def _is_stale(s: SensorSnapshot, now: datetime | None) -> bool:
-    if s.role in POWER_ROLES:
-        stamp = s.last_reported or s.last_updated
-        limit = STALENESS_POWER_LIMIT_S
-    else:
-        stamp = s.last_updated
-        limit = STALENESS_LIMIT_S
+    stamp = s.last_reported or s.last_updated
+    limit = STALENESS_POWER_LIMIT_S if s.role in POWER_ROLES else STALENESS_LIMIT_S
     return now is None or stamp is None or (now - stamp).total_seconds() > limit
 
 

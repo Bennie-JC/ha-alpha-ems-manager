@@ -56,6 +56,9 @@ class InstallationProfile:
     """Everything detected about the installation, as a flat item tuple."""
 
     items: tuple[ProfileItem, ...] = ()
+    #: Detected source sensors as ``(option key, entity id)`` pairs. They are
+    #: stored by the summary step, outside the item categories.
+    sources: tuple[tuple[str, str], ...] = ()
 
     def by_category(self, category: str) -> tuple[ProfileItem, ...]:
         """Return the items of one category."""
@@ -139,7 +142,11 @@ def _convert(found: Any) -> InstallationProfile:
         items.append(_present("heating"))
     if found.ups:
         items.append(_present("outage"))
-    return InstallationProfile(items=tuple(items))
+    from .option_suggestions import detected_source_entities
+
+    return InstallationProfile(
+        items=tuple(items), sources=tuple(detected_source_entities(found).items())
+    )
 
 
 def discovery_profile(hass: HomeAssistant) -> InstallationProfile:
@@ -158,6 +165,25 @@ def discovery_profile(hass: HomeAssistant) -> InstallationProfile:
     except Exception:  # discovery must never break a flow
         _LOGGER.warning("Installation discovery failed; assuming nothing detected")
         return InstallationProfile()
+
+
+async def async_discovery_snapshot_profile(hass: HomeAssistant) -> Any:
+    """Return the discovery ``InstallationProfile`` for the coordinator.
+
+    This is the classifier output (not the wizard type). Any discovery error is
+    logged and replaced by an empty profile, so setup never raises here.
+    """
+    # Local import: discovery imports nothing from the wizard, keep it lazy.
+    from .ems.discovery.profile import InstallationProfile as DiscoveryProfile
+
+    try:
+        from .ems.discovery.classify import run_classifiers
+        from .ems.discovery.reader import async_read_snapshot
+
+        return run_classifiers(await async_read_snapshot(hass))
+    except Exception:  # discovery must never break setup
+        _LOGGER.warning("Installation discovery failed; using an empty profile")
+        return DiscoveryProfile()
 
 
 _provider: ProfileProvider = discovery_profile

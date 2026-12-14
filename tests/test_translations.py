@@ -17,12 +17,18 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers.translation import async_get_translations
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.alpha_ems_manager.config_flow import (
+    _supplier_terms_placeholders,
+    _supplier_terms_schema,
+)
 from custom_components.alpha_ems_manager.const import (
     BATTERY_SIGN_OPTIONS,
     DOMAIN,
     GRID_SIGN_OPTIONS,
     STEERING_OPTIONS,
 )
+from custom_components.alpha_ems_manager.ems.tariffs.registry import load_bundled
+from custom_components.alpha_ems_manager.ems.tariffs.terms import UserTerms
 
 LANGUAGES = ("en", "nl")
 
@@ -38,6 +44,7 @@ EXPECTED_OPTIONS_MENU = (
     "emergency",
     "heating",
     "supplier",
+    "supplier_advanced",
     "economics",
     "preferences",
     "control",
@@ -99,6 +106,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "daily_house_load_entity",
         "grid_power_entity",
         "grid_power_sign",
+        "grid_import_energy_entity",
         "grid_export_energy_entity",
         "frank_entry_id",
     ],
@@ -233,6 +241,15 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     ],
     # Supplier, tariff and price-source fields.
     "supplier": [
+        "supplier_id",
+        "contract_id",
+        "own_price_source_enabled",
+        "own_price_source_order",
+        "entsoe_token",
+        "price_retention_days",
+    ],
+    # Statutory values and fees; empty means automatic.
+    "supplier_advanced": [
         "energy_tax_eur_kwh",
         "export_tax_refund_eur_kwh",
         "export_floor_eur_kwh",
@@ -240,13 +257,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "energy_tax_table",
         "tax_reduction_eur_year",
         "tax_reduction_from",
-        "supplier_id",
-        "contract_id",
         "registry_remote_update",
-        "own_price_source_enabled",
-        "own_price_source_order",
-        "entsoe_token",
-        "price_retention_days",
     ],
 }
 
@@ -611,6 +622,7 @@ def test_price_supplier_issue_text_exists_in_en_and_nl():
         options = data["selector"]["unavailable_reason"]["options"]
         assert options["no_supplier"] and options["supplier_unresolved"]
         assert options["supplier_unconfirmed"]
+        assert options["tariffs_unconfirmed"]
         unconfirmed = data["issues"]["supplier_profile_unconfirmed"]
         assert unconfirmed["title"] and "{supplier}" in unconfirmed["description"]
         # No text may promise a last confirmed profile when none exists.
@@ -649,3 +661,101 @@ def test_all_prices_unavailable_issue_exists_in_both_languages() -> None:
         )
         issue = data["issues"]["all_prices_unavailable"]
         assert issue["title"] and issue["description"]
+
+
+_TRANSLATIONS_DIR = (
+    Path(__file__).parent.parent / "custom_components/alpha_ems_manager/translations"
+)
+
+
+def _supplier_terms_texts(lang: str) -> dict:
+    data = json.loads((_TRANSLATIONS_DIR / f"{lang}.json").read_text("utf-8"))
+    return data["options"]["step"]["supplier_terms"]
+
+
+def _all_profiles():
+    return load_bundled().profiles
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_supplier_terms_has_a_name_and_description_for_every_schema_key(
+    lang: str,
+) -> None:
+    texts = _supplier_terms_texts(lang)
+    for profile in _all_profiles():
+        for marker in _supplier_terms_schema(profile, UserTerms()).schema:
+            key = str(marker)
+            assert texts["data"].get(key), (lang, profile.supplier_id, key)
+            assert texts["data_description"].get(key), (lang, profile.supplier_id, key)
+            if key.startswith(("confirm_", "override_")) and key != "confirm_profile":
+                assert "EUR" in texts["data"][key] or "%" in texts["data"][key]
+
+
+def test_supplier_terms_en_and_nl_have_the_same_keys() -> None:
+    en, nl = _supplier_terms_texts("en"), _supplier_terms_texts("nl")
+    assert set(en) == set(nl)
+    assert set(en["data"]) == set(nl["data"])
+    assert set(en["data_description"]) == set(nl["data_description"])
+
+
+def _strings(node) -> list[str]:
+    if isinstance(node, str):
+        return [node]
+    values = node.values() if isinstance(node, dict) else node
+    return [s for v in values for s in _strings(v)]
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_supplier_terms_never_shows_the_word_unconfirmed(lang: str) -> None:
+    for text in _strings(_supplier_terms_texts(lang)):
+        assert "unconfirmed" not in text.lower()
+    for profile in _all_profiles():
+        summary = _supplier_terms_placeholders(profile, UserTerms(), lang)[
+            "components_summary"
+        ]
+        assert "unconfirmed" not in summary.lower()
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_supplier_terms_description_renders_with_real_placeholders(lang: str) -> None:
+    import re
+
+    description = _supplier_terms_texts(lang)["description"]
+    used = set(re.findall(r"\{(\w+)\}", description))
+    assert "components_summary" in used
+    for profile in _all_profiles():
+        provided = _supplier_terms_placeholders(profile, UserTerms(), lang)
+        assert used <= set(provided), (profile.supplier_id, used - set(provided))
+        rendered = description.format(**provided)
+        assert not re.search(r"\{\w+\}", rendered)
+        # Every component line shows its unit and VAT basis (or says no value).
+        vat = ("incl. VAT", "excl. VAT") if lang == "en" else ("incl. btw", "excl. btw")
+        for line in provided["components_summary"].splitlines():
+            assert (
+                any(v in line for v in vat)
+                or "no catalogue" in line
+                or ("geen waarde" in line)
+            ), line
+            assert (
+                "EUR" in line
+                or "%" in line
+                or "geen waarde" in line
+                or ("no catalogue" in line)
+            ), line
+
+
+def test_supplier_terms_summary_follows_the_language_and_status() -> None:
+    profile = next(
+        p for p in _all_profiles() if any(not c.confirmed for c in p.components)
+    )
+    nl = _supplier_terms_placeholders(profile, UserTerms(), "nl-NL")[
+        "components_summary"
+    ]
+    en = _supplier_terms_placeholders(profile, UserTerms(), "en")["components_summary"]
+    assert "graag bevestigen" in nl and "please confirm" in en
+    kind = next(c.kind for c in profile.components if not c.confirmed)
+    corrected = UserTerms(overrides=((kind, 0.01),))
+    assert (
+        "door jou aangepast"
+        in _supplier_terms_placeholders(profile, corrected, "nl")["components_summary"]
+    )

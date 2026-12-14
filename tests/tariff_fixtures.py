@@ -6,6 +6,7 @@ import pytest
 
 from custom_components.alpha_ems_manager import ems_runner
 from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+    StepAssessment,
     TariffAssessment,
 )
 
@@ -30,3 +31,9 @@ def confirmed_tariffs(monkeypatch):
     monkeypatch.setattr(
         ems_runner, "assess_tariffs", lambda *a, **k: TariffAssessment(True)
     )
+
+    def all_steps_confirmed(options, resolutions, starts, *a, **k):
+        n = len(starts)
+        return StepAssessment((False,) * n, ((),) * n)
+
+    monkeypatch.setattr(ems_runner, "assess_tariffs_by_step", all_steps_confirmed)

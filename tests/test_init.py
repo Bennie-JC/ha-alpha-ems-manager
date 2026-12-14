@@ -111,6 +111,38 @@ async def test_setup_loads_and_creates_the_sensors(
         assert hass.states.get(entity_id) is not None
 
 
+async def test_setup_sets_the_discovery_installation_profile(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The coordinator holds the discovery profile after setup."""
+    from custom_components.alpha_ems_manager.ems.discovery.profile import (
+        InstallationProfile,
+    )
+
+    profile = setup_integration.runtime_data.installation_profile
+    assert isinstance(profile, InstallationProfile)
+
+
+async def test_setup_succeeds_when_discovery_raises(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> None:
+    """A discovery failure leaves an empty profile and setup still loads."""
+    from custom_components.alpha_ems_manager.ems.discovery.profile import (
+        InstallationProfile,
+    )
+
+    mock_config_entry.add_to_hass(hass)
+    with patch(
+        "custom_components.alpha_ems_manager.ems.discovery.classify.run_classifiers",
+        side_effect=RuntimeError("boom"),
+    ):
+        await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert mock_config_entry.state is ConfigEntryState.LOADED
+    profile = mock_config_entry.runtime_data.installation_profile
+    assert profile == InstallationProfile()
+
+
 async def test_unload_removes_the_entities(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:

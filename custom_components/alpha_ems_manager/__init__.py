@@ -345,6 +345,42 @@ def _migrate_2_5_to_2_6(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     hass.config_entries.async_update_entry(entry, options=options, minor_version=6)
 
 
+def _migrate_2_7_to_2_8(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Fill source sensors that were never stored from discovery.
+
+    Only keys absent from both options and data are added (never overwritten),
+    and what was filled is recorded under ``migration_backup["filled"]``.
+    Supplier terms and their confirmation are deliberately not touched. A
+    discovery failure leaves the entry as it is; the version is bumped anyway.
+    """
+    options = dict(entry.options)
+    filled: dict[str, str] = {}
+    try:
+        from .ems.discovery.classify import run_classifiers
+        from .ems.discovery.reader import read_snapshot
+        from .option_suggestions import suggest_source_options
+
+        profile = run_classifiers(read_snapshot(hass))
+        filled = suggest_source_options(profile, entry.options, entry.data)
+    except Exception:  # discovery must never block setup
+        _LOGGER.warning("Source discovery failed during migration; nothing filled")
+    if filled:
+        options.update(filled)
+        marker = options.get(MIGRATION_BACKUP_KEY)
+        marker = (
+            dict(marker)
+            if isinstance(marker, dict)
+            else {
+                "source_minor_version": entry.minor_version,
+                "timestamp": dt_util.utcnow().isoformat(),
+                "dropped": [],
+            }
+        )
+        marker["filled"] = {**marker.get("filled", {}), **filled}
+        options[MIGRATION_BACKUP_KEY] = marker
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=8)
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
 _MINOR_STEPS = {
     (2, 1): _migrate_2_1_to_2_2,
@@ -353,6 +389,7 @@ _MINOR_STEPS = {
     (2, 4): _migrate_2_4_to_2_5,
     (2, 5): _migrate_2_5_to_2_6,
     (2, 6): _migrate_2_6_to_2_7,
+    (2, 7): _migrate_2_7_to_2_8,
 }
 
 
@@ -438,16 +475,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     for reason in FallbackReason:
         ir.async_delete_issue(hass, DOMAIN, f"ems_fallback_{reason.value}")
 
-    from .ems_runtime.registry_notice import async_prime_registry
+    from .ems_runtime.registry_notice import async_load_registry, async_prime_registry
+    from .ems_runtime.tariff_auto_confirm import async_auto_confirm
 
-    await async_prime_registry(hass)
+    await async_prime_registry(hass, entry.entry_id)
+    await async_auto_confirm(hass, entry, await async_load_registry(hass))
     sweep_fallback_issues(hass)
+    # The detected profile feeds diagnostics; a discovery failure gives an empty one.
+    from .setup_profile import async_discovery_snapshot_profile
+
+    coordinator.installation_profile = await async_discovery_snapshot_profile(hass)
     await coordinator.async_config_entry_first_refresh()
     # Also covers an options change: the update listener reloads the entry.
     run_health(coordinator)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    remove_retired_sensor_entries(hass, entry.entry_id)
+    await remove_retired_sensor_entries(hass, entry.entry_id)
     sync_deprecation_issues(hass, entry.entry_id)
 
     # Listeners and timers are registered after the platforms exist, and every
