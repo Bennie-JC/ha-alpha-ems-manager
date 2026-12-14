@@ -864,7 +864,6 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     coordinator.data = {
         **(coordinator.data or {}),
         "battery_plan": SimpleNamespace(
-            reserve_projection=None,
             target_day=None,
             reserve=BatteryReserve(
                 configured_min_soc_percent=12.0,

@@ -78,7 +78,7 @@ def _dp_battery_plan():
         policy=DP_TEXT,
         policy_version=1,
     )
-    return SimpleNamespace(decision=decision, state=None, reserve_projection=None)
+    return SimpleNamespace(decision=decision, state=None)
 
 
 def _dp_target() -> dict:
