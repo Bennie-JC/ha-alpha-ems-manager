@@ -142,6 +142,7 @@ def build_snapshot(
                         ("floor_kwh", recovery.floor_kwh),
                     ),
                     reason.binding,
+                    recovery.mode,
                 )
                 action = reason.action
     b = result.breakdown

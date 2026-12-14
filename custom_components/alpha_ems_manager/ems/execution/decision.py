@@ -14,8 +14,8 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from ...const import REASON_BELOW_RESERVE, PurchaseClass
-from .purchase_class import PurchaseMarket, purchase_verdict
+from ...const import MIN_SAFETY_BUY_KWH, REASON_BELOW_RESERVE, PurchaseClass
+from .purchase_class import PurchaseMarket, purchase_verdict, recovery_verdict
 from .translate import (
     ACTION_CHARGE,
     ACTION_DISCHARGE,
@@ -54,6 +54,39 @@ def _finite(value: float | None) -> float | None:
     return float(value)
 
 
+def _trading(row: RowSpec) -> bool:
+    return row.grid_export_target_kwh > 0 or row.grid_export_caused_kwh > 0
+
+
+def mark_recovery_rows(
+    rows: Iterable[RowSpec], shortfall_kwh: float
+) -> tuple[RowSpec, ...]:
+    """Mark the earliest executable charge rows that fit the shortfall as recovery.
+
+    Rows are taken in time order while shortfall budget is left. A row that
+    exceeds the budget by no more than the minimum buy is recovery too (its tail
+    is trimmed when published); a larger row is a trade row, and marking stops
+    there. A row that also trades (export) is never recovery. Later charge rows
+    stay trade rows, whatever their price. Without a finite shortfall nothing is
+    marked.
+    """
+    remaining = shortfall_kwh if math.isfinite(shortfall_kwh) else 0.0
+    out = []
+    for row in rows:
+        if row.action == ACTION_CHARGE and not row.not_executable:
+            if (
+                remaining > 1e-9
+                and not _trading(row)
+                and row.battery_kwh <= remaining + MIN_SAFETY_BUY_KWH
+            ):
+                remaining -= row.battery_kwh
+                row = replace(row, recovery=True)
+            else:
+                remaining = 0.0
+        out.append(row)
+    return tuple(out)
+
+
 def decide_quarter(
     row: RowSpec,
     *,
@@ -81,13 +114,13 @@ def decide_quarter(
         power = abs(row.battery_kwh) / STEP_H
     purchase_class = None
     if charging:
-        verdict = purchase_verdict(
-            soc,
-            floor,
-            row.battery_kwh,
-            market,
-            trading=row.grid_export_target_kwh > 0 or row.grid_export_caused_kwh > 0,
-        )
+        if row.recovery:
+            # Marked by the shortfall budget: never judged as a trade.
+            verdict = recovery_verdict(row.battery_kwh, row.battery_kwh)
+        else:
+            verdict = purchase_verdict(
+                soc, floor, row.battery_kwh, market, trading=_trading(row)
+            )
         purchase_class, kept = verdict.purchase_class, verdict.kept_kwh
         if purchase_class is PurchaseClass.PRECAUTIONARY_BLOCKED:
             return QuarterDecision(

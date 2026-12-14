@@ -820,6 +820,9 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     off = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert off["emergency_reserve"] == {
         "enabled": False,
+        "next_change_status": "reserve_unavailable",
+        "next_change_status_reason": "reserve_disabled",
+        "next_change_horizon_end": None,
         "enforcement": {"status": "ok", "block_reason": None, "attempts": 0},
     }
 
@@ -841,6 +844,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
         backup_hours=5.5,
         next_change_at=now + timedelta(hours=4),
         next_change_frac=0.3,
+        horizon_end=now + timedelta(hours=24),
         cost_eur=0.42,
         sources=(
             SourceReport(
@@ -857,6 +861,9 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert section["percent"] == 100.0 and section["kwh"] == 10.0
     assert section["backup_hours"] == 5.5 and section["cost_eur"] == 0.42
     assert section["next_change_percent"] == 30.0
+    assert section["next_change_status"] == "scheduled"
+    assert section["next_change_status_reason"] is None
+    assert section["next_change_horizon_end"] == (now + timedelta(hours=24)).isoformat()
     assert section["sources"][0]["source"] == "calendar"
     assert section["sources"][0]["status"] == "ok"
     from custom_components.alpha_ems_manager.ems.emergency_reserve.enforcement_status import (  # noqa: E501
@@ -995,7 +1002,9 @@ async def test_installation_profile_is_the_redacted_export(
 
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
 
-    assert payload["installation_profile"] == redacted_profile(profile)
+    assert payload["installation_profile"] == redacted_profile(
+        profile, with_evidence=True
+    )
     assert "sensor.test_grid" not in repr(payload["installation_profile"])
 
 
@@ -1086,3 +1095,89 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
         config.grid_charge_margin_eur_per_kwh
     )
     assert config.minimum_trade_gain_eur == 0.25
+
+
+async def test_installation_profile_evidence_shape_is_pinned(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Per role: origin, source kind, score and whether the wizard asks."""
+    import re
+
+    from custom_components.alpha_ems_manager.ems.discovery import (
+        BatteryInfo,
+        Confidence,
+        GridMeterInfo,
+        InstallationProfile,
+        Source,
+        discovered,
+    )
+
+    profile = InstallationProfile(
+        grid_meter=GridMeterInfo(
+            ref="sensor.test_grid",
+            power_entity=discovered(
+                "sensor.test_grid",
+                Confidence.LIKELY,
+                Source("classifier.grid", "sensor.test_grid"),
+                safety_critical=True,
+            ),
+        ),
+        batteries=(
+            BatteryInfo(
+                ref="sensor.test_pack",
+                capacity_kwh_net=discovered(
+                    9.5, Confidence.LIKELY, Source("learned", "sensor.test_pack")
+                ),
+                round_trip_efficiency=discovered(
+                    0.9, Confidence.CERTAIN, Source("register", "sensor.test_pack")
+                ),
+            ),
+        ),
+    )
+    setup_integration.runtime_data.installation_profile = profile
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    evidence = payload["installation_profile"]["evidence"]
+    assert evidence == [
+        {
+            "section": "batteries",
+            "field": "capacity_kwh_net",
+            "origin": "learned",
+            "source_kind": "learned",
+            "source_ref": "entity_1",
+            "confidence": "likely",
+            "score": 0.7,
+            "safety_critical": False,
+            "asked_in_wizard": False,
+            "index": 0,
+        },
+        {
+            "section": "batteries",
+            "field": "round_trip_efficiency",
+            "origin": "found",
+            "source_kind": "register",
+            "source_ref": "entity_1",
+            "confidence": "certain",
+            "score": 1.0,
+            "safety_critical": False,
+            "asked_in_wizard": False,
+            "index": 0,
+        },
+        {
+            "section": "grid_meter",
+            "field": "power_entity",
+            "origin": "unconfirmed",
+            "source_kind": "classifier_grid",
+            "source_ref": "entity_2",
+            "confidence": "likely",
+            "score": 0.7,
+            "safety_critical": True,
+            "asked_in_wizard": True,
+            "index": 0,
+        },
+    ]
+    text = repr(evidence).replace("'", " ")
+    assert not re.search(r"\b[a-z_]+\.[a-z0-9_]+\b", text)
+    assert "unique_id" not in text
+    assert "sensor." not in text

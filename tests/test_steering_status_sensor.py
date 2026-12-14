@@ -148,6 +148,22 @@ def test_recovering_fallback_reports_recovering_not_no_plan(monkeypatch) -> None
     assert ss.build_facts(coordinator).lp_recovering is False
 
 
+def test_gate_pending_keeps_the_recovering_blocker_for_all_components(
+    monkeypatch,
+) -> None:
+    _release_all(monkeypatch)
+    live = SimpleNamespace(
+        blocked_reason=None, own_mode_active=True, reason="lp_gate_pending"
+    )
+    coordinator = SimpleNamespace(ems_live=live, lp_plan_view=lambda: None)
+    assert ss.build_facts(coordinator).lp_recovering is True
+    report = ss.status_report(coordinator, _load("en"))
+    codes_ = [b["code"] for b in report["blockers"]]
+    for component in ("battery", "ev", "boiler", "airco"):
+        assert f"{component}.recovering" in codes_, component
+    assert "battery.not_planned" not in codes_
+
+
 def test_nl_and_en_texts_differ() -> None:
     en, nl = _load("en"), _load("nl")
     assert set(en) == set(nl)

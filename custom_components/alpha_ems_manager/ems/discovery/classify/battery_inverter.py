@@ -183,7 +183,10 @@ def _group_of(view: _View, e: EntitySnap) -> str:
 
 
 def _group_entities(view: _View, ref: str) -> list[EntitySnap]:
-    return view.by_device.get(ref, [])
+    if ref in view.by_device:
+        return view.by_device[ref]
+    # A device-less sensor that is in no pseudo-device is its own group.
+    return [e for e in view.entities if e.entity_id == ref]
 
 
 def _is_vehicle(view: _View, ref: str) -> bool:

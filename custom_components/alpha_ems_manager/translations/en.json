@@ -12,7 +12,7 @@
       },
       "detected": {
         "title": "Detected installation",
-        "description": "This is what was found in your installation, with how sure we are:\n{detected}\nMark the items that are wrong; you will be asked for them next.",
+        "description": "This is what was found in your installation, with how sure we are:\n{detected}\nItems that are certain are accepted without asking. Mark the items marked \"please confirm\" that are wrong; you will be asked for them next.",
         "data": {
           "wrong_items": "Wrong items"
         },
@@ -209,7 +209,7 @@
           "battery_power_entity": "Instantaneous battery power in W or kW.",
           "battery_power_sign": "AlphaESS reports a negative value while charging.",
           "battery_capacity_kwh": "Usable pack energy in kWh, from the data sheet. Empty keeps battery planning unavailable.",
-          "battery_min_soc_percent": "Lowest state of charge planning uses. With the emergency reserve on, the reserve rules apply.",
+          "battery_min_soc_percent": "Hard floor with the reserve off. Hidden with it on: the automatic reserve decides. Device protection always applies.",
           "battery_max_charge_kw": "Maximum charge power in kW (AC side), usually the inverter rating.",
           "battery_max_discharge_kw": "The most the battery can be discharged at, measured on the AC side, in kW. Usually the inverter's rating."
         }
@@ -264,7 +264,10 @@
           "battery_investment_eur": "Battery investment (gross)",
           "battery_subsidy_eur": "Subsidy received",
           "other_one_time_credit_eur": "Other one-time credit",
-          "battery_investment_date": "Purchase date"
+          "battery_investment_date": "Purchase date",
+          "boiler_investment_eur": "Boiler investment",
+          "pv_investment_eur": "Solar panels investment",
+          "heat_pump_investment_eur": "Heat pump or air conditioner investment"
         },
         "data_description": {
           "max_export_kw": "Optional maximum export power at the meter, in kW. Leave empty for no limit.",
@@ -273,7 +276,10 @@
           "battery_investment_eur": "What the battery cost, in euros, before subsidy. Optional; empty is not zero. It never influences dispatch.",
           "battery_subsidy_eur": "Subsidy or rebate received, in euros. Subtracted from the investment.",
           "other_one_time_credit_eur": "Any other one-time credit, in euros, such as a trade-in. Subtracted like the subsidy.",
-          "battery_investment_date": "When the battery was bought. Only used to state what period the cumulative figure covers; gaps are never estimated."
+          "battery_investment_date": "When the battery was bought. Only used to state what period the cumulative figure covers; gaps are never estimated.",
+          "boiler_investment_eur": "What the smart boiler cost, in euros. Optional; empty means unknown, not zero. No effect on dispatch.",
+          "pv_investment_eur": "What the solar panels cost, in euros. Optional; empty means unknown, not zero. No effect on dispatch.",
+          "heat_pump_investment_eur": "What the heat pump or air conditioner cost, in euros. Optional; empty means unknown, not zero. No effect on dispatch."
         }
       },
       "supplier_terms": {
@@ -767,6 +773,7 @@
         "no_day_data": "The ledger has no data for this period yet, so there is no value to show.",
         "no_soc_source": "The battery state of charge or capacity is not available, so the net return cannot be accounted yet.",
         "no_usable_capacity": "The battery capacity is not known, so equivalent cycles cannot be calculated.",
+        "no_self_consumption_baseline": "The battery could not be described when the days were sealed, so plain self-consumption cannot be rebuilt from the measured flows.",
         "no_flows_yet": "No energy flows have been measured yet.",
         "not_configured": "This is not configured, so there is no value to show.",
         "no_deferrable_device": "No deferrable device is set up, so there is nothing to plan.",
@@ -1121,6 +1128,7 @@
       "ng_fallback_reason": {
         "name": "Fallback reason",
         "state": {
+          "none": "No fallback",
           "solver_failed": "Solver failed",
           "solver_timeout": "Solver timed out",
           "inputs_missing": "Inputs missing",
@@ -1130,12 +1138,25 @@
           "modelled_prices_only": "Only modelled prices",
           "plan_missing": "No plan available",
           "recovering": "Recovering the plan",
+          "recovery_timed_out": "Recovery timed out",
+          "gate_pending": "Waiting for the start checks",
           "selector_error": "Strategy selector error",
           "steering_own": "Own steering",
           "no_solver": "No solver available",
           "runner_error": "Runner error",
           "blocked_unconfirmed_tariffs": "Not trading: tariffs not confirmed",
           "unknown_fallback": "Unknown fallback"
+        },
+        "state_attributes": {
+          "ok_solves": {
+            "name": "Successful solves"
+          },
+          "reloads": {
+            "name": "Reloads"
+          },
+          "last_failure": {
+            "name": "Last failure"
+          }
         }
       },
       "battery_efficiency": {
@@ -1204,6 +1225,15 @@
         "state_attributes": {
           "next_percent": {
             "name": "Next reserve"
+          },
+          "status": {
+            "name": "Status"
+          },
+          "reason": {
+            "name": "Reason"
+          },
+          "horizon_end": {
+            "name": "Horizon end"
           }
         }
       },
@@ -1305,8 +1335,43 @@
       "battery_roi": {
         "name": "Battery Return"
       },
+      "net_return_after_wear": {
+        "name": "Net return after wear"
+      },
+      "payback_total": {
+        "name": "Payback total"
+      },
+      "payback_battery": {
+        "name": "Payback battery"
+      },
+      "payback_boiler": {
+        "name": "Payback boiler"
+      },
+      "payback_pv": {
+        "name": "Payback solar panels"
+      },
+      "payback_heat_pump": {
+        "name": "Payback heat pump"
+      },
+      "savings_vs_no_battery": {
+        "name": "Savings versus no battery"
+      },
+      "savings_vs_self_consumption": {
+        "name": "Savings versus self-consumption"
+      },
       "ng_decision_explanation": {
-        "name": "Decision explanation"
+        "name": "Decision explanation",
+        "state_attributes": {
+          "recovery_mode": {
+            "name": "Recovery mode"
+          },
+          "reserve_level": {
+            "name": "Reserve level"
+          },
+          "level_source": {
+            "name": "Level source"
+          }
+        }
       },
       "ng_plan_horizon": {
         "name": "Plan horizon"
@@ -1427,6 +1492,10 @@
     "ems_fallback": {
       "title": "EMS fallback: AlphaESS own mode",
       "description": "The EMS planner cannot steer (reason: {reason}). No new plans are admitted and the AlphaESS device returns to its own mode once any active run has ended. This notice clears after the planner has steered again for 3 cycles."
+    },
+    "reserve_enforcement_failed": {
+      "title": "Battery reserve floor not enforced",
+      "description": "The reserve floor could not be set on or read back from the inverter ({reason}). Check the AlphaESS integration and the inverter entities in Home Assistant. This notice clears by itself after the next successful enforcement; no step in the vendor app is needed."
     },
     "battery_owner": {
       "title": "Battery control is paused",

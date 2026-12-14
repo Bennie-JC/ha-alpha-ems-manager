@@ -12,7 +12,7 @@
       },
       "detected": {
         "title": "Gedetecteerde installatie",
-        "description": "Dit is gevonden in uw installatie, met hoe zeker dat is:\n{detected}\nMarkeer wat niet klopt; daar wordt hierna naar gevraagd.",
+        "description": "Dit is gevonden in uw installatie, met hoe zeker dat is:\n{detected}\nWat zeker is, wordt zonder vraag overgenomen. Markeer wat bij \"graag bevestigen\" niet klopt; daar wordt hierna naar gevraagd.",
         "data": {
           "wrong_items": "Onjuiste items"
         },
@@ -209,7 +209,7 @@
           "battery_power_entity": "Momentaan accuvermogen in W of kW.",
           "battery_power_sign": "AlphaESS rapporteert tijdens laden een negatieve waarde.",
           "battery_capacity_kwh": "Bruikbare energie van de accu in kWh, uit het datablad. Leeg: accuplanning blijft onbeschikbaar.",
-          "battery_min_soc_percent": "Laagste laadtoestand die de planning gebruikt. Met noodreserve aan gelden de reserveregels.",
+          "battery_min_soc_percent": "Harde ondergrens bij reserve uit; bij aan is het veld verborgen en beslist de reserve. Apparaatbeveiliging geldt altijd.",
           "battery_max_charge_kw": "Maximaal laadvermogen in kW (AC-zijde), meestal het vermogen van de omvormer.",
           "battery_max_discharge_kw": "Het maximale ontlaadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer."
         }
@@ -264,7 +264,10 @@
           "battery_investment_eur": "Investering batterij (bruto)",
           "battery_subsidy_eur": "Ontvangen subsidie",
           "other_one_time_credit_eur": "Overige eenmalige vergoeding",
-          "battery_investment_date": "Aankoopdatum"
+          "battery_investment_date": "Aankoopdatum",
+          "boiler_investment_eur": "Investering boiler",
+          "pv_investment_eur": "Investering zonnepanelen",
+          "heat_pump_investment_eur": "Investering warmtepomp of airco"
         },
         "data_description": {
           "max_export_kw": "Optioneel maximaal terugleververmogen op de meter, in kW. Leeg laten voor geen limiet.",
@@ -273,7 +276,10 @@
           "battery_investment_eur": "Wat de batterij kostte, in euro, voor subsidie. Optioneel; leeg is niet nul. Beïnvloedt nooit de aansturing.",
           "battery_subsidy_eur": "Ontvangen subsidie of korting, in euro. Wordt van de investering afgetrokken.",
           "other_one_time_credit_eur": "Elke andere eenmalige vergoeding, in euro, zoals inruil. Wordt als de subsidie afgetrokken.",
-          "battery_investment_date": "Wanneer de batterij is gekocht. Alleen gebruikt om te melden welke periode het totaal dekt; hiaten worden nooit geschat."
+          "battery_investment_date": "Wanneer de batterij is gekocht. Alleen gebruikt om te melden welke periode het totaal dekt; hiaten worden nooit geschat.",
+          "boiler_investment_eur": "Wat de slimme boiler kostte, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing.",
+          "pv_investment_eur": "Wat de zonnepanelen kostten, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing.",
+          "heat_pump_investment_eur": "Wat de warmtepomp of airco kostte, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing."
         }
       },
       "supplier_terms": {
@@ -767,6 +773,7 @@
         "no_day_data": "De boekhouding heeft nog geen gegevens voor deze periode, dus er is geen waarde om te tonen.",
         "no_soc_source": "De laadtoestand of capaciteit van de batterij is niet beschikbaar, dus het nettorendement kan nog niet worden bijgehouden.",
         "no_usable_capacity": "De batterijcapaciteit is niet bekend, dus equivalente cycli kunnen niet worden berekend.",
+        "no_self_consumption_baseline": "De batterij kon niet worden beschreven toen de dagen werden afgesloten, dus gewoon eigen verbruik kan niet uit de gemeten stromen worden nagebouwd.",
         "no_flows_yet": "Er zijn nog geen energiestromen gemeten.",
         "not_configured": "Dit is niet ingesteld, dus er is geen waarde om te tonen.",
         "no_deferrable_device": "Er is geen uitstelbaar apparaat ingesteld, dus er valt niets te plannen.",
@@ -1121,6 +1128,7 @@
       "ng_fallback_reason": {
         "name": "Reden terugval",
         "state": {
+          "none": "Geen terugval",
           "solver_failed": "Oplosser mislukt",
           "solver_timeout": "Oplosser te traag",
           "inputs_missing": "Invoer ontbreekt",
@@ -1130,12 +1138,25 @@
           "modelled_prices_only": "Alleen gemodelleerde prijzen",
           "plan_missing": "Geen plan beschikbaar",
           "recovering": "Plan herstellen",
+          "recovery_timed_out": "Herstel verlopen",
+          "gate_pending": "Wacht op de startcontroles",
           "selector_error": "Fout in strategiekeuze",
           "steering_own": "Eigen sturing",
           "no_solver": "Geen solver beschikbaar",
           "runner_error": "Fout in runner",
           "blocked_unconfirmed_tariffs": "Geen handel: tarieven niet bevestigd",
           "unknown_fallback": "Onbekende terugval"
+        },
+        "state_attributes": {
+          "ok_solves": {
+            "name": "Geslaagde berekeningen"
+          },
+          "reloads": {
+            "name": "Herladingen"
+          },
+          "last_failure": {
+            "name": "Laatste fout"
+          }
         }
       },
       "battery_efficiency": {
@@ -1204,6 +1225,15 @@
         "state_attributes": {
           "next_percent": {
             "name": "Volgende reserve"
+          },
+          "status": {
+            "name": "Status"
+          },
+          "reason": {
+            "name": "Reden"
+          },
+          "horizon_end": {
+            "name": "Einde horizon"
           }
         }
       },
@@ -1305,8 +1335,43 @@
       "battery_roi": {
         "name": "Batterijrendement"
       },
+      "net_return_after_wear": {
+        "name": "Netto opbrengst na slijtage"
+      },
+      "payback_total": {
+        "name": "Terugverdientijd totaal"
+      },
+      "payback_battery": {
+        "name": "Terugverdientijd batterij"
+      },
+      "payback_boiler": {
+        "name": "Terugverdientijd boiler"
+      },
+      "payback_pv": {
+        "name": "Terugverdientijd zonnepanelen"
+      },
+      "payback_heat_pump": {
+        "name": "Terugverdientijd warmtepomp"
+      },
+      "savings_vs_no_battery": {
+        "name": "Besparing ten opzichte van geen batterij"
+      },
+      "savings_vs_self_consumption": {
+        "name": "Besparing ten opzichte van eigen verbruik"
+      },
       "ng_decision_explanation": {
-        "name": "Toelichting besluit"
+        "name": "Toelichting besluit",
+        "state_attributes": {
+          "recovery_mode": {
+            "name": "Herstelmodus"
+          },
+          "reserve_level": {
+            "name": "Reservelevel"
+          },
+          "level_source": {
+            "name": "Bron van het level"
+          }
+        }
       },
       "ng_plan_horizon": {
         "name": "Planhorizon"
@@ -1427,6 +1492,10 @@
     "ems_fallback": {
       "title": "EMS-terugval: eigen modus van AlphaESS",
       "description": "De EMS-planner kan niet sturen (reden: {reason}). Er worden geen nieuwe plannen toegelaten en het AlphaESS-apparaat keert terug naar zijn eigen modus zodra een lopende run is afgelopen. Deze melding verdwijnt nadat de planner weer 3 cycli heeft gestuurd."
+    },
+    "reserve_enforcement_failed": {
+      "title": "Reservedrempel van de batterij niet afgedwongen",
+      "description": "De reservedrempel kon niet op de omvormer worden ingesteld of van de omvormer worden teruggelezen ({reason}). Controleer de AlphaESS-integratie en de omvormerentiteiten in Home Assistant. Deze melding verdwijnt vanzelf na de volgende geslaagde afdwinging; een stap in de app van de fabrikant is niet nodig."
     },
     "battery_owner": {
       "title": "Batterijsturing is gepauzeerd",

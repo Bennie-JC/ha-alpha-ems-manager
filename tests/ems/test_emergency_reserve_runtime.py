@@ -535,6 +535,9 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
         "enabled",
         "level",
         "reason",
+        "next_change_status",
+        "next_change_status_reason",
+        "next_change_horizon_end",
         "percent",
         "kwh",
         "backup_hours",
@@ -551,7 +554,14 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
     assert section["reserve_source"] is None
     assert section["level"] == "announced"
     assert section["sources"] == [{"source": "fake", "status": "ok", "age_min": 0.0}]
-    assert rt.emergency_reserve_diagnostics(None) == {"enabled": False}
+    assert section["next_change_status"] in {"scheduled", "no_change_planned"}
+    assert section["next_change_horizon_end"] is not None
+    assert rt.emergency_reserve_diagnostics(None) == {
+        "enabled": False,
+        "next_change_status": "reserve_unavailable",
+        "next_change_status_reason": "reserve_disabled",
+        "next_change_horizon_end": None,
+    }
     floors = rt.emergency_reserve_diagnostics(
         coord.emergency_reserve,
         NOW,

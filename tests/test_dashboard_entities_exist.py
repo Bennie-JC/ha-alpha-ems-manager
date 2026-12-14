@@ -27,6 +27,7 @@ from custom_components.alpha_ems_manager.ems_runtime.deprecation_notices import 
 from scripts.dashboard_registry_check import collect_entities  # noqa: E402
 from scripts.export_dashboard import default_entity_ids  # noqa: E402
 from tests import upgrade_fixtures as uf  # noqa: E402
+from tests.entity_ids import EXPORT_SAMPLE_DEVICE_ENTITY_IDS  # noqa: E402
 from tests.test_dashboard_yaml import DASHBOARD, ENTITY_ID  # noqa: E402
 
 # Ids the shipped dashboard may still reference although the integration no
@@ -46,7 +47,9 @@ def referenced_ids(text: str) -> set[str]:
 
 
 def missing_ids(text: str) -> set[str]:
-    return referenced_ids(text) - created_ids()
+    # The devices view lists other integrations' entities (from the discovery
+    # snapshot); the export's sample ids are pinned in their own tuple.
+    return referenced_ids(text) - created_ids() - set(EXPORT_SAMPLE_DEVICE_ENTITY_IDS)
 
 
 def _fail_message(path: Path, ids: set[str]) -> str:

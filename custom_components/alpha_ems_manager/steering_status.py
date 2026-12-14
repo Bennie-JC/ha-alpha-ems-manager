@@ -128,7 +128,7 @@ def build_facts(coordinator: Any) -> SteeringFacts:
             )
             is True
             and getattr(getattr(coordinator, "ems_live", None), "reason", None)
-            == "lp_recovering",
+            in ("lp_recovering", "lp_gate_pending"),
             blocked_unconfirmed_tariffs=getattr(
                 getattr(coordinator, "ems_live", None), "blocked_reason", None
             )
