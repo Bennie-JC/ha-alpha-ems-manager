@@ -36,6 +36,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
     priced_intervals_checked,
 )
 from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
+from custom_components.alpha_ems_manager.ems.tariffs.year_totals import YearTotals
 from tests.ems.lp_scenario_helpers import net_return, no_battery
 from tests.ems.test_netting_transition import AMS, OPTS, _assess, _quarters
 
@@ -62,6 +63,7 @@ TERMS = TariffOptions(
 # cost more than it. 1 cent absorbs solver tolerances and the terminal-free
 # end-of-window state of charge, so a real regression stays visible.
 LP_COST_TOLERANCE_EUR = 0.01
+FEED_IN_FIXED = 0.05  # EUR/kWh, below the cheapest netted import price
 # Export or charge below this is solver noise, not a planned flow (kWh).
 FLOW_TOL_KWH = 1e-3
 
@@ -117,17 +119,35 @@ def _snapshot(starts: list[datetime], **kw: Any) -> b.BridgeSnapshot:
     return b.BridgeSnapshot(**base)
 
 
-def _runner_snapshot(starts: list[datetime]) -> b.BridgeSnapshot:
-    """The snapshot as ``ems_runner`` builds it: final prices and assessment."""
+def _runner_snapshot(
+    starts: list[datetime],
+    remaining_kwh: float = 0.0,
+    **kw: Any,
+) -> b.BridgeSnapshot:
+    """The snapshot as ``ems_runner`` builds it: final prices and assessment.
+
+    ``remaining_kwh`` is the year's remaining netting volume (import minus
+    export year to date); the default is an exhausted volume.
+    """
     _, imp, exp = _priced(starts)
     out, _ = _assess(starts, imp, exp, options=TERMS)
-    return _snapshot(
-        starts,
-        import_prices=tuple(imp),
-        export_prices=tuple(exp),
-        tariffs_confirmed=out.confirmed,
-        tariff_reasons=out.reasons,
-    )
+    base: dict[str, Any] = {
+        "import_prices": tuple(imp),
+        "export_prices": tuple(exp),
+        "tariffs_confirmed": out.confirmed,
+        "tariff_reasons": out.reasons,
+        "netting_quarters": tuple(_is_netting(t) for t in starts),
+        # A fixed feed-in rate below the cheap import price in the netting
+        # quarters (a market-linked rate above it is a real spread, not netting
+        # arbitrage); after the end date it is the final export price.
+        "feed_in_prices": tuple(
+            FEED_IN_FIXED if _is_netting(t) else e
+            for t, e in zip(starts, exp, strict=True)
+        ),
+        "year_totals": YearTotals(remaining_kwh, 0.0, "statistics", False),
+    }
+    base.update(kw)
+    return _snapshot(starts, **base)
 
 
 def _problem(snap: b.BridgeSnapshot):
@@ -205,17 +225,54 @@ def test_runner_snapshot_is_confirmed_for_the_priced_48h_window() -> None:
     assert _problem(snap).block_arbitrage is False
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=OPEN_DEFECT + ": the final-price path (ems_runner) has no netting "
-    "export tie-break, so the LP plans grid charge and export in netting quarters",
-)
 def test_final_price_path_plans_no_arbitrage_in_the_netting_quarters() -> None:
     starts = _starts()
     sol = build_and_solve(_problem(_runner_snapshot(starts)))
     assert sol.status == "Optimal"
     charge, export = _netting_arbitrage_kwh(starts, sol)
     assert export <= FLOW_TOL_KWH, (charge, export)
+
+
+def test_final_path_prices_exhausted_volume_export_at_feed_in() -> None:
+    starts = _starts()
+    snap = _runner_snapshot(starts)
+    p = _problem(snap)
+    for k in range(STEPS_PER_DAY):
+        assert p.export_price[k] == pytest.approx(FEED_IN_FIXED)
+        assert p.export_price[k] < p.import_price[k]
+
+
+def test_final_path_keeps_in_volume_export_at_import_price() -> None:
+    starts = _starts()
+    snap = _runner_snapshot(starts, remaining_kwh=1000.0)
+    p = _problem(snap)
+    for k in range(STEPS_PER_DAY):
+        # Only the tie-break separates export from import inside the volume.
+        assert 0 < p.import_price[k] - p.export_price[k] < 1e-3
+    sol = build_and_solve(p)
+    assert sol.status == "Optimal"
+    charge, _ = _netting_arbitrage_kwh(starts, sol)
+    assert charge > 1.0  # cheap charging is not blocked
+    assert p.block_arbitrage is False
+
+
+def test_final_path_charges_to_the_reserve_in_a_netting_quarter() -> None:
+    starts = _starts()
+    snap = _runner_snapshot(starts, soc_kwh=0.2)  # floor is 1.0 kWh
+    p = _problem(snap)
+    sol = build_and_solve(p)
+    assert sol.status == "Optimal"
+    # The bridge lifts the start state to the floor; the plan keeps it there.
+    assert float(np.min(np.asarray(sol.soc_kwh))) >= 1.0 - 1e-6
+
+
+def test_final_path_without_flagged_quarters_is_unchanged() -> None:
+    starts = _starts()
+    _, imp, exp = _priced(starts)
+    snap = _runner_snapshot(starts, netting_quarters=(), feed_in_prices=())
+    p = _problem(snap)
+    exp_c, _ = b.clamp_exports(list(imp), list(exp))
+    assert list(p.export_price) == pytest.approx(exp_c)
 
 
 def test_control_post_netting_quarters_may_use_the_spread() -> None:
