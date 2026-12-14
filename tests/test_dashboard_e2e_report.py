@@ -14,6 +14,19 @@ from scripts.dashboard_e2e import browser, lovelace, run
 ROOT = Path(__file__).resolve().parents[1]
 
 
+#: A recorded EMS charge write on the simulated inverter (the write scenario).
+WRITE_STATES = [
+    {
+        "entity_id": "number.sim_inverter_dispatch_power",
+        "attributes": {"writes": [-2.3]},
+    },
+    {
+        "entity_id": "switch.sim_inverter_dispatch_enable",
+        "attributes": {"writes": [True]},
+    },
+]
+
+
 def _patch_pipeline(monkeypatch, tmp_path, results, calls):
     monkeypatch.setattr(
         run, "start_boot", lambda a, w, s="blocked": ({"base_url": "http://x:1"}, 4242)
@@ -42,7 +55,7 @@ def _patch_pipeline(monkeypatch, tmp_path, results, calls):
         "drive",
         lambda b, a, s: calls.append(("drive", s)) or {"reached": True},
     )
-    monkeypatch.setattr(run.drive, "states", lambda *a: [])
+    monkeypatch.setattr(run.drive, "states", lambda *a: list(WRITE_STATES))
 
 
 def _token_file(tmp_path: Path) -> Path:
@@ -183,6 +196,7 @@ def test_every_scenario_is_booted_and_checked(monkeypatch, tmp_path, capsys) -> 
         ("check", "blocked"),
         ("boot", "confirmed"),
         ("check", "confirmed"),
+        ("boot", "charge_write"),
     ]
     assert json.loads(capsys.readouterr().out)["pages_checked"] == 4
 
@@ -224,7 +238,19 @@ def test_each_scenario_is_driven_before_its_views(monkeypatch, tmp_path) -> None
         ("check", "blocked"),
         ("drive", "confirmed"),
         ("check", "confirmed"),
+        ("drive", "charge_write"),
     ]
+
+
+def test_a_missing_ems_write_fails_the_run_and_stops_ha(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    calls: list = []
+    _patch_pipeline(monkeypatch, tmp_path, [browser.PageResult("0", "nl")], calls)
+    monkeypatch.setattr(run.drive, "states", lambda *a: [])
+    assert run.main(_args(tmp_path)) == 1
+    assert "no write recorded" in capsys.readouterr().out
+    assert calls[-1] == ("stop", 4242)
 
 
 def test_language_switch_waits_unless_a_broken_card_was_injected(

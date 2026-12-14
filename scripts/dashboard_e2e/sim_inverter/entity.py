@@ -20,3 +20,8 @@ class SimBase(Entity):
     def _write(self, value) -> None:
         self._store.write(self._spec.entity_id, value)
         self.async_write_ha_state()
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        """The recorded writes, so the harness can assert them over the REST API."""
+        return {"writes": self._store.writes_for(self._spec.entity_id)}

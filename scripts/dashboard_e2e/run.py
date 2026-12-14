@@ -114,6 +114,28 @@ def set_language_and_wait(
         sleep(1.0)
 
 
+def run_write_scenario(args: argparse.Namespace, workdir: Path) -> list[str]:
+    """Boot the write scenario, drive it and return the problems with the write.
+
+    Active control, the write-target markers and the simulated inverter exist only
+    in this one boot; the recorded write is read back from the simulated entities.
+    """
+    pid = None
+    try:
+        done, pid = start_boot(args, workdir, expect.WRITE_SCENARIO)
+        base_url = done["base_url"]
+        access = json.loads(token.token_path(workdir).read_text())["access_token"]
+        driven = drive.drive(base_url, access, expect.WRITE_SCENARIO)
+        print(
+            json.dumps({"scenario": expect.WRITE_SCENARIO, "drive": driven}),
+            file=sys.stderr,
+        )
+        return expect.write_problems(drive.states(base_url, access))
+    finally:
+        if pid is not None:
+            stop_ha(pid)
+
+
 def _check_text(scenario: str, states: list, language: str, text: str) -> list[str]:
     return expect.missing(scenario, language, text, states) + expect.value_problems(
         scenario, states
@@ -167,6 +189,13 @@ def run(args: argparse.Namespace) -> int:
         finally:
             if pid is not None:
                 stop_ha(pid)
+    try:
+        write_problems = run_write_scenario(args, workdir)
+    except Exception as err:  # report, never hide
+        write_problems = [f"{type(err).__name__}: {err}"]
+    if write_problems:
+        print(json.dumps({"ok": False, "write_scenario": write_problems}))
+        return 1
     report = browser.build_report(results)
     print(json.dumps(report, indent=2, sort_keys=True))
     return browser.exit_code(report)
