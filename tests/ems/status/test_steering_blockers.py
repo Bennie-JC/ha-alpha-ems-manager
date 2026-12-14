@@ -67,6 +67,26 @@ def test_tariff_block_comes_first_and_replaces_not_planned(released):
     )
 
 
+@pytest.mark.parametrize("component", ["battery", "ev", "boiler", "airco"])
+def test_recovering_replaces_not_planned(released, component):
+    got = codes(replace(OPEN, lp_plan_exists=False, lp_recovering=True))
+    assert f"{component}.recovering" in got
+    assert f"{component}.not_planned" not in got
+
+
+def test_recovering_never_hides_the_tariff_block(released):
+    got = codes(
+        replace(
+            OPEN,
+            lp_plan_exists=False,
+            lp_recovering=True,
+            blocked_unconfirmed_tariffs=True,
+        )
+    )
+    assert "battery.tariffs_unconfirmed" in got
+    assert "battery.recovering" not in got
+
+
 @pytest.mark.parametrize(
     ("change", "code"),
     [

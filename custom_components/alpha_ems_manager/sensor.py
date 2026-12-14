@@ -1318,8 +1318,16 @@ def _economic_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
     meta = _plan_meta(coordinator)
     lp_active = coordinator.lp_plan_view() is not None
     if not lp_active:
+        # The fallback is named by ``execution_blocked_reason`` and
+        # ``fallback_reason``; ``unavailable_reason`` stays off this entity.
+        fallback = _fallback_meta(coordinator)
+        meta.pop("unavailable_reason", None)
         return {
-            "execution_blocked_reason": ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE,
+            "execution_blocked_reason": (
+                "lp_not_steering"
+                if fallback
+                else ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE
+            ),
             **meta,
         }
     view = _executing_view(coordinator)
@@ -1345,14 +1353,29 @@ _LP_INTENT_ACTION = {
 }
 
 
+def _fallback_meta(coordinator: AlphaEmsCoordinator) -> dict[str, str | None]:
+    """Name the fallback state while the LP hands the battery to the native mode.
+
+    Empty otherwise. ``unavailable_reason`` is ``lp_not_steering`` and
+    ``fallback_reason`` is the runner's reason (for example ``lp_recovering``).
+    """
+    if not _lp_not_steering(coordinator):
+        return {}
+    return {
+        "unavailable_reason": "lp_not_steering",
+        "fallback_reason": getattr(coordinator.ems_live, "reason", None),
+    }
+
+
 def _plan_meta(coordinator: AlphaEmsCoordinator) -> dict[str, str | None]:
     """Return ``plan_source`` and ``basis``: ``lp`` exactly when the LP view exists.
 
-    Without an LP view there is no plan to name, so both are ``None``.
+    Without an LP view there is no plan to name, so both are ``None``; while the
+    fallback is active the reason attributes name it.
     """
     if coordinator.lp_plan_view() is not None:
         return {"plan_source": PLAN_SOURCE_LP, "basis": PLAN_BASIS_LP}
-    return {"plan_source": None, "basis": None}
+    return {"plan_source": None, "basis": None, **_fallback_meta(coordinator)}
 
 
 _PLAN_DISPLAY_REASON_TARIFFS_UNCONFIRMED = "tariffs_unconfirmed"
