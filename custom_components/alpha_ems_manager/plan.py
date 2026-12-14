@@ -609,6 +609,7 @@ def plan_as_dict(plan: BatteryPlan, tz: Any = None) -> dict[str, Any]:
             "configured_min_soc_percent": plan.reserve.configured_min_soc_percent,
             "effective_min_soc_percent": plan.reserve.effective_min_soc_percent,
             "discharge_floor_percent": plan.reserve.write_floor_percent,
+            "rounded_write_floor_percent": plan.reserve.rounded_write_floor_percent,
             "source": plan.reserve.source,
             "raised_above_configured": plan.reserve.raised_above_configured,
             "rule": (

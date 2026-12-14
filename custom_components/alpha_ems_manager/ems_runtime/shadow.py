@@ -284,13 +284,17 @@ def _current_step_floor_kwh(coord: Any) -> float:
 def _write_floor_kwh(coord: Any) -> float:
     """The current write floor in kWh: protection or reserve, whichever rules.
 
-    Falls back to the raw manual minimum when no battery plan exists yet.
+    Uses the rounded write floor (where the device really stops). Falls back to
+    the raw manual minimum when no battery plan exists yet.
     """
     plan = getattr(coord, "battery_plan", None)
     state = getattr(plan, "state", None)
     if plan is not None and state is not None:
         try:
-            return float(state.limits.energy_for_soc(plan.reserve.write_floor_percent))
+            return float(state.limits.energy_for_soc(
+                    plan.reserve.rounded_write_floor_percent
+                )
+            )
         except Exception:
             _LOGGER.debug("write floor unavailable; manual minimum", exc_info=True)
     return coord.config.battery_capacity_kwh * (

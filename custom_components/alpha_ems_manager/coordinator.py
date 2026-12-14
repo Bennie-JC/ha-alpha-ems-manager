@@ -4262,7 +4262,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         min_soc = None
         if plan is not None and plan.state is not None:
             max_discharge_kw = plan.state.limits.max_discharge_kw
-            min_soc = plan.reserve.write_floor_percent
+            min_soc = plan.reserve.rounded_write_floor_percent
             headroom_kwh = max(
                 0.0,
                 plan.state.energy_kwh - plan.state.limits.energy_for_soc(min_soc),
@@ -7675,7 +7675,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # the conversion to a rate happens once, in :mod:`.dispatch`, against
             # the quarter's own remaining time.
             floor_kwh = plan.state.limits.energy_for_soc(
-                plan.reserve.write_floor_percent
+                plan.reserve.rounded_write_floor_percent
             )
             reserve_headroom_kwh = max(0.0, plan.state.energy_kwh - floor_kwh)
         return {

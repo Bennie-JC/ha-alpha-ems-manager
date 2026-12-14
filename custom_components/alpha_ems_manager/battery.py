@@ -76,6 +76,7 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
+from .ems.reserve_model.rounding import rounded_cutoff_percent
 from .const import (
     ACTION_CHARGE,
     ACTION_DISCHARGE,
@@ -296,6 +297,15 @@ class BatteryReserve:
         return self.discharge_floor_percent
 
     @property
+    def rounded_write_floor_percent(self) -> int:
+        """Return the floor the device really stops at (``ceil(floor) + 1``).
+
+        The one rounding rule of the reserve model, applied to the write floor.
+        Energy between the nominal and this floor cannot be discharged.
+        """
+        return rounded_cutoff_percent(self.write_floor_percent)
+
+    @property
     def raised_above_configured(self) -> bool:
         """Return whether something has raised the floor above the user's."""
         return self.effective_min_soc_percent > self.configured_min_soc_percent
@@ -381,9 +391,21 @@ class BatteryState:
         return self.limits.energy_for_soc(self.limits.max_soc_percent)
 
     @property
+    def write_floor_energy_kwh(self) -> float:
+        """Return the DC energy at the rounded write floor.
+
+        Where the device really stops discharging, so it is the bound for what
+        counts as usable. Never below :attr:`floor_energy_kwh`.
+        """
+        return max(
+            self.floor_energy_kwh,
+            self.limits.energy_for_soc(self.reserve.rounded_write_floor_percent),
+        )
+
+    @property
     def usable_energy_kwh(self) -> float:
-        """Return DC energy above the hard floor. Never negative."""
-        return max(0.0, self.energy_kwh - self.floor_energy_kwh)
+        """Return DC energy above the rounded write floor. Never negative."""
+        return max(0.0, self.energy_kwh - self.write_floor_energy_kwh)
 
     @property
     def deliverable_energy_kwh(self) -> float:
