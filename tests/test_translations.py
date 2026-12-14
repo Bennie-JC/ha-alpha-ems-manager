@@ -103,8 +103,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     "emergency": [
         "emergency_reserve_enabled",
         "emergency_reserve_override_percent",
-        "emergency_has_backup",
-        "emergency_backup_max_kw",
         "emergency_critical_load_kw",
         "emergency_latitude",
         "emergency_longitude",

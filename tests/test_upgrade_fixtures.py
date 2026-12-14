@@ -12,6 +12,11 @@ from custom_components.alpha_ems_manager.const import CONFIG_ENTRY_MINOR_VERSION
 
 from . import upgrade_fixtures as uf
 
+RETIRED_BACKUP_KEYS = (
+    "emergency_has_backup",
+    "emergency_backup_max_kw",
+    "outage_detect_ups_bypass",
+)
 BUILDERS = [uf.beta63_entry, uf.beta64_entry]
 
 
@@ -22,10 +27,16 @@ async def test_fixture_migrates_and_survives_two_restarts(
     await hass.config.async_set_time_zone("Europe/Amsterdam")
     entry = builder(hass, config_data)
     assert entry.minor_version == 8
+    seeded = uf.register_sensor(hass, entry, "emergency_backup_hours")
     await uf.assert_healthy_after_restart(hass, entry, caplog)
     assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION
     options = dict(entry.options)
     rows = uf.registry_snapshot(hass, entry)
+    for key in RETIRED_BACKUP_KEYS:
+        assert key not in options
+    dropped = [d["key"] for d in options["migration_backup"]["dropped"]]
+    assert sorted(dropped) == sorted(RETIRED_BACKUP_KEYS)
+    assert any(r[0] == seeded.entity_id for r in rows)
 
     await uf.assert_healthy_after_restart(hass, entry, caplog)
     assert dict(entry.options) == options
