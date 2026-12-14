@@ -419,13 +419,34 @@ async def test_clearing_the_supplier_drops_stored_terms(
 
 def test_config_flow_never_loads_the_bundled_registry_directly():
     """Every registry read in the flow goes through the override-aware helper."""
+    import ast
     from pathlib import Path
 
     import custom_components.alpha_ems_manager.config_flow as cf
 
     source = Path(cf.__file__).read_text(encoding="utf-8")
     assert "load_bundled" not in source
-    assert source.count("async_load_registry(self.hass)") == 2
+    # The call sites are pinned by (class, step) rather than a bare count. All of
+    # them use the override-aware helper; the wizard confirmation step (#1517)
+    # is the third one and is not a direct bundled-registry load.
+    sites = []
+    for cls in ast.walk(ast.parse(source)):
+        if not isinstance(cls, ast.ClassDef):
+            continue
+        for fn in cls.body:
+            if not isinstance(fn, ast.AsyncFunctionDef):
+                continue
+            for node in ast.walk(fn):
+                if (
+                    isinstance(node, ast.Call)
+                    and ast.unparse(node) == "async_load_registry(self.hass)"
+                ):
+                    sites.append((cls.name, fn.name))
+    assert sorted(sites) == [
+        ("AlphaEmsConfigFlow", "async_step_supplier_terms"),
+        ("AlphaEmsOptionsFlow", "async_step_supplier"),
+        ("AlphaEmsOptionsFlow", "async_step_supplier_terms"),
+    ]
 
 
 async def test_tax_reduction_is_stored_stripped(
