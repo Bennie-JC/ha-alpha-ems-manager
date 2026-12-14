@@ -130,13 +130,15 @@ def test_no_zip_asset_and_recovery_are_documented():
     assert "git push origin :refs/tags/" in text
 
 
-def test_only_setup_python_and_standard_library():
+def test_only_container_python_and_standard_library():
     wf, _ = _real()
+    # Python 3.13 comes from the job container (as in ci.yml); setup-python
+    # finds no 3.13 build for Debian 12 inside it (run 49407018343).
+    assert _job(wf)["container"].startswith("python:3.13-bookworm@sha256:")
     uses = [s["uses"] for s in _job(wf)["steps"] if "uses" in s]
     assert uses == [
         "actions/checkout@v5",
         "actions/cache@v4",
-        "actions/setup-python@v6",
         "actions/upload-artifact@v4",
     ]
     pips = re.findall(r"pip [^\n]*", RELEASE.read_text())
