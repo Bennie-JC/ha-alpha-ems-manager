@@ -190,9 +190,22 @@ def test_battery_mapping():
     assert p.battery.max_charge_kw == 5.0
 
 
-def test_soc_is_clamped_into_window():
-    r = b.build_problem_inputs(_snap(soc_kwh=0.0))
-    assert r.inputs.soc_kwh == pytest.approx(1.0)
+def test_soc_below_floor_is_the_measured_value():
+    r = b.build_problem_inputs(_snap(soc_kwh=0.4))
+    assert r.inputs.soc_kwh == pytest.approx(0.4)
+    assert r.inputs.problem.soc0_kwh == pytest.approx(0.4)
+    assert r.inputs.problem.recovery_soc0_kwh == pytest.approx(0.4)
+
+
+def test_soc_is_clamped_to_zero_and_max():
+    assert b.build_problem_inputs(_snap(soc_kwh=-2.0)).inputs.soc_kwh == 0.0
+    top = b.build_problem_inputs(_snap(soc_kwh=50.0)).inputs.soc_kwh
+    assert 5.0 < top <= 10.0
+
+
+def test_soc_above_floor_is_unchanged():
+    r = b.build_problem_inputs(_snap(soc_kwh=5.0))
+    assert r.inputs.problem.soc0_kwh == pytest.approx(5.0)
 
 
 def test_sign_conventions():

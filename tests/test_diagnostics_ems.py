@@ -516,3 +516,26 @@ def test_reserve_recovery_block_is_none_before_a_run_and_numbers_after() -> None
         "blocked_steps",
     }
     assert not list(_strings(block))
+
+
+async def test_reserve_recovery_is_active_for_an_unblocked_low_start() -> None:
+    from custom_components.alpha_ems_manager.ems.emergency_reserve import (
+        recovery_status as rs,
+    )
+    from tests.ems import test_emergency_reserve_runtime as rt_tests
+
+    out = await rt_tests._off(rt_tests._recovery_inputs(block=False))
+    runner = _ran_runner(1)
+    runner.recovery_status = rs.recovery_status(out.problem)
+    block = runner.diagnostics()["reserve_recovery"]
+    assert block["active"] is True
+    assert block["budget_kwh"] > 0
+    assert block["measured_soc_kwh"] == 1.0
+    assert set(block) == {
+        "active",
+        "charge_only",
+        "budget_kwh",
+        "measured_soc_kwh",
+        "floor_kwh",
+        "blocked_steps",
+    }

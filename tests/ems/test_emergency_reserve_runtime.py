@@ -143,7 +143,7 @@ async def test_feature_off_leaves_inputs_and_decision_untouched():
 
 
 def _recovery_inputs(*, block=True, soc=1.0, grid=True, path=True):
-    """Built through the real bridge: the LP start SoC is clamped to the minimum."""
+    """Built through the real bridge: the LP start SoC is the measured value."""
     kinds = (EXECUTION_INTENT_GRID_CHARGE,) if path else ()
     cap = SimpleNamespace(
         max_power_kw=5.0, uncommandable_actions=(), executable_row_kinds=kinds
@@ -164,8 +164,8 @@ async def _off(inputs):
 async def test_reserve_off_block_on_fills_recovery_from_min_soc():
     out = await _off(_recovery_inputs())
     # min 20% of 10 kWh = 2.0, measured SoC 1.0 -> 1.0 kWh shortfall; the LP
-    # start SoC itself stays clamped at the minimum and no LP floor is added.
-    assert out.problem.soc0_kwh == pytest.approx(2.0)
+    # start SoC itself is the measured one and no LP floor is added.
+    assert out.problem.soc0_kwh == pytest.approx(1.0)
     assert out.problem.recovery_grid_charge_kwh == pytest.approx(1.0)
     assert out.problem.emergency_floor_frac is None
     assert out.problem.recovery_floor_frac == (0.2,) * out.problem.steps
@@ -173,6 +173,61 @@ async def test_reserve_off_block_on_fills_recovery_from_min_soc():
     if fb is not None:
         assert fb.recovery_grid_charge_kwh == pytest.approx(1.0)
         assert fb.emergency_floor_frac is None
+
+
+async def test_reserve_off_unblocked_recovery_budget_and_plan_from_measured_soc():
+    from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
+
+    out = await _off(_recovery_inputs(block=False))
+    p = out.problem
+    assert p.soc0_kwh == pytest.approx(1.0)
+    assert p.recovery_grid_charge_kwh == pytest.approx(1.0)
+    plan = solve_plan(p)
+    steps = plan.steps
+    floor = 2.0
+    first = next(i for i, st in enumerate(steps) if st.soc_kwh >= floor - 1e-6)
+    # Reaches the floor by grid charging, never discharging or exporting below it.
+    assert sum(st.grid_charge_kwh for st in steps[: first + 1]) > 0
+    # The cost snapshot excludes the recovery penalty and starts from the measure.
+    from custom_components.alpha_ems_manager.ems.insight.snapshot import (
+        build_snapshot,
+    )
+
+    b_ = plan.breakdown
+    snap = build_snapshot(
+        plan,
+        plan_start=NOW,
+        step_h=p.step_h,
+        import_price_now=0.1,
+        export_price_now=0.05,
+        active_strategy=None,
+        fallback_reason=None,
+        solve_time_ms=1.0,
+        net_today_eur=None,
+        net_month_eur=None,
+    )
+    assert snap.plan_net_cost_eur == pytest.approx(
+        b_.import_eur + b_.export_eur + b_.wear_eur
+    )
+    from custom_components.alpha_ems_manager.ems.emergency_reserve import (
+        recovery_status as rs,
+    )
+
+    status = rs.recovery_status(p)
+    assert status["active"] is True
+    assert status["budget_kwh"] > 0
+    assert status["measured_soc_kwh"] == pytest.approx(1.0)
+    assert set(status) == {
+        "active",
+        "charge_only",
+        "budget_kwh",
+        "measured_soc_kwh",
+        "floor_kwh",
+        "blocked_steps",
+    }
+    for st in steps[: first + 1]:
+        assert st.discharge_ac_kwh <= 1e-6
+        assert st.export_kwh <= 1e-6
 
 
 @pytest.mark.parametrize("kw", [{"grid": False}, {"path": False}, {"soc": 2.0}])
