@@ -68,6 +68,15 @@ features, each on its own switch and each independent of the others:
   (`ev_planning_enabled`): each needs its own entities and limits on its page.
 - **Extended planning horizon (96 h)** (`horizon_extended_enabled`).
 
+Boiler planning does not depend on the boiler control permit
+(`permit_boiler`). With planning on and control off the boiler is still a
+forecast load in the joint plan: its energy is part of the planned grid
+import and shapes the battery row. The permit only decides whether commands
+may be written, so switching it changes no plan. With the legacy house-load
+forecast (no learned load series) the whole-house baseline is not reduced by
+the boiler's own energy, so that energy is probably counted twice in the plan;
+this is pinned by an expected-failure test and left for a follow-up.
+
 Compare the plans with what you expect for a few days (see the diagnostics
 documentation) before you go on.
 
