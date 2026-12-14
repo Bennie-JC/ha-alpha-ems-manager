@@ -318,16 +318,17 @@ pages.
 
 ## Options menu
 
-The options menu is organised by category: **Grid and meter**, **Solar**, **Home battery**,
-**EV and charger**, **Heating, cooling and hot water**, **Outage and backup**, **Supplier and
-prices** (with *Trading and battery economics*), **Preferences** and **Advanced** (control
-and energy dashboard). A category is shown only when the installation profile contains that
+The options menu is a device-category skeleton, in this order: **Battery**, **Grid and meter**,
+**Solar**, **EV**, **Boiler**, **Airco**, **Supplier and tariff** (with its statutory values and
+trading economics), **Emergency power** (outage, priorities and reserve), **Preferences** and
+**Advanced** (control, energy dashboard and learned values). Boiler and Airco currently open the
+same page, which holds both the boiler and the airco settings. A category is shown only when the installation profile contains that
 equipment; the supplier, preferences and advanced entries are always shown. Airco, boiler and
-weather settings moved to Heating, cooling and hot water; the steering choice, boiler
+weather settings are on the Boiler and Airco entries; the steering choice, boiler
 temperatures, EV departure time and EV energy moved to Preferences (the same fields as the
-setup wizard step); the tariff, supplier and price-source fields moved to Supplier and prices and Advanced. Every setting is on
-exactly one page. The former *Sources* page is split over Grid and meter, Solar, Home battery
-and EV and charger, and the *Battery planning* page is part of Home battery. Stored values and
+setup wizard step); the tariff, supplier and price-source fields moved to Supplier and tariff and Advanced. Every setting is on
+exactly one page. The former *Sources* page is split over Grid and meter, Solar, Battery
+and EV, and the *Battery planning* page is part of Battery. Stored values and
 their keys are unchanged.
 
 ## Sources

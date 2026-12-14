@@ -323,17 +323,18 @@ menu met vier pagina's.
 
 ## Optiemenu
 
-Het optiemenu is per categorie ingedeeld: **Net en meter**, **Zon**, **Thuisaccu**,
-**Elektrische auto en lader**, **Verwarming, koeling en warm water**, **Storing en back-up**,
-**Leverancier en prijzen** (met *Handel en accu-economie*), **Voorkeuren** en **Geavanceerd**
-(besturing en energiedashboard). Een categorie verschijnt alleen als het installatieprofiel die
+Het optiemenu is een skelet per apparaatcategorie, in deze volgorde: **Accu**, **Net en meter**,
+**Zon**, **EV**, **Boiler**, **Airco**, **Leverancier en tarief** (met wettelijke waarden en
+handelseconomie), **Noodstroom** (storing, prioriteiten en reserve), **Voorkeuren** en
+**Geavanceerd** (besturing, energiedashboard en geleerde waarden). Boiler en Airco openen nu
+dezelfde pagina, met zowel de boiler- als de aircoinstellingen. Een categorie verschijnt alleen als het installatieprofiel die
 apparatuur bevat; leverancier, voorkeuren en geavanceerd zijn altijd zichtbaar. Airco-, boiler-
-en weerinstellingen staan nu bij Verwarming, koeling en warm water; de sturingskeuze, de
+en weerinstellingen staan bij de items Boiler en Airco; de sturingskeuze, de
 boilertemperaturen, de vertrektijd en de energie van de auto bij Voorkeuren (dezelfde velden als
 de stap in de installatiewizard); de tarief-, leveranciers- en prijsbronvelden bij Leverancier en
-prijzen en Geavanceerd. Elke instelling
+tarief en Geavanceerd. Elke instelling
 staat op precies één pagina. De vroegere pagina *Bronnen* is verdeeld over Net en meter, Zon,
-Thuisaccu en Elektrische auto en lader; *Accuplanning* is onderdeel van Thuisaccu. Opgeslagen
+Accu en EV; *Accuplanning* is onderdeel van Accu. Opgeslagen
 waarden en sleutels blijven ongewijzigd.
 
 ## Bronnen (Sources)
