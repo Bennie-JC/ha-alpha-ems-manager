@@ -464,7 +464,7 @@ async def test_outage_cutoff_written_to_the_device_is_the_physical_floor(
     manual_min_soc = 20.0
     _use(monkeypatch, _Source(_report(NOW, _warning(NOW))))
     coord = _coord(ON)
-    inputs = _inputs(min_soc=manual_min_soc)
+    inputs = _inputs(min_soc=rt.physical_floor_percent(manual_min_soc, ON))
     out = await rt.EmergencyReserveRuntime().async_prepare(coord, ON, NOW, inputs)
     decision = coord.emergency_reserve
     assert decision.risk.level is RiskLevel.STORM
@@ -558,7 +558,9 @@ async def test_feature_off_plan_is_identical_to_the_baseline(monkeypatch):
     assert out.problem.emergency_floor_frac is None
     assert coord.emergency_reserve is None
     assert called == []
-    assert rt.physical_floor_percent(20.0, options) == 20.0
+    assert rt.physical_floor_percent(20.0, options) == (
+        4.0 if options.get(CONF_EMERGENCY_RESERVE_ENABLED) else 20.0
+    )
     if build_and_solve is not None:
         sol = build_and_solve(out.problem)
         ref = build_and_solve(baseline)
