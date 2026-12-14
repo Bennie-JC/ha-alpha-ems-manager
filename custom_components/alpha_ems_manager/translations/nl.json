@@ -71,6 +71,28 @@
           "ev_departure_time": "Wanneer de auto klaar moet zijn.",
           "ev_required_energy_kwh": "Hoeveel energie de auto bij vertrek geladen moet hebben."
         }
+      },
+      "supplier_terms": {
+        "title": "Bevestig de voorwaarden van je leverancier",
+        "description": "Profiel {supplier}. Dit zijn de cataloguswaarden en de wettelijke btw en energiebelasting, elk met geldigheidsdatums. Waarden die als onbevestigd staan, worden niet stilzwijgend toegepast: bevestig ze hieronder eenmalig, of laat ze onbevestigd en controleer ze later in de opties.\n\n{terms}",
+        "data": {
+          "confirm_profile": "Ik heb deze onderdelen gecontroleerd en bevestig ze",
+          "confirm_purchase_markup": "Bevestig inkoopopslag (EUR/kWh - btw-basis zoals hierboven vermeld)",
+          "confirm_feed_in_markup": "Bevestig terugleveropslag (EUR/kWh - btw-basis zoals hierboven vermeld)",
+          "confirm_feed_in_fee_per_kwh": "Bevestig terugleverkosten per kWh (EUR/kWh - btw-basis zoals hierboven vermeld)",
+          "confirm_feed_in_fee_fixed_month": "Bevestig vaste terugleverkosten per maand (EUR/maand - btw-basis zoals hierboven vermeld)",
+          "confirm_feed_in_bonus": "Bevestig terugleverbonus (% of EUR/kWh - btw-basis zoals hierboven vermeld)",
+          "confirm_fixed_monthly": "Bevestig vast maandbedrag (EUR/maand - btw-basis zoals hierboven vermeld)"
+        },
+        "data_description": {
+          "confirm_profile": "Laat uit om het profiel onbevestigd te laten.",
+          "confirm_purchase_markup": "De opslag die de leverancier bovenop de marktprijs rekent voor elke kWh die je inkoopt. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
+          "confirm_feed_in_markup": "Het bedrag dat de leverancier je bovenop de marktprijs betaalt voor elke kWh die je teruglevert. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
+          "confirm_feed_in_fee_per_kwh": "Een kostenpost: het bedrag dat jij betaalt voor elke kWh die je teruglevert. Het wordt van je terugleververgoeding afgetrokken. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
+          "confirm_feed_in_fee_fixed_month": "Een kostenpost: een vast bedrag per maand voor terugleveren, ongeacht het volume. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
+          "confirm_feed_in_bonus": "Extra vergoeding voor teruglevering die alleen meetelt als de bonusvoorwaarden voor jou gelden. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in.",
+          "confirm_fixed_monthly": "Een kostenpost: het vaste bedrag dat je elke maand aan de leverancier betaalt, ongeacht verbruik. Bevestig de waarde uit de catalogus zoals die is, of vul hieronder je eigen bedrag in."
+        }
       }
     },
     "error": {

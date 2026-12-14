@@ -71,6 +71,28 @@
           "ev_departure_time": "When the EV must be ready.",
           "ev_required_energy_kwh": "How much energy the EV should have charged by departure."
         }
+      },
+      "supplier_terms": {
+        "title": "Confirm your supplier terms",
+        "description": "Profile {supplier}. These are the catalogue values and the statutory VAT and energy tax, each with its validity dates. Values marked unconfirmed are not applied silently: confirm them once below, or leave them unconfirmed and check them later in the options.\n\n{terms}",
+        "data": {
+          "confirm_profile": "I checked these components and confirm them",
+          "confirm_purchase_markup": "Confirm purchase markup (EUR/kWh - VAT basis as listed above)",
+          "confirm_feed_in_markup": "Confirm feed-in markup (EUR/kWh - VAT basis as listed above)",
+          "confirm_feed_in_fee_per_kwh": "Confirm feed-in fee per kWh (EUR/kWh - VAT basis as listed above)",
+          "confirm_feed_in_fee_fixed_month": "Confirm fixed feed-in fee per month (EUR/month - VAT basis as listed above)",
+          "confirm_feed_in_bonus": "Confirm feed-in bonus (% or EUR/kWh - VAT basis as listed above)",
+          "confirm_fixed_monthly": "Confirm fixed monthly fee (EUR/month - VAT basis as listed above)"
+        },
+        "data_description": {
+          "confirm_profile": "Leave off to keep the profile unchecked.",
+          "confirm_purchase_markup": "The markup the supplier adds to the market price for each kWh you buy. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "confirm_feed_in_markup": "The amount the supplier pays you on top of the market price for each kWh you feed in. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "confirm_feed_in_fee_per_kwh": "A cost: the amount you pay for each kWh you feed in. It is subtracted from your feed-in compensation. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "confirm_feed_in_fee_fixed_month": "A cost: a fixed amount you pay per month for feeding in, regardless of volume. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "confirm_feed_in_bonus": "Extra compensation for feed-in that only counts when the bonus conditions apply to you. Confirm the catalogue value as it stands, or enter your own amount in the field below.",
+          "confirm_fixed_monthly": "A cost: the fixed amount you pay the supplier every month, regardless of usage. Confirm the catalogue value as it stands, or enter your own amount in the field below."
+        }
       }
     },
     "error": {

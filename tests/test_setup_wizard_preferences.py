@@ -338,6 +338,10 @@ async def test_wizard_and_options_economics_store_the_same_keys(
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"supplier_choice": choice.value}
     )
+    assert result["step_id"] == "supplier_terms"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"confirm_profile": True}
+    )
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert {k: result["data"][k] for k in classic} == classic
 
