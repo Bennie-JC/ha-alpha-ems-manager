@@ -59,7 +59,7 @@ def test_missing_value_is_missing_and_not_confirmed(monkeypatch):
     )
     real = from_options.config_rule_statuses
     monkeypatch.setattr(
-        diagnostics, "config_rule_statuses", lambda c, d: real(c, d, rules)
+        diagnostics, "config_rule_statuses", lambda c, d, _r=None: real(c, d, rules)
     )
     block = _tariff_rules_block(
         SimpleNamespace(tariff_rules_from=""), date(2026, 12, 1)

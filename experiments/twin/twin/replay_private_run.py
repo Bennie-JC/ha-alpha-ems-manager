@@ -216,9 +216,22 @@ def build_result(data: Path, scenario: str = SCENARIO) -> dict:
     }
 
     # 1. net cost: the accounting table against the simulator summary
+    # The credit and the fixed costs are recomputed from the quarter table (kWh per
+    # quarter / DT_H back to kW) and the tariff, not read from the summary.
+    local_years = res.steps.index.tz_localize(None).year.to_numpy()
+    credit = tariff.net_metering_credit(
+        local_years,
+        t["import_kwh"].to_numpy() / DT_H,
+        t["export_kwh"].to_numpy() / DT_H,
+        res.steps["import_price"].to_numpy(),
+        res.steps["export_price"].to_numpy(),
+    )
+    fixed = tariff.fixed_costs(len(t) * DT_H / 24.0)
     acc = float(
         t["import_cost_eur"].sum()
         - t["export_revenue_eur"].sum()
+        - credit
+        + fixed
         + t["degradation_eur"].sum()
     )
     net = {

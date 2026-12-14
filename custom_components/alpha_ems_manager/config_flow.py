@@ -323,11 +323,11 @@ from .ems.tariffs import parse_tax_table
 from .ems.tariffs.from_options import options_from_mapping
 from .ems.tariffs.registry import Profile, Registry, profile_at
 from .ems.tariffs.rule_status import OVERRIDE, tariff_rule_statuses
-from .ems.tariffs.rules import CONFIRMED, DUTCH_RULES
+from .ems.tariffs.rules import CONFIRMED
 from .ems.tariffs.terms import ProfileConfirmation, UserTerms, unconfirmed_kinds
 from .ems_runtime.outage_failsafe import async_clear_failsafe
 from .ems_runtime.outage_shadow import shadow_export_present
-from .ems_runtime.registry_notice import async_load_registry
+from .ems_runtime.registry_notice import async_load_registry, effective_rules
 from .ems_store import OutageApprovalStore
 from .energy_adapter import async_read_energy_prefs
 from .setup_profile import (
@@ -1283,19 +1283,107 @@ def _supplier_terms_schema(profile: Profile, terms: UserTerms) -> vol.Schema:
     return vol.Schema(fields)
 
 
-def _describe_components(profile: Profile, terms: UserTerms) -> str:
-    """List every component, marking the ones the user still has to confirm."""
+_COMPONENT_TEXT: dict[str, dict[str, Any]] = {
+    "en": {
+        "status": {
+            "confirmed": "confirmed",
+            "corrected": "corrected by you",
+            "unconfirmed": "please confirm",
+        },
+        "kinds": {
+            "purchase_markup": "Purchase markup",
+            "feed_in_markup": "Feed-in markup",
+            "feed_in_fee_per_kwh": "Feed-in fee per kWh",
+            "feed_in_fee_fixed_month": "Fixed feed-in fee per month",
+            "feed_in_bonus": "Feed-in bonus",
+            "fixed_monthly": "Fixed monthly fee",
+        },
+        "missing": "no catalogue value",
+        "incl": "incl. VAT",
+        "excl": "excl. VAT",
+        "month": "month",
+        "of_tariff": "% of the supply tariff",
+        "needs": "applies if: {condition}",
+        "source": "source: {source}",
+    },
+    "nl": {
+        "status": {
+            "confirmed": "bevestigd",
+            "corrected": "door jou aangepast",
+            "unconfirmed": "graag bevestigen",
+        },
+        "kinds": {
+            "purchase_markup": "Inkoopopslag",
+            "feed_in_markup": "Terugleveropslag",
+            "feed_in_fee_per_kwh": "Terugleverkosten per kWh",
+            "feed_in_fee_fixed_month": "Vaste terugleverkosten per maand",
+            "feed_in_bonus": "Terugleverbonus",
+            "fixed_monthly": "Vast maandbedrag",
+        },
+        "missing": "geen waarde in de catalogus",
+        "incl": "incl. btw",
+        "excl": "excl. btw",
+        "month": "maand",
+        "of_tariff": "% van het leveringstarief",
+        "needs": "geldt als: {condition}",
+        "source": "bron: {source}",
+    },
+}
+
+
+def _component_unit(comp: Any, text: Mapping[str, Any]) -> str:
+    """Unit label of a component, with the per-month suffix for fixed amounts."""
+    if comp.unit == "eur_per_kwh":
+        return "EUR/kWh"
+    if comp.unit == "eur":
+        return f"EUR/{text['month']}" if "fixed" in comp.kind else "EUR"
+    if comp.unit == "fraction_of_supply_tariff":
+        return text["of_tariff"]
+    return "%" if comp.unit == "fraction" else comp.unit
+
+
+def _describe_components(
+    profile: Profile, terms: UserTerms, language: str = "en"
+) -> str:
+    """List every component with unit, VAT basis and a plain-language status."""
+    text = _COMPONENT_TEXT.get(language.split("-")[0], _COMPONENT_TEXT["en"])
     overrides = dict(terms.overrides)
     lines = []
     for comp in profile.components:
         if comp.kind in overrides:
             mark = "corrected"
         else:
-            mark = "confirmed" if comp.confirmed else "UNCONFIRMED"
-        extra = f", needs {comp.condition}" if comp.condition else ""
-        shown = "missing" if comp.value is None else comp.value
-        lines.append(f"- {comp.kind}: {shown} {comp.unit} ({mark}{extra})")
+            mark = "confirmed" if comp.confirmed else "unconfirmed"
+        label = text["kinds"].get(comp.kind, comp.kind)
+        if comp.value is None:
+            amount = text["missing"]
+        else:
+            is_pct = comp.unit in ("fraction", "fraction_of_supply_tariff")
+            shown = comp.value * 100 if is_pct else comp.value
+            amount = f"{shown:g} {_component_unit(comp, text)}"
+            amount += f" {text['incl'] if comp.incl_vat else text['excl']}"
+        parts = [text["status"][mark]]
+        if comp.condition:
+            parts.append(text["needs"].format(condition=comp.condition))
+        if comp.source_url:
+            when = f" ({comp.source_date.isoformat()})" if comp.source_date else ""
+            parts.append(text["source"].format(source=f"{comp.source_url}{when}"))
+        lines.append(f"- {label}: {amount} - {'; '.join(parts)}")
     return "\n".join(lines)
+
+
+def _supplier_terms_placeholders(
+    profile: Profile, terms: UserTerms, language: str
+) -> dict[str, str]:
+    """Every placeholder the supplier_terms step texts may use."""
+    summary = _describe_components(profile, terms, language)
+    return {
+        "supplier": f"{profile.supplier_id} / {profile.contract_id}",
+        "components": summary,
+        "components_summary": summary,
+        "open": ", ".join(_open_kinds(profile, terms)) or "-",
+        "source": profile.source.url,
+    }
 
 
 def _validate_price_source_order(user_input: dict[str, Any]) -> dict[str, str]:
@@ -1388,7 +1476,7 @@ def _tariff_rules_placeholders(
         }
     reduction = str(options.get(CONF_TAX_REDUCTION_EUR_YEAR) or "").strip()
     statuses = tariff_rule_statuses(
-        DUTCH_RULES,
+        effective_rules(),
         today,
         energy_tax_override=parsed.energy_tax_override,
         tax_reduction_override=bool(reduction),
@@ -3228,12 +3316,9 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         return self.async_show_form(
             step_id="supplier_terms",
             data_schema=_supplier_terms_schema(profile, terms),
-            description_placeholders={
-                "supplier": f"{profile.supplier_id} / {profile.contract_id}",
-                "components": _describe_components(profile, terms),
-                "open": ", ".join(_open_kinds(profile, terms)) or "-",
-                "source": profile.source.url,
-            },
+            description_placeholders=_supplier_terms_placeholders(
+                profile, terms, self.hass.config.language
+            ),
         )
 
     async def async_step_battery(
