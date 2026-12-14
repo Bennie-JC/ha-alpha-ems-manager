@@ -87,6 +87,15 @@ ALL_ENTITY_IDS = (
     *sorted(EXPECTATION_ENTITIES),  # #1017
 )
 
+#: Emergency reserve sensors the reserve view lists (#1879). They exist only
+#: while the emergency reserve feature is registered, so they are not part of
+#: ``ALL_ENTITY_IDS`` (the default entity set the setup and docs tests pin).
+EMERGENCY_RESERVE_ENTITY_IDS = (
+    "sensor.alpha_ems_emergency_reserve",
+    "sensor.alpha_ems_emergency_reserve_energy",
+    "sensor.alpha_ems_emergency_reserve_reason",
+)
+
 #: Registered only when outage detection is configured, so they are not part of
 #: ALL_ENTITY_IDS (which every default setup must register).
 OUTAGE_ENTITY_IDS = (

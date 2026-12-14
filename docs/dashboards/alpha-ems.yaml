@@ -47,7 +47,10 @@ views:
 
 
         **Level source:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
-        ''level_source'') | default(''-'', true) }}'
+        ''level_source'') | default(''-'', true) }}
+
+
+        **Decision reason:** {{ states(''sensor.alpha_ems_decision_reason'') }}'
   - type: grid
     cards:
     - type: markdown
@@ -364,6 +367,35 @@ views:
   path: reserve
   icon: mdi:shield-home
   sections:
+  - type: grid
+    cards:
+    - type: markdown
+      title: Reserve floor and rule
+      content: '{% set lvl = state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''reserve_level'') -%}
+
+        {% if lvl is none or lvl == '''' -%}
+
+        **No reserve floor reported:** the decision has not passed on a reserve level
+        yet. There is nothing to show now.
+
+        {%- else -%}
+
+        **Reserve level:** {{ lvl }}
+
+
+        **Rule that set the level:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''level_source'') | default(''-'', true) }}
+
+        {%- endif %}'
+  - type: grid
+    cards:
+    - type: entities
+      title: Emergency reserve
+      entities:
+      - sensor.alpha_ems_emergency_reserve
+      - sensor.alpha_ems_emergency_reserve_energy
+      - sensor.alpha_ems_emergency_reserve_reason
   - type: grid
     cards:
     - type: entities
