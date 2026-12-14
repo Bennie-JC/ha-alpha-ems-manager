@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -421,3 +422,102 @@ def test_battery_only_plan_has_no_intents_and_matches_solve_plan() -> None:
     plan = JointProblemBuilder(base).solve()
     assert plan.intents == {}
     assert plan.objective_eur == pytest.approx(solve_plan(base).objective_eur)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (3, (0, 1, 2)),
+        (1, None),
+        (2, None),
+        (0, None),
+        ("3", None),
+        (True, None),
+        (None, None),
+    ],
+)
+def test_ev_phase_indices_only_for_three_phases(value, expected) -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import ev_phase_indices
+
+    assert ev_phase_indices(value) == expected
+
+
+def test_add_ev_without_phases_is_unchanged_and_with_phases_sets_rows() -> None:
+    base = _jb_joint_base()
+    plain = JointProblemBuilder(base).add_ev(_jb_ev()).build()
+    assert plain.load_phases is base.load_phases
+    assert plain.comfort == base.comfort
+    rows = JointProblemBuilder(base).add_ev(_jb_ev(), phases=(0, 1, 2)).build()
+    assert rows.load_phases == {"ev": (0, 1, 2)}
+
+
+def test_snapshot_devices_never_set_phases_or_comfort() -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import snapshot_devices
+
+    snap = SimpleNamespace(aircos=(), airco=None, boiler=None)
+    assert snapshot_devices(snap, 16, None) == []
+
+
+def _runner_problem(runner_mod, options, monkeypatch, reserve):
+    from dataclasses import make_dataclass
+    from datetime import UTC, datetime
+
+    ev = _jb_ev()
+    monkeypatch.setattr(runner_mod, "ev_options", lambda c: options)
+    monkeypatch.setattr(runner_mod, "read_ev_state", lambda *a: None)
+    monkeypatch.setattr(runner_mod, "import_limit_kw", lambda o: None)
+    monkeypatch.setattr(runner_mod, "_soc_fraction", lambda o, s: (None, None))
+    monkeypatch.setattr(
+        runner_mod,
+        "ev_spec_from_state",
+        lambda *a, **k: SimpleNamespace(spec=ev, reason=None, source="soc"),
+    )
+    base = _jb_joint_base()
+    cls = make_dataclass("Inp2", ["problem", "fallback_problem"], frozen=True)
+    coord = SimpleNamespace(data=None, emergency_reserve=reserve)
+    out = runner_mod.ShadowRunner()._with_ev(
+        coord, datetime(2026, 1, 5, 8, 0, tzinfo=UTC), cls(base, base)
+    )
+    return base, out
+
+
+@pytest.mark.parametrize("reserve", ["off", "on_not_raised", "on_raised"])
+@pytest.mark.parametrize(
+    ("phases", "expected"),
+    [
+        (3, {"ev": (0, 1, 2)}),
+        ("3", {"ev": (0, 1, 2)}),
+        (1, None),
+        (2, None),
+        (None, None),
+        ("x", None),
+    ],
+)
+def test_runner_path_wires_ev_phases_to_main_and_fallback(
+    monkeypatch, reserve, phases, expected
+) -> None:
+    from custom_components.alpha_ems_manager import ems_runner
+
+    options = {} if phases is None else {"ev_phases": phases}
+    base, out = _runner_problem(ems_runner, options, monkeypatch, reserve)
+    for problem in (out.problem, out.fallback_problem):
+        assert [x.spec.name for x in problem.loads][-1] == "ev"
+        assert problem.load_phases == expected
+        assert problem.comfort == base.comfort
+
+
+def test_runner_three_phase_ev_keeps_phase_sum_within_binding_limit(
+    monkeypatch,
+) -> None:
+    from custom_components.alpha_ems_manager import ems_runner
+
+    _, out = _runner_problem(ems_runner, {"ev_phases": 3}, monkeypatch, "off")
+    problem = replace(out.problem, phase_limit_kw=(PHASE_LIMIT_KW,) * 3)
+    plan = solve_plan(problem)
+    assert plan.status == "Optimal"
+    assert problem.load_phases == {"ev": (0, 1, 2)}
+    assert max(plan.loads["ev"]) > 0.5
+    for _phase in range(3):
+        # Recomputed as in _phase_sum_kw: the EV power split over three phases.
+        total = np.asarray(plan.loads["ev"]) / 3 + BASE_KW
+        assert (total <= PHASE_LIMIT_KW + TOL).all()

@@ -155,3 +155,23 @@ def test_denied_owner_zero_apply(owner):
     act = FakeActuator()
     r, _ = run(act, permission=perm)
     assert act.applied == [] and act.reads == 0 and r.reason == perm.blocker_code
+
+
+def test_ledger_keeps_last_result_per_device():
+    from custom_components.alpha_ems_manager.ems.execution.actuator import (
+        WriteResult,
+    )
+    from custom_components.alpha_ems_manager.ems.execution.ledger import (
+        ActuatorLedger,
+    )
+
+    ledger = ActuatorLedger()
+    assert ledger.last("ev") is None
+    first = WriteResult("denied", "x")
+    second = WriteResult("verified", None, True, True)
+    ledger.record("ev", first)
+    ledger.record("boiler", first)
+    ledger.record("ev", second)
+    assert ledger.last("ev") is second
+    assert ledger.last("boiler") is first
+    assert set(ledger.snapshot()) == {"ev", "boiler"}

@@ -717,6 +717,8 @@ CONF_EV_POWER_ENTITY: Final = "ev_power_entity"
 
 #: Role per device-consumption statistic id (dict[str, str]); absent = unclassified.
 CONF_DEVICE_ROLES: Final = "device_roles"
+#: Statistic ids whose role the user actively set or confirmed (list[str]).
+CONF_DEVICE_ROLES_CONFIRMED: Final = "device_roles_confirmed"
 #: Allowed device roles, in display order.
 DEVICE_ROLES: Final = ("base", "airco", "boiler", "ev", "deferrable", "ignore")
 #: Power entity per energy device (dict[str, str]): ``{stat_consumption: power
@@ -1448,6 +1450,11 @@ FLOOR_ENFORCE_BUSY: Final = "run_in_progress"
 FLOOR_ENFORCE_NOT_OWNED: Final = "not_owned"
 FLOOR_ENFORCE_NOT_LIVE: Final = "not_live"
 FLOOR_ENFORCE_FAILED: Final = "send_failed"
+#: Not attempted: the backoff after a failed attempt has not passed yet.
+FLOOR_ENFORCE_BACKOFF: Final = "backoff"
+
+#: Repair issue (and translation key) of a failed reserve floor enforcement.
+RESERVE_ENFORCEMENT_ISSUE_ID: Final = "reserve_enforcement_failed"
 
 #: Percent represented by one bit of the device's cutoff register.
 #:

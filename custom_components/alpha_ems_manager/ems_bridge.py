@@ -860,12 +860,31 @@ def _airco_load(
 
 @dataclass(frozen=True)
 class JointDevice:
-    """One flexible device for the joint LP: its load module plus optional rows."""
+    """One flexible device for the joint LP: its load module plus optional rows.
+
+    Production fills these rows only from data that already exists (audit):
+
+    - EV phases: the ``ev_phases`` option. 3 gives ``(0, 1, 2)``; 1 or 2 do not
+      say which phase the charger sits on, so ``None`` (the load counts in full
+      on every phase, the conservative choice).
+    - Boiler and airco phases: no option, so ``None``.
+    - Comfort rows are energy rows (kWh by step). No kWh source exists; the
+      temperature limits are enforced inside the load modules. Always empty.
+    - Phase rows only bind when ``Problem.phase_limit_kw`` is set. No option or
+      snapshot field supplies it today: a gap that needs a separate decision.
+    """
 
     kind: str
     load: Any
     phases: tuple[int, ...] | None = None
     comfort: tuple[Any, ...] = ()
+
+
+def ev_phase_indices(ev_phases: Any) -> tuple[int, ...] | None:
+    """Phase rows for the EV: ``(0, 1, 2)`` for exactly 3 phases, else ``None``."""
+    if type(ev_phases) is int and ev_phases == 3:
+        return (0, 1, 2)
+    return None
 
 
 _KIND_ORDER = {"airco": 0, "boiler": 1, "ev": 2}
@@ -905,10 +924,12 @@ class JointProblemBuilder:
         self._devices.append(device)
         return self
 
-    def add_ev(self, spec: Any) -> JointProblemBuilder:
-        """Add the EV load (``None`` adds nothing)."""
+    def add_ev(
+        self, spec: Any, phases: tuple[int, ...] | None = None
+    ) -> JointProblemBuilder:
+        """Add the EV load (``None`` adds nothing) with optional phase rows."""
         if spec is not None:
-            self._devices.append(JointDevice("ev", spec))
+            self._devices.append(JointDevice("ev", spec, phases=phases))
         return self
 
     def build(self) -> Problem:

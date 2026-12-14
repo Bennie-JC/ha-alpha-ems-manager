@@ -564,6 +564,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     from .setup_profile import async_discovery_snapshot_profile
 
     coordinator.installation_profile = await async_discovery_snapshot_profile(hass)
+    from .ems_runtime.device_functions import async_apply_device_functions
+
+    await async_apply_device_functions(hass, entry)
     await coordinator.async_config_entry_first_refresh()
     # Also covers an options change: the update listener reloads the entry.
     run_health(coordinator)
@@ -628,6 +631,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         from .ems_runtime.registry_notice import clear_price_supplier_issue
 
         clear_price_supplier_issue(hass, entry.entry_id)
+        from .ems_runtime.device_functions import clear_device_function_issues
+
+        clear_device_function_issues(hass, entry.entry_id)
         # Flush before the entry goes away so a reload resumes from the last
         # finalised interval rather than from the last debounced write.
         await coordinator.async_shutdown_store()

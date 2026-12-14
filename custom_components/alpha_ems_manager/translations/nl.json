@@ -1391,6 +1391,24 @@
         }
       }
     },
+    "device_function_unconfirmed": {
+      "title": "Apparaat {name} heeft een functie nodig",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Kies de functie van dit apparaat",
+            "description": "Alpha EMS kon niet zeker bepalen wat het apparaat {name} (ruimte: {area}) is. Het lijkt op: {function}. Kies de functie die het moet krijgen. Je keuze blijft bewaard en deze melding komt niet terug.",
+            "data": {
+              "role": "Functie"
+            }
+          }
+        },
+        "abort": {
+          "entry_not_found": "De integratie van deze melding bestaat niet meer.",
+          "invalid_role": "Die functie is niet beschikbaar. Er is niets gewijzigd."
+        }
+      }
+    },
     "supplier_profile_unconfirmed": {
       "title": "Leveranciersprofiel moet worden bevestigd",
       "fix_flow": {

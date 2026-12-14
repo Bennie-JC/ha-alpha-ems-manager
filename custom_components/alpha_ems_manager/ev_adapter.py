@@ -156,14 +156,19 @@ class EvAdapterState:
         return self.last_on, self.written_at
 
 
+def ev_phase_count(options: Any) -> int:
+    """The configured ``ev_phases`` as an int (1 when missing or invalid)."""
+    try:
+        return int(options.get("ev_phases", 1))
+    except (TypeError, ValueError):
+        return 1
+
+
 def ev_capabilities(options: Any) -> ChargerCapabilities:
     """The charger capabilities derived from the configured entities."""
     current = _entity(options, CONF_EV_CURRENT_NUMBER_ENTITY)
     power = _entity(options, CONF_EV_POWER_NUMBER_ENTITY)
-    try:
-        phases = int(options.get("ev_phases", 1))
-    except (TypeError, ValueError):
-        phases = 1
+    phases = ev_phase_count(options)
     return derive_capabilities(
         switch=_entity(options, CONF_EV_CHARGE_SWITCH_ENTITY),
         number=current or power,

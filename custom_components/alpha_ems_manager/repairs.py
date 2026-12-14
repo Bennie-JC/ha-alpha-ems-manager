@@ -16,11 +16,24 @@ import voluptuous as vol
 from homeassistant.components.repairs import RepairsFlow
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResult
+from homeassistant.helpers import selector
 from homeassistant.util import dt as dt_util
 
-from .const import CONF_CONTRACT_ID, CONF_SUPPLIER_ID, CONF_USER_TERMS, DOMAIN
+from .const import (
+    CONF_CONTRACT_ID,
+    CONF_DEVICE_ROLES,
+    CONF_DEVICE_ROLES_CONFIRMED,
+    CONF_SUPPLIER_ID,
+    CONF_USER_TERMS,
+    DEVICE_ROLES,
+    DOMAIN,
+)
 from .ems.tariffs.registry import Profile, direction_of, profile_at
 from .ems.tariffs.terms import UserTerms, unconfirmed_kinds
+from .ems_runtime.device_functions import (
+    is_device_function_issue,
+    with_confirmed,
+)
 from .ems_runtime.registry_notice import ISSUE_ID, async_load_registry
 from .ems_runtime.tariff_notice import ISSUE_ID as TARIFFS_ISSUE_ID
 
@@ -66,6 +79,8 @@ async def async_create_fix_flow(
     hass: HomeAssistant, issue_id: str, data: dict[str, Any] | None
 ) -> RepairsFlow:
     """Return the fix flow of ``issue_id``; an unknown id is an error."""
+    if is_device_function_issue(issue_id):
+        return DeviceFunctionRepairFlow(data or {})
     if issue_id not in (ISSUE_ID, TARIFFS_ISSUE_ID):
         raise ValueError(f"unknown repair issue: {issue_id}")
     return ConfirmSupplierTermsRepairFlow((data or {}).get("entry_id"), data)
@@ -134,5 +149,66 @@ class ConfirmSupplierTermsRepairFlow(RepairsFlow):
                 **dict.fromkeys(NOTICE_PLACEHOLDER_KEYS, "-"),
                 **self._notice,
                 **profile_placeholders(profile),
+            },
+        )
+
+
+class DeviceFunctionRepairFlow(RepairsFlow):
+    """Let the user pick the stored role of one uncertain device.
+
+    Offers exactly the ``DEVICE_ROLES`` values, pre-selected with the suggested
+    role. The pick is stored as the role and recorded as confirmed (also when
+    it is ``base``), so the issue never returns.
+    """
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self._data = data
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        entry_id = self._data.get("entry_id")
+        stat_id = self._data.get("stat_id")
+        entry = self.hass.config_entries.async_get_entry(entry_id) if entry_id else None
+        if entry is None or entry.domain != DOMAIN or not stat_id:
+            return self.async_abort(reason="entry_not_found")
+        suggested = self._data.get("suggested_role")
+        if suggested not in DEVICE_ROLES:
+            suggested = "base"
+        if user_input is not None:
+            role = user_input.get("role")
+            if role not in DEVICE_ROLES:
+                return self.async_abort(reason="invalid_role")
+            stored = entry.options.get(CONF_DEVICE_ROLES)
+            roles = dict(stored) if isinstance(stored, dict) else {}
+            roles[stat_id] = role
+            self.hass.config_entries.async_update_entry(
+                entry,
+                options={
+                    **entry.options,
+                    CONF_DEVICE_ROLES: roles,
+                    CONF_DEVICE_ROLES_CONFIRMED: with_confirmed(
+                        entry.options, [stat_id]
+                    ),
+                },
+            )
+            return self.async_create_entry(data={})
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("role", default=suggested): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=list(DEVICE_ROLES),
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                            translation_key="device_role",
+                        )
+                    )
+                }
+            ),
+            description_placeholders={
+                "name": str(self._data.get("name") or "-"),
+                "area": str(self._data.get("area") or "-"),
+                "function": str(self._data.get("function") or "-"),
             },
         )
