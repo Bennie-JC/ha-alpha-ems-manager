@@ -114,8 +114,6 @@ BETA58_ENTITY_IDS = [
     "sensor.test_ems_economic_value",
     "sensor.test_ems_expected_house_load_today",
     "sensor.test_ems_expected_house_load_tomorrow",
-    "sensor.test_ems_forecast_error_yesterday",
-    "sensor.test_ems_learning_days",
     "sensor.test_ems_next_planned_action",
     "sensor.test_ems_planned_battery_power",
     "sensor.test_ems_usable_battery_energy",

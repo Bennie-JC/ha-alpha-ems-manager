@@ -54,7 +54,6 @@ BATTERY_ENTITIES = (PLANNED_POWER, USABLE_ENERGY)
 LEARNING_ENTITIES = (
     "sensor.alpha_ems_expected_house_load_today",
     "sensor.alpha_ems_expected_house_load_tomorrow",
-    "sensor.alpha_ems_learning_days",
 )
 FORECAST_ERROR_ENTITIES = ("sensor.alpha_ems_forecast_error_yesterday",)
 
@@ -574,7 +573,7 @@ async def test_a_battery_failure_leaves_every_other_sensor_alone(
     for entity_id in LEARNING_ENTITIES:
         state = hass.states.get(entity_id)
         assert state.state not in ("unavailable",), entity_id
-    assert hass.states.get("sensor.alpha_ems_learning_days").state == "6"
+    assert coordinator.data["learning_days"] == 6
     assert (
         float(hass.states.get("sensor.alpha_ems_expected_house_load_today").state) > 0
     )
@@ -726,22 +725,10 @@ async def test_midnight_does_not_disturb_the_battery_plan(
 
 # -- deprecated learning and forecast-error sensors (issue #555) -------------
 
-LEARNING_DAYS = "sensor.alpha_ems_learning_days"
 RETIRED_CONFIDENCE = "sensor.alpha_ems_learning_confidence"
-ERROR_YESTERDAY = "sensor.alpha_ems_forecast_error_yesterday"
+RETIRED_LEARNING_DAYS = "sensor.alpha_ems_learning_days"
+RETIRED_ERROR_YESTERDAY = "sensor.alpha_ems_forecast_error_yesterday"
 RETIRED_ERROR_7D = "sensor.alpha_ems_forecast_error_7_days"
-
-
-async def test_the_deprecated_sensors_name_their_replacement(
-    hass: HomeAssistant, setup_integration: MockConfigEntry
-) -> None:
-    await drive(setup_integration.runtime_data)
-    assert attributes_of(hass, LEARNING_DAYS)["deprecated_use"] == (
-        "forecast_error_trend_load"
-    )
-    assert attributes_of(hass, ERROR_YESTERDAY)["deprecated_use"] == (
-        "forecast_reliability"
-    )
 
 
 async def test_the_retired_sensors_are_no_longer_created(
@@ -749,4 +736,6 @@ async def test_the_retired_sensors_are_no_longer_created(
 ) -> None:
     await drive(setup_integration.runtime_data)
     assert hass.states.get(RETIRED_CONFIDENCE) is None
+    assert hass.states.get(RETIRED_LEARNING_DAYS) is None
+    assert hass.states.get(RETIRED_ERROR_YESTERDAY) is None
     assert hass.states.get(RETIRED_ERROR_7D) is None

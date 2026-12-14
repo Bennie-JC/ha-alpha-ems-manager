@@ -69,13 +69,12 @@ from .forecast_helpers import (
     seed,
 )
 from .synthetic import empty_day, flat_day
+from .yesterday_error import yesterday_view
 
 pytestmark = pytest.mark.usefixtures("setup_integration")
 
 DAY_ONE = NORMAL
 DAY_TWO = NORMAL + timedelta(days=1)
-
-ERROR_YESTERDAY = "sensor.alpha_ems_forecast_error_yesterday"
 
 
 def with_flexible_load(coordinator, hass: HomeAssistant) -> None:
@@ -155,7 +154,7 @@ async def test_a_restart_gap_is_not_a_changed_baseline_definition(
     assert facts["predicted_kwh"] == 11.75
     assert facts["actual_kwh"] == 11.75
     assert facts["signed_error_kwh"] == 0.0
-    assert state_of(hass, ERROR_YESTERDAY).state == "0.0"
+    assert yesterday_view(hass).state == "0.0"
 
     row = coordinator.history.days[DAY_ONE]
     assert (
@@ -249,7 +248,7 @@ async def test_a_flexible_load_arriving_mid_day_is_still_excluded(
     # The record is kept -- both halves are true facts -- and never scored.
     assert coordinator.last_record.yesterday is None
     assert coordinator.last_record.window.days_compared == 0
-    assert state_of(hass, ERROR_YESTERDAY).state == "unknown"
+    assert yesterday_view(hass).state == "unknown"
 
 
 async def test_a_charger_removed_before_the_day_still_excludes_it(
@@ -516,7 +515,7 @@ async def test_a_match_written_under_older_rules_is_re_derived(
     assert after.issued_at == before.issued_at
 
     assert coordinator.last_record.yesterday["intervals_compared"] == 94
-    assert state_of(hass, ERROR_YESTERDAY).state == "0.0"
+    assert yesterday_view(hass).state == "0.0"
 
 
 async def test_restatement_happens_once_and_then_costs_nothing(

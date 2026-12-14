@@ -359,7 +359,7 @@ async def test_the_reported_mode_cannot_contradict_the_last_sample(
         assert balance["active_balance_mode"] == balance["last_sample"]["mode"]
 
 
-async def test_learned_days_agrees_with_the_learning_days_sensor(
+async def test_learned_days_agrees_with_the_learning_days_data(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     """One question, one answer -- including on the day it changes.
@@ -395,10 +395,8 @@ async def test_learned_days_agrees_with_the_learning_days_sensor(
 
     await coordinator.async_refresh()
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
-    state = hass.states.get("sensor.alpha_ems_learning_days")
 
-    assert state is not None
-    assert payload["learning"]["learned_days"] == int(state.state)
+    assert payload["learning"]["learned_days"] == coordinator.data["learning_days"]
     # And the in-progress day is genuinely excluded, not merely consistent.
     assert payload["learning"]["learned_days"] == 2
     assert payload["learning"]["retained_days"] == 3

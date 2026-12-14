@@ -405,10 +405,7 @@ async def test_a_missing_control_surface_inhibits_without_breaking_anything(
     assert hass.states.get(CONTROL_STATE).state == CONTROL_STATE_INHIBITED
 
     # And nothing earlier is disturbed.
-    for entity_id in (
-        "sensor.alpha_ems_expected_house_load_today",
-        "sensor.alpha_ems_learning_days",
-    ):
+    for entity_id in ("sensor.alpha_ems_expected_house_load_today",):
         assert hass.states.get(entity_id) is not None
 
 
@@ -864,7 +861,6 @@ async def test_a_control_failure_costs_only_the_control_entities(
     assert coordinator.today_forecast is not None
     for entity_id in (
         "sensor.alpha_ems_expected_house_load_today",
-        "sensor.alpha_ems_learning_days",
         "sensor.alpha_ems_usable_battery_energy",
     ):
         state = hass.states.get(entity_id)

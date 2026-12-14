@@ -62,10 +62,10 @@ from .forecast_helpers import (
     seed,
 )
 from .synthetic import empty_day, flat_day, shaped_day
+from .yesterday_error import yesterday_view
 
 pytestmark = pytest.mark.usefixtures("setup_integration")
 
-ERROR_YESTERDAY = "sensor.alpha_ems_forecast_error_yesterday"
 
 #: 19, 20 and 21 August 2026: Wednesday, Thursday, Friday.
 DAY_ONE = NORMAL
@@ -117,7 +117,7 @@ async def test_case_a_a_perfect_forecast_scores_exactly_zero(
         "intervals_in_day": 96,
         "horizon_days": 0,
     }
-    assert state_of(hass, ERROR_YESTERDAY).state == "0.0"
+    assert yesterday_view(hass).state == "0.0"
 
 
 async def test_case_a_a_perfect_week_reports_zero_percent_not_no_percent(
@@ -149,7 +149,7 @@ async def test_case_a_a_perfect_week_reports_zero_percent_not_no_percent(
     assert window.bias_kwh == 0.0
     assert window.predicted_kwh == 24.0
     assert window.actual_kwh == 24.0
-    assert state_of(hass, ERROR_YESTERDAY).state == "0.0"
+    assert yesterday_view(hass).state == "0.0"
 
 
 # -- Case B: over-prediction -------------------------------------------------
@@ -172,7 +172,7 @@ async def test_case_b_an_over_prediction_is_signed_positive_and_exact(
     assert facts["actual_kwh"] == 9.6
     assert facts["error_percent"] == 25.0
     assert facts["intervals_compared"] == 96
-    assert state_of(hass, ERROR_YESTERDAY).state == "2.4"
+    assert yesterday_view(hass).state == "2.4"
 
 
 async def test_case_b_the_rolling_figures_are_exact_over_two_days(
@@ -214,7 +214,7 @@ async def test_case_b_the_rolling_figures_are_exact_over_two_days(
     # Positive throughout: a persistent over-prediction, not cancelling errors.
     assert window.bias_kwh == pytest.approx(0.0225, abs=1e-12)
 
-    assert state_of(hass, ERROR_YESTERDAY).state == "1.92"
+    assert yesterday_view(hass).state == "1.92"
 
 
 # -- Case C: under-prediction ------------------------------------------------
@@ -240,7 +240,7 @@ async def test_case_c_an_under_prediction_is_signed_negative_and_exact(
     assert facts["predicted_kwh"] == 12.0
     assert facts["actual_kwh"] == 14.4
     assert facts["error_percent"] == -16.67
-    assert state_of(hass, ERROR_YESTERDAY).state == "-2.4"
+    assert yesterday_view(hass).state == "-2.4"
 
 
 # -- Case D: missing actuals are never zero ----------------------------------
@@ -273,8 +273,8 @@ async def test_case_d_only_observed_intervals_are_compared(
     assert facts["actual_kwh"] == 6.0
     assert facts["signed_error_kwh"] == 1.5
     assert facts["mae_kwh_per_interval"] == 0.025
-    assert state_of(hass, ERROR_YESTERDAY).state == "1.5"
-    assert state_of(hass, ERROR_YESTERDAY).attributes["intervals_compared"] == 60
+    assert yesterday_view(hass).state == "1.5"
+    assert yesterday_view(hass).attributes["intervals_compared"] == 60
 
 
 async def test_case_d_a_day_with_nothing_observed_publishes_nothing(
@@ -288,7 +288,7 @@ async def test_case_d_a_day_with_nothing_observed_publishes_nothing(
     assert outcome is not None
     assert set(outcome.status) == {STATUS_MEASURED_MISSING}
     assert coordinator.last_record.yesterday is None
-    assert state_of(hass, ERROR_YESTERDAY).state == "unknown"
+    assert yesterday_view(hass).state == "unknown"
 
 
 # -- Case E: the flexible-load basis -----------------------------------------
@@ -334,9 +334,9 @@ async def test_case_e_both_sides_of_the_comparison_are_the_baseline(
     assert facts["actual_kwh"] == 9.6
     assert facts["predicted_kwh"] == 12.0
     assert facts["signed_error_kwh"] == 2.4
-    assert state_of(hass, ERROR_YESTERDAY).state == "2.4"
+    assert yesterday_view(hass).state == "2.4"
     assert (
-        state_of(hass, ERROR_YESTERDAY)
+        yesterday_view(hass)
         .attributes["comparison_basis"]
         .startswith("baseline house load")
     )
@@ -536,7 +536,7 @@ async def test_case_m_the_first_scored_day_makes_yesterday_a_real_number(
         == LIFECYCLE_VALIDATED
     )
 
-    yesterday = state_of(hass, ERROR_YESTERDAY)
+    yesterday = yesterday_view(hass)
     assert yesterday.state == "2.4"
     assert yesterday.attributes["intervals_compared"] == 96
 
@@ -571,7 +571,7 @@ async def test_case_m_the_second_scored_day_makes_the_rolling_sensor_real(
     window = coordinator.data["forecast_error_window"]
     assert window.intervals_compared == FORECAST_MIN_INTERVALS_FOR_METRIC
     assert window.wape_percent == 22.5
-    assert state_of(hass, ERROR_YESTERDAY).state == "1.92"
+    assert yesterday_view(hass).state == "1.92"
 
 
 # -- Case N: near-zero actuals -----------------------------------------------
@@ -617,8 +617,8 @@ async def test_case_n_a_day_that_measured_nothing_at_all_has_no_percentage(
     assert facts["actual_kwh"] == 0.0
     assert facts["signed_error_kwh"] == 12.0
     assert facts["error_percent"] is None
-    assert state_of(hass, ERROR_YESTERDAY).state == "12.0"
-    assert state_of(hass, ERROR_YESTERDAY).attributes["error_percent"] is None
+    assert yesterday_view(hass).state == "12.0"
+    assert yesterday_view(hass).attributes["error_percent"] is None
 
 
 # -- Case O: which snapshot a day is scored against --------------------------
@@ -812,7 +812,7 @@ async def test_case_i_an_unreadable_learning_store_suspends_matching(
     assert coordinator.history.outcome(DAY_ONE) is None
     assert coordinator.history.is_finalized(DAY_ONE) is False
     assert coordinator.last_record.unresolved_days == 1
-    assert state_of(hass, ERROR_YESTERDAY).state == "unknown"
+    assert yesterday_view(hass).state == "unknown"
 
     # The read recovers, and the day resolves normally with its real actual.
     coordinator.store.corrupt = False
@@ -841,9 +841,9 @@ async def test_case_i_an_unreadable_forecast_index_publishes_nothing(
     assert coordinator.last_record.yesterday is None
     assert coordinator.last_record.window.days_compared == 0
     assert coordinator.last_record.window.actual_kwh is None
-    assert state_of(hass, ERROR_YESTERDAY).state == "unknown"
+    assert yesterday_view(hass).state == "unknown"
     # The four Phase-1 sensors are untouched by any of it.
-    assert state_of(hass, "sensor.alpha_ems_learning_days").state != "unknown"
+    assert coordinator.data["learning_days"] is not None
 
 
 # -- the energy-balance check cannot reach any of this -----------------------

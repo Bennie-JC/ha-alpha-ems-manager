@@ -41,8 +41,6 @@ DAY_ONE = NORMAL
 EARLIER_ENTITIES = (
     "sensor.alpha_ems_expected_house_load_today",
     "sensor.alpha_ems_expected_house_load_tomorrow",
-    "sensor.alpha_ems_learning_days",
-    "sensor.alpha_ems_forecast_error_yesterday",
     "sensor.alpha_ems_planned_battery_power",
     "sensor.alpha_ems_usable_battery_energy",
 )
