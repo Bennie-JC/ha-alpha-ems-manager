@@ -271,3 +271,45 @@ def test_new_snapshot_fields_are_optional():
 
     assert EntitySnap(entity_id="sensor.x").unique_id is None
     assert DeviceSnap(device_id="d").area_id is None
+
+
+async def test_reader_excludes_own_entities_by_every_rule(hass):
+    from custom_components.alpha_ems_manager.ems.discovery.reader import (
+        build_own_context,
+    )
+
+    own_entry = MockConfigEntry(domain=DOMAIN, title="Alpha EMS")
+    own_entry.add_to_hass(hass)
+    other = MockConfigEntry(domain="acme", title="Acme")
+    other.add_to_hass(hass)
+    ent_reg = er.async_get(hass)
+    ent_reg.async_get_or_create(
+        "sensor", DOMAIN, f"{own_entry.entry_id}_a", suggested_object_id="own_a"
+    )
+    # Foreign platform, but registered under this integration's entry.
+    ent_reg.async_get_or_create(
+        "sensor",
+        "acme",
+        "b",
+        suggested_object_id="own_b",
+        config_entry=own_entry,
+    )
+    # Foreign platform with an own-style unique id.
+    ent_reg.async_get_or_create(
+        "sensor",
+        "acme",
+        f"{own_entry.entry_id}_c",
+        suggested_object_id="own_c",
+        config_entry=other,
+    )
+    ent_reg.async_get_or_create(
+        "sensor", "acme", "soc", suggested_object_id="soc", config_entry=other
+    )
+    hass.states.async_set("sensor.alpha_ems_yaml_only", "1")
+    hass.states.async_set("sensor.soc", "50")
+    hass.states.async_set("sensor.own_a", "1")
+
+    assert build_own_context(hass).config_entry_ids == frozenset({own_entry.entry_id})
+    snap = await async_read_snapshot(hass)
+    assert [e.entity_id for e in snap.entities] == ["sensor.soc"]
+    assert [s.entity_id for s in snap.states] == ["sensor.soc"]
