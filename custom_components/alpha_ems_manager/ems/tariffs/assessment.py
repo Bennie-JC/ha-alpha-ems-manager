@@ -158,15 +158,21 @@ def assess_tariffs_by_step(
     A step is blocked by ``no_profile_for_date`` (supplier configured but no
     profile valid on its local date), ``profile_needs_confirmation`` (its
     resolution needs confirmation, the old-profile fallback included),
-    ``unconfirmed_supplier_profile:<kind>`` or ``missing_energy_tax``.
-    Window-wide reasons stay global.
+    ``unconfirmed_supplier_profile:<kind>`` or ``missing_energy_tax``. A step
+    whose local date is in ``options.unresolved_profile_dates`` (no profile, or
+    a profile lacking a mandatory component) is blocked by
+    ``no_profile_for_quarter``, whatever the resolution says: it never trades
+    through another period's profile. Window-wide reasons stay global.
     """
     if len(resolutions) != len(starts):
         raise ValueError("resolutions and starts must have the same length")
     days = [t.astimezone(tz).date() for t in starts]
+    unresolved = frozenset(options.unresolved_profile_dates) if options else frozenset()
     step_reasons: list[tuple[str, ...]] = []
     for resolution, day in zip(resolutions, days, strict=True):
         reasons: set[str] = set()
+        if supplier_configured and day in unresolved:
+            reasons.add("no_profile_for_quarter")
         profile = resolution.profile if resolution else None
         if profile is None:
             if supplier_configured:

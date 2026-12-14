@@ -439,3 +439,52 @@ def test_by_step_unconfirmed_new_version_blocks_its_quarters():
     assert out.step_reasons[1] == ("profile_needs_confirmation",)
     assert out.reasons == ("profile_needs_confirmation",)
     assert not out.confirmed
+
+
+# --- unresolved_profile_dates: step-level, never a fallback to 2026 ---
+
+
+def _cross_new_year(resolutions, options):
+    # 23:45 local on 2026-12-31, then two quarters of 2027-01-01.
+    return assess_tariffs_by_step(
+        options, resolutions, _EDGE, AMS, supplier_configured=True
+    )
+
+
+def test_frank_like_2027_profile_missing_blocks_only_the_2027_quarters() -> None:
+    ok = _resolution(_comp("purchase_markup", True))
+    opts = replace(OPTS_TAX, unresolved_profile_dates=(date(2027, 1, 1),))
+    out = _cross_new_year([ok, _NONE, _NONE], opts)
+    assert out.blocked == (False, True, True)
+    window = assess_tariffs(
+        opts, ok, date(2026, 12, 31), starts=_EDGE, tz=AMS, supplier_configured=True
+    )
+    assert window.confirmed  # no window-wide reason: tariff_global_block stays False
+    assert out.global_reasons == ()
+
+
+def test_frank_like_2027_profile_unconfirmed_blocks_only_the_2027_quarters() -> None:
+    ok = _resolution(_comp("purchase_markup", True))
+    bad = _resolution(_comp("purchase_markup", False))
+    opts = replace(OPTS_TAX, unresolved_profile_dates=(date(2027, 1, 1),))
+    out = _cross_new_year([ok, bad, bad], opts)
+    assert out.blocked == (False, True, True)
+    assert out.global_reasons == ()
+
+
+def test_unresolved_date_blocks_even_when_the_timeline_covers_it() -> None:
+    # A 2027 quarter that resolves to the confirmed (2026) profile through a
+    # fallback must still block when its date is unresolved.
+    ok = _resolution(_comp("purchase_markup", True))
+    opts = replace(OPTS_TAX, unresolved_profile_dates=(date(2027, 1, 1),))
+    out = _cross_new_year([ok, ok, ok], opts)
+    assert out.blocked == (False, True, True)
+    assert out.step_reasons[1] == ("no_profile_for_quarter",)
+    assert out.global_reasons == ()
+
+
+def test_unresolved_dates_are_ignored_without_a_supplier() -> None:
+    ok = _resolution(_comp("purchase_markup", True))
+    opts = replace(OPTS_TAX, unresolved_profile_dates=(date(2027, 1, 1),))
+    out = assess_tariffs_by_step(opts, [ok] * 3, _EDGE, AMS, supplier_configured=False)
+    assert out.blocked == (False, False, False)
