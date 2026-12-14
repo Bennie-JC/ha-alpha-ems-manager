@@ -1348,7 +1348,7 @@
     },
     "supplier_profile": {
       "title": "Supplier profile needs confirmation",
-      "description": "The tariff profile of {supplier} changed or has an unconfirmed component ({reasons}). Prices keep using the last confirmed profile. Open the integration options, go to the economics page and confirm the supplier terms to apply the new profile.",
+      "description": "The tariff profile of {supplier} changed or has an unconfirmed component ({reasons}). Prices keep using the last confirmed profile. Open the integration options, go to the economics page and confirm the supplier terms to apply the new profile.\n\nCompensation (paid to you): {compensation}\nCosts (paid by you): {costs}\nConditional bonus (only when its condition holds): {conditional_bonus}",
       "fix_flow": {
         "step": {
           "init": {
@@ -1368,7 +1368,7 @@
     },
     "supplier_profile_unconfirmed": {
       "title": "Supplier profile needs confirmation",
-      "description": "The tariff profile of {supplier} has not been confirmed yet ({reasons}) and no earlier confirmed version exists, so the import and export price sensors stay unknown (reason: supplier_unconfirmed) and trading is blocked. Open the integration options, go to the economics page and confirm the supplier terms. This notice clears once the profile is confirmed.",
+      "description": "The tariff profile of {supplier} has not been confirmed yet ({reasons}) and no earlier confirmed version exists, so the import and export price sensors stay unknown (reason: supplier_unconfirmed) and trading is blocked. Open the integration options, go to the economics page and confirm the supplier terms. This notice clears once the profile is confirmed.\n\nCompensation (paid to you): {compensation}\nCosts (paid by you): {costs}\nConditional bonus (only when its condition holds): {conditional_bonus}",
       "fix_flow": {
         "step": {
           "init": {
