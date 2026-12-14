@@ -175,9 +175,7 @@ async def test_reserve_off_block_on_fills_recovery_from_min_soc():
         assert fb.emergency_floor_frac is None
 
 
-@pytest.mark.parametrize(
-    "kw", [{"block": False}, {"grid": False}, {"path": False}, {"soc": 2.0}]
-)
+@pytest.mark.parametrize("kw", [{"grid": False}, {"path": False}, {"soc": 2.0}])
 async def test_reserve_off_recovery_budget_is_zero_otherwise(kw):
     out = await _off(_recovery_inputs(**kw))
     assert out.problem.recovery_grid_charge_kwh == 0.0
@@ -703,11 +701,14 @@ async def test_reserve_off_leaves_the_lp_result_unchanged():
 
     from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
 
+    # No block: the shortfall is recovered too (interim, until the bridge
+    # passes the unclamped start SoC): the gap is charged in step 0.
     inputs = _recovery_inputs(block=False)
     out = await _off(inputs)
-    before, after = solve_plan(inputs.problem), solve_plan(out.problem)
-    assert before.steps == after.steps
-    assert before.objective_eur == after.objective_eur
+    assert out.problem.recovery_grid_charge_kwh == pytest.approx(1.0)
+    after = solve_plan(out.problem)
+    assert after.steps[0].charge_ac_kwh >= 1.0 - 1e-6
+    assert min(s.soc_kwh for s in after.steps) >= 2.0 - 1e-6
     # Block on: only the recovery fields differ; start SoC and floors stay.
     blocked = _recovery_inputs()
     out = await _off(blocked)

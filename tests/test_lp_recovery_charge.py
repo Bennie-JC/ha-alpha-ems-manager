@@ -99,13 +99,16 @@ def test_no_grid_charge_without_permission_or_write_path(kw) -> None:
     assert _grid(sol) == pytest.approx(0.0, abs=1e-9)
 
 
-def test_block_not_set_ignores_the_recovery_value() -> None:
+def test_unblocked_shortfall_is_reported_and_the_plan_stays_feasible() -> None:
+    # Since #1688 the shortfall no longer needs a tariff block.
     base = _problem(block_arbitrage=False)
+    assert recovery_shortfall_kwh(base) > 0.0
     a = build_and_solve(base)
     b = build_and_solve(replace(base, recovery_grid_charge_kwh=0.5))
-    assert recovery_shortfall_kwh(base) == 0.0
-    assert np.allclose(a.soc_kwh, b.soc_kwh)
-    assert np.allclose(a.charge_ac_kwh, b.charge_ac_kwh)
+    assert a.status == b.status == "Optimal"
+    # Start at the floor: the recovery value only opens a capped extra path.
+    assert (a.soc_kwh >= a.physical_floor_kwh - 1e-6).all()
+    assert (b.soc_kwh >= b.physical_floor_kwh - 1e-6).all()
 
 
 def test_export_under_the_block_stays_limited_to_pv_surplus() -> None:
@@ -152,6 +155,6 @@ def test_runtime_sets_the_recovery_value_where_floors_are_applied(block) -> None
         _problem(block_arbitrage=block, emergency_floor_frac=None, soc0_kwh=3.0)
     )
     out = rt.EmergencyReserveRuntime._with_floors(inputs, (0.5,) * N)
-    want = 2.0 if block else 0.0
+    want = 2.0
     assert out.problem.recovery_grid_charge_kwh == pytest.approx(want)
     assert out.fallback_problem.recovery_grid_charge_kwh == pytest.approx(want)
