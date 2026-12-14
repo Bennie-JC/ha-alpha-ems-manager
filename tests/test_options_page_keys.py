@@ -152,6 +152,11 @@ async def test_control_targets_save_under_the_old_keys_and_leave_others(
     assert setup_integration.options["airco_device"] == "dev_airco"
     assert setup_integration.options["boiler_device"] == "dev_boiler"
     for key, value in before.items():
+        if key == "value_origin":
+            # Saving records the origin of the two edited keys; others stay.
+            origin = setup_integration.options[key]
+            assert origin == {**value, "airco_device": "user", "boiler_device": "user"}
+            continue
         assert setup_integration.options[key] == value
 
 
