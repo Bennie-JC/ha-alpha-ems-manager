@@ -1175,6 +1175,7 @@ CONF_AIRCO_COOL_ABOVE_C: Final = "airco_cool_above_c"
 AIRCO_CONTROL_EXECUTION_AVAILABLE: Final = False
 CONF_AIRCO_CONTROL_ENABLED: Final = "airco_control_enabled"
 CONF_AIRCO_DEVICE: Final = "airco_device"
+CONF_AIRCO_DEVICES: Final = "airco_devices"
 DEFAULT_AIRCO_CONTROL_ENABLED: Final = False
 
 #: Optional weather entities (``weather`` domain): the primary forecast source

@@ -53,7 +53,9 @@ def _problem(loads=(), load_kwh=0.2, soc0=2.0, **kw) -> Problem:
         export_price=[0.05] * N,
         load_kwh=[load_kwh] * N,
         pv_kwh=[0.0] * N,
-        battery=BatterySpec(),
+        battery=BatterySpec(
+            capacity_kwh=10.0,
+        ),
         inverter=InverterSpec(max_ac_kw=10.0, curtail_supported=False),
         soc0_kwh=soc0,
         loads=loads,

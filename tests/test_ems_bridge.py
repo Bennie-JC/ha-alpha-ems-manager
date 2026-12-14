@@ -496,7 +496,11 @@ def test_capability_wires_into_the_problem():
     assert plain.curtail_write_path and plain.grid_charge_write_path
 
     cap = ActuatorCapability.from_specs(
-        BatterySpec(), InverterSpec(max_ac_kw=5.0, curtail_supported=False), None
+        BatterySpec(
+            capacity_kwh=10.0,
+        ),
+        InverterSpec(max_ac_kw=5.0, curtail_supported=False),
+        None,
     )
     r = b.build_problem_inputs(_snap(actuator_capability=cap))
     p = r.inputs.problem
@@ -569,13 +573,14 @@ def test_manual_min_soc_feeds_the_lp_floor_while_the_reserve_is_off():
     assert p.battery.min_soc_frac == pytest.approx(0.2)
 
 
-def test_emergency_reserve_keeps_the_manual_min_soc_as_the_lp_floor():
+def test_emergency_reserve_uses_the_protection_floor_as_the_lp_floor():
     opts = {"emergency_reserve_enabled": True}
     snap = b.snapshot_from_coordinator(_coordinator_with_options(opts), NOW)
-    # The configured minimum stays the physical protection floor (#1433).
-    assert snap.battery_min_soc_percent == 20.0
+    # Reserve ON: the protection floor only; the manual minimum is ignored and
+    # the automatic level floors sit above it (see ``physical_floor``).
+    assert snap.battery_min_soc_percent == 4.0
     p = b.build_problem_inputs(snap).inputs.problem
-    assert p.battery.min_soc_frac == pytest.approx(0.2)
+    assert p.battery.min_soc_frac == pytest.approx(0.04)
     assert p.emergency_floor_frac is None  # set per cycle by the runtime
 
 
@@ -615,7 +620,13 @@ def test_curtail_write_path_is_true_only_while_the_gate_is_open():
         ActuatorCapability,
     )
 
-    spec = (BatterySpec(), InverterSpec(max_ac_kw=5.0, curtail_supported=False), None)
+    spec = (
+        BatterySpec(
+            capacity_kwh=10.0,
+        ),
+        InverterSpec(max_ac_kw=5.0, curtail_supported=False),
+        None,
+    )
     closed = ActuatorCapability.from_specs(*spec)
     opened = ActuatorCapability.from_specs(*spec, extended_dispatch_open=True)
     shut = b.build_problem_inputs(_snap(actuator_capability=closed)).inputs.problem

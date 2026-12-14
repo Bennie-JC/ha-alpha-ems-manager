@@ -145,6 +145,28 @@ def detect_battery_sign(power: Sequence[Sample], soc: Sequence[Sample]) -> SignR
     return _classify(xs, ys, positive=CHARGE_POSITIVE, negative=DISCHARGE_POSITIVE)
 
 
+def sign_candidates(
+    *,
+    grid: Sequence[Sample] | None,
+    pv: Sequence[Sample] | None,
+    load: Sequence[Sample] | None,
+    battery_power: Sequence[Sample] | None = None,
+    battery_soc: Sequence[Sample] | None = None,
+) -> SignDetection:
+    """Run the grid and battery detectors that have all their inputs.
+
+    Gives the balance check a ``SignDetection`` to compare with; existing
+    thresholds are unchanged.
+    """
+    grid_result = None
+    if grid and pv and load:
+        grid_result = detect_grid_sign(grid, pv, load)
+    battery_result = None
+    if battery_power and battery_soc:
+        battery_result = detect_battery_sign(battery_power, battery_soc)
+    return SignDetection(grid=grid_result, battery=battery_result)
+
+
 def apply_sign_detection(
     profile: InstallationProfile, result: SignDetection
 ) -> InstallationProfile:
