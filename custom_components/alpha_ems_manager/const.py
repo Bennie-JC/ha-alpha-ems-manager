@@ -2464,9 +2464,6 @@ ECONOMIC_UNAVAILABLE_HORIZON_EMPTY: Final = "economic_horizon_empty"
 #: four intervals long, and a wrong reason is worse than an unused one.
 ECONOMIC_UNAVAILABLE_TERMINAL_UNREACHABLE: Final = "economic_terminal_unreachable"
 
-#: The DP economic plan was removed; the section only reports this fixed reason.
-ECONOMIC_UNAVAILABLE_DP_REMOVED: Final = "dp_removed"
-
 ECONOMIC_UNAVAILABLE_REASONS: Final = (
     ECONOMIC_UNAVAILABLE_LIMITS,
     ECONOMIC_UNAVAILABLE_NO_SOC,
@@ -2474,7 +2471,6 @@ ECONOMIC_UNAVAILABLE_REASONS: Final = (
     ECONOMIC_UNAVAILABLE_NO_RESERVE,
     ECONOMIC_UNAVAILABLE_HORIZON_EMPTY,
     ECONOMIC_UNAVAILABLE_TERMINAL_UNREACHABLE,
-    ECONOMIC_UNAVAILABLE_DP_REMOVED,
 )
 
 #: Why the action the optimiser wants cannot be carried out.

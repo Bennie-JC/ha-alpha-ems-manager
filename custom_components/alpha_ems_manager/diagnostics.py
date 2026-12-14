@@ -27,8 +27,6 @@ from .const import (
     BATTERY_KW_PRECISION,
     BATTERY_MAX_SOC_PERCENT,
     CONFIG_ENTRY_VERSION,
-    ECONOMIC_MODEL_VERSION,
-    ECONOMIC_UNAVAILABLE_DP_REMOVED,
     FORECAST_MATCHER_VERSION,
     FORECAST_MAX_SNAPSHOTS_PER_TARGET,
     FORECAST_METRIC_WINDOWS,
@@ -52,9 +50,6 @@ from .const import (
 from .contract_comparison import build_comparison
 from .coordinator import AlphaEmsCoordinator
 from .easee_write import EvWriteState
-from .economic_snapshot import (
-    ECONOMIC_DECIDES_NOTHING,
-)
 from .ems.discovery.export import redacted_profile
 from .ems.emergency_reserve.runtime import (
     emergency_enabled,
@@ -712,20 +707,6 @@ def _weekly_ledger(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
         return ledger.diagnostics()
     except Exception:
         return None
-
-
-def _economic_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any]:
-    """Report that the economic (DP) plan is no longer computed.
-
-    The section stays so the diagnostics layout is unchanged. The LP plan and its
-    ledger are published in their own sections.
-    """
-    return {
-        "available": False,
-        "unavailable_reason": ECONOMIC_UNAVAILABLE_DP_REMOVED,
-        "model_version": ECONOMIC_MODEL_VERSION,
-        "decides_nothing": ECONOMIC_DECIDES_NOTHING,
-    }
 
 
 def _pv_remaining(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -1680,7 +1661,6 @@ async def async_get_config_entry_diagnostics(
         # that are actually known: what the optimizer wants, what implemented
         # actuators could achieve, what the difference costs, and why nothing is
         # sent. Nothing here is executed.
-        "economic_plan": _economic_report(coordinator, tz),
         # Insight: plan summary, net return, forecast quality, missed value.
         # Aggregates and closed-enum strings only.
         "insight": _insight_report(coordinator),

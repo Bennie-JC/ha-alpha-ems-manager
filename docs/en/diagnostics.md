@@ -47,22 +47,6 @@ down by how far ahead they were made and by time of day.
 
 ---
 
-## Why did Alpha EMS buy?
-
-**Look in:** `economic_plan` → `campaigns[]`
-
-Each campaign carries the split by reason:
-
-| Field | Meaning |
-|---|---|
-| `coverage_buy_ac_kwh` | Your house consumes it later anyway; cheaper now |
-| `economic_buy_ac_kwh` | A trade Alpha EMS chose itself |
-
-`coverage_saving_eur` and `coverage_baseline_charge_ac_kwh` show what ordinary economics
-would have bought on its own, so you can check the split rather than take it on trust.
-
-See [the three reasons](how-it-works.md#three-reasons-to-buy).
-
 ## Why did Alpha EMS *not* buy?
 
 **Look in:** `sensor.alpha_ems_economic_action` → `execution_blocked_reason`
