@@ -69,7 +69,7 @@ from custom_components.alpha_ems_manager.const import (
     CONTROL_MIN_POWER_KW,
     CONTROL_MODE_ACTIVE,
     CONTROL_MODE_OFF,
-    CONTROL_MODE_SHADOW,
+    CONTROL_MODE_TRIAL,
     CONTROL_STATE_OFF,
     ECONOMIC_DIRECTION_CHARGE,
     ECONOMIC_EVENT_CANCELLED,
@@ -960,12 +960,12 @@ async def test_a_shadow_charge_writes_nothing(
     hass: HomeAssistant, setup_integration: MockConfigEntry, frank, writes: list
 ) -> None:
     """The claim beta.24 must not weaken: Shadow computes everything and sends none."""
-    from custom_components.alpha_ems_manager.const import CONTROL_MODE_SHADOW
+    from custom_components.alpha_ems_manager.const import CONTROL_MODE_TRIAL
 
     from .forecast_helpers import NORMAL, local, refresh_at
     from .test_stage_b_runtime import prepared
 
-    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_SHADOW)
+    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_TRIAL)
     for quarter in range(8):
         await refresh_at(
             coordinator, local(NORMAL, 10 + quarter // 4, (quarter % 4) * 15)
@@ -2041,7 +2041,7 @@ async def test_live_to_shadow_stops_the_charge(
     from .test_control_modes import set_mode
 
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     # **The stop happens on the mode-change refresh itself, since beta.30.**
     # Selecting Shadow *is* the stop request, as this test's own name says, and
     # ownership is now provable on that refresh -- so the reset completes there
@@ -2050,7 +2050,7 @@ async def test_live_to_shadow_stops_the_charge(
     # survives the mode change even for a single cycle.
     report = coordinator.control_report or {}
 
-    assert report["mode"] == CONTROL_MODE_SHADOW
+    assert report["mode"] == CONTROL_MODE_TRIAL
     assert_full_charge_reset(
         hass, live_surface, report, reason=EXECUTION_STOP_SWITCHED_TO_SHADOW
     )
@@ -2419,7 +2419,7 @@ async def test_a_stale_marker_is_released_in_shadow(
     from .test_control_modes import set_mode
 
     coordinator = setup_integration.runtime_data
-    await set_mode(hass, CONTROL_MODE_SHADOW)
+    await set_mode(hass, CONTROL_MODE_TRIAL)
     hass.states.async_set(BOOLEAN_EXECUTION_OWNER, "on")
     hass.states.async_set(SENSOR_DISPATCH_START, "0")
     await hass.async_block_till_done()
