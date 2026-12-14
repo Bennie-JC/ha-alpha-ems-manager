@@ -760,6 +760,12 @@
     "steering_status_step_battery_not_planned": {
       "message": "Wait for the next planning round, or check the Diagnostics for planner problems."
     },
+    "steering_status_blocker_battery_recovering": {
+      "message": "The optimizer plan is recovering after a fallback, so nothing is sent to the battery yet."
+    },
+    "steering_status_step_battery_recovering": {
+      "message": "Wait for the next planning round; the plan resumes by itself."
+    },
     "steering_status_blocker_battery_execution_unavailable": {
       "message": "This release does not ship battery commands."
     },
@@ -799,6 +805,12 @@
     "steering_status_step_ev_not_planned": {
       "message": "Wait for the next planning round, or check the Diagnostics for planner problems."
     },
+    "steering_status_blocker_ev_recovering": {
+      "message": "The optimizer plan is recovering after a fallback, so nothing is sent to the EV charger yet."
+    },
+    "steering_status_step_ev_recovering": {
+      "message": "Wait for the next planning round; the plan resumes by itself."
+    },
     "steering_status_blocker_ev_execution_unavailable": {
       "message": "This release does not write to the EV charger."
     },
@@ -826,6 +838,12 @@
     "steering_status_step_boiler_not_planned": {
       "message": "Wait for the next planning round, or check the Diagnostics for planner problems."
     },
+    "steering_status_blocker_boiler_recovering": {
+      "message": "The optimizer plan is recovering after a fallback, so nothing is sent to the boiler yet."
+    },
+    "steering_status_step_boiler_recovering": {
+      "message": "Wait for the next planning round; the plan resumes by itself."
+    },
     "steering_status_blocker_boiler_execution_unavailable": {
       "message": "This release does not write to the boiler."
     },
@@ -840,6 +858,12 @@
     },
     "steering_status_step_airco_not_planned": {
       "message": "Wait for the next planning round, or check the Diagnostics for planner problems."
+    },
+    "steering_status_blocker_airco_recovering": {
+      "message": "The optimizer plan is recovering after a fallback, so nothing is sent to the air conditioner yet."
+    },
+    "steering_status_step_airco_recovering": {
+      "message": "Wait for the next planning round; the plan resumes by itself."
     },
     "steering_status_blocker_airco_execution_unavailable": {
       "message": "This release does not write to the air conditioner."
@@ -1125,6 +1149,7 @@
           "steering": "Steering",
           "battery_tariffs_unconfirmed": "Battery: tariffs unconfirmed",
           "battery_not_planned": "Battery: no plan",
+          "battery_recovering": "Battery: plan recovering",
           "battery_execution_unavailable": "Battery: not in this release",
           "battery_mode_not_active": "Battery: Control Mode not Live",
           "battery_execution_not_enabled": "Battery: sending not enabled",
@@ -1132,14 +1157,17 @@
           "battery_owner_not_automatic": "Battery: not under automatic control",
           "battery_action_not_executable": "Battery: nothing to send now",
           "ev_not_planned": "EV: no plan",
+          "ev_recovering": "EV: plan recovering",
           "ev_execution_unavailable": "EV: not in this release",
           "ev_mode_not_active": "EV: Control Mode not Live",
           "ev_control_disabled": "EV: control off",
           "ev_owner_not_automatic": "EV: not under automatic control",
           "boiler_not_planned": "Boiler: no plan",
+          "boiler_recovering": "Boiler: plan recovering",
           "boiler_execution_unavailable": "Boiler: not in this release",
           "boiler_control_disabled": "Boiler: control off",
           "airco_not_planned": "Air conditioner: no plan",
+          "airco_recovering": "Air conditioner: plan recovering",
           "airco_execution_unavailable": "Air conditioner: not in this release",
           "airco_control_disabled": "Air conditioner: control off",
           "outage_shadow_forced": "Outage: forced to shadow",

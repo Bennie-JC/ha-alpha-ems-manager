@@ -21,6 +21,7 @@ from homeassistant.const import EVENT_LOGBOOK_ENTRY
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.alpha_ems_manager import sensor
 from custom_components.alpha_ems_manager.const import (
     ECONOMIC_ACTION_OPTIONS,
     ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE,
@@ -188,6 +189,8 @@ async def test_the_economic_entity_carries_exactly_thirteen_attributes(
         "execution_blocked_reason",
         "plan_source",
         "basis",
+        # Only while the fallback is active (the fixture's selector is).
+        "fallback_reason",
     }
     assert len(ECONOMIC_ATTRIBUTES) == 13
 
@@ -233,9 +236,29 @@ async def test_an_unavailable_plan_still_says_why_nothing_is_sent(
 
     attributes = attributes_of(hass, ECONOMIC_ENTITY)
 
-    assert (
-        attributes["execution_blocked_reason"] == ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE
+    live = setup_integration.runtime_data.ems_live
+    expected = (
+        "lp_not_steering"
+        if live.own_mode_active
+        else ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE
     )
+    assert attributes["execution_blocked_reason"] == expected
+
+
+async def test_a_recovering_fallback_is_named_on_the_plan_sensors(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
+) -> None:
+    coordinator = setup_integration.runtime_data
+    await refresh_at(coordinator, local(NORMAL, 12, 5))
+    live = coordinator.ems_live
+    live.own_mode_active = True
+    live.reason = "lp_recovering"
+
+    attributes = sensor._economic_action_attributes(coordinator)
+
+    assert attributes["execution_blocked_reason"] == "lp_not_steering"
+    assert attributes["fallback_reason"] == "lp_recovering"
+    assert sensor._plan_meta(coordinator)["fallback_reason"] == "lp_recovering"
 
 
 # --- diagnostics ------------------------------------------------------------
