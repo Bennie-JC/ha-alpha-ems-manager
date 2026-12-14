@@ -2690,12 +2690,16 @@ def _emergency_schema(
 #: Source selections of each options page. Every flat key lives on one page only.
 _GRID_SOURCE_KEYS: tuple[str, ...] = (
     CONF_HOUSE_LOAD_ENTITY,
-    CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_GRID_POWER_ENTITY,
     CONF_GRID_POWER_SIGN,
+    CONF_FRANK_ENTRY_ID,
+)
+#: Technical optional meters. They live on the Advanced page only; the stored
+#: option keys are unchanged.
+_ADVANCED_METER_KEYS: tuple[str, ...] = (
+    CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
-    CONF_FRANK_ENTRY_ID,
 )
 _SOLAR_SOURCE_KEYS: tuple[str, ...] = (
     CONF_HAS_PV,
@@ -2762,7 +2766,7 @@ def _stored_categories(entry: Any) -> set[str]:
         return value not in (None, "", [], (), False)
 
     found: set[str] = set()
-    if any(is_set(k) for k in _GRID_SOURCE_KEYS):
+    if any(is_set(k) for k in (*_GRID_SOURCE_KEYS, *_ADVANCED_METER_KEYS)):
         found.add("grid")
     if any(is_set(k) for k in _SOLAR_SOURCE_KEYS):
         found.add("solar")
@@ -2874,12 +2878,31 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 ).schema,
             }
         )
+        hints = await self._grid_energy_suggestions()
+        meters = vol.Schema(
+            {
+                vol.Optional(
+                    key,
+                    description={"suggested_value": current(key) or hints.get(key)},
+                ): _ENERGY_SELECTOR
+                for key in _ADVANCED_METER_KEYS
+            }
+        )
+        schema = vol.Schema({**schema.schema, **meters.schema})
         errors: dict[str, str] = {}
         if user_input is not None:
             if CONF_OWN_PRICE_SOURCE_ORDER in user_input:
                 errors = _validate_price_source_order(user_input)
+            daily = user_input.get(CONF_DAILY_HOUSE_LOAD_ENTITY)
+            if daily and not errors:
+                error = validate_energy_entity(self.hass, daily)
+                if error:
+                    errors[CONF_DAILY_HOUSE_LOAD_ENTITY] = error
             if not errors:
                 merged = {**entry.options, **user_input}
+                for key in _ADVANCED_METER_KEYS:
+                    if key not in user_input:
+                        merged[key] = None
                 for key in _LEARNED_OVERRIDE_KEYS:
                     if key not in user_input:
                         merged[key] = None

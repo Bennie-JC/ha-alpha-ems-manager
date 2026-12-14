@@ -77,6 +77,7 @@ start.
 ### Daily house load (validation, optional)
 
 `daily_house_load_entity`
+**Where?** On the Advanced page of the options, not on the grid page.
 **What is this?** A daily total of house consumption in kWh.
 
 **What do I choose?** If you have such a sensor, pick it; otherwise leave it empty.
@@ -276,6 +277,7 @@ discharge unintentionally reaching the grid, and to measure what was really sold
 ### Cumulative grid export counter (optional)
 
 `grid_export_energy_entity`
+**Where?** On the Advanced page of the options, not on the grid page.
 **What is this?** A rising total of everything you have fed back, in kWh.
 
 **Unit:** Wh, kWh or MWh. **Required:** no.

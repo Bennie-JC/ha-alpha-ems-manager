@@ -1,10 +1,13 @@
 """The restart-cycle result model and JSON schema (no Home Assistant started)."""
 
+import argparse
 import json
+import re
+from pathlib import Path
 
 import pytest
 
-from scripts.restart_cycle import run, scenarios
+from scripts.restart_cycle import dashboard_check, run, scenarios
 from scripts.restart_cycle.result import RestartResult
 
 
@@ -110,3 +113,80 @@ def test_prepare_seeds_with_the_seed_scenario(tmp_path, monkeypatch):
     harness.prepare(args.workdir, "1", "python3", scenarios.SEED_SCENARIO)
     assert seen["s"] == "charge_write"
     assert seen["r"] == "off"
+
+
+# Class names appear in the counts by design; they are not state leaks.
+CLASS_WORDS = {"unknown", "unavailable"}
+
+
+def _states(name: str) -> list[dict]:
+    path = Path(__file__).parent / "fixtures" / "dashboard_verify" / f"{name}.json"
+    return json.loads(path.read_text())
+
+
+def test_dashboard_check_passes_on_a_complete_export():
+    result = _result()
+    dashboard_check.check_dashboard(result, _states("all_ok"))
+    assert result.checks[0].name == "dashboard_entities"
+    assert result.ok
+
+
+@pytest.mark.parametrize(
+    "fixture",
+    ["missing_one", "unavailable", "unknown_no_reason", "unknown_bad_reason"],
+)
+def test_dashboard_check_fails_on_a_bad_entity(fixture):
+    result = _result()
+    dashboard_check.check_dashboard(result, _states(fixture))
+    assert not result.checks[0].ok
+    assert not result.ok
+
+
+def test_dashboard_check_honours_a_listed_reason():
+    result = _result()
+    dashboard_check.check_dashboard(result, _states("unknown_supplier_unconfirmed"))
+    assert result.ok
+
+
+def test_dashboard_check_prefix_option():
+    result = _result()
+    dashboard_check.check_dashboard(result, _states("all_ok"), prefix="other_")
+    assert not result.ok
+
+
+@pytest.mark.parametrize("fixture", ["broken_install", "unknown_bad_reason"])
+def test_dashboard_result_holds_only_counts(fixture):
+    result = _result()
+    states = _states(fixture)
+    dashboard_check.check_dashboard(result, states)
+    text = json.dumps(result.as_dict())
+    assert "sensor." not in text
+    assert "binary_sensor." not in text
+    assert "alpha_ems_" not in text
+    assert re.search(r"missing=\d+", text)
+    for item in states:
+        for value in {item["state"], *map(str, item.get("attributes", {}).values())}:
+            if len(value) > 3 and value not in CLASS_WORDS:
+                assert value not in text
+
+
+def test_restart_runs_the_dashboard_check_after_a_loaded_start(monkeypatch):
+    seen = []
+    monkeypatch.setattr(scenarios, "post_restart_checks", lambda *a: None)
+    monkeypatch.setattr(dashboard_check, "fetch_states", lambda *a: ["export"])
+    monkeypatch.setattr(dashboard_check, "check_dashboard", lambda r, s: seen.append(s))
+
+    class Session:
+        base_url, access = "http://x", "t"
+
+        def stop(self):
+            return True
+
+        def start(self):
+            pass
+
+        def wait_settled(self, timeout):
+            return "loaded"
+
+    scenarios._restart(_result(), Session(), 1, "", "install", argparse.Namespace())
+    assert seen == [["export"]]

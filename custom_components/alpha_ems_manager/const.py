@@ -1136,6 +1136,15 @@ CONTROL_MODE_OPTIONS: Final = (
     CONTROL_MODE_ACTIVE,
 )
 
+#: Per-device consent to send commands (all default false). Until the options
+#: page writes them, ``migration.map_permit_options`` fills them once from the
+#: older per-device flags; ``permit_pv_curtail`` always starts false.
+CONF_PERMIT_BATTERY: Final = "permit_battery"
+CONF_PERMIT_EV: Final = "permit_ev"
+CONF_PERMIT_BOILER: Final = "permit_boiler"
+CONF_PERMIT_AIRCO: Final = "permit_airco"
+CONF_PERMIT_PV_CURTAIL: Final = "permit_pv_curtail"
+
 #: Who steers the battery (the planner), a different axis from the control mode
 #: above, which is only the permission to send. An entry without the key means
 #: the default steering.

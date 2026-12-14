@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from scripts.dashboard_e2e import boot, drive, lovelace, seed, token
-from scripts.restart_cycle import checks, harness, versions
+from scripts.restart_cycle import checks, dashboard_check, harness, versions
 from scripts.restart_cycle.result import RestartResult
 
 #: Seed variant of ``scripts.dashboard_e2e.seed``: confirmed tariffs and control on
@@ -166,6 +166,10 @@ def _restart(
     state = session.wait_settled(timeout)
     result.add("restart_settled", state == "loaded", f"entry state: {state}")
     check_after_restart(result, session, name, args, state)
+    if state == "loaded":
+        dashboard_check.check_dashboard(
+            result, dashboard_check.fetch_states(session.base_url, session.access)
+        )
     return True
 
 
