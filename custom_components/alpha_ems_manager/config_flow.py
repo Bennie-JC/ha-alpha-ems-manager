@@ -81,6 +81,7 @@ from .const import (
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_DEVICE_POWER_ENTITIES,
     CONF_DEVICE_ROLES,
+    CONF_DEVICE_ROLES_CONFIRMED,
     CONF_DRY_RUN,
     CONF_EMERGENCY_BACKUP_MAX_KW,
     CONF_EMERGENCY_CALENDAR_ENTITY,
@@ -322,6 +323,7 @@ from .ems.tariffs.registry import Profile, Registry, profile_at
 from .ems.tariffs.rule_status import OVERRIDE, tariff_rule_statuses
 from .ems.tariffs.rules import CONFIRMED
 from .ems.tariffs.terms import ProfileConfirmation, UserTerms, unconfirmed_kinds
+from .ems_runtime.device_functions import with_confirmed
 from .ems_runtime.outage_failsafe import async_clear_failsafe
 from .ems_runtime.outage_shadow import shadow_export_present
 from .ems_runtime.registry_notice import async_load_registry, effective_rules
@@ -3446,9 +3448,16 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             roles = dict(stored)
             stored_power = entry.options.get(CONF_DEVICE_POWER_ENTITIES)
             device_power = dict(stored_power) if isinstance(stored_power, dict) else {}
+            changed: list[str] = []
             for index, device in enumerate(devices):
                 role = user_input.get(f"device_{index}")
                 if role in DEVICE_ROLES:
+                    # The form showed the stored role (``base`` by default).
+                    shown = stored.get(device.stat_consumption, "base")
+                    if shown not in DEVICE_ROLES:
+                        shown = "ignore"
+                    if role != shown:
+                        changed.append(device.stat_consumption)
                     roles[device.stat_consumption] = role
                 if device.stat_rate and self._is_usable_power(device.stat_rate):
                     device_power[device.stat_consumption] = device.stat_rate
@@ -3459,6 +3468,11 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 CONF_DEVICE_POWER_ENTITIES: device_power,
                 CONF_ENERGY_PREFILL_SOURCES: prefill,
             }
+            if changed:
+                # Seeded from the upgrade rule when the marker key is absent.
+                data[CONF_DEVICE_ROLES_CONFIRMED] = with_confirmed(
+                    entry.options, changed
+                )
             if prefill:
                 battery = proposal.battery_discharge or proposal.battery_charge
                 found = {

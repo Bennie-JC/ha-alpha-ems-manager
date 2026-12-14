@@ -67,6 +67,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "daily_house_load_entity",
         "device_power_entities",
         "device_roles",
+        "device_roles_confirmed",
         "dry_run",
         "emergency_backup_max_kw",
         "emergency_calendar_entity",

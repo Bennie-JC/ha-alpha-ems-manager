@@ -1391,6 +1391,24 @@
         }
       }
     },
+    "device_function_unconfirmed": {
+      "title": "Device {name} needs a role",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Choose the role of this device",
+            "description": "Alpha EMS could not tell for sure what the device {name} (area: {area}) is. It looks like: {function}. Pick the role it should have. Your choice is kept and this notice does not return.",
+            "data": {
+              "role": "Role"
+            }
+          }
+        },
+        "abort": {
+          "entry_not_found": "The integration entry of this notice no longer exists.",
+          "invalid_role": "That role is not available. Nothing was changed."
+        }
+      }
+    },
     "supplier_profile_unconfirmed": {
       "title": "Supplier profile needs confirmation",
       "fix_flow": {
