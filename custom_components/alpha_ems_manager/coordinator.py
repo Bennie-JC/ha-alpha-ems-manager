@@ -139,7 +139,6 @@ from .const import (
     CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     CONF_BATTERY_SOC_ENTITY,
     CONF_BATTERY_SUBSIDY_EUR,
-    CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BOILER_KWH_DAY_OVERRIDE,
     CONF_CONTRACT_ID,
     CONF_CONTROL_EXECUTION_ENABLED,
@@ -157,7 +156,6 @@ from .const import (
     CONF_FEED_IN_FEE_EUR_KWH,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
-    CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
     CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_POWER_ALT_ENTITY,
@@ -167,7 +165,6 @@ from .const import (
     CONF_HAS_PV,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_MAX_EXPORT_KW,
-    CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_OWN_PRICE_SOURCE_ORDER,
@@ -215,14 +212,11 @@ from .const import (
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
-    DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     DEFAULT_DRY_RUN,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
-    DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_POWER_SIGN,
-    DEFAULT_MINIMUM_TRADE_GAIN_EUR,
     DEFAULT_OWN_PRICE_SOURCE_ENABLED,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PRICE_RETENTION_DAYS,
@@ -480,6 +474,12 @@ from .ems.forecast.load import (
 from .ems.forecast.price_plausibility import price_plausibility
 from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
+from .ems.optimizer.params import (
+    PARAM_GRID_CHARGE_MARGIN,
+    PARAM_MIN_TRADE_GAIN,
+    PARAM_WEAR,
+    resolve_parameters,
+)
 from .ems.outage.publisher import OutagePublisher, outage_detection_configured
 from .ems.outage.state import OutageState
 from .ems.prices.blocks import price_day_to_blocks
@@ -1133,6 +1133,8 @@ class SourceConfig:
         if export_limit is not None and export_limit < 0:
             export_limit = None
 
+        resolved = resolve_parameters({**entry.data, **entry.options})
+
         return cls(
             house_load_entity=value(CONF_HOUSE_LOAD_ENTITY, ""),
             battery_soc_entity=value(CONF_BATTERY_SOC_ENTITY),
@@ -1197,22 +1199,11 @@ class SourceConfig:
                     DEFAULT_CONTROL_EXECUTION_ENABLED,
                 )
             ),
-            minimum_trade_gain_eur=_number(
-                value(CONF_MINIMUM_TRADE_GAIN_EUR),
-                DEFAULT_MINIMUM_TRADE_GAIN_EUR,
-            ),
-            grid_charge_margin_eur_per_kwh=_number(
-                value(CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH),
-                DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
-            ),
-            # **Read here or it silently does nothing.** The beta.21 lesson: the
-            # margin above was accepted by ``solve`` and present in the config for
-            # a whole release while this reader was the missing link, and stock
-            # installs never noticed because the default is zero.
-            battery_throughput_cost_eur_per_kwh=_number(
-                value(CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH),
-                DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
-            ),
+            # One resolver feeds the planner and the diagnostics block, so the
+            # value used and the provenance reported cannot drift apart.
+            minimum_trade_gain_eur=resolved[PARAM_MIN_TRADE_GAIN].value,
+            grid_charge_margin_eur_per_kwh=resolved[PARAM_GRID_CHARGE_MARGIN].value,
+            battery_throughput_cost_eur_per_kwh=resolved[PARAM_WEAR].value,
             allow_grid_charging=bool(
                 value(CONF_ALLOW_GRID_CHARGING, DEFAULT_ALLOW_GRID_CHARGING)
             ),

@@ -20,82 +20,94 @@ MODEL = PKG / "ems" / "reserve_model"
 STATES = list(EmergencyState)
 
 
+LEVELS = [30.0, 40.0, 60.0, 80.0, 100.0]
+ON_STATES = [EmergencyState.ON_NOT_RAISED, EmergencyState.ON_RAISED]
+
+
 @pytest.mark.parametrize("state", STATES)
-@pytest.mark.parametrize("outage", [False, True])
-@pytest.mark.parametrize("physical", [0.0, 4.0, 10.0, 10.2, 55.5, 100.0])
-@pytest.mark.parametrize("target", [None, 0.0, 5.0, 30.0, 99.0])
-def test_physical_le_economic_le_active(state, outage, physical, target):
+@pytest.mark.parametrize("manual", [0.0, 2.0, 4.0, 10.2, 55.5, 100.0, 150.0])
+def test_off_floor_is_manual_min_never_below_protection(state, manual):
     s = build_reserve_snapshot(
-        physical_floor_percent=physical,
+        manual_min_percent=manual,
         emergency_state=state,
-        economic_target_percent=target,
-        outage_confirmed=outage,
+        level_target_percent=30.0,
     )
-    assert s.physical.floor_percent <= s.economic.floor_percent
-    assert s.economic.floor_percent <= s.active_floor_percent
+    if state is EmergencyState.OFF:
+        assert s.active_floor_percent == max(4.0, min(100.0, manual))
+        assert s.economic.reason == "manual_min"
+    else:
+        assert s.active_floor_percent == 30.0
+    assert s.active_floor_percent >= 4.0
     assert s.rounded_write_floor_percent == rounded_cutoff_percent(
-        physical if outage else s.active_floor_percent
+        s.active_floor_percent
     )
 
 
-def test_off_and_not_raised_ignore_the_target():
-    for state in (EmergencyState.OFF, EmergencyState.ON_NOT_RAISED):
-        s = build_reserve_snapshot(
-            physical_floor_percent=10.0,
-            emergency_state=state,
-            economic_target_percent=40.0,
-        )
-        assert s.active_floor_percent == 10.0
-
-
-def test_raised_higher_floor_wins_both_ways():
-    hi = build_reserve_snapshot(
-        physical_floor_percent=10.0,
-        emergency_state=EmergencyState.ON_RAISED,
-        economic_target_percent=40.0,
-    )
-    lo = build_reserve_snapshot(
-        physical_floor_percent=50.0,
-        emergency_state=EmergencyState.ON_RAISED,
-        economic_target_percent=40.0,
-    )
-    assert hi.active_floor_percent == 40.0
-    assert hi.economic.source == "emergency_reserve"
-    assert lo.active_floor_percent == 50.0
-
-
-def test_outage_writes_the_physical_floor_only():
+@pytest.mark.parametrize("state", ON_STATES)
+@pytest.mark.parametrize("level", LEVELS)
+@pytest.mark.parametrize("manual", [None, 4.0, 50.0, 95.0])
+def test_on_floor_is_the_level_target_and_ignores_manual_min(state, level, manual):
     s = build_reserve_snapshot(
-        physical_floor_percent=10.0,
-        emergency_state=EmergencyState.ON_RAISED,
-        economic_target_percent=40.0,
-        outage_confirmed=True,
+        manual_min_percent=manual,
+        emergency_state=state,
+        level_target_percent=level,
     )
-    assert s.rounded_write_floor_percent == 11
-    assert s.outage.active and s.outage.floor_percent == 10.0
+    assert s.active_floor_percent == level
+    assert s.economic.reason == "emergency_level"
+
+
+@pytest.mark.parametrize("state", ON_STATES)
+def test_level_target_is_capped_at_100(state):
+    s = build_reserve_snapshot(
+        manual_min_percent=10.0, emergency_state=state, level_target_percent=140.0
+    )
+    assert s.active_floor_percent == 100.0
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("manual", [10.0, 90.0])
+def test_outage_gives_the_protection_floor_and_grid_back_restores(state, manual):
+    kw = {
+        "manual_min_percent": manual,
+        "emergency_state": state,
+        "level_target_percent": 60.0,
+    }
+    out = build_reserve_snapshot(outage_confirmed=True, **kw)
+    back = build_reserve_snapshot(outage_confirmed=False, **kw)
+    assert out.active_floor_percent == 4.0
+    assert out.rounded_write_floor_percent == 5
+    assert out.outage.active and out.outage.floor_percent == 4.0
+    assert out.outage.reason == "outage_release"
+    expected = manual if state is EmergencyState.OFF else 60.0
+    assert back.active_floor_percent == expected
+    assert not back.outage.active
 
 
 @pytest.mark.parametrize("bad", [None, math.nan, math.inf])
-def test_unknown_physical_gives_none_with_reason(bad):
-    s = build_reserve_snapshot(physical_floor_percent=bad)
-    assert s.physical.floor_percent is None
+@pytest.mark.parametrize("state", STATES)
+def test_unknown_input_gives_none_with_reason_not_zero(bad, state):
+    s = build_reserve_snapshot(
+        manual_min_percent=bad, emergency_state=state, level_target_percent=bad
+    )
     assert s.economic.floor_percent is None
     assert s.active_floor_percent is None
     assert s.rounded_write_floor_percent is None
     assert s.usable_ac_kwh is None
-    assert s.reason and s.physical.reason
+    assert s.reason and s.economic.reason
 
 
-def test_raised_without_target_falls_back_with_reason():
+def test_unknown_input_still_releases_to_protection_in_an_outage():
     s = build_reserve_snapshot(
-        physical_floor_percent=10.0, emergency_state=EmergencyState.ON_RAISED
+        manual_min_percent=None,
+        emergency_state=EmergencyState.ON_RAISED,
+        outage_confirmed=True,
     )
-    assert s.active_floor_percent == 10.0
-    assert s.economic.reason == "economic target unknown"
+    assert s.active_floor_percent == 4.0
+    assert s.reason == "emergency level target unknown"
 
 
 def test_usable_energy_unknown_is_none_not_zero():
-    s = build_reserve_snapshot(physical_floor_percent=10.0, soc_percent=50.0)
+    s = build_reserve_snapshot(manual_min_percent=10.0, soc_percent=50.0)
     assert s.usable_ac_kwh is None
     assert s.reason
 
@@ -104,7 +116,7 @@ def test_usable_energy_value_and_floor_at_zero():
     kw = {
         "capacity_kwh": 10.0,
         "discharge_efficiency": 0.9,
-        "physical_floor_percent": 9.0,
+        "manual_min_percent": 9.0,
     }
     s = build_reserve_snapshot(soc_percent=60.0, **kw)
     assert s.usable_ac_kwh == pytest.approx(50 / 100 * 10 * 0.9)
@@ -116,7 +128,7 @@ def test_usable_energy_monotonic_and_bounded_by_capacity():
     prev = -1.0
     for soc in range(0, 101, 5):
         s = build_reserve_snapshot(
-            physical_floor_percent=10.0,
+            manual_min_percent=10.0,
             soc_percent=float(soc),
             capacity_kwh=10.0,
             discharge_efficiency=1.0,
@@ -129,7 +141,7 @@ def test_floor_is_monotonic_in_physical_floor():
     prev = -1
     for f in range(0, 101):
         w = build_reserve_snapshot(
-            physical_floor_percent=float(f)
+            manual_min_percent=float(f)
         ).rounded_write_floor_percent
         assert prev <= w <= 100
         prev = w

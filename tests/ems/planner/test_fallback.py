@@ -211,3 +211,97 @@ def test_none_straight_after_a_failure_keeps_the_streak_at_zero():
     assert chain.ok_streak == 0
     sources = [chain.update(Steering.EMS_LP, _lp("ok")).source for _ in range(3)]
     assert sources == [OWN, OWN, "lp"]
+
+
+# --- recovery deadline (fake clock) ---
+
+from datetime import datetime, timedelta  # noqa: E402
+
+from custom_components.alpha_ems_manager.ems.planner import fallback as fb  # noqa: E402
+
+T0 = datetime(2026, 1, 1, 12, 0)
+CYC = 5
+
+
+def _limit():
+    return fb.RECOVERY_MAX_CYCLES * timedelta(minutes=CYC)
+
+
+def _cold():
+    return FallbackChain(resumed=False, cycle_minutes=CYC)
+
+
+def test_max_cycles_exceeds_recovery_cycles():
+    assert fb.RECOVERY_MAX_CYCLES > fb.RECOVERY_CYCLES
+
+
+def test_cold_start_three_ok_inside_limit_is_lp_ok():
+    c = _cold()
+    for i in range(2):
+        assert (
+            c.update("ems_lp", _lp("ok"), T0 + i * timedelta(minutes=CYC)).reason
+            == R.LP_RECOVERING
+        )
+    ch = c.update("ems_lp", _lp("ok"), T0 + timedelta(minutes=2 * CYC))
+    assert ch == Choice("lp", R.LP_OK)
+    assert c.cause is None and c.recovery_started_at is None
+
+
+def test_deadline_reached_gives_timeout_and_not_before():
+    c = _cold()
+    c.update("ems_lp", _lp("ok"), T0)
+    before = c.update("ems_lp", _lp("ok"), T0 + _limit() - timedelta(seconds=1))
+    assert before.reason == R.LP_RECOVERING
+    at = c.update("ems_lp", _lp("idle"), T0 + _limit())
+    assert at == Choice(OWN, R.RECOVERY_TIMEOUT)
+
+
+def test_failure_keeps_own_reason_after_deadline():
+    c = _cold()
+    c.update("ems_lp", _lp("timeout"), T0)
+    assert c.update("ems_lp", _lp("timeout"), T0 + _limit()).reason == R.LP_TIMEOUT
+
+
+def test_ok_then_failure_then_reset():
+    c = _cold()
+    for i in range(3):
+        c.update("ems_lp", _lp("ok"), T0 + i * timedelta(minutes=CYC))
+    assert c.recovery_started_at is None
+    later = T0 + timedelta(hours=5)
+    c.update("ems_lp", _lp("error"), later)
+    assert c.recovery_started_at == later
+
+
+def test_recreated_chain_keeps_restored_deadline():
+    c = FallbackChain(resumed=False, cycle_minutes=CYC, recovery_started_at=T0)
+    assert c.update("ems_lp", _lp("ok"), T0 + _limit()).reason == R.RECOVERY_TIMEOUT
+    assert c.recovery_started_at == T0
+
+
+def test_cause_fields():
+    c = FallbackChain(resumed=False, cycle_minutes=CYC, reloads=2)
+    c.update("ems_lp", _lp("infeasible"), T0)
+    c.update("ems_lp", _lp("ok"), T0 + timedelta(minutes=CYC))
+    cause = c.cause
+    assert (cause.ok_solves, cause.reloads, cause.last_failure) == (1, 2, "infeasible")
+
+
+def test_update_without_now_or_cycle_minutes_never_times_out():
+    c = FallbackChain(resumed=False, cycle_minutes=CYC, recovery_started_at=T0)
+    assert c.update("ems_lp", _lp("ok")).reason == R.LP_RECOVERING
+    d = FallbackChain(resumed=False, recovery_started_at=T0)
+    far = T0 + timedelta(days=9)
+    assert d.update("ems_lp", _lp("ok"), far).reason == R.LP_RECOVERING
+
+
+def test_neutral_none_round_before_first_solve_starts_no_recovery():
+    c = FallbackChain(resumed=True, cycle_minutes=CYC)
+    assert c.update("ems_lp", None, T0).reason == R.LP_MISSING
+    assert c.recovery_started_at is None
+    assert c.ok_streak == fb.RECOVERY_CYCLES
+
+
+def test_choose_deadline_flag_only_replaces_recovering():
+    assert choose("ems_lp", _lp("ok"), 1, True).reason == R.RECOVERY_TIMEOUT
+    assert choose("ems_lp", _lp("ok"), 3, True).reason == R.LP_OK
+    assert choose("ems_lp", _lp("error"), 0, True).reason == R.LP_ERROR
