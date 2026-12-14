@@ -878,8 +878,6 @@ async def test_sole_entry_is_suggested_only_for_a_never_stored_key(
 
 _EMERGENCY_FORM: dict[str, Any] = {
     "emergency_reserve_enabled": True,
-    "emergency_has_backup": True,
-    "emergency_backup_max_kw": 5.0,
     "emergency_critical_load_kw": 1.5,
     "emergency_latitude": 52.0,
     "emergency_longitude": 5.0,
@@ -914,7 +912,6 @@ async def test_emergency_step_defaults_are_off_and_home_location(
         if k.default is not vol.UNDEFINED
     }
     assert defaults["emergency_reserve_enabled"] is False
-    assert defaults["emergency_has_backup"] is False
     assert defaults["emergency_latitude"] == hass.config.latitude
     assert defaults["emergency_longitude"] == hass.config.longitude
     assert defaults["emergency_dso"] == "none"
@@ -940,6 +937,35 @@ async def test_emergency_step_saves_all_fields(
             assert saved[key] == pytest.approx(value / 100)
         else:
             assert saved[key] == value
+
+
+async def test_emergency_step_drops_removed_backup_keys(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Stored backup/UPS keys are ignored on load and gone after a save."""
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "emergency_has_backup": True,
+            "emergency_backup_max_kw": 5.0,
+            "outage_detect_ups_bypass": "sensor.synthetic_ups",
+        },
+    )
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    schema_keys = {str(k) for k in result["data_schema"].schema}
+    assert "emergency_has_backup" not in schema_keys
+    assert "emergency_backup_max_kw" not in schema_keys
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], dict(_EMERGENCY_FORM)
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    for key in (
+        "emergency_has_backup",
+        "emergency_backup_max_kw",
+        "outage_detect_ups_bypass",
+    ):
+        assert key not in result["data"]
 
 
 async def test_emergency_step_clears_optional_fields(

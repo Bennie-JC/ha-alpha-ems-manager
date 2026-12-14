@@ -44,11 +44,10 @@ EXPECTED_OPTIONS_MENU = (
     "solar",
     "battery",
     "ev",
-    "ev_vehicle",
+    "boiler",
+    "airco",
     "outage_priorities",
     "emergency",
-    "heating",
-    "airco",
     "supplier",
     "supplier_advanced",
     "economics",
@@ -77,7 +76,16 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     ],
     "energy": ["energy_prefill_sources"],
     # Write targets, auto-filled from discovery; the keys are the old ones.
-    "control_targets": ["ev_charger_device", "boiler_device", "airco_device"],
+    "control_targets": [
+        "ev_charger_entity",
+        "ev_charger_device",
+        "ev_charge_switch_entity",
+        "ev_current_number_entity",
+        "ev_power_number_entity",
+        "ev_mode_select_entity",
+        "boiler_device",
+        "airco_device",
+    ],
     # Overrides of learned values; the learned figure itself is a placeholder.
     "advanced": [
         "battery_efficiency_override",
@@ -103,8 +111,6 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     "emergency": [
         "emergency_reserve_enabled",
         "emergency_reserve_override_percent",
-        "emergency_has_backup",
-        "emergency_backup_max_kw",
         "emergency_critical_load_kw",
         "emergency_latitude",
         "emergency_longitude",
@@ -194,22 +200,19 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     # value forgone and the per-run diagnostics without a command being sent.
     # EV planning and charger. Departure and energy moved to `preferences`,
     # the boiler fields to `heating`.
+    # One EV page: planning, charger limits, sensors and the vehicle. The
+    # write targets are on `control_targets`.
     "ev": [
         "ev_power_entity",
         "ev_planning_enabled",
-        "ev_charger_entity",
+        "ev_departure_time",
+        "ev_required_energy_kwh",
         "ev_power_min_w",
         "ev_power_max_w",
         "ev_max_current_a",
         "ev_soc_entity",
         "ev_state_entity",
         "ev_energy_added_entity",
-        "ev_charge_switch_entity",
-        "ev_current_number_entity",
-        "ev_power_number_entity",
-        "ev_mode_select_entity",
-    ],
-    "ev_vehicle": [
         "ev_battery_kwh",
         "ev_min_soc",
         "ev_target_soc",
@@ -238,8 +241,16 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "other_one_time_credit_eur",
         "battery_investment_date",
     ],
-    # Heating, cooling and hot water: airco, boiler and weather.
-    "heating": [
+    # Boiler and airco: one page each, planning inputs only.
+    "boiler": [
+        "boiler_planning_enabled",
+        "boiler_power_max_kw",
+        "boiler_volume_l",
+        "boiler_temperature_entity",
+        "boiler_t_min_c",
+        "boiler_t_max_c",
+    ],
+    "airco": [
         "airco_planning_enabled",
         "airco_outdoor_temperature_entity",
         "airco_indoor_temperature_entity",
@@ -247,21 +258,11 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "airco_heat_below_c",
         "airco_cool_above_c",
         "weather_load_enabled",
-        "boiler_planning_enabled",
-        "boiler_power_max_kw",
-        "boiler_volume_l",
-        "boiler_temperature_entity",
         "weather_entity",
         "weather_fallback_entity",
     ],
-    # Same keys as the wizard preferences step (shared schema helper).
-    "preferences": [
-        "savings_vs_comfort",
-        "boiler_t_min_c",
-        "boiler_t_max_c",
-        "ev_departure_time",
-        "ev_required_energy_kwh",
-    ],
+    # Only the shared schema helper's savings choice; devices have their pages.
+    "preferences": ["savings_vs_comfort"],
     # Supplier, tariff and price-source fields.
     "supplier": [
         "supplier_id",
