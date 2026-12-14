@@ -322,6 +322,41 @@ def test_disabled_entities_are_ignored():
     assert _run(b)["batteries"][0].max_charge_kw is None
 
 
+def _batteries(name: str):
+    return run_classifiers(ALL_SCENARIOS[name]().snapshot).batteries
+
+
+def test_hybrid_without_device_gives_one_battery_and_no_soh_battery():
+    (battery,) = _batteries("hybrid_no_device")
+    assert battery.soc_entity.value == "sensor.hyb_battery_soc"
+    assert battery.soc_entity.confidence is Confidence.LIKELY
+    assert not battery.soc_entity.needs_confirmation
+    assert battery.power_entity.value == "sensor.hyb_battery_power"
+
+
+def test_only_device_batteries_give_no_battery():
+    assert _batteries("device_batteries_only") == ()
+
+
+def test_vehicle_without_ev_token_is_excluded():
+    (battery,) = _batteries("vehicle_integration")
+    assert battery.ref == "dev_battery"
+
+
+def test_soc_without_storage_evidence_needs_confirmation():
+    b = Builder()
+    dev = b.device("lone", "Test lone")
+    b.entity(
+        "sensor.test_lone_soc",
+        device_id=dev,
+        category=None,
+        device_class="battery",
+        unit="%",
+    )
+    (battery,) = run_classifiers(b.build("lone").snapshot).batteries
+    assert battery.soc_entity.needs_confirmation
+
+
 def test_two_batteries_are_listed_separately():
     b, inv, _ = _setup()
     add_battery(b, inv, key="battery_two")

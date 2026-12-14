@@ -55,3 +55,74 @@ async def test_minor_99_is_untouched(hass: HomeAssistant) -> None:
     assert await async_migrate_entry(hass, entry) is True
     assert entry.minor_version == 99
     assert dict(entry.options) == OPTIONS
+
+
+async def test_retired_sensor_removed_for_this_entry_only(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    from homeassistant.helpers import entity_registry as er
+
+    import custom_components.alpha_ems_manager as mod
+
+    monkeypatch.setattr(mod, "_RETIRED_SENSOR_KEYS_2_9", ("gone_key",))
+    entry = _entry(hass)
+    other = _entry(hass)
+    registry = er.async_get(hass)
+    mine = registry.async_get_or_create(
+        "sensor", DOMAIN, f"{entry.entry_id}_gone_key", config_entry=entry
+    )
+    kept_key = registry.async_get_or_create(
+        "sensor", DOMAIN, f"{entry.entry_id}_stays", config_entry=entry
+    )
+    theirs = registry.async_get_or_create(
+        "sensor", DOMAIN, f"{other.entry_id}_gone_key", config_entry=other
+    )
+    assert await async_migrate_entry(hass, entry) is True
+    assert registry.async_get(mine.entity_id) is None
+    assert registry.async_get(kept_key.entity_id) is not None
+    assert registry.async_get(theirs.entity_id) is not None
+
+
+async def test_retired_option_dropped_and_recorded_once(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    import custom_components.alpha_ems_manager as mod
+
+    monkeypatch.setattr(mod, "_RETIRED_OPTION_KEYS_2_9", ("old_opt",))
+    entry = _entry(hass, options={**OPTIONS, "old_opt": 42})
+    assert await async_migrate_entry(hass, entry) is True
+    options = dict(entry.options)
+    assert "old_opt" not in options
+    assert options["value_origin"] == {}
+    marker = options["migration_backup"]
+    assert marker["source_minor_version"] == 8
+    assert marker["dropped"] == [{"key": "old_opt", "value": 42, "target": None}]
+    first = dict(options)
+    mod._migrate_2_8_to_2_9(hass, entry)
+    assert dict(entry.options) == first
+
+
+async def test_retired_option_appends_to_existing_marker_without_duplicate(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    import custom_components.alpha_ems_manager as mod
+
+    monkeypatch.setattr(mod, "_RETIRED_OPTION_KEYS_2_9", ("old_opt",))
+    marker = {
+        "source_minor_version": 5,
+        "timestamp": "t0",
+        "dropped": [{"key": "old_opt", "value": 1, "target": None}],
+    }
+    entry = _entry(
+        hass,
+        options={
+            "old_opt": 2,
+            "value_origin": {"k": "user"},
+            "migration_backup": marker,
+        },
+    )
+    mod._migrate_2_8_to_2_9(hass, entry)
+    assert dict(entry.options) == {
+        "value_origin": {"k": "user"},
+        "migration_backup": marker,
+    }

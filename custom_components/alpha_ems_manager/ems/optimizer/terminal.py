@@ -6,6 +6,13 @@ value of the DC energy ``x`` above the minimum SoC at the horizon end.
 This is the only authoritative terminal value (D-0229, D-0230/D-0231). The
 older DP ``TerminalValue`` in ``economic.py`` is legacy and goes away with
 the DP optimizer.
+
+Valuing the end SoC outside the LP (replay harness, ``tests/replay``): the
+energy left in the battery at the horizon end is worth
+``TerminalValue.value(end_soc_kwh - min_soc_kwh)`` EUR, the same function the LP
+adds to its objective. A strategy total is therefore compared as
+``cost_eur - terminal value of its end SoC`` (SoC-adjusted total); a plan that
+ends emptier is not "cheaper" unless that gap exceeds the value it gave up.
 """
 
 from __future__ import annotations

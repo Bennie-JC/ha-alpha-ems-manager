@@ -20,7 +20,6 @@ import numpy as np
 from homeassistant.util import dt as dt_util
 
 from .airco_write import AircoWriteState, async_write_airco_setpoint
-from .alphaess_adapter import read_discharge_cutoff_percent
 from .boiler_write import BoilerWriteState, async_write_boiler_setpoint
 from .const import (
     AIRCO_LEARNED_A_MAX,
@@ -58,6 +57,7 @@ from .const import (
     DEFAULT_BOILER_T_MAX_C,
     DEFAULT_BOILER_T_MIN_C,
     DEFAULT_BOILER_VOLUME_L,
+    ECONOMIC_REASON_RESERVE_RECOVERY,
     EMS_MAX_PRICE_AGE_MINUTES,
     EMS_MAX_PV_FORECAST_AGE_MINUTES,
     EXECUTION_INTENT_NET_EXPORT,
@@ -69,8 +69,11 @@ from .const import (
     MIN_BOILER_VOLUME_L,
     MIN_CHARGE_CAMPAIGN_KWH,
     NG_FALLBACK_REASON_OPTIONS,
+    RESERVE_REASONS,
     PurchaseClass,
+    canonical_reserve_reason,
 )
+from .discharge_cutoff_read import read_discharge_cutoff_percent
 from .easee_write import EvWriteState, async_write_ev_limit
 from .ems.emergency_reserve.recovery_status import recovery_status
 from .ems.emergency_reserve.runtime import (
@@ -136,7 +139,12 @@ from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.insight.trading_gain import trading_gain_vs_self_consumption_eur
 from .ems.optimizer.hold_rounding import round_to_hold
 from .ems.optimizer.model import recovery_shortfall_kwh
-from .ems.optimizer.result import PlanResult, solve_plan
+from .ems.optimizer.result import (
+    ObjectiveBreakdown,
+    PlanResult,
+    StepPlan,
+    solve_plan,
+)
 from .ems.outage import const as outage_const
 from .ems.outage.const import CONF_OUTAGE_AUTOMATIC_CONTROL
 from .ems.outage.lp_suspend import lp_suspended
@@ -169,7 +177,11 @@ from .ems.planner.fallback import (
     choose,
 )
 from .ems.planner.loop import PlannerLoop, PlannerOutcome
-from .ems.planner.restart_marker import FirstActionGate
+from .ems.planner.restart_marker import (
+    PLAN_SLOT,
+    FirstActionGate,
+    plan_snapshot_valid,
+)
 from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTimings
 from .ems.tariffs.all_in import AllInPriceService
 from .ems.tariffs.assessment import (
@@ -907,7 +919,9 @@ def _recovery_plan_block(
     last = next((st for st in reversed(steps) if st is not None), None)
     return {
         "recovery_steps": n,
-        "current_reason_key": None if first is None else "reserve_recovery_buy",
+        "current_reason_key": None
+        if first is None
+        else ECONOMIC_REASON_RESERVE_RECOVERY,
         "remaining_budget_kwh": 0.0 if last is None else float(last.remaining_kwh),
     }
 
@@ -2051,6 +2065,9 @@ BLOCKED_UNCONFIRMED_TARIFFS = "blocked_unconfirmed_tariffs"
 _FALLBACK_REASON_MAP = {
     "steering_own": "steering_own",
     "lp_recovering": "recovering",
+    # Until the runner publishes its own option (later proposal), a timed-out
+    # recovery shows as recovering.
+    "recovery_timeout": "recovering",
     "lp_missing": "plan_missing",
     "lp_timeout": "solver_timeout",
     "lp_infeasible": "solver_failed",
@@ -3217,7 +3234,13 @@ class ShadowRunner:
 
     def _purchase_class_counts(self) -> dict[str, int] | None:
         counts = getattr(self.non_steerable_source, "purchase_class_counts", None)
-        return None if counts is None else dict(counts)
+        if counts is None:
+            return None
+        merged: dict[str, int] = {}
+        for name, count in counts.items():
+            key = canonical_reserve_reason(str(name))
+            merged[key] = merged.get(key, 0) + int(count)
+        return merged
 
     def _non_steerable_block(self) -> dict[str, Any] | None:
         stats = getattr(self.non_steerable_source, "non_steerable", None)
@@ -3228,6 +3251,67 @@ SOURCE_LP = "lp"
 #: Same intent the legacy publication uses for a grid charge.
 LP_INTENT = "grid_charge"
 LP_STALE_MINUTES = 30
+#: ``PlannerOutcome.trigger`` of a plan restored from the stored snapshot.
+RESTORED_TRIGGER = "restored"
+
+
+def plan_snapshot_columns(
+    plan: PlanResult, count: int
+) -> tuple[list[float], list[float]]:
+    """Per-quarter battery (charge - discharge) and grid (import - export) kWh."""
+    steps = plan.steps[:count]
+    return (
+        [s.charge_ac_kwh - s.discharge_ac_kwh for s in steps],
+        [s.import_kwh - s.export_kwh for s in steps],
+    )
+
+
+def _plan_from_snapshot(
+    raw: Mapping[str, Any], now: datetime, soc_kwh: float
+) -> PlanResult | None:
+    """Rebuild the remaining quarters from ``now`` out of a valid snapshot.
+
+    Step 0 is the quarter holding ``now``. The snapshot keeps only net battery
+    and grid energy, so the part of a charge that is not covered by the grid
+    import counts as PV. The SoC path starts at the measured ``soc_kwh`` and adds
+    the net battery energy per quarter (no conversion losses), so the purchase
+    class sees a real start SoC. The live guards apply as usual.
+    """
+    anchor = datetime.fromisoformat(raw["plan_anchor"])
+    skip = max(0, int((now - anchor) / PLAN_SLOT))
+    battery, grid = raw["battery_kwh"][skip:], raw["grid_kwh"][skip:]
+    if not battery:
+        return None
+    zero = ObjectiveBreakdown(0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    steps = []
+    soc = soc_kwh
+    for i, (b, g) in enumerate(zip(battery, grid, strict=True)):
+        soc = max(0.0, soc + b)
+        charge, discharge = max(b, 0.0), max(-b, 0.0)
+        imp, exp = max(g, 0.0), max(-g, 0.0)
+        steps.append(
+            StepPlan(
+                step=i,
+                import_kwh=imp,
+                export_kwh=exp,
+                charge_ac_kwh=charge,
+                discharge_ac_kwh=discharge,
+                pv_used_kwh=max(0.0, charge - imp),
+                curtailed_kwh=0.0,
+                spill_kwh=0.0,
+                soc_kwh=soc,
+                stored_energy_value_eur_kwh=0.0,
+            )
+        )
+    return PlanResult(
+        status="optimal",
+        objective_eur=0.0,
+        breakdown=zero,
+        steps=tuple(steps),
+        end_soc_kwh=soc,
+        curtailed_kwh=0.0,
+        forced_spill_kwh=0.0,
+    )
 
 
 def _lp_plan_id(window_start: datetime, intent: str = LP_INTENT) -> str:
@@ -3348,6 +3432,13 @@ def _rows_from(now: datetime, rows: Iterable[RowSpec]) -> tuple[RowSpec, ...]:
     return tuple(r for r in rows if r.end > now)
 
 
+def _has_reason(target: Mapping[str, Any]) -> bool:
+    """A grid-charge target is published only with a canonical reason."""
+    if target.get("intent") != LP_INTENT:
+        return True
+    return target.get("reason") in RESERVE_REASONS
+
+
 def _empty_purchase_counts() -> dict[str, int]:
     """Zeroed per-class counters (diagnostics only)."""
     return {str(c): 0 for c in PurchaseClass}
@@ -3413,6 +3504,7 @@ def lp_target_classified(
         "quarter_schedule": schedule,
         "plan_source": SOURCE_LP,
         "purchase_class": str(purchase_class),
+        "reason": str(purchase_class),
     }
     return target, purchase_class
 
@@ -3639,6 +3731,62 @@ class LiveSelector:
         self.gate_pending: bool = False
         self.gate: FirstActionGate | None = None
         self.marker_honoured: bool = False
+        #: Stored plan snapshot and its marker keys, used until a fresh solve.
+        self._restored: tuple[dict[str, Any], tuple[Any, Any, Any]] | None = None
+
+    def restore_plan(self, raw: Any, keys: tuple[Any, Any, Any]) -> None:
+        """Keep a snapshot that passed ``plan_snapshot_valid`` for the first rounds."""
+        self._restored = (dict(raw), keys)
+
+    def restored_outcome(
+        self,
+        outcome: PlannerOutcome | None,
+        now: datetime,
+        measured_soc_kwh: float | None = None,
+    ) -> PlannerOutcome | None:
+        """The outcome to select from: the restored plan while no solve exists.
+
+        Used only when the planner gave nothing (no outcome, or idle without a
+        plan of its own). A fresh solve ends the restored plan for good; an
+        expired or invalid snapshot is dropped and the outcome returned as is.
+        Without a measured SoC the plan is not offered (its SoC path starts
+        there) but kept for a later round. Never raises.
+        """
+        try:
+            if self._restored is None:
+                return outcome
+            status = getattr(outcome, "status", None)
+            if status == "ok":
+                self._restored = None
+                return outcome
+            if outcome is not None and (status != "idle" or self._last_ok is not None):
+                return outcome
+            raw, keys = self._restored
+            max_age = timedelta(minutes=LP_STALE_MINUTES)
+            if not plan_snapshot_valid(raw, now, *keys, max_age):
+                self._restored = None
+                return outcome
+            if measured_soc_kwh is None or not plan_snapshot_valid(
+                raw, now, *keys, max_age, measured_soc_kwh
+            ):
+                return outcome
+            plan = _plan_from_snapshot(raw, now, float(measured_soc_kwh))
+            if plan is None:
+                self._restored = None
+                return outcome
+            return PlannerOutcome(
+                plan=plan, status="ok", solve_ms=0.0, trigger=RESTORED_TRIGGER
+            )
+        except Exception:
+            _LOGGER.debug("restored plan unusable", exc_info=True)
+            self._restored = None
+            return outcome
+
+    def fresh_solve(self) -> tuple[PlannerOutcome, datetime] | None:
+        """The last fresh (not restored) ok solve and when it was made."""
+        if self._last_ok is None:
+            return None
+        return self._last_ok
 
     def arm_restart(self, marker_valid: bool) -> None:
         """Arm the first-action gate; no valid marker means a cold start."""
@@ -3687,7 +3835,12 @@ class LiveSelector:
         """
         if self._held is not None and self._held[0] is plan:
             return self._held[1], self._held[2]
-        if outcome.status != "ok" or self.capability is None or self.problem is None:
+        if (
+            outcome.status != "ok"
+            or outcome.trigger == RESTORED_TRIGGER
+            or self.capability is None
+            or self.problem is None
+        ):
             return plan, {}
         previous = (
             {
@@ -3721,7 +3874,8 @@ class LiveSelector:
         """Return the outcome to plan from and the time its step 0 is anchored to."""
         status = getattr(outcome, "status", None)
         if status == "ok" and outcome is not None and outcome.plan is not None:
-            self._last_ok = (outcome, now)
+            if outcome.trigger != RESTORED_TRIGGER:
+                self._last_ok = (outcome, now)
             return outcome, now
         if status == "idle" and self._last_ok is not None:
             stored, solved_at = self._last_ok
@@ -3911,6 +4065,7 @@ class LiveSelector:
                     )
                     if t is not None
                 ]
+            targets = [t for t in targets if _has_reason(t)]
             if not targets and skipped:
                 # Only modelled-price charge rows: no LP target, the native
                 # AlphaESS mode takes over.

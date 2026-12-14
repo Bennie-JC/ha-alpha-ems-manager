@@ -4,12 +4,12 @@ import json
 
 import pytest
 
-from scripts.restart_cycle import run
+from scripts.restart_cycle import run, scenarios
 from scripts.restart_cycle.result import RestartResult
 
 
 def _result() -> RestartResult:
-    return RestartResult("passthrough", "2026.2.3", "1.0.0")
+    return RestartResult("install", "2026.2.3", "1.0.0")
 
 
 def test_schema_keys_are_stable():
@@ -46,12 +46,20 @@ def test_write_creates_parent_and_valid_json(tmp_path):
     assert data["checks"][0]["detail"] == "x"
 
 
+def _patch_install(monkeypatch, fn):
+    from dataclasses import replace
+
+    table = dict(scenarios.SCENARIOS)
+    table["install"] = replace(table["install"], run=fn)
+    monkeypatch.setattr(scenarios, "SCENARIOS", table)
+
+
 @pytest.mark.parametrize(("passes", "code"), [(True, 0), (False, 1)])
 def test_exit_code_follows_ok_and_json_is_written(tmp_path, monkeypatch, passes, code):
     def fake(result, args):
         result.add("c", passes)
 
-    monkeypatch.setattr(run, "scenario_passthrough", fake)
+    _patch_install(monkeypatch, fake)
     out = tmp_path / "r.json"
     assert run.main(["--out", str(out)]) == code
     assert json.loads(out.read_text())["ok"] is passes
@@ -61,10 +69,10 @@ def test_harness_crash_still_writes_failed_json(tmp_path, monkeypatch):
     def boom(result, args):
         raise RuntimeError("no network")
 
-    monkeypatch.setattr(run, "scenario_passthrough", boom)
+    _patch_install(monkeypatch, boom)
     out = tmp_path / "r.json"
     assert run.main(["--out", str(out)]) == 1
-    data = json.loads(out.read_text())
+    data = json.loads(out.read_text())["results"][0]
     assert data["ok"] is False
     assert "no network" in data["checks"][0]["detail"]
 
@@ -80,10 +88,10 @@ def test_help_documents_options(capsys):
 def test_harness_seed_scenario_is_accepted_by_the_seed_module():
     from scripts.dashboard_e2e import seed
 
-    assert seed.entry_options(run.SEED_SCENARIO)
-    assert seed.e2e_environment(run.SEED_SCENARIO) == {}
+    assert seed.entry_options(scenarios.SEED_SCENARIO)
+    assert seed.e2e_environment(scenarios.SEED_SCENARIO) == {}
     with pytest.raises(ValueError, match="unknown scenario"):
-        seed.entry_options(run.SCENARIO)  # the result name is not a seed variant
+        seed.entry_options("install")  # a scenario name is not a seed variant
 
 
 def test_prepare_seeds_with_the_seed_scenario(tmp_path, monkeypatch):
@@ -97,5 +105,5 @@ def test_prepare_seeds_with_the_seed_scenario(tmp_path, monkeypatch):
         seed, "seed_config_dir", lambda cfg, port, scenario: seen.update(s=scenario)
     )
     args = run.build_parser().parse_args(["--out", "x", "--workdir", str(tmp_path)])
-    harness.prepare(args.workdir, "1", "python3", run.SEED_SCENARIO)
+    harness.prepare(args.workdir, "1", "python3", scenarios.SEED_SCENARIO)
     assert seen["s"] == "confirmed"

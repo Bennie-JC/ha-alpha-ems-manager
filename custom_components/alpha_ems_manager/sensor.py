@@ -197,6 +197,7 @@ from .const import (
     SENSOR_SOLAR_POWER,
     SENSOR_SYSTEM_STATUS,
     SYSTEM_STATUS_OPTIONS,
+    canonical_reserve_reason,
 )
 from .coordinator import AlphaEmsCoordinator, grid_purchase_blocks
 from .ems.ev.expectation import expected_ev_kwh
@@ -446,6 +447,7 @@ def _ng_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
     snapshot = _insight(coordinator)
     reason = None if snapshot is None else snapshot.next_action_reason
     key = None if reason is None else reason.reason_key
+    key = None if key is None else canonical_reserve_reason(key)
     return key if key in REASON_KEYS else None
 
 
@@ -2469,19 +2471,12 @@ def _economic_value_value(coordinator: AlphaEmsCoordinator) -> float | None:
     Under LP steering this is the sum of the sealed days' ``realized_eur`` from
     the accounting start on -- the numerator ``battery_roi`` divides by the net
     investment -- and ``None`` with ``unavailable_reason`` while no day is sealed.
-    The plan-based advantage described below no longer exists (no DP outcome is
-    computed), so the state is ``None`` outside LP steering.
+    Outside LP steering the state is ``None``.
 
-    Historical note on the old plan-based state: it was the expected advantage of
-    the plan over doing nothing, in EUR.
-
-    **``None`` and ``0.00`` are different answers here.** ``None`` means no valid
-    comparison could be formed -- no plan, no horizon, no actionable interval, or a
-    reserve violation, which under the lexicographic objective means no monetary
-    alternative was ever ranked at all. ``0.00`` means a *valid* comparison whose
-    plan and passive counterfactual came out economically equal, which is a real
-    result. Suppressing it into ``unknown`` would be as dishonest as rendering
-    missing data as zero, and this module already forbids the second.
+    **``None`` and ``0.00`` are different answers here.** ``None`` means no sealed
+    day exists yet (or LP is not steering). ``0.00`` is a real result: sealed days
+    whose realised value sums to zero. Suppressing it into ``unknown`` would be as
+    dishonest as rendering missing data as zero.
     """
     payload = _economic_value_payload(coordinator)
     if not payload.get("available"):
