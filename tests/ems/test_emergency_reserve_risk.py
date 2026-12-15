@@ -146,6 +146,18 @@ def test_stale_source_keeps_data_within_double_max_age_then_falls_back():
     assert out.reason_code == "stale_source:dso"
 
 
+def test_never_fetched_source_is_unavailable_not_stale():
+    never = report(status=SourceStatus.ERROR, age=None)
+    out = assess_risk(NOW, [never], MILD, None)
+    assert out.reason_code == "source_unavailable:dso"
+    aged = report(source_id="b", status=SourceStatus.STALE, age=3 * H)
+    mixed = assess_risk(NOW, [never, aged], MILD, None)
+    assert mixed.reason_code == "stale_source:multiple"
+    other = report(source_id="c", status=SourceStatus.ERROR, age=None)
+    both = assess_risk(NOW, [never, other], MILD, None)
+    assert both.reason_code == "source_unavailable:multiple"
+
+
 def test_stale_beyond_grace_drops_hold_from_that_source():
     first = assess_risk(
         NOW - 3 * H,

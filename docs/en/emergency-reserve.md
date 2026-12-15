@@ -71,7 +71,7 @@ calendar; select that calendar in the same form.
 Every source reports a status, its last fetch time and a detail text, shown on the
 **Emergency sources healthy** sensor. A source that is stale or unavailable keeps counting
 for twice its normal freshness window. After that it is dropped and the reason names the
-source (for example `stale_source:<name>`), so a failing feed never silently looks like
+source (for example `stale_source:<name>`, or `source_unavailable:<name>` when it never succeeded), so a failing feed never silently looks like
 "no risk". The season-based level (normal or winter) always remains as a floor of the risk.
 
 ## Configuration fields
