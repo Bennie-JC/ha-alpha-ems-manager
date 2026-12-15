@@ -699,3 +699,35 @@ def test_write_problems_flags_a_missing_or_wrong_write(states, needle) -> None:
     assert any(needle in p for p in expect.write_problems(states))
     if needle == "no write recorded":
         assert not expect.plan_reached(seed.WRITE_SCENARIO, states)
+
+
+def _http_error(code: int):
+    import urllib.error
+
+    return urllib.error.HTTPError("http://x", code, "msg", {}, None)
+
+
+@pytest.mark.parametrize(("code", "answers"), [(404, True), (500, False)])
+def test_wait_ready_counts_a_404_as_up_but_not_a_500(
+    monkeypatch, code: int, answers: bool
+) -> None:
+    """A restarted, fully onboarded HA has no onboarding views and answers 404."""
+
+    def fake_request(url, **kwargs):
+        raise _http_error(code)
+
+    class Alive:
+        returncode = None
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(token, "_request", fake_request)
+    monkeypatch.setattr(boot.time, "sleep", lambda s: None)
+    ticks = iter(range(100))
+    monkeypatch.setattr(boot.time, "monotonic", lambda: next(ticks))
+    if answers:
+        boot.wait_ready("http://x", Alive(), 50)
+    else:
+        with pytest.raises(TimeoutError):
+            boot.wait_ready("http://x", Alive(), 50)
