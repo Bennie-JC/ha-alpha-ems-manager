@@ -1552,6 +1552,28 @@ def test_every_tariff_gate_key_is_documented(lang: str) -> None:
     assert not missing
 
 
+# --- strategy_season (#2200) ---
+
+
+async def test_diagnostics_price_block_carries_the_strategy_season(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    price = payload["price"]
+    assert "strategy_season" in price
+    assert price["strategy_season"] in (None, "winter", "summer")
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_strategy_season_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    assert "`strategy_season`" in text
+
+
 # --- curtailment block (#2195) ---
 
 CURTAILMENT_KEYS = ("allowed", "reason")

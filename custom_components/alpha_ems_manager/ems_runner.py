@@ -172,6 +172,7 @@ from .ems.optimizer.result import (
     PlanResult,
     StepPlan,
 )
+from .ems.optimizer.season import resolve_season
 from .ems.outage import const as outage_const
 from .ems.outage.const import CONF_OUTAGE_AUTOMATIC_CONTROL
 from .ems.outage.lp_suspend import lp_suspended
@@ -852,6 +853,21 @@ def _day_values(forecast: Any) -> list[float | None] | None:
         return None
     values = list(getattr(forecast, "intervals", ()) or ())
     return values or None
+
+
+def _pv_share(view: RefreshView) -> float | None:
+    """Tomorrow's PV total relative to the best daily total held (``None``: unknown)."""
+    totals: dict[date, float] = {}
+    for day, forecast in view.pv_forecasts.items():
+        values = _day_values(forecast)
+        if values is None or any(v is None for v in values):
+            continue
+        totals[day] = float(sum(values))
+    tomorrow = totals.get(view.today + timedelta(days=1))
+    best = max(totals.values(), default=0.0)
+    if tomorrow is None or best <= 0:
+        return None
+    return tomorrow / best
 
 
 def _tariff_options(
@@ -1642,6 +1658,7 @@ def snapshot_from_refresh(
         tariff_global_block=global_block,
         tariff_confirmed_steps=prefix if prefix_ok else None,
         tariff_gate=tariff_gate,
+        strategy_season=resolve_season(view.today, _pv_share(view)),
         soc_kwh=soc,
         battery_capacity_kwh=cfg.battery_capacity_kwh,
         battery_min_soc_percent=physical_floor_percent(
@@ -2020,6 +2037,8 @@ class ShadowRunner:
     #: recomputed); ``None`` until a run happened, which the selector refuses.
     tariff_assessment: TariffAssessment | None = None
     tariff_gate: TariffGateState | None = None
+    #: Season of the last run (diagnostics only; the plan ignores it).
+    strategy_season: str = "winter"
     #: Why curtailment is on or off in the last plan (diagnostics only).
     curtail_reason: str | None = None
     #: Start SoC before the LP clamp of the last run (recovery bookkeeping only).
@@ -2150,6 +2169,7 @@ class ShadowRunner:
             tuple(getattr(snapshot, "tariff_reasons", ())),
         )
         self.tariff_gate = getattr(snapshot, "tariff_gate", None)
+        self.strategy_season = getattr(snapshot, "strategy_season", "winter")
         self.curtail_reason = curtail_decision(snapshot)[1]
         from .ems_runtime.tariff_notice import sync_tariff_issue
 
