@@ -226,6 +226,7 @@ from .ems.tariffs.from_options import (
     priced_intervals,
     priced_intervals_checked,
 )
+from .ems.tariffs.gate import TariffGateState, build_tariff_gate
 from .ems.tariffs.model import TariffRules
 from .ems.tariffs.rules import DUTCH_RULES, netting_active_at
 from .ems.tariffs.year_totals import (
@@ -1616,13 +1617,30 @@ def snapshot_from_refresh(
     )
     prefix = confirmed_prefix_steps(by_step.blocked)
     prefix_ok = not window_wide and prefix >= MIN_CONFIRMED_STEPS
+    tariff_reasons = tuple(sorted({*assessment.reasons, *by_step.reasons}))
+    tariffs_confirmed = (assessment.confirmed and by_step.confirmed) or prefix_ok
+    global_block = not assessment.confirmed and not prefix_ok
+    rules = effective_rules()
+    local_dates = {s.astimezone(view.tz).date() for s in plan_starts}
+    tariff_gate = build_tariff_gate(
+        plan_starts,
+        view.tz,
+        {d: config_rule_statuses(cfg, d, rules) for d in local_dates},
+        tariff_reasons,
+        by_step.blocked,
+        global_block,
+        prefix if prefix_ok else None,
+        tariffs_confirmed,
+        rules,
+    )
     return BridgeSnapshot(
         now=now,
-        tariffs_confirmed=(assessment.confirmed and by_step.confirmed) or prefix_ok,
-        tariff_reasons=tuple(sorted({*assessment.reasons, *by_step.reasons})),
+        tariffs_confirmed=tariffs_confirmed,
+        tariff_reasons=tariff_reasons,
         tariff_blocked_steps=by_step.blocked,
-        tariff_global_block=not assessment.confirmed and not prefix_ok,
+        tariff_global_block=global_block,
         tariff_confirmed_steps=prefix if prefix_ok else None,
+        tariff_gate=tariff_gate,
         soc_kwh=soc,
         battery_capacity_kwh=cfg.battery_capacity_kwh,
         battery_min_soc_percent=physical_floor_percent(
@@ -2000,6 +2018,7 @@ class ShadowRunner:
     #: Tariff assessment of the last run (read from the snapshot, never
     #: recomputed); ``None`` until a run happened, which the selector refuses.
     tariff_assessment: TariffAssessment | None = None
+    tariff_gate: TariffGateState | None = None
     #: Start SoC before the LP clamp of the last run (recovery bookkeeping only).
     measured_soc_kwh: float | None = None
     #: Reserve-recovery status of the last run (diagnostics only).
@@ -2127,6 +2146,7 @@ class ShadowRunner:
             getattr(snapshot, "tariffs_confirmed", False),
             tuple(getattr(snapshot, "tariff_reasons", ())),
         )
+        self.tariff_gate = getattr(snapshot, "tariff_gate", None)
         from .ems_runtime.tariff_notice import sync_tariff_issue
 
         try:

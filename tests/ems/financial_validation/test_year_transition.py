@@ -297,6 +297,132 @@ def test_case4_energy_tax_is_the_dated_value_never_zero():
     assert tax_at(table, date(2027, 1, 1)) == 0.12
 
 
+# --- tariff gate state (derived from the same inputs as the runner's builder) ---
+
+
+def _gate(first_local: datetime, count: int, rules: RuleSet = DUTCH_RULES):
+    """Mirror of the snapshot builder's gate derivation, with the real parts."""
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        MIN_CONFIRMED_STEPS,
+        assess_tariffs_by_step,
+        confirmed_prefix_steps,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.gate import (
+        build_tariff_gate,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.rule_status import (
+        tariff_rule_statuses,
+    )
+
+    starts = _quarters(first_local, count)
+    options = _options()
+    resolution = Resolution(None, False, ())
+    assessment = assess_tariffs(
+        options,
+        resolution,
+        date(2026, 12, 30),
+        rule_set=rules,
+        starts=starts,
+        tz=AMS,
+    )
+    by_step = assess_tariffs_by_step(
+        options,
+        [resolution] * count,
+        starts,
+        AMS,
+        rule_set=rules,
+        import_prices=[0.3] * count,
+        export_prices=[0.1] * count,
+    )
+    prefix = confirmed_prefix_steps(by_step.blocked)
+    window_wide = bool(by_step.global_reasons) or bool(
+        set(assessment.reasons) - set(by_step.reasons)
+    )
+    prefix_ok = not window_wide and prefix >= MIN_CONFIRMED_STEPS
+    reasons = tuple(sorted({*assessment.reasons, *by_step.reasons}))
+    dates = {s.astimezone(AMS).date() for s in starts}
+    return build_tariff_gate(
+        starts,
+        AMS,
+        {d: tariff_rule_statuses(rules, d) for d in dates},
+        reasons,
+        by_step.blocked,
+        not assessment.confirmed and not prefix_ok,
+        prefix if prefix_ok else None,
+        (assessment.confirmed and by_step.confirmed) or prefix_ok,
+        rules,
+    )
+
+
+def test_gate_announced_tax_without_usable_prefix_blocks_arbitrage():
+    # 31-12 12:00 .. 2-1 local: only 48 pre-2027 quarters.
+    gate = _gate(datetime(2026, 12, 31, 12, 0), 48 + 96)
+    assert gate.tariff_status == "announced"
+    assert gate.regime_start == "netting_2026"
+    assert gate.regime_end == "post_netting_2027"
+    assert "missing_energy_tax" in gate.reasons
+    assert gate.safe_behaviour == "block_arbitrage"
+
+
+def test_gate_announced_tax_with_a_day_of_confirmed_quarters_truncates():
+    # 30-12 00:00 .. 2-1 local: >= 96 confirmed quarters before 1-1.
+    gate = _gate(datetime(2026, 12, 30, 0, 0), 192 + 96)
+    assert gate.tariff_status == "announced"
+    assert gate.safe_behaviour == "truncate_horizon"
+    assert gate.blocked_steps > 0
+
+
+def test_gate_fully_confirmed_window_is_none_not_truncate():
+    gate = _gate(datetime(2026, 12, 30, 0, 0), 96)
+    assert gate.tariff_status == "confirmed"
+    assert gate.regime_start == gate.regime_end == "netting_2026"
+    assert gate.blocked_steps == 0
+    assert gate.safe_behaviour == "none"
+
+
+def test_gate_status_maps_override_and_missing():
+    from custom_components.alpha_ems_manager.ems.tariffs.gate import (
+        build_tariff_gate,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.rule_status import (
+        FieldStatus,
+    )
+
+    starts = _quarters(datetime(2026, 12, 30, 0, 0), 4)
+    day = date(2026, 12, 30)
+
+    def status(*states, reasons=()):
+        fields = {day: tuple(FieldStatus("f", s, None, "") for s in states)}
+        return build_tariff_gate(
+            starts, AMS, fields, reasons, (False,) * 4, False, None, True
+        ).tariff_status
+
+    assert status("override", "confirmed") == "confirmed"
+    assert status("override", "missing") == "missing"
+    assert status("confirmed", "announced") == "announced"
+    assert status("confirmed", reasons=("unconfirmed_supplier_profile:x",)) == (
+        "assumed"
+    )
+    assert status("confirmed", reasons=("unconfirmed_supplier_profile",)) == "missing"
+
+
+def test_gate_module_is_pure_and_empty_window_gives_none():
+    import ast
+    from pathlib import Path
+
+    from custom_components.alpha_ems_manager.ems.tariffs import gate
+
+    tree = ast.parse(Path(gate.__file__).read_text())
+    mods = [
+        n.module if isinstance(n, ast.ImportFrom) else a.name
+        for n in ast.walk(tree)
+        if isinstance(n, (ast.Import, ast.ImportFrom))
+        for a in (n.names if isinstance(n, ast.Import) else [n])
+    ]
+    assert not [m for m in mods if m and m.startswith("homeassistant")]
+    assert gate.build_tariff_gate([], AMS, {}, (), (), False, None, True) is None
+
+
 @pytest.mark.parametrize(
     ("headroom", "expected_netted"),
     [(10.0, 10), (100.0, 24), (0.0, 0)],

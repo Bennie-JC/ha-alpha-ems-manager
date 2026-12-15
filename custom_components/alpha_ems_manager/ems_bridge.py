@@ -65,6 +65,7 @@ from .ems.optimizer.terminal import (
 )
 from .ems.planner.loop import PlannerInputs
 from .ems.reserve_model.recovery_mode import resolve_recovery_mode
+from .ems.tariffs.gate import TariffGateState
 from .ems.tariffs.marginal_export import marginal_export_prices
 from .ems.tariffs.model import TariffRules, quarter_prices
 from .ems.tariffs.year_totals import YearTotals
@@ -221,6 +222,9 @@ class BridgeSnapshot:
     # Number of leading steps whose tariff is confirmed; the plan is built over
     # that prefix only, so no blocked step is priced or traded. ``None``: no cap.
     tariff_confirmed_steps: int | None = None
+    # Derived gate state (regime, status, safe behaviour); data only, no effect on
+    # the plan. `None` when the builder did not derive it.
+    tariff_gate: TariffGateState | None = None
     minimum_trade_gain_eur: float = 0.0
     grid_charge_margin_eur_per_kwh: float = 0.0
     battery_throughput_cost_eur_per_kwh: float = 0.0
