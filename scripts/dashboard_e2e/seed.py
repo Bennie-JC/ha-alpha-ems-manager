@@ -184,7 +184,7 @@ def market_quarters(day) -> list[datetime]:
     return [first + timedelta(minutes=15 * i) for i in range(count)]
 
 
-#: The hour of the price shape that "now" is mapped to: just before the midday dip
+#: The hour of the price shape that "now" is mapped to: just before the midday
 #: dip, so the LP always has cheap quarters ahead of an expensive peak and
 #: charges the battery in the first cycles, whatever the time of day.
 PRICE_SHAPE_HOUR_AT_NOW = 12.5

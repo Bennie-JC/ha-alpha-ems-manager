@@ -799,3 +799,20 @@ def test_the_seeded_learning_days_fall_inside_the_forecast_lookback() -> None:
     for day in documents[f"alpha_ems_manager.{entry}.learning"]["data"]["days"]:
         age = (today - date.fromisoformat(day)).days
         assert 0 < age <= max(FORECAST_WINDOWS)
+
+
+@pytest.mark.parametrize("hour", [0, 6, 12, 19, 23])
+def test_the_price_shape_puts_now_before_the_cheap_quarters(hour: int) -> None:
+    """Whatever the hour, the first quarters are cheaper than the later peak."""
+    from datetime import datetime
+
+    instant = datetime(2026, 12, 15, hour, 7, tzinfo=seed.MARKET_TZ)
+    document = seed.price_store_document("E1", instant)
+    rows = sorted(
+        (datetime.fromisoformat(k), v)
+        for day in document["data"]["days"].values()
+        for k, v in day["prices"].items()
+    )
+    ahead = [v for start, v in rows if start >= instant][:96]
+    assert ahead[0] < max(ahead) - 0.1
+    assert min(ahead[:16]) < max(ahead[16:]) - 0.1  # a peak follows within the day
