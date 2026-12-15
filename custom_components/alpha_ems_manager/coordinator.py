@@ -3523,6 +3523,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._record_dispatch_start_sample(snapshot, now, cadence=CADENCE_PHYSICAL_TICK)
         self._observe_arm(snapshot, now)
 
+        self._refresh_known_inverter_cutoff()
         await self._async_renew_floor_hold(now, snapshot)
         # A run that has not armed commands nothing -- its window still closed,
         # or open with nothing commanded -- so neither it nor its open quarter
@@ -8703,6 +8704,28 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         value = read_discharge_cutoff_percent(self.hass)
         return None if value is None else math.ceil(value)
+
+    @callback
+    def _refresh_known_inverter_cutoff(self) -> None:
+        """Remember the readable inverter cutoff so a restart keeps it.
+
+        Read only: it reads entity states and saves (debounced) only on change.
+        """
+        self.store.note_inverter_cutoff(read_discharge_cutoff_percent(self.hass))
+
+    @callback
+    def _known_inverter_cutoff(self) -> tuple[float | None, str]:
+        """Return ``(percent, source)``: live read-back, persisted value or none.
+
+        ``source`` is ``live``, ``persisted`` or ``none``. Read only.
+        """
+        live = read_discharge_cutoff_percent(self.hass)
+        if live is not None:
+            return live, "live"
+        persisted = self.store.last_inverter_cutoff_percent
+        if persisted is not None:
+            return persisted, "persisted"
+        return None, "none"
 
     @callback
     def _start_cutoff_below_inverter(self, command: Any) -> bool:
