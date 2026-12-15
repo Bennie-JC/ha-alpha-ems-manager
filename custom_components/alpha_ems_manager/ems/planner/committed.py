@@ -49,6 +49,9 @@ class CommittedInputs:
     #: leave a sample uncapped.
     netting: bool = False
     feed_in_price_eur_kwh: float | None = None
+    #: Flexible-load energy (boiler, airco, EV) of this slot as the LP planned
+    #: it, so the baseline covers the same load as the LP step. 0 = none.
+    flex_load_kwh: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -69,7 +72,7 @@ class _Step:
 def baseline_committed(inputs: CommittedInputs) -> _Step:
     """Self-consumption: battery covers the deficit, absorbs the PV surplus."""
     i = inputs
-    net = i.load_kwh - i.pv_kwh
+    net = i.load_kwh + i.flex_load_kwh - i.pv_kwh
     charge = discharge = imp = exp = 0.0
     if net >= 0:
         discharge = max(

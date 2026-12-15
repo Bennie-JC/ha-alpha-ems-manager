@@ -1,0 +1,169 @@
+"""Every options step must serialise as the frontend does and accept its defaults.
+
+``async_show_form`` does not serialise the schema, so a value that cannot be
+turned into JSON (such as ``vol.UNDEFINED`` in a ``suggested_value``) only fails
+later, in the websocket handler, where the frontend shows an empty "Error".
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+import voluptuous as vol
+import voluptuous_serialize
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.json import json_dumps
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.alpha_ems_manager.config_flow import ADVANCED_MENU_STEPS
+from custom_components.alpha_ems_manager.const import (
+    CONF_FRANK_ENTRY_ID,
+    CONF_SOLCAST_ENTRY_ID,
+    DOMAIN_FRANK,
+    DOMAIN_SOLCAST,
+)
+
+from .test_config_flow import open_options
+
+STEPS = (
+    "battery",
+    "grid",
+    "solar",
+    "ev",
+    "ev_vehicle",
+    "boiler",
+    "airco",
+    "heating",
+    "supplier",
+    "supplier_advanced",
+    "supplier_terms",
+    "economics",
+    "emergency",
+    "outage_priorities",
+    "control_mode",
+    "control",
+    "control_targets",
+    "preferences",
+    "advanced_menu",
+    "advanced",
+    "energy",
+)
+
+#: Steps that show a menu or redirect instead of a form of their own.
+NAVIGATION_STEPS = frozenset({"advanced_menu", "heating", "ev_vehicle"})
+
+#: Steps that hand over to another form: ``heating`` and ``ev_vehicle`` are
+#: aliases of the boiler and EV pages, and ``supplier_terms`` falls back to the
+#: supplier page while no supplier is chosen.
+REDIRECTS = {
+    "heating": ("boiler",),
+    "ev_vehicle": ("ev",),
+    "supplier_terms": ("supplier_terms", "supplier"),
+}
+
+SHAPES = ("frank_none", "two_frank_unstored", "no_solcast")
+
+
+async def _apply_shape(hass: HomeAssistant, entry: MockConfigEntry, shape: str) -> None:
+    options = dict(entry.options)
+    if shape == "frank_none":
+        options[CONF_FRANK_ENTRY_ID] = None
+    elif shape == "two_frank_unstored":
+        options.pop(CONF_FRANK_ENTRY_ID, None)
+        for i in range(2):
+            MockConfigEntry(
+                domain=DOMAIN_FRANK, title=f"Frank {i}", unique_id=f"frank-{i}"
+            ).add_to_hass(hass)
+    elif shape == "no_solcast":
+        options[CONF_SOLCAST_ENTRY_ID] = None
+        for solcast in hass.config_entries.async_entries(DOMAIN_SOLCAST):
+            await hass.config_entries.async_remove(solcast.entry_id)
+    hass.config_entries.async_update_entry(entry, options=options)
+
+
+async def _open(hass: HomeAssistant, entry_id: str, step: str) -> dict[str, Any]:
+    """Open ``step`` through the menu when it is offered there, else directly.
+
+    Which pages the menu offers depends on the discovered categories; the
+    sub-pages (supplier terms, statutory values, ...) are only reachable from
+    another form, so those are entered through the flow manager's step handler.
+    """
+    manager = hass.config_entries.options
+    result = await manager.async_init(entry_id)
+    offered = list(result.get("menu_options", []))
+    if step in offered or step in ADVANCED_MENU_STEPS:
+        manager.async_abort(result["flow_id"])
+        return await open_options(hass, entry_id, step)
+    flow = manager._progress[result["flow_id"]]
+    return await manager._async_handle_step(flow, step, None)
+
+
+def _serialise(result: dict[str, Any]) -> list[dict[str, Any]]:
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    return fields
+
+
+def _defaults(fields: list[dict[str, Any]]) -> dict[str, Any]:
+    payload: dict[str, Any] = {}
+    for field in fields:
+        if "default" in field:
+            value = field["default"]
+        else:
+            value = (field.get("description") or {}).get("suggested_value")
+        # The frontend drops empty fields instead of submitting them.
+        if value not in (None, ""):
+            payload[field["name"]] = value
+    return payload
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("step", STEPS)
+async def test_every_options_step_serialises_and_accepts_its_defaults(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    frank_config_entry: MockConfigEntry,
+    step: str,
+    shape: str,
+) -> None:
+    await _apply_shape(hass, setup_integration, shape)
+    result = await _open(hass, setup_integration.entry_id, step)
+
+    if result["type"] is FlowResultType.MENU:
+        # Menu-only step: it opens, and its options are plain strings.
+        json_dumps(result["menu_options"])
+        assert step in NAVIGATION_STEPS
+        return
+    assert result["type"] is FlowResultType.FORM, (step, result)
+    assert result["step_id"] in REDIRECTS.get(step, (step,))
+    fields = _serialise(result)
+
+    if step in NAVIGATION_STEPS:
+        return
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], _defaults(fields)
+    )
+    assert not result.get("errors"), (step, result.get("errors"))
+    assert result["type"] in (
+        FlowResultType.CREATE_ENTRY,
+        FlowResultType.FORM,
+        FlowResultType.MENU,
+    )
+    if result["type"] is FlowResultType.FORM:
+        _serialise(result)
+
+
+def test_valid_default_never_returns_undefined() -> None:
+    from custom_components.alpha_ems_manager.config_flow import _valid_default
+
+    options = [{"value": "a", "label": "A"}]
+    assert _valid_default("a", options) == "a"
+    for stale in (None, "gone"):
+        result = _valid_default(stale, options)
+        assert result is None
+        assert result is not vol.UNDEFINED

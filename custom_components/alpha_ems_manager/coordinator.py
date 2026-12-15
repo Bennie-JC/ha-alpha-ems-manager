@@ -291,6 +291,7 @@ from .const import (
     FLOOR_ENFORCE_FAILED,
     FLOOR_ENFORCE_HELD,
     FLOOR_ENFORCE_NO_FLOOR,
+    FLOOR_ENFORCE_NO_READBACK,
     FLOOR_ENFORCE_NOT_LIVE,
     FLOOR_ENFORCE_NOT_OWN_MODE,
     FLOOR_ENFORCE_NOT_OWNED,
@@ -8311,7 +8312,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 verify=EXECUTION_VERIFY_DISPATCH_INACTIVE,
             ):
                 return
-            await self._async_send_locked(plan_dispatch_cleanup(), now=now, verify=None)
+            await self._async_send_locked(
+                plan_dispatch_cleanup(self._discharge_cutoff_readback()),
+                now=now,
+                verify=None,
+            )
             self._floor_hold = None
             return
         previous = None if snapshot is None else snapshot.dispatch_duration_minutes
@@ -8400,6 +8405,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return FLOOR_ENFORCE_HELD
         wanted = self._floor_hold_percent()
         if wanted is None:
+            if self._plan_floor_percent() is not None:
+                return FLOOR_ENFORCE_NO_READBACK
             return FLOOR_ENFORCE_NO_FLOOR
         active = bool(snapshot is not None and snapshot.dispatch_active)
         if active and self._ownership_now(snapshot, now) != OWNERSHIP_OWNED:
@@ -8419,11 +8426,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return FLOOR_ENFORCE_WRITTEN
 
     @callback
-    def _floor_hold_percent(self) -> int | None:
-        """Return the rounded reserve floor a stop must hold, or ``None``.
+    def _plan_floor_percent(self) -> int | None:
+        """Return the plan's rounded reserve floor when it applies, else ``None``.
 
         ``None`` means no floor applies (no plan, or the floor is not above the
-        resting cutoff), so the cleanup to resting values is allowed.
+        resting cutoff).
         """
         data = getattr(self, "data", None)
         plan = (data or {}).get("battery_plan")
@@ -8431,6 +8438,30 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None
         floor = plan.reserve.rounded_write_floor_percent
         return floor if floor > CONTROL_CUTOFF_MIN_PERCENT else None
+
+    @callback
+    def _discharge_cutoff_readback(self) -> int | None:
+        """Return the inverter's own discharge cutoff, rounded up, or ``None``.
+
+        Read only. Rounded up so an integer write is never below the reading.
+        """
+        value = read_discharge_cutoff_percent(self.hass)
+        return None if value is None else math.ceil(value)
+
+    @callback
+    def _floor_hold_percent(self) -> int | None:
+        """Return the rounded floor a stop must hold, or ``None``.
+
+        The value is ``max(plan floor, read-back inverter discharge cutoff)``: the
+        inverter cutoff is a permanent floor and the reserve only adds above it.
+        ``None`` means no floor applies, or the inverter cutoff cannot be read
+        back, in which case no hold (and no cutoff value) is written at all.
+        """
+        floor = self._plan_floor_percent()
+        if floor is None:
+            return None
+        readback = self._discharge_cutoff_readback()
+        return None if readback is None else max(floor, readback)
 
     async def _async_stop_dispatch(
         self, now: datetime, snapshot: Any, reason: str | None, *, scope: str
@@ -8532,7 +8563,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else:
                 self._floor_hold = None
                 await self._async_send_locked(
-                    plan_dispatch_cleanup(), now=now, verify=None
+                    plan_dispatch_cleanup(self._discharge_cutoff_readback()),
+                    now=now,
+                    verify=None,
                 )
             self._note_lifecycle(LIFECYCLE_CLEANUP_COMPLETE, now)
 
@@ -10326,7 +10359,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # A degraded stop is the narrow one: the cleanup is withheld until a
             # later refresh can verify the dispatch really stopped.
             stage_two = (
-                () if ownership == OWNERSHIP_DEGRADED else plan_dispatch_cleanup()
+                ()
+                if ownership == OWNERSHIP_DEGRADED
+                else plan_dispatch_cleanup(self._discharge_cutoff_readback())
             )
             verify = EXECUTION_VERIFY_DISPATCH_INACTIVE
             commands = stage_one + stage_two
@@ -16247,7 +16282,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             verify = EXECUTION_VERIFY_DISPATCH_INACTIVE
         elif resetting:
             stage_one = plan_dispatch_stop()
-            stage_two = plan_dispatch_cleanup()
+            stage_two = plan_dispatch_cleanup(self._discharge_cutoff_readback())
             verify = EXECUTION_VERIFY_DISPATCH_INACTIVE
         elif releasing:
             stage_two = plan_release_marker()

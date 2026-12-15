@@ -1,15 +1,16 @@
-"""Display functions of the energy-dashboard devices and their repair issues.
+"""Display functions of the energy-dashboard devices.
 
 Two vocabularies stay apart: the *display function* (the eight values of the
 appliance classifier, shown to the user) and the *stored role*
 (``DEVICE_ROLES``, the only thing written to ``CONF_DEVICE_ROLES``). A function
 only suggests a role (``FUNCTION_TO_ROLE``); a role is stored only when the
-user picks it, through the energy step or the repair fix flow, and every such
-choice is recorded in ``CONF_DEVICE_ROLES_CONFIRMED``.
+user picks it, through the options-flow energy step, and every such choice is
+recorded in ``CONF_DEVICE_ROLES_CONFIRMED``.
 
 Results live in memory on the coordinator and are recomputed at each setup.
-Each ``UNCERTAIN`` device the user has not confirmed gets one fixable repair
-issue. The issue registry is not a write site of the safety checklist.
+No repair issue is raised: an uncertain, unconfirmed device silently stays on
+the role base. Leftover ``device_function_*`` issues (e.g. from beta.65) are
+deleted at every setup and update.
 """
 
 from __future__ import annotations
@@ -146,6 +147,7 @@ def issue_id(entry_id: str, stat_id: str) -> str:
 
 
 def is_device_function_issue(issue: str) -> bool:
+    """Backward compatibility only: lets a stale open issue still be resolved."""
     return issue.startswith(ISSUE_PREFIX)
 
 
@@ -158,53 +160,8 @@ def clear_device_function_issues(hass: HomeAssistant, entry_id: str) -> None:
             ir.async_delete_issue(hass, DOMAIN, existing)
 
 
-def sync_device_function_issues(
-    hass: HomeAssistant,
-    entry_id: str,
-    results: Mapping[str, DeviceFunction],
-    options: Mapping[str, Any],
-) -> None:
-    """One issue per uncertain, unconfirmed device; none for anything else."""
-    confirmed = confirmed_device_ids(options)
-    wanted = {
-        stat_id: result
-        for stat_id, result in results.items()
-        if result.confidence is Confidence.UNCERTAIN and stat_id not in confirmed
-    }
-    prefix = f"{ISSUE_PREFIX}{entry_id}_"
-    wanted_ids = {issue_id(entry_id, stat_id) for stat_id in wanted}
-    for domain, existing in list(ir.async_get(hass).issues):
-        if (
-            domain == DOMAIN
-            and existing.startswith(prefix)
-            and existing not in wanted_ids
-        ):
-            ir.async_delete_issue(hass, DOMAIN, existing)
-    for stat_id, result in wanted.items():
-        ir.async_create_issue(
-            hass,
-            DOMAIN,
-            issue_id(entry_id, stat_id),
-            is_fixable=True,
-            data={
-                "entry_id": entry_id,
-                "stat_id": stat_id,
-                "name": result.name,
-                "area": result.area or "-",
-                "function": result.function.replace("_", " "),
-                "suggested_role": result.suggested_role,
-            },
-            severity=ir.IssueSeverity.WARNING,
-            translation_key="device_function_unconfirmed",
-            translation_placeholders={
-                "name": result.name,
-                "area": result.area or "-",
-            },
-        )
-
-
 async def async_apply_device_functions(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Classify the dashboard devices, hold the results, sync the issues.
+    """Classify the dashboard devices, hold the results, clear stale issues.
 
     Never raises: a failure leaves the results empty and the issues removed.
     """
@@ -215,7 +172,9 @@ async def async_apply_device_functions(hass: HomeAssistant, entry: ConfigEntry) 
         snapshot = await async_read_snapshot(hass)
         results = compute_device_functions(snapshot, entry.options)
         coordinator.device_functions = results
-        sync_device_function_issues(hass, entry.entry_id, results, entry.options)
+        # Recognition is display-only: no repair issue is raised any more, and
+        # issues left over from earlier versions are removed.
+        clear_device_function_issues(hass, entry.entry_id)
     except Exception:  # discovery must never break setup
         _LOGGER.warning("Device function classification failed; no results")
         coordinator.device_functions = None

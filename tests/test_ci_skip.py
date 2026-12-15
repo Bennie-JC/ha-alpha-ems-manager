@@ -81,9 +81,10 @@ def _run(rid, sha, conclusion="success", updated="2026-12-12T03:00:00Z"):
     return {"id": rid, "head_sha": sha, "conclusion": conclusion, "updated_at": updated}
 
 
-def _push(api, tmp_path, event="push", ref_type="branch"):
+def _push(api, tmp_path, event="push", ref_type="branch", extra=None):
     out = tmp_path / "out"
     env = {
+        **(extra or {}),
         "REPO": "o/r",
         "SHA": "cur",
         "REF_TYPE": ref_type,
@@ -246,7 +247,12 @@ def test_nightly_workflow_shape():
     assert on["schedule"] == [{"cron": "29 4 * * *"}]
     gate = wf["jobs"]["nightly-gate"]["steps"][-1]
     assert gate["run"] == "python scripts/ci_skip.py nightly --max-age-days 7"
-    assert set(wf["jobs"]) == {"nightly-gate", "full-suite", "restart-cycle"}
+    assert set(wf["jobs"]) == {
+        "nightly-gate",
+        "full-suite",
+        "restart-cycle",
+        "programme-preview",
+    }
     full = wf["jobs"]["full-suite"]
     assert full["name"] == "Nightly full suite"
     assert full["uses"] == "./.github/workflows/ci.yml"
@@ -256,3 +262,97 @@ def test_nightly_workflow_shape():
     assert restart["needs"] == "nightly-gate"
     assert restart["if"] == "needs.nightly-gate.outputs.run == 'true'"
     assert restart["uses"] == "./.github/workflows/restart-cycle.yml"
+
+
+class _NoApi:
+    def __call__(self, path):
+        raise AssertionError(f"API must not be called: {path}")
+
+
+def test_push_with_programme_ref_runs_without_api(tmp_path):
+    out = _push(_NoApi(), tmp_path, extra={"PROGRAMME_REF": "agent/x"})
+    assert out == "already_passed=false"
+
+
+def test_push_without_programme_ref_still_uses_api(tmp_path):
+    calls = []
+
+    def api(path):
+        calls.append(path)
+        raise RuntimeError("stop")
+
+    out = _push(api, tmp_path, extra={"PROGRAMME_REF": ""})
+    assert calls and out == "already_passed=false"
+
+
+def test_ci_workflow_call_declares_programme_ref():
+    on = _wf("ci.yml").get("on", _wf("ci.yml").get(True))
+    spec = on["workflow_call"]["inputs"]["programme_ref"]
+    assert (
+        spec["type"] == "string" and spec["default"] == "" and not spec.get("required")
+    )
+    for trigger in ("push", "pull_request", "workflow_dispatch"):
+        assert "programme_ref" not in str(on[trigger])
+
+
+def test_ci_concurrency_group_separates_programme_legs():
+    group = _wf("ci.yml")["concurrency"]["group"]
+    assert group.endswith("-${{ inputs.programme_ref }}")
+
+
+def test_programme_preview_job_shape():
+    job = _wf("nightly.yml")["jobs"]["programme-preview"]
+    assert job["name"] == "Nightly programme preview"
+    assert not job["name"].startswith(ci_skip.NIGHTLY_JOB_PREFIX)
+    assert job["uses"] == "./.github/workflows/ci.yml"
+    assert job["if"] == "vars.PROGRAMME_BRANCH != ''"
+    assert job["with"] == {"programme_ref": "${{ vars.PROGRAMME_BRANCH }}"}
+    assert "needs" not in job
+
+
+PREVIEW_JOBS = {
+    "lint",
+    "test",
+    "coverage-report",
+    "hassfest",
+    "hacs",
+    "ha_smoke",
+    "ha_smoke_arm",
+    "highspy_smoke_314",
+    "twin",
+    "install",
+}
+TRUST_JOBS = {"test", "coverage-report", "install"}
+
+
+@pytest.mark.parametrize("name", sorted(PREVIEW_JOBS))
+def test_ci_preview_jobs_checkout_then_merge(name):
+    steps = _wf("ci.yml")["jobs"][name]["steps"]
+    assert steps[0]["uses"] == "actions/checkout@v5"
+    assert steps[0]["with"]["ref"] == "${{ inputs.programme_ref }}"
+    assert steps[0]["with"]["fetch-depth"] == 0
+    merge = next(i for i, st in enumerate(steps) if "merge-main" in st.get("uses", ""))
+    assert steps[merge]["if"] == "inputs.programme_ref != ''"
+    if name in TRUST_JOBS:
+        assert steps[merge - 1]["name"].startswith("Trust the checkout")
+    else:
+        assert merge == 1
+
+
+def test_ci_verify_sha_has_no_preview_checkout():
+    job = _wf("ci.yml")["jobs"]["verify_sha"]
+    assert not any("merge-main" in st.get("uses", "") for st in job["steps"])
+    assert all("ref" not in st.get("with", {}) for st in job["steps"])
+    assert job["steps"][-1]["env"]["PROGRAMME_REF"] == "${{ inputs.programme_ref }}"
+
+
+def test_merge_main_action_shape():
+    action = yaml.safe_load(
+        (ROOT / ".github/actions/merge-main/action.yml").read_text("utf-8")
+    )
+    assert action["runs"]["using"] == "composite"
+    step = action["runs"]["steps"][0]
+    assert step["shell"] == "bash"
+    assert "merge --no-edit origin/main" in step["run"]
+    assert "programme branch conflicts with main" in step["run"]
+    assert "git merge --abort" in step["run"]

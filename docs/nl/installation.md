@@ -32,8 +32,8 @@ Controleer eerst de [Vereisten](requirements.md). Frank Quarter Prices is
    - **Type:** `Integration`
 4. Klik **Add**.
 5. Zoek in HACS naar **Alpha EMS Manager** en klik op **Download**.
-   - Dit is een pre-release. Zet **Show beta versions** aan als `1.0.0-beta.65` niet
-     wordt aangeboden.
+   - Releases zijn volledige GitHub-releases met een bèta-versienaam. Er is geen
+     HACS-instelling nodig en de geïnstalleerde tag is ook de nieuwste versie.
 6. **Herstart Home Assistant.**
 7. Ga verder met [Configuratie](configuration.md).
 

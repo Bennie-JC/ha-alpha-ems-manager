@@ -237,7 +237,7 @@ def test_the_cleanup_leaves_nothing_a_later_run_could_inherit() -> None:
     so a short run following a long one would silently acquire the long one's
     dead-man.
     """
-    steps = plan_dispatch_cleanup()
+    steps = plan_dispatch_cleanup(4.0)
     touched = entities(steps)
 
     assert DISPATCH_POWER in touched
@@ -255,7 +255,7 @@ def test_the_cleanup_leaves_nothing_a_later_run_could_inherit() -> None:
 def test_the_stop_and_the_cleanup_never_share_a_step() -> None:
     """Whatever is withheld pending verification must actually be withheld."""
     stop = set(entities(plan_dispatch_stop()))
-    cleanup = set(entities(plan_dispatch_cleanup()))
+    cleanup = set(entities(plan_dispatch_cleanup(4.0)))
 
     assert not stop & cleanup
 
@@ -415,7 +415,7 @@ async def test_a_refused_list_reaches_no_service(hass: HomeAssistant) -> None:
 
 _NOW = datetime(2027, 1, 5, 10, 7, tzinfo=UTC)
 _STOP = entities(plan_dispatch_stop())
-_CLEANUP = entities(plan_dispatch_cleanup())
+_CLEANUP = entities(plan_dispatch_cleanup(4.0))
 _TIMEOUT = PlannerOutcome(None, "timeout", 1.0, "quarter")
 _ERROR = PlannerOutcome(None, "error", 1.0, "quarter")
 _OWN = "alphaess_own"
@@ -544,7 +544,7 @@ def test_the_fallback_paths_write_no_flash_backed_helper() -> None:
     """Stop, cleanup and the chooser never name a persistent inverter setting."""
     from .test_phase_four_boundaries import FLASH_BACKED_HELPERS
 
-    for step in plan_dispatch_stop() + plan_dispatch_cleanup():
+    for step in plan_dispatch_stop() + plan_dispatch_cleanup(4.0):
         assert not any(h in step.entity_id for h in FLASH_BACKED_HELPERS)
     for module in (ems_runner, fallback_mod):
         text = Path(module.__file__).read_text(encoding="utf-8")
@@ -562,7 +562,7 @@ def test_the_fallback_paths_write_no_flash_backed_helper() -> None:
 _SENDS = {
     "arm": plan_dispatch_power(-2.3),
     "stop": plan_dispatch_stop(),
-    "cleanup": plan_dispatch_cleanup(),
+    "cleanup": plan_dispatch_cleanup(4.0),
 }
 
 

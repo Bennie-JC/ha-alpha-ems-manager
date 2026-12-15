@@ -195,9 +195,11 @@ from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTi
 from .ems.reserve_model.recovery_mode import resolve_recovery_mode
 from .ems.tariffs.all_in import AllInPriceService
 from .ems.tariffs.assessment import (
+    MIN_CONFIRMED_STEPS,
     TariffAssessment,
     assess_tariffs,
     assess_tariffs_by_step,
+    confirmed_prefix_steps,
 )
 from .ems.tariffs.from_options import (
     TariffOptions,
@@ -1488,12 +1490,20 @@ def snapshot_from_refresh(
         now=now,
         weather=getattr(coordinator, "weather", None),
     )
+    # A reason of the window-wide assessment that no step carries covers every
+    # quarter; otherwise a confirmed leading prefix is planned and steered alone.
+    window_wide = bool(by_step.global_reasons) or bool(
+        set(assessment.reasons) - set(by_step.reasons)
+    )
+    prefix = confirmed_prefix_steps(by_step.blocked)
+    prefix_ok = not window_wide and prefix >= MIN_CONFIRMED_STEPS
     return BridgeSnapshot(
         now=now,
-        tariffs_confirmed=assessment.confirmed and by_step.confirmed,
+        tariffs_confirmed=(assessment.confirmed and by_step.confirmed) or prefix_ok,
         tariff_reasons=tuple(sorted({*assessment.reasons, *by_step.reasons})),
         tariff_blocked_steps=by_step.blocked,
-        tariff_global_block=not assessment.confirmed,
+        tariff_global_block=not assessment.confirmed and not prefix_ok,
+        tariff_confirmed_steps=prefix if prefix_ok else None,
         soc_kwh=soc,
         battery_capacity_kwh=cfg.battery_capacity_kwh,
         battery_min_soc_percent=physical_floor_percent(
@@ -2341,6 +2351,15 @@ class ShadowRunner:
         band = b.bands[0]
         slot_start = _quarter_floor(now) + k * timedelta(hours=problem.step_h)
         netting, feed_in = _slot_netting(snapshot, slot_start)
+        # Flexible loads of the booked slot only (never a window sum), so the
+        # baseline covers the same load as the LP step below.
+        flex_load_kwh = (
+            sum(
+                float(arr[k])
+                for arr in (getattr(lp_plan, "loads", None) or {}).values()
+            )
+            * problem.step_h
+        )
         committed = CommittedInputs(
             slot_start=slot_start,
             dt_h=problem.step_h,
@@ -2360,6 +2379,7 @@ class ShadowRunner:
             soc_value_eur_per_kwh=lp_plan.steps[k].stored_energy_value_eur_kwh,
             netting=netting,
             feed_in_price_eur_kwh=feed_in,
+            flex_load_kwh=flex_load_kwh,
         )
         new = committed_steps(
             committed,

@@ -18,6 +18,7 @@ from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
@@ -27,6 +28,10 @@ from .const import (
     BATTERY_KW_PRECISION,
     BATTERY_MAX_SOC_PERCENT,
     CONF_BATTERY_CAPACITY_KWH,
+    CONF_EMERGENCY_KNMI_API_KEY,
+    CONF_EMERGENCY_LATITUDE,
+    CONF_EMERGENCY_LONGITUDE,
+    CONF_ENTSOE_TOKEN,
     CONFIG_ENTRY_VERSION,
     FORECAST_MATCHER_VERSION,
     FORECAST_MAX_SNAPSHOTS_PER_TARGET,
@@ -91,6 +96,7 @@ from .forecast_history import (
 from .frank_source import FrankCapability, read_current_prices
 from .frank_source import discover as discover_frank
 from .metrics import compute_window, window_from_summaries
+from .migration import MIGRATION_BACKUP_KEY
 from .option_suggestions import suggest_battery_capacity
 from .plan import plan_as_dict
 from .policy import DEFAULT_POLICY, SHIPPED_POLICIES
@@ -1250,6 +1256,72 @@ def _installation_profile(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | 
     return None if profile is None else redacted_profile(profile, with_evidence=True)
 
 
+#: Lower-cased substrings that mark an entry key as secret-like. Every key whose
+#: name contains one of these is redacted in the ``entry`` block.
+_ENTRY_REDACT_SUBSTRINGS: tuple[str, ...] = (
+    "token",
+    "password",
+    "api_key",
+    "secret",
+    "email",
+    "latitude",
+    "longitude",
+)
+
+#: Known secret-like keys, redacted even when the substring rule would not
+#: catch a future rename. A floor, not the whole rule.
+_ENTRY_REDACT_FLOOR: frozenset[str] = frozenset(
+    {
+        CONF_ENTSOE_TOKEN,
+        CONF_EMERGENCY_LATITUDE,
+        CONF_EMERGENCY_LONGITUDE,
+        CONF_EMERGENCY_KNMI_API_KEY,
+    }
+)
+
+
+def _secret_like_keys(node: object) -> set[str]:
+    """Return every key name in ``node`` (nested too) that looks secret-like."""
+    found: set[str] = set()
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if any(part in str(key).lower() for part in _ENTRY_REDACT_SUBSTRINGS):
+                found.add(key)
+            found |= _secret_like_keys(value)
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            found |= _secret_like_keys(item)
+    return found
+
+
+def _entry_block(entry: AlphaEmsConfigEntry) -> dict[str, Any]:
+    """Return the entry version and its redacted options and data.
+
+    The migration backup may hold user-entered values, so its key is dropped
+    entirely (a redacted key would still show its name). Secret-like keys are
+    redacted but keep their name.
+    """
+    options = {
+        key: value
+        for key, value in dict(entry.options).items()
+        if key != MIGRATION_BACKUP_KEY
+    }
+    data = {
+        key: value
+        for key, value in dict(entry.data).items()
+        if key != MIGRATION_BACKUP_KEY
+    }
+    to_redact = (
+        _ENTRY_REDACT_FLOOR | _secret_like_keys(options) | _secret_like_keys(data)
+    )
+    return {
+        "version": entry.version,
+        "minor_version": entry.minor_version,
+        "options": async_redact_data(options, to_redact),
+        "data": async_redact_data(data, to_redact),
+    }
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry
 ) -> dict[str, Any]:
@@ -1263,6 +1335,7 @@ async def async_get_config_entry_diagnostics(
     coordinator: AlphaEmsCoordinator | None = getattr(entry, "runtime_data", None)
     if coordinator is None:
         return {
+            "entry": _entry_block(entry),
             "integration": {
                 "loaded": False,
                 "state": entry.state.value,
@@ -1328,6 +1401,7 @@ async def async_get_config_entry_diagnostics(
     report: dict[str, Any] = {
         "price_source": _price_source_report(coordinator),
         "health": summarize(getattr(coordinator, "health_results", None)),
+        "entry": _entry_block(entry),
         "integration": {
             "version": entry.version,
             "entry_title": entry.title,

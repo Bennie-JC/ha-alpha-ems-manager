@@ -148,7 +148,7 @@ async def test_confirm_equals_the_options_step_and_skips_conditions(
 ) -> None:
     entry = _entry(hass, registry)
     prof = registry.profiles[0]
-    result = await _flow(hass, entry.entry_id).async_step_init(
+    result = await _flow(hass, entry.entry_id).async_step_confirm(
         {"confirm_profile": True}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -195,7 +195,7 @@ async def test_abort_without_a_profile_or_entry(hass: HomeAssistant, registry) -
 async def test_unticked_box_changes_nothing(hass: HomeAssistant, registry) -> None:
     entry = _entry(hass, registry)
     before = dict(entry.options)
-    result = await _flow(hass, entry.entry_id).async_step_init(
+    result = await _flow(hass, entry.entry_id).async_step_confirm(
         {"confirm_profile": False}
     )
     assert result["type"] is FlowResultType.ABORT
@@ -231,7 +231,7 @@ def test_both_translation_keys_carry_the_same_fix_flow_placeholders() -> None:
         issues = json.loads((base / f"{lang}.json").read_text("utf-8"))["issues"]
         texts = []
         for key in ("supplier_profile", "supplier_profile_unconfirmed"):
-            init = issues[key]["fix_flow"]["step"]["init"]
+            init = issues[key]["fix_flow"]["step"]["confirm"]
             texts.append(set(re.findall(r"\{(\w+)\}", init["description"])))
             assert {"no_profile", "entry_not_found"} <= set(
                 issues[key]["fix_flow"]["abort"]
@@ -240,7 +240,64 @@ def test_both_translation_keys_carry_the_same_fix_flow_placeholders() -> None:
     en = json.loads((base / "en.json").read_text("utf-8"))["issues"]
     nl = json.loads((base / "nl.json").read_text("utf-8"))["issues"]
     assert re.findall(
-        r"\{(\w+)\}", en["supplier_profile"]["fix_flow"]["step"]["init"]["description"]
+        r"\{(\w+)\}",
+        en["supplier_profile"]["fix_flow"]["step"]["confirm"]["description"],
     ) == re.findall(
-        r"\{(\w+)\}", nl["supplier_profile"]["fix_flow"]["step"]["init"]["description"]
+        r"\{(\w+)\}",
+        nl["supplier_profile"]["fix_flow"]["step"]["confirm"]["description"],
     )
+
+
+async def _manager(hass: HomeAssistant, entry: MockConfigEntry):
+    from homeassistant.components.repairs.issue_handler import RepairsFlowManager
+    from homeassistant.helpers import issue_registry as ir
+    from homeassistant.setup import async_setup_component
+
+    assert await async_setup_component(hass, "repairs", {})
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        ISSUE_ID,
+        is_fixable=True,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="supplier_profile",
+        data={"entry_id": entry.entry_id},
+    )
+    # Register this integration's repairs platform (as HA does on load).
+    hass.data["repairs"]["platforms"] = {DOMAIN: repairs}
+    return RepairsFlowManager(hass)
+
+
+async def test_manager_start_shows_the_confirm_form_then_submit_confirms(
+    hass: HomeAssistant, registry
+) -> None:
+    entry = _entry(hass, registry)
+    manager = await _manager(hass, entry)
+    result = await manager.async_init(DOMAIN, data={"issue_id": ISSUE_ID})
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "confirm"
+    assert "user_terms" not in entry.options
+    done = await manager.async_configure(result["flow_id"], {"confirm_profile": True})
+    assert done["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["user_terms"]
+
+
+async def test_manager_unticked_box_aborts_and_changes_nothing(
+    hass: HomeAssistant, registry
+) -> None:
+    entry = _entry(hass, registry)
+    before = dict(entry.options)
+    manager = await _manager(hass, entry)
+    result = await manager.async_init(DOMAIN, data={"issue_id": ISSUE_ID})
+    assert result["step_id"] == "confirm"
+    bad = await manager.async_configure(result["flow_id"], {"confirm_profile": False})
+    assert bad["type"] is FlowResultType.ABORT
+    assert bad["reason"] == "not_confirmed"
+    assert entry.options == before
+
+
+async def test_init_ignores_its_user_input(hass: HomeAssistant, registry) -> None:
+    entry = _entry(hass, registry)
+    result = await _flow(hass, entry.entry_id).async_step_init({"issue_id": "x"})
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "confirm"

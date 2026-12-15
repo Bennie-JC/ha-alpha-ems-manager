@@ -27,7 +27,8 @@ async def test_fixture_migrates_and_survives_two_restarts(
     await hass.config.async_set_time_zone("Europe/Amsterdam")
     entry = builder(hass, config_data)
     assert entry.minor_version == 8
-    seeded = uf.register_sensor(hass, entry, "emergency_backup_hours")
+    # Always created, not option-gated (#2075 removes option-gated orphans).
+    seeded = uf.register_sensor(hass, entry, "system_status")
     await uf.assert_healthy_after_restart(hass, entry, caplog)
     assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION
     options = dict(entry.options)

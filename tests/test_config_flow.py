@@ -794,7 +794,7 @@ async def test_options_with_a_stale_frank_id_still_save(
     markers = {str(marker): marker for marker in result["data_schema"].schema}
     assert isinstance(markers[CONF_FRANK_ENTRY_ID], vol.Optional)
     suggested = markers[CONF_FRANK_ENTRY_ID].description["suggested_value"]
-    assert suggested is vol.UNDEFINED
+    assert suggested is None
 
     payload = grid_page_payload(frank_config_entry.entry_id)
     payload.pop(CONF_FRANK_ENTRY_ID)
@@ -871,7 +871,7 @@ async def test_sole_entry_is_suggested_only_for_a_never_stored_key(
     if (stored == "absent" and extra == 1) or (stored == "value" and extra):
         assert suggested == entries[0].entry_id
     else:
-        assert suggested in (None, vol.UNDEFINED)
+        assert suggested is None
 
 
 # --- Emergency reserve options step ---------------------------------------
@@ -2032,6 +2032,75 @@ async def test_an_emptied_investment_field_is_removed_not_zeroed(
     assert options["pv_investment_eur"] == 222.0
     assert "boiler_investment_eur" not in options
     assert "heat_pump_investment_eur" not in options
+
+
+_BATTERY_ECONOMICS_VALUES = {
+    "battery_investment_eur": 4000.0,
+    "battery_subsidy_eur": 500.0,
+    "other_one_time_credit_eur": 100.0,
+    "battery_investment_date": "2024-03-01",
+}
+
+
+async def _submit_economics(
+    hass: HomeAssistant, entry: MockConfigEntry, overrides: dict
+) -> None:
+    result = await open_options(hass, entry.entry_id, "economics")
+    defaults = {
+        str(m): m.default()
+        for m in result["data_schema"].schema
+        if m.default is not vol.UNDEFINED
+    }
+    await hass.config_entries.options.async_configure(
+        result["flow_id"], {**defaults, **overrides}
+    )
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize("key", tuple(_BATTERY_ECONOMICS_VALUES))
+async def test_an_emptied_battery_economics_field_is_removed_alone(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, key: str
+) -> None:
+    """Emptying one battery economics field drops it; the others stay as submitted."""
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            **_BATTERY_ECONOMICS_VALUES,
+            "boiler_investment_eur": 111.0,
+            "allow_battery_export": True,
+        },
+    )
+    control_mode = setup_integration.options.get("control_mode")
+    submitted = {k: v for k, v in _BATTERY_ECONOMICS_VALUES.items() if k != key}
+    await _submit_economics(
+        hass, setup_integration, {**submitted, "boiler_investment_eur": 111.0}
+    )
+    options = setup_integration.options
+    assert key not in options
+    for other, value in submitted.items():
+        assert options[other] == value
+    assert options["boiler_investment_eur"] == 111.0
+    assert options.get("control_mode") == control_mode
+    assert options["allow_battery_export"] is True
+
+
+async def test_battery_economics_values_are_kept_and_updated_including_zero(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Present values are stored, a 0.0 amount and a date included."""
+    await _submit_economics(hass, setup_integration, _BATTERY_ECONOMICS_VALUES)
+    for key, value in _BATTERY_ECONOMICS_VALUES.items():
+        assert setup_integration.options[key] == value
+    updated = {
+        "battery_investment_eur": 0.0,
+        "battery_subsidy_eur": 0.0,
+        "other_one_time_credit_eur": 0.0,
+        "battery_investment_date": "2025-01-15",
+    }
+    await _submit_economics(hass, setup_integration, updated)
+    for key, value in updated.items():
+        assert setup_integration.options[key] == value
 
 
 async def test_config_dataclass_exposes_none_for_absent_investments(

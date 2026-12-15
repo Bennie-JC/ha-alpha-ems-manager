@@ -41,7 +41,10 @@ async def _added(coordinator) -> list:
         return None
 
     original = sensor_module.async_load_steering_texts
+    original_cleanup = sensor_module.remove_sensor_registry_entries
     sensor_module.async_load_steering_texts = _no_texts
+    # No hass and no registry here; the orphan cleanup (#2075) is tested elsewhere.
+    sensor_module.remove_sensor_registry_entries = lambda *_args: None
     try:
         await sensor_module.async_setup_entry(
             None,
@@ -50,6 +53,7 @@ async def _added(coordinator) -> list:
         )
     finally:
         sensor_module.async_load_steering_texts = original
+        sensor_module.remove_sensor_registry_entries = original_cleanup
     return added
 
 

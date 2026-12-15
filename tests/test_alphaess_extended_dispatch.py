@@ -252,6 +252,7 @@ def test_a_change_inside_the_dwell_is_reported() -> None:
 
 def _coordinator(sent: list, intent: str, *, stop_lands: bool = True):
     coord = object.__new__(coord_mod.AlphaEmsCoordinator)
+    coord._discharge_cutoff_readback = lambda: 4
     coord.store = SimpleNamespace(execution_record={"intent": intent, "action": None})
     results = iter([stop_lands, True] if stop_lands else [False])
 
@@ -322,11 +323,11 @@ def test_a_failed_stop_keeps_the_pv_switch_untouched_until_it_lands() -> None:
 
 def test_the_restore_plans_are_pure_and_write_no_flash_backed_register() -> None:
     assert plan_dispatch_stop() == plan_dispatch_stop()
-    assert plan_dispatch_cleanup() == plan_dispatch_cleanup()
+    assert plan_dispatch_cleanup(4.0) == plan_dispatch_cleanup(4.0)
     assert plan_dispatch_floor_hold(20, 20) == plan_dispatch_floor_hold(20, 20)
     for step in (
         plan_dispatch_stop()
-        + plan_dispatch_cleanup()
+        + plan_dispatch_cleanup(4.0)
         + plan_dispatch_floor_hold(20, 20)
     ):
         assert not step.entity_id.endswith("max_feed_to_grid")
@@ -380,7 +381,7 @@ def test_end_of_row_keeps_a_floor_hold_when_a_floor_applies(
     assert written[0] == plan_dispatch_stop()
     second = written[1]
     if expected_floor is None:
-        assert second == plan_dispatch_cleanup()
+        assert second == plan_dispatch_cleanup(4.0)
         return
     # A hold: mode 2, power 0, cutoff at the floor, enable last, volatile only.
     assert second == plan_dispatch_floor_hold(expected_floor, 25)
@@ -510,7 +511,9 @@ def test_the_hold_ends_with_the_resting_cleanup_once_no_floor_applies() -> None:
         coord._async_renew_floor_hold(NOW, _hold_snapshot(active=True, duration=20.0))
     )
     assert sent[0] == ((DISPATCH_ENABLE, "turn_off"),)
-    assert sent[1] == tuple((s.entity_id, s.service) for s in plan_dispatch_cleanup())
+    assert sent[1] == tuple(
+        (s.entity_id, s.service) for s in plan_dispatch_cleanup(4.0)
+    )
     assert coord._floor_hold is None
 
 

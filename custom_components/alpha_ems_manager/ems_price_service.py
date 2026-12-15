@@ -131,6 +131,14 @@ EVENT_FALLBACK = "fallback"
 EVENT_RECOVERED = "recovered"
 EVENT_ALL_DOWN = "all_down"
 
+NOT_PUBLISHED = "not_published"
+
+
+def _is_held_back(reason: str | None) -> bool:
+    """True for an attempt that is neither a success nor a health failure."""
+    text = reason or ""
+    return text.endswith("min_interval") or text.endswith(NOT_PUBLISHED)
+
 
 class PriceProvider(Protocol):
     """One price source: a name and a way to fetch one market day."""
@@ -255,7 +263,7 @@ class PriceService:
                 self._health[a.source] = SourceHealth(
                     a.source, now, health.last_failure, health.last_failure_reason, 0
                 )
-            elif not (a.reason or "").endswith("min_interval"):  # held back, not down
+            elif not _is_held_back(a.reason):  # held back, not down
                 self._health[a.source] = SourceHealth(
                     a.source,
                     health.last_success,
@@ -280,9 +288,7 @@ class PriceService:
     def _record_none(self, attempts: Sequence[Any], now: datetime) -> bool:
         """Note a day nobody delivered; True when every source really failed."""
         failed = {
-            a.source
-            for a in attempts
-            if not a.ok and not (a.reason or "").endswith("min_interval")
+            a.source for a in attempts if not a.ok and not _is_held_back(a.reason)
         }
         down = bool(self._order) and failed >= set(self._order)
         if down and not self._all_down:
@@ -341,8 +347,8 @@ class PriceService:
         if source == PRICE_SOURCE_ENERGYCHARTS:
             return ENERGYCHARTS_URL, {
                 "bzn": "NL",
-                "start": (day - timedelta(days=1)).isoformat(),
-                "end": (day + timedelta(days=1)).isoformat(),
+                "start": day.isoformat(),
+                "end": day.isoformat(),
             }
         quarters = market_day_quarters(day)
         fmt = "%Y%m%d%H%M"
@@ -368,6 +374,10 @@ class PriceService:
         url, params = self._request(source, day)
         self._last_request[source] = now
         result = await self._client.fetch(url, params=params)
+        if result.status in (204, 404) or (
+            result.ok and (result.body is None or not result.body.strip())
+        ):
+            return None, NOT_PUBLISHED, True  # nothing published yet: not a failure
         if not result.ok or result.body is None:
             return None, self._clean(result.error or "fetch failed"), True
         try:

@@ -15,7 +15,7 @@ field — it is a list of questions.
 
 **Settings → Devices & Services → Alpha EMS Manager → Download diagnostics**
 
-You get a JSON file. It contains no credentials — the integration holds none — and no full
+You get a JSON file. It contains no credentials (any secret-like option value is redacted) and no full
 history dump.
 
 ---
@@ -221,9 +221,21 @@ change) and every full hour. It holds no entity ids and no error text.
 
 ---
 
+## What is the entry block?
+
+The `entry` block lists the config entry `version` and `minor_version` and its current
+`options` and `data`, as stored. It lets a verifier see the current values (for example
+the investment amounts, `max_export_kw` or the grid-charging switches) before it submits
+an options step, so it cannot wipe a value by submitting blind. Credentials, e-mail
+addresses and coordinates are redacted: such a key keeps its name, but its value reads
+`**REDACTED**`. The migration backup is never included. Entity ids are shown as
+configured.
+
+---
+
 ## What is not in diagnostics
 
-No credentials, no full learning history, and no price series. The `price` block carries
+No credentials (redacted in the `entry` block), no full learning history, and no price series. The `price` block carries
 the counts, the coverage, the horizon and why the next day may be absent — but never the
 series itself.
 

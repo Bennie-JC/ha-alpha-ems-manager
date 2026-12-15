@@ -1,7 +1,7 @@
 # Installing or updating EMS Next Generation
 
-EMS Next Generation is part of Alpha EMS Manager `1.0.0-beta.65`. It is a
-pre-release, so HACS only offers it when beta versions are enabled.
+EMS Next Generation is part of Alpha EMS Manager `1.0.0-beta.66`. It is a
+full release with a beta version name, so HACS offers it without any setting.
 
 ## Install through HACS
 
@@ -11,8 +11,7 @@ pre-release, so HACS only offers it when beta versions are enabled.
    - **Repository:** `https://github.com/Bennie-JC/ha-alpha-ems-manager`
    - **Type:** `Integration`
 4. Click **Add**, search HACS for **Alpha EMS Manager** and open it.
-5. Enable **Show beta versions** (see below), pick `1.0.0-beta.65` and click
-   **Download**.
+5. Pick `1.0.0-beta.66` and click **Download**.
 6. **Restart Home Assistant.**
 7. Add the integration under **Settings → Devices & services** and continue
    with [`CONFIGURATION.md`](CONFIGURATION.md).
@@ -23,8 +22,7 @@ Before you update, make a backup: see
 [`BACKUP_AND_ROLLBACK.md`](BACKUP_AND_ROLLBACK.md).
 
 1. Open **HACS** → **Alpha EMS Manager**.
-2. Enable **Show beta versions**, then choose **Update information** or reload
-   the page so HACS sees `1.0.0-beta.65`.
+2. Choose **Update information** or reload the page so HACS sees `1.0.0-beta.66`.
 3. Click **Update** (or **Download** with that version selected) and restart
    Home Assistant.
 
@@ -32,12 +30,10 @@ Your existing options carry over. The config entry moves from version 2.1 to
 2.2 automatically; nothing new is switched on (see
 [`CONFIGURATION.md`](CONFIGURATION.md)).
 
-## Enable beta versions
+## Beta version names
 
-In HACS, open **Alpha EMS Manager**, use the **⋮** menu and enable
-**Show beta versions** (on some HACS versions the toggle sits in the
-**Redownload** dialog). Without it HACS offers only the latest stable release,
-and none exists yet.
+Releases are full GitHub releases that keep a beta version name, so no HACS
+setting is needed: the installed tag and the latest version are the same.
 
 ## The `highspy` requirement
 

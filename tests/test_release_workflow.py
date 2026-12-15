@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import re
 from pathlib import Path
 
@@ -47,7 +48,37 @@ def _names(wf: dict) -> list[str]:
     return [s.get("name", s.get("uses")) for s in _job(wf)["steps"]]
 
 
-def check(wf: dict, text: str) -> list[str]:
+HACS_JSON = ROOT / "hacs.json"
+HACS_FORBIDDEN = ("zip_release", "filename", "hide_default_branch")
+BETA_PHRASES = (
+    "show beta versions",
+    "beta versions are enabled",
+    "commit sha",
+    "enable-beta-versions",
+)
+BETA_DOCS = (
+    "docs/en/installation.md",
+    "docs/nl/installation.md",
+    "README.md",
+    "docs/ems-ng/INSTALLATION.md",
+    "docs/ems-ng/README.md",
+)
+
+
+def _real_hacs() -> dict:
+    return json.loads(HACS_JSON.read_text())
+
+
+def _real_docs() -> dict[str, str]:
+    return {name: (ROOT / name).read_text() for name in BETA_DOCS}
+
+
+def check(
+    wf: dict,
+    text: str,
+    hacs: dict | None = None,
+    docs: dict[str, str] | None = None,
+) -> list[str]:
     """Return the problems of a release workflow (empty means it is fine)."""
     problems: list[str] = []
     if _triggers(wf) != {"workflow_dispatch"}:
@@ -94,10 +125,29 @@ def check(wf: dict, text: str) -> list[str]:
     if PUSH_GATE.search(pre):
         problems.append("push permission gate")
     rel = _step(wf, RELEASE_STEP)["run"]
-    if "/releases" not in rel or '"prerelease": True' not in rel:
+    if (
+        "/releases" not in rel
+        or '"prerelease": False' not in rel
+        or '"make_latest": "true"' not in rel
+    ):
         problems.append("release payload")
     if '"tag_name"' not in rel or "!= 201" not in rel:
         problems.append("release checks")
+    # The tag HACS installs is "v" + the version the preflight matched against
+    # the manifest, in the preflight, the tag step and the release payload.
+    if '"tag_name": "v" + version' not in rel or 'tag = "v" + version' not in pre:
+        problems.append("release tag")
+    if 'git tag -a "v${RELEASE_VERSION}"' not in _step(wf, TAG)["run"]:
+        problems.append("tag step")
+    hacs = _real_hacs() if hacs is None else hacs
+    for key in HACS_FORBIDDEN:
+        if key in hacs:
+            problems.append("hacs.json has " + key)
+    docs = _real_docs() if docs is None else docs
+    for name in BETA_DOCS:
+        for phrase in BETA_PHRASES:
+            if phrase in docs.get(name, "").lower():
+                problems.append(name + " has " + phrase)
     for banned in (BANNED_CLI, "jq", "GH_TOKEN", "concurrency", "secrets.", "cosign"):
         if banned in text:
             problems.append("banned " + banned)
@@ -185,8 +235,24 @@ def _mutated(fn) -> tuple[dict, str]:
 
 MUTATIONS = {
     "pull_request added": lambda wf, t: wf[True].update(pull_request={}),
-    "prerelease dropped": lambda wf, t: _step(wf, RELEASE_STEP).update(
-        run=_step(wf, RELEASE_STEP)["run"].replace('"prerelease": True', '"x": 1')
+    "prerelease restored": lambda wf, t: _step(wf, RELEASE_STEP).update(
+        run=_step(wf, RELEASE_STEP)["run"].replace(
+            '"prerelease": False', '"prerelease": True'
+        )
+    ),
+    "make_latest dropped": lambda wf, t: _step(wf, RELEASE_STEP).update(
+        run=_step(wf, RELEASE_STEP)["run"].replace('"make_latest": "true"', '"x": 1')
+    ),
+    "tag stops being v+version": lambda wf, t: _step(wf, RELEASE_STEP).update(
+        run=_step(wf, RELEASE_STEP)["run"].replace('"v" + version', "version")
+    ),
+    "preflight tag changed": lambda wf, t: _step(wf, PREFLIGHT).update(
+        run=_step(wf, PREFLIGHT)["run"].replace('tag = "v" + version', "tag = version")
+    ),
+    "tag step changed": lambda wf, t: _step(wf, TAG).update(
+        run=_step(wf, TAG)["run"].replace(
+            '"v${RELEASE_VERSION}"', '"${RELEASE_VERSION}"'
+        )
     ),
     "ubuntu-latest": lambda wf, t: _job(wf).update({"runs-on": "ubuntu-latest"}),
     "reordered": lambda wf, t: _job(wf)["steps"].reverse(),
@@ -217,6 +283,28 @@ MUTATIONS = {
         run=_step(wf, PREFLIGHT)["run"] + 'if "push" in permissions:\n    pass\n'
     ),
 }
+
+
+@pytest.mark.parametrize("key", HACS_FORBIDDEN)
+def test_hacs_json_key_is_detected(key):
+    wf, text = _real()
+    assert check(wf, text, hacs={**_real_hacs(), key: True}) != []
+
+
+@pytest.mark.parametrize("name", BETA_DOCS)
+def test_doc_with_beta_phrase_is_detected(name):
+    wf, text = _real()
+    docs = _real_docs()
+    assert check(wf, text, docs=docs) == []
+    for extra in (
+        "Enable **Show beta versions**.",
+        "Zet **Show beta versions** aan.",
+        "HACS only offers it when beta versions are enabled.",
+        "HACS shows a commit sha as the update.",
+        "See [x](INSTALLATION.md#enable-beta-versions).",
+    ):
+        bad = {**docs, name: docs[name] + "\n" + extra}
+        assert check(wf, text, docs=bad) != []
 
 
 @pytest.mark.parametrize("name", sorted(MUTATIONS))

@@ -68,3 +68,31 @@ def test_price_never_exceeds_import_and_partial_year_passes_through():
 def test_missing_feed_in_keeps_import_price():
     p = _run(n=3, headroom=0.0, feed=[None, FEED, None]).prices
     assert p == (IMP, FEED, IMP)
+
+
+def _netting3(imp_kwh, exp_kwh, partial_year):
+    return marginal_export_prices(
+        [IMP] * 3,
+        [FEED] * 3,
+        [True] * 3,
+        [2.0] * 3,
+        imp_kwh,
+        exp_kwh,
+        None,
+        partial_year,
+    ).prices
+
+
+@pytest.mark.parametrize(
+    ("imp_kwh", "exp_kwh", "partial_year", "expected"),
+    [
+        (3.0, 2.9, True, [0.30, 0.175, 0.05]),
+        (3.0, 2.9, False, [0.0625, 0.05, 0.05]),
+        (0.0, 0.5, True, [0.05, 0.05, 0.05]),
+        (3.0, 3.0, False, [0.05, 0.05, 0.05]),
+    ],
+)
+def test_partial_year_headroom_ignores_ledger_export(
+    imp_kwh, exp_kwh, partial_year, expected
+):
+    assert _netting3(imp_kwh, exp_kwh, partial_year) == pytest.approx(expected)
