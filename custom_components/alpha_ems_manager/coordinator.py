@@ -4128,8 +4128,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @callback
     def _authorisation_block(self) -> dict[str, Any]:
-        """Return the two-cap authorisation state, from :mod:`.execution`."""
-        forward = self._forward
+        """Return the two-cap authorisation state, from :mod:`.execution`.
+
+        ``delivered_since_forward_kwh`` is the forward cap's own accumulator: the
+        objective battery energy delivered since the latest affirming
+        publication's boundary (``forward_from``), which is what the cap binds
+        on. It is published measured, as :meth:`_forward_now` reads it; the
+        stored cap only carries the ``0.0`` it was built with, so publishing that
+        showed 0.0 however much was delivered (#2113). It is ``None`` whenever no
+        forward cap is in force -- a run executed by the quarter authority alone,
+        no run, or a run that has ended -- because it measures from a
+        publication boundary, not from the start of a run. The delivered energy
+        per quarter is ``quarter.completed_quarters[].realized_battery_kwh``
+        (with ``objective_battery_kwh``), and ``quarter.
+        battery_realized_this_quarter_kwh`` for the quarter in flight.
+        """
+        forward = self._forward_now()
         block: dict[str, Any] = {
             "forward_authorised_kwh": None,
             "forward_from": None,
