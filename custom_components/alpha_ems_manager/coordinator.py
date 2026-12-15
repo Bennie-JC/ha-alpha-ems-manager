@@ -1812,6 +1812,20 @@ def _instant_or_none(value: Any) -> datetime | None:
         return None
 
 
+def _plan_floor_energy_kwh(plan: Any, limits: Any) -> float | None:
+    """Return the DC energy at the plan's write floor, unrounded, or ``None``.
+
+    Reads ``plan.reserve.write_floor_percent``: the floor the plan really holds
+    (protection floor, raised by the emergency reserve when enabled). Display
+    only. It leaves out the read-back inverter cutoff, which only the volatile
+    floor hold adds. ``None`` when the plan has no reserve yet.
+    """
+    reserve = getattr(plan, "reserve", None)
+    if reserve is None or limits is None:
+        return None
+    return limits.energy_for_soc(reserve.write_floor_percent)
+
+
 def plan_projection(
     *,
     intervals: tuple[Any, ...],
@@ -5584,6 +5598,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             lp_state = None if plan is None else plan.state
             moment = dt_util.now() if now is None else now
             floor_energy_kwh = 0.0 if lp_state is None else lp_state.floor_energy_kwh
+            write_floor_kwh = _plan_floor_energy_kwh(
+                plan, None if lp_state is None else lp_state.limits
+            )
+            if write_floor_kwh is not None:
+                floor_energy_kwh = max(floor_energy_kwh, write_floor_kwh)
             # The plan never goes below its emergency-reserve floor, so the
             # time "the plan reaches the floor" is read against the larger of
             # the hard minimum and the actionable target's reserve floor (same
