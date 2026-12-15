@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.67.1]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.1.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.1.md).
+
+### Fixed
+
+- Fix (#2113): the EMS's own floor hold (`own_hold`) counts as ours in the safety gate. Before, only a run with a record and the marker passed the active-dispatch check, so control stayed `inhibited` with `dispatch_active` while the hold was in place, and a planned charge, discharge or export was blocked. Stop and sustain decisions keep the strict ownership rule, and a dispatch without a matching own hold record still inhibits.
+- Fix (#2113): after a restart the floor hold is never written below the last known reserve. While the plan data is still loading, the renewal and the stop path keep the restored hold at max(recorded hold floor, read-back inverter cutoff) instead of ending it with the resting cleanup at the read-back cutoff. A known plan without a floor still ends the hold.
+- Fix (#2113): while the plan loads, no stop, renew, abort, reset or Off path lowers the active dispatch cutoff. A row or campaign stop over an active dispatch keeps a floor hold at max(active dispatch cutoff, read-back inverter cutoff), and every resting cleanup writes no cutoff below the dispatch cutoff register. Once the plan is known the renewal moves the hold to the plan floor or ends it.
+
 ## [1.0.0-beta.67]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.md).

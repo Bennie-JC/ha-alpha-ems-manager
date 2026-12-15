@@ -173,15 +173,27 @@ def test_lp_payback_keeps_first_day_without_learned_history(monkeypatch, key):
     assert payback_reading(coord, key, TODAY).reason == REASON_FIRST_DAY_IN_PROGRESS
 
 
-def test_measured_path_reports_no_day_data_with_learned_history(monkeypatch):
+@pytest.mark.parametrize("steering", ["alphaess_own", "ems_lp"])
+def test_savings_and_net_return_report_no_finalised_days_with_learned_history(
+    monkeypatch, steering
+):
     _with_learned_history(monkeypatch)
     coord = _coordinator([], config=BATTERY_CONFIG, first_day=True)
-    coord.entry = SimpleNamespace(options={"steering": "alphaess_own"})
-    for key in ("payback_total", "payback_battery"):
-        assert payback_reading(coord, key, TODAY).reason == REASON_NO_DAY_DATA
-    assert net_return_after_wear_reading(coord).reason == REASON_NO_DAY_DATA
+    coord.entry = SimpleNamespace(options={"steering": steering})
+    assert net_return_after_wear_reading(coord).reason == "no_finalised_days"
     for key in ("savings_versus_no_battery", "savings_versus_self_consumption"):
-        assert realised_savings(coord, key).reason == REASON_NO_DAY_DATA
+        assert realised_savings(coord, key).reason == "no_finalised_days"
+
+
+def test_savings_and_net_return_keep_first_day_without_learned_history(monkeypatch):
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.sensor_provider.learned_history_exists",
+        lambda _coordinator: False,
+    )
+    coord = _coordinator([], config=BATTERY_CONFIG, first_day=True)
+    assert net_return_after_wear_reading(coord).reason == REASON_FIRST_DAY_IN_PROGRESS
+    for key in ("savings_versus_no_battery", "savings_versus_self_consumption"):
+        assert realised_savings(coord, key).reason == REASON_FIRST_DAY_IN_PROGRESS
 
 
 @pytest.mark.parametrize(("imp", "exp"), [(0.2, 0.0), (0.0, 0.0)])
