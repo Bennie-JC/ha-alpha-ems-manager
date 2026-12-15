@@ -46,6 +46,7 @@ from .const import (
     BATTERY_SOC_PRECISION,
     CONSTRAINT_MAX_SOC,
     CONSTRAINT_MIN_SOC,
+    REASON_BELOW_RESERVE,
 )
 from .ems.execution.decision import QuarterDecision
 from .plan import BatteryPlan
@@ -232,7 +233,10 @@ _DECISION_CARRIES = {
 
 
 def align_with_decision(
-    intent: ControlIntent | None, decision: QuarterDecision | None
+    intent: ControlIntent | None,
+    decision: QuarterDecision | None,
+    *,
+    recovery_charge: bool = False,
 ) -> ControlIntent | None:
     """Return ``intent`` only as far as the frozen quarter decision allows.
 
@@ -241,10 +245,26 @@ def align_with_decision(
     a hold, a discharge beside a charge) is dropped, and a charge never exceeds
     the decision's power. A rest (zero energy) always passes. Without a decision
     the intent is returned unchanged.
+
+    One exception, and only for the reserve (#2113): ``recovery_charge`` says the
+    charge is an admitted run's frozen reserve-recovery buy. A hold whose reason
+    is ``below_reserve`` vetoes letting the battery go lower; it does not veto
+    that charge, which raises the battery toward the reserve. Without the
+    exception a newer plan that moved its own recovery row to the next quarter
+    dropped the admitted run's charge every quarter, and nothing was commanded
+    while the battery stayed below the reserve. The charge keeps its own,
+    already clamped power. Every other charge beside a hold is still dropped.
     """
     if intent is None or decision is None:
         return intent
     if not intent.moves_battery:
+        return intent
+    if (
+        recovery_charge
+        and intent.action == "charge"
+        and decision.action == ACTION_HOLD
+        and decision.reason == REASON_BELOW_RESERVE
+    ):
         return intent
     if intent.action not in _DECISION_CARRIES.get(decision.action, frozenset()):
         return None

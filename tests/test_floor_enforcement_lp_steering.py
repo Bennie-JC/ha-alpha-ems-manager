@@ -128,17 +128,26 @@ async def test_no_readback_writes_nothing(hass: HomeAssistant, monkeypatch) -> N
 
 async def test_a_run_means_busy_and_no_write(hass: HomeAssistant) -> None:
     fake = _fake(hass)
-    for attr in ("record", "carried"):
-        coord = _lp(hass)
-        if attr == "record":
-            coord.store = SimpleNamespace(execution_record={"x": 1})
-        else:
-            coord._carried = SimpleNamespace(run_id="r")
-        assert (
-            await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
-            == const.FLOOR_ENFORCE_BUSY
-        )
+    coord = _lp(hass)
+    coord.store = SimpleNamespace(execution_record={"x": 1})
+    # The run armed (its record exists): the run decides the battery.
+    coord._carried = SimpleNamespace(run_id="r", actionable_at=lambda now: True)
+    assert (
+        await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
+        == const.FLOOR_ENFORCE_BUSY
+    )
     assert fake.total_writes == 0
+
+
+async def test_an_open_run_without_a_record_is_not_busy(hass: HomeAssistant) -> None:
+    _fake(hass)
+    coord = _lp(hass)
+    # Its window is open but it never armed: it commands nothing (#2113).
+    coord._carried = SimpleNamespace(run_id="r", actionable_at=lambda now: True)
+    assert (
+        await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
+        == const.FLOOR_ENFORCE_WRITTEN
+    )
 
 
 async def test_a_foreign_dispatch_yields_no_write(hass: HomeAssistant) -> None:

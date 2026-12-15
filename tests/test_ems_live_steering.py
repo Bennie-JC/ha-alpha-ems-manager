@@ -1872,3 +1872,30 @@ def test_rounding_memo_is_invalidated_when_the_shortfall_changes():
     assert again[1] == recovery
     _, back = selector._hold_rounded(outcome, outcome.plan, None, 0.0)
     assert 0 in back
+
+
+# --- #2113: the executed power of the quarter at ``now`` feeds the floor hold ---
+
+
+def test_a_below_minimum_step_now_executes_nothing():
+    # Step 0 covers NOW: a 0.016 kWh charge (0.064 kW) below the minimum
+    # delivery. The raw LP power is not a hold; the decision executes nothing.
+    outcome = _outcome([_step(0, 0.016), _step(1), _step(2), _step(3, 0.5)])
+    selector, _ = _select(STEERING_EMS_LP, outcome)
+    assert selector.source == "lp"
+    assert selector.commanded_battery_kw == pytest.approx(0.064)
+    assert selector.executed_step_kw == 0.0
+
+
+def test_an_executable_charge_step_now_is_executed():
+    selector, _ = _select(STEERING_EMS_LP, CHARGING)
+    assert selector.executed_step_kw == pytest.approx(2.0)
+
+
+def test_own_mode_forgets_the_executed_step():
+    selector, _ = _select(STEERING_EMS_LP, CHARGING)
+    selector, _ = _select(STEERING_EMS_LP, _outcome([], status="error"), selector)
+    assert selector.executed_step_kw is None
+    selector, _ = _select(STEERING_EMS_LP, CHARGING, selector)
+    selector.discard_plan()
+    assert selector.executed_step_kw is None
