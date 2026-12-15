@@ -370,6 +370,7 @@ from .const import (
     OWNERSHIP_DEGRADED,
     OWNERSHIP_FOREIGN,
     OWNERSHIP_NONE,
+    OWNERSHIP_OWN_HOLD,
     OWNERSHIP_OWNED,
     OWNERSHIP_RELEASING,
     OWNERSHIP_UNPROVEN,
@@ -800,7 +801,7 @@ DISPATCH_WRITE_STOP_ONLY = "stop_only"
 DISPATCH_WRITE_NONE = "none"
 
 _DISPATCH_WRITE_REFUSED_STATES = frozenset(
-    {OWNERSHIP_FOREIGN, OWNERSHIP_UNPROVEN, OWNERSHIP_RELEASING}
+    {OWNERSHIP_FOREIGN, OWNERSHIP_UNPROVEN, OWNERSHIP_RELEASING, OWNERSHIP_OWN_HOLD}
 )
 
 
@@ -4967,6 +4968,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return LIFECYCLE_RELEASING
         if ownership_state == OWNERSHIP_FOREIGN:
             return LIFECYCLE_FOREIGN
+        # ``OWNERSHIP_OWN_HOLD`` deliberately has no branch: it behaves like ``none``
+        # (nothing of a run is executing), so it falls through to starting /
+        # admitted / idle, whichever the facts say, and is never foreign.
         if ownership_state == OWNERSHIP_UNPROVEN:
             return LIFECYCLE_UNPROVEN
         if stop_reason == EXECUTION_STOP_TIMER_NOT_REFRESHED:
@@ -8409,6 +8413,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return FLOOR_ENFORCE_NO_READBACK
             return FLOOR_ENFORCE_NO_FLOOR
         active = bool(snapshot is not None and snapshot.dispatch_active)
+        # Reached only with no in-memory hold (the ``_floor_hold`` check above
+        # returns first), so an own hold never lands here: this is the restart
+        # case, restored by the hold-restart work, not by ownership.
         if active and self._ownership_now(snapshot, now) != OWNERSHIP_OWNED:
             return FLOOR_ENFORCE_NOT_OWNED
         duration = deadman_minutes(
@@ -8789,6 +8796,32 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             dispatch_timer_finishes_at=(
                 None if snapshot is None else snapshot.dispatch_timer_finishes_at
             ),
+            own_floor_hold=self._holds_floor_hold_readback(snapshot),
+        )
+
+    def _holds_floor_hold_readback(self, snapshot: Any) -> bool:
+        """Return whether the read-back is exactly our in-memory floor hold.
+
+        The held floor comes from the recorded ``_floor_hold``, never from the
+        read-back alone. No run record may exist (a record means the run path
+        decides ownership); a carried run may, because a start is decided while the
+        hold is still in memory and the hold is dropped only once it arms.
+        """
+        hold = getattr(self, "_floor_hold", None)
+        if hold is None or snapshot is None or not snapshot.dispatch_active:
+            return False
+        if self.store.execution_record is not None:
+            return False
+        setpoint = snapshot.dispatch_setpoint_kw
+        cutoff = snapshot.dispatch_cutoff_percent
+        duration = snapshot.dispatch_duration_minutes
+        if setpoint is None or cutoff is None or duration is None:
+            return False
+        return (
+            snapshot.dispatch_selected_mode == DISPATCH_MODE_SOC_CONTROL
+            and abs(setpoint) == 0
+            and abs(cutoff - hold[0]) <= 0.5
+            and round(duration) in DISPATCH_DEADMAN_MINUTES
         )
 
     @callback
