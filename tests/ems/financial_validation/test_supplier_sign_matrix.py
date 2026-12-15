@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from custom_components.alpha_ems_manager.ems.tariffs import registry as reg
+from custom_components.alpha_ems_manager.ems.tariffs.assessment import assess_tariffs
 from custom_components.alpha_ems_manager.ems.tariffs.calculator import (
     FRACTION_UNIT,
     QuarterTariff,
@@ -28,6 +29,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.registry import (
     Registry,
     load_bundled,
 )
+from custom_components.alpha_ems_manager.ems.tariffs.terms import Resolution
 
 # ``KIND_DIRECTION`` does not exist in releases before the sign table, so the
 # module still imports there and the pinned case fails on its assertion.
@@ -302,3 +304,81 @@ def test_frank_2026_feed_in_compensation_raises_net_feed_in():
         _price(up, MARKET_DIRECTION).net_feed_in
         > _price(base, MARKET_DIRECTION).net_feed_in
     )
+
+
+# --- 2027 profiles: pinned kinds, statuses and reasons ----------------------
+
+PER_KWH_FEED_IN_KINDS = {"feed_in_markup", "feed_in_fee_per_kwh"}
+# Kinds that only give a notice when unconfirmed (terms.NON_BLOCKING_KINDS).
+NOTICE_ONLY_KINDS = {"fixed_monthly", "feed_in_bonus"}
+PROFILES_2027 = [p for p in PROFILES if p.valid_from.isoformat() == "2027-01-01"]
+# supplier -> {kind: status}; pinned so a dropped or changed component shows up.
+PINNED_2027 = {
+    "frank-energie": {
+        "feed_in_markup": "confirmed",
+        "purchase_markup": "missing",
+        "fixed_monthly": "missing",
+    },
+    "zonneplan": {"feed_in_markup": "confirmed", "feed_in_bonus": "confirmed"},
+    "tibber": {
+        "purchase_markup": "assumed",
+        "fixed_monthly": "assumed",
+        "feed_in_fee_per_kwh": "confirmed",
+    },
+    "anwb-energie": {
+        "purchase_markup": "assumed",
+        "feed_in_fee_per_kwh": "confirmed",
+    },
+    "nextenergy": {
+        "feed_in_fee_per_kwh": "confirmed",
+        "feed_in_markup": "confirmed",
+    },
+}
+COMPONENT_CASES_2027 = [
+    pytest.param(p, i, id=f"{_id(p)}/{c.kind}#{i}")
+    for p in PROFILES_2027
+    for i, c in enumerate(p.components)
+    if not c.confirmed
+]
+
+
+def test_2027_profiles_are_the_pinned_suppliers():
+    assert {p.supplier_id for p in PROFILES_2027} == set(PINNED_2027)
+    assert len(PROFILES_2027) == len(PINNED_2027)
+
+
+@pytest.mark.parametrize("profile", PROFILES_2027, ids=_id)
+def test_2027_profile_pins_kinds_and_statuses(profile):
+    actual = {c.kind: c.status for c in profile.components}
+    assert len(actual) == len(profile.components), "duplicate kind"
+    assert actual == PINNED_2027[profile.supplier_id]
+
+
+@pytest.mark.parametrize("profile", PROFILES_2027, ids=_id)
+def test_2027_profile_declares_a_per_kwh_feed_in_kind(profile):
+    feed_in = [c for c in profile.components if c.kind in PER_KWH_FEED_IN_KINDS]
+    assert feed_in, f"{_id(profile)}: no per-kWh feed-in kind"
+    for c in feed_in:
+        assert c.status in {"confirmed", "assumed", "missing"}
+        assert (c.value is None) == (c.status == "missing")
+
+
+@pytest.mark.parametrize(("profile", "index"), COMPONENT_CASES_2027)
+def test_2027_unconfirmed_component_reason_or_notice(profile, index):
+    kind = profile.components[index].kind
+    result = assess_tariffs(None, Resolution(profile, False, ()), profile.valid_from)
+    reason = f"unconfirmed_supplier_profile:{kind}"
+    if kind in NOTICE_ONLY_KINDS:
+        assert reason not in result.reasons
+        assert reason in result.notices
+    else:
+        assert reason in result.reasons
+        assert reason not in result.notices
+    assert not result.confirmed
+
+
+@pytest.mark.parametrize(("profile", "index"), COMPONENT_CASES_2027)
+def test_2027_unconfirmed_component_equals_removed_component(profile, index):
+    stripped = _without_component(profile, index)
+    for market in (MARKET_DIRECTION, MARKET_FLOOR):
+        assert _core(_price(profile, market)) == _core(_price(stripped, market))
