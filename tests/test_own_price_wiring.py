@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -315,3 +316,130 @@ async def test_timer_raises_the_price_issue_when_all_sources_are_down() -> None:
     ):
         await c._handle_own_price_timer(now)
     assert ir.async_create_issue.call_args.args[2] == "all_prices_unavailable"
+
+
+async def _run_timer(c, now=None):
+    now = now or datetime(2026, 6, 10, 15, 0, tzinfo=UTC)
+    with (
+        patch.object(
+            coord_mod.dt_util, "get_default_time_zone", return_value=MARKET_TZ
+        ),
+        patch.object(coord_mod, "async_track_point_in_utc_time") as track,
+        patch.object(coord_mod, "sync_price_issue") as notice,
+    ):
+        await c._handle_own_price_timer(now)
+    return track, notice
+
+
+def _new_day_case(add=True):
+    store = _FakeStore(_price_day(TODAY))
+    service = _FakeService(store, add=[_price_day(TOMORROW)] if add else [])
+    c = _coordinator(store, service)
+    c.price_forecasts = {TODAY: _frank_down(TODAY), TOMORROW: _frank_down(TOMORROW)}
+    c.async_request_refresh = AsyncMock()
+    return c, store, service
+
+
+@pytest.mark.asyncio
+async def test_new_complete_day_requests_exactly_one_refresh() -> None:
+    c, _store, _service = _new_day_case()
+    track, notice = await _run_timer(c)
+    c.async_request_refresh.assert_awaited_once()
+    # re-arm and price notice unchanged
+    track.assert_called_once()
+    notice.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_no_new_complete_day_requests_no_refresh() -> None:
+    c, _store, _service = _new_day_case(add=False)
+    await _run_timer(c)
+    c.async_request_refresh.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_incomplete_new_day_requests_no_refresh() -> None:
+    store = _FakeStore(_price_day(TODAY))
+    service = _FakeService(store, add=[_price_day(TOMORROW, complete=False)])
+    c = _coordinator(store, service)
+    c.async_request_refresh = AsyncMock()
+    await _run_timer(c)
+    c.async_request_refresh.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_new_day_with_unchanged_merge_requests_no_refresh() -> None:
+    c, _store, _service = _new_day_case()
+    with patch.object(c, "_with_own_prices", return_value=c.price_forecasts):
+        track, _notice = await _run_timer(c)
+    c.async_request_refresh.assert_not_awaited()
+    track.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_refresh_failure_requests_nothing_and_rearms() -> None:
+    c, _store, service = _new_day_case()
+    service.async_refresh = AsyncMock(side_effect=RuntimeError("boom"))
+    track, notice = await _run_timer(c)
+    c.async_request_refresh.assert_not_awaited()
+    track.assert_called_once()
+    notice.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_merge_failure_requests_nothing_and_rearms() -> None:
+    c, _store, _service = _new_day_case()
+    with patch.object(c, "_with_own_prices", side_effect=RuntimeError("boom")):
+        track, _notice = await _run_timer(c)
+    c.async_request_refresh.assert_not_awaited()
+    track.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_two_timer_runs_collapse_in_the_real_debouncer() -> None:
+    """Real Debouncer, fake clock: two runs in the cooldown, one update.
+
+    Uses immediate=False; HA default (immediate=True) runs the first call at once.
+    """
+    from homeassistant.helpers.debounce import Debouncer
+
+    loop = asyncio.get_running_loop()
+    clock = {"t": 0.0}
+    handles: list = []
+
+    def call_later(delay, cb, *args):
+        handle = SimpleNamespace(
+            when=clock["t"] + delay, cb=cb, args=args, cancel=lambda: None
+        )
+        handles.append(handle)
+        return handle
+
+    hass = MagicMock()
+    hass.loop = SimpleNamespace(call_later=call_later, time=lambda: clock["t"])
+    hass.async_create_task = lambda coro, *a, **k: loop.create_task(coro)
+    hass.async_run_hass_job = lambda job, *a, **k: loop.create_task(job.target(*a))
+
+    update = AsyncMock()
+    c, store, service = _new_day_case()
+    c.async_request_refresh = AlphaEmsCoordinator.async_request_refresh.__get__(c)
+    c._async_update_data = update
+
+    async def _refresh():
+        await c._async_update_data()
+
+    c._debounced_refresh = Debouncer(
+        hass, coord_mod._LOGGER, cooldown=10, immediate=False, function=_refresh
+    )
+    # two runs, each making a new complete day
+    await _run_timer(c)
+    store._days.pop(TOMORROW)
+    c.price_forecasts = {TODAY: _frank_down(TODAY), TOMORROW: _frank_down(TOMORROW)}
+    service.add = [_price_day(TOMORROW)]
+    await _run_timer(c)
+    assert update.await_count == 0
+    assert len(handles) == 1
+    clock["t"] += 10
+    handles[0].cb(*handles[0].args)
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert update.await_count == 1

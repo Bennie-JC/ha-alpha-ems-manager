@@ -15847,17 +15847,33 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if service is None or store is None:
             return
         try:
+            before = {
+                d
+                for d in store.days()
+                if (s := store.get_day(d)) is not None and s.complete
+            }
             await service.async_refresh(now)
             tz = dt_util.get_default_time_zone()
             local = now.astimezone(tz)
             merged = self._with_own_prices(
                 self.price_forecasts, local, local.date(), tz
             )
-            if merged != self.price_forecasts:
+            plan_input_changed = merged != self.price_forecasts
+            if plan_input_changed:
                 self.price_forecasts = merged
                 update_price_history(self.price_history, merged, local)
                 capture_day_prices(self._day_prices, merged, tz)
             store.schedule_save()
+            after = {
+                d
+                for d in store.days()
+                if (s := store.get_day(d)) is not None and s.complete
+            }
+            if plan_input_changed and after - before:
+                # A new complete price day (typically tomorrow): plan on it now
+                # instead of waiting for the next quarter tick. Debounced, so
+                # timer runs close together collapse into one refresh.
+                await self.async_request_refresh()
         except Exception:
             _LOGGER.debug("own price refresh failed", exc_info=True)
         try:
