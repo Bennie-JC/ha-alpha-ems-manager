@@ -421,3 +421,14 @@ def test_reserve_status_card_shows_dispatch_mode_and_renewal():
         assert f"'{attribute}'" in card["content"]
     assert "no floor hold active" in card["content"]
     assert "@" not in card["content"]
+
+
+def test_ev_expectation_cards_need_ev_planning():
+    """The EV day sensors exist only with EV planning, so no cards (#2125)."""
+    on = _requested_keys(FULL)
+    off = _requested_keys(dataclasses.replace(FULL, ev_planning=False))
+    for key in ("expected_ev_today", "expected_ev_tomorrow"):
+        assert key in on
+        assert key not in off
+    # The rest of the EV view is untouched.
+    assert "ev_charge_plan" in off

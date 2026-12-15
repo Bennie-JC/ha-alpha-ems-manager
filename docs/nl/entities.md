@@ -2,7 +2,7 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **54 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 57 (plus maximaal drie optionele verwachtingssensoren, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren en de verwachte EV-behoefte, alleen met EV-planning)).
+**In één zin:** Alpha EMS maakt **54 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 57 (plus maximaal drie optionele verwachtingssensoren, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning)).
 
 <!-- entity-count: 57 -->
 
@@ -358,7 +358,7 @@ De PV-energie die het plan verwacht te gebruiken.
 `sensor.alpha_ems_expected_heating_cooling`, `sensor.alpha_ems_expected_boiler` en
 `sensor.alpha_ems_expected_ev_need` — kWh
 
-Alleen aangemaakt als airco-/warmtepompplanning of boilerplanning is ingesteld. De EV-behoeftesensor vraagt een EV-lader en EV-planning (bij uitgeschakelde EV-planning wordt hij niet aangemaakt).
+Alleen aangemaakt als airco-/warmtepompplanning of boilerplanning is ingesteld. De EV-behoeftesensor vraagt een EV-lader en EV-planning (bij uitgeschakelde EV-planning wordt hij niet aangemaakt). Hetzelfde geldt voor `sensor.alpha_ems_expected_ev_charging_today` en `sensor.alpha_ems_expected_ev_charging_tomorrow`: ze worden bij uitgeschakelde EV-planning niet aangemaakt en het gegenereerde dashboard toont dan geen EV-verwachtingskaarten.
 
 `sensor.alpha_ems_measured_load_so_far` — kWh
 

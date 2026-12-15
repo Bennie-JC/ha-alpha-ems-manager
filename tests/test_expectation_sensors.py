@@ -30,7 +30,11 @@ from custom_components.alpha_ems_manager.ems.optimizer.result import (
 )
 from custom_components.alpha_ems_manager.ems_plan_view import build_plan_view
 
-from .entity_ids import EXPECTATION_ENTITIES, EXPECTATION_OPTIONAL_ENTITIES
+from .entity_ids import (
+    EV_PLAN_ENTITY_IDS,
+    EXPECTATION_ENTITIES,
+    EXPECTATION_OPTIONAL_ENTITIES,
+)
 
 TZ = ZoneInfo("Europe/Amsterdam")
 N = 192
@@ -197,14 +201,14 @@ def test_tomorrow_is_an_attribute_and_the_state_covers_the_plan_remainder() -> N
         (
             {CONF_EV_CHARGER_ENTITY: "sensor.charger"},
             False,
-            {"expected_ev_today", "expected_ev_tomorrow"},
+            set(),
         ),
         (
             {CONF_EV_CHARGER_ENTITY: "sensor.charger", CONF_EV_PLANNING_ENABLED: True},
             False,
             {"expected_ev_need", "expected_ev_today", "expected_ev_tomorrow"},
         ),
-        ({}, True, {"expected_ev_today", "expected_ev_tomorrow"}),
+        ({}, True, set()),
         (
             {CONF_EV_PLANNING_ENABLED: True},
             True,
@@ -594,7 +598,7 @@ def test_expectation_descriptions_have_stable_english_ids() -> None:
     expected = (
         EXPECTATION_ENTITIES
         | EXPECTATION_OPTIONAL_ENTITIES
-        | {"sensor.alpha_ems_expected_ev_need"}
+        | {e for e in EV_PLAN_ENTITY_IDS if "expected_ev" in e}
     )
     assert {f"sensor.alpha_ems_{slugify(d.name)}" for d in found} == expected
     for description in found:
