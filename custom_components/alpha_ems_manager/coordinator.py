@@ -746,6 +746,7 @@ from .sensor_provider import (
     REASON_SEALING_PENDING,
     REASON_SUPPLIER_UNCONFIRMED,
     REASON_SUPPLIER_UNRESOLVED,
+    has_sealed_day,
     learned_history_exists,
     net_return_first_day_in_progress,
     price_unavailable_reason,
@@ -13765,7 +13766,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return ROI_UNAVAILABLE_BEFORE_INVESTMENT
         if net_return_first_day_in_progress(self) and not learned_history_exists(self):
             return REASON_FIRST_DAY_IN_PROGRESS
-        if learned_history_exists(self):
+        if learned_history_exists(self) and not has_sealed_day(self):
             return REASON_SEALING_PENDING
         return ROI_UNAVAILABLE_NO_HISTORY
 

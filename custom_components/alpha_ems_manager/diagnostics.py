@@ -1201,6 +1201,28 @@ def forecast_error_trend_diagnostics(coordinator: Any) -> dict[str, Any]:
     return {"active": dict(summary["active"]), "quantities": quantities}
 
 
+def runtime_store_diagnostics(coordinator: Any) -> dict[str, Any]:
+    """Whether the runtime store was loaded at setup, and the load-trend samples.
+
+    Counts only; no stored values. Never raises.
+    """
+    store = getattr(coordinator, "runtime_store", None)
+    samples = 0
+    try:
+        trend = getattr(coordinator, "forecast_error_trend", None)
+        load = {} if trend is None else trend.to_dict()["data"].get("load", {})
+        samples = sum(
+            int(row[0]) for entry in load.values() for row in entry["days"].values()
+        )
+    except Exception:
+        samples = 0
+    return {
+        "loaded": getattr(store, "loaded", None),
+        "read_only": getattr(store, "read_only", None),
+        "load_error_trend_samples": samples,
+    }
+
+
 def price_source_diagnostics(
     status: RefreshStatus | None,
     store: Any,
@@ -1940,6 +1962,7 @@ async def async_get_config_entry_diagnostics(
             "switched": gate["switched"],
         }
     report["ems_forecast_error_trend"] = forecast_error_trend_diagnostics(coordinator)
+    report["ems_runtime_store"] = runtime_store_diagnostics(coordinator)
     ev_plan = getattr(ems_shadow, "ev_plan", None)
     if ev_plan is not None:
         report["ev_shadow"] = ev_plan.diagnostics()

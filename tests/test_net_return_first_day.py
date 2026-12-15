@@ -77,6 +77,12 @@ def test_learned_history_replaces_first_day_on_the_lp_path():
     )
 
 
+def test_lp_reason_keeps_no_history_when_a_day_is_already_sealed():
+    coord = _fake([_with_final()])
+    coord.ems_shadow.net_return._sealed_days = [object()]
+    assert _lp_reason(coord) == NO_HISTORY
+
+
 def test_no_learned_history_and_no_started_day_keeps_no_history_on_lp_path():
     coord = _fake([_record(date(2030, 1, 9))], started=False)
     assert _lp_reason(coord) == NO_HISTORY
@@ -85,7 +91,7 @@ def test_no_learned_history_and_no_started_day_keeps_no_history_on_lp_path():
 def test_learned_history_replaces_first_day_on_the_measured_path():
     coord = _fake([_with_final()])
     coord.ems_shadow.net_return.snapshot_fields = lambda: {"net_today": object()}
-    assert sensor_provider._no_sealed_day_reason(coord) == NO_HISTORY
+    assert sensor_provider._no_sealed_day_reason(coord) == "sealing_pending"
     for key in sensor_provider.NET_RETURN_KEYS:
         assert sensor_provider._ledger_reason(coord, key) == "sealing_pending"
 
@@ -317,3 +323,42 @@ def test_diagnostics_publish_the_last_seal_attempt():
     }
     runner.net_return = SimpleNamespace()
     assert _diag(runner)["net_return_last_seal"] is None
+
+
+def test_sealed_days_survive_a_save_and_reload():
+    acc = _acc_with_a_finished_day()
+    _seal(acc, datetime(2027, 1, 6, 0, 5, tzinfo=TZ))
+    assert acc.sealed_days()
+    now = datetime(2027, 1, 6, 9, 0, tzinfo=TZ)
+    fresh = NetReturnAccumulator()
+    assert fresh.restore(acc.to_dict(now, TZ), now, TZ)
+    assert fresh.sealed_days() == acc.sealed_days()
+    assert fresh._day == acc._day == "2027-01-06"
+    _seal(fresh, now)  # the restored day counts as handled
+    assert fresh.last_seal() is None
+
+
+def test_runtime_store_diagnostics_report_loaded_and_trend_samples():
+    from custom_components.alpha_ems_manager import diagnostics
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        ErrorTrend,
+    )
+    from custom_components.alpha_ems_manager.ems.forecast.score import (
+        ForecastScore,
+    )
+
+    trend = ErrorTrend()
+    trend.record(
+        "load", "champ", date(2027, 1, 5), ForecastScore(0.2, 5.0, 0, 0, 0, 1.0, 7)
+    )
+    coord = SimpleNamespace(
+        runtime_store=SimpleNamespace(loaded=True, read_only=False),
+        forecast_error_trend=trend,
+    )
+    assert diagnostics.runtime_store_diagnostics(coord) == {
+        "loaded": True,
+        "read_only": False,
+        "load_error_trend_samples": 7,
+    }
+    empty = diagnostics.runtime_store_diagnostics(SimpleNamespace())
+    assert empty["loaded"] is None and empty["load_error_trend_samples"] == 0

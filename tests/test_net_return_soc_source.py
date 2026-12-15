@@ -168,3 +168,22 @@ def test_runner_reads_only_attributes_the_coordinator_defines():
     assert defined, "coordinator class not found"
     missing = _runner_coordinator_reads() - defined - _ALLOWED_MISSING
     assert not missing, f"ems_runner reads undefined coordinator attributes: {missing}"
+
+
+def test_day_skipped_at_the_first_refresh_after_midnight_is_sealed_later():
+    coord = Coordinator(50.0)
+    t = datetime(2027, 1, 5, 23, 30, tzinfo=TZ)
+    for i in range(2):
+        _refresh(coord, t + timedelta(minutes=15 * i))
+    acc = coord.ems_shadow.net_return
+    soc = acc._soc_start
+    assert soc is not None and not acc.sealed_days()
+    acc._soc_start = None  # the start is missing at the first post-midnight refresh
+    coord.percent = None
+    _refresh(coord, datetime(2027, 1, 6, 0, 5, tzinfo=TZ))
+    assert not acc.sealed_days()
+    assert acc.last_seal()["outcome"] == "skipped"
+    acc._soc_start = soc  # available again at a later refresh of the same day
+    _refresh(coord, datetime(2027, 1, 6, 0, 20, tzinfo=TZ))
+    assert [d.date for d in acc.sealed_days()] == ["2027-01-05"]
+    assert acc.last_seal()["outcome"] == "sealed"

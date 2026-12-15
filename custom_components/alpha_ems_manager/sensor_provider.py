@@ -412,7 +412,7 @@ def learned_history_exists(coordinator: Any) -> bool:
         return False
 
 
-def _has_sealed_day(coordinator: Any) -> bool:
+def has_sealed_day(coordinator: Any) -> bool:
     """True when the net-return accumulator holds a sealed day; never raises."""
     try:
         return bool(coordinator.ems_shadow.net_return.sealed_days())
@@ -440,7 +440,7 @@ def _ledger_reason(coordinator: Any, key: str) -> str:
             pass
         if _first_day_reason_applies(coordinator):
             return REASON_FIRST_DAY_IN_PROGRESS
-        if learned_history_exists(coordinator) and not _has_sealed_day(coordinator):
+        if learned_history_exists(coordinator) and not has_sealed_day(coordinator):
             return REASON_SEALING_PENDING
         return REASON_NO_DAY_DATA
     net = getattr(snapshot, "net_today", None)
@@ -646,15 +646,16 @@ def _no_sealed_day_reason(coordinator: Any) -> str:
     """Why no day is sealed: no SoC source, first day running, or no finalised day.
 
     With learned history the book is simply waiting for its first sealed day
-    (sealed at the first refresh after local midnight): ``no_finalised_days``,
-    the same code the LP ledger sensors use. ``first_day_in_progress`` stays for
-    a genuine first day without learned history.
+    (sealed at the first refresh after local midnight): ``sealing_pending``,
+    the same code the LP ledger and net-return sensors use. Callers reach this
+    only when no day is sealed. ``first_day_in_progress`` stays for a genuine
+    first day without learned history.
     """
     accumulator = coordinator.ems_shadow.net_return
     if getattr(accumulator, "no_soc_source", False) is True:
         return REASON_NO_SOC_SOURCE
     if learned_history_exists(coordinator):
-        return ROI_UNAVAILABLE_NO_HISTORY
+        return REASON_SEALING_PENDING
     try:
         if accumulator.snapshot_fields().get("net_today") is not None:
             return REASON_FIRST_DAY_IN_PROGRESS
