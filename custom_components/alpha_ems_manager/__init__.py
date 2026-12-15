@@ -50,6 +50,7 @@ from .const import (
     LEDGER_STORE_DATA_KEY,
     LEGACY_CONF_MARKER,
     PLATFORMS,
+    RELOAD_TOKEN_DATA_KEY,
     SERVICE_TAKE_OVER,
     STEERING_EMS_LP,
 )
@@ -640,6 +641,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         flow_store = getattr(coordinator, "net_return_store", None)
         if flow_store is not None:
             await flow_store.async_flush()
+        # In-memory only: lets the next setup of this entry tell an in-process
+        # reload from a boot (a process restart loses it, so a boot stays cold).
+        hass.data.setdefault(RELOAD_TOKEN_DATA_KEY, {})[entry.entry_id] = (
+            dt_util.utcnow()
+        )
         price_store = getattr(coordinator, "price_store", None)
         if price_store is not None:
             await price_store.async_flush()

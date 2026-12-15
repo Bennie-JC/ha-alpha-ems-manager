@@ -249,6 +249,7 @@ RESTART_MARKER_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.restart_marker"
 RESTART_MARKER_STORAGE_VERSION: Final = 1
 LEDGER_KEEP_WEEKS: Final = 30
 LEDGER_STORE_DATA_KEY: Final = f"{DOMAIN}_ledger_store"
+RELOAD_TOKEN_DATA_KEY: Final = f"{DOMAIN}_reload_token"
 
 #: Own file for the published day-ahead price days (one document per entry).
 PRICE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.prices"

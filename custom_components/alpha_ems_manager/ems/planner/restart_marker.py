@@ -49,8 +49,13 @@ def marker_valid(
     options: str,
     profile_version: int | None,
     max_age: timedelta,
+    ignore_options_hash: bool = False,
 ) -> bool:
     """Whether a stored marker may be honoured; missing or malformed is False.
+
+    ``ignore_options_hash`` is for an in-process reload of the config entry
+    (an options update): the hash differs by construction there. Profile
+    version and age still apply.
 
     The release version is deliberately not compared: the marker only decides
     how fast steering resumes (the first-action gate still checks live inputs),
@@ -61,7 +66,7 @@ def marker_valid(
     try:
         if not isinstance(raw, Mapping):
             return False
-        if raw.get("options_hash") != options:
+        if not ignore_options_hash and raw.get("options_hash") != options:
             return False
         if raw.get("profile_version") != profile_version:
             return False

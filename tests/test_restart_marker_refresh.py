@@ -112,3 +112,9 @@ async def test_restart_across_quarter_boundary_is_honoured():
     # A changed options hash or profile version is still a cold start.
     assert not marker_valid(doc, start, "1.0.0", options_hash({"a": 2}), 3, CYCLE)
     assert not marker_valid(doc, start, "1.0.0", OPTS, 4, CYCLE)
+    # Only an in-process reload (ignore_options_hash) tolerates a changed hash.
+    other = options_hash({"a": 2})
+    assert marker_valid(doc, start, "1.0.0", other, 3, CYCLE, ignore_options_hash=True)
+    assert not marker_valid(
+        doc, start, "1.0.0", other, 4, CYCLE, ignore_options_hash=True
+    )
