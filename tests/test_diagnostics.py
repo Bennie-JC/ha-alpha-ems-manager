@@ -1559,9 +1559,14 @@ async def test_diagnostics_price_block_carries_the_strategy_season(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
-    price = payload["price"]
-    assert "strategy_season" in price
-    assert price["strategy_season"] in (None, "winter", "summer")
+    # No plan has run in this fixture, so the documented pre-run value shows.
+    assert payload["price"]["strategy_season"] is None
+
+
+def test_fresh_shadow_runner_has_no_strategy_season() -> None:
+    from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
+
+    assert ShadowRunner.__new__(ShadowRunner).strategy_season is None
 
 
 @pytest.mark.parametrize("lang", ["en", "nl"])

@@ -2037,8 +2037,9 @@ class ShadowRunner:
     #: recomputed); ``None`` until a run happened, which the selector refuses.
     tariff_assessment: TariffAssessment | None = None
     tariff_gate: TariffGateState | None = None
-    #: Season of the last run (diagnostics only; the plan ignores it).
-    strategy_season: str = "winter"
+    #: Season of the last run (diagnostics only; the plan ignores it); ``None``
+    #: until a run happened.
+    strategy_season: str | None = None
     #: Why curtailment is on or off in the last plan (diagnostics only).
     curtail_reason: str | None = None
     #: Start SoC before the LP clamp of the last run (recovery bookkeeping only).
@@ -2169,7 +2170,7 @@ class ShadowRunner:
             tuple(getattr(snapshot, "tariff_reasons", ())),
         )
         self.tariff_gate = getattr(snapshot, "tariff_gate", None)
-        self.strategy_season = getattr(snapshot, "strategy_season", "winter")
+        self.strategy_season = getattr(snapshot, "strategy_season", None)
         self.curtail_reason = curtail_decision(snapshot)[1]
         from .ems_runtime.tariff_notice import sync_tariff_issue
 
