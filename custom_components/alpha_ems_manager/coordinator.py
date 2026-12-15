@@ -10647,6 +10647,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     row = candidate
                     break
         if row is None:
+            # **No quarter row for the run: its own measured delivery stands.**
+            # A carried run executed without an admitted quarter never gets a
+            # ``_completed_quarters`` row, so "pending" was permanent and a run
+            # that delivered energy read 0.0 for good (#2113). The figure is the
+            # one ``execution.progress`` published for the run when it ended.
+            measured = record.get("run_realized_kwh")
+            if measured is not None:
+                record["battery_realized_kwh"] = measured
+                record["remaining_battery_kwh"] = round(
+                    max(0.0, record["battery_target_kwh"] - measured), 3
+                )
+                record["figures_source"] = "run_progress"
+                return record
             record["battery_realized_kwh"] = 0.0
             record["remaining_battery_kwh"] = record["battery_target_kwh"]
             record["figures_source"] = "pending_completed_quarters_row"
@@ -10682,6 +10695,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # are not computed here: ``_ended_run_record`` takes them from the matching
         # ``_completed_quarters`` row when it is published, so the two bookkeepings
         # cannot disagree. The target is the run's own, a plan fact.
+        #
+        # The run's own measured delivery is taken here, while the accumulators
+        # still belong to it, as the fallback for a run no quarter row covers.
+        # Read only when they are the ended run's: ``_execution_progress`` rebases
+        # them for any other run id, which would erase the measurement.
+        progress = (
+            self._execution_progress(run.run_id, plan)
+            if getattr(self, "_execution_run", None) == run.run_id
+            else None
+        )
+        measured = progress is not None and progress.available
         self._last_ended = {
             "reason": reason,
             "run_id": run.run_id,
@@ -10691,6 +10715,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "battery_target_kwh": round(float(run.target.battery_target_kwh), 3),
             "window_start": run.window_start.isoformat(),
             "window_end": run.window_end.isoformat(),
+            # The delivery ``execution.progress`` measured for the run when it
+            # ended, and on which basis; ``None`` when nothing was measured.
+            "run_realized_kwh": (round(progress.realized_kwh, 3) if measured else None),
+            "run_realized_basis": progress.basis if measured else None,
             # What the lifecycle machine observed, restated in one token.
             "withdrawal_basis": withdrawal_basis(reason, run.intent),
             # **beta.35: the deadline the withdrawal was judged against.** The
