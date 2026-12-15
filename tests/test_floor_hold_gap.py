@@ -30,6 +30,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_CUTOFF_SOC,
     DISPATCH_DURATION,
     DISPATCH_POWER,
+    NUMBER_DISCHARGE_CUTOFF_SOC,
     plan_dispatch_arm,
     plan_marker_claim,
 )
@@ -374,6 +375,7 @@ async def test_the_early_tick_writes_the_hold_when_the_dispatch_is_off(
     # restart case; before this, nothing wrote it until the first minute tick.
     coord._floor_hold = (FLOOR, NOW - timedelta(minutes=1))
     assert fake.inverter_mode() != "dispatch"
+    before_cutoff = fake.inverter_cutoff
     await _early(coord, hass, monkeypatch, fake)
     registers = fake.read_back()
     expected = max(FLOOR, 31) if state == "on-raised" else FLOOR
@@ -381,6 +383,9 @@ async def test_the_early_tick_writes_the_hold_when_the_dispatch_is_off(
     assert registers[DISPATCH_POWER] == 0.0
     assert registers[DISPATCH_CUTOFF_SOC] >= expected
     assert registers[DISPATCH_CUTOFF_SOC] >= coord._discharge_cutoff_readback()
+    # Volatile only: the inverter's own (persistent) cutoff is never written.
+    assert fake.writes(NUMBER_DISCHARGE_CUTOFF_SOC) == 0
+    assert fake.inverter_cutoff == before_cutoff
 
 
 @pytest.mark.parametrize("state", _RESERVE_STATES)
@@ -398,7 +403,7 @@ async def test_the_early_tick_writes_nothing_with_a_hold_in_readback(
     assert coord.sends == 0
 
 
-@pytest.mark.parametrize("case", ["off", "trial", "no-floor", "foreign"])
+@pytest.mark.parametrize("case", ["off", "trial", "run-owns", "no-floor", "foreign"])
 async def test_the_early_tick_keeps_every_gate(
     hass: HomeAssistant, monkeypatch, case
 ) -> None:
@@ -408,6 +413,17 @@ async def test_the_early_tick_keeps_every_gate(
         coord.control_mode = const.CONTROL_MODE_OFF
     elif case == "trial":
         coord.config = SimpleNamespace(control_execution_enabled=False, dry_run=False)
+    elif case == "run-owns":
+        # A run that armed and runs: its record exists and its dispatch is active.
+        coord.store.execution_record = {"run_id": "run-1"}
+
+        # The run's own tick logic (here: the orphan stop of a record with no
+        # quarter) is out of scope; it is recorded and never replaced by a hold.
+        async def abandon(*args, **kwargs):
+            return None
+
+        coord._abandon_execution = abandon
+        await _arm_own_charge(hass)
     elif case == "no-floor":
         coord.data = {}
         coord.entry = SimpleNamespace(data={}, options={})
@@ -419,4 +435,45 @@ async def test_the_early_tick_keeps_every_gate(
     await _early(coord, hass, monkeypatch, fake)
     # No floor hold is written: no claim, and the cutoff register is untouched.
     assert coord._floor_hold is None
-    assert fake.read_back()[DISPATCH_CUTOFF_SOC] == before[DISPATCH_CUTOFF_SOC]
+    if case != "run-owns":
+        # (A run's own tick logic may still act on its dispatch; it is never
+        # replaced by a hold, which is the claim asserted above.)
+        assert fake.read_back()[DISPATCH_CUTOFF_SOC] == before[DISPATCH_CUTOFF_SOC]
+
+
+async def test_without_the_early_tick_a_restored_hold_stays_unwritten(
+    hass: HomeAssistant,
+) -> None:
+    """The gap itself: the restored hold is in memory, the dispatch is off.
+
+    The enforcement attempt returns ``FLOOR_ENFORCE_HELD`` on the in-memory hold
+    (``_floor_enforcement_attempt``), so only the renewal inside the physical
+    tick writes it, and that tick first fires ``SAFETY_SAMPLE_SECONDS`` after
+    load. Until then nothing is written.
+    """
+    fake = _fake(hass)
+    coord = _own_mode(hass)
+    coord._floor_hold = (FLOOR, NOW - timedelta(minutes=1))
+    assert fake.inverter_mode() != "dispatch"
+    assert (
+        await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
+        == const.FLOOR_ENFORCE_HELD
+    )
+    assert fake.inverter_mode() != "dispatch"
+    assert fake.total_writes == 0
+
+
+async def test_async_start_schedules_the_early_tick(
+    hass: HomeAssistant, setup_integration, monkeypatch
+) -> None:
+    """The real ``async_start`` runs one physical tick at once (the call site)."""
+    coordinator = setup_integration.runtime_data
+    ticks: list[object] = []
+
+    async def spy(now):
+        ticks.append(now)
+
+    monkeypatch.setattr(coordinator, "_async_physical_tick", spy)
+    coordinator.async_start()
+    await hass.async_block_till_done()
+    assert len(ticks) == 1
