@@ -169,7 +169,7 @@ async def test_failed_reserve_calculation_keeps_the_protection_floor(monkeypatch
     def boom(*args, **kwargs):
         raise ValueError("sizing failed")
 
-    monkeypatch.setattr(rt, "size_reserve", boom)
+    monkeypatch.setattr(rt, "size_reserve_with_basis", boom)
     percent = physical_floor_percent(20.0, ON)
     inputs = _inputs(min_soc=percent)
     runtime = EmergencyReserveRuntime()

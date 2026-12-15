@@ -74,6 +74,16 @@ for twice its normal freshness window. After that it is dropped and the reason n
 source (for example `stale_source:<name>`, or `source_unavailable:<name>` when it never succeeded), so a failing feed never silently looks like
 "no risk". The season-based level (normal or winter) always remains as a floor of the risk.
 
+A source that is unavailable, stale or expired is shown in the reason code and in `unavailable_sources`. It is a health label. It never raises the level and never raises the percentage; the percentage is explained by `percent_basis`.
+
+The `emergency_reserve` diagnostics section has three keys for this:
+
+| Key | Meaning |
+|---|---|
+| `percent_basis` | Why `percent` (the floor of the first planning step) has its value: `target` (the level target), `load` (the expected load over the risk window needs less than the target), `floor` (the physical floor) or `cap` (your maximum SoC). `null` for a decision that predates the field. |
+| `reason_kind` | `source_status` when the reason code is `source_unavailable:*` or `stale_source:*`, otherwise `risk`. |
+| `unavailable_sources` | Sorted names of the sources that are stale, unavailable or in error (names only). |
+
 ## Configuration fields
 
 All fields are on the **Emergency backup reserve** options page (menu entry *Emergency power: reserve*); see also

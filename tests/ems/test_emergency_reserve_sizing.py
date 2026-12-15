@@ -8,6 +8,7 @@ import pytest
 
 from custom_components.alpha_ems_manager.ems.emergency_reserve.sizing import (
     size_reserve,
+    size_reserve_with_basis,
 )
 from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
     ReserveTargets,
@@ -95,3 +96,88 @@ def test_open_window_uses_covered_hours():
     out = _size(_assess(RiskLevel.STORM, T0 + timedelta(hours=2)), load=0.5)
     assert out[-1] == pytest.approx(0.10 + 0.5 * 4 / 10)
     assert out[0] == out[1] == min(0.30, 0.10 + 0.2)
+
+
+def _basis(assessment, load=1.0, targets=TARGETS, **over):
+    kw = {
+        "step_starts": STARTS,
+        "load_kwh_per_step": [load] * len(STARTS),
+        "capacity_kwh": 10.0,
+        "physical_floor_frac": 0.10,
+        "max_soc_frac": 0.95,
+        "backup_max_kw": None,
+        "critical_load_kw": None,
+        "discharge_efficiency": 1.0,
+    }
+    kw.update(over)
+    return size_reserve_with_basis(assessment, targets, **kw)
+
+
+def test_basis_target_when_target_is_below_the_load_need():
+    floors, basis = _basis(_assess(RiskLevel.NORMAL), load=5.0)
+    assert basis == "target"
+    assert floors[0] == pytest.approx(TARGETS.normal)
+
+
+def test_basis_load_when_the_load_need_is_below_the_target():
+    floors, basis = _basis(_assess(RiskLevel.NORMAL), load=0.1)
+    assert basis == "load"
+    assert floors[0] == pytest.approx(0.10 + 0.4 / 10)
+
+
+def test_basis_tie_counts_as_target():
+    # needed = 0.10 + 4 * load / 10 = 0.30 with load 0.5
+    _, basis = _basis(_assess(RiskLevel.NORMAL), load=0.5, discharge_efficiency=1.0)
+    assert basis == "target"
+
+
+def test_basis_floor_wins_over_load():
+    floors, basis = _basis(_assess(RiskLevel.NORMAL), load=0.0, physical_floor_frac=0.5)
+    assert basis == "floor"
+    assert floors[0] == pytest.approx(0.5)
+
+
+def test_basis_floor_wins_over_a_target_below_the_floor():
+    floors, basis = _basis(
+        _assess(RiskLevel.NORMAL), load=5.0, targets=ReserveTargets(normal=0.0)
+    )
+    assert basis == "floor"
+    assert floors[0] == pytest.approx(0.10)
+
+
+def test_basis_cap_wins_over_target():
+    floors, basis = _basis(
+        _assess(RiskLevel.NORMAL),
+        load=5.0,
+        targets=ReserveTargets(normal=0.99),
+        max_soc_frac=0.80,
+    )
+    assert basis == "cap"
+    assert floors[0] == pytest.approx(0.80)
+
+
+def test_basis_of_step_zero_follows_window_or_season():
+    inside = _assess(RiskLevel.STORM, T0, T0 + timedelta(hours=2))
+    floors, basis = _basis(inside, load=5.0)
+    assert basis == "target" and floors[0] == pytest.approx(TARGETS.storm)
+    start = T0 + timedelta(hours=4)
+    outside = _assess(RiskLevel.STORM, start, start + timedelta(hours=2))
+    floors, basis = _basis(outside, load=0.1)
+    assert basis == "load" and floors[0] < TARGETS.normal
+    # Low load before the window, high load inside: only the window hits target.
+    loads = [0.1] * 4 + [5.0] * 8
+    floors, basis = _basis(outside, load_kwh_per_step=loads)
+    assert basis == "load" and floors[5] == pytest.approx(TARGETS.storm)
+    floors, basis = _basis(
+        _assess(RiskLevel.STORM, T0, T0 + timedelta(hours=2)), load_kwh_per_step=loads
+    )
+    assert basis == "load"
+
+
+def test_basis_is_none_without_steps_and_size_reserve_matches():
+    assert _basis(_assess(RiskLevel.NORMAL), step_starts=[], load_kwh_per_step=[]) == (
+        (),
+        None,
+    )
+    a = _assess(RiskLevel.STORM, T0, T0 + timedelta(hours=2))
+    assert _size(a, load=0.3) == _basis(a, load=0.3)[0]
