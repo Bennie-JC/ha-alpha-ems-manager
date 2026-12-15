@@ -61,6 +61,20 @@ SECTIONS = (
 )
 
 
+def _is_debouncer_call(fn: ast.Attribute) -> bool:
+    """True for ``<x>._..._debouncer.async_call()``: a HA Debouncer, not a service.
+
+    Deliberately narrow: only an ``async_call`` on a receiver attribute whose name
+    ends in ``_debouncer``. ``hass.services.async_call`` still counts as a service.
+    """
+    recv = fn.value
+    return (
+        fn.attr == "async_call"
+        and isinstance(recv, ast.Attribute)
+        and recv.attr.endswith("_debouncer")
+    )
+
+
 class _Visitor(ast.NodeVisitor):
     def __init__(self, rel: str) -> None:
         self.rel = rel
@@ -82,7 +96,8 @@ class _Visitor(ast.NodeVisitor):
     def visit_Call(self, node: ast.Call) -> None:
         fn = node.func
         if isinstance(fn, ast.Attribute) and fn.attr in CLASSES:
-            self._add(fn.attr)
+            if not _is_debouncer_call(fn):
+                self._add(fn.attr)
         elif (
             isinstance(fn, ast.Name)
             and fn.id == "getattr"
@@ -291,3 +306,24 @@ def test_checklist_has_no_entity_ids():
 @pytest.mark.parametrize("name", sorted(CLASSES))
 def test_classification_table(name):
     assert CLASSES[name] in {"service", "storage", "config", "event"}
+
+
+def test_a_debouncer_call_is_not_a_service_site_but_a_real_service_call_is(
+    tmp_path: Path,
+) -> None:
+    root = _write(
+        tmp_path,
+        "mod.py",
+        "class C:\n"
+        "    async def a(self):\n"
+        "        await self._price_refresh_debouncer.async_call()\n"
+        "    async def b(self):\n"
+        "        await self.hass.services.async_call('d', 's', {})\n"
+        "    async def c(self):\n"
+        "        await self._debounce.async_call()\n",
+    )
+    sites, _ = scan(root)
+    assert sites == {
+        ("mod.py::C.b::async_call", "service"),
+        ("mod.py::C.c::async_call", "service"),
+    }
