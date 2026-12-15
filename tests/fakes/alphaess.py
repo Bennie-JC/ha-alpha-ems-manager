@@ -25,6 +25,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.alpha_ems_manager.alphaess_device import (
+    BOOLEAN_EXECUTION_OWNER,
     DISPATCH_CUTOFF_SOC,
     DISPATCH_DURATION,
     DISPATCH_ENABLE,
@@ -73,6 +74,10 @@ class FakeAlphaEss(FakeDevice):
         self.max_discharge_kw: float | None = None
         self.elapsed_minutes = 0.0
         self._armed = False
+        # The EMS's own owner marker (a local helper, not a register): ``None``
+        # until first written, so a fake nobody claimed publishes no marker.
+        self.owner_marker: bool | None = None
+        self.marker_log: list[bool] = []
         self._bind(hass)
 
     def _bind(self, hass: HomeAssistant) -> None:
@@ -85,6 +90,8 @@ class FakeAlphaEss(FakeDevice):
         self.register("input_boolean", "turn_off", None, DISPATCH_ENABLE)
         self.register("input_boolean", "turn_on", None, DISPATCH_PV_SWITCH)
         self.register("input_boolean", "turn_off", None, DISPATCH_PV_SWITCH)
+        self.register("input_boolean", "turn_on", None, BOOLEAN_EXECUTION_OWNER)
+        self.register("input_boolean", "turn_off", None, BOOLEAN_EXECUTION_OWNER)
         self._publish()
 
     @staticmethod
@@ -121,6 +128,10 @@ class FakeAlphaEss(FakeDevice):
         if entity_id == DISPATCH_ENABLE:
             self._armed = bool(value)
             self.elapsed_minutes = 0.0
+        elif entity_id == BOOLEAN_EXECUTION_OWNER:
+            # Not a register: kept out of the register write counts.
+            self.owner_marker = bool(value)
+            self.marker_log.append(bool(value))
         else:
             self.registers[entity_id] = value
             self.write_counts[entity_id] += 1
@@ -212,6 +223,8 @@ class FakeAlphaEss(FakeDevice):
                 value = "on" if value else "off"
             self._set(entity_id, value)
         self._set(DISPATCH_ENABLE, "on" if self._armed else "off")
+        if self.owner_marker is not None:
+            self._set(BOOLEAN_EXECUTION_OWNER, "on" if self.owner_marker else "off")
         self.publish_inverter_cutoff()
 
     def publish_inverter_cutoff(self) -> None:

@@ -124,12 +124,18 @@ async def test_owned_dispatch_still_gets_stop_then_the_floor_hold(
     # The setup is Live and a reserve floor applies, so after the stop the row end
     # writes the volatile floor hold (#1972) instead of the resting cleanup: the
     # dispatch is turned on again at power 0 with the floor as cutoff, and the
-    # ownership marker is kept because the hold is still ours. The stop comes
-    # first; the foreign-dispatch tests below keep proving nothing is written
-    # without ownership.
+    # ownership marker is claimed again (never released) because the hold is
+    # still ours (#2113). The stop comes first; the foreign-dispatch tests below
+    # keep proving nothing is written without ownership.
     assert sent[0] == DISPATCH_ENABLE
     assert sent[-1] == DISPATCH_ENABLE
-    assert BOOLEAN_EXECUTION_OWNER not in sent
+    marker = [
+        call.service
+        for call in live_surface.calls
+        if call.data["entity_id"] == BOOLEAN_EXECUTION_OWNER
+    ]
+    assert marker == ["turn_on"]
+    assert sent.index(BOOLEAN_EXECUTION_OWNER) == 1
     assert len(sent) > 2
     assert coordinator._floor_hold is not None
     assert hass.states.get(DISPATCH_ENABLE).state == "on"

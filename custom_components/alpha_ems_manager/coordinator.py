@@ -8418,9 +8418,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         previous = None if snapshot is None else snapshot.dispatch_duration_minutes
         duration = deadman_minutes(previous)
         if active:
-            # Mode 2, power 0, cutoff, duration: every volatile register a reset
-            # could change, as the full hold writes them (minus enable and PV).
+            # The marker, then mode 2, power 0, cutoff, duration: every volatile
+            # register a reset could change, as the full hold writes them (minus
+            # enable and PV). The marker is re-claimed because a reset may have
+            # cleared it, and an unmarked hold reads as somebody else's (#2113).
             steps = (
+                *plan_marker_claim(),
                 dispatch_mode_step(DISPATCH_MODE_SOC_CONTROL),
                 *plan_dispatch_power(0.0),
                 *plan_dispatch_cutoff(wanted),
@@ -8428,10 +8431,28 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         else:
             steps = plan_dispatch_floor_hold(wanted, duration)
-        if await self._async_send_locked(
-            steps, now=now, verify=EXECUTION_VERIFY_DISPATCH_FIELDS
-        ):
-            self._set_floor_hold((wanted, now))
+        await self._async_write_floor_hold(
+            steps, wanted, now=now, verify=EXECUTION_VERIFY_DISPATCH_FIELDS
+        )
+
+    async def _async_write_floor_hold(
+        self, steps: tuple[Any, ...], floor: int, *, now: datetime, verify: str | None
+    ) -> bool:
+        """Write the own floor hold, claim first, and return whether it landed.
+
+        **Like every own arm** (#2113): the claim is recorded before the first
+        write, so no read in between finds a running hold nothing names as ours,
+        and the steps claim the owner marker first. The claim of a hold is the
+        hold record (``_floor_hold`` and its persisted copy), never a run's
+        execution record: a hold must not look like an armed run. A write that
+        does not land restores the previous claim, so the next tick retries.
+        """
+        previous = getattr(self, "_floor_hold", None)
+        self._set_floor_hold((floor, now))
+        if await self._async_send_locked(steps, now=now, verify=verify):
+            return True
+        self._set_floor_hold(previous)
+        return False
 
     async def _async_enforce_floor_hold(self, now: datetime, snapshot: Any) -> str:
         """Start the floor hold when the EMS is not steering; return the result.
@@ -8538,15 +8559,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         duration = deadman_minutes(
             None if snapshot is None else snapshot.dispatch_duration_minutes
         )
-        if not await self._async_send_locked(
+        if not await self._async_write_floor_hold(
             plan_dispatch_floor_hold(wanted, duration),
+            wanted,
             now=now,
             verify=EXECUTION_VERIFY_FLOOR_HOLD,
         ):
-            # Either the send was refused or it did not read back; the hold is
-            # not recorded, so the next tick attempts again.
+            # Either the send was refused or it did not read back; the claim is
+            # withdrawn, so the next tick attempts again.
             return FLOOR_ENFORCE_FAILED
-        self._set_floor_hold((wanted, now))
         return FLOOR_ENFORCE_WRITTEN
 
     @callback
@@ -8818,7 +8839,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # **A floor hold, not the 4 % cleanup.** Resting values would let
                 # AlphaESS fall back to self-consumption and drain below the
                 # reserve once the dispatch expires.
-                await self._async_send_locked(
+                await self._async_write_floor_hold(
                     plan_dispatch_floor_hold(
                         floor,
                         deadman_minutes(
@@ -8827,10 +8848,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             else snapshot.dispatch_duration_minutes
                         ),
                     ),
+                    floor,
                     now=now,
                     verify=None,
                 )
-                self._set_floor_hold((floor, now))
             else:
                 self._set_floor_hold(None)
                 await self._async_send_locked(
@@ -16353,8 +16374,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             today_interval_count=today_interval_count,
             command=requested,
         )
-        # **Our own floor hold is ours for the safety gate** (#2113). It has no run
-        # record and no marker, so it is not ``owned`` -- which stays strict for
+        # **Our own floor hold is ours for the safety gate** (#2113). It carries
+        # the marker but no run record, so it is not ``owned`` -- which stays strict for
         # every stop and sustain decision -- but it is a dispatch Alpha EMS wrote
         # and can name exactly (``own_floor_hold`` evidence), so it must not be
         # reported as a foreign ``dispatch_active``. A dispatch with no own hold

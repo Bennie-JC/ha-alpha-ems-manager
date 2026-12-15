@@ -35,6 +35,7 @@ from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.alphaess_device import (
+    BOOLEAN_EXECUTION_OWNER,
     DISPATCH_CUTOFF_SOC,
     DISPATCH_DURATION,
     DISPATCH_ENABLE,
@@ -283,10 +284,18 @@ def _make(hass: HomeAssistant, state: str, soc_kwh: float = 1.0):
 
 
 def _no_persistent_write(fake: FakeAlphaEss) -> None:
-    """Only volatile dispatch registers are ever called, each with its payload."""
+    """Only volatile dispatch registers are ever called, each with its payload.
+
+    The owner marker is the EMS's own local helper, claimed by every own dispatch
+    write including the floor hold (#2113); it is never an inverter setting.
+    """
     assert fake.calls
     for domain, service, data in fake.calls:
-        assert data["entity_id"] in VOLATILE, (domain, service, data)
+        assert data["entity_id"] in VOLATILE | {BOOLEAN_EXECUTION_OWNER}, (
+            domain,
+            service,
+            data,
+        )
     for entity_id, count in fake.write_counts.items():
         assert entity_id in VOLATILE, entity_id
         assert count > 0
