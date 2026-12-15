@@ -193,11 +193,13 @@ def test_reserve_pct_is_the_write_floor_of_the_plan(
     reserve = SimpleNamespace(
         configured_min_soc_percent=configured,
         effective_min_soc_percent=policy,
-        live_reserve_percent=live,
         write_floor_percent=write_floor,
         source=source,
     )
-    out = description().attributes_fn(_reserve_coord(reserve))
+    coord = _reserve_coord(reserve)
+    # The live emergency-reserve decision (a fraction of capacity) differs too.
+    coord.emergency_reserve = SimpleNamespace(current_reserve_frac=live / 100.0)
+    out = description().attributes_fn(coord)
     assert out["reserve_pct"] == write_floor
     assert out["reserve_pct"] not in (policy, live)
     assert len(out["quarters"]) == 8
