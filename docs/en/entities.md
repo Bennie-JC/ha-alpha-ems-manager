@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **57 sensors, one binary sensor, one select and one switch** — 60 in total, plus up to three optional expectation sensors and the COP forecast error trend sensor (airco planning only).
+**In one sentence:** Alpha EMS creates **56 sensors, one binary sensor, one select and one switch** — 59 in total, plus up to three optional expectation sensors, the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device).
 
-<!-- entity-count: 60 -->
+<!-- entity-count: 59 -->
 
 ## Why this matters
 
@@ -516,7 +516,7 @@ latest insight snapshot and are `unknown` until one exists; an unknown value is 
 | Fallback reason | `sensor.alpha_ems_fallback_reason` | — | `unknown` when there is no fallback |
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | total, resets at local midnight |
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | total, resets on the first of the month at local midnight |
-| Start advice | `sensor.alpha_ems_start_advice` | timestamp | the advised start of a flexible load; attributes `end`, `cost_eur`, `saving_eur`; unavailable without advice |
+| Start advice | `sensor.alpha_ems_start_advice` | timestamp | the advised start of a flexible load; attributes `end`, `cost_eur`, `saving_eur`; unavailable without advice; created only when a device has the deferrable role |
 | Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | throughput divided by twice the configured nominal capacity (the plan only as fallback); a proxy, not a battery-health measure |
 | Forecast error trend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-day MAE of the active forecaster; attributes hold 24 h / 7 d / 30 d MAE and bias, the weekly trend (max 12 weeks) and sample counts; unknown with too little data |
 

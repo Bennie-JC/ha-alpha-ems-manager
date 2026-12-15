@@ -109,6 +109,10 @@ PAYBACK_DEVICE_ENTITY_IDS = (
     "sensor.alpha_ems_payback_heat_pump",
 )
 
+#: Registered only when a device has the deferrable role (#2060), so they are not
+#: part of ``ALL_ENTITY_IDS``. The dashboards still show them where they exist.
+DEFERRABLE_DEVICE_ENTITY_IDS = ("sensor.alpha_ems_start_advice",)
+
 #: Entity ids of the sample devices in the exported dashboard's devices view.
 #: They belong to other integrations (the real view takes them from the discovery
 #: snapshot), so they are not part of ``ALL_ENTITY_IDS``.

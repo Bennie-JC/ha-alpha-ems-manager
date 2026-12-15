@@ -139,6 +139,9 @@ def test_without_an_lp_view_the_state_is_unknown_and_quarters_empty():
 async def test_setup_creates_the_series_sensor_as_the_unrecorded_class(monkeypatch):
     # The steering texts need a real hass for the translation cache (#1248).
     monkeypatch.setattr(sensor_module, "async_load_steering_texts", AsyncMock())
+    # The hass here is a mock with no registry; the orphan cleanup (#2075) is
+    # tested elsewhere.
+    monkeypatch.setattr(sensor_module, "remove_sensor_registry_entries", MagicMock())
     coord = MagicMock(entry=SimpleNamespace(entry_id="e", title="t"))
     added: list = []
     await sensor_module.async_setup_entry(

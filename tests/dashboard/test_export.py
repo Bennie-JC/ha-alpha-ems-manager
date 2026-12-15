@@ -8,6 +8,7 @@ from pathlib import Path
 
 from tests.entity_ids import (
     ALL_ENTITY_IDS,
+    DEFERRABLE_DEVICE_ENTITY_IDS,
     EMERGENCY_RESERVE_ENTITY_IDS,
     EXPECTATION_OPTIONAL_ENTITIES,
     OUTAGE_ENTITY_IDS,
@@ -57,6 +58,7 @@ def test_export_only_references_registered_entities():
     referenced = set(re.findall(r"(?:binary_)?sensor\.alpha_ems_\w+", text))
     known = (
         set(ALL_ENTITY_IDS)
+        | set(DEFERRABLE_DEVICE_ENTITY_IDS)
         | set(OUTAGE_ENTITY_IDS)
         | set(EMERGENCY_RESERVE_ENTITY_IDS)
         | set(PAYBACK_DEVICE_ENTITY_IDS)

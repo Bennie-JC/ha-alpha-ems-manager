@@ -314,7 +314,7 @@ def _register(hass, entry, suffix, *, prefix=None, domain="sensor", platform=DOM
 
 
 async def test_2_4_removes_only_the_three_retired_sensors(hass: HomeAssistant) -> None:
-    """#637 (2.4 to 2.5): suffix match; economic_value and planned power stay."""
+    """#637 (2.4 to 2.5): exact match; economic_value and planned power stay."""
     entry = _entry(hass, minor=4)
     other = _entry(hass, minor=4)
     retired = [
@@ -347,14 +347,16 @@ async def test_2_4_removes_only_the_three_retired_sensors(hass: HomeAssistant) -
         assert registry.async_get(registered.entity_id) is not None
 
 
-async def test_2_4_cleanup_needs_no_prefix_match_beyond_the_suffix(
+async def test_2_4_cleanup_matches_the_unique_id_exactly(
     hass: HomeAssistant,
 ) -> None:
-    """An id that merely ends in the literal after an underscore is removed."""
+    """Only ``<entry_id>_<key>`` is removed; an id ending in it stays (#2075)."""
     entry = _entry(hass, minor=4)
+    exact = _register(hass, entry, "current_campaign")
     registered = _register(hass, entry, "current_campaign", prefix="legacy")
     assert await async_migrate_entry(hass, entry) is True
-    assert er.async_get(hass).async_get(registered.entity_id) is None
+    assert er.async_get(hass).async_get(exact.entity_id) is None
+    assert er.async_get(hass).async_get(registered.entity_id) is not None
 
 
 async def test_2_6_moves_retired_options_into_retired_options(
