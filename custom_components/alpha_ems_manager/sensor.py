@@ -4086,7 +4086,7 @@ def _has_deferrable_device(options: dict[str, Any]) -> bool:
 def _option_gated_sensor_keys() -> frozenset[str]:
     """Keys created only for some options.
 
-    The emergency reserve and the data-dependent payback sensors are left out.
+    The data-dependent payback sensors are left out.
 
     A registry entry of such a key that is not created for the current options
     is an orphan and is removed at setup.
@@ -4094,6 +4094,7 @@ def _option_gated_sensor_keys() -> frozenset[str]:
     return frozenset(
         d.key
         for d in (
+            *EMERGENCY_RESERVE_SENSORS,
             *OUTAGE_SENSORS,
             *(d for d in FORECAST_ERROR_TREND_SENSORS if d.key.endswith("_cop")),
         )

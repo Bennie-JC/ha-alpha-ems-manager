@@ -41,8 +41,8 @@ GATE_TESTS: tuple[str, ...] = (
 )
 
 BUILDERS = [uf.beta63_entry, uf.beta64_entry]
-#: Kept on purpose (outage energy layer); never a leftover.
-KEPT_SENSOR_KEY = "emergency_backup_hours"
+#: Kept on purpose (always created, not option-gated); never a leftover.
+KEPT_SENSOR_KEY = "system_status"
 
 
 @pytest.fixture(autouse=True)

@@ -9,11 +9,13 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.alpha_ems_manager.const import (
     CONF_AIRCO_PLANNING_ENABLED,
     CONF_DEVICE_ROLES,
+    CONF_EMERGENCY_RESERVE_ENABLED,
     DOMAIN,
 )
 from custom_components.alpha_ems_manager.entity_cleanup import (
     remove_sensor_registry_entries,
 )
+from custom_components.alpha_ems_manager.sensor import EMERGENCY_RESERVE_SENSORS
 
 from . import upgrade_fixtures as uf
 
@@ -92,3 +94,32 @@ async def test_empty_keys_remove_nothing(hass, mock_config_entry, keys) -> None:
     uf.register_sensor(hass, entry, "short")
     remove_sensor_registry_entries(hass, entry, keys)
     assert _unique_ids(hass, entry) == {f"{entry.entry_id}_short"}
+
+
+@pytest.mark.parametrize("enabled", [False, True], ids=["reserve_off", "reserve_on"])
+async def test_reserve_sensor_entries_follow_the_option(
+    hass, mock_config_entry, source_entities, enabled
+) -> None:
+    """Off: orphans go. On (raised or not, decided at setup): they stay."""
+    entry = _entry(hass, mock_config_entry, **{CONF_EMERGENCY_RESERVE_ENABLED: enabled})
+    for description in EMERGENCY_RESERVE_SENSORS:
+        uf.register_sensor(hass, entry, description.key)
+    await _setup(hass, entry)
+    ids = _unique_ids(hass, entry)
+    for description in EMERGENCY_RESERVE_SENSORS:
+        assert (f"{entry.entry_id}_{description.key}" in ids) is enabled
+
+
+async def test_cleanup_ignores_other_platforms_and_domains(
+    hass, mock_config_entry
+) -> None:
+    entry = _entry(hass, mock_config_entry)
+    registry = er.async_get(hass)
+    registry.async_get_or_create(
+        "binary_sensor", DOMAIN, f"{entry.entry_id}_short", config_entry=entry
+    )
+    registry.async_get_or_create(
+        "sensor", "other_platform", f"{entry.entry_id}_short", config_entry=entry
+    )
+    remove_sensor_registry_entries(hass, entry, ("short",))
+    assert len(er.async_entries_for_config_entry(registry, entry.entry_id)) == 2
