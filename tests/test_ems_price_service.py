@@ -111,9 +111,63 @@ def test_tomorrow_missing_in_burst_is_about_twelve_minutes() -> None:
     assert jittered == now + timedelta(minutes=13)
 
 
-def test_after_burst_is_hourly() -> None:
+@pytest.mark.parametrize(
+    ("hour", "minute", "wait"),
+    [
+        (15, 0, timedelta(minutes=15)),
+        (15, 30, timedelta(minutes=15)),
+        (22, 59, timedelta(minutes=15)),
+        (23, 0, timedelta(hours=1)),
+        (23, 30, timedelta(hours=1)),
+    ],
+)
+def test_after_burst_is_quarter_hourly_until_late_cutoff(
+    hour: int, minute: int, wait: timedelta
+) -> None:
+    now = _local(hour, minute)
+    assert svc.next_attempt(now, {TODAY}) == now + wait
+
+
+def test_tomorrow_stored_after_burst_is_unchanged() -> None:
+    both = {TODAY, TOMORROW}
+    assert svc.next_attempt(_local(15, 30), both) == _local(12, 45, TOMORROW)
+    assert svc.next_attempt(_local(23, 30), both) == _local(12, 45, TOMORROW)
+
+
+@pytest.mark.parametrize(
+    ("failures", "expected"),
+    [(1, 900.0), (3, 900.0), (5, 960.0), (8, 3600.0)],
+)
+def test_failure_backoff_still_lengthens_late_wait(
+    failures: int, expected: float
+) -> None:
     now = _local(15, 30)
-    assert svc.next_attempt(now, {TODAY}) == now + timedelta(hours=1)
+    got = svc.next_attempt(now, {TODAY}, failures)
+    assert (got - now).total_seconds() == expected
+    floor = svc.next_attempt(now, {TODAY}, 1, min_interval_s=2000.0)
+    assert (floor - now).total_seconds() == 2000.0
+
+
+@pytest.mark.parametrize(
+    ("day", "utc_hour", "utc_minute", "wait"),
+    [
+        # Spring forward 2026-03-29 (CET UTC+1 -> CEST UTC+2 at 01:00 UTC)
+        (date(2026, 3, 29), 12, 59, timedelta(minutes=12)),  # 14:59 local
+        (date(2026, 3, 29), 13, 0, timedelta(minutes=15)),  # 15:00 local
+        (date(2026, 3, 29), 20, 59, timedelta(minutes=15)),  # 22:59 local
+        (date(2026, 3, 29), 21, 0, timedelta(hours=1)),  # 23:00 local
+        # Fall back 2026-10-25 (CEST UTC+2 -> CET UTC+1)
+        (date(2026, 10, 25), 13, 59, timedelta(minutes=12)),  # 14:59 local
+        (date(2026, 10, 25), 14, 0, timedelta(minutes=15)),  # 15:00 local
+        (date(2026, 10, 25), 21, 59, timedelta(minutes=15)),  # 22:59 local
+        (date(2026, 10, 25), 22, 0, timedelta(hours=1)),  # 23:00 local
+    ],
+)
+def test_late_boundaries_are_market_local_on_dst_days(
+    day: date, utc_hour: int, utc_minute: int, wait: timedelta
+) -> None:
+    now = datetime(day.year, day.month, day.day, utc_hour, utc_minute, tzinfo=UTC)
+    assert svc.next_attempt(now, {day}) == now + wait
 
 
 def test_both_complete_waits_for_next_1245() -> None:
@@ -242,6 +296,39 @@ async def test_entsoe_only_with_token() -> None:
         FakeStore(), FakeClient({}), source_order=order, entsoe_token=f" {TOKEN} "
     )
     assert with_token.sources == order
+
+
+async def test_entsoe_only_service_gets_late_cadence_and_min_interval() -> None:
+    client = FakeClient({"entsoe": OK})
+    service = svc.PriceService(
+        FakeStore((TODAY,)),
+        client,
+        source_order=("entsoe",),
+        entsoe_token="x",
+    )
+    assert service.sources == ("entsoe",)
+    now = _local(15, 30)
+    status = await service.async_refresh(now)
+    assert status.next_attempt == _local(12, 45, TOMORROW)  # tomorrow stored
+    assert len(client.calls) == 1
+    assert svc.MIN_INTERVAL_S["entsoe"] >= 35.0
+
+    # Tomorrow still missing (never publishes): same 15 min cadence applies.
+    stuck = svc.PriceService(
+        FakeStore((TODAY,)),
+        FakeClient({"entsoe": BAD}),
+        source_order=("entsoe",),
+        entsoe_token="x",
+    )
+    s1 = await stuck.async_refresh(now)
+    assert s1.next_attempt >= now + timedelta(minutes=15)
+    assert s1.next_attempt == svc.next_attempt(
+        now, {TODAY}, s1.failures, min_interval_s=svc.DEFAULT_MIN_INTERVAL_S
+    )
+    # A second refresh inside MIN_INTERVAL_S does not hit the client again.
+    calls = len(stuck._client.calls)
+    await stuck.async_refresh(now + timedelta(seconds=10))
+    assert len(stuck._client.calls) == calls
 
 
 async def test_token_in_query_once_and_never_logged_or_in_status(

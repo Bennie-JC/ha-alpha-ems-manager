@@ -41,11 +41,16 @@ FIRST_ATTEMPT_LOCAL = time(12, 45)
 BURST_END_LOCAL = time(15, 0)
 BURST_INTERVAL = timedelta(minutes=12)
 BURST_JITTER = timedelta(minutes=2)
+LATE_INTERVAL = timedelta(minutes=15)
+LATE_END_LOCAL = time(23, 0)
 HOURLY_INTERVAL = timedelta(hours=1)
 FAILURE_BASE_S = 60.0
 FAILURE_CAP_S = 3600.0
 #: Minimum seconds between two requests to one source.
-MIN_INTERVAL_S: dict[str, float] = {PRICE_SOURCE_ENERGYCHARTS: 35.0}
+MIN_INTERVAL_S: dict[str, float] = {
+    PRICE_SOURCE_ENERGYCHARTS: 35.0,
+    PRICE_SOURCE_ENTSOE: 35.0,
+}
 DEFAULT_MIN_INTERVAL_S = 35.0
 
 ENTSOE_NL_DOMAIN = "10YNL----------L"
@@ -77,6 +82,8 @@ def next_attempt(
 
     ``stored_days`` are the market days held completely. ``jitter`` is a
     caller-injected fraction in [0, 1) that stretches the burst interval.
+    From the end of the burst until ``LATE_END_LOCAL`` a still-missing tomorrow
+    is polled every ``LATE_INTERVAL``; after that, hourly.
     A failure streak lengthens the wait (exponential, capped at one hour) and
     the wait is never shorter than ``min_interval_s``.
     """
@@ -95,6 +102,8 @@ def next_attempt(
             candidate = first
         elif local.time() < BURST_END_LOCAL:
             candidate = now + BURST_INTERVAL + BURST_JITTER * jitter
+        elif local.time() < LATE_END_LOCAL:
+            candidate = now + LATE_INTERVAL
         else:
             candidate = now + HOURLY_INTERVAL
     else:
