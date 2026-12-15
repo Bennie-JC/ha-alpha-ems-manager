@@ -250,8 +250,15 @@ Het `price`-blok bevat een `strategy_season`-sleutel naast `tariff_gate`: `winte
 `summer`, zoals bepaald in de laatste run. Winter loopt van 1 oktober tot 31 maart. In de
 overgangsmaanden (maart, april, september, oktober) telt een dag ook als winter wanneer het
 PV-totaal van de volgende dag onder 0,4 van het beste dagtotaal in de bekende
-voorspellingsdagen ligt. Is die voorspelling er niet, dan beslist alleen de datum. De waarde
-is alleen data: ze verandert nog geen plan. Voor de eerste run is ze `null`.
+voorspellingsdagen ligt. Is die voorspelling er niet, dan beslist alleen de datum. Verder
+schaalt het seizoen de netlaadmarge in de ene LP met een winter- en een zomerfactor; beide
+factoren zijn voorlopig 1,0, dus plannen veranderen niet. Het seizoen verlaagt nooit een
+ondergrens. Voor de eerste run is de sleutel `null`.
+
+Het blok `parameter_provenance` heeft de sleutels `wear`, `minimum_trade_gain`,
+`grid_charge_margin` en `season`. Elk bevat `value`, `unit`, `source` en `confidence`. Bij
+`season` is de waarde de factor per seizoen (`winter`, `summer`), de eenheid
+`factor on grid_charge_margin` en de bron `default_unconfirmed`.
 
 ## Wordt PV-curtailment gepland?
 

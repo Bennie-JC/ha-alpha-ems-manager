@@ -55,6 +55,7 @@ from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
 from .ems.optimizer.margins import effective_hurdle, wear_dc_from_ac_option
 from .ems.optimizer.model import Problem, clamp_exports
+from .ems.optimizer.params import season_margin_factor
 from .ems.optimizer.result import DeviceIntent, PlanResult, solve_plan
 from .ems.optimizer.scenarios import expected_load_surplus, generate_scenarios
 from .ems.optimizer.terminal import (
@@ -225,7 +226,7 @@ class BridgeSnapshot:
     # Derived gate state (regime, status, safe behaviour); data only, no effect on
     # the plan. `None` when the builder did not derive it.
     tariff_gate: TariffGateState | None = None
-    # Season by date and PV outlook; data only, no effect on the plan yet.
+    # Season by date and PV outlook; scales the grid-charge margin (params.py).
     strategy_season: str = "winter"
     minimum_trade_gain_eur: float = 0.0
     grid_charge_margin_eur_per_kwh: float = 0.0
@@ -396,7 +397,8 @@ def _hurdle_and_wear(
     hurdle = effective_hurdle(
         _non_negative(snap.minimum_trade_gain_eur),
         battery.usable_kwh,
-        _non_negative(snap.grid_charge_margin_eur_per_kwh),
+        _non_negative(snap.grid_charge_margin_eur_per_kwh)
+        * season_margin_factor(snap.strategy_season),
         wear,
         band.eta_charge,
     )
