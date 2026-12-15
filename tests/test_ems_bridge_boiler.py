@@ -66,7 +66,7 @@ def test_flag_on_defaults() -> None:
     inp = r.boiler_from_options(_coord(TANK), SIGNAL)
     assert inp is not None
     assert inp.volume_l == 200
-    assert (inp.t_min_c, inp.t_max_c) == (45, 65)
+    assert (inp.t_min_c, inp.t_max_c) == (45, 60)
     assert inp.power_max_kw == 2.0
     assert inp.start_temp_c == 51.5
     assert len(inp.t_amb_c) == len(inp.draw_kwh_th) == b.MAX_STEPS == 192
@@ -271,3 +271,12 @@ def test_boiler_role_is_modelled_only_when_valid() -> None:
     assert r._modelled_roles(_coord(TANK), SIGNAL) == {"boiler"}
     assert r._modelled_roles(_coord({}), {}) == frozenset()
     assert r._modelled_roles(_coord({}), {**ON, CONF_BOILER_VOLUME_L: 0}) == set()
+
+
+def test_stored_t_max_above_device_max_is_planned_at_60_unchanged() -> None:
+    opts = {**SIGNAL, CONF_BOILER_T_MAX_C: 65}
+    before = dict(opts)
+    inp = r.boiler_from_options(_coord(TANK), opts)
+    assert inp is not None
+    assert inp.t_max_c == 60
+    assert opts == before

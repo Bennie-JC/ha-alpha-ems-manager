@@ -12,6 +12,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from .load_components import fit_heating
 from .signature import SignatureModel
 from .signature_features import DailyRow
 
@@ -159,9 +160,11 @@ def learn_load_models(
     a classified role.
     """
     thermal: dict[str, Any] = dict(previous_thermal or {})
-    base = fit_base_signature([BaseDay(d.row, d.base_kwh) for d in days], flex)
+    base_days = [BaseDay(d.row, d.base_kwh) for d in days]
+    base = fit_base_signature(base_days, flex)
     if base is not None:
         thermal["base"] = base
+        thermal["heating"] = fit_heating(base_days)
     if "airco" in flex:
         prior = thermal.get("airco")
         airco = learn_airco_signature(

@@ -101,3 +101,13 @@ def test_learn_load_models_keeps_existing_keys() -> None:
     out = learn_load_models(days, set(), previous)
     assert out["airco"] == previous["airco"] and "base" in out
     assert learn_load_models([], {"airco"}, previous) == previous
+
+
+def test_learn_load_models_stores_heating_and_leaves_base_unchanged() -> None:
+    days = [LoadDay(b.row, b.base_kwh, None) for b in _base_days(40, 0.2)]
+    previous = {"heating": {"status": "stale"}}
+    out = learn_load_models(days, set(), previous)
+    assert out["heating"]["status"] == "ok" and out["heating"]["days"] == 40
+    assert abs(out["heating"]["slope_kwh_per_k"] - 0.2) < 0.02
+    assert out["base"] == fit_base_signature([BaseDay(d.row, d.base_kwh) for d in days])
+    assert previous["heating"] == {"status": "stale"}
