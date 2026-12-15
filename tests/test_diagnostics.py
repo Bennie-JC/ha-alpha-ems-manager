@@ -1861,3 +1861,18 @@ async def test_the_store_round_trips_the_block(
     reloaded = LearningStore(hass, "entry-counters")
     await reloaded.async_load("Europe/Amsterdam")
     assert reloaded.diagnostics_counters == block
+
+
+def test_the_physical_tick_requests_one_counters_save_and_no_event_save() -> None:
+    """The save is wired once per tick; no per-event or direct save call (#2234)."""
+    import inspect
+
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    tick = inspect.getsource(AlphaEmsCoordinator._async_correct_setpoint)
+    assert tick.count("self._schedule_counters_save()") == 1
+    source = inspect.getsource(AlphaEmsCoordinator)
+    assert source.count("self._schedule_counters_save()") == 2  # tick + restore
+    helper = inspect.getsource(AlphaEmsCoordinator._schedule_counters_save)
+    assert helper.count("schedule_save()") == 1
+    assert "async_save" not in helper and "async_delay_save" not in helper
