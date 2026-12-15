@@ -27,6 +27,7 @@ FULL = InstallationProfile(
     has_ev=True,
     has_heating_cooling=True,
     has_boiler=True,
+    has_boiler_plan=True,
     has_outage_management=True,
 )
 
@@ -125,6 +126,7 @@ def test_every_profile_validates():
             has_ev=bool(flags & 4),
             has_heating_cooling=bool(flags & 8),
             has_boiler=bool(flags & 16),
+            has_boiler_plan=bool(flags & 16),
         )
         assert validate(_build(profile)) == []
 

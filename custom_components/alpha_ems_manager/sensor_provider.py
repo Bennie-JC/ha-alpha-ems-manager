@@ -23,6 +23,9 @@ from .const import (
     ROI_UNAVAILABLE_NO_HISTORY,
 )
 from .data_provider.reasons import (
+    REASON_BOILER_INVALID_OPTIONS,
+    REASON_BOILER_LEGIONELLA_UNREACHABLE,
+    REASON_BOILER_NO_TEMPERATURE_SIGNAL,
     REASON_FIRST_DAY_IN_PROGRESS,
     REASON_LEARNED_REJECTED,
     REASON_LEARNING_IN_PROGRESS,
@@ -262,6 +265,16 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     ),
     REASON_PLAN_NOT_AVAILABLE: "There is no current plan to take this value from.",
     REASON_NOT_PLANNED: "Nothing is planned for this period.",
+    REASON_BOILER_INVALID_OPTIONS: (
+        "The boiler planning options are invalid, so the boiler is not planned."
+    ),
+    REASON_BOILER_NO_TEMPERATURE_SIGNAL: (
+        "There is no usable boiler temperature reading, so the boiler is not planned."
+    ),
+    REASON_BOILER_LEGIONELLA_UNREACHABLE: (
+        "The boiler cannot reach the legionella temperature within the "
+        "planning horizon, so the boiler is not planned."
+    ),
     REASON_NO_HEALTH_CHECK_YET: "The health checks have not run yet.",
     REASON_NO_PERIOD_APPLIED: (
         "No supplier period has been applied yet, so there is no update time to show."
@@ -472,6 +485,27 @@ FALLBACK_REASON_KEY = "ng_fallback_reason"
 TARIFFS_UPDATED_KEY = "ng_tariffs_updated"
 
 
+_BOILER_STATE_REASONS: dict[str, str] = {
+    "invalid_options": REASON_BOILER_INVALID_OPTIONS,
+    "no_temperature_signal": REASON_BOILER_NO_TEMPERATURE_SIGNAL,
+    "legionella_unreachable": REASON_BOILER_LEGIONELLA_UNREACHABLE,
+}
+
+
+def _boiler_state_reason(coordinator: Any, options: Any) -> str:
+    """Why the boiler is not in the plan; ``not_planned`` when it is active.
+
+    Read per refresh (the temperature signal is runtime data); never raises.
+    """
+    from .ems_runner import boiler_planning_state
+
+    try:
+        state = boiler_planning_state(coordinator, options)
+    except Exception:
+        return REASON_NOT_PLANNED
+    return _BOILER_STATE_REASONS.get(state, REASON_NOT_PLANNED)
+
+
 def _plan_sensor_reason(coordinator: Any, key: str) -> str:
     """``not_configured`` without the device, else ``not_planned``."""
     from .const import CONF_BOILER_PLANNING_ENABLED, CONF_EV_CHARGER_ENTITY
@@ -480,6 +514,8 @@ def _plan_sensor_reason(coordinator: Any, key: str) -> str:
     options = entry_options(coordinator)
     if key == BOILER_PLAN_KEY:
         present = options.get(CONF_BOILER_PLANNING_ENABLED, False) is True
+        if present:
+            return _boiler_state_reason(coordinator, options)
     else:
         present = bool(
             getattr(coordinator, "ev_configured", False)

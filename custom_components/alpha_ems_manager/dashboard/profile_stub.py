@@ -32,5 +32,7 @@ class InstallationProfile:
     ev_planning: bool = True
     has_heating_cooling: bool = False
     has_boiler: bool = False
+    #: Boiler planning is on; the expected-boiler card needs it (#2173).
+    has_boiler_plan: bool = False
     has_outage_management: bool = False
     devices: tuple[DeviceView, ...] = ()

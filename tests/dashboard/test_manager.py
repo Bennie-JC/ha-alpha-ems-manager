@@ -261,6 +261,7 @@ def _entry():
         battery_soc_entity="sensor.x",
         ev_power_entity="",
         has_boiler=False,
+        has_boiler_plan=False,
         has_heating_cooling=False,
         has_outage_management=False,
     )
@@ -379,6 +380,7 @@ def _config_with(**flags):
         battery_soc_entity = None
         ev_power_entity = None
         has_boiler = False
+        has_boiler_plan = False
         has_heating_cooling = False
         has_outage_management = False
 
@@ -393,15 +395,19 @@ def test_profile_from_config_copies_the_thermal_and_outage_flags() -> None:
     assert not (off.has_boiler or off.has_heating_cooling or off.has_outage_management)
     assert off.devices == ()
     base = build_dashboard(off, resolve)
-    for flag in ("has_boiler", "has_heating_cooling", "has_outage_management"):
+    for flag in ("has_boiler_plan", "has_heating_cooling", "has_outage_management"):
         profile = ds.profile_from_config(_config_with(**{flag: True}))
         assert getattr(profile, flag) is True
         assert build_dashboard(profile, resolve) != base
     assert "thermal" not in _paths(base)
     boiler = build_dashboard(
-        ds.profile_from_config(_config_with(has_boiler=True)), resolve
+        ds.profile_from_config(_config_with(has_boiler_plan=True)), resolve
     )
     assert "thermal" in _paths(boiler)
+    # The boiler device or forecast alone does not render the expected-boiler card.
+    assert "thermal" not in _paths(
+        build_dashboard(ds.profile_from_config(_config_with(has_boiler=True)), resolve)
+    )
     cooling = build_dashboard(
         ds.profile_from_config(_config_with(has_heating_cooling=True)), resolve
     )
