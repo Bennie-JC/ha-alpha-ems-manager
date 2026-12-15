@@ -9,7 +9,7 @@ import pytest
 import yaml
 from homeassistant.util import slugify
 
-from custom_components.alpha_ems_manager.sensor import SENSORS
+from custom_components.alpha_ems_manager.sensor import EV_PLAN_SENSORS, SENSORS
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
 PAGES = [DOCS / "en" / "dashboard.md", DOCS / "nl" / "dashboard.md"]
@@ -44,7 +44,7 @@ def test_every_yaml_block_parses(page):
 
 @pytest.mark.parametrize("page", PAGES, ids=lambda p: p.parent.name)
 def test_placeholders_map_to_real_sensors(page):
-    slugs = {slugify(description.name) for description in SENSORS}
+    slugs = {slugify(description.name) for description in (*SENSORS, *EV_PLAN_SENSORS)}
     used = set()
     for _, body in _blocks(page):
         used.update(PLACEHOLDER.findall(body))
