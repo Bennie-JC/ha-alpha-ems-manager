@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.67.5]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.5.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.5.md).
+
+### Fixed
+
+- Fix (#2184, #2185, PR #2188): with the emergency reserve ON, the physical floor is max(configured minimum SoC, read-back inverter discharge cutoff, the fixed protection floor `CONTROL_CUTOFF_MIN_PERCENT`) instead of the fixed protection floor alone. `build_reserve_snapshot` takes a new `protection_floor_percent` that only lifts the protection floor, and a readable cutoff gives floor source `inverter_register`, confirmed. The shadow and outage-shadow budgets use the same corrected manual floor (`manual_floor_percent`) instead of the raw option, and the diagnostics publish that floor as `protection_floor_percent`. The inverter's cutoff is only read, never written.
+- Fix (#2191, PR #2192): the own floor hold keeps being renewed after a failed or unverified start. The renewal now ends only when a run really owns the battery (`_run_owns_battery`: its record exists and its dispatch is active); a leftover run record with nothing running is cleared and the hold is renewed. This removes the known limitation of 1.0.0-beta.67.4.
+- Fix (#2113): a same-direction start in the very next quarter window, right after the previous own run stopped with `window_ended`, is exempt from the 900 s start cooldown and re-arms it once it lands (`start_continues_previous_window`). Two starts in one window, a direction reversal, a power increase in the same window and a start after any other stop reason stay under the cooldown. This is a code defect found by tests (a late-started run continuing into the next window was refused `cooldown` when its start fell a few seconds short of 900 s); it was not observed live.
+- Fix (#2113): an ended run's own delivered energy is published in `execution.carried.last_ended.battery_realized_kwh`. When no completed-quarter row covers the run, the figure is the delivery `execution.progress` measured when the run ended, with `figures_source: run_progress`; before, it stayed `0.0` with `pending_completed_quarters_row`. A recorded quarter row still wins, and an unmeasured run stays pending.
+- Fix (#2113): `delivered_since_forward_kwh` publishes the measured forward-cap delivery (`_forward_now`) while a forward cap is in force, instead of the `0.0` the stored cap was built with. It stays `null` when no forward cap is in force (a quarter-authority run, no run, an ended run); that is by design.
+
 ## [1.0.0-beta.67.4]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.4.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.4.md).
