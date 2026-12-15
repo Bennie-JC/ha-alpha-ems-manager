@@ -33,7 +33,7 @@ from custom_components.alpha_ems_manager.ems.optimizer.result import (
 )
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
 from custom_components.alpha_ems_manager.execution import admit_plan, parse_target
-from custom_components.alpha_ems_manager.safety import authorize_start
+from custom_components.alpha_ems_manager.safety import ControlContext, authorize_start
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 TZ = ZoneInfo("Europe/Amsterdam")
@@ -1999,3 +1999,122 @@ def test_lp_ok_streak_complete_is_unchanged_by_the_recovery_path():
         tariffs=CONFIRMED,
     )
     assert selector.chosen == ems_runner.SOURCE_LP and out
+
+
+# --- the cold-start recovery charge through the call site and the executor ---
+
+
+def _cold_call_site(*, floor=2.0, soc=1.0, outcome=None):
+    """Coordinator call site on a cold start (no marker), below the reserve."""
+    coord = _gate_coord()
+    coord._restart_armed = False
+    if outcome is not None:
+        coord.ems_shadow.async_run = AsyncMock(return_value=outcome)
+    coord.ems_shadow.measured_soc_kwh = soc
+    coord.ems_shadow.recovery_status = {"floor_kwh": floor}
+    coord.entry.options["emergency_reserve_enabled"] = True
+    coord.ems_shadow._emergency = SimpleNamespace(reserve_source="fresh")
+    _, patches = _marker_patches(None)
+    return coord, (
+        *patches,
+        patch(
+            "custom_components.alpha_ems_manager.ems_runtime.shadow.emergency_enabled",
+            return_value=True,
+        ),
+    )
+
+
+def _run_cold(coord, patches):
+    with patches[0], patches[1], patches[2], patches[3]:
+        return asyncio.run(coord._async_live_targets(NOW, MagicMock()))
+
+
+def test_cold_start_call_site_publishes_the_recovery_charge_in_cycle_one():
+    coord, patches = _cold_call_site()
+    out = _run_cold(coord, patches)
+    live = coord.ems_live
+    assert live.restart_source == "cold" and live.chain.ok_streak <= 1
+    assert out and all(t["plan_source"] == "lp" for t in out)
+    assert {t["purchase_class"] for t in out} == {"reserve_recovery_buy"}
+    # Not read as "no steering": source is lp, chosen is the chain's own mode.
+    assert live.source == "lp" and live.chosen == "alphaess_own"
+    assert not live.own_mode_active and live.reason == "lp_recovering"
+    assert coord.current_quarter_decision(NOW) is not None
+
+
+@pytest.mark.parametrize(
+    ("mode", "authorized"),
+    [
+        (CONTROL_MODE_OFF, False),
+        (CONTROL_MODE_SHADOW, False),
+        ("trial", False),
+        ("active", True),
+    ],
+)
+def test_cold_start_recovery_rows_are_admitted_and_start_or_are_refused(
+    mode, authorized
+):
+    coord, patches = _cold_call_site()
+    out = _run_cold(coord, patches)
+    target = parse_target(out[0])
+    admitted = admit_plan(target, run=None, now=NOW)
+    assert admitted is not None and admitted.intent == "grid_charge"
+    assert [r for r in admitted.rows if r.executable and r.battery_kwh > 0]
+    decision = authorize_start(
+        SimpleNamespace(safe=True, inhibit_reason=None),
+        ControlContext(mode=mode, execution_enabled=True),
+        commands_planned=len([r for r in target.quarter_schedule if r.battery_kwh > 0]),
+        starts_or_increases=True,
+        action="charge",
+        intent=target.intent,
+    )
+    assert decision.authorized is authorized
+
+
+def test_cold_start_recovery_rows_start_in_the_first_cycle():
+    coord, patches = _cold_call_site()
+    out = _run_cold(coord, patches)
+    admitted = admit_plan(parse_target(out[0]), run=None, now=NOW)
+    first = next(r for r in admitted.rows if r.executable and r.battery_kwh > 0)
+    # The first charging quarter is the one containing this cycle's clock.
+    assert first.start <= NOW < first.start + timedelta(minutes=15)
+
+
+def test_cold_start_call_site_simultaneous_plan_is_refused():
+    both = StepPlan(
+        step=1,
+        import_kwh=0.5,
+        export_kwh=0.0,
+        charge_ac_kwh=0.6,
+        discharge_ac_kwh=0.4,
+        pv_used_kwh=0.0,
+        curtailed_kwh=0.0,
+        spill_kwh=0.0,
+        soc_kwh=5.0,
+        stored_energy_value_eur_kwh=0.0,
+    )
+    outcome = _outcome([_soc_step(0, 1.0), both, _soc_step(2, 1.4, 0.5)])
+    coord, patches = _cold_call_site(outcome=outcome)
+    out = _run_cold(coord, patches)
+    assert out == () and coord.ems_live.own_mode_active
+    assert coord.ems_live.reason == "lp_simultaneous_battery"
+
+
+def test_cold_start_call_site_outage_holds_the_lp_back():
+    coord, patches = _cold_call_site()
+    with patch(
+        "custom_components.alpha_ems_manager.ems_runtime.shadow.lp_suspended_now",
+        return_value=True,
+    ):
+        out = _run_cold(coord, patches)
+    assert out == ()
+    coord.ems_shadow.async_run.assert_not_called()
+
+
+def test_cold_start_confirmed_outage_releases_the_reserve_so_nothing_starts():
+    # A confirmed outage releases the reserve: the floor is 0 and no recovery
+    # charge is built (``_reserve_floor_percent`` is None then).
+    coord, patches = _cold_call_site(floor=0.0)
+    out = _run_cold(coord, patches)
+    assert out == () and coord.ems_live.own_mode_active
+    assert coord.ems_live.reason == "lp_recovering"

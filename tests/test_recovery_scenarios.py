@@ -88,6 +88,7 @@ VOLATILE = {
     DISPATCH_MODE_SELECT,
     DISPATCH_ENABLE,
 }
+RECOVERY = "reserve_recovery_buy"
 FLOOR_KWH = MIN_SOC * CAP
 
 
@@ -471,6 +472,7 @@ async def test_ha_restart_mid_charge_resumes_from_the_measured_soc(
     targets = await _live_rounds(coord, state, 4)
     steered = [bool(t) for t in targets]
     assert all(steered), steered
+    assert all(t["purchase_class"] == RECOVERY for first in targets[:1] for t in first)
     assert not coord.ems_live.gate_pending
     # Once the gate is satisfied the recovery resumes from the measured SoC:
     # only what was left, nothing twice.
