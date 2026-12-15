@@ -1465,6 +1465,12 @@ CONTROL_POWER_DECIMALS: Final = 1
 #: Recent control events described individually in diagnostics, newest first.
 #: Held to the same sixteen-entry ceiling as every other diagnostics list.
 MAX_CONTROL_EVENTS_REPORTED: Final = 16
+# Why a tick left a running dispatch alone, and why a booking skipped energy.
+TICK_RETURN_NO_OWNERSHIP: Final = "tick_no_ownership"
+TICK_RETURN_NO_OPEN_QUARTER: Final = "tick_no_open_quarter"
+BOOKING_SKIP_NO_OPEN_QUARTER: Final = "booking_no_open_quarter"
+BOOKING_SKIP_NO_OWNERSHIP: Final = "booking_no_ownership"
+BOOKING_SKIP_NOT_MEASURABLE: Final = "booking_not_measurable"
 
 # Why the start branch of the execution step armed nothing. A pending cutoff
 # read-back is covered by ``no_readback`` (its own trail entry, with the branch

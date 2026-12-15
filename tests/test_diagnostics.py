@@ -57,6 +57,7 @@ async def test_diagnostics_report_every_documented_section(
         # Redacted installation profile; null until a workstream sets one.
         "installation_profile",
         "control",
+        "dispatch_gap_records",
         # Stage B, new in beta.19. What the physical controller measured, what it
         # would ask the inverter for, and why not more. Zero on every path in this
         # release: the execution barrier is closed.
