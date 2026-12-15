@@ -102,6 +102,7 @@
       "out_of_range": "Out of range: enter a value within the allowed limits.",
       "invalid_sign": "Choose one of the listed sign conventions.",
       "boiler_t_min_above_t_max": "The minimum boiler temperature cannot be higher than the maximum.",
+      "boiler_t_max_above_device_max": "The boiler maximum temperature cannot be higher than the device maximum of 60 °C.",
       "supplier_unknown": "No bundled tariff profile exists for this supplier and contract today.",
       "min_soc_not_below_max": "The minimum state of charge must leave some usable energy, so it has to be below 100 %."
     }
@@ -128,6 +129,7 @@
       "supplier_unknown": "No bundled tariff profile exists for this supplier and contract today.",
       "airco_cool_below_heat": "The cooling temperature cannot be lower than the heating temperature.",
       "boiler_t_min_above_t_max": "The minimum boiler temperature cannot be higher than the maximum.",
+      "boiler_t_max_above_device_max": "The boiler maximum temperature cannot be higher than the device maximum of 60 °C.",
       "invalid_postcode": "Enter exactly four digits (PC4), or leave it empty.",
       "invalid_emergency_targets": "Targets must be between 0 and 100 % and may not decrease from normal to winter, elevated, storm and announced interruption.",
       "auto_control_gate_closed": "Automatic control needs a shadow export, your approval of the private simulation and the required shadow days first (day {shadow_days} of {required_days} recorded). It stays off.",

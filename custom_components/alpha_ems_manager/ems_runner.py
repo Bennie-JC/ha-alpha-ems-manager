@@ -34,6 +34,7 @@ from .const import (
     BOILER_DAILY_DRAW_KWH_TH,
     BOILER_LEGIONELLA_MIN_C,
     BOILER_LOSS_PER_STEP,
+    BOILER_SETPOINT_MAX_C,
     BOILER_TEMP_RANGE_C,
     CHARGE_CAMPAIGN_HYSTERESIS_KWH,
     CONF_AIRCO_COOL_ABOVE_C,
@@ -364,6 +365,10 @@ def _boiler_build(
         MIN_BOILER_TEMP_C,
         MAX_BOILER_TEMP_C,
     )
+    if t_max is not None:
+        # A stored value above the device maximum (e.g. the old default 65)
+        # is planned with the device maximum; the stored option is untouched.
+        t_max = min(t_max, BOILER_SETPOINT_MAX_C)
     if (
         power is None
         or volume is None

@@ -43,6 +43,7 @@ from . import _RETIRED_OPTION_KEYS_2_9
 from .const import (
     BATTERY_MAX_SOC_PERCENT,
     BATTERY_SIGN_OPTIONS,
+    BOILER_SETPOINT_MAX_C,
     CONF_AIRCO_CONTROL_ENABLED,
     CONF_AIRCO_COOL_ABOVE_C,
     CONF_AIRCO_DEVICE,
@@ -2244,6 +2245,8 @@ def _validate_preferences(
         and user_input[CONF_BOILER_T_MIN_C] > user_input[CONF_BOILER_T_MAX_C]
     ):
         return {"base": "boiler_t_min_above_t_max"}
+    if "heating" in present and user_input[CONF_BOILER_T_MAX_C] > BOILER_SETPOINT_MAX_C:
+        return {"base": "boiler_t_max_above_device_max"}
     return {}
 
 
