@@ -4,6 +4,8 @@ Pure: no Home Assistant import, no I/O, no clock. The caller maps live state
 to plain values. While the LP steers and the plan idles the battery (a hold
 step), the inverter runs natively; the hold is written only when the SoC has
 reached the wanted floor, so the native mode cannot drain below the reserve.
+A step the quarter decision does not execute (below the minimum delivery, a
+refused charge) is a hold too: nothing commands the battery during it.
 The wanted floor is never computed here (the caller passes the larger of the
 plan floor and the read-back inverter cutoff).
 """
@@ -36,12 +38,18 @@ def decide_lp_floor_hold(
     *,
     lp_steering: bool,
     commanded_battery_kw: float | None,
+    executed_battery_kw: float | None = None,
     soc_percent: float | None,
     wanted_floor_percent: int | None,
     run_in_progress: bool,
     dispatch_foreign: bool,
 ) -> LpHoldDecision:
-    """Return whether the volatile floor hold must be written this tick."""
+    """Return whether the volatile floor hold must be written this tick.
+
+    ``executed_battery_kw`` is the power the quarter's frozen decision executes
+    (``None`` when unknown). A raw LP step above the epsilon blocks the hold
+    only when that decision executes it as well.
+    """
     if not lp_steering:
         return LpHoldDecision(False, REASON_NOT_STEERING)
     if run_in_progress:
@@ -50,7 +58,8 @@ def decide_lp_floor_hold(
         return LpHoldDecision(False, REASON_DISPATCH_FOREIGN)
     if commanded_battery_kw is None:
         return LpHoldDecision(False, REASON_NO_COMMAND)
-    if abs(commanded_battery_kw) > HOLD_EPSILON_KW:
+    executes = executed_battery_kw is None or abs(executed_battery_kw) > HOLD_EPSILON_KW
+    if abs(commanded_battery_kw) > HOLD_EPSILON_KW and executes:
         return LpHoldDecision(False, REASON_STEP_NOT_HOLD)
     if wanted_floor_percent is None:
         return LpHoldDecision(False, REASON_NO_FLOOR)
