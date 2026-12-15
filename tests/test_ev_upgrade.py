@@ -229,6 +229,8 @@ async def test_ev_options_set_then_cleared_keep_the_unrelated_keys(
 
 
 EV_PLAN_SUFFIXES = {"ev_charge_plan", "ev_expected_soc_at_departure"}
+#: Also an EV plan sensor (#2125), but it needs an EV charger on top.
+EV_NEED_SUFFIX = "expected_ev_need"
 
 
 def _plan_unique_ids(hass: HomeAssistant, entry: MockConfigEntry) -> set[str]:
@@ -236,7 +238,7 @@ def _plan_unique_ids(hass: HomeAssistant, entry: MockConfigEntry) -> set[str]:
     return {
         u.removeprefix(prefix)
         for u in _ours(hass, entry).values()
-        if u.removeprefix(prefix) in EV_PLAN_SUFFIXES
+        if u.removeprefix(prefix) in {*EV_PLAN_SUFFIXES, EV_NEED_SUFFIX}
     }
 
 
@@ -287,3 +289,24 @@ async def test_toggling_planning_reloads_and_adds_or_removes_the_sensors(
     )
     await hass.async_block_till_done()
     assert _plan_unique_ids(hass, stored) == set()
+
+
+@pytest.mark.parametrize("planning", [None, False, True])
+async def test_expected_ev_need_follows_ev_planning(
+    hass: HomeAssistant, stored: MockConfigEntry, planning: bool | None
+) -> None:
+    """With an EV but planning off the need sensor is not created (#2125)."""
+    options = {**stored.options, CONF_EV_CHARGER_ENTITY: "sensor.synthetic_charger"}
+    if planning is not None:
+        options[CONF_EV_PLANNING_ENABLED] = planning
+    hass.config_entries.async_update_entry(stored, options=options)
+    assert await hass.config_entries.async_setup(stored.entry_id)
+    await hass.async_block_till_done()
+
+    assert (EV_NEED_SUFFIX in _plan_unique_ids(hass, stored)) is (planning is True)
+
+    hass.config_entries.async_update_entry(
+        stored, options={**options, CONF_EV_PLANNING_ENABLED: not planning}
+    )
+    await hass.async_block_till_done()
+    assert (EV_NEED_SUFFIX in _plan_unique_ids(hass, stored)) is (planning is not True)

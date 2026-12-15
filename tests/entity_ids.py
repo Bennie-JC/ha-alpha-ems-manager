@@ -27,7 +27,6 @@ EXPECTATION_OPTIONAL_ENTITIES = frozenset(
     {
         "sensor.alpha_ems_expected_heating_cooling",
         "sensor.alpha_ems_expected_boiler",
-        "sensor.alpha_ems_expected_ev_need",
         "sensor.alpha_ems_expected_ev_charging_today",
         "sensor.alpha_ems_expected_ev_charging_tomorrow",
     }
@@ -116,6 +115,7 @@ DEFERRABLE_DEVICE_ENTITY_IDS = ("sensor.alpha_ems_start_advice",)
 EV_PLAN_ENTITY_IDS = (
     "sensor.alpha_ems_ev_charge_plan",
     "sensor.alpha_ems_ev_expected_soc_at_departure",
+    "sensor.alpha_ems_expected_ev_need",
 )
 
 #: Entity ids of the sample devices in the exported dashboard's devices view.
