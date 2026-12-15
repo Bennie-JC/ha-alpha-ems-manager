@@ -8368,8 +8368,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 verify=EXECUTION_VERIFY_DISPATCH_INACTIVE,
             ):
                 return
+            # The plain read-back, not ``_resting_cutoff``: a hold is in memory
+            # here, so ``wanted`` is ``None`` only when the plan is known and has
+            # no floor, or when the read-back is unreadable -- and in both cases
+            # ``_resting_cutoff`` would return the read-back itself.
             await self._async_send_locked(
-                plan_dispatch_cleanup(self._resting_cutoff(snapshot)),
+                plan_dispatch_cleanup(self._discharge_cutoff_readback()),
                 now=now,
                 verify=None,
             )
