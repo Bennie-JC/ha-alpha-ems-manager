@@ -108,3 +108,30 @@ def test_a_non_executed_step_above_the_floor_writes_nothing():
         wanted_floor_percent=23,
     )
     assert decision == LpHoldDecision(False, "above_floor")
+
+
+# --- #2113: only a running own dispatch (read back) blocks the hold ----------
+
+
+@pytest.mark.parametrize("commanded", [0.0, 3.0, -3.0])
+@pytest.mark.parametrize("running", [3.0, -3.0])
+def test_a_running_own_charge_or_discharge_blocks_the_hold(commanded, running):
+    decision = _d(
+        commanded_battery_kw=commanded,
+        executed_battery_kw=running,
+        soc_percent=21.0,
+        wanted_floor_percent=23,
+    )
+    assert decision == LpHoldDecision(False, "step_not_hold")
+
+
+@pytest.mark.parametrize("commanded", [3.0, -3.0])
+def test_a_planned_step_with_nothing_running_writes_the_hold(commanded):
+    # The decision charges, but its start was refused: nothing runs.
+    decision = _d(
+        commanded_battery_kw=commanded,
+        executed_battery_kw=0.0,
+        soc_percent=21.0,
+        wanted_floor_percent=23,
+    )
+    assert decision == LpHoldDecision(True, "write_hold")

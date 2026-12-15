@@ -31,6 +31,7 @@ from .test_floor_enforcement_own_mode import (
     _reserve,
     _snapshot,
 )
+from .test_floor_hold_gap import _arm_own_charge
 
 
 def _lp(hass, reserve=None, *, kw=0.0, soc=11.0):
@@ -72,14 +73,29 @@ async def test_above_the_floor_nothing_is_written(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.parametrize("kw", [2.0, -2.0])
-async def test_a_charge_or_discharge_step_writes_no_hold(
+async def test_a_running_own_charge_or_discharge_writes_no_hold(
     hass: HomeAssistant, kw
 ) -> None:
     fake = _fake(hass)
     coord = _lp(hass, kw=kw, soc=11.0)
+    await _arm_own_charge(hass, -kw)
+    writes = fake.total_writes
     result = await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
     assert result == REASON_STEP_NOT_HOLD
-    assert fake.total_writes == 0
+    assert fake.total_writes == writes
+
+
+@pytest.mark.parametrize("kw", [2.0, -2.0])
+async def test_a_charge_or_discharge_step_that_does_not_run_writes_the_hold(
+    hass: HomeAssistant, kw
+) -> None:
+    """Path A: the step is planned, its start was refused, nothing runs."""
+    fake = _fake(hass)
+    coord = _lp(hass, kw=kw, soc=11.0)
+    result = await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
+    assert result == const.FLOOR_ENFORCE_WRITTEN
+    assert fake.read_back()[DISPATCH_POWER] == 0.0
+    assert fake.inverter_mode() == "dispatch"
 
 
 async def test_a_charge_following_our_own_hold_is_not_foreign(
@@ -129,6 +145,8 @@ async def test_no_readback_writes_nothing(hass: HomeAssistant, monkeypatch) -> N
 async def test_a_run_means_busy_and_no_write(hass: HomeAssistant) -> None:
     fake = _fake(hass)
     coord = _lp(hass)
+    await _arm_own_charge(hass)
+    writes = fake.total_writes
     coord.store = SimpleNamespace(execution_record={"x": 1})
     # The run armed (its record exists): the run decides the battery.
     coord._carried = SimpleNamespace(run_id="r", actionable_at=lambda now: True)
@@ -136,7 +154,7 @@ async def test_a_run_means_busy_and_no_write(hass: HomeAssistant) -> None:
         await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
         == const.FLOOR_ENFORCE_BUSY
     )
-    assert fake.total_writes == 0
+    assert fake.total_writes == writes
 
 
 async def test_an_open_run_without_a_record_is_not_busy(hass: HomeAssistant) -> None:

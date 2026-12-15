@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.67.4]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.4.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.4.md).
+
+### Fixed
+
+- Fix (#2113, PR #2189): the own floor hold no longer arms the start cooldown. The cooldown now counts from the last authorised start or power increase that landed (`_last_start_write`), not from the last control write of any kind, so the hold, its renewal, row-end stops and cleanups no longer keep a planned recovery charge refused with `cooldown`. Two real starts within the cooldown are still refused; `_last_control_write` keeps its diagnostic meaning.
+- Fix (#2113, PR #2189): the floor hold is written after a refused start. Under LP steering the enforcement passes the read-back power of a running own dispatch to `decide_lp_floor_hold` instead of the frozen decision power, so a charge whose start was refused no longer returns `step_not_hold`.
+- Fix (#2113, PR #2189): the floor hold is written after a failed or unverified start. `_run_owns_battery` counts a run record as busy only while its dispatch is active (or without a read-back), and the hold clears a leftover record before it is written. Known limitation: if a start fails while the own hold is still active, its renewal stops; the previous hold keeps the floor cutoff until it expires (its dead-man duration of about 20 minutes, at most 25 minutes), then a fresh hold is written. Only volatile dispatch registers are written; the inverter's own discharge cutoff is never written.
+
 ## [1.0.0-beta.67.3]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.3.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.3.md).
