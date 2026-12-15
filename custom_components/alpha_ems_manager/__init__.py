@@ -88,6 +88,7 @@ from .migration import (
     MIGRATION_BACKUP_KEY,
     apply_mapping,
     map_airco_devices,
+    map_control_mode,
     map_permit_options,
 )
 from .services import async_register_services, async_unregister_services
@@ -553,6 +554,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     from .ems_runtime.device_functions import async_apply_device_functions
 
     await async_apply_device_functions(hass, entry)
+    # Restore the stored mode before the first refresh, so a restart does not run
+    # one refresh in ``off`` (which tears down the EMS's own run). A plain
+    # assignment: ``set_control_mode`` would write the option and reload the entry.
+    coordinator.control_mode = map_control_mode(entry.options)[CONF_CONTROL_MODE]
     await coordinator.async_config_entry_first_refresh()
     # Also covers an options change: the update listener reloads the entry.
     run_health(coordinator)

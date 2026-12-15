@@ -69,22 +69,6 @@ CONTRACT: dict[str, dict[str, object]] = {
         "icon": "mdi:counter",
     },
     # #1007: the EV dashboard sensors.
-    "sensor.alpha_ems_ev_charge_plan": {
-        "unique_id_suffix": "ev_charge_plan",
-        "name": "Alpha EMS EV Charge Plan",
-        "unit": None,
-        "device_class": "timestamp",
-        "state_class": None,
-        "icon": "mdi:ev-station",
-    },
-    "sensor.alpha_ems_ev_expected_soc_at_departure": {
-        "unique_id_suffix": "ev_expected_soc_at_departure",
-        "name": "Alpha EMS EV Expected SoC at Departure",
-        "unit": "%",
-        "device_class": None,
-        "state_class": None,
-        "icon": "mdi:battery-charging-high",
-    },
     "sensor.alpha_ems_ev_decision_reason": {
         "unique_id_suffix": "ev_decision_reason",
         "name": "Alpha EMS EV Decision Reason",
@@ -383,7 +367,8 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # 56 -> 58 with the two realised savings sensors (#1811), 58 -> 60 with the
     # net return after wear and total payback sensors (#1814).
     # 60 -> 59 with the start advice sensor, which needs a deferrable device (#2060).
-    assert len(created) == 59
+    # 59 -> 57 with the two EV plan sensors, created only while EV planning is on.
+    assert len(created) == 57
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
@@ -484,9 +469,7 @@ PHASE_EIGHT_ENTITIES = {
     # The battery owner (who controls the battery) is one enum sensor.
     "sensor.alpha_ems_battery_owner",
     "sensor.alpha_ems_campaign_starts_today",  # #780
-    "sensor.alpha_ems_ev_charge_plan",  # #1007
     "switch.alpha_ems_ev_charge_now",  # #1009
-    "sensor.alpha_ems_ev_expected_soc_at_departure",  # #1007
     "sensor.alpha_ems_ev_decision_reason",  # #1007
     *BETA_THIRTY_SEVEN_ENTITIES,
 }
@@ -548,8 +531,6 @@ def test_the_earlier_phase_entities_are_untouched_by_phase_four(
         "sensor.alpha_ems_expected_house_load_tomorrow": ("kWh", "energy", None),
         "sensor.alpha_ems_battery_owner": (None, "enum", None),
         "sensor.alpha_ems_campaign_starts_today": (None, None, None),
-        "sensor.alpha_ems_ev_charge_plan": (None, "timestamp", None),
-        "sensor.alpha_ems_ev_expected_soc_at_departure": ("%", None, None),
         "sensor.alpha_ems_ev_decision_reason": (None, "enum", None),
         "sensor.alpha_ems_planned_battery_power": ("kW", None, "measurement"),
         "sensor.alpha_ems_usable_battery_energy": (

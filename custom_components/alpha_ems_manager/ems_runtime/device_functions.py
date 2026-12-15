@@ -66,6 +66,41 @@ class DeviceFunction:
     suggested_role: str
     confidence: Confidence
     entity_ids: tuple[str, ...]
+    #: Subset of ``entity_ids`` shown on the generated dashboard card.
+    card_entity_ids: tuple[str, ...] = ()
+
+
+_CARD_CLASSES = frozenset({"power", "energy"})
+
+
+def _domain(entity: Any) -> str:
+    return entity.domain or entity.entity_id.partition(".")[0]
+
+
+def _card_candidate(entity: Any) -> bool:
+    return not (entity.entity_category is not None or entity.disabled or entity.hidden)
+
+
+def card_entity_ids(entities: Iterable[Any], function: str) -> tuple[str, ...]:
+    """Entities of one device worth showing on its dashboard card.
+
+    Power and energy sensors, plus (for a switchable load only) the first
+    enabled, visible, category-free switch. Sorted by entity id.
+    """
+    kept: list[str] = []
+    switch: str | None = None
+    for entity in sorted(entities, key=lambda e: e.entity_id):
+        if not _card_candidate(entity):
+            continue
+        domain = _domain(entity)
+        if domain == "sensor":
+            if (entity.device_class or entity.original_device_class) in _CARD_CLASSES:
+                kept.append(entity.entity_id)
+        elif domain == "switch" and switch is None:
+            switch = entity.entity_id
+    if switch is not None and function in FUNCTION_TO_ROLE and function != "other":
+        kept.append(switch)
+    return tuple(sorted(kept))
 
 
 def suggested_role(function: str) -> str:
@@ -127,6 +162,9 @@ def compute_device_functions(
             suggested_role=suggested_role(found.value),
             confidence=found.confidence,
             entity_ids=entity_ids,
+            card_entity_ids=card_entity_ids(
+                (entities[eid] for eid in entity_ids), found.value
+            ),
         )
     return results
 

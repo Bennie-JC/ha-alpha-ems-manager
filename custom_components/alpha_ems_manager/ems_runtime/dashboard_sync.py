@@ -280,7 +280,7 @@ def _device_views(coordinator: Any) -> tuple[DeviceView, ...]:
             area=r.area,
             function=str(r.function),
             confidence=str(getattr(r.confidence, "value", r.confidence)),
-            entity_ids=tuple(r.entity_ids),
+            entity_ids=tuple(r.card_entity_ids),
         )
         for r in device_function_results(coordinator)
     )
