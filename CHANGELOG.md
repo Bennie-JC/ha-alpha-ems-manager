@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.68]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.68.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.68.md).
+
+### Fixed
+
+- Fix (#2213, PR #2216): a partial submit of the advanced options step no longer wipes the meter and learned-override values.
+- Fix (#2195, PR #2217): negative feed-in keeps curtailment off under `ems_lp`, reports why, and is tested for avoidance by other means.
+- Fix (#2225, PR #2228): the restart marker is refreshed on the 60 s safety tick, so a restart that crosses a quarter boundary is still warm.
+
+### Safety
+
+- Safety (#2229, PR #2235): the last read-back inverter discharge cutoff is persisted in the EMS store. The cutoff is only read, never written.
+- Safety (#2186, #2187, PR #2222): the emergency reserve diagnostics show whether the percentage comes from the level target, the expected load, the floor or the cap, and list unavailable sources.
+
+### Features
+
+- Feature (#2196 to #2199, #2202 to #2205, PR #2207 to #2210, #2219): the 2027 regime and tariff gate. The registry audit pins the 2027 supplier profiles, a pure tariff-gate state (regime, status, safe behaviour) is derived in the snapshot builder, the year change is tested per quarter under its own regime, and the bridge outcome for announced 2027 tariff values is pinned.
+- Feature (#2200, #2201, PR #2220, #2224): the season strategy. A season resolver picks winter or summer by date and PV outlook, and the single LP applies the season as a season factor on the grid-charge margin (no second planner).
+- Feature (#2194, #2212, #2214, PR #2210, #2218): the charge audit checks the margin, hold-rounding and wear for double counting in the grid-charge path, and reads the configured grid import energy counter as a per-quarter delta for the meter reconciliation.
+- Feature (#2236, PR #2238): `reserve_pct` attribute on `lp_plan_series` exposes the plan's reserve floor.
+
+### Diagnostics
+
+- Diagnostics (#2198, PR #2215): a `tariff_gate` block with documented field names.
+- Diagnostics (#2200, PR #2220): a `strategy_season` field.
+- Diagnostics (#2186, #2187, PR #2222): the emergency reserve percentage source and unavailable sources (see Safety).
+- Diagnostics (#2221, PR #2223): the dashboard guard derives the scanned domains from `PLATFORMS` and pins the default-name prefix.
+
+### CI
+
+- CI (#2206): the full suite runs once per release, and programme-branch PRs run lint only.
+
 ## [1.0.0-beta.67.5]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.5.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.5.md).
