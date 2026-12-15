@@ -15,8 +15,8 @@ is een lijst van vragen.
 
 **Instellingen → Apparaten en diensten → Alpha EMS Manager → Diagnostiek downloaden**
 
-Je krijgt een JSON-bestand. Er staan geen inloggegevens in — de integratie heeft die niet
-— en geen volledige geschiedenis.
+Je krijgt een JSON-bestand. Er staan geen inloggegevens in (geheime opties zijn geredigeerd)
+en geen volledige geschiedenis.
 
 ---
 
@@ -223,9 +223,21 @@ foutteksten.
 
 ---
 
+## Wat is het entry-blok?
+
+Het `entry`-blok toont de `version` en `minor_version` van de config entry en de huidige
+`options` en `data`, zoals opgeslagen. Zo kan een verifier de huidige waarden zien
+(bijvoorbeeld de investeringsbedragen, `max_export_kw` of de netladen-schakelaars) voordat
+die een opties-stap verstuurt, en wist die geen waarde door blind te versturen.
+Inloggegevens, e-mailadressen en coördinaten zijn geredigeerd: zo'n sleutel houdt zijn
+naam, maar de waarde staat op `**REDACTED**`. De migratieback-up zit er nooit in.
+Entiteit-id's staan er zoals ingesteld.
+
+---
+
 ## Wat er níet in de diagnostiek staat
 
-Geen inloggegevens, geen volledige leergeschiedenis, en geen prijsreeksen. Het `price`-blok
+Geen inloggegevens (geredigeerd in het `entry`-blok), geen volledige leergeschiedenis, en geen prijsreeksen. Het `price`-blok
 bevat de aantallen, de dekking, de horizon en waarom de volgende dag eventueel ontbreekt —
 maar nooit de reeks zelf.
 

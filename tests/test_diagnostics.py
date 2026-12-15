@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import replace
 from typing import Any
@@ -10,6 +11,7 @@ import pytest
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager.alphaess_device import (
     BOOLEAN_EXECUTION_OWNER,
     CHARGE_FAMILY,
@@ -29,6 +31,7 @@ async def test_diagnostics_report_every_documented_section(
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
 
     assert set(payload) == {
+        "entry",
         "price_source",
         "integration",
         "sources",
@@ -721,6 +724,12 @@ def _privacy_allow_list(entry: MockConfigEntry) -> dict[str, set[str]]:
     allowed["consumed_integrations.frank_entry_id"] = {
         str(entry.data["frank_entry_id"])
     }
+    # Documented: the ``entry`` block lists the config entry data as stored, so
+    # the same source entity ids and the opaque Frank entry id show up there.
+    for key, value in entry.data.items():
+        if key.endswith("_entity") and isinstance(value, str):
+            allowed[f"entry.data.{key}"] = {value}
+    allowed["entry.data.frank_entry_id"] = {str(entry.data["frank_entry_id"])}
     return allowed
 
 
@@ -1181,3 +1190,139 @@ async def test_installation_profile_evidence_shape_is_pinned(
     assert not re.search(r"\b[a-z_]+\.[a-z0-9_]+\b", text)
     assert "unique_id" not in text
     assert "sensor." not in text
+
+
+_REDACTED = "**REDACTED**"
+_SECRET_NAMES = (
+    "token",
+    "password",
+    "api_key",
+    "secret",
+    "email",
+    "latitude",
+    "longitude",
+)
+
+
+async def test_entry_block_reports_versions_and_known_options(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The block carries version, minor_version and the current options."""
+    options = {
+        "pv_investment_eur": 1234.5,
+        "heat_pump_investment_eur": 99.0,
+        "max_export_kw": 3.5,
+        "allow_grid_charging": True,
+        "allow_battery_export": False,
+    }
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **options}
+    )
+    await hass.async_block_till_done()
+    assert setup_integration.state.value == "loaded"
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    block = payload["entry"]
+    assert block["version"] == setup_integration.version
+    assert block["minor_version"] == setup_integration.minor_version
+    for key, value in options.items():
+        assert block["options"][key] == value
+    assert block["data"]["house_load_entity"] == HOUSE_LOAD
+
+
+async def test_entry_block_excludes_the_migration_backup(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Neither the backup key nor its contents appear in the block."""
+    backup = {"vehicle": "Marker-Car"}
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, "migration_backup": backup},
+        data={**setup_integration.data, "migration_backup": backup},
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    dumped = json.dumps(payload["entry"])
+    assert "migration_backup" not in dumped
+    assert "Marker-Car" not in dumped
+
+
+async def test_entry_block_redacts_secret_like_keys(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Secret-like keys read as redacted at top level and one level deep."""
+    flat = {f"x_{name}_x": f"Synthetic-{name}" for name in _SECRET_NAMES}
+    nested = {f"n_{name}_n": f"Nested-{name}" for name in _SECRET_NAMES}
+    real = {
+        "entsoe_token": "Real-token",
+        "emergency_latitude": 52.123456,
+        "emergency_longitude": 4.654321,
+        "emergency_knmi_api_key": "Real-knmi",
+    }
+    options = {**setup_integration.options, **flat, **real, "group": dict(nested)}
+    data = {**setup_integration.data, **flat, "group": dict(nested)}
+    hass.config_entries.async_update_entry(
+        setup_integration, options=options, data=data
+    )
+    before = (dict(setup_integration.options), dict(setup_integration.data))
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    block = payload["entry"]
+    for section in ("options", "data"):
+        for key in flat:
+            assert block[section][key] == _REDACTED
+        for key in nested:
+            assert block[section]["group"][key] == _REDACTED
+    for key in real:
+        assert block["options"][key] == _REDACTED
+    text = repr(payload)
+    for marker in (
+        *flat.values(),
+        *nested.values(),
+        "Real-token",
+        "Real-knmi",
+        "52.123456",
+        "4.654321",
+    ):
+        assert marker not in text
+    json.dumps(payload["entry"])
+    assert (dict(setup_integration.options), dict(setup_integration.data)) == before
+
+
+async def test_every_secret_like_conf_constant_is_redacted(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """No CONF_* constant whose name looks secret can leak its value."""
+    keys = {
+        value
+        for name, value in vars(const).items()
+        if name.startswith("CONF_")
+        and isinstance(value, str)
+        and any(part in value.lower() for part in _SECRET_NAMES)
+    }
+    assert keys
+    marker = "Leak-Marker-7731"
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, **dict.fromkeys(keys, marker)},
+    )
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    assert marker not in repr(payload)
+
+
+async def test_unloaded_entry_reports_the_entry_block(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The early-return branch carries the entry block as well."""
+    assert await hass.config_entries.async_unload(setup_integration.entry_id)
+    await hass.async_block_till_done()
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+    assert payload["entry"]["version"] == setup_integration.version
+    assert payload["entry"]["minor_version"] == setup_integration.minor_version
+    assert payload["entry"]["data"]["house_load_entity"] == HOUSE_LOAD
