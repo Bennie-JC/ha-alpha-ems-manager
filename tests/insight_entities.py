@@ -18,7 +18,6 @@ INSIGHT_ENTITIES = frozenset(
         "sensor.alpha_ems_battery_efficiency",
         "sensor.alpha_ems_net_return_today",
         "sensor.alpha_ems_net_return_this_month",
-        "sensor.alpha_ems_start_advice",
         "sensor.alpha_ems_equivalent_cycles_today",
         "sensor.alpha_ems_tariffs_updated",
     }
