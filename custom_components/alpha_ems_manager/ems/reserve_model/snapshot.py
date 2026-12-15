@@ -154,7 +154,10 @@ def build_reserve_snapshot(
     """
     protection = float(CONTROL_CUTOFF_MIN_PERCENT)
     if _known(protection_floor_percent):
-        protection = max(protection, float(protection_floor_percent))  # type: ignore[arg-type]
+        protection = max(
+            protection,
+            min(float(CONTROL_CUTOFF_MAX_PERCENT), float(protection_floor_percent)),  # type: ignore[arg-type]
+        )
     physical_layer = PhysicalLayer(protection, "protection_floor")
 
     reason: str | None = None
