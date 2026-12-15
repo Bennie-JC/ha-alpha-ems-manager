@@ -264,6 +264,7 @@ def control_surface(hass: HomeAssistant) -> None:
         DISPATCH_POWER,
         DISPATCH_PV_SWITCH,
         DISPATCH_TIMER,
+        NUMBER_DISCHARGE_CUTOFF_SOC,
     )
 
     for entity_id, value in CONTROL_SURFACE_AT_REST.items():
@@ -296,6 +297,12 @@ def control_surface(hass: HomeAssistant) -> None:
     hass.states.async_set(DISPATCH_DURATION, "0")
     hass.states.async_set(DISPATCH_PV_SWITCH, "on")
     hass.states.async_set(DISPATCH_TIMER, "idle")
+    # The inverter's own discharge cutoff, read only (synthetic value). Since
+    # #2077 the floor hold and the stop cleanup only write a cutoff when this
+    # reads back, and never below it.
+    hass.states.async_set(
+        NUMBER_DISCHARGE_CUTOFF_SOC, "4", {"unit_of_measurement": "%"}
+    )
     # The two conflicting families beta.25 added to the six, both off.
     hass.states.async_set(BOOLEAN_FORCE_IMPORT, "off")
     hass.states.async_set(BOOLEAN_FORCE_EXPORT, "off")
