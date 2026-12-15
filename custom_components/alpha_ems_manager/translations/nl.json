@@ -760,6 +760,7 @@
         "no_price_data": "Er zijn nog geen day-ahead-prijzen opgeslagen.",
         "no_pv": "Er is geen PV-voorspelling beschikbaar.",
         "no_reserve_projection": "Er kon geen reserveprojectie worden gevormd.",
+        "no_change_planned": "De noodreservevloer verandert niet binnen de planningshorizon.",
         "no_tariff_rules": "De wettelijke tariefregels zijn voor vandaag niet bevestigd. Stel de datum van de tariefregels in bij de opties voor leverancier en prijzen.",
         "price_calculation_failed": "De all-in prijs kon niet worden berekend uit de tariefopties.",
         "no_supplier": "Er is geen leverancier ingesteld, dus er is geen leveranciersprijs. Kies een leverancier in de opties voor leverancier en prijzen.",

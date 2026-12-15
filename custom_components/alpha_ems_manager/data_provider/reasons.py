@@ -29,6 +29,7 @@ REASON_PRICE_CALCULATION_FAILED = "price_calculation_failed"
 REASON_NO_PLAN_YET = "no_plan_yet"
 REASON_NO_PV = "no_pv"
 REASON_NO_RESERVE_PROJECTION = "no_reserve_projection"
+REASON_NO_CHANGE_PLANNED = "no_change_planned"
 REASON_NO_LEARNED_EFFICIENCY = "no_learned_efficiency"
 REASON_NO_LEDGER_YET = "no_ledger_yet"
 REASON_NO_DAY_DATA = "no_day_data"
@@ -53,6 +54,7 @@ REASON_CODES = frozenset(
         REASON_NO_PLAN_YET,
         REASON_NO_PV,
         REASON_NO_RESERVE_PROJECTION,
+        REASON_NO_CHANGE_PLANNED,
         REASON_NO_LEARNED_EFFICIENCY,
         REASON_NO_LEDGER_YET,
         REASON_NO_DAY_DATA,

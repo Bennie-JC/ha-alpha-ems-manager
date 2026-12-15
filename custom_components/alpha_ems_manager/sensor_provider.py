@@ -22,6 +22,7 @@ from .data_provider.reasons import (
     REASON_FIRST_DAY_IN_PROGRESS,
     REASON_LEARNED_REJECTED,
     REASON_LEARNING_IN_PROGRESS,
+    REASON_NO_CHANGE_PLANNED,
     REASON_NO_DAY_DATA,
     REASON_NO_DEFERRABLE_DEVICE,
     REASON_NO_FLOWS_YET,
@@ -51,6 +52,7 @@ from .data_provider.reasons import (
     REASON_TARIFFS_UNCONFIRMED,
 )
 from .data_provider.types import Kind, Reading, reading
+from .ems.emergency_reserve.runtime import NEXT_CHANGE_NONE_PLANNED, next_change_status
 from .ems.energy.load_flow import DEFAULT_TOLERANCE_KWH, assert_sums, separate
 from .ems.insight.accounting import NetReturn
 from .ems.insight.returns import (
@@ -209,6 +211,9 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     REASON_NO_PLAN_YET: "No plan has been made yet.",
     REASON_NO_PV: "No PV forecast is available.",
     REASON_NO_RESERVE_PROJECTION: "No reserve projection could be formed.",
+    REASON_NO_CHANGE_PLANNED: (
+        "The emergency reserve floor does not change within the planning horizon."
+    ),
     REASON_NO_LEARNED_EFFICIENCY: (
         "The battery round-trip efficiency has not been learned yet; only the "
         "configured value is known."
@@ -517,6 +522,13 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
         if report["learned_pct"] is not None and report["applied_source"] != "learned":
             return reason_payload(REASON_LEARNED_REJECTED)
         return reason_payload(REASON_NO_LEARNED_EFFICIENCY)
+    if key == "emergency_next_change":
+        status, _, _ = next_change_status(
+            getattr(coordinator, "emergency_reserve", None)
+        )
+        if status == NEXT_CHANGE_NONE_PLANNED:
+            return reason_payload(REASON_NO_CHANGE_PLANNED)
+        return reason_payload(REASON_NO_RESERVE_PROJECTION)
     if key == EXPECTED_ENERGY_COST_KEY:
         if price_unavailable_reason(coordinator) == REASON_SUPPLIER_UNCONFIRMED:
             return reason_payload(REASON_TARIFFS_UNCONFIRMED)
