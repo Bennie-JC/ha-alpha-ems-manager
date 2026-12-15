@@ -1045,7 +1045,7 @@ def _tomorrow_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     if forecast is None:
         return source if source["source"] == "lp" else {}
     # The same gate today's attributes use. Without it a withheld forecast still
-    # published the five look-back windows and a day-type decision, so a
+    # published the look-back windows and a day-type decision, so a
     # template reading the attributes saw a fully described model behind a
     # sensor reading `unknown` -- the two entities disagreeing about the same
     # question in opposite directions.

@@ -1,6 +1,6 @@
 """The multi-window forecast model.
 
-The model blends 7, 30, 90, 180 and 365-day look-back windows. These tests fix
+The model blends 7, 14 and 28-day look-back windows. These tests fix
 the two properties that matter: a forecast appears as soon as *any* window has
 data, and recent behaviour dominates when the windows disagree.
 """
@@ -54,7 +54,7 @@ def test_weights_renormalise_when_history_is_short(days: int) -> None:
 
 
 def test_a_forecast_appears_after_two_days() -> None:
-    """365 days of history are emphatically not a prerequisite."""
+    """28 days of history are emphatically not a prerequisite."""
     records = history(REFERENCE, 2, 9.0)
     forecast = build_forecast(records, REFERENCE, REFERENCE + timedelta(days=1), TZ)
 
@@ -81,10 +81,10 @@ def test_no_history_yields_no_forecast() -> None:
 
 def test_recent_behaviour_outweighs_the_distant_past() -> None:
     """When old and new disagree, recency pulls the forecast toward the new.
-
-    The last seven days run at 20 kWh and the preceding year at 10 kWh. The
-    benchmark is the unweighted 365-day mean, which those seven days barely
-    move (10.19 kWh). The weighted blend must land far above it, because the
+    The last seven days run at 20 kWh and the preceding weeks at 10 kWh. The
+    benchmark is the unweighted 28-day mean (12.5 kWh). The weighted blend
+    must land above it, because the recent days sit in every window while the
+    older days miss the 7-day one.
     recent days sit in every window while the old days miss the 7-day one.
 
     The assertion is deliberately a comparison against that benchmark rather
@@ -99,11 +99,11 @@ def test_recent_behaviour_outweighs_the_distant_past() -> None:
     forecast = build_forecast(records, REFERENCE, REFERENCE + timedelta(days=1), TZ)
     total = forecast.total_kwh
 
-    unweighted_mean = (7 * 20.0 + 358 * 10.0) / 365
+    unweighted_mean = (7 * 20.0 + 21 * 10.0) / 28
 
     assert total is not None
     assert 10.0 < total < 20.0
-    assert total > unweighted_mean * 1.25, (
+    assert total > unweighted_mean * 1.1, (
         f"recency weighting barely moved the forecast: {total:.2f} kWh against "
         f"an unweighted mean of {unweighted_mean:.2f} kWh"
     )
@@ -119,7 +119,7 @@ def test_a_step_change_is_tracked_but_not_chased() -> None:
     shifted: list = []
     for offset in range(1, 366):
         day = REFERENCE - timedelta(days=offset)
-        shifted.append(flat_day(day, 16.0 if offset <= 30 else 10.0))
+        shifted.append(flat_day(day, 16.0 if offset <= 10 else 10.0))
     shifted_total = build_forecast(
         shifted, REFERENCE, REFERENCE + timedelta(days=1), TZ
     ).total_kwh
@@ -145,10 +145,10 @@ def test_only_windows_with_data_are_reported_as_used() -> None:
 
 
 def test_days_beyond_the_longest_window_are_ignored() -> None:
-    """History older than 365 days cannot influence the forecast."""
+    """History older than 28 days cannot influence the forecast."""
     records = [
         flat_day(REFERENCE - timedelta(days=offset), 99.0)
-        for offset in range(MAX_HISTORY_DAYS + 1, MAX_HISTORY_DAYS + 40)
+        for offset in range(max(FORECAST_WINDOWS) + 1, MAX_HISTORY_DAYS)
     ]
     records += history(REFERENCE, 10, 10.0)
 

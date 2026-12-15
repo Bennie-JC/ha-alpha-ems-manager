@@ -16,11 +16,11 @@ configured, baseline equals measured and the model is unchanged.
 Windows
 -------
 
-Five overlapping look-back windows (7/30/90/180/365 days) are blended per
+Three overlapping look-back windows (7/14/28 days) are blended per
 behavioural slot. The overlap is the point: a day inside the 7-day window is
-also inside all four longer windows, so recent behaviour carries more total
-weight than its nominal 0.35 suggests, while the long windows keep seasonal
-shape in view. Windows without enough observations drop out and the remaining
+also inside both longer windows, so recent behaviour carries more total
+weight than its nominal 0.20 suggests, while the 28-day window keeps recent
+trend in view. Windows without enough observations drop out and the remaining
 weights renormalise, so a three-day-old installation still forecasts.
 
 Day length

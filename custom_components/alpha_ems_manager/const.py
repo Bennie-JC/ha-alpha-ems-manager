@@ -296,19 +296,19 @@ STORE_SAVE_DELAY: Final = 60
 
 # --- Forecast model -----------------------------------------------------------
 
-#: Historical look-back windows, in days, used by the combined forecast.
-FORECAST_WINDOWS: Final = (7, 30, 90, 180, 365)
+#: Historical look-back windows, in days, used by the combined forecast. They
+#: are short on purpose so the blend follows a seasonal trend instead of lagging
+#: it; the longest window is about a month.
+FORECAST_WINDOWS: Final = (7, 14, 28)
 
 #: Base weight per window. The windows deliberately overlap: a day inside the
 #: 7-day window also sits in every longer window, which is what gives recent
 #: observations their extra influence. Weights are renormalised over whichever
 #: windows actually have enough data.
 FORECAST_WINDOW_WEIGHTS: Final = {
-    7: 0.35,
-    30: 0.27,
-    90: 0.20,
-    180: 0.12,
-    365: 0.06,
+    7: 0.20,
+    14: 0.35,
+    28: 0.45,
 }
 
 #: Minimum number of valid observations of a slot inside a window before that
@@ -624,7 +624,7 @@ FORECAST_KWH_PRECISION: Final = 4
 #: numbers ``build_forecast`` produces. Recorded on every snapshot so a later
 #: phase cannot pool error statistics across two incompatible model generations
 #: and read the discontinuity as a behavioural change in the household.
-FORECAST_MODEL_VERSION: Final = 1
+FORECAST_MODEL_VERSION: Final = 2
 
 #: Version of the *matching* rules -- how a stored prediction is paired with
 #: what the house actually did, and which days are judged incomparable.
