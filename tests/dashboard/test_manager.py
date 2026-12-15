@@ -627,3 +627,14 @@ async def test_registry_rename_updates_untouched_and_keeps_edited_dashboard(
     assert await sync(hass, backend, profile=profile) is DashboardAction.OWNER_MODIFIED
     assert backend.live == edited
     assert issue(hass) is not None
+
+
+def test_profile_from_config_carries_ev_planning() -> None:
+    from types import SimpleNamespace
+
+    cfg = _config_with(ev_power_entity="sensor.synthetic_ev_power")
+    assert ds.profile_from_config(cfg).ev_planning is True
+    assert ds.profile_from_config(cfg, ev_planning=False).ev_planning is False
+    for options, expected in (({}, False), ({"ev_planning_enabled": True}, True)):
+        entry = SimpleNamespace(data={}, options=options)
+        assert ds._ev_planning_enabled(entry) is expected

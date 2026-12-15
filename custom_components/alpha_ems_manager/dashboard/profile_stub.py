@@ -28,6 +28,8 @@ class InstallationProfile:
     has_pv: bool = False
     has_battery: bool = False
     has_ev: bool = False
+    #: EV planning is on; the EV expectation cards need it (#2125).
+    ev_planning: bool = True
     has_heating_cooling: bool = False
     has_boiler: bool = False
     has_outage_management: bool = False
