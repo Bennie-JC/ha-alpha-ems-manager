@@ -196,6 +196,14 @@ Toelichting:
 - **Tijdstippen** zoals `start` hebben één ISO-8601-UTC-notatie.
 - **`reason`** op `minimum_soc_forecast` is de reden voor de reservegrens in de
   planprojectie.
+- **`minimum_soc_forecast`** meldt het moment waarop het LP-plan de effectieve
+  ondergrens bereikt: het maximum van de harde minimum-SoC en de reservegrens van
+  het plan (noodreserve). Met een actieve reserve is dat dus het moment waarop je
+  de reserve bereikt. De reservegrens is per doel en kan in de loop van het plan
+  veranderen; de waarde van het actieve doel is een benadering voor latere stappen.
+  Wordt de grens niet binnen de horizon bereikt, dan blijft `reason`
+  `not_reached_within_horizon`. De harde ondergrens en de omvormer-afsnijding
+  blijven ongewijzigd.
 - **`incomplete_minutes`** op de nettorendementsensoren telt de minuten van een dag
   waarvoor het grootboek gegevens mist.
 - **`daily_delta_eur`** somt de nieuwste afgesloten dagen op als `date`, `delta_eur`,

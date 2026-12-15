@@ -5495,12 +5495,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         view = self.lp_plan_view()
         if view is not None:
             lp_state = None if plan is None else plan.state
+            moment = dt_util.now() if now is None else now
+            floor_energy_kwh = 0.0 if lp_state is None else lp_state.floor_energy_kwh
+            # The plan never goes below its emergency-reserve floor, so the
+            # time "the plan reaches the floor" is read against the larger of
+            # the hard minimum and the actionable target's reserve floor (same
+            # DC kWh). The target's value is an approximation for later steps.
+            # Read-only: the hard floor and every write path are untouched.
+            floor_target = actionable_target(self.execution_targets, moment)
+            if floor_target is not None:
+                floor_energy_kwh = max(floor_energy_kwh, floor_target.reserve_floor_kwh)
             return lp_plan_projection(
                 view,
                 self.execution_targets,
                 None if lp_state is None else lp_state.limits,
-                0.0 if lp_state is None else lp_state.floor_energy_kwh,
-                dt_util.now() if now is None else now,
+                floor_energy_kwh,
+                moment,
                 purchase_blocks=grid_purchase_blocks(self.execution_targets),
             )
         # Without the LP view there is no plan to project: the DP trajectory is gone.
