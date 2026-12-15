@@ -4157,6 +4157,8 @@ def _option_gated_sensor_keys() -> frozenset[str]:
             *EMERGENCY_RESERVE_SENSORS,
             *OUTAGE_SENSORS,
             *EV_PLAN_SENSORS,
+            EXPECTATION_HEATING_COOLING_SENSOR,
+            EXPECTATION_BOILER_SENSOR,
             EXPECTATION_EV_SENSOR,
             *EXPECTATION_EV_DAY_SENSORS,
             *(d for d in FORECAST_ERROR_TREND_SENSORS if d.key.endswith("_cop")),
