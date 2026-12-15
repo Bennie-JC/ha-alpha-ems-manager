@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import dataclasses
+from datetime import timedelta
+from types import SimpleNamespace
+
 import pytest
 from homeassistant.core import HomeAssistant
 
+from custom_components.alpha_ems_manager import coordinator as coordinator_module
 from custom_components.alpha_ems_manager.alphaess_device import BOOLEAN_EXECUTION_OWNER
 from custom_components.alpha_ems_manager.const import (
     BOOKING_SKIP_NO_OPEN_QUARTER,
@@ -38,22 +43,52 @@ def _reasons(coordinator, kind: str) -> list[str]:
 
 
 async def test_tick_without_ownership_records_reason_and_deadman(
-    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface,
+    monkeypatch,
 ) -> None:
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
     hass.states.async_set(BOOLEAN_EXECUTION_OWNER, "off")
     await hass.async_block_till_done()
     install(coordinator, quarter_at(10, 45, battery=2.0, authorised=2.0))
-    writes = len(live_surface.calls) if hasattr(live_surface, "calls") else None
+    tick = local(NORMAL, 10, 46)
+    real = coordinator_module.read_snapshot
 
-    await coordinator._async_physical_tick(local(NORMAL, 10, 46))
+    def with_timer(*args, **kwargs):
+        return dataclasses.replace(
+            real(*args, **kwargs),
+            dispatch_timer_finishes_at=tick + timedelta(seconds=754),
+        )
+
+    monkeypatch.setattr(coordinator_module, "read_snapshot", with_timer)
+    writes = len(live_surface.calls)
+
+    await coordinator._async_physical_tick(tick)
 
     assert coordinator._tick_outcome.reason == TICK_SKIPPED_OWNERSHIP
     assert _reasons(coordinator, "tick_return") == [TICK_RETURN_NO_OWNERSHIP]
-    record = coordinator.dispatch_gap_report[0]
-    assert "deadman_remaining_seconds" in record
-    if writes is not None:
-        assert len(live_surface.calls) == writes
+    assert coordinator.dispatch_gap_report[0]["deadman_remaining_seconds"] == 754.0
+    assert len(live_surface.calls) == writes
+
+
+async def test_deadman_remaining_is_none_without_a_timer_reading(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    now = local(NORMAL, 10, 46)
+    finishes = now + timedelta(minutes=12, seconds=34.5)
+    coordinator._note_tick_return(
+        now, SimpleNamespace(dispatch_timer_finishes_at=finishes), "x"
+    )
+    coordinator._note_tick_return(
+        now, SimpleNamespace(dispatch_timer_finishes_at=None), "x"
+    )
+    newest, oldest = coordinator.dispatch_gap_report[:2]
+    assert newest["deadman_remaining_seconds"] is None
+    assert oldest["deadman_remaining_seconds"] == 754.5
 
 
 async def test_tick_without_open_quarter_records_reason(
