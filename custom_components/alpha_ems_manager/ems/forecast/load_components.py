@@ -34,6 +34,10 @@ HEATING_OK = "ok"
 HEATING_TOO_FEW_DAYS = "too_few_days"
 HEATING_NO_SLOPE = "no_slope"
 
+BOILER_OK = "ok"
+BOILER_NO_BOILER = "no_boiler"
+BOILER_MODELLED = "modelled"
+
 # Same bounds as the clamp of ``BiasCorrectedLoadForecaster``.
 COMPONENT_BIAS_CLAMP = (0.5, 2.0)
 COMPONENTS = ("base", "heating", "boiler")
