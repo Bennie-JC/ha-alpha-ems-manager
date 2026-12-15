@@ -17,6 +17,8 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BOILER_T_MIN_C,
     CONF_BOILER_TEMPERATURE_ENTITY,
     CONF_BOILER_VOLUME_L,
+    DEFAULT_BOILER_PLANNING_ENABLED,
+    DEFAULT_BOILER_T_MAX_C,
 )
 
 
@@ -60,10 +62,10 @@ async def test_t_min_above_t_max_is_rejected(
         if k.default is not vol.UNDEFINED
     }
     assert defaults[CONF_BOILER_T_MIN_C] == 45
-    assert defaults[CONF_BOILER_T_MAX_C] == 65
+    assert defaults[CONF_BOILER_T_MAX_C] == 60
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        {**defaults, CONF_BOILER_T_MIN_C: 70, CONF_BOILER_T_MAX_C: 65},
+        {**defaults, CONF_BOILER_T_MIN_C: 65, CONF_BOILER_T_MAX_C: 60},
     )
     assert result["type"] is FlowResultType.FORM
     assert result["errors"] == {"base": "boiler_t_min_above_t_max"}
@@ -92,6 +94,33 @@ async def test_saving_keeps_every_other_key(
 def _kept(before: dict[str, Any]) -> set[str]:
     skip = {CONF_BOILER_TEMPERATURE_ENTITY, "value_origin"}
     return {k for k in before if k not in skip}
+
+
+def test_boiler_planning_default_stays_off_and_t_max_is_60() -> None:
+    assert DEFAULT_BOILER_PLANNING_ENABLED is False
+    assert DEFAULT_BOILER_T_MAX_C == 60
+
+
+async def test_stored_t_max_is_kept_after_setup_and_options_open(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    source_entities: None,
+) -> None:
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, options={CONF_BOILER_T_MAX_C: 65}
+    )
+    assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_config_entry.options[CONF_BOILER_T_MAX_C] == 65
+    result = await _control(hass, mock_config_entry.entry_id)
+    shown = {
+        str(k): k.default()
+        for k in result["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    assert shown[CONF_BOILER_T_MAX_C] == 65
+    assert mock_config_entry.options[CONF_BOILER_T_MAX_C] == 65
 
 
 pytestmark = pytest.mark.usefixtures("full_profile")
