@@ -71,6 +71,7 @@ from .alphaess_device import (
     SENSOR_DISPATCH_START,
     action_refusal,
     build_command,
+    device_cutoff_percent,
     device_power_kw,
     dispatch_mode_step,
     dispatch_refusal,
@@ -533,7 +534,6 @@ from .ems.outage.publisher import OutagePublisher, outage_detection_configured
 from .ems.outage.state import OutageState
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import market_day_quarters
-from .ems.reserve_model.rounding import rounded_cutoff_percent
 from .ems.tariffs import priced_intervals
 from .ems.tariffs.all_in import AllInPriceService
 from .ems.tariffs.from_options import tariff_rules_missing
@@ -8597,7 +8597,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         frac = getattr(decision, "current_reserve_frac", None)
         if isinstance(frac, bool) or not isinstance(frac, (int, float)):
             return None
-        floor = rounded_cutoff_percent(frac * 100.0)
+        # The device write's own rounding (the same model function the plan
+        # floor goes through), so one floor gives one cutoff (#1906).
+        floor = device_cutoff_percent(frac * 100.0)
         return floor if floor > CONTROL_CUTOFF_MIN_PERCENT else None
 
     @callback
