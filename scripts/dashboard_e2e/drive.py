@@ -3,7 +3,7 @@
 Standard library only. The integration plans on refreshes, and the live
 selector only chooses the LP after ``RECOVERY_CYCLES`` (3) solves in a row. On
 its own that takes up to three quarter boundaries, so the harness speeds it up:
-it sets the control mode to ``shadow`` (the full pipeline, nothing written to any
+it sets the control mode to ``trial`` (the full pipeline, nothing written to any
 device), then nudges the synthetic SOC source sensor by more than the planner's
 SOC-deviation trigger and asks for a refresh, spaced past the planner's 60 s
 debounce. Only the harness's own synthetic ``sensor.test_*`` state is touched.
@@ -20,7 +20,7 @@ from typing import Any
 from scripts.dashboard_e2e import expect, token
 
 CONTROL_MODE_ENTITY = "select.test_ems_control_mode"
-CONTROL_MODE = "shadow"
+CONTROL_MODE = "trial"
 #: Active control exists only in the write scenario, where every write is
 #: redirected to the simulated inverter (``seed.e2e_environment``).
 WRITE_CONTROL_MODE = "active"

@@ -260,7 +260,7 @@ def _scenario_options(scenario: str) -> dict[str, Any]:
         }
     if scenario == WRITE_SCENARIO:
         # Confirmed tariffs so the plan is real; execution is enabled here, in the
-        # simulated environment only. The control mode default stays shadow in the
+        # simulated environment only. The control mode default stays off in the
         # package: the harness selects ``active`` over the API (see ``drive``).
         return {
             **_scenario_options("confirmed"),

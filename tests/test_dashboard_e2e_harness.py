@@ -315,7 +315,7 @@ def test_drive_stops_at_once_when_the_state_is_there(monkeypatch) -> None:
     assert fake.posts == [
         (
             "/api/services/select/select_option",
-            {"entity_id": drive.CONTROL_MODE_ENTITY, "option": "shadow"},
+            {"entity_id": drive.CONTROL_MODE_ENTITY, "option": "trial"},
         )
     ]
 
@@ -363,7 +363,7 @@ def test_drive_without_an_explanation_sensor_raises(monkeypatch) -> None:
 def test_drive_only_touches_synthetic_entities() -> None:
     assert drive.SOC_ENTITY.startswith("sensor.test_")
     assert drive.CONTROL_MODE_ENTITY.startswith("select.test_ems_")
-    assert drive.CONTROL_MODE == "shadow"
+    assert drive.CONTROL_MODE == "trial"
     assert fixture.BETA58_OPTIONS_FIXTURE["battery_soc_entity"] == drive.SOC_ENTITY
 
 
@@ -665,8 +665,8 @@ def test_write_scenario_seeds_the_simulated_entry(tmp_path) -> None:
 
 def test_drive_selects_active_only_for_the_write_scenario() -> None:
     assert drive.control_mode(seed.WRITE_SCENARIO) == "active"
-    assert drive.control_mode("confirmed") == drive.control_mode("blocked") == "shadow"
-    assert drive.CONTROL_MODE == "shadow"
+    assert drive.control_mode("confirmed") == drive.control_mode("blocked") == "trial"
+    assert drive.CONTROL_MODE == "trial"
 
 
 def test_write_scenario_drive_sets_active_and_stops_on_the_write(monkeypatch) -> None:
@@ -731,3 +731,11 @@ def test_wait_ready_counts_a_404_as_up_but_not_a_500(
     else:
         with pytest.raises(TimeoutError):
             boot.wait_ready("http://x", Alive(), 50)
+
+
+def test_every_control_mode_the_harness_selects_is_a_real_select_option() -> None:
+    """The select entity rejects a mode that is not an option with a 500 (beta.65)."""
+    from custom_components.alpha_ems_manager.const import CONTROL_MODE_OPTIONS
+
+    assert drive.CONTROL_MODE in CONTROL_MODE_OPTIONS
+    assert drive.WRITE_CONTROL_MODE in CONTROL_MODE_OPTIONS
