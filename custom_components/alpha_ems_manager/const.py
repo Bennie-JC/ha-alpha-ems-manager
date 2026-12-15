@@ -1465,6 +1465,23 @@ CONTROL_POWER_DECIMALS: Final = 1
 #: Held to the same sixteen-entry ceiling as every other diagnostics list.
 MAX_CONTROL_EVENTS_REPORTED: Final = 16
 
+# Why the start branch of the execution step armed nothing. A pending cutoff
+# read-back is covered by ``no_readback`` (its own trail entry, with the branch
+# name), also for the holding and sustaining skips; this tuple does not add a
+# second record for them.
+START_REFUSAL_CUTOFF_BELOW_INVERTER: Final = "cutoff_below_inverter"
+START_REFUSAL_NO_READBACK: Final = "no_readback"
+START_REFUSAL_SIGN_MISMATCH: Final = "sign_mismatch"
+START_REFUSAL_ZERO_SETPOINT: Final = "zero_setpoint"
+START_REFUSAL_NO_SETPOINT: Final = "no_setpoint"
+START_REFUSAL_REASONS: Final = (
+    START_REFUSAL_CUTOFF_BELOW_INVERTER,
+    START_REFUSAL_NO_READBACK,
+    START_REFUSAL_SIGN_MISMATCH,
+    START_REFUSAL_ZERO_SETPOINT,
+    START_REFUSAL_NO_SETPOINT,
+)
+
 #: Minimum gap between two commands that start or increase battery movement.
 #:
 #: One planning interval, because the plan is rebuilt once per interval and
