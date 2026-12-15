@@ -86,14 +86,16 @@ def _fingerprint(plan: BatteryPlan) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+#: Re-pinned in #2243 when the diagnostics decision block became
+#: ``legacy_decision`` (the plan itself and the dispatch input are unchanged).
 #: Captured from the plan before the projection was removed. A change to any of
 #: these means the planner or the dispatch input moved.
 EXPECTED_FINGERPRINTS = {
-    "off": "3bc7a209d2724cd6637950e32c1cac451afef3597a776ef3ba8d82e5056eeec6",
+    "off": "6396b676a52bffb574cb8926e00069d87863ca701741b79c2396c3617faf767f",
     "on_not_raised": (
-        "0cbd9742a8b065f8387122112dcc19a3edd5bf3d092e8d55c1e6965769d3e78c"
+        "862bb966c45f67f5a6cf5ba55feba44c34c3cfdc28a865e48a47589afb39bda7"
     ),
-    "on_raised": "ee473ca9df90f085d00c5c2279f83eca2478f1135161998f96a556e99bb4450c",
+    "on_raised": "f840c485f75aaafcae09574ade8ae129e2ede6610c6969e17f3318643480e9bb",
 }
 
 

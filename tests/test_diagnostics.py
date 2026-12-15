@@ -1677,3 +1677,51 @@ def test_every_curtailment_key_and_reason_is_documented(lang: str) -> None:
     )
     missing = [k for k in (*CURTAILMENT_KEYS, *reasons) if f"`{k}`" not in text]
     assert not missing
+
+
+async def test_battery_plan_block_marks_the_legacy_decision_as_not_executed(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The legacy plan says discharge-like things; the real decision holds (#2243)."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.execution.decision import (
+        QuarterDecision,
+    )
+
+    from .test_reserve_published import _plan_for
+
+    coordinator = setup_integration.runtime_data
+    plan = _plan_for(None)
+    coordinator.data = {**(coordinator.data or {}), "battery_plan": plan}
+    held = QuarterDecision(
+        datetime(2027, 1, 6, 12, 0, tzinfo=UTC),
+        "hold",
+        0.0,
+        "below_reserve",
+        None,
+        0.0,
+        None,
+    )
+    coordinator.current_quarter_decision = lambda: held
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["battery_plan"]
+
+    # The legacy decision moved; the old key is gone and nothing was copied.
+    assert "decision" not in block
+    legacy = block["legacy_decision"]
+    assert legacy["executed"] is False
+    assert {"action", "requested_power_kw", "published_power_kw", "reason"} <= set(
+        legacy
+    )
+    assert legacy["action"] == plan.decision.action
+    # The pointer names a section of the same report: the real decision.
+    assert block["executed_decision_key"] == "quarter_decision"
+    assert payload[block["executed_decision_key"]]["action"] == "hold"
+    assert "not the executed" in block["published"]["gate"]
+    assert "exactly what the entities show" not in block["published"]["gate"]
+    # Bounded: nothing per-interval was added by the move.
+    assert not any(
+        isinstance(v, list) and len(v) > 16 for v in (*block.values(), *legacy.values())
+    )
