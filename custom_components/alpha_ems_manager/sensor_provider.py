@@ -18,6 +18,13 @@ from typing import Any
 
 from homeassistant.util import dt as dt_util
 
+from . import storage_reader as _storage_reader
+from .const import (
+    CONF_STEERING,
+    DEFAULT_STEERING,
+    ROI_UNAVAILABLE_NO_HISTORY,
+    STEERING_EMS_LP,
+)
 from .data_provider.reasons import (
     REASON_FIRST_DAY_IN_PROGRESS,
     REASON_LEARNED_REJECTED,
@@ -233,6 +240,9 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     REASON_NO_DAY_DATA: (
         "The ledger has no data for this period yet, so there is no value to show."
     ),
+    ROI_UNAVAILABLE_NO_HISTORY: (
+        "No finalised day is available yet, so there is no value to show."
+    ),
     REASON_NO_SOC_SOURCE: (
         "The battery state of charge or capacity is not available, so the net "
         "return cannot be accounted yet."
@@ -389,6 +399,24 @@ def net_return_first_day_in_progress(coordinator: Any) -> bool:
         return False
 
 
+def learned_history_exists(coordinator: Any) -> bool:
+    """True when a learned day record carries a finalised benefit; never raises."""
+    try:
+        return any(
+            record.benefit_eur_final is not None
+            for record in _storage_reader.all_days(coordinator)
+        )
+    except Exception:
+        return False
+
+
+def _first_day_reason_applies(coordinator: Any) -> bool:
+    """First day in progress and no learned history that would contradict it."""
+    return net_return_first_day_in_progress(coordinator) and not learned_history_exists(
+        coordinator
+    )
+
+
 def _ledger_reason(coordinator: Any, key: str) -> str:
     """Code for a ledger-based sensor, tied to the None branch of its value."""
     snapshot = getattr(coordinator, "insight", None)
@@ -400,7 +428,7 @@ def _ledger_reason(coordinator: Any, key: str) -> str:
                 return REASON_NO_SOC_SOURCE
         except Exception:
             pass
-        if net_return_first_day_in_progress(coordinator):
+        if _first_day_reason_applies(coordinator):
             return REASON_FIRST_DAY_IN_PROGRESS
         return REASON_NO_DAY_DATA
     net = getattr(snapshot, "net_today", None)
@@ -608,11 +636,34 @@ def _no_sealed_day_reason(coordinator: Any) -> str:
     if getattr(accumulator, "no_soc_source", False) is True:
         return REASON_NO_SOC_SOURCE
     try:
-        if accumulator.snapshot_fields().get("net_today") is not None:
+        if accumulator.snapshot_fields().get(
+            "net_today"
+        ) is not None and not learned_history_exists(coordinator):
             return REASON_FIRST_DAY_IN_PROGRESS
     except Exception:
         pass
     return REASON_NO_DAY_DATA
+
+
+def _payback_empty_reason(coordinator: Any) -> str:
+    """Reason for a payback without a sealed day.
+
+    Under LP steering with learned history the figure shares the LP ledger code
+    ``no_finalised_days`` with ``economic_value`` and ``battery_return``.
+    """
+    reason = _no_sealed_day_reason(coordinator)
+    if reason != REASON_NO_DAY_DATA:
+        return reason
+    try:
+        lp = (
+            coordinator.entry.options.get(CONF_STEERING, DEFAULT_STEERING)
+            == STEERING_EMS_LP
+        )
+    except Exception:
+        lp = False
+    if lp and learned_history_exists(coordinator):
+        return ROI_UNAVAILABLE_NO_HISTORY
+    return reason
 
 
 def _summed_net(days: tuple[Any, ...]) -> NetReturn:
@@ -696,7 +747,7 @@ def _device_returns(
     if days is None:
         return {}, 0, REASON_NO_LEDGER_YET
     if not days:
-        return {}, 0, _no_sealed_day_reason(coordinator)
+        return {}, 0, _payback_empty_reason(coordinator)
     net = _summed_net(days)
     period = f"{days[0].date}/{days[-1].date}"
     investments = device_investments(coordinator)

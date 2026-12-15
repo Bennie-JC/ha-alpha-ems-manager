@@ -146,6 +146,44 @@ def test_first_day_in_progress_is_the_reason_before_any_sealed_day():
     assert net_return_after_wear_reading(coord).reason == REASON_FIRST_DAY_IN_PROGRESS
 
 
+def _with_learned_history(monkeypatch):
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.sensor_provider.learned_history_exists",
+        lambda _coordinator: True,
+    )
+
+
+@pytest.mark.parametrize("key", ["payback_total", "payback_battery"])
+def test_lp_payback_reports_no_finalised_days_with_learned_history(monkeypatch, key):
+    _with_learned_history(monkeypatch)
+    coord = _coordinator([], config=BATTERY_CONFIG, first_day=True)
+    coord.entry = SimpleNamespace(options={"steering": "ems_lp"})
+    assert payback_reading(coord, key, TODAY).reason == "no_finalised_days"
+    assert unavailable_reason(coord, key)["code"] == "no_finalised_days"
+
+
+@pytest.mark.parametrize("key", ["payback_total", "payback_battery"])
+def test_lp_payback_keeps_first_day_without_learned_history(monkeypatch, key):
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.sensor_provider.learned_history_exists",
+        lambda _coordinator: False,
+    )
+    coord = _coordinator([], config=BATTERY_CONFIG, first_day=True)
+    coord.entry = SimpleNamespace(options={"steering": "ems_lp"})
+    assert payback_reading(coord, key, TODAY).reason == REASON_FIRST_DAY_IN_PROGRESS
+
+
+def test_measured_path_reports_no_day_data_with_learned_history(monkeypatch):
+    _with_learned_history(monkeypatch)
+    coord = _coordinator([], config=BATTERY_CONFIG, first_day=True)
+    coord.entry = SimpleNamespace(options={"steering": "alphaess_own"})
+    for key in ("payback_total", "payback_battery"):
+        assert payback_reading(coord, key, TODAY).reason == REASON_NO_DAY_DATA
+    assert net_return_after_wear_reading(coord).reason == REASON_NO_DAY_DATA
+    for key in ("savings_versus_no_battery", "savings_versus_self_consumption"):
+        assert realised_savings(coord, key).reason == REASON_NO_DAY_DATA
+
+
 @pytest.mark.parametrize(("imp", "exp"), [(0.2, 0.0), (0.0, 0.0)])
 def test_no_positive_rate_gives_a_reason_never_a_number(imp, exp):
     # 0.2 import saving against 0.5 wear: a negative running rate.
@@ -252,6 +290,7 @@ def test_reasons_come_from_the_catalogue_and_have_en_and_nl_texts():
         REASON_NO_REALISED_BENEFIT,
         REASON_FIRST_DAY_IN_PROGRESS,
         REASON_NO_DAY_DATA,
+        "no_finalised_days",
     ):
         assert code in REASON_CODES
         for language in ("en", "nl"):

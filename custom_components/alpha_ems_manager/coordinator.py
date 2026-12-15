@@ -740,6 +740,7 @@ from .sensor_provider import (
     REASON_FIRST_DAY_IN_PROGRESS,
     REASON_SUPPLIER_UNCONFIRMED,
     REASON_SUPPLIER_UNRESOLVED,
+    learned_history_exists,
     net_return_first_day_in_progress,
     price_unavailable_reason,
 )
@@ -13612,11 +13613,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Reason for an LP ledger figure without a sealed day in the period.
 
         ``first_day_in_progress`` while the accumulator has a started day and
-        none sealed; otherwise the no-history code.
+        none sealed and no learned day carries a finalised benefit; otherwise
+        the no-history code.
         """
         if before_investment:
             return ROI_UNAVAILABLE_BEFORE_INVESTMENT
-        if net_return_first_day_in_progress(self):
+        if net_return_first_day_in_progress(self) and not learned_history_exists(self):
             return REASON_FIRST_DAY_IN_PROGRESS
         return ROI_UNAVAILABLE_NO_HISTORY
 

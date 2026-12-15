@@ -38,6 +38,8 @@ REASON_NO_LEARNED_EFFICIENCY = "no_learned_efficiency"
 REASON_NO_LEDGER_YET = "no_ledger_yet"
 REASON_NO_DAY_DATA = "no_day_data"
 REASON_NO_SOC_SOURCE = "no_soc_source"
+# Same value as const.ROI_UNAVAILABLE_NO_HISTORY (this module stays import-free).
+REASON_NO_FINALISED_DAYS = "no_finalised_days"
 REASON_NO_USABLE_CAPACITY = "no_usable_capacity"
 REASON_NO_SELF_CONSUMPTION_BASELINE = "no_self_consumption_baseline"
 # Same value as ems.ev.expectation.REASON_PATTERN_UNRELIABLE (pure module, no import).
@@ -63,6 +65,7 @@ REASON_CODES = frozenset(
         REASON_NO_LEARNED_EFFICIENCY,
         REASON_NO_LEDGER_YET,
         REASON_NO_DAY_DATA,
+        REASON_NO_FINALISED_DAYS,
         REASON_NO_SOC_SOURCE,
         REASON_NO_USABLE_CAPACITY,
         REASON_NO_SELF_CONSUMPTION_BASELINE,
