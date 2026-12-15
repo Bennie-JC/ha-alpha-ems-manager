@@ -511,6 +511,7 @@ from .ems.emergency_reserve.runtime import (
 from .ems.emergency_reserve.types import ReserveDecision
 from .ems.execution.decision import decision_at
 from .ems.execution.external_writes import ExternalWriteTracker
+from .ems.execution.lp_floor_hold import decide_lp_floor_hold
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.error_trend import ErrorTrend
 from .ems.forecast.load import (
@@ -8386,6 +8387,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_enforce_floor_hold(self, now: datetime, snapshot: Any) -> str:
         """Start the floor hold when the EMS is not steering; return the result.
 
+        Also when the LP steers a hold step that has reached the floor.
+
         **The floor must hold when the planner cannot steer.** In own mode
         (fallback, ``lp_missing``, and the first cycles after an HA restart, when
         the in-memory hold is gone) nothing arms a dispatch, so AlphaESS runs
@@ -8396,9 +8399,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         writes the persistent discharge cutoff.
 
         Gates, in order: the controller is live (off and trial refuse), own mode
-        is active, no run or record is executing, a floor applies, and a dispatch
-        that is running is ours. The write is read back (enabled, and the cutoff
-        as sent). Idempotent: with a hold in place this writes nothing, the
+        is active or the LP steers a hold step at the floor, no run or record is
+        executing, a floor applies, and a dispatch that is running is ours. The
+        write is read back (enabled, and the cutoff as sent). Idempotent: with a hold in place this writes nothing, the
         renewal owns it. Retry and block reasons are not decided here; the caller
         gets the result of this attempt.
         """
@@ -8416,7 +8419,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Fold one attempt into :attr:`reserve_enforcement` and the notice.
 
         Only an attempt that wrote counts as a success or a failure. Off and
-        trial clear a stale failure; every other refusal to attempt (no own mode,
+        trial clear a stale failure; every other refusal to attempt (neither own
+        mode nor an LP-steered hold step at the floor,
         a run in progress, no floor) leaves the status as it was.
         """
         if result in (FLOOR_ENFORCE_WRITTEN, FLOOR_ENFORCE_HELD):
@@ -8439,7 +8443,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return FLOOR_ENFORCE_NOT_LIVE
         if not self.config.control_execution_enabled:
             return FLOOR_ENFORCE_NOT_LIVE
-        if not getattr(getattr(self, "ems_live", None), "own_mode_active", False):
+        live = getattr(self, "ems_live", None)
+        own_mode = bool(getattr(live, "own_mode_active", False))
+        lp_steering = getattr(live, "source", None) == SOURCE_LP
+        if not own_mode and not lp_steering:
             return FLOOR_ENFORCE_NOT_OWN_MODE
         if (
             self.store.execution_record is not None
@@ -8458,8 +8465,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Reached only with no in-memory hold (the ``_floor_hold`` check above
         # returns first), so an own hold never lands here: this is the restart
         # case, restored by the hold-restart work, not by ownership.
-        if active and self._ownership_now(snapshot, now) != OWNERSHIP_OWNED:
+        foreign = active and self._ownership_now(snapshot, now) != OWNERSHIP_OWNED
+        if foreign:
             return FLOOR_ENFORCE_NOT_OWNED
+        if not own_mode:
+            # LP steering: write only for a hold step that has reached the floor.
+            decision = decide_lp_floor_hold(
+                lp_steering=lp_steering,
+                commanded_battery_kw=getattr(live, "commanded_battery_kw", None),
+                soc_percent=self._read_soc_percent(),
+                wanted_floor_percent=wanted,
+                run_in_progress=(
+                    self.store.execution_record is not None or self._carried is not None
+                ),
+                dispatch_foreign=foreign,
+            )
+            if not decision.write:
+                return decision.reason
         duration = deadman_minutes(
             None if snapshot is None else snapshot.dispatch_duration_minutes
         )
