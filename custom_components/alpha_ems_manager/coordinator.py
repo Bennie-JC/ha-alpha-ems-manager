@@ -370,6 +370,7 @@ from .const import (
     OWNERSHIP_DEGRADED,
     OWNERSHIP_FOREIGN,
     OWNERSHIP_NONE,
+    OWNERSHIP_OWN_HOLD,
     OWNERSHIP_OWNED,
     OWNERSHIP_RELEASING,
     OWNERSHIP_UNPROVEN,
@@ -510,6 +511,7 @@ from .ems.emergency_reserve.runtime import (
 from .ems.emergency_reserve.types import ReserveDecision
 from .ems.execution.decision import decision_at
 from .ems.execution.external_writes import ExternalWriteTracker
+from .ems.execution.lp_floor_hold import decide_lp_floor_hold
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.error_trend import ErrorTrend
 from .ems.forecast.load import (
@@ -801,7 +803,7 @@ DISPATCH_WRITE_STOP_ONLY = "stop_only"
 DISPATCH_WRITE_NONE = "none"
 
 _DISPATCH_WRITE_REFUSED_STATES = frozenset(
-    {OWNERSHIP_FOREIGN, OWNERSHIP_UNPROVEN, OWNERSHIP_RELEASING}
+    {OWNERSHIP_FOREIGN, OWNERSHIP_UNPROVEN, OWNERSHIP_RELEASING, OWNERSHIP_OWN_HOLD}
 )
 
 
@@ -2803,6 +2805,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # whereas progress must be re-measured from evidence rather than trusted
         # from a snapshot taken before the lights went out.
         self._execution_revisions = dict(self.store.execution_revisions)
+        self._restore_floor_hold(dt_util.utcnow())
 
     @callback
     def async_start(self) -> None:
@@ -4974,6 +4977,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return LIFECYCLE_RELEASING
         if ownership_state == OWNERSHIP_FOREIGN:
             return LIFECYCLE_FOREIGN
+        # ``OWNERSHIP_OWN_HOLD`` deliberately has no branch: it behaves like ``none``
+        # (nothing of a run is executing), so it falls through to starting /
+        # admitted / idle, whichever the facts say, and is never foreign.
         if ownership_state == OWNERSHIP_UNPROVEN:
             return LIFECYCLE_UNPROVEN
         if stop_reason == EXECUTION_STOP_TIMER_NOT_REFRESHED:
@@ -8281,6 +8287,47 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         await self._async_stop_dispatch(now, snapshot, reason, scope=STOP_SCOPE_ABORT)
 
+    def _set_floor_hold(self, value: tuple[int, datetime] | None) -> None:
+        """Set or clear the floor hold and persist its minimal record.
+
+        Only the held percent and the write time are stored, so a restart can
+        restore the hold; ownership still needs the exact read-back match.
+        """
+        self._floor_hold = value
+        if value is None:
+            self.store.floor_hold = None
+        else:
+            self.store.floor_hold = {
+                "floor_percent": int(value[0]),
+                "written_at": value[1].isoformat(),
+            }
+        self.store.schedule_save()
+
+    def _restore_floor_hold(self, now: datetime) -> None:
+        """Restore the persisted floor hold when it is still inside its dead-man."""
+        record = self.store.floor_hold
+        if record is None:
+            return
+        hold: tuple[int, datetime] | None = None
+        try:
+            percent = record["floor_percent"]
+            written = datetime.fromisoformat(record["written_at"])
+            if (
+                isinstance(percent, int)
+                and not isinstance(percent, bool)
+                and written.tzinfo is not None
+                and timedelta(0)
+                <= now - written
+                < timedelta(minutes=max(DISPATCH_DEADMAN_MINUTES))
+            ):
+                hold = (percent, written)
+        except (KeyError, TypeError, ValueError):
+            hold = None
+        if hold is None:
+            self._set_floor_hold(None)
+        else:
+            self._floor_hold = hold
+
     async def _async_renew_floor_hold(self, now: datetime, snapshot: Any) -> None:
         """Renew the floor hold before its dead-man expires, with the lock held.
 
@@ -8299,7 +8346,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if hold is None:
             return
         if self.store.execution_record is not None or self._carried is not None:
-            self._floor_hold = None
+            self._set_floor_hold(None)
             return
         held_floor, written_at = hold
         active = bool(snapshot is not None and snapshot.dispatch_active)
@@ -8324,7 +8371,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 now=now,
                 verify=None,
             )
-            self._floor_hold = None
+            self._set_floor_hold(None)
             return
         previous = None if snapshot is None else snapshot.dispatch_duration_minutes
         duration = deadman_minutes(previous)
@@ -8342,10 +8389,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if await self._async_send_locked(
             steps, now=now, verify=EXECUTION_VERIFY_DISPATCH_FIELDS
         ):
-            self._floor_hold = (wanted, now)
+            self._set_floor_hold((wanted, now))
 
     async def _async_enforce_floor_hold(self, now: datetime, snapshot: Any) -> str:
         """Start the floor hold when the EMS is not steering; return the result.
+
+        Also when the LP steers a hold step that has reached the floor.
 
         **The floor must hold when the planner cannot steer.** In own mode
         (fallback, ``lp_missing``, and the first cycles after an HA restart, when
@@ -8357,11 +8406,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         writes the persistent discharge cutoff.
 
         Gates, in order: the controller is live (off and trial refuse), own mode
-        is active, no run or record is executing, a floor applies, and a dispatch
-        that is running is ours. The write is read back (enabled, and the cutoff
-        as sent). Idempotent: with a hold in place this writes nothing, the
-        renewal owns it. Retry and block reasons are not decided here; the caller
-        gets the result of this attempt.
+        is active or the LP steers a hold step at the floor, no run or record is
+        executing, a floor applies, and a dispatch that is running is ours. The
+        write is read back (enabled, and the cutoff as sent). Idempotent: with a
+        hold in place this writes nothing, the renewal owns it. Retry and block
+        reasons are not decided here; the caller gets the result of this attempt.
         """
         if not attempt_due(
             self.reserve_enforcement, self._reserve_enforcement_tried, now
@@ -8377,7 +8426,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Fold one attempt into :attr:`reserve_enforcement` and the notice.
 
         Only an attempt that wrote counts as a success or a failure. Off and
-        trial clear a stale failure; every other refusal to attempt (no own mode,
+        trial clear a stale failure; every other refusal to attempt (neither own
+        mode nor an LP-steered hold step at the floor,
         a run in progress, no floor) leaves the status as it was.
         """
         if result in (FLOOR_ENFORCE_WRITTEN, FLOOR_ENFORCE_HELD):
@@ -8400,7 +8450,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return FLOOR_ENFORCE_NOT_LIVE
         if not self.config.control_execution_enabled:
             return FLOOR_ENFORCE_NOT_LIVE
-        if not getattr(getattr(self, "ems_live", None), "own_mode_active", False):
+        live = getattr(self, "ems_live", None)
+        own_mode = bool(getattr(live, "own_mode_active", False))
+        lp_steering = getattr(live, "source", None) == SOURCE_LP
+        if not own_mode and not lp_steering:
             return FLOOR_ENFORCE_NOT_OWN_MODE
         if (
             self.store.execution_record is not None
@@ -8416,8 +8469,26 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return FLOOR_ENFORCE_NO_READBACK
             return FLOOR_ENFORCE_NO_FLOOR
         active = bool(snapshot is not None and snapshot.dispatch_active)
-        if active and self._ownership_now(snapshot, now) != OWNERSHIP_OWNED:
+        # Reached only with no in-memory hold (the ``_floor_hold`` check above
+        # returns first), so an own hold never lands here: this is the restart
+        # case, restored by the hold-restart work, not by ownership.
+        foreign = active and self._ownership_now(snapshot, now) != OWNERSHIP_OWNED
+        if foreign:
             return FLOOR_ENFORCE_NOT_OWNED
+        if not own_mode:
+            # LP steering: write only for a hold step that has reached the floor.
+            decision = decide_lp_floor_hold(
+                lp_steering=lp_steering,
+                commanded_battery_kw=getattr(live, "commanded_battery_kw", None),
+                soc_percent=self._read_soc_percent(),
+                wanted_floor_percent=wanted,
+                run_in_progress=(
+                    self.store.execution_record is not None or self._carried is not None
+                ),
+                dispatch_foreign=foreign,
+            )
+            if not decision.write:
+                return decision.reason
         duration = deadman_minutes(
             None if snapshot is None else snapshot.dispatch_duration_minutes
         )
@@ -8429,7 +8500,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Either the send was refused or it did not read back; the hold is
             # not recorded, so the next tick attempts again.
             return FLOOR_ENFORCE_FAILED
-        self._floor_hold = (wanted, now)
+        self._set_floor_hold((wanted, now))
         return FLOOR_ENFORCE_WRITTEN
 
     @callback
@@ -8454,6 +8525,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         value = read_discharge_cutoff_percent(self.hass)
         return None if value is None else math.ceil(value)
+
+    @callback
+    def _start_cutoff_below_inverter(self, command: Any) -> bool:
+        """Return whether a start would write a cutoff below the inverter's own.
+
+        The volatile dispatch cutoff is never allowed under the read-back inverter
+        discharge cutoff, also when a start replaces a floor hold. An unreadable
+        inverter cutoff leaves the start as it was.
+        """
+        readback = self._discharge_cutoff_readback()
+        return readback is not None and command.cutoff_soc_percent < readback
 
     @callback
     def _floor_hold_percent(self) -> int | None:
@@ -8566,9 +8648,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     now=now,
                     verify=None,
                 )
-                self._floor_hold = (floor, now)
+                self._set_floor_hold((floor, now))
             else:
-                self._floor_hold = None
+                self._set_floor_hold(None)
                 await self._async_send_locked(
                     plan_dispatch_cleanup(self._discharge_cutoff_readback()),
                     now=now,
@@ -8796,6 +8878,32 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             dispatch_timer_finishes_at=(
                 None if snapshot is None else snapshot.dispatch_timer_finishes_at
             ),
+            own_floor_hold=self._holds_floor_hold_readback(snapshot),
+        )
+
+    def _holds_floor_hold_readback(self, snapshot: Any) -> bool:
+        """Return whether the read-back is exactly our in-memory floor hold.
+
+        The held floor comes from the recorded ``_floor_hold``, never from the
+        read-back alone. No run record may exist (a record means the run path
+        decides ownership); a carried run may, because a start is decided while the
+        hold is still in memory and the hold is dropped only once it arms.
+        """
+        hold = getattr(self, "_floor_hold", None)
+        if hold is None or snapshot is None or not snapshot.dispatch_active:
+            return False
+        if self.store.execution_record is not None:
+            return False
+        setpoint = snapshot.dispatch_setpoint_kw
+        cutoff = snapshot.dispatch_cutoff_percent
+        duration = snapshot.dispatch_duration_minutes
+        if setpoint is None or cutoff is None or duration is None:
+            return False
+        return (
+            snapshot.dispatch_selected_mode == DISPATCH_MODE_SOC_CONTROL
+            and abs(setpoint) == 0
+            and abs(cutoff - hold[0]) <= 0.5
+            and round(duration) in DISPATCH_DEADMAN_MINUTES
         )
 
     @callback
@@ -16381,6 +16489,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             setpoint is not None
             and setpoint.applied_kw != 0.0
             and sign_matches_intent(live_intent, setpoint.applied_kw)
+            and not self._start_cutoff_below_inverter(command)
         ):
             # **The sign is checked against the intent**, not asserted to be
             # negative. Two directions are executable in beta.27 and a hardcoded

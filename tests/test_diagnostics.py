@@ -551,6 +551,58 @@ async def test_the_forecast_history_block_survives_an_unreadable_index(
     assert block["available"] is False
     assert block["storage"]["writes_suspended"] is True
     assert "nothing is being written" in block["note"]
+    assert set(block["provenance"]["load_components"]) == LOAD_COMPONENT_KEYS
+
+
+LOAD_COMPONENT_KEYS = {
+    "fallback_reason",
+    "heating_status",
+    "heating_slope_kwh_per_k",
+    "balance_temp_c",
+    "boiler_status",
+    "base",
+    "heating",
+    "boiler",
+}
+
+
+@pytest.mark.parametrize(
+    ("reason", "heating"),
+    [
+        ("none", {"status": "ok", "slope_kwh_per_k": 0.7, "t_heat": 16.0}),
+        ("no_temperature", {"status": "too_few_days", "slope_kwh_per_k": 0.0}),
+        ("no_heating", {"status": "no_slope", "slope_kwh_per_k": 0.0}),
+        ("no_history", {}),
+    ],
+)
+async def test_load_components_block_reports_every_state(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    reason: str,
+    heating: dict[str, Any],
+) -> None:
+    """Per-component forecast, bias, heating fit and fallback reason."""
+    from datetime import UTC, datetime, timedelta
+
+    coordinator = setup_integration.runtime_data
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    coordinator._ems_issued_components = {
+        t0 + timedelta(minutes=15 * i): (0.1, 0.05, 0.0) for i in range(100)
+    }
+    coordinator._ems_load_fallback = reason
+    coordinator.ems_learned.thermal["heating"] = heating
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["forecast_history"]["provenance"]["load_components"]
+
+    assert set(block) == LOAD_COMPONENT_KEYS
+    assert block["fallback_reason"] == reason
+    assert block["heating_status"] == heating.get("status", "too_few_days")
+    assert block["boiler_status"] == "no_boiler"
+    assert block["base"] == {"forecast_kwh_next_24h": 9.6, "bias": 1.0}
+    assert block["heating"]["forecast_kwh_next_24h"] == 4.8
+    assert block["boiler"]["bias"] == 1.0
+    assert "entity" not in json.dumps(block)
 
 
 async def test_insight_block_has_all_keys_and_none_without_data(

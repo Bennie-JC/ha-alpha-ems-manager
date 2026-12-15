@@ -27,6 +27,7 @@ from tests.test_emergency_reserve_sensors import NOW, _decision
 
 DESCRIPTIONS = (
     *sensor_module.SENSORS,
+    *sensor_module.EV_PLAN_SENSORS,
     *sensor_module.EMERGENCY_RESERVE_SENSORS,
     *sensor_module.STEERING_SENSORS,
     *sensor_module.OUTAGE_SENSORS,
@@ -225,3 +226,43 @@ def test_the_entity_publishes_the_default_reason_while_unknown() -> None:
         description, value_fn=lambda c: 1.0, attributes_fn=None
     )
     assert "unavailable_reason" not in entity.extra_state_attributes
+
+
+def _projection_coordinator(projection):
+    return SimpleNamespace(
+        plan_projection=lambda: projection,
+        insight=None,
+        lp_plan_view=lambda: None,
+    )
+
+
+def test_minimum_soc_forecast_reason_follows_the_plan() -> None:
+    description = next(d for d in DESCRIPTIONS if d.key == "minimum_soc_forecast")
+    # A plan exists but never reaches the floor.
+    plan = _projection_coordinator(
+        {
+            "reserve_floor_reached_at": None,
+            "reserve_floor_reason": "not_reached_within_horizon",
+        }
+    )
+    assert _reason("minimum_soc_forecast", plan) == "not_reached_within_horizon"
+    payload = unavailable_reason(plan, "minimum_soc_forecast")
+    assert payload["text"]
+    assert payload["code"] in UNAVAILABLE_REASONS
+    # The sensor's own reason attribute agrees with the unavailable reason.
+    attrs = description.attributes_fn(plan)
+    assert attrs["reason"] == _reason("minimum_soc_forecast", plan)
+    # No plan: the reason stays no_plan_yet.
+    none = _projection_coordinator({"reserve_floor_reached_at": None})
+    assert _reason("minimum_soc_forecast", none) == "no_plan_yet"
+    # A plan that reaches the floor has a value and no reason.
+    reached = _projection_coordinator(
+        {
+            "reserve_floor_reached_at": "2026-12-15T10:00:00+00:00",
+            "reserve_floor_reason": None,
+            "minutes_until_reserve_floor": 30,
+        }
+    )
+    assert description.value_fn(reached) is not None
+    assert description.attributes_fn(reached)["reason"] is None
+    assert _reason("minimum_soc_forecast", reached) == "no_plan_yet"

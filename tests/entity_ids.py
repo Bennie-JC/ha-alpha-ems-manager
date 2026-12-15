@@ -38,9 +38,7 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_expected_house_load_tomorrow",
     "sensor.alpha_ems_battery_owner",
     "sensor.alpha_ems_campaign_starts_today",  # #780
-    "sensor.alpha_ems_ev_charge_plan",  # #1007
     "switch.alpha_ems_ev_charge_now",  # #1009
-    "sensor.alpha_ems_ev_expected_soc_at_departure",  # #1007
     "sensor.alpha_ems_ev_decision_reason",  # #1007
     "sensor.alpha_ems_planned_battery_power",
     "sensor.alpha_ems_usable_battery_energy",
@@ -112,6 +110,13 @@ PAYBACK_DEVICE_ENTITY_IDS = (
 #: Registered only when a device has the deferrable role (#2060), so they are not
 #: part of ``ALL_ENTITY_IDS``. The dashboards still show them where they exist.
 DEFERRABLE_DEVICE_ENTITY_IDS = ("sensor.alpha_ems_start_advice",)
+
+#: Created only while EV planning is enabled (#2125), so they are not part of
+#: ``ALL_ENTITY_IDS``. The dashboards still show them where they exist.
+EV_PLAN_ENTITY_IDS = (
+    "sensor.alpha_ems_ev_charge_plan",
+    "sensor.alpha_ems_ev_expected_soc_at_departure",
+)
 
 #: Entity ids of the sample devices in the exported dashboard's devices view.
 #: They belong to other integrations (the real view takes them from the discovery

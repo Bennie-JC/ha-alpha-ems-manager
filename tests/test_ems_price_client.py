@@ -123,6 +123,47 @@ async def test_404_is_not_retried():
     assert sleeps == []
 
 
+def _warnings(caplog):
+    return [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+async def test_404_logs_no_warning(caplog):
+    caplog.set_level(logging.DEBUG)
+    client, _, _ = _client([_Resp(404)])
+    await client.fetch("https://example.invalid/x")
+    assert _warnings(caplog) == []
+
+
+async def test_204_logs_no_warning(caplog):
+    caplog.set_level(logging.DEBUG)
+    client, _, _ = _client([_Resp(204)])
+    result = await client.fetch("https://example.invalid/x")
+    assert result.ok
+    assert _warnings(caplog) == []
+
+
+async def test_403_logs_one_warning(caplog):
+    caplog.set_level(logging.DEBUG)
+    client, _, _ = _client([_Resp(403)])
+    await client.fetch("https://example.invalid/x")
+    assert len(_warnings(caplog)) == 1
+
+
+async def test_5xx_exhaustion_still_warns(caplog):
+    caplog.set_level(logging.DEBUG)
+    client, _, _ = _client([_Resp(500)] * 3)
+    await client.fetch("https://example.invalid/x")
+    assert len(_warnings(caplog)) == 1
+
+
+async def test_429_retries_then_warns_once(caplog):
+    caplog.set_level(logging.DEBUG)
+    client, session, _ = _client([_Resp(429)] * 3)
+    await client.fetch("https://example.invalid/x")
+    assert len(session.calls) == 3
+    assert len(_warnings(caplog)) == 1
+
+
 def test_backoff_grows_and_is_capped_and_uses_rng():
     delays = [backoff_delay(n, lambda: 0.0) for n in range(4)]
     assert delays == [2.0, 4.0, 8.0, 16.0]
