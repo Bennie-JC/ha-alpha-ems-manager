@@ -18,6 +18,7 @@ from typing import Any
 
 from homeassistant.util import dt as dt_util
 
+from . import storage_reader as _storage_reader
 from .data_provider.reasons import (
     REASON_FIRST_DAY_IN_PROGRESS,
     REASON_LEARNED_REJECTED,
@@ -389,6 +390,24 @@ def net_return_first_day_in_progress(coordinator: Any) -> bool:
         return False
 
 
+def learned_history_exists(coordinator: Any) -> bool:
+    """True when a learned day record carries a finalised benefit; never raises."""
+    try:
+        return any(
+            record.benefit_eur_final is not None
+            for record in _storage_reader.all_days(coordinator)
+        )
+    except Exception:
+        return False
+
+
+def _first_day_reason_applies(coordinator: Any) -> bool:
+    """First day in progress and no learned history that would contradict it."""
+    return net_return_first_day_in_progress(coordinator) and not learned_history_exists(
+        coordinator
+    )
+
+
 def _ledger_reason(coordinator: Any, key: str) -> str:
     """Code for a ledger-based sensor, tied to the None branch of its value."""
     snapshot = getattr(coordinator, "insight", None)
@@ -400,7 +419,7 @@ def _ledger_reason(coordinator: Any, key: str) -> str:
                 return REASON_NO_SOC_SOURCE
         except Exception:
             pass
-        if net_return_first_day_in_progress(coordinator):
+        if _first_day_reason_applies(coordinator):
             return REASON_FIRST_DAY_IN_PROGRESS
         return REASON_NO_DAY_DATA
     net = getattr(snapshot, "net_today", None)
@@ -608,7 +627,9 @@ def _no_sealed_day_reason(coordinator: Any) -> str:
     if getattr(accumulator, "no_soc_source", False) is True:
         return REASON_NO_SOC_SOURCE
     try:
-        if accumulator.snapshot_fields().get("net_today") is not None:
+        if accumulator.snapshot_fields().get(
+            "net_today"
+        ) is not None and not learned_history_exists(coordinator):
             return REASON_FIRST_DAY_IN_PROGRESS
     except Exception:
         pass
