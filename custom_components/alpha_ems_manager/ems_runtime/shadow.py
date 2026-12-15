@@ -154,6 +154,33 @@ async def _save_marker(coord: Any, now: datetime) -> None:
         _LOGGER.debug("restart marker not written", exc_info=True)
 
 
+async def _refresh_marker(coord: Any, now: datetime) -> None:
+    """Re-stamp the marker on the 60 s safety tick; never raises.
+
+    A refresh runs only at a quarter boundary, so without this the marker can
+    be older than one plan cycle when a restart crosses the next boundary. This
+    writes no plan snapshot (it keeps the stored one) and only while the LP
+    steers, so a stale plan never gets a fresh stamp.
+    """
+    live = coord.ems_live
+    store = getattr(coord, "_restart_marker_store", None)
+    if store is None or live.source != SOURCE_LP or live.gate_pending:
+        return
+    last = getattr(coord, "_restart_marker_saved_at", None)
+    if last is not None and now - last < _MARKER_SAVE_EVERY:
+        return
+    try:
+        marker = build_marker(now, *_marker_keys(coord))
+        kept = getattr(coord, "_restart_plan_snapshot", None)
+        if kept:
+            await store.async_save_plan({**kept, **marker})
+        else:
+            await store.async_save_marker(marker)
+        coord._restart_marker_saved_at = now
+    except Exception:
+        _LOGGER.debug("restart marker not refreshed", exc_info=True)
+
+
 async def _save_recovery(coord: Any, now: datetime) -> None:
     """Persist the recovery start and reload count; never raises.
 
