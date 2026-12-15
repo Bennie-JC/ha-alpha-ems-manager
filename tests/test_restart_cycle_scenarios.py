@@ -143,7 +143,7 @@ def _no_dashboard_fetch(monkeypatch):
     """No running Home Assistant here: the post-restart check sees a full export."""
     monkeypatch.setattr(scenarios.dashboard_check, "fetch_states", lambda *a: [])
     monkeypatch.setattr(
-        scenarios.dashboard_check, "check_dashboard", lambda result, states: None
+        scenarios.dashboard_check, "check_dashboard", lambda result, states, **kw: None
     )
 
 
