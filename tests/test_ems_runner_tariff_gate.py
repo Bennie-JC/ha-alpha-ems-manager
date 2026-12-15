@@ -266,3 +266,19 @@ def test_the_first_action_gate_follows_the_prefix(monkeypatch):
     short, _ = _boundary_snap(monkeypatch, datetime(2026, 12, 31, 10, 7, tzinfo=AMS))
     assert TariffAssessment(ok.tariffs_confirmed, ()).confirmed is True
     assert TariffAssessment(short.tariffs_confirmed, ()).confirmed is False
+
+
+def test_builder_fills_the_gate_state_and_the_runner_keeps_it(monkeypatch):
+    snap, _days = _boundary_snap(monkeypatch)
+    gate = snap.tariff_gate
+    assert gate is not None
+    assert gate.safe_behaviour == "truncate_horizon"
+    assert gate.regime_start == "netting_2026"
+    assert gate.regime_end == "post_netting_2027"
+    assert gate.blocked_steps == sum(snap.tariff_blocked_steps)
+    assert gate.reasons == snap.tariff_reasons
+
+    runner = ems_runner.ShadowRunner.__new__(ems_runner.ShadowRunner)
+    assert runner.tariff_gate is None  # class default before any run
+    short, _ = _boundary_snap(monkeypatch, datetime(2026, 12, 31, 10, 7, tzinfo=AMS))
+    assert short.tariff_gate.safe_behaviour == "block_arbitrage"
