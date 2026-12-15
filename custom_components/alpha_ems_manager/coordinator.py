@@ -3489,7 +3489,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._async_renew_floor_hold(now, snapshot)
         # An admitted run still waiting for its window commands nothing yet, so it
         # does not keep the floor hold away; its own start replaces the hold.
-        if ended is None and quarter is None and (run is None or not run.actionable_at(now)):
+        if (
+            ended is None
+            and quarter is None
+            and (run is None or not run.actionable_at(now))
+        ):
             await self._async_enforce_floor_hold(now, snapshot)
             if getattr(self, "_floor_hold", None) is not None:
                 # The hold is the authority for what is running; the orphan stop
@@ -8432,8 +8436,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         is active or the LP steers a hold step at the floor (a step the quarter
         decision does not execute counts as a hold), no run record exists and no
         admitted run has its window open (a run waiting for its window does not
-        block the hold; its start replaces it), a floor applies, and a dispatch that is running is ours. The
-        write is read back (enabled, and the cutoff as sent). Idempotent: with a
+        block the hold; its start replaces it), a floor applies, and a dispatch
+        that is running is ours. The write is read back (enabled, and the cutoff
+        as sent). Idempotent: with a
         hold in place this writes nothing, the renewal owns it. Retry and block
         reasons are not decided here; the caller gets the result of this attempt.
         """

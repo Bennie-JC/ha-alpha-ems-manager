@@ -1,0 +1,276 @@
+"""The floor hold below the reserve floor: two gaps closed (#2113).
+
+Synthetic values only. A plan floor of 22 % rounds to a 23 % write floor; the
+SoC is 21 %, below it. Two states used to keep the hold away:
+
+1. the LP step at ``now`` is a tiny charge (0.064 kW) below the minimum
+   delivery, which the quarter decision never executes;
+2. a run is admitted but its window has not opened yet.
+
+Neither commands the battery, so the volatile floor hold (mode 2, 0 W) must be
+written. An executable step, or a run whose window is open, is never overridden.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
+from homeassistant.core import HomeAssistant
+
+from custom_components.alpha_ems_manager import const
+from custom_components.alpha_ems_manager import coordinator as coord_mod
+from custom_components.alpha_ems_manager.alphaess_device import (
+    DISPATCH_CUTOFF_SOC,
+    DISPATCH_DURATION,
+    DISPATCH_POWER,
+    plan_dispatch_arm,
+)
+from custom_components.alpha_ems_manager.ems.execution.lp_floor_hold import (
+    REASON_STEP_NOT_HOLD,
+)
+from custom_components.alpha_ems_manager.ems_runner import SOURCE_LP
+
+from .test_floor_enforcement_own_mode import (
+    NOW,
+    _coordinator,
+    _fake,
+    _reserve,
+    _snapshot,
+)
+
+FLOOR = 23  # the rounded write floor of a 22 % plan floor
+SOC = 21.0
+TINY_KW = 0.064
+OPENS = NOW + timedelta(minutes=30)
+
+
+def _run(opens=OPENS):
+    """An admitted run whose window opens at ``opens``."""
+    return SimpleNamespace(
+        intent=const.EXECUTION_INTENT_GRID_CHARGE,
+        run_id="run-1",
+        actionable_at=lambda now: now >= opens,
+    )
+
+
+def _lp(hass, *, kw=TINY_KW, executed=0.0, soc=SOC):
+    coord = _coordinator(hass, _reserve(10, 22))
+    coord.ems_live = SimpleNamespace(
+        own_mode_active=False,
+        source=SOURCE_LP,
+        commanded_battery_kw=kw,
+        executed_step_kw=executed,
+    )
+    coord._read_soc_percent = lambda: soc
+    return coord
+
+
+def _own_mode(hass):
+    coord = _coordinator(hass, _reserve(10, 22))
+    coord._read_soc_percent = lambda: SOC
+    return coord
+
+
+async def _enforce(coord, hass, now=NOW):
+    return await coord._async_enforce_floor_hold(now, _snapshot(hass))
+
+
+def _assert_hold(fake, coord) -> None:
+    registers = fake.read_back()
+    assert coord._floor_hold_percent() == FLOOR
+    assert registers[DISPATCH_CUTOFF_SOC] == float(FLOOR)
+    assert registers[DISPATCH_CUTOFF_SOC] >= coord._discharge_cutoff_readback()
+    assert registers[DISPATCH_POWER] == 0.0
+    assert fake.inverter_mode() == "dispatch"
+
+
+# --- Fix 1: a step the quarter decision does not execute is a hold ----------
+
+
+async def test_a_tiny_non_executable_step_below_the_floor_writes_the_hold(
+    hass: HomeAssistant,
+) -> None:
+    fake = _fake(hass)
+    coord = _lp(hass)
+    assert await _enforce(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
+    _assert_hold(fake, coord)
+    assert coord._floor_hold == (FLOOR, NOW)
+
+
+@pytest.mark.parametrize("kw", [3.0, -3.0])
+async def test_an_executable_step_is_not_overridden(hass: HomeAssistant, kw) -> None:
+    fake = _fake(hass)
+    coord = _lp(hass, kw=kw, executed=abs(kw))
+    assert await _enforce(coord, hass) == REASON_STEP_NOT_HOLD
+    assert fake.total_writes == 0
+
+
+async def test_an_unknown_decision_keeps_the_raw_step(hass: HomeAssistant) -> None:
+    fake = _fake(hass)
+    coord = _lp(hass, executed=None)
+    assert await _enforce(coord, hass) == REASON_STEP_NOT_HOLD
+    assert fake.total_writes == 0
+
+
+# --- Fix 2: a run waiting for its window does not keep the hold away --------
+
+
+async def test_an_admitted_run_with_a_closed_window_gets_the_hold_lp(
+    hass: HomeAssistant,
+) -> None:
+    fake = _fake(hass)
+    coord = _lp(hass, kw=0.0)
+    coord._carried = _run()
+    assert await _enforce(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
+    _assert_hold(fake, coord)
+
+
+async def test_an_admitted_run_with_a_closed_window_gets_the_hold_own_mode(
+    hass: HomeAssistant,
+) -> None:
+    fake = _fake(hass)
+    coord = _own_mode(hass)
+    coord._carried = _run()
+    assert await _enforce(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
+    _assert_hold(fake, coord)
+
+
+async def test_both_gaps_together_write_the_hold(hass: HomeAssistant) -> None:
+    fake = _fake(hass)
+    coord = _lp(hass)
+    coord._carried = _run()
+    assert await _enforce(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
+    _assert_hold(fake, coord)
+
+
+@pytest.mark.parametrize("make", [_lp, _own_mode])
+async def test_a_run_with_its_window_open_is_not_overridden(
+    hass: HomeAssistant, make
+) -> None:
+    fake = _fake(hass)
+    coord = make(hass)
+    coord._carried = _run(opens=NOW)
+    assert await _enforce(coord, hass) == const.FLOOR_ENFORCE_BUSY
+    assert fake.total_writes == 0
+
+
+async def test_a_run_record_is_busy_whatever_the_window(hass: HomeAssistant) -> None:
+    fake = _fake(hass)
+    coord = _lp(hass)
+    coord._carried = _run()
+    coord.store.execution_record = {"run_id": "run-1"}
+    assert await _enforce(coord, hass) == const.FLOOR_ENFORCE_BUSY
+    assert fake.total_writes == 0
+
+
+def test_a_waiting_run_does_not_own_the_battery_until_its_window_opens(
+    hass,
+) -> None:
+    coord = _lp(hass)
+    coord._carried = _run()
+    assert coord._run_owns_battery(NOW) is False
+    assert coord._run_owns_battery(OPENS) is True
+
+
+async def test_the_hold_is_renewed_while_the_run_waits(hass: HomeAssistant) -> None:
+    fake = _fake(hass)
+    coord = _lp(hass, kw=0.0)
+    coord._carried = _run()
+    assert await _enforce(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
+    for minute in range(1, 30):
+        now = NOW + timedelta(minutes=minute)
+        await coord._async_renew_floor_hold(now, _snapshot(hass))
+        assert coord._floor_hold is not None
+        assert fake.inverter_mode() == "dispatch"
+    assert coord.sends > 1
+    assert fake.read_back()[DISPATCH_CUTOFF_SOC] == float(FLOOR)
+
+
+async def test_the_run_start_replaces_the_hold_when_the_window_opens(
+    hass: HomeAssistant,
+) -> None:
+    fake = _fake(hass)
+    coord = _lp(hass, kw=0.0)
+    coord._carried = _run()
+    assert await _enforce(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
+    # The real ownership rule from here on.
+    del coord._ownership_now
+    coord._plan = None
+    coord._release_receipt = None
+    snap = _snapshot(hass)
+    # The window opens: the enforcement stands back, the hold stays in memory so
+    # the start meets our own hold, not a foreign dispatch.
+    assert await _enforce(coord, hass, OPENS) == const.FLOOR_ENFORCE_BUSY
+    await coord._async_renew_floor_hold(OPENS, snap)
+    assert coord._floor_hold is not None
+    assert coord._ownership_now(snap, OPENS) == const.OWNERSHIP_OWN_HOLD
+    # The run's command lands over the hold, never below the inverter cutoff.
+    steps = plan_dispatch_arm(
+        mode=2, power_kw=-3.0, cutoff_soc_percent=FLOOR, duration_minutes=20
+    )
+    assert not coord._start_cutoff_below_inverter(
+        SimpleNamespace(cutoff_soc_percent=FLOOR)
+    )
+    assert await coord._async_send_locked(steps, now=OPENS, verify=None)
+    assert fake.read_back()[DISPATCH_POWER] == -3.0
+    # The arm records the run; the renewal then releases the hold.
+    coord.store.execution_record = {"run_id": "run-1"}
+    await coord._async_renew_floor_hold(OPENS, _snapshot(hass))
+    assert coord._floor_hold is None
+    assert fake.read_back()[DISPATCH_POWER] == -3.0
+
+
+# --- The physical tick reaches the enforcement for a waiting run -------------
+
+
+def _tick_ready(coord, monkeypatch, fake) -> list[str]:
+    ticks: list[str] = []
+    coord._capture_quarter_progress = lambda: None
+    coord._quarter_clamps = set()
+    coord._refresh_executing_quarter = lambda now: None
+    coord._accrue_quarter_progress = lambda now: None
+    coord._record_dispatch_start_sample = lambda *a, **k: None
+    coord._observe_arm = lambda *a, **k: None
+    coord._flush_unrecorded_end = lambda: None
+    coord._note_tick = lambda now, reason, **k: ticks.append(reason)
+    coord._note_lifecycle = lambda *a, **k: None
+    real = coord_mod.read_snapshot
+
+    def snapshot(hass, options=None):
+        # As ``_snapshot``: the fake has no dispatch-start sensor.
+        return dataclasses.replace(
+            real(hass, options=options),
+            dispatch_active=fake.inverter_mode() == "dispatch",
+            dispatch_duration_minutes=float(fake.registers[DISPATCH_DURATION]),
+        )
+
+    monkeypatch.setattr(coord_mod, "read_snapshot", snapshot)
+    return ticks
+
+
+async def test_the_tick_writes_the_hold_for_a_run_waiting_for_its_window(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    fake = _fake(hass)
+    coord = _lp(hass)
+    coord._carried = _run()
+    ticks = _tick_ready(coord, monkeypatch, fake)
+    await coord._async_correct_setpoint(NOW)
+    _assert_hold(fake, coord)
+    assert ticks == [const.TICK_SKIPPED_NO_QUARTER]
+
+
+async def test_the_tick_leaves_a_run_with_its_window_open_alone(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    fake = _fake(hass)
+    coord = _lp(hass)
+    coord._carried = _run(opens=NOW)
+    ticks = _tick_ready(coord, monkeypatch, fake)
+    await coord._async_correct_setpoint(NOW)
+    assert fake.total_writes == 0
+    assert coord._floor_hold is None
+    assert ticks == [const.TICK_SKIPPED_DISPATCH_INACTIVE]

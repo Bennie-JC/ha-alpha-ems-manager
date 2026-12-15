@@ -73,3 +73,38 @@ def test_other_blockers(kw, reason):
 def test_decision_frozen():
     with pytest.raises(AttributeError):
         _d().write = False  # type: ignore[misc]
+
+
+# --- #2113: a step the quarter decision does not execute is a hold -----------
+
+
+def test_a_tiny_step_the_decision_does_not_execute_writes_the_hold():
+    # A 0.064 kW LP charge step below the minimum delivery executes 0.0.
+    decision = _d(
+        commanded_battery_kw=0.064,
+        executed_battery_kw=0.0,
+        soc_percent=21.0,
+        wanted_floor_percent=23,
+    )
+    assert decision == LpHoldDecision(True, "write_hold")
+
+
+@pytest.mark.parametrize("executed", [None, 0.064, 3.0])
+def test_an_executed_or_unknown_step_still_blocks_the_hold(executed):
+    decision = _d(
+        commanded_battery_kw=0.064,
+        executed_battery_kw=executed,
+        soc_percent=21.0,
+        wanted_floor_percent=23,
+    )
+    assert decision == LpHoldDecision(False, "step_not_hold")
+
+
+def test_a_non_executed_step_above_the_floor_writes_nothing():
+    decision = _d(
+        commanded_battery_kw=0.064,
+        executed_battery_kw=0.0,
+        soc_percent=24.0,
+        wanted_floor_percent=23,
+    )
+    assert decision == LpHoldDecision(False, "above_floor")

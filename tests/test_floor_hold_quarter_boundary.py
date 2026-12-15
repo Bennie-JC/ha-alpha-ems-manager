@@ -89,12 +89,16 @@ async def test_a_planned_charge_after_our_hold_is_not_inhibited_and_lands(
     assert _decide(coord._evidence_for(snap, boundary)).state != (
         EXECUTION_STATE_INHIBITED
     )
-    # The run takes over: the hold is released from memory and the arm lands.
+    # The run is admitted: the hold stays in memory until the run arms, so the
+    # start is decided against our own hold, never a foreign dispatch.
     coord._carried = SimpleNamespace(
-        intent=const.EXECUTION_INTENT_GRID_CHARGE, run_id="r"
+        intent=const.EXECUTION_INTENT_GRID_CHARGE,
+        run_id="r",
+        actionable_at=lambda now: True,
     )
     await coord._async_renew_floor_hold(boundary, snap)
-    assert coord._floor_hold is None
+    assert coord._floor_hold is not None
+    assert coord._ownership_now(snap, boundary) == const.OWNERSHIP_OWN_HOLD
     cutoff = fake.read_back()[DISPATCH_CUTOFF_SOC]
     steps = plan_dispatch_arm(
         mode=2, power_kw=-3.0, cutoff_soc_percent=int(cutoff), duration_minutes=20
@@ -103,6 +107,10 @@ async def test_a_planned_charge_after_our_hold_is_not_inhibited_and_lands(
     registers = fake.read_back()
     assert registers[DISPATCH_POWER] == -3.0
     assert registers[DISPATCH_CUTOFF_SOC] >= cutoff  # never below the read-back
+    # The arm records the run: the hold is released from memory.
+    coord.store.execution_record = {"run_id": "r"}
+    await coord._async_renew_floor_hold(boundary, snap)
+    assert coord._floor_hold is None
 
 
 async def test_a_restored_hold_is_own_hold_at_the_boundary(

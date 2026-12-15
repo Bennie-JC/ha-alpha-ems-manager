@@ -133,7 +133,8 @@ async def test_a_run_means_busy_and_no_write(hass: HomeAssistant) -> None:
         if attr == "record":
             coord.store = SimpleNamespace(execution_record={"x": 1})
         else:
-            coord._carried = SimpleNamespace(run_id="r")
+            # Its window is open: the run decides the battery.
+            coord._carried = SimpleNamespace(run_id="r", actionable_at=lambda now: True)
         assert (
             await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
             == const.FLOOR_ENFORCE_BUSY
