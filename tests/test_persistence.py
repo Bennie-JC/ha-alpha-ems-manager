@@ -354,3 +354,43 @@ async def test_downtime_creates_no_phantom_consumption(
     # Only the quarter that was genuinely measured before the outage.
     assert populated == [40]
     assert record.measured_valid_count == 1
+
+
+async def test_floor_hold_is_stored_only_while_set(
+    hass: HomeAssistant, hass_storage: dict
+) -> None:
+    """The record is additive: absent for an install that never held a floor."""
+    store = LearningStore(hass, "entry-hold")
+    await store.async_save_now()
+    assert "floor_hold" not in hass_storage[storage_key("entry-hold")]["data"].get(
+        "execution", {}
+    )
+
+    store.floor_hold = {"floor_percent": 20, "written_at": "2027-01-12T10:00:00+00:00"}
+    await store.async_save_now()
+    data = hass_storage[storage_key("entry-hold")]["data"]
+    assert data["execution"]["floor_hold"] == store.floor_hold
+
+    reloaded = LearningStore(hass, "entry-hold")
+    await reloaded.async_load("UTC")
+    assert reloaded.floor_hold == store.floor_hold
+
+    store.floor_hold = None
+    await store.async_save_now()
+    assert "floor_hold" not in hass_storage[storage_key("entry-hold")]["data"].get(
+        "execution", {}
+    )
+
+
+@pytest.mark.parametrize("bad", ["x", 5, ["a"], None])
+async def test_malformed_floor_hold_reads_as_none(
+    hass: HomeAssistant, hass_storage: dict, bad
+) -> None:
+    hass_storage[storage_key("entry-bad")] = {
+        "version": STORAGE_VERSION,
+        "key": storage_key("entry-bad"),
+        "data": {"days": {}, "execution": {"floor_hold": bad}},
+    }
+    store = LearningStore(hass, "entry-bad")
+    await store.async_load("UTC")
+    assert store.floor_hold is None

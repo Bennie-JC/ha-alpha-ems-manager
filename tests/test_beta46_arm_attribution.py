@@ -120,7 +120,9 @@ class _Rig:
         self.c._arm_observe_left = 0
         self.c._plan = plan(intent, rows)
         self.c._quarter = None
-        self.c.store = SimpleNamespace(execution_record=None)
+        self.c.store = SimpleNamespace(
+            execution_record=None, floor_hold=None, schedule_save=lambda: None
+        )
         self.surplus: float | None = 0.0
         self.flows = SimpleNamespace(grid_export_w=0.0, battery_charge_w=0.0)
         self.c._dispatch_state_changed_at = lambda: None

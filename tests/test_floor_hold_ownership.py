@@ -17,9 +17,9 @@ are indistinguishable, and ownership is never inferred from matching parameters.
 The one exception (#2113) is the in-memory hold: while the coordinator still holds
 ``_floor_hold`` and the read-back matches it exactly, the state is ``own_hold`` and
 a planned start is not inhibited. A restart loses that memory, so the hold stays
-``foreign`` until it is restored (out of scope here). The tests below pin that, and
-pin that recorded causation (a record naming the
-run, with the readback reflecting it) is what yields ``degraded`` instead.
+``foreign`` until it is restored from the persisted record (#2116). The tests
+below pin that, and pin that recorded causation (a record naming the run, with
+the readback reflecting it) is what yields ``degraded`` instead.
 """
 
 from __future__ import annotations
@@ -83,7 +83,9 @@ def _snapshot(**over) -> DeviceSnapshot:
 def _coordinator(record=None, hold=None, carried=None) -> AlphaEmsCoordinator:
     """Return a coordinator carrying only what ``_evidence_for`` reads."""
     coordinator = object.__new__(AlphaEmsCoordinator)
-    coordinator.store = SimpleNamespace(execution_record=record)
+    coordinator.store = SimpleNamespace(
+        execution_record=record, floor_hold=None, schedule_save=lambda: None
+    )
     coordinator._plan = None
     coordinator._quarter = None
     coordinator._carried = carried
@@ -324,3 +326,131 @@ async def test_a_start_whose_cutoff_would_undercut_the_inverter_is_not_armed(
     coordinator._discharge_cutoff_readback = lambda: 101
     await sweep(coordinator, CAMPAIGN[:2])
     assert _cutoff_steps(coordinator._pending_commands) == []
+
+
+# -- restart: the persisted hold record (#2116) -------------------------------
+
+
+def _restart_pair(hass, hass_storage):
+    """Two coordinators on separate LearningStores sharing one storage."""
+    from custom_components.alpha_ems_manager.storage import LearningStore
+
+    first = object.__new__(AlphaEmsCoordinator)
+    first.store = LearningStore(hass, "entry-restart")
+    first._floor_hold = None
+    second = object.__new__(AlphaEmsCoordinator)
+    second.store = LearningStore(hass, "entry-restart")
+    second._floor_hold = None
+    second._plan = None
+    second._quarter = None
+    second._carried = SimpleNamespace(
+        intent=EXECUTION_INTENT_GRID_CHARGE, run_id="run-1"
+    )
+    second._release_receipt = None
+    return first, second
+
+
+async def _restart(hass, hass_storage, hold, now):
+    first, second = _restart_pair(hass, hass_storage)
+    first._set_floor_hold(hold)
+    await first.store.async_save_now()
+    await second.store.async_load("UTC")
+    second._restore_floor_hold(now)
+    return first, second
+
+
+@pytest.mark.parametrize("reserve", ["off", "on-not-raised", "on-raised"])
+async def test_a_restored_hold_is_own_hold_and_does_not_inhibit_a_start(
+    hass, hass_storage, reserve
+) -> None:
+    # The persisted record carries only percent and time, whatever the reserve
+    # state that produced the floor.
+    percent = {"off": 11, "on-not-raised": 11, "on-raised": 31}[reserve]
+    _, second = await _restart(hass, hass_storage, (percent, NOW), NOW)
+    assert second._floor_hold == (percent, NOW)
+    key = "alpha_ems_manager.entry-restart.learning"
+    hold_doc = hass_storage[key]["data"]["execution"]["floor_hold"]
+    assert set(hold_doc) == {"floor_percent", "written_at"}
+
+    snap = _snapshot(dispatch_cutoff_percent=float(percent))
+    evidence = second._evidence_for(snap, NOW)
+    assert ownership_of(evidence) == OWNERSHIP_OWN_HOLD
+    assert _decide(evidence).inhibit_reason != "foreign_dispatch"
+    # The cutoff written is never below the read-back one.
+    assert second._floor_hold[0] >= snap.dispatch_cutoff_percent
+
+
+async def test_a_restored_hold_with_a_non_matching_readback_stays_foreign(
+    hass, hass_storage
+) -> None:
+    _, second = await _restart(hass, hass_storage, (20, NOW), NOW)
+    assert second._floor_hold is not None
+    for over in (
+        {"dispatch_cutoff_percent": 35.0},
+        {"dispatch_setpoint_kw": -4.0},
+        {"dispatch_selected_mode": 1},
+    ):
+        evidence = second._evidence_for(_snapshot(**over), NOW)
+        assert ownership_of(evidence) == OWNERSHIP_FOREIGN
+
+
+async def test_no_persisted_record_stays_foreign(hass, hass_storage) -> None:
+    _, second = await _restart(hass, hass_storage, None, NOW)
+    assert second._floor_hold is None
+    evidence = second._evidence_for(_snapshot(), NOW)
+    assert ownership_of(evidence) == OWNERSHIP_FOREIGN
+
+
+async def test_an_old_or_future_record_is_dropped_and_cleared(
+    hass, hass_storage
+) -> None:
+    from datetime import timedelta
+
+    _, second = await _restart(
+        hass, hass_storage, (20, NOW), NOW + timedelta(minutes=25)
+    )
+    assert second._floor_hold is None
+    assert second.store.floor_hold is None
+
+    _, third = await _restart(hass, hass_storage, (20, NOW), NOW - timedelta(minutes=1))
+    assert third._floor_hold is None
+    assert third.store.floor_hold is None
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {},
+        {"floor_percent": "x", "written_at": NOW.isoformat()},
+        {"floor_percent": 20, "written_at": "nonsense"},
+        {"floor_percent": 20, "written_at": "2027-01-12T10:00:00"},
+        {"floor_percent": True, "written_at": NOW.isoformat()},
+    ],
+)
+async def test_a_malformed_record_is_ignored(hass, bad) -> None:
+    from custom_components.alpha_ems_manager.storage import LearningStore
+
+    coordinator = object.__new__(AlphaEmsCoordinator)
+    coordinator.store = LearningStore(hass, "entry-malformed")
+    coordinator._floor_hold = None
+    coordinator.store.floor_hold = bad
+    coordinator._restore_floor_hold(NOW)
+    assert coordinator._floor_hold is None
+    assert coordinator.store.floor_hold is None
+
+
+def test_setting_and_clearing_the_hold_updates_the_store_and_saves() -> None:
+    saves: list[int] = []
+    coordinator = object.__new__(AlphaEmsCoordinator)
+    coordinator.store = SimpleNamespace(
+        floor_hold=None, schedule_save=lambda: saves.append(1)
+    )
+    coordinator._set_floor_hold((20, NOW))
+    assert coordinator.store.floor_hold == {
+        "floor_percent": 20,
+        "written_at": NOW.isoformat(),
+    }
+    coordinator._set_floor_hold(None)
+    assert coordinator.store.floor_hold is None
+    assert coordinator._floor_hold is None
+    assert len(saves) == 2

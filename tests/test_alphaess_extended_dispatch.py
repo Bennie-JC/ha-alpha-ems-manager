@@ -253,7 +253,11 @@ def test_a_change_inside_the_dwell_is_reported() -> None:
 def _coordinator(sent: list, intent: str, *, stop_lands: bool = True):
     coord = object.__new__(coord_mod.AlphaEmsCoordinator)
     coord._discharge_cutoff_readback = lambda: 4
-    coord.store = SimpleNamespace(execution_record={"intent": intent, "action": None})
+    coord.store = SimpleNamespace(
+        execution_record={"intent": intent, "action": None},
+        floor_hold=None,
+        schedule_save=lambda: None,
+    )
     results = iter([stop_lands, True] if stop_lands else [False])
 
     async def send(steps, *, now, verify):
@@ -400,7 +404,9 @@ def test_end_of_row_keeps_a_floor_hold_when_a_floor_applies(
 
 def _holding_coordinator(sent: list, reserve):
     coord = _coordinator(sent, const.EXECUTION_INTENT_GRID_CHARGE)
-    coord.store = SimpleNamespace(execution_record=None)
+    coord.store = SimpleNamespace(
+        execution_record=None, floor_hold=None, schedule_save=lambda: None
+    )
     coord._carried = None
     coord._floor_hold = None
     coord.data = (
@@ -469,7 +475,9 @@ def test_the_floor_hold_is_renewed_before_it_expires_and_never_lapses(
 def test_an_expired_hold_is_written_again_in_full_at_the_floor() -> None:
     sent: list = []
     coord = _coordinator(sent, const.EXECUTION_INTENT_GRID_CHARGE)
-    coord.store = SimpleNamespace(execution_record=None)
+    coord.store = SimpleNamespace(
+        execution_record=None, floor_hold=None, schedule_save=lambda: None
+    )
     coord._carried = None
     coord.data = {"battery_plan": SimpleNamespace(reserve=_reserve(10, 30))}
     coord._floor_hold = (31, NOW)
@@ -485,7 +493,9 @@ def test_a_run_taking_over_ends_the_hold_without_writing() -> None:
     sent: list = []
     coord = _holding_coordinator(sent, _reserve(10, None))
     coord._floor_hold = (11, NOW)
-    coord.store = SimpleNamespace(execution_record={"intent": "x"})
+    coord.store = SimpleNamespace(
+        execution_record={"intent": "x"}, floor_hold=None, schedule_save=lambda: None
+    )
     asyncio.run(
         coord._async_renew_floor_hold(NOW, _hold_snapshot(active=True, duration=20.0))
     )
