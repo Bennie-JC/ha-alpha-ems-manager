@@ -288,13 +288,15 @@ entity is configured, which covers any other route to a source-less entry.
 
 ## Forecasting
 
-Five overlapping windows (`FORECAST_WINDOWS`) blended per behavioural slot with
-`FORECAST_WINDOW_WEIGHTS`, renormalised over whichever windows have at least
+Three overlapping windows (`FORECAST_WINDOWS` = 7/14/28 days) blended per
+behavioural slot with `FORECAST_WINDOW_WEIGHTS` (0.20/0.35/0.45), renormalised over whichever windows have at least
 `MIN_OBSERVATIONS_PER_WINDOW` observations. Weekday/weekend split engages once
 there are `MIN_DAYS_FOR_DAY_TYPE` days of a type; below that all days are pooled.
 
 Observations are bucketed once per forecast in `_collect_observations()`, so the
-per-window lookups stay cheap over a year of history.
+per-window lookups stay cheap. The windows are short so the blend follows a
+seasonal trend; `FORECAST_MODEL_VERSION` is 2 (1 blended five windows up to 365
+days). `MAX_HISTORY_DAYS` (365) is retention only, not a look-back.
 
 ### Honesty rules — do not relax these
 
