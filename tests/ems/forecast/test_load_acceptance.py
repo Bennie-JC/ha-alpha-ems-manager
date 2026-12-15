@@ -92,8 +92,9 @@ class _Composed:
                 ),
                 float(self.load[i * Q : (i + 1) * Q].sum()),
             )
-            for i in range(max(0, day - 28), day)
+            for i in range(day)
         ]
+        # Like ``learn_load_models``: the heating fit sees every learned day.
         fit = fit_heating(rows)
         self.last_fit = fit
         slope = fit["slope_kwh_per_k"]
@@ -174,14 +175,12 @@ def test_case_b_flat_series_has_no_heating_slope(seed: int) -> None:
     blend, comp = _metrics(blend_fc, act), _metrics(comp_fc, act)
     msg = f"seed={seed} blend[{blend}] composed[{comp}] fits={fits[-1]}"
     assert abs(comp.bias) < 0.05, msg
-    # Plain OLS on 28 noisy days can leave a small positive slope, so "about
-    # zero" means below a tenth of the case A slope (0.9 kWh/K) on every fit.
+    # Noise can leave a tiny positive slope (status ``ok``), so "about zero"
+    # means below a tenth of the case A slope (0.9 kWh/K) on every daily fit.
     slopes = [f["slope_kwh_per_k"] for f in fits]
     statuses = sorted({f["status"] for f in fits})
-    median = float(np.median(slopes))
-    msg = f"{msg} median_slope={median:.3f} max_slope={max(slopes):.3f} {statuses}"
-    assert median < NEAR_ZERO_SLOPE, msg
-    assert fits[-1]["slope_kwh_per_k"] < NEAR_ZERO_SLOPE, msg
+    msg = f"{msg} max_slope={max(slopes):.3f} {statuses}"
+    assert max(slopes) < NEAR_ZERO_SLOPE, msg
 
 
 @pytest.mark.parametrize("seed", SEEDS)
