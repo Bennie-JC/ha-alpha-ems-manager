@@ -6,6 +6,7 @@ import pytest
 import voluptuous as vol
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType, InvalidData
+from homeassistant.helpers import config_validation as cv
 
 from custom_components.alpha_ems_manager.config_flow import steering_for_slider
 from custom_components.alpha_ems_manager.const import (
@@ -204,6 +205,28 @@ async def test_boiler_min_above_max_is_rejected(hass) -> None:
     assert result["step_id"] == "preferences"
     assert result["errors"] == {"base": "boiler_t_min_above_t_max"}
     assert CONF_BOILER_T_MIN_C not in flow._wizard().draft
+
+
+async def test_boiler_max_above_device_max_is_rejected_in_the_wizard(hass) -> None:
+    import voluptuous_serialize
+
+    result = await _to_supplier(hass, "heating")
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    flow = hass.config_entries.flow._progress[result["flow_id"]]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_BOILER_T_MIN_C: 45, CONF_BOILER_T_MAX_C: 61}
+    )
+    assert result["step_id"] == "preferences"
+    assert result["errors"] == {"base": "boiler_t_max_above_device_max"}
+    assert CONF_BOILER_T_MAX_C not in flow._wizard().draft
+    voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_BOILER_T_MIN_C: 45, CONF_BOILER_T_MAX_C: 60}
+    )
+    assert not result.get("errors")
+    assert flow._wizard().draft[CONF_BOILER_T_MAX_C] == 60
 
 
 @pytest.mark.parametrize(

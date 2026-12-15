@@ -102,6 +102,7 @@
       "out_of_range": "Buiten bereik: voer een waarde binnen de toegestane limieten in.",
       "invalid_sign": "Kies een van de genoemde tekenconventies.",
       "boiler_t_min_above_t_max": "De minimale boilertemperatuur mag niet hoger zijn dan de maximale.",
+      "boiler_t_max_above_device_max": "De maximale boilertemperatuur mag niet hoger zijn dan het apparaatmaximum van 60 °C.",
       "supplier_unknown": "Er is vandaag geen meegeleverd tariefprofiel voor deze leverancier en dit contract.",
       "min_soc_not_below_max": "De minimale laadtoestand moet nog bruikbare energie overlaten en dus onder 100 % liggen."
     }
@@ -128,6 +129,7 @@
       "supplier_unknown": "Er is vandaag geen meegeleverd tariefprofiel voor deze leverancier en dit contract.",
       "airco_cool_below_heat": "De koeltemperatuur mag niet lager zijn dan de verwarmtemperatuur.",
       "boiler_t_min_above_t_max": "De minimale boilertemperatuur mag niet hoger zijn dan de maximale.",
+      "boiler_t_max_above_device_max": "De maximale boilertemperatuur mag niet hoger zijn dan het apparaatmaximum van 60 °C.",
       "invalid_postcode": "Vul precies vier cijfers in (PC4), of laat het leeg.",
       "invalid_emergency_targets": "Doelen moeten tussen 0 en 100 % liggen en mogen niet dalen van normaal naar winter, verhoogd, storm en aangekondigde onderbreking.",
       "auto_control_gate_closed": "Automatische regeling vraagt eerst een shadow-export, jouw goedkeuring van de privésimulatie en de vereiste schaduwdagen (dag {shadow_days} van {required_days} vastgelegd). Hij blijft uit.",
