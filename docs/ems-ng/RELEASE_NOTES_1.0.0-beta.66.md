@@ -15,7 +15,7 @@ These lines are checked by the release workflow
 
 ## Highlights
 
-- Steering recovery and floor-hold safety: the hold never goes below the read-back inverter cutoff, the EMS's own restart hold is recognised as its own, the confirmed prefix of the horizon is steered when only a later tariff step is unconfirmed, and the restart marker survives a release change.
+- Steering recovery and floor-hold safety: the hold never goes below the read-back inverter cutoff, the confirmed prefix of the horizon is steered when only a later tariff step is unconfirmed, and the restart marker survives a release change.
 - Options: the grid and solar steps open again, and the economics step keeps and can clear its fields.
 - Device-function repair issues are no longer raised and stale ones are removed.
 - Entity fixes: battery efficiency, export price basis, savings versus self-consumption, orphaned registry entries.
@@ -23,6 +23,10 @@ These lines are checked by the release workflow
 - Diagnostics: new `entry` block with version, minor version and redacted options and data.
 - House-load forecast: blend re-weighted towards recent data (model version 2).
 - Releases are full GitHub releases, so HACS shows the installed version as the latest.
+
+## Correction
+
+Earlier text claimed that the EMS's own restart floor hold is recognised as its own. That was wrong: #2087 only added a test that pinned the blocking behaviour, and no production fix shipped in this release. The fix ships in 1.0.0-beta.66.1.
 
 ## Upgrade notes
 
