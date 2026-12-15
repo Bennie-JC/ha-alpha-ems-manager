@@ -244,6 +244,21 @@ is elke waarde behalve `regime_today` `null`.
 
 ---
 
+## Wordt PV-curtailment gepland?
+
+Het `price`-blok bevat een `curtailment`-blok naast `tariff_gate`. Het toont of het laatste
+plan PV mocht afknijpen bij negatieve terugleverprijzen, en waarom. Onder `ems_lp`-sturing
+blijft curtailment uit, omdat er geen uitvoerbaar curtail-commando bestaat; het plan
+vermijdt export tegen een negatieve prijs door de batterij te laden en belasting te
+verschuiven. Voordat het eerste plan gedraaid heeft zijn beide waarden `null`.
+
+| Sleutel | Betekenis |
+|---|---|
+| `allowed` | `true` als het plan PV mag afknijpen, anders `false`. |
+| `reason` | `allowed`, `pv_curtail_not_supported` (de optie staat uit) of `steering_ems_lp_no_executable_command` (sturing is `ems_lp`). |
+
+---
+
 ## Wat is het entry-blok?
 
 Het `entry`-blok toont de `version` en `minor_version` van de config entry en de huidige

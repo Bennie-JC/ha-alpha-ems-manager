@@ -1550,3 +1550,51 @@ def test_every_tariff_gate_key_is_documented(lang: str) -> None:
     )
     missing = [k for k in TARIFF_GATE_KEYS if f"`{k}`" not in text]
     assert not missing
+
+
+# --- curtailment block (#2195) ---
+
+CURTAILMENT_KEYS = ("allowed", "reason")
+
+
+@pytest.mark.parametrize(
+    ("reason", "allowed"),
+    [
+        (None, None),
+        ("allowed", True),
+        ("pv_curtail_not_supported", False),
+        ("steering_ems_lp_no_executable_command", False),
+    ],
+)
+def test_curtailment_block_has_exactly_the_documented_keys(reason, allowed) -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _curtailment_block
+
+    coord = SimpleNamespace(ems_shadow=SimpleNamespace(curtail_reason=reason))
+    block = _curtailment_block(coord)
+    assert tuple(block) == CURTAILMENT_KEYS
+    assert block == {"allowed": allowed, "reason": reason}
+
+
+async def test_diagnostics_price_block_carries_the_curtailment(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert tuple(payload["price"]["curtailment"]) == CURTAILMENT_KEYS
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_every_curtailment_key_and_reason_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    reasons = (
+        "allowed",
+        "pv_curtail_not_supported",
+        "steering_ems_lp_no_executable_command",
+    )
+    missing = [k for k in (*CURTAILMENT_KEYS, *reasons) if f"`{k}`" not in text]
+    assert not missing

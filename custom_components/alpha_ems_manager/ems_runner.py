@@ -248,6 +248,7 @@ from .ems_bridge import (
     LaterOutlook,
     baseline_battery_spec,
     build_problem_inputs,
+    curtail_decision,
     entry_options,
     ev_phase_indices,
     solve_joint,
@@ -2019,6 +2020,8 @@ class ShadowRunner:
     #: recomputed); ``None`` until a run happened, which the selector refuses.
     tariff_assessment: TariffAssessment | None = None
     tariff_gate: TariffGateState | None = None
+    #: Why curtailment is on or off in the last plan (diagnostics only).
+    curtail_reason: str | None = None
     #: Start SoC before the LP clamp of the last run (recovery bookkeeping only).
     measured_soc_kwh: float | None = None
     #: Reserve-recovery status of the last run (diagnostics only).
@@ -2147,6 +2150,7 @@ class ShadowRunner:
             tuple(getattr(snapshot, "tariff_reasons", ())),
         )
         self.tariff_gate = getattr(snapshot, "tariff_gate", None)
+        self.curtail_reason = curtail_decision(snapshot)[1]
         from .ems_runtime.tariff_notice import sync_tariff_issue
 
         try:

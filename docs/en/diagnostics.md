@@ -242,6 +242,21 @@ value except `regime_today` is `null`.
 
 ---
 
+## Is PV curtailment planned?
+
+The `price` block holds a `curtailment` block next to `tariff_gate`. It says whether the
+last plan was allowed to curtail PV at negative feed-in prices, and why. Under `ems_lp`
+steering curtailment stays off, because no executable curtail command exists; the plan
+avoids negative-price export by charging the battery and shifting load instead. Before
+the first plan has run, both values are `null`.
+
+| Key | Meaning |
+|---|---|
+| `allowed` | `true` when the plan may curtail PV, otherwise `false`. |
+| `reason` | `allowed`, `pv_curtail_not_supported` (the option is off) or `steering_ems_lp_no_executable_command` (steering is `ems_lp`). |
+
+---
+
 ## What is the entry block?
 
 The `entry` block lists the config entry `version` and `minor_version` and its current

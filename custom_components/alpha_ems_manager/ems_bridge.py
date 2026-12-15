@@ -994,16 +994,29 @@ def solve_joint(problem: Problem, *, time_limit_s: float | None = None) -> PlanR
     return replace(plan, intents=intents)
 
 
-def _curtail_allowed(snap: BridgeSnapshot) -> bool:
-    """Curtailment is planned only when the option is on and the LP is not live.
+CURTAIL_ALLOWED = "allowed"
+CURTAIL_NOT_SUPPORTED = "pv_curtail_not_supported"
+CURTAIL_EMS_LP_NO_COMMAND = "steering_ems_lp_no_executable_command"
+
+
+def curtail_decision(snap: BridgeSnapshot) -> tuple[bool, str]:
+    """Whether the LP may plan curtailment, with the reason for the answer.
 
     With ``ems_lp`` steering the plan is executed, and no executable curtail
     command exists, so the LP must not plan one; the option is then ignored.
+    Reasons: ``allowed``, ``pv_curtail_not_supported`` (option off) and
+    ``steering_ems_lp_no_executable_command``.
     """
-    return (
-        snap.pv_curtail_supported is True
-        and parse_steering(snap.steering) is not Steering.EMS_LP
-    )
+    if snap.pv_curtail_supported is not True:
+        return False, CURTAIL_NOT_SUPPORTED
+    if parse_steering(snap.steering) is Steering.EMS_LP:
+        return False, CURTAIL_EMS_LP_NO_COMMAND
+    return True, CURTAIL_ALLOWED
+
+
+def _curtail_allowed(snap: BridgeSnapshot) -> bool:
+    """Curtailment is planned only when the option is on and the LP is not live."""
+    return curtail_decision(snap)[0]
 
 
 def _off(series: ForecastSeries, start: datetime) -> int:
