@@ -2,8 +2,9 @@
 
 Pure module: no Home Assistant imports. Daily heating energy is
 ``slope * max(0, HEATING_BALANCE_C - mean_temp_c)`` with ``slope >= 0``, fitted
-by ordinary least squares on clean daily base-load rows. It is independent of
-``SignatureModel`` and of the stored ``thermal["base"]`` signature.
+robustly (Theil-Sen start, outlier days dropped, least-squares refit) on clean
+daily base-load rows. It is independent of ``SignatureModel`` and of the stored
+``thermal["base"]`` signature.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ import numpy as np
 
 from .load import ERROR_WINDOW, MIN_ERRORS_FOR_BAND
 from .types import ForecastSeries
-from .weather_load import weather_load_series
+from .weather_load import SLOTS_PER_DAY, weather_load_series
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -29,6 +30,9 @@ if TYPE_CHECKING:
 HEATING_BALANCE_C = 16.0
 MIN_CLEAN_DAYS = 14
 MIN_HEATING_DAYS = 3
+# Days off the Theil-Sen line by more than this many robust sigmas are dropped.
+OUTLIER_MAD_K = 3.0
+MAD_TO_SIGMA = 1.4826
 
 HEATING_OK = "ok"
 HEATING_TOO_FEW_DAYS = "too_few_days"
@@ -36,6 +40,10 @@ HEATING_NO_SLOPE = "no_slope"
 
 # Same bounds as the clamp of ``BiasCorrectedLoadForecaster``.
 COMPONENT_BIAS_CLAMP = (0.5, 2.0)
+# The component bias is a median of per-block ratios over four weeks of
+# samples, so one outlier week (a minority of blocks) cannot move it.
+COMPONENT_BIAS_BLOCK = SLOTS_PER_DAY
+COMPONENT_BIAS_WINDOW = 4 * ERROR_WINDOW
 COMPONENTS = ("base", "heating", "boiler")
 
 FALLBACK_NONE = "none"
@@ -58,8 +66,34 @@ def _result(status: str, slope: float, days: int) -> dict[str, Any]:
     }
 
 
+def _ols(pts: Sequence[tuple[float, float]]) -> tuple[float, float] | None:
+    """Ordinary least squares ``(intercept, slope)``; ``None`` without spread."""
+    n = len(pts)
+    mean_x = sum(x for x, _ in pts) / n
+    mean_y = sum(y for _, y in pts) / n
+    sxx = sum((x - mean_x) ** 2 for x, _ in pts)
+    if sxx <= 0.0:
+        return None
+    slope = sum((x - mean_x) * (y - mean_y) for x, y in pts) / sxx
+    return mean_y - slope * mean_x, slope
+
+
+def _theil_sen(x: np.ndarray, y: np.ndarray) -> tuple[float, float]:
+    """Median pairwise slope and the median intercept; ``x`` must have spread."""
+    i, j = np.triu_indices(len(x), 1)
+    dx = x[j] - x[i]
+    keep = dx != 0.0
+    slope = float(np.median((y[j] - y[i])[keep] / dx[keep]))
+    return float(np.median(y - slope * x)), slope
+
+
 def fit_heating(days: Sequence[BaseDay]) -> dict[str, Any]:
-    """Fit ``base_kwh = a + slope * HDD`` with ``slope >= 0`` on the clean days."""
+    """Fit ``base_kwh = a + slope * HDD`` with ``slope >= 0`` on the clean days.
+
+    Robust: a Theil-Sen line first, then days further than ``OUTLIER_MAD_K``
+    robust sigmas from it are dropped and the rest is refitted by least
+    squares, so an outlier week (a minority of the days) cannot move the slope.
+    """
     pts: list[tuple[float, float]] = []
     for d in days:
         temp = d.row.mean_temp_c
@@ -74,12 +108,20 @@ def fit_heating(days: Sequence[BaseDay]) -> dict[str, Any]:
         return _result(HEATING_TOO_FEW_DAYS, 0.0, n)
     if sum(1 for hdd, _ in pts if hdd > 0.0) < MIN_HEATING_DAYS:
         return _result(HEATING_NO_SLOPE, 0.0, n)
-    mean_x = sum(x for x, _ in pts) / n
-    mean_y = sum(y for _, y in pts) / n
-    sxx = sum((x - mean_x) ** 2 for x, _ in pts)
-    if sxx <= 0.0:
+    if _ols(pts) is None:
         return _result(HEATING_NO_SLOPE, 0.0, n)
-    slope = sum((x - mean_x) * (y - mean_y) for x, y in pts) / sxx
+    x = np.array([p[0] for p in pts])
+    y = np.array([p[1] for p in pts])
+    intercept, slope = _theil_sen(x, y)
+    res = y - intercept - slope * x
+    med = float(np.median(res))
+    limit = max(
+        OUTLIER_MAD_K * MAD_TO_SIGMA * float(np.median(np.abs(res - med))), 1e-9
+    )
+    kept = [p for p, r in zip(pts, res, strict=True) if abs(r - med) <= limit]
+    refit = _ols(kept) if len(kept) >= MIN_CLEAN_DAYS else None
+    if refit is not None:
+        slope = refit[1]
     if not math.isfinite(slope) or slope <= 0.0:
         return _result(HEATING_NO_SLOPE, 0.0, n)
     return _result(HEATING_OK, slope, n)
@@ -99,15 +141,18 @@ class _Const:
 class ComponentBias:
     """Windowed multiplicative bias per load component (base, heating, boiler).
 
-    The correction is ``sum(actual) / sum(forecast)`` over the last
-    ``ERROR_WINDOW`` samples of that component, clamped to
-    ``COMPONENT_BIAS_CLAMP`` and neutral (1.0) below ``MIN_ERRORS_FOR_BAND``
-    samples. Forecasts are the raw (uncorrected) component values. Pure, in memory.
+    The last ``COMPONENT_BIAS_WINDOW`` samples of a component are cut, from the
+    newest back, into blocks of ``COMPONENT_BIAS_BLOCK`` samples (an older
+    partial block is ignored). The correction is the median over the blocks of
+    ``sum(actual) / sum(forecast)``, clamped to ``COMPONENT_BIAS_CLAMP`` and
+    neutral (1.0) below ``MIN_ERRORS_FOR_BAND`` samples. The median keeps an
+    outlier week from steering the forecast once it is a minority of the
+    window. Forecasts are the raw (uncorrected) component values. Pure, in memory.
     """
 
     def __init__(self) -> None:
         self._samples: dict[str, deque[tuple[float, float]]] = {
-            c: deque(maxlen=ERROR_WINDOW) for c in COMPONENTS
+            c: deque(maxlen=COMPONENT_BIAS_WINDOW) for c in COMPONENTS
         }
 
     def record(self, component: str, actual: float | None, forecast: float) -> None:
@@ -125,10 +170,16 @@ class ComponentBias:
         buf = self._samples.get(component)
         if not buf or len(buf) < MIN_ERRORS_FOR_BAND:
             return 1.0
-        total_f = sum(f for _, f in buf)
-        if total_f <= 0.0:
+        samples = list(buf)
+        ratios = []
+        for end in range(len(samples), COMPONENT_BIAS_BLOCK - 1, -COMPONENT_BIAS_BLOCK):
+            block = samples[end - COMPONENT_BIAS_BLOCK : end]
+            total_f = sum(f for _, f in block)
+            if total_f > 0.0:
+                ratios.append(sum(a for a, _ in block) / total_f)
+        if not ratios:
             return 1.0
-        ratio = sum(a for a, _ in buf) / total_f
+        ratio = float(np.median(ratios))
         low, high = COMPONENT_BIAS_CLAMP
         return min(max(ratio, low), high)
 

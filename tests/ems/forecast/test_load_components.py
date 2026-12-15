@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from datetime import date, timedelta
 
+import numpy as np
 import pytest
 
 from custom_components.alpha_ems_manager.ems.forecast.load_components import (
@@ -91,12 +92,32 @@ def test_synth_heating_series_within_ten_percent() -> None:
     assert abs(out["slope_kwh_per_k"] - 0.9) <= 0.09
 
 
+def test_outlier_week_does_not_move_the_heating_slope() -> None:
+    days = _linear(42, 0.9)
+    # Seven cold days at 1.8x: plain OLS would steer the slope well away.
+    days[:7] = [
+        _day(i, d.row.mean_temp_c, d.base_kwh * 1.8) for i, d in enumerate(days[:7])
+    ]
+    hdd = [max(0.0, 16.0 - d.row.mean_temp_c) for d in days]
+    plain_slope = float(np.polyfit(hdd, [d.base_kwh for d in days], 1)[0])
+    assert abs(plain_slope - 0.9) > 0.3
+    out = fit_heating(days)
+    assert out["status"] == HEATING_OK and out["days"] == 42
+    assert math.isclose(out["slope_kwh_per_k"], 0.9, rel_tol=1e-9)
+
+
+def test_synth_outlier_week_keeps_slope_within_ten_percent() -> None:
+    n = 56
+    load, temps, _ = make_series(n, seed=13, outlier_week=42)
+    per_day = load.reshape(n, 96).sum(axis=1)
+    days = [_day(i, float(temps[i]), float(per_day[i])) for i in range(n)]
+    assert abs(fit_heating(days)["slope_kwh_per_k"] - 0.9) <= 0.09
+
+
 # --- composition -------------------------------------------------------------
 
 from datetime import UTC, datetime  # noqa: E402
 from zoneinfo import ZoneInfo  # noqa: E402
-
-import numpy as np  # noqa: E402
 
 from custom_components.alpha_ems_manager.ems.forecast.load_components import (  # noqa: E402
     compose_load,
@@ -240,3 +261,30 @@ def test_compose_load_applies_corrections_and_returns_raw_components():
     corrected, comps2 = compose_load(*args, bias=b)
     assert comps2 == comps
     assert corrected.p50[0] == pytest.approx(plain.p50[0] + 0.2)
+
+
+def _days_of(b: ComponentBias, component: str, days: int, ratio: float) -> None:
+    for _ in range(days * 96):
+        b.record(component, ratio, 1.0)
+
+
+def test_bias_ignores_one_outlier_week_in_four():
+    b = ComponentBias()
+    _days_of(b, "heating", 21, 1.0)
+    _days_of(b, "heating", 7, 1.8)  # a ratio of sums would give 1.2
+    assert b.correction("heating") == pytest.approx(1.0)
+
+
+def test_bias_still_learns_a_lasting_shift():
+    b = ComponentBias()
+    _days_of(b, "base", 13, 1.0)
+    _days_of(b, "base", 15, 1.5)
+    assert b.correction("base") == pytest.approx(1.5)
+
+
+def test_bias_ignores_an_older_partial_block():
+    b = ComponentBias()
+    for _ in range(50):
+        b.record("base", 3.0, 1.0)
+    _days_of(b, "base", 1, 1.0)
+    assert b.correction("base") == pytest.approx(1.0)
