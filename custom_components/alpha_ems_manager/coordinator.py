@@ -576,6 +576,7 @@ from .ems_runtime import (
     record_indoor,
     record_issued_champion,
     record_outdoor,
+    refresh_restart_marker,
     register_finalised_quarter,
     register_refresh,
     run_outage_shadow,
@@ -3435,6 +3436,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._sample_balance()
         record_source_samples(self, moment.timestamp())
         self.hass.async_create_task(self._async_physical_tick(moment))
+        # Keep the restart marker fresh between quarter boundaries.
+        self.hass.async_create_task(refresh_restart_marker(self, moment))
 
     async def _async_physical_tick(self, now: datetime) -> None:
         """Correct the commanded power against live measurements. Never plans.
