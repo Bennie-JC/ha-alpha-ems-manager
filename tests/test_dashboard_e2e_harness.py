@@ -772,3 +772,30 @@ def test_save_ha_logs_never_raises_without_a_log(tmp_path) -> None:
     from scripts.dashboard_e2e import run as run_module
 
     run_module.save_ha_logs(tmp_path / "none", tmp_path / "a", "blocked")
+
+
+def test_reanchor_learning_moves_the_planted_days_next_to_today() -> None:
+
+    document = fixture.beta58_learning_document("E")
+    today = date(2026, 12, 15)
+    moved = seed.reanchor_learning(document, today)
+    days = moved["data"]["days"]
+    assert list(days) == [f"2026-12-{d:02d}" for d in (14, 13, 12, 11, 10, 9)]
+    old = list(document["data"]["days"].values())
+    assert list(days.values()) == old  # only the keys moved
+    assert moved["data"]["last_finalized"].startswith("2026-12-14T21:45")
+    assert max(days) < today.isoformat()  # never the in-progress day
+    assert document["data"]["days"].keys() != days.keys()  # input not mutated
+
+
+def test_the_seeded_learning_days_fall_inside_the_forecast_lookback() -> None:
+    from datetime import datetime
+
+    from custom_components.alpha_ems_manager.const import FORECAST_WINDOWS
+
+    entry = "E"
+    documents = seed._recent_plant_documents(entry)
+    today = datetime.now(seed.MARKET_TZ).date()
+    for day in documents[f"alpha_ems_manager.{entry}.learning"]["data"]["days"]:
+        age = (today - date.fromisoformat(day)).days
+        assert 0 < age <= max(FORECAST_WINDOWS)

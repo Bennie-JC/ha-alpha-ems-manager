@@ -11,7 +11,7 @@ import math
 import shutil
 import sys
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -371,6 +371,34 @@ def copy_sim_inverter_stub(config_dir: Path) -> Path:
     )
 
 
+def reanchor_learning(document: dict, today: date) -> dict:
+    """Move the planted learned days to the six days before ``today``.
+
+    The planted history is dated in the past; the load forecast only looks back
+    28 days, so a fixed date leaves it with no baseline once the clock moves on
+    and the EMS never plans. Only the keys move; the values stay as planted.
+    """
+    out = json.loads(json.dumps(document))
+    data = out["data"]
+    data["days"] = {
+        (today - timedelta(days=offset)).isoformat(): record
+        for offset, record in zip(range(1, 7), data["days"].values(), strict=False)
+    }
+    data["last_finalized"] = (
+        datetime(today.year, today.month, today.day, 21, 45, tzinfo=UTC)
+        - timedelta(days=1)
+    ).isoformat()
+    return out
+
+
+def _recent_plant_documents(entry_id: str) -> dict:
+    documents = fixture.plant_documents(entry_id)
+    key = f"{DOMAIN}.{entry_id}.learning"
+    today = datetime.now(MARKET_TZ).date()
+    documents[key] = reanchor_learning(documents[key], today)
+    return documents
+
+
 def seed_config_dir(
     config_dir: Path,
     port: int,
@@ -386,7 +414,7 @@ def seed_config_dir(
         "core.config_entries": config_entries_store(
             entry_id, frank_id, scenario, emergency_reserve
         ),
-        **fixture.plant_documents(entry_id),
+        **_recent_plant_documents(entry_id),
         f"{DOMAIN}.{entry_id}.prices": price_store_document(
             entry_id, datetime.now(UTC)
         ),

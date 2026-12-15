@@ -51,11 +51,9 @@ def _open_flow(session, path: str, body: dict) -> dict:
 
 
 def _registry_entity_ids(ws) -> list[str]:
-    reply = ws.command({"type": "config/entity_registry/list"})
+    rows = ws.command({"type": "config/entity_registry/list"})  # the result list
     return [
-        row["entity_id"]
-        for row in reply.get("result") or []
-        if row.get("platform") == seed.DOMAIN
+        row["entity_id"] for row in rows or [] if row.get("platform") == seed.DOMAIN
     ]
 
 
@@ -73,7 +71,7 @@ def post_restart_checks(
     """Collect from the real core and record the six named checks."""
     base, access = session.base_url, session.access
     reserve = _reserve(args)
-    ws = lovelace.connect(base, access)  # an auth failure is a harness error
+    lovelace.connect(base, access).close()  # an auth failure is a harness error
 
     def plan() -> checks.Check:
         drive.set_control_mode(base, access, drive.WRITE_CONTROL_MODE)
@@ -89,9 +87,14 @@ def post_restart_checks(
         )
 
     def entities() -> checks.Check:
-        return checks.check_entities(
-            drive.states(base, access), _registry_entity_ids(ws)
-        )
+        # A fresh socket per use: HA drops one that sat idle (this client never
+        # answers its heartbeat pings) during the minutes the plan check takes.
+        ws = lovelace.connect(base, access)
+        try:
+            ids = _registry_entity_ids(ws)
+        finally:
+            ws.close()
+        return checks.check_entities(drive.states(base, access), ids)
 
     def flows() -> checks.Check:
         entries = token.api_get(base, access, "/api/config/config_entries/entry")
@@ -113,25 +116,26 @@ def post_restart_checks(
         return checks.check_log(path.read_text(errors="replace"))
 
     def repairs() -> checks.Check:
-        reply = ws.command({"type": "repairs/list_issues"})
-        issues = (reply.get("result") or {}).get("issues") or []
+        ws = lovelace.connect(base, access)
+        try:
+            reply = ws.command({"type": "repairs/list_issues"})
+        finally:
+            ws.close()
+        issues = (reply or {}).get("issues") or []
         return checks.check_repairs(name, issues, seed.DOMAIN)
 
-    try:
-        for check_name, collect in (
-            ("plan_steering", plan),
-            ("entities_loaded", entities),
-            ("flows_render", flows),
-            (
-                "dashboard_exists",
-                lambda: checks.check_dashboard(boot.dashboards(session.config)),
-            ),
-            ("log_clean", log),
-            ("repairs_expected", repairs),
-        ):
-            result.checks.append(_guarded(check_name, collect))
-    finally:
-        ws.close()
+    for check_name, collect in (
+        ("plan_steering", plan),
+        ("entities_loaded", entities),
+        ("flows_render", flows),
+        (
+            "dashboard_exists",
+            lambda: checks.check_dashboard(boot.dashboards(session.config)),
+        ),
+        ("log_clean", log),
+        ("repairs_expected", repairs),
+    ):
+        result.checks.append(_guarded(check_name, collect))
 
 
 def check_after_restart(
