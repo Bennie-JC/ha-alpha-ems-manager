@@ -3,10 +3,10 @@
 * Emergency reserve OFF: the active floor is the manual minimum SoC.
 * Emergency reserve ON (raised or not): the active floor is the active
   automatic level target (normal 30, winter 40, elevated 60, storm 80,
-  announced 100 percent), capped at 100. The manual minimum no longer takes
-  part.
-* The device protection floor (``CONTROL_CUTOFF_MIN_PERCENT``) is always the
-  lower bound and is never a user setting.
+  announced 100 percent), capped at 100.
+* The protection floor is always the lower bound: at least the fixed
+  ``CONTROL_CUTOFF_MIN_PERCENT``, raised by ``protection_floor_percent`` (with
+  the reserve ON: the manual minimum and the read-back inverter cutoff).
 * A confirmed grid outage releases the reserved capacity down to the
   protection floor only; when the grid is back the level floor applies again.
 
@@ -139,6 +139,7 @@ def build_reserve_snapshot(
     critical_load_kw: float | None = None,
     backup_max_kw: float | None = None,
     step_start: datetime | None = None,
+    protection_floor_percent: float | None = None,
 ) -> ReserveSnapshot:
     """Build the snapshot for one step.
 
@@ -146,8 +147,17 @@ def build_reserve_snapshot(
     emergency reserve is OFF. ``level_target_percent`` is the active automatic
     level target in percent and counts for both ON states. Both are raised to
     the protection floor; the target is capped at 100.
+
+    ``protection_floor_percent`` lifts the protection floor above the fixed
+    ``CONTROL_CUTOFF_MIN_PERCENT`` (the configured minimum and the read-back
+    inverter cutoff); it never lowers it.
     """
     protection = float(CONTROL_CUTOFF_MIN_PERCENT)
+    if _known(protection_floor_percent):
+        protection = max(
+            protection,
+            min(float(CONTROL_CUTOFF_MAX_PERCENT), float(protection_floor_percent)),  # type: ignore[arg-type]
+        )
     physical_layer = PhysicalLayer(protection, "protection_floor")
 
     reason: str | None = None

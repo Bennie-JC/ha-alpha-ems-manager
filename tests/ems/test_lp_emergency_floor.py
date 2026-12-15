@@ -127,11 +127,14 @@ def test_pv_only_flagged_pre_window_step_caps_reach_to_pv() -> None:
     assert free.emergency_floor_kwh[1] > sol.emergency_floor_kwh[1]
 
 
+PROTECTED_PERCENT = 20.0
+
+
 def _protected_problem(floors) -> Problem:
-    # Reserve on, user minimum 20 %: the manual minimum is ignored and the
-    # protection floor (4 %) comes from the real runtime helper.
+    # Reserve on, user minimum 20 %: the floor is max(minimum, cutoff, 4 %),
+    # taken from the real runtime helper.
     percent = physical_floor_percent(20.0, {CONF_EMERGENCY_RESERVE_ENABLED: True})
-    assert percent == pytest.approx(4.0)
+    assert percent == pytest.approx(PROTECTED_PERCENT)
     return _problem(
         emergency_floor_frac=floors,
         # Heavy late load: the LP drains the battery down to its floor.
@@ -149,9 +152,11 @@ def _protected_problem(floors) -> Problem:
 def test_protection_floor_holds_without_reserve_floors(floors) -> None:
     sol = build_and_solve(_protected_problem(floors))
     assert sol.status == "Optimal"
-    assert np.all(sol.soc_kwh >= 0.04 * CAP - 1e-6)
-    assert sol.soc_kwh.min() == pytest.approx(0.04 * CAP, abs=1e-6)  # floor binds
-    assert sol.physical_floor_kwh == pytest.approx(0.04 * CAP)
+    assert np.all(sol.soc_kwh >= PROTECTED_PERCENT / 100.0 * CAP - 1e-6)
+    assert sol.soc_kwh.min() == pytest.approx(
+        PROTECTED_PERCENT / 100.0 * CAP, abs=1e-6
+    )  # floor binds
+    assert sol.physical_floor_kwh == pytest.approx(PROTECTED_PERCENT / 100.0 * CAP)
 
 
 @pytest.mark.parametrize("floors", [(), (0.0,) * 3, (0.0,)], ids=["empty", "3", "1"])

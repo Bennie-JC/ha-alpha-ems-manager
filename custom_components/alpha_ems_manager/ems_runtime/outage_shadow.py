@@ -55,6 +55,7 @@ from ..ems.outage.validation_gate import (
     shadow_day_count,
 )
 from ..ems_store import MAX_SHADOW_DAYS
+from .manual_floor import manual_floor_percent
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -162,7 +163,7 @@ def evaluate(coord: Any, now: datetime, shadow: OutageShadow) -> ShadowDecision:
     soc = coord._read_soc_percent()
     config = coord.config
     capacity = float(getattr(config, "battery_capacity_kwh", 0.0) or 0.0)
-    floor = float(getattr(config, "battery_min_soc_percent", 0.0) or 0.0) / 100.0
+    floor = manual_floor_percent(coord) / 100.0
     budget = compute_budget(
         (soc or 0.0) / 100.0,
         capacity,
