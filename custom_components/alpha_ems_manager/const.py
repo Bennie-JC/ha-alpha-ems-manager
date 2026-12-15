@@ -1432,6 +1432,9 @@ FLOOR_ENFORCE_WRITTEN: Final = "written"
 FLOOR_ENFORCE_HELD: Final = "held"
 FLOOR_ENFORCE_NOT_OWN_MODE: Final = "not_own_mode"
 FLOOR_ENFORCE_NO_FLOOR: Final = "no_floor"
+#: A floor applies but the inverter discharge cutoff cannot be read back, so no
+#: hold is written (it could land below the inverter cutoff).
+FLOOR_ENFORCE_NO_READBACK: Final = "no_cutoff_readback"
 FLOOR_ENFORCE_BUSY: Final = "run_in_progress"
 FLOOR_ENFORCE_NOT_OWNED: Final = "not_owned"
 FLOOR_ENFORCE_NOT_LIVE: Final = "not_live"
