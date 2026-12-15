@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.67.2]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.2.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.2.md).
+
+### Fixed
+
+- Fix (#2113, PR #2169): the floor hold is never written below the emergency reserve while the plan floor is missing (plan unknown, plan data still loading, or a known plan without its own discharge floor, as in the first cycles after an HA restart before the first reserve decision). The hold cutoff is now max(plan floor if known, rounded emergency reserve, read-back inverter discharge cutoff); while the plan floor is missing, a recorded hold or an active dispatch cutoff also keeps its floor. It is never below the read-back inverter cutoff. Once the plan carries its floor, a hold above it may settle to that floor. A confirmed outage still releases the reserve, and with the reserve set up but no read-back the floor enforcement status reports `no_cutoff_readback` instead of `no_floor`.
+- Fix (#2167, PR #2168): a reserve deficit below 1 kWh is recovered again. The earliest grid-charge quarters that cover the reserve shortfall are exempt from the per-quarter minimum and from the charge-campaign minimum (`MIN_CHARGE_CAMPAIGN_KWH`), so they are no longer rounded to hold. An ordinary small charge campaign below 1 kWh is still dropped.
+- Fix (#2146, PR #2165): the runtime store (`EmsRuntimeStore`) is now wired. The coordinator creates it, loads it at setup and restores the stored forecast error trend before the sensors read it, and flushes it at shutdown. The learned load-error trend survives a restart, so the forecast reliability sensor can publish again without waiting for new samples.
+- Fix (#2151, PR #2164): the savings, net-return and payback sensors report `no_finalised_days` instead of `no_day_data` when learned history exists and no day is sealed yet, under every steering mode. `first_day_in_progress` stays for a genuine first day without learned history.
+- Fix (#2145, PR #2163): the discovery reader iterates the device registry without the deprecated `devices.values()` access, which removes the deprecation warning at start-up. Older Home Assistant versions with a plain dict keep working.
+
+### Changed
+
+- Change (#2125, PR #2166): `sensor.alpha_ems_expected_ev_need` is only created when EV planning is enabled, like the other EV plan sensors; an EV charger alone no longer creates it. The two EV day sensors are unchanged. The entity docs (`docs/en/entities.md`, `docs/nl/entities.md`) describe the new condition.
+
 ## [1.0.0-beta.67.1]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.1.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.1.md).
