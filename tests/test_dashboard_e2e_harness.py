@@ -65,9 +65,11 @@ def test_seed_content_is_synthetic_only(tmp_path) -> None:
     assert all(i.startswith("sensor.test_") for i in seed.SOURCE_ENTITY_IDS)
     yaml = seed.configuration_yaml(8123)
     assert "server_port: 8123" in yaml
-    template = json.loads(yaml.split("template: ", 1)[1])
-    unique = {s["unique_id"] for s in template[0]["sensor"]}
-    assert unique == {i.split(".", 1)[1] for i in seed.SOURCE_ENTITY_IDS}
+    sensors = json.loads(yaml.split("sensor: ", 1)[1].split("\n", 1)[0])
+    assert sensors[0]["platform"] == seed.SIM_SOURCES_DOMAIN
+    assert {r["entity_id"] for r in sensors[0]["sensors"]} == set(
+        seed.SOURCE_ENTITY_IDS
+    )
 
 
 def test_seed_copies_the_working_tree_integration(tmp_path) -> None:
@@ -816,3 +818,96 @@ def test_the_price_shape_puts_now_before_the_cheap_quarters(hour: int) -> None:
     ahead = [v for start, v in rows if start >= instant][:96]
     assert ahead[0] < max(ahead) - 0.1
     assert min(ahead[:16]) < max(ahead[16:]) - 0.1  # a peak follows within the day
+
+
+def test_helper_surface_covers_every_required_entity() -> None:
+    from custom_components.alpha_ems_manager import alphaess_device as dev
+    from scripts.dashboard_e2e import helper_surface
+
+    sim_sensors = {
+        dev.SENSOR_DISPATCH_START,
+        dev.SENSOR_DISPATCH_MODE,
+        dev.SENSOR_DISPATCH_ACTIVE_POWER,
+        dev.SENSOR_DISPATCH_SOC,
+        dev.SENSOR_DISPATCH_TIME,
+    }
+    # The helpers and the stub automation come from the surface, the dispatch
+    # register sensors from the sim: together they are everything the gate walks.
+    missing = set(dev.REQUIRED_ENTITIES) - helper_surface.entity_ids() - sim_sensors
+    assert not missing
+    assert dev.AUTOMATION_DISPATCH_RESET_FULL in helper_surface.entity_ids()
+
+
+def test_helper_surface_is_in_the_configuration_and_synthetic() -> None:
+    from scripts.dashboard_e2e import helper_surface
+
+    text = seed.configuration_yaml(8123)
+    for domain in ("input_boolean", "input_number", "input_select", "timer"):
+        assert f"\n{domain}: " in text
+    assert "\nautomation: " in text
+    # The surface holds no owner data: only generic helper names.
+    blocks = helper_surface.yaml_blocks()
+    assert "easee" not in blocks.lower()
+    assert (
+        tuple(
+            json.loads(
+                json.dumps(
+                    helper_surface.helpers()["input_select"][
+                        "alphaess_helper_dispatch_mode"
+                    ]["options"]
+                )
+            )
+        )
+        == helper_surface.DISPATCH_MODE_OPTIONS
+    )
+
+
+def test_dispatch_mode_options_equal_the_sims() -> None:
+    import importlib.util
+
+    from scripts.dashboard_e2e import helper_surface
+
+    path = seed.SIM_INVERTER_STUB_SOURCE / "core.py"
+    spec = importlib.util.spec_from_file_location("e2e_sim_core_pin", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    assert helper_surface.DISPATCH_MODE_OPTIONS == module.DISPATCH_MODE_OPTIONS
+
+
+def test_source_sensors_are_a_stub_with_a_value_from_the_start() -> None:
+    assert (seed.SIM_SOURCES_STUB_SOURCE / "sensor.py").is_file()
+    row = seed._source_row(fixture.SOURCE_STATES[0])
+    assert row["state"] == fixture.SOURCE_STATES[0][1]
+
+
+def test_write_scenario_waits_for_a_charge_not_for_any_write() -> None:
+    hold = [
+        {
+            "entity_id": expect.SIM_POWER_ENTITY,
+            "state": "0.0",
+            "attributes": {"writes": [0.0]},
+        }
+    ]
+    assert expect.plan_reached(seed.WRITE_SCENARIO, hold) is False
+    charge = [
+        {
+            "entity_id": expect.SIM_POWER_ENTITY,
+            "state": "-4.5",
+            "attributes": {"writes": [0.0, -4.5]},
+        },
+        {
+            "entity_id": expect.SIM_ENABLE_ENTITY,
+            "state": "on",
+            "attributes": {"writes": [True]},
+        },
+    ]
+    assert expect.plan_reached(seed.WRITE_SCENARIO, charge) is True
+
+
+def test_a_floor_hold_zero_may_precede_the_charge_but_never_replace_it() -> None:
+    assert expect.write_problems(_write_states([0.0, -4.5])) == []
+    assert any("not a charge" in p for p in expect.write_problems(_write_states([0.0])))
+    assert any(
+        "not a charge" in p for p in expect.write_problems(_write_states([0.0, 3.0]))
+    )

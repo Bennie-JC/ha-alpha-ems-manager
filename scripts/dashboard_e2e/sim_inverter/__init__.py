@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 
 from .core import DOMAIN, ENTITY_IDS, SimStore
+from .entity import publish_readback
 
 #: The fake services the test-only write redirect may target, and the platform
 #: service each one is answered with. Every call is checked against the simulated
@@ -28,7 +29,9 @@ PLATFORMS = ["number", "select", "switch"]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = SimStore()
+    store = SimStore()
+    hass.data.setdefault(DOMAIN, {})[entry.entry_id] = store
+    publish_readback(hass, store)
     _register_services(hass)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True

@@ -22,7 +22,7 @@ class SimNumber(SimBase, NumberEntity):
         return self._store.read(self._spec.entity_id)
 
     async def async_set_native_value(self, value: float) -> None:
-        self._write(value)
+        await self._write(value)
 
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:

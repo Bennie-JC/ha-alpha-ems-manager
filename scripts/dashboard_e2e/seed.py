@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from scripts.dashboard_e2e import helper_surface  # noqa: E402
 from tests.fixtures import beta58_seed as fixture  # noqa: E402
 
 DOMAIN = "alpha_ems_manager"
@@ -43,13 +44,12 @@ CONFIRMED_TARIFF_OPTIONS = {
 SOURCE_ENTITY_IDS = tuple(row[0] for row in fixture.SOURCE_STATES)
 
 
-def _template_sensor(row: tuple) -> dict[str, Any]:
+def _source_row(row: tuple) -> dict[str, Any]:
     entity_id, state, unit, device_class, state_class = row
     return {
-        "name": entity_id.split(".", 1)[1].replace("_", " ").title(),
-        "unique_id": entity_id.split(".", 1)[1],
-        "state": str(state),
-        "unit_of_measurement": unit,
+        "entity_id": entity_id,
+        "state": state,
+        "unit": unit,
         "device_class": device_class,
         "state_class": state_class,
     }
@@ -60,7 +60,7 @@ def configuration_yaml(port: int) -> str:
 
     JSON is valid YAML, so the template block is dumped with ``json.dumps``.
     """
-    sensors = [_template_sensor(row) for row in fixture.SOURCE_STATES]
+    sources = [_source_row(row) for row in fixture.SOURCE_STATES]
     return (
         "homeassistant:\n"
         f"  time_zone: {fixture.SEED_TIMEZONE}\n"
@@ -72,7 +72,8 @@ def configuration_yaml(port: int) -> str:
         "  server_host: 127.0.0.1\n"
         "api:\nauth:\nonboarding:\nfrontend:\nlovelace:\nconfig:\nenergy:\nrecorder:\n"
         "websocket_api:\n"
-        f"template: {json.dumps([{'sensor': sensors}])}\n"
+        f"sensor: {json.dumps([{'platform': SIM_SOURCES_DOMAIN, 'sensors': sources}])}"
+        "\n" + helper_surface.yaml_blocks()
     )
 
 
@@ -109,6 +110,9 @@ SOLCAST_DOMAIN = "solcast_solar"
 #: option points at it until a scenario wires it in.
 SIM_INVERTER_STUB_SOURCE = Path(__file__).resolve().parent / "sim_inverter"
 SIM_INVERTER_DOMAIN = "sim_inverter"
+#: Constant source sensors that carry a valid state from the moment they are added.
+SIM_SOURCES_STUB_SOURCE = Path(__file__).resolve().parent / "sim_sources"
+SIM_SOURCES_DOMAIN = "sim_sources"
 #: Scenario in which control is active and the EMS writes to the simulated inverter.
 WRITE_SCENARIO = "charge_write"
 #: Environment markers of the test-only write-target seam
@@ -184,10 +188,10 @@ def market_quarters(day) -> list[datetime]:
     return [first + timedelta(minutes=15 * i) for i in range(count)]
 
 
-#: The hour of the price shape that "now" is mapped to: just before the midday
-#: dip, so the LP always has cheap quarters ahead of an expensive peak and
-#: charges the battery in the first cycles, whatever the time of day.
-PRICE_SHAPE_HOUR_AT_NOW = 12.5
+#: The hour of the price shape that "now" is mapped to: just after the midday
+#: dip, so now is the cheapest quarter ahead of an expensive peak and the LP
+#: charges at once, whatever the time of day.
+PRICE_SHAPE_HOUR_AT_NOW = 13.25
 
 
 def price_store_document(entry_id: str, now: datetime) -> dict[str, Any]:
@@ -382,6 +386,14 @@ def copy_sim_inverter_stub(config_dir: Path) -> Path:
     )
 
 
+def copy_sim_sources_stub(config_dir: Path) -> Path:
+    """Copy the simulated source sensors next to the integration (test config only)."""
+    return _copy_tree(
+        SIM_SOURCES_STUB_SOURCE,
+        config_dir / "custom_components" / SIM_SOURCES_DOMAIN,
+    )
+
+
 def reanchor_learning(document: dict, today: date) -> dict:
     """Move the planted learned days to the six days before ``today``.
 
@@ -435,5 +447,6 @@ def seed_config_dir(
     copy_integration(config_dir)
     copy_solcast_stub(config_dir)
     copy_sim_inverter_stub(config_dir)
+    copy_sim_sources_stub(config_dir)
     (config_dir / "configuration.yaml").write_text(configuration_yaml(port))
     return entry_id
