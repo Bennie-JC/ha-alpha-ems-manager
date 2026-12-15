@@ -297,3 +297,14 @@ def test_dashboard_check_skips_only_the_named_keys() -> None:
     detail = result.checks[-1].detail
     expected = len(keys) - len(dashboard_check.not_created("off"))
     assert f"missing={expected}" in str(detail)
+
+
+def test_only_the_beta63_upgrade_expects_the_fqp_notice():
+    """The notice is raised by the 2.3 -> 2.4 migration, so only that upgrade has it."""
+    notice = "fqp_no_longer_needed"
+    for name, expected in checks.EXPECTED_REPAIRS.items():
+        assert (notice in expected) is (name == "upgrade-beta63"), name
+    assert checks.check_repairs("upgrade-beta63", [_issue(notice)], seed.DOMAIN).ok
+    assert not checks.check_repairs("upgrade-beta63", [], seed.DOMAIN).ok
+    assert not checks.check_repairs("upgrade-beta64", [_issue(notice)], seed.DOMAIN).ok
+    assert not checks.check_repairs("warm", [_issue(notice)], seed.DOMAIN).ok

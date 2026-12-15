@@ -42,7 +42,12 @@ CUTOFF_TOLERANCE = 0.5
 #: A clean restart leaves none; a scenario that should raise a notice lists it.
 EXPECTED_REPAIRS: dict[str, frozenset[str]] = {
     "install": frozenset(),
-    "upgrade-beta63": frozenset(),
+    # The beta.63 options carry a Frank (FQP) entry id and the seeded Frank entry
+    # stays installed, so the 2.3 -> 2.4 migration raises the informational notice
+    # (``__init__.py:_migrate_2_3_to_2_4``, ``async_create_issue`` at line 237) and
+    # setup keeps it while a Frank config entry exists (``_clear_fqp_notice``,
+    # line 246). Intended; beta.64 is past that migration and raises nothing.
+    "upgrade-beta63": frozenset({"fqp_no_longer_needed"}),
     "upgrade-beta64": frozenset(),
     "core-update": frozenset(),
     "warm": frozenset(),
