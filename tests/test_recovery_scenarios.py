@@ -496,3 +496,75 @@ async def test_ha_restart_after_the_charge_finished_charges_nothing(
     assert fake.total_writes <= writes_before + len(hold)
     assert fake.registers[DISPATCH_POWER] == 0.0
     _no_persistent_write(fake)
+
+
+# --- a deficit below the minimum campaign is still recovered ------------------
+
+SMALL_DEFICIT_KWH = 0.86
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("mode", ["normal", "elevated_risk", "outage_imminent"])
+async def test_a_deficit_below_the_minimum_campaign_keeps_its_recovery_charge(
+    state: str, mode: str
+) -> None:
+    from custom_components.alpha_ems_manager.ems.execution.capability import (
+        ActuatorCapability,
+    )
+    from custom_components.alpha_ems_manager.ems.optimizer import (
+        ObjectiveBreakdown,
+        PlanResult,
+        StepPlan,
+    )
+    from custom_components.alpha_ems_manager.ems.optimizer.hold_rounding import (
+        round_to_hold,
+    )
+
+    prices = _prices()[:QN]
+    problem0, _ = await _plan_charge(state, 1.0, mode, prices)
+    b = problem0.battery
+    # The floor the state resolved to (the higher one when raised).
+    floor = b.capacity_kwh * b.min_soc_frac
+    soc = floor - SMALL_DEFICIT_KWH
+    problem, charge = await _plan_charge(state, soc, mode, prices)
+    steps = tuple(
+        StepPlan(
+            step=i,
+            import_kwh=float(c),
+            export_kwh=0.0,
+            charge_ac_kwh=float(c),
+            discharge_ac_kwh=0.0,
+            pv_used_kwh=0.0,
+            curtailed_kwh=0.0,
+            spill_kwh=0.0,
+            soc_kwh=soc,
+            stored_energy_value_eur_kwh=0.0,
+        )
+        for i, c in enumerate(charge)
+    )
+    plan = PlanResult(
+        status="Optimal",
+        objective_eur=0.0,
+        breakdown=ObjectiveBreakdown(0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        steps=steps,
+        end_soc_kwh=soc,
+        curtailed_kwh=0.0,
+        forced_spill_kwh=0.0,
+    )
+    charged = [i for i, c in enumerate(charge) if c > 1e-6]
+    assert charged
+    cap = ActuatorCapability.from_specs(b, problem.inverter, None)
+    held, reasons = round_to_hold(
+        plan, cap, problem, min_campaign_kwh=1.0, recovery_kwh=SMALL_DEFICIT_KWH
+    )
+    assert not set(charged) & set(reasons)
+    assert sum(s.charge_ac_kwh for s in held.steps) > 0
+    if mode == "normal":
+        # The cheapest quarter of the window, not an earlier one.
+        assert charged[0] == DIP
+    else:
+        assert charged[0] == 0  # at once
+    # Without the shortfall the same plan is rounded to hold (the old bug).
+    # (In the normal window the price dip makes the campaign pay by itself.)
+    _, old = round_to_hold(plan, cap, problem, min_campaign_kwh=1.0)
+    assert bool(old) == (mode != "normal")

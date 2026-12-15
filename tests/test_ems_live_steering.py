@@ -1858,3 +1858,17 @@ def test_restart_gate_recovery_fields_never_raise():
 
     block = ems_runner.ShadowRunner._recovery_block(Broken())
     assert block["recovery_started_at"] is None and block["recovery_cause"] is None
+
+
+def test_rounding_memo_is_invalidated_when_the_shortfall_changes():
+    selector = _flat_selector()
+    outcome = _charge_outcome(0.9)
+    _, plain = selector._hold_rounded(outcome, outcome.plan, None, 0.0)
+    assert 0 in plain
+    _, recovery = selector._hold_rounded(outcome, outcome.plan, None, 0.86)
+    assert 0 not in recovery  # same plan object, new shortfall
+    # An unchanged shortfall (to 0.01 kWh) reuses the memo.
+    again = selector._hold_rounded(outcome, outcome.plan, None, 0.861)
+    assert again[1] == recovery
+    _, back = selector._hold_rounded(outcome, outcome.plan, None, 0.0)
+    assert 0 in back

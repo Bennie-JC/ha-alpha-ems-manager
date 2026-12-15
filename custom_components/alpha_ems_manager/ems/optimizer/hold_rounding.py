@@ -14,9 +14,11 @@ rounding does not move other quarters.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Collection
 from dataclasses import replace
 
+from ...const import MIN_SAFETY_BUY_KWH
 from ..execution.capability import ActuatorCapability
 from ..execution.translate import BELOW_MINIMUM
 from .margins import charge_gain_per_ac_kwh
@@ -125,6 +127,28 @@ def _short_campaign_steps(
     return drop
 
 
+def _recovery_steps(plan: PlanResult, recovery_kwh: float) -> set[int]:
+    """``StepPlan.step`` of the earliest grid-charge quarters that cover a shortfall.
+
+    Same budget rule as ``decision.mark_recovery_rows``: in time order, a charge
+    counts as recovery while its energy is at most the remaining budget plus
+    ``MIN_SAFETY_BUY_KWH``; the first larger charge ends the recovery.
+    """
+    remaining = recovery_kwh if math.isfinite(recovery_kwh) else 0.0
+    out: set[int] = set()
+    for s in plan.steps:
+        if remaining <= 1e-9:
+            break
+        if _grid_charge(s) <= _TOL:
+            continue
+        if s.charge_ac_kwh <= remaining + MIN_SAFETY_BUY_KWH:
+            remaining -= s.charge_ac_kwh
+            out.add(s.step)
+        else:
+            break
+    return out
+
+
 def round_to_hold(
     plan: PlanResult,
     capability: ActuatorCapability,
@@ -133,6 +157,7 @@ def round_to_hold(
     min_campaign_kwh: float = 0.0,
     hysteresis_kwh: float = 0.0,
     previous_charging: Collection[int] = (),
+    recovery_kwh: float = 0.0,
 ) -> tuple[PlanResult, dict[int, str]]:
     """Round sub-minimum battery quarters to hold; return the plan and reasons.
 
@@ -141,9 +166,13 @@ def round_to_hold(
     object). ``problem`` supplies the prices, SoC start, battery model and
     terminal value for the re-derived bookkeeping. ``previous_charging`` holds
     the ``StepPlan.step`` values that charged in the previous plan; the campaign
-    minimum is off while ``min_campaign_kwh`` is 0.
+    minimum is off while ``min_campaign_kwh`` is 0. ``recovery_kwh`` is the
+    reserve shortfall (AC kWh): the earliest grid-charge quarters that cover it
+    are exempt from both minimums, so a deficit below the minimum is still
+    recovered. Charges beyond that budget are rounded as before.
     """
     minimum = capability.min_controllable_quarter_kwh
+    exempt = _recovery_steps(plan, recovery_kwh) if recovery_kwh > 0 else set()
     reasons: dict[int, str] = {}
     short = (
         _short_campaign_steps(
@@ -151,11 +180,11 @@ def round_to_hold(
         )
         if min_campaign_kwh > 0
         else set()
-    )
+    ) - exempt
     rounded: list[StepPlan] = []
     for s in plan.steps:
         battery = max(s.charge_ac_kwh, s.discharge_ac_kwh)
-        if _TOL < battery < minimum or s.step in short:
+        if (_TOL < battery < minimum and s.step not in exempt) or s.step in short:
             reasons[s.step] = BELOW_MINIMUM
             s = _round_step(s)
         rounded.append(s)
