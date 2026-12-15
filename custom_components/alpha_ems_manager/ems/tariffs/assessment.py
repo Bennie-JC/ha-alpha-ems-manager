@@ -57,6 +57,21 @@ def _statutory_status(
     return reasons
 
 
+# One day of quarters: the shortest confirmed leading part of the window that is
+# still planned and steered when only later steps lack a confirmed tariff.
+MIN_CONFIRMED_STEPS = 96
+
+
+def confirmed_prefix_steps(blocked: Sequence[bool]) -> int:
+    """Number of leading steps that are not blocked."""
+    count = 0
+    for flag in blocked:
+        if flag:
+            break
+        count += 1
+    return count
+
+
 def assess_tariffs(
     options: TariffOptions | None,
     resolution: Resolution | None,
