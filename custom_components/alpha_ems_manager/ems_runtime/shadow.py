@@ -14,6 +14,7 @@ from ..const import (
     DEFAULT_STEERING,
     DOMAIN,
     PLAN_CYCLE_MINUTES,
+    RELOAD_TOKEN_DATA_KEY,
     STEERING_EMS_LP,
 )
 from ..economic_snapshot import execution_revision
@@ -57,6 +58,20 @@ def _marker_keys(coord: Any) -> tuple[str, str, int | None]:
     )
 
 
+def _consume_reload_token(coord: Any, now: datetime, max_age: timedelta) -> bool:
+    """Pop the in-process unload token; True when it is younger than max_age."""
+    try:
+        tokens = coord.hass.data.get(RELOAD_TOKEN_DATA_KEY)
+        if not isinstance(tokens, dict):
+            return False
+        stamp = tokens.pop(coord.entry.entry_id, None)
+        if not isinstance(stamp, datetime) or stamp.tzinfo is None:
+            return False
+        return timedelta(0) <= now - stamp <= max_age
+    except Exception:
+        return False
+
+
 async def _arm_restart(coord: Any, now: datetime) -> None:
     """Load the marker once per start and arm the first-action gate; never raises."""
     live = coord.ems_live
@@ -75,8 +90,15 @@ async def _arm_restart(coord: Any, now: datetime) -> None:
         coord._restart_marker_store = store
         raw = await store.async_load()
         release, opts, profile = _marker_keys(coord)
+        cycle = timedelta(minutes=PLAN_CYCLE_MINUTES)
         valid = marker_valid(
-            raw, now, release, opts, profile, timedelta(minutes=PLAN_CYCLE_MINUTES)
+            raw,
+            now,
+            release,
+            opts,
+            profile,
+            cycle,
+            ignore_options_hash=_consume_reload_token(coord, now, cycle),
         )
         if valid and plan_snapshot_valid(
             raw, now, release, opts, profile, timedelta(minutes=LP_STALE_MINUTES)

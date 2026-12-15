@@ -144,3 +144,30 @@ async def test_the_floor_written_after_a_restart(
     assert min(cutoffs) >= expected, (cutoffs, expected)
     assert fake.read_back()[DISPATCH_CUTOFF_SOC] >= expected
     assert coord._floor_hold is not None and coord._floor_hold[0] >= expected
+
+
+@pytest.mark.parametrize(
+    "reserve_read", [False, True], ids=["reserve-off", "reserve-on"]
+)
+async def test_the_hold_is_unchanged_across_an_options_reload(
+    hass: HomeAssistant, reserve_read
+) -> None:
+    """A warm reload (#2249) only reclassifies the restart; the hold is as before.
+
+    The policy floor (configured minimum) differs from the plan's write floor;
+    the written cutoff stays at or above the read-back and the known hold.
+    """
+    from custom_components.alpha_ems_manager.ems_runner import LiveSelector
+
+    _fake_inverter, coord = await _restart(hass, "known-floor", True, reserve_read)
+    live = LiveSelector()
+    live.arm_restart(True)  # warm: marker honoured despite the options hash
+    assert live.restart_source == "marker"
+    written = _recording(coord)
+    snapshot = _own_snapshot(hass)
+    await coord._async_renew_floor_hold(NOW + timedelta(minutes=1), snapshot)
+    cutoffs = _cutoffs(written)
+    assert cutoffs and all(c >= READBACK for c in cutoffs), cutoffs
+    assert all(c >= coord._discharge_cutoff_readback() for c in cutoffs)
+    assert min(cutoffs) >= _expected_minimum("known-floor", True, reserve_read)
+    assert CONFIGURED_MIN != PLAN_FLOOR
