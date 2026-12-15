@@ -175,3 +175,69 @@ def test_planning_off_has_no_legionella_values(monkeypatch) -> None:
     report = r.boiler_legionella_report(_coord({}), {}, now=T0)
     assert report == {"last_cycle": None, "next_due": None, "by_step": None}
     assert r.boiler_planning_state(_coord({}), {}) == "off"
+
+
+def _boiler_name(problem) -> str:
+    return next(x.spec.name for x in problem.loads if "boiler" in x.spec.name)
+
+
+def _solve_boiler(inp):
+    """Solve the joint problem for ``inp``; return (steps, temperature series)."""
+    from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
+
+    problem = b.build_problem_inputs(_snap(inp)).inputs.problem
+    raw = build_and_solve(problem)
+    assert raw.status.lower() == "optimal"
+    n = problem.steps
+    return n, raw.load_values[_boiler_name(problem)][n : 2 * n + 1]
+
+
+def test_solved_plan_reaches_60c_by_the_due_step(monkeypatch) -> None:
+    _fresh_tracker(monkeypatch)
+    inp = r.boiler_from_options(_coord({"sensor.tank": "48.0"}), SIGNAL, now=T0)
+    assert inp.legionella_by_step is not None
+    _, temps = _solve_boiler(inp)
+    assert temps[inp.legionella_by_step] >= 60.0 - 1e-6
+
+
+def test_no_cycle_is_skipped_over_a_seven_day_schedule(monkeypatch) -> None:
+    """Plan once a day for 8 days; every solved plan must meet its due step."""
+    from datetime import timedelta
+
+    tracker = _fresh_tracker(monkeypatch)
+    temp = 48.0
+    cycles: list[datetime] = []
+    for day in range(8):
+        now = T0 + timedelta(days=day)
+        inp = r.boiler_from_options(_coord({"sensor.tank": str(temp)}), SIGNAL, now=now)
+        assert inp is not None
+        _, temps = _solve_boiler(inp)
+        by_step = inp.legionella_by_step
+        if by_step is not None:
+            assert temps[by_step] >= 60.0 - 1e-6
+        # Walk the planned day: a >= 60 C step is a cycle seen in the tank.
+        for k in range(1, 97):
+            before = tracker.last_cycle
+            tracker.observe(now + timedelta(minutes=15 * k), temps[k])
+            if tracker.last_cycle != before:
+                cycles.append(tracker.last_cycle)
+        temp = round(float(temps[96]), 2)
+    assert cycles, "a cycle must happen"
+    stamps = [c for c in cycles]
+    # Consecutive cycles are never more than 7 days apart (first one is early).
+    assert stamps[0] <= T0 + timedelta(days=1)
+    for a, c in zip(stamps, stamps[1:], strict=False):
+        assert c - a <= timedelta(days=7, minutes=15)
+    assert T0 + timedelta(days=8) - stamps[-1] <= timedelta(days=7, minutes=15)
+
+
+def test_planning_makes_no_service_call_at_runtime(monkeypatch) -> None:
+    _fresh_tracker(monkeypatch)
+    coordinator = _coord({"sensor.tank": "48.0"})
+    coordinator.hass.services = MagicMock()
+    coordinator.hass.states.async_set = MagicMock()
+    r.boiler_from_options(coordinator, SIGNAL, now=T0)
+    r.boiler_planning_state(coordinator, SIGNAL)
+    r.boiler_legionella_report(coordinator, SIGNAL, now=T0)
+    assert coordinator.hass.services.mock_calls == []
+    coordinator.hass.states.async_set.assert_not_called()
