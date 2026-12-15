@@ -17,9 +17,9 @@ are indistinguishable, and ownership is never inferred from matching parameters.
 The one exception (#2113) is the in-memory hold: while the coordinator still holds
 ``_floor_hold`` and the read-back matches it exactly, the state is ``own_hold`` and
 a planned start is not inhibited. A restart loses that memory, so the hold stays
-``foreign`` until it is restored from the persisted record (#2116). The tests below pin that, and
-pin that recorded causation (a record naming the
-run, with the readback reflecting it) is what yields ``degraded`` instead.
+``foreign`` until it is restored from the persisted record (#2116). The tests
+below pin that, and pin that recorded causation (a record naming the run, with
+the readback reflecting it) is what yields ``degraded`` instead.
 """
 
 from __future__ import annotations
