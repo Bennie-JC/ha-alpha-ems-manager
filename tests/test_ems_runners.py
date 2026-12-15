@@ -24,8 +24,8 @@ GUARD = (
     'fromJSON(\'["self-hosted","linux","alpha-ems-ci"]\') }}'
 )
 # The aarch64 musl smoke test needs a GitHub-hosted arm64 runner (the pool has
-# none); it is opt-in behind the ci:heavy label and runs no untrusted fork code
-# with secrets (permissions: contents read).
+# none); it runs only on release events (PR to main, push, dispatch) and no
+# untrusted fork code with secrets (permissions: contents read).
 ARM_RUNNER = "ubuntu-24.04-arm"
 POOL = '${{ fromJSON(\'["self-hosted","linux","alpha-ems-ci"]\') }}'
 FORBIDDEN_TRIGGERS = {"pull_request_target", "workflow_run", "issue_comment"}
@@ -450,3 +450,53 @@ def test_boiler_role_not_double_counted():
     assert "boiler" not in r._modelled_roles(coord, {**on, "boiler_volume_l": 0})
     # #1420: planning on but no readable temperature -> role not modelled.
     assert "boiler" not in r._modelled_roles(coord, {"boiler_planning_enabled": True})
+
+
+def _branch_pattern_matches(pattern: str, branch: str) -> bool:
+    """GitHub branch filter: `*` stays inside a path segment, `**` crosses `/`."""
+    regex = re.escape(pattern).replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
+    return re.fullmatch(regex, branch) is not None
+
+
+def _pull_request_branches(wf: dict) -> list[str]:
+    on = wf.get("on", wf.get(True))
+    pr = on.get("pull_request") if isinstance(on, dict) else None
+    return list((pr or {}).get("branches") or [])
+
+
+def _arm_jobs(wf: dict) -> list[str]:
+    return [
+        name
+        for name, job in (wf.get("jobs") or {}).items()
+        if "arm" in str(job.get("runs-on", "")).lower()
+    ]
+
+
+PROGRAMME_BRANCHES = ("agent/ems-next-generation", "agent/ems-beta68")
+
+
+def test_arm_jobs_are_not_reachable_from_programme_branch_prs():
+    # There is no aarch64 pool (W14 exception): ARM jobs run on GitHub-hosted
+    # runners, so only release events may reach them.
+    seen = 0
+    for path in WORKFLOW_FILES:
+        wf = _load(path)
+        if not _arm_jobs(wf):
+            continue
+        seen += 1
+        for pattern in _pull_request_branches(wf):
+            for branch in PROGRAMME_BRANCHES:
+                assert not _branch_pattern_matches(pattern, branch), path.name
+    assert seen == 2  # ci.yml and ems-ng-highspy-smoke.yml
+
+
+def test_arm_runner_is_used_only_by_the_allow_listed_workflows():
+    users = {p.name for p in WORKFLOW_FILES if _arm_jobs(_load(p))}
+    assert users == {"ci.yml", "ems-ng-highspy-smoke.yml"}
+
+
+def test_branch_pattern_matcher():
+    assert _branch_pattern_matches("agent/ems-*", "agent/ems-beta68")
+    assert not _branch_pattern_matches("main", "agent/ems-beta68")
+    assert not _branch_pattern_matches("agent/ems-*", "agent/ems-a/b")
+    assert _branch_pattern_matches("release/**", "release/1/2")

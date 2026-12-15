@@ -1,8 +1,8 @@
 name: Restart cycle
 
 # Runs every restart-cycle scenario against a real Home Assistant and uploads the
-# result JSON. Slow, so it is opt-in: a PR runs it only with the ci:heavy label;
-# workflow_dispatch always runs it. The nightly runs it by calling this workflow
+# result JSON. Slow, so a PR to main runs it only when its paths
+# filter matches; workflow_dispatch always runs it. The nightly runs it by calling this workflow
 # from nightly.yml after its gate (no schedule trigger of its own, so the nightly
 # stays skipped when nothing changed). In a called workflow github.event_name is
 # the event of the caller, so the nightly arrives here as "schedule". Not a
@@ -11,8 +11,17 @@ on:
   workflow_dispatch:
   workflow_call:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
-    branches: ["agent/ems-beta*", "release/**"]
+    types: [opened, synchronize, reopened]
+    branches: [main]
+    paths:
+      - custom_components/**
+      - scripts/**
+      - requirements*.txt
+      - .github/workflows/restart-cycle.yml
+
+concurrency:
+  group: restart-cycle-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -20,11 +29,7 @@ permissions:
 jobs:
   restart-cycle:
     name: Restart cycle (real HA, all scenarios)
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      github.event_name == 'schedule' ||
-      (github.event.action == 'labeled' && github.event.label.name == 'ci:heavy') ||
-      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:heavy'))
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     # The full Python image has gcc and headers (lru-dict has no 3.13 wheel); the
     # pool runners have neither. Same image as the EMS-NG CI jobs.
