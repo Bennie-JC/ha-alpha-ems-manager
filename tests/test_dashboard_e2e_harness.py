@@ -916,3 +916,40 @@ def test_a_floor_hold_zero_may_precede_the_charge_but_never_replace_it() -> None
 def test_entity_prefix_follows_the_seeded_entry_name() -> None:
     name = seed.entry_options(seed.WRITE_SCENARIO)["name"]
     assert f"{name.lower().replace(' ', '_')}_" == seed.ENTITY_PREFIX
+
+
+def _components(tmp_path, onboarding: str):
+    comp = tmp_path / "components"
+    for name, requirements, deps in (
+        ("google_translate", ["gtts==1"], ["tts"]),
+        ("tts", ["mutagen==2"], []),
+        ("met", ["pymet==3"], []),
+        ("unrelated", ["nope==9"], []),
+    ):
+        (comp / name).mkdir(parents=True)
+        (comp / name / "manifest.json").write_text(
+            json.dumps({"requirements": requirements, "dependencies": deps})
+        )
+    (comp / "onboarding").mkdir()
+    (comp / "onboarding" / "views.py").write_text(onboarding)
+    return comp
+
+
+def test_onboarding_requirements_include_dependencies_of_the_defaults(
+    tmp_path,
+) -> None:
+    """The 500 of the core-update run: ``tts`` needs ``mutagen`` before the flow."""
+    comp = _components(
+        tmp_path,
+        'onboard_integrations = [\n    "google_translate",\n    "met",\n]\n',
+    )
+    assert boot.onboarding_component_requirements(comp) == [
+        "gtts==1",
+        "mutagen==2",
+        "pymet==3",
+    ]
+
+
+def test_onboarding_requirements_are_empty_without_the_list(tmp_path) -> None:
+    comp = _components(tmp_path, "nothing here")
+    assert boot.onboarding_component_requirements(comp) == []

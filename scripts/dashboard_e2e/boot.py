@@ -114,6 +114,23 @@ def free_port() -> int:
         return sock.getsockname()[1]
 
 
+def _requirements_of(components_dir: Path, names: list[str]) -> list[str]:
+    """Requirements of ``names`` and of everything they depend on."""
+    todo = list(names)
+    seen: set[str] = set()
+    requirements: set[str] = set()
+    while todo:
+        name = todo.pop()
+        manifest = components_dir / name / "manifest.json"
+        if name in seen or not manifest.exists():
+            continue
+        seen.add(name)
+        data = json.loads(manifest.read_text())
+        requirements.update(data.get("requirements", []))
+        todo += data.get("dependencies", []) + data.get("after_dependencies", [])
+    return sorted(requirements)
+
+
 def base_component_requirements(components_dir: Path) -> list[str]:
     """Requirements of the components ``helpers/service.py`` imports eagerly.
 
@@ -128,19 +145,24 @@ def base_component_requirements(components_dir: Path) -> list[str]:
     if found is None:
         return []
     names = re.sub(r"#[^\n]*", "", found.group(1)).split(",")
-    todo = [name.strip() for name in names if name.strip()]
-    seen: set[str] = set()
-    requirements: set[str] = set()
-    while todo:
-        name = todo.pop()
-        manifest = components_dir / name / "manifest.json"
-        if name in seen or not manifest.exists():
-            continue
-        seen.add(name)
-        data = json.loads(manifest.read_text())
-        requirements.update(data.get("requirements", []))
-        todo += data.get("dependencies", []) + data.get("after_dependencies", [])
-    return sorted(requirements)
+    return _requirements_of(components_dir, [n.strip() for n in names if n.strip()])
+
+
+def onboarding_component_requirements(components_dir: Path) -> list[str]:
+    """Requirements of the integrations the core-config onboarding step sets up.
+
+    Finishing onboarding starts config flows for a few default integrations
+    (``google_translate``, ``met``, ...). Their flow imports a dependency (``tts``
+    -> ``mutagen``) before Home Assistant has installed its requirement, and the
+    step answers 500 on the older core of the core-update scenario. Installing the
+    requirements up front removes that race. Read from the installed version.
+    """
+    source = (components_dir / "onboarding" / "views.py").read_text()
+    found = re.search(r"onboard_integrations = \[(.*?)\]", source, re.S)
+    if found is None:
+        return []
+    names = re.findall(r'"([a-z0-9_]+)"', found.group(1))
+    return _requirements_of(components_dir, names)
 
 
 def ensure_venv(venv_dir: Path, python: str, ha_version: str) -> Path:
@@ -159,7 +181,13 @@ def ensure_venv(venv_dir: Path, python: str, ha_version: str) -> Path:
             capture_output=True,
             text=True,
         ).stdout.strip()
-        extra = base_component_requirements(Path(package).parent / "components")
+        components = Path(package).parent / "components"
+        extra = sorted(
+            {
+                *base_component_requirements(components),
+                *onboarding_component_requirements(components),
+            }
+        )
         if extra:
             subprocess.run([str(exe), "-m", "pip", "install", "-q", *extra], check=True)
         marker.write_text(ha_version)
