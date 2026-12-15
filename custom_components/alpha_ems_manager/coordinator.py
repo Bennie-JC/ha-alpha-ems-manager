@@ -3504,7 +3504,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # keeps the floor hold away; its own start replaces the hold (#2113).
         # Without a record no step below acts on the battery (every correction
         # and stop needs an owned dispatch, and ownership needs the record).
-        if ended is None and not self._run_owns_battery(now):
+        if ended is None and not self._run_owns_battery(now, snapshot):
             await self._async_enforce_floor_hold(now, snapshot)
             if getattr(self, "_floor_hold", None) is not None:
                 # The hold is the authority for what is running; the orphan stop
@@ -8527,10 +8527,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         lp_steering = getattr(live, "source", None) == SOURCE_LP
         if not own_mode and not lp_steering:
             return FLOOR_ENFORCE_NOT_OWN_MODE
-        # Only a run that armed (its record exists) is busy. An admitted run or
-        # an open quarter without a record commands nothing, so it never keeps
-        # the hold away below the floor (#2113).
-        if self._run_owns_battery(now):
+        # Only a run that armed and runs (its record exists and its dispatch is
+        # active) is busy. An admitted run or an open quarter without a record,
+        # or a record a failed or unverified start left behind with nothing
+        # running, commands nothing, so it never keeps the hold away (#2113).
+        if self._run_owns_battery(now, snapshot):
             return FLOOR_ENFORCE_BUSY
         if getattr(self, "_floor_hold", None) is not None:
             return FLOOR_ENFORCE_HELD
@@ -8551,17 +8552,29 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return FLOOR_ENFORCE_NOT_OWNED
         if not own_mode:
             # LP steering: write only for a hold step that has reached the floor.
+            # What runs is read back, not taken from the quarter decision: a
+            # charge the decision plans but whose start was refused commands
+            # nothing, so it must not keep the hold away (#2113). A running
+            # dispatch reaching here is ours (the foreign check returned above).
+            running_kw = 0.0
+            if active:
+                running_kw = float(snapshot.dispatch_setpoint_kw or 0.0)
             decision = decide_lp_floor_hold(
                 lp_steering=lp_steering,
                 commanded_battery_kw=getattr(live, "commanded_battery_kw", None),
-                executed_battery_kw=getattr(live, "executed_step_kw", None),
+                executed_battery_kw=running_kw,
                 soc_percent=self._read_soc_percent(),
                 wanted_floor_percent=wanted,
-                run_in_progress=self._run_owns_battery(now),
+                run_in_progress=self._run_owns_battery(now, snapshot),
                 dispatch_foreign=foreign,
             )
             if not decision.write:
                 return decision.reason
+        if self.store.execution_record is not None:
+            # A record with nothing running (a start that raised or did not read
+            # back): the hold's claim replaces it, so the renewal and the
+            # ownership rule see the hold, not a run that never armed.
+            self._clear_execution_record()
         duration = deadman_minutes(
             None if snapshot is None else snapshot.dispatch_duration_minutes
         )
@@ -8577,17 +8590,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return FLOOR_ENFORCE_WRITTEN
 
     @callback
-    def _run_owns_battery(self, now: datetime) -> bool:
+    def _run_owns_battery(self, now: datetime, snapshot: Any) -> bool:
         """Return whether a run, not the floor hold, decides the battery at ``now``.
 
-        Only a run record (the run armed and commands the battery) does. An
-        admitted run without a record commands nothing, whether its window is
-        still closed or already open (its charge refused, vetoed or not yet
-        armed), so it must not keep the floor hold away (#2113); when it arms,
-        its start replaces the hold. ``now`` is kept for the callers' symmetry.
+        Only a run record whose dispatch is running does (the run armed and
+        commands the battery). An admitted run without a record commands
+        nothing, whether its window is still closed or already open (its charge
+        refused, vetoed or not yet armed), and so does a record a start left
+        behind when its write raised or did not read back and no dispatch runs:
+        neither may keep the floor hold away (#2113). When a run arms, its start
+        replaces the hold. Without a read-back the record is trusted, so a run
+        that may be running is never overwritten. ``now`` is kept for the
+        callers' symmetry.
         """
         del now
-        return self.store.execution_record is not None
+        if self.store.execution_record is None:
+            return False
+        return snapshot is None or bool(snapshot.dispatch_active)
 
     @callback
     def _plan_floor_percent(self) -> int | None:
@@ -10741,6 +10760,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pending_verify_stage_two = None
         self._pending_power_kw = None
         self._pending_command = None
+        self._pending_starts_or_increases = False
         self._pending_snapshot = snapshot
         self._pending_is_reset = bool(commands)
         self._pending_is_emergency = False
@@ -10760,7 +10780,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "ownership": {"state": ownership},
             "write_boundary": {
                 "action": reset_action if source == "off_reset" else None,
-        self._pending_starts_or_increases = False
                 "source": source,
                 "stage_one": [step.as_dict() for step in stage_one],
                 "stage_two": [step.as_dict() for step in stage_two],
@@ -16141,6 +16160,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _mark_execution_applied(report, self._pending_power_kw)
             self._last_control_write = now
             self._last_control_power_kw = self._pending_power_kw
+            if getattr(self, "_pending_starts_or_increases", False):
+                # Only an authorised start or increase arms the start cooldown;
+                # a stop, a cleanup or a re-arm of a running run does not.
+                self._last_start_write = now
             # **"Started" means a write carrying an activation succeeded**, and this
             # is the only place that can know it. Deriving it from the controller
             # state would say "started" for an *armed* decision -- computed, sent
@@ -16160,10 +16183,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # keeps ``idle`` from being the only thing a reader ever sees after
                 # a run, and it is a transition rather than an inference.
                 #
-            if getattr(self, "_pending_starts_or_increases", False):
-                # Only an authorised start or increase arms the start cooldown;
-                # a stop, a cleanup or a re-arm of a running run does not.
-                self._last_start_write = now
                 # **Both words, since beta.39.** ``plan_reset`` is one staged
                 # sequence carrying the stop, the resting values and the marker
                 # release, so reaching this line means the cleanup landed too --
@@ -17020,6 +17039,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # amendment all three went through the first one, so the last two were
         # refused every time -- and the step list was swapped afterwards, so the
         # answer did not even describe the question.
+        starts_or_increases = False
         if degraded:
             # **A fourth question, and it has to be its own.** "May we stop a
             # dispatch we still own" is ``authorize_reset``, and it requires
@@ -17039,7 +17059,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     readback_compatible=evidence_now.readback_compatible,
                     contradicted=False,
                 ),
-        starts_or_increases = False
                 steps=tuple(step.entity_id for step in commands),
                 attempts_made=self._emergency_attempts,
             )
@@ -17178,6 +17197,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pending_verify_stage_two = verify_stage_two
         self._pending_power_kw = None if command is None else command.power_kw
         self._pending_command = command
+        # Only an authorised start or increase arms the start cooldown, and only
+        # once its write has landed (the staged send reads this).
+        self._pending_starts_or_increases = bool(
+            starts_or_increases and decision is not None and decision.authorized
+        )
         self._pending_snapshot = snapshot
         self._pending_is_reset = (stage_b.get("write_boundary") or {}).get(
             "source"
@@ -17197,11 +17221,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # same stop -- has always torn down. This is the refresh path joining it, so
         # every genuine abort reaches one helper rather than three.
         self._pending_is_emergency = bool(degraded)
-        # Only an authorised start or increase arms the start cooldown, and only
-        # once its write has landed (the staged send reads this).
-        self._pending_starts_or_increases = bool(
-            starts_or_increases and decision is not None and decision.authorized
-        )
         # Carried to the teardown so the campaign terminal names why it ended,
         # rather than being closed with an anonymous ``None``.
         self._pending_stop_reason = (stage_b.get("write_boundary") or {}).get(
@@ -17338,6 +17357,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ),
             device_duration_minutes=self._duration_to_command(command, snapshot),
             export_margin_percent=self.config.control_export_margin_percent,
+            # From the last start or increase, not the last write of any kind:
+            # the own floor hold, its renewal and a row-end stop or cleanup must
+            # not keep a planned start refused (#2113).
             seconds_since_last_write=(
                 None
                 if getattr(self, "_last_start_write", None) is None
@@ -17357,9 +17379,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._control_events.insert(
             0,
             {
-            # From the last start or increase, not the last write of any kind:
-            # the own floor hold, its renewal and a row-end stop or cleanup must
-            # not keep a planned start refused (#2113).
                 "at": now.isoformat(),
                 "state": state,
                 "inhibit_reason": verdict.inhibit_reason,
