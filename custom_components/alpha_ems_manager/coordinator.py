@@ -2168,6 +2168,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # quarter start (UTC) as issued; they feed the daily challenger gate.
         self._ems_issued_challenger: dict[datetime, float] = {}
         self._ems_issued_champion: dict[datetime, float] = {}
+        # Latest composed load parts per quarter start (UTC): base, heating,
+        # boiler kWh, and the last composition fallback reason. In memory only.
+        self._ems_issued_components: dict[datetime, tuple[float, float, float]] = {}
+        self._ems_load_fallback: str = "none"
         # The same for the legacy PV P50, teaching the PV correction.
         self._ems_issued_pv: dict[datetime, float] = {}
         #: Forecast quality per closed local day (``QualityReport`` objects),

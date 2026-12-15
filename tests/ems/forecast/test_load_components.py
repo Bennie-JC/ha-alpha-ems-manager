@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 from datetime import date, timedelta
 
+import pytest
+
 from custom_components.alpha_ems_manager.ems.forecast.load_components import (
     HEATING_NO_SLOPE,
     HEATING_OK,
@@ -87,3 +89,63 @@ def test_synth_heating_series_within_ten_percent() -> None:
     out = fit_heating(days)
     assert out["status"] == HEATING_OK
     assert abs(out["slope_kwh_per_k"] - 0.9) <= 0.09
+
+
+# --- composition -------------------------------------------------------------
+
+from datetime import UTC, datetime  # noqa: E402
+from zoneinfo import ZoneInfo  # noqa: E402
+
+import numpy as np  # noqa: E402
+
+from custom_components.alpha_ems_manager.ems.forecast.load_components import (  # noqa: E402
+    compose_load,
+)
+
+_TZ = ZoneInfo("Europe/Amsterdam")
+_START = datetime(2027, 1, 5, 0, 0, tzinfo=_TZ).astimezone(UTC)
+
+
+def _compose(temp: float, slope: float, boiler=None, steps: int = 96):
+    profile = np.full(96, 0.1)
+    temps = np.full(steps, temp)
+    sigma = np.full(steps, 1.0)
+    return compose_load(profile, slope, boiler, temps, sigma, _START, _START, _TZ)
+
+
+def test_heating_on_a_5c_day_adds_slope_times_11_kwh() -> None:
+    cold, _ = _compose(5.0, 0.5)
+    plain, _ = _compose(5.0, 0.0)
+    assert sum(cold.p50) - sum(plain.p50) == pytest.approx(0.5 * 11.0)
+
+
+def test_heating_on_a_20c_day_adds_zero() -> None:
+    warm, _ = _compose(20.0, 0.5)
+    plain, _ = _compose(20.0, 0.0)
+    assert warm.p50 == pytest.approx(plain.p50)
+
+
+def test_day_total_equals_the_sum_of_components() -> None:
+    boiler = [0.02] * 96
+    series, comps = _compose(5.0, 0.5, boiler)
+    assert len(comps) == 96
+    assert sum(series.p50) == pytest.approx(sum(sum(c) for c in comps))
+    assert sum(c[2] for c in comps) == pytest.approx(0.02 * 96)
+    assert sum(c[0] for c in comps) == pytest.approx(9.6)
+    assert all(
+        lo <= mid <= hi
+        for lo, mid, hi in zip(series.p10, series.p50, series.p90, strict=True)
+    )
+
+
+def test_band_widens_the_heating_part_only() -> None:
+    series, _ = _compose(5.0, 0.5, [0.02] * 96)
+    spread = sum(series.p90) - sum(series.p10)
+    plain, _ = _compose(5.0, 0.0, [0.02] * 96)
+    assert sum(plain.p90) == pytest.approx(sum(plain.p10))
+    assert spread > 0.0
+
+
+def test_boiler_profile_length_is_checked() -> None:
+    with pytest.raises(ValueError, match="one value per quarter"):
+        _compose(5.0, 0.5, [0.0] * 3)

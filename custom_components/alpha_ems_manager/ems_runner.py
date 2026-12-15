@@ -133,6 +133,14 @@ from .ems.execution.translate import (
 )
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_roles import resolve_device_roles
+from .ems.forecast.load_components import (
+    FALLBACK_NO_HEATING,
+    FALLBACK_NO_HISTORY,
+    FALLBACK_NO_TEMPERATURE,
+    FALLBACK_NONE,
+    HEATING_OK,
+    compose_load,
+)
 from .ems.forecast.multiday import extend_days, extend_load_days
 from .ems.forecast.price import PriceForecaster
 from .ems.forecast.run_profile import learn_run_profile
@@ -140,7 +148,7 @@ from .ems.forecast.signature_roles import VARIANT_AIRCO_BASE, select_load_models
 from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
 from .ems.forecast.weather_fallback import select_weather
-from .ems.forecast.weather_load import SLOTS_PER_DAY, weather_load_series
+from .ems.forecast.weather_load import SLOTS_PER_DAY
 from .ems.forecast.weather_sigma import sigma_k
 from .ems.insight.decision_text import explain_decision
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
@@ -1059,25 +1067,6 @@ def _add_back(
     )
 
 
-class _BaseSignature:
-    """The stored base-load signature (``thermal["base"]``) as a daily-kWh model."""
-
-    def __init__(self, state: Mapping[str, Any]) -> None:
-        self.status = str(state["status"])
-        self._k0 = float(state["k0"])
-        self._k_h = float(state["k_h"])
-        self._k_c = float(state["k_c"])
-        self._t_heat = float(state["t_heat"])
-        self._t_cool = float(state["t_cool"])
-
-    def predict(self, temp_c: float) -> float:
-        return (
-            self._k0
-            + self._k_h * max(self._t_heat - temp_c, 0.0)
-            + self._k_c * max(temp_c - self._t_cool, 0.0)
-        )
-
-
 def _base_profile(coordinator: Any, view: RefreshView, flex: frozenset[str]) -> Any:
     """Mean base kWh per wall-clock quarter slot of the learned days (NaN = none)."""
     sums = [0.0] * SLOTS_PER_DAY
@@ -1130,6 +1119,7 @@ def _weather_load(
         weather = getattr(coordinator, "weather", None)
         base = coordinator.ems_learned.thermal.get("base")
         if weather is None or not isinstance(base, Mapping):
+            _set_fallback(coordinator, FALLBACK_NO_HISTORY)
             return None
         steps = len(legacy.p50) if legacy is not None else MAX_STEPS
         start = _quarter_floor(now)
@@ -1140,11 +1130,24 @@ def _weather_load(
             **select_inputs(coordinator, weather, start),
         )
         if selection is None or len(selection.temperature_c) != steps:
+            _set_fallback(coordinator, FALLBACK_NO_TEMPERATURE)
             return None
         flex = flex_roles(resolve_device_roles(options))
-        series, _status = weather_load_series(
-            _BaseSignature(base),
-            _base_profile(coordinator, view, flex),
+        profile = _base_profile(coordinator, view, flex)
+        if bool(np.all(np.isnan(profile))):
+            _set_fallback(coordinator, FALLBACK_NO_HISTORY)
+            return None
+        heating = coordinator.ems_learned.thermal.get("heating")
+        slope = 0.0
+        reason = FALLBACK_NO_HEATING
+        if isinstance(heating, Mapping) and heating.get("status") == HEATING_OK:
+            slope = float(heating["slope_kwh_per_k"])
+            reason = FALLBACK_NONE
+        # The boiler profile (P-1069) has no source yet: no boiler part.
+        series, components = compose_load(
+            profile,
+            slope,
+            None,
             np.array(selection.temperature_c, dtype=float),
             np.array([sigma_k(h) for h in selection.lead_h], dtype=float),
             now,
@@ -1161,9 +1164,34 @@ def _weather_load(
         return None
     if len(series.p50) != steps:
         return None
+    _set_fallback(coordinator, reason)
+    _remember_components(coordinator, series, components)
     if not flex:
         _remember_challenger(coordinator, series, start)
     return series
+
+
+def _set_fallback(coordinator: Any, reason: str) -> None:
+    """Keep the last composition fallback reason (in memory, never persisted)."""
+    try:
+        coordinator._ems_load_fallback = reason
+    except Exception as err:
+        _LOGGER.debug("EMS load fallback reason not kept (%s)", err)
+
+
+def _remember_components(
+    coordinator: Any,
+    series: ForecastSeries,
+    components: Sequence[tuple[float, float, float]],
+) -> None:
+    """Replace the per-quarter (base, heating, boiler) kWh by UTC quarter start."""
+    try:
+        coordinator._ems_issued_components = {
+            (series.start + i * _STEP).astimezone(UTC): comp
+            for i, comp in enumerate(components)
+        }
+    except Exception as err:
+        _LOGGER.debug("EMS load components not kept (%s)", err)
 
 
 def _remember_challenger(
