@@ -20,6 +20,8 @@ from typing import Any
 from scripts.dashboard_e2e import expect, token
 
 CONTROL_MODE_ENTITY = "select.test_ems_control_mode"
+#: The integration's own sensors in the seed (the entry is named "Test EMS").
+OWN_SENSOR_PREFIX = "sensor.test_ems_"
 CONTROL_MODE = "trial"
 #: Active control exists only in the write scenario, where every write is
 #: redirected to the simulated inverter (``seed.e2e_environment``).
@@ -79,11 +81,20 @@ def nudge(base_url: str, access: str, value: str, refresh_entity: str) -> None:
 
 
 def refresh_entity(found: list[dict]) -> str:
-    """An entity of the integration to refresh (the coordinator behind it runs)."""
+    """An entity of the integration to refresh (the coordinator behind it runs).
+
+    The explanation sensor only carries attributes once a plan exists, so before
+    the first plan any other sensor of the integration (same coordinator) is
+    refreshed. A refresh on a coordinator sensor requests a coordinator refresh.
+    """
     entity = expect.explanation_entity(found)
-    if entity is None:
-        raise RuntimeError("no decision explanation sensor found")
-    return entity["entity_id"]
+    if entity is not None:
+        return entity["entity_id"]
+    for item in found:
+        entity_id = str(item.get("entity_id", ""))
+        if entity_id.startswith(OWN_SENSOR_PREFIX):
+            return entity_id
+    raise RuntimeError("no entity of the integration found to refresh")
 
 
 def drive(
