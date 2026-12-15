@@ -20,10 +20,7 @@ from homeassistant.util import dt as dt_util
 
 from . import storage_reader as _storage_reader
 from .const import (
-    CONF_STEERING,
-    DEFAULT_STEERING,
     ROI_UNAVAILABLE_NO_HISTORY,
-    STEERING_EMS_LP,
 )
 from .data_provider.reasons import (
     REASON_FIRST_DAY_IN_PROGRESS,
@@ -631,14 +628,20 @@ def measured_sealed_days(coordinator: Any) -> tuple[Any, ...] | None:
 
 
 def _no_sealed_day_reason(coordinator: Any) -> str:
-    """Why no day is sealed: no SoC source, the first day still running, or no data."""
+    """Why no day is sealed: no SoC source, first day running, or no finalised day.
+
+    With learned history the book is simply waiting for its first sealed day
+    (sealed at the first refresh after local midnight): ``no_finalised_days``,
+    the same code the LP ledger sensors use. ``first_day_in_progress`` stays for
+    a genuine first day without learned history.
+    """
     accumulator = coordinator.ems_shadow.net_return
     if getattr(accumulator, "no_soc_source", False) is True:
         return REASON_NO_SOC_SOURCE
+    if learned_history_exists(coordinator):
+        return ROI_UNAVAILABLE_NO_HISTORY
     try:
-        if accumulator.snapshot_fields().get(
-            "net_today"
-        ) is not None and not learned_history_exists(coordinator):
+        if accumulator.snapshot_fields().get("net_today") is not None:
             return REASON_FIRST_DAY_IN_PROGRESS
     except Exception:
         pass
@@ -646,24 +649,8 @@ def _no_sealed_day_reason(coordinator: Any) -> str:
 
 
 def _payback_empty_reason(coordinator: Any) -> str:
-    """Reason for a payback without a sealed day.
-
-    Under LP steering with learned history the figure shares the LP ledger code
-    ``no_finalised_days`` with ``economic_value`` and ``battery_return``.
-    """
-    reason = _no_sealed_day_reason(coordinator)
-    if reason != REASON_NO_DAY_DATA:
-        return reason
-    try:
-        lp = (
-            coordinator.entry.options.get(CONF_STEERING, DEFAULT_STEERING)
-            == STEERING_EMS_LP
-        )
-    except Exception:
-        lp = False
-    if lp and learned_history_exists(coordinator):
-        return ROI_UNAVAILABLE_NO_HISTORY
-    return reason
+    """Reason for a payback without a sealed day (shared with the savings sensors)."""
+    return _no_sealed_day_reason(coordinator)
 
 
 def _summed_net(days: tuple[Any, ...]) -> NetReturn:

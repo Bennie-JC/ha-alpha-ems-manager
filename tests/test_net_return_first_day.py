@@ -77,7 +77,7 @@ def test_learned_history_replaces_first_day_on_the_lp_path():
 def test_learned_history_replaces_first_day_on_the_measured_path():
     coord = _fake([_with_final()])
     coord.ems_shadow.net_return.snapshot_fields = lambda: {"net_today": object()}
-    assert sensor_provider._no_sealed_day_reason(coord) == REASON_NO_DAY_DATA
+    assert sensor_provider._no_sealed_day_reason(coord) == NO_HISTORY
     for key in sensor_provider.NET_RETURN_KEYS:
         assert sensor_provider._ledger_reason(coord, key) == REASON_NO_DAY_DATA
 
