@@ -352,10 +352,12 @@ async def test_the_tick_writes_nothing_without_an_owned_run(
     # (``CONF_CONTROL_EXECUTION_ENABLED``), with no run and no quarter. That is
     # exactly where the volatile floor hold (#1837) is allowed to write: dispatch
     # mode 2, power 0, the floor as cutoff, the dead-man duration, PV on and the
-    # dispatch switch on. Nothing else may be written: no ownership marker, no
-    # persistent (flash) cutoff, no correction of a setpoint.
+    # dispatch switch on, after claiming the owner marker as every own arm does
+    # (#2113). Nothing else may be written: no marker release, no persistent
+    # (flash) cutoff, no correction of a setpoint.
     floor, _written_at = coordinator._floor_hold
     assert [(c.service, c.data["entity_id"]) for c in live_surface.calls] == [
+        ("turn_on", "input_boolean.alpha_ems_dispatch_owner"),
         ("select_option", "input_select.alphaess_helper_dispatch_mode"),
         ("set_value", "input_number.alphaess_helper_dispatch_power"),
         ("set_value", "input_number.alphaess_helper_dispatch_cutoff_soc"),
