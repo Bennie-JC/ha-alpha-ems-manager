@@ -16142,7 +16142,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             today_interval_count=today_interval_count,
             command=requested,
         )
-        context = replace(context, dispatch_owned=owned)
+        # **Our own floor hold is ours for the safety gate** (#2113). It has no run
+        # record and no marker, so it is not ``owned`` -- which stays strict for
+        # every stop and sustain decision -- but it is a dispatch Alpha EMS wrote
+        # and can name exactly (``own_floor_hold`` evidence), so it must not be
+        # reported as a foreign ``dispatch_active``. A dispatch with no own hold
+        # record, or with a mode/power/cutoff mismatch, is not ``own_hold``.
+        context = replace(
+            context,
+            dispatch_owned=owned or ownership_state == OWNERSHIP_OWN_HOLD,
+        )
         safe_power_kw = safe_discharge_power_kw(context)
         # **The bound is an export bound, so it governs a discharge only.** It is
         # the capacity the house can absorb, and its whole purpose is to stop
