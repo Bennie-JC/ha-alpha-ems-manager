@@ -1,0 +1,61 @@
+"""Decide whether an LP-steered hold step needs a volatile floor hold.
+
+Pure: no Home Assistant import, no I/O, no clock. The caller maps live state
+to plain values. While the LP steers and the plan idles the battery (a hold
+step), the inverter runs natively; the hold is written only when the SoC has
+reached the wanted floor, so the native mode cannot drain below the reserve.
+The wanted floor is never computed here (the caller passes the larger of the
+plan floor and the read-back inverter cutoff).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+# A step whose commanded battery power satisfies abs(kW) <= this is a hold.
+HOLD_EPSILON_KW = 0.01
+
+REASON_WRITE = "write_hold"
+REASON_NOT_STEERING = "lp_not_steering"
+REASON_RUN_IN_PROGRESS = "run_in_progress"
+REASON_DISPATCH_FOREIGN = "dispatch_foreign"
+REASON_NO_COMMAND = "no_commanded_power"
+REASON_STEP_NOT_HOLD = "step_not_hold"
+REASON_NO_FLOOR = "no_floor_or_readback"
+REASON_NO_SOC = "no_soc"
+REASON_ABOVE_FLOOR = "above_floor"
+
+
+@dataclass(frozen=True)
+class LpHoldDecision:
+    write: bool
+    reason: str
+
+
+def decide_lp_floor_hold(
+    *,
+    lp_steering: bool,
+    commanded_battery_kw: float | None,
+    soc_percent: float | None,
+    wanted_floor_percent: int | None,
+    run_in_progress: bool,
+    dispatch_foreign: bool,
+) -> LpHoldDecision:
+    """Return whether the volatile floor hold must be written this tick."""
+    if not lp_steering:
+        return LpHoldDecision(False, REASON_NOT_STEERING)
+    if run_in_progress:
+        return LpHoldDecision(False, REASON_RUN_IN_PROGRESS)
+    if dispatch_foreign:
+        return LpHoldDecision(False, REASON_DISPATCH_FOREIGN)
+    if commanded_battery_kw is None:
+        return LpHoldDecision(False, REASON_NO_COMMAND)
+    if abs(commanded_battery_kw) > HOLD_EPSILON_KW:
+        return LpHoldDecision(False, REASON_STEP_NOT_HOLD)
+    if wanted_floor_percent is None:
+        return LpHoldDecision(False, REASON_NO_FLOOR)
+    if soc_percent is None:
+        return LpHoldDecision(False, REASON_NO_SOC)
+    if soc_percent > wanted_floor_percent:
+        return LpHoldDecision(False, REASON_ABOVE_FLOOR)
+    return LpHoldDecision(True, REASON_WRITE)

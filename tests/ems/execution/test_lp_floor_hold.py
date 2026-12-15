@@ -1,0 +1,75 @@
+"""Truth table for decide_lp_floor_hold (synthetic numbers only)."""
+
+from __future__ import annotations
+
+import pytest
+
+from custom_components.alpha_ems_manager.ems.execution import lp_floor_hold as m
+from custom_components.alpha_ems_manager.ems.execution.lp_floor_hold import (
+    LpHoldDecision,
+    decide_lp_floor_hold,
+)
+
+BASE = {
+    "lp_steering": True,
+    "commanded_battery_kw": 0.0,
+    "soc_percent": 20.0,
+    "wanted_floor_percent": 20,
+    "run_in_progress": False,
+    "dispatch_foreign": False,
+}
+
+
+def _d(**kw):
+    return decide_lp_floor_hold(**{**BASE, **kw})
+
+
+def test_epsilon_value():
+    assert m.HOLD_EPSILON_KW == 0.01
+
+
+def test_write_at_floor():
+    assert _d() == LpHoldDecision(True, "write_hold")
+
+
+def test_write_below_floor():
+    assert _d(soc_percent=15.0).write is True
+
+
+@pytest.mark.parametrize("kw", [0.0, 0.01, -0.01])
+def test_hold_boundaries(kw):
+    assert _d(commanded_battery_kw=kw).write is True
+
+
+@pytest.mark.parametrize("kw", [0.02, -0.02, 3.0, -3.0])
+def test_not_hold(kw):
+    assert _d(commanded_battery_kw=kw) == LpHoldDecision(False, "step_not_hold")
+
+
+def test_above_floor():
+    assert _d(soc_percent=20.5) == LpHoldDecision(False, "above_floor")
+
+
+def test_no_floor():
+    assert _d(wanted_floor_percent=None) == LpHoldDecision(
+        False, "no_floor_or_readback"
+    )
+
+
+@pytest.mark.parametrize(
+    ("kw", "reason"),
+    [
+        ({"lp_steering": False}, "lp_not_steering"),
+        ({"run_in_progress": True}, "run_in_progress"),
+        ({"dispatch_foreign": True}, "dispatch_foreign"),
+        ({"soc_percent": None}, "no_soc"),
+        ({"commanded_battery_kw": None}, "no_commanded_power"),
+    ],
+)
+def test_other_blockers(kw, reason):
+    assert _d(**kw) == LpHoldDecision(False, reason)
+
+
+def test_decision_frozen():
+    with pytest.raises(AttributeError):
+        _d().write = False  # type: ignore[misc]
