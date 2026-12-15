@@ -633,8 +633,12 @@ def ownership_of(evidence: OwnershipEvidence) -> str:
         if evidence.own_release_draining:
             return OWNERSHIP_RELEASING
         # Our own floor hold, proven by the in-memory hold record AND an exact
-        # read-back match (the coordinator decides that). Authorises no write.
-        if evidence.own_floor_hold and evidence.readback_compatible:
+        # read-back match (the coordinator decides that: mode 2, power 0, cutoff
+        # within 0.5 pp of the hold, permitted duration). Authorises no write.
+        # ``readback_compatible`` is deliberately not required: it needs the sign of
+        # an executing intent, which a hold step or a restored hold does not have,
+        # and the exact match already covers mode and (zero) power.
+        if evidence.own_floor_hold:
             return OWNERSHIP_OWN_HOLD
         return OWNERSHIP_FOREIGN
     if not evidence.record_matches:

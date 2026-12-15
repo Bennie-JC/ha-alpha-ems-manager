@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.66.2]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.66.2.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.66.2.md).
+
+### Fixed
+
+- Fix (#2113): the EMS's own floor hold is classified `own_hold` at every quarter boundary, also when no run intent is executing (a hold step) or the hold was restored after a restart. Before, the ownership rule also required a signed read-back match, which needs an executing intent, so the exact hold match became `foreign` and inhibited the next planned run. A dispatch that differs from the recorded hold (mode, power, cutoff beyond 0.5 pp, duration) or has no recorded hold stays foreign. No new writes, and the inverter cutoff is untouched.
+
 ## [1.0.0-beta.66.1]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.66.1.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.66.1.md).
