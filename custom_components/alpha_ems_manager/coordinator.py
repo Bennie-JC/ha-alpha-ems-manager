@@ -8390,14 +8390,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         hold = getattr(self, "_floor_hold", None)
         if hold is None:
             return
-        active = bool(snapshot is not None and snapshot.dispatch_active)
-        if self.store.execution_record is not None and active:
-            # A run record with an active dispatch is a run commanding the
-            # battery: it is never overwritten. A record whose dispatch is not
-            # active (a start that failed or is unverified) commands nothing,
-            # so the hold keeps being renewed below.
+        if self._run_owns_battery(now, snapshot):
+            # A run commanding the battery is never overwritten. A record whose
+            # dispatch is not active (a start that failed or is unverified)
+            # commands nothing, so the hold keeps being renewed below.
             self._set_floor_hold(None)
             return
+        active = bool(snapshot is not None and snapshot.dispatch_active)
         held_floor, written_at = hold
         due = (now - written_at).total_seconds() >= FLOOR_HOLD_RENEW_MINUTES * 60
         wanted = self._held_floor_percent()
@@ -8426,6 +8425,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             self._set_floor_hold(None)
             return
+        if self.store.execution_record is not None:
+            # A record with nothing running (a start that raised or did not read
+            # back): the hold's claim replaces it, as in the enforcement path.
+            self._clear_execution_record()
         previous = None if snapshot is None else snapshot.dispatch_duration_minutes
         duration = deadman_minutes(previous)
         if active:
