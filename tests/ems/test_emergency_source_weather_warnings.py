@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from custom_components.alpha_ems_manager.ems.emergency_reserve import runtime as rt
 from custom_components.alpha_ems_manager.ems.emergency_reserve.sources import (
     weather_warnings as ww,
 )
@@ -389,3 +390,27 @@ async def test_own_budget_hit_without_history_is_a_plain_timeout_error(monkeypat
     monkeypatch.setattr(ww, "FETCH_BUDGET_S", 0.01)
     report = await _source(FakeSession(_SlowResponse())).async_fetch(NOW)
     assert report.status is SourceStatus.ERROR and report.detail == "timeout"
+
+
+class _HangThenTimeout(FakeResponse):
+    """A primary request that hangs past the refresher default, then times out."""
+
+    async def __aenter__(self):
+        await asyncio.sleep(0.05)
+        raise TimeoutError
+
+
+async def test_hanging_primary_then_fallback_is_ok_through_the_refresher():
+    # The refresher default (0.01 s) stands in for the old 10 s cap: the primary
+    # outlasts it, so only the source's own budget lets the fallback run.
+    session = FakeSession(
+        _HangThenTimeout(),
+        _ok({"files": [{"filename": "warn.json"}]}),
+        _ok({"temporaryDownloadUrl": "https://example.invalid/dl"}),
+        _ok(_payload(_alert())),
+    )
+    refresher = rt.SourceRefresher([_source(session, "test-key")], timeout_s=0.01)
+    report = (await refresher.async_refresh(NOW))[0]
+    assert report.status is SourceStatus.OK
+    assert len(report.warnings) == 1
+    assert len(session.calls) == 4
