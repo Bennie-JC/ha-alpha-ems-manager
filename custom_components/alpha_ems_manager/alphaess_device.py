@@ -86,6 +86,7 @@ SENSOR_MAX_FEED_TO_GRID = "sensor.alphaess_max_feed_to_grid"
 #: only, in percent. It is the physical floor input of the reserve model. Not
 #: every inverter model exposes it; a missing one falls back to the default.
 NUMBER_DISCHARGE_CUTOFF_SOC = "number.alphaess_discharge_cutoff_soc"
+SENSOR_DISCHARGE_CUTOFF_SOC = "sensor.alphaess_discharging_cutoff_soc"
 
 #: The restart and communication-loss reset. Required before any command is
 #: considered eligible: it covers the two cases Alpha EMS cannot cover from
