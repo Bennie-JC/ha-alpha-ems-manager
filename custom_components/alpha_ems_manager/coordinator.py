@@ -8401,8 +8401,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         Gates, in order: the controller is live (off and trial refuse), own mode
         is active or the LP steers a hold step at the floor, no run or record is
         executing, a floor applies, and a dispatch that is running is ours. The
-        write is read back (enabled, and the cutoff as sent). Idempotent: with a hold in place this writes nothing, the
-        renewal owns it. Retry and block reasons are not decided here; the caller
+        write is read back (enabled, and the cutoff as sent). Idempotent: with a
+        hold in place this writes nothing, the renewal owns it. Retry and block reasons are not decided here; the caller
         gets the result of this attempt.
         """
         if not attempt_due(
