@@ -171,8 +171,12 @@ def _restart(
     result.add("restart_settled", state == "loaded", f"entry state: {state}")
     check_after_restart(result, session, name, args, state)
     if state == "loaded":
+        # The seeded entry is named "Test EMS", so its entities start with
+        # ``test_ems_`` rather than the default ``alpha_ems_`` of a stock install.
         dashboard_check.check_dashboard(
-            result, dashboard_check.fetch_states(session.base_url, session.access)
+            result,
+            dashboard_check.fetch_states(session.base_url, session.access),
+            prefix=seed.ENTITY_PREFIX,
         )
     return True
 

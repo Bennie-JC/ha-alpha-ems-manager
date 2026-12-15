@@ -911,3 +911,8 @@ def test_a_floor_hold_zero_may_precede_the_charge_but_never_replace_it() -> None
     assert any(
         "not a charge" in p for p in expect.write_problems(_write_states([0.0, 3.0]))
     )
+
+
+def test_entity_prefix_follows_the_seeded_entry_name() -> None:
+    name = seed.entry_options(seed.WRITE_SCENARIO)["name"]
+    assert f"{name.lower().replace(' ', '_')}_" == seed.ENTITY_PREFIX

@@ -113,6 +113,8 @@ SIM_INVERTER_DOMAIN = "sim_inverter"
 #: Constant source sensors that carry a valid state from the moment they are added.
 SIM_SOURCES_STUB_SOURCE = Path(__file__).resolve().parent / "sim_sources"
 SIM_SOURCES_DOMAIN = "sim_sources"
+#: Object id prefix of the seeded entry's entities (its name is "Test EMS").
+ENTITY_PREFIX = "test_ems_"
 #: Scenario in which control is active and the EMS writes to the simulated inverter.
 WRITE_SCENARIO = "charge_write"
 #: Environment markers of the test-only write-target seam
