@@ -178,19 +178,28 @@ def _reserve_coord(reserve) -> MagicMock:
 
 
 @pytest.mark.parametrize(
-    ("configured", "effective", "source"),
-    [(10.0, 10.0, "off"), (10.0, 10.0, "level"), (10.0, 24.0, "emergency")],
+    ("configured", "policy", "live", "write_floor", "source"),
+    [
+        (10.0, 11.0, 12.0, 13.0, "off"),
+        (10.0, 14.0, 15.0, 16.0, "level"),
+        (10.0, 17.0, 18.0, 30.0, "emergency"),
+    ],
     ids=["reserve-off", "reserve-on-not-raised", "reserve-on-raised"],
 )
-def test_reserve_pct_is_the_effective_floor_of_the_plan(configured, effective, source):
+def test_reserve_pct_is_the_write_floor_of_the_plan(
+    configured, policy, live, write_floor, source
+):
+    """Three distinct values: only the write floor may reach the attribute."""
     reserve = SimpleNamespace(
         configured_min_soc_percent=configured,
-        effective_min_soc_percent=effective,
+        effective_min_soc_percent=policy,
+        live_reserve_percent=live,
+        write_floor_percent=write_floor,
         source=source,
     )
     out = description().attributes_fn(_reserve_coord(reserve))
-    assert out["reserve_pct"] == effective
-    assert (effective > configured) is (source == "emergency")
+    assert out["reserve_pct"] == write_floor
+    assert out["reserve_pct"] not in (policy, live)
     assert len(out["quarters"]) == 8
 
 
