@@ -1672,6 +1672,18 @@ def _lp_plan_series_value(coordinator: AlphaEmsCoordinator) -> int | None:
     return len(_lp_series(coordinator)) or None
 
 
+def _plan_reserve_pct(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Return the SoC floor the plan respected, or None without a plan (#2236).
+
+    Display only: reads ``effective_min_soc_percent`` (emergency-reserve raise
+    included) and never computes or writes a floor.
+    """
+    reserve = getattr(getattr(coordinator, "battery_plan", None), "reserve", None)
+    if reserve is None:
+        return None
+    return _round(reserve.effective_min_soc_percent, BATTERY_SOC_PRECISION)
+
+
 def _lp_plan_series_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the quarter series and what it means (#530)."""
     view = coordinator.display_plan_view()
@@ -1679,6 +1691,7 @@ def _lp_plan_series_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
         "quarters": _lp_series(coordinator),
         "battery_kw_sign": "positive = charging, negative = discharging",
         "step_minutes": None if view is None else round(view.step_h * 60.0),
+        "reserve_pct": _plan_reserve_pct(coordinator),
         **_plan_meta(coordinator),
         **_display_only_meta(coordinator),
     }

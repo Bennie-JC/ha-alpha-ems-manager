@@ -72,6 +72,7 @@ BLOCKED_UNCONFIRMED_TARIFFS = "blocked_unconfirmed_tariffs"
 #: reads; the tests check them against the sensor implementation.
 PLAN_QUARTERS_ATTR = "quarters"
 PLAN_STEP_MINUTES_ATTR = "step_minutes"
+PLAN_RESERVE_ATTR = "reserve_pct"
 #: Decision explanation sensor attributes read by the decision card.
 EXPLANATION_ATTRS = (
     "action",
