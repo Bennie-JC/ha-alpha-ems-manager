@@ -40,10 +40,9 @@ def test_job_runs_for_dispatch_nightly_or_pull_requests_to_main():
     assert cond == "github.event_name != 'pull_request' || github.base_ref == 'main'"
 
 
-def test_triggers_have_no_schedule_of_their_own():
-    on = _on()
-    assert set(on) == {"workflow_dispatch", "workflow_call", "pull_request"}
-    assert on["pull_request"]["branches"] == ["main"]
+def test_triggers_are_dispatch_and_nightly_call_only():
+    # Off the PR gate: no pull_request, push or schedule of its own.
+    assert set(_on()) == {"workflow_dispatch", "workflow_call"}
 
 
 def test_workflow_concurrency_cancels_only_pull_requests():
@@ -53,13 +52,7 @@ def test_workflow_concurrency_cancels_only_pull_requests():
     assert conc["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
 
 
-def test_paths_filter_and_no_label_gate():
-    pr = _on()["pull_request"]
-    assert pr["types"] == ["opened", "synchronize", "reopened"]
-    assert pr["branches"] == ["main"]
-    assert "custom_components/**" in pr["paths"]
-    assert "scripts/**" in pr["paths"]
-    assert "requirements*.txt" in pr["paths"]
+def test_no_label_gate():
     assert "ci:heavy" not in WORKFLOW.read_text()
     assert "labeled" not in WORKFLOW.read_text()
 

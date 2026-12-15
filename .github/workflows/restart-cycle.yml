@@ -1,23 +1,16 @@
 name: Restart cycle
 
 # Runs every restart-cycle scenario against a real Home Assistant and uploads the
-# result JSON. Slow, so a PR to main runs it only when its paths
-# filter matches; workflow_dispatch always runs it. The nightly runs it by calling this workflow
-# from nightly.yml after its gate (no schedule trigger of its own, so the nightly
-# stays skipped when nothing changed). In a called workflow github.event_name is
-# the event of the caller, so the nightly arrives here as "schedule". Not a
-# required check: a job skipped by its condition never blocks a merge.
+# result JSON. Slow, so it is not part of the PR gate.
+# Off the PR gate until 3 consecutive green nightly runs (harness repair tracked for beta.70).
+# Triggers: workflow_dispatch, and the nightly through workflow_call from
+# nightly.yml after its gate (no schedule trigger of its own, so the nightly
+# stays skipped when nothing changed and does not run twice). In a called
+# workflow github.event_name is the event of the caller, so the nightly arrives
+# here as "schedule". Not a required check.
 on:
   workflow_dispatch:
   workflow_call:
-  pull_request:
-    types: [opened, synchronize, reopened]
-    branches: [main]
-    paths:
-      - custom_components/**
-      - scripts/**
-      - requirements*.txt
-      - .github/workflows/restart-cycle.yml
 
 concurrency:
   group: restart-cycle-${{ github.event.pull_request.number || github.run_id }}
