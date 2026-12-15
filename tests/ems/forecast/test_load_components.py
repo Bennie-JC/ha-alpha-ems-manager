@@ -6,9 +6,13 @@ import math
 from datetime import date, timedelta
 
 from custom_components.alpha_ems_manager.ems.forecast.load_components import (
+    BOILER_MODELLED,
+    BOILER_NO_ROLE,
+    BOILER_OK,
     HEATING_NO_SLOPE,
     HEATING_OK,
     HEATING_TOO_FEW_DAYS,
+    boiler_profile,
     fit_heating,
     heating_energy_kwh,
 )
@@ -87,3 +91,94 @@ def test_synth_heating_series_within_ten_percent() -> None:
     out = fit_heating(days)
     assert out["status"] == HEATING_OK
     assert abs(out["slope_kwh_per_k"] - 0.9) <= 0.09
+
+
+def _boiler_days(n: int, with_role: bool = True, kwh_per_slot: float = 0.1):
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    out = []
+    for d in range(n):
+        rec = DayRecord(day=date(2026, 1, 1) + timedelta(days=d), tz_key="UTC")
+        for i in range(96):
+            boiler = kwh_per_slot * (1 + d % 3) if 8 <= i < 16 else 0.0
+            rec.record_interval(
+                i,
+                measured_kwh=0.2 + boiler,
+                ev_kwh=None,
+                ev_expected=False,
+                role_kwh={"boiler": boiler} if with_role else {},
+            )
+        out.append(rec)
+    return out
+
+
+def test_boiler_profile_blend_shape_and_energy() -> None:
+    from custom_components.alpha_ems_manager.const import (
+        FORECAST_WINDOW_WEIGHTS,
+        FORECAST_WINDOWS,
+    )
+
+    days = _boiler_days(30)
+    profile, status = boiler_profile(days)
+    assert status == BOILER_OK and len(profile) == 96
+    assert all(v >= 0.0 for v in profile)
+    assert all(v == 0.0 for v in profile[:8] + profile[16:])
+    daily = {
+        w: sum(sum(r.role_kwh["boiler"]) for r in days[-w:]) / len(days[-w:])
+        for w in FORECAST_WINDOWS
+    }
+    weights = sum(FORECAST_WINDOW_WEIGHTS[w] for w in FORECAST_WINDOWS)
+    expected = sum(FORECAST_WINDOW_WEIGHTS[w] * daily[w] for w in FORECAST_WINDOWS)
+    assert math.isclose(sum(profile), expected / weights, rel_tol=0.01)
+
+
+def test_boiler_profile_no_role_and_modelled() -> None:
+    zeros = [0.0] * 96
+    assert boiler_profile(_boiler_days(30, with_role=False)) == (zeros, BOILER_NO_ROLE)
+    assert boiler_profile([]) == (zeros, BOILER_NO_ROLE)
+    assert boiler_profile(_boiler_days(30), modelled=True) == (zeros, BOILER_MODELLED)
+
+
+def test_boiler_subtracted_once_and_added_once() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import ems_runner
+
+    days = _boiler_days(10)
+    coord = SimpleNamespace(
+        store=SimpleNamespace(learned_days=lambda before=None: days),
+        storage_marker=None,
+    )
+    view = SimpleNamespace(today=days[-1].day + timedelta(days=1))
+    base = ems_runner._base_profile(coord, view, frozenset({"boiler"}))
+    profile, _ = boiler_profile(days, blend_windows=(14,))
+    for i in range(96):
+        total = sum(r.measured[i] for r in days) / len(days)
+        assert math.isclose(base[i] + profile[i], total, abs_tol=1e-9)
+
+
+def test_boiler_profile_reproduces_synthetic_series() -> None:
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    n = 28
+    kwargs = {"heat_slope_kwh_per_k": 0.0, "noise_frac": 0.03}
+    load, _, _ = make_series(n, 3, boiler_kwh=2.0, **kwargs)
+    without, _, _ = make_series(n, 3, boiler_kwh=0.0, **kwargs)
+    part = (load - without).reshape(n, 96)
+    days = []
+    for d in range(n):
+        rec = DayRecord(day=date(2026, 3, 1) + timedelta(days=d), tz_key="UTC")
+        for i in range(96):
+            rec.record_interval(
+                i,
+                measured_kwh=float(load[d * 96 + i]),
+                ev_kwh=None,
+                ev_expected=False,
+                role_kwh={"boiler": float(part[d, i])},
+            )
+        days.append(rec)
+    profile, status = boiler_profile(days)
+    assert status == BOILER_OK
+    truth = part[-7:].mean(axis=0)
+    wape = sum(abs(p - t) for p, t in zip(profile, truth, strict=True)) / truth.sum()
+    assert wape < 0.15
