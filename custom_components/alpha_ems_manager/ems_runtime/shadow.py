@@ -333,6 +333,7 @@ async def live_targets(
             _LOGGER.debug("plan-execution command failed", exc_info=True)
         fill = getattr(coord.ems_shadow, "price_fill", None)
         if isinstance(fill, dict):
+            # Counts blocked charge, discharge and export rows.
             fill["skipped_modelled_price_quarters"] = (
                 coord.ems_live.skipped_modelled_quarters
             )

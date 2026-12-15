@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,7 +24,7 @@ from custom_components.alpha_ems_manager.ems_bridge import (
     snapshot_from_coordinator,
 )
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
-from tests.test_ems_live_steering import CHARGING, NOW, _outcome, _step
+from tests.test_ems_live_steering import CHARGING, NOW, _export_step, _outcome, _step
 
 pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
 
@@ -43,9 +44,9 @@ def _guard(
     )
 
 
-def _select(guard, outcome=CHARGING, steering=STEERING_EMS_LP):
+def _select(guard, outcome=CHARGING, steering=STEERING_EMS_LP, **kw):
     selector = ems_runner.LiveSelector()
-    out = selector.select(steering, outcome, NOW, guard=guard)
+    out = selector.select(steering, outcome, NOW, guard=guard, **kw)
     return selector, out
 
 
@@ -115,12 +116,169 @@ def test_own_steering_ignores_the_guard():
     assert selector.skipped_modelled_quarters == 0
 
 
-def test_a_modelled_discharge_row_is_not_counted():
-    selector, _ = _select(
-        _guard(modelled_steps=(1,)),
-        _outcome([_step(0, 0.5), _step(1, discharge=0.5)]),
+def _row(action, start, **kw):
+    return ems_runner.RowSpec(
+        start=start,
+        end=start + timedelta(minutes=15),
+        action=action,
+        battery_kwh=0.5,
+        grid_authorised_kwh=0.0,
+        grid_export_target_kwh=0.0,
+        grid_export_caused_kwh=0.0,
+        desired_grid_kw=0.0,
+        **kw,
     )
-    assert selector.source == "lp" and selector.skipped_modelled_quarters == 0
+
+
+@pytest.mark.parametrize(
+    "action",
+    [ems_runner.ACTION_CHARGE, ems_runner.ACTION_DISCHARGE, ems_runner.ACTION_EXPORT],
+)
+def test_mark_modelled_rows_blocks_each_action(action):
+    rows = (
+        _row(action, FIRST),
+        _row(action, FIRST + timedelta(minutes=15)),
+        _row(action, FIRST + timedelta(minutes=30), not_executable="held"),
+    )
+    modelled = frozenset(r.start for r in rows)
+    out, skipped = ems_runner.mark_modelled_rows(
+        rows, modelled, (ems_runner.ACTION_CHARGE, action, ems_runner.ACTION_EXPORT)
+    )
+    assert skipped == 2
+    assert [r.not_executable for r in out] == [
+        "modelled_price",
+        "modelled_price",
+        "held",
+    ]
+    # Only not_executable differs from the input.
+    for before, after in zip(rows, out, strict=True):
+        assert replace(after, not_executable=None) == replace(
+            before, not_executable=None
+        )
+    # An actual-price quarter is unchanged.
+    same, none = ems_runner.mark_modelled_rows(rows, frozenset(), (action,))
+    assert same == rows and none == 0
+
+
+def test_mark_modelled_rows_only_touches_the_given_actions():
+    rows = (
+        _row(ems_runner.ACTION_CHARGE, FIRST),
+        _row(ems_runner.ACTION_DISCHARGE, FIRST + timedelta(minutes=15)),
+    )
+    out, skipped = ems_runner.mark_modelled_rows(
+        rows, frozenset(r.start for r in rows), (ems_runner.ACTION_DISCHARGE,)
+    )
+    assert skipped == 1
+    assert [r.not_executable for r in out] == [None, "modelled_price"]
+
+
+@pytest.fixture
+def discharge_rows(monkeypatch):
+    """The translator emits discharge rows only through export; label the pure
+    discharge steps as ACTION_DISCHARGE rows so the selector sees them."""
+    real = ems_runner.plan_to_quarter_rows
+
+    def relabel(plan, anchor, *args, **kw):
+        rows = real(plan, anchor, *args, **kw)
+        return tuple(
+            replace(
+                r,
+                action=ems_runner.ACTION_DISCHARGE,
+                not_executable=None,
+                battery_kwh=s.discharge_ac_kwh,
+            )
+            if s.discharge_ac_kwh > 0 and s.export_kwh == 0
+            else r
+            for s, r in zip(plan.steps, rows, strict=True)
+        )
+
+    monkeypatch.setattr(ems_runner, "plan_to_quarter_rows", relabel)
+
+
+def test_a_modelled_discharge_row_is_blocked_and_counted_without_own_mode(
+    discharge_rows,
+):
+    selector, out = _select(
+        _guard(modelled_steps=(1,)),
+        _outcome([_step(0), _step(1, discharge=0.5)]),
+    )
+    assert selector.source == "lp" and out == ()
+    assert not selector.own_mode_active
+    assert selector.skipped_modelled_quarters == 1
+
+
+def test_a_modelled_discharge_row_is_not_counted_when_the_price_is_actual(
+    discharge_rows,
+):
+    selector, _ = _select(_guard(), _outcome([_step(0), _step(1, discharge=0.5)]))
+    assert selector.skipped_modelled_quarters == 0
+
+
+def test_a_modelled_discharge_in_the_current_quarter_executes_nothing(
+    discharge_rows,
+):
+    selector, _ = _select(
+        _guard(modelled_steps=(0,)), _outcome([_step(0, discharge=0.5)])
+    )
+    assert selector.skipped_modelled_quarters == 1
+    assert not selector.executed_step_kw
+    assert selector.quarter_decisions[0].power_kw == 0.0
+
+
+def test_modelled_export_row_alone_enters_own_mode():
+    selector, out = _select(
+        _guard(modelled_steps=(0,)), _outcome([_export_step(0, 0.5, 0.4)])
+    )
+    assert out == () and selector.reason == "modelled_prices_only"
+    assert selector.skipped_modelled_quarters == 1
+
+
+FLOORS = [
+    pytest.param(2.0, id="off"),
+    pytest.param(2.0, id="not-raised"),
+    pytest.param(4.0, id="raised"),
+]
+
+
+@pytest.mark.parametrize("floor_kwh", FLOORS)
+def test_actual_price_recovery_charge_stays_executable(floor_kwh, discharge_rows):
+    # Step 0 (actual price) is the recovery charge from 1.0 kWh; the discharge in
+    # step 1 and the charge in step 4 sit in modelled quarters.
+    selector, out = _select(
+        _guard(modelled_steps=(1, 4)),
+        _outcome(
+            [_step(0, 0.5), _step(1, discharge=0.3), _step(2), _step(3), _step(4, 0.4)]
+        ),
+        reserve_floor_kwh=floor_kwh,
+        measured_soc_kwh=1.0,
+    )
+    assert selector.source == "lp" and not selector.own_mode_active
+    assert len(out) == 1 and out[0]["purchase_class"] == "reserve_recovery_buy"
+    assert selector.skipped_modelled_quarters == 2
+
+
+@pytest.mark.parametrize("floor_kwh", FLOORS)
+def test_only_blocked_discharge_never_enters_own_mode(floor_kwh, discharge_rows):
+    selector, out = _select(
+        _guard(modelled_steps=(1,)),
+        _outcome([_step(0), _step(1, discharge=0.5)]),
+        reserve_floor_kwh=floor_kwh,
+        measured_soc_kwh=5.0,
+    )
+    assert out == () and selector.source == "lp"
+    assert selector.reason != "modelled_prices_only"
+
+
+@pytest.mark.parametrize("floor_kwh", FLOORS)
+def test_blocked_charge_and_export_next_to_a_target_still_publish_it(floor_kwh):
+    selector, out = _select(
+        _guard(modelled_steps=(4,)),
+        _outcome([_step(0, 0.5), _step(1), _step(2), _step(3), _step(4, 0.4)]),
+        reserve_floor_kwh=floor_kwh,
+        measured_soc_kwh=1.0,
+    )
+    assert selector.source == "lp" and len(out) == 1
+    assert selector.skipped_modelled_quarters == 1
 
 
 def test_input_guard_marks_the_low_confidence_quarters():

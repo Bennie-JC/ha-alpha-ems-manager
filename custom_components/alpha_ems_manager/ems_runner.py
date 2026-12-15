@@ -11,7 +11,7 @@ import hashlib
 import logging
 import math
 from collections import deque
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
@@ -126,6 +126,7 @@ from .ems.execution.steerability import NonSteerableStats, count_non_steerable
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import (
     ACTION_CHARGE,
+    ACTION_DISCHARGE,
     ACTION_EXPORT,
     RowSpec,
     plan_to_quarter_rows,
@@ -3300,9 +3301,9 @@ def stale_input_reason(guard: InputGuard | None, now: datetime) -> str | None:
 def mark_modelled_rows(
     rows: Iterable[RowSpec],
     modelled_starts: frozenset[datetime],
-    action: str = ACTION_CHARGE,
+    actions: Collection[str] = (ACTION_CHARGE,),
 ) -> tuple[tuple[RowSpec, ...], int]:
-    """Mark executable ``action`` rows in modelled-price quarters as not executable.
+    """Mark executable rows of ``actions`` in modelled-price quarters as not executable.
 
     Returns the rows and how many were marked. The plan itself is untouched: the
     rows stay in the schedule, they only never become commands.
@@ -3310,7 +3311,7 @@ def mark_modelled_rows(
     out: list[RowSpec] = []
     skipped = 0
     for r in rows:
-        if r.action == action and not r.not_executable and r.start in modelled_starts:
+        if r.action in actions and not r.not_executable and r.start in modelled_starts:
             r = replace(r, not_executable="modelled_price")
             skipped += 1
         out.append(r)
@@ -3454,7 +3455,7 @@ def lp_export_target(
     calls it in every planning cycle next to ``lp_target``; an LP export quarter
     with an actual price becomes a published ``net_export`` target.
     """
-    rows, _ = mark_modelled_rows(rows, modelled_starts, ACTION_EXPORT)
+    rows, _ = mark_modelled_rows(rows, modelled_starts, (ACTION_EXPORT,))
     executable = [r for r in rows if r.action == ACTION_EXPORT and not r.not_executable]
     if not executable:
         return None
@@ -4125,6 +4126,7 @@ class LiveSelector:
             rows, skipped = mark_modelled_rows(
                 _rows_from(now, quarter_rows),
                 guard.modelled_starts if guard is not None else frozenset(),
+                (ACTION_CHARGE, ACTION_DISCHARGE, ACTION_EXPORT),
             )
             self.skipped_modelled_quarters = skipped
             self._measure_non_steerable(outcome.plan, rows, anchor)
@@ -4200,9 +4202,15 @@ class LiveSelector:
                 )
                 targets = [t for t in (*charge_targets, export_target) if t is not None]
             targets = [t for t in targets if _has_reason(t)]
-            if not targets and skipped:
-                # Only modelled-price charge rows: no LP target, the native
-                # AlphaESS mode takes over.
+            blocked_targetable = any(
+                r.not_executable == "modelled_price"
+                and r.action in (ACTION_CHARGE, ACTION_EXPORT)
+                for r in rows
+            )
+            if not targets and blocked_targetable:
+                # Blocked modelled-price charge or export rows (a plan with only
+                # blocked discharge rows stays on the LP without a target): no
+                # LP target, the native AlphaESS mode takes over.
                 self._own_mode("modelled_prices_only")
                 return ()
             # The LP chose itself: a rest (no executable charge or export row)
