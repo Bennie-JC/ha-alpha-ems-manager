@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import shutil
 import time
 import urllib.request
@@ -264,6 +265,42 @@ def _marker(config: Path) -> list[Path]:
     return sorted((config / ".storage").glob("*.restart_marker"))
 
 
+def _entry_migration_saved(config: Path) -> bool:
+    """True once the stored EMS config entry sits on the current minor version."""
+    from custom_components.alpha_ems_manager.const import (
+        CONFIG_ENTRY_MINOR_VERSION,
+        DOMAIN,
+    )
+
+    try:
+        store = json.loads((config / ".storage" / "core.config_entries").read_text())
+        entries = store["data"]["entries"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    return any(
+        entry.get("domain") == DOMAIN
+        and entry.get("minor_version") == CONFIG_ENTRY_MINOR_VERSION
+        for entry in entries
+    )
+
+
+def _wait_entry_migration_saved(config: Path, wait_s: float = 30) -> bool:
+    """Wait until the first boot's entry migration is on disk before the restart.
+
+    The seeded entry is an old-minor FQP setup, so the first boot migrates it and
+    raises the (non-persistent) ``fqp_no_longer_needed`` notice. If the process
+    stops before the delayed ``core.config_entries`` write, the second boot
+    migrates again and raises the notice again, which is not what a warm restart
+    does. Waiting for the write makes the restart start from the saved entry.
+    """
+    deadline = time.monotonic() + wait_s
+    while not _entry_migration_saved(config):
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(1)
+    return True
+
+
 def warm(result: RestartResult, args: argparse.Namespace) -> None:
     """Restart right after the first plan: the config dir keeps plan and marker."""
     session = harness.prepare(
@@ -279,6 +316,7 @@ def warm(result: RestartResult, args: argparse.Namespace) -> None:
             bool(_marker(session.config)),
             f"restart marker files: {len(_marker(session.config))}",
         )
+        _wait_entry_migration_saved(session.config)
         _restart(result, session, args.timeout, "", "warm", args)
     finally:
         session.stop()
