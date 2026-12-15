@@ -15,12 +15,14 @@ written. A running own charge or discharge (read back), or a run that armed and 
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager import coordinator as coord_mod
@@ -331,3 +333,90 @@ async def test_the_tick_holds_the_floor_beside_a_record_with_nothing_running(
     # The hold's claim replaces the leftover record.
     assert coord.store.execution_record is None
     assert ticks == [const.TICK_SKIPPED_NO_QUARTER]
+
+
+# --- The hold is re-asserted right after load (#2226) ------------------------
+
+_RESERVE_STATES = ("off", "on-not-raised", "on-raised")
+
+
+def _reserve_state(coord, state: str) -> None:
+    """The emergency reserve off, on below the plan floor, or on above it."""
+    on = state != "off"
+    coord.entry = SimpleNamespace(
+        data={}, options={const.CONF_EMERGENCY_RESERVE_ENABLED: on}
+    )
+    frac = {"off": None, "on-not-raised": 0.05, "on-raised": 0.30}[state]
+    coord.emergency_reserve = (
+        None
+        if frac is None
+        else SimpleNamespace(enabled=True, current_reserve_frac=frac)
+    )
+
+
+async def _early(coord, hass, monkeypatch, fake):
+    """The tick the load schedules, run to completion."""
+    ticks = _tick_ready(coord, monkeypatch, fake)
+    coord._execution_lock = asyncio.Lock()
+    coord._schedule_early_floor_hold()
+    await hass.async_block_till_done()
+    return ticks
+
+
+@pytest.mark.parametrize("state", _RESERVE_STATES)
+async def test_the_early_tick_writes_the_hold_when_the_dispatch_is_off(
+    hass: HomeAssistant, monkeypatch, state
+) -> None:
+    fake = _fake(hass)
+    coord = _own_mode(hass)
+    _reserve_state(coord, state)
+    # The restored in-memory hold with the dispatch off in read-back: the
+    # restart case; before this, nothing wrote it until the first minute tick.
+    coord._floor_hold = (FLOOR, NOW - timedelta(minutes=1))
+    assert fake.inverter_mode() != "dispatch"
+    await _early(coord, hass, monkeypatch, fake)
+    registers = fake.read_back()
+    expected = max(FLOOR, 31) if state == "on-raised" else FLOOR
+    assert fake.inverter_mode() == "dispatch"
+    assert registers[DISPATCH_POWER] == 0.0
+    assert registers[DISPATCH_CUTOFF_SOC] >= expected
+    assert registers[DISPATCH_CUTOFF_SOC] >= coord._discharge_cutoff_readback()
+
+
+@pytest.mark.parametrize("state", _RESERVE_STATES)
+async def test_the_early_tick_writes_nothing_with_a_hold_in_readback(
+    hass: HomeAssistant, monkeypatch, state
+) -> None:
+    fake = _fake(hass)
+    coord = _own_mode(hass)
+    _reserve_state(coord, state)
+    await _arm_own_charge(hass, kw=0.0)
+    held = {"on-raised": 31}.get(state, FLOOR)
+    coord._floor_hold = (held, dt_util.now())
+    coord.sends = 0
+    await _early(coord, hass, monkeypatch, fake)
+    assert coord.sends == 0
+
+
+@pytest.mark.parametrize("case", ["off", "trial", "no-floor", "foreign"])
+async def test_the_early_tick_keeps_every_gate(
+    hass: HomeAssistant, monkeypatch, case
+) -> None:
+    fake = _fake(hass)
+    coord = _own_mode(hass)
+    if case == "off":
+        coord.control_mode = const.CONTROL_MODE_OFF
+    elif case == "trial":
+        coord.config = SimpleNamespace(control_execution_enabled=False, dry_run=False)
+    elif case == "no-floor":
+        coord.data = {}
+        coord.entry = SimpleNamespace(data={}, options={})
+        coord.emergency_reserve = None
+    else:
+        coord._ownership_now = lambda snapshot, now: const.OWNERSHIP_FOREIGN
+        await _arm_own_charge(hass)
+    before = dict(fake.read_back())
+    await _early(coord, hass, monkeypatch, fake)
+    # No floor hold is written: no claim, and the cutoff register is untouched.
+    assert coord._floor_hold is None
+    assert fake.read_back()[DISPATCH_CUTOFF_SOC] == before[DISPATCH_CUTOFF_SOC]

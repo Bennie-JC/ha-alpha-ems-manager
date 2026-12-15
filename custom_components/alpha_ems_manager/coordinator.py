@@ -2989,6 +2989,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # value is deliberately not restored, so those seconds accrue no energy and
         # no coverage: the gap is reported, never filled in.
         self._sample(dt_util.now())
+        self._schedule_early_floor_hold()
+
+    @callback
+    def _schedule_early_floor_hold(self) -> None:
+        """Run one physical tick right after load, so the floor hold is re-asserted.
+
+        **The own floor hold does not wait for the first sixty-second tick.**
+        The hold is renewed and enforced only inside the physical tick
+        (``_async_correct_setpoint``), whose first run is a full
+        ``SAFETY_SAMPLE_SECONDS`` after load. After an HA restart a reset that
+        turned the dispatch off left the volatile hold missing for that long.
+        One tick now runs the same path: the same snapshot, locked send site and
+        gates (live controller, own mode or LP hold step, no run owning the
+        battery, a floor applies, a running dispatch is ours), so a hold already
+        active in read-back writes nothing and no new snapshot read is added.
+        """
+        self.hass.async_create_task(
+            self._async_physical_tick(dt_util.as_local(dt_util.now()))
+        )
 
     @callback
     def _capture_open_integration(self, moment: datetime) -> None:
