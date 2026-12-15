@@ -1249,3 +1249,18 @@ def test_lp_ledger_figures_explain_the_empty_state_and_name_the_basis(
     assert (value["state"] is not None) is bool(sealed)
     if not sealed:
         assert value["state"] is None and roi["unavailable_reason"]
+
+
+# --- reason once learned history exists (#2151) ------------------------------
+
+
+@pytest.mark.parametrize("history", [True, False])
+def test_lp_entry_points_pick_the_reason_by_learned_history(monkeypatch, history):
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.coordinator.learned_history_exists",
+        lambda _coord: history,
+    )
+    expected = "no_finalised_days" if history else "first_day_in_progress"
+    coord = _roi_coord("ems_lp", [], started=True)
+    assert _ev(coord)["unavailable_reason"] == expected
+    assert _roi(coord)["unavailable_reason"] == expected
