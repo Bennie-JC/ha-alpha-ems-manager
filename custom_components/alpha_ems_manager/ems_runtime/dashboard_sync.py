@@ -20,7 +20,11 @@ import logging
 from collections.abc import Callable
 from typing import Any, Protocol
 
-from homeassistant.const import EVENT_CORE_CONFIG_UPDATE
+from homeassistant.const import (
+    EVENT_CORE_CONFIG_UPDATE,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+)
 from homeassistant.core import CALLBACK_TYPE, callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
@@ -272,15 +276,32 @@ def profile_from_config(
     )
 
 
-def _device_views(coordinator: Any) -> tuple[DeviceView, ...]:
-    """Stored device-function results as profile views."""
+def _is_live(hass: Any, entity_id: str) -> bool:
+    """True when the entity has a state that is not unavailable or unknown."""
+    state = hass.states.get(entity_id)
+    return state is not None and state.state not in (
+        STATE_UNAVAILABLE,
+        STATE_UNKNOWN,
+    )
+
+
+def _device_views(coordinator: Any, hass: Any) -> tuple[DeviceView, ...]:
+    """Stored device-function results as profile views.
+
+    Entities that are unavailable, unknown or missing from the state machine
+    are dropped; a device left without entities gets no card. States are only
+    read at sync time (setup, the started event, registry or language
+    changes), not on state changes: a device that comes online after the
+    started-event sync appears at the next registry event, language change or
+    restart.
+    """
     return tuple(
         DeviceView(
             name=r.name,
             area=r.area,
             function=str(r.function),
             confidence=str(getattr(r.confidence, "value", r.confidence)),
-            entity_ids=tuple(r.card_entity_ids),
+            entity_ids=tuple(eid for eid in r.card_entity_ids if _is_live(hass, eid)),
         )
         for r in device_function_results(coordinator)
     )
@@ -301,7 +322,9 @@ async def async_run_dashboard_sync(hass: Any, entry: Any) -> None:
             hass,
             entry.entry_id,
             enabled=bool(config.auto_dashboard),
-            profile=profile_from_config(config, _device_views(entry.runtime_data)),
+            profile=profile_from_config(
+                config, _device_views(entry.runtime_data, hass)
+            ),
             version=str(integration.version),
             resolve=resolver,
             language=getattr(hass.config, "language", None) or DEFAULT_LANGUAGE,

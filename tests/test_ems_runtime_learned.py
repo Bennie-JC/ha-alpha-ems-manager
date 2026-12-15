@@ -290,3 +290,33 @@ def test_pv_day_closure_is_scored_with_score_and_recorded():
     assert view["mae"] == 0.75 and view["n"] == 2
     assert view["bias_pct"] == pytest.approx(-20.0)
     assert coord.runtime_store.doc["forecast_error_trend"]["data"]["pv"]
+
+
+def test_teach_load_teaches_component_bias_only_with_recorded_components():
+    from custom_components.alpha_ems_manager.ems.forecast.load_components import (
+        ComponentBias,
+    )
+
+    coord = _gate_coord()
+    coord._ems_component_bias = ComponentBias()
+    coord._ems_issued_components = {}
+    for q in range(100):
+        start = _D0 + timedelta(minutes=15 * q)
+        coord._ems_issued_load[start] = 1.0
+        coord._ems_issued_champion[start] = 1.0
+        coord._ems_issued_challenger[start] = 1.0
+        if q >= 4:  # first quarters: no recorded components
+            coord._ems_issued_components[start] = (1.0, 0.0, 0.0)
+        result = SimpleNamespace(start_utc=start, energy_kwh=2.0)
+        learned.teach_load(coord, result, None, False, _TZ)
+    assert coord._ems_component_bias.correction("base") == 2.0
+    assert len(coord._ems_component_bias._samples["base"]) == 96
+
+
+def test_teach_load_without_bias_object_does_not_raise():
+    coord = _gate_coord()
+    start = _D0
+    coord._ems_issued_load[start] = 1.0
+    coord._ems_issued_components = {start: (1.0, 0.0, 0.0)}
+    result = SimpleNamespace(start_utc=start, energy_kwh=1.0)
+    learned.teach_load(coord, result, None, False, _TZ)

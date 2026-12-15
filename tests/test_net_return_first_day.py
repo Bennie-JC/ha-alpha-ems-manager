@@ -13,3 +13,211 @@ def test_started_day_without_a_sealed_day_is_in_progress():
     assert acc.first_day_in_progress is True
     acc._sealed_days = [object()]
     assert acc.first_day_in_progress is False
+
+
+# --- reason choice once learned history exists (#2151) ---------------------
+
+from datetime import date  # noqa: E402
+
+from custom_components.alpha_ems_manager import sensor_provider  # noqa: E402
+from custom_components.alpha_ems_manager.coordinator import (  # noqa: E402
+    AlphaEmsCoordinator,
+)
+from custom_components.alpha_ems_manager.data_provider.reasons import (  # noqa: E402
+    REASON_FIRST_DAY_IN_PROGRESS,
+    REASON_NO_DAY_DATA,
+)
+from tests.test_storage_reader import _coord_for, _record  # noqa: E402
+
+NO_HISTORY = "no_finalised_days"
+FINAL = {"at": "2027-01-02T00:00:00+00:00", "bv": "b1", "v": 0.5}
+
+
+def _fake(records, *, started=True):
+    base = _coord_for(records)
+    acc = NetReturnAccumulator()
+    if started:
+        acc._day = "2030-01-10"
+    base.ems_shadow = SimpleNamespace(net_return=acc)
+    base.insight = SimpleNamespace(net_today=None)
+    base.entry = SimpleNamespace(options={})
+    return base
+
+
+def _with_final():
+    record = _record(date(2030, 1, 9))
+    record.final_benefit = dict(FINAL)
+    return record
+
+
+def _lp_reason(coord):
+    return AlphaEmsCoordinator._lp_empty_reason(coord, False)
+
+
+def test_fresh_install_still_reports_first_day_everywhere():
+    coord = _fake([_record(date(2030, 1, 9))])  # record without a final benefit
+    coord.ems_shadow.net_return.snapshot_fields = lambda: {"net_today": object()}
+    assert not sensor_provider.learned_history_exists(coord)
+    assert _lp_reason(coord) == REASON_FIRST_DAY_IN_PROGRESS
+    assert sensor_provider._no_sealed_day_reason(coord) == (
+        REASON_FIRST_DAY_IN_PROGRESS
+    )
+    for key in sensor_provider.NET_RETURN_KEYS:
+        assert sensor_provider._ledger_reason(coord, key) == (
+            REASON_FIRST_DAY_IN_PROGRESS
+        )
+
+
+def test_learned_history_replaces_first_day_on_the_lp_path():
+    coord = _fake([_with_final()])
+    assert sensor_provider.learned_history_exists(coord)
+    assert _lp_reason(coord) == NO_HISTORY
+
+
+def test_learned_history_replaces_first_day_on_the_measured_path():
+    coord = _fake([_with_final()])
+    coord.ems_shadow.net_return.snapshot_fields = lambda: {"net_today": object()}
+    assert sensor_provider._no_sealed_day_reason(coord) == REASON_NO_DAY_DATA
+    for key in sensor_provider.NET_RETURN_KEYS:
+        assert sensor_provider._ledger_reason(coord, key) == REASON_NO_DAY_DATA
+
+
+def test_learned_history_exists_is_false_when_the_store_read_raises():
+    assert sensor_provider.learned_history_exists(SimpleNamespace()) is False
+
+
+# --- restore keeps every valid sealed day and reports its outcome -----------
+
+from datetime import datetime, timedelta  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+from zoneinfo import ZoneInfo  # noqa: E402
+
+from custom_components.alpha_ems_manager import ems_runner  # noqa: E402
+from custom_components.alpha_ems_manager.net_return import SealedDay  # noqa: E402
+from custom_components.alpha_ems_manager.normalization import PowerFlows  # noqa: E402
+
+TZ = ZoneInfo("Europe/Amsterdam")
+NOW = datetime(2027, 1, 20, 12, 0, tzinfo=TZ)
+INFO_KEYS = {
+    "document_loaded",
+    "sealed_days_restored",
+    "sealed_days_skipped",
+    "day",
+    "reason",
+}
+
+
+def _sealed(day):
+    return SealedDay(day, 0.5, 0.25, -0.0625, 0.125, 0.8125, 96, 0.0, True).to_dict()
+
+
+def _doc(**over):
+    doc = {
+        "version": 1,
+        "month": "2027-01",
+        "flows": [],
+        "prices": [],
+        "soc_start": 2.0,
+        "last_at": None,
+        "day": "2027-01-20",
+        "sealed_days": [_sealed("2027-01-18"), _sealed("2027-01-19")],
+    }
+    doc.update(over)
+    return doc
+
+
+def _flows():
+    return PowerFlows(
+        house_load_w=1000.0,
+        pv_w=0.0,
+        battery_charge_w=0.0,
+        battery_discharge_w=0.0,
+        grid_import_w=1000.0,
+        grid_export_w=0.0,
+    )
+
+
+def test_restart_keeps_sealed_days_after_two_date_changes():
+    acc = NetReturnAccumulator()
+    start = datetime(2027, 1, 5, 23, 0, tzinfo=TZ)
+    for i in range(16):
+        acc.add(start + timedelta(minutes=15 * i), _flows(), 5.0, (0.3, 0.1), TZ, 0.0)
+        # two local date changes are crossed within these steps
+    start2 = datetime(2027, 1, 6, 23, 0, tzinfo=TZ)
+    for i in range(16):
+        acc.add(start2 + timedelta(minutes=15 * i), _flows(), 5.0, (0.3, 0.1), TZ, 0.0)
+    assert len(acc.sealed_days()) >= 2
+    fresh = NetReturnAccumulator()
+    assert fresh.restore(
+        acc.to_dict(start2 + timedelta(hours=4), TZ), start2 + timedelta(hours=4), TZ
+    )
+    assert fresh.sealed_days() == acc.sealed_days()
+    assert fresh.first_day_in_progress is False
+    assert fresh.restore_info["sealed_days_restored"] == len(acc.sealed_days())
+
+
+def test_one_invalid_record_skips_only_that_record():
+    docs = _doc(
+        sealed_days=[_sealed("2027-01-18"), {"date": "bad"}, _sealed("2027-01-19")]
+    )
+    acc = NetReturnAccumulator()
+    assert acc.restore(docs, NOW, TZ) is True
+    assert [d.date for d in acc.sealed_days()] == ["2027-01-18", "2027-01-19"]
+    assert acc.restore_info["sealed_days_skipped"] == 1
+    assert acc.restore_info["sealed_days_restored"] == 2
+    assert acc.restore_info["reason"] is None
+    assert acc.restore_info["day"] == "2027-01-20"
+    assert acc.first_day_in_progress is False
+
+
+def test_corrupt_flows_keep_sealed_days_and_report_flows_invalid():
+    acc = NetReturnAccumulator()
+    assert acc.restore(_doc(flows=[{"bad": 1}], prices=[[0.1, 0.1]]), NOW, TZ) is False
+    assert len(acc.sealed_days()) == 2
+    assert acc.restore_info["reason"] == "flows_invalid"
+    assert acc.restore_info["sealed_days_restored"] == 2
+
+
+def test_other_month_keeps_sealed_days_and_reports_other_month():
+    acc = NetReturnAccumulator()
+    assert acc.restore(_doc(month="2026-12"), NOW, TZ) is False
+    assert len(acc.sealed_days()) == 2
+    assert acc.restore_info["reason"] == "other_month"
+
+
+def test_no_document_and_unknown_version_reasons():
+    acc = NetReturnAccumulator()
+    assert acc.restore(None, NOW, TZ) is False
+    assert acc.restore_info["reason"] == "no_document"
+    assert acc.restore_info["document_loaded"] is False
+    acc = NetReturnAccumulator()
+    assert acc.restore(_doc(version=2), NOW, TZ) is False
+    assert acc.restore_info["reason"] == "unknown_version"
+    assert acc.restore_info["document_loaded"] is True
+    assert acc.sealed_days() == ()
+
+
+def _diag(runner):
+    runner.last_outcome = ems_runner.PlannerOutcome(None, "ok", 1.0, "quarter")
+    return runner.diagnostics()
+
+
+def test_diagnostics_net_return_restore_key_is_separate_and_scalar():
+    runner = ems_runner.ShadowRunner()
+    diag = _diag(runner)
+    assert "net_return_restore" in diag and diag["net_return_restore"] is None
+    assert diag["restart_gate"] is None
+    runner.net_return.restore(
+        _doc(sealed_days=[{"x": 1}, _sealed("2027-01-19")]), NOW, TZ
+    )
+    block = _diag(runner)["net_return_restore"]
+    assert set(block) == INFO_KEYS
+    assert all(isinstance(v, (bool, int, str, type(None))) for v in block.values())
+    assert block["sealed_days_skipped"] == 1
+    assert _diag(runner)["restart_gate"] is None
+
+
+def test_diagnostics_key_is_none_without_an_accumulator():
+    runner = ems_runner.ShadowRunner()
+    runner.net_return = SimpleNamespace()
+    assert _diag(runner)["net_return_restore"] is None

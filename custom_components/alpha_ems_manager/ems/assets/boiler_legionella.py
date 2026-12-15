@@ -97,3 +97,19 @@ def schedule_has_cycle(
 ) -> bool:
     """Whether ``temps`` (T[0..n]) reaches ``min_c`` at some step <= by_step."""
     return any(t >= min_c - _TOL for t in temps[: by_step + 1])
+
+
+class LegionellaTracker:
+    """In-memory last legionella cycle; forgotten on restart by design.
+
+    A restart means unknown, which ``legionella_by_step`` answers with the
+    earliest reachable step. Nothing is stored and nothing is written.
+    """
+
+    def __init__(self) -> None:
+        self.last_cycle: datetime | None = None
+
+    def observe(self, now: datetime, temp_c: float | None) -> None:
+        """Record ``now`` as the last cycle when a real reading reaches the target."""
+        if temp_c is not None and temp_c >= LEGIONELLA_MIN_C - _TOL:
+            self.last_cycle = now

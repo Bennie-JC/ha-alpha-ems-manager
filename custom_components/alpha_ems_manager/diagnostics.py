@@ -65,6 +65,14 @@ from .ems.execution.decision import as_view as decision_view
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_demand_resolve import resolve_device_demand
 from .ems.forecast.efficiency_resolve import rejected_learned
+from .ems.forecast.load_components import (
+    BOILER_NO_BOILER,
+    BOILER_OK,
+    COMPONENTS,
+    FALLBACK_NONE,
+    HEATING_TOO_FEW_DAYS,
+    ComponentBias,
+)
 from .ems.forecast.state import LearnedState
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.reconcile_summary import reconciliation_as_dict
@@ -76,7 +84,11 @@ from .ems.tariffs.rule_status import OVERRIDE
 from .ems.tariffs.rules import CONFIRMED
 from .ems_bridge import entry_options, resolve_coordinator_efficiency
 from .ems_price_service import RefreshStatus
-from .ems_runner import airco_planning_state, boiler_planning_state
+from .ems_runner import (
+    airco_planning_state,
+    boiler_legionella_report,
+    boiler_planning_state,
+)
 from .ems_runtime.health_collect import summarize
 from .ems_runtime.registry_notice import (
     async_load_registry,
@@ -396,6 +408,46 @@ def _forecast_report(forecast: DayForecast | None) -> dict[str, Any]:
 _MAX_EXCLUDED_DAYS_REPORTED = 10
 
 
+def _load_components_report(coordinator: Any) -> dict[str, Any]:
+    """Per-component load forecast, bias and fit status; aggregates only.
+
+    Reads what the EMS runner already computed (no recompute): the issued
+    ``(base, heating, boiler)`` kWh per quarter, the last composition fallback
+    reason, the component bias and the heating fit in ``thermal["heating"]``.
+    """
+    issued = getattr(coordinator, "_ems_issued_components", None)
+    quarters = [v for _, v in sorted(issued.items())[:96]] if issued else []
+    bias = getattr(coordinator, "_ems_component_bias", None)
+    thermal = getattr(getattr(coordinator, "ems_learned", None), "thermal", None)
+    heating = thermal.get("heating") if isinstance(thermal, dict) else None
+    heating = heating if isinstance(heating, dict) else {}
+
+    def _num(value: Any) -> float | None:
+        ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+        return round(float(value), 4) if ok and math.isfinite(value) else None
+
+    components: dict[str, Any] = {}
+    for index, name in enumerate(COMPONENTS):
+        correction = bias.correction(name) if isinstance(bias, ComponentBias) else 1.0
+        components[name] = {
+            "forecast_kwh_next_24h": round(sum(q[index] for q in quarters), 3),
+            "bias": round(correction, 4),
+        }
+    status = heating.get("status")
+    return {
+        "fallback_reason": getattr(coordinator, "_ems_load_fallback", FALLBACK_NONE),
+        "heating_status": status if isinstance(status, str) else HEATING_TOO_FEW_DAYS,
+        "heating_slope_kwh_per_k": _num(heating.get("slope_kwh_per_k")),
+        "balance_temp_c": _num(heating.get("t_heat")),
+        "boiler_status": (
+            BOILER_OK
+            if components["boiler"]["forecast_kwh_next_24h"] > 0
+            else BOILER_NO_BOILER
+        ),
+        **components,
+    }
+
+
 async def _forecast_history_report(
     coordinator: AlphaEmsCoordinator, today: date
 ) -> dict[str, Any]:
@@ -430,6 +482,7 @@ async def _forecast_history_report(
         "raw_retention_days": FORECAST_RAW_RETENTION_DAYS,
         "summary_retention_days": FORECAST_SUMMARY_RETENTION_DAYS,
         "max_snapshots_per_target": FORECAST_MAX_SNAPSHOTS_PER_TARGET,
+        "load_components": _load_components_report(coordinator),
     }
 
     storage = {
@@ -952,6 +1005,9 @@ def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
             "boiler": boiler_planning_state(coordinator, entry_options(coordinator)),
             "airco": airco_planning_state(coordinator, entry_options(coordinator)),
         },
+        "boiler_legionella": boiler_legionella_report(
+            coordinator, entry_options(coordinator)
+        ),
     }
 
 

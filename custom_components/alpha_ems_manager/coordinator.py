@@ -517,6 +517,7 @@ from .ems.forecast.error_trend import ErrorTrend
 from .ems.forecast.load import (
     BiasCorrectedLoadForecaster,  # noqa: F401 (patched by tests)
 )
+from .ems.forecast.load_components import ComponentBias
 from .ems.forecast.price_plausibility import price_plausibility
 from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
@@ -739,6 +740,7 @@ from .sensor_provider import (
     REASON_FIRST_DAY_IN_PROGRESS,
     REASON_SUPPLIER_UNCONFIRMED,
     REASON_SUPPLIER_UNRESOLVED,
+    learned_history_exists,
     net_return_first_day_in_progress,
     price_unavailable_reason,
 )
@@ -2170,6 +2172,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # quarter start (UTC) as issued; they feed the daily challenger gate.
         self._ems_issued_challenger: dict[datetime, float] = {}
         self._ems_issued_champion: dict[datetime, float] = {}
+        # Latest composed load parts per quarter start (UTC): base, heating,
+        # boiler kWh, and the last composition fallback reason. In memory only.
+        self._ems_issued_components: dict[datetime, tuple[float, float, float]] = {}
+        self._ems_load_fallback: str = "none"
+        # Per-component bias of the composed load; neutral after a restart.
+        self._ems_component_bias = ComponentBias()
         # The same for the legacy PV P50, teaching the PV correction.
         self._ems_issued_pv: dict[datetime, float] = {}
         #: Forecast quality per closed local day (``QualityReport`` objects),
@@ -13605,11 +13613,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Reason for an LP ledger figure without a sealed day in the period.
 
         ``first_day_in_progress`` while the accumulator has a started day and
-        none sealed; otherwise the no-history code.
+        none sealed and no learned day carries a finalised benefit; otherwise
+        the no-history code.
         """
         if before_investment:
             return ROI_UNAVAILABLE_BEFORE_INVESTMENT
-        if net_return_first_day_in_progress(self):
+        if net_return_first_day_in_progress(self) and not learned_history_exists(self):
             return REASON_FIRST_DAY_IN_PROGRESS
         return ROI_UNAVAILABLE_NO_HISTORY
 

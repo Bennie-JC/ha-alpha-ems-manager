@@ -297,6 +297,21 @@ def _score_quarter(coord: Any, result: Any, actual: float, tz: tzinfo) -> None:
         persist_learned(coord)
 
 
+def _teach_component_bias(
+    coord: Any,
+    result: Any,
+    actual: float,
+    role_kwh: Mapping[str, float | None] | None,
+) -> None:
+    """Teach the per-component bias; a quarter without components teaches nothing."""
+    bias = getattr(coord, "_ems_component_bias", None)
+    components = getattr(coord, "_ems_issued_components", {}).get(result.start_utc)
+    if bias is None or components is None:
+        return
+    boiler = (role_kwh or {}).get("boiler")
+    bias.record_quarter(actual, components, boiler)
+
+
 def teach_load(
     coord: Any,
     result: Any,
@@ -326,6 +341,7 @@ def teach_load(
         coord.ems_learned = dataclasses.replace(
             coord.ems_learned, load=learner.to_state()
         )
+        _teach_component_bias(coord, result, actual, role_kwh)
     except Exception as err:
         _LOGGER.warning(
             "EMS load learner update failed (%s: %s)", type(err).__name__, err

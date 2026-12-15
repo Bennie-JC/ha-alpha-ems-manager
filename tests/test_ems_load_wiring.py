@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import math
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -176,6 +177,9 @@ BASE = {
 }
 
 
+HEATING_OK = {"status": "ok", "slope_kwh_per_k": 0.5, "t_heat": 16.0, "days": 30}
+
+
 def _fetch(temp: float = 5.0) -> WeatherFetch:
     first = NOW.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
     points = tuple(
@@ -202,7 +206,7 @@ def _wcoord(enabled: bool = True, extra: dict | None = None, base=BASE):
     coord.entry = SimpleNamespace(data={}, options=options)
     coord.weather = WeatherState(primary=_fetch())
     coord.store.learned_days.return_value = [_day(2), _day(1)]
-    thermal = {"base": base} if base is not None else {}
+    thermal = {"base": base, "heating": dict(HEATING_OK)} if base is not None else {}
     coord.ems_learned = LearnedState(load=_trained_state(), thermal=thermal)
     return coord
 
@@ -216,13 +220,15 @@ def _load(coord, legacy="view"):
     return ems_runner._load_series(coord, NOW, view, legacy)
 
 
-def test_default_off():
+def test_explicit_off_keeps_learned_and_absent_option_uses_default_on():
     off, source = _load(_wcoord(enabled=False))
+    assert source == "learned"
     absent_coord = _wcoord()
     absent_coord.entry = SimpleNamespace(data={}, options={})
     absent, absent_source = _load(absent_coord)
-    assert source == absent_source == "learned"
-    assert off == absent
+    # Default is on: an install without the option uses the composed model.
+    assert absent_source == "weather"
+    assert absent != off
 
 
 def test_weather_source_selected():
@@ -253,7 +259,7 @@ def test_error_falls_back(monkeypatch, failure):
         def boom(*a, **k):
             raise RuntimeError("nope")
 
-        monkeypatch.setattr(ems_runner, "weather_load_series", boom)
+        monkeypatch.setattr(ems_runner, "compose_load", boom)
     elif failure == "no_weather":
         coord.weather = WeatherState()
         monkeypatch.setattr(ems_runner, "select_weather", lambda *a, **k: None)
@@ -288,3 +294,206 @@ def test_snapshot_records_weather_source():
     snap = ems_runner.snapshot_from_refresh(_wcoord(), NOW, _view(), sources)
     assert sources["load"] == "weather"
     assert snap.load_forecast.p50 == _load(_wcoord())[0].p50
+
+
+# --- composed load: base + heating + boiler ----------------------------------
+
+
+def _hcoord(heating=HEATING_OK, temp: float = 5.0, extra: dict | None = None):
+    coord = _wcoord(extra=extra)
+    coord.weather = WeatherState(primary=_fetch(temp=temp))
+    thermal = {"base": BASE}
+    if heating is not None:
+        thermal["heating"] = heating
+    coord.ems_learned = LearnedState(load=_trained_state(), thermal=thermal)
+    return coord
+
+
+def _wl(coord):
+    return ems_runner._weather_load(coord, NOW, _view(), None)
+
+
+def test_no_temperature_returns_none_and_equals_option_off(monkeypatch):
+    coord = _hcoord()
+    monkeypatch.setattr(ems_runner, "select_weather", lambda *a, **k: None)
+    assert _wl(coord) is None
+    assert coord._ems_load_fallback == "no_temperature"
+    off = _wcoord(enabled=False)
+    assert _load(coord) == _load(off)
+
+
+def test_missing_history_returns_none():
+    coord = _hcoord()
+    coord.ems_learned = LearnedState(load=_trained_state(), thermal={})
+    assert _wl(coord) is None
+    assert coord._ems_load_fallback == "no_history"
+    empty = _hcoord()
+    empty.store.learned_days.return_value = []
+    assert _wl(empty) is None
+    assert empty._ems_load_fallback == "no_history"
+
+
+@pytest.mark.parametrize(
+    "heating",
+    [
+        None,
+        {**HEATING_OK, "status": "no_slope"},
+        {**HEATING_OK, "status": "too_few_days"},
+    ],
+)
+def test_heating_not_ok_equals_base_only(heating):
+    coord = _hcoord(heating)
+    series = _wl(coord)
+    assert coord._ems_load_fallback == "no_heating"
+    zero = _hcoord({**HEATING_OK, "slope_kwh_per_k": 0.0})
+    assert series.p50 == pytest.approx(_wl(zero).p50)
+    assert all(c[1] == 0.0 for c in coord._ems_issued_components.values())
+
+
+def test_heating_adds_and_components_sum_to_the_series():
+    coord = _hcoord()
+    series = _wl(coord)
+    assert coord._ems_load_fallback == "none"
+    base_only = _wl(_hcoord(None))
+    assert sum(series.p50) > sum(base_only.p50)
+    comps = coord._ems_issued_components
+    assert len(comps) == len(series.p50)
+    assert sum(series.p50) == pytest.approx(sum(sum(c) for c in comps.values()))
+    assert all(k.tzinfo is not None and k.utcoffset() == timedelta(0) for k in comps)
+    mild = _wl(_hcoord(temp=20.0))
+    assert sum(mild.p50) == pytest.approx(sum(base_only.p50))
+
+
+@pytest.mark.parametrize(
+    "reserve",
+    [
+        {},
+        {"emergency_reserve_enabled": True},
+        {"emergency_reserve_enabled": True, "emergency_reserve_override_percent": 40},
+    ],
+    ids=["off", "on-not-raised", "on-raised"],
+)
+def test_load_series_is_identical_across_reserve_states(reserve):
+    reference = _wl(_hcoord())
+    assert _wl(_hcoord(extra=reserve)) == reference
+    snap = _run(_hcoord(extra=reserve), _view())
+    assert snap.load_forecast.p50 == pytest.approx(reference.p50)
+
+
+def test_component_bias_reaches_the_weather_series_through_the_runner():
+    from custom_components.alpha_ems_manager.ems.forecast.load import (
+        MIN_ERRORS_FOR_BAND,
+    )
+    from custom_components.alpha_ems_manager.ems.forecast.load_components import (
+        ComponentBias,
+    )
+
+    plain = _hcoord()
+    base_series = _wl(plain)
+    coord = _hcoord()
+    bias = ComponentBias()
+    for _ in range(MIN_ERRORS_FOR_BAND):
+        bias.record("base", 2.0, 1.0)
+    coord._ems_component_bias = bias
+    series = _wl(coord)
+    assert sum(series.p50) > sum(base_series.p50)
+    # recorded components stay raw, so the bias learns against the raw forecast
+    assert coord._ems_issued_components == plain._ems_issued_components
+
+
+# --- learned boiler profile in the composed load -----------------------------
+
+
+def _boiler_day(offset: int, kwh: float = 0.2) -> DayRecord:
+    day = _day(offset)
+    day.role_kwh = {"boiler": [kwh * (1 + i % 4) for i in range(96)]}
+    return day
+
+
+def _bcoord(days=None, extra: dict | None = None):
+    coord = _hcoord(extra=extra)
+    coord.store.learned_days.return_value = (
+        [_boiler_day(2), _boiler_day(1)] if days is None else days
+    )
+    return coord
+
+
+def _spy_compose(monkeypatch):
+    seen = {}
+    real = ems_runner.compose_load
+
+    def spy(*args, **kwargs):
+        seen["boiler"] = args[2]
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ems_runner, "compose_load", spy)
+    return seen
+
+
+def test_boiler_profile_is_added_by_local_slot(monkeypatch):
+    seen = _spy_compose(monkeypatch)
+    plain = _wl(_bcoord(days=[_day(2), _day(1)]))
+    assert seen["boiler"] is None
+    coord = _bcoord()
+    series = _wl(coord)
+    boiler = seen["boiler"]
+    assert len(boiler) == len(series.p50)
+    local = _view().tz
+    for i, value in enumerate(boiler):
+        t = (ems_runner._quarter_floor(NOW) + timedelta(minutes=15 * i)).astimezone(
+            local
+        )
+        slot = t.hour * 4 + t.minute // 15
+        assert value == pytest.approx(0.2 * (1 + slot % 4))
+    assert sum(series.p50) > sum(plain.p50)
+    assert sum(c[2] for c in coord._ems_issued_components.values()) == pytest.approx(
+        sum(boiler)
+    )
+
+
+def test_modelled_boiler_gets_no_boiler_part(monkeypatch):
+    seen = _spy_compose(monkeypatch)
+    coord = _bcoord()
+    monkeypatch.setattr(
+        ems_runner, "_modelled_roles", lambda c, o: frozenset({"boiler"})
+    )
+    _wl(coord)
+    assert seen["boiler"] is None
+
+
+@pytest.mark.parametrize(
+    ("start", "steps"),
+    [
+        (datetime(2026, 3, 28, 22, 0, tzinfo=UTC), 96),
+        (datetime(2026, 10, 24, 22, 0, tzinfo=UTC), 100),
+        (datetime(2026, 6, 1, 10, 15, tzinfo=UTC), 60),
+    ],
+    ids=["spring-forward", "fall-back", "mid-day"],
+)
+def test_boiler_quarters_follow_local_slots_over_midnight_and_dst(
+    monkeypatch, start, steps
+):
+    tz = ZoneInfo("Europe/Amsterdam")
+    view = SimpleNamespace(tz=tz, today=NOW.date())
+    monkeypatch.setattr(
+        ems_runner, "learned_days", lambda c, before=None: [_boiler_day(1)]
+    )
+    monkeypatch.setattr(ems_runner, "_modelled_roles", lambda c, o: frozenset())
+    out = ems_runner._boiler_quarters(SimpleNamespace(), {}, view, start, steps)
+    assert len(out) == steps
+    for i, v in enumerate(out):
+        t = (start + timedelta(minutes=15 * i)).astimezone(tz)
+        assert v == pytest.approx(0.2 * (1 + (t.hour * 4 + t.minute // 15) % 4))
+
+
+@pytest.mark.parametrize(
+    "reserve",
+    [
+        {},
+        {"emergency_reserve_enabled": True},
+        {"emergency_reserve_enabled": True, "emergency_reserve_override_percent": 40},
+    ],
+    ids=["off", "on-not-raised", "on-raised"],
+)
+def test_boiler_wiring_is_identical_across_reserve_states(reserve):
+    assert _wl(_bcoord(extra=reserve)) == _wl(_bcoord())

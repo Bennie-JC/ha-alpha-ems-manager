@@ -81,6 +81,20 @@ def _areas(hass: HomeAssistant) -> tuple[AreaSnap, ...]:
     return tuple(sorted(out, key=lambda a: a.area_id))
 
 
+def _device_config_entry_ids(dev: Any) -> tuple[str, ...]:
+    """Config entry ids of a device without the deprecated multi-entry access.
+
+    Newer HA gives a device one ``config_entry_id`` and logs a deprecation
+    warning on ``config_entries`` (except for composite devices). HA 2025.1.0
+    has no ``config_entry_id``, so fall back to ``config_entries`` there.
+    """
+    if not getattr(dev, "is_composite_device", False):
+        entry_id = getattr(dev, "config_entry_id", None)
+        if isinstance(entry_id, str) and entry_id:
+            return (entry_id,)
+    return tuple(sorted(getattr(dev, "config_entries", ())))
+
+
 def _devices(hass: HomeAssistant) -> tuple[DeviceSnap, ...]:
     registry = dr.async_get(hass)
     out = []
@@ -92,7 +106,7 @@ def _devices(hass: HomeAssistant) -> tuple[DeviceSnap, ...]:
                 name=str(name or ""),
                 manufacturer=getattr(dev, "manufacturer", None),
                 model=getattr(dev, "model", None),
-                config_entry_ids=tuple(sorted(getattr(dev, "config_entries", ()))),
+                config_entry_ids=_device_config_entry_ids(dev),
                 sw_version=getattr(dev, "sw_version", None),
                 via_device_id=getattr(dev, "via_device_id", None),
                 area_id=_opt_str(getattr(dev, "area_id", None)),
