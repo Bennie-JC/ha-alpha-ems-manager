@@ -347,8 +347,8 @@ class PriceService:
         if source == PRICE_SOURCE_ENERGYCHARTS:
             return ENERGYCHARTS_URL, {
                 "bzn": "NL",
-                "start": (day - timedelta(days=1)).isoformat(),
-                "end": (day + timedelta(days=1)).isoformat(),
+                "start": day.isoformat(),
+                "end": day.isoformat(),
             }
         quarters = market_day_quarters(day)
         fmt = "%Y%m%d%H%M"
