@@ -760,6 +760,7 @@
         "no_price_data": "No day-ahead prices have been stored yet.",
         "no_pv": "No PV forecast is available.",
         "no_reserve_projection": "No reserve projection could be formed.",
+        "no_change_planned": "The emergency reserve floor does not change within the planning horizon.",
         "no_tariff_rules": "The statutory tariff rules are not confirmed for today. Set the tariff rules date in the supplier and prices options.",
         "price_calculation_failed": "The all-in price could not be calculated from the tariff options.",
         "no_supplier": "No supplier is configured, so there is no supplier-based price. Choose a supplier in the supplier and prices options.",

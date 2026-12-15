@@ -493,7 +493,7 @@ nooit `0`.
 | Solve time | `sensor.alpha_ems_solve_time` | ms | meting |
 | Active strategy | `sensor.alpha_ems_active_strategy` | — | `lp`, `native`, `off` (`dp` is een verouderde waarde die verdwijnt) |
 | System status | `sensor.alpha_ems_system_status` | — | `ok`, `warning`, `problem`: het slechtste resultaat van de installatiecontroles; attributen bevatten de aantallen en de mislukte controle-id's |
-| Battery efficiency | `sensor.alpha_ems_battery_efficiency` | % | De geleerde round-trip-efficiëntie van de batterij; attributen `configured`, `learned` en `gap_pct` (geleerd min ingesteld). Onbekend tot het geleerd is, met `unavailable_reason` als uitleg |
+| Battery efficiency | `sensor.alpha_ems_battery_efficiency` | % | De round-trip-efficiëntie van de batterij die het plan toepast (geleerd, ingesteld of standaard; attribuut `applied_source` noemt de bron); attributen `configured`, `learned` en `gap_pct` (geleerd min ingesteld). Alleen onbekend als er niets wordt toegepast, met `unavailable_reason` als uitleg |
 | Fallback reason | `sensor.alpha_ems_fallback_reason` | — | `unknown` als er geen terugval is |
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | totaal, reset om lokale middernacht |
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | totaal, reset op de eerste van de maand om lokale middernacht |

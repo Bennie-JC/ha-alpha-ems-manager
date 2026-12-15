@@ -451,15 +451,16 @@ def _system_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
 
 
 def _battery_efficiency_value(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Learned round-trip efficiency in percent, only while the plan applies it."""
-    report = battery_efficiency(coordinator)
-    if report["applied_source"] == "learned":
-        return report["learned_pct"]
-    return None
+    """Round-trip efficiency in percent that the plan applies.
+
+    The source (``learned``, ``configured`` or ``default``) is the
+    ``applied_source`` attribute; the raw learned value stays in ``learned``.
+    """
+    return battery_efficiency(coordinator)["applied_pct"]
 
 
 def _battery_efficiency_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Configured, learned, source, rejected learned value and gap in percent."""
+    """Configured, learned, applied value and source, rejected value and gap."""
     report = battery_efficiency(coordinator)
     attrs: dict[str, Any] = {
         "configured": report["configured_pct"],
@@ -474,7 +475,7 @@ def _battery_efficiency_attributes(coordinator: AlphaEmsCoordinator) -> dict[str
     }
     reason = (
         unavailable_reason(coordinator, SENSOR_BATTERY_EFFICIENCY)
-        if report["applied_source"] != "learned"
+        if report["applied_pct"] is None
         else None
     )
     attrs["unavailable_reason"] = reason["code"] if reason else None
