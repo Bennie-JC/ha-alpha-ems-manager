@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import logging
+import re
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
@@ -355,6 +356,16 @@ class SourceRefresher:
             max_age=timedelta(hours=1),
             detail=detail,
         )
+
+
+_URL_RE = re.compile(r"\S*://\S*|\S*\?\S*")
+
+
+def _safe_detail(detail: str | None) -> str | None:
+    """A short failure cause for diagnostics: no URL, query string or key."""
+    if not detail:
+        return None
+    return _URL_RE.sub("<redacted>", detail)[:200]
 
 
 def _step_starts(now: datetime, steps: int) -> list[datetime]:
@@ -734,6 +745,7 @@ def emergency_reserve_diagnostics(
                 "source": report.source_id,
                 "status": report.status.value,
                 "age_min": age,
+                "detail": _safe_detail(report.detail),
             }
         )
     return {

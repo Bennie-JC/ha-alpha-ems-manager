@@ -135,11 +135,13 @@ from .ems.execution.translate import (
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.load_components import (
+    BOILER_OK,
     FALLBACK_NO_HEATING,
     FALLBACK_NO_HISTORY,
     FALLBACK_NO_TEMPERATURE,
     FALLBACK_NONE,
     HEATING_OK,
+    boiler_profile,
     compose_load,
 )
 from .ems.forecast.multiday import extend_days, extend_load_days
@@ -1090,6 +1092,34 @@ def _base_profile(coordinator: Any, view: RefreshView, flex: frozenset[str]) -> 
     )
 
 
+def _boiler_quarters(
+    coordinator: Any,
+    options: Mapping[str, Any],
+    view: RefreshView,
+    start: datetime,
+    steps: int,
+) -> list[float] | None:
+    """Learned boiler kWh per forecast quarter, or ``None`` for no boiler part.
+
+    ``None`` unless boiler history exists and the boiler is not an LP asset, so
+    the boiler is never counted twice. Forecast only: nothing is written.
+    """
+    profile, status = boiler_profile(
+        learned_days(coordinator, before=view.today),
+        modelled="boiler" in _modelled_roles(coordinator, options),
+    )
+    if status != BOILER_OK:
+        return None
+    slots = [
+        t.hour * 4 + t.minute // 15
+        for t in (
+            (start + timedelta(minutes=15 * i)).astimezone(view.tz)
+            for i in range(steps)
+        )
+    ]
+    return [profile[slot] for slot in slots]
+
+
 def _weather_load(
     coordinator: Any,
     now: datetime,
@@ -1146,11 +1176,10 @@ def _weather_load(
         if isinstance(heating, Mapping) and heating.get("status") == HEATING_OK:
             slope = float(heating["slope_kwh_per_k"])
             reason = FALLBACK_NONE
-        # The boiler profile (P-1069) has no source yet: no boiler part.
         series, components = compose_load(
             profile,
             slope,
-            None,
+            _boiler_quarters(coordinator, options, view, start, steps),
             np.array(selection.temperature_c, dtype=float),
             np.array([sigma_k(h) for h in selection.lead_h], dtype=float),
             now,
@@ -2973,6 +3002,7 @@ class ShadowRunner:
             "purchase_class_counts": self._purchase_class_counts(),
             "reserve_source": self._emergency.reserve_source,
             "restart_gate": self._restart_gate_block(),
+            "net_return_restore": getattr(self.net_return, "restore_info", None),
         }
 
     def _restart_gate_block(self) -> dict[str, Any] | None:

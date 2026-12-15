@@ -73,7 +73,7 @@ kies die agenda in hetzelfde formulier.
 Elke bron meldt een status, het laatste ophaalmoment en een detailtekst, zichtbaar op de
 sensor **Emergency sources healthy**. Een verouderde of onbereikbare bron blijft nog twee
 keer zijn normale versheidsvenster meetellen. Daarna wordt hij genegeerd en de reden noemt de
-bron (bijvoorbeeld `stale_source:<naam>`), zodat een falende feed nooit stilletjes als
+bron (bijvoorbeeld `stale_source:<naam>`, of `source_unavailable:<naam>` als hij nooit gelukt is), zodat een falende feed nooit stilletjes als
 "geen risico" overkomt. Het seizoensniveau (normaal of winter) blijft altijd als ondergrens
 van het risico gelden.
 

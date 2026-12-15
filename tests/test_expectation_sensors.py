@@ -408,14 +408,20 @@ class _Trend:
         return self._summary
 
 
-def _trend(bias):
-    window = None if bias is False else {"mae": 0.2, "bias_pct": bias, "n": 5}
+def _trend(bias, n=96, windows=None):
+    window = None if bias is False else {"mae": 0.2, "bias_pct": bias, "n": n}
     return _Trend(
         {
             "active": {"load": "load_champion"},
-            "quantities": {"load": {"load_champion": {"7d": window}}},
+            "quantities": {
+                "load": {"load_champion": windows or {"7d": window}},
+            },
         }
     )
+
+
+def _win(bias, n):
+    return {"mae": 0.2, "bias_pct": bias, "n": n}
 
 
 @pytest.mark.parametrize(
@@ -432,6 +438,44 @@ def _trend(bias):
 def test_reliability_derives_from_the_error_trend(bias, expected) -> None:
     coordinator = _with_pv(_coordinator(None), trend=_trend(bias))
     assert _total(coordinator, "forecast_reliability") == expected
+
+
+MIN_N = sensor_module.FORECAST_RELIABILITY_MIN_SAMPLES
+
+
+def _attrs(coordinator):
+    return TOTAL_BY_KEY["forecast_reliability"].attributes_fn(coordinator)
+
+
+def test_reliability_boundary_on_the_7d_window() -> None:
+    at = _with_pv(_coordinator(None), trend=_trend(5.0, n=MIN_N))
+    assert _total(at, "forecast_reliability") == 95.0
+    assert _attrs(at)["samples"] == MIN_N
+    assert _attrs(at)["window"] == "7d"
+    assert _attrs(at)["unavailable_reason"] is None
+    assert _attrs(at)["unavailable_reason_text"] is None
+    below = _with_pv(_coordinator(None), trend=_trend(5.0, n=MIN_N - 1))
+    assert _total(below, "forecast_reliability") is None
+    assert _attrs(below)["unavailable_reason"] == "learning_in_progress"
+    assert "samples" not in _attrs(below)
+
+
+def test_reliability_falls_back_to_the_30d_window() -> None:
+    windows = {"7d": _win(1.0, MIN_N - 1), "30d": _win(-8.0, MIN_N)}
+    coordinator = _with_pv(_coordinator(None), trend=_trend(0, windows=windows))
+    assert _total(coordinator, "forecast_reliability") == 92.0
+    assert _attrs(coordinator)["window"] == "30d"
+    assert _attrs(coordinator)["samples"] == MIN_N
+    windows["30d"] = _win(-8.0, MIN_N - 1)
+    assert _total(coordinator, "forecast_reliability") is None
+
+
+def test_reliability_never_publishes_without_a_bias() -> None:
+    windows = {"7d": _win(None, 5000), "30d": _win(None, 5000)}
+    coordinator = _with_pv(_coordinator(None), trend=_trend(0, windows=windows))
+    assert _total(coordinator, "forecast_reliability") is None
+    windows["30d"] = _win(2.0, 5000)
+    assert _total(coordinator, "forecast_reliability") == 98.0
 
 
 def test_reliability_is_unknown_without_a_trend_or_with_a_broken_one() -> None:

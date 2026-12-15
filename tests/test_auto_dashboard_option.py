@@ -158,3 +158,49 @@ def test_outage_detection_source_in_entry_data_counts() -> None:
         options={},
     )
     assert SourceConfig.from_entry(entry).has_outage_management is True
+
+
+async def test_run_sync_stores_no_card_for_a_device_with_only_dead_entities(
+    hass: HomeAssistant,
+) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    hass.states.async_set("sensor.acme_dead", "unavailable")
+    hass.states.async_set("sensor.acme_off", "unknown")
+    hass.states.async_set("sensor.acme_live", "4")
+    results = {
+        k: SimpleNamespace(
+            name=n,
+            area=None,
+            function="other",
+            confidence="base",
+            card_entity_ids=ids,
+        )
+        for k, n, ids in (
+            ("a", "Dead socket", ("sensor.acme_dead", "sensor.acme_off")),
+            ("b", "Mixed socket", ("sensor.acme_dead", "sensor.acme_live")),
+        )
+    }
+    entry = SimpleNamespace(
+        entry_id="e1",
+        runtime_data=SimpleNamespace(
+            config=SimpleNamespace(
+                auto_dashboard=True,
+                has_pv=False,
+                battery_soc_entity=None,
+                ev_power_entity=None,
+                has_heating_cooling=False,
+                has_boiler=False,
+                has_outage_management=False,
+            ),
+            device_functions=results,
+        ),
+    )
+    with patch.object(ds, "async_sync_dashboard", AsyncMock()) as sync:
+        await ds.async_run_dashboard_sync(hass, entry)
+    devices = sync.await_args.kwargs["profile"].devices
+    assert [(d.name, d.entity_ids) for d in devices] == [
+        ("Dead socket", ()),
+        ("Mixed socket", ("sensor.acme_live",)),
+    ]

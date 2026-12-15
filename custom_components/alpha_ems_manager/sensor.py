@@ -3583,17 +3583,55 @@ def _energy_cost(coordinator: AlphaEmsCoordinator) -> float | None:
     return _round(day.cost_eur)
 
 
-def _forecast_reliability(coordinator: AlphaEmsCoordinator) -> float | None:
-    """100 minus the absolute 7-day bias % of the active load forecaster, 0-100.
+#: Fewest scored intervals a trend window needs before the reliability sensor
+#: publishes from it: 96 quarter-hour intervals, one day of load samples.
+#: Below that the bias is too noisy to call a reliability.
+FORECAST_RELIABILITY_MIN_SAMPLES = 96
 
-    Read from the existing ``ErrorTrend`` values; None with too little data.
-    """
+
+def _reliability_window(
+    coordinator: AlphaEmsCoordinator,
+) -> tuple[str, dict[str, Any]] | None:
+    """The 7d window, else the 30d window, that holds enough samples and a bias."""
     active, per = _trend_quantity(coordinator, "load")
-    window = (per.get(active) or {}).get("7d")
-    bias = None if not window else window.get("bias_pct")
-    if bias is None:
+    windows = per.get(active) or {}
+    for name in ("7d", "30d"):
+        window = windows.get(name)
+        if (
+            window
+            and window.get("bias_pct") is not None
+            and (window.get("n") or 0) >= FORECAST_RELIABILITY_MIN_SAMPLES
+        ):
+            return name, window
+    return None
+
+
+def _forecast_reliability(coordinator: AlphaEmsCoordinator) -> float | None:
+    """100 minus the absolute bias % of the active load forecaster, 0-100.
+
+    Read from the existing ``ErrorTrend`` values: the 7-day window when it holds
+    ``FORECAST_RELIABILITY_MIN_SAMPLES`` samples and a bias, else the 30-day
+    window under the same test; None otherwise.
+    """
+    found = _reliability_window(coordinator)
+    if found is None:
         return None
+    bias = found[1]["bias_pct"]
     return round(max(0.0, min(100.0, 100.0 - abs(bias))), 1)
+
+
+def _forecast_reliability_attributes(
+    coordinator: AlphaEmsCoordinator,
+) -> dict[str, Any]:
+    """Name what the value rests on, or give the reason while it is unknown."""
+    found = _reliability_window(coordinator)
+    attrs: dict[str, Any] = {}
+    if found is not None:
+        attrs["samples"] = found[1]["n"]
+        attrs["window"] = found[0]
+    return _with_value_reason(
+        coordinator, SENSOR_FORECAST_RELIABILITY, attrs, _forecast_reliability
+    )
 
 
 def _energy_cost_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -3606,6 +3644,7 @@ _PLAIN_ATTRIBUTES: dict[str, Callable[[AlphaEmsCoordinator], dict[str, Any]]] = 
     SENSOR_EXPECTED_ENERGY_COST: _energy_cost_attributes,
     SENSOR_ACTUAL_LOAD_SO_FAR: _base_load_attributes,
     SENSOR_MEASURED_LOAD_SO_FAR: _measured_attributes,
+    SENSOR_FORECAST_RELIABILITY: _forecast_reliability_attributes,
 }
 
 

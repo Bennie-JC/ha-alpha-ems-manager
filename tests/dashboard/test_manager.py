@@ -432,10 +432,68 @@ def test_device_views_from_coordinator_results() -> None:
         card_entity_ids=("sensor.a",),
     )
     coordinator = SimpleNamespace(device_functions={"stat": result})
-    assert ds._device_views(coordinator) == (
+    hass = _hass_with({"sensor.a": "1"})
+    assert ds._device_views(coordinator, hass) == (
         DeviceView("Boiler", "Garage", "boiler", "certain", ("sensor.a",)),
     )
-    assert ds._device_views(SimpleNamespace()) == ()
+    assert ds._device_views(SimpleNamespace(), hass) == ()
+
+
+def _hass_with(states: dict[str, str]) -> Any:
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        states=SimpleNamespace(
+            get=lambda eid: (
+                SimpleNamespace(state=states[eid]) if eid in states else None
+            )
+        )
+    )
+
+
+def _coordinator(*cards: tuple[str, ...]) -> Any:
+    from types import SimpleNamespace
+
+    results = {
+        f"k{i}": SimpleNamespace(
+            name=f"Socket {i}",
+            area=None,
+            function="other",
+            confidence="base",
+            card_entity_ids=ids,
+        )
+        for i, ids in enumerate(cards)
+    }
+    return SimpleNamespace(device_functions=results)
+
+
+def test_device_views_drop_dead_entities_and_keep_order() -> None:
+    hass = _hass_with(
+        {
+            "sensor.acme_a": "5",
+            "sensor.acme_b": "unavailable",
+            "sensor.acme_c": "unknown",
+            "sensor.acme_d": "0",
+        }
+    )
+    coordinator = _coordinator(
+        ("sensor.acme_d", "sensor.acme_b", "sensor.acme_a", "sensor.acme_c"),
+        ("sensor.acme_b", "sensor.acme_c", "sensor.acme_missing"),
+    )
+    views = ds._device_views(coordinator, hass)
+    assert views[0].entity_ids == ("sensor.acme_d", "sensor.acme_a")
+    assert views[1].entity_ids == ()
+
+
+def test_device_with_only_dead_entities_gets_no_card() -> None:
+    hass = _hass_with({"sensor.acme_a": "unavailable", "sensor.acme_l": "3"})
+    views = ds._device_views(_coordinator(("sensor.acme_a",), ("sensor.acme_l",)), hass)
+    dashboard = build_dashboard(ds.profile_from_config(_config_with(), views), None)
+    text = json.dumps(dashboard)
+    assert "sensor.acme_l" in text
+    assert "sensor.acme_a" not in text
+    assert "Socket 1" in text
+    assert "Socket 0" not in text
 
 
 def _registry_entry(hass: HomeAssistant):
