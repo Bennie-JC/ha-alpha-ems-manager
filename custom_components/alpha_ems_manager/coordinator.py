@@ -3487,7 +3487,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._observe_arm(snapshot, now)
 
         await self._async_renew_floor_hold(now, snapshot)
-        if ended is None and quarter is None and run is None:
+        # An admitted run still waiting for its window commands nothing yet, so it
+        # does not keep the floor hold away; its own start replaces the hold.
+        if ended is None and quarter is None and (run is None or not run.actionable_at(now)):
             await self._async_enforce_floor_hold(now, snapshot)
             if getattr(self, "_floor_hold", None) is not None:
                 # The hold is the authority for what is running; the orphan stop
@@ -8353,13 +8355,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         20/25-minute dead-man, and at most a handful of writes per quarter. If the
         dispatch is found inactive the whole hold is written again.
 
-        The hold ends when a run takes over (a record or a carried run exists) or
-        when no floor applies any more, which is when the resting cleanup runs.
+        The hold ends when a run takes over (its record exists: it armed) or when
+        no floor applies any more, which is when the resting cleanup runs. An
+        admitted run that has not armed yet -- its window still closed, or its
+        start not landed -- leaves the hold in place: the start is decided while
+        the hold is in memory (``own_floor_hold``) and replaces it (#2113).
         """
         hold = getattr(self, "_floor_hold", None)
         if hold is None:
             return
-        if self.store.execution_record is not None or self._carried is not None:
+        if self.store.execution_record is not None:
             self._set_floor_hold(None)
             return
         held_floor, written_at = hold
@@ -8424,8 +8429,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         writes the persistent discharge cutoff.
 
         Gates, in order: the controller is live (off and trial refuse), own mode
-        is active or the LP steers a hold step at the floor, no run or record is
-        executing, a floor applies, and a dispatch that is running is ours. The
+        is active or the LP steers a hold step at the floor (a step the quarter
+        decision does not execute counts as a hold), no run record exists and no
+        admitted run has its window open (a run waiting for its window does not
+        block the hold; its start replaces it), a floor applies, and a dispatch that is running is ours. The
         write is read back (enabled, and the cutoff as sent). Idempotent: with a
         hold in place this writes nothing, the renewal owns it. Retry and block
         reasons are not decided here; the caller gets the result of this attempt.
@@ -8473,11 +8480,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         lp_steering = getattr(live, "source", None) == SOURCE_LP
         if not own_mode and not lp_steering:
             return FLOOR_ENFORCE_NOT_OWN_MODE
-        if (
-            self.store.execution_record is not None
-            or self._carried is not None
-            or self._quarter is not None
-        ):
+        if self._run_owns_battery(now) or self._quarter is not None:
             return FLOOR_ENFORCE_BUSY
         if getattr(self, "_floor_hold", None) is not None:
             return FLOOR_ENFORCE_HELD
@@ -8501,11 +8504,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             decision = decide_lp_floor_hold(
                 lp_steering=lp_steering,
                 commanded_battery_kw=getattr(live, "commanded_battery_kw", None),
+                executed_battery_kw=getattr(live, "executed_step_kw", None),
                 soc_percent=self._read_soc_percent(),
                 wanted_floor_percent=wanted,
-                run_in_progress=(
-                    self.store.execution_record is not None or self._carried is not None
-                ),
+                run_in_progress=self._run_owns_battery(now),
                 dispatch_foreign=foreign,
             )
             if not decision.write:
@@ -8523,6 +8525,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return FLOOR_ENFORCE_FAILED
         self._set_floor_hold((wanted, now))
         return FLOOR_ENFORCE_WRITTEN
+
+    @callback
+    def _run_owns_battery(self, now: datetime) -> bool:
+        """Return whether a run, not the floor hold, decides the battery at ``now``.
+
+        A run record (the run armed) always does; an admitted run does once its
+        window is open. While an admitted run waits for its window nothing
+        commands the battery, so it must not keep the floor hold away (#2113).
+        """
+        if self.store.execution_record is not None:
+            return True
+        carried = self._carried
+        return carried is not None and carried.actionable_at(now)
 
     @callback
     def _plan_floor_percent(self) -> int | None:

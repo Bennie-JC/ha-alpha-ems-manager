@@ -3538,6 +3538,20 @@ def _commanded_kw(plan: Any, anchor: datetime, now: datetime) -> float | None:
         return None
 
 
+def _executed_kw(rows: Iterable[RowSpec], now: datetime) -> float | None:
+    """Battery power (kW, unsigned) the decision of the quarter at ``now`` executes.
+
+    Read from the frozen quarter decision, not the raw LP step: a step that is
+    not executable (below the minimum delivery, a refused or blocked charge, a
+    hold below the reserve) executes ``0.0`` whatever the LP power was. ``None``
+    when no row with a decision covers ``now``.
+    """
+    for row in rows:
+        if row.start <= now < row.end and row.decision is not None:
+            return row.decision.power_kw
+    return None
+
+
 def _first_charge_start_soc(
     plan: Any,
     rows: Iterable[RowSpec],
@@ -3608,6 +3622,11 @@ class LiveSelector:
         #: Battery power (kW, charge positive) of the LP step of the last
         #: ``select``; ``None`` unless the LP was chosen. Diagnostics only.
         self.commanded_battery_kw: float | None = None
+        #: Battery power (kW, unsigned) the frozen decision of the quarter
+        #: covering ``now`` executes: ``0.0`` when that quarter executes nothing
+        #: (a hold, or a step below the minimum delivery); ``None`` when no
+        #: decision covers ``now``. Read by the floor-hold decision.
+        self.executed_step_kw: float | None = None
         #: Last ``ok`` outcome with its solve time, reused on idle cycles.
         self._last_ok: tuple[PlannerOutcome, datetime] | None = None
         #: Shadow count of the non-steerable quarters of the last LP plan.
@@ -3733,6 +3752,7 @@ class LiveSelector:
         self._held = None
         self._prev_charge_starts = frozenset()
         self.commanded_battery_kw = None
+        self.executed_step_kw = None
 
     def _own_mode(self, reason: str) -> None:
         """Hand the battery to the native AlphaESS mode for this cycle."""
@@ -3981,6 +4001,7 @@ class LiveSelector:
         self.precautionary_blocked_count = 0
         self.purchase_class_counts = _empty_purchase_counts()
         self.commanded_battery_kw = None
+        self.executed_step_kw = None
         try:
             mode = parse_steering(steering)
             if mode is Steering.EMS_LP:
@@ -4123,6 +4144,7 @@ class LiveSelector:
             # publishes nothing and nothing else may charge against it.
             self.source = SOURCE_LP
             self.commanded_battery_kw = _commanded_kw(outcome.plan, anchor, now)
+            self.executed_step_kw = _executed_kw(rows, now)
             if revision is not None:
                 for target in targets:
                     target["revision"] = revision(
