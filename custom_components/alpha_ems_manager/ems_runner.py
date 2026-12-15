@@ -1154,6 +1154,7 @@ def _weather_load(
             start,
             view.tz,
             sigma_table=learned_sigma_table(coordinator),
+            bias=getattr(coordinator, "_ems_component_bias", None),
         )
     except Exception as err:
         _LOGGER.warning(
