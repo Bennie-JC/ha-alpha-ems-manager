@@ -4058,7 +4058,20 @@ class LiveSelector:
                 # The chain's LP hysteresis is untouched outside ``ems_lp``.
                 choice = choose(mode, None, RECOVERY_CYCLES)
             self.chosen = choice.source
-            if choice.source != SOURCE_LP:
+            # A cold-restart recovery (``lp_recovering``) with the battery
+            # below the reserve floor must refill in the first cycle: the LP
+            # pipeline below runs and only reserve-recovery targets are
+            # published. ``chosen`` stays own mode (the chain's verdict).
+            recovery_only = (
+                choice.source != SOURCE_LP
+                and choice.reason == FallbackReason.LP_RECOVERING
+                and measured_soc_kwh is not None
+                and math.isfinite(measured_soc_kwh)
+                and math.isfinite(reserve_floor_kwh)
+                and reserve_floor_kwh > 0.0
+                and measured_soc_kwh < reserve_floor_kwh
+            )
+            if choice.source != SOURCE_LP and not recovery_only:
                 # Own mode: nothing new is admitted. A run in progress ends
                 # through the existing executor and ownership logic.
                 self._own_mode(str(choice.reason))
@@ -4163,7 +4176,7 @@ class LiveSelector:
                     return ()
                 if self.gate.passed:
                     self.gate_pending = False
-            if blocked:
+            if blocked or recovery_only:
                 # The class comes from SoC and floor only, never from the
                 # target's ``purpose`` or ``compelled_kwh``. Export is not built.
                 targets = [
@@ -4172,7 +4185,11 @@ class LiveSelector:
                     if t is not None and c is PurchaseClass.RESERVE_RECOVERY
                 ]
                 if not targets:
-                    self._own_mode(BLOCKED_UNCONFIRMED_TARIFFS)
+                    self._own_mode(
+                        BLOCKED_UNCONFIRMED_TARIFFS
+                        if blocked
+                        else str(FallbackReason.LP_RECOVERING)
+                    )
                     return ()
             else:
                 export_target = lp_export_target(
