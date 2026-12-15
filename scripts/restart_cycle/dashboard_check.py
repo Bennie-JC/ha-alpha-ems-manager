@@ -16,6 +16,25 @@ from scripts.restart_cycle.result import RestartResult
 CHECK_NAME = "dashboard_entities"
 DEFAULT_PROFILE = "full"
 DEFAULT_PREFIX = "alpha_ems_"
+#: The profile of the seeded installation: a PV system with a battery, no EV, no
+#: heating, no boiler and no outage detection.
+SEED_PROFILE = "pv,battery"
+#: Dashboard keys whose sensors the integration creates only for some options
+#: (``sensor.py`` ``_option_gated_sensor_keys``); the seed has the emergency
+#: reserve off in its base state and no deferrable device, so these do not exist
+#: there by design. With the reserve on, the reserve keys are checked again.
+RESERVE_KEYS = (
+    "emergency_reserve_kwh",
+    "emergency_reserve_percent",
+    "emergency_reserve_reason",
+)
+NO_DEFERRABLE_DEVICE_KEYS = ("ng_start_advice_time",)
+
+
+def not_created(emergency_reserve: str) -> tuple[str, ...]:
+    """Keys the seeded options do not create, so they are not expected."""
+    keys = NO_DEFERRABLE_DEVICE_KEYS
+    return keys + (RESERVE_KEYS if emergency_reserve == "off" else ())
 
 
 def fetch_states(base_url: str, access: str) -> list[dict[str, Any]]:
@@ -28,10 +47,12 @@ def check_dashboard(
     states: list[dict[str, Any]],
     profile: str = DEFAULT_PROFILE,
     prefix: str = DEFAULT_PREFIX,
+    skip_keys: tuple[str, ...] = (),
 ) -> None:
     """Add the ``dashboard_entities`` check; the detail holds counts only."""
     vde = importlib.import_module("scripts.verify_dashboard_entities")
     keys, unmapped = vde.dashboard_entities(vde.build_profile(profile))
+    keys = {key: entity for key, entity in keys.items() if key not in skip_keys}
     outcome = vde.build_result(vde.classify(keys, states, prefix), unmapped)
     counts = ", ".join(f"{name}={n}" for name, n in outcome["counts"].items())
     result.add(CHECK_NAME, bool(outcome["passed"]), counts)

@@ -176,7 +176,9 @@ def _restart(
         dashboard_check.check_dashboard(
             result,
             dashboard_check.fetch_states(session.base_url, session.access),
+            profile=dashboard_check.SEED_PROFILE,
             prefix=seed.ENTITY_PREFIX,
+            skip_keys=dashboard_check.not_created(_reserve(args)),
         )
     return True
 
