@@ -1170,3 +1170,27 @@ async def test_diagnostics_shortfall_keys_are_neutral_without_measurement(
     assert section["soc_below_step_floor"] is None
     assert section["minutes_below"] is None
     assert section["last_at_or_above_step_floor"] is None
+
+
+async def test_shortfall_minutes_restart_after_reserve_off_then_on(monkeypatch):
+    _use(
+        monkeypatch,
+        _Source(SourceReport("fake", SourceStatus.OK, NOW, timedelta(hours=6))),
+    )
+    coord = _coord(ON)
+    runtime = rt.EmergencyReserveRuntime()
+    for minutes in (0, 15):
+        at = NOW + timedelta(minutes=minutes)
+        await runtime.async_prepare(coord, ON, at, _inputs(0.0, soc_kwh=2.0))
+    on_section = rt.emergency_reserve_diagnostics(coord.emergency_reserve, at)
+    assert on_section["minutes_below_level_target"] == 15.0
+    # Off clears the decision and the tracker.
+    at = NOW + timedelta(minutes=30)
+    await runtime.async_prepare(coord, {}, at, _inputs(0.0, soc_kwh=2.0))
+    assert coord.emergency_reserve is None
+    # On again: the count restarts from 0, not from the earlier 15 minutes.
+    at = NOW + timedelta(minutes=45)
+    await runtime.async_prepare(coord, ON, at, _inputs(0.0, soc_kwh=2.0))
+    again = rt.emergency_reserve_diagnostics(coord.emergency_reserve, at)
+    assert again["minutes_below_level_target"] == 0.0
+    assert again["soc_below_level_target"] is True
