@@ -595,6 +595,7 @@ from .ems_runtime.health_collect import run_health
 from .ems_runtime.learned import (
     SourceResolution,
     SourceSeries,
+    error_trend,
     record_source_samples,
 )
 from .ems_runtime.load_models import teach_load_models
@@ -612,6 +613,7 @@ from .ems_runtime.roles import (
 )
 from .ems_runtime.weather_notice import WeatherNotice
 from .ems_runtime.weather_refresh import WeatherState, start_weather_refresh
+from .ems_runtime_store import EmsRuntimeStore
 from .ems_store import (
     AircoWriteStore,
     BoilerWriteStore,
@@ -2086,6 +2088,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._priced_quarters_cache: tuple[Any, Any] | None = None
         self.price_service: PriceService | None = None
         self.store = LearningStore(hass, entry.entry_id)
+        #: Holds the forecast error trend across restarts.
+        self.runtime_store = EmsRuntimeStore(hass, entry.entry_id)
         #: Phase-2 forecast evidence. Deliberately a separate document set from
         #: the learning history: the two have different retention horizons, and
         #: a schema migration that discards one must not take the other with it.
@@ -2789,6 +2793,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         await self.store.async_load(str(dt_util.get_default_time_zone()))
         await self.history.async_load()
+        await self.runtime_store.async_load()
+        error_trend(self)  # restore the stored trend before sensors read it
         if self.config.own_price_source_enabled:
             self.price_store = PriceStore(
                 self.hass, self.entry.entry_id, self.config.price_retention_days
@@ -3186,6 +3192,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "history is written normally and is unaffected"
             )
         await self.store.async_save_now()
+        try:
+            await self.runtime_store.async_flush()
+        except Exception:
+            _LOGGER.exception("Runtime store could not be flushed to disk")
         try:
             await self.history.async_save_now()
         except Exception:

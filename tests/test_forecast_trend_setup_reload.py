@@ -1,0 +1,98 @@
+"""The stored forecast error trend is visible right after setup (#2146)."""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+from types import SimpleNamespace
+
+from homeassistant.util import dt as dt_util
+
+from custom_components.alpha_ems_manager import sensor as sensor_module
+from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+from custom_components.alpha_ems_manager.diagnostics import (
+    forecast_error_trend_diagnostics,
+)
+from custom_components.alpha_ems_manager.ems.forecast.error_trend import ErrorTrend
+from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
+
+
+class _Async:
+    async def async_load(self, *args):
+        return None
+
+
+class _RuntimeStore(_Async):
+    def __init__(self, doc):
+        self.doc = doc
+
+    def get(self, key):
+        return self.doc.get(key)
+
+
+def _stored(n: int) -> dict:
+    trend = ErrorTrend()
+    trend.set_active("load", "load_champion")
+    trend.record(
+        "load",
+        "load_champion",
+        dt_util.now().date(),
+        ForecastScore(0.2, 5.0, 0.0, 0.0, 0.0, 1.0, n),
+    )
+    return trend.to_dict()
+
+
+def _setup(doc: dict):
+    coord = SimpleNamespace(
+        store=SimpleNamespace(async_load=_Async().async_load, execution_revisions={}),
+        history=_Async(),
+        runtime_store=_RuntimeStore(doc),
+        forecast_error_trend=ErrorTrend(),  # what __init__ creates
+        config=SimpleNamespace(own_price_source_enabled=False, has_pv=True),
+        _restore_floor_hold=lambda now: None,
+    )
+    asyncio.run(AlphaEmsCoordinator.async_prepare(coord))
+    return coord
+
+
+def _reliability(coord):
+    desc = next(
+        d
+        for d in sensor_module._expectation_descriptions({}, coord)
+        if d.key == "forecast_reliability"
+    )
+    return desc.value_fn(coord), desc.attributes_fn(coord)
+
+
+def test_stored_trend_is_visible_to_sensor_and_diagnostics_after_setup():
+    coord = _setup({"forecast_error_trend": _stored(96)})
+    value, attrs = _reliability(coord)
+    assert value == 95.0
+    assert attrs["unavailable_reason"] is None
+    diag = forecast_error_trend_diagnostics(coord)
+    assert diag["active"] == {"load": "load_champion"}
+    assert "load_champion" in diag["quantities"]["load"]
+
+
+def test_empty_store_stays_learning_in_progress():
+    coord = _setup({})
+    value, attrs = _reliability(coord)
+    assert value is None
+    assert attrs["unavailable_reason"] == "learning_in_progress"
+    assert forecast_error_trend_diagnostics(coord) == {"active": {}, "quantities": {}}
+
+
+def test_stored_trend_below_the_threshold_stays_learning_in_progress():
+    coord = _setup({"forecast_error_trend": _stored(95)})
+    value, attrs = _reliability(coord)
+    assert value is None
+    assert attrs["unavailable_reason"] == "learning_in_progress"
+
+
+def test_coordinator_owns_a_runtime_store_that_is_flushed_on_shutdown():
+    assert "self.runtime_store = EmsRuntimeStore(" in inspect.getsource(
+        AlphaEmsCoordinator.__init__
+    )
+    assert "runtime_store.async_flush()" in inspect.getsource(
+        AlphaEmsCoordinator.async_shutdown_store
+    )

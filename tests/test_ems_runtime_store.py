@@ -166,7 +166,7 @@ async def test_remove_deletes_the_file(
     assert KEY not in hass_storage
 
 
-def test_store_is_not_wired_into_the_integration() -> None:
+def test_store_is_wired_only_into_the_coordinator_for_the_error_trend() -> None:
     import pathlib
 
     root = pathlib.Path(__file__).parent.parent / "custom_components/alpha_ems_manager"
@@ -175,8 +175,10 @@ def test_store_is_not_wired_into_the_integration() -> None:
         for p in root.rglob("*.py")
         if "EmsRuntimeStore" in p.read_text() or "convert_runtime" in p.read_text()
     ]
+    # The coordinator holds it for the forecast error trend (#2146);
     # storage_migration.py (passive, itself unwired) is the only other user.
     assert sorted(users) == [
+        "coordinator.py",
         "ems_runtime_store.py",
         "storage_layout.py",
         "storage_migration.py",
