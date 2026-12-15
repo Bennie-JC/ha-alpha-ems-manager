@@ -322,10 +322,12 @@ class SourceRefresher:
         reports: list[SourceReport] = []
         for source in self._sources:
             sid = getattr(source, "source_id", "unknown")
+            # A source may carry its own, larger budget (``timeout_s``).
+            budget = getattr(source, "timeout_s", None)
+            if not isinstance(budget, int | float) or budget <= 0:
+                budget = self._timeout_s
             try:
-                report = await asyncio.wait_for(
-                    source.async_fetch(now), timeout=self._timeout_s
-                )
+                report = await asyncio.wait_for(source.async_fetch(now), timeout=budget)
                 if not isinstance(report, SourceReport):
                     raise TypeError("source returned no report")
             except TimeoutError:
