@@ -176,6 +176,16 @@ def _tariff_gate_block(coordinator: Any, today: date) -> dict[str, Any]:
     }
 
 
+def _curtailment_block(coordinator: Any) -> dict[str, Any]:
+    """Why PV curtailment is on or off in the last plan (``None`` before a plan)."""
+    shadow = getattr(coordinator, "ems_shadow", None)
+    reason = getattr(shadow, "curtail_reason", None)
+    return {
+        "allowed": None if reason is None else reason == "allowed",
+        "reason": reason,
+    }
+
+
 def _sigma_source(coordinator: Any) -> str:
     """``learned`` when the runner uses a learned sigma table, else ``default``."""
     return "learned" if learned_sigma_table(coordinator) is not None else "default"
@@ -1870,6 +1880,7 @@ async def async_get_config_entry_diagnostics(
             },
             "tariff_registry": registry_health(config, dt_util.now().date()),
             "tariff_gate": _tariff_gate_block(coordinator, dt_util.now().date()),
+            "curtailment": _curtailment_block(coordinator),
             "leading_source": {
                 day.isoformat(): source
                 for day, source in sorted(coordinator.price_leading_source.items())
