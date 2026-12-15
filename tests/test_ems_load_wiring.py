@@ -375,3 +375,24 @@ def test_load_series_is_identical_across_reserve_states(reserve):
     assert _wl(_hcoord(extra=reserve)) == reference
     snap = _run(_hcoord(extra=reserve), _view())
     assert snap.load_forecast.p50 == pytest.approx(reference.p50)
+
+
+def test_component_bias_reaches_the_weather_series_through_the_runner():
+    from custom_components.alpha_ems_manager.ems.forecast.load import (
+        MIN_ERRORS_FOR_BAND,
+    )
+    from custom_components.alpha_ems_manager.ems.forecast.load_components import (
+        ComponentBias,
+    )
+
+    plain = _hcoord()
+    base_series = _wl(plain)
+    coord = _hcoord()
+    bias = ComponentBias()
+    for _ in range(MIN_ERRORS_FOR_BAND):
+        bias.record("base", 2.0, 1.0)
+    coord._ems_component_bias = bias
+    series = _wl(coord)
+    assert sum(series.p50) > sum(base_series.p50)
+    # recorded components stay raw, so the bias learns against the raw forecast
+    assert coord._ems_issued_components == plain._ems_issued_components

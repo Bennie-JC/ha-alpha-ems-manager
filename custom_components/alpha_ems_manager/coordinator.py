@@ -515,6 +515,7 @@ from .ems.forecast.error_trend import ErrorTrend
 from .ems.forecast.load import (
     BiasCorrectedLoadForecaster,  # noqa: F401 (patched by tests)
 )
+from .ems.forecast.load_components import ComponentBias
 from .ems.forecast.price_plausibility import price_plausibility
 from .ems.forecast.state import LearnedState
 from .ems.insight.snapshot import build_snapshot
@@ -2172,6 +2173,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # boiler kWh, and the last composition fallback reason. In memory only.
         self._ems_issued_components: dict[datetime, tuple[float, float, float]] = {}
         self._ems_load_fallback: str = "none"
+        # Per-component bias of the composed load; neutral after a restart.
+        self._ems_component_bias = ComponentBias()
         # The same for the legacy PV P50, teaching the PV correction.
         self._ems_issued_pv: dict[datetime, float] = {}
         #: Forecast quality per closed local day (``QualityReport`` objects),

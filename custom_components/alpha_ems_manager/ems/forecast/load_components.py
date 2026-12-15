@@ -9,12 +9,14 @@ by ordinary least squares on clean daily base-load rows. It is independent of
 from __future__ import annotations
 
 import math
+from collections import deque
 from collections.abc import Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from .load import ERROR_WINDOW, MIN_ERRORS_FOR_BAND
 from .types import ForecastSeries
 from .weather_load import weather_load_series
 
@@ -31,6 +33,10 @@ MIN_HEATING_DAYS = 3
 HEATING_OK = "ok"
 HEATING_TOO_FEW_DAYS = "too_few_days"
 HEATING_NO_SLOPE = "no_slope"
+
+# Same bounds as the clamp of ``BiasCorrectedLoadForecaster``.
+COMPONENT_BIAS_CLAMP = (0.5, 2.0)
+COMPONENTS = ("base", "heating", "boiler")
 
 FALLBACK_NONE = "none"
 FALLBACK_NO_TEMPERATURE = "no_temperature"
@@ -90,6 +96,62 @@ class _Const:
         return heating_energy_kwh(self._slope, temp_c)
 
 
+class ComponentBias:
+    """Windowed multiplicative bias per load component (base, heating, boiler).
+
+    The correction is ``sum(actual) / sum(forecast)`` over the last
+    ``ERROR_WINDOW`` samples of that component, clamped to
+    ``COMPONENT_BIAS_CLAMP`` and neutral (1.0) below ``MIN_ERRORS_FOR_BAND``
+    samples. Forecasts are the raw (uncorrected) component values. Pure, in memory.
+    """
+
+    def __init__(self) -> None:
+        self._samples: dict[str, deque[tuple[float, float]]] = {
+            c: deque(maxlen=ERROR_WINDOW) for c in COMPONENTS
+        }
+
+    def record(self, component: str, actual: float | None, forecast: float) -> None:
+        """Add one quarter; skip unknown components and unusable values."""
+        buf = self._samples.get(component)
+        if buf is None or actual is None:
+            return
+        if not (math.isfinite(actual) and math.isfinite(forecast)):
+            return
+        if actual < 0.0 or forecast <= 0.0:
+            return
+        buf.append((float(actual), float(forecast)))
+
+    def correction(self, component: str) -> float:
+        buf = self._samples.get(component)
+        if not buf or len(buf) < MIN_ERRORS_FOR_BAND:
+            return 1.0
+        total_f = sum(f for _, f in buf)
+        if total_f <= 0.0:
+            return 1.0
+        ratio = sum(a for a, _ in buf) / total_f
+        low, high = COMPONENT_BIAS_CLAMP
+        return min(max(ratio, low), high)
+
+    def record_quarter(
+        self,
+        actual: float,
+        components: tuple[float, float, float],
+        boiler_actual: float | None,
+    ) -> None:
+        """Teach one quarter from the base-load actual and its issued parts.
+
+        Boiler: its own sub-meter. Base: only when no heating was forecast.
+        Heating: the remainder after the corrected base, floored at 0.
+        """
+        base_fc, heating_fc, boiler_fc = components
+        self.record("boiler", boiler_actual, boiler_fc)
+        if heating_fc <= 0.0:
+            self.record("base", actual, base_fc)
+        else:
+            rest = max(0.0, actual - base_fc * self.correction("base"))
+            self.record("heating", rest, heating_fc)
+
+
 def compose_load(
     base_profile: np.ndarray,
     heating_slope: float,
@@ -100,6 +162,7 @@ def compose_load(
     start: datetime,
     tz: ZoneInfo,
     sigma_table: Sequence[tuple[float, float]] | None = None,
+    bias: ComponentBias | None = None,
 ) -> tuple[ForecastSeries, tuple[tuple[float, float, float], ...]]:
     """House load = base profile + heating + boiler, per quarter from ``start``.
 
@@ -110,7 +173,8 @@ def compose_load(
     ``boiler_profile`` is kWh per quarter (``None`` = no boiler part). The
     P10/P90 band comes from ``sigma`` (or ``sigma_table``) on the heating part
     only; base and boiler are the same in all three. Returns the series and per
-    quarter ``(base, heating, boiler)`` kWh; the P50 is their sum.
+    quarter the raw ``(base, heating, boiler)`` kWh; the series is their sum with
+    each part multiplied by its ``bias`` correction (none = 1.0).
     """
     steps = len(temps_c)
     if boiler_profile is not None and len(boiler_profile) != steps:
@@ -129,16 +193,22 @@ def compose_load(
         sigma_table=sigma_table,
     )
     boiler = [0.0] * steps if boiler_profile is None else list(boiler_profile)
+    kb, kh, ko = (1.0, 1.0, 1.0)
+    if bias is not None:
+        kb, kh, ko = (bias.correction(c) for c in COMPONENTS)
     series = replace(
         base,
         p10=tuple(
-            b + h + o for b, h, o in zip(base.p50, heat.p10, boiler, strict=True)
+            kb * b + kh * h + ko * o
+            for b, h, o in zip(base.p50, heat.p10, boiler, strict=True)
         ),
         p50=tuple(
-            b + h + o for b, h, o in zip(base.p50, heat.p50, boiler, strict=True)
+            kb * b + kh * h + ko * o
+            for b, h, o in zip(base.p50, heat.p50, boiler, strict=True)
         ),
         p90=tuple(
-            b + h + o for b, h, o in zip(base.p50, heat.p90, boiler, strict=True)
+            kb * b + kh * h + ko * o
+            for b, h, o in zip(base.p50, heat.p90, boiler, strict=True)
         ),
     )
     components = tuple(

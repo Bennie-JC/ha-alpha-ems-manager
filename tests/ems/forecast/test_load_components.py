@@ -149,3 +149,94 @@ def test_band_widens_the_heating_part_only() -> None:
 def test_boiler_profile_length_is_checked() -> None:
     with pytest.raises(ValueError, match="one value per quarter"):
         _compose(5.0, 0.5, [0.0] * 3)
+
+
+# --- ComponentBias ---------------------------------------------------------
+
+from custom_components.alpha_ems_manager.ems.forecast.load import (  # noqa: E402
+    MIN_ERRORS_FOR_BAND,
+)
+from custom_components.alpha_ems_manager.ems.forecast.load_components import (  # noqa: E402
+    COMPONENT_BIAS_CLAMP,
+    ComponentBias,
+)
+
+
+def test_bias_neutral_below_minimum_samples():
+    b = ComponentBias()
+    for _ in range(MIN_ERRORS_FOR_BAND - 1):
+        b.record("base", 2.0, 1.0)
+    assert b.correction("base") == 1.0
+    b.record("base", 2.0, 1.0)
+    assert b.correction("base") == 2.0
+
+
+def test_bias_converges_on_constant_overforecast():
+    b = ComponentBias()
+    for i in range(300):
+        fc = 1.0 + 0.1 * (i % 5)
+        b.record("heating", fc / 1.2, fc)
+    corrected = 1.2 * b.correction("heating")
+    assert abs(corrected - 1.0) < 0.05
+
+
+def test_bias_is_clamped_and_outlier_week_bounded():
+    low, high = COMPONENT_BIAS_CLAMP
+    b = ComponentBias()
+    for _ in range(672):
+        b.record("base", 1.0, 1.0)
+    for _ in range(672):  # an outlier week replaces the whole window
+        b.record("base", 100.0, 1.0)
+    assert b.correction("base") == high
+    for _ in range(672):
+        b.record("boiler", 0.0, 1.0)
+    assert b.correction("boiler") == low
+
+
+def test_bias_ignores_bad_samples_and_unknown_components():
+    b = ComponentBias()
+    for _ in range(200):
+        b.record("base", None, 1.0)
+        b.record("base", 1.0, 0.0)
+        b.record("base", math.nan, 1.0)
+        b.record("nope", 1.0, 1.0)
+    assert b.correction("base") == 1.0
+
+
+def test_record_quarter_splits_base_heating_boiler():
+    b = ComponentBias()
+    for _ in range(MIN_ERRORS_FOR_BAND):
+        b.record_quarter(0.5, (1.0, 0.0, 0.0), None)  # base half of forecast
+    assert b.correction("base") == 0.5
+    for _ in range(MIN_ERRORS_FOR_BAND):
+        # actual 1.5 = base 0.5 + heating 1.0 (forecast heating 2.0), boiler 3 vs 2
+        b.record_quarter(1.5, (1.0, 2.0, 2.0), 3.0)
+    assert b.correction("heating") == 0.5
+    assert b.correction("boiler") == 1.5
+
+
+def test_compose_load_applies_corrections_and_returns_raw_components():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    import numpy as np
+
+    tz = ZoneInfo("UTC")
+    start = datetime(2026, 1, 5, tzinfo=tz)
+    args = (
+        np.full(96, 1.0),
+        0.5,
+        [0.2] * 8,
+        np.full(8, 5.0),
+        np.full(8, 1.0),
+        start,
+        start,
+        tz,
+    )
+    plain, comps = compose_load(*args)
+    b = ComponentBias()
+    for _ in range(MIN_ERRORS_FOR_BAND):
+        b.record("boiler", 0.4, 0.2)
+    corrected, comps2 = compose_load(*args, bias=b)
+    assert comps2 == comps
+    assert corrected.p50[0] == pytest.approx(plain.p50[0] + 0.2)
