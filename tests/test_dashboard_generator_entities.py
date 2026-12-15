@@ -260,3 +260,26 @@ def test_reserve_card_shows_level_reason_and_enforcement_status():
     for attribute in ("level", "reason_code", "enforcement_status"):
         assert f"state_attr('{reason}', '{attribute}')" in card["content"]
     assert "@" not in card["content"]
+
+
+def test_ev_view_skips_ev_plan_sensors_that_were_not_created():
+    """With EV planning off the two plan sensors are not registered (#2125).
+
+    The generator resolves every key through the registry, so the EV view must
+    not mention them and must not build a source note for them.
+    """
+    absent = {
+        const.SENSOR_EV_CHARGE_PLAN,
+        const.SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE,
+    }
+    config = build_dashboard(
+        FULL, lambda key: None if key in absent else f"sensor.x_{key}"
+    )
+    assert "ev" in [v["path"] for v in config["views"]]
+    text = _cards_text(config)
+    assert "ev_charge_plan" not in text
+    assert "ev_expected_soc_at_departure" not in text
+    assert "sensor.x_ev_decision_reason" in text
+    assert generator_module._source_notes(None, lambda key: key) == []
+    with_keys = _cards_text(build_dashboard(FULL, lambda key: f"sensor.x_{key}"))
+    assert "ev_charge_plan" in with_keys

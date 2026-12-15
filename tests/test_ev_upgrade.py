@@ -47,8 +47,6 @@ def _ours(hass: HomeAssistant, entry: MockConfigEntry) -> dict[str, str]:
 
 
 DASHBOARD_EV_SUFFIXES = {
-    "ev_charge_plan",
-    "ev_expected_soc_at_departure",
     "ev_decision_reason",
     "ev_charge_now",
 }
@@ -167,8 +165,8 @@ async def test_the_ev_stays_off_without_entities_or_service_calls(
 
     assert DEFAULT_EV_PLANNING_ENABLED is False
     assert CONF_EV_PLANNING_ENABLED not in stored.options
-    # The three EV dashboard sensors (#1007) always exist; with planning off they
-    # are unknown, except the decision reason, which reports ``disabled`` (#1343).
+    # With planning off only the EV decision reason sensor exists (#1007); it
+    # reports ``disabled`` (#1343). The plan and expected-SoC sensors are not created.
     # The charge-now switch (#1009) exists and is off. Nothing else
     # EV-related is created.
     ev_ids = {u for u in _ours(hass, stored).values() if _is_ev(u)}
@@ -228,3 +226,64 @@ async def test_ev_options_set_then_cleared_keep_the_unrelated_keys(
     assert dict(stored.data) == before_data
     assert stored.state.name == "LOADED"
     assert _ours(hass, stored) == before_ids
+
+
+EV_PLAN_SUFFIXES = {"ev_charge_plan", "ev_expected_soc_at_departure"}
+
+
+def _plan_unique_ids(hass: HomeAssistant, entry: MockConfigEntry) -> set[str]:
+    prefix = f"{entry.entry_id}_"
+    return {
+        u.removeprefix(prefix)
+        for u in _ours(hass, entry).values()
+        if u.removeprefix(prefix) in EV_PLAN_SUFFIXES
+    }
+
+
+@pytest.mark.parametrize("options", [{}, {CONF_EV_PLANNING_ENABLED: False}])
+async def test_plan_sensors_are_not_created_while_planning_is_off(
+    hass: HomeAssistant, stored: MockConfigEntry, options: dict
+) -> None:
+    hass.config_entries.async_update_entry(
+        stored, options={**stored.options, **options}
+    )
+    assert await hass.config_entries.async_setup(stored.entry_id)
+    await hass.async_block_till_done()
+
+    assert _plan_unique_ids(hass, stored) == set()
+
+
+async def test_plan_sensors_are_created_with_planning_on(
+    hass: HomeAssistant, stored: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        stored, options={**stored.options, CONF_EV_PLANNING_ENABLED: True}
+    )
+    assert await hass.config_entries.async_setup(stored.entry_id)
+    await hass.async_block_till_done()
+
+    assert _plan_unique_ids(hass, stored) == EV_PLAN_SUFFIXES
+    assert (
+        _ours(hass, stored)["sensor.alpha_ems_ev_charge_plan"]
+        == f"{stored.entry_id}_ev_charge_plan"
+    )
+
+
+async def test_toggling_planning_reloads_and_adds_or_removes_the_sensors(
+    hass: HomeAssistant, stored: MockConfigEntry
+) -> None:
+    assert await hass.config_entries.async_setup(stored.entry_id)
+    await hass.async_block_till_done()
+    assert _plan_unique_ids(hass, stored) == set()
+
+    hass.config_entries.async_update_entry(
+        stored, options={**stored.options, CONF_EV_PLANNING_ENABLED: True}
+    )
+    await hass.async_block_till_done()
+    assert _plan_unique_ids(hass, stored) == EV_PLAN_SUFFIXES
+
+    hass.config_entries.async_update_entry(
+        stored, options={**stored.options, CONF_EV_PLANNING_ENABLED: False}
+    )
+    await hass.async_block_till_done()
+    assert _plan_unique_ids(hass, stored) == set()

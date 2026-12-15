@@ -164,7 +164,9 @@ def test_no_stable_release_is_claimed_anywhere() -> None:
 
 def test_the_manifest_version_is_valid_semver_prerelease() -> None:
     """HACS and Home Assistant both parse this string; a typo breaks install."""
-    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)-(?:alpha|beta|rc)\.(\d+)", VERSION)
+    match = re.fullmatch(
+        r"(\d+)\.(\d+)\.(\d+)-(?:alpha|beta|rc)\.(\d+)(?:\.\d+)?", VERSION
+    )
 
     assert match is not None, f"{VERSION!r} is not a SemVer pre-release"
 

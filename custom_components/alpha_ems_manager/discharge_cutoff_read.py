@@ -8,22 +8,17 @@ from __future__ import annotations
 
 from homeassistant.core import HomeAssistant, callback
 
-from .alphaess_device import NUMBER_DISCHARGE_CUTOFF_SOC
+from .alphaess_device import (
+    NUMBER_DISCHARGE_CUTOFF_SOC,
+    SENSOR_DISCHARGE_CUTOFF_SOC,
+)
 from .normalization import parse_numeric
 
 
-@callback
-def read_discharge_cutoff_percent(hass: HomeAssistant | None) -> float | None:
-    """The inverter's own discharge cutoff in percent, or ``None``. Read only.
-
-    ``None`` for a missing, unavailable or non-numeric register, for a unit
-    other than percent (a value in another unit is never read as percent) and
-    for a value outside 0..100. Never raises.
-    """
-    if hass is None:
-        return None
+def _read_percent(hass: HomeAssistant, entity_id: str) -> float | None:
+    """One entity as percent in 0..100, or ``None``. Never raises."""
     try:
-        state = hass.states.get(NUMBER_DISCHARGE_CUTOFF_SOC)
+        state = hass.states.get(entity_id)
         if state is None:
             return None
         unit = state.attributes.get("unit_of_measurement")
@@ -35,3 +30,26 @@ def read_discharge_cutoff_percent(hass: HomeAssistant | None) -> float | None:
     if value is None or not 0.0 <= value <= 100.0:
         return None
     return value
+
+
+@callback
+def read_discharge_cutoff_percent(hass: HomeAssistant | None) -> float | None:
+    """The inverter's own discharge cutoff in percent, or ``None``. Read only.
+
+    Reads the number entity and the sensor variant. When both are readable the
+    higher one wins, so the result is never below a readable inverter reading;
+    an invalid entity is ignored. ``None`` when neither is readable (missing,
+    unavailable, non-numeric, a unit other than percent, outside 0..100).
+    A user ``input_number`` helper is deliberately never read. Never raises.
+    """
+    if hass is None:
+        return None
+    readings = [
+        v
+        for v in (
+            _read_percent(hass, NUMBER_DISCHARGE_CUTOFF_SOC),
+            _read_percent(hass, SENSOR_DISCHARGE_CUTOFF_SOC),
+        )
+        if v is not None
+    ]
+    return max(readings) if readings else None
