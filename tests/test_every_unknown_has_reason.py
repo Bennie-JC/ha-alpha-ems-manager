@@ -27,6 +27,7 @@ from tests.test_emergency_reserve_sensors import NOW, _decision
 
 DESCRIPTIONS = (
     *sensor_module.SENSORS,
+    *sensor_module.EV_PLAN_SENSORS,
     *sensor_module.EMERGENCY_RESERVE_SENSORS,
     *sensor_module.STEERING_SENSORS,
     *sensor_module.OUTAGE_SENSORS,
