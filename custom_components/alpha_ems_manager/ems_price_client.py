@@ -121,7 +121,9 @@ class PriceHttpClient:
                 return last
             retryable = last.status is None or last.status == 429 or last.status >= 500
             if not retryable:
-                _LOGGER.warning("Fetch of %s failed: %s", target, last.error)
+                # A 404 is the normal "not published yet" answer: keep it quiet.
+                level = logging.DEBUG if last.status == 404 else logging.WARNING
+                _LOGGER.log(level, "Fetch of %s failed: %s", target, last.error)
                 return last
             if attempt + 1 >= self._attempts:
                 break
