@@ -624,7 +624,7 @@ FORECAST_KWH_PRECISION: Final = 4
 #: numbers ``build_forecast`` produces. Recorded on every snapshot so a later
 #: phase cannot pool error statistics across two incompatible model generations
 #: and read the discontinuity as a behavioural change in the household.
-FORECAST_MODEL_VERSION: Final = 2
+FORECAST_MODEL_VERSION: Final = 3
 
 #: Version of the *matching* rules -- how a stored prediction is paired with
 #: what the house actually did, and which days are judged incomparable.
@@ -1197,7 +1197,7 @@ CONF_SCHEDULE_DISCHARGE_START: Final = "schedule_discharge_start"
 CONF_SCHEDULE_DISCHARGE_STOP: Final = "schedule_discharge_stop"
 DEFAULT_AIRCO_PLANNING_ENABLED: Final = False
 CONF_WEATHER_LOAD_ENABLED: Final = "weather_load_enabled"
-DEFAULT_WEATHER_LOAD_ENABLED: Final = False
+DEFAULT_WEATHER_LOAD_ENABLED: Final = True
 DEFAULT_AIRCO_POWER_MAX_KW: Final = 2.0
 DEFAULT_AIRCO_HEAT_BELOW_C: Final = 14.0
 DEFAULT_AIRCO_COOL_ABOVE_C: Final = 18.0
