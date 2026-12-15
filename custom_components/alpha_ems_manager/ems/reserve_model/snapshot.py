@@ -139,6 +139,7 @@ def build_reserve_snapshot(
     critical_load_kw: float | None = None,
     backup_max_kw: float | None = None,
     step_start: datetime | None = None,
+    protection_floor_percent: float | None = None,
 ) -> ReserveSnapshot:
     """Build the snapshot for one step.
 
@@ -146,8 +147,14 @@ def build_reserve_snapshot(
     emergency reserve is OFF. ``level_target_percent`` is the active automatic
     level target in percent and counts for both ON states. Both are raised to
     the protection floor; the target is capped at 100.
+
+    ``protection_floor_percent`` lifts the protection floor above the fixed
+    ``CONTROL_CUTOFF_MIN_PERCENT`` (the configured minimum and the read-back
+    inverter cutoff); it never lowers it.
     """
     protection = float(CONTROL_CUTOFF_MIN_PERCENT)
+    if _known(protection_floor_percent):
+        protection = max(protection, float(protection_floor_percent))  # type: ignore[arg-type]
     physical_layer = PhysicalLayer(protection, "protection_floor")
 
     reason: str | None = None

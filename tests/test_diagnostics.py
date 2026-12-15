@@ -950,6 +950,9 @@ async def test_emergency_reserve_section_reports_the_live_decision(
 
     from custom_components.alpha_ems_manager import diagnostics as diagnostics_module
     from custom_components.alpha_ems_manager.battery import BatteryReserve
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.runtime import (
+        physical_floor_percent,
+    )
 
     coordinator = setup_integration.runtime_data
     coordinator.data = {
@@ -970,7 +973,12 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     wired = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "emergency_reserve"
     ]
-    assert wired["protection_floor_percent"] == 12.0
+    # Sourced from the corrected physical floor, not the plan reserve (12.0).
+    assert wired["protection_floor_percent"] == physical_floor_percent(
+        coordinator.config.battery_min_soc_percent,
+        {**setup_integration.data, **setup_integration.options},
+        None,
+    )
     assert wired["write_floor_percent"] == 37.0
     assert wired["reserve_source"] == "last_good"
     assert wired["floor_source"] == "default"

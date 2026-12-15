@@ -36,6 +36,7 @@ from ..ems_runner import (
     lp_suspended_now,
     plan_snapshot_columns,
 )
+from .manual_floor import manual_floor_percent
 from .registry_notice import resolve_supplier
 
 _LOGGER = logging.getLogger(__name__)
@@ -335,7 +336,7 @@ def _write_floor_kwh(coord: Any) -> float:
     """The current write floor in kWh: protection or reserve, whichever rules.
 
     Uses the rounded write floor (where the device really stops). Falls back to
-    the raw manual minimum when no battery plan exists yet.
+    the corrected manual floor when no battery plan exists yet.
     """
     plan = getattr(coord, "battery_plan", None)
     state = getattr(plan, "state", None)
@@ -346,6 +347,4 @@ def _write_floor_kwh(coord: Any) -> float:
             )
         except Exception:
             _LOGGER.debug("write floor unavailable; manual minimum", exc_info=True)
-    return coord.config.battery_capacity_kwh * (
-        coord.config.battery_min_soc_percent / 100.0
-    )
+    return coord.config.battery_capacity_kwh * (manual_floor_percent(coord) / 100.0)

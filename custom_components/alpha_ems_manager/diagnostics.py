@@ -1916,9 +1916,7 @@ async def async_get_config_entry_diagnostics(
             "reserve_source",
             None,
         ),
-        protection_floor_percent=getattr(
-            plan_reserve, "configured_min_soc_percent", None
-        ),
+        protection_floor_percent=floor.percent,
         write_floor_percent=getattr(plan_reserve, "write_floor_percent", None),
         floor_source=floor.source,
         floor_confirmed=floor.confirmed,
