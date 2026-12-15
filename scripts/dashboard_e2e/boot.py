@@ -114,8 +114,27 @@ def free_port() -> int:
         return sock.getsockname()[1]
 
 
-def _requirements_of(components_dir: Path, names: list[str]) -> list[str]:
-    """Requirements of ``names`` and of everything they depend on."""
+_COMPONENT_IMPORT = re.compile(r"from homeassistant\.components\.(\w+)")
+
+
+def _imported_components(components_dir: Path, name: str) -> list[str]:
+    """Components an integration's own modules import (often not in its manifest)."""
+    found: set[str] = set()
+    for path in (components_dir / name).glob("*.py"):
+        found.update(_COMPONENT_IMPORT.findall(path.read_text()))
+    found.discard(name)
+    return sorted(found)
+
+
+def _requirements_of(
+    components_dir: Path, names: list[str], *, follow_imports: bool = False
+) -> list[str]:
+    """Requirements of ``names`` and of everything they depend on.
+
+    With ``follow_imports`` the components an integration imports count as well:
+    the manifest of ``google_translate`` does not list ``tts``, yet its config flow
+    imports it.
+    """
     todo = list(names)
     seen: set[str] = set()
     requirements: set[str] = set()
@@ -128,6 +147,8 @@ def _requirements_of(components_dir: Path, names: list[str]) -> list[str]:
         data = json.loads(manifest.read_text())
         requirements.update(data.get("requirements", []))
         todo += data.get("dependencies", []) + data.get("after_dependencies", [])
+        if follow_imports:
+            todo += _imported_components(components_dir, name)
     return sorted(requirements)
 
 
@@ -162,7 +183,7 @@ def onboarding_component_requirements(components_dir: Path) -> list[str]:
     if found is None:
         return []
     names = re.findall(r'"([a-z0-9_]+)"', found.group(1))
-    return _requirements_of(components_dir, names)
+    return _requirements_of(components_dir, names, follow_imports=True)
 
 
 def ensure_venv(venv_dir: Path, python: str, ha_version: str) -> Path:

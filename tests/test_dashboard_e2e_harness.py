@@ -921,7 +921,7 @@ def test_entity_prefix_follows_the_seeded_entry_name() -> None:
 def _components(tmp_path, onboarding: str):
     comp = tmp_path / "components"
     for name, requirements, deps in (
-        ("google_translate", ["gtts==1"], ["tts"]),
+        ("google_translate", ["gtts==1"], []),
         ("tts", ["mutagen==2"], []),
         ("met", ["pymet==3"], []),
         ("unrelated", ["nope==9"], []),
@@ -930,12 +930,15 @@ def _components(tmp_path, onboarding: str):
         (comp / name / "manifest.json").write_text(
             json.dumps({"requirements": requirements, "dependencies": deps})
         )
+    (comp / "google_translate" / "config_flow.py").write_text(
+        "from homeassistant.components.tts import CONF_LANG\n"
+    )
     (comp / "onboarding").mkdir()
     (comp / "onboarding" / "views.py").write_text(onboarding)
     return comp
 
 
-def test_onboarding_requirements_include_dependencies_of_the_defaults(
+def test_onboarding_requirements_include_imported_components_of_the_defaults(
     tmp_path,
 ) -> None:
     """The 500 of the core-update run: ``tts`` needs ``mutagen`` before the flow."""
