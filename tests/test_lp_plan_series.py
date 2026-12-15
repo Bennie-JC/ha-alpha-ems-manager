@@ -177,6 +177,7 @@ def _reserve_coord(reserve) -> MagicMock:
     )
     return coord
 
+
 @pytest.mark.parametrize(
     ("configured", "policy", "live", "write_floor", "source"),
     [
