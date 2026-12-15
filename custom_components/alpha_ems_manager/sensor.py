@@ -2876,25 +2876,6 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         attributes_fn=_minimum_soc_forecast_attributes,
     ),
     AlphaEmsSensorDescription(
-        key=SENSOR_EV_CHARGE_PLAN,
-        name="EV Charge Plan",
-        icon="mdi:ev-station",
-        # An instant, not a measurement: no state class and no unit.
-        device_class=SensorDeviceClass.TIMESTAMP,
-        value_fn=_ev_charge_plan_value,
-        attributes_fn=_ev_charge_plan_attributes,
-        unrecorded=True,
-    ),
-    AlphaEmsSensorDescription(
-        key=SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE,
-        name="EV Expected SoC at Departure",
-        icon="mdi:battery-charging-high",
-        native_unit_of_measurement=PERCENTAGE,
-        value_fn=_ev_expected_soc_value,
-        attributes_fn=_ev_expected_soc_attributes,
-        unrecorded=True,
-    ),
-    AlphaEmsSensorDescription(
         key=SENSOR_EV_DECISION_REASON,
         name="EV Decision Reason",
         icon="mdi:help-circle-outline",
@@ -3212,6 +3193,29 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         value_fn=_ng_equivalent_cycles_today,
         attributes_fn=_ng_cycles_reason_attributes,
         last_reset_fn=_ng_last_reset(False),
+    ),
+)
+
+# Created only while EV planning is enabled; otherwise they would stay unknown.
+EV_PLAN_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
+    AlphaEmsSensorDescription(
+        key=SENSOR_EV_CHARGE_PLAN,
+        name="EV Charge Plan",
+        icon="mdi:ev-station",
+        # An instant, not a measurement: no state class and no unit.
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=_ev_charge_plan_value,
+        attributes_fn=_ev_charge_plan_attributes,
+        unrecorded=True,
+    ),
+    AlphaEmsSensorDescription(
+        key=SENSOR_EV_EXPECTED_SOC_AT_DEPARTURE,
+        name="EV Expected SoC at Departure",
+        icon="mdi:battery-charging-high",
+        native_unit_of_measurement=PERCENTAGE,
+        value_fn=_ev_expected_soc_value,
+        attributes_fn=_ev_expected_soc_attributes,
+        unrecorded=True,
     ),
 )
 
@@ -4097,6 +4101,7 @@ def _option_gated_sensor_keys() -> frozenset[str]:
         for d in (
             *EMERGENCY_RESERVE_SENSORS,
             *OUTAGE_SENSORS,
+            *EV_PLAN_SENSORS,
             *(d for d in FORECAST_ERROR_TREND_SENSORS if d.key.endswith("_cop")),
         )
     ) | {SENSOR_NG_START_ADVICE_TIME}
@@ -4118,6 +4123,8 @@ async def async_setup_entry(
         else SENSORS
     )
     descriptions = descriptions + STEERING_SENSORS
+    if options.get(CONF_EV_PLANNING_ENABLED, False) is True:
+        descriptions = descriptions + EV_PLAN_SENSORS
     await async_load_steering_texts(hass)
     descriptions = descriptions + _trend_descriptions(options)
     descriptions = descriptions + _payback_descriptions(coordinator)
