@@ -1423,3 +1423,130 @@ async def test_unloaded_entry_reports_the_entry_block(
     assert payload["entry"]["version"] == setup_integration.version
     assert payload["entry"]["minor_version"] == setup_integration.minor_version
     assert payload["entry"]["data"]["house_load_entity"] == HOUSE_LOAD
+
+
+# --- tariff_gate block (#2198) ---
+
+TARIFF_GATE_KEYS = (
+    "regime_today",
+    "regime_window_start",
+    "regime_window_end",
+    "supplier_id",
+    "contract_id",
+    "tariff_status",
+    "blocked_steps",
+    "reasons",
+    "safe_behaviour",
+)
+
+
+def _gate_for(start, confirmed_steps, status="announced"):
+    from datetime import timedelta
+    from types import SimpleNamespace
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.tariffs.gate import (
+        build_tariff_gate,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.rule_status import (
+        FieldStatus,
+    )
+
+    tz = ZoneInfo("Europe/Amsterdam")
+    starts = [start + timedelta(minutes=15 * i) for i in range(288)]
+    fields = [FieldStatus("energy_tax_eur_kwh", status, None, "test")]
+    by_date = {s.astimezone(tz).date(): fields for s in starts}
+    blocked = [s.astimezone(tz).year >= 2027 for s in starts]
+    gate = build_tariff_gate(
+        starts,
+        tz,
+        by_date,
+        ["missing_energy_tax"],
+        blocked,
+        confirmed_steps is None,
+        confirmed_steps,
+        False,
+    )
+    return SimpleNamespace(
+        ems_shadow=SimpleNamespace(tariff_gate=gate),
+        config=SimpleNamespace(supplier_id="s", contract_id="c"),
+    )
+
+
+def test_tariff_gate_block_has_exactly_the_documented_keys() -> None:
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
+
+    start = datetime(2026, 12, 30, 0, 0, tzinfo=ZoneInfo("Europe/Amsterdam"))
+    block = _tariff_gate_block(_gate_for(start, 96), date(2026, 12, 30))
+    assert tuple(block) == TARIFF_GATE_KEYS
+    assert block["supplier_id"] == "s" and block["contract_id"] == "c"
+    assert block["regime_today"] == "netting_2026"
+    json.dumps(block)
+
+
+def test_tariff_gate_block_truncates_with_96_confirmed_quarters() -> None:
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
+
+    start = datetime(2026, 12, 30, 0, 0, tzinfo=ZoneInfo("Europe/Amsterdam"))
+    block = _tariff_gate_block(_gate_for(start, 96), date(2026, 12, 30))
+    assert block["safe_behaviour"] == "truncate_horizon"
+    assert block["tariff_status"] == "announced"
+    assert "missing_energy_tax" in block["reasons"]
+    assert block["regime_window_start"] == "netting_2026"
+    assert block["regime_window_end"] == "post_netting_2027"
+
+
+def test_tariff_gate_block_blocks_arbitrage_with_48_confirmed_quarters() -> None:
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
+
+    start = datetime(2026, 12, 31, 12, 0, tzinfo=ZoneInfo("Europe/Amsterdam"))
+    block = _tariff_gate_block(_gate_for(start, None), date(2026, 12, 31))
+    assert block["safe_behaviour"] == "block_arbitrage"
+    assert block["regime_window_start"] == "netting_2026"
+    assert block["regime_window_end"] == "post_netting_2027"
+    assert block["tariff_status"] == "announced"
+    assert "missing_energy_tax" in block["reasons"]
+
+
+def test_tariff_gate_block_before_any_plan_is_none_but_has_the_regime() -> None:
+    from datetime import date
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
+
+    coord = SimpleNamespace(
+        ems_shadow=SimpleNamespace(tariff_gate=None),
+        config=SimpleNamespace(supplier_id="", contract_id=""),
+    )
+    block = _tariff_gate_block(coord, date(2027, 1, 5))
+    assert tuple(block) == TARIFF_GATE_KEYS
+    assert block["regime_today"] == "post_netting_2027"
+    plan_keys = [k for k in TARIFF_GATE_KEYS if k != "regime_today"]
+    assert all(block[k] is None for k in plan_keys)
+
+
+async def test_diagnostics_price_block_carries_the_tariff_gate(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert tuple(payload["price"]["tariff_gate"]) == TARIFF_GATE_KEYS
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_every_tariff_gate_key_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    missing = [k for k in TARIFF_GATE_KEYS if f"`{k}`" not in text]
+    assert not missing
