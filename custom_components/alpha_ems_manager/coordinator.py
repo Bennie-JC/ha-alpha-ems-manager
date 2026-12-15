@@ -8405,20 +8405,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         20/25-minute dead-man, and at most a handful of writes per quarter. If the
         dispatch is found inactive the whole hold is written again.
 
-        The hold ends when a run takes over (its record exists: it armed) or when
-        no floor applies any more, which is when the resting cleanup runs. An
-        admitted run that has not armed yet -- its window still closed, or its
-        start not landed -- leaves the hold in place: the start is decided while
-        the hold is in memory (``own_floor_hold``) and replaces it (#2113).
+        The hold ends when a run takes over (its record exists and its dispatch
+        is active) or when no floor applies any more, which is when the resting
+        cleanup runs. An admitted run that has not armed yet -- its window still
+        closed, or its start not landed -- leaves the hold in place: the start is
+        decided while the hold is in memory (``own_floor_hold``) and replaces it
+        (#2113).
         """
         hold = getattr(self, "_floor_hold", None)
         if hold is None:
             return
-        if self.store.execution_record is not None:
+        if self._run_owns_battery(now, snapshot):
+            # A run commanding the battery is never overwritten. A record whose
+            # dispatch is not active (a start that failed or is unverified)
+            # commands nothing, so the hold keeps being renewed below.
             self._set_floor_hold(None)
             return
-        held_floor, written_at = hold
         active = bool(snapshot is not None and snapshot.dispatch_active)
+        held_floor, written_at = hold
         due = (now - written_at).total_seconds() >= FLOOR_HOLD_RENEW_MINUTES * 60
         wanted = self._held_floor_percent()
         # A moved floor (a level change, an outage confirmed, the grid back) is
@@ -8446,6 +8450,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             self._set_floor_hold(None)
             return
+        if self.store.execution_record is not None:
+            # A record with nothing running (a start that raised or did not read
+            # back): the hold's claim replaces it, as in the enforcement path.
+            self._clear_execution_record()
         previous = None if snapshot is None else snapshot.dispatch_duration_minutes
         duration = deadman_minutes(previous)
         if active:

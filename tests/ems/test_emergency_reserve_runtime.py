@@ -128,14 +128,16 @@ def test_physical_floor_follows_the_manual_value_only_when_off():
     assert (
         rt.physical_floor_percent(20.0, {CONF_EMERGENCY_RESERVE_ENABLED: False}) == 20.0
     )
-    assert rt.physical_floor_percent(20.0, ON) == 4.0
+    assert rt.physical_floor_percent(20.0, ON) == 20.0
 
 
-def test_physical_floor_with_reserve_on_keeps_the_protection_floor():
-    assert rt.physical_floor_percent(20.0, ON) == 4.0
-    assert rt.physical_floor_percent(90.0, ON, 30.0) == 4.0
+def test_physical_floor_with_reserve_on_is_max_of_minimum_cutoff_and_protection():
+    assert rt.physical_floor_percent(20.0, ON) == 20.0
+    assert rt.physical_floor_percent(90.0, ON, 30.0) == 90.0
+    assert rt.physical_floor_percent(15.0, ON, 30.0) == 30.0
     assert rt.physical_floor_percent(0.0, ON) == 4.0
     assert rt.physical_floor_percent(2.0, ON) == 4.0
+    assert rt.physical_floor_percent(2.0, ON, 1.0) == 4.0
 
 
 async def test_feature_off_leaves_inputs_and_decision_untouched():
@@ -814,9 +816,7 @@ _STATES = {"off": {}, "on_not_raised": ON, "on_raised": _RAISED}
 def test_physical_floor_is_max_of_minimum_and_device_limit(
     state, configured, device, expected, source, confirmed
 ):
-    if state != "off":
-        # Reserve ON: protection floor only; minimum and device limit ignored.
-        expected, source, confirmed = 4.0, "default", False
+    # Reserve ON gives the same max(minimum, device limit, protection) floor.
     floor = rt.physical_floor(configured, _STATES[state], device)
     assert (floor.percent, floor.source, floor.confirmed) == (
         expected,
@@ -829,7 +829,7 @@ def test_physical_floor_is_max_of_minimum_and_device_limit(
 def test_missing_register_keeps_the_previous_floor_per_state():
     assert rt.physical_floor(2.0, {}, None).percent == 2.0
     assert rt.physical_floor(2.0, ON, None).percent == 4.0
-    assert rt.physical_floor(20.0, ON, None).percent == 4.0
+    assert rt.physical_floor(20.0, ON, None).percent == 20.0
 
 
 @pytest.mark.parametrize(
