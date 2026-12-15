@@ -8603,27 +8603,36 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return floor if floor > CONTROL_CUTOFF_MIN_PERCENT else None
 
     @callback
-    def _reserve_pending(self) -> bool:
-        """Return whether the reserve is on but its first decision is missing.
+    def _plan_floor_missing(self) -> bool:
+        """Return whether the plan does not (yet) carry the reserve floor.
 
-        The first cycles after an HA restart: the plan floor is then only the
-        protection floor and says nothing about the reserve. A confirmed outage
-        releases the reserve, so nothing is pending then.
+        True while the plan data is still loading, and, with the reserve on,
+        while its first decision is missing (the first cycles after an HA
+        restart: the plan floor is then only the protection floor) or the plan
+        has no discharge floor of its own. A confirmed outage releases the
+        reserve, and with the reserve off the plan's floor is the whole floor,
+        so a known plan is then never missing its floor.
         """
+        if not self._plan_known():
+            return True
         if getattr(self, "_outage_confirmed", False):
             return False
-        if getattr(self, "emergency_reserve", None) is not None:
+        if not emergency_enabled(entry_options(self)):
             return False
-        return emergency_enabled(entry_options(self))
+        if getattr(self, "emergency_reserve", None) is None:
+            return True
+        reserve = getattr(self.data["battery_plan"], "reserve", None)
+        return getattr(reserve, "discharge_floor_percent", None) is None
 
     @callback
     def _held_floor_percent(self, snapshot: Any = None) -> int | None:
         """Return the floor to keep holding, never below the last known reserve.
 
-        Same as :meth:`_floor_hold_percent` while the plan and the reserve are
-        known. While the plan floor is missing -- the plan data is still loading,
-        or the plan is known but the reserve is on without a decision yet (the
-        first cycles after an HA restart) -- that is not "no floor applies":
+        Same as :meth:`_floor_hold_percent` while the plan carries the reserve
+        floor. While the plan floor is missing (:meth:`_plan_floor_missing`: the
+        plan data is still loading, or the reserve is on and the plan has no
+        decision or no discharge floor yet, the first cycles after an HA
+        restart) that is not "no floor applies":
 
         * the hold recorded with the last known reserve keeps its floor;
         * with no recorded hold, an active dispatch in ``snapshot`` keeps its own
@@ -8636,7 +8645,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         nothing known to hold, ``None`` keeps its old meaning.
         """
         wanted = self._floor_hold_percent()
-        if self._plan_known() and not self._reserve_pending():
+        if not self._plan_floor_missing():
             return wanted
         readback = self._discharge_cutoff_readback()
         if readback is None:

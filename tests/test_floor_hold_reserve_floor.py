@@ -130,9 +130,17 @@ async def test_once_the_reserve_is_known_the_pending_hold_moves_to_it(
     coord.emergency_reserve = _decision()
     await coord._async_renew_floor_hold(NOW + timedelta(minutes=1), _own_snapshot(hass))
     assert coord._floor_hold[0] == RESERVE_FLOOR
-    # A lower reserve (10.2 % -> 12) lowers the hold again: never stuck.
+    # A lower reserve (10.2 % -> 12) lowers the hold again: never stuck. While
+    # the plan has no discharge floor the last hold is kept; the plan rebuilt
+    # with the reserve as its floor lowers it.
     coord.emergency_reserve = _decision(0.102)
     await coord._async_renew_floor_hold(NOW + timedelta(minutes=2), _own_snapshot(hass))
+    if plan.discharge_floor_percent is None:
+        assert coord._floor_hold[0] == RESERVE_FLOOR
+        coord.data = {"battery_plan": SimpleNamespace(reserve=_reserve(5, 10.2))}
+        await coord._async_renew_floor_hold(
+            NOW + timedelta(minutes=3), _own_snapshot(hass)
+        )
     assert coord._floor_hold[0] == 12
     assert fake.read_back()[DISPATCH_CUTOFF_SOC] == 12.0
 
