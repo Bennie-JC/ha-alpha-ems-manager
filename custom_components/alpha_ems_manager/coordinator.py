@@ -8402,8 +8402,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         is active or the LP steers a hold step at the floor, no run or record is
         executing, a floor applies, and a dispatch that is running is ours. The
         write is read back (enabled, and the cutoff as sent). Idempotent: with a
-        hold in place this writes nothing, the renewal owns it. Retry and block reasons are not decided here; the caller
-        gets the result of this attempt.
+        hold in place this writes nothing, the renewal owns it. Retry and block
+        reasons are not decided here; the caller gets the result of this attempt.
         """
         if not attempt_due(
             self.reserve_enforcement, self._reserve_enforcement_tried, now
