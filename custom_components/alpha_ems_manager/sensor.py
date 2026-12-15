@@ -3822,7 +3822,7 @@ def _ev_expected_sensor(
     )
 
 
-#: Registered only with an EV, next to ``EXPECTATION_EV_SENSOR``.
+#: Registered only with an EV and EV planning, next to ``EXPECTATION_EV_SENSOR``.
 EXPECTATION_EV_DAY_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     _ev_expected_sensor(SENSOR_EXPECTED_EV_TODAY, "Expected EV charging today", 0),
     _ev_expected_sensor(
@@ -3840,14 +3840,13 @@ def _expectation_descriptions(
         found += (EXPECTATION_HEATING_COOLING_SENSOR,)
     if options.get(CONF_BOILER_PLANNING_ENABLED, False) is True:
         found += (EXPECTATION_BOILER_SENSOR,)
-    if getattr(coordinator, "ev_configured", False) or options.get(
-        CONF_EV_CHARGER_ENTITY
+    # The EV expectations come from the EV plan, so they exist only while EV
+    # planning is enabled, like the EV plan sensors (#2125).
+    if options.get(CONF_EV_PLANNING_ENABLED, False) is True and (
+        getattr(coordinator, "ev_configured", False)
+        or options.get(CONF_EV_CHARGER_ENTITY)
     ):
-        found += EXPECTATION_EV_DAY_SENSORS
-        # The EV need comes from the EV plan, so it exists only while EV
-        # planning is enabled, like the EV plan sensors (#2125).
-        if options.get(CONF_EV_PLANNING_ENABLED, False) is True:
-            found += (EXPECTATION_EV_SENSOR,)
+        found += (EXPECTATION_EV_SENSOR, *EXPECTATION_EV_DAY_SENSORS)
     return found
 
 
@@ -4146,6 +4145,7 @@ def _option_gated_sensor_keys() -> frozenset[str]:
             *OUTAGE_SENSORS,
             *EV_PLAN_SENSORS,
             EXPECTATION_EV_SENSOR,
+            *EXPECTATION_EV_DAY_SENSORS,
             *(d for d in FORECAST_ERROR_TREND_SENSORS if d.key.endswith("_cop")),
         )
     ) | {SENSOR_NG_START_ADVICE_TIME}
