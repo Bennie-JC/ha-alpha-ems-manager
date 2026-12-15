@@ -141,7 +141,13 @@ def test_upcoming_template_uses_the_attributes_of_the_sensor_code():
     used = set(re.findall(r"r\['(\w+)'\]", template))
     assert used and used <= set(LP_SERIES_KEYS)
     attrs = set(re.findall(r"state_attr\('[^']+', '(\w+)'\)", template))
-    assert attrs == {generator.PLAN_STEP_MINUTES_ATTR, generator.PLAN_QUARTERS_ATTR}
+    assert attrs == {
+        generator.PLAN_STEP_MINUTES_ATTR,
+        generator.PLAN_QUARTERS_ATTR,
+        generator.PLAN_RESERVE_ATTR,
+    }
+    assert "soc_pct" in used
+    assert generator.PLAN_RESERVE_ATTR in attributes
     assert PLAN in template
 
 
@@ -230,6 +236,30 @@ def test_upcoming_template_renders_and_skips_idle_rows():
     assert "Charge from grid, 1.00 kWh, 0.250 EUR/kWh" in lines[0]
     assert "Charge from solar" in lines[1]
     assert "Export, 1.00 kWh, 0.300 EUR/kWh" in lines[2]
+
+
+def _soc_states(soc, reserve, action="charge"):
+    quarter = {
+        "start": 32503680000,
+        "action": action,
+        "battery_kw": 1.0,
+        "import_kw": 1.0,
+        "import_price": 0.25,
+        "export_price": 0.3,
+        "soc_pct": soc,
+    }
+    attrs = {"quarters": [quarter], "step_minutes": 15, "reserve_pct": reserve}
+    return {PLAN: {"state": "1", "attrs": attrs}}
+
+
+@pytest.mark.parametrize("action", ["charge", "discharge", "hold"])
+@pytest.mark.parametrize("soc", [55.4, None])
+@pytest.mark.parametrize("reserve", [30.0, None])
+def test_upcoming_shows_soc_and_reserve_only_when_numbers(action, soc, reserve):
+    out = _render(_plan_section()[1]["content"], _soc_states(soc, reserve, action))
+    assert "None" not in out
+    assert ("expected SoC 55 %" in out) == (soc is not None and action != "hold")
+    assert ("Reserve:** 30 %" in out) == (reserve is not None)
 
 
 def test_upcoming_template_without_series_shows_the_empty_text():
