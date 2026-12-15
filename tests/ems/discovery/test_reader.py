@@ -313,3 +313,64 @@ async def test_reader_excludes_own_entities_by_every_rule(hass):
     snap = await async_read_snapshot(hass)
     assert [e.entity_id for e in snap.entities] == ["sensor.soc"]
     assert [s.entity_id for s in snap.states] == ["sensor.soc"]
+
+
+class _FakeDevice:
+    """Device double whose deprecated ``config_entries`` must not be read."""
+
+    id = "dev1"
+    config_entry_id = "entry-a"
+    is_composite_device = False
+
+    @property
+    def config_entries(self):
+        raise AssertionError("deprecated config_entries was read")
+
+
+async def _read_with_devices(hass, devices):
+    dev_reg = dr.async_get(hass)
+    with patch.object(dev_reg, "devices", devices):
+        return await async_read_snapshot(hass)
+
+
+async def test_config_entry_id_is_used_without_reading_deprecated_field(hass):
+    snap = await _read_with_devices(hass, {"dev1": _FakeDevice()})
+    assert snap.devices[0].config_entry_ids == ("entry-a",)
+
+
+async def test_config_entries_fallback_without_config_entry_id(hass):
+    class _Old:
+        id = "dev1"
+        config_entries = frozenset({"b", "a"})
+
+    snap = await _read_with_devices(hass, {"dev1": _Old()})
+    assert snap.devices[0].config_entry_ids == ("a", "b")
+
+
+async def test_composite_device_reads_all_config_entries(hass):
+    class _Composite:
+        id = "dev1"
+        config_entry_id = "a"
+        is_composite_device = True
+        config_entries = frozenset({"c", "a", "b"})
+
+    snap = await _read_with_devices(hass, {"dev1": _Composite()})
+    assert snap.devices[0].config_entry_ids == ("a", "b", "c")
+
+
+async def test_real_registry_read_logs_no_config_entries_warning(hass, caplog):
+    import logging
+
+    import pytest
+
+    if not hasattr(dr.DeviceEntry, "config_entry_id"):
+        pytest.skip("installed HA has no DeviceEntry.config_entry_id")
+    entry = MockConfigEntry(domain="acme", title="Acme")
+    entry.add_to_hass(hass)
+    dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("acme", "hub")}, name="Hub"
+    )
+    with caplog.at_level(logging.WARNING):
+        snap = await async_read_snapshot(hass)
+    assert snap.devices[0].config_entry_ids == (entry.entry_id,)
+    assert not [r for r in caplog.records if "config_entries" in r.getMessage()]
