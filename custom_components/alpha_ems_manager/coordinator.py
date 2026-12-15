@@ -457,6 +457,10 @@ from .const import (
     SHORTFALL_TARGET_REACHED,
     SOURCE_OVERRIDE_AUTO,
     SOURCE_OVERRIDES,
+    START_REFUSAL_CUTOFF_BELOW_INVERTER,
+    START_REFUSAL_NO_SETPOINT,
+    START_REFUSAL_SIGN_MISMATCH,
+    START_REFUSAL_ZERO_SETPOINT,
     STEERING_ALPHAESS_OWN,
     STEERING_EMS_LP,
     STOP_SCOPE_ABORT,
@@ -8835,6 +8839,33 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         del self._control_events[MAX_CONTROL_EVENTS_REPORTED:]
 
     @callback
+    def _note_start_refusal(self, now: datetime, reason: str) -> None:
+        """Record in the control event trail why the start branch armed nothing."""
+        self._control_events.insert(
+            0,
+            {
+                "at": now.isoformat(),
+                "state": reason,
+                "inhibit_reason": None,
+                "refusal": reason,
+                "branch": "start",
+            },
+        )
+        del self._control_events[MAX_CONTROL_EVENTS_REPORTED:]
+
+    def _start_refusal_reason(
+        self, live_intent: Any, setpoint: Any, command: Any
+    ) -> str:
+        """Name why a start did not arm, in the order the guards are applied."""
+        if setpoint is None:
+            return START_REFUSAL_NO_SETPOINT
+        if setpoint.applied_kw == 0.0:
+            return START_REFUSAL_ZERO_SETPOINT
+        if not sign_matches_intent(live_intent, setpoint.applied_kw):
+            return START_REFUSAL_SIGN_MISMATCH
+        return START_REFUSAL_CUTOFF_BELOW_INVERTER
+
+    @callback
     def _start_cutoff_below_inverter(self, command: Any) -> bool:
         """Return whether a start would write a cutoff below the inverter's own.
 
@@ -17042,12 +17073,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             stage_two = plan_arm_parameters(command)
             stage_one = plan_marker_claim() if stage_two else ()
             verify = EXECUTION_VERIFY_MARKER_ON if stage_one else None
-        elif (
+        elif not (
             setpoint is not None
             and setpoint.applied_kw != 0.0
             and sign_matches_intent(live_intent, setpoint.applied_kw)
             and not self._start_cutoff_below_inverter(command)
         ):
+            # **A start that arms nothing always says why.** Recording only: no
+            # write is planned here, exactly as before.
+            self._note_start_refusal(
+                now, self._start_refusal_reason(live_intent, setpoint, command)
+            )
+        else:
             # **The sign is checked against the intent**, not asserted to be
             # negative. Two directions are executable in beta.27 and a hardcoded
             # comparison would either block the new one or admit the wrong one.
