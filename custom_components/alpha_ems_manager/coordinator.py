@@ -741,7 +741,9 @@ from .safety import (
     authorize_start,
     emergency_self_stop_authorized,
     evaluate,
+    quarter_window,
     safe_discharge_power_kw,
+    start_continues_previous_window,
 )
 from .sensor_provider import (
     REASON_FIRST_DAY_IN_PROGRESS,
@@ -2343,6 +2345,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: the own floor hold, its renewal, a stop or a cleanup, so a hold kept
         #: below the reserve cannot keep the next start refused (#2113).
         self._last_start_write: datetime | None = None
+        #: The direction of that start and the end of the quarter window it was
+        #: written in, and the reason and time of the last own stop: together
+        #: they recognise a run continuing into the next window (#2113).
+        self._last_start_action: str | None = None
+        self._last_start_window_end: datetime | None = None
+        self._last_own_stop: tuple[str | None, datetime] | None = None
         self._pending_starts_or_increases = False
         #: Commands the send site would have written while dry run is on.
         self._dry_run_commands = 0
@@ -4146,8 +4154,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @callback
     def _authorisation_block(self) -> dict[str, Any]:
-        """Return the two-cap authorisation state, from :mod:`.execution`."""
-        forward = self._forward
+        """Return the two-cap authorisation state, from :mod:`.execution`.
+
+        ``delivered_since_forward_kwh`` is the forward cap's own accumulator: the
+        objective battery energy delivered since the latest affirming
+        publication's boundary (``forward_from``), which is what the cap binds
+        on. It is published measured, as :meth:`_forward_now` reads it; the
+        stored cap only carries the ``0.0`` it was built with, so publishing that
+        showed 0.0 however much was delivered (#2113). It is ``None`` whenever no
+        forward cap is in force -- a run executed by the quarter authority alone,
+        no run, or a run that has ended -- because it measures from a
+        publication boundary, not from the start of a run. The delivered energy
+        per quarter is ``quarter.completed_quarters[].realized_battery_kwh``
+        (with ``objective_battery_kwh``), and ``quarter.
+        battery_realized_this_quarter_kwh`` for the quarter in flight.
+        """
+        forward = self._forward_now()
         block: dict[str, Any] = {
             "forward_authorised_kwh": None,
             "forward_from": None,
@@ -8209,6 +8231,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if owner_state == BATTERY_OWNER_MANUAL
                     else EXECUTION_STOP_EXTERNAL_WRITER
                 )
+        # Every refresh reset, emergency stop and abort-scope stop ends here, so
+        # this is where their reason reaches the start cooldown (#2113).
+        self._last_own_stop = (reason, now)
         plan = self._plan
         carried = self._carried
         # **A campaign Stage A is still publishing is not over. beta.36.**
@@ -8994,6 +9019,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # No receipt when nothing was stopped: it would excuse the
                 # still-running dispatch as the tail of a release that never was.
                 self._note_release_receipt(snapshot, now)
+            # The abort scope records its stop in ``_abandon_execution``.
+            self._last_own_stop = (reason, now)
             self._clear_execution_record()
             self._sustained_deadline = None
             self._sustained_run_id = None
@@ -10716,6 +10743,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     row = candidate
                     break
         if row is None:
+            # **No quarter row for the run: its own measured delivery stands.**
+            # A carried run executed without an admitted quarter never gets a
+            # ``_completed_quarters`` row, so "pending" was permanent and a run
+            # that delivered energy read 0.0 for good (#2113). The figure is the
+            # one ``execution.progress`` published for the run when it ended.
+            measured = record.get("run_realized_kwh")
+            if measured is not None:
+                record["battery_realized_kwh"] = measured
+                record["remaining_battery_kwh"] = round(
+                    max(0.0, record["battery_target_kwh"] - measured), 3
+                )
+                record["figures_source"] = "run_progress"
+                return record
             record["battery_realized_kwh"] = 0.0
             record["remaining_battery_kwh"] = record["battery_target_kwh"]
             record["figures_source"] = "pending_completed_quarters_row"
@@ -10751,6 +10791,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # are not computed here: ``_ended_run_record`` takes them from the matching
         # ``_completed_quarters`` row when it is published, so the two bookkeepings
         # cannot disagree. The target is the run's own, a plan fact.
+        #
+        # The run's own measured delivery is taken here, while the accumulators
+        # still belong to it, as the fallback for a run no quarter row covers.
+        # Read only when they are the ended run's: ``_execution_progress`` rebases
+        # them for any other run id, which would erase the measurement.
+        progress = (
+            self._execution_progress(run.run_id, plan)
+            if getattr(self, "_execution_run", None) == run.run_id
+            else None
+        )
+        measured = progress is not None and progress.available
         self._last_ended = {
             "reason": reason,
             "run_id": run.run_id,
@@ -10760,6 +10811,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "battery_target_kwh": round(float(run.target.battery_target_kwh), 3),
             "window_start": run.window_start.isoformat(),
             "window_end": run.window_end.isoformat(),
+            # The delivery ``execution.progress`` measured for the run when it
+            # ended, and on which basis; ``None`` when nothing was measured.
+            "run_realized_kwh": (round(progress.realized_kwh, 3) if measured else None),
+            "run_realized_basis": progress.basis if measured else None,
             # What the lifecycle machine observed, restated in one token.
             "withdrawal_basis": withdrawal_basis(reason, run.intent),
             # **beta.35: the deadline the withdrawal was judged against.** The
@@ -16260,6 +16315,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # Only an authorised start or increase arms the start cooldown;
                 # a stop, a cleanup or a re-arm of a running run does not.
                 self._last_start_write = now
+                self._last_start_action = (
+                    None
+                    if self._pending_command is None
+                    else self._pending_command.action
+                )
+                self._last_start_window_end = quarter_window(now)[1]
             # **"Started" means a write carrying an activation succeeded**, and this
             # is the only place that can know it. Deriving it from the controller
             # state would say "started" for an *armed* decision -- computed, sent
@@ -17474,12 +17535,34 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # From the last start or increase, not the last write of any kind:
             # the own floor hold, its renewal and a row-end stop or cleanup must
             # not keep a planned start refused (#2113).
-            seconds_since_last_write=(
-                None
-                if getattr(self, "_last_start_write", None) is None
-                else (now - self._last_start_write).total_seconds()
-            ),
+            seconds_since_last_write=self._start_cooldown_seconds(now, command),
         )
+
+    def _start_cooldown_seconds(self, now: datetime, command: Any) -> float | None:
+        """Return the seconds the start cooldown counts from, or ``None``.
+
+        Counted from the last own start or increase. ``None`` when there was none,
+        and when this start continues the previous own run into the immediately
+        following window in the same direction after that run stopped with
+        ``window_ended`` (#2113): a planned run carried over a window boundary is
+        not flapping, and refusing it loses up to most of the new window. The
+        start still re-arms the cooldown once it lands.
+        """
+        last_start = getattr(self, "_last_start_write", None)
+        if last_start is None:
+            return None
+        last_stop = getattr(self, "_last_own_stop", None)
+        if start_continues_previous_window(
+            action=None if command is None else command.action,
+            now=now,
+            last_start_action=getattr(self, "_last_start_action", None),
+            last_start_at=last_start,
+            last_start_window_end=getattr(self, "_last_start_window_end", None),
+            last_stop_reason=None if last_stop is None else last_stop[0],
+            last_stop_at=None if last_stop is None else last_stop[1],
+        ):
+            return None
+        return (now - last_start).total_seconds()
 
     @callback
     def _record_control_event(
