@@ -184,15 +184,7 @@ def test_case_b_flat_series_has_no_heating_slope(seed: int) -> None:
     assert fits[-1]["slope_kwh_per_k"] < NEAR_ZERO_SLOPE, msg
 
 
-# Known model finding: fit_heating is plain OLS, so an outlier week inside the
-# 28-day fit window moves the slope (0.9 -> 0.0 or 1.5-2.3 kWh/K) and the
-# composed forecast shifts more than the blend. Strict xfail until fixed.
-_C_XFAIL = pytest.mark.xfail(strict=True, reason="fit_heating not outlier-robust")
-
-
-@pytest.mark.parametrize(
-    "seed", [11, pytest.param(12, marks=_C_XFAIL), pytest.param(13, marks=_C_XFAIL)]
-)
+@pytest.mark.parametrize("seed", SEEDS)
 def test_case_c_outlier_week_shifts_composed_no_more_than_blend(seed: int) -> None:
     plain = make_series(DAYS, seed)
     outl = make_series(DAYS, seed, outlier_week=OUTLIER_START)
