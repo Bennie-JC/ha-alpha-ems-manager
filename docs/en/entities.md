@@ -209,6 +209,13 @@ Notes:
 - **Instants** such as `start` use a single ISO-8601 UTC format.
 - **`reason`** on `minimum_soc_forecast` is the reserve-floor reason of the plan
   projection.
+- **`minimum_soc_forecast`** reports the time the LP plan reaches the effective
+  floor: the larger of the hard minimum SoC and the plan's reserve floor (emergency
+  reserve). With an active reserve it is therefore the time you reach the reserve.
+  The reserve floor is per target and can change over the plan; the active target's
+  value is an approximation for later steps. When the floor is not reached within
+  the horizon, `reason` stays `not_reached_within_horizon`. The hard floor and the
+  inverter cutoff are unchanged.
 - **`incomplete_minutes`** on the net-return sensors counts the minutes of a day for
   which the ledger lacks data.
 - **`daily_delta_eur`** lists the newest sealed days as `date`, `delta_eur`, `sealed`.
