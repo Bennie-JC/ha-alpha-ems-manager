@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 from pathlib import Path
 
 from scripts.dashboard_e2e import RELEASE_CHECK_HA_VERSION, seed, token
@@ -172,6 +173,12 @@ def wait_ready(base_url: str, proc: subprocess.Popen, deadline: float) -> None:
         try:
             token._request(base_url + "/api/onboarding")
             return
+        except urllib.error.HTTPError as err:
+            # Once every onboarding step is done (a restart of a used config dir)
+            # Home Assistant drops the onboarding views and answers 404: it is up.
+            if err.code < 500:
+                return
+            time.sleep(1)
         except OSError:
             time.sleep(1)
     raise TimeoutError("Home Assistant did not answer in time")
