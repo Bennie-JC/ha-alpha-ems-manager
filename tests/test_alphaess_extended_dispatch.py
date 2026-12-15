@@ -416,7 +416,11 @@ def _holding_coordinator(sent: list, reserve):
 
 
 def _hold_snapshot(*, active: bool, duration: float):
-    return SimpleNamespace(dispatch_active=active, dispatch_duration_minutes=duration)
+    return SimpleNamespace(
+        dispatch_active=active,
+        dispatch_duration_minutes=duration,
+        dispatch_cutoff_percent=None,
+    )
 
 
 @pytest.mark.parametrize(("reserve", "expected_floor"), _RESERVES)
