@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import replace
 from datetime import UTC, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -24,7 +26,15 @@ from custom_components.alpha_ems_manager.ems_bridge import (
     snapshot_from_coordinator,
 )
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
-from tests.test_ems_live_steering import CHARGING, NOW, _export_step, _outcome, _step
+from tests.test_ems_live_steering import (
+    CHARGING,
+    CONFIRMED,
+    NOW,
+    _export_step,
+    _gate_coord,
+    _outcome,
+    _step,
+)
 
 pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
 
@@ -279,6 +289,106 @@ def test_blocked_charge_and_export_next_to_a_target_still_publish_it(floor_kwh):
     )
     assert selector.source == "lp" and len(out) == 1
     assert selector.skipped_modelled_quarters == 1
+
+
+# The policy floor (15 %) differs from the write floor the LP and the writer use;
+# the battery test double maps percent to kWh as percent / 10.
+_POLICY_PERCENT = 15.0
+_STATES = [
+    pytest.param("off", 20.0, id="off"),
+    pytest.param("on_not_raised", 30.0, id="on-not-raised"),
+    pytest.param("on_raised", 40.0, id="on-raised"),
+]
+
+
+def _live_coord(state, write_percent, modelled_steps, steps):
+    coord = _gate_coord(armed_valid=True)
+    coord.ems_shadow.async_run = AsyncMock(return_value=_outcome(steps))
+    coord.ems_shadow.tariff_assessment = CONFIRMED
+    coord.ems_shadow.input_guard = _guard(modelled_steps=modelled_steps)
+    coord.ems_shadow.price_fill = {}
+    coord.ems_shadow.measured_soc_kwh = 1.0
+    coord.data = {
+        "battery_plan": SimpleNamespace(
+            state=SimpleNamespace(
+                limits=SimpleNamespace(energy_for_soc=lambda p: p / 10.0)
+            ),
+            reserve=SimpleNamespace(
+                effective_min_soc_percent=_POLICY_PERCENT,
+                rounded_write_floor_percent=write_percent,
+            ),
+        )
+    }
+    if state != "off":
+        coord.entry.options["emergency_reserve_enabled"] = True
+        coord.ems_shadow._emergency = SimpleNamespace(reserve_source="fresh")
+    return coord
+
+
+def _run_live(coord, state):
+    with patch(
+        "custom_components.alpha_ems_manager.ems_runtime.shadow.emergency_enabled",
+        return_value=state != "off",
+    ):
+        return asyncio.run(coord._async_live_targets(NOW, MagicMock()))
+
+
+@pytest.mark.parametrize(("state", "write_percent"), _STATES)
+def test_live_targets_count_all_three_actions_and_keep_the_recovery_target(
+    state, write_percent, discharge_rows
+):
+    # Step 0 is an actual-price recovery charge; the discharge (1), export (3)
+    # and second charge (6) sit in modelled quarters.
+    steps = [
+        _step(0, 0.5),
+        _step(1, discharge=0.3),
+        _step(2),
+        _export_step(3, 0.5, 0.4),
+        _step(4),
+        _step(5),
+        _step(6, 0.4),
+    ]
+    coord = _live_coord(state, write_percent, (1, 3, 6), steps)
+    out = _run_live(coord, state)
+    live = coord.ems_live
+    assert live.source == "lp" and not live.own_mode_active
+    assert len(out) == 1 and out[0]["purchase_class"] == "reserve_recovery_buy"
+    assert out[0]["reserve_floor_kwh"] == write_percent / 10.0
+    assert live.skipped_modelled_quarters == 3
+    assert coord.ems_shadow.price_fill["skipped_modelled_price_quarters"] == 3
+
+
+@pytest.mark.parametrize(("state", "write_percent"), _STATES)
+def test_blocked_export_next_to_an_executable_target_still_publishes_it(
+    state, write_percent
+):
+    steps = [_step(0, 0.5), _step(1), _step(2), _export_step(3, 0.5, 0.4)]
+    coord = _live_coord(state, write_percent, (3,), steps)
+    out = _run_live(coord, state)
+    assert coord.ems_live.source == "lp" and len(out) == 1
+    assert out[0]["purchase_class"] == "reserve_recovery_buy"
+    assert coord.ems_live.skipped_modelled_quarters == 1
+    assert coord.ems_shadow.price_fill["skipped_modelled_price_quarters"] == 1
+
+
+@pytest.mark.parametrize(("state", "write_percent"), _STATES)
+def test_blocked_export_alone_enters_own_mode_in_every_reserve_state(
+    state, write_percent
+):
+    coord = _live_coord(state, write_percent, (0,), [_export_step(0, 0.5, 0.4)])
+    out = _run_live(coord, state)
+    assert out == () and coord.ems_live.reason == "modelled_prices_only"
+
+
+@pytest.mark.parametrize(("state", "write_percent"), _STATES)
+def test_blocked_discharge_alone_stays_on_lp_in_every_reserve_state(
+    state, write_percent, discharge_rows
+):
+    coord = _live_coord(state, write_percent, (1,), [_step(0), _step(1, discharge=0.5)])
+    out = _run_live(coord, state)
+    assert out == () and coord.ems_live.source == "lp"
+    assert coord.ems_live.skipped_modelled_quarters == 1
+    assert coord.ems_shadow.price_fill["skipped_modelled_price_quarters"] == 1
 
 
 def test_input_guard_marks_the_low_confidence_quarters():
