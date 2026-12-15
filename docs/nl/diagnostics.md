@@ -244,6 +244,15 @@ is elke waarde behalve `regime_today` `null`.
 
 ---
 
+## Welke seizoen gebruikt de EMS?
+
+Het `price`-blok bevat een `strategy_season`-sleutel naast `tariff_gate`: `winter` of
+`summer`, zoals bepaald in de laatste run. Winter loopt van 1 oktober tot 31 maart. In de
+overgangsmaanden (maart, april, september, oktober) telt een dag ook als winter wanneer het
+PV-totaal van de volgende dag onder 0,4 van het beste dagtotaal in de bekende
+voorspellingsdagen ligt. Is die voorspelling er niet, dan beslist alleen de datum. De waarde
+is alleen data: ze verandert nog geen plan. Voor de eerste run is ze `null`.
+
 ## Wordt PV-curtailment gepland?
 
 Het `price`-blok bevat een `curtailment`-blok naast `tariff_gate`. Het toont of het laatste

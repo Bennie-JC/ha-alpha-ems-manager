@@ -242,6 +242,15 @@ value except `regime_today` is `null`.
 
 ---
 
+## Which season does the EMS use?
+
+The `price` block holds a `strategy_season` key next to `tariff_gate`: `winter` or
+`summer`, as resolved in the last run. Winter runs from 1 October to 31 March. In the
+shoulder months (March, April, September, October) a day whose next-day PV forecast total
+is below 0.4 of the best daily total in the forecast days held also counts as winter. When
+that forecast is unavailable, only the date decides. The value is data only: it changes no
+plan yet. Before the first run it is `null`.
+
 ## Is PV curtailment planned?
 
 The `price` block holds a `curtailment` block next to `tariff_gate`. It says whether the

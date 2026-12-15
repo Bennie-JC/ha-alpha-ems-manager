@@ -1552,6 +1552,33 @@ def test_every_tariff_gate_key_is_documented(lang: str) -> None:
     assert not missing
 
 
+# --- strategy_season (#2200) ---
+
+
+async def test_diagnostics_price_block_carries_the_strategy_season(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    # The fixture already ran a plan, so a resolved season shows (date-dependent).
+    assert payload["price"]["strategy_season"] in ("winter", "summer")
+
+
+def test_fresh_shadow_runner_has_no_strategy_season() -> None:
+    from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
+
+    assert ShadowRunner.__new__(ShadowRunner).strategy_season is None
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_strategy_season_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    assert "`strategy_season`" in text
+
+
 # --- curtailment block (#2195) ---
 
 CURTAILMENT_KEYS = ("allowed", "reason")

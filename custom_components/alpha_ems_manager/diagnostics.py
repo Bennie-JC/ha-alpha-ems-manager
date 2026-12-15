@@ -1880,6 +1880,9 @@ async def async_get_config_entry_diagnostics(
             },
             "tariff_registry": registry_health(config, dt_util.now().date()),
             "tariff_gate": _tariff_gate_block(coordinator, dt_util.now().date()),
+            "strategy_season": getattr(
+                getattr(coordinator, "ems_shadow", None), "strategy_season", None
+            ),
             "curtailment": _curtailment_block(coordinator),
             "leading_source": {
                 day.isoformat(): source

@@ -225,6 +225,8 @@ class BridgeSnapshot:
     # Derived gate state (regime, status, safe behaviour); data only, no effect on
     # the plan. `None` when the builder did not derive it.
     tariff_gate: TariffGateState | None = None
+    # Season by date and PV outlook; data only, no effect on the plan yet.
+    strategy_season: str = "winter"
     minimum_trade_gain_eur: float = 0.0
     grid_charge_margin_eur_per_kwh: float = 0.0
     battery_throughput_cost_eur_per_kwh: float = 0.0
