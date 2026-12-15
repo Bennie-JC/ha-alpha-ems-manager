@@ -1,19 +1,24 @@
 name: EMS-NG CI
 
-# Pull requests into the development branch. Light jobs only; the full suite
-# in ci.yml targets main. Concurrency is per job so that the heavy job added
-# later is never cancelled by an unrelated label event.
+# Pull requests into programme branches (agent/ems-*) run only `lint`: the full
+# suite runs once per release, on the PR to main (ci.yml), and on the nightly
+# pushes below. Every job except `lint` is skipped on pull_request events. `lint`
+# has no `if` and no paths filter so the required check always reports.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
-    branches: [agent/ems-next-generation]
+    types: [opened, synchronize, reopened]
+    branches: ["agent/ems-*"]
   # The nightly branch and the base-check mirror branch (the manager force-pushes
-  # the program base head there) get the full suite on every push, without a label.
+  # the program base head there) get the full suite on every push.
   push:
     branches: [agent/ems-ng-nightly, agent/ems-ng-base-check]
 
 permissions:
   contents: read
+
+concurrency:
+  group: ems-ng-ci-${{ github.event.pull_request.number || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   PYTHONHASHSEED: "0"
@@ -21,6 +26,7 @@ env:
 jobs:
   impact:
     name: Impact
+    if: github.event_name != 'pull_request'
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 5
     concurrency:
@@ -75,7 +81,7 @@ jobs:
   targeted:
     name: Targeted tests
     needs: [impact, lint]
-    if: github.event.action != 'labeled' && needs.impact.outputs.tests != ''
+    if: github.event_name != 'pull_request' && needs.impact.outputs.tests != ''
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     # Home Assistant pins lru-dict==1.3.0, which has no wheel for Python 3.13, so
     # pip compiles it. The pool runners have no gcc and cannot install one, so the
@@ -109,9 +115,9 @@ jobs:
   guard-checks:
     name: Guard checks
     needs: impact
-    if: github.event.action != 'labeled' && needs.impact.outputs.code == 'true'
+    if: github.event_name != 'pull_request' && needs.impact.outputs.code == 'true'
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
-    # Static guard and fence tests that otherwise run only in the label-gated
+    # Static guard and fence tests that otherwise run only in the
     # heavy shards. The list lives in tests/guard_tests.txt. Same container,
     # cache and install as the targeted job.
     container: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
@@ -137,7 +143,7 @@ jobs:
   twin:
     name: Twin tests
     needs: impact
-    if: github.event.action != 'labeled' && needs.impact.outputs.twin == 'true'
+    if: github.event_name != 'pull_request' && needs.impact.outputs.twin == 'true'
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 15
     concurrency:
@@ -157,7 +163,7 @@ jobs:
   hassfest:
     name: Hassfest
     needs: impact
-    if: github.event.action != 'labeled' && needs.impact.outputs.code == 'true'
+    if: github.event_name != 'pull_request' && needs.impact.outputs.code == 'true'
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 10
     concurrency:
@@ -170,7 +176,7 @@ jobs:
   hacs:
     name: HACS
     needs: impact
-    if: github.event.action != 'labeled' && needs.impact.outputs.code == 'true'
+    if: github.event_name != 'pull_request' && needs.impact.outputs.code == 'true'
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     timeout-minutes: 10
     concurrency:
@@ -182,18 +188,13 @@ jobs:
         with:
           category: integration
 
-  # Full suite in 8 shards, only for PRs labelled ci:heavy. A skipped job does
-  # not enter its concurrency group, so an unrelated label event can never
-  # cancel a running heavy shard. Unlike ci.yml, no JUnit file and no timings
+  # Full suite in 8 shards, only on the nightly pushes. Unlike ci.yml, no JUnit file and no timings
   # artifact is produced: the shard manifest is rebalanced from main runs only.
   heavy:
     name: Heavy tests (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [impact, lint]
     if: >-
-      (github.event_name == 'push' && (github.ref == 'refs/heads/agent/ems-ng-nightly' || github.ref == 'refs/heads/agent/ems-ng-base-check')) ||
-      (needs.impact.outputs.code == 'true' &&
-      ((github.event.action == 'labeled' && github.event.label.name == 'ci:heavy') ||
-      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:heavy'))))
+      github.event_name == 'push' && (github.ref == 'refs/heads/agent/ems-ng-nightly' || github.ref == 'refs/heads/agent/ems-ng-base-check')
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     # Home Assistant pins lru-dict==1.3.0, which has no wheel for Python 3.13, so
     # pip compiles it. The pool runners have no gcc and cannot install one, so the
@@ -250,15 +251,12 @@ jobs:
 
   # Clean-install proof for the HACS path: a fresh virtualenv with only the
   # Home Assistant test stack plus exactly the manifest requirements, in which
-  # the config entry must load. Same label gate as the heavy shards.
+  # the config entry must load. Same trigger as the heavy shards.
   install:
     name: Clean install
     needs: [impact, lint]
     if: >-
-      (github.event_name == 'push' && (github.ref == 'refs/heads/agent/ems-ng-nightly' || github.ref == 'refs/heads/agent/ems-ng-base-check')) ||
-      (needs.impact.outputs.code == 'true' &&
-      ((github.event.action == 'labeled' && github.event.label.name == 'ci:heavy') ||
-      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:heavy'))))
+      github.event_name == 'push' && (github.ref == 'refs/heads/agent/ems-ng-nightly' || github.ref == 'refs/heads/agent/ems-ng-base-check')
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     # Same image as the heavy shards: lru-dict needs gcc, which the pool lacks.
     container: python:3.13-bookworm@sha256:24350ce1cdf71fde4eb3d42047cb2e822b461d9ec32308138e0fec7d450c4135
