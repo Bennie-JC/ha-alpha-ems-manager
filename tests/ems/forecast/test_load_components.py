@@ -5,6 +5,9 @@ from __future__ import annotations
 import math
 from datetime import date, timedelta
 
+import numpy as np
+import pytest
+
 from custom_components.alpha_ems_manager.ems.forecast.load_components import (
     BOILER_MODELLED,
     BOILER_NO_ROLE,
@@ -91,6 +94,204 @@ def test_synth_heating_series_within_ten_percent() -> None:
     out = fit_heating(days)
     assert out["status"] == HEATING_OK
     assert abs(out["slope_kwh_per_k"] - 0.9) <= 0.09
+
+
+def test_outlier_week_does_not_move_the_heating_slope() -> None:
+    days = _linear(42, 0.9)
+    # Seven cold days at 1.8x: plain OLS would steer the slope well away.
+    days[:7] = [
+        _day(i, d.row.mean_temp_c, d.base_kwh * 1.8) for i, d in enumerate(days[:7])
+    ]
+    hdd = [max(0.0, 16.0 - d.row.mean_temp_c) for d in days]
+    plain_slope = float(np.polyfit(hdd, [d.base_kwh for d in days], 1)[0])
+    assert abs(plain_slope - 0.9) > 0.3
+    out = fit_heating(days)
+    assert out["status"] == HEATING_OK and out["days"] == 42
+    assert math.isclose(out["slope_kwh_per_k"], 0.9, rel_tol=1e-9)
+
+
+def test_synth_outlier_week_keeps_slope_within_ten_percent() -> None:
+    n = 56
+    load, temps, _ = make_series(n, seed=13, outlier_week=42)
+    per_day = load.reshape(n, 96).sum(axis=1)
+    days = [_day(i, float(temps[i]), float(per_day[i])) for i in range(n)]
+    assert abs(fit_heating(days)["slope_kwh_per_k"] - 0.9) <= 0.09
+
+
+# --- composition -------------------------------------------------------------
+
+from datetime import UTC, datetime  # noqa: E402
+from zoneinfo import ZoneInfo  # noqa: E402
+
+from custom_components.alpha_ems_manager.ems.forecast.load_components import (  # noqa: E402
+    compose_load,
+)
+
+_TZ = ZoneInfo("Europe/Amsterdam")
+_START = datetime(2027, 1, 5, 0, 0, tzinfo=_TZ).astimezone(UTC)
+
+
+def _compose(temp: float, slope: float, boiler=None, steps: int = 96):
+    profile = np.full(96, 0.1)
+    temps = np.full(steps, temp)
+    sigma = np.full(steps, 1.0)
+    return compose_load(profile, slope, boiler, temps, sigma, _START, _START, _TZ)
+
+
+def test_heating_on_a_5c_day_adds_slope_times_11_kwh() -> None:
+    cold, _ = _compose(5.0, 0.5)
+    plain, _ = _compose(5.0, 0.0)
+    assert sum(cold.p50) - sum(plain.p50) == pytest.approx(0.5 * 11.0)
+
+
+def test_heating_on_a_20c_day_adds_zero() -> None:
+    warm, _ = _compose(20.0, 0.5)
+    plain, _ = _compose(20.0, 0.0)
+    assert warm.p50 == pytest.approx(plain.p50)
+
+
+def test_day_total_equals_the_sum_of_components() -> None:
+    boiler = [0.02] * 96
+    series, comps = _compose(5.0, 0.5, boiler)
+    assert len(comps) == 96
+    assert sum(series.p50) == pytest.approx(sum(sum(c) for c in comps))
+    assert sum(c[2] for c in comps) == pytest.approx(0.02 * 96)
+    assert sum(c[0] for c in comps) == pytest.approx(9.6)
+    assert all(
+        lo <= mid <= hi
+        for lo, mid, hi in zip(series.p10, series.p50, series.p90, strict=True)
+    )
+
+
+def test_band_widens_the_heating_part_only() -> None:
+    series, _ = _compose(5.0, 0.5, [0.02] * 96)
+    spread = sum(series.p90) - sum(series.p10)
+    plain, _ = _compose(5.0, 0.0, [0.02] * 96)
+    assert sum(plain.p90) == pytest.approx(sum(plain.p10))
+    assert spread > 0.0
+
+
+def test_boiler_profile_length_is_checked() -> None:
+    with pytest.raises(ValueError, match="one value per quarter"):
+        _compose(5.0, 0.5, [0.0] * 3)
+
+
+# --- ComponentBias ---------------------------------------------------------
+
+from custom_components.alpha_ems_manager.ems.forecast.load import (  # noqa: E402
+    MIN_ERRORS_FOR_BAND,
+)
+from custom_components.alpha_ems_manager.ems.forecast.load_components import (  # noqa: E402
+    COMPONENT_BIAS_CLAMP,
+    ComponentBias,
+)
+
+
+def test_bias_neutral_below_minimum_samples():
+    b = ComponentBias()
+    for _ in range(MIN_ERRORS_FOR_BAND - 1):
+        b.record("base", 2.0, 1.0)
+    assert b.correction("base") == 1.0
+    b.record("base", 2.0, 1.0)
+    assert b.correction("base") == 2.0
+
+
+def test_bias_converges_on_constant_overforecast():
+    b = ComponentBias()
+    for i in range(300):
+        fc = 1.0 + 0.1 * (i % 5)
+        b.record("heating", fc / 1.2, fc)
+    corrected = 1.2 * b.correction("heating")
+    assert abs(corrected - 1.0) < 0.05
+
+
+def test_bias_is_clamped_and_outlier_week_bounded():
+    low, high = COMPONENT_BIAS_CLAMP
+    b = ComponentBias()
+    for _ in range(672):
+        b.record("base", 1.0, 1.0)
+    for _ in range(672):  # an outlier week replaces the whole window
+        b.record("base", 100.0, 1.0)
+    assert b.correction("base") == high
+    for _ in range(672):
+        b.record("boiler", 0.0, 1.0)
+    assert b.correction("boiler") == low
+
+
+def test_bias_ignores_bad_samples_and_unknown_components():
+    b = ComponentBias()
+    for _ in range(200):
+        b.record("base", None, 1.0)
+        b.record("base", 1.0, 0.0)
+        b.record("base", math.nan, 1.0)
+        b.record("nope", 1.0, 1.0)
+    assert b.correction("base") == 1.0
+
+
+def test_record_quarter_splits_base_heating_boiler():
+    b = ComponentBias()
+    for _ in range(MIN_ERRORS_FOR_BAND):
+        b.record_quarter(0.5, (1.0, 0.0, 0.0), None)  # base half of forecast
+    assert b.correction("base") == 0.5
+    for _ in range(MIN_ERRORS_FOR_BAND):
+        # actual 1.5 = base 0.5 + heating 1.0 (forecast heating 2.0), boiler 3 vs 2
+        b.record_quarter(1.5, (1.0, 2.0, 2.0), 3.0)
+    assert b.correction("heating") == 0.5
+    assert b.correction("boiler") == 1.5
+
+
+def test_compose_load_applies_corrections_and_returns_raw_components():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    import numpy as np
+
+    tz = ZoneInfo("UTC")
+    start = datetime(2026, 1, 5, tzinfo=tz)
+    args = (
+        np.full(96, 1.0),
+        0.5,
+        [0.2] * 8,
+        np.full(8, 5.0),
+        np.full(8, 1.0),
+        start,
+        start,
+        tz,
+    )
+    plain, comps = compose_load(*args)
+    b = ComponentBias()
+    for _ in range(MIN_ERRORS_FOR_BAND):
+        b.record("boiler", 0.4, 0.2)
+    corrected, comps2 = compose_load(*args, bias=b)
+    assert comps2 == comps
+    assert corrected.p50[0] == pytest.approx(plain.p50[0] + 0.2)
+
+
+def _days_of(b: ComponentBias, component: str, days: int, ratio: float) -> None:
+    for _ in range(days * 96):
+        b.record(component, ratio, 1.0)
+
+
+def test_bias_ignores_one_outlier_week_in_four():
+    b = ComponentBias()
+    _days_of(b, "heating", 21, 1.0)
+    _days_of(b, "heating", 7, 1.8)  # a ratio of sums would give 1.2
+    assert b.correction("heating") == pytest.approx(1.0)
+
+
+def test_bias_still_learns_a_lasting_shift():
+    b = ComponentBias()
+    _days_of(b, "base", 13, 1.0)
+    _days_of(b, "base", 15, 1.5)
+    assert b.correction("base") == pytest.approx(1.5)
+
+
+def test_bias_ignores_an_older_partial_block():
+    b = ComponentBias()
+    for _ in range(50):
+        b.record("base", 3.0, 1.0)
+    _days_of(b, "base", 1, 1.0)
+    assert b.correction("base") == pytest.approx(1.0)
 
 
 def _boiler_days(n: int, with_role: bool = True, kwh_per_slot: float = 0.1):

@@ -85,7 +85,6 @@ OFF_FLAGS = (
     (const.CONF_BOILER_PLANNING_ENABLED, "DEFAULT_BOILER_PLANNING_ENABLED", False),
     (const.CONF_AIRCO_PLANNING_ENABLED, "DEFAULT_AIRCO_PLANNING_ENABLED", False),
     (const.CONF_AIRCO_CONTROL_ENABLED, "DEFAULT_AIRCO_CONTROL_ENABLED", False),
-    (const.CONF_WEATHER_LOAD_ENABLED, "DEFAULT_WEATHER_LOAD_ENABLED", False),
     (const.CONF_HORIZON_EXTENDED_ENABLED, "DEFAULT_HORIZON_EXTENDED_ENABLED", False),
     (const.CONF_EXPORT_FLOOR_EUR_KWH, "DEFAULT_EXPORT_FLOOR_EUR_KWH", ""),
     (const.CONF_FEED_IN_FEE_EUR_KWH, "DEFAULT_FEED_IN_FEE_EUR_KWH", 0.0),
@@ -265,3 +264,8 @@ def test_only_the_six_classified_modules_call_a_service() -> None:
                 callers.add(path.stem)
     assert not WRITE_MODULES & READ_ONLY_MODULES
     assert callers == WRITE_MODULES | READ_ONLY_MODULES
+
+
+def test_weather_load_model_is_on_by_default() -> None:
+    """The temperature-aware load model is on by default."""
+    assert const.DEFAULT_WEATHER_LOAD_ENABLED is True

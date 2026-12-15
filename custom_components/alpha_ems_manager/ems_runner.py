@@ -63,6 +63,7 @@ from .const import (
     DEFAULT_BOILER_T_MAX_C,
     DEFAULT_BOILER_T_MIN_C,
     DEFAULT_BOILER_VOLUME_L,
+    DEFAULT_WEATHER_LOAD_ENABLED,
     ECONOMIC_REASON_RESERVE_RECOVERY,
     EMS_MAX_PRICE_AGE_MINUTES,
     EMS_MAX_PV_FORECAST_AGE_MINUTES,
@@ -82,6 +83,12 @@ from .const import (
 )
 from .discharge_cutoff_read import read_discharge_cutoff_percent
 from .easee_write import EvWriteState, async_write_ev_limit
+from .ems.assets.boiler_legionella import (
+    LegionellaTracker,
+    earliest_reachable_step,
+    legionella_by_step,
+    next_cycle_due,
+)
 from .ems.emergency_reserve.recovery_status import recovery_status
 from .ems.emergency_reserve.runtime import (
     EmergencyReserveRuntime,
@@ -127,6 +134,16 @@ from .ems.execution.translate import (
 )
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_roles import resolve_device_roles
+from .ems.forecast.load_components import (
+    BOILER_OK,
+    FALLBACK_NO_HEATING,
+    FALLBACK_NO_HISTORY,
+    FALLBACK_NO_TEMPERATURE,
+    FALLBACK_NONE,
+    HEATING_OK,
+    boiler_profile,
+    compose_load,
+)
 from .ems.forecast.multiday import extend_days, extend_load_days
 from .ems.forecast.price import PriceForecaster
 from .ems.forecast.run_profile import learn_run_profile
@@ -134,7 +151,7 @@ from .ems.forecast.signature_roles import VARIANT_AIRCO_BASE, select_load_models
 from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
 from .ems.forecast.weather_fallback import select_weather
-from .ems.forecast.weather_load import SLOTS_PER_DAY, weather_load_series
+from .ems.forecast.weather_load import SLOTS_PER_DAY
 from .ems.forecast.weather_sigma import sigma_k
 from .ems.insight.decision_text import explain_decision
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
@@ -222,6 +239,7 @@ from .ems_bridge import (
     MAX_STEPS_EXTENDED,
     MIN_STEPS,
     OK,
+    STEP_H,
     AircoInputs,
     BoilerInputs,
     BridgeSnapshot,
@@ -336,10 +354,19 @@ BOILER_STATE_OFF = "off"
 BOILER_STATE_INVALID_OPTIONS = "invalid_options"
 BOILER_STATE_NO_SIGNAL = "no_temperature_signal"
 BOILER_STATE_ACTIVE = "active"
+BOILER_STATE_LEGIONELLA_UNREACHABLE = "legionella_unreachable"
+#: Fixed reachability window (one day of quarters), independent of the horizon.
+BOILER_LEGIONELLA_CHECK_STEPS = 96
+#: One tracker per process; only the planning path observes, diagnostics read.
+_legionella_tracker = LegionellaTracker()
 
 
 def _boiler_build(
-    coordinator: Any, options: Mapping[str, Any], horizon_steps: int
+    coordinator: Any,
+    options: Mapping[str, Any],
+    horizon_steps: int,
+    now: datetime | None = None,
+    observe: bool = False,
 ) -> tuple[str, BoilerInputs | None]:
     """Planning state and, only when ``active``, the buffer inputs. Never raises."""
     global _boiler_invalid_logged, _boiler_no_signal_logged
@@ -391,6 +418,25 @@ def _boiler_build(
             _boiler_no_signal_logged = True
             _LOGGER.info("Boiler planning is on but no temperature reading exists")
         return BOILER_STATE_NO_SIGNAL, None
+    if now is None:
+        now = dt_util.utcnow()
+    if observe:
+        _legionella_tracker.observe(now, start)
+    reachable = earliest_reachable_step(
+        start_temp_c=start,
+        target_c=BOILER_LEGIONELLA_MIN_C,
+        step_hours=STEP_H,
+        power_max_kw=power,
+        volume_l=volume,
+        loss_per_step=BOILER_LOSS_PER_STEP,
+        t_amb_c=(BOILER_AMBIENT_C,) * BOILER_LEGIONELLA_CHECK_STEPS,
+        draw_kwh_th=(BOILER_DAILY_DRAW_KWH_TH / 96,) * BOILER_LEGIONELLA_CHECK_STEPS,
+    )
+    if reachable is None:
+        return BOILER_STATE_LEGIONELLA_UNREACHABLE, None
+    by_step = legionella_by_step(
+        _legionella_tracker.last_cycle, now, STEP_H * 60, reachable, horizon_steps
+    )
     return BOILER_STATE_ACTIVE, BoilerInputs(
         power_max_kw=power,
         volume_l=volume,
@@ -401,7 +447,7 @@ def _boiler_build(
         t_amb_c=(BOILER_AMBIENT_C,) * horizon_steps,
         draw_kwh_th=(BOILER_DAILY_DRAW_KWH_TH / 96,) * horizon_steps,
         legionella_min_c=BOILER_LEGIONELLA_MIN_C,
-        legionella_by_step=None,
+        legionella_by_step=by_step,
     )
 
 
@@ -410,8 +456,26 @@ def boiler_planning_state(coordinator: Any, options: Mapping[str, Any]) -> str:
     return _boiler_build(coordinator, options, 1)[0]
 
 
+def boiler_legionella_report(
+    coordinator: Any, options: Mapping[str, Any], now: datetime | None = None
+) -> dict[str, Any]:
+    """Last cycle, next due and the planned step. Read only: never observes."""
+    now = now or dt_util.utcnow()
+    inputs = _boiler_build(coordinator, options, MAX_STEPS, now)[1]
+    last = _legionella_tracker.last_cycle
+    due = next_cycle_due(last)
+    return {
+        "last_cycle": last.isoformat() if last else None,
+        "next_due": due.isoformat() if due else None,
+        "by_step": inputs.legionella_by_step if inputs else None,
+    }
+
+
 def boiler_from_options(
-    coordinator: Any, options: Mapping[str, Any], horizon_steps: int = MAX_STEPS
+    coordinator: Any,
+    options: Mapping[str, Any],
+    horizon_steps: int = MAX_STEPS,
+    now: datetime | None = None,
 ) -> BoilerInputs | None:
     """Boiler buffer inputs; ``None`` unless planning is on, the options are valid
     and a real temperature reading exists.
@@ -421,7 +485,7 @@ def boiler_from_options(
     there is no default start temperature, so an unreadable sensor means no LP
     boiler load and no write intent.
     """
-    return _boiler_build(coordinator, options, horizon_steps)[1]
+    return _boiler_build(coordinator, options, horizon_steps, now, observe=True)[1]
 
 
 def observed_outdoor_c(coordinator: Any, options: Mapping[str, Any]) -> float | None:
@@ -1006,25 +1070,6 @@ def _add_back(
     )
 
 
-class _BaseSignature:
-    """The stored base-load signature (``thermal["base"]``) as a daily-kWh model."""
-
-    def __init__(self, state: Mapping[str, Any]) -> None:
-        self.status = str(state["status"])
-        self._k0 = float(state["k0"])
-        self._k_h = float(state["k_h"])
-        self._k_c = float(state["k_c"])
-        self._t_heat = float(state["t_heat"])
-        self._t_cool = float(state["t_cool"])
-
-    def predict(self, temp_c: float) -> float:
-        return (
-            self._k0
-            + self._k_h * max(self._t_heat - temp_c, 0.0)
-            + self._k_c * max(temp_c - self._t_cool, 0.0)
-        )
-
-
 def _base_profile(coordinator: Any, view: RefreshView, flex: frozenset[str]) -> Any:
     """Mean base kWh per wall-clock quarter slot of the learned days (NaN = none)."""
     sums = [0.0] * SLOTS_PER_DAY
@@ -1047,6 +1092,34 @@ def _base_profile(coordinator: Any, view: RefreshView, flex: frozenset[str]) -> 
     )
 
 
+def _boiler_quarters(
+    coordinator: Any,
+    options: Mapping[str, Any],
+    view: RefreshView,
+    start: datetime,
+    steps: int,
+) -> list[float] | None:
+    """Learned boiler kWh per forecast quarter, or ``None`` for no boiler part.
+
+    ``None`` unless boiler history exists and the boiler is not an LP asset, so
+    the boiler is never counted twice. Forecast only: nothing is written.
+    """
+    profile, status = boiler_profile(
+        learned_days(coordinator, before=view.today),
+        modelled="boiler" in _modelled_roles(coordinator, options),
+    )
+    if status != BOILER_OK:
+        return None
+    slots = [
+        t.hour * 4 + t.minute // 15
+        for t in (
+            (start + timedelta(minutes=15 * i)).astimezone(view.tz)
+            for i in range(steps)
+        )
+    ]
+    return [profile[slot] for slot in slots]
+
+
 def _weather_load(
     coordinator: Any,
     now: datetime,
@@ -1062,12 +1135,14 @@ def _weather_load(
     options = entry_options(coordinator)
     try:
         enabled = (
-            options.get(CONF_WEATHER_LOAD_ENABLED, False) is True
+            options.get(CONF_WEATHER_LOAD_ENABLED, DEFAULT_WEATHER_LOAD_ENABLED) is True
             or read_gate(coordinator.ems_learned)["switched"] is True
         )
     except Exception as err:
         _LOGGER.debug("EMS challenger gate not readable (%s)", err)
-        enabled = options.get(CONF_WEATHER_LOAD_ENABLED, False) is True
+        enabled = (
+            options.get(CONF_WEATHER_LOAD_ENABLED, DEFAULT_WEATHER_LOAD_ENABLED) is True
+        )
     if not enabled:
         return None
     try:
@@ -1077,6 +1152,7 @@ def _weather_load(
         weather = getattr(coordinator, "weather", None)
         base = coordinator.ems_learned.thermal.get("base")
         if weather is None or not isinstance(base, Mapping):
+            _set_fallback(coordinator, FALLBACK_NO_HISTORY)
             return None
         steps = len(legacy.p50) if legacy is not None else MAX_STEPS
         start = _quarter_floor(now)
@@ -1087,17 +1163,30 @@ def _weather_load(
             **select_inputs(coordinator, weather, start),
         )
         if selection is None or len(selection.temperature_c) != steps:
+            _set_fallback(coordinator, FALLBACK_NO_TEMPERATURE)
             return None
         flex = flex_roles(resolve_device_roles(options))
-        series, _status = weather_load_series(
-            _BaseSignature(base),
-            _base_profile(coordinator, view, flex),
+        profile = _base_profile(coordinator, view, flex)
+        if bool(np.all(np.isnan(profile))):
+            _set_fallback(coordinator, FALLBACK_NO_HISTORY)
+            return None
+        heating = coordinator.ems_learned.thermal.get("heating")
+        slope = 0.0
+        reason = FALLBACK_NO_HEATING
+        if isinstance(heating, Mapping) and heating.get("status") == HEATING_OK:
+            slope = float(heating["slope_kwh_per_k"])
+            reason = FALLBACK_NONE
+        series, components = compose_load(
+            profile,
+            slope,
+            _boiler_quarters(coordinator, options, view, start, steps),
             np.array(selection.temperature_c, dtype=float),
             np.array([sigma_k(h) for h in selection.lead_h], dtype=float),
             now,
             start,
             view.tz,
             sigma_table=learned_sigma_table(coordinator),
+            bias=getattr(coordinator, "_ems_component_bias", None),
         )
     except Exception as err:
         _LOGGER.warning(
@@ -1108,9 +1197,34 @@ def _weather_load(
         return None
     if len(series.p50) != steps:
         return None
+    _set_fallback(coordinator, reason)
+    _remember_components(coordinator, series, components)
     if not flex:
         _remember_challenger(coordinator, series, start)
     return series
+
+
+def _set_fallback(coordinator: Any, reason: str) -> None:
+    """Keep the last composition fallback reason (in memory, never persisted)."""
+    try:
+        coordinator._ems_load_fallback = reason
+    except Exception as err:
+        _LOGGER.debug("EMS load fallback reason not kept (%s)", err)
+
+
+def _remember_components(
+    coordinator: Any,
+    series: ForecastSeries,
+    components: Sequence[tuple[float, float, float]],
+) -> None:
+    """Replace the per-quarter (base, heating, boiler) kWh by UTC quarter start."""
+    try:
+        coordinator._ems_issued_components = {
+            (series.start + i * _STEP).astimezone(UTC): comp
+            for i, comp in enumerate(components)
+        }
+    except Exception as err:
+        _LOGGER.debug("EMS load components not kept (%s)", err)
 
 
 def _remember_challenger(
@@ -2888,6 +3002,7 @@ class ShadowRunner:
             "purchase_class_counts": self._purchase_class_counts(),
             "reserve_source": self._emergency.reserve_source,
             "restart_gate": self._restart_gate_block(),
+            "net_return_restore": getattr(self.net_return, "restore_info", None),
         }
 
     def _restart_gate_block(self) -> dict[str, Any] | None:

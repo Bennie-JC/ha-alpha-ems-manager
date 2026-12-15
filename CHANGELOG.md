@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.67]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.md).
+
+### Added
+
+- Add (#2137, #2139, #2140): the load forecast is composed from a base, a heating and a boiler part, with a safe fallback to the plain learned load when a part is not usable (no temperature, no history, too few heating days). Each part has its own bias correction, and the diagnostics show the per-component forecast, bias, fit status and fallback reason (aggregates only).
+- Add (#2110): the heating component is a non-negative slope on heating degree-days, stored in the thermal state.
+- Add (#2156): the learned boiler profile feeds the composed load forecast. Forecast only: nothing is written, and the boiler is not counted twice when it is an LP asset.
+- Add (#2107, #2108, #2097): a weekly legionella cycle is planned for the boiler in shadow planning (pure rule with a feasible due step), a `t_max` above the device maximum of 60 C is rejected or clamped, and the boiler state `legionella_unreachable` is reported when the target cannot be reached.
+- Add (#2109, #2141): a synthetic load series generator and acceptance tests for the temperature-aware load forecast (tests only).
+- Add (#2154): the forecast reliability sensor is published once the load-error trend holds enough samples.
+- Add (#2157): the net-return restore outcome (counts, day, reason; no amounts) is shown in the EMS diagnostics.
+- Add (#2159): the weather warnings diagnostics show a sanitised failure cause (no URL, query string or key), and `source_unavailable:<name>` is reported for a feed that never succeeded.
+
+### Changed
+
+- Change (#2143): the temperature-aware load model (`weather_load_enabled`) is on by default, and the forecast model version is raised from 2 to 3. It falls back to the plain learned load without a temperature or enough history; switch it off in the options to always use the learned load.
+- Change (#2106): the default boiler `t_max` is 60 C instead of 65 C.
+- Change (#2155): auto-generated dashboard device cards omit entities that are unavailable or unknown, and a device left without entities gets no card. States are read at sync time only.
+- Change (#2158): the return and payback sensors report the existing reason `no_finalised_days` instead of `first_day_in_progress` when learned history exists (en and nl translations added).
+
+### Fixed
+
+- Fix (#2153): no start-up deprecation warning in the discovery reader; it reads the device's single config entry id.
+- Fix (#2157): sealed net-return days are restored per record, so one unusable record no longer discards the others.
+- Fix (#2159): the first failure of the weather warnings source is logged at warning level, and the last good report is kept through the grace window.
+
+### Includes 1.0.0-beta.66.1 and 1.0.0-beta.66.2
+
+Users who skip 66.x get these safety fixes with this release:
+
+- The EMS's own floor hold no longer blocks the EMS's own LP runs, and it stays classified `own_hold` at every quarter boundary, also for a hold step or a hold restored after a restart (#2113, #2126). Any other dispatch stays foreign.
+- A planned start whose volatile cutoff is below the read-back inverter discharge cutoff is refused (#2113); the inverter cutoff is also read from the sensor variant and the floor is never lowered below it (#2115).
+- The restored control mode is set before the first refresh (#2114), and a minimal floor hold record is persisted and restored after a restart (#2116).
+- Dashboard device cards show only relevant entities (#2122), and the EV plan sensors are not created while EV planning is disabled (#2125).
+
+### Upgrade notes
+
+- No manual action is needed.
+- The owner's inverter discharge cutoff is unchanged and remains a hard limit; nothing new is written to the inverter.
+- The temperature-aware load model is now on by default; switch `weather_load_enabled` off in the options to keep the previous behaviour.
+
 ## [1.0.0-beta.66.2]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.66.2.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.66.2.md).

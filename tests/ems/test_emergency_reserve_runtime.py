@@ -553,7 +553,9 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
     }
     assert section["reserve_source"] is None
     assert section["level"] == "announced"
-    assert section["sources"] == [{"source": "fake", "status": "ok", "age_min": 0.0}]
+    assert section["sources"] == [
+        {"source": "fake", "status": "ok", "age_min": 0.0, "detail": None}
+    ]
     assert section["next_change_status"] in {"scheduled", "no_change_planned"}
     assert section["next_change_horizon_end"] is not None
     assert rt.emergency_reserve_diagnostics(None) == {

@@ -19,7 +19,7 @@ An installation that has not changed any of these options behaves as before:
 | Allow boiler control | `boiler_control_enabled` | off |
 | Plan the airco (shadow) | `airco_planning_enabled` | off |
 | Allow airco control | `airco_control_enabled` | off |
-| Weather-driven house load (shadow) | `weather_load_enabled` | off |
+| Weather-driven house load (shadow) | `weather_load_enabled` | on |
 | Extended planning horizon (96 h) | `horizon_extended_enabled` | off |
 | Tariff rules date (not a form field; shown read-only) | `tariff_rules_from` | empty (automatic) |
 
@@ -61,8 +61,11 @@ Set the **Control Mode** entity to **Shadow**. The planner then computes plans
 and reports what it would have done, and sends nothing. Optional shadow
 features, each on its own switch and each independent of the others:
 
-- **Weather-driven house load (shadow)** (`weather_load_enabled`): needs a weather
-  entity from step 1.
+- **Weather-driven house load (shadow)** (`weather_load_enabled`, on by default): uses
+  the weather forecast and the learned temperature signature as house load. It needs a
+  weather entity from step 1; without a temperature, or without enough history, it falls
+  back to the plain learned load. Switch it off here to always use the learned load. It is
+  skipped when the airco is modelled separately.
 - **Plan the boiler (shadow)** (`boiler_planning_enabled`), **Plan the airco
   (shadow)** (`airco_planning_enabled`) and **Plan EV charging**
   (`ev_planning_enabled`): each needs its own entities and limits on its page.

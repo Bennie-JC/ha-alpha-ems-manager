@@ -2,25 +2,39 @@
 
 Pure module: no Home Assistant imports. Daily heating energy is
 ``slope * max(0, HEATING_BALANCE_C - mean_temp_c)`` with ``slope >= 0``, fitted
-by ordinary least squares on clean daily base-load rows. It is independent of
-``SignatureModel`` and of the stored ``thermal["base"]`` signature.
+robustly (Theil-Sen start, outlier days dropped, least-squares refit) on clean
+daily base-load rows. It is independent of ``SignatureModel`` and of the stored
+``thermal["base"]`` signature.
 """
 
 from __future__ import annotations
 
 import math
+from collections import deque
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
+
 from ...const import FORECAST_WINDOW_WEIGHTS, FORECAST_WINDOWS
+from .load import ERROR_WINDOW, MIN_ERRORS_FOR_BAND
+from .types import ForecastSeries
+from .weather_load import SLOTS_PER_DAY, weather_load_series
 
 if TYPE_CHECKING:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
     from ...storage import DayRecord
     from .signature_roles import BaseDay
 
 HEATING_BALANCE_C = 16.0
 MIN_CLEAN_DAYS = 14
 MIN_HEATING_DAYS = 3
+# Days off the Theil-Sen line by more than this many robust sigmas are dropped.
+OUTLIER_MAD_K = 3.0
+MAD_TO_SIGMA = 1.4826
 
 HEATING_OK = "ok"
 HEATING_TOO_FEW_DAYS = "too_few_days"
@@ -29,8 +43,22 @@ HEATING_NO_SLOPE = "no_slope"
 BOILER_ROLE = "boiler"
 BOILER_SLOTS = 96
 BOILER_OK = "ok"
-BOILER_NO_ROLE = "no_boiler"
+BOILER_NO_BOILER = "no_boiler"
+BOILER_NO_ROLE = BOILER_NO_BOILER
 BOILER_MODELLED = "modelled"
+
+# Same bounds as the clamp of ``BiasCorrectedLoadForecaster``.
+COMPONENT_BIAS_CLAMP = (0.5, 2.0)
+# The component bias is a median of per-block ratios over four weeks of
+# samples, so one outlier week (a minority of blocks) cannot move it.
+COMPONENT_BIAS_BLOCK = SLOTS_PER_DAY
+COMPONENT_BIAS_WINDOW = 4 * ERROR_WINDOW
+COMPONENTS = ("base", "heating", "boiler")
+
+FALLBACK_NONE = "none"
+FALLBACK_NO_TEMPERATURE = "no_temperature"
+FALLBACK_NO_HEATING = "no_heating"
+FALLBACK_NO_HISTORY = "no_history"
 
 
 def heating_energy_kwh(slope: float, temp_c: float) -> float:
@@ -47,8 +75,34 @@ def _result(status: str, slope: float, days: int) -> dict[str, Any]:
     }
 
 
+def _ols(pts: Sequence[tuple[float, float]]) -> tuple[float, float] | None:
+    """Ordinary least squares ``(intercept, slope)``; ``None`` without spread."""
+    n = len(pts)
+    mean_x = sum(x for x, _ in pts) / n
+    mean_y = sum(y for _, y in pts) / n
+    sxx = sum((x - mean_x) ** 2 for x, _ in pts)
+    if sxx <= 0.0:
+        return None
+    slope = sum((x - mean_x) * (y - mean_y) for x, y in pts) / sxx
+    return mean_y - slope * mean_x, slope
+
+
+def _theil_sen(x: np.ndarray, y: np.ndarray) -> tuple[float, float]:
+    """Median pairwise slope and the median intercept; ``x`` must have spread."""
+    i, j = np.triu_indices(len(x), 1)
+    dx = x[j] - x[i]
+    keep = dx != 0.0
+    slope = float(np.median((y[j] - y[i])[keep] / dx[keep]))
+    return float(np.median(y - slope * x)), slope
+
+
 def fit_heating(days: Sequence[BaseDay]) -> dict[str, Any]:
-    """Fit ``base_kwh = a + slope * HDD`` with ``slope >= 0`` on the clean days."""
+    """Fit ``base_kwh = a + slope * HDD`` with ``slope >= 0`` on the clean days.
+
+    Robust: a Theil-Sen line first, then days further than ``OUTLIER_MAD_K``
+    robust sigmas from it are dropped and the rest is refitted by least
+    squares, so an outlier week (a minority of the days) cannot move the slope.
+    """
     pts: list[tuple[float, float]] = []
     for d in days:
         temp = d.row.mean_temp_c
@@ -63,15 +117,165 @@ def fit_heating(days: Sequence[BaseDay]) -> dict[str, Any]:
         return _result(HEATING_TOO_FEW_DAYS, 0.0, n)
     if sum(1 for hdd, _ in pts if hdd > 0.0) < MIN_HEATING_DAYS:
         return _result(HEATING_NO_SLOPE, 0.0, n)
-    mean_x = sum(x for x, _ in pts) / n
-    mean_y = sum(y for _, y in pts) / n
-    sxx = sum((x - mean_x) ** 2 for x, _ in pts)
-    if sxx <= 0.0:
+    if _ols(pts) is None:
         return _result(HEATING_NO_SLOPE, 0.0, n)
-    slope = sum((x - mean_x) * (y - mean_y) for x, y in pts) / sxx
+    x = np.array([p[0] for p in pts])
+    y = np.array([p[1] for p in pts])
+    intercept, slope = _theil_sen(x, y)
+    res = y - intercept - slope * x
+    med = float(np.median(res))
+    limit = max(
+        OUTLIER_MAD_K * MAD_TO_SIGMA * float(np.median(np.abs(res - med))), 1e-9
+    )
+    kept = [p for p, r in zip(pts, res, strict=True) if abs(r - med) <= limit]
+    refit = _ols(kept) if len(kept) >= MIN_CLEAN_DAYS else None
+    if refit is not None:
+        slope = refit[1]
     if not math.isfinite(slope) or slope <= 0.0:
         return _result(HEATING_NO_SLOPE, 0.0, n)
     return _result(HEATING_OK, slope, n)
+
+
+class _Const:
+    """Signature stand-in: base profile as is (``default``) or zero-width shape."""
+
+    def __init__(self, status: str, slope: float = 0.0) -> None:
+        self.status = status
+        self._slope = slope
+
+    def predict(self, temp_c: float) -> float:
+        return heating_energy_kwh(self._slope, temp_c)
+
+
+class ComponentBias:
+    """Windowed multiplicative bias per load component (base, heating, boiler).
+
+    The last ``COMPONENT_BIAS_WINDOW`` samples of a component are cut, from the
+    newest back, into blocks of ``COMPONENT_BIAS_BLOCK`` samples (an older
+    partial block is ignored). The correction is the median over the blocks of
+    ``sum(actual) / sum(forecast)``, clamped to ``COMPONENT_BIAS_CLAMP`` and
+    neutral (1.0) below ``MIN_ERRORS_FOR_BAND`` samples. The median keeps an
+    outlier week from steering the forecast once it is a minority of the
+    window. Forecasts are the raw (uncorrected) component values. Pure, in memory.
+    """
+
+    def __init__(self) -> None:
+        self._samples: dict[str, deque[tuple[float, float]]] = {
+            c: deque(maxlen=COMPONENT_BIAS_WINDOW) for c in COMPONENTS
+        }
+
+    def record(self, component: str, actual: float | None, forecast: float) -> None:
+        """Add one quarter; skip unknown components and unusable values."""
+        buf = self._samples.get(component)
+        if buf is None or actual is None:
+            return
+        if not (math.isfinite(actual) and math.isfinite(forecast)):
+            return
+        if actual < 0.0 or forecast <= 0.0:
+            return
+        buf.append((float(actual), float(forecast)))
+
+    def correction(self, component: str) -> float:
+        buf = self._samples.get(component)
+        if not buf or len(buf) < MIN_ERRORS_FOR_BAND:
+            return 1.0
+        samples = list(buf)
+        ratios = []
+        for end in range(len(samples), COMPONENT_BIAS_BLOCK - 1, -COMPONENT_BIAS_BLOCK):
+            block = samples[end - COMPONENT_BIAS_BLOCK : end]
+            total_f = sum(f for _, f in block)
+            if total_f > 0.0:
+                ratios.append(sum(a for a, _ in block) / total_f)
+        if not ratios:
+            return 1.0
+        ratio = float(np.median(ratios))
+        low, high = COMPONENT_BIAS_CLAMP
+        return min(max(ratio, low), high)
+
+    def record_quarter(
+        self,
+        actual: float,
+        components: tuple[float, float, float],
+        boiler_actual: float | None,
+    ) -> None:
+        """Teach one quarter from the base-load actual and its issued parts.
+
+        Boiler: its own sub-meter. Base: only when no heating was forecast.
+        Heating: the remainder after the corrected base, floored at 0.
+        """
+        base_fc, heating_fc, boiler_fc = components
+        self.record("boiler", boiler_actual, boiler_fc)
+        if heating_fc <= 0.0:
+            self.record("base", actual, base_fc)
+        else:
+            rest = max(0.0, actual - base_fc * self.correction("base"))
+            self.record("heating", rest, heating_fc)
+
+
+def compose_load(
+    base_profile: np.ndarray,
+    heating_slope: float,
+    boiler_profile: Sequence[float] | None,
+    temps_c: np.ndarray,
+    sigma: np.ndarray,
+    now: datetime,
+    start: datetime,
+    tz: ZoneInfo,
+    sigma_table: Sequence[tuple[float, float]] | None = None,
+    bias: ComponentBias | None = None,
+) -> tuple[ForecastSeries, tuple[tuple[float, float, float], ...]]:
+    """House load = base profile + heating + boiler, per quarter from ``start``.
+
+    ``base_profile`` is the 96-slot mean base kWh (NaN = unfilled) on the
+    non-heating, non-boiler basis. Heating is ``heating_energy_kwh`` per local
+    day, spread over that day's quarters with the base-profile shape by the
+    existing ``weather_load_series`` (not a second spreading routine).
+    ``boiler_profile`` is kWh per quarter (``None`` = no boiler part). The
+    P10/P90 band comes from ``sigma`` (or ``sigma_table``) on the heating part
+    only; base and boiler are the same in all three. Returns the series and per
+    quarter the raw ``(base, heating, boiler)`` kWh; the series is their sum with
+    each part multiplied by its ``bias`` correction (none = 1.0).
+    """
+    steps = len(temps_c)
+    if boiler_profile is not None and len(boiler_profile) != steps:
+        raise ValueError("boiler_profile must have one value per quarter")
+    base, _ = weather_load_series(
+        _Const("default"), base_profile, temps_c, sigma, now, start, tz
+    )
+    heat, _ = weather_load_series(
+        _Const("ok", max(0.0, heating_slope)),
+        base_profile,
+        temps_c,
+        sigma,
+        now,
+        start,
+        tz,
+        sigma_table=sigma_table,
+    )
+    boiler = [0.0] * steps if boiler_profile is None else list(boiler_profile)
+    kb, kh, ko = (1.0, 1.0, 1.0)
+    if bias is not None:
+        kb, kh, ko = (bias.correction(c) for c in COMPONENTS)
+    series = replace(
+        base,
+        p10=tuple(
+            kb * b + kh * h + ko * o
+            for b, h, o in zip(base.p50, heat.p10, boiler, strict=True)
+        ),
+        p50=tuple(
+            kb * b + kh * h + ko * o
+            for b, h, o in zip(base.p50, heat.p50, boiler, strict=True)
+        ),
+        p90=tuple(
+            kb * b + kh * h + ko * o
+            for b, h, o in zip(base.p50, heat.p90, boiler, strict=True)
+        ),
+    )
+    components = tuple(
+        (float(b), float(h), float(o))
+        for b, h, o in zip(base.p50, heat.p50, boiler, strict=True)
+    )
+    return series, components
 
 
 def boiler_profile(

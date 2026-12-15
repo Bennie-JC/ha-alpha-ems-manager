@@ -689,7 +689,7 @@
           "airco_power_max_kw": "Maximaal elektrisch vermogen van de airco in kW (0,5 tot 10, standaard 2,0).",
           "airco_heat_below_c": "De airco verwarmt als de buitentemperatuur onder deze waarde ligt (standaard 14 °C).",
           "airco_cool_above_c": "De airco koelt boven deze buitentemperatuur (standaard 18 °C). Niet onder de verwarmwaarde; daartussen staat hij uit.",
-          "weather_load_enabled": "Standaard uit. Gebruikt weersverwachting en geleerde temperatuursignatuur als huisverbruik. Valt terug op geleerd.",
+          "weather_load_enabled": "Standaard aan. Gebruikt weer en geleerde temperatuursignatuur voor huisverbruik. Zonder temperatuur: geleerd verbruik.",
           "weather_entity": "Primaire weerentiteit voor de temperatuur. Voorspellingen ouder dan 3 u (uurlijks) of 12 u (dagelijks) vervallen.",
           "weather_fallback_entity": "Optionele tweede weerentiteit, gebruikt als de primaire geen bruikbare voorspelling heeft. Anders de laatst opgeslagen."
         }
@@ -775,6 +775,7 @@
         "tariffs_unconfirmed": "De leveranciersvoorwaarden zijn nog niet bevestigd, dus deze financiële waarde kan niet worden berekend. Bevestig de leveranciersvoorwaarden op de economiepagina van de opties.",
         "no_ledger_yet": "De energieboekhouding heeft nog geen resultaat opgeleverd, dus er is geen waarde om te tonen.",
         "no_day_data": "De boekhouding heeft nog geen gegevens voor deze periode, dus er is geen waarde om te tonen.",
+        "no_finalised_days": "Er is nog geen afgeronde dag beschikbaar, dus er is geen waarde om te tonen.",
         "no_soc_source": "De laadtoestand of capaciteit van de batterij is niet beschikbaar, dus het nettorendement kan nog niet worden bijgehouden.",
         "no_usable_capacity": "De batterijcapaciteit is niet bekend, dus equivalente cycli kunnen niet worden berekend.",
         "no_self_consumption_baseline": "De batterij kon niet worden beschreven toen de dagen werden afgesloten, dus gewoon eigen verbruik kan niet uit de gemeten stromen worden nagebouwd.",

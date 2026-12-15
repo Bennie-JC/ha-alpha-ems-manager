@@ -207,13 +207,33 @@ def test_old_document_without_sealed_days_loads() -> None:
     assert fresh.sealed_days() == ()
 
 
-def test_corrupt_sealed_days_start_empty() -> None:
+def test_a_corrupt_sealed_day_record_is_skipped_and_valid_ones_are_kept() -> None:
+    # Since #2148 the sealed days are restored per record: one unusable record
+    # is skipped (and counted in ``restore_info``) instead of failing the
+    # whole restore.
+    acc = NetReturnAccumulator()
+    last = _drive(acc, datetime(2027, 3, 10, 22, 0, tzinfo=TZ), 13)
+    (valid,) = acc.sealed_days()
+    assert valid.date == "2027-03-10"
+    doc = json.loads(json.dumps(acc.to_dict(last, TZ)))
+    doc["sealed_days"].append({"date": "2027-03-09"})
+    fresh = NetReturnAccumulator()
+    assert fresh.restore(doc, last, TZ) is True
+    assert fresh.sealed_days() == (valid,)
+    assert fresh.restore_info["sealed_days_skipped"] == 1
+    assert fresh.restore_info["sealed_days_restored"] == 1
+    assert fresh.restore_info["reason"] is None
+
+
+def test_only_corrupt_sealed_day_records_restore_no_sealed_day() -> None:
     acc, later = _with_gap()
     doc = acc.to_dict(later, TZ)
     doc["sealed_days"] = [{"date": "2027-03-09"}]
     fresh = NetReturnAccumulator()
-    assert fresh.restore(doc, later, TZ) is False
+    assert fresh.restore(doc, later, TZ) is True
     assert fresh.sealed_days() == ()
+    assert fresh.restore_info["sealed_days_skipped"] == 1
+    assert fresh.restore_info["sealed_days_restored"] == 0
 
 
 def test_a_day_with_incomplete_minutes_is_flagged() -> None:

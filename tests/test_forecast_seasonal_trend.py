@@ -57,7 +57,7 @@ def _rollforward_bias() -> float:
 
 
 def test_model_version_and_windows_are_pinned() -> None:
-    assert FORECAST_MODEL_VERSION == 2
+    assert FORECAST_MODEL_VERSION == 3
     assert FORECAST_WINDOWS == (7, 14, 28)
     assert FORECAST_WINDOW_WEIGHTS == {7: 0.20, 14: 0.35, 28: 0.45}
     assert set(FORECAST_WINDOW_WEIGHTS) == set(FORECAST_WINDOWS)

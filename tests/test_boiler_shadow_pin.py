@@ -112,3 +112,12 @@ def test_legacy_baseline_excludes_the_planned_boiler_energy() -> None:
     with_boiler = _snapshot(True, False).load_forecast.p50
     without = _snapshot(False, False).load_forecast.p50
     assert sum(with_boiler) < sum(without)
+
+
+def test_legionella_planning_adds_no_write_or_service_call() -> None:
+    """The planning rule is arithmetic; the runner's boiler build never calls out."""
+    import inspect
+
+    src = inspect.getsource(ems_runner._boiler_build)
+    for needle in ("async_call", "async_write", "async_save", "services"):
+        assert needle not in src
