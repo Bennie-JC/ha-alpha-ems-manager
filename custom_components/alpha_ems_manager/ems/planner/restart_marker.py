@@ -50,11 +50,16 @@ def marker_valid(
     profile_version: int | None,
     max_age: timedelta,
 ) -> bool:
-    """Whether a stored marker may be honoured; missing or malformed is False."""
+    """Whether a stored marker may be honoured; missing or malformed is False.
+
+    The release version is deliberately not compared: the marker only decides
+    how fast steering resumes (the first-action gate still checks live inputs),
+    so it survives an upgrade. ``plan_snapshot_valid`` keeps its release check,
+    so a plan produced by older code is never reused. ``release_version`` stays
+    in the signature for call-site compatibility.
+    """
     try:
         if not isinstance(raw, Mapping):
-            return False
-        if raw.get("release_version") != release_version:
             return False
         if raw.get("options_hash") != options:
             return False

@@ -218,6 +218,9 @@ class BridgeSnapshot:
     # that covers every quarter (not just the flagged ones) also holds.
     tariff_blocked_steps: tuple[bool, ...] = ()
     tariff_global_block: bool = False
+    # Number of leading steps whose tariff is confirmed; the plan is built over
+    # that prefix only, so no blocked step is priced or traded. ``None``: no cap.
+    tariff_confirmed_steps: int | None = None
     minimum_trade_gain_eur: float = 0.0
     grid_charge_margin_eur_per_kwh: float = 0.0
     battery_throughput_cost_eur_per_kwh: float = 0.0
@@ -567,7 +570,11 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
     off, rem = divmod(start - ps, STEP)
     if rem or off < 0:
         return BridgeResult(None, NO_PRICES)
-    market = series[off : off + snap.horizon_steps]
+    horizon = snap.horizon_steps
+    if snap.tariff_confirmed_steps is not None:
+        # Truncate, never mask: no step beyond the confirmed prefix is priced.
+        horizon = min(horizon, max(0, snap.tariff_confirmed_steps))
+    market = series[off : off + horizon]
     if len(market) < MIN_STEPS or not all(_fin(m) for m in market):
         return BridgeResult(None, NO_PRICES)
     steps = len(market)

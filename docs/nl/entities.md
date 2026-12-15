@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **57 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 60 (plus maximaal drie optionele verwachtingssensoren en de COP-prognosefoutentrend-sensor, alleen met airco-planning).
+**In één zin:** Alpha EMS maakt **56 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 59 (plus maximaal drie optionele verwachtingssensoren, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat).
 
-<!-- entity-count: 60 -->
+<!-- entity-count: 59 -->
 
 ## Waarom dit belangrijk is
 
@@ -493,11 +493,11 @@ nooit `0`.
 | Solve time | `sensor.alpha_ems_solve_time` | ms | meting |
 | Active strategy | `sensor.alpha_ems_active_strategy` | — | `lp`, `native`, `off` (`dp` is een verouderde waarde die verdwijnt) |
 | System status | `sensor.alpha_ems_system_status` | — | `ok`, `warning`, `problem`: het slechtste resultaat van de installatiecontroles; attributen bevatten de aantallen en de mislukte controle-id's |
-| Battery efficiency | `sensor.alpha_ems_battery_efficiency` | % | De geleerde round-trip-efficiëntie van de batterij; attributen `configured`, `learned` en `gap_pct` (geleerd min ingesteld). Onbekend tot het geleerd is, met `unavailable_reason` als uitleg |
+| Battery efficiency | `sensor.alpha_ems_battery_efficiency` | % | De round-trip-efficiëntie van de batterij die het plan toepast (geleerd, ingesteld of standaard; attribuut `applied_source` noemt de bron); attributen `configured`, `learned` en `gap_pct` (geleerd min ingesteld). Alleen onbekend als er niets wordt toegepast, met `unavailable_reason` als uitleg |
 | Fallback reason | `sensor.alpha_ems_fallback_reason` | — | `unknown` als er geen terugval is |
 | Net return today | `sensor.alpha_ems_net_return_today` | EUR | totaal, reset om lokale middernacht |
 | Net return this month | `sensor.alpha_ems_net_return_this_month` | EUR | totaal, reset op de eerste van de maand om lokale middernacht |
-| Start advice | `sensor.alpha_ems_start_advice` | tijdstip | het geadviseerde starttijdstip van een flexibele last; attributen `end`, `cost_eur`, `saving_eur`; niet beschikbaar zonder advies |
+| Start advice | `sensor.alpha_ems_start_advice` | tijdstip | het geadviseerde starttijdstip van een flexibele last; attributen `end`, `cost_eur`, `saving_eur`; niet beschikbaar zonder advies; alleen aangemaakt als een apparaat de rol uitstelbaar heeft |
 | Equivalent cycles today | `sensor.alpha_ems_equivalent_cycles_today` | cycles | doorvoer gedeeld door tweemaal de geconfigureerde nominale capaciteit (het plan alleen als terugval); een benadering, geen maat voor batterijgezondheid |
 | Forecastfouttrend (load, PV, COP) | `sensor.alpha_ems_load_forecast_error_trend`, `sensor.alpha_ems_pv_forecast_error_trend`, `sensor.alpha_ems_cop_forecast_error_trend` | kWh | 7-daagse MAE van de actieve voorspeller; attributen bevatten MAE en bias over 24 u / 7 d / 30 d, de weektrend (max 12 weken) en aantallen; onbekend bij te weinig data |
 

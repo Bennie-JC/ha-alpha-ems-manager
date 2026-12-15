@@ -196,7 +196,12 @@ def main(argv=None, api=None, env=None, now=None) -> int:
             value = nightly_decision(api, repo, sha, now or datetime.now(UTC), max_age)
         else:
             ref_type, event = env.get("REF_TYPE"), env.get("EVENT_NAME")
-            if not (event == "push" and ref_type in ("branch", "tag")):
+            # On the nightly (schedule event) the suite always runs: this branch only
+            # skips on a push to main or a tag.
+            if env.get("PROGRAMME_REF"):
+                value = False
+                print("Programme preview: the suite runs.")
+            elif not (event == "push" and ref_type in ("branch", "tag")):
                 value = False
                 print("Not a push to main or a tag: the suite runs.")
             else:

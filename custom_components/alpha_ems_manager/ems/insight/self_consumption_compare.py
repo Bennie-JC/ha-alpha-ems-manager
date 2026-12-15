@@ -159,9 +159,21 @@ def lp_result(
 
 
 def simulate_self_consumption(
-    problem: Problem, soc_value_eur_kwh: float = 0.0
+    problem: Problem,
+    soc_value_eur_kwh: float = 0.0,
+    flex_load_kwh: Sequence[float] | None = None,
 ) -> StrategyResult:
-    """Charge from PV surplus, discharge for the deficit, never trade."""
+    """Charge from PV surplus, discharge for the deficit, never trade.
+
+    ``flex_load_kwh`` is the per-step energy of the flexible loads (boiler,
+    airco, EV), added to the base load. The reference takes the LP's chosen
+    load schedule as given; ``None`` means no flexible load. Its length must
+    equal ``problem.steps``, else ``ValueError``.
+    """
+    if flex_load_kwh is None:
+        flex_load_kwh = [0.0] * problem.steps
+    elif len(flex_load_kwh) != problem.steps:
+        raise ValueError("flex_load_kwh length must equal problem.steps")
     b, dt = problem.battery, problem.step_h
     lo, hi = b.capacity_kwh * b.min_soc_frac, b.capacity_kwh * b.max_soc_frac
     csegs, dsegs = b.charge_segments(dt), b.discharge_segments(dt)
@@ -172,7 +184,10 @@ def simulate_self_consumption(
     exports: list[float] = []
     charges: list[float] = []
     discharges: list[float] = []
-    for load, pv in zip(problem.load_kwh, problem.pv_kwh, strict=True):
+    for load, flex, pv in zip(
+        problem.load_kwh, flex_load_kwh, problem.pv_kwh, strict=True
+    ):
+        load = load + flex
         pv = max(pv, 0.0)
         soc = max(lo, soc - b.standby_kw * dt)
         charge = discharge = 0.0

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import date
+import dataclasses
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
+
+import pytest
 
 from custom_components.alpha_ems_manager import ems_runner
 from custom_components.alpha_ems_manager.ems.tariffs.registry import load_registry
@@ -15,6 +18,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.terms import (
 from custom_components.alpha_ems_manager.ems.tariffs.timeline import ProfileTimeline
 from custom_components.alpha_ems_manager.ems_runtime import registry_notice
 
+from . import test_ems_shadow_runner as shadow
 from .test_ems_price_fill import TARIFF, _view_with_supplier
 from .test_ems_shadow_runner import CONFIG_FIELDS, NOW
 
@@ -101,3 +105,164 @@ def test_confirmed_profile_for_the_window_keeps_trading_on(monkeypatch):
     snap = _snap(monkeypatch, tl)
     new = ("profile_needs_confirmation", "no_profile_for_date")
     assert not [r for r in snap.tariff_reasons if r.startswith(new)]
+
+
+def _unconfirmed_next_year_profile():
+    """A 2027 profile that lacks ``purchase_markup`` and ``fixed_monthly``."""
+    profile = _profile(2, "2027-01-01", None)
+    profile["components"] = []
+    return profile
+
+
+def _boundary_snap(monkeypatch, start=datetime(2026, 12, 30, 10, 7, tzinfo=AMS)):
+    """A 192-step window from ``start`` (local) that reaches 2027.
+
+    The default start leaves 2026-12-30 10:00 to 2026-12-31 24:00 (152 steps) in
+    the confirmed year, so the confirmed prefix suffices.
+    """
+    tl = _timeline(
+        _profile(1, "2026-01-01", "2027-01-01"), _unconfirmed_next_year_profile()
+    )
+    monkeypatch.setattr(registry_notice, "resolve_timeline", lambda cfg, tz: tl)
+    now = start
+    cfg = SimpleNamespace(
+        **{**CONFIG_FIELDS, **TARIFF, "supplier_id": "s", "contract_id": "c"}
+    )
+    first = now.replace(minute=0, second=0, microsecond=0).astimezone(UTC)
+    end = first + timedelta(minutes=15 * 192)
+    kept = {}
+    day0 = now.date()
+    for n in range(0, 5, 2):
+        monkeypatch.setattr(shadow, "TODAY", day0 + timedelta(days=n))
+        monkeypatch.setattr(shadow, "TOMORROW", day0 + timedelta(days=n + 1))
+        base = shadow._view()
+        for day, forecast in base.price_forecasts.items():
+            ivs = tuple(i for i in forecast.intervals if first <= i.start_utc < end)
+            kept[day] = dataclasses.replace(forecast, intervals=ivs)
+    monkeypatch.setattr(shadow, "TODAY", day0)
+    monkeypatch.setattr(shadow, "TOMORROW", day0 + timedelta(days=1))
+    view = dataclasses.replace(shadow._view(), price_forecasts=kept)
+    snap = ems_runner.snapshot_from_refresh(SimpleNamespace(config=cfg), now, view)
+    starts = [first + timedelta(minutes=15 * i) for i in range(192)]
+    return snap, [s.astimezone(AMS).date() for s in starts]
+
+
+def test_window_crossing_into_an_unconfirmed_year_blocks_only_that_year(monkeypatch):
+    """Current-year steps are assessed confirmed; only next-year steps block.
+
+    ``test_window_in_a_year_without_profile_blocks_trading`` stays valid: its
+    whole window lies in a year without a profile, so every step is blocked and
+    trading is off. Here the window starts in a confirmed year (2026) and only
+    reaches 2027, whose profile lacks ``purchase_markup`` and ``fixed_monthly``.
+    The per-step mask must hold exactly the 2027 steps.
+    """
+    snap, days = _boundary_snap(monkeypatch)
+    blocked = snap.tariff_blocked_steps
+    assert len(blocked) == len(days) == 192
+    assert {d for d, b in zip(days, blocked, strict=True) if b} == {
+        d for d in days if d.year == 2027
+    }
+    assert not any(b for d, b in zip(days, blocked, strict=True) if d.year == 2026)
+    assert any(blocked) and not all(blocked)
+
+
+def test_current_year_steps_stay_steerable_across_the_year_boundary(monkeypatch):
+    """A sufficient confirmed prefix opens trading; only that prefix is planned.
+
+    The window-wide assessment sees the unconfirmed 2027 profile, but every
+    reason is carried by 2027 steps, so no global block is set. The 152 steps
+    of 2026 form the confirmed prefix and the snapshot names that length.
+    """
+    snap, days = _boundary_snap(monkeypatch)
+    assert snap.tariffs_confirmed is True
+    assert snap.tariff_global_block is False
+    assert snap.tariff_confirmed_steps == sum(d.year == 2026 for d in days) == 152
+    assert any(snap.tariff_blocked_steps)
+
+
+def test_short_prefix_blocks_the_whole_window(monkeypatch):
+    start = datetime(2026, 12, 31, 10, 7, tzinfo=AMS)  # 56 confirmed steps
+    snap, _days = _boundary_snap(monkeypatch, start)
+    assert snap.tariffs_confirmed is False
+    assert snap.tariff_global_block is True
+    assert snap.tariff_confirmed_steps is None
+
+
+def test_empty_prefix_blocks_the_whole_window(monkeypatch):
+    snap = _snap(monkeypatch, _timeline(_profile(1, "2026-01-01", "2027-01-01")))
+    assert snap.tariffs_confirmed is False
+    assert snap.tariff_confirmed_steps is None
+
+
+def _bridge_snapshot(prefix, imp=None, min_soc=10.0):
+    from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
+    from custom_components.alpha_ems_manager.ems_bridge import BridgeSnapshot
+
+    n = 192
+    t0 = datetime(2027, 1, 5, tzinfo=UTC)
+    fc = ForecastSeries(t0, t0, 15, (0.2,) * n, (0.2,) * n, (0.2,) * n)
+    return BridgeSnapshot(
+        now=t0,
+        soc_kwh=5.0,
+        battery_capacity_kwh=10.0,
+        battery_min_soc_percent=min_soc,
+        battery_max_charge_kw=5.0,
+        battery_max_discharge_kw=5.0,
+        battery_round_trip_efficiency_percent=81.0,
+        prices_start=t0,
+        import_prices=tuple(imp if imp is not None else [0.30] * n),
+        export_prices=(0.10,) * n,
+        load_forecast=fc,
+        pv_forecast=fc,
+        tariffs_confirmed=True,
+        tariff_blocked_steps=tuple(i >= prefix for i in range(n)),
+        tariff_confirmed_steps=prefix,
+    )
+
+
+def _problem(snap):
+    from custom_components.alpha_ems_manager.ems_bridge import build_problem_inputs
+
+    result = build_problem_inputs(snap)
+    assert result.reason == "ok" and result.inputs is not None
+    return result.inputs.problem
+
+
+def test_the_plan_is_built_over_the_confirmed_prefix_only():
+    problem = _problem(_bridge_snapshot(120))
+    assert problem.steps == 120
+    assert len(problem.import_price) == len(problem.export_price) == 120
+
+
+def test_a_poisoned_blocked_price_does_not_change_the_plan():
+    clean = _problem(_bridge_snapshot(120))
+    imp = [0.30] * 192
+    imp[120:] = [9.99] * 72
+    poisoned = _problem(_bridge_snapshot(120, imp=imp))
+    assert poisoned.import_price == clean.import_price
+    assert poisoned.terminal == clean.terminal
+    # The end-state valuation comes from the last confirmed day.
+    imp = [0.30] * 192
+    imp[24:120] = [0.05] * 96
+    assert _problem(_bridge_snapshot(120, imp=imp)).terminal != clean.terminal
+
+
+# Reserve states: the LP floor of each state, as in test_ems_bridge.
+@pytest.mark.parametrize(
+    "floor", [20.0, 4.0, 60.0], ids=["reserve-off", "on-not-raised", "on-raised"]
+)
+def test_the_reserve_floor_holds_on_every_kept_step(floor):
+    problem = _problem(_bridge_snapshot(120, min_soc=floor))
+    assert problem.steps == 120
+    assert problem.battery.min_soc_frac == pytest.approx(floor / 100.0)
+
+
+def test_the_first_action_gate_follows_the_prefix(monkeypatch):
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        TariffAssessment,
+    )
+
+    ok, _ = _boundary_snap(monkeypatch)
+    short, _ = _boundary_snap(monkeypatch, datetime(2026, 12, 31, 10, 7, tzinfo=AMS))
+    assert TariffAssessment(ok.tariffs_confirmed, ()).confirmed is True
+    assert TariffAssessment(short.tariffs_confirmed, ()).confirmed is False

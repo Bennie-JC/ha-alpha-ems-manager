@@ -704,3 +704,28 @@ def test_known_keys_keep_their_reason():
         == "own_price_source_off"
     )
     assert unavailable_reason(make_coordinator(), "some_other_key") is None
+
+
+def test_export_price_names_both_export_bases():
+    attrs = attrs_of("export_price", make_coordinator())
+    assert attrs["export_basis"] == "supplier_feed_in"
+    assert attrs["plan_export_basis"] == "marginal_netting_blend"
+
+
+def test_export_bases_are_static_when_netting_and_unavailable(monkeypatch):
+    # Netting configuration and an unresolved supplier: labels do not move.
+    _resolver(monkeypatch, False)
+    config = make_config()
+    config.supplier_id = "acme"
+    config.contract_id = "dynamic"
+    coord = make_coordinator(config=config)
+    attrs = attrs_of("export_price", coord)
+    assert state_of("export_price", coord) is None
+    assert attrs["export_basis"] == "supplier_feed_in"
+    assert attrs["plan_export_basis"] == "marginal_netting_blend"
+
+
+def test_import_price_has_no_export_basis_keys():
+    attrs = attrs_of("import_price", make_coordinator())
+    assert "export_basis" not in attrs
+    assert "plan_export_basis" not in attrs

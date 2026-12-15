@@ -1,6 +1,6 @@
 name: Release
 
-# Manual pre-release of a version that is already in manifest.json on main.
+# Manual full (non-pre) release, keeping the beta version name, of a version that is already in manifest.json on main.
 #
 # No zip asset is attached: hacs.json has no zip_release, so HACS installs
 # from the tagged source tree. The generated dashboard (YAML and JSON) is
@@ -188,7 +188,8 @@ jobs:
               "tag_name": "v" + version,
               "name": version,
               "body": body,
-              "prerelease": True,
+              "prerelease": False,
+              "make_latest": "true",
               "draft": False,
           }
           request = urllib.request.Request(

@@ -760,6 +760,7 @@
         "no_price_data": "No day-ahead prices have been stored yet.",
         "no_pv": "No PV forecast is available.",
         "no_reserve_projection": "No reserve projection could be formed.",
+        "no_change_planned": "The emergency reserve floor does not change within the planning horizon.",
         "no_tariff_rules": "The statutory tariff rules are not confirmed for today. Set the tariff rules date in the supplier and prices options.",
         "price_calculation_failed": "The all-in price could not be calculated from the tariff options.",
         "no_supplier": "No supplier is configured, so there is no supplier-based price. Choose a supplier in the supplier and prices options.",
@@ -1821,7 +1822,7 @@
       "title": "Supplier profile needs confirmation",
       "fix_flow": {
         "step": {
-          "init": {
+          "confirm": {
             "title": "Confirm the supplier profile",
             "description": "The tariff profile of {supplier} changed or has an unconfirmed component ({reasons}). Prices keep using the last confirmed profile. Open the integration options, go to the economics page and confirm the supplier terms to apply the new profile.\n\nCompensation (paid to you): {compensation}\nCosts (paid by you): {costs}\nConditional bonus (only when its condition holds): {conditional_bonus}\n\nProfile of {supplier}, version {version}.\n\nComponents (value, sign, VAT basis):\n{components}\n\nSource: {source_url} (dated {source_date}).\n\nConfirming stores your confirmation of these components for this profile version. A bonus that depends on a condition is not confirmed here; do that in the integration options.",
             "data": {
@@ -1840,7 +1841,7 @@
       "title": "Device {name} needs a role",
       "fix_flow": {
         "step": {
-          "init": {
+          "confirm": {
             "title": "Choose the role of this device",
             "description": "Alpha EMS could not tell for sure what the device {name} (area: {area}) is. It looks like: {function}. Pick the role it should have. Your choice is kept and this notice does not return.",
             "data": {
@@ -1858,7 +1859,7 @@
       "title": "Supplier profile needs confirmation",
       "fix_flow": {
         "step": {
-          "init": {
+          "confirm": {
             "title": "Confirm the supplier profile",
             "description": "The tariff profile of {supplier} has not been confirmed yet ({reasons}) and no earlier confirmed version exists, so the import and export price sensors stay unknown (reason: supplier_unconfirmed) and trading is blocked. Open the integration options, go to the economics page and confirm the supplier terms. This notice clears once the profile is confirmed.\n\nCompensation (paid to you): {compensation}\nCosts (paid by you): {costs}\nConditional bonus (only when its condition holds): {conditional_bonus}\n\nProfile of {supplier}, version {version}.\n\nComponents (value, sign, VAT basis):\n{components}\n\nSource: {source_url} (dated {source_date}).\n\nConfirming stores your confirmation of these components for this profile version. A bonus that depends on a condition is not confirmed here; do that in the integration options.",
             "data": {
@@ -1965,7 +1966,7 @@
       "title": "Tariffs are not confirmed: no grid trading",
       "fix_flow": {
         "step": {
-          "init": {
+          "confirm": {
             "title": "Confirm the supplier profile",
             "description": "Alpha EMS cannot confirm these tariff items: {missing}. Until they are confirmed, the battery stays in self-consumption mode and no grid charging or export is planned or executed. Confirming the supplier terms below resolves this.\n\nProfile of {supplier}, version {version}.\n\nComponents (value, sign, VAT basis):\n{components}\n\nSource: {source_url} (dated {source_date}).\n\nConfirming stores your confirmation of these components for this profile version. A bonus that depends on a condition is not confirmed here; do that in the integration options.",
             "data": {

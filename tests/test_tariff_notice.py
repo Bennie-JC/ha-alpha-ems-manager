@@ -342,7 +342,7 @@ def test_fixability_or_entry_change_recreates_and_same_state_does_not(spies):
 def test_tariffs_unconfirmed_has_a_fix_flow_translation(lang):
     data = json.loads((TRANSLATIONS / f"{lang}.json").read_text(encoding="utf-8"))
     flow = data["issues"][tariff_notice.FIXABLE_TRANSLATION_KEY]["fix_flow"]
-    assert "confirm_profile" in flow["step"]["init"]["data"]
+    assert "confirm_profile" in flow["step"]["confirm"]["data"]
     assert "no_profile" in flow["abort"]
 
 
@@ -368,9 +368,9 @@ def test_fix_flow_texts_use_only_placeholders_the_flow_provides(lang):
     }
     doc = json.loads((TRANSLATIONS / f"{lang}.json").read_text(encoding="utf-8"))
     for key in ("supplier_profile", "supplier_profile_unconfirmed"):
-        text = doc["issues"][key]["fix_flow"]["step"]["init"]["description"]
+        text = doc["issues"][key]["fix_flow"]["step"]["confirm"]["description"]
         assert set(re.findall(r"\{(\w+)\}", text)) <= allowed
     text = doc["issues"][tariff_notice.FIXABLE_TRANSLATION_KEY]["fix_flow"]["step"][
-        "init"
+        "confirm"
     ]["description"]
     assert "{missing}" in text and set(re.findall(r"\{(\w+)\}", text)) <= allowed

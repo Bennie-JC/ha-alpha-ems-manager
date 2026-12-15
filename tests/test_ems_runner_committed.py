@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import dataclasses
 from datetime import timedelta
 from types import SimpleNamespace
@@ -170,3 +171,43 @@ def test_only_lp_and_baseline_are_recorded_and_the_lp_step_sets_the_edge_value(
     _run(coord, _view())
     assert seen == [(0.05, None)]
     assert set(_by_source(coord)) == {"lp", "baseline"}
+
+
+def test_flex_load_comes_from_the_booked_slot_of_the_plan(monkeypatch):
+    captured = {}
+    real = committed_mod.committed_steps
+
+    def spy(inputs, **kw):
+        captured["i"] = inputs
+        return real(inputs, **kw)
+
+    coord = _coordinator(_lp_solver)
+    monkeypatch.setattr(ems_runner, "committed_steps", spy)
+    runner = coord.ems_shadow
+    plan = SimpleNamespace(
+        steps=[SimpleNamespace(soc_kwh=1.0, stored_energy_value_eur_kwh=0.1)] * 2,
+        loads={"boiler": (1.0, 2.0, 40.0), "ev": (4.0, 8.0, 80.0)},
+    )
+    problem = SimpleNamespace(
+        step_h=0.25,
+        load_kwh=[0.2] * 3,
+        pv_kwh=[0.0] * 3,
+        import_price=[0.3] * 3,
+        export_price=[0.1] * 3,
+        soc0_kwh=1.0,
+        battery=SimpleNamespace(
+            bands=[SimpleNamespace(eta_charge=1.0, eta_discharge=1.0)],
+            wear_eur_per_dc_kwh=0.0,
+            capacity_kwh=10.0,
+            min_soc_frac=0.0,
+            max_soc_frac=1.0,
+            max_charge_kw=4.0,
+            max_discharge_kw=4.0,
+        ),
+    )
+    monkeypatch.setattr(ems_runner, "window_summary", lambda *a: None)
+    monkeypatch.setattr(ems_runner, "summary_from_plan", lambda p: None)
+    with contextlib.suppress(Exception):  # stubbed summary is unusable downstream
+        runner._record_committed(SimpleNamespace(problem=problem), plan, NOW, _view())
+    # slot k=1: (2 + 8) kW * 0.25 h; a window sum would give 130 * 0.25
+    assert captured["i"].flex_load_kwh == pytest.approx(2.5)

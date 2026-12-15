@@ -457,6 +457,31 @@ async def test_bad_override_falls_back_to_bundled_with_a_reason(
     )
 
 
+@pytest.mark.parametrize(
+    ("content", "reason", "level"),
+    [
+        (None, "override_missing", "DEBUG"),
+        ("{not json", "override_invalid", "WARNING"),
+        ("DIR", "override_unreadable", "WARNING"),
+    ],
+)
+async def test_override_ignored_log_level_depends_on_reason(
+    monkeypatch, tmp_path, caplog, content, reason, level
+):
+    path = tmp_path / "registry_override.json"
+    if content == "DIR":
+        path.mkdir()
+    elif content is not None:
+        path.write_text(content, encoding="utf-8")
+    _reset(monkeypatch)
+    caplog.set_level("DEBUG", logger=registry_notice.__name__)
+    await registry_notice.async_load_registry(_ThreadHass(path))
+    records = [r for r in caplog.records if "Registry override ignored" in r.message]
+    assert [r.levelname for r in records] == [level]
+    assert reason in records[0].message
+    assert registry_notice.registry_state().reason == reason
+
+
 async def test_schema_invalid_override_is_not_relaxed(monkeypatch, tmp_path):
     doc = _override_doc()
     doc["profiles"][0]["valid_from"] = "not-a-date"

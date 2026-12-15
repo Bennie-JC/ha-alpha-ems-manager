@@ -241,13 +241,17 @@ async def _added(options: dict) -> list:
     async def _no_texts(_hass) -> None:
         return None
 
+    real_cleanup = sensor_module.remove_sensor_registry_entries
     sensor_module.async_load_steering_texts = _no_texts
+    # No hass and no registry here; the orphan cleanup (#2075) is tested elsewhere.
+    sensor_module.remove_sensor_registry_entries = lambda *_args: None
     try:
         await sensor_module.async_setup_entry(
             None, entry, lambda entities: added.extend(entities)
         )
     finally:
         sensor_module.async_load_steering_texts = real_loader
+        sensor_module.remove_sensor_registry_entries = real_cleanup
     return added
 
 
@@ -263,7 +267,8 @@ def test_entities_exist_only_when_enabled() -> None:
         + sensor_module.EXPECTATION_SENSORS
     )
     off_keys = {e.entity_description.key for e in off}
-    assert {d.key for d in always} <= off_keys
+    # The start advice sensor needs a deferrable device (#2060).
+    assert {d.key for d in always} - {"ng_start_advice_time"} <= off_keys
     assert not off_keys & set(BY_KEY)
     assert len(off) == len(off_explicit)
     assert len(on) == len(off) + 9

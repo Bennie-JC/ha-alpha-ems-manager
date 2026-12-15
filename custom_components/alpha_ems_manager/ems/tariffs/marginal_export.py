@@ -15,6 +15,12 @@ Simplifications (documented on purpose):
   earlier quarters could consume at their full export capacity. The plan
   itself changes the planned import; by default ``planned_import_kwh`` is all
   zeros, which avoids that circularity.
+* With ``partial_year`` true the year totals are the integration's own
+  ledger counters, which cover only part of the year. The ledger export
+  counter cannot be matched against the months the ledger does not cover, so
+  the starting headroom is ``max(0, year_import)`` and ``year_export`` is
+  ignored. This bounds the over-valuation: with no imported volume the
+  headroom is still 0 and export is valued at the feed-in price.
 * A quarter whose feed-in price is unknown (``None``) keeps its import price;
   the caller decides what to do with it.
 """
@@ -48,7 +54,10 @@ def marginal_export_prices(
     """Return the export price the LP should use per quarter."""
     n = len(import_prices)
     planned = planned_import_kwh if planned_import_kwh is not None else [0.0] * n
-    remaining = max(0.0, year_import_kwh - year_export_kwh)
+    if partial_year:
+        remaining = max(0.0, year_import_kwh)
+    else:
+        remaining = max(0.0, year_import_kwh - year_export_kwh)
     carrying = True
     prices: list[float] = []
     for i in range(n):

@@ -78,8 +78,8 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_battery_efficiency",
     "sensor.alpha_ems_net_return_today",
     "sensor.alpha_ems_net_return_this_month",
-    # Added later: start advice (#249), throughput and equivalent cycles (#247).
-    "sensor.alpha_ems_start_advice",
+    # Added later: throughput and equivalent cycles (#247). The start advice sensor
+    # (#249) needs a deferrable device, so it is not in this default set (#2060).
     "sensor.alpha_ems_equivalent_cycles_today",
     "sensor.alpha_ems_battery_throughput",  # #556
     "binary_sensor.alpha_ems_problem",  # #554
@@ -108,6 +108,10 @@ PAYBACK_DEVICE_ENTITY_IDS = (
     "sensor.alpha_ems_payback_solar_panels",
     "sensor.alpha_ems_payback_heat_pump",
 )
+
+#: Registered only when a device has the deferrable role (#2060), so they are not
+#: part of ``ALL_ENTITY_IDS``. The dashboards still show them where they exist.
+DEFERRABLE_DEVICE_ENTITY_IDS = ("sensor.alpha_ems_start_advice",)
 
 #: Entity ids of the sample devices in the exported dashboard's devices view.
 #: They belong to other integrations (the real view takes them from the discovery

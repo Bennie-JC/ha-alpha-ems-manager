@@ -123,6 +123,8 @@ from .const import (
     EXECUTION_STATE_ARMED,
     EXECUTION_STATE_PREPARED,
     EXECUTION_STATE_RUNNING,
+    EXPORT_BASIS_MARGINAL_NETTING_BLEND,
+    EXPORT_BASIS_SUPPLIER_FEED_IN,
     FLOOR_HOLD_RENEW_MINUTES,
     LEDGER_BASIS_UNCLASSIFIED,
     LP_NO_LOAD_SHIFTING_REASON,
@@ -225,6 +227,7 @@ from .ems.execution.translate import (
     ACTION_SELF_CONSUME,
     _row,
 )
+from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.error_trend import MAX_WEEKS
 from .ems.forecast.error_trend import QUANTITIES as TREND_QUANTITIES
 from .ems.insight.accounting import equivalent_cycles
@@ -253,6 +256,7 @@ from .ems_plan_view import (
 )
 from .ems_runtime.health_collect import summarize
 from .ems_runtime.tariff_applied import last_applied
+from .entity_cleanup import remove_sensor_registry_entries
 from .plan import BatteryPlan
 from .realized import _basis_map
 from .sensor_provider import (
@@ -447,15 +451,16 @@ def _system_status_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
 
 
 def _battery_efficiency_value(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Learned round-trip efficiency in percent, only while the plan applies it."""
-    report = battery_efficiency(coordinator)
-    if report["applied_source"] == "learned":
-        return report["learned_pct"]
-    return None
+    """Round-trip efficiency in percent that the plan applies.
+
+    The source (``learned``, ``configured`` or ``default``) is the
+    ``applied_source`` attribute; the raw learned value stays in ``learned``.
+    """
+    return battery_efficiency(coordinator)["applied_pct"]
 
 
 def _battery_efficiency_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
-    """Configured, learned, source, rejected learned value and gap in percent."""
+    """Configured, learned, applied value and source, rejected value and gap."""
     report = battery_efficiency(coordinator)
     attrs: dict[str, Any] = {
         "configured": report["configured_pct"],
@@ -470,7 +475,7 @@ def _battery_efficiency_attributes(coordinator: AlphaEmsCoordinator) -> dict[str
     }
     reason = (
         unavailable_reason(coordinator, SENSOR_BATTERY_EFFICIENCY)
-        if report["applied_source"] != "learned"
+        if report["applied_pct"] is None
         else None
     )
     attrs["unavailable_reason"] = reason["code"] if reason else None
@@ -1040,7 +1045,7 @@ def _tomorrow_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     if forecast is None:
         return source if source["source"] == "lp" else {}
     # The same gate today's attributes use. Without it a withheld forecast still
-    # published the five look-back windows and a day-type decision, so a
+    # published the look-back windows and a day-type decision, so a
     # template reading the attributes saw a fully described model behind a
     # sensor reading `unknown` -- the two entities disagreeing about the same
     # question in opposite directions.
@@ -1824,6 +1829,10 @@ def _import_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]
 
 def _export_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     attrs = _price_attributes(coordinator, _EXPORT_COL)
+    # Name both export valuations: the sensor shows the supplier feed-in price,
+    # the planner uses the marginal netting blend when year totals are known.
+    attrs["export_basis"] = EXPORT_BASIS_SUPPLIER_FEED_IN
+    attrs["plan_export_basis"] = EXPORT_BASIS_MARGINAL_NETTING_BLEND
     return _with_reason(coordinator, SENSOR_EXPORT_PRICE, attrs, _EXPORT_COL)
 
 
@@ -4066,6 +4075,33 @@ EMERGENCY_RESERVE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
 )
 
 
+def _has_deferrable_device(options: dict[str, Any]) -> bool:
+    """Whether at least one device has the deferrable role (as the start advice)."""
+    try:
+        roles = resolve_device_roles(options)
+    except Exception:
+        return False
+    return "deferrable" in roles.values()
+
+
+def _option_gated_sensor_keys() -> frozenset[str]:
+    """Keys created only for some options.
+
+    The data-dependent payback sensors are left out.
+
+    A registry entry of such a key that is not created for the current options
+    is an orphan and is removed at setup.
+    """
+    return frozenset(
+        d.key
+        for d in (
+            *EMERGENCY_RESERVE_SENSORS,
+            *OUTAGE_SENSORS,
+            *(d for d in FORECAST_ERROR_TREND_SENSORS if d.key.endswith("_cop")),
+        )
+    ) | {SENSOR_NG_START_ADVICE_TIME}
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: AlphaEmsConfigEntry,
@@ -4088,6 +4124,12 @@ async def async_setup_entry(
     descriptions = descriptions + _expectation_descriptions(options, coordinator)
     if outage_detection_configured(options):
         descriptions = descriptions + OUTAGE_SENSORS
+    if not _has_deferrable_device(options):
+        descriptions = tuple(
+            d for d in descriptions if d.key != SENSOR_NG_START_ADVICE_TIME
+        )
+    created = {d.key for d in descriptions}
+    remove_sensor_registry_entries(hass, entry, _option_gated_sensor_keys() - created)
     async_add_entities(
         (AlphaEmsUnrecordedSensor if description.unrecorded else AlphaEmsSensor)(
             coordinator, description
