@@ -65,7 +65,7 @@ def test_units_are_distinct_per_base() -> None:
     assert units[PARAM_GRID_CHARGE_MARGIN] == "EUR/kWh grid"
     assert units[PARAM_WEAR] == "EUR/kWh throughput"
     report = provenance_report({CONF_MINIMUM_TRADE_GAIN_EUR: 0.3})
-    assert set(report) == set(PARAMETERS)
+    assert set(report) == set(PARAMETERS) | {"season"}
     assert report[PARAM_MIN_TRADE_GAIN] == {
         "value": 0.3,
         "unit": "EUR/run",
@@ -94,3 +94,16 @@ def test_a_deliberate_stored_value_survives_the_migration() -> None:
     wear = resolve_parameter(migrated, PARAM_WEAR)
     assert wear.source == SOURCE_OVERRIDE
     assert wear.value == 0.037
+
+
+def test_season_factor_defaults_and_report() -> None:
+    from custom_components.alpha_ems_manager.ems.optimizer import params
+
+    assert params.season_margin_factor("winter") == 1.0
+    assert params.season_margin_factor("summer") == 1.0
+    assert params.season_margin_factor(None) == 1.0
+    assert params.season_margin_factor("autumn") == 1.0
+    entry = provenance_report(None)[params.PARAM_SEASON]
+    assert entry["source"] == SOURCE_DEFAULT_UNCONFIRMED
+    assert set(entry) == {"value", "unit", "source", "confidence"}
+    assert set(entry["value"]) == {"winter", "summer"}

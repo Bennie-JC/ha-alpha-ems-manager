@@ -1216,6 +1216,14 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
     assert block["minimum_trade_gain"]["unit"] == "EUR/run"
     assert block["grid_charge_margin"]["value"] == 0.0
     assert block["grid_charge_margin"]["unit"] == "EUR/kWh grid"
+    assert set(block) == {
+        "wear",
+        "minimum_trade_gain",
+        "grid_charge_margin",
+        "season",
+    }
+    assert block["season"]["value"] == {"winter": 1.0, "summer": 1.0}
+    assert block["season"]["unit"] == "factor on grid_charge_margin"
     assert {b["source"] for b in block.values()} == {"default_unconfirmed"}
 
     # Stored values are overrides, and the planner's config reads the same numbers.
@@ -1231,7 +1239,12 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
     block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "parameter_provenance"
     ]
-    assert {b["source"] for b in block.values()} == {"override"}
+    assert {k: b["source"] for k, b in block.items()} == {
+        "wear": "override",
+        "minimum_trade_gain": "override",
+        "grid_charge_margin": "override",
+        "season": "default_unconfirmed",
+    }
     config = SourceConfig.from_entry(setup_integration)
     assert block["wear"]["value"] == config.battery_throughput_cost_eur_per_kwh == 0.0
     assert block["minimum_trade_gain"]["value"] == config.minimum_trade_gain_eur

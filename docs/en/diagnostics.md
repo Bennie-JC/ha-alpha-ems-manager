@@ -248,8 +248,15 @@ The `price` block holds a `strategy_season` key next to `tariff_gate`: `winter` 
 `summer`, as resolved in the last run. Winter runs from 1 October to 31 March. In the
 shoulder months (March, April, September, October) a day whose next-day PV forecast total
 is below 0.4 of the best daily total in the forecast days held also counts as winter. When
-that forecast is unavailable, only the date decides. The value is data only: it changes no
-plan yet. Before the first run it is `null`.
+that forecast is unavailable, only the date decides. The season scales the grid-charge
+margin in the single LP through a winter and a summer factor; both factors are 1.0 for now,
+so plans do not change. The season never lowers any floor. Before the first run it is
+`null`.
+
+The `parameter_provenance` block has the keys `wear`, `minimum_trade_gain`,
+`grid_charge_margin` and `season`. Each holds `value`, `unit`, `source` and `confidence`.
+For `season` the value is the factor per season (`winter`, `summer`), the unit is
+`factor on grid_charge_margin` and the source is `default_unconfirmed`.
 
 ## Is PV curtailment planned?
 
