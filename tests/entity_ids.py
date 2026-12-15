@@ -111,6 +111,13 @@ PAYBACK_DEVICE_ENTITY_IDS = (
 #: part of ``ALL_ENTITY_IDS``. The dashboards still show them where they exist.
 DEFERRABLE_DEVICE_ENTITY_IDS = ("sensor.alpha_ems_start_advice",)
 
+#: Created only while EV planning is enabled (#2125), so they are not part of
+#: ``ALL_ENTITY_IDS``. The dashboards still show them where they exist.
+EV_PLAN_ENTITY_IDS = (
+    "sensor.alpha_ems_ev_charge_plan",
+    "sensor.alpha_ems_ev_expected_soc_at_departure",
+)
+
 #: Entity ids of the sample devices in the exported dashboard's devices view.
 #: They belong to other integrations (the real view takes them from the discovery
 #: snapshot), so they are not part of ``ALL_ENTITY_IDS``.
