@@ -244,7 +244,9 @@ def _evidence_rig(**overrides: Any):
         setattr(coordinator, key, value)
     mark = {"instance_id": LIVE_INSTANCE, "realized_kwh": 0.0, "measurable": True}
     coordinator.store = SimpleNamespace(
-        campaign_lifecycle=mark, schedule_save=lambda: None
+        campaign_lifecycle=mark,
+        schedule_save=lambda: None,
+        execution_record=None,
     )
     return coordinator, mark
 
@@ -294,7 +296,9 @@ def test_another_instances_mark_is_never_written() -> None:
 def test_accrual_refreshes_the_evidence() -> None:
     """The hook, so the mark moves with the campaign rather than with its stop."""
     coordinator, mark = _evidence_rig(
-        _campaign_realized_kwh=0.0, _campaign_quarters_admitted=0
+        _campaign_realized_kwh=0.0,
+        _campaign_quarters_admitted=0,
+        _dispatch_gap_records=[],  # an unowned booking is also noted as a gap
     )
     coordinator._campaign_id = LIVE_CAMPAIGN
     coordinator._quarter_progress_unknown = False

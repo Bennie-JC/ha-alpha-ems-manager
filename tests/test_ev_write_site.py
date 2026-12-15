@@ -119,6 +119,11 @@ def _async_calls(tree: ast.AST) -> list[ast.Call]:
         if isinstance(n, ast.Call)
         and isinstance(n.func, ast.Attribute)
         and n.func.attr == "async_call"
+        # A HA Debouncer is not a service call (as in test_ems_write_sites).
+        and not (
+            isinstance(n.func.value, ast.Attribute)
+            and n.func.value.attr.endswith("_debouncer")
+        )
     ]
 
 

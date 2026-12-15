@@ -50,6 +50,7 @@ def _setup(doc: dict):
         forecast_error_trend=ErrorTrend(),  # what __init__ creates
         config=SimpleNamespace(own_price_source_enabled=False, has_pv=True),
         _restore_floor_hold=lambda now: None,
+        _restore_diagnostics_counters=lambda: None,
     )
     asyncio.run(AlphaEmsCoordinator.async_prepare(coord))
     return coord
