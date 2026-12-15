@@ -43,6 +43,7 @@ from .data_provider.reasons import (
     REASON_NO_USABLE_CAPACITY,
     REASON_NOT_CONFIGURED,
     REASON_NOT_PLANNED,
+    REASON_NOT_REACHED_WITHIN_HORIZON,
     REASON_OWN_PRICE_SOURCE_OFF,
     REASON_PATTERN_UNRELIABLE,
     REASON_PLAN_NOT_AVAILABLE,
@@ -210,6 +211,10 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     ),
     REASON_NO_PLAN_YET: "No plan has been made yet.",
     REASON_NO_PV: "No PV forecast is available.",
+    REASON_NOT_REACHED_WITHIN_HORIZON: (
+        "The plan does not take the battery to the minimum state of charge "
+        "within its horizon."
+    ),
     REASON_NO_RESERVE_PROJECTION: "No reserve projection could be formed.",
     REASON_NO_CHANGE_PLANNED: (
         "The emergency reserve floor does not change within the planning horizon."
@@ -512,6 +517,9 @@ DEFAULT_REASONS: dict[str, str] = {
 }
 
 
+MINIMUM_SOC_FORECAST_KEY = "minimum_soc_forecast"
+
+
 def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
     """Explain why sensor ``key`` is unknown; None for an unexplained key.
 
@@ -565,6 +573,16 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
         return reason_payload(REASON_PLAN_NOT_AVAILABLE)
     if key in EV_PLAN_KEYS or key == BOILER_PLAN_KEY:
         return reason_payload(_plan_sensor_reason(coordinator, key))
+    if key == MINIMUM_SOC_FORECAST_KEY:
+        projection_fn = getattr(coordinator, "plan_projection", None)
+        projection = (projection_fn() if callable(projection_fn) else None) or {}
+        if projection.get(
+            "reserve_floor_reason"
+        ) == REASON_NOT_REACHED_WITHIN_HORIZON and not projection.get(
+            "reserve_floor_reached_at"
+        ):
+            return reason_payload(REASON_NOT_REACHED_WITHIN_HORIZON)
+        return reason_payload(DEFAULT_REASONS[key])
     if key in DEFAULT_REASONS:
         return reason_payload(DEFAULT_REASONS[key])
     if key not in PRICE_KEYS:
