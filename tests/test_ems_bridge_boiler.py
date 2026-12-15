@@ -70,7 +70,8 @@ def test_flag_on_defaults() -> None:
     assert inp.power_max_kw == 2.0
     assert inp.start_temp_c == 51.5
     assert len(inp.t_amb_c) == len(inp.draw_kwh_th) == b.MAX_STEPS == 192
-    assert inp.legionella_by_step is None
+    # Unknown last cycle: the earliest reachable step (feasible, never step 1).
+    assert inp.legionella_by_step is not None and inp.legionella_by_step > 1
     assert math.isclose(sum(inp.draw_kwh_th[:96]), 4.0)
 
 

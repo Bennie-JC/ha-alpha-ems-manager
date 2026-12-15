@@ -76,7 +76,11 @@ from .ems.tariffs.rule_status import OVERRIDE
 from .ems.tariffs.rules import CONFIRMED
 from .ems_bridge import entry_options, resolve_coordinator_efficiency
 from .ems_price_service import RefreshStatus
-from .ems_runner import airco_planning_state, boiler_planning_state
+from .ems_runner import (
+    airco_planning_state,
+    boiler_legionella_report,
+    boiler_planning_state,
+)
 from .ems_runtime.health_collect import summarize
 from .ems_runtime.registry_notice import (
     async_load_registry,
@@ -952,6 +956,9 @@ def _device_demand_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
             "boiler": boiler_planning_state(coordinator, entry_options(coordinator)),
             "airco": airco_planning_state(coordinator, entry_options(coordinator)),
         },
+        "boiler_legionella": boiler_legionella_report(
+            coordinator, entry_options(coordinator)
+        ),
     }
 
 

@@ -398,6 +398,11 @@ async def test_device_demand_block_defaults_and_override(
     assert block["share_sum"] <= 1.0
     assert block["planning_state"]["boiler"] == "off"
     assert block["planning_state"]["airco"] == "off"
+    assert block["boiler_legionella"] == {
+        "last_cycle": None,
+        "next_due": None,
+        "by_step": None,
+    }
 
     coordinator = setup_integration.runtime_data
     coordinator.ems_learned = replace(
