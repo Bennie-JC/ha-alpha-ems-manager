@@ -956,3 +956,19 @@ def test_onboarding_requirements_include_imported_components_of_the_defaults(
 def test_onboarding_requirements_are_empty_without_the_list(tmp_path) -> None:
     comp = _components(tmp_path, "nothing here")
     assert boot.onboarding_component_requirements(comp) == []
+
+
+@pytest.mark.parametrize(
+    ("version", "pin"),
+    [
+        ("3.4.0", "pycares<5"),
+        ("3.2.0", "pycares<5"),
+        ("3.5.0", None),
+        ("3.6.1", None),
+        (None, None),
+        ("weird", None),
+    ],
+)
+def test_old_aiodns_gets_the_pycares_pin(version, pin) -> None:
+    """aiodns before 3.5 breaks with pycares 5, so a fresh 2025 venv needs the pin."""
+    assert boot.pycares_constraint(version) == pin

@@ -186,6 +186,38 @@ def onboarding_component_requirements(components_dir: Path) -> list[str]:
     return _requirements_of(components_dir, names, follow_imports=True)
 
 
+def pycares_constraint(aiodns_version: str | None) -> str | None:
+    """The ``pycares`` pin an old ``aiodns`` needs, or ``None``.
+
+    ``aiodns`` before 3.5 reads ``pycares.ares_query_a_result``, which ``pycares`` 5
+    dropped, and its requirement has no upper bound: a fresh venv of a 2025 core
+    gets the newest ``pycares`` and aiohttp fails to import.
+    """
+    if aiodns_version is None:
+        return None
+    parts = aiodns_version.split(".")
+    try:
+        old = (int(parts[0]), int(parts[1])) < (3, 5)
+    except (ValueError, IndexError):
+        return None
+    return "pycares<5" if old else None
+
+
+def pycares_pin(exe: Path) -> str | None:
+    """Ask the venv which ``aiodns`` it got and return the pin it needs."""
+    probe = subprocess.run(
+        [
+            str(exe),
+            "-c",
+            "import importlib.metadata as m; print(m.version('aiodns'))",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    version = probe.stdout.strip() if probe.returncode == 0 else None
+    return pycares_constraint(version)
+
+
 def ensure_venv(venv_dir: Path, python: str, ha_version: str) -> Path:
     """Create the venv and install the pinned Home Assistant (cached per version)."""
     exe = venv_dir / "bin" / "python"
@@ -211,6 +243,9 @@ def ensure_venv(venv_dir: Path, python: str, ha_version: str) -> Path:
         )
         if extra:
             subprocess.run([str(exe), "-m", "pip", "install", "-q", *extra], check=True)
+        pin = pycares_pin(exe)
+        if pin:
+            subprocess.run([str(exe), "-m", "pip", "install", "-q", pin], check=True)
         marker.write_text(ha_version)
     return exe
 
