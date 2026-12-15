@@ -3619,7 +3619,7 @@ class LiveSelector:
         self.capability: ActuatorCapability | None = None
         self.problem: Any = None
         #: (raw plan, rounded plan, reasons by step) of the last fresh solve.
-        self._held: tuple[PlanResult, PlanResult, dict[int, str]] | None = None
+        self._held: tuple[PlanResult, PlanResult, dict[int, str], float] | None = None
         #: Quarter starts that grid-charged in the previous fresh plan (the
         #: hysteresis input of the charge-campaign minimum).
         self._prev_charge_starts: frozenset[datetime] = frozenset()
@@ -3833,6 +3833,7 @@ class LiveSelector:
         outcome: PlannerOutcome,
         plan: PlanResult,
         anchor: datetime | None = None,
+        recovery_kwh: float = 0.0,
     ) -> tuple[PlanResult, dict[int, str]]:
         """The plan with sub-minimum quarters rounded to hold, and the reasons.
 
@@ -3840,9 +3841,18 @@ class LiveSelector:
         cycle reuses it. Without capability or problem the plan is unchanged.
         Charge runs below ``MIN_CHARGE_CAMPAIGN_KWH`` are held too, with
         hysteresis for runs that already charged in the previous fresh plan
-        (matched by quarter start, so it needs ``anchor``).
+        (matched by quarter start, so it needs ``anchor``). ``recovery_kwh`` is
+        the reserve shortfall: recovery charges are exempt from the minimums.
+        The memo is keyed on the plan and the shortfall (to 0.01 kWh).
         """
-        if self._held is not None and self._held[0] is plan:
+        recovery_kwh = (
+            round(max(0.0, recovery_kwh), 2) if math.isfinite(recovery_kwh) else 0.0
+        )
+        if (
+            self._held is not None
+            and self._held[0] is plan
+            and self._held[3] == recovery_kwh
+        ):
             return self._held[1], self._held[2]
         if (
             outcome.status != "ok"
@@ -3867,6 +3877,7 @@ class LiveSelector:
             min_campaign_kwh=MIN_CHARGE_CAMPAIGN_KWH,
             hysteresis_kwh=CHARGE_CAMPAIGN_HYSTERESIS_KWH,
             previous_charging=previous,
+            recovery_kwh=recovery_kwh,
         )
         if anchor is not None:
             self._prev_charge_starts = frozenset(
@@ -3874,7 +3885,7 @@ class LiveSelector:
                 for st in rounded.steps
                 if st.charge_ac_kwh - st.pv_used_kwh > 1e-6
             )
-        self._held = (plan, rounded, reasons)
+        self._held = (plan, rounded, reasons, recovery_kwh)
         return rounded, reasons
 
     def _plan_source(
@@ -4015,7 +4026,14 @@ class LiveSelector:
                 # Never execute a plan that charges and discharges at once.
                 self._own_mode(simultaneous)
                 return ()
-            rounded, held = self._hold_rounded(outcome, outcome.plan, anchor)
+            shortfall = (
+                max(0.0, reserve_floor_kwh - measured_soc_kwh)
+                if measured_soc_kwh is not None
+                and math.isfinite(measured_soc_kwh)
+                and math.isfinite(reserve_floor_kwh)
+                else 0.0
+            )
+            rounded, held = self._hold_rounded(outcome, outcome.plan, anchor, shortfall)
             quarter_rows = plan_to_quarter_rows(rounded, anchor, allow_grid_charging)
             if held:
                 quarter_rows = tuple(

@@ -253,3 +253,41 @@ def test_separate_runs_are_judged_separately() -> None:
         plan, CAP, _charge_problem([0.20] * 5), min_campaign_kwh=1.0
     )
     assert set(reasons) == {3}
+
+
+def _recovery_plan(*charges: float) -> PlanResult:
+    n = len(charges)
+    steps = [_step(i, imp=LOAD + c, charge=c) for i, c in enumerate(charges)]
+    steps += [_step(i) for i in range(n, 4)]
+    return _plan(steps)
+
+
+def test_recovery_charge_below_the_minimum_is_not_rounded() -> None:
+    plan = _recovery_plan(0.9)
+    out, reasons = round_to_hold(
+        plan, CAP, _problem(), min_campaign_kwh=1.0, recovery_kwh=0.86
+    )
+    assert reasons == {} and out is plan
+
+
+def test_non_recovery_charge_below_the_minimum_is_still_rounded() -> None:
+    plan = _recovery_plan(0.9)
+    out, reasons = round_to_hold(plan, CAP, _problem(), min_campaign_kwh=1.0)
+    assert reasons == {0: BELOW_MINIMUM}
+    assert out.steps[0].charge_ac_kwh == 0.0
+
+
+def test_charge_beyond_the_shortfall_budget_keeps_the_minimum() -> None:
+    # 0.9 covers the shortfall; the later 0.05 run is beyond it and rounded.
+    plan = _plan(
+        [
+            _step(0, imp=LOAD + 0.9, charge=0.9),
+            _step(1),
+            _step(2, imp=LOAD + 0.05, charge=0.05),
+            _step(3),
+        ]
+    )
+    _, reasons = round_to_hold(
+        plan, CAP, _problem(), min_campaign_kwh=1.0, recovery_kwh=0.86
+    )
+    assert reasons == {2: BELOW_MINIMUM}
