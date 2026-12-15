@@ -281,8 +281,9 @@ INVALID_PLANS = {
 }
 
 
-#: The reasons that also invalidate the marker keys (the rest is plan-only).
-MARKER_INVALID = {"release", "options_hash", "profile_version", "solved_too_old"}
+#: The reasons that also invalidate the marker keys (the rest is plan-only;
+#: a release change keeps the marker valid but never restores the plan).
+MARKER_INVALID = {"options_hash", "profile_version", "solved_too_old"}
 
 
 @pytest.mark.parametrize("state", RESERVE_STATES)
@@ -382,12 +383,17 @@ def test_ha_core_update_with_the_same_release_honours_the_stored_plan(state):
 
 
 @pytest.mark.parametrize("state", RESERVE_STATES)
-def test_integration_update_with_a_new_release_is_a_cold_start(state):
+def test_integration_update_keeps_the_marker_but_restores_no_plan(state):
     run = run_rounds(
         FakeStore(_snapshot_for), [None, OK, OK, OK], state=state, release="1.0.1"
     )
-    assert run.steered == [False, False, False, True]
-    assert run.live.restart_source == "cold"
+    # The marker survives the upgrade; the plan from the older release is not
+    # restored, so the first round has no plan and the first ok solve steers.
+    assert run.live._restored is None
+    assert run.live.restart_source == "marker"
+    assert run.steered == [False, True, True, True]
+    assert run.rounds[0].reason == "lp_missing"
+    assert all(not r.raised for r in run.rounds)
 
 
 # --- repeated restarts ------------------------------------------------------

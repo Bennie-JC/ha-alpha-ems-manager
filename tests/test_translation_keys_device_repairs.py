@@ -75,9 +75,9 @@ ROOTS = ("issues.device_function_unconfirmed",)
 
 EXPECTED_KEYS = (
     "issues.device_function_unconfirmed.title",
-    "issues.device_function_unconfirmed.fix_flow.step.init.title",
-    "issues.device_function_unconfirmed.fix_flow.step.init.description",
-    "issues.device_function_unconfirmed.fix_flow.step.init.data.role",
+    "issues.device_function_unconfirmed.fix_flow.step.confirm.title",
+    "issues.device_function_unconfirmed.fix_flow.step.confirm.description",
+    "issues.device_function_unconfirmed.fix_flow.step.confirm.data.role",
     "issues.device_function_unconfirmed.fix_flow.abort.entry_not_found",
     "issues.device_function_unconfirmed.fix_flow.abort.invalid_role",
 )

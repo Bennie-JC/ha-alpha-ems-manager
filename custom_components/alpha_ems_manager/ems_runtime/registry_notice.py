@@ -108,7 +108,10 @@ async def async_prime_registry(
         _STATE = RegistryState(source="none", reason="bundled_unreadable")
         _LOGGER.error("Bundled supplier registry is unreadable: %s", err)
     else:
-        if _STATE.reason is not None:
+        if _STATE.reason == "override_missing":
+            # No override file is the normal case: the bundled registry is used.
+            _LOGGER.debug("Registry override ignored: %s", _STATE.reason)
+        elif _STATE.reason is not None:
             _LOGGER.warning("Registry override ignored: %s", _STATE.reason)
         if entry_id is not None:
             await _adopt_cache(hass, entry_id)

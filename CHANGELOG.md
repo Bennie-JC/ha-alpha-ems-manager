@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Release workflow: publish full (non-pre) GitHub releases marked Latest, keeping the beta
+  version name, so HACS reports the installed tag as the latest version. Docs no longer
+  ask for "Show beta versions".
+
 > Note: installation figures in the entries below (battery size, floor, power, derived
 > energies) are neutral example values, recomputed where the arithmetic still applies.
 

@@ -81,7 +81,7 @@ def test_control_009_the_resting_value_is_the_helper_minimum_not_zero() -> None:
     Ownership is unaffected, because the duration factor is only consulted while a
     dispatch is active, and a rested register means none is.
     """
-    written = written_durations(plan_dispatch_cleanup())
+    written = written_durations(plan_dispatch_cleanup(4.0))
     assert written == [float(CONTROL_MIN_DURATION_MINUTES)]
     assert int(written[0]) not in DISPATCH_DEADMAN_MINUTES
 

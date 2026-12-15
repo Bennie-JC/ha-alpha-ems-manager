@@ -1821,7 +1821,7 @@
       "title": "Leveranciersprofiel moet worden bevestigd",
       "fix_flow": {
         "step": {
-          "init": {
+          "confirm": {
             "title": "Bevestig het leveranciersprofiel",
             "description": "Het tariefprofiel van {supplier} is gewijzigd of heeft een onbevestigde component ({reasons}). De prijzen blijven het laatst bevestigde profiel gebruiken. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden om het nieuwe profiel toe te passen.\n\nVergoeding (aan jou betaald): {compensation}\nKosten (door jou betaald): {costs}\nVoorwaardelijke bonus (alleen als aan de voorwaarde is voldaan): {conditional_bonus}\n\nProfiel van {supplier}, versie {version}.\n\nOnderdelen (waarde, teken, btw-basis):\n{components}\n\nBron: {source_url} (gedateerd {source_date}).\n\nBevestigen slaat uw bevestiging van deze onderdelen voor deze profielversie op. Een bonus die van een voorwaarde afhangt wordt hier niet bevestigd; doe dat in de integratie-opties.",
             "data": {
@@ -1840,7 +1840,7 @@
       "title": "Apparaat {name} heeft een functie nodig",
       "fix_flow": {
         "step": {
-          "init": {
+          "confirm": {
             "title": "Kies de functie van dit apparaat",
             "description": "Alpha EMS kon niet zeker bepalen wat het apparaat {name} (ruimte: {area}) is. Het lijkt op: {function}. Kies de functie die het moet krijgen. Je keuze blijft bewaard en deze melding komt niet terug.",
             "data": {
@@ -1858,7 +1858,7 @@
       "title": "Leveranciersprofiel moet worden bevestigd",
       "fix_flow": {
         "step": {
-          "init": {
+          "confirm": {
             "title": "Bevestig het leveranciersprofiel",
             "description": "Het tariefprofiel van {supplier} is nog niet bevestigd ({reasons}) en er is geen eerder bevestigde versie, dus de import- en exportprijssensoren blijven onbekend (reden: supplier_unconfirmed) en handelen is geblokkeerd. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden. Deze melding verdwijnt zodra het profiel is bevestigd.\n\nVergoeding (aan jou betaald): {compensation}\nKosten (door jou betaald): {costs}\nVoorwaardelijke bonus (alleen als aan de voorwaarde is voldaan): {conditional_bonus}\n\nProfiel van {supplier}, versie {version}.\n\nOnderdelen (waarde, teken, btw-basis):\n{components}\n\nBron: {source_url} (gedateerd {source_date}).\n\nBevestigen slaat uw bevestiging van deze onderdelen voor deze profielversie op. Een bonus die van een voorwaarde afhangt wordt hier niet bevestigd; doe dat in de integratie-opties.",
             "data": {
@@ -1965,7 +1965,7 @@
       "title": "Tarieven zijn niet bevestigd: geen netshandel",
       "fix_flow": {
         "step": {
-          "init": {
+          "confirm": {
             "title": "Bevestig het leveranciersprofiel",
             "description": "Alpha EMS kan deze tariefonderdelen niet bevestigen: {missing}. Zolang ze onbevestigd zijn, blijft de batterij in zelfverbruikmodus en wordt er niet van het net geladen of geëxporteerd. Het bevestigen van de leveranciersvoorwaarden hieronder lost dit op.\n\nProfiel van {supplier}, versie {version}.\n\nOnderdelen (waarde, teken, btw-basis):\n{components}\n\nBron: {source_url} (gedateerd {source_date}).\n\nBevestigen slaat uw bevestiging van deze onderdelen voor deze profielversie op. Een bonus die van een voorwaarde afhangt wordt hier niet bevestigd; doe dat in de integratie-opties.",
             "data": {

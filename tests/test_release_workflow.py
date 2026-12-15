@@ -50,7 +50,12 @@ def _names(wf: dict) -> list[str]:
 
 HACS_JSON = ROOT / "hacs.json"
 HACS_FORBIDDEN = ("zip_release", "filename", "hide_default_branch")
-BETA_PHRASE = "Show beta versions"
+BETA_PHRASES = (
+    "show beta versions",
+    "beta versions are enabled",
+    "commit sha",
+    "enable-beta-versions",
+)
 BETA_DOCS = (
     "docs/en/installation.md",
     "docs/nl/installation.md",
@@ -120,7 +125,11 @@ def check(
     if PUSH_GATE.search(pre):
         problems.append("push permission gate")
     rel = _step(wf, RELEASE_STEP)["run"]
-    if "/releases" not in rel or '"prerelease": True' not in rel:
+    if (
+        "/releases" not in rel
+        or '"prerelease": False' not in rel
+        or '"make_latest": "true"' not in rel
+    ):
         problems.append("release payload")
     if '"tag_name"' not in rel or "!= 201" not in rel:
         problems.append("release checks")
@@ -136,8 +145,9 @@ def check(
             problems.append("hacs.json has " + key)
     docs = _real_docs() if docs is None else docs
     for name in BETA_DOCS:
-        if BETA_PHRASE not in docs.get(name, ""):
-            problems.append(name + " lacks " + BETA_PHRASE)
+        for phrase in BETA_PHRASES:
+            if phrase in docs.get(name, "").lower():
+                problems.append(name + " has " + phrase)
     for banned in (BANNED_CLI, "jq", "GH_TOKEN", "concurrency", "secrets.", "cosign"):
         if banned in text:
             problems.append("banned " + banned)
@@ -225,8 +235,13 @@ def _mutated(fn) -> tuple[dict, str]:
 
 MUTATIONS = {
     "pull_request added": lambda wf, t: wf[True].update(pull_request={}),
-    "prerelease dropped": lambda wf, t: _step(wf, RELEASE_STEP).update(
-        run=_step(wf, RELEASE_STEP)["run"].replace('"prerelease": True', '"x": 1')
+    "prerelease restored": lambda wf, t: _step(wf, RELEASE_STEP).update(
+        run=_step(wf, RELEASE_STEP)["run"].replace(
+            '"prerelease": False', '"prerelease": True'
+        )
+    ),
+    "make_latest dropped": lambda wf, t: _step(wf, RELEASE_STEP).update(
+        run=_step(wf, RELEASE_STEP)["run"].replace('"make_latest": "true"', '"x": 1')
     ),
     "tag stops being v+version": lambda wf, t: _step(wf, RELEASE_STEP).update(
         run=_step(wf, RELEASE_STEP)["run"].replace('"v" + version', "version")
@@ -277,11 +292,19 @@ def test_hacs_json_key_is_detected(key):
 
 
 @pytest.mark.parametrize("name", BETA_DOCS)
-def test_doc_without_beta_phrase_is_detected(name):
+def test_doc_with_beta_phrase_is_detected(name):
     wf, text = _real()
     docs = _real_docs()
-    docs[name] = docs[name].replace(BETA_PHRASE, "x")
-    assert check(wf, text, docs=docs) != []
+    assert check(wf, text, docs=docs) == []
+    for extra in (
+        "Enable **Show beta versions**.",
+        "Zet **Show beta versions** aan.",
+        "HACS only offers it when beta versions are enabled.",
+        "HACS shows a commit sha as the update.",
+        "See [x](INSTALLATION.md#enable-beta-versions).",
+    ):
+        bad = {**docs, name: docs[name] + "\n" + extra}
+        assert check(wf, text, docs=bad) != []
 
 
 @pytest.mark.parametrize("name", sorted(MUTATIONS))

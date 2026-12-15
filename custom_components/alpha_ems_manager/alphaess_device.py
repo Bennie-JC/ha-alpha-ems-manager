@@ -1310,7 +1310,9 @@ def plan_dispatch_stop() -> tuple[CommandStep, ...]:
     return (CommandStep(*SERVICE_TURN_OFF, DISPATCH_ENABLE),)
 
 
-def plan_dispatch_cleanup() -> tuple[CommandStep, ...]:
+def plan_dispatch_cleanup(
+    cutoff_percent: float | None = None,
+) -> tuple[CommandStep, ...]:
     """Return stage two of a Dispatch stop: resting values, then the marker.
 
     Reachable only once the dispatch has been *observed* inactive. Setting power
@@ -1322,15 +1324,23 @@ def plan_dispatch_cleanup() -> tuple[CommandStep, ...]:
     The PV switch is restored to **on**, its fail-safe state, and the marker goes
     last: until it is off the dispatch is still owned, and releasing ownership
     before finishing the cleanup would leave Alpha EMS unable to finish its own.
+
+    **The cutoff step never goes below the inverter's own discharge cutoff.**
+    ``cutoff_percent`` is that read-back value: the step writes it. With ``None``
+    (not readable) the step is omitted, so the register is left as it is and no
+    value of ours can undercut the inverter cutoff.
     """
+    cutoff: tuple[CommandStep, ...] = ()
+    if cutoff_percent is not None:
+        cutoff = (
+            CommandStep(*SERVICE_SET_VALUE, DISPATCH_CUTOFF_SOC, float(cutoff_percent)),
+        )
     return (
         CommandStep(*SERVICE_SET_VALUE, DISPATCH_POWER, 0.0),
         CommandStep(
             *SERVICE_SET_VALUE, DISPATCH_DURATION, float(CONTROL_MIN_DURATION_MINUTES)
         ),
-        CommandStep(
-            *SERVICE_SET_VALUE, DISPATCH_CUTOFF_SOC, float(CONTROL_CUTOFF_MIN_PERCENT)
-        ),
+        *cutoff,
         CommandStep(*SERVICE_TURN_ON, DISPATCH_PV_SWITCH),
         CommandStep(*SERVICE_TURN_OFF, BOOLEAN_EXECUTION_OWNER),
     )
