@@ -223,6 +223,18 @@ foutteksten.
 
 ---
 
+## Wat is het entry-blok?
+
+Het `entry`-blok toont de `version` en `minor_version` van de config entry en de huidige
+`options` en `data`, zoals opgeslagen. Zo kan een verifier de huidige waarden zien
+(bijvoorbeeld de investeringsbedragen, `max_export_kw` of de netladen-schakelaars) voordat
+die een opties-stap verstuurt, en wist die geen waarde door blind te versturen.
+Inloggegevens, e-mailadressen en coördinaten zijn geredigeerd: zo'n sleutel houdt zijn
+naam, maar de waarde staat op `**REDACTED**`. De migratieback-up zit er nooit in.
+Entiteit-id's staan er zoals ingesteld.
+
+---
+
 ## Wat er níet in de diagnostiek staat
 
 Geen inloggegevens, geen volledige leergeschiedenis, en geen prijsreeksen. Het `price`-blok
