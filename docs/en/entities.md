@@ -374,7 +374,7 @@ The PV energy the plan expects to use.
 `sensor.alpha_ems_expected_heating_cooling`, `sensor.alpha_ems_expected_boiler` and
 `sensor.alpha_ems_expected_ev_need` — kWh
 
-Only created when airco/heat pump planning or boiler planning is set up. The EV need sensor needs an EV charger and EV planning (it is not created while EV planning is off). The same holds for `sensor.alpha_ems_expected_ev_charging_today` and `sensor.alpha_ems_expected_ev_charging_tomorrow`: they are not created while EV planning is off, and the generated dashboard then shows no EV expectation cards.
+Only created when airco/heat pump planning or boiler planning is set up. The EV need sensor needs an EV charger and EV planning (it is not created while EV planning is off). The same holds for `sensor.alpha_ems_expected_ev_charging_today` and `sensor.alpha_ems_expected_ev_charging_tomorrow`: they are not created while EV planning is off, and the generated dashboard then shows no EV expectation cards. While boiler planning is on but the boiler cannot be planned, the expected boiler sensor says why in its `unavailable_reason`: `invalid_options`, `no_temperature_signal` or `legionella_unreachable` (otherwise `not_planned`). The dashboard shows its card only when boiler planning is on.
 
 `sensor.alpha_ems_measured_load_so_far` — kWh
 

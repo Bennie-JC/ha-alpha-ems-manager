@@ -274,6 +274,7 @@ def profile_from_config(
         ev_planning=ev_planning,
         has_heating_cooling=bool(config.has_heating_cooling),
         has_boiler=bool(config.has_boiler),
+        has_boiler_plan=bool(config.has_boiler_plan),
         has_outage_management=bool(config.has_outage_management),
         devices=tuple(devices),
     )

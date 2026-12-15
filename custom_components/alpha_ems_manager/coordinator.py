@@ -1172,6 +1172,8 @@ class SourceConfig:
     alphaess_extended_allowlist: str = DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST
     #: Equipment the dashboard shows (thermal and outage views).
     has_boiler: bool = False
+    #: Boiler planning is on (the expected-boiler card; ``has_boiler`` is wider).
+    has_boiler_plan: bool = False
     has_heating_cooling: bool = False
     has_outage_management: bool = False
 
@@ -1208,6 +1210,7 @@ class SourceConfig:
                 or value(CONF_BOILER_FORECAST_ENABLED)
                 or value(CONF_BOILER_DEVICE)
             ),
+            has_boiler_plan=bool(value(CONF_BOILER_PLANNING_ENABLED)),
             has_heating_cooling=bool(
                 value(CONF_AIRCO_PLANNING_ENABLED) or value(CONF_AIRCO_DEVICE)
             ),

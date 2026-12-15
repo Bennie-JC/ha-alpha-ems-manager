@@ -33,6 +33,7 @@ FULL = InstallationProfile(
     has_ev=True,
     has_heating_cooling=True,
     has_boiler=True,
+    has_boiler_plan=True,
     has_outage_management=True,
 )
 BARE = InstallationProfile(has_pv=True)
@@ -190,6 +191,25 @@ def test_profile_without_ev_boiler_airco_requests_none_of_them():
     assert "_ev" not in _cards_text(config)
     assert "boiler" not in _cards_text(config)
     assert "heating" not in _cards_text(config)
+
+
+@pytest.mark.parametrize(
+    ("flags", "card"),
+    [
+        ({"has_boiler_plan": True}, True),
+        ({"has_boiler": True}, False),  # device or forecast only
+        ({}, False),
+    ],
+)
+def test_expected_boiler_card_needs_boiler_planning(flags, card):
+    keys = _requested_keys(InstallationProfile(has_pv=True, **flags))
+    assert (const.SENSOR_EXPECTED_BOILER in keys) is card
+
+
+def test_payback_boiler_row_keeps_the_wider_has_boiler_condition():
+    wide = _requested_keys(InstallationProfile(has_pv=True, has_boiler=True))
+    assert const.SENSOR_PAYBACK_BOILER in wide
+    assert const.SENSOR_EXPECTED_BOILER not in wide
 
 
 def test_requested_keys_are_real_integration_keys():

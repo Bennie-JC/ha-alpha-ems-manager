@@ -20,6 +20,7 @@ FULL = InstallationProfile(
     has_ev=True,
     has_heating_cooling=True,
     has_boiler=True,
+    has_boiler_plan=True,
     has_outage_management=True,
     devices=(
         DeviceView("Washer", "Kitchen", "washing_machine", "certain", ("sensor.w",)),
