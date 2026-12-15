@@ -505,7 +505,8 @@ def test_a_run_taking_over_ends_the_hold_without_writing() -> None:
 
 def test_the_hold_ends_with_the_resting_cleanup_once_no_floor_applies() -> None:
     sent: list = []
-    coord = _holding_coordinator(sent, None)
+    # A *known* plan without a floor; a plan still loading keeps the hold.
+    coord = _holding_coordinator(sent, _reserve(0, None))
     coord._floor_hold = (31, NOW)
     asyncio.run(
         coord._async_renew_floor_hold(NOW, _hold_snapshot(active=True, duration=20.0))

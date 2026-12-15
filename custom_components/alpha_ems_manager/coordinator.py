@@ -8344,7 +8344,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         held_floor, written_at = hold
         active = bool(snapshot is not None and snapshot.dispatch_active)
         due = (now - written_at).total_seconds() >= FLOOR_HOLD_RENEW_MINUTES * 60
-        wanted = self._floor_hold_percent()
+        wanted = self._held_floor_percent()
         # A moved floor (a level change, an outage confirmed, the grid back) is
         # re-sent at once; an unchanged one waits for the renewal. Both are
         # volatile dispatch registers, never the persistent cutoff.
@@ -8545,6 +8545,29 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         readback = self._discharge_cutoff_readback()
         return None if readback is None else max(floor, readback)
 
+    @callback
+    def _held_floor_percent(self) -> int | None:
+        """Return the floor to keep holding, never below the last known reserve.
+
+        Same as :meth:`_floor_hold_percent` while the plan is known. While the
+        plan data is still loading (the first cycles after an HA restart) the plan
+        says nothing, which is not "no floor applies": the hold recorded with the
+        last known reserve keeps its floor, still never below the read-back
+        inverter cutoff. Without a recorded hold, or without a read-back, ``None``
+        keeps its old meaning and nothing lower is invented here.
+        """
+        wanted = self._floor_hold_percent()
+        if wanted is not None:
+            return wanted
+        data = getattr(self, "data", None)
+        if (data or {}).get("battery_plan") is not None:
+            return None
+        hold = getattr(self, "_floor_hold", None)
+        readback = self._discharge_cutoff_readback()
+        if hold is None or readback is None:
+            return None
+        return max(hold[0], readback)
+
     async def _async_stop_dispatch(
         self, now: datetime, snapshot: Any, reason: str | None, *, scope: str
     ) -> bool:
@@ -8624,7 +8647,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if authority != DISPATCH_WRITE_NONE:
             self._note_lifecycle(LIFECYCLE_STOPPED, now)
         if authority == DISPATCH_WRITE_FULL:
-            floor = None if scope == STOP_SCOPE_ABORT else self._floor_hold_percent()
+            floor = None if scope == STOP_SCOPE_ABORT else self._held_floor_percent()
             if floor is not None:
                 # **A floor hold, not the 4 % cleanup.** Resting values would let
                 # AlphaESS fall back to self-consumption and drain below the
