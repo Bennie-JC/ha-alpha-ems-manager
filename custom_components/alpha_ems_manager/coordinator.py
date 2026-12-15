@@ -481,6 +481,7 @@ from .const import (
     TICK_STOPPED_TARGET_REACHED,
 )
 from .control import align_with_decision, decision_intent
+from .discharge_cutoff_read import discharge_cutoff_entity_pending
 from .dispatch import (
     ChargeLimits,
     QuarterProgress,
@@ -8497,6 +8498,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         moved = wanted is not None and wanted != held_floor
         if active and not due and not moved:
             return
+        if self._inverter_cutoff_pending():
+            # The restart window: no known inverter cutoff, so no write at the
+            # held (possibly low) floor and the hold record stays as it is.
+            self._note_no_readback(now, "restored_hold")
+            return
         if wanted is None:
             # No floor applies any more: the stop and the resting values.
             if active and not await self._async_send_locked(
@@ -8516,6 +8522,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             self._set_floor_hold(None)
             return
+        safe_floor = self._safe_dispatch_cutoff(wanted)
+        if safe_floor is None:
+            self._note_no_readback(now, "floor_hold")
+            return
+        wanted = safe_floor
         if self.store.execution_record is not None:
             # A record with nothing running (a start that raised or did not read
             # back): the hold's claim replaces it, as in the enforcement path.
@@ -8674,6 +8685,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # back): the hold's claim replaces it, so the renewal and the
             # ownership rule see the hold, not a run that never armed.
             self._clear_execution_record()
+        safe_floor = self._safe_dispatch_cutoff(wanted)
+        if safe_floor is None:
+            self._note_no_readback(now, "floor_hold")
+            return FLOOR_ENFORCE_NO_READBACK
+        wanted = safe_floor
         duration = deadman_minutes(
             None if snapshot is None else snapshot.dispatch_duration_minutes
         )
@@ -8747,10 +8763,57 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         live = read_discharge_cutoff_percent(self.hass)
         if live is not None:
             return live, "live"
-        persisted = self.store.last_inverter_cutoff_percent
+        persisted = getattr(self.store, "last_inverter_cutoff_percent", None)
         if persisted is not None:
             return persisted, "persisted"
         return None, "none"
+
+    @callback
+    def _inverter_cutoff_pending(self) -> bool:
+        """Return whether the inverter cutoff is expected but not read yet.
+
+        No known value (live or persisted) and a cutoff entity that exists with
+        the state ``unavailable`` or ``unknown``: the restart window. An install
+        without a cutoff entity, or with an unusable one, is not pending.
+        """
+        hass = getattr(self, "hass", None)
+        if hass is None:
+            return False
+        percent, _source = self._known_inverter_cutoff()
+        return percent is None and discharge_cutoff_entity_pending(hass)
+
+    @callback
+    def _safe_dispatch_cutoff(self, wanted: int) -> int | None:
+        """Return the dispatch cutoff to write: ``max(wanted, known cutoff)``.
+
+        The inverter's own cutoff (live, else persisted) is the lower bound of
+        every volatile dispatch cutoff. ``None`` means do not write: the cutoff
+        is pending (:meth:`_inverter_cutoff_pending`). Without any cutoff entity
+        the wanted value is returned unchanged. Read only.
+        """
+        if getattr(self, "hass", None) is None:
+            return wanted
+        percent, _source = self._known_inverter_cutoff()
+        if percent is not None:
+            return max(wanted, math.ceil(percent))
+        if self._inverter_cutoff_pending():
+            return None
+        return wanted
+
+    @callback
+    def _note_no_readback(self, now: datetime, branch: str) -> None:
+        """Record in the control event trail that a cutoff write was withheld."""
+        self._control_events.insert(
+            0,
+            {
+                "at": now.isoformat(),
+                "state": "no_readback",
+                "inhibit_reason": None,
+                "refusal": "no_readback",
+                "branch": branch,
+            },
+        )
+        del self._control_events[MAX_CONTROL_EVENTS_REPORTED:]
 
     @callback
     def _start_cutoff_below_inverter(self, command: Any) -> bool:
@@ -8981,7 +9044,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if scope == STOP_SCOPE_ABORT
                 else self._held_floor_percent(snapshot)
             )
-            if floor is not None:
+            if floor is not None and self._safe_dispatch_cutoff(floor) is None:
+                # Cutoff pending: nothing is written at an unverified floor.
+                self._note_no_readback(now, "floor_hold")
+            elif floor is not None:
+                floor = self._safe_dispatch_cutoff(floor)
                 # **A floor hold, not the 4 % cleanup.** Resting values would let
                 # AlphaESS fall back to self-consumption and drain below the
                 # reserve once the dispatch expires.
@@ -16850,6 +16917,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         live_intent = self._executing_intent()
         setpoint = self._dispatch_setpoint(now)
         conflicts = self._blocking_conflicts(snapshot)
+        safe_cutoff = (
+            None
+            if command is None
+            else self._safe_dispatch_cutoff(command.cutoff_soc_percent)
+        )
         if degraded:
             # The emergency authority: one write, and the cleanup withheld until
             # inactivity is verified on a later refresh.
@@ -16885,7 +16957,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # steps.
             if self._applied_setpoint_kw != 0.0:
                 stage_two += plan_dispatch_power(0.0)
-            stage_two += plan_dispatch_cutoff(command.cutoff_soc_percent)
+            if safe_cutoff is None:
+                self._note_no_readback(now, "holding")
+            else:
+                stage_two += plan_dispatch_cutoff(safe_cutoff)
             stage_two += plan_dispatch_rearm(
                 deadman_minutes(
                     None if snapshot is None else snapshot.dispatch_duration_minutes
@@ -16912,7 +16987,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             stage_two = (dispatch_mode_step(DISPATCH_MODE_SOC_CONTROL),)
             if setpoint is not None:
                 stage_two += plan_dispatch_power(setpoint.applied_kw)
-            stage_two += plan_dispatch_cutoff(command.cutoff_soc_percent)
+            if safe_cutoff is None:
+                self._note_no_readback(now, "sustaining")
+            else:
+                stage_two += plan_dispatch_cutoff(safe_cutoff)
             # **The dead-man cadence, and only here.** A sixty-second correction
             # never re-arms: that would extend a run on a cadence the economics
             # never chose. The alternation is what makes the vendor automation
@@ -16957,20 +17035,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Zero is excluded here for the reason stated below -- it is not an arm
             # -- and a sign that does not match the admitted intent falls through
             # to no writes at all rather than being corrected into one.
-            arming = True
-            verify_stage_two = EXECUTION_VERIFY_DISPATCH_FIELDS
-            stage_two = plan_dispatch_arm(
-                mode=DISPATCH_MODE_SOC_CONTROL,
-                power_kw=setpoint.applied_kw,
-                cutoff_soc_percent=command.cutoff_soc_percent,
-                duration_minutes=deadman_minutes(None),
-                pv_enabled=True,
-            )
-            # **No claim without something to arm.** A command that moves no
-            # battery is not an arm, and a lone marker write would claim
-            # ownership of nothing and then have to be cleaned up as stale.
-            stage_one = plan_marker_claim()
-            verify = EXECUTION_VERIFY_MARKER_ON
+            if safe_cutoff is None:
+                # Cutoff pending: nothing is armed and nothing is written.
+                self._note_no_readback(now, "start")
+            else:
+                arming = True
+                verify_stage_two = EXECUTION_VERIFY_DISPATCH_FIELDS
+                stage_two = plan_dispatch_arm(
+                    mode=DISPATCH_MODE_SOC_CONTROL,
+                    power_kw=setpoint.applied_kw,
+                    cutoff_soc_percent=safe_cutoff,
+                    duration_minutes=deadman_minutes(None),
+                    pv_enabled=True,
+                )
+                # **No claim without something to arm.** A command that moves no
+                # battery is not an arm, and a lone marker write would claim
+                # ownership of nothing and then have to be cleaned up as stale.
+                stage_one = plan_marker_claim()
+                verify = EXECUTION_VERIFY_MARKER_ON
         commands = stage_one + stage_two
 
         # Layer 3 of the direction interlock, and it now guards the reset list too:

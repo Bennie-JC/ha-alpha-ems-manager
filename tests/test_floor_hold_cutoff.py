@@ -139,10 +139,14 @@ async def test_stop_and_renewal_cleanup_carry_no_low_cutoff(
     await coord._async_renew_floor_hold(NOW, snapshot)
     cutoffs = [v for steps in sent for v in _cutoff_values(steps)]
     if readback is None:
+        # Pending read-back: the renewal is skipped, the hold record unchanged.
         assert cutoffs == []
+        assert coord._floor_hold == (11, NOW - timedelta(hours=1))
+        assert coord._control_events[0]["state"] == "no_readback"
+        assert coord._control_events[0]["branch"] == "restored_hold"
     else:
         assert cutoffs == [readback]
-    assert coord._floor_hold is None
+        assert coord._floor_hold is None
 
 
 async def test_verify_matches_the_written_cutoff(hass: HomeAssistant) -> None:
