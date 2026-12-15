@@ -354,9 +354,17 @@ def test_drive_gives_up_after_the_timeout(monkeypatch) -> None:
     assert result["seconds"] == 200.0
 
 
-def test_drive_without_an_explanation_sensor_raises(monkeypatch) -> None:
+def test_refresh_entity_falls_back_to_an_own_sensor_before_the_first_plan() -> None:
+    found = [
+        {"entity_id": "sensor.other", "state": "1", "attributes": {}},
+        {"entity_id": "sensor.test_ems_import_price", "state": "1", "attributes": {}},
+    ]
+    assert drive.refresh_entity(found) == "sensor.test_ems_import_price"
+
+
+def test_drive_without_any_own_entity_raises(monkeypatch) -> None:
     fake = _FakeHA([[{"entity_id": "sensor.other", "state": "1", "attributes": {}}]])
-    with pytest.raises(RuntimeError, match="explanation"):
+    with pytest.raises(RuntimeError, match="no entity of the integration"):
         _drive(monkeypatch, fake, "blocked")
 
 
@@ -739,3 +747,28 @@ def test_every_control_mode_the_harness_selects_is_a_real_select_option() -> Non
 
     assert drive.CONTROL_MODE in CONTROL_MODE_OPTIONS
     assert drive.WRITE_CONTROL_MODE in CONTROL_MODE_OPTIONS
+
+
+def test_save_ha_logs_copies_the_log_and_prints_the_last_traceback(
+    tmp_path, capsys
+) -> None:
+    from scripts.dashboard_e2e import run as run_module
+
+    work, art = tmp_path / "w", tmp_path / "a"
+    (work / "config").mkdir(parents=True)
+    (work / "hass.out").write_text(
+        "ok\nTraceback (most recent call last):\n  boom\nValueError: first\n"
+        "Traceback (most recent call last):\n  bang\nKeyError: last\n"
+    )
+    (work / "config" / "home-assistant.log").write_text("log")
+    run_module.save_ha_logs(work, art, "blocked")
+    assert (art / "blocked-hass.out").is_file()
+    assert (art / "blocked-home-assistant.log").read_text() == "log"
+    err = capsys.readouterr().err
+    assert "KeyError: last" in err and "ValueError: first" not in err
+
+
+def test_save_ha_logs_never_raises_without_a_log(tmp_path) -> None:
+    from scripts.dashboard_e2e import run as run_module
+
+    run_module.save_ha_logs(tmp_path / "none", tmp_path / "a", "blocked")
