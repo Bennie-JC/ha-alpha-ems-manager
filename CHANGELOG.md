@@ -7,9 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- Release workflow: publish full (non-pre) GitHub releases marked Latest, keeping the beta
-  version name, so HACS reports the installed tag as the latest version. Docs no longer
-  ask for "Show beta versions".
+## [1.0.0-beta.66]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.66.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.66.md).
+
+### Fixed
+
+- Fix (#2077): the dispatch floor hold, its verify step and the stop cleanup never write a cutoff below the read-back inverter discharge cutoff.
+- Fix (#2087): the EMS's own restart floor hold is recognised as its own (not foreign), so it no longer blocks an LP charge run.
+- Fix (#2090, #2076): when only a later tariff step is unconfirmed, the confirmed prefix of the horizon is still steered; the tariff block is reproduced and pinned at the year boundary.
+- Fix (#2073): the planner restart marker stays valid across a release change, while the stored plan snapshot is not reused.
+- Fix (#2070): the options steps grid and solar open without an empty "Error" (an undefined suggested value was not JSON serialisable).
+- Fix (#2049): the economics step lets users clear the battery investment, subsidy, credit and date fields; the fields are kept.
+- Fix (#2055): repair flows no longer abort on start; the form is shown in a confirm step and validated on submit (device role and supplier terms).
+- Fix (#2088): the battery efficiency sensor shows the applied value when the learned value is rejected.
+- Fix (#2044, #2041): savings versus self-consumption include flexible loads, and the netting headroom is no longer shrunk to the partial-year ledger counters.
+- Fix (#2072): a missing tariff override file is logged at debug, not warning.
+- Fix (#2075): orphaned sensor registry entries that the current options no longer create are removed.
+
+### Changed
+
+- Change (#2084, #2085): the price sources treat an empty answer (HTTP 204 or empty body) or HTTP 404 as `not_published`, not as a health failure; real Nord Pool and Energy-Charts responses are stored as parser fixtures.
+- Change (#2089): the Energy-Charts request for a day asks `start=day, end=day`, so an unpublished day is a clean `not_published`.
+- Change (#2091, #2092): tests show that a primary price outage still yields a complete 96-quarter day from a fallback, in both directions, and the `unknown_fallback` state of the fallback sensor while tariffs block steering is traced.
+- Change (#2086): the house-load forecast blend is re-weighted towards recent data (7/14/28-day windows) to remove the seasonal under-forecast. The forecast model version becomes 2.
+- Change (#2046): the export price sensor names its valuation basis.
+- Change (#2083): diagnostics get an `entry` block with version, minor version and redacted options and data.
+- Change (#2071): releases are published as full (non-pre) GitHub releases marked Latest, keeping the beta version name, so HACS reports the installed tag as the latest version. The docs no longer ask for "Show beta versions" (#2053).
+- Change (#2045): the nightly run also runs the full suite on the programme branch merged with main.
+- Change (#2043, #2042): research and characterisation tests for LP grid charging at a high price and for boiler planning while boiler control is off; behaviour is unchanged.
+
+### Removed
+
+- Remove (#2057): `device_function_*` repair issues are no longer raised, and existing ones are removed on setup.
+
+### Upgrade notes
+
+- No manual action is needed.
+- Stale device-function repair notices are removed automatically.
+- The forecast model version changes, so the forecast error statistics restart.
 
 > Note: installation figures in the entries below (battery size, floor, power, derived
 > energies) are neutral example values, recomputed where the arithmetic still applies.
