@@ -774,6 +774,7 @@ from .storage import (
     LearningStore,
     expected_quarters_for,
     index_for_start_utc,
+    sanitise_diagnostics_counters,
     utc_midnight,
 )
 from .storage_dual_write import _RUNTIME_KEYS, dual_write_sealed_day
@@ -2076,6 +2077,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     reserve_enforcement: ReserveEnforcementStatus = ReserveEnforcementStatus()
     _reserve_enforcement_tried: datetime | None = None
     _send_failure: str | None = None
+    _restored_campaign_starts: int = 0
+    _restored_starts_day: date | None = None
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Initialise the coordinator for ``entry``."""
@@ -2373,6 +2376,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Bounded trail of why a tick left a running dispatch alone and why a
         # campaign booking skipped energy. Diagnostics only (#2232).
         self._dispatch_gap_records: list[dict[str, Any]] = []
+        #: Diagnostics counters that survive a restart (#2234). The campaign starts
+        #: restored for ``_restored_starts_day`` are added to those derived from
+        #: this session's quarters; ``restart_count`` is a lifetime counter.
+        self._restart_count = 0
+        self._restored_campaign_starts = 0
+        self._restored_starts_day: date | None = None
+        self._last_saved_counters: dict[str, Any] | None = None
         #: When a command was last sent, and at what power. Both stay ``None``
         #: while the execution barrier is closed, because nothing is ever sent --
         #: but they are now *assigned* on the one path that would send something,
@@ -2881,6 +2891,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # from a snapshot taken before the lights went out.
         self._execution_revisions = dict(self.store.execution_revisions)
         self._restore_floor_hold(dt_util.utcnow())
+        self._restore_diagnostics_counters()
 
     @callback
     def async_start(self) -> None:
@@ -3590,6 +3601,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._observe_arm(snapshot, now)
 
         self._refresh_known_inverter_cutoff()
+        self._schedule_counters_save()
         await self._async_renew_floor_hold(now, snapshot)
         # A run that has not armed commands nothing -- its window still closed,
         # or open with nothing commanded -- so neither it nor its open quarter
@@ -4336,7 +4348,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         The open quarter is not counted until it is recorded.
         """
         today = dt_util.now().date()
-        starts = 0
+        starts = (
+            self._restored_campaign_starts if self._restored_starts_day == today else 0
+        )
         previous: dict[str, Any] | None = None
         for row in self._completed_quarters:
             charging = row.get("intent") == EXECUTION_INTENT_GRID_CHARGE
@@ -4356,6 +4370,52 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     starts += 1
             previous = row
         return starts
+
+    @callback
+    def _diagnostics_counters_block(self) -> dict[str, Any]:
+        """Return the compact block that is persisted across a restart (#2234)."""
+        return {
+            "day": dt_util.now().date().isoformat(),
+            "campaign_starts": self.campaign_starts_today(),
+            "restart_count": self._restart_count,
+            "events": [
+                dict(e) for e in self._control_events[:MAX_CONTROL_EVENTS_REPORTED]
+            ],
+            "gaps": [
+                dict(g)
+                for g in self._dispatch_gap_records[:MAX_CONTROL_EVENTS_REPORTED]
+            ],
+        }
+
+    @callback
+    def _restore_diagnostics_counters(self) -> None:
+        """Restore the persisted counters and count this setup as one restart.
+
+        The daily counter is only taken over when it was stored on the current
+        local day; ``restart_count`` is a lifetime counter the day never resets.
+        """
+        stored = sanitise_diagnostics_counters(self.store.diagnostics_counters)
+        today = dt_util.now().date()
+        self._restart_count = 1
+        if stored is not None:
+            self._restart_count = stored["restart_count"] + 1
+            self._control_events = stored["events"][:MAX_CONTROL_EVENTS_REPORTED]
+            self._dispatch_gap_records = stored["gaps"][:MAX_CONTROL_EVENTS_REPORTED]
+            if stored["day"] == today.isoformat():
+                self._restored_campaign_starts = stored["campaign_starts"]
+                self._restored_starts_day = today
+        self._last_saved_counters = None
+        self._schedule_counters_save()
+
+    @callback
+    def _schedule_counters_save(self) -> None:
+        """Queue one debounced save, only when the block changed since the last."""
+        block = self._diagnostics_counters_block()
+        if block == self._last_saved_counters:
+            return
+        self._last_saved_counters = block
+        self.store.diagnostics_counters = block
+        self.store.schedule_save()
 
     @callback
     def _battery_delivered_since(self, moment: datetime) -> float:

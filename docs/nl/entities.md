@@ -127,7 +127,10 @@ Wie de batterij op dit moment bestuurt: de integratie, jij of een andere schrijv
 
 Hoeveel laadcampagnes er vandaag (lokale dag) zijn gestart, zodat pulseren zichtbaar
 wordt. Opeenvolgende laadkwartieren tellen als één start; de teller springt om
-middernacht terug naar nul.
+middernacht terug naar nul. De stand van de huidige dag blijft behouden na een
+herstart van Home Assistant; een herstart zet hem niet terug. De diagnosetellers (deze
+stand, de recente regelgebeurtenissen en dispatch-gap-records, en een levenslange
+herstarttelling) worden in de opslag van de integratie bewaard.
 
 ### Planned Battery Power
 

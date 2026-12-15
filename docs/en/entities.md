@@ -140,7 +140,10 @@ Who currently controls the battery: the integration, you, or another writer. See
 `sensor.alpha_ems_campaign_starts_today` — count
 
 How many charge campaigns started today (local day), so pulsing is visible.
-Consecutive charging quarters count as one start; the counter resets at midnight.
+Consecutive charging quarters count as one start; the counter resets at midnight. The count of the current day survives a Home
+Assistant restart; a restart does not reset it. The diagnostics counters (this count,
+the recent control events and dispatch-gap records, and a lifetime restart count) are
+kept in the integration's store.
 
 ### Planned Battery Power
 
