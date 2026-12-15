@@ -124,6 +124,23 @@ class RiskAssessment:
 
 
 @dataclass(frozen=True)
+class ReserveShortfall:
+    """SoC against the current step floor and the level target, for one tick.
+
+    Diagnostics only: nothing in the plan reads it. The minutes accumulate from
+    the differences between consecutive tick times, never from a wall clock.
+    """
+
+    below_step_floor: bool
+    below_level_target: bool
+    #: Minutes the SoC has been below the step floor / the level target.
+    minutes_below: float
+    minutes_below_level_target: float
+    #: Tick time of the last tick at or above the step floor (``None``: never seen).
+    last_at_or_above_step_floor: datetime | None
+
+
+@dataclass(frozen=True)
 class ReserveDecision:
     """The reserve decision handed to the planner and the sensors."""
 
@@ -146,3 +163,5 @@ class ReserveDecision:
     #: Why ``current_reserve_frac`` has its value: ``target``, ``load``,
     #: ``floor`` or ``cap`` (``None`` for a decision that predates the field).
     percent_basis: str | None = None
+    #: SoC against the step floor and the level target (``None``: not measured).
+    shortfall: ReserveShortfall | None = None

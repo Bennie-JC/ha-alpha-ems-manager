@@ -535,6 +535,11 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
     section = rt.emergency_reserve_diagnostics(coord.emergency_reserve, NOW)
     assert set(section) == {
         "enabled",
+        "soc_below_step_floor",
+        "soc_below_level_target",
+        "minutes_below",
+        "minutes_below_level_target",
+        "last_at_or_above_step_floor",
         "level",
         "reason",
         "next_change_status",
@@ -1080,3 +1085,88 @@ async def test_failing_source_does_not_lift_the_normal_floors(monkeypatch):
         await rt.EmergencyReserveRuntime().async_prepare(coord, ON, NOW, _inputs())
         peaks.append(max(coord.emergency_reserve.floor_frac_per_step))
     assert peaks[1] <= peaks[0]
+
+
+def _tick(minutes: int) -> datetime:
+    return T0 + timedelta(hours=2, minutes=minutes)
+
+
+def test_shortfall_tracker_accumulates_tick_time_and_resets():
+    tracker = rt._ShortfallTracker()
+    # Step floor 14 %, level target 30 %, SoC 20 %: below target, not below floor.
+    first = tracker.update(_tick(0), 0.20, 0.14, 0.30)
+    assert (first.below_step_floor, first.below_level_target) == (False, True)
+    assert first.minutes_below == 0.0 and first.minutes_below_level_target == 0.0
+    assert first.last_at_or_above_step_floor == _tick(0)
+    second = tracker.update(_tick(15), 0.20, 0.14, 0.30)
+    assert second.minutes_below == 0.0 and second.minutes_below_level_target == 15.0
+    # SoC drops below the floor: the whole interval since the last tick counts.
+    third = tracker.update(_tick(40), 0.10, 0.14, 0.30)
+    assert third.below_step_floor and third.minutes_below == 25.0
+    assert third.minutes_below_level_target == 40.0
+    fourth = tracker.update(_tick(55), 0.10, 0.14, 0.30)
+    assert fourth.minutes_below == 40.0 and fourth.minutes_below_level_target == 55.0
+    assert fourth.last_at_or_above_step_floor == _tick(15)
+    # A tick that does not move forward adds nothing.
+    same = tracker.update(_tick(55), 0.10, 0.14, 0.30)
+    assert same.minutes_below == 40.0
+    # At or above resets (equal counts as at or above).
+    back = tracker.update(_tick(70), 0.30, 0.14, 0.30)
+    assert not back.below_step_floor and not back.below_level_target
+    assert back.minutes_below == 0.0 and back.minutes_below_level_target == 0.0
+    assert back.last_at_or_above_step_floor == _tick(70)
+
+
+@pytest.mark.parametrize(
+    ("state", "options", "min_soc", "floor", "expect_floor", "expect_target"),
+    [
+        ("off", {}, 0.0, 0.14, None, None),
+        ("on_not_raised", ON, 0.14, 0.14, False, True),
+        ("on_raised", ON, 0.05, 0.25, True, True),
+    ],
+)
+async def test_runtime_reports_soc_against_step_floor_and_level_target(
+    monkeypatch, state, options, min_soc, floor, expect_floor, expect_target
+):
+    _use(
+        monkeypatch,
+        _Source(SourceReport("fake", SourceStatus.OK, NOW, timedelta(hours=6))),
+    )
+    real = rt.size_reserve_with_basis
+    monkeypatch.setattr(
+        rt,
+        "size_reserve_with_basis",
+        lambda *a, **k: (
+            [floor] * len(k["step_starts"]),
+            real(*a, **k)[1],
+        ),
+    )
+    coord = _coord(options)
+    runtime = rt.EmergencyReserveRuntime()
+    # SoC 20 % of 10 kWh, level target 30 % (normal).
+    await runtime.async_prepare(coord, options, NOW, _inputs(min_soc, soc_kwh=2.0))
+    later = NOW + timedelta(minutes=15)
+    await runtime.async_prepare(coord, options, later, _inputs(min_soc, soc_kwh=2.0))
+    if state == "off":
+        assert coord.emergency_reserve is None
+        assert rt.emergency_reserve_diagnostics(None)["enabled"] is False
+        assert "minutes_below" not in rt.emergency_reserve_diagnostics(None)
+        return
+    section = rt.emergency_reserve_diagnostics(coord.emergency_reserve, later)
+    assert section["soc_below_level_target"] is expect_target
+    assert section["soc_below_step_floor"] is expect_floor
+    assert section["minutes_below_level_target"] == 15.0
+    assert section["minutes_below"] == (15.0 if expect_floor else 0.0)
+
+
+async def test_diagnostics_shortfall_keys_are_neutral_without_measurement(
+    monkeypatch,
+):
+    _use(monkeypatch, _Source(_planned()))
+    coord = _coord(ON)
+    await rt.EmergencyReserveRuntime().async_prepare(coord, ON, NOW, _inputs())
+    decision = rt.dataclasses.replace(coord.emergency_reserve, shortfall=None)
+    section = rt.emergency_reserve_diagnostics(decision, NOW)
+    assert section["soc_below_step_floor"] is None
+    assert section["minutes_below"] is None
+    assert section["last_at_or_above_step_floor"] is None

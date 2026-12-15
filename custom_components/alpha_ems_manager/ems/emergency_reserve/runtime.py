@@ -47,13 +47,14 @@ from ..reserve_model import EmergencyState, build_reserve_snapshot
 from .cost import reserve_cost
 from .duration import backup_hours, expected_backup_load_kw
 from .risk import assess_risk
-from .sizing import size_reserve_with_basis
+from .sizing import _target_for, size_reserve_with_basis
 from .sources.calendar import CalendarSource
 from .sources.outages import GridOutageSource
 from .sources.weather_warnings import WeatherWarningsSource
 from .types import (
     EmergencyReserveSource,
     ReserveDecision,
+    ReserveShortfall,
     ReserveTargets,
     SourceReport,
     SourceStatus,
@@ -459,6 +460,48 @@ def forecast_temperatures_c(weather: Any, now: datetime) -> list[float]:
     return []
 
 
+class _ShortfallTracker:
+    """Accumulates minutes below the step floor and the level target.
+
+    Time comes only from the tick ``now`` values handed in; a tick that does not
+    move forward adds nothing.
+    """
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self._prev_now: datetime | None = None
+        self._min_floor = 0.0
+        self._min_target = 0.0
+        self._last_ok: datetime | None = None
+
+    def update(
+        self,
+        now: datetime,
+        soc_frac: float,
+        step_floor_frac: float,
+        level_target_frac: float,
+    ) -> ReserveShortfall:
+        elapsed = 0.0
+        if self._prev_now is not None and now > self._prev_now:
+            elapsed = (now - self._prev_now).total_seconds() / 60.0
+        below_floor = soc_frac < step_floor_frac
+        below_target = soc_frac < level_target_frac
+        self._min_floor = self._min_floor + elapsed if below_floor else 0.0
+        self._min_target = self._min_target + elapsed if below_target else 0.0
+        if not below_floor:
+            self._last_ok = now
+        self._prev_now = now
+        return ReserveShortfall(
+            below_step_floor=below_floor,
+            below_level_target=below_target,
+            minutes_below=round(self._min_floor, 1),
+            minutes_below_level_target=round(self._min_target, 1),
+            last_at_or_above_step_floor=self._last_ok,
+        )
+
+
 class EmergencyReserveRuntime:
     """Per-runner state of the emergency reserve: sources, last decision."""
 
@@ -468,6 +511,7 @@ class EmergencyReserveRuntime:
         self._floors: tuple[float, ...] = ()
         self._starts: list[datetime] = []
         self._last_good: tuple[tuple[float, ...], datetime] | None = None
+        self._shortfall = _ShortfallTracker()
         #: ``fresh | last_good | fallback``; None when no reserve is imposed.
         self.reserve_source: str | None = None
 
@@ -502,6 +546,7 @@ class EmergencyReserveRuntime:
         if not emergency_enabled(options):
             self._floors = ()
             self._last_good = None
+            self._shortfall.reset()
             self.reserve_source = None
             if getattr(coordinator, "emergency_reserve", None) is not None:
                 coordinator.emergency_reserve = None
@@ -699,6 +744,15 @@ class EmergencyReserveRuntime:
         if change_at is None and window_end is not None and window_end > now:
             change_at = window_end
         first = floors[0] if floors else 0.0
+        shortfall = self._shortfall.update(
+            now,
+            soc_frac,
+            first,
+            min(
+                battery.max_soc_frac,
+                _target_for(assessment.level, targets_with_normal(configured, normal)),
+            ),
+        )
         coordinator.emergency_reserve = ReserveDecision(
             enabled=True,
             risk=assessment,
@@ -714,6 +768,7 @@ class EmergencyReserveRuntime:
             outage_hours=snapshot.outage.hours,
             horizon_end=(starts[-1] + timedelta(minutes=_STEP_MIN) if starts else None),
             percent_basis=percent_basis,
+            shortfall=shortfall,
         )
         if not raised:
             return self._with_min_soc_recovery(inputs)
@@ -791,8 +846,20 @@ def emergency_reserve_diagnostics(
                 "detail": _safe_detail(report.detail),
             }
         )
+    short = decision.shortfall
     return {
         "enabled": decision.enabled,
+        "soc_below_step_floor": None if short is None else short.below_step_floor,
+        "soc_below_level_target": (None if short is None else short.below_level_target),
+        "minutes_below": None if short is None else short.minutes_below,
+        "minutes_below_level_target": (
+            None if short is None else short.minutes_below_level_target
+        ),
+        "last_at_or_above_step_floor": (
+            None
+            if short is None or short.last_at_or_above_step_floor is None
+            else short.last_at_or_above_step_floor.isoformat()
+        ),
         "level": risk.level.name.lower(),
         "reason": risk.reason_code,
         "percent": round(decision.current_reserve_frac * 100.0, 1),
