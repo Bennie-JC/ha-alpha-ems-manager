@@ -202,6 +202,7 @@ from .const import (
     CONF_TAX_REDUCTION_FROM,
     CONF_USE_PV_FORECAST,
     CONF_USER_TERMS,
+    CONTROL_CUTOFF_MAX_PERCENT,
     CONTROL_CUTOFF_MIN_PERCENT,
     CONTROL_DURATION_STEP_MINUTES,
     CONTROL_EXECUTION_AVAILABLE,
@@ -8352,7 +8353,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         held_floor, written_at = hold
         active = bool(snapshot is not None and snapshot.dispatch_active)
         due = (now - written_at).total_seconds() >= FLOOR_HOLD_RENEW_MINUTES * 60
-        wanted = self._floor_hold_percent()
+        wanted = self._held_floor_percent()
         # A moved floor (a level change, an outage confirmed, the grid back) is
         # re-sent at once; an unchanged one waits for the renewal. Both are
         # volatile dispatch registers, never the persistent cutoff.
@@ -8367,6 +8368,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 verify=EXECUTION_VERIFY_DISPATCH_INACTIVE,
             ):
                 return
+            # The plain read-back, not ``_resting_cutoff``: a hold is in memory
+            # here, so ``wanted`` is ``None`` only when the plan is known and has
+            # no floor, or when the read-back is unreadable -- and in both cases
+            # ``_resting_cutoff`` would return the read-back itself.
             await self._async_send_locked(
                 plan_dispatch_cleanup(self._discharge_cutoff_readback()),
                 now=now,
@@ -8553,6 +8558,71 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         readback = self._discharge_cutoff_readback()
         return None if readback is None else max(floor, readback)
 
+    @callback
+    def _held_floor_percent(self, snapshot: Any = None) -> int | None:
+        """Return the floor to keep holding, never below the last known reserve.
+
+        Same as :meth:`_floor_hold_percent` while the plan is known. While the
+        plan data is still loading (the first cycles after an HA restart) the plan
+        says nothing, which is not "no floor applies":
+
+        * the hold recorded with the last known reserve keeps its floor;
+        * with no recorded hold, an active dispatch in ``snapshot`` keeps its own
+          cutoff: with no known reserve the highest safe value applies, and the
+          normal path lowers it once the plan is known (the renewal re-sends a
+          moved floor, or ends the hold when the plan has none).
+
+        Never below the read-back inverter cutoff. Without a read-back, or with
+        nothing known to hold, ``None`` keeps its old meaning.
+        """
+        wanted = self._floor_hold_percent()
+        if wanted is not None:
+            return wanted
+        if self._plan_known():
+            return None
+        readback = self._discharge_cutoff_readback()
+        if readback is None:
+            return None
+        hold = getattr(self, "_floor_hold", None)
+        if hold is not None:
+            return max(hold[0], readback)
+        if snapshot is None or not snapshot.dispatch_active:
+            return None
+        current = self._dispatch_cutoff_register(snapshot)
+        return None if current is None else max(current, readback)
+
+    @callback
+    def _plan_known(self) -> bool:
+        """Return whether a battery plan has been computed (not still loading)."""
+        data = getattr(self, "data", None)
+        return (data or {}).get("battery_plan") is not None
+
+    @staticmethod
+    def _dispatch_cutoff_register(snapshot: Any) -> int | None:
+        """Return the dispatch cutoff register, rounded up, or ``None``."""
+        value = None if snapshot is None else snapshot.dispatch_cutoff_percent
+        if (
+            not isinstance(value, (int, float))
+            or isinstance(value, bool)
+            or not math.isfinite(value)
+        ):
+            return None
+        return min(CONTROL_CUTOFF_MAX_PERCENT, math.ceil(value))
+
+    @callback
+    def _resting_cutoff(self, snapshot: Any) -> int | None:
+        """Return the cutoff a resting cleanup writes.
+
+        The read-back inverter cutoff, as before, while the plan is known. While it
+        is still loading there is no known reserve, so the cleanup never lowers the
+        dispatch cutoff register: the higher of the register and the read-back.
+        """
+        readback = self._discharge_cutoff_readback()
+        if readback is None or self._plan_known():
+            return readback
+        current = self._dispatch_cutoff_register(snapshot)
+        return readback if current is None else max(current, readback)
+
     async def _async_stop_dispatch(
         self, now: datetime, snapshot: Any, reason: str | None, *, scope: str
     ) -> bool:
@@ -8632,7 +8702,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if authority != DISPATCH_WRITE_NONE:
             self._note_lifecycle(LIFECYCLE_STOPPED, now)
         if authority == DISPATCH_WRITE_FULL:
-            floor = None if scope == STOP_SCOPE_ABORT else self._floor_hold_percent()
+            floor = (
+                None
+                if scope == STOP_SCOPE_ABORT
+                else self._held_floor_percent(snapshot)
+            )
             if floor is not None:
                 # **A floor hold, not the 4 % cleanup.** Resting values would let
                 # AlphaESS fall back to self-consumption and drain below the
@@ -8653,7 +8727,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else:
                 self._set_floor_hold(None)
                 await self._async_send_locked(
-                    plan_dispatch_cleanup(self._discharge_cutoff_readback()),
+                    plan_dispatch_cleanup(self._resting_cutoff(snapshot)),
                     now=now,
                     verify=None,
                 )
@@ -10477,7 +10551,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             stage_two = (
                 ()
                 if ownership == OWNERSHIP_DEGRADED
-                else plan_dispatch_cleanup(self._discharge_cutoff_readback())
+                else plan_dispatch_cleanup(self._resting_cutoff(snapshot))
             )
             verify = EXECUTION_VERIFY_DISPATCH_INACTIVE
             commands = stage_one + stage_two
@@ -16151,7 +16225,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             today_interval_count=today_interval_count,
             command=requested,
         )
-        context = replace(context, dispatch_owned=owned)
+        # **Our own floor hold is ours for the safety gate** (#2113). It has no run
+        # record and no marker, so it is not ``owned`` -- which stays strict for
+        # every stop and sustain decision -- but it is a dispatch Alpha EMS wrote
+        # and can name exactly (``own_floor_hold`` evidence), so it must not be
+        # reported as a foreign ``dispatch_active``. A dispatch with no own hold
+        # record, or with a mode/power/cutoff mismatch, is not ``own_hold``.
+        context = replace(
+            context,
+            dispatch_owned=owned or ownership_state == OWNERSHIP_OWN_HOLD,
+        )
         safe_power_kw = safe_discharge_power_kw(context)
         # **The bound is an export bound, so it governs a discharge only.** It is
         # the capacity the house can absorb, and its whole purpose is to stop
@@ -16399,7 +16482,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             verify = EXECUTION_VERIFY_DISPATCH_INACTIVE
         elif resetting:
             stage_one = plan_dispatch_stop()
-            stage_two = plan_dispatch_cleanup(self._discharge_cutoff_readback())
+            stage_two = plan_dispatch_cleanup(self._resting_cutoff(snapshot))
             verify = EXECUTION_VERIFY_DISPATCH_INACTIVE
         elif releasing:
             stage_two = plan_release_marker()
