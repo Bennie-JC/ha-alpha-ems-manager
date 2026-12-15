@@ -3260,12 +3260,22 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     errors[CONF_DAILY_HOUSE_LOAD_ENTITY] = error
             if not errors:
                 merged = {**entry.options, **user_input}
-                for key in _ADVANCED_METER_KEYS:
-                    if key not in user_input:
-                        merged[key] = None
-                for key in _LEARNED_OVERRIDE_KEYS:
-                    if key not in user_input:
-                        merged[key] = None
+                # The frontend omits a cleared optional field, so an absent
+                # meter/override key normally means "cleared". A submit that
+                # carries no key of the whole advanced schema is a partial
+                # submit instead and keeps every stored value. A real submit
+                # always carries the boolean own-price-source switch (the
+                # frontend sends booleans even when false) and every field
+                # that still holds a stored or default value (suggested value
+                # of the optional fields, moved keys via ``current``). Accepted
+                # residual case: a real submit with every field of the page
+                # empty is treated as partial and keeps the values; the user
+                # can clear through any other field being present.
+                partial = not any(key in user_input for key in schema.schema)
+                if not partial:
+                    for key in (*_ADVANCED_METER_KEYS, *_LEARNED_OVERRIDE_KEYS):
+                        if key not in user_input:
+                            merged[key] = None
                 # Moved fields are never popped: an absent key keeps its
                 # stored value. Only normalise what was submitted.
                 if CONF_ENTSOE_TOKEN in user_input:
