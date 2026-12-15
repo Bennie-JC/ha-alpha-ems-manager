@@ -412,3 +412,27 @@ def test_safe_reason_scrubs_urls_from_failure_reasons() -> None:
     assert result == "GET <url> failed; <url>"
     assert "://" not in result and TOKEN not in result
     assert service._safe_reason("plain failure") == "plain failure"
+
+
+@pytest.mark.parametrize(
+    "day", [date(2026, 6, 16), date(2026, 3, 29), date(2026, 10, 25)]
+)
+async def test_energycharts_request_asks_for_exactly_the_market_day(day: date) -> None:
+    client = FakeClient({"energy-charts": NOT_FOUND})
+    service = svc.PriceService(FakeStore(), client)
+    await service._fetch_source("energycharts", day, _local(13))
+    assert len(client.calls) == 1
+    assert client.calls[0][1] == {
+        "bzn": "NL",
+        "start": day.isoformat(),
+        "end": day.isoformat(),
+    }
+
+
+async def test_energycharts_404_for_tomorrow_is_not_published() -> None:
+    client = FakeClient({"energy-charts": NOT_FOUND})
+    service = svc.PriceService(FakeStore(), client)
+    day, reason, called = await service._fetch_source(
+        "energycharts", TOMORROW, _local(13)
+    )
+    assert (day, reason, called) == (None, "not_published", True)
