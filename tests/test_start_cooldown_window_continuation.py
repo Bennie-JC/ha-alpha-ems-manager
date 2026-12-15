@@ -173,7 +173,9 @@ async def test_a_row_end_window_ended_stop_continues_into_the_next_window(
     assert not _charge_writes(live_surface, since)
 
 
-@pytest.mark.parametrize("jitter_seconds", [1, 3])
+@pytest.mark.parametrize(
+    "jitter_seconds", [0, 1, 3], ids=["exactly-900s", "899s", "897s"]
+)
 async def test_on_time_starts_a_quarter_apart_with_jitter_are_not_refused(
     hass: HomeAssistant,
     config_data: dict,
@@ -183,7 +185,11 @@ async def test_on_time_starts_a_quarter_apart_with_jitter_are_not_refused(
     monkeypatch,
     jitter_seconds: int,
 ) -> None:
-    """On-time starts sit 900 s apart; a few seconds earlier is still a new window."""
+    """On-time starts sit 900 s apart; a few seconds earlier is still a new window.
+
+    ``exactly-900s`` is allowed on main as well and guards the boundary; the
+    jittered starts were refused ``cooldown`` on main.
+    """
     coordinator = await _coordinator(hass, config_data, frank, monkeypatch)
     await _admitted(hass, coordinator, live_surface)
     first = local(NORMAL, 10, 30, 5)
