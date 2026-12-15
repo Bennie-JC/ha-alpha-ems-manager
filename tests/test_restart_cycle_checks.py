@@ -313,3 +313,20 @@ def test_only_the_beta63_upgrade_may_leave_the_fqp_notice_open():
     assert not checks.check_repairs("warm", [_issue(notice)], seed.DOMAIN).ok
     other = _issue("something_else")
     assert not checks.check_repairs("upgrade-beta63", [other], seed.DOMAIN).ok
+
+
+def test_only_the_upgrade_scenarios_may_leave_a_dashboard_modified_notice_open():
+    """An older release's dashboard may read as edited: upgrades only, prefix only."""
+    modified = _issue("dashboard_modified_DBD6581EB664400CA18DD9BAFD")
+    for name in ("upgrade-beta63", "upgrade-beta64"):
+        assert checks.check_repairs(name, [modified], seed.DOMAIN).ok, name
+        assert checks.check_repairs(name, [], seed.DOMAIN).ok, name
+        assert not checks.check_repairs(name, [_issue("other_issue")], seed.DOMAIN).ok
+        assert not checks.check_repairs(
+            name, [modified, _issue("other_issue")], seed.DOMAIN
+        ).ok
+        assert not checks.check_repairs(
+            name, [_issue("xdashboard_modified_1")], seed.DOMAIN
+        ).ok
+    for name in ("install", "core-update", "warm"):
+        assert not checks.check_repairs(name, [modified], seed.DOMAIN).ok, name
