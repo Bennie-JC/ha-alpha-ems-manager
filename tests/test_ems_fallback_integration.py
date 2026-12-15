@@ -457,7 +457,7 @@ def test_pv_only_reset_is_not_refused_and_ends_with_the_pv_switch_on():
     from custom_components.alpha_ems_manager.execution import action_for_intent
 
     action = action_for_intent(EXECUTION_INTENT_PV_ONLY_CHARGE)
-    stop, cleanup = plan_dispatch_stop(), plan_dispatch_cleanup()
+    stop, cleanup = plan_dispatch_stop(), plan_dispatch_cleanup(4.0)
     assert action_refusal(action, stop + cleanup) is None
     # Stop first: the enable goes off before any resting value is written.
     assert (stop + cleanup)[0].entity_id == DISPATCH_ENABLE
@@ -465,7 +465,7 @@ def test_pv_only_reset_is_not_refused_and_ends_with_the_pv_switch_on():
     pv = [s for s in cleanup if s.entity_id == DISPATCH_PV_SWITCH]
     assert len(pv) == 1 and pv[0].service == "turn_on"
     # Idempotent: the plans are pure, so a second reset sends the same steps.
-    assert plan_dispatch_cleanup() == cleanup
+    assert plan_dispatch_cleanup(4.0) == cleanup
 
 
 # -- coordinator level: every trigger ends in stop, then PV on, then the marker ----
@@ -481,6 +481,7 @@ def _pv_only_coordinator(sent, *, stop_lands=True):
     )
 
     coord = object.__new__(coord_mod.AlphaEmsCoordinator)
+    coord._discharge_cutoff_readback = lambda: 4
     # Neither a carried quarter nor a carried run: the claim record answers.
     coord._quarter = None
     coord._carried = None
@@ -601,7 +602,8 @@ def test_the_reset_reads_a_pv_only_record_as_a_charge_and_does_not_refuse():
     action = coord._owned_run_action()
     assert action == ACTION_CHARGE
     assert (
-        action_refusal(action, plan_dispatch_stop() + plan_dispatch_cleanup()) is None
+        action_refusal(action, plan_dispatch_stop() + plan_dispatch_cleanup(4.0))
+        is None
     )
 
 
@@ -964,6 +966,7 @@ def test_own_mode_writes_the_floor_hold_when_control_is_active(issues, floor):
         source="configured",
     )
     coord = _own_mode_coord(CONTROL_MODE_ACTIVE, SimpleNamespace(reserve=reserve))
+    coord._discharge_cutoff_readback = lambda: 4
     sent = []
 
     async def send(steps, *, now, verify):

@@ -31,6 +31,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_MODE_SELECT,
     DISPATCH_POWER,
     DISPATCH_PV_SWITCH,
+    NUMBER_DISCHARGE_CUTOFF_SOC,
 )
 
 from .base import FakeDevice
@@ -56,6 +57,8 @@ class FakeAlphaEss(FakeDevice):
             DISPATCH_PV_SWITCH: True,
             DISPATCH_MODE_SELECT: "",
         }
+        # The inverter's own (read-only) discharge cutoff; ``None`` = unavailable.
+        self.inverter_cutoff: float | None = 4.0
         self.write_counts: Counter[str] = Counter()
         self.write_log: list[tuple[str, Any]] = []
         self.soc = 50.0
@@ -209,6 +212,13 @@ class FakeAlphaEss(FakeDevice):
                 value = "on" if value else "off"
             self._set(entity_id, value)
         self._set(DISPATCH_ENABLE, "on" if self._armed else "off")
+        self.publish_inverter_cutoff()
+
+    def publish_inverter_cutoff(self) -> None:
+        if self.inverter_cutoff is None:
+            self._set(NUMBER_DISCHARGE_CUTOFF_SOC, "unavailable")
+        else:
+            self._set(NUMBER_DISCHARGE_CUTOFF_SOC, self.inverter_cutoff)
 
 
 class ScenarioRunner:
