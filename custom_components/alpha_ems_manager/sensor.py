@@ -1673,15 +1673,19 @@ def _lp_plan_series_value(coordinator: AlphaEmsCoordinator) -> int | None:
 
 
 def _plan_reserve_pct(coordinator: AlphaEmsCoordinator) -> float | None:
-    """Return the SoC floor the plan respected, or None without a plan (#2236).
+    """Return the SoC floor the LP planned against, or None without a plan (#2236).
 
-    Display only: reads ``effective_min_soc_percent`` (emergency-reserve raise
-    included) and never computes or writes a floor.
+    Display only: reads ``write_floor_percent``, the discharge floor of the plan
+    (the larger of the protection floor and the emergency reserve) that the LP and
+    the writer use. It is the nominal floor, not the level the device stops at
+    (``rounded_write_floor_percent``), and not the policy field
+    ``effective_min_soc_percent``, which can sit below it. Never computes or
+    writes a floor.
     """
     reserve = getattr(getattr(coordinator, "battery_plan", None), "reserve", None)
     if reserve is None:
         return None
-    return _round(reserve.effective_min_soc_percent, BATTERY_SOC_PRECISION)
+    return _round(reserve.write_floor_percent, BATTERY_SOC_PRECISION)
 
 
 def _lp_plan_series_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
