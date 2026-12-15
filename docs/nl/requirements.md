@@ -24,7 +24,7 @@ kun je de integratie niet eens toevoegen.
 | [`input_boolean.alpha_ems_dispatch_owner`](#2-de-eigenaar-helper) | **Vereist** | Herkennen van eigen opdrachten |
 | [Frank Quarter Prices](#3-frank-quarter-prices) | Optioneel | Terugval voor de kwartierprijzen |
 | [Slimme meter / P1](#4-slimme-meter--p1-meting) | **Vereist** | Wat er echt op de netaansluiting gebeurt |
-| [Home Assistant 2025.1.0+](#5-home-assistant) | **Vereist** | De gebruikte API's |
+| [Home Assistant 2025.6.0+](#5-home-assistant) | **Vereist** | De gebruikte API's |
 | [Solcast PV Forecast](#6-solcast-optioneel) | Optioneel | Verwachte zonneproductie |
 | [PV-vermogenssensor](#7-pv-vermogenssensor) | Vereist mét zon | Gemeten zonneproductie |
 | [EV-laderssensor](#8-ev-lader-optioneel) | Optioneel | Autoladen buiten het leermodel houden |
@@ -164,11 +164,12 @@ en om te meten wat er werkelijk is verkocht.
 
 ## 5. Home Assistant
 
-Minimum Home Assistant version: 2025.1.0
+Minimum Home Assistant version: 2025.6.0
 
 Alpha EMS gebruikt `entry.runtime_data`, generieke `ConfigEntry`-typering en
-coordinator-`config_entry`-ondersteuning. Die bestaan geen van drieën in oudere
-versies, dus een oudere kern zou meteen crashen. HACS blokkeert de installatie eronder.
+coordinator-`config_entry`-ondersteuning, en de admin-services geven gegevens terug
+(`supports_response` op `async_register_admin_service`, beschikbaar vanaf 2025.6.0).
+Die bestaan niet in oudere versies, dus een oudere kern kan de integratie niet opzetten. HACS blokkeert de installatie eronder.
 
 ---
 

@@ -3,7 +3,7 @@
 Standard library only. The integration plans on refreshes, and the live
 selector only chooses the LP after ``RECOVERY_CYCLES`` (3) solves in a row. On
 its own that takes up to three quarter boundaries, so the harness speeds it up:
-it sets the control mode to ``shadow`` (the full pipeline, nothing written to any
+it sets the control mode to ``trial`` (the full pipeline, nothing written to any
 device), then nudges the synthetic SOC source sensor by more than the planner's
 SOC-deviation trigger and asks for a refresh, spaced past the planner's 60 s
 debounce. Only the harness's own synthetic ``sensor.test_*`` state is touched.
@@ -20,7 +20,9 @@ from typing import Any
 from scripts.dashboard_e2e import expect, token
 
 CONTROL_MODE_ENTITY = "select.test_ems_control_mode"
-CONTROL_MODE = "shadow"
+#: The integration's own sensors in the seed (the entry is named "Test EMS").
+OWN_SENSOR_PREFIX = "sensor.test_ems_"
+CONTROL_MODE = "trial"
 #: Active control exists only in the write scenario, where every write is
 #: redirected to the simulated inverter (``seed.e2e_environment``).
 WRITE_CONTROL_MODE = "active"
@@ -79,11 +81,20 @@ def nudge(base_url: str, access: str, value: str, refresh_entity: str) -> None:
 
 
 def refresh_entity(found: list[dict]) -> str:
-    """An entity of the integration to refresh (the coordinator behind it runs)."""
+    """An entity of the integration to refresh (the coordinator behind it runs).
+
+    The explanation sensor only carries attributes once a plan exists, so before
+    the first plan any other sensor of the integration (same coordinator) is
+    refreshed. A refresh on a coordinator sensor requests a coordinator refresh.
+    """
     entity = expect.explanation_entity(found)
-    if entity is None:
-        raise RuntimeError("no decision explanation sensor found")
-    return entity["entity_id"]
+    if entity is not None:
+        return entity["entity_id"]
+    for item in found:
+        entity_id = str(item.get("entity_id", ""))
+        if entity_id.startswith(OWN_SENSOR_PREFIX):
+            return entity_id
+    raise RuntimeError("no entity of the integration found to refresh")
 
 
 def drive(

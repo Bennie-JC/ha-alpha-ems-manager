@@ -616,7 +616,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         # Cheap insurance. Recent cores register this themselves, but on the
-        # declared 2025.1.0 floor a refresh debounced by the quarter-hour tick
+        # declared minimum a refresh debounced by the quarter-hour tick
         # could otherwise fire after teardown and run against a dead entry.
         await coordinator.async_shutdown()
         clear_owner_issues(hass, entry.entry_id)

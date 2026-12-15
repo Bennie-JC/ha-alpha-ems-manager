@@ -16,6 +16,7 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.68.md`](docs/ems-ng/R
 - Fix (#2213, PR #2216): a partial submit of the advanced options step no longer wipes the meter and learned-override values.
 - Fix (#2195, PR #2217): negative feed-in keeps curtailment off under `ems_lp`, reports why, and is tested for avoidance by other means.
 - Fix (#2225, PR #2228): the restart marker is refreshed on the 60 s safety tick, so a restart that crosses a quarter boundary is still warm.
+- Fix (#2236): the declared minimum Home Assistant version is now 2025.6.0, the first core whose `async_register_admin_service` accepts `supports_response` (used by the contract-comparison service). Older cores could not set up the integration.
 
 ### Safety
 

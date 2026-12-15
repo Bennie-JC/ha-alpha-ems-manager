@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 from pathlib import Path
 
 from scripts.dashboard_e2e import RELEASE_CHECK_HA_VERSION, seed, token
@@ -113,6 +114,44 @@ def free_port() -> int:
         return sock.getsockname()[1]
 
 
+_COMPONENT_IMPORT = re.compile(r"from homeassistant\.components\.(\w+)")
+
+
+def _imported_components(components_dir: Path, name: str) -> list[str]:
+    """Components an integration's own modules import (often not in its manifest)."""
+    found: set[str] = set()
+    for path in (components_dir / name).glob("*.py"):
+        found.update(_COMPONENT_IMPORT.findall(path.read_text()))
+    found.discard(name)
+    return sorted(found)
+
+
+def _requirements_of(
+    components_dir: Path, names: list[str], *, follow_imports: bool = False
+) -> list[str]:
+    """Requirements of ``names`` and of everything they depend on.
+
+    With ``follow_imports`` the components an integration imports count as well:
+    the manifest of ``google_translate`` does not list ``tts``, yet its config flow
+    imports it.
+    """
+    todo = list(names)
+    seen: set[str] = set()
+    requirements: set[str] = set()
+    while todo:
+        name = todo.pop()
+        manifest = components_dir / name / "manifest.json"
+        if name in seen or not manifest.exists():
+            continue
+        seen.add(name)
+        data = json.loads(manifest.read_text())
+        requirements.update(data.get("requirements", []))
+        todo += data.get("dependencies", []) + data.get("after_dependencies", [])
+        if follow_imports:
+            todo += _imported_components(components_dir, name)
+    return sorted(requirements)
+
+
 def base_component_requirements(components_dir: Path) -> list[str]:
     """Requirements of the components ``helpers/service.py`` imports eagerly.
 
@@ -127,19 +166,56 @@ def base_component_requirements(components_dir: Path) -> list[str]:
     if found is None:
         return []
     names = re.sub(r"#[^\n]*", "", found.group(1)).split(",")
-    todo = [name.strip() for name in names if name.strip()]
-    seen: set[str] = set()
-    requirements: set[str] = set()
-    while todo:
-        name = todo.pop()
-        manifest = components_dir / name / "manifest.json"
-        if name in seen or not manifest.exists():
-            continue
-        seen.add(name)
-        data = json.loads(manifest.read_text())
-        requirements.update(data.get("requirements", []))
-        todo += data.get("dependencies", []) + data.get("after_dependencies", [])
-    return sorted(requirements)
+    return _requirements_of(components_dir, [n.strip() for n in names if n.strip()])
+
+
+def onboarding_component_requirements(components_dir: Path) -> list[str]:
+    """Requirements of the integrations the core-config onboarding step sets up.
+
+    Finishing onboarding starts config flows for a few default integrations
+    (``google_translate``, ``met``, ...). Their flow imports a dependency (``tts``
+    -> ``mutagen``) before Home Assistant has installed its requirement, and the
+    step answers 500 on the older core of the core-update scenario. Installing the
+    requirements up front removes that race. Read from the installed version.
+    """
+    source = (components_dir / "onboarding" / "views.py").read_text()
+    found = re.search(r"onboard_integrations = \[(.*?)\]", source, re.S)
+    if found is None:
+        return []
+    names = re.findall(r'"([a-z0-9_]+)"', found.group(1))
+    return _requirements_of(components_dir, names, follow_imports=True)
+
+
+def pycares_constraint(aiodns_version: str | None) -> str | None:
+    """The ``pycares`` pin an old ``aiodns`` needs, or ``None``.
+
+    ``aiodns`` before 3.5 reads ``pycares.ares_query_a_result``, which ``pycares`` 5
+    dropped, and its requirement has no upper bound: a fresh venv of a 2025 core
+    gets the newest ``pycares`` and aiohttp fails to import.
+    """
+    if aiodns_version is None:
+        return None
+    parts = aiodns_version.split(".")
+    try:
+        old = (int(parts[0]), int(parts[1])) < (3, 5)
+    except (ValueError, IndexError):
+        return None
+    return "pycares<5" if old else None
+
+
+def pycares_pin(exe: Path) -> str | None:
+    """Ask the venv which ``aiodns`` it got and return the pin it needs."""
+    probe = subprocess.run(
+        [
+            str(exe),
+            "-c",
+            "import importlib.metadata as m; print(m.version('aiodns'))",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    version = probe.stdout.strip() if probe.returncode == 0 else None
+    return pycares_constraint(version)
 
 
 def ensure_venv(venv_dir: Path, python: str, ha_version: str) -> Path:
@@ -158,9 +234,18 @@ def ensure_venv(venv_dir: Path, python: str, ha_version: str) -> Path:
             capture_output=True,
             text=True,
         ).stdout.strip()
-        extra = base_component_requirements(Path(package).parent / "components")
+        components = Path(package).parent / "components"
+        extra = sorted(
+            {
+                *base_component_requirements(components),
+                *onboarding_component_requirements(components),
+            }
+        )
         if extra:
             subprocess.run([str(exe), "-m", "pip", "install", "-q", *extra], check=True)
+        pin = pycares_pin(exe)
+        if pin:
+            subprocess.run([str(exe), "-m", "pip", "install", "-q", pin], check=True)
         marker.write_text(ha_version)
     return exe
 
@@ -172,6 +257,12 @@ def wait_ready(base_url: str, proc: subprocess.Popen, deadline: float) -> None:
         try:
             token._request(base_url + "/api/onboarding")
             return
+        except urllib.error.HTTPError as err:
+            # Once every onboarding step is done (a restart of a used config dir)
+            # Home Assistant drops the onboarding views and answers 404: it is up.
+            if err.code < 500:
+                return
+            time.sleep(1)
         except OSError:
             time.sleep(1)
     raise TimeoutError("Home Assistant did not answer in time")

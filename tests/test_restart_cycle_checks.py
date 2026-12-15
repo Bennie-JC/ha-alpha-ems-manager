@@ -265,3 +265,51 @@ def test_post_restart_checks_record_the_six_names_and_collection_errors(
     assert by_name["log_clean"].ok and by_name["repairs_expected"].ok
     assert not by_name["flows_render"].ok  # the error is recorded, not skipped
     assert not by_name["entities_loaded"].ok and not by_name["plan_steering"].ok
+
+
+def test_dashboard_check_expects_what_the_seeded_options_create() -> None:
+    from scripts.restart_cycle import dashboard_check
+
+    off = dashboard_check.not_created("off")
+    on = dashboard_check.not_created("on_raised")
+    assert set(dashboard_check.RESERVE_KEYS) <= set(off)
+    assert not set(dashboard_check.RESERVE_KEYS) & set(on)
+    assert "ng_start_advice_time" in off
+    assert "ng_start_advice_time" in on
+
+
+def test_dashboard_check_skips_only_the_named_keys() -> None:
+    import importlib
+
+    from scripts.restart_cycle import dashboard_check
+    from scripts.restart_cycle.result import RestartResult
+
+    vde = importlib.import_module("scripts.verify_dashboard_entities")
+    keys, _ = vde.dashboard_entities(vde.build_profile(dashboard_check.SEED_PROFILE))
+    # No states at all: everything expected is missing, the skipped keys are not.
+    result = RestartResult("install", "2026.2.3", "1.0.0")
+    dashboard_check.check_dashboard(
+        result,
+        [],
+        profile=dashboard_check.SEED_PROFILE,
+        skip_keys=dashboard_check.not_created("off"),
+    )
+    detail = result.checks[-1].detail
+    expected = len(keys) - len(dashboard_check.not_created("off"))
+    assert f"missing={expected}" in str(detail)
+
+
+def test_only_the_beta63_upgrade_may_leave_the_fqp_notice_open():
+    """The notice comes from the 2.3 -> 2.4 migration: only that upgrade may have it."""
+    notice = "fqp_no_longer_needed"
+    for name in checks.EXPECTED_REPAIRS:
+        assert (notice in checks.OPTIONAL_REPAIRS.get(name, ())) is (
+            name == "upgrade-beta63"
+        ), name
+        assert notice not in checks.EXPECTED_REPAIRS[name], name
+    assert checks.check_repairs("upgrade-beta63", [_issue(notice)], seed.DOMAIN).ok
+    assert checks.check_repairs("upgrade-beta63", [], seed.DOMAIN).ok
+    assert not checks.check_repairs("upgrade-beta64", [_issue(notice)], seed.DOMAIN).ok
+    assert not checks.check_repairs("warm", [_issue(notice)], seed.DOMAIN).ok
+    other = _issue("something_else")
+    assert not checks.check_repairs("upgrade-beta63", [other], seed.DOMAIN).ok

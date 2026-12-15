@@ -69,8 +69,9 @@ ruff format --check .
 To run against a real Home Assistant, copy `custom_components/alpha_ems_manager/`
 into `config/custom_components/` and restart.
 
-Minimum supported Home Assistant is **2025.1.0**, driven by `entry.runtime_data`,
-generic `ConfigEntry` typing and coordinator `config_entry` support. Keep
+Minimum supported Home Assistant is **2025.6.0**, driven by `entry.runtime_data`,
+generic `ConfigEntry` typing, coordinator `config_entry` support and
+`supports_response` on `async_register_admin_service` (first in 2025.6.0). Keep
 `hacs.json`, the README and this file in agreement.
 
 ## Module map

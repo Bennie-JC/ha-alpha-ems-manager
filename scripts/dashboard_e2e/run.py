@@ -12,6 +12,7 @@ import contextlib
 import functools
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -142,6 +143,25 @@ def _check_text(scenario: str, states: list, language: str, text: str) -> list[s
     )
 
 
+def save_ha_logs(workdir: Path, artifacts: Path, scenario: str) -> None:
+    """Copy the HA log into the artifacts and print its last traceback; never raises."""
+    try:
+        artifacts.mkdir(parents=True, exist_ok=True)
+        for name in ("hass.out", "config/home-assistant.log"):
+            source = workdir / name
+            if source.is_file():
+                target = artifacts / f"{scenario}-{Path(name).name}"
+                shutil.copyfile(source, target)
+        log = workdir / "hass.out"
+        if log.is_file():
+            text = log.read_text(errors="replace")
+            at = text.rfind("Traceback (most recent call last)")
+            tail = text[at:] if at >= 0 else text[-2000:]
+            print(f"--- HA log tail ({scenario}) ---\n{tail[-4000:]}", file=sys.stderr)
+    except OSError as err:
+        print(f"could not save the HA log: {err}", file=sys.stderr)
+
+
 def run(args: argparse.Namespace) -> int:
     try:
         artifacts = browser.check_artifacts_dir(args.artifacts_dir, REPO_ROOT)
@@ -176,6 +196,7 @@ def run(args: argparse.Namespace) -> int:
                 check_text=functools.partial(_check_text, scenario, states),
             )  # fmt: skip
         except Exception as err:  # report, never hide
+            save_ha_logs(workdir, artifacts, scenario)
             print(
                 json.dumps(
                     {

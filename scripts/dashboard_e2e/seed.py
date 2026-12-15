@@ -11,7 +11,7 @@ import math
 import shutil
 import sys
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from scripts.dashboard_e2e import helper_surface  # noqa: E402
 from tests.fixtures import beta58_seed as fixture  # noqa: E402
 
 DOMAIN = "alpha_ems_manager"
@@ -43,13 +44,12 @@ CONFIRMED_TARIFF_OPTIONS = {
 SOURCE_ENTITY_IDS = tuple(row[0] for row in fixture.SOURCE_STATES)
 
 
-def _template_sensor(row: tuple) -> dict[str, Any]:
+def _source_row(row: tuple) -> dict[str, Any]:
     entity_id, state, unit, device_class, state_class = row
     return {
-        "name": entity_id.split(".", 1)[1].replace("_", " ").title(),
-        "unique_id": entity_id.split(".", 1)[1],
-        "state": str(state),
-        "unit_of_measurement": unit,
+        "entity_id": entity_id,
+        "state": state,
+        "unit": unit,
         "device_class": device_class,
         "state_class": state_class,
     }
@@ -60,7 +60,7 @@ def configuration_yaml(port: int) -> str:
 
     JSON is valid YAML, so the template block is dumped with ``json.dumps``.
     """
-    sensors = [_template_sensor(row) for row in fixture.SOURCE_STATES]
+    sources = [_source_row(row) for row in fixture.SOURCE_STATES]
     return (
         "homeassistant:\n"
         f"  time_zone: {fixture.SEED_TIMEZONE}\n"
@@ -72,7 +72,8 @@ def configuration_yaml(port: int) -> str:
         "  server_host: 127.0.0.1\n"
         "api:\nauth:\nonboarding:\nfrontend:\nlovelace:\nconfig:\nenergy:\nrecorder:\n"
         "websocket_api:\n"
-        f"template: {json.dumps([{'sensor': sensors}])}\n"
+        f"sensor: {json.dumps([{'platform': SIM_SOURCES_DOMAIN, 'sensors': sources}])}"
+        "\n" + helper_surface.yaml_blocks()
     )
 
 
@@ -109,6 +110,11 @@ SOLCAST_DOMAIN = "solcast_solar"
 #: option points at it until a scenario wires it in.
 SIM_INVERTER_STUB_SOURCE = Path(__file__).resolve().parent / "sim_inverter"
 SIM_INVERTER_DOMAIN = "sim_inverter"
+#: Constant source sensors that carry a valid state from the moment they are added.
+SIM_SOURCES_STUB_SOURCE = Path(__file__).resolve().parent / "sim_sources"
+SIM_SOURCES_DOMAIN = "sim_sources"
+#: Object id prefix of the seeded entry's entities (its name is "Test EMS").
+ENTITY_PREFIX = "test_ems_"
 #: Scenario in which control is active and the EMS writes to the simulated inverter.
 WRITE_SCENARIO = "charge_write"
 #: Environment markers of the test-only write-target seam
@@ -184,19 +190,30 @@ def market_quarters(day) -> list[datetime]:
     return [first + timedelta(minutes=15 * i) for i in range(count)]
 
 
+#: The hour of the price shape that "now" is mapped to: just after the midday
+#: dip, so now is the cheapest quarter ahead of an expensive peak and the LP
+#: charges at once, whatever the time of day.
+PRICE_SHAPE_HOUR_AT_NOW = 13.25
+
+
 def price_store_document(entry_id: str, now: datetime) -> dict[str, Any]:
     """The own price store with complete synthetic days for today and tomorrow.
 
     Built for the wall-clock ``now`` (the LP plans from the current quarter), in
-    the ``.storage`` format ``ems_price_store.PriceStore`` reads.
+    the ``.storage`` format ``ems_price_store.PriceStore`` reads. The price shape
+    is shifted so that ``now`` sits at ``PRICE_SHAPE_HOUR_AT_NOW``: the charge
+    write the harness asserts on must not depend on the hour the check runs.
     """
-    today = now.astimezone(MARKET_TZ).date()
+    local_now = now.astimezone(MARKET_TZ)
+    shift_h = PRICE_SHAPE_HOUR_AT_NOW - (local_now.hour + local_now.minute / 60)
+    today = local_now.date()
     days = {}
     for day in (today, today + timedelta(days=1)):
         prices = {}
         for start in market_quarters(day):
             local = start.astimezone(MARKET_TZ)
-            prices[start.isoformat()] = synthetic_price(local.hour + local.minute / 60)
+            hour = (local.hour + local.minute / 60 + shift_h) % 24
+            prices[start.isoformat()] = synthetic_price(hour)
         days[day.isoformat()] = {
             "source": PRICE_SOURCE,
             "fetched_at": now.astimezone(UTC).isoformat(),
@@ -260,7 +277,7 @@ def _scenario_options(scenario: str) -> dict[str, Any]:
         }
     if scenario == WRITE_SCENARIO:
         # Confirmed tariffs so the plan is real; execution is enabled here, in the
-        # simulated environment only. The control mode default stays shadow in the
+        # simulated environment only. The control mode default stays off in the
         # package: the harness selects ``active`` over the API (see ``drive``).
         return {
             **_scenario_options("confirmed"),
@@ -371,6 +388,42 @@ def copy_sim_inverter_stub(config_dir: Path) -> Path:
     )
 
 
+def copy_sim_sources_stub(config_dir: Path) -> Path:
+    """Copy the simulated source sensors next to the integration (test config only)."""
+    return _copy_tree(
+        SIM_SOURCES_STUB_SOURCE,
+        config_dir / "custom_components" / SIM_SOURCES_DOMAIN,
+    )
+
+
+def reanchor_learning(document: dict, today: date) -> dict:
+    """Move the planted learned days to the six days before ``today``.
+
+    The planted history is dated in the past; the load forecast only looks back
+    28 days, so a fixed date leaves it with no baseline once the clock moves on
+    and the EMS never plans. Only the keys move; the values stay as planted.
+    """
+    out = json.loads(json.dumps(document))
+    data = out["data"]
+    data["days"] = {
+        (today - timedelta(days=offset)).isoformat(): record
+        for offset, record in zip(range(1, 7), data["days"].values(), strict=False)
+    }
+    data["last_finalized"] = (
+        datetime(today.year, today.month, today.day, 21, 45, tzinfo=UTC)
+        - timedelta(days=1)
+    ).isoformat()
+    return out
+
+
+def _recent_plant_documents(entry_id: str) -> dict:
+    documents = fixture.plant_documents(entry_id)
+    key = f"{DOMAIN}.{entry_id}.learning"
+    today = datetime.now(MARKET_TZ).date()
+    documents[key] = reanchor_learning(documents[key], today)
+    return documents
+
+
 def seed_config_dir(
     config_dir: Path,
     port: int,
@@ -386,7 +439,7 @@ def seed_config_dir(
         "core.config_entries": config_entries_store(
             entry_id, frank_id, scenario, emergency_reserve
         ),
-        **fixture.plant_documents(entry_id),
+        **_recent_plant_documents(entry_id),
         f"{DOMAIN}.{entry_id}.prices": price_store_document(
             entry_id, datetime.now(UTC)
         ),
@@ -396,5 +449,6 @@ def seed_config_dir(
     copy_integration(config_dir)
     copy_solcast_stub(config_dir)
     copy_sim_inverter_stub(config_dir)
+    copy_sim_sources_stub(config_dir)
     (config_dir / "configuration.yaml").write_text(configuration_yaml(port))
     return entry_id

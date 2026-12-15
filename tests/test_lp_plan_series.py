@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from custom_components.alpha_ems_manager import sensor as sensor_module
+from custom_components.alpha_ems_manager.battery import BatteryReserve
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.ems_plan_view import (
     LP_SERIES_KEYS,
@@ -176,7 +177,6 @@ def _reserve_coord(reserve) -> MagicMock:
     )
     return coord
 
-
 @pytest.mark.parametrize(
     ("configured", "policy", "live", "write_floor", "source"),
     [
@@ -202,6 +202,35 @@ def test_reserve_pct_is_the_write_floor_of_the_plan(
     out = description().attributes_fn(coord)
     assert out["reserve_pct"] == write_floor
     assert out["reserve_pct"] not in (policy, live)
+    assert len(out["quarters"]) == 8
+
+
+@pytest.mark.parametrize(
+    ("configured", "effective", "discharge_floor", "source"),
+    [
+        (10.0, 10.0, None, "off"),
+        (10.0, 10.0, 30.0, "level"),
+        (10.0, 10.0, 24.0, "emergency"),
+        (10.0, 24.0, 30.0, "emergency"),
+    ],
+    ids=["reserve-off", "reserve-on-not-raised", "reserve-on-raised", "floor-apart"],
+)
+def test_reserve_pct_is_the_floor_the_lp_plans_against(
+    configured, effective, discharge_floor, source
+):
+    """With a real ``BatteryReserve``: the write floor, never the policy target."""
+    reserve = BatteryReserve(
+        configured_min_soc_percent=configured,
+        effective_min_soc_percent=effective,
+        source=source,
+        discharge_floor_percent=discharge_floor,
+    )
+    expected = configured if discharge_floor is None else discharge_floor
+    out = description().attributes_fn(_reserve_coord(reserve))
+    assert out["reserve_pct"] == expected
+    assert out["reserve_pct"] == reserve.write_floor_percent
+    if discharge_floor is not None and discharge_floor != effective:
+        assert out["reserve_pct"] != effective
     assert len(out["quarters"]) == 8
 
 
