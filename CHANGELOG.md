@@ -14,6 +14,7 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.66.1.md`](docs/ems-ng
 ### Fixed
 
 - Fix (#2113): the EMS's own floor hold no longer blocks the EMS's own LP runs (in-memory takeover); this is the ownership fix that beta.66 wrongly claimed (see the beta.66 note on #2069/#2087).
+- Fix (#2113): a planned start whose volatile cutoff is below the read-back inverter discharge cutoff is refused, also when the start replaces a floor hold; an unreadable inverter cutoff leaves the start as it was.
 - Fix (#2115): the inverter discharge cutoff is also read from the sensor variant, and the floor is never lowered below it.
 - Fix (#2114): the restored control mode is set before the first refresh.
 - Fix (#2116): a minimal floor hold record (held percent and write time) is persisted and restored after a restart when it is younger than the longest dead-man; ownership still requires the exact read-back match.

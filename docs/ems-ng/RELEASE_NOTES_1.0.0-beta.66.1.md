@@ -16,6 +16,7 @@ These lines are checked by the release workflow
 ## Highlights
 
 - The EMS's own floor hold no longer blocks its own LP runs (#2113).
+- A planned start whose cutoff is below the read-back inverter discharge cutoff is refused, also when it replaces a floor hold (#2113).
 - The inverter discharge cutoff is also read from the sensor variant, and the floor is never lowered below it (#2115).
 - The restored control mode is set before the first refresh (#2114).
 - A minimal floor hold record survives a restart (#2116).
