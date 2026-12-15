@@ -167,3 +167,43 @@ def test_series_quarters_are_utc_with_offset_for_a_local_anchor():
     pattern = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?\+00:00$")
     assert all(pattern.match(r["start"]) for r in rows)
     assert rows[0]["start"] == "2030-01-09T22:00:00+00:00"
+
+
+def _reserve_coord(reserve) -> MagicMock:
+    coord = fake_coordinator(make_view(8))
+    coord.battery_plan = SimpleNamespace(
+        state=SimpleNamespace(limits=_Limits()), reserve=reserve
+    )
+    return coord
+
+
+@pytest.mark.parametrize(
+    ("configured", "effective", "source"),
+    [(10.0, 10.0, "off"), (10.0, 10.0, "level"), (10.0, 24.0, "emergency")],
+    ids=["reserve-off", "reserve-on-not-raised", "reserve-on-raised"],
+)
+def test_reserve_pct_is_the_effective_floor_of_the_plan(configured, effective, source):
+    reserve = SimpleNamespace(
+        configured_min_soc_percent=configured,
+        effective_min_soc_percent=effective,
+        source=source,
+    )
+    out = description().attributes_fn(_reserve_coord(reserve))
+    assert out["reserve_pct"] == effective
+    assert (effective > configured) is (source == "emergency")
+    assert len(out["quarters"]) == 8
+
+
+def test_reserve_pct_is_none_without_plan_or_reserve():
+    coord = fake_coordinator(make_view(4))
+    coord.battery_plan = None
+    assert description().attributes_fn(coord)["reserve_pct"] is None
+    assert description().attributes_fn(_reserve_coord(None))["reserve_pct"] is None
+    assert attrs(make_view(4))["reserve_pct"] is None
+
+
+def test_plan_reserve_attr_matches_the_emitted_key():
+    from custom_components.alpha_ems_manager.dashboard import generator
+
+    assert generator.PLAN_RESERVE_ATTR == "reserve_pct"
+    assert generator.PLAN_RESERVE_ATTR in attrs(make_view(4))
