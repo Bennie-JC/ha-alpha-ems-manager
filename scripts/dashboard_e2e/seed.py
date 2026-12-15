@@ -184,19 +184,30 @@ def market_quarters(day) -> list[datetime]:
     return [first + timedelta(minutes=15 * i) for i in range(count)]
 
 
+#: The hour of the price shape that "now" is mapped to: just before the midday dip
+#: dip, so the LP always has cheap quarters ahead of an expensive peak and
+#: charges the battery in the first cycles, whatever the time of day.
+PRICE_SHAPE_HOUR_AT_NOW = 12.5
+
+
 def price_store_document(entry_id: str, now: datetime) -> dict[str, Any]:
     """The own price store with complete synthetic days for today and tomorrow.
 
     Built for the wall-clock ``now`` (the LP plans from the current quarter), in
-    the ``.storage`` format ``ems_price_store.PriceStore`` reads.
+    the ``.storage`` format ``ems_price_store.PriceStore`` reads. The price shape
+    is shifted so that ``now`` sits at ``PRICE_SHAPE_HOUR_AT_NOW``: the charge
+    write the harness asserts on must not depend on the hour the check runs.
     """
-    today = now.astimezone(MARKET_TZ).date()
+    local_now = now.astimezone(MARKET_TZ)
+    shift_h = PRICE_SHAPE_HOUR_AT_NOW - (local_now.hour + local_now.minute / 60)
+    today = local_now.date()
     days = {}
     for day in (today, today + timedelta(days=1)):
         prices = {}
         for start in market_quarters(day):
             local = start.astimezone(MARKET_TZ)
-            prices[start.isoformat()] = synthetic_price(local.hour + local.minute / 60)
+            hour = (local.hour + local.minute / 60 + shift_h) % 24
+            prices[start.isoformat()] = synthetic_price(hour)
         days[day.isoformat()] = {
             "source": PRICE_SOURCE,
             "fetched_at": now.astimezone(UTC).isoformat(),
