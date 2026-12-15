@@ -1901,3 +1901,101 @@ def test_own_mode_forgets_the_executed_step():
     selector, _ = _select(STEERING_EMS_LP, CHARGING, selector)
     selector.discard_plan()
     assert selector.executed_step_kw is None
+
+
+# --- reserve recovery during a cold-restart recovery (issue #2227) -----------
+
+_RECOVERY_STEPS = [_soc_step(0, 1.0), _soc_step(1, 1.4, 0.5)]
+
+
+def _cold_recovery(floor, soc, **kw):
+    selector = _armed(False)  # cold restart: no marker, ok streak 0
+    kw.setdefault("tariffs", CONFIRMED)
+    out = selector.select(
+        STEERING_EMS_LP,
+        _outcome(_RECOVERY_STEPS),
+        NOW,
+        reserve_floor_kwh=floor,
+        measured_soc_kwh=soc,
+        **kw,
+    )
+    return selector, out
+
+
+@pytest.mark.parametrize(
+    ("state", "floor", "starts"),
+    [("off", 0.0, False), ("on_not_raised", 2.0, True), ("on_raised", 4.0, True)],
+)
+def test_cold_start_below_the_reserve_charges_in_the_first_cycle(state, floor, starts):
+    selector, out = _cold_recovery(floor, 1.0)
+    assert selector.chain.ok_streak <= 1
+    assert selector.chosen == ems_runner.SOURCE_OWN
+    assert selector.reason == "lp_recovering"
+    if not starts:
+        assert out == () and selector.own_mode_active
+        assert selector.source == ems_runner.SOURCE_OWN
+        return
+    assert out and not selector.own_mode_active
+    assert selector.source == ems_runner.SOURCE_LP
+    assert {t["purchase_class"] for t in out} == {"reserve_recovery_buy"}
+    assert {t["plan_source"] for t in out} == {ems_runner.SOURCE_LP}
+    assert all(t["intent"] == "grid_charge" for t in out)
+
+
+def test_cold_start_at_or_above_the_floor_behaves_as_before():
+    for soc in (2.0, 3.0):
+        selector, out = _cold_recovery(2.0, soc)
+        assert out == () and selector.own_mode_active
+        assert selector.reason == "lp_recovering"
+
+
+def test_cold_start_recovery_charge_survives_unconfirmed_tariffs():
+    selector, out = _cold_recovery(2.0, 1.0, tariffs=UNCONFIRMED)
+    assert {t["purchase_class"] for t in out} == {"reserve_recovery_buy"}
+    assert selector.blocked_reason == "blocked_unconfirmed_tariffs"
+
+
+def test_cold_start_recovery_only_without_tariff_assessment():
+    _, out = _cold_recovery(2.0, 1.0, tariffs=None)
+    # no assessment counts as unconfirmed: only the classified recovery passes
+    assert {t["purchase_class"] for t in out} == {"reserve_recovery_buy"}
+
+
+def test_cold_start_recovery_charge_refused_on_stale_inputs():
+    stale = ems_runner.InputGuard(prices_updated_at=NOW - timedelta(days=30))
+    selector, out = _cold_recovery(2.0, 1.0, guard=stale)
+    assert out == () and selector.reason == "stale_prices"
+    assert selector.own_mode_active
+
+
+def test_cold_start_recovery_charge_refused_when_reserve_not_ready():
+    selector, out = _cold_recovery(2.0, 1.0, reserve_ready=False)
+    assert out == () and selector.own_mode_active
+    assert selector.reason == "lp_gate_pending"
+
+
+def test_cold_start_without_a_recovery_row_falls_back_to_own_mode():
+    selector = _armed(False)
+    out = selector.select(
+        STEERING_EMS_LP,
+        _outcome([_soc_step(0, 1.0), _soc_step(1, 1.0)]),
+        NOW,
+        reserve_floor_kwh=2.0,
+        measured_soc_kwh=1.0,
+        tariffs=CONFIRMED,
+    )
+    assert out == () and selector.own_mode_active
+    assert selector.source == ems_runner.SOURCE_OWN
+
+
+def test_lp_ok_streak_complete_is_unchanged_by_the_recovery_path():
+    selector = _armed(True)
+    out = selector.select(
+        STEERING_EMS_LP,
+        _outcome(_RECOVERY_STEPS),
+        NOW,
+        reserve_floor_kwh=2.0,
+        measured_soc_kwh=1.0,
+        tariffs=CONFIRMED,
+    )
+    assert selector.chosen == ems_runner.SOURCE_LP and out
