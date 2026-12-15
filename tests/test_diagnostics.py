@@ -992,6 +992,42 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert read["floor_source"] == "inverter_register"
     assert read["floor_confirmed"] is True
 
+    # Reserve ON, option 15, read-back cutoff 12 (synthetic): at least the
+    # option, never the fixed 4 and never below the cutoff.
+    from custom_components.alpha_ems_manager.const import (
+        CONF_EMERGENCY_RESERVE_ENABLED,
+    )
+
+    real_options = diagnostics_module.entry_options
+    monkeypatch.setattr(
+        diagnostics_module,
+        "entry_options",
+        lambda c: {**real_options(c), CONF_EMERGENCY_RESERVE_ENABLED: True},
+    )
+    import dataclasses
+
+    monkeypatch.setattr(
+        coordinator,
+        "config",
+        dataclasses.replace(coordinator.config, battery_min_soc_percent=15.0),
+    )
+    hass.states.async_set(
+        "number.alphaess_discharge_cutoff_soc", "12", {"unit_of_measurement": "%"}
+    )
+    on = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "emergency_reserve"
+    ]
+    assert on["protection_floor_percent"] == 15.0
+    assert on["floor_source"] == "inverter_register"
+    # A cutoff above the option wins over it.
+    hass.states.async_set(
+        "number.alphaess_discharge_cutoff_soc", "30", {"unit_of_measurement": "%"}
+    )
+    high = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "emergency_reserve"
+    ]
+    assert high["protection_floor_percent"] == 30.0
+
 
 async def test_the_control_block_reports_the_extended_dispatch_gate(
     hass: HomeAssistant, setup_integration: MockConfigEntry
