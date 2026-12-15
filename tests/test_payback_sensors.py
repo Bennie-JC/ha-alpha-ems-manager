@@ -158,8 +158,8 @@ def test_lp_payback_reports_no_finalised_days_with_learned_history(monkeypatch, 
     _with_learned_history(monkeypatch)
     coord = _coordinator([], config=BATTERY_CONFIG, first_day=True)
     coord.entry = SimpleNamespace(options={"steering": "ems_lp"})
-    assert payback_reading(coord, key, TODAY).reason == "no_finalised_days"
-    assert unavailable_reason(coord, key)["code"] == "no_finalised_days"
+    assert payback_reading(coord, key, TODAY).reason == "sealing_pending"
+    assert unavailable_reason(coord, key)["code"] == "sealing_pending"
 
 
 @pytest.mark.parametrize("key", ["payback_total", "payback_battery"])
@@ -174,15 +174,15 @@ def test_lp_payback_keeps_first_day_without_learned_history(monkeypatch, key):
 
 
 @pytest.mark.parametrize("steering", ["alphaess_own", "ems_lp"])
-def test_savings_and_net_return_report_no_finalised_days_with_learned_history(
+def test_savings_and_net_return_report_sealing_pending_with_learned_history(
     monkeypatch, steering
 ):
     _with_learned_history(monkeypatch)
     coord = _coordinator([], config=BATTERY_CONFIG, first_day=True)
     coord.entry = SimpleNamespace(options={"steering": steering})
-    assert net_return_after_wear_reading(coord).reason == "no_finalised_days"
+    assert net_return_after_wear_reading(coord).reason == "sealing_pending"
     for key in ("savings_versus_no_battery", "savings_versus_self_consumption"):
-        assert realised_savings(coord, key).reason == "no_finalised_days"
+        assert realised_savings(coord, key).reason == "sealing_pending"
 
 
 def test_savings_and_net_return_keep_first_day_without_learned_history(monkeypatch):
@@ -303,6 +303,7 @@ def test_reasons_come_from_the_catalogue_and_have_en_and_nl_texts():
         REASON_FIRST_DAY_IN_PROGRESS,
         REASON_NO_DAY_DATA,
         "no_finalised_days",
+        "sealing_pending",
     ):
         assert code in REASON_CODES
         for language in ("en", "nl"):
@@ -346,3 +347,21 @@ async def test_per_device_sensors_are_created_only_for_configured_amounts(
     assert f"{entry_id}_payback_boiler" in ids
     assert f"{entry_id}_payback_pv" not in ids
     assert f"{entry_id}_payback_heat_pump" not in ids
+
+
+@pytest.mark.parametrize("steering", ["alphaess_own", "ems_lp"])
+def test_payback_and_net_return_sensors_share_the_sealing_pending_reason(
+    monkeypatch, steering
+):
+    _with_learned_history(monkeypatch)
+    coord = _coordinator([], config=BATTERY_CONFIG, first_day=True)
+    coord.entry = SimpleNamespace(options={"steering": steering})
+    coord.insight = SimpleNamespace(net_today=None)
+    reasons = {
+        payback_reading(coord, "payback_battery", TODAY).reason,
+        net_return_after_wear_reading(coord).reason,
+        unavailable_reason(coord, "payback_total")["code"],
+        unavailable_reason(coord, "ng_net_return_today")["code"],
+        unavailable_reason(coord, "ng_net_return_month")["code"],
+    }
+    assert reasons == {"sealing_pending"}

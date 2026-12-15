@@ -262,18 +262,30 @@ async def async_sync_dashboard(
 
 
 def profile_from_config(
-    config: Any, devices: tuple[DeviceView, ...] = ()
+    config: Any,
+    devices: tuple[DeviceView, ...] = (),
+    ev_planning: bool = True,
 ) -> InstallationProfile:
     """The equipment the dashboard shows, from the effective source config."""
     return InstallationProfile(
         has_pv=bool(config.has_pv),
         has_battery=bool(config.battery_soc_entity),
         has_ev=bool(config.ev_power_entity),
+        ev_planning=ev_planning,
         has_heating_cooling=bool(config.has_heating_cooling),
         has_boiler=bool(config.has_boiler),
         has_outage_management=bool(config.has_outage_management),
         devices=tuple(devices),
     )
+
+
+def _ev_planning_enabled(entry: Any) -> bool:
+    """True when EV planning is on in the entry's data and options (#2125)."""
+    merged = {
+        **(getattr(entry, "data", None) or {}),
+        **(getattr(entry, "options", None) or {}),
+    }
+    return merged.get("ev_planning_enabled", False) is True
 
 
 def _is_live(hass: Any, entity_id: str) -> bool:
@@ -323,7 +335,9 @@ async def async_run_dashboard_sync(hass: Any, entry: Any) -> None:
             entry.entry_id,
             enabled=bool(config.auto_dashboard),
             profile=profile_from_config(
-                config, _device_views(entry.runtime_data, hass)
+                config,
+                _device_views(entry.runtime_data, hass),
+                ev_planning=_ev_planning_enabled(entry),
             ),
             version=str(integration.version),
             resolve=resolver,

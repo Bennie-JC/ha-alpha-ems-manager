@@ -3003,6 +3003,9 @@ class ShadowRunner:
             "reserve_source": self._emergency.reserve_source,
             "restart_gate": self._restart_gate_block(),
             "net_return_restore": getattr(self.net_return, "restore_info", None),
+            "net_return_last_seal": self.net_return.last_seal()
+            if hasattr(self.net_return, "last_seal")
+            else None,
         }
 
     def _restart_gate_block(self) -> dict[str, Any] | None:

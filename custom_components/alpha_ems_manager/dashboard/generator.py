@@ -526,12 +526,14 @@ def build_dashboard(
 
     # Expectations today and tomorrow.
     # Per day: house (without EV), EV (only with an EV) and the total.
+    # The EV day sensors exist only with EV planning (#2125).
+    ev_expected = profile.has_ev and profile.ev_planning
     expected = [const.SENSOR_EXPECTED_BASE_TODAY]
-    if profile.has_ev:
+    if ev_expected:
         expected.append(const.SENSOR_EXPECTED_EV_TODAY)
     expected.append(const.SENSOR_EXPECTED_LOAD_TODAY)
     expected.append(const.SENSOR_EXPECTED_BASE_TOMORROW)
-    if profile.has_ev:
+    if ev_expected:
         expected.append(const.SENSOR_EXPECTED_EV_TOMORROW)
     expected += [
         const.SENSOR_EXPECTED_LOAD_TOMORROW,

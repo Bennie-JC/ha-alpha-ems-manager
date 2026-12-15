@@ -2,7 +2,7 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **54 sensors, one binary sensor, one select and one switch** — 57 in total, plus up to three optional expectation sensors, the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors and the expected EV need sensor, only with EV planning).
+**In one sentence:** Alpha EMS creates **54 sensors, one binary sensor, one select and one switch** — 57 in total, plus up to three optional expectation sensors, the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning).
 
 <!-- entity-count: 57 -->
 
@@ -367,7 +367,7 @@ The PV energy the plan expects to use.
 `sensor.alpha_ems_expected_heating_cooling`, `sensor.alpha_ems_expected_boiler` and
 `sensor.alpha_ems_expected_ev_need` — kWh
 
-Only created when airco/heat pump planning or boiler planning is set up. The EV need sensor needs an EV charger and EV planning (it is not created while EV planning is off).
+Only created when airco/heat pump planning or boiler planning is set up. The EV need sensor needs an EV charger and EV planning (it is not created while EV planning is off). The same holds for `sensor.alpha_ems_expected_ev_charging_today` and `sensor.alpha_ems_expected_ev_charging_tomorrow`: they are not created while EV planning is off, and the generated dashboard then shows no EV expectation cards.
 
 `sensor.alpha_ems_measured_load_so_far` — kWh
 

@@ -71,13 +71,40 @@ def test_fresh_install_still_reports_first_day_everywhere():
 def test_learned_history_replaces_first_day_on_the_lp_path():
     coord = _fake([_with_final()])
     assert sensor_provider.learned_history_exists(coord)
+    assert _lp_reason(coord) == "sealing_pending"
+    assert AlphaEmsCoordinator._lp_empty_reason(coord, True) == (
+        "no_finalised_days_in_accounting_period"
+    )
+
+
+def test_lp_reason_keeps_no_history_when_a_day_is_already_sealed():
+    coord = _fake([_with_final()])
+    coord.ems_shadow.net_return._sealed_days = [object()]
+    assert _lp_reason(coord) == NO_HISTORY
+
+
+def test_no_learned_history_and_no_started_day_keeps_no_history_on_lp_path():
+    coord = _fake([_record(date(2030, 1, 9))], started=False)
     assert _lp_reason(coord) == NO_HISTORY
 
 
 def test_learned_history_replaces_first_day_on_the_measured_path():
     coord = _fake([_with_final()])
     coord.ems_shadow.net_return.snapshot_fields = lambda: {"net_today": object()}
-    assert sensor_provider._no_sealed_day_reason(coord) == NO_HISTORY
+    assert sensor_provider._no_sealed_day_reason(coord) == "sealing_pending"
+    for key in sensor_provider.NET_RETURN_KEYS:
+        assert sensor_provider._ledger_reason(coord, key) == "sealing_pending"
+
+
+def test_without_history_the_net_return_keys_keep_no_day_data():
+    coord = _fake([_record(date(2030, 1, 9))], started=False)
+    for key in sensor_provider.NET_RETURN_KEYS:
+        assert sensor_provider._ledger_reason(coord, key) == REASON_NO_DAY_DATA
+
+
+def test_a_sealed_day_removes_sealing_pending_on_the_measured_path():
+    coord = _fake([_with_final()])
+    coord.ems_shadow.net_return._sealed_days = [object()]
     for key in sensor_provider.NET_RETURN_KEYS:
         assert sensor_provider._ledger_reason(coord, key) == REASON_NO_DAY_DATA
 
@@ -221,3 +248,117 @@ def test_diagnostics_key_is_none_without_an_accumulator():
     runner = ems_runner.ShadowRunner()
     runner.net_return = SimpleNamespace()
     assert _diag(runner)["net_return_restore"] is None
+
+
+# --- a skipped day is retried; the last attempt is exposed -------------------
+
+
+def _seal(acc, now):
+    acc._seal_finished_days(now, TZ, 0.0, (0.3, 0.1))
+
+
+def _acc_with_a_finished_day():
+    acc = NetReturnAccumulator()
+    start = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
+    for i in range(8):
+        acc.add(start + timedelta(minutes=15 * i), _flows(), 5.0, (0.3, 0.1), TZ, 0.0)
+    return acc
+
+
+def test_skipped_day_is_retried_and_sealed_once_the_soc_start_exists():
+    acc = _acc_with_a_finished_day()
+    soc = acc._soc_start
+    acc._soc_start = None
+    tomorrow = datetime(2027, 1, 6, 0, 5, tzinfo=TZ)
+    _seal(acc, tomorrow)
+    assert acc._day != "2027-01-06" and acc.sealed_days() == ()
+    assert acc.last_seal() == {
+        "date": "2027-01-06",
+        "outcome": "skipped",
+        "reason": "soc_start_missing",
+        "sealed_count": 0,
+    }
+    assert acc.first_day_in_progress is True
+    acc._soc_start = soc
+    _seal(acc, tomorrow + timedelta(minutes=15))
+    assert [d.date for d in acc.sealed_days()] == ["2027-01-05"]
+    assert acc.last_seal()["outcome"] == "sealed"
+    assert acc.last_seal()["sealed_count"] == 1
+
+
+def test_skipped_day_without_flows_reports_no_flows():
+    acc = NetReturnAccumulator()
+    acc._soc_start = 2.0
+    _seal(acc, datetime(2027, 1, 6, 0, 5, tzinfo=TZ))
+    assert acc.last_seal()["reason"] == "no_flows"
+    assert acc._day is None
+
+
+def test_handled_day_is_not_processed_again_in_the_same_local_day():
+    acc = _acc_with_a_finished_day()
+    tomorrow = datetime(2027, 1, 6, 0, 5, tzinfo=TZ)
+    _seal(acc, tomorrow)
+    assert acc.last_seal()["outcome"] == "sealed"
+    acc._last_seal = None
+    acc._soc_start = None  # would be a skip if the day were processed again
+    _seal(acc, tomorrow + timedelta(hours=3))
+    assert acc.last_seal() is None
+    # the next local day with nothing new to seal records that outcome
+    acc._soc_start = 2.0
+    _seal(acc, datetime(2027, 1, 7, 0, 5, tzinfo=TZ))
+    assert acc.last_seal()["outcome"] == "nothing_to_seal"
+    assert acc._day == "2027-01-07"
+
+
+def test_diagnostics_publish_the_last_seal_attempt():
+    runner = ems_runner.ShadowRunner()
+    assert _diag(runner)["net_return_last_seal"] is None
+    runner.net_return._soc_start = 2.0
+    _seal(runner.net_return, datetime(2027, 1, 6, 0, 5, tzinfo=TZ))
+    assert _diag(runner)["net_return_last_seal"] == {
+        "date": "2027-01-06",
+        "outcome": "skipped",
+        "reason": "no_flows",
+        "sealed_count": 0,
+    }
+    runner.net_return = SimpleNamespace()
+    assert _diag(runner)["net_return_last_seal"] is None
+
+
+def test_sealed_days_survive_a_save_and_reload():
+    acc = _acc_with_a_finished_day()
+    _seal(acc, datetime(2027, 1, 6, 0, 5, tzinfo=TZ))
+    assert acc.sealed_days()
+    now = datetime(2027, 1, 6, 9, 0, tzinfo=TZ)
+    fresh = NetReturnAccumulator()
+    assert fresh.restore(acc.to_dict(now, TZ), now, TZ)
+    assert fresh.sealed_days() == acc.sealed_days()
+    assert fresh._day == acc._day == "2027-01-06"
+    _seal(fresh, now)  # the restored day counts as handled
+    assert fresh.last_seal() is None
+
+
+def test_runtime_store_diagnostics_report_loaded_and_trend_samples():
+    from custom_components.alpha_ems_manager import diagnostics
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        ErrorTrend,
+    )
+    from custom_components.alpha_ems_manager.ems.forecast.score import (
+        ForecastScore,
+    )
+
+    trend = ErrorTrend()
+    trend.record(
+        "load", "champ", date(2027, 1, 5), ForecastScore(0.2, 5.0, 0, 0, 0, 1.0, 7)
+    )
+    coord = SimpleNamespace(
+        runtime_store=SimpleNamespace(loaded=True, read_only=False),
+        forecast_error_trend=trend,
+    )
+    assert diagnostics.runtime_store_diagnostics(coord) == {
+        "loaded": True,
+        "read_only": False,
+        "load_error_trend_samples": 7,
+    }
+    empty = diagnostics.runtime_store_diagnostics(SimpleNamespace())
+    assert empty["loaded"] is None and empty["load_error_trend_samples"] == 0
