@@ -295,3 +295,44 @@ def test_case4_energy_tax_is_the_dated_value_never_zero():
     )
     assert tax_at(table, date(2026, 12, 31)) == 0.11
     assert tax_at(table, date(2027, 1, 1)) == 0.12
+
+
+@pytest.mark.parametrize(
+    ("headroom", "expected_netted"),
+    [(10.0, 10), (100.0, 24), (0.0, 0)],
+)
+def test_lp_year_change_values_each_quarter_under_its_own_regime(
+    headroom, expected_netted
+):
+    """48 quarters, midnight after 24: 2026 headroom is not carried into 2027."""
+    from custom_components.alpha_ems_manager.ems.tariffs.marginal_export import (
+        marginal_export_prices,
+    )
+    from tests.ems.lp_scenario_helpers import battery, make_problem, no_battery
+
+    n, midnight = 48, 24
+    imp, feed = 0.30, 0.05
+    prices = marginal_export_prices(
+        [imp] * n,
+        [feed] * n,
+        [i < midnight for i in range(n)],
+        [1.0] * n,
+        headroom,
+        0.0,
+    ).prices
+    assert prices == pytest.approx(
+        (imp,) * expected_netted + (feed,) * (n - expected_netted)
+    )
+
+    # 1 kWh PV per quarter and no load: all of it is exported, battery off.
+    sol = no_battery(
+        make_problem(
+            [imp] * n, list(prices), [0.0] * n, [1.0] * n, battery(), soc0_kwh=4.0
+        )
+    )
+    assert sol.status == "Optimal"
+    assert list(sol.export_kwh) == pytest.approx([1.0] * n)
+    values = [float(e) * p for e, p in zip(sol.export_kwh, prices, strict=True)]
+    assert values == pytest.approx(list(prices))
+    assert sum(values[midnight:]) == pytest.approx(feed * (n - midnight))
+    assert -sol.objective == pytest.approx(sum(prices))
