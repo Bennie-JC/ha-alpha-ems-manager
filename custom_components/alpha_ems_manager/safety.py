@@ -63,7 +63,7 @@ the write path, where it would be a threshold on the wrong measurement.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from .alphaess_device import DISPATCH_ENABLE
@@ -81,6 +81,7 @@ from .const import (
     CONTROL_MODE_ACTIVE,
     EMERGENCY_STOP_MAX_ATTEMPTS,
     EXECUTION_INTENT_NET_EXPORT,
+    EXECUTION_STOP_WINDOW_ENDED,
     EXPORT_REFUSE_ABOVE_DEVICE_MAXIMUM,
     EXPORT_REFUSE_BELOW_DEVICE_MINIMUM,
     EXPORT_REFUSE_CONFLICTING_FEATURE,
@@ -130,6 +131,7 @@ from .const import (
     MAX_CONTROL_HORIZON_MINUTES,
     MIN_CONTROL_HORIZON_MINUTES,
     OWNERSHIP_OWNED,
+    QUARTER_MINUTES,
     REFUSE_COOLDOWN,
     REFUSE_EMERGENCY_ATTEMPTS_SPENT,
     REFUSE_EMERGENCY_NOT_AUTHORIZED,
@@ -1007,6 +1009,60 @@ def authorize_marker_release(
     if steps_planned <= 0:
         return ExecutionDecision(False, REFUSE_NO_COMMANDS)
     return ExecutionDecision(True, None)
+
+
+def quarter_window(moment: datetime) -> tuple[datetime, datetime]:
+    """Return the quarter window ``[start, end)`` that contains ``moment``.
+
+    Every UTC offset in use is a whole number of quarters, so the local and the
+    UTC quarter boundaries are the same instants.
+    """
+    start = moment - timedelta(
+        minutes=moment.minute % QUARTER_MINUTES,
+        seconds=moment.second,
+        microseconds=moment.microsecond,
+    )
+    return start, start + timedelta(minutes=QUARTER_MINUTES)
+
+
+def start_continues_previous_window(
+    *,
+    action: str | None,
+    now: datetime,
+    last_start_action: str | None,
+    last_start_at: datetime | None,
+    last_start_window_end: datetime | None,
+    last_stop_reason: str | None,
+    last_stop_at: datetime | None,
+) -> bool:
+    """Return whether a start continues the previous own run into the next window.
+
+    The start cooldown exists against flapping: a run started, stopped and
+    started again. A planned run that ran to the end of its window
+    (``window_ended``) and is followed by the same direction in the very next
+    window is not that; refusing it loses up to most of that window (#2113).
+
+    True only when all of these hold:
+
+    * the start moves the battery in the same direction as the last own start
+      (charge after charge, discharge after discharge);
+    * the last own stop came after that start and its reason is
+      ``window_ended``;
+    * the window of this start begins exactly where the window of the last
+      start ended, so it is a different window and the immediately following
+      one.
+
+    Two starts in one window, a reversal of direction, a start after a stop for
+    any other reason and a power increase in the same window stay under the
+    cooldown.
+    """
+    if action is None or action != last_start_action:
+        return False
+    if last_start_at is None or last_stop_at is None or last_start_window_end is None:
+        return False
+    if last_stop_reason != EXECUTION_STOP_WINDOW_ENDED or last_stop_at < last_start_at:
+        return False
+    return quarter_window(now)[0] == last_start_window_end
 
 
 def authorize_start(

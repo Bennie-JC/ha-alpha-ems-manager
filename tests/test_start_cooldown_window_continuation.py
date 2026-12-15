@@ -1,0 +1,374 @@
+"""A run carried into the next window is not refused by the start cooldown (#2113).
+
+Synthetic values only. The start cooldown refuses a start or a power increase
+within a quarter of the previous own start. A planned run that starts late in its
+quarter window, runs to the window end (``window_ended``) and is followed by the
+same direction in the next window starts again within that quarter, so the next
+window lost up to most of its time to a ``cooldown`` refusal.
+
+A start in the immediately following window, in the same direction, after the
+previous own run stopped with ``window_ended``, is a continuation and is exempt.
+Two starts in one window, a direction reversal and a start after any other stop
+stay under the cooldown, and the continuation itself re-arms the cooldown.
+
+Driven end to end: the real coordinator, the real authorisation and the real
+staged send, against a control surface that answers what is written to it.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from homeassistant.core import HomeAssistant
+
+from custom_components.alpha_ems_manager.const import (
+    ACTION_CHARGE,
+    ACTION_DISCHARGE,
+    CONTROL_COOLDOWN_SECONDS,
+    EXECUTION_STOP_QUARTER_EXPIRED,
+    EXECUTION_STOP_SAFETY,
+    EXECUTION_STOP_WINDOW_ENDED,
+    REFUSE_COOLDOWN,
+    STOP_SCOPE_CAMPAIGN,
+    STOP_SCOPE_ROW,
+)
+from custom_components.alpha_ems_manager.safety import (
+    quarter_window,
+    start_continues_previous_window,
+)
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
+
+from .forecast_helpers import NORMAL, local
+from .test_beta24_live_charge import LiveSurface
+from .test_floor_hold_start_cooldown import (
+    _admitted,
+    _assert_started,
+    _charge_writes,
+    _coordinator,
+    _refresh,
+    _snapshot,
+)
+
+pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+
+
+@pytest.fixture
+def live_surface(hass: HomeAssistant, control_surface: None) -> LiveSurface:
+    """Return a control surface that responds to writes."""
+    return LiveSurface(hass)
+
+
+#: A start late in the 10:30 window, as the live run that started at minute 11.
+LATE_START = local(NORMAL, 10, 41)
+#: The first refresh of the next window, one minute in.
+NEXT_START = local(NORMAL, 10, 46)
+
+
+def _refusal(report: dict) -> str | None:
+    return (report.get("authorization") or {}).get("refusal")
+
+
+async def _started(hass, coordinator, surface: LiveSurface, moment) -> None:
+    report = await _refresh(hass, coordinator, surface, moment)
+    assert (report.get("authorization") or {}).get("authorized") is True, report
+    assert coordinator._last_start_write == moment
+    assert coordinator._last_start_action == ACTION_CHARGE
+
+
+async def _stop(hass, coordinator, surface: LiveSurface, moment, reason, scope):
+    """Stop the own run at ``moment`` the way the tick does at a row end."""
+    surface.at(moment)
+    assert await coordinator._async_stop_dispatch(
+        moment, _snapshot(hass, coordinator), reason, scope=scope
+    )
+    assert coordinator._last_own_stop == (reason, moment)
+    # The next charge is a start rather than a continuation of a known power: the
+    # refresh reset that files ``window_ended`` writes no power, and after a
+    # restart the previous power is unknown (it is kept in memory only).
+    coordinator._last_control_power_kw = None
+
+
+async def test_a_run_ended_by_its_window_continues_into_the_next_window(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """The live shape: the refresh resets the run at its window end, then restarts.
+
+    The carried run's window is narrowed to the one quarter it started in, as a
+    reserve-recovery run is planned per quarter. The refresh after the window end
+    resets it with ``window_ended`` (and leaves no power behind), and the next
+    refresh admits the next window's run and must start it. Red on main:
+    ``cooldown`` until 900 s after the late start.
+    """
+    coordinator = await _coordinator(hass, config_data, frank, monkeypatch)
+    await _admitted(hass, coordinator, live_surface)
+    await _started(hass, coordinator, live_surface, LATE_START)
+    carried = coordinator._carried
+    assert carried is not None
+    window_end = local(NORMAL, 10, 45)
+    coordinator._carried = dataclasses.replace(
+        carried, target=dataclasses.replace(carried.target, window_end=window_end)
+    )
+    ended = local(NORMAL, 10, 45, 5)
+    await _refresh(hass, coordinator, live_surface, ended)
+    assert coordinator._last_own_stop == (EXECUTION_STOP_WINDOW_ENDED, ended)
+    assert coordinator._last_control_power_kw is None
+    assert (NEXT_START - LATE_START).total_seconds() < CONTROL_COOLDOWN_SECONDS
+    since = len(live_surface.calls)
+    report = await _refresh(hass, coordinator, live_surface, NEXT_START)
+    _assert_started(hass, report, live_surface, since)
+    # The continuation re-arms the cooldown from its own start.
+    assert coordinator._last_start_write == NEXT_START
+
+
+@pytest.mark.parametrize("scope", [STOP_SCOPE_ROW, STOP_SCOPE_CAMPAIGN])
+async def test_a_row_end_window_ended_stop_continues_into_the_next_window(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+    scope: str,
+) -> None:
+    """The tick stops the run at its row end with ``window_ended``; next window starts.
+
+    Then the continuation is itself the anchor: a second start inside the new
+    window is refused again.
+    """
+    coordinator = await _coordinator(hass, config_data, frank, monkeypatch)
+    await _admitted(hass, coordinator, live_surface)
+    await _started(hass, coordinator, live_surface, LATE_START)
+    await _stop(
+        hass,
+        coordinator,
+        live_surface,
+        local(NORMAL, 10, 45, 5),
+        EXECUTION_STOP_WINDOW_ENDED,
+        scope,
+    )
+    since = len(live_surface.calls)
+    report = await _refresh(hass, coordinator, live_surface, NEXT_START)
+    _assert_started(hass, report, live_surface, since)
+    assert coordinator._last_start_write == NEXT_START
+
+    # Counter-proof inside the new window: stop again and start again.
+    await _stop(
+        hass,
+        coordinator,
+        live_surface,
+        local(NORMAL, 10, 50),
+        EXECUTION_STOP_WINDOW_ENDED,
+        STOP_SCOPE_ROW,
+    )
+    since = len(live_surface.calls)
+    report = await _refresh(hass, coordinator, live_surface, local(NORMAL, 10, 55))
+    assert _refusal(report) == REFUSE_COOLDOWN
+    assert not _charge_writes(live_surface, since)
+
+
+@pytest.mark.parametrize("jitter_seconds", [1, 3])
+async def test_on_time_starts_a_quarter_apart_with_jitter_are_not_refused(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+    jitter_seconds: int,
+) -> None:
+    """On-time starts sit 900 s apart; a few seconds earlier is still a new window."""
+    coordinator = await _coordinator(hass, config_data, frank, monkeypatch)
+    await _admitted(hass, coordinator, live_surface)
+    first = local(NORMAL, 10, 30, 5)
+    await _started(hass, coordinator, live_surface, first)
+    await _stop(
+        hass,
+        coordinator,
+        live_surface,
+        local(NORMAL, 10, 45, 0),
+        EXECUTION_STOP_WINDOW_ENDED,
+        STOP_SCOPE_ROW,
+    )
+    nxt = first + timedelta(seconds=CONTROL_COOLDOWN_SECONDS - jitter_seconds)
+    assert nxt >= local(NORMAL, 10, 45, 0)
+    since = len(live_surface.calls)
+    report = await _refresh(hass, coordinator, live_surface, nxt)
+    _assert_started(hass, report, live_surface, since)
+
+
+async def test_two_starts_in_one_window_are_still_refused(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """Counter-proof: a ``window_ended`` stop does not exempt a start in its window."""
+    coordinator = await _coordinator(hass, config_data, frank, monkeypatch)
+    await _admitted(hass, coordinator, live_surface)
+    first = local(NORMAL, 10, 30, 5)
+    await _started(hass, coordinator, live_surface, first)
+    await _stop(
+        hass,
+        coordinator,
+        live_surface,
+        local(NORMAL, 10, 35),
+        EXECUTION_STOP_WINDOW_ENDED,
+        STOP_SCOPE_ROW,
+    )
+    since = len(live_surface.calls)
+    report = await _refresh(hass, coordinator, live_surface, local(NORMAL, 10, 40))
+    assert _refusal(report) == REFUSE_COOLDOWN
+    assert not _charge_writes(live_surface, since)
+    assert coordinator._last_start_write == first
+
+
+async def test_a_direction_reversal_in_the_next_window_is_still_refused(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """Counter-proof: a charge after a discharge window is a reversal, not a carry."""
+    coordinator = await _coordinator(hass, config_data, frank, monkeypatch)
+    await _admitted(hass, coordinator, live_surface)
+    await _started(hass, coordinator, live_surface, LATE_START)
+    # The previous own start moved the battery the other way.
+    coordinator._last_start_action = ACTION_DISCHARGE
+    await _stop(
+        hass,
+        coordinator,
+        live_surface,
+        local(NORMAL, 10, 45, 5),
+        EXECUTION_STOP_WINDOW_ENDED,
+        STOP_SCOPE_ROW,
+    )
+    since = len(live_surface.calls)
+    report = await _refresh(hass, coordinator, live_surface, NEXT_START)
+    assert _refusal(report) == REFUSE_COOLDOWN
+    assert not _charge_writes(live_surface, since)
+
+
+@pytest.mark.parametrize(
+    "reason", [EXECUTION_STOP_QUARTER_EXPIRED, EXECUTION_STOP_SAFETY]
+)
+async def test_a_start_after_any_other_stop_is_still_refused(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+    reason: str,
+) -> None:
+    """Counter-proof: only ``window_ended`` marks a run that ran to its window end."""
+    coordinator = await _coordinator(hass, config_data, frank, monkeypatch)
+    await _admitted(hass, coordinator, live_surface)
+    await _started(hass, coordinator, live_surface, LATE_START)
+    await _stop(
+        hass,
+        coordinator,
+        live_surface,
+        local(NORMAL, 10, 45, 5),
+        reason,
+        STOP_SCOPE_ROW,
+    )
+    since = len(live_surface.calls)
+    report = await _refresh(hass, coordinator, live_surface, NEXT_START)
+    assert _refusal(report) == REFUSE_COOLDOWN
+    assert not _charge_writes(live_surface, since)
+
+
+# -- the predicate on its own ------------------------------------------------
+
+_T0 = datetime(2026, 1, 5, 9, 41, tzinfo=UTC)
+_WINDOW_END = datetime(2026, 1, 5, 9, 45, tzinfo=UTC)
+
+
+def _continues(**overrides) -> bool:
+    arguments = {
+        "action": ACTION_CHARGE,
+        "now": datetime(2026, 1, 5, 9, 46, tzinfo=UTC),
+        "last_start_action": ACTION_CHARGE,
+        "last_start_at": _T0,
+        "last_start_window_end": _WINDOW_END,
+        "last_stop_reason": EXECUTION_STOP_WINDOW_ENDED,
+        "last_stop_at": datetime(2026, 1, 5, 9, 45, 5, tzinfo=UTC),
+    }
+    arguments.update(overrides)
+    return start_continues_previous_window(**arguments)
+
+
+def test_the_predicate_accepts_a_same_direction_start_in_the_next_window() -> None:
+    assert _continues()
+    assert _continues(action=ACTION_DISCHARGE, last_start_action=ACTION_DISCHARGE)
+    # The first and the last second of the next window.
+    assert _continues(now=_WINDOW_END)
+    assert _continues(now=_WINDOW_END + timedelta(minutes=14, seconds=59))
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        # Same window: a second start or an increase inside the window.
+        {"now": datetime(2026, 1, 5, 9, 44, tzinfo=UTC)},
+        # Not the immediately following window.
+        {"now": _WINDOW_END + timedelta(minutes=15)},
+        # Direction reversal, either way, and an unnamed direction.
+        {"action": ACTION_DISCHARGE},
+        {"last_start_action": ACTION_DISCHARGE},
+        {"action": None, "last_start_action": None},
+        # Any other stop reason, or no stop at all.
+        {"last_stop_reason": EXECUTION_STOP_QUARTER_EXPIRED},
+        {"last_stop_reason": EXECUTION_STOP_SAFETY},
+        {"last_stop_reason": None},
+        {"last_stop_reason": None, "last_stop_at": None},
+        # A stop older than the last start belongs to an earlier run.
+        {"last_stop_at": _T0 - timedelta(seconds=1)},
+        # Nothing recorded about the last start.
+        {"last_start_at": None},
+        {"last_start_window_end": None},
+    ],
+    ids=[
+        "same-window",
+        "window-after-next",
+        "charge-after-discharge",
+        "discharge-after-charge",
+        "no-direction",
+        "quarter-expired",
+        "safety",
+        "no-reason",
+        "no-stop",
+        "stop-before-start",
+        "no-start",
+        "no-window",
+    ],
+)
+def test_the_predicate_keeps_every_other_start_under_the_cooldown(
+    overrides: dict,
+) -> None:
+    assert not _continues(**overrides)
+
+
+def test_quarter_window_contains_the_moment() -> None:
+    moment = datetime(2026, 1, 5, 9, 44, 59, 999_999, tzinfo=UTC)
+    assert quarter_window(moment) == (
+        datetime(2026, 1, 5, 9, 30, tzinfo=UTC),
+        datetime(2026, 1, 5, 9, 45, tzinfo=UTC),
+    )
+    boundary = datetime(2026, 1, 5, 9, 45, tzinfo=UTC)
+    assert quarter_window(boundary)[0] == boundary
+    # A local time with a whole-hour offset has the same quarter instants.
+    local_moment = local(NORMAL, 10, 41)
+    start, end = quarter_window(local_moment)
+    assert (start, end) == (local(NORMAL, 10, 30), local(NORMAL, 10, 45))

@@ -740,7 +740,9 @@ from .safety import (
     authorize_start,
     emergency_self_stop_authorized,
     evaluate,
+    quarter_window,
     safe_discharge_power_kw,
+    start_continues_previous_window,
 )
 from .sensor_provider import (
     REASON_FIRST_DAY_IN_PROGRESS,
@@ -2342,6 +2344,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: the own floor hold, its renewal, a stop or a cleanup, so a hold kept
         #: below the reserve cannot keep the next start refused (#2113).
         self._last_start_write: datetime | None = None
+        #: The direction of that start and the end of the quarter window it was
+        #: written in, and the reason and time of the last own stop: together
+        #: they recognise a run continuing into the next window (#2113).
+        self._last_start_action: str | None = None
+        self._last_start_window_end: datetime | None = None
+        self._last_own_stop: tuple[str | None, datetime] | None = None
         self._pending_starts_or_increases = False
         #: Commands the send site would have written while dry run is on.
         self._dry_run_commands = 0
@@ -8143,6 +8151,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     if owner_state == BATTERY_OWNER_MANUAL
                     else EXECUTION_STOP_EXTERNAL_WRITER
                 )
+        # Every refresh reset, emergency stop and abort-scope stop ends here, so
+        # this is where their reason reaches the start cooldown (#2113).
+        self._last_own_stop = (reason, now)
         plan = self._plan
         carried = self._carried
         # **A campaign Stage A is still publishing is not over. beta.36.**
@@ -8898,6 +8909,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # No receipt when nothing was stopped: it would excuse the
                 # still-running dispatch as the tail of a release that never was.
                 self._note_release_receipt(snapshot, now)
+            # The abort scope records its stop in ``_abandon_execution``.
+            self._last_own_stop = (reason, now)
             self._clear_execution_record()
             self._sustained_deadline = None
             self._sustained_run_id = None
@@ -16164,6 +16177,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # Only an authorised start or increase arms the start cooldown;
                 # a stop, a cleanup or a re-arm of a running run does not.
                 self._last_start_write = now
+                self._last_start_action = (
+                    None
+                    if self._pending_command is None
+                    else self._pending_command.action
+                )
+                self._last_start_window_end = quarter_window(now)[1]
             # **"Started" means a write carrying an activation succeeded**, and this
             # is the only place that can know it. Deriving it from the controller
             # state would say "started" for an *armed* decision -- computed, sent
@@ -17360,12 +17379,34 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # From the last start or increase, not the last write of any kind:
             # the own floor hold, its renewal and a row-end stop or cleanup must
             # not keep a planned start refused (#2113).
-            seconds_since_last_write=(
-                None
-                if getattr(self, "_last_start_write", None) is None
-                else (now - self._last_start_write).total_seconds()
-            ),
+            seconds_since_last_write=self._start_cooldown_seconds(now, command),
         )
+
+    def _start_cooldown_seconds(self, now: datetime, command: Any) -> float | None:
+        """Return the seconds the start cooldown counts from, or ``None``.
+
+        Counted from the last own start or increase. ``None`` when there was none,
+        and when this start continues the previous own run into the immediately
+        following window in the same direction after that run stopped with
+        ``window_ended`` (#2113): a planned run carried over a window boundary is
+        not flapping, and refusing it loses up to most of the new window. The
+        start still re-arms the cooldown once it lands.
+        """
+        last_start = getattr(self, "_last_start_write", None)
+        if last_start is None:
+            return None
+        last_stop = getattr(self, "_last_own_stop", None)
+        if start_continues_previous_window(
+            action=None if command is None else command.action,
+            now=now,
+            last_start_action=getattr(self, "_last_start_action", None),
+            last_start_at=last_start,
+            last_start_window_end=getattr(self, "_last_start_window_end", None),
+            last_stop_reason=None if last_stop is None else last_stop[0],
+            last_stop_at=None if last_stop is None else last_stop[1],
+        ):
+            return None
+        return (now - last_start).total_seconds()
 
     @callback
     def _record_control_event(
