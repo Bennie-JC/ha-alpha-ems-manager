@@ -108,6 +108,7 @@ def run_rounds(
     release: str = "1.0.0",
     start: datetime = NOW,
     mutate=None,
+    soc_kwh: float = 9.0,
 ) -> Run:
     """One start of the integration: a new coordinator over the (kept) store.
 
@@ -116,8 +117,9 @@ def run_rounds(
     """
     coord = _gate_coord()
     coord._restart_armed = False
-    # Below the floor, so the first charge is a reserve recovery (never blocked).
-    coord.ems_shadow.measured_soc_kwh = 1.0
+    # Above every floor by default: a SoC below the floor starts a reserve
+    # recovery in own mode at once (#2252) and that steers before the streak.
+    coord.ems_shadow.measured_soc_kwh = soc_kwh
     floors = {"off": 20.0, "on_not_raised": 20.0, "on_raised": 40.0}
     coord.data = {
         "battery_plan": SimpleNamespace(

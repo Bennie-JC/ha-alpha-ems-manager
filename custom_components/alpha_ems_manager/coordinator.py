@@ -4352,7 +4352,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._restored_campaign_starts if self._restored_starts_day == today else 0
         )
         previous: dict[str, Any] | None = None
-        for row in self._completed_quarters:
+        for row in getattr(self, "_completed_quarters", ()):
             charging = row.get("intent") == EXECUTION_INTENT_GRID_CHARGE
             if charging:
                 continues = (
@@ -4410,12 +4410,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @callback
     def _schedule_counters_save(self) -> None:
         """Queue one debounced save, only when the block changed since the last."""
-        block = self._diagnostics_counters_block()
-        if block == self._last_saved_counters:
-            return
-        self._last_saved_counters = block
-        self.store.diagnostics_counters = block
-        self.store.schedule_save()
+        # Diagnostics storage must never break the physical tick or a setup.
+        try:
+            block = self._diagnostics_counters_block()
+            if block == getattr(self, "_last_saved_counters", None):
+                return
+            self._last_saved_counters = block
+            self.store.diagnostics_counters = block
+            self.store.schedule_save()
+        except Exception:
+            _LOGGER.debug("Diagnostics counters were not saved", exc_info=True)
 
     @callback
     def _battery_delivered_since(self, moment: datetime) -> float:

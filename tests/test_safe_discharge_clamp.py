@@ -1195,6 +1195,10 @@ def test_the_service_caller_set_did_not_grow() -> None:
                 isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Attribute)
                 and node.func.attr in ("async_call", "call")
+                and not (
+                    isinstance(node.func.value, ast.Attribute)
+                    and node.func.value.attr.endswith("_debouncer")
+                )
             ):
                 callers.add(path.stem)
 

@@ -191,6 +191,19 @@ OPTIONAL_REPAIRS: dict[str, frozenset[str]] = {
     "upgrade-beta63": frozenset({"fqp_no_longer_needed"}),
 }
 
+#: Issue id prefixes an upgrade scenario may leave open but need not. A dashboard
+#: written by an older release can differ from the record it stored (or the record
+#: may not have been flushed before that release stopped), so the new code sees an
+#: owner-modified dashboard (``ems_runtime/dashboard_sync.py``:
+#: ``decide_dashboard_action`` line 221, ``_raise_modified_issue`` line 258). It
+#: never overwrites it and only informs the user (non-fixable warning), so it is
+#: harmless. Install, core-update and warm boots write their own dashboard and
+#: must not raise it.
+OPTIONAL_REPAIR_PREFIXES: dict[str, tuple[str, ...]] = {
+    "upgrade-beta63": ("dashboard_modified_",),
+    "upgrade-beta64": ("dashboard_modified_",),
+}
+
 
 def check_repairs(scenario: str, issues: Iterable[Mapping], domain: str) -> Check:
     """Open repair issues of the integration equal the scenario's expectation."""
@@ -201,7 +214,13 @@ def check_repairs(scenario: str, issues: Iterable[Mapping], domain: str) -> Chec
     }
     expected = set(EXPECTED_REPAIRS[scenario])
     allowed = expected | set(OPTIONAL_REPAIRS.get(scenario, ()))
-    missing, extra = sorted(expected - found), sorted(found - allowed)
+    prefixes = OPTIONAL_REPAIR_PREFIXES.get(scenario, ())
+    missing = sorted(expected - found)
+    extra = sorted(
+        issue
+        for issue in found - allowed
+        if not any(issue.startswith(prefix) for prefix in prefixes)
+    )
     problems = []
     if missing:
         problems.append(f"missing: {', '.join(missing)}")
