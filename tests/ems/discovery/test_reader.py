@@ -374,3 +374,39 @@ async def test_real_registry_read_logs_no_config_entries_warning(hass, caplog):
         snap = await async_read_snapshot(hass)
     assert snap.devices[0].config_entry_ids == (entry.entry_id,)
     assert not [r for r in caplog.records if "config_entries" in r.getMessage()]
+
+
+class _IterOnlyDevices:
+    """New-HA ``devices`` view: iterating yields entries, mapping use is deprecated."""
+
+    def __init__(self, *entries):
+        self._entries = entries
+
+    def __iter__(self):
+        return iter(self._entries)
+
+    def values(self):
+        raise AssertionError("deprecated devices.values() was called")
+
+    def __getitem__(self, key):
+        raise AssertionError("deprecated devices[...] was used")
+
+    def get(self, key, default=None):
+        raise AssertionError("deprecated devices.get() was called")
+
+
+async def test_iterable_devices_view_is_read_without_mapping_access(hass):
+    snap = await _read_with_devices(hass, _IterOnlyDevices(_FakeDevice()))
+    assert [d.device_id for d in snap.devices] == ["dev1"]
+    assert snap.devices[0].config_entry_ids == ("entry-a",)
+
+
+async def test_dict_devices_and_iterable_view_give_the_same_snapshot(hass):
+    old = await _read_with_devices(hass, {"dev1": _FakeDevice()})
+    new = await _read_with_devices(hass, _IterOnlyDevices(_FakeDevice()))
+    assert old.devices == new.devices
+
+
+async def test_empty_iterable_devices_view(hass):
+    snap = await _read_with_devices(hass, _IterOnlyDevices())
+    assert snap.devices == ()

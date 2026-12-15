@@ -95,10 +95,24 @@ def _device_config_entry_ids(dev: Any) -> tuple[str, ...]:
     return tuple(sorted(getattr(dev, "config_entries", ())))
 
 
+def _registry_devices(registry: Any) -> list[Any]:
+    """Device entries without the deprecated mapping access.
+
+    Newer HA makes ``devices`` a compatibility view whose iteration yields
+    entries and whose ``.values()`` logs a deprecation warning. HA 2025.1.0
+    has a plain dict, whose iteration yields ids.
+    """
+    devices = registry.devices
+    entries = list(devices)
+    if entries and isinstance(entries[0], str):
+        return list(devices.values())
+    return entries
+
+
 def _devices(hass: HomeAssistant) -> tuple[DeviceSnap, ...]:
     registry = dr.async_get(hass)
     out = []
-    for dev in registry.devices.values():
+    for dev in _registry_devices(registry):
         name = getattr(dev, "name_by_user", None) or getattr(dev, "name", None)
         out.append(
             DeviceSnap(
