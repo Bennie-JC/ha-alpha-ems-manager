@@ -1559,8 +1559,8 @@ async def test_diagnostics_price_block_carries_the_strategy_season(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
-    # No plan has run in this fixture, so the documented pre-run value shows.
-    assert payload["price"]["strategy_season"] is None
+    # The fixture already ran a plan, so a resolved season shows (date-dependent).
+    assert payload["price"]["strategy_season"] in ("winter", "summer")
 
 
 def test_fresh_shadow_runner_has_no_strategy_season() -> None:
