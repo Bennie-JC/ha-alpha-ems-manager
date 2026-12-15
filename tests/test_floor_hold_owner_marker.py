@@ -341,7 +341,7 @@ async def test_the_hold_is_written_again_after_an_expiry_or_a_reset(
 
 
 async def test_a_running_run_record_still_blocks_the_hold(
-    hass: HomeAssistant, monkeypatch
+    hass: HomeAssistant,
 ) -> None:
     fake = _fake(hass)
     coord = _coord(hass)
