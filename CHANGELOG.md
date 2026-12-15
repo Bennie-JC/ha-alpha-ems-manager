@@ -7,7 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.69]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.69.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.69.md).
+
+1.0.0-beta.68 was never published, so this release also carries everything listed under 1.0.0-beta.68 below. The minimum Home Assistant version is 2025.6.0.
+
+### Fixed
+
+- Fix (PR #2260): discharge and export rows, not only charge rows, are blocked in forecast-priced quarters.
+- Fix (PR #2252): in own mode the reserve recovery charge starts when SoC is below the reserve floor, without waiting for the LP recovery streak.
+- Fix (PR #2250): an options-update reload of the config entry counts as a warm restart, so the LP steers again within two plan cycles.
+- Fix (PR #2251): the minimum-SoC forecast sensor uses the real reserve floor, not the hard minimum.
+- Fix (PR #2246): orphaned expected-boiler and expected-heating/cooling sensor registrations are cleaned silently when their option is off.
+- Fix (PR #2263): the legacy informational battery plan no longer contradicts the real quarter decision in diagnostics and attributes.
+- Fix: `reserve_pct` on `lp_plan_series` shows the write floor, consistently with the sensor helper `_plan_reserve_pct`.
+
+### Safety
+
+- Safety (PR #2244): no write path sends a dispatch cutoff below the known inverter cutoff. The inverter's own cutoff is only read, never written or lowered.
+- Safety (PR #2247): the own floor hold is re-asserted right after load, so the hold gap during an HA restart no longer depends on the first physical tick.
+
+### Features
+
+- Feature (PR #2259): the own price source is polled every 15 minutes after 15:00 until tomorrow is complete.
+- Feature (PR #2261): one debounced plan refresh is requested when the own price source stores a new price day.
+- Feature (PR #2245): the generated 'Upcoming actions' card shows the expected SoC and the reserve level.
+
+### Diagnostics
+
+- Diagnostics (PR #2262): reserve-shortfall diagnostics compare SoC with the current step floor and the level target.
+- Diagnostics (PR #2253): a stopped or replaced campaign records why its dispatch keeps running, and why booking skips energy.
+- Diagnostics (PR #2248): every silent fall-through in the start branch has an explicit refusal reason.
+- Diagnostics (PR #2264): the diagnostics counters that must survive an HA restart are persisted.
+
+### Tests and CI
+
+- Test (PR #2258): regression test that a thin-spread night charge is admitted with default options and blocked with margin 0.05.
+- Harness (carried from the beta.68 branch): the e2e harness follows the trial control mode, onboarding requirements, a pycares pin below 5, the dashboard check against the seeded profile, and an optional FQP repair notice in the restart-cycle checks.
+
 ## [1.0.0-beta.68]
+
+Never published; included in 1.0.0-beta.69.
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.68.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.68.md).
 
