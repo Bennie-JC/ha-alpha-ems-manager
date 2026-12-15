@@ -67,4 +67,9 @@ def test_diagnostics_only_device_has_no_card():
     assert df.card_entity_ids(ents, "other") == ()
     result = df.DeviceFunction("d", None, "other", "base", None, ("sensor.d_wifi",))
     coord = SimpleNamespace(device_functions={"x": result})
-    assert _device_views(coord)[0].entity_ids == ()
+    assert (
+        _device_views(
+            coord, SimpleNamespace(states=SimpleNamespace(get=lambda e: None))
+        )[0].entity_ids
+        == ()
+    )
