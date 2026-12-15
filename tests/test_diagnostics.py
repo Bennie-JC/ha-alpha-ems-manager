@@ -928,6 +928,9 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert section["next_change_horizon_end"] == (now + timedelta(hours=24)).isoformat()
     assert section["sources"][0]["source"] == "calendar"
     assert section["sources"][0]["status"] == "ok"
+    assert section["percent_basis"] is None  # decision built without the field
+    assert section["reason_kind"] == "risk"
+    assert section["unavailable_sources"] == []
     from custom_components.alpha_ems_manager.ems.emergency_reserve.enforcement_status import (  # noqa: E501
         ReserveEnforcementStatus,
     )
@@ -946,6 +949,41 @@ async def test_emergency_reserve_section_reports_the_live_decision(
         "block_reason": "readback_mismatch",
         "attempts": 3,
     }
+    # A source-health reason code is a label: kind and unavailable names only.
+    health = replace(
+        setup_integration.runtime_data.emergency_reserve,
+        risk=RiskAssessment(
+            level=RiskLevel.NORMAL,
+            reason_code="source_unavailable:weather_warnings",
+            reason="weather_warnings unavailable",
+            window_start=None,
+            window_end=None,
+            expected_duration=None,
+            since=now,
+        ),
+        percent_basis="load",
+        sources=(
+            SourceReport(
+                source_id="weather_warnings",
+                status=SourceStatus.ERROR,
+                fetched_at=None,
+                max_age=timedelta(hours=1),
+                detail="secret detail",
+            ),
+            SourceReport(
+                source_id="calendar",
+                status=SourceStatus.OK,
+                fetched_at=now,
+                max_age=timedelta(hours=6),
+            ),
+        ),
+    )
+    setup_integration.runtime_data.emergency_reserve = health
+    unhealthy = await async_get_config_entry_diagnostics(hass, setup_integration)
+    section = unhealthy["emergency_reserve"]
+    assert section["reason_kind"] == "source_status"
+    assert section["percent_basis"] == "load"
+    assert section["unavailable_sources"] == ["weather_warnings"]
     from types import SimpleNamespace
 
     from custom_components.alpha_ems_manager import diagnostics as diagnostics_module

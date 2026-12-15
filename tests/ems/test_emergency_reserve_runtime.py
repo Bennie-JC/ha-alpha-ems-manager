@@ -323,7 +323,7 @@ async def test_a_sizing_error_is_contained(monkeypatch):
     def boom(*a, **k):
         raise ValueError("bad")
 
-    monkeypatch.setattr(rt, "size_reserve", boom)
+    monkeypatch.setattr(rt, "size_reserve_with_basis", boom)
     inputs = _inputs()
     options = {**ON, **STALE}
     out = await rt.EmergencyReserveRuntime().async_prepare(
@@ -541,6 +541,9 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
         "next_change_status_reason",
         "next_change_horizon_end",
         "percent",
+        "percent_basis",
+        "reason_kind",
+        "unavailable_sources",
         "kwh",
         "backup_hours",
         "cost_eur",
@@ -634,13 +637,13 @@ def test_a_non_monotonic_result_keeps_the_configured_targets():
 
 def _capture_targets(monkeypatch):
     seen = []
-    real = rt.size_reserve
+    real = rt.size_reserve_with_basis
 
     def spy(assessment, targets, **kwargs):
         seen.append(targets)
         return real(assessment, targets, **kwargs)
 
-    monkeypatch.setattr(rt, "size_reserve", spy)
+    monkeypatch.setattr(rt, "size_reserve_with_basis", spy)
     return seen
 
 
@@ -709,7 +712,7 @@ def _break_sizing(monkeypatch):
     def boom(*a, **k):
         raise ValueError("bad")
 
-    monkeypatch.setattr(rt, "size_reserve", boom)
+    monkeypatch.setattr(rt, "size_reserve_with_basis", boom)
 
 
 async def _good_then_failure(monkeypatch, options=ON, later=timedelta(minutes=15)):
@@ -1016,3 +1019,64 @@ async def test_a_source_hanging_forever_is_ended_by_its_outer_cap():
     refresher = rt.SourceRefresher([_Forever(delay=3600.0)], timeout_s=5.0)
     report = await asyncio.wait_for(refresher.async_refresh(NOW), timeout=2.0)
     assert report[0].status is SourceStatus.ERROR and report[0].detail == "timeout"
+
+
+class _Failing(_Source):
+    source_id = "weather_warnings"
+
+
+@pytest.mark.parametrize("state", ["off", "on_not_raised", "on_raised"])
+async def test_a_failing_source_never_raises_the_floors(monkeypatch, state):
+    """A source outage is a health label: floors equal those of a healthy run.
+
+    The reason codes themselves are pinned in test_emergency_reserve_risk.py
+    (test_never_fetched_source_is_unavailable_not_stale).
+    """
+    options = {
+        "off": {},
+        "on_not_raised": {**ON, CONF_EMERGENCY_TARGET_NORMAL: 0.0},
+        "on_raised": ON,
+    }[state]
+    healthy = [] if state != "on_raised" else [_Source(_planned())]
+    runs = []
+    for sources in (healthy, [*healthy, _Failing(exc=RuntimeError("boom"))]):
+        _use(monkeypatch, *sources)
+        coord = _coord(options)
+        out = await rt.EmergencyReserveRuntime().async_prepare(
+            coord, options, NOW, _inputs()
+        )
+        runs.append((coord.emergency_reserve, out))
+    (base, base_out), (failed, failed_out) = runs
+    if state == "off":
+        assert base is None and failed is None
+        assert base_out.problem.emergency_floor_frac is None
+        assert failed_out.problem.emergency_floor_frac is None
+        return
+    assert failed.floor_frac_per_step == base.floor_frac_per_step
+    section = rt.emergency_reserve_diagnostics(failed, NOW)
+    assert section["unavailable_sources"] == ["weather_warnings"]
+    if state == "on_not_raised":
+        assert failed.risk.level is RiskLevel.NORMAL
+        assert failed.risk.reason_code == "source_unavailable:weather_warnings"
+        assert section["reason_kind"] == "source_status"
+        assert set(failed.floor_frac_per_step) == {0.0}
+        assert section["percent_basis"] == base.percent_basis
+    else:
+        # The healthy planned interruption drives the reason; the failing
+        # source only shows up in unavailable_sources.
+        assert section["reason_kind"] == "risk"
+        assert failed.risk.level is RiskLevel.ANNOUNCED
+        assert max(failed.floor_frac_per_step) > 0.0
+        assert section["percent_basis"] == base.percent_basis
+        assert section["percent_basis"] in {"target", "load", "floor", "cap"}
+
+
+async def test_failing_source_does_not_lift_the_normal_floors(monkeypatch):
+    healthy = []
+    peaks = []
+    for sources in (healthy, [_Failing(exc=RuntimeError("boom"))]):
+        _use(monkeypatch, *sources)
+        coord = _coord(ON)
+        await rt.EmergencyReserveRuntime().async_prepare(coord, ON, NOW, _inputs())
+        peaks.append(max(coord.emergency_reserve.floor_frac_per_step))
+    assert peaks[1] <= peaks[0]

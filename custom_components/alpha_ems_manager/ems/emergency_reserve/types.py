@@ -143,3 +143,6 @@ class ReserveDecision:
     outage_hours: float | None = None
     #: End of the horizon the floors were computed over (``None`` when unknown).
     horizon_end: datetime | None = None
+    #: Why ``current_reserve_frac`` has its value: ``target``, ``load``,
+    #: ``floor`` or ``cap`` (``None`` for a decision that predates the field).
+    percent_basis: str | None = None

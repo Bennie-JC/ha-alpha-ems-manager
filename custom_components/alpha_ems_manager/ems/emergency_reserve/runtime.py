@@ -47,7 +47,7 @@ from ..reserve_model import EmergencyState, build_reserve_snapshot
 from .cost import reserve_cost
 from .duration import backup_hours, expected_backup_load_kw
 from .risk import assess_risk
-from .sizing import size_reserve
+from .sizing import size_reserve_with_basis
 from .sources.calendar import CalendarSource
 from .sources.outages import GridOutageSource
 from .sources.weather_warnings import WeatherWarningsSource
@@ -67,6 +67,11 @@ SOURCE_TIMEOUT_S = 10.0
 _STEP_MIN = 15
 #: Solve budget the cost's second solve is measured against (as the loop's).
 _SOLVE_BUDGET_S = 10.0
+#: Reason-code prefixes that label source health, not the cause of the percentage.
+_SOURCE_STATUS_REASON_PREFIXES = ("source_unavailable:", "stale_source:")
+_UNHEALTHY_STATUSES = frozenset(
+    {SourceStatus.STALE, SourceStatus.UNAVAILABLE, SourceStatus.ERROR}
+)
 _EPOCH_ORIGIN = datetime(1970, 1, 1)
 
 
@@ -642,7 +647,7 @@ class EmergencyReserveRuntime:
             physical_floor_frac=battery.min_soc_frac,
             user_cap_frac=battery.max_soc_frac,
         )
-        floors = size_reserve(
+        floors, percent_basis = size_reserve_with_basis(
             assessment,
             targets_with_normal(configured, normal),
             step_starts=starts,
@@ -708,6 +713,7 @@ class EmergencyReserveRuntime:
             outage_available_kwh=snapshot.outage.available_kwh,
             outage_hours=snapshot.outage.hours,
             horizon_end=(starts[-1] + timedelta(minutes=_STEP_MIN) if starts else None),
+            percent_basis=percent_basis,
         )
         if not raised:
             return self._with_min_soc_recovery(inputs)
@@ -790,6 +796,19 @@ def emergency_reserve_diagnostics(
         "level": risk.level.name.lower(),
         "reason": risk.reason_code,
         "percent": round(decision.current_reserve_frac * 100.0, 1),
+        # Why ``percent`` has its value; the reason code below can be a
+        # source-health label, which never raises the level or the percentage.
+        "percent_basis": decision.percent_basis,
+        "reason_kind": (
+            "source_status"
+            if risk.reason_code.startswith(_SOURCE_STATUS_REASON_PREFIXES)
+            else "risk"
+        ),
+        "unavailable_sources": sorted(
+            report.source_id
+            for report in decision.sources
+            if report.status in _UNHEALTHY_STATUSES
+        ),
         "kwh": decision.current_reserve_kwh,
         "backup_hours": decision.backup_hours,
         "cost_eur": decision.cost_eur,

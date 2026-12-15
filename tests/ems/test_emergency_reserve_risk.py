@@ -230,3 +230,34 @@ def test_missing_forecast_stays_normal_with_a_visible_reason():
         assert result.level is RiskLevel.NORMAL
         assert result.reason_code == "no_temperature_forecast"
         assert "forecast" in result.reason
+
+
+def _held_storm():
+    held = report(
+        source_id="a", warnings=[warn(WarningLevel.RED)], age=timedelta(minutes=5)
+    )
+    prev = assess_risk(NOW, [held], MILD, None)
+    assert prev.level is RiskLevel.STORM
+    return held, prev
+
+
+def test_unrelated_expired_source_leaves_a_held_level_untouched():
+    # Complements test_expired_source_releases_its_level_at_once: there the
+    # expired source is the cause; here another source expires.
+    held, prev = _held_storm()
+    other = report(source_id="b", status=SourceStatus.STALE, age=3 * H)
+    with_other = assess_risk(NOW, [held, other], MILD, prev)
+    assert with_other.level is RiskLevel.STORM
+    assert with_other.level == assess_risk(NOW, [held], MILD, prev).level
+
+
+def test_error_status_on_a_held_level_never_raises_it():
+    _, prev = _held_storm()
+    failing = report(
+        source_id="a",
+        status=SourceStatus.ERROR,
+        age=timedelta(minutes=30),
+        warnings=[warn(WarningLevel.RED)],
+    )
+    out = assess_risk(NOW, [failing], MILD, prev)
+    assert out.level <= prev.level
