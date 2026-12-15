@@ -8456,6 +8456,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return None if value is None else math.ceil(value)
 
     @callback
+    def _start_cutoff_below_inverter(self, command: Any) -> bool:
+        """Return whether a start would write a cutoff below the inverter's own.
+
+        The volatile dispatch cutoff is never allowed under the read-back inverter
+        discharge cutoff, also when a start replaces a floor hold. An unreadable
+        inverter cutoff leaves the start as it was.
+        """
+        readback = self._discharge_cutoff_readback()
+        return readback is not None and command.cutoff_soc_percent < readback
+
+    @callback
     def _floor_hold_percent(self) -> int | None:
         """Return the rounded floor a stop must hold, or ``None``.
 
@@ -16407,6 +16418,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             setpoint is not None
             and setpoint.applied_kw != 0.0
             and sign_matches_intent(live_intent, setpoint.applied_kw)
+            and not self._start_cutoff_below_inverter(command)
         ):
             # **The sign is checked against the intent**, not asserted to be
             # negative. Two directions are executable in beta.27 and a hardcoded

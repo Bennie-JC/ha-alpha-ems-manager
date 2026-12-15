@@ -54,6 +54,7 @@ from custom_components.alpha_ems_manager.execution import (
     measure_progress,
     ownership_of,
 )
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 NOW = datetime(2027, 1, 12, 10, 0, tzinfo=UTC)
 
@@ -254,3 +255,72 @@ def test_own_hold_is_identical_across_emergency_reserve_states(reserve_state) ->
     evidence = _hold_evidence(coordinator, dispatch_cutoff_percent=float(floor))
     assert ownership_of(evidence) == OWNERSHIP_OWN_HOLD
     assert _decide(evidence).inhibit_reason != "foreign_dispatch"
+
+
+# ---------------------------------------------------------------------------
+# AC-6: the start that takes over from a hold never writes a cutoff below the
+# read-back inverter cutoff (synthetic values), and own_hold is not "owned" for
+# the safety and sensor consumers.
+# ---------------------------------------------------------------------------
+
+
+def test_safety_and_sensor_consumers_do_not_treat_own_hold_as_owned() -> None:
+    from custom_components.alpha_ems_manager import safety, sensor
+
+    decision = safety.authorize_reset(
+        ownership=OWNERSHIP_OWN_HOLD,
+        stopping_action="charge",
+        stop_reason="user_switched_off",
+        steps_planned=1,
+        intent=EXECUTION_INTENT_GRID_CHARGE,
+    )
+    assert decision.authorized is False
+    assert sensor.OWNERSHIP_OWNED != OWNERSHIP_OWN_HOLD
+
+
+def _cutoff_steps(commands) -> list[float]:
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        DISPATCH_CUTOFF_SOC,
+    )
+
+    return [c.value for c in commands if c.entity_id == DISPATCH_CUTOFF_SOC]
+
+
+@pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+@pytest.mark.parametrize("readback", ["4", "20", "35"])
+async def test_the_takeover_start_cutoff_is_not_below_the_inverter_readback(
+    hass, setup_integration, frank, readback
+) -> None:
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        NUMBER_DISCHARGE_CUTOFF_SOC,
+    )
+    from custom_components.alpha_ems_manager.const import CONTROL_MODE_ACTIVE
+
+    from .test_stage_b_command_path import CAMPAIGN, sweep
+    from .test_stage_b_runtime import prepared
+
+    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_ACTIVE)
+    hass.states.async_set(
+        NUMBER_DISCHARGE_CUTOFF_SOC, readback, {"unit_of_measurement": "%"}
+    )
+    # The EMS's own hold is in memory while the start is decided.
+    coordinator._floor_hold = (int(readback), NOW)
+    await sweep(coordinator, CAMPAIGN[:2])
+    for value in _cutoff_steps(coordinator._pending_commands):
+        assert value >= float(readback)
+
+
+@pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+async def test_a_start_whose_cutoff_would_undercut_the_inverter_is_not_armed(
+    hass, setup_integration, frank
+) -> None:
+    from custom_components.alpha_ems_manager.const import CONTROL_MODE_ACTIVE
+
+    from .test_stage_b_command_path import CAMPAIGN, sweep
+    from .test_stage_b_runtime import prepared
+
+    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_ACTIVE)
+    # A read-back above the highest cutoff a start can compute (synthetic).
+    coordinator._discharge_cutoff_readback = lambda: 101
+    await sweep(coordinator, CAMPAIGN[:2])
+    assert _cutoff_steps(coordinator._pending_commands) == []
