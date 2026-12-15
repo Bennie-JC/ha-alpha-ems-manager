@@ -195,9 +195,11 @@ from .ems.planner.timing import STATUS_ERROR, STATUS_OK, STATUS_TIMEOUT, SolveTi
 from .ems.reserve_model.recovery_mode import resolve_recovery_mode
 from .ems.tariffs.all_in import AllInPriceService
 from .ems.tariffs.assessment import (
+    MIN_CONFIRMED_STEPS,
     TariffAssessment,
     assess_tariffs,
     assess_tariffs_by_step,
+    confirmed_prefix_steps,
 )
 from .ems.tariffs.from_options import (
     TariffOptions,
@@ -1488,12 +1490,20 @@ def snapshot_from_refresh(
         now=now,
         weather=getattr(coordinator, "weather", None),
     )
+    # A reason of the window-wide assessment that no step carries covers every
+    # quarter; otherwise a confirmed leading prefix is planned and steered alone.
+    window_wide = bool(by_step.global_reasons) or bool(
+        set(assessment.reasons) - set(by_step.reasons)
+    )
+    prefix = confirmed_prefix_steps(by_step.blocked)
+    prefix_ok = not window_wide and prefix >= MIN_CONFIRMED_STEPS
     return BridgeSnapshot(
         now=now,
-        tariffs_confirmed=assessment.confirmed and by_step.confirmed,
+        tariffs_confirmed=(assessment.confirmed and by_step.confirmed) or prefix_ok,
         tariff_reasons=tuple(sorted({*assessment.reasons, *by_step.reasons})),
         tariff_blocked_steps=by_step.blocked,
-        tariff_global_block=not assessment.confirmed,
+        tariff_global_block=not assessment.confirmed and not prefix_ok,
+        tariff_confirmed_steps=prefix if prefix_ok else None,
         soc_kwh=soc,
         battery_capacity_kwh=cfg.battery_capacity_kwh,
         battery_min_soc_percent=physical_floor_percent(
