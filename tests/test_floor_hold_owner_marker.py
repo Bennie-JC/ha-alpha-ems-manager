@@ -340,9 +340,10 @@ async def test_the_hold_is_written_again_after_an_expiry_or_a_reset(
     assert ticks == [const.TICK_SKIPPED_NO_QUARTER] * 2
 
 
-async def test_a_run_record_still_blocks_the_hold(
+async def test_a_run_record_with_a_dead_dispatch_keeps_the_hold(
     hass: HomeAssistant, monkeypatch
 ) -> None:
+    """A record with a dead dispatch (a failed start) commands nothing (#2191)."""
     fake = _fake(hass)
     coord = _coord(hass)
     await coord._async_enforce_floor_hold(NOW, _snap(hass))
@@ -351,13 +352,12 @@ async def test_a_run_record_still_blocks_the_hold(
     coord._carried = _run(opens=NOW)
     coord.store.execution_record = {"run_id": "run-1"}
     fake.expire()
-    writes, markers = fake.total_writes, list(fake.marker_log)
+    writes = fake.total_writes
     later = NOW + timedelta(minutes=21)
     await coord._async_correct_setpoint(later)
-    assert coord._floor_hold is None
-    assert fake.total_writes == writes
-    assert fake.marker_log == markers
-    assert fake.inverter_mode() != "dispatch"
+    assert coord._floor_hold is not None
+    assert fake.total_writes > writes
+    assert fake.inverter_mode() == "dispatch"
     assert ticks == [const.TICK_SKIPPED_DISPATCH_INACTIVE]
     assert (
         await coord._async_enforce_floor_hold(later, _snap(hass))
