@@ -106,3 +106,75 @@ async def test_a_hold_with_a_different_cutoff_is_foreign_and_inhibits(
         await refresh_at(coordinator, moment)
     assert seen
     assert not any(context.dispatch_owned for context in seen)
+
+
+# ---------------------------------------------------------------------------
+# The export gate reads the same context: a planned export (or discharge) start
+# at the next quarter is not refused because of our own hold (D-0314).
+# ---------------------------------------------------------------------------
+
+
+def _export_quarter(run_id: str = "run-export"):
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.const import EXECUTION_INTENT_NET_EXPORT
+
+    return SimpleNamespace(
+        intent=EXECUTION_INTENT_NET_EXPORT, run_id=run_id, open_at=lambda now: True
+    )
+
+
+def _export_verdict_over(coordinator, context, moment):
+    from types import SimpleNamespace
+
+    coordinator._quarter = _export_quarter()
+    coordinator._quarter_progress = lambda now: None
+    intent = SimpleNamespace(average_power_kw=2.0)
+    verdict = coordinator._export_verdict(intent, context, moment)
+    return verdict, dict(verdict.checks)
+
+
+async def test_a_planned_export_over_our_own_hold_is_not_refused_for_it(
+    hass, config_data, source_entities, frank
+) -> None:
+    from custom_components.alpha_ems_manager.const import (
+        EXPORT_REFUSE_DISPATCH_FOREIGN,
+        EXPORT_REFUSE_NOT_OWNED,
+        EXPORT_REFUSE_RECORD_MISMATCH,
+    )
+
+    from .forecast_helpers import NORMAL, local
+
+    coordinator, seen = await _refresh_with_hold(
+        hass, config_data, frank, own_record=True
+    )
+    context = seen[-1][0]
+    verdict, checks = _export_verdict_over(coordinator, context, local(NORMAL, 10, 45))
+    assert checks[EXPORT_REFUSE_DISPATCH_FOREIGN] is True
+    assert checks[EXPORT_REFUSE_NOT_OWNED] is True
+    # The admitted quarter names the run, so causation is proven for the start.
+    assert checks[EXPORT_REFUSE_RECORD_MISMATCH] is True
+    assert verdict.inhibit_reason not in (
+        EXPORT_REFUSE_DISPATCH_FOREIGN,
+        EXPORT_REFUSE_NOT_OWNED,
+        EXPORT_REFUSE_RECORD_MISMATCH,
+        INHIBIT_DISPATCH_ACTIVE,
+    )
+
+
+async def test_a_planned_export_over_a_foreign_dispatch_is_still_refused(
+    hass, config_data, source_entities, frank
+) -> None:
+    from custom_components.alpha_ems_manager.const import (
+        EXPORT_REFUSE_DISPATCH_FOREIGN,
+    )
+
+    from .forecast_helpers import NORMAL, local
+
+    coordinator, seen = await _refresh_with_hold(
+        hass, config_data, frank, own_record=False
+    )
+    context = seen[-1][0]
+    verdict, checks = _export_verdict_over(coordinator, context, local(NORMAL, 10, 45))
+    assert checks[EXPORT_REFUSE_DISPATCH_FOREIGN] is False
+    assert verdict.inhibit_reason == EXPORT_REFUSE_DISPATCH_FOREIGN
