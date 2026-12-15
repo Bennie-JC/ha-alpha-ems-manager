@@ -10,7 +10,8 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
-from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import ConfigEntries
+from homeassistant.core import HomeAssistant, ServiceRegistry
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -280,3 +281,97 @@ async def test_weather_learning_runs_without_battery_capacity(
     next_day = datetime(2026, 6, 2, 0, 5, tzinfo=UTC)
     learned_mod.schedule_weather_learning(coordinator, next_day, UTC)
     assert store.async_save.call_count == 2
+
+
+async def _setup_recording(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> dict[str, Any]:
+    """Set up ``entry`` and record the state seen when the first refresh starts."""
+    seen: dict[str, Any] = {"modes": [], "calls": [], "gate": []}
+    original = coordinator_module.AlphaEmsCoordinator.async_config_entry_first_refresh
+
+    async def spy(self: Any) -> None:
+        seen["modes"].append(self.control_mode)
+        try:
+            await original(self)
+        finally:
+            seen["calls_at_refresh_end"] = list(seen["calls"])
+            seen["updates_at_refresh_end"] = list(seen["updates"])
+            seen["gate"].append(self.ems_shadow._restart_gate_block())
+
+    monkeypatch.setattr(
+        coordinator_module.AlphaEmsCoordinator, "async_config_entry_first_refresh", spy
+    )
+    real_call = ServiceRegistry.async_call
+
+    async def record_call(
+        self: Any, domain: str, service: str, *args: Any, **kw: Any
+    ) -> Any:
+        seen["calls"].append((domain, service))
+        return await real_call(self, domain, service, *args, **kw)
+
+    real_update = ConfigEntries.async_update_entry
+    seen["updates"] = []
+
+    def record_update(self: Any, entry: Any, **kw: Any) -> bool:
+        seen["updates"].append(kw)
+        return real_update(self, entry, **kw)
+
+    with (
+        patch.object(ServiceRegistry, "async_call", record_call),
+        patch.object(ConfigEntries, "async_update_entry", record_update),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+    return seen
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        ("active", "active"),
+        ("trial", "trial"),
+        ("off", "off"),
+        ("shadow", "trial"),
+        ("bogus", "off"),
+    ],
+)
+async def test_stored_control_mode_is_set_before_first_refresh(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    source_entities: None,
+    monkeypatch: pytest.MonkeyPatch,
+    stored: str,
+    expected: str,
+) -> None:
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, options={"control_mode": stored}
+    )
+    seen = await _setup_recording(hass, mock_config_entry, monkeypatch)
+    assert seen["modes"] == [expected]
+    # Up to the end of the first refresh no update (so no update listener and no
+    # reload) touches the control mode; the select's own later restore may
+    # still normalise the option, as before. The unrelated schema migration of
+    # the fixture entry may write too.
+    for kw in seen["updates_at_refresh_end"]:
+        assert kw.get("options", {}).get("control_mode", stored) == stored
+
+
+async def test_active_first_refresh_holds_the_gate_and_writes_nothing(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    source_entities: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mock_config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        mock_config_entry, options={"control_mode": "active"}
+    )
+    seen = await _setup_recording(hass, mock_config_entry, monkeypatch)
+    assert seen["modes"] == ["active"]
+    assert seen["calls_at_refresh_end"] == []
+    gate = seen["gate"][0]
+    assert gate is not None
+    assert gate["pending"] is True
