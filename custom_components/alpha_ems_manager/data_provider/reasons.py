@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..const import PROJECTION_REASON_NOT_REACHED
+
 REASON_NO_FLOWS_YET = "no_flows_yet"
 REASON_NOT_CONFIGURED = "not_configured"
 REASON_NO_DEFERRABLE_DEVICE = "no_deferrable_device"
@@ -28,6 +30,8 @@ REASON_NO_TARIFF_RULES = "no_tariff_rules"
 REASON_PRICE_CALCULATION_FAILED = "price_calculation_failed"
 REASON_NO_PLAN_YET = "no_plan_yet"
 REASON_NO_PV = "no_pv"
+# A plan exists but never takes the pack to its floor; one literal with the projection.
+REASON_NOT_REACHED_WITHIN_HORIZON = PROJECTION_REASON_NOT_REACHED
 REASON_NO_RESERVE_PROJECTION = "no_reserve_projection"
 REASON_NO_CHANGE_PLANNED = "no_change_planned"
 REASON_NO_LEARNED_EFFICIENCY = "no_learned_efficiency"
@@ -53,6 +57,7 @@ REASON_CODES = frozenset(
         REASON_PRICE_CALCULATION_FAILED,
         REASON_NO_PLAN_YET,
         REASON_NO_PV,
+        REASON_NOT_REACHED_WITHIN_HORIZON,
         REASON_NO_RESERVE_PROJECTION,
         REASON_NO_CHANGE_PLANNED,
         REASON_NO_LEARNED_EFFICIENCY,
