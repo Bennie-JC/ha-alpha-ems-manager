@@ -14,7 +14,11 @@ refuses with ``foreign_dispatch``: an LP charge start is blocked while the hold
 runs (until its dead-man expires). That is the intended safety rule, not a bug to
 relax: with no recorded causation an EMS-written hold and somebody else's dispatch
 are indistinguishable, and ownership is never inferred from matching parameters.
-The tests below pin that, and pin that recorded causation (a record naming the
+The one exception (#2113) is the in-memory hold: while the coordinator still holds
+``_floor_hold`` and the read-back matches it exactly, the state is ``own_hold`` and
+a planned start is not inhibited. A restart loses that memory, so the hold stays
+``foreign`` until it is restored (out of scope here). The tests below pin that, and
+pin that recorded causation (a record naming the
 run, with the readback reflecting it) is what yields ``degraded`` instead.
 """
 
@@ -23,13 +27,25 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+import pytest
+
 from custom_components.alpha_ems_manager.alphaess_adapter import DeviceSnapshot
 from custom_components.alpha_ems_manager.alphaess_device import (
     BOOLEAN_EXECUTION_OWNER,
     plan_dispatch_floor_hold,
 )
-from custom_components.alpha_ems_manager.const import EXECUTION_INTENT_GRID_CHARGE
-from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+from custom_components.alpha_ems_manager.const import (
+    EXECUTION_INTENT_GRID_CHARGE,
+    OWNERSHIP_OWN_HOLD,
+    OWNERSHIP_OWNED,
+    OWNERSHIP_STATES,
+)
+from custom_components.alpha_ems_manager.coordinator import (
+    _DISPATCH_WRITE_REFUSED_STATES,
+    DISPATCH_WRITE_NONE,
+    AlphaEmsCoordinator,
+    _dispatch_write_authority,
+)
 from custom_components.alpha_ems_manager.execution import (
     EXECUTION_STATE_INHIBITED,
     OWNERSHIP_DEGRADED,
@@ -38,6 +54,7 @@ from custom_components.alpha_ems_manager.execution import (
     measure_progress,
     ownership_of,
 )
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 NOW = datetime(2027, 1, 12, 10, 0, tzinfo=UTC)
 
@@ -63,15 +80,22 @@ def _snapshot(**over) -> DeviceSnapshot:
     return DeviceSnapshot(**base)
 
 
-def _coordinator(record=None) -> AlphaEmsCoordinator:
+def _coordinator(record=None, hold=None, carried=None) -> AlphaEmsCoordinator:
     """Return a coordinator carrying only what ``_evidence_for`` reads."""
     coordinator = object.__new__(AlphaEmsCoordinator)
     coordinator.store = SimpleNamespace(execution_record=record)
     coordinator._plan = None
     coordinator._quarter = None
-    coordinator._carried = None
+    coordinator._carried = carried
+    coordinator._floor_hold = hold
     coordinator._release_receipt = None
     return coordinator
+
+
+def _own_hold_coordinator(**kw) -> AlphaEmsCoordinator:
+    """A coordinator holding a 20 % floor, with a charge run being admitted."""
+    carried = SimpleNamespace(intent=EXECUTION_INTENT_GRID_CHARGE, run_id="run-1")
+    return _coordinator(hold=(20, NOW), carried=carried, **kw)
 
 
 def _progress():
@@ -137,3 +161,166 @@ def test_recorded_causation_is_what_yields_degraded() -> None:
     coordinator = _coordinator(record=record)
     evidence = coordinator._evidence_for(_snapshot(), NOW)
     assert ownership_of(evidence) == OWNERSHIP_DEGRADED
+
+
+def _hold_evidence(coordinator, **over):
+    return coordinator._evidence_for(_snapshot(**over), NOW)
+
+
+def test_the_in_memory_hold_is_own_hold_and_does_not_block_a_start() -> None:
+    coordinator = _own_hold_coordinator()
+    evidence = _hold_evidence(coordinator)
+    assert evidence.own_floor_hold is True
+    assert ownership_of(evidence) == OWNERSHIP_OWN_HOLD
+    assert OWNERSHIP_OWN_HOLD in OWNERSHIP_STATES
+    decision = _decide(evidence)
+    assert decision.inhibit_reason != "foreign_dispatch"
+    assert decision.ownership == OWNERSHIP_OWN_HOLD
+    assert decision.stop_reason is None
+
+
+def test_own_hold_is_not_owned_and_gets_no_dispatch_write() -> None:
+    assert OWNERSHIP_OWN_HOLD != OWNERSHIP_OWNED
+    assert OWNERSHIP_OWN_HOLD != OWNERSHIP_DEGRADED
+    assert OWNERSHIP_OWN_HOLD in _DISPATCH_WRITE_REFUSED_STATES
+    assert _dispatch_write_authority(OWNERSHIP_OWN_HOLD) == DISPATCH_WRITE_NONE
+
+
+def _lifecycle(*, arming: bool) -> str:
+    coordinator = _own_hold_coordinator()
+    coordinator._plan = None
+    return coordinator._lifecycle_state_from(
+        ownership_state=OWNERSHIP_OWN_HOLD,
+        stop_reason=None,
+        resetting=False,
+        releasing=False,
+        arming=arming,
+        now=NOW,
+    )
+
+
+def test_own_hold_lifecycle_is_never_a_foreign_or_executing_state() -> None:
+    assert _lifecycle(arming=True) == "starting"
+    assert _lifecycle(arming=False) in {"idle", "admitted"}
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"dispatch_selected_mode": 1},
+        {"dispatch_setpoint_kw": -2.0},
+        {"dispatch_setpoint_kw": 2.0},
+        {"dispatch_cutoff_percent": 20.6},
+        {"dispatch_cutoff_percent": 19.4},
+        {"dispatch_duration_minutes": 7.0},
+        {"dispatch_duration_minutes": None},
+    ],
+)
+def test_a_readback_mismatch_stays_foreign(over) -> None:
+    evidence = _hold_evidence(_own_hold_coordinator(), **over)
+    assert ownership_of(evidence) == OWNERSHIP_FOREIGN
+
+
+def test_a_cutoff_within_half_a_percent_still_matches() -> None:
+    evidence = _hold_evidence(_own_hold_coordinator(), dispatch_cutoff_percent=20.5)
+    assert ownership_of(evidence) == OWNERSHIP_OWN_HOLD
+
+
+def test_without_the_in_memory_hold_it_stays_foreign() -> None:
+    carried = SimpleNamespace(intent=EXECUTION_INTENT_GRID_CHARGE, run_id="run-1")
+    evidence = _hold_evidence(_coordinator(hold=None, carried=carried))
+    assert ownership_of(evidence) == OWNERSHIP_FOREIGN
+
+
+def test_a_run_record_means_the_hold_is_not_claimed() -> None:
+    record = {"run_id": "other-run", "intent": EXECUTION_INTENT_GRID_CHARGE}
+    evidence = _hold_evidence(_own_hold_coordinator(record=record))
+    assert evidence.own_floor_hold is False
+    assert ownership_of(evidence) != OWNERSHIP_OWN_HOLD
+
+
+def test_an_inactive_dispatch_is_not_a_hold() -> None:
+    evidence = _hold_evidence(_own_hold_coordinator(), dispatch_active=False)
+    assert evidence.own_floor_hold is False
+
+
+@pytest.mark.parametrize("reserve_state", ["off", "on_not_raised", "on_raised"])
+def test_own_hold_is_identical_across_emergency_reserve_states(reserve_state) -> None:
+    """Ownership reads the hold record and the read-back, never the reserve."""
+    floor = {"off": 20, "on_not_raised": 20, "on_raised": 35}[reserve_state]
+    coordinator = _coordinator(
+        hold=(floor, NOW),
+        carried=SimpleNamespace(intent=EXECUTION_INTENT_GRID_CHARGE, run_id="r"),
+    )
+    evidence = _hold_evidence(coordinator, dispatch_cutoff_percent=float(floor))
+    assert ownership_of(evidence) == OWNERSHIP_OWN_HOLD
+    assert _decide(evidence).inhibit_reason != "foreign_dispatch"
+
+
+# ---------------------------------------------------------------------------
+# AC-6: the start that takes over from a hold never writes a cutoff below the
+# read-back inverter cutoff (synthetic values), and own_hold is not "owned" for
+# the safety and sensor consumers.
+# ---------------------------------------------------------------------------
+
+
+def test_safety_and_sensor_consumers_do_not_treat_own_hold_as_owned() -> None:
+    from custom_components.alpha_ems_manager import safety, sensor
+
+    decision = safety.authorize_reset(
+        ownership=OWNERSHIP_OWN_HOLD,
+        stopping_action="charge",
+        stop_reason="user_switched_off",
+        steps_planned=1,
+        intent=EXECUTION_INTENT_GRID_CHARGE,
+    )
+    assert decision.authorized is False
+    assert sensor.OWNERSHIP_OWNED != OWNERSHIP_OWN_HOLD
+
+
+def _cutoff_steps(commands) -> list[float]:
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        DISPATCH_CUTOFF_SOC,
+    )
+
+    return [c.value for c in commands if c.entity_id == DISPATCH_CUTOFF_SOC]
+
+
+@pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+@pytest.mark.parametrize("readback", ["4", "20", "35"])
+async def test_the_takeover_start_cutoff_is_not_below_the_inverter_readback(
+    hass, setup_integration, frank, readback
+) -> None:
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        NUMBER_DISCHARGE_CUTOFF_SOC,
+    )
+    from custom_components.alpha_ems_manager.const import CONTROL_MODE_ACTIVE
+
+    from .test_stage_b_command_path import CAMPAIGN, sweep
+    from .test_stage_b_runtime import prepared
+
+    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_ACTIVE)
+    hass.states.async_set(
+        NUMBER_DISCHARGE_CUTOFF_SOC, readback, {"unit_of_measurement": "%"}
+    )
+    # The EMS's own hold is in memory while the start is decided.
+    coordinator._floor_hold = (int(readback), NOW)
+    await sweep(coordinator, CAMPAIGN[:2])
+    for value in _cutoff_steps(coordinator._pending_commands):
+        assert value >= float(readback)
+
+
+@pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+async def test_a_start_whose_cutoff_would_undercut_the_inverter_is_not_armed(
+    hass, setup_integration, frank
+) -> None:
+    from custom_components.alpha_ems_manager.const import CONTROL_MODE_ACTIVE
+
+    from .test_stage_b_command_path import CAMPAIGN, sweep
+    from .test_stage_b_runtime import prepared
+
+    coordinator = await prepared(hass, setup_integration, frank, CONTROL_MODE_ACTIVE)
+    # A read-back above the highest cutoff a start can compute (synthetic).
+    coordinator._discharge_cutoff_readback = lambda: 101
+    await sweep(coordinator, CAMPAIGN[:2])
+    assert _cutoff_steps(coordinator._pending_commands) == []
