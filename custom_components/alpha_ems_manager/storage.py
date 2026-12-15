@@ -1000,6 +1000,9 @@ class LearningStore:
         self.execution_record: dict[str, Any] | None = None
         #: The EMS's own floor hold, ``{floor_percent, written_at}`` and nothing else.
         self.floor_hold: dict[str, Any] | None = None
+        # Last successfully read inverter discharge cutoff (percent). Read-only
+        # memory; nothing ever writes it to the inverter.
+        self.last_inverter_cutoff_percent: float | None = None
         #: One compact record per Stage-A refresh, oldest first, bounded.
         #:
         #: **Without this nothing this optimiser decides is auditable.** The
@@ -1166,6 +1169,16 @@ class LearningStore:
             # Absent or malformed reads as no hold, never as an assertion of one.
             hold = execution.get("floor_hold")
             self.floor_hold = dict(hold) if isinstance(hold, dict) else None
+            # Absent or invalid (non-numeric, bool, NaN, outside 0..100) reads as
+            # unknown, never as a value.
+            cutoff = execution.get("last_inverter_cutoff_percent")
+            self.last_inverter_cutoff_percent = (
+                float(cutoff)
+                if isinstance(cutoff, (int, float))
+                and not isinstance(cutoff, bool)
+                and 0.0 <= cutoff <= 100.0
+                else None
+            )
             # Absent on every document written before beta.42, and absence means no
             # campaign was open -- never an assertion that one was. A malformed entry
             # reads the same way: the recovery then finds nothing to close, which
@@ -1258,6 +1271,10 @@ class LearningStore:
             execution["record"] = self.execution_record
         if self.floor_hold is not None:
             execution["floor_hold"] = dict(self.floor_hold)
+        if self.last_inverter_cutoff_percent is not None:
+            execution["last_inverter_cutoff_percent"] = (
+                self.last_inverter_cutoff_percent
+            )
         if self.campaign_lifecycle is not None:
             execution["lifecycle"] = dict(self.campaign_lifecycle)
         if self.campaign_announcement is not None:
@@ -1290,6 +1307,18 @@ class LearningStore:
                 "days": self.sealed_day_count,
             }
         return payload
+
+    def note_inverter_cutoff(self, value: float | None) -> bool:
+        """Remember a readable inverter cutoff; save only when it changed.
+
+        ``None`` (unreadable) never overwrites the last-known value. Returns
+        whether the value changed.
+        """
+        if value is None or self.last_inverter_cutoff_percent == value:
+            return False
+        self.last_inverter_cutoff_percent = float(value)
+        self.schedule_save()
+        return True
 
     def schedule_save(self) -> None:
         """Queue a debounced write.
