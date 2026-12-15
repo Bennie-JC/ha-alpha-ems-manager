@@ -3843,7 +3843,11 @@ def _expectation_descriptions(
     if getattr(coordinator, "ev_configured", False) or options.get(
         CONF_EV_CHARGER_ENTITY
     ):
-        found += (EXPECTATION_EV_SENSOR, *EXPECTATION_EV_DAY_SENSORS)
+        found += EXPECTATION_EV_DAY_SENSORS
+        # The EV need comes from the EV plan, so it exists only while EV
+        # planning is enabled, like the EV plan sensors (#2125).
+        if options.get(CONF_EV_PLANNING_ENABLED, False) is True:
+            found += (EXPECTATION_EV_SENSOR,)
     return found
 
 
@@ -4141,6 +4145,7 @@ def _option_gated_sensor_keys() -> frozenset[str]:
             *EMERGENCY_RESERVE_SENSORS,
             *OUTAGE_SENSORS,
             *EV_PLAN_SENSORS,
+            EXPECTATION_EV_SENSOR,
             *(d for d in FORECAST_ERROR_TREND_SENSORS if d.key.endswith("_cop")),
         )
     ) | {SENSOR_NG_START_ADVICE_TIME}

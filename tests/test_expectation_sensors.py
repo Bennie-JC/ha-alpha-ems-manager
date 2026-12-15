@@ -20,6 +20,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_AIRCO_PLANNING_ENABLED,
     CONF_BOILER_PLANNING_ENABLED,
     CONF_EV_CHARGER_ENTITY,
+    CONF_EV_PLANNING_ENABLED,
     DOMAIN,
 )
 from custom_components.alpha_ems_manager.ems.optimizer.result import (
@@ -196,9 +197,20 @@ def test_tomorrow_is_an_attribute_and_the_state_covers_the_plan_remainder() -> N
         (
             {CONF_EV_CHARGER_ENTITY: "sensor.charger"},
             False,
+            {"expected_ev_today", "expected_ev_tomorrow"},
+        ),
+        (
+            {CONF_EV_CHARGER_ENTITY: "sensor.charger", CONF_EV_PLANNING_ENABLED: True},
+            False,
             {"expected_ev_need", "expected_ev_today", "expected_ev_tomorrow"},
         ),
-        ({}, True, {"expected_ev_need", "expected_ev_today", "expected_ev_tomorrow"}),
+        ({}, True, {"expected_ev_today", "expected_ev_tomorrow"}),
+        (
+            {CONF_EV_PLANNING_ENABLED: True},
+            True,
+            {"expected_ev_need", "expected_ev_today", "expected_ev_tomorrow"},
+        ),
+        ({CONF_EV_PLANNING_ENABLED: True}, False, set()),
         (
             {CONF_AIRCO_PLANNING_ENABLED: False, CONF_BOILER_PLANNING_ENABLED: False},
             False,
@@ -576,9 +588,14 @@ def test_expectation_descriptions_have_stable_english_ids() -> None:
     options = {
         "airco_planning_enabled": True,
         "boiler_planning_enabled": True,
+        "ev_planning_enabled": True,
     }
     found = sensor_module._expectation_descriptions(options, _coordinator(None, True))
-    expected = EXPECTATION_ENTITIES | EXPECTATION_OPTIONAL_ENTITIES
+    expected = (
+        EXPECTATION_ENTITIES
+        | EXPECTATION_OPTIONAL_ENTITIES
+        | {"sensor.alpha_ems_expected_ev_need"}
+    )
     assert {f"sensor.alpha_ems_{slugify(d.name)}" for d in found} == expected
     for description in found:
         assert description.translation_key == description.key, description.key

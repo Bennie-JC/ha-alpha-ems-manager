@@ -285,7 +285,15 @@ def test_coordinator_without_ev_configured_does_not_crash() -> None:
     with_ev = sensor_module._expectation_descriptions(
         {sensor_module.CONF_EV_CHARGER_ENTITY: "switch.charger"}, bare
     )
-    assert ev_key in {d.key for d in with_ev}
+    assert ev_key not in {d.key for d in with_ev}
+    planned = sensor_module._expectation_descriptions(
+        {
+            sensor_module.CONF_EV_CHARGER_ENTITY: "switch.charger",
+            sensor_module.CONF_EV_PLANNING_ENABLED: True,
+        },
+        bare,
+    )
+    assert ev_key in {d.key for d in planned}
     assert ev_key not in {d.entity_description.key for d in asyncio.run(_added({}))}
 
 
