@@ -391,7 +391,8 @@ async def test_fix_flow_choice_is_read_back_by_the_energy_step(
             {"entry_id": setup_integration.entry_id, "stat_id": stat_id}
         )
         flow.hass = hass
-        await flow.async_step_init({"role": role})
+        # The init step only opens the form; the choice is submitted on confirm (#2055).
+        await flow.async_step_confirm({"role": role})
     form = await open_energy(hass, setup_integration, PROPOSAL)
     defaults = {str(k): k.default() for k in form["data_schema"].schema}
     assert defaults["device_0"] == "deferrable"
