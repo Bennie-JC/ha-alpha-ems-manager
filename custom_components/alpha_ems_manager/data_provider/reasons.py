@@ -12,6 +12,8 @@ REASON_PLAN_NOT_AVAILABLE = "plan_not_available"
 REASON_NOT_PLANNED = "not_planned"
 REASON_LEARNED_REJECTED = "learned_rejected"
 REASON_FIRST_DAY_IN_PROGRESS = "first_day_in_progress"
+# Learned finalised days exist, but the net-return accumulator has not sealed one yet.
+REASON_SEALING_PENDING = "sealing_pending"
 # Same values as const.ROI_UNAVAILABLE_NO_INVESTMENT and
 # ROI_PAYBACK_UNAVAILABLE_NO_BENEFIT (pinned by test_returns.py); pure insight may not
 # import const.
@@ -78,6 +80,7 @@ REASON_CODES = frozenset(
         REASON_LEARNED_REJECTED,
         REASON_PATTERN_UNRELIABLE,
         REASON_FIRST_DAY_IN_PROGRESS,
+        REASON_SEALING_PENDING,
         REASON_NO_INVESTMENT,
         REASON_NO_REALISED_BENEFIT,
     }

@@ -52,6 +52,7 @@ from .data_provider.reasons import (
     REASON_PATTERN_UNRELIABLE,
     REASON_PLAN_NOT_AVAILABLE,
     REASON_PRICE_CALCULATION_FAILED,
+    REASON_SEALING_PENDING,
     REASON_SUPPLIER_UNCONFIRMED,
     REASON_SUPPLIER_UNRESOLVED,
     REASON_TARIFFS_UNCONFIRMED,
@@ -271,6 +272,10 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     REASON_FIRST_DAY_IN_PROGRESS: (
         "The first day is still in progress, so there is no complete value yet."
     ),
+    REASON_SEALING_PENDING: (
+        "Finalised days exist, but the net return has not sealed one yet; "
+        "it retries at the next refresh."
+    ),
     REASON_NO_INVESTMENT: (
         "No investment amount is configured, so there is no return to show."
     ),
@@ -407,6 +412,14 @@ def learned_history_exists(coordinator: Any) -> bool:
         return False
 
 
+def _has_sealed_day(coordinator: Any) -> bool:
+    """True when the net-return accumulator holds a sealed day; never raises."""
+    try:
+        return bool(coordinator.ems_shadow.net_return.sealed_days())
+    except Exception:
+        return False
+
+
 def _first_day_reason_applies(coordinator: Any) -> bool:
     """First day in progress and no learned history that would contradict it."""
     return net_return_first_day_in_progress(coordinator) and not learned_history_exists(
@@ -427,6 +440,8 @@ def _ledger_reason(coordinator: Any, key: str) -> str:
             pass
         if _first_day_reason_applies(coordinator):
             return REASON_FIRST_DAY_IN_PROGRESS
+        if learned_history_exists(coordinator) and not _has_sealed_day(coordinator):
+            return REASON_SEALING_PENDING
         return REASON_NO_DAY_DATA
     net = getattr(snapshot, "net_today", None)
     if net is None or getattr(net, "throughput_dc_kwh", None) is None:
