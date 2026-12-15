@@ -176,6 +176,9 @@ BASE = {
 }
 
 
+HEATING_OK = {"status": "ok", "slope_kwh_per_k": 0.5, "t_heat": 16.0, "days": 30}
+
+
 def _fetch(temp: float = 5.0) -> WeatherFetch:
     first = NOW.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
     points = tuple(
@@ -202,7 +205,7 @@ def _wcoord(enabled: bool = True, extra: dict | None = None, base=BASE):
     coord.entry = SimpleNamespace(data={}, options=options)
     coord.weather = WeatherState(primary=_fetch())
     coord.store.learned_days.return_value = [_day(2), _day(1)]
-    thermal = {"base": base} if base is not None else {}
+    thermal = {"base": base, "heating": dict(HEATING_OK)} if base is not None else {}
     coord.ems_learned = LearnedState(load=_trained_state(), thermal=thermal)
     return coord
 
@@ -253,7 +256,7 @@ def test_error_falls_back(monkeypatch, failure):
         def boom(*a, **k):
             raise RuntimeError("nope")
 
-        monkeypatch.setattr(ems_runner, "weather_load_series", boom)
+        monkeypatch.setattr(ems_runner, "compose_load", boom)
     elif failure == "no_weather":
         coord.weather = WeatherState()
         monkeypatch.setattr(ems_runner, "select_weather", lambda *a, **k: None)
@@ -288,3 +291,87 @@ def test_snapshot_records_weather_source():
     snap = ems_runner.snapshot_from_refresh(_wcoord(), NOW, _view(), sources)
     assert sources["load"] == "weather"
     assert snap.load_forecast.p50 == _load(_wcoord())[0].p50
+
+
+# --- composed load: base + heating + boiler ----------------------------------
+
+
+def _hcoord(heating=HEATING_OK, temp: float = 5.0, extra: dict | None = None):
+    coord = _wcoord(extra=extra)
+    coord.weather = WeatherState(primary=_fetch(temp=temp))
+    thermal = {"base": BASE}
+    if heating is not None:
+        thermal["heating"] = heating
+    coord.ems_learned = LearnedState(load=_trained_state(), thermal=thermal)
+    return coord
+
+
+def _wl(coord):
+    return ems_runner._weather_load(coord, NOW, _view(), None)
+
+
+def test_no_temperature_returns_none_and_equals_option_off(monkeypatch):
+    coord = _hcoord()
+    monkeypatch.setattr(ems_runner, "select_weather", lambda *a, **k: None)
+    assert _wl(coord) is None
+    assert coord._ems_load_fallback == "no_temperature"
+    off = _wcoord(enabled=False)
+    assert _load(coord) == _load(off)
+
+
+def test_missing_history_returns_none():
+    coord = _hcoord()
+    coord.ems_learned = LearnedState(load=_trained_state(), thermal={})
+    assert _wl(coord) is None
+    assert coord._ems_load_fallback == "no_history"
+    empty = _hcoord()
+    empty.store.learned_days.return_value = []
+    assert _wl(empty) is None
+    assert empty._ems_load_fallback == "no_history"
+
+
+@pytest.mark.parametrize(
+    "heating",
+    [
+        None,
+        {**HEATING_OK, "status": "no_slope"},
+        {**HEATING_OK, "status": "too_few_days"},
+    ],
+)
+def test_heating_not_ok_equals_base_only(heating):
+    coord = _hcoord(heating)
+    series = _wl(coord)
+    assert coord._ems_load_fallback == "no_heating"
+    zero = _hcoord({**HEATING_OK, "slope_kwh_per_k": 0.0})
+    assert series.p50 == pytest.approx(_wl(zero).p50)
+    assert all(c[1] == 0.0 for c in coord._ems_issued_components.values())
+
+
+def test_heating_adds_and_components_sum_to_the_series():
+    coord = _hcoord()
+    series = _wl(coord)
+    assert coord._ems_load_fallback == "none"
+    base_only = _wl(_hcoord(None))
+    assert sum(series.p50) > sum(base_only.p50)
+    comps = coord._ems_issued_components
+    assert len(comps) == len(series.p50)
+    assert sum(series.p50) == pytest.approx(sum(sum(c) for c in comps.values()))
+    assert all(k.tzinfo is not None and k.utcoffset() == timedelta(0) for k in comps)
+    mild = _wl(_hcoord(temp=20.0))
+    assert sum(mild.p50) == pytest.approx(sum(base_only.p50))
+
+
+@pytest.mark.parametrize(
+    "reserve",
+    [
+        {},
+        {"emergency_reserve_enabled": True},
+        {"emergency_reserve_enabled": True, "emergency_reserve_override_percent": 40},
+    ],
+    ids=["off", "on-not-raised", "on-raised"],
+)
+def test_load_series_is_identical_across_reserve_states(reserve):
+    reference = _wl(_hcoord())
+    assert _wl(_hcoord(extra=reserve)) == reference
+    snap = _run(_hcoord(extra=reserve), _view())
+    assert snap.load_forecast.p50 == pytest.approx(reference.p50)
