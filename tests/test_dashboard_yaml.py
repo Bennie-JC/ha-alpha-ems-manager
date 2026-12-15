@@ -7,6 +7,7 @@ from pathlib import Path
 
 import yaml
 
+from custom_components.alpha_ems_manager.const import PLATFORMS
 from tests.entity_ids import (
     ALL_ENTITY_IDS,
     DEFERRABLE_DEVICE_ENTITY_IDS,
@@ -21,7 +22,10 @@ from tests.entity_ids import (
 DASHBOARD = (
     Path(__file__).resolve().parents[1] / "docs" / "dashboards" / "alpha-ems.yaml"
 )
-ENTITY_ID = re.compile(r"\b(?:sensor|binary_sensor|select)\.[a-z0-9_]+")
+# Domains follow the integration's PLATFORMS; longest first so binary_sensor
+# is tried before sensor.
+ENTITY_ID_DOMAINS = sorted(PLATFORMS, key=len, reverse=True)
+ENTITY_ID = re.compile(r"\b(?:" + "|".join(ENTITY_ID_DOMAINS) + r")\.[a-z0-9_]+")
 CORE_CARDS = {
     "entities",
     "statistic",
