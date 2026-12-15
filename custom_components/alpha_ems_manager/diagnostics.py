@@ -1779,6 +1779,9 @@ async def async_get_config_entry_diagnostics(
         # shadow and active, which is what makes shadow worth reading: the
         # verdict and the command list below are the real ones. Nothing is sent.
         "control": coordinator.control_report,
+        # Why a tick left a running dispatch alone and why a booking skipped
+        # energy (#2232). Bounded, newest first; diagnostics only.
+        "dispatch_gap_records": coordinator.dispatch_gap_report,
         # Stage B, since beta.19. What the physical controller made of the
         # Stage-A target: what it measured, what it would ask the inverter for,
         # and why it is not asking for more. Every Stage-A expectation sits beside

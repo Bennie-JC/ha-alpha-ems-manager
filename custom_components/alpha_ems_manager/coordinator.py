@@ -112,6 +112,9 @@ from .const import (
     BATTERY_OWNER_EXTERNAL,
     BATTERY_OWNER_MANUAL,
     BATTERY_OWNER_RETURNING,
+    BOOKING_SKIP_NO_OPEN_QUARTER,
+    BOOKING_SKIP_NO_OWNERSHIP,
+    BOOKING_SKIP_NOT_MEASURABLE,
     CADENCE_PHYSICAL_TICK,
     CADENCE_QUARTER_REFRESH,
     CALCULATION_BASIS_IMPORT_CASH_EXPORT_CASH,
@@ -472,6 +475,8 @@ from .const import (
     TICK_HELD_QUARTER_SATISFIED,
     TICK_HELD_RATE_BELOW_RESOLUTION,
     TICK_HOLD_WRITE_FAILED,
+    TICK_RETURN_NO_OPEN_QUARTER,
+    TICK_RETURN_NO_OWNERSHIP,
     TICK_SKIPPED_DISPATCH_INACTIVE,
     TICK_SKIPPED_INCOHERENT,
     TICK_SKIPPED_LOCK_HELD,
@@ -2353,6 +2358,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.soc_coherence = SocCoherenceMonitor()
         #: Recent control outcomes, newest first, bounded for diagnostics.
         self._control_events: list[dict[str, Any]] = []
+        # Bounded trail of why a tick left a running dispatch alone and why a
+        # campaign booking skipped energy. Diagnostics only (#2232).
+        self._dispatch_gap_records: list[dict[str, Any]] = []
         #: When a command was last sent, and at what power. Both stay ``None``
         #: while the execution barrier is closed, because nothing is ever sent --
         #: but they are now *assigned* on the one path that would send something,
@@ -3683,9 +3691,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._flush_unrecorded_end()
                 self._note_tick(now, TICK_STOPPED_ORPHAN_DISPATCH, wrote=True)
                 return
+            self._note_tick_return(now, snapshot, TICK_RETURN_NO_OPEN_QUARTER)
             self._note_tick(now, TICK_SKIPPED_NO_QUARTER)
             return
         if not owned_now:
+            self._note_tick_return(now, snapshot, TICK_RETURN_NO_OWNERSHIP)
             self._note_tick(now, TICK_SKIPPED_OWNERSHIP)
             return
 
@@ -7016,7 +7026,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         which is what stops a replan from crediting one campaign with another's
         energy.
         """
-        if quarter is None or quarter.campaign_id is None:
+        if quarter is None:
+            self._note_booking_skip(BOOKING_SKIP_NO_OPEN_QUARTER, realised_kwh, False)
+            return
+        if quarter.campaign_id is None:
             return
         if quarter.campaign_id != self._campaign_id:
             return
@@ -7036,11 +7049,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._campaign_accrued_row = quarter.quarter_start
         self._campaign_realized_kwh += max(0.0, realised_kwh)
         self._campaign_quarters_admitted += 1
+        if self._quarter_progress_key()[0] is None:
+            # Recorded only: the energy is booked exactly as before.
+            self._note_booking_skip(BOOKING_SKIP_NO_OWNERSHIP, realised_kwh, True)
         if self._quarter_progress_unknown:
             # A restart lost a quarter of this campaign. The total is no longer a
             # measurement, and saying so is the honesty guard that outranks even a
             # met objective in the outcome precedence.
             self._campaign_measurable = False
+        if not self._campaign_measurable:
+            self._note_booking_skip(BOOKING_SKIP_NOT_MEASURABLE, realised_kwh, True)
         self._refresh_lifecycle_evidence()
 
     @callback
@@ -8841,6 +8859,46 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._inverter_cutoff_pending():
             return None
         return wanted
+
+    @callback
+    def _note_dispatch_gap(self, record: dict[str, Any]) -> None:
+        """Add one record to the bounded dispatch-gap trail, newest first."""
+        self._dispatch_gap_records.insert(0, record)
+        del self._dispatch_gap_records[MAX_CONTROL_EVENTS_REPORTED:]
+
+    @callback
+    def _note_tick_return(self, now: datetime, snapshot: Any, reason: str) -> None:
+        """Record why a tick returned without a stop while a dispatch runs."""
+        finishes = getattr(snapshot, "dispatch_timer_finishes_at", None)
+        remaining = (
+            None if finishes is None else round((finishes - now).total_seconds(), 1)
+        )
+        self._note_dispatch_gap(
+            {
+                "kind": "tick_return",
+                "at": now.isoformat(),
+                "reason": reason,
+                "deadman_remaining_seconds": remaining,
+            }
+        )
+
+    @callback
+    def _note_booking_skip(self, reason: str, energy_kwh: float, booked: bool) -> None:
+        """Record why a campaign booking skipped or doubted a quarter's energy."""
+        self._note_dispatch_gap(
+            {
+                "kind": "booking_skip",
+                "at": dt_util.utcnow().isoformat(),
+                "reason": reason,
+                "energy_kwh": round(max(0.0, energy_kwh), 4),
+                "booked_in_total": booked,
+            }
+        )
+
+    @property
+    def dispatch_gap_report(self) -> list[dict[str, Any]]:
+        """Return the bounded dispatch-gap trail for diagnostics."""
+        return list(self._dispatch_gap_records)
 
     @callback
     def _note_no_readback(self, now: datetime, branch: str) -> None:

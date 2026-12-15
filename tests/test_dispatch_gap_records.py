@@ -1,0 +1,151 @@
+"""#2232: why a tick left a running dispatch alone, and why booking skipped energy."""
+
+from __future__ import annotations
+
+import dataclasses
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
+from homeassistant.core import HomeAssistant
+
+from custom_components.alpha_ems_manager import coordinator as coordinator_module
+from custom_components.alpha_ems_manager.alphaess_device import BOOLEAN_EXECUTION_OWNER
+from custom_components.alpha_ems_manager.const import (
+    BOOKING_SKIP_NO_OPEN_QUARTER,
+    BOOKING_SKIP_NO_OWNERSHIP,
+    BOOKING_SKIP_NOT_MEASURABLE,
+    MAX_CONTROL_EVENTS_REPORTED,
+    TICK_RETURN_NO_OPEN_QUARTER,
+    TICK_RETURN_NO_OWNERSHIP,
+    TICK_SKIPPED_NO_QUARTER,
+    TICK_SKIPPED_OWNERSHIP,
+)
+from custom_components.alpha_ems_manager.diagnostics import (
+    async_get_config_entry_diagnostics,
+)
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
+
+from .forecast_helpers import NORMAL, local
+from .test_beta24_live_charge import LiveSurface, owned_live_charge
+from .test_beta27_quarter_execution import install, quarter_at
+
+pytestmark = pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+
+
+@pytest.fixture
+def live_surface(hass: HomeAssistant, control_surface: None) -> LiveSurface:
+    return LiveSurface(hass)
+
+
+def _reasons(coordinator, kind: str) -> list[str]:
+    return [r["reason"] for r in coordinator.dispatch_gap_report if r["kind"] == kind]
+
+
+async def test_tick_without_ownership_records_reason_and_deadman(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface,
+    monkeypatch,
+) -> None:
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    hass.states.async_set(BOOLEAN_EXECUTION_OWNER, "off")
+    await hass.async_block_till_done()
+    install(coordinator, quarter_at(10, 45, battery=2.0, authorised=2.0))
+    tick = local(NORMAL, 10, 46)
+    real = coordinator_module.read_snapshot
+
+    def with_timer(*args, **kwargs):
+        return dataclasses.replace(
+            real(*args, **kwargs),
+            dispatch_timer_finishes_at=tick + timedelta(seconds=754),
+        )
+
+    monkeypatch.setattr(coordinator_module, "read_snapshot", with_timer)
+    writes = len(live_surface.calls)
+
+    await coordinator._async_physical_tick(tick)
+
+    assert coordinator._tick_outcome.reason == TICK_SKIPPED_OWNERSHIP
+    assert _reasons(coordinator, "tick_return") == [TICK_RETURN_NO_OWNERSHIP]
+    assert coordinator.dispatch_gap_report[0]["deadman_remaining_seconds"] == 754.0
+    assert len(live_surface.calls) == writes
+
+
+async def test_deadman_remaining_is_none_without_a_timer_reading(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    now = local(NORMAL, 10, 46)
+    finishes = now + timedelta(minutes=12, seconds=34.5)
+    coordinator._note_tick_return(
+        now, SimpleNamespace(dispatch_timer_finishes_at=finishes), "x"
+    )
+    coordinator._note_tick_return(
+        now, SimpleNamespace(dispatch_timer_finishes_at=None), "x"
+    )
+    newest, oldest = coordinator.dispatch_gap_report[:2]
+    assert newest["deadman_remaining_seconds"] is None
+    assert oldest["deadman_remaining_seconds"] == 754.5
+
+
+async def test_tick_without_open_quarter_records_reason(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    # Not owned and no authority: the carrier and quarter are gone, the marker off.
+    hass.states.async_set(BOOLEAN_EXECUTION_OWNER, "off")
+    await hass.async_block_till_done()
+    coordinator._plan = None
+    coordinator._quarter = None
+    coordinator._carried = None
+
+    await coordinator._async_physical_tick(local(NORMAL, 10, 46))
+
+    assert coordinator._tick_outcome.reason == TICK_SKIPPED_NO_QUARTER
+    assert _reasons(coordinator, "tick_return") == [TICK_RETURN_NO_OPEN_QUARTER]
+
+
+async def test_booking_skips_are_recorded_without_changing_the_totals(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    coordinator._campaign_id = "c1"
+    quarter = quarter_at(10, 45, battery=2.0, authorised=2.0)
+    object.__setattr__(quarter, "campaign_id", "c1")
+
+    # No open quarter.
+    before = coordinator._campaign_realized_kwh
+    coordinator._accrue_campaign_progress(None, 0.7)
+    assert coordinator._campaign_realized_kwh == before
+    assert _reasons(coordinator, "booking_skip") == [BOOKING_SKIP_NO_OPEN_QUARTER]
+    assert coordinator.dispatch_gap_report[0]["energy_kwh"] == 0.7
+    assert coordinator.dispatch_gap_report[0]["booked_in_total"] is False
+
+    # No claim: energy still booked, reason recorded.
+    coordinator.store.execution_record = None
+    coordinator._accrue_campaign_progress(quarter, 0.5)
+    assert coordinator._campaign_realized_kwh == before + 0.5
+    assert BOOKING_SKIP_NO_OWNERSHIP in _reasons(coordinator, "booking_skip")
+
+    # After a restart: not measurable.
+    coordinator._campaign_accrued_row = None
+    coordinator._quarter_progress_unknown = True
+    coordinator._accrue_campaign_progress(quarter, 0.25)
+    assert coordinator._campaign_measurable is False
+    assert coordinator._campaign_realized_kwh == before + 0.75
+    assert BOOKING_SKIP_NOT_MEASURABLE in _reasons(coordinator, "booking_skip")
+
+
+async def test_records_are_bounded_and_in_diagnostics(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    for _ in range(MAX_CONTROL_EVENTS_REPORTED + 5):
+        coordinator._accrue_campaign_progress(None, 0.1)
+    assert len(coordinator.dispatch_gap_report) == MAX_CONTROL_EVENTS_REPORTED
+
+    payload = await async_get_config_entry_diagnostics(hass, coordinator.config_entry)
+    assert len(payload["dispatch_gap_records"]) == MAX_CONTROL_EVENTS_REPORTED
