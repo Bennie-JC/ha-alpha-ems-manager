@@ -5,13 +5,17 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+import voluptuous_serialize
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.json import json_dumps
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
     CONF_WEATHER_ENTITY,
     CONF_WEATHER_FALLBACK_ENTITY,
+    CONF_WEATHER_LOAD_ENABLED,
     DEFAULT_WEATHER_MAX_AGE_DAILY_H,
     DEFAULT_WEATHER_MAX_AGE_HOURLY_H,
 )
@@ -88,6 +92,43 @@ async def test_existing_entry_unchanged(
     after = setup_integration.options
     assert all(after[k] == v for k, v in before.items() if k in _base() or k in after)
     assert set(before) <= set(after)
+
+
+def _fields(result: dict[str, Any]) -> list[dict[str, Any]]:
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    return fields
+
+
+async def test_weather_load_defaults_on_after_frontend_serialisation(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await _control(hass, setup_integration.entry_id)
+    fields = _fields(result)
+    field = next(f for f in fields if f["name"] == CONF_WEATHER_LOAD_ENABLED)
+    assert field["default"] is True
+    payload = {
+        f["name"]: f["default"] for f in fields if f.get("default") not in (None, "")
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], payload
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[CONF_WEATHER_LOAD_ENABLED] is True
+
+
+async def test_explicit_weather_load_value_is_kept(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, CONF_WEATHER_LOAD_ENABLED: False},
+    )
+    result = await _control(hass, setup_integration.entry_id)
+    field = next(f for f in _fields(result) if f["name"] == CONF_WEATHER_LOAD_ENABLED)
+    assert field["default"] is False
 
 
 pytestmark = pytest.mark.usefixtures("full_profile")

@@ -5,7 +5,7 @@ The gate state lives in ``LearnedState.extra["challenger"]`` as
 keys survive unchanged, so no schema version bump is needed.
 
 Once ``switched`` is true the runner chooses the weather load series even when
-the ``CONF_WEATHER_LOAD_ENABLED`` option is off; the option stays a manual opt-in.
+the ``CONF_WEATHER_LOAD_ENABLED`` option is off; the option is on by default.
 """
 
 from __future__ import annotations

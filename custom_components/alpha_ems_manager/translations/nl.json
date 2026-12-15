@@ -689,7 +689,7 @@
           "airco_power_max_kw": "Maximaal elektrisch vermogen van de airco in kW (0,5 tot 10, standaard 2,0).",
           "airco_heat_below_c": "De airco verwarmt als de buitentemperatuur onder deze waarde ligt (standaard 14 °C).",
           "airco_cool_above_c": "De airco koelt boven deze buitentemperatuur (standaard 18 °C). Niet onder de verwarmwaarde; daartussen staat hij uit.",
-          "weather_load_enabled": "Standaard uit. Gebruikt weersverwachting en geleerde temperatuursignatuur als huisverbruik. Valt terug op geleerd.",
+          "weather_load_enabled": "Standaard aan. Gebruikt weer en geleerde temperatuursignatuur voor huisverbruik. Zonder temperatuur: geleerd verbruik.",
           "weather_entity": "Primaire weerentiteit voor de temperatuur. Voorspellingen ouder dan 3 u (uurlijks) of 12 u (dagelijks) vervallen.",
           "weather_fallback_entity": "Optionele tweede weerentiteit, gebruikt als de primaire geen bruikbare voorspelling heeft. Anders de laatst opgeslagen."
         }

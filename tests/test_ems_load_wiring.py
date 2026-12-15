@@ -219,13 +219,15 @@ def _load(coord, legacy="view"):
     return ems_runner._load_series(coord, NOW, view, legacy)
 
 
-def test_default_off():
+def test_explicit_off_keeps_learned_and_absent_option_uses_default_on():
     off, source = _load(_wcoord(enabled=False))
+    assert source == "learned"
     absent_coord = _wcoord()
     absent_coord.entry = SimpleNamespace(data={}, options={})
     absent, absent_source = _load(absent_coord)
-    assert source == absent_source == "learned"
-    assert off == absent
+    # Default is on: an install without the option uses the composed model.
+    assert absent_source == "weather"
+    assert absent != off
 
 
 def test_weather_source_selected():

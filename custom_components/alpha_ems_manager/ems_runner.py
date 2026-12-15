@@ -63,6 +63,7 @@ from .const import (
     DEFAULT_BOILER_T_MAX_C,
     DEFAULT_BOILER_T_MIN_C,
     DEFAULT_BOILER_VOLUME_L,
+    DEFAULT_WEATHER_LOAD_ENABLED,
     ECONOMIC_REASON_RESERVE_RECOVERY,
     EMS_MAX_PRICE_AGE_MINUTES,
     EMS_MAX_PV_FORECAST_AGE_MINUTES,
@@ -1104,12 +1105,14 @@ def _weather_load(
     options = entry_options(coordinator)
     try:
         enabled = (
-            options.get(CONF_WEATHER_LOAD_ENABLED, False) is True
+            options.get(CONF_WEATHER_LOAD_ENABLED, DEFAULT_WEATHER_LOAD_ENABLED) is True
             or read_gate(coordinator.ems_learned)["switched"] is True
         )
     except Exception as err:
         _LOGGER.debug("EMS challenger gate not readable (%s)", err)
-        enabled = options.get(CONF_WEATHER_LOAD_ENABLED, False) is True
+        enabled = (
+            options.get(CONF_WEATHER_LOAD_ENABLED, DEFAULT_WEATHER_LOAD_ENABLED) is True
+        )
     if not enabled:
         return None
     try:
