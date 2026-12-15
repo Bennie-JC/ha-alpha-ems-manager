@@ -92,14 +92,21 @@ class _Rig:
         self.c._quarter_counter_from = None
         self.c._quarter_counter_to = None
         self.c._quarter_counter_at_cursor = None
+        self.c._quarter_import_counter_from = None
+        self.c._quarter_import_counter_to = None
+        self.c._quarter_import_counter_at_cursor = None
         self.c._meter_audits = deque(maxlen=MAX_METER_AUDITS_REPORTED)
         # No cumulative counter by default: the audit must work honestly without
         # one, and saying so is the point of `not_configured`.
         self.c.config = SimpleNamespace(
-            grid_export_energy_entity=None, grid_power_entity="sensor.p1"
+            grid_export_energy_entity=None,
+            grid_import_energy_entity=None,
+            grid_power_entity="sensor.p1",
         )
         self.counter_kwh: float | None = None
         self.c.read_grid_export_counter_kwh = lambda: self.counter_kwh
+        self.import_counter_kwh: float | None = None
+        self.c.read_grid_import_counter_kwh = lambda: self.import_counter_kwh
         # Export is flowing from the instant the test says it is, and not before.
         self.exporting_from: datetime | None = None
         self.now: datetime = ROW_OPENS
@@ -427,8 +434,9 @@ def test_a_charge_row_files_no_export_reconciliation() -> None:
     # was written for and it is unchanged.
     assert "physical_export_kwh" not in row
     assert "attributed_export_kwh" not in row
-    assert "meter_counter_start_kwh" not in row
-    # And no verdict is manufactured: there is no import counter to earn one.
+    # And no verdict is manufactured: no import counter is configured to earn one.
+    assert row["meter_counter_start_kwh"] is None
+    assert row["meter_counter_end_kwh"] is None
     assert row["counter_status"] == "not_configured"
     assert row["physical_charge_kwh"] is None
     assert row["unexplained_kwh"] is None
@@ -514,3 +522,95 @@ def test_a_material_discrepancy_is_never_reported_as_exact() -> None:
     assert audit["unexplained_kwh"] == pytest.approx(kwh(60.0), abs=1e-4)
     assert audit["status"] != "exact"
     assert audit["status"] == "explained"
+
+
+# =====================================================================
+# Import counter on the charge audit
+# =====================================================================
+
+
+def _charge_quarter() -> CarriedQuarter:
+    base = quarter_at(ROW_OPENS)
+    return CarriedQuarter(
+        quarter_start=base.quarter_start,
+        quarter_end=base.quarter_end,
+        intent="grid_charge",
+        battery_target_kwh=1.0,
+        grid_authorised_kwh=1.0,
+        grid_export_target_kwh=0.0,
+        initial_desired_grid_kw=4.0,
+        run_id="run-1",
+        plan_id="plan-1",
+        revision=1,
+        admitted_at=base.admitted_at,
+    )
+
+
+def _charge_audit(rig: _Rig, *, started, ended, entity="sensor.p1_import_total"):
+    rig.c.config.grid_import_energy_entity = entity
+    rig.c._quarter_import_counter_from = started
+    rig.c._quarter_import_counter_to = ended
+    rig.c._quarter_grid_import_kwh = 0.5
+    rig.c._file_meter_audit(_charge_quarter())
+    return rig.c._meter_audits[-1]
+
+
+def test_charge_audit_reads_the_import_counter_delta() -> None:
+    rig = _Rig()
+    row = _charge_audit(rig, started=100.0, ended=100.5)
+    assert row["counter_status"] == "ok"
+    assert row["meter_counter_start_kwh"] == 100.0
+    assert row["meter_counter_end_kwh"] == 100.5
+    assert row["physical_charge_kwh"] == 0.5
+    assert row["unexplained_kwh"] == 0.0
+    assert row["status"] == "exact"
+    assert "physical_export_kwh" not in row
+
+
+def test_charge_audit_explains_a_residual() -> None:
+    rig = _Rig()
+    row = _charge_audit(rig, started=100.0, ended=101.0)
+    assert row["physical_charge_kwh"] == 1.0
+    assert row["unexplained_kwh"] == 0.5
+    assert row["status"] == "explained"
+
+
+@pytest.mark.parametrize(
+    ("entity", "started", "ended", "status"),
+    [
+        (None, 1.0, 2.0, "not_configured"),
+        ("sensor.p1_import_total", None, 2.0, "unavailable"),
+        ("sensor.p1_import_total", 1.0, None, "unavailable"),
+        ("sensor.p1_import_total", 5.0, 2.0, "reset_detected"),
+    ],
+)
+def test_charge_audit_never_guesses_without_a_usable_counter(
+    entity, started, ended, status
+) -> None:
+    rig = _Rig()
+    # The export counter must never stand in for the import one.
+    rig.c.config.grid_export_energy_entity = "sensor.p1_export_total"
+    rig.c._quarter_counter_from = 1.0
+    rig.c._quarter_counter_to = 9.0
+    row = _charge_audit(rig, started=started, ended=ended, entity=entity)
+    assert row["counter_status"] == status
+    assert row["physical_charge_kwh"] is None
+    assert row["unexplained_kwh"] is None
+    assert row["status"] == "uncertain"
+
+
+def test_import_counter_cursor_latches_and_first_sample_has_no_baseline() -> None:
+    rig = _Rig()
+    rig.c._quarter = _charge_quarter()
+    rig.c.config.grid_import_energy_entity = "sensor.p1_import_total"
+    rig.import_counter_kwh = 10.0
+    rig.tick(ROW_OPENS + TICK_OFFSET)  # first sample after a reset: no baseline
+    assert rig.c._quarter_import_counter_from is None
+    rig.import_counter_kwh = 10.2
+    rig.tick(ROW_OPENS + TICK_OFFSET + TICK)
+    assert rig.c._quarter_import_counter_from == 10.0
+    assert rig.c._quarter_import_counter_to == 10.2
+    rig.import_counter_kwh = 10.5
+    rig.tick(ROW_OPENS + TICK_OFFSET + 2 * TICK)
+    assert rig.c._quarter_import_counter_from == 10.0
+    assert rig.c._quarter_import_counter_to == 10.5

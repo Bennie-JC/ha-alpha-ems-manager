@@ -2454,6 +2454,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: The counter reading taken at the cursor, so the first accepted interval
         #: can be priced against a reading at its **start** rather than its end.
         self._quarter_counter_at_cursor: float | None = None
+        #: The same three fields for the cumulative grid *import* counter, read the
+        #: same way. Used only by the charge audit; never mixed with the export ones.
+        self._quarter_import_counter_from: float | None = None
+        self._quarter_import_counter_to: float | None = None
+        self._quarter_import_counter_at_cursor: float | None = None
         #: Finished meter reconciliations, bounded. Diagnostics only. beta.48.
         self._meter_audits: deque[dict[str, Any]] = deque(
             maxlen=MAX_METER_AUDITS_REPORTED
@@ -3323,6 +3328,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         them is a zero -- a zero delta is a claim that nothing crossed the meter.
         """
         entity_id = self.config.grid_export_energy_entity
+        if not entity_id:
+            return None
+        state = self.hass.states.get(entity_id)
+        if state is None:
+            return None
+        return normalize_energy_kwh(
+            state.state, state.attributes.get("unit_of_measurement")
+        )
+
+    def read_grid_import_counter_kwh(self) -> float | None:
+        """Return the cumulative grid import counter in kWh, or ``None``.
+
+        Same refusals as :meth:`read_grid_export_counter_kwh`: not configured,
+        entity gone, non-numeric or a non-energy unit all return ``None``, never
+        a zero.
+        """
+        entity_id = self.config.grid_import_energy_entity
         if not entity_id:
             return None
         state = self.hass.states.get(entity_id)
@@ -5690,6 +5712,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._quarter_counter_from = None
         self._quarter_counter_to = None
         self._quarter_counter_at_cursor = None
+        self._quarter_import_counter_from = None
+        self._quarter_import_counter_to = None
+        self._quarter_import_counter_at_cursor = None
         self._quarter_peak_kw = 0.0
         self._quarter_power_sum = 0.0
         self._quarter_power_samples = 0
@@ -5747,6 +5772,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # itself and report a zero delta for real exported energy.
         prior_counter = self._quarter_counter_at_cursor
         self._quarter_counter_at_cursor = self.read_grid_export_counter_kwh()
+        prior_import_counter = self._quarter_import_counter_at_cursor
+        self._quarter_import_counter_at_cursor = self.read_grid_import_counter_kwh()
         if previous is None:
             return
         seconds = (now - previous).total_seconds()
@@ -5761,8 +5788,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._quarter_sampled_from is None:
             self._quarter_sampled_from = previous
             self._quarter_counter_from = prior_counter
+            self._quarter_import_counter_from = prior_import_counter
         self._quarter_sampled_to = now
         self._quarter_counter_to = self._quarter_counter_at_cursor
+        self._quarter_import_counter_to = self._quarter_import_counter_at_cursor
 
         flows = self.read_flows()
         if quarter.intent == EXECUTION_INTENT_NET_EXPORT:
@@ -6634,6 +6663,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             }
         )
 
+    @staticmethod
+    def _counter_state(entity_id: str | None, reading: float | None) -> str:
+        """Return the live state of one optional cumulative counter."""
+        if not entity_id:
+            return METER_COUNTER_NOT_CONFIGURED
+        if reading is None:
+            return METER_COUNTER_UNAVAILABLE
+        return METER_COUNTER_OK
+
     @callback
     def _file_charge_audit(self, quarter: CarriedQuarter) -> None:
         """File the charge boundary's own audit row. beta.54.
@@ -6646,12 +6684,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         The three published energies are one measurement and its stated split, so
         their identity is true by construction and proves nothing about the plant.
-        This audit therefore reports ``not_configured`` and a verdict of
-        ``uncertain`` rather than inventing an ``unexplained_kwh`` out of a
-        tautology: **there is no cumulative grid-*import* counter in this
-        integration**, and the export counter cannot audit an import. Publishing
-        ``exact`` here would be the one result worth nothing, which is the argument
-        beta.48 already made against auditing our own arithmetic against itself.
+        The audit therefore compares only against the optional cumulative grid
+        *import* counter (``grid_import_energy_entity``), read as a per-quarter
+        delta exactly like the export audit. Without a usable import counter the
+        status is ``not_configured``, ``unavailable`` or ``reset_detected``, the
+        physical and unexplained figures stay ``None`` and the verdict is
+        ``uncertain``: nothing is invented out of the tautology, and the export
+        counter is never used for an import row.
 
         What it is genuinely for is the window. Every figure is stated over exactly
         the interval the accrual measured -- ``sampled_from`` to ``sampled_to``, with
@@ -6662,6 +6701,27 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         window = self._measured_window(quarter)
         battery = round(self._quarter_battery_kwh, 4)
         grid = round(self._quarter_grid_import_kwh, 4)
+        started = self._quarter_import_counter_from
+        ended = self._quarter_import_counter_to
+        physical: float | None = None
+        unexplained: float | None = None
+        if not self.config.grid_import_energy_entity:
+            status = METER_COUNTER_NOT_CONFIGURED
+        elif started is None or ended is None:
+            status = METER_COUNTER_UNAVAILABLE
+        elif ended < started:
+            # Reset or rollover: rejected rather than wrapped.
+            status = METER_COUNTER_RESET
+        else:
+            status = METER_COUNTER_OK
+            physical = round(ended - started, 4)
+            unexplained = round(physical - grid, 4)
+        if unexplained is None:
+            verdict = METER_AUDIT_UNCERTAIN
+        elif abs(unexplained) <= METER_AUDIT_TOLERANCE_KWH:
+            verdict = METER_AUDIT_EXACT
+        else:
+            verdict = METER_AUDIT_EXPLAINED
         self._meter_audits.append(
             {
                 "scope": "quarter",
@@ -6671,24 +6731,26 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "campaign_id": quarter.campaign_id,
                 "objective_boundary": CAMPAIGN_BOUNDARY_BATTERY,
                 **window,
-                # No import counter exists to compare against, and saying so is the
-                # honest answer rather than a degraded one.
-                "counter_status": METER_COUNTER_NOT_CONFIGURED,
+                "counter_status": status,
+                "meter_counter_start_kwh": started,
+                "meter_counter_end_kwh": ended,
                 "attributed_charge_kwh": battery,
                 "grid_import_attributed_kwh": grid,
                 # The remainder, which is production having paid for the charge.
                 "pv_attributed_kwh": round(max(0.0, battery - grid), 4),
-                "physical_charge_kwh": None,
-                "unexplained_kwh": None,
-                "status": METER_AUDIT_UNCERTAIN,
+                "physical_charge_kwh": physical,
+                "unexplained_kwh": unexplained,
+                "status": verdict,
                 "rule": (
                     "the charge objective is measured at the battery, and the grid "
                     "and production shares are an attribution over the same "
                     "measured window that spends production first. the three sum by "
-                    "construction, so this row states the split and its window and "
-                    "withholds a verdict: no cumulative grid-import counter exists "
-                    "to audit it against, and an export counter cannot audit an "
-                    "import"
+                    "construction, so only the grid share is audited: "
+                    "physical_charge_kwh is the cumulative grid-import counter "
+                    "delta over that window and unexplained_kwh is that delta minus "
+                    "grid_import_attributed_kwh. without a usable import counter "
+                    "the verdict is uncertain; the export counter is never used "
+                    "for an import row"
                 ),
             }
         )
@@ -16285,6 +16347,45 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("Control report build failed", exc_info=True)
             return None
 
+    def _meter_reconciliation_block(self) -> dict[str, Any]:
+        """Return the ``meter_reconciliation`` diagnostics block. beta.48."""
+        return {
+            "source": {
+                "instantaneous_power_entity": self.config.grid_power_entity,
+                "cumulative_export_entity": (self.config.grid_export_energy_entity),
+                "cumulative_import_entity": (self.config.grid_import_energy_entity),
+            },
+            "counters": {
+                "export": self._counter_state(
+                    self.config.grid_export_energy_entity,
+                    self.read_grid_export_counter_kwh(),
+                ),
+                "import": self._counter_state(
+                    self.config.grid_import_energy_entity,
+                    self.read_grid_import_counter_kwh(),
+                ),
+            },
+            "audits": list(self._meter_audits),
+            "basis": (
+                "physical_export_kwh is a cumulative counter delta and is the only "
+                "figure here independent of the instantaneous grid sensor; "
+                "attributed_export_kwh is what the campaign accounting accrued over "
+                "exactly the same measured window, so the two compare like with "
+                "like. charge rows do the same against the cumulative import "
+                "counter (physical_charge_kwh); counters states whether each of "
+                "the two counters is ok, unavailable or not_configured. "
+                "unmeasured_seconds is the part of the nominal row nobody "
+                "integrated -- the accrual discards the sample interval in which "
+                "the claim or row identity changes -- and it is reported beside the "
+                "comparison rather than folded into it, because converting a "
+                "duration nobody sampled into an energy would be a guess. Ambient "
+                "production is subtracted from neither side: the realised export "
+                "figure deliberately includes it. Without a configured counter the "
+                "status is not_configured and the verdict can never be exact. null "
+                "is never zero"
+            ),
+        }
+
     def _build_control_report(
         self,
         *,
@@ -16841,28 +16942,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # **beta.48 reconciliation, read by nothing.** One entry per finished export
         # row: what physically crossed the meter, what the accounting attributed,
         # and what neither of them covered. See ``_file_meter_audit``.
-        stage_b["meter_reconciliation"] = {
-            "source": {
-                "instantaneous_power_entity": self.config.grid_power_entity,
-                "cumulative_export_entity": (self.config.grid_export_energy_entity),
-            },
-            "audits": list(self._meter_audits),
-            "basis": (
-                "physical_export_kwh is a cumulative counter delta and is the only "
-                "figure here independent of the instantaneous grid sensor; "
-                "attributed_export_kwh is what the campaign accounting accrued over "
-                "exactly the same measured window, so the two compare like with "
-                "like. unmeasured_seconds is the part of the nominal row nobody "
-                "integrated -- the accrual discards the sample interval in which "
-                "the claim or row identity changes -- and it is reported beside the "
-                "comparison rather than folded into it, because converting a "
-                "duration nobody sampled into an energy would be a guess. Ambient "
-                "production is subtracted from neither side: the realised export "
-                "figure deliberately includes it. Without a configured counter the "
-                "status is not_configured and the verdict can never be exact. null "
-                "is never zero"
-            ),
-        }
+        stage_b["meter_reconciliation"] = self._meter_reconciliation_block()
         stage_b["dispatch_start_active_probe"] = {
             "samples": list(self._dispatch_start_active),
             "count": len(self._dispatch_start_active),
