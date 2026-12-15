@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ...const import FORECAST_WINDOW_WEIGHTS, FORECAST_WINDOWS
 from .load import ERROR_WINDOW, MIN_ERRORS_FOR_BAND
 from .types import ForecastSeries
 from .weather_load import weather_load_series
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
+    from ...storage import DayRecord
     from .signature_roles import BaseDay
 
 HEATING_BALANCE_C = 16.0
@@ -34,8 +36,11 @@ HEATING_OK = "ok"
 HEATING_TOO_FEW_DAYS = "too_few_days"
 HEATING_NO_SLOPE = "no_slope"
 
+BOILER_ROLE = "boiler"
+BOILER_SLOTS = 96
 BOILER_OK = "ok"
 BOILER_NO_BOILER = "no_boiler"
+BOILER_NO_ROLE = BOILER_NO_BOILER
 BOILER_MODELLED = "modelled"
 
 # Same bounds as the clamp of ``BiasCorrectedLoadForecaster``.
@@ -220,3 +225,41 @@ def compose_load(
         for b, h, o in zip(base.p50, heat.p50, boiler, strict=True)
     )
     return series, components
+
+
+def boiler_profile(
+    days: Sequence[DayRecord],
+    blend_windows: Sequence[int] = FORECAST_WINDOWS,
+    modelled: bool = False,
+) -> tuple[list[float], str]:
+    """Learned boiler energy per local quarter slot (kWh) and a status.
+
+    The blend of the per-slot role means over ``blend_windows`` with
+    ``FORECAST_WINDOW_WEIGHTS`` renormalised over the windows that hold boiler
+    data. It is the weather-path counterpart of ``add_back_flexible``: the base
+    profile already excludes the boiler, so this is added on top once. Zeros
+    with ``BOILER_MODELLED`` when the boiler is an LP asset (never added twice)
+    and with ``BOILER_NO_ROLE`` when there is no boiler history.
+    """
+    from ...ems_history import role_quarter_means
+
+    zeros = [0.0] * BOILER_SLOTS
+    if modelled:
+        return zeros, BOILER_MODELLED
+    ordered = sorted(days, key=lambda r: r.day)
+    blended = [0.0] * BOILER_SLOTS
+    total = 0.0
+    for window in blend_windows:
+        recent = ordered[-window:]
+        if not any(
+            s is not None for r in recent for s in (r.role_kwh.get(BOILER_ROLE) or ())
+        ):
+            continue
+        weight = FORECAST_WINDOW_WEIGHTS.get(window, 0.0)
+        means = role_quarter_means(recent, BOILER_ROLE, window)
+        for i, value in enumerate(means):
+            blended[i] += weight * value
+        total += weight
+    if total <= 0.0:
+        return zeros, BOILER_NO_ROLE
+    return [max(0.0, v / total) for v in blended], BOILER_OK

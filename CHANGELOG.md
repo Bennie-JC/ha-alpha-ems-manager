@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.66.1]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.66.1.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.66.1.md).
+
+### Fixed
+
+- Fix (#2113): the EMS's own floor hold no longer blocks the EMS's own LP runs (in-memory takeover); this is the ownership fix that beta.66 wrongly claimed (see the beta.66 note on #2069/#2087).
+- Fix (#2113): a planned start whose volatile cutoff is below the read-back inverter discharge cutoff is refused, also when the start replaces a floor hold; an unreadable inverter cutoff leaves the start as it was.
+- Fix (#2115): the inverter discharge cutoff is also read from the sensor variant, and the floor is never lowered below it.
+- Fix (#2114): the restored control mode is set before the first refresh.
+- Fix (#2116): a minimal floor hold record (held percent and write time) is persisted and restored after a restart when it is younger than the longest dead-man; ownership still requires the exact read-back match.
+- Fix (#2126): while the LP steers a hold step that has reached the floor, the volatile floor hold is written and renewed (decision helper added in #2121); the hold write is skipped when the dispatch is foreign.
+- Fix (#2122): auto-generated dashboard device cards show only relevant entities (visible power and energy sensors, and one switch for a switchable load) instead of every entity of the device.
+- Fix (#2125): the EV plan sensors (`ev_charge_plan`, `ev_expected_soc_at_departure`) are not created while EV planning is disabled, and orphaned registry entries are removed.
+
+### Changed
+
+- Change (#2124): `minimum_soc_forecast` reports the reason `not_reached_within_horizon` when a plan exists and the minimum is not reached in the horizon (en and nl translations added).
+- Change (#2123): a 404 from a price source is logged at DEBUG instead of WARNING, because it is the normal "not published yet" answer.
+
+### Upgrade notes
+
+- No manual action is needed.
+- The owner's inverter discharge cutoff is unchanged and remains a hard limit.
+- The two EV plan sensors disappear while EV planning is off.
+
 ## [1.0.0-beta.66]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.66.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.66.md).
@@ -14,7 +40,7 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.66.md`](docs/ems-ng/R
 ### Fixed
 
 - Fix (#2077): the dispatch floor hold, its verify step and the stop cleanup never write a cutoff below the read-back inverter discharge cutoff.
-- Fix (#2087): the EMS's own restart floor hold is recognised as its own (not foreign), so it no longer blocks an LP charge run.
+- Note (#2087): this entry originally claimed a fix for the floor-hold ownership problem. That claim was wrong: #2087 only added `tests/test_floor_hold_ownership.py`, which pinned the blocking behaviour, and no production fix shipped in beta.66. The real fix ships in 1.0.0-beta.66.1.
 - Fix (#2090, #2076): when only a later tariff step is unconfirmed, the confirmed prefix of the horizon is still steered; the tariff block is reproduced and pinned at the year boundary.
 - Fix (#2073): the planner restart marker stays valid across a release change, while the stored plan snapshot is not reused.
 - Fix (#2070): the options steps grid and solar open without an empty "Error" (an undefined suggested value was not JSON serialisable).

@@ -82,7 +82,9 @@ class _Rig:
         self.c._arm_observe_left = 0
         self.c._plan = None
         self.c._quarter = None
-        self.c.store = SimpleNamespace(execution_record=None)
+        self.c.store = SimpleNamespace(
+            execution_record=None, floor_hold=None, schedule_save=lambda: None
+        )
         self.register = register
         self.ownership = OWNERSHIP_OWNED
         self.surplus: float | None = 0.0

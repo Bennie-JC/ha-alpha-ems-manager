@@ -429,6 +429,7 @@ def test_device_views_from_coordinator_results() -> None:
         function="boiler",
         confidence=SimpleNamespace(value="certain"),
         entity_ids=("sensor.a",),
+        card_entity_ids=("sensor.a",),
     )
     coordinator = SimpleNamespace(device_functions={"stat": result})
     assert ds._device_views(coordinator) == (

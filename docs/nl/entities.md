@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **56 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 59 (plus maximaal drie optionele verwachtingssensoren, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat).
+**In één zin:** Alpha EMS maakt **54 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 57 (plus maximaal drie optionele verwachtingssensoren, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de twee EV-planningssensoren, alleen met EV-planning).
 
-<!-- entity-count: 59 -->
+<!-- entity-count: 57 -->
 
 ## Waarom dit belangrijk is
 

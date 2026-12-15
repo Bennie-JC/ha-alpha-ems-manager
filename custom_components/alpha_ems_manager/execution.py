@@ -117,6 +117,7 @@ from .const import (
     OWNERSHIP_FACTOR_RUN,
     OWNERSHIP_FOREIGN,
     OWNERSHIP_NONE,
+    OWNERSHIP_OWN_HOLD,
     OWNERSHIP_OWNED,
     OWNERSHIP_PROVENANCE_EXACT,
     OWNERSHIP_PROVENANCE_PARAMETERS,
@@ -279,6 +280,10 @@ class OwnershipEvidence:
     #: the coordinator, which owns the permitted dead-man set; ``None`` means not
     #: supplied, and then the duration is reported rather than judged.
     readback_duration_permitted: bool | None = None
+    #: The coordinator's own in-memory floor hold is what the read-back shows.
+    #: Supplied only when the hold record exists, no run record or carried run
+    #: exists, and the read-back matches the held floor exactly. Grants nothing.
+    own_floor_hold: bool = False
     #: What was observed when Alpha EMS released its own dispatch. **beta.43.**
     #: ``None`` -- the default, and what every existing caller passes -- leaves the
     #: verdict exactly as it was.
@@ -627,6 +632,10 @@ def ownership_of(evidence: OwnershipEvidence) -> str:
         # false ``canceled`` into a campaign terminal.
         if evidence.own_release_draining:
             return OWNERSHIP_RELEASING
+        # Our own floor hold, proven by the in-memory hold record AND an exact
+        # read-back match (the coordinator decides that). Authorises no write.
+        if evidence.own_floor_hold and evidence.readback_compatible:
+            return OWNERSHIP_OWN_HOLD
         return OWNERSHIP_FOREIGN
     if not evidence.record_matches:
         return OWNERSHIP_UNPROVEN
@@ -3018,6 +3027,8 @@ def _decide(
     Order of precedence, worst-first, because the cheapest way to be wrong here is
     to check the pleasant cases before the dangerous ones:
 
+    0. our own floor hold (``own_hold``) -- not an inhibit: it falls through like
+       ``none`` so a planned start can arm over it;
     1. a foreign dispatch -- never touched;
     2. ownership that cannot be proven -- also never touched, but reported;
     3. the mode says stop;

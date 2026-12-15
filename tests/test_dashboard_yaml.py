@@ -11,6 +11,7 @@ from tests.entity_ids import (
     ALL_ENTITY_IDS,
     DEFERRABLE_DEVICE_ENTITY_IDS,
     EMERGENCY_RESERVE_ENTITY_IDS,
+    EV_PLAN_ENTITY_IDS,
     EXPECTATION_OPTIONAL_ENTITIES,
     EXPORT_SAMPLE_DEVICE_ENTITY_IDS,
     OUTAGE_ENTITY_IDS,
@@ -45,6 +46,7 @@ def _unknown_ids(text: str) -> set[str]:
     known = (
         set(ALL_ENTITY_IDS)
         | set(DEFERRABLE_DEVICE_ENTITY_IDS)
+        | set(EV_PLAN_ENTITY_IDS)
         | set(OUTAGE_ENTITY_IDS)
         | set(EMERGENCY_RESERVE_ENTITY_IDS)
         | set(PAYBACK_DEVICE_ENTITY_IDS)

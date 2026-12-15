@@ -3596,12 +3596,20 @@ OWNERSHIP_UNPROVEN: Final = "unproven"
 #: proof the answer stays ``foreign``: no fixed grace period is invented.
 OWNERSHIP_RELEASING: Final = "releasing"
 
+#: The EMS's own in-memory floor hold (mode 2, power 0, the held floor as cutoff) is
+#: what is running: the coordinator holds the record of it and the read-back matches
+#: it exactly. Not owned, not degraded, and it authorises **no write**: the renewal
+#: owns the hold, and a planned start arms over it. In-memory only; after a restart
+#: the hold is ``foreign`` again.
+OWNERSHIP_OWN_HOLD: Final = "own_hold"
+
 OWNERSHIP_STATES: Final = (
     OWNERSHIP_NONE,
     OWNERSHIP_OWNED,
     OWNERSHIP_FOREIGN,
     OWNERSHIP_UNPROVEN,
     OWNERSHIP_RELEASING,
+    OWNERSHIP_OWN_HOLD,
 )
 
 #: Why the write boundary refused a command outright.

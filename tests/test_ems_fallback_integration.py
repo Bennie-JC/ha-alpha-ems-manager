@@ -491,7 +491,9 @@ def _pv_only_coordinator(sent, *, stop_lands=True):
     coord._ownership_now = MagicMock(return_value=OWNERSHIP_OWNED)
     # The record as an older release wrote it: the intent, and no action.
     coord.store = SimpleNamespace(
-        execution_record={"intent": EXECUTION_INTENT_PV_ONLY_CHARGE, "action": None}
+        execution_record={"intent": EXECUTION_INTENT_PV_ONLY_CHARGE, "action": None},
+        floor_hold=None,
+        schedule_save=lambda: None,
     )
     results = iter([stop_lands, True] if stop_lands else [False])
 
@@ -924,7 +926,9 @@ def _own_mode_coord(mode, floor_plan):
     assert _run(coord) == () and coord.ems_live.own_mode_active
     coord.control_mode = mode
     coord.config = SimpleNamespace(control_execution_enabled=True, dry_run=False)
-    coord.store = SimpleNamespace(execution_record=None)
+    coord.store = SimpleNamespace(
+        execution_record=None, floor_hold=None, schedule_save=lambda: None
+    )
     coord._carried = None
     coord._quarter = None
     coord._floor_hold = None

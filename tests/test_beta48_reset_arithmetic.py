@@ -86,7 +86,9 @@ class _Rig:
         self.c._quarter_clamps = set()
         self.c._quarter_hold_failures = 0
         self.c._campaign_accrued_row = None
-        self.c.store = SimpleNamespace(execution_record=None)
+        self.c.store = SimpleNamespace(
+            execution_record=None, floor_hold=None, schedule_save=lambda: None
+        )
         self.c._quarter_counter_from = None
         self.c._quarter_counter_to = None
         self.c._quarter_counter_at_cursor = None
