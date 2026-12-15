@@ -221,6 +221,27 @@ change) and every full hour. It holds no entity ids and no error text.
 
 ---
 
+## Which tariff regime is active?
+
+The `price` block holds a `tariff_gate` block next to `tariff_rules` and `tariff_registry`.
+It shows which tariff regime applies and what the last plan did about unconfirmed tariffs.
+It carries only ids, statuses, counts and reasons. Before the first plan has run, every
+value except `regime_today` is `null`.
+
+| Key | Meaning |
+|---|---|
+| `regime_today` | Regime on today's local date: `netting_2026` or `post_netting_2027`. |
+| `regime_window_start` | Regime of the first quarter of the last plan window (same two values). |
+| `regime_window_end` | Regime of the last quarter of the last plan window (same two values). |
+| `supplier_id` | The configured supplier id, or `null`. |
+| `contract_id` | The configured contract id, or `null`. |
+| `tariff_status` | Worst status over the window: `confirmed`, `assumed`, `announced` or `missing`. An owner override counts as `confirmed`. |
+| `blocked_steps` | Number of quarters of the window that cannot be trusted for trading. |
+| `reasons` | Sorted list of reason codes, for example `missing_energy_tax`. |
+| `safe_behaviour` | `none`, `truncate_horizon` (plan only the confirmed quarters) or `block_arbitrage`. |
+
+---
+
 ## What is the entry block?
 
 The `entry` block lists the config entry `version` and `minor_version` and its current

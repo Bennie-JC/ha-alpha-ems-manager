@@ -223,6 +223,27 @@ foutteksten.
 
 ---
 
+## Welk tariefregime is actief?
+
+Het `price`-blok bevat een `tariff_gate`-blok naast `tariff_rules` en `tariff_registry`.
+Het toont welk tariefregime geldt en wat het laatste plan deed met onbevestigde tarieven.
+Het bevat alleen id's, statussen, aantallen en redenen. Zolang er nog geen plan is gedraaid,
+is elke waarde behalve `regime_today` `null`.
+
+| Sleutel | Betekenis |
+|---|---|
+| `regime_today` | Regime op de lokale datum van vandaag: `netting_2026` of `post_netting_2027`. |
+| `regime_window_start` | Regime van het eerste kwartier van het laatste planvenster (dezelfde twee waarden). |
+| `regime_window_end` | Regime van het laatste kwartier van het laatste planvenster (dezelfde twee waarden). |
+| `supplier_id` | Het ingestelde leverancier-id, of `null`. |
+| `contract_id` | Het ingestelde contract-id, of `null`. |
+| `tariff_status` | Slechtste status over het venster: `confirmed`, `assumed`, `announced` of `missing`. Een eigen override telt als `confirmed`. |
+| `blocked_steps` | Aantal kwartieren van het venster dat niet betrouwbaar is om op te handelen. |
+| `reasons` | Gesorteerde lijst met redencodes, bijvoorbeeld `missing_energy_tax`. |
+| `safe_behaviour` | `none`, `truncate_horizon` (alleen de bevestigde kwartieren plannen) of `block_arbitrage`. |
+
+---
+
 ## Wat is het entry-blok?
 
 Het `entry`-blok toont de `version` en `minor_version` van de config entry en de huidige

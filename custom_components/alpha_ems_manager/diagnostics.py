@@ -81,7 +81,7 @@ from .ems.optimizer.params import provenance_report
 from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import config_rule_statuses, options_from_config
 from .ems.tariffs.rule_status import OVERRIDE
-from .ems.tariffs.rules import CONFIRMED
+from .ems.tariffs.rules import CONFIRMED, netting_active_at
 from .ems_bridge import entry_options, resolve_coordinator_efficiency
 from .ems_price_service import RefreshStatus
 from .ems_runner import (
@@ -150,6 +150,29 @@ def _tariff_rules_block(config: Any, today: date) -> dict[str, Any]:
             else None
         ),
         "confirmed": all(f.status in (CONFIRMED, OVERRIDE) for f in fields),
+    }
+
+
+def _tariff_gate_block(coordinator: Any, today: date) -> dict[str, Any]:
+    """The tariff gate of the last plan: ids, statuses, counts and reasons only.
+
+    Every plan-derived value is None before a plan has run; ``regime_today`` is
+    always set.
+    """
+    gate = getattr(getattr(coordinator, "ems_shadow", None), "tariff_gate", None)
+    config = getattr(coordinator, "config", None)
+    return {
+        "regime_today": (
+            "netting_2026" if netting_active_at(today) else "post_netting_2027"
+        ),
+        "regime_window_start": None if gate is None else gate.regime_start,
+        "regime_window_end": None if gate is None else gate.regime_end,
+        "supplier_id": getattr(config, "supplier_id", None) or None,
+        "contract_id": getattr(config, "contract_id", None) or None,
+        "tariff_status": None if gate is None else gate.tariff_status,
+        "blocked_steps": None if gate is None else gate.blocked_steps,
+        "reasons": None if gate is None else sorted(gate.reasons),
+        "safe_behaviour": None if gate is None else gate.safe_behaviour,
     }
 
 
@@ -1846,6 +1869,7 @@ async def async_get_config_entry_diagnostics(
                 **_tariff_rules_block(config, dt_util.now().date()),
             },
             "tariff_registry": registry_health(config, dt_util.now().date()),
+            "tariff_gate": _tariff_gate_block(coordinator, dt_util.now().date()),
             "leading_source": {
                 day.isoformat(): source
                 for day, source in sorted(coordinator.price_leading_source.items())
