@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from itertools import pairwise
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -223,10 +224,10 @@ def test_no_cycle_is_skipped_over_a_seven_day_schedule(monkeypatch) -> None:
                 cycles.append(tracker.last_cycle)
         temp = round(float(temps[96]), 2)
     assert cycles, "a cycle must happen"
-    stamps = [c for c in cycles]
+    stamps = cycles
     # Consecutive cycles are never more than 7 days apart (first one is early).
     assert stamps[0] <= T0 + timedelta(days=1)
-    for a, c in zip(stamps, stamps[1:], strict=False):
+    for a, c in pairwise(stamps):
         assert c - a <= timedelta(days=7, minutes=15)
     assert T0 + timedelta(days=8) - stamps[-1] <= timedelta(days=7, minutes=15)
 
