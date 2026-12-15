@@ -2337,6 +2337,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: so beta.20 flips a barrier rather than also discovering that the
         #: cooldown gate had never had anything to read.
         self._last_control_write: datetime | None = None
+        #: When an authorised start or power increase last landed: the start
+        #: cooldown's anchor. Unlike ``_last_control_write`` it is never moved by
+        #: the own floor hold, its renewal, a stop or a cleanup, so a hold kept
+        #: below the reserve cannot keep the next start refused (#2113).
+        self._last_start_write: datetime | None = None
+        self._pending_starts_or_increases = False
         #: Commands the send site would have written while dry run is on.
         self._dry_run_commands = 0
         self._last_control_power_kw: float | None = None
@@ -10754,6 +10760,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "ownership": {"state": ownership},
             "write_boundary": {
                 "action": reset_action if source == "off_reset" else None,
+        self._pending_starts_or_increases = False
                 "source": source,
                 "stage_one": [step.as_dict() for step in stage_one],
                 "stage_two": [step.as_dict() for step in stage_two],
@@ -16153,6 +16160,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # keeps ``idle`` from being the only thing a reader ever sees after
                 # a run, and it is a transition rather than an inference.
                 #
+            if getattr(self, "_pending_starts_or_increases", False):
+                # Only an authorised start or increase arms the start cooldown;
+                # a stop, a cleanup or a re-arm of a running run does not.
+                self._last_start_write = now
                 # **Both words, since beta.39.** ``plan_reset`` is one staged
                 # sequence carrying the stop, the resting values and the marker
                 # release, so reaching this line means the cleanup landed too --
@@ -17028,6 +17039,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     readback_compatible=evidence_now.readback_compatible,
                     contradicted=False,
                 ),
+        starts_or_increases = False
                 steps=tuple(step.entity_id for step in commands),
                 attempts_made=self._emergency_attempts,
             )
@@ -17185,6 +17197,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # same stop -- has always torn down. This is the refresh path joining it, so
         # every genuine abort reaches one helper rather than three.
         self._pending_is_emergency = bool(degraded)
+        # Only an authorised start or increase arms the start cooldown, and only
+        # once its write has landed (the staged send reads this).
+        self._pending_starts_or_increases = bool(
+            starts_or_increases and decision is not None and decision.authorized
+        )
         # Carried to the teardown so the campaign terminal names why it ended,
         # rather than being closed with an anonymous ``None``.
         self._pending_stop_reason = (stage_b.get("write_boundary") or {}).get(
@@ -17323,8 +17340,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             export_margin_percent=self.config.control_export_margin_percent,
             seconds_since_last_write=(
                 None
-                if self._last_control_write is None
-                else (now - self._last_control_write).total_seconds()
+                if getattr(self, "_last_start_write", None) is None
+                else (now - self._last_start_write).total_seconds()
             ),
         )
 
@@ -17340,6 +17357,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._control_events.insert(
             0,
             {
+            # From the last start or increase, not the last write of any kind:
+            # the own floor hold, its renewal and a row-end stop or cleanup must
+            # not keep a planned start refused (#2113).
                 "at": now.isoformat(),
                 "state": state,
                 "inhibit_reason": verdict.inhibit_reason,
