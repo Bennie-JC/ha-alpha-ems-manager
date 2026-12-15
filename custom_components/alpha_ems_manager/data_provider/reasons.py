@@ -11,6 +11,10 @@ REASON_LEARNING_IN_PROGRESS = "learning_in_progress"
 REASON_PLAN_NOT_AVAILABLE = "plan_not_available"
 REASON_NOT_PLANNED = "not_planned"
 REASON_LEARNED_REJECTED = "learned_rejected"
+# Boiler planning is on but the boiler cannot enter the plan (ems_runner states).
+REASON_BOILER_INVALID_OPTIONS = "invalid_options"
+REASON_BOILER_NO_TEMPERATURE_SIGNAL = "no_temperature_signal"
+REASON_BOILER_LEGIONELLA_UNREACHABLE = "legionella_unreachable"
 REASON_FIRST_DAY_IN_PROGRESS = "first_day_in_progress"
 # Learned finalised days exist, but the net-return accumulator has not sealed one yet.
 REASON_SEALING_PENDING = "sealing_pending"
@@ -77,6 +81,9 @@ REASON_CODES = frozenset(
         REASON_LEARNING_IN_PROGRESS,
         REASON_PLAN_NOT_AVAILABLE,
         REASON_NOT_PLANNED,
+        REASON_BOILER_INVALID_OPTIONS,
+        REASON_BOILER_NO_TEMPERATURE_SIGNAL,
+        REASON_BOILER_LEGIONELLA_UNREACHABLE,
         REASON_LEARNED_REJECTED,
         REASON_PATTERN_UNRELIABLE,
         REASON_FIRST_DAY_IN_PROGRESS,

@@ -624,7 +624,7 @@ def build_dashboard(
     thermal = []
     if profile.has_heating_cooling:
         thermal.append(const.SENSOR_EXPECTED_HEATING_COOLING)
-    if profile.has_boiler:
+    if profile.has_boiler_plan:
         thermal.append(const.SENSOR_EXPECTED_BOILER)
     if thermal:
         views.append(

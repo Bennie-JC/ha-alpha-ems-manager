@@ -188,7 +188,11 @@ def test_tariffs_updated_without_an_applied_period_has_its_own_reason(
         ("expected_ev_need", {}, "not_configured"),
         ("expected_ev_need", {"ev_charger_entity": "x.y"}, "not_planned"),
         ("expected_boiler", {}, "not_configured"),
-        ("expected_boiler", {"boiler_planning_enabled": True}, "not_planned"),
+        (
+            "expected_boiler",
+            {"boiler_planning_enabled": True},
+            "no_temperature_signal",
+        ),
     ],
 )
 def test_plan_sensors_say_not_configured_or_not_planned(
@@ -203,6 +207,44 @@ def test_plan_sensors_say_not_configured_or_not_planned(
     assert description.value_fn(coordinator) is None
     assert _reason(key, coordinator) == expected
     assert description.attributes_fn(coordinator)["unavailable_reason"] == expected
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        ("invalid_options", "invalid_options"),
+        ("no_temperature_signal", "no_temperature_signal"),
+        ("legionella_unreachable", "legionella_unreachable"),
+        ("active", "not_planned"),
+    ],
+)
+@pytest.mark.parametrize("control", [True, False])
+def test_expected_boiler_reports_the_planning_state(
+    state, expected, control, monkeypatch
+):
+    from custom_components.alpha_ems_manager import ems_runner
+
+    monkeypatch.setattr(ems_runner, "boiler_planning_state", lambda c, o: state)
+    coordinator = _Empty(None)
+    coordinator.entry.options = {
+        "boiler_planning_enabled": True,
+        "boiler_control_enabled": control,
+        "permit_boiler": control,
+    }
+    assert _reason("expected_boiler", coordinator) == expected
+    assert expected in UNAVAILABLE_REASONS
+
+
+def test_expected_boiler_state_read_failure_keeps_not_planned(monkeypatch):
+    from custom_components.alpha_ems_manager import ems_runner
+
+    def boom(c, o):
+        raise RuntimeError("synthetic")
+
+    monkeypatch.setattr(ems_runner, "boiler_planning_state", boom)
+    coordinator = _Empty(None)
+    coordinator.entry.options = {"boiler_planning_enabled": True}
+    assert _reason("expected_boiler", coordinator) == "not_planned"
 
 
 def test_every_default_reason_is_in_the_catalogue() -> None:

@@ -24,6 +24,7 @@ FULL = InstallationProfile(
     has_ev=True,
     has_heating_cooling=True,
     has_boiler=True,
+    has_boiler_plan=True,
     has_outage_management=True,
 )
 NO_EV = InstallationProfile(
@@ -31,6 +32,7 @@ NO_EV = InstallationProfile(
     has_battery=True,
     has_heating_cooling=True,
     has_boiler=True,
+    has_boiler_plan=True,
     has_outage_management=True,
 )
 PV_ONLY = InstallationProfile(has_pv=True)

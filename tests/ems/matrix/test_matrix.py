@@ -116,6 +116,7 @@ def _dashboard_profile(case: Case) -> DashboardProfile:
         has_ev=case.has("ev"),
         has_heating_cooling=case.has("heat_pump"),
         has_boiler=case.has("boiler"),
+        has_boiler_plan=case.has("boiler"),
         has_outage_management=case.has("ups"),
     )
 

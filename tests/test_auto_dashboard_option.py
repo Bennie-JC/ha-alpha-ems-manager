@@ -118,6 +118,17 @@ def test_equipment_flags_default_false() -> None:
     assert not config.has_outage_management
 
 
+def test_has_boiler_plan_comes_from_planning_only() -> None:
+    assert SourceConfig.from_entry(_entry(boiler_planning_enabled=True)).has_boiler_plan
+    for key, value in (
+        ("boiler_forecast_enabled", True),
+        ("boiler_device", "water_heater.boiler"),
+    ):
+        config = SourceConfig.from_entry(_entry(**{key: value}))
+        assert config.has_boiler is True
+        assert config.has_boiler_plan is False
+
+
 @pytest.mark.parametrize(
     "key", ["boiler_planning_enabled", "boiler_forecast_enabled", "boiler_device"]
 )
@@ -192,6 +203,7 @@ async def test_run_sync_stores_no_card_for_a_device_with_only_dead_entities(
                 ev_power_entity=None,
                 has_heating_cooling=False,
                 has_boiler=False,
+                has_boiler_plan=False,
                 has_outage_management=False,
             ),
             device_functions=results,
