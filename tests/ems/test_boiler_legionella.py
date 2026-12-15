@@ -110,3 +110,16 @@ def test_module_is_pure():
         for a in (getattr(n, "names", None) or [None])
     }
     assert not {"homeassistant", "numpy", "scipy"} & roots
+
+
+def test_tracker_observes_only_real_hot_readings():
+    tracker = bl.LegionellaTracker()
+    now = datetime(2027, 1, 5, 12, 0)
+    assert tracker.last_cycle is None
+    tracker.observe(now, None)
+    tracker.observe(now, 59.9)
+    assert tracker.last_cycle is None
+    tracker.observe(now, 60.0)
+    assert tracker.last_cycle == now
+    tracker.observe(now + timedelta(hours=1), 50.0)
+    assert tracker.last_cycle == now
