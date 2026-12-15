@@ -19,7 +19,7 @@ from scripts.restart_cycle.result import RestartResult
 SEED_SCENARIO = seed.WRITE_SCENARIO
 LOG_FILE = "home-assistant.log"
 #: HA version the core-update scenario first boots on (``hacs.json`` minimum).
-CORE_UPDATE_FROM_HA_VERSION = "2025.1.0"
+CORE_UPDATE_FROM_HA_VERSION = "2025.6.0"
 PLAN_WAIT_S = 180
 
 

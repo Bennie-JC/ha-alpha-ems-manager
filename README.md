@@ -5,7 +5,7 @@
 [![CI](https://github.com/Bennie-JC/ha-alpha-ems-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/Bennie-JC/ha-alpha-ems-manager/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Bennie-JC/ha-alpha-ems-manager?include_prereleases&sort=semver)](https://github.com/Bennie-JC/ha-alpha-ems-manager/releases)
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz/)
-[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2025.1%2B-41BDF5.svg)](https://www.home-assistant.io/)
+[![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2025.6%2B-41BDF5.svg)](https://www.home-assistant.io/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **Een Energy Management System (EMS) in Home Assistant voor een AlphaESS-thuisbatterij
@@ -95,7 +95,7 @@ kies je zelf welke sensor dat is. Alpha EMS praat niet met de meter zelf.
 
 **5. Home Assistant**
 
-Minimum Home Assistant version: 2025.1.0
+Minimum Home Assistant version: 2025.6.0
 
 ### Optioneel
 

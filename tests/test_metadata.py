@@ -17,7 +17,7 @@ import pytest
 COMPONENT = Path("custom_components/alpha_ems_manager")
 
 #: The lowest Home Assistant release this project claims to support.
-MINIMUM_HA = "2025.1.0"
+MINIMUM_HA = "2025.6.0"
 
 
 def read_json(path: Path) -> dict:
@@ -57,8 +57,9 @@ def test_the_minimum_is_at_least_as_new_as_the_apis_used() -> None:
     """The floor is justified by what the code actually calls.
 
     ``entry.runtime_data`` and generic ``ConfigEntry`` typing arrived in 2024.6
-    and coordinator ``config_entry`` support in 2024.8, so anything below 2025.1
-    would be optimistic at best.
+    and coordinator ``config_entry`` support in 2024.8, and the admin services use
+    ``supports_response`` on ``async_register_admin_service`` (2025.6), so
+    anything below 2025.6 would be optimistic at best.
     """
     sources = "\n".join(
         path.read_text(encoding="utf-8") for path in COMPONENT.glob("*.py")
@@ -67,7 +68,10 @@ def test_the_minimum_is_at_least_as_new_as_the_apis_used() -> None:
     assert "config_entry=entry" in sources
 
     major, minor, _patch = MINIMUM_HA.split(".")
-    assert (int(major), int(minor)) >= (2024, 8)
+    assert (int(major), int(minor)) >= (2025, 6)
+    assert "supports_response=" in (COMPONENT / "services.py").read_text(
+        encoding="utf-8"
+    )
 
 
 def highspy_pins(lines: list[str]) -> list[str]:
