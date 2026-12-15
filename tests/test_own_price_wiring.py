@@ -7,8 +7,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 
 from custom_components.alpha_ems_manager import coordinator as coord_mod
+from custom_components.alpha_ems_manager.const import DOMAIN
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.ems.prices.quarters import (
     MARKET_TZ,
@@ -68,6 +74,9 @@ def _coordinator(store=None, service=None):
     c.price_history = {}
     c._day_prices = {}
     c._own_price_unsub = None
+    c._price_refresh_debouncer = SimpleNamespace(
+        async_call=AsyncMock(), async_shutdown=MagicMock()
+    )
     c.price_leading_source = {}
     c.price_own_rejected = {}
     c.config = SimpleNamespace(supplier_id="")
@@ -220,7 +229,11 @@ def test_start_arms_timer_and_registers_unload_with_a_service() -> None:
     with patch.object(coord_mod, "async_track_point_in_utc_time") as track:
         c._start_own_price_timer()
     track.assert_called_once()
-    c.entry.async_on_unload.assert_called_once_with(c._cancel_own_price_timer)
+    registered = [call.args[0] for call in c.entry.async_on_unload.call_args_list]
+    assert registered == [
+        c._cancel_own_price_timer,
+        c._price_refresh_debouncer.async_shutdown,
+    ]
     assert c._own_price_unsub is track.return_value
 
 
@@ -315,3 +328,106 @@ async def test_timer_raises_the_price_issue_when_all_sources_are_down() -> None:
     ):
         await c._handle_own_price_timer(now)
     assert ir.async_create_issue.call_args.args[2] == "all_prices_unavailable"
+
+
+async def _run_timer(c, now=None):
+    now = now or datetime(2026, 6, 10, 15, 0, tzinfo=UTC)
+    with (
+        patch.object(
+            coord_mod.dt_util, "get_default_time_zone", return_value=MARKET_TZ
+        ),
+        patch.object(coord_mod, "async_track_point_in_utc_time") as track,
+        patch.object(coord_mod, "sync_price_issue") as notice,
+    ):
+        await c._handle_own_price_timer(now)
+    return track, notice
+
+
+def _new_day_case(add=True):
+    store = _FakeStore(_price_day(TODAY))
+    service = _FakeService(store, add=[_price_day(TOMORROW)] if add else [])
+    c = _coordinator(store, service)
+    c.price_forecasts = {TODAY: _frank_down(TODAY), TOMORROW: _frank_down(TOMORROW)}
+    return c, store, service
+
+
+@pytest.mark.asyncio
+async def test_new_complete_day_requests_exactly_one_refresh() -> None:
+    c, _store, _service = _new_day_case()
+    track, notice = await _run_timer(c)
+    c._price_refresh_debouncer.async_call.assert_awaited_once()
+    # re-arm and price notice unchanged
+    track.assert_called_once()
+    notice.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_no_new_complete_day_requests_no_refresh() -> None:
+    c, _store, _service = _new_day_case(add=False)
+    await _run_timer(c)
+    c._price_refresh_debouncer.async_call.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_incomplete_new_day_requests_no_refresh() -> None:
+    store = _FakeStore(_price_day(TODAY))
+    service = _FakeService(store, add=[_price_day(TOMORROW, complete=False)])
+    c = _coordinator(store, service)
+    await _run_timer(c)
+    c._price_refresh_debouncer.async_call.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_new_day_with_unchanged_merge_requests_no_refresh() -> None:
+    c, _store, _service = _new_day_case()
+    with patch.object(c, "_with_own_prices", return_value=c.price_forecasts):
+        track, _notice = await _run_timer(c)
+    c._price_refresh_debouncer.async_call.assert_not_awaited()
+    track.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_refresh_failure_requests_nothing_and_rearms() -> None:
+    c, _store, service = _new_day_case()
+    service.async_refresh = AsyncMock(side_effect=RuntimeError("boom"))
+    track, notice = await _run_timer(c)
+    c._price_refresh_debouncer.async_call.assert_not_awaited()
+    track.assert_called_once()
+    notice.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_merge_failure_requests_nothing_and_rearms() -> None:
+    c, _store, _service = _new_day_case()
+    with patch.object(c, "_with_own_prices", side_effect=RuntimeError("boom")):
+        track, _notice = await _run_timer(c)
+    c._price_refresh_debouncer.async_call.assert_not_awaited()
+    track.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_two_timer_runs_collapse_in_the_coordinators_own_debouncer(
+    hass,
+) -> None:
+    """The coordinator's own debouncer, fake clock: two runs, one update."""
+    entry = MockConfigEntry(domain=DOMAIN, title="ems", data={}, options={})
+    entry.add_to_hass(hass)
+    real = AlphaEmsCoordinator(hass, entry)
+    c, store, service = _new_day_case()
+    c._price_refresh_debouncer = real._price_refresh_debouncer
+    update = AsyncMock()
+    start = dt_util.utcnow()
+    with patch.object(AlphaEmsCoordinator, "_async_update_data", update):
+        await _run_timer(c)
+        store._days.pop(TOMORROW)
+        c.price_forecasts = {
+            TODAY: _frank_down(TODAY),
+            TOMORROW: _frank_down(TOMORROW),
+        }
+        service.add = [_price_day(TOMORROW)]
+        await _run_timer(c)
+        await hass.async_block_till_done()
+        assert update.await_count == 0
+        async_fire_time_changed(hass, start + timedelta(seconds=30))
+        await hass.async_block_till_done()
+    assert update.await_count == 1

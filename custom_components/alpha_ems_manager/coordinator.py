@@ -31,6 +31,7 @@ from homeassistant.const import (
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir  # noqa: F401  (patched by tests)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.event import (
     async_call_later,
     async_track_point_in_utc_time,
@@ -857,6 +858,8 @@ def _rounded_price(value: float | None) -> float | None:
 #: Seconds after each quarter boundary at which the bucket is closed. The small
 #: delay lets sources that publish exactly on the boundary land first.
 _QUARTER_TRIGGER_SECOND = 5
+#: Cooldown of the debounced plan refresh requested by a new own price day.
+_PRICE_REFRESH_COOLDOWN_S = 10.0
 
 #: Shape version of the persisted open-quarter snapshot. beta.50.
 #:
@@ -2086,6 +2089,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=None,
         )
         self.entry = entry
+        #: Collapses plan refreshes requested by the own price timer. Trailing
+        #: only (not immediate), so timer runs close together give one update.
+        self._price_refresh_debouncer: Debouncer[None] = Debouncer(
+            hass,
+            _LOGGER,
+            cooldown=_PRICE_REFRESH_COOLDOWN_S,
+            immediate=False,
+            function=self.async_refresh,
+        )
         #: Emergency reserve decision; set by the wiring, ``None`` while off.
         self.emergency_reserve: ReserveDecision | None = None
         #: Retry state, block reason and repair notice of the reserve floor
@@ -15827,6 +15839,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Arm the own-price refresh, only when the own source is enabled."""
         if self.price_service is not None:
             self.entry.async_on_unload(self._cancel_own_price_timer)
+            self.entry.async_on_unload(self._price_refresh_debouncer.async_shutdown)
             self._arm_own_price_timer(dt_util.utcnow())
 
     def _cancel_own_price_timer(self) -> None:
@@ -15847,17 +15860,33 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if service is None or store is None:
             return
         try:
+            before = {
+                d
+                for d in store.days()
+                if (s := store.get_day(d)) is not None and s.complete
+            }
             await service.async_refresh(now)
             tz = dt_util.get_default_time_zone()
             local = now.astimezone(tz)
             merged = self._with_own_prices(
                 self.price_forecasts, local, local.date(), tz
             )
-            if merged != self.price_forecasts:
+            plan_input_changed = merged != self.price_forecasts
+            if plan_input_changed:
                 self.price_forecasts = merged
                 update_price_history(self.price_history, merged, local)
                 capture_day_prices(self._day_prices, merged, tz)
             store.schedule_save()
+            after = {
+                d
+                for d in store.days()
+                if (s := store.get_day(d)) is not None and s.complete
+            }
+            if plan_input_changed and after - before:
+                # A new complete price day (typically tomorrow): plan on it now
+                # instead of waiting for the next quarter tick. Debounced, so
+                # timer runs close together collapse into one refresh.
+                await self._price_refresh_debouncer.async_call()
         except Exception:
             _LOGGER.debug("own price refresh failed", exc_info=True)
         try:
