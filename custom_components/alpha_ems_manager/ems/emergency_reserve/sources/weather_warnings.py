@@ -186,6 +186,7 @@ class WeatherWarningsSource:
         self._last_ok: datetime | None = None
         self._etag: str | None = None
         self._last_modified: str | None = None
+        self._failing = False
 
     async def async_fetch(self, now: datetime) -> SourceReport:
         """Fetch a report; never raises."""
@@ -216,10 +217,35 @@ class WeatherWarningsSource:
     def _describe(err: Exception) -> str:
         if isinstance(err, TimeoutError):
             return "request timed out"
-        return str(err) or type(err).__name__
+        if isinstance(err, _FetchError):
+            # Our own short messages: never built from a URL or the key.
+            return str(err) or type(err).__name__
+        # Library errors can embed the request URL (with query string), so
+        # only the class name is kept.
+        return type(err).__name__
 
     def _error(self, now: datetime, detail: str) -> SourceReport:
-        _LOGGER.debug("Weather warnings source failed: %s", detail)
+        if self._failing:
+            _LOGGER.debug("Weather warnings source failed: %s", detail)
+        else:
+            _LOGGER.warning("Weather warnings source failed: %s", detail)
+        self._failing = True
+        if self._report is not None and self._last_ok is not None:
+            # Keep the last good report through the grace window; the risk
+            # model ages it out by max_age * stale_factor.
+            warnings = tuple(
+                w
+                for w in self._report.warnings
+                if w.valid_to is None or w.valid_to > now
+            )
+            return SourceReport(
+                SOURCE_ID,
+                SourceStatus.ERROR,
+                self._last_ok,
+                MAX_AGE,
+                warnings=warnings,
+                detail=detail,
+            )
         return SourceReport(SOURCE_ID, SourceStatus.ERROR, None, MAX_AGE, detail=detail)
 
     def _cached(self, now: datetime) -> SourceReport:
@@ -240,6 +266,7 @@ class WeatherWarningsSource:
             SOURCE_ID, SourceStatus.OK, now, MAX_AGE, warnings=warnings
         )
         self._last_ok = now
+        self._failing = False
         return self._report
 
     async def _parse(self, payload: Any, now: datetime) -> tuple[WeatherWarning, ...]:
@@ -271,6 +298,7 @@ class WeatherWarningsSource:
         ) as resp:
             if resp.status == 304 and self._report is not None:
                 self._last_ok = now
+                self._failing = False
                 self._report = SourceReport(
                     SOURCE_ID,
                     SourceStatus.OK,

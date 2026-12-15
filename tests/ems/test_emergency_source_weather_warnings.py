@@ -290,3 +290,54 @@ async def test_cancelled_error_propagates():
     src = _source(FakeSession(asyncio.CancelledError()))
     with pytest.raises(asyncio.CancelledError):
         await src.async_fetch(NOW)
+
+
+async def test_error_detail_never_embeds_url_or_coordinates():
+    secret = f"https://x.example/feed?lat={INSIDE[0]}&key=SECRET"
+    src = _source(FakeSession(OSError(secret)))
+    report = await src.async_fetch(NOW)
+    assert report.detail == "OSError"
+    assert "SECRET" not in report.detail
+
+
+async def test_first_failure_logs_warning_then_debug(caplog):
+    import logging
+
+    session = FakeSession(FakeResponse(500), FakeResponse(500), _ok(_payload()))
+    src = _source(session)
+    with caplog.at_level(logging.DEBUG, logger=ww.__name__):
+        await src.async_fetch(NOW)
+        await src.async_fetch(NOW + timedelta(minutes=20))
+    levels = [r.levelno for r in caplog.records if "failed" in r.getMessage()]
+    assert levels == [logging.WARNING, logging.DEBUG]
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG, logger=ww.__name__):
+        await src.async_fetch(NOW + timedelta(minutes=40))  # success resets
+    session.responses.append(FakeResponse(500))
+    with caplog.at_level(logging.DEBUG, logger=ww.__name__):
+        await src.async_fetch(NOW + timedelta(minutes=60))
+    assert [r.levelno for r in caplog.records if "failed" in r.getMessage()] == [
+        logging.WARNING
+    ]
+
+
+async def test_failed_poll_keeps_last_good_report_within_grace():
+    session = FakeSession(_ok(_payload(_alert())), FakeResponse(500))
+    src = _source(session)
+    first = await src.async_fetch(NOW)
+    later = NOW + timedelta(minutes=20)
+    report = await src.async_fetch(later)
+    assert report.status is SourceStatus.ERROR
+    assert report.fetched_at == first.fetched_at == NOW
+    assert report.warnings == first.warnings
+    assert report.detail == "feed returned HTTP 500"
+
+
+async def test_failed_poll_filters_expired_warnings_of_kept_report():
+    session = FakeSession(_ok(_payload(_alert())), FakeResponse(500))
+    src = _source(session)
+    await src.async_fetch(NOW + timedelta(hours=7, minutes=50))
+    report = await src.async_fetch(NOW + timedelta(hours=8, minutes=5))
+    assert report.status is SourceStatus.ERROR
+    assert report.fetched_at is not None
+    assert report.warnings == ()

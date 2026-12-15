@@ -198,12 +198,15 @@ def assess_risk(
     config = config or RiskConfig()
     candidates: list[_Candidate] = []
     expired: list[str] = []
+    never_fetched: set[str] = set()
     for report in reports:
         state = _source_state(report, now, config)
         if state == "ignore":
             continue
         if state == "expired":
             expired.append(report.source_id)
+            if report.fetched_at is None:
+                never_fetched.add(report.source_id)
             continue
         for interruption in report.interruptions:
             cand = _interruption_candidate(interruption, now, config)
@@ -222,10 +225,11 @@ def assess_risk(
     if expired:
         names = ", ".join(sorted(expired))
         stale_note = f"; source stale or unavailable beyond grace: {names}"
+        kind = "source_unavailable" if never_fetched >= set(expired) else "stale_source"
         if best is season:
             best = _Candidate(
                 season.level,
-                f"stale_source:{expired[0] if len(expired) == 1 else 'multiple'}",
+                f"{kind}:{expired[0] if len(expired) == 1 else 'multiple'}",
                 season.reason + stale_note,
                 None,
             )
