@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.67.3]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.3.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.3.md).
+
+### Fixed
+
+- Fix (#2113, PR #2177): floor hold gaps below the emergency reserve. An LP step that the quarter's frozen decision does not execute (below the minimum delivery, a refused charge, a `hold` with reason `below_reserve`) counts as a hold step in `decide_lp_floor_hold`, so it no longer keeps the floor hold away. `_run_owns_battery` counts only a run record: an admitted run without a record (window still closed, or open with nothing commanded) and its open quarter no longer count as busy, in the enforcement and in the physical tick. The admitted quarter's reserve-recovery charge (`reserve_recovery_buy`) is now commanded at its own clamped rate beside a `hold` / `below_reserve` decision of a newer plan (`align_with_decision(..., recovery_charge=True)`, `_recovery_quarter_open`); every other charge beside a hold is still dropped. Includes the commits of the closed PR #2176.
+- Fix (#2113, PR #2181): the EMS's own floor hold is marked as owned. `plan_dispatch_floor_hold` claims the owner marker first, at every hold-writing site (enforcement, renewal after an expiry or an enable-off reset, row-end stop), and the new `_async_write_floor_hold` records the hold claim before the first write and restores the previous claim when the write does not land. With the marker on, an exact own-hold match reads as `own_hold`, so the next planned run can start over the hold instead of being inhibited. The renewal no longer drops the hold for a merely carried run and re-claims the marker on every renewal, and the tick re-writes the hold while the battery is below the reserve floor and no run record exists. Only volatile dispatch registers are written; the inverter's own discharge cutoff is never written.
+- Fix (#2171, PR #2174): net-return day sealing is retried. A day skipped because the start SoC or the flows were missing is retried at the next refresh on the same local day and sealed once both exist; a day is marked handled only after it was processed. New reason `sealing_pending` for the LP ledger, net-return, savings and payback sensors when learned finalised days exist but no day is sealed yet. The diagnostics gain `net_return_last_seal` (date, outcome and reason of the last seal attempt) and an `ems_runtime_store` block (`loaded`, `read_only`, `load_error_trend_samples`, counts only).
+- Fix (#2172, PR #2178): `minimum_soc_forecast` reports the time the plan reaches the effective floor, the larger of the hard minimum SoC and the plan's reserve floor, so the sensor can be reached while the emergency reserve is active. With the reserve off the behaviour is unchanged; the hard floor, the inverter cutoff and all write paths are unchanged.
+- Fix (refs #2150, PR #2180): the weather warnings source of the emergency reserve gets its own fetch budget (`FETCH_BUDGET_S`, primary and fallback provider plus a margin) and the refresher grants it a per-source `timeout_s` just above that budget. A budget hit now goes through the source's own error path, so the fallback provider is tried and the last good report is kept within the grace window with cause `timeout`, instead of the source staying in `error` / `timeout`. The refresher's outer cap stays as a hard limit for every source.
+
+### Changed
+
+- Change (#2125, PR #2175): the expected EV charging today and tomorrow sensors are only created when EV planning is enabled, like the expected EV need sensor; their registry entries are removed at setup while EV planning is off. The generated dashboard no longer shows the EV expectation cards then (new `ev_planning` flag in the dashboard profile). The entity docs (en and nl) describe the condition.
+- Change (#2173, PR #2179): the expected boiler sensor reports why the boiler is not planned, with the new reasons `invalid_options`, `no_temperature_signal` and `legionella_unreachable` (texts in en and nl); an active planning state without boiler load stays `not_planned`. The expected-boiler dashboard card is rendered only when boiler planning is on (new `has_boiler_plan` profile flag); the payback boiler view is unchanged.
+
 ## [1.0.0-beta.67.2]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.2.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.67.2.md).
