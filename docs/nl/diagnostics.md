@@ -15,8 +15,8 @@ is een lijst van vragen.
 
 **Instellingen → Apparaten en diensten → Alpha EMS Manager → Diagnostiek downloaden**
 
-Je krijgt een JSON-bestand. Er staan geen inloggegevens in — de integratie heeft die niet
-— en geen volledige geschiedenis.
+Je krijgt een JSON-bestand. Er staan geen inloggegevens in (geheime opties zijn geredigeerd)
+en geen volledige geschiedenis.
 
 ---
 
@@ -237,7 +237,7 @@ Entiteit-id's staan er zoals ingesteld.
 
 ## Wat er níet in de diagnostiek staat
 
-Geen inloggegevens, geen volledige leergeschiedenis, en geen prijsreeksen. Het `price`-blok
+Geen inloggegevens (geredigeerd in het `entry`-blok), geen volledige leergeschiedenis, en geen prijsreeksen. Het `price`-blok
 bevat de aantallen, de dekking, de horizon en waarom de volgende dag eventueel ontbreekt —
 maar nooit de reeks zelf.
 

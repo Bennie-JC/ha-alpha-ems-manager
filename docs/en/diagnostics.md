@@ -15,7 +15,7 @@ field — it is a list of questions.
 
 **Settings → Devices & Services → Alpha EMS Manager → Download diagnostics**
 
-You get a JSON file. It contains no credentials — the integration holds none — and no full
+You get a JSON file. It contains no credentials (any secret-like option value is redacted) and no full
 history dump.
 
 ---
@@ -235,7 +235,7 @@ configured.
 
 ## What is not in diagnostics
 
-No credentials, no full learning history, and no price series. The `price` block carries
+No credentials (redacted in the `entry` block), no full learning history, and no price series. The `price` block carries
 the counts, the coverage, the horizon and why the next day may be absent — but never the
 series itself.
 
