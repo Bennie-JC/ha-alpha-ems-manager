@@ -3002,6 +3002,7 @@ class ShadowRunner:
             "purchase_class_counts": self._purchase_class_counts(),
             "reserve_source": self._emergency.reserve_source,
             "restart_gate": self._restart_gate_block(),
+            "net_return_restore": getattr(self.net_return, "restore_info", None),
         }
 
     def _restart_gate_block(self) -> dict[str, Any] | None:

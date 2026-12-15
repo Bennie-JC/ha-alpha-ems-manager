@@ -214,6 +214,9 @@ class NetReturnAccumulator:
         #: Last seen local date (ISO); a change triggers the sealing.
         self._day: str | None = None
         self._sealed_days: list[SealedDay] = []
+        #: Outcome of the last ``restore`` (counts, day, reason; no amounts);
+        #: ``None`` until ``restore`` ran. Shown in the EMS diagnostics.
+        self.restore_info: dict[str, Any] | None = None
         #: Per-quarter ledger for the campaign trade result:
         #: ``{quarter_start: [import_kwh, export_kwh, import_price, export_price]}``
         #: of the last ``LEDGER_DAYS`` days, the first moment it can vouch for
@@ -275,18 +278,45 @@ class NetReturnAccumulator:
         accumulator empty and returns ``False``.
         """
         self.restored = True
+        info: dict[str, Any] = {
+            "document_loaded": data is not None,
+            "sealed_days_restored": 0,
+            "sealed_days_skipped": 0,
+            "day": None,
+            "reason": None,
+        }
+        self.restore_info = info
         if data is None:
+            info["reason"] = "no_document"
             return False
         try:
             if not isinstance(data, Mapping) or data.get("version") != 1:
                 raise ValueError("unknown version")
-            sealed = [SealedDay.from_dict(d) for d in data.get("sealed_days") or []]
         except Exception:
             _LOGGER.warning("Net-return document unusable; starting empty")
+            info["reason"] = "unknown_version"
             return False
+        sealed: list[SealedDay] = []
+        try:
+            records = list(data.get("sealed_days") or [])
+        except Exception:
+            records = []
+            info["reason"] = "sealed_days_invalid"
+        for record in records:
+            try:
+                sealed.append(SealedDay.from_dict(record))
+            except Exception:
+                info["sealed_days_skipped"] += 1
+        if info["sealed_days_skipped"]:
+            _LOGGER.warning(
+                "Net-return document: %d sealed day record(s) unusable; skipped",
+                info["sealed_days_skipped"],
+            )
         self._sealed_days = self._merge_sealed([], sealed)
+        info["sealed_days_restored"] = len(self._sealed_days)
         try:
             if data.get("month") != now.astimezone(tz).strftime("%Y-%m"):
+                info["reason"] = "other_month"
                 return False
             ledger = self._ledger_from_dict(data.get("trade_ledger"))
             flows = [step_flow_from_dict(f) for f in data["flows"]]
@@ -318,6 +348,7 @@ class NetReturnAccumulator:
                 incomplete[day_key] = float(minutes)
         except Exception:
             _LOGGER.warning("Net-return document unusable; starting empty")
+            info["reason"] = "flows_invalid"
             return False
         self._flows, self._prices = flows, prices
         if ledger is not None:
@@ -326,6 +357,7 @@ class NetReturnAccumulator:
         self._last_at = last_at
         self._incomplete_minutes = incomplete
         self._day = day
+        info["day"] = day
         self._last_reset_day, self._last_reset_month = reset_day, reset_month
         self._drop_old_months(now, tz)
         return True
