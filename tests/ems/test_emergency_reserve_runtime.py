@@ -977,3 +977,42 @@ async def test_no_usable_forecast_keeps_normal_with_a_visible_reason(
     decision, _ = await _decision(monkeypatch, ON, weather)
     assert decision.risk.level is RiskLevel.NORMAL
     assert decision.risk.reason_code == "no_temperature_forecast"
+
+
+class _OwnBudget(_Source):
+    timeout_s = 5.0
+
+
+async def test_a_source_with_its_own_budget_outlives_the_default_timeout():
+    # The refresher default (0.01 s) would cancel this fetch; the source's
+    # own, larger budget lets it finish (issue 2150).
+    refresher = rt.SourceRefresher([_OwnBudget(_planned(), delay=0.05)], timeout_s=0.01)
+    assert (await refresher.async_refresh(NOW))[0].status is SourceStatus.OK
+
+
+async def test_a_source_without_a_budget_still_uses_the_default_timeout():
+    refresher = rt.SourceRefresher([_Source(_planned(), delay=0.5)], timeout_s=0.01)
+    report = (await refresher.async_refresh(NOW))[0]
+    assert report.status is SourceStatus.ERROR and report.detail == "timeout"
+
+
+async def test_the_outer_cap_keeps_the_last_good_report_with_cause_timeout():
+    class _Capped(_OwnBudget):
+        timeout_s = 0.01
+
+    src = _Capped(_planned())
+    refresher = rt.SourceRefresher([src], timeout_s=5.0)
+    assert (await refresher.async_refresh(NOW))[0].status is SourceStatus.OK
+    src.delay = 5.0
+    again = (await refresher.async_refresh(NOW + timedelta(minutes=5)))[0]
+    assert again.interruptions and again.detail == "timeout"
+    assert again.status is not SourceStatus.OK
+
+
+async def test_a_source_hanging_forever_is_ended_by_its_outer_cap():
+    class _Forever(_OwnBudget):
+        timeout_s = 0.02
+
+    refresher = rt.SourceRefresher([_Forever(delay=3600.0)], timeout_s=5.0)
+    report = await asyncio.wait_for(refresher.async_refresh(NOW), timeout=2.0)
+    assert report[0].status is SourceStatus.ERROR and report[0].detail == "timeout"

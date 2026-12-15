@@ -25,6 +25,14 @@ KNMI_API_BASE = "https://api.dataplatform.knmi.nl/open-data/v1/datasets/knmi-pub
 POLL_INTERVAL = timedelta(minutes=15)
 MAX_AGE = timedelta(minutes=60)
 REQUEST_TIMEOUT_S = 30
+#: Total budget of one fetch: primary and fallback, each with its own request
+#: timeout (the fallback makes two requests), plus a margin. The source ends
+#: its own fetch here so the grace and cause logic always runs.
+FETCH_BUDGET_S = 3 * REQUEST_TIMEOUT_S + 10
+#: Budget the refresher grants this source: a hard outer cap just above the
+#: source's own budget, so the source times out first and a hung source can
+#: still never block the refresh loop.
+SOURCE_TIMEOUT_S = FETCH_BUDGET_S + 5
 
 _LEVELS = {
     "yellow": WarningLevel.YELLOW,
@@ -170,6 +178,8 @@ class WeatherWarningsSource:
     """Emergency-reserve source for weather warnings at one location."""
 
     source_id = SOURCE_ID
+    #: Read by the refresher instead of its default per-source timeout.
+    timeout_s = SOURCE_TIMEOUT_S
 
     def __init__(
         self,
@@ -189,7 +199,14 @@ class WeatherWarningsSource:
         self._failing = False
 
     async def async_fetch(self, now: datetime) -> SourceReport:
-        """Fetch a report; never raises."""
+        """Fetch a report; never raises (apart from cancellation)."""
+        try:
+            async with asyncio.timeout(FETCH_BUDGET_S):
+                return await self._fetch(now)
+        except TimeoutError:
+            return self._error(now, "timeout")
+
+    async def _fetch(self, now: datetime) -> SourceReport:
         if (
             self._report is not None
             and self._last_ok is not None

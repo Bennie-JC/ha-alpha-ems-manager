@@ -341,3 +341,51 @@ async def test_failed_poll_filters_expired_warnings_of_kept_report():
     assert report.status is SourceStatus.ERROR
     assert report.fetched_at is not None
     assert report.warnings == ()
+
+
+# ---- own time budget, fallback and grace (issue 2150) ----
+
+
+class _SlowResponse(FakeResponse):
+    """A response whose body never arrives within the test's budget."""
+
+    async def __aenter__(self):
+        await asyncio.sleep(30)
+        return self
+
+
+async def test_source_declares_a_budget_above_its_own_worst_case():
+    assert ww.WeatherWarningsSource.timeout_s > ww.FETCH_BUDGET_S
+    assert ww.FETCH_BUDGET_S >= 3 * ww.REQUEST_TIMEOUT_S
+
+
+async def test_primary_timeout_still_reaches_the_fallback():
+    session = FakeSession(
+        TimeoutError(),
+        _ok({"files": [{"filename": "warn.json"}]}),
+        _ok({"temporaryDownloadUrl": "https://example.invalid/dl"}),
+        _ok(_payload(_alert())),
+    )
+    report = await _source(session, "test-key").async_fetch(NOW)
+    assert report.status is SourceStatus.OK
+    assert len(session.calls) == 4
+
+
+async def test_own_budget_hit_keeps_the_last_good_report_with_cause(monkeypatch):
+    src = _source(FakeSession(_ok(_payload(_alert()))))
+    first = await src.async_fetch(NOW)
+    assert first.status is SourceStatus.OK
+    monkeypatch.setattr(ww, "FETCH_BUDGET_S", 0.01)
+    src._session = FakeSession(_SlowResponse())
+    later = NOW + ww.POLL_INTERVAL + timedelta(minutes=1)
+    report = await src.async_fetch(later)
+    assert report.status is SourceStatus.ERROR
+    assert report.detail == "timeout"
+    assert report.fetched_at == NOW
+    assert len(report.warnings) == 1
+
+
+async def test_own_budget_hit_without_history_is_a_plain_timeout_error(monkeypatch):
+    monkeypatch.setattr(ww, "FETCH_BUDGET_S", 0.01)
+    report = await _source(FakeSession(_SlowResponse())).async_fetch(NOW)
+    assert report.status is SourceStatus.ERROR and report.detail == "timeout"
