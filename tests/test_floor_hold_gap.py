@@ -5,10 +5,12 @@ SoC is 21 %, below it. Two states used to keep the hold away:
 
 1. the LP step at ``now`` is a tiny charge (0.064 kW) below the minimum
    delivery, which the quarter decision never executes;
-2. a run is admitted but its window has not opened yet.
+2. a run is admitted but has not armed: its window has not opened yet, or it
+   has opened and the run commands nothing (no run record).
 
 Neither commands the battery, so the volatile floor hold (mode 2, 0 W) must be
-written. An executable step, or a run whose window is open, is never overridden.
+written. An executable step, or a run that armed (its record exists), is never
+overridden.
 """
 
 from __future__ import annotations
@@ -147,14 +149,14 @@ async def test_both_gaps_together_write_the_hold(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.parametrize("make", [_lp, _own_mode])
-async def test_a_run_with_its_window_open_is_not_overridden(
+async def test_a_run_with_its_window_open_but_no_record_gets_the_hold(
     hass: HomeAssistant, make
 ) -> None:
     fake = _fake(hass)
     coord = make(hass)
     coord._carried = _run(opens=NOW)
-    assert await _enforce(coord, hass) == const.FLOOR_ENFORCE_BUSY
-    assert fake.total_writes == 0
+    assert await _enforce(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
+    _assert_hold(fake, coord)
 
 
 async def test_a_run_record_is_busy_whatever_the_window(hass: HomeAssistant) -> None:
@@ -166,12 +168,13 @@ async def test_a_run_record_is_busy_whatever_the_window(hass: HomeAssistant) -> 
     assert fake.total_writes == 0
 
 
-def test_a_waiting_run_does_not_own_the_battery_until_its_window_opens(
-    hass,
-) -> None:
+def test_an_admitted_run_owns_the_battery_only_with_a_record(hass) -> None:
     coord = _lp(hass)
     coord._carried = _run()
     assert coord._run_owns_battery(NOW) is False
+    assert coord._run_owns_battery(OPENS) is False
+    coord.store.execution_record = {"run_id": "run-1"}
+    assert coord._run_owns_battery(NOW) is True
     assert coord._run_owns_battery(OPENS) is True
 
 
@@ -201,9 +204,12 @@ async def test_the_run_start_replaces_the_hold_when_the_window_opens(
     coord._plan = None
     coord._release_receipt = None
     snap = _snapshot(hass)
-    # The window opens: the enforcement stands back, the hold stays in memory so
-    # the start meets our own hold, not a foreign dispatch.
-    assert await _enforce(coord, hass, OPENS) == const.FLOOR_ENFORCE_BUSY
+    # The window opens: the run has not armed, so the hold stays in memory (and
+    # is not written again) and the start meets our own hold, not a foreign
+    # dispatch.
+    sends = coord.sends
+    assert await _enforce(coord, hass, OPENS) == const.FLOOR_ENFORCE_HELD
+    assert coord.sends == sends
     await coord._async_renew_floor_hold(OPENS, snap)
     assert coord._floor_hold is not None
     assert coord._ownership_now(snap, OPENS) == const.OWNERSHIP_OWN_HOLD
@@ -263,12 +269,25 @@ async def test_the_tick_writes_the_hold_for_a_run_waiting_for_its_window(
     assert ticks == [const.TICK_SKIPPED_NO_QUARTER]
 
 
-async def test_the_tick_leaves_a_run_with_its_window_open_alone(
+async def test_the_tick_writes_the_hold_for_an_open_run_without_a_record(
     hass: HomeAssistant, monkeypatch
 ) -> None:
     fake = _fake(hass)
     coord = _lp(hass)
     coord._carried = _run(opens=NOW)
+    ticks = _tick_ready(coord, monkeypatch, fake)
+    await coord._async_correct_setpoint(NOW)
+    _assert_hold(fake, coord)
+    assert ticks == [const.TICK_SKIPPED_NO_QUARTER]
+
+
+async def test_the_tick_leaves_a_run_that_armed_alone(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    fake = _fake(hass)
+    coord = _lp(hass)
+    coord._carried = _run(opens=NOW)
+    coord.store.execution_record = {"run_id": "run-1"}
     ticks = _tick_ready(coord, monkeypatch, fake)
     await coord._async_correct_setpoint(NOW)
     assert fake.total_writes == 0

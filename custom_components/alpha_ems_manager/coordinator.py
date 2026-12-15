@@ -256,6 +256,7 @@ from .const import (
     ECONOMIC_BLOCKED_EXECUTION_UNAVAILABLE,
     ECONOMIC_BLOCKED_MODE_NOT_ACTIVE,
     ECONOMIC_BLOCKED_NOT_ENABLED,
+    ECONOMIC_REASON_RESERVE_RECOVERY,
     EV_ABSENCE_GRACE_REFRESHES,
     EVENT_CAMPAIGN_LIFECYCLE,
     EXECUTION_ABORT_STOP_REASONS,
@@ -3487,13 +3488,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._observe_arm(snapshot, now)
 
         await self._async_renew_floor_hold(now, snapshot)
-        # An admitted run still waiting for its window commands nothing yet, so it
-        # does not keep the floor hold away; its own start replaces the hold.
-        if (
-            ended is None
-            and quarter is None
-            and (run is None or not run.actionable_at(now))
-        ):
+        # A run that has not armed commands nothing -- its window still closed,
+        # or open with nothing commanded -- so neither it nor its open quarter
+        # keeps the floor hold away; its own start replaces the hold (#2113).
+        # Without a record no step below acts on the battery (every correction
+        # and stop needs an owned dispatch, and ownership needs the record).
+        if ended is None and not self._run_owns_battery(now):
             await self._async_enforce_floor_hold(now, snapshot)
             if getattr(self, "_floor_hold", None) is not None:
                 # The hold is the authority for what is running; the orphan stop
@@ -8485,7 +8485,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         lp_steering = getattr(live, "source", None) == SOURCE_LP
         if not own_mode and not lp_steering:
             return FLOOR_ENFORCE_NOT_OWN_MODE
-        if self._run_owns_battery(now) or self._quarter is not None:
+        # Only a run that armed (its record exists) is busy. An admitted run or
+        # an open quarter without a record commands nothing, so it never keeps
+        # the hold away below the floor (#2113).
+        if self._run_owns_battery(now):
             return FLOOR_ENFORCE_BUSY
         if getattr(self, "_floor_hold", None) is not None:
             return FLOOR_ENFORCE_HELD
@@ -8535,14 +8538,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _run_owns_battery(self, now: datetime) -> bool:
         """Return whether a run, not the floor hold, decides the battery at ``now``.
 
-        A run record (the run armed) always does; an admitted run does once its
-        window is open. While an admitted run waits for its window nothing
-        commands the battery, so it must not keep the floor hold away (#2113).
+        Only a run record (the run armed and commands the battery) does. An
+        admitted run without a record commands nothing, whether its window is
+        still closed or already open (its charge refused, vetoed or not yet
+        armed), so it must not keep the floor hold away (#2113); when it arms,
+        its start replaces the hold. ``now`` is kept for the callers' symmetry.
         """
-        if self.store.execution_record is not None:
-            return True
-        carried = self._carried
-        return carried is not None and carried.actionable_at(now)
+        del now
+        return self.store.execution_record is not None
 
     @callback
     def _plan_floor_percent(self) -> int | None:
@@ -10396,7 +10399,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Stage B's intent is kept only as far as the quarter decision allows; with
         none (and no run held) the decision itself builds it. There is no other
-        source: the Phase-3 plan decision is not consulted.
+        source: the Phase-3 plan decision is not consulted. An open quarter frozen
+        as a reserve-recovery buy keeps its charge beside a ``below_reserve`` hold
+        of a newer plan (``align_with_decision``, #2113).
         """
         decision = self.current_quarter_decision(now)
         intent = stage_b_intent
@@ -10404,7 +10409,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             intent = decision_intent(
                 plan, decision, now=now, horizon_minutes=CONTROL_HORIZON_MINUTES
             )
-        return align_with_decision(intent, decision)
+        return align_with_decision(
+            intent, decision, recovery_charge=self._recovery_quarter_open(now)
+        )
+
+    @callback
+    def _recovery_quarter_open(self, now: datetime) -> bool:
+        """Return whether the open quarter is an admitted reserve-recovery buy.
+
+        Read from the quarter frozen at admission, never from a later plan.
+        """
+        quarter = getattr(self, "_quarter", None)
+        return (
+            quarter is not None
+            and quarter.open_at(now)
+            and quarter.intent == EXECUTION_INTENT_GRID_CHARGE
+            and quarter.purchase_reason == ECONOMIC_REASON_RESERVE_RECOVERY
+        )
 
     @callback
     def _stage_b_intent(self, *, plan: Any, now: datetime) -> Any:
