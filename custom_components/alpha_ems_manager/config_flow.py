@@ -3266,12 +3266,18 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 # submit instead and keeps every stored value. A real submit
                 # always carries the boolean own-price-source switch (the
                 # frontend sends booleans even when false) and every field
-                # that still holds a stored or default value (suggested value
-                # of the optional fields, moved keys via ``current``). Accepted
+                # that still holds a stored value (suggested value of the
+                # optional fields, moved keys via ``current``). Accepted
                 # residual case: a real submit with every field of the page
                 # empty is treated as partial and keeps the values; the user
                 # can clear through any other field being present.
-                partial = not any(key in user_input for key in schema.schema)
+                # Keys with a schema default are ignored: voluptuous injects
+                # them into every submit, even an empty one.
+                partial = not any(
+                    str(key) in user_input
+                    for key in schema.schema
+                    if key.default is vol.UNDEFINED
+                )
                 if not partial:
                     for key in (*_ADVANCED_METER_KEYS, *_LEARNED_OVERRIDE_KEYS):
                         if key not in user_input:
