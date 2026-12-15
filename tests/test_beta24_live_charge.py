@@ -1690,8 +1690,9 @@ async def test_a_sustain_is_never_refused_by_the_cooldown(
     monkeypatch.setattr(
         type(coordinator), "_power_moved_materially", lambda self, command: False
     )
-    # A write moments ago, which is what a fifteen-minute cadence produces.
-    coordinator._last_control_write = local(NORMAL, 10, 45)
+    # A start moments ago, which is what a fifteen-minute cadence produces. The
+    # cooldown measures from the last start or increase (#2113).
+    coordinator._last_start_write = local(NORMAL, 10, 45)
 
     moment = local(NORMAL, 10, 45)
     live_surface.at(moment)

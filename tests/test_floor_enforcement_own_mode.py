@@ -177,14 +177,19 @@ async def test_nothing_is_written_when_the_planner_steers(
 async def test_a_running_row_or_record_is_never_overwritten(
     hass: HomeAssistant,
 ) -> None:
+    from .test_floor_hold_gap import _arm_own_charge
+
     fake = _fake(hass)
     coord = _coordinator(hass, _reserve(10, 30))
+    # The run armed and its charge runs.
+    await _arm_own_charge(hass)
     coord.store = SimpleNamespace(execution_record={"intent": "x"})
+    writes = fake.total_writes
     assert (
         await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
         == const.FLOOR_ENFORCE_BUSY
     )
-    assert fake.total_writes == 0
+    assert fake.total_writes == writes
 
 
 async def test_a_foreign_dispatch_is_left_alone(hass: HomeAssistant) -> None:

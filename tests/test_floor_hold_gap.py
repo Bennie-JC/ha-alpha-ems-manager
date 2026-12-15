@@ -9,8 +9,8 @@ SoC is 21 %, below it. Two states used to keep the hold away:
    has opened and the run commands nothing (no run record).
 
 Neither commands the battery, so the volatile floor hold (mode 2, 0 W) must be
-written. An executable step, or a run that armed (its record exists), is never
-overridden.
+written. A running own charge or discharge (read back), or a run that armed and runs
+(its record exists and its dispatch is active), is never overridden.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_DURATION,
     DISPATCH_POWER,
     plan_dispatch_arm,
+    plan_marker_claim,
 )
 from custom_components.alpha_ems_manager.ems.execution.lp_floor_hold import (
     REASON_STEP_NOT_HOLD,
@@ -76,6 +77,19 @@ def _own_mode(hass):
     return coord
 
 
+async def _arm_own_charge(hass, kw: float = -3.0) -> None:
+    """A running own dispatch: the marker claimed and a charge (or discharge) armed."""
+    for step in plan_marker_claim() + plan_dispatch_arm(
+        mode=2, power_kw=kw, cutoff_soc_percent=FLOOR, duration_minutes=20
+    ):
+        data = {"entity_id": step.entity_id}
+        if step.option is not None:
+            data["option"] = step.option
+        elif step.value is not None:
+            data["value"] = step.value
+        await hass.services.async_call(step.domain, step.service, data, blocking=True)
+
+
 async def _enforce(coord, hass, now=NOW):
     return await coord._async_enforce_floor_hold(now, _snapshot(hass))
 
@@ -103,18 +117,26 @@ async def test_a_tiny_non_executable_step_below_the_floor_writes_the_hold(
 
 
 @pytest.mark.parametrize("kw", [3.0, -3.0])
-async def test_an_executable_step_is_not_overridden(hass: HomeAssistant, kw) -> None:
+async def test_a_running_own_step_is_not_overridden(hass: HomeAssistant, kw) -> None:
     fake = _fake(hass)
     coord = _lp(hass, kw=kw, executed=abs(kw))
+    # The own charge (or discharge) really runs: the read-back proves it.
+    await _arm_own_charge(hass, -kw)
+    writes = fake.total_writes
     assert await _enforce(coord, hass) == REASON_STEP_NOT_HOLD
-    assert fake.total_writes == 0
+    assert fake.total_writes == writes
+    assert fake.read_back()[DISPATCH_POWER] == -kw
 
 
-async def test_an_unknown_decision_keeps_the_raw_step(hass: HomeAssistant) -> None:
+@pytest.mark.parametrize("executed", [None, 3.0])
+async def test_a_planned_step_that_does_not_run_gets_the_hold(
+    hass: HomeAssistant, executed
+) -> None:
+    """Path A: the decision charges, the start was refused, nothing runs."""
     fake = _fake(hass)
-    coord = _lp(hass, executed=None)
-    assert await _enforce(coord, hass) == REASON_STEP_NOT_HOLD
-    assert fake.total_writes == 0
+    coord = _lp(hass, kw=3.0, executed=executed)
+    assert await _enforce(coord, hass) == const.FLOOR_ENFORCE_WRITTEN
+    _assert_hold(fake, coord)
 
 
 # --- Fix 2: a run waiting for its window does not keep the hold away --------
@@ -159,23 +181,36 @@ async def test_a_run_with_its_window_open_but_no_record_gets_the_hold(
     _assert_hold(fake, coord)
 
 
-async def test_a_run_record_is_busy_whatever_the_window(hass: HomeAssistant) -> None:
+async def test_a_running_run_record_is_busy_whatever_the_window(
+    hass: HomeAssistant,
+) -> None:
     fake = _fake(hass)
     coord = _lp(hass)
     coord._carried = _run()
+    await _arm_own_charge(hass)
     coord.store.execution_record = {"run_id": "run-1"}
+    writes = fake.total_writes
     assert await _enforce(coord, hass) == const.FLOOR_ENFORCE_BUSY
-    assert fake.total_writes == 0
+    assert fake.total_writes == writes
+    assert coord.store.execution_record == {"run_id": "run-1"}
 
 
-def test_an_admitted_run_owns_the_battery_only_with_a_record(hass) -> None:
+def test_a_run_owns_the_battery_only_with_a_record_and_a_running_dispatch(
+    hass,
+) -> None:
     coord = _lp(hass)
     coord._carried = _run()
-    assert coord._run_owns_battery(NOW) is False
-    assert coord._run_owns_battery(OPENS) is False
+    running = SimpleNamespace(dispatch_active=True)
+    idle = SimpleNamespace(dispatch_active=False)
+    assert coord._run_owns_battery(NOW, running) is False
+    assert coord._run_owns_battery(OPENS, running) is False
     coord.store.execution_record = {"run_id": "run-1"}
-    assert coord._run_owns_battery(NOW) is True
-    assert coord._run_owns_battery(OPENS) is True
+    assert coord._run_owns_battery(NOW, running) is True
+    assert coord._run_owns_battery(OPENS, running) is True
+    # A leftover record with nothing running commands nothing.
+    assert coord._run_owns_battery(NOW, idle) is False
+    # Without a read-back the record is trusted: nothing is overwritten blind.
+    assert coord._run_owns_battery(NOW, None) is True
 
 
 async def test_the_hold_is_renewed_while_the_run_waits(hass: HomeAssistant) -> None:
@@ -281,15 +316,18 @@ async def test_the_tick_writes_the_hold_for_an_open_run_without_a_record(
     assert ticks == [const.TICK_SKIPPED_NO_QUARTER]
 
 
-async def test_the_tick_leaves_a_run_that_armed_alone(
+async def test_the_tick_holds_the_floor_beside_a_record_with_nothing_running(
     hass: HomeAssistant, monkeypatch
 ) -> None:
+    """Path B at the tick: a start left its record, but nothing armed."""
     fake = _fake(hass)
     coord = _lp(hass)
     coord._carried = _run(opens=NOW)
     coord.store.execution_record = {"run_id": "run-1"}
     ticks = _tick_ready(coord, monkeypatch, fake)
     await coord._async_correct_setpoint(NOW)
-    assert fake.total_writes == 0
-    assert coord._floor_hold is None
-    assert ticks == [const.TICK_SKIPPED_DISPATCH_INACTIVE]
+    _assert_hold(fake, coord)
+    assert coord._floor_hold == (FLOOR, NOW)
+    # The hold's claim replaces the leftover record.
+    assert coord.store.execution_record is None
+    assert ticks == [const.TICK_SKIPPED_NO_QUARTER]

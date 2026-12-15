@@ -41,7 +41,14 @@ from custom_components.alpha_ems_manager.ems.execution.translate import (
 from custom_components.alpha_ems_manager.ems_runner import SOURCE_LP
 
 from .test_floor_enforcement_own_mode import NOW, _coordinator, _fake, _reserve
-from .test_floor_hold_gap import _assert_hold, _enforce, _lp, _run, _tick_ready
+from .test_floor_hold_gap import (
+    _arm_own_charge,
+    _assert_hold,
+    _enforce,
+    _lp,
+    _run,
+    _tick_ready,
+)
 
 #: The quarter the admitted run's recovery row covers; it is open at ``NOW``.
 Q_START = NOW
@@ -224,9 +231,12 @@ async def test_a_run_record_beside_the_open_quarter_is_busy(
     coord = _lp(hass, executed=_newer_hold().power_kw)
     coord._quarter = _quarter()
     coord._carried = _run(opens=NOW)
+    # The run armed and its charge runs.
+    await _arm_own_charge(hass)
     coord.store.execution_record = {"run_id": "run-1"}
+    writes = fake.total_writes
     assert await _enforce(coord, hass) == const.FLOOR_ENFORCE_BUSY
-    assert fake.total_writes == 0
+    assert fake.total_writes == writes
 
 
 async def test_the_tick_holds_the_floor_for_a_below_reserve_hold_decision(
