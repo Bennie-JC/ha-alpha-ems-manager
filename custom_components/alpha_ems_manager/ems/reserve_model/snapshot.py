@@ -3,10 +3,10 @@
 * Emergency reserve OFF: the active floor is the manual minimum SoC.
 * Emergency reserve ON (raised or not): the active floor is the active
   automatic level target (normal 30, winter 40, elevated 60, storm 80,
-  announced 100 percent), capped at 100. The manual minimum no longer takes
-  part.
-* The device protection floor (``CONTROL_CUTOFF_MIN_PERCENT``) is always the
-  lower bound and is never a user setting.
+  announced 100 percent), capped at 100.
+* The protection floor is always the lower bound: at least the fixed
+  ``CONTROL_CUTOFF_MIN_PERCENT``, raised by ``protection_floor_percent`` (with
+  the reserve ON: the manual minimum and the read-back inverter cutoff).
 * A confirmed grid outage releases the reserved capacity down to the
   protection floor only; when the grid is back the level floor applies again.
 

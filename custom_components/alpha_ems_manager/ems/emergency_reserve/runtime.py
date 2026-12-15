@@ -119,15 +119,16 @@ def physical_floor(
 
     One rule. Reserve OFF: the manual minimum, raised to the inverter's own
     discharge cutoff when that is readable (never below
-    ``CONTROL_CUTOFF_MIN_PERCENT``). Reserve ON: the protection floor only; the
-    manual minimum is ignored and the automatic level floors sit above it. An
+    ``CONTROL_CUTOFF_MIN_PERCENT``). Reserve ON: the same lower bound,
+    max(manual minimum, read-back inverter cutoff, protection floor); the
+    automatic level floors sit above it and the higher floor wins. An
     unreadable device limit (``None``) gives source ``default``, unconfirmed.
+    The cutoff is only read, never written.
     """
     if emergency_enabled(options):
-        # Reserve ON: the protection floor only. The manual minimum and the
-        # inverter's current register (which the enforced level floor itself
-        # writes) never feed it; the level floors sit above it.
-        # The floor is max(configured minimum, read-back cutoff, protection).
+        # Reserve ON: max(configured minimum, read-back cutoff, protection).
+        # The read-back is the inverter's own cutoff entity; the enforced
+        # level floor is written to the dispatch helper, never to it.
         snapshot = build_reserve_snapshot(
             manual_min_percent=None,
             emergency_state=EmergencyState.ON_NOT_RAISED,
