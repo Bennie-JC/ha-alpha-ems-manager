@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import math
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -398,3 +399,101 @@ def test_component_bias_reaches_the_weather_series_through_the_runner():
     assert sum(series.p50) > sum(base_series.p50)
     # recorded components stay raw, so the bias learns against the raw forecast
     assert coord._ems_issued_components == plain._ems_issued_components
+
+
+# --- learned boiler profile in the composed load -----------------------------
+
+
+def _boiler_day(offset: int, kwh: float = 0.2) -> DayRecord:
+    day = _day(offset)
+    day.role_kwh = {"boiler": [kwh * (1 + i % 4) for i in range(96)]}
+    return day
+
+
+def _bcoord(days=None, extra: dict | None = None):
+    coord = _hcoord(extra=extra)
+    coord.store.learned_days.return_value = (
+        [_boiler_day(2), _boiler_day(1)] if days is None else days
+    )
+    return coord
+
+
+def _spy_compose(monkeypatch):
+    seen = {}
+    real = ems_runner.compose_load
+
+    def spy(*args, **kwargs):
+        seen["boiler"] = args[2]
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ems_runner, "compose_load", spy)
+    return seen
+
+
+def test_boiler_profile_is_added_by_local_slot(monkeypatch):
+    seen = _spy_compose(monkeypatch)
+    plain = _wl(_bcoord(days=[_day(2), _day(1)]))
+    assert seen["boiler"] is None
+    coord = _bcoord()
+    series = _wl(coord)
+    boiler = seen["boiler"]
+    assert len(boiler) == len(series.p50)
+    local = _view().tz
+    for i, value in enumerate(boiler):
+        t = (ems_runner._quarter_floor(NOW) + timedelta(minutes=15 * i)).astimezone(
+            local
+        )
+        slot = t.hour * 4 + t.minute // 15
+        assert value == pytest.approx(0.2 * (1 + slot % 4))
+    assert sum(series.p50) > sum(plain.p50)
+    assert sum(c[2] for c in coord._ems_issued_components.values()) == pytest.approx(
+        sum(boiler)
+    )
+
+
+def test_modelled_boiler_gets_no_boiler_part(monkeypatch):
+    seen = _spy_compose(monkeypatch)
+    coord = _bcoord()
+    monkeypatch.setattr(
+        ems_runner, "_modelled_roles", lambda c, o: frozenset({"boiler"})
+    )
+    _wl(coord)
+    assert seen["boiler"] is None
+
+
+@pytest.mark.parametrize(
+    ("start", "steps"),
+    [
+        (datetime(2026, 3, 28, 22, 0, tzinfo=UTC), 96),
+        (datetime(2026, 10, 24, 22, 0, tzinfo=UTC), 100),
+        (datetime(2026, 6, 1, 10, 15, tzinfo=UTC), 60),
+    ],
+    ids=["spring-forward", "fall-back", "mid-day"],
+)
+def test_boiler_quarters_follow_local_slots_over_midnight_and_dst(
+    monkeypatch, start, steps
+):
+    tz = ZoneInfo("Europe/Amsterdam")
+    view = SimpleNamespace(tz=tz, today=NOW.date())
+    monkeypatch.setattr(
+        ems_runner, "learned_days", lambda c, before=None: [_boiler_day(1)]
+    )
+    monkeypatch.setattr(ems_runner, "_modelled_roles", lambda c, o: frozenset())
+    out = ems_runner._boiler_quarters(SimpleNamespace(), {}, view, start, steps)
+    assert len(out) == steps
+    for i, v in enumerate(out):
+        t = (start + timedelta(minutes=15 * i)).astimezone(tz)
+        assert v == pytest.approx(0.2 * (1 + (t.hour * 4 + t.minute // 15) % 4))
+
+
+@pytest.mark.parametrize(
+    "reserve",
+    [
+        {},
+        {"emergency_reserve_enabled": True},
+        {"emergency_reserve_enabled": True, "emergency_reserve_override_percent": 40},
+    ],
+    ids=["off", "on-not-raised", "on-raised"],
+)
+def test_boiler_wiring_is_identical_across_reserve_states(reserve):
+    assert _wl(_bcoord(extra=reserve)) == _wl(_bcoord())
