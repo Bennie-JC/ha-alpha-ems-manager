@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager import const
@@ -1725,3 +1726,138 @@ async def test_battery_plan_block_marks_the_legacy_decision_as_not_executed(
     assert not any(
         isinstance(v, list) and len(v) > 16 for v in (*block.values(), *legacy.values())
     )
+
+
+# -- persisted diagnostics counters (#2234) -----------------------------------
+
+
+def _counters_coordinator(store: Any) -> Any:
+    """A coordinator shell with just what the counters restore and save touch."""
+    from collections import deque
+
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    coordinator = object.__new__(AlphaEmsCoordinator)
+    coordinator.store = store
+    coordinator._completed_quarters = deque()
+    coordinator._control_events = []
+    coordinator._dispatch_gap_records = []
+    coordinator._restart_count = 0
+    coordinator._last_saved_counters = None
+    return coordinator
+
+
+class _FakeStore:
+    def __init__(self) -> None:
+        self.diagnostics_counters: dict[str, Any] | None = None
+        self.saves = 0
+
+    def schedule_save(self) -> None:
+        self.saves += 1
+
+
+def _restart(store: _FakeStore) -> Any:
+    coordinator = _counters_coordinator(store)
+    coordinator._restore_diagnostics_counters()
+    return coordinator
+
+
+def test_campaign_starts_of_the_same_day_survive_a_restart() -> None:
+    store = _FakeStore()
+    first = _restart(store)
+    first._restored_campaign_starts = 3
+    first._restored_starts_day = dt_util.now().date()
+    first._schedule_counters_save()
+    assert store.diagnostics_counters["campaign_starts"] == 3
+
+    second = _restart(store)
+    assert second.campaign_starts_today() == 3
+
+
+def test_daily_counters_reset_on_a_new_day_but_restart_count_is_kept() -> None:
+    store = _FakeStore()
+    store.diagnostics_counters = {
+        "day": "2020-01-01",
+        "campaign_starts": 5,
+        "restart_count": 7,
+        "events": [],
+        "gaps": [],
+    }
+    coordinator = _restart(store)
+    assert coordinator.campaign_starts_today() == 0
+    assert coordinator._restart_count == 8
+
+
+def test_restart_count_rises_by_exactly_one_per_restart() -> None:
+    store = _FakeStore()
+    counts = [_restart(store)._restart_count for _ in range(4)]
+    assert counts == [1, 2, 3, 4]
+
+
+def test_the_event_tail_is_bounded_and_round_trips() -> None:
+    store = _FakeStore()
+    first = _restart(store)
+    first._control_events = [
+        {"at": str(i), "state": "x", "refusal": None}
+        for i in range(const.MAX_CONTROL_EVENTS_REPORTED + 10)
+    ]
+    first._schedule_counters_save()
+    persisted = json.loads(json.dumps(store.diagnostics_counters))
+    store.diagnostics_counters = persisted
+    assert len(persisted["events"]) <= 16
+
+    second = _restart(store)
+    assert len(second._control_events) == const.MAX_CONTROL_EVENTS_REPORTED
+    assert second._control_events[0]["at"] == "0"
+
+
+@pytest.mark.parametrize(
+    "raw", [None, "junk", 5, [], {"restart_count": "x", "events": "bad"}]
+)
+def test_a_corrupt_or_missing_block_loads_as_empty(raw: Any) -> None:
+    from custom_components.alpha_ems_manager.storage import (
+        sanitise_diagnostics_counters,
+    )
+
+    block = sanitise_diagnostics_counters(raw)
+    if block is not None:
+        assert block["restart_count"] == 0
+        assert block["campaign_starts"] == 0
+        assert block["events"] == [] and block["gaps"] == []
+    store = _FakeStore()
+    store.diagnostics_counters = raw
+    assert _restart(store)._restart_count >= 1
+
+
+def test_save_is_scheduled_once_per_changed_block_only() -> None:
+    store = _FakeStore()
+    coordinator = _restart(store)
+    baseline = store.saves
+    for _ in range(5):
+        coordinator._schedule_counters_save()
+    assert store.saves == baseline
+    coordinator._control_events.insert(0, {"at": "t", "state": "s"})
+    coordinator._schedule_counters_save()
+    coordinator._schedule_counters_save()
+    assert store.saves == baseline + 1
+
+
+async def test_the_store_round_trips_the_block(
+    hass: HomeAssistant, hass_storage: dict
+) -> None:
+    from custom_components.alpha_ems_manager.storage import LearningStore
+
+    block = {
+        "day": "2026-12-15",
+        "campaign_starts": 2,
+        "restart_count": 4,
+        "events": [{"at": "t", "state": "s"}],
+        "gaps": [],
+    }
+    store = LearningStore(hass, "entry-counters")
+    store.diagnostics_counters = dict(block)
+    await store.async_save_now()
+
+    reloaded = LearningStore(hass, "entry-counters")
+    await reloaded.async_load("Europe/Amsterdam")
+    assert reloaded.diagnostics_counters == block
