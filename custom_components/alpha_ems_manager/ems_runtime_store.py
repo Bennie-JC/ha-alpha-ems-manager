@@ -77,6 +77,12 @@ class EmsRuntimeStore:
         self._doc: dict[str, Any] = {"cursor": {}}
         self._dirty = False
         self._read_only = False
+        self._loaded = False
+
+    @property
+    def loaded(self) -> bool:
+        """Whether ``async_load`` has completed (also after a read-only start)."""
+        return self._loaded
 
     @property
     def read_only(self) -> bool:
@@ -98,6 +104,7 @@ class EmsRuntimeStore:
                 type(err).__name__,
                 err,
             )
+        self._loaded = True
 
     def document(self) -> dict[str, Any]:
         """Return a deep copy of the whole document."""

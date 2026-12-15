@@ -213,6 +213,9 @@ class NetReturnAccumulator:
         self._last_at: datetime | None = None
         #: Last seen local date (ISO); a change triggers the sealing.
         self._day: str | None = None
+        #: Last seal attempt (date, outcome, reason, count); no amounts. Shown
+        #: in the diagnostics; ``None`` until the first attempt.
+        self._last_seal: dict[str, Any] | None = None
         self._sealed_days: list[SealedDay] = []
         #: Outcome of the last ``restore`` (counts, day, reason; no amounts);
         #: ``None`` until ``restore`` ran. Shown in the EMS diagnostics.
@@ -481,9 +484,19 @@ class NetReturnAccumulator:
         today = now.astimezone(tz).strftime("%Y-%m-%d")
         if self._day == today:
             return
-        self._day = today
+        # ``_day`` is set only once the day was processed, so a skipped day
+        # (SoC start or flows missing) is retried at the next refresh.
         if self._soc_start is None or not self._flows:
+            self._last_seal = {
+                "date": today,
+                "outcome": "skipped",
+                "reason": "soc_start_missing"
+                if self._soc_start is None
+                else "no_flows",
+                "sealed_count": 0,
+            }
             return
+        self._day = today
         sealed = {d.date for d in self._sealed_days}
         days = aggregate(
             self._flows,
@@ -517,6 +530,16 @@ class NetReturnAccumulator:
             )
         if new:
             self._sealed_days = self._merge_sealed(self._sealed_days, new)
+        self._last_seal = {
+            "date": today,
+            "outcome": "sealed" if new else "nothing_to_seal",
+            "reason": None,
+            "sealed_count": len(new),
+        }
+
+    def last_seal(self) -> dict[str, Any] | None:
+        """Copy of the last seal attempt record, ``None`` before the first."""
+        return None if self._last_seal is None else dict(self._last_seal)
 
     def incomplete_minutes(self, now: datetime, tz: tzinfo) -> tuple[float, float]:
         """``(today, month)`` minutes that could not be integrated."""
@@ -531,7 +554,8 @@ class NetReturnAccumulator:
     @property
     def first_day_in_progress(self) -> bool:
         """True while a day is being accumulated and no day has been sealed yet."""
-        return self._day is not None and not self._sealed_days
+        started = self._day is not None or self._last_seal is not None
+        return started and not self._sealed_days
 
     @property
     def no_soc_source(self) -> bool:
