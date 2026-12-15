@@ -71,6 +71,7 @@ from .alphaess_device import (
     SENSOR_DISPATCH_START,
     action_refusal,
     build_command,
+    device_cutoff_percent,
     device_power_kw,
     dispatch_mode_step,
     dispatch_refusal,
@@ -507,6 +508,7 @@ from .ems.emergency_reserve.enforcement_status import (
 from .ems.emergency_reserve.learned import ReserveSuggestion
 from .ems.emergency_reserve.runtime import (
     effective_discharge_floor_percent,
+    emergency_enabled,
     physical_floor_percent,
 )
 from .ems.emergency_reserve.types import ReserveDecision
@@ -8481,7 +8483,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return FLOOR_ENFORCE_HELD
         wanted = self._floor_hold_percent()
         if wanted is None:
-            if self._plan_floor_percent() is not None:
+            if (
+                self._plan_floor_percent() is not None
+                or self._reserve_floor_percent() is not None
+            ):
                 return FLOOR_ENFORCE_NO_READBACK
             return FLOOR_ENFORCE_NO_FLOOR
         active = bool(snapshot is not None and snapshot.dispatch_active)
@@ -8557,49 +8562,103 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _floor_hold_percent(self) -> int | None:
         """Return the rounded floor a stop must hold, or ``None``.
 
-        The value is ``max(plan floor, read-back inverter discharge cutoff)``: the
-        inverter cutoff is a permanent floor and the reserve only adds above it.
-        ``None`` means no floor applies, or the inverter cutoff cannot be read
-        back, in which case no hold (and no cutoff value) is written at all.
+        The value is ``max(plan floor, emergency reserve, read-back inverter
+        discharge cutoff)``: the inverter cutoff is a permanent floor and the
+        reserve only adds above it. The emergency reserve is taken from the
+        current decision as well as from the plan, because after an HA restart
+        the plan is built before the first reserve decision exists, so its floor
+        is only the protection floor (#2113). ``None`` means no floor applies, or
+        the inverter cutoff cannot be read back, in which case no hold (and no
+        cutoff value) is written at all.
         """
         floor = self._plan_floor_percent()
+        reserve = self._reserve_floor_percent()
+        if reserve is not None:
+            floor = reserve if floor is None else max(floor, reserve)
         if floor is None:
             return None
         readback = self._discharge_cutoff_readback()
         return None if readback is None else max(floor, readback)
 
     @callback
+    def _reserve_floor_percent(self) -> int | None:
+        """Return the current emergency reserve as a rounded floor, or ``None``.
+
+        The value the emergency reserve sensor shows, rounded by the one rounding
+        rule (``ceil + 1``). ``None`` when the feature is off, no decision exists
+        yet, a confirmed outage releases the reserve to the house (as the plan's
+        discharge floor does), or it is not above the resting cutoff.
+        """
+        if getattr(self, "_outage_confirmed", False):
+            return None
+        decision = getattr(self, "emergency_reserve", None)
+        if decision is None or not getattr(decision, "enabled", False):
+            return None
+        frac = getattr(decision, "current_reserve_frac", None)
+        if isinstance(frac, bool) or not isinstance(frac, (int, float)):
+            return None
+        # The device write's own rounding (the same model function the plan
+        # floor goes through), so one floor gives one cutoff (#1906).
+        floor = device_cutoff_percent(frac * 100.0)
+        return floor if floor > CONTROL_CUTOFF_MIN_PERCENT else None
+
+    @callback
+    def _plan_floor_missing(self) -> bool:
+        """Return whether the plan does not (yet) carry the reserve floor.
+
+        True while the plan data is still loading, and, with the reserve on,
+        while its first decision is missing (the first cycles after an HA
+        restart: the plan floor is then only the protection floor) or the plan
+        has no discharge floor of its own. A confirmed outage releases the
+        reserve, and with the reserve off the plan's floor is the whole floor,
+        so a known plan is then never missing its floor.
+        """
+        if not self._plan_known():
+            return True
+        if getattr(self, "_outage_confirmed", False):
+            return False
+        if not emergency_enabled(entry_options(self)):
+            return False
+        if getattr(self, "emergency_reserve", None) is None:
+            return True
+        reserve = getattr(self.data["battery_plan"], "reserve", None)
+        return getattr(reserve, "discharge_floor_percent", None) is None
+
+    @callback
     def _held_floor_percent(self, snapshot: Any = None) -> int | None:
         """Return the floor to keep holding, never below the last known reserve.
 
-        Same as :meth:`_floor_hold_percent` while the plan is known. While the
-        plan data is still loading (the first cycles after an HA restart) the plan
-        says nothing, which is not "no floor applies":
+        Same as :meth:`_floor_hold_percent` while the plan carries the reserve
+        floor. While the plan floor is missing (:meth:`_plan_floor_missing`: the
+        plan data is still loading, or the reserve is on and the plan has no
+        decision or no discharge floor yet, the first cycles after an HA
+        restart) that is not "no floor applies":
 
         * the hold recorded with the last known reserve keeps its floor;
         * with no recorded hold, an active dispatch in ``snapshot`` keeps its own
           cutoff: with no known reserve the highest safe value applies, and the
-          normal path lowers it once the plan is known (the renewal re-sends a
-          moved floor, or ends the hold when the plan has none).
+          normal path lowers it once the plan and reserve are known (the renewal
+          re-sends a moved floor, or ends the hold when the plan has none).
 
-        Never below the read-back inverter cutoff. Without a read-back, or with
+        Never below :meth:`_floor_hold_percent` (the plan floor and a known
+        reserve) or the read-back inverter cutoff. Without a read-back, or with
         nothing known to hold, ``None`` keeps its old meaning.
         """
         wanted = self._floor_hold_percent()
-        if wanted is not None:
+        if not self._plan_floor_missing():
             return wanted
-        if self._plan_known():
-            return None
         readback = self._discharge_cutoff_readback()
         if readback is None:
             return None
+        known = [readback] if wanted is None else [wanted, readback]
         hold = getattr(self, "_floor_hold", None)
         if hold is not None:
-            return max(hold[0], readback)
-        if snapshot is None or not snapshot.dispatch_active:
-            return None
-        current = self._dispatch_cutoff_register(snapshot)
-        return None if current is None else max(current, readback)
+            return max(hold[0], *known)
+        if snapshot is not None and snapshot.dispatch_active:
+            current = self._dispatch_cutoff_register(snapshot)
+            if current is not None:
+                return max(current, *known)
+        return wanted
 
     @callback
     def _plan_known(self) -> bool:
