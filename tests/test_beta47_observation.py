@@ -104,7 +104,9 @@ class _Rig:
         )
         self.c._quarter = None
         self.c.hass = SimpleNamespace()
-        self.c.store = SimpleNamespace(execution_record=None)
+        self.c.store = SimpleNamespace(
+            execution_record=None, floor_hold=None, schedule_save=lambda: None
+        )
         self.register_changed: datetime | None = None
         self.surplus: float | None = 0.0
         self.flows = SimpleNamespace(grid_export_w=0.0, battery_charge_w=0.0)

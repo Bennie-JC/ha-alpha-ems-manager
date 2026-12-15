@@ -2797,6 +2797,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # whereas progress must be re-measured from evidence rather than trusted
         # from a snapshot taken before the lights went out.
         self._execution_revisions = dict(self.store.execution_revisions)
+        self._restore_floor_hold(dt_util.utcnow())
 
     @callback
     def async_start(self) -> None:
@@ -8278,6 +8279,47 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         await self._async_stop_dispatch(now, snapshot, reason, scope=STOP_SCOPE_ABORT)
 
+    def _set_floor_hold(self, value: tuple[int, datetime] | None) -> None:
+        """Set or clear the floor hold and persist its minimal record.
+
+        Only the held percent and the write time are stored, so a restart can
+        restore the hold; ownership still needs the exact read-back match.
+        """
+        self._floor_hold = value
+        if value is None:
+            self.store.floor_hold = None
+        else:
+            self.store.floor_hold = {
+                "floor_percent": int(value[0]),
+                "written_at": value[1].isoformat(),
+            }
+        self.store.schedule_save()
+
+    def _restore_floor_hold(self, now: datetime) -> None:
+        """Restore the persisted floor hold when it is still inside its dead-man."""
+        record = self.store.floor_hold
+        if record is None:
+            return
+        hold: tuple[int, datetime] | None = None
+        try:
+            percent = record["floor_percent"]
+            written = datetime.fromisoformat(record["written_at"])
+            if (
+                isinstance(percent, int)
+                and not isinstance(percent, bool)
+                and written.tzinfo is not None
+                and timedelta(0)
+                <= now - written
+                < timedelta(minutes=max(DISPATCH_DEADMAN_MINUTES))
+            ):
+                hold = (percent, written)
+        except (KeyError, TypeError, ValueError):
+            hold = None
+        if hold is None:
+            self._set_floor_hold(None)
+        else:
+            self._floor_hold = hold
+
     async def _async_renew_floor_hold(self, now: datetime, snapshot: Any) -> None:
         """Renew the floor hold before its dead-man expires, with the lock held.
 
@@ -8296,7 +8338,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if hold is None:
             return
         if self.store.execution_record is not None or self._carried is not None:
-            self._floor_hold = None
+            self._set_floor_hold(None)
             return
         held_floor, written_at = hold
         active = bool(snapshot is not None and snapshot.dispatch_active)
@@ -8321,7 +8363,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 now=now,
                 verify=None,
             )
-            self._floor_hold = None
+            self._set_floor_hold(None)
             return
         previous = None if snapshot is None else snapshot.dispatch_duration_minutes
         duration = deadman_minutes(previous)
@@ -8339,7 +8381,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if await self._async_send_locked(
             steps, now=now, verify=EXECUTION_VERIFY_DISPATCH_FIELDS
         ):
-            self._floor_hold = (wanted, now)
+            self._set_floor_hold((wanted, now))
 
     async def _async_enforce_floor_hold(self, now: datetime, snapshot: Any) -> str:
         """Start the floor hold when the EMS is not steering; return the result.
@@ -8429,7 +8471,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Either the send was refused or it did not read back; the hold is
             # not recorded, so the next tick attempts again.
             return FLOOR_ENFORCE_FAILED
-        self._floor_hold = (wanted, now)
+        self._set_floor_hold((wanted, now))
         return FLOOR_ENFORCE_WRITTEN
 
     @callback
@@ -8577,9 +8619,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     now=now,
                     verify=None,
                 )
-                self._floor_hold = (floor, now)
+                self._set_floor_hold((floor, now))
             else:
-                self._floor_hold = None
+                self._set_floor_hold(None)
                 await self._async_send_locked(
                     plan_dispatch_cleanup(self._discharge_cutoff_readback()),
                     now=now,
