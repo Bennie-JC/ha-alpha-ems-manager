@@ -757,6 +757,7 @@
     "unavailable_reason": {
       "options": {
         "no_plan_yet": "No plan has been made yet.",
+        "not_reached_within_horizon": "The plan does not take the battery to the minimum state of charge within its horizon.",
         "no_price_data": "No day-ahead prices have been stored yet.",
         "no_pv": "No PV forecast is available.",
         "no_reserve_projection": "No reserve projection could be formed.",
