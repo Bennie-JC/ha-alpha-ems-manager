@@ -1356,10 +1356,14 @@ def plan_dispatch_floor_hold(
     a row end with no next row and on a stop instead of :func:`plan_dispatch_cleanup`
     when a floor applies: after a dispatch expires AlphaESS returns to normal
     operation and can self-consume below the reserve. Every step is a dispatch
-    register, never a flash-backed one, and the marker is left alone: the hold is
-    still ours.
+    register, never a flash-backed one.
+
+    **The owner marker is claimed first, as every own arm does** (#2113): stage
+    one, :func:`plan_marker_claim`, then the parameters with the enable last. A
+    hold written with the marker off read as somebody else's dispatch once the
+    in-memory hold was gone, and the next own run refused to start beside it.
     """
-    return plan_dispatch_arm(
+    return plan_marker_claim() + plan_dispatch_arm(
         mode=DISPATCH_MODE_SOC_CONTROL,
         power_kw=0.0,
         cutoff_soc_percent=floor_soc_percent,

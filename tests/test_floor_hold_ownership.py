@@ -1,25 +1,21 @@
-"""How the EMS's own restart floor hold is classified by the ownership rule (#2069).
+"""How the EMS's own floor hold is classified by the ownership rule (#2069, #2113).
 
-**Does the floor hold write the marker? No.** ``plan_dispatch_floor_hold`` returns
-``plan_dispatch_arm`` (stage two: mode, power, cutoff, duration, PV, enable last)
-and ``plan_dispatch_arm`` has no ``BOOLEAN_EXECUTION_OWNER`` step; the marker is
-stage one, ``plan_marker_claim``, which the hold never calls. Nor does the hold
-write an execution record (``_floor_hold`` is in memory only, and the hold ends the
-moment a record exists).
+**Does the floor hold write the marker? Yes, since #2113.** ``plan_dispatch_floor_hold``
+returns stage one, ``plan_marker_claim``, followed by ``plan_dispatch_arm`` (mode,
+power, cutoff, duration, PV, enable last), exactly like every own arm. The hold
+writes no execution record: its claim is the hold record (``_floor_hold`` and its
+persisted copy), recorded before the first write, and the hold ends the moment a
+run record exists.
 
-**Result.** After a restart the in-memory hold is gone. A hold the EMS wrote
-before the restart is still on the inverter, with the marker off and no record.
-Through ``_evidence_for`` and ``ownership_of`` that is ``foreign``, and ``decide``
-refuses with ``foreign_dispatch``: an LP charge start is blocked while the hold
-runs (until its dead-man expires). That is the intended safety rule, not a bug to
-relax: with no recorded causation an EMS-written hold and somebody else's dispatch
-are indistinguishable, and ownership is never inferred from matching parameters.
-The one exception (#2113) is the in-memory hold: while the coordinator still holds
-``_floor_hold`` and the read-back matches it exactly, the state is ``own_hold`` and
-a planned start is not inhibited. A restart loses that memory, so the hold stays
-``foreign`` until it is restored from the persisted record (#2116). The tests
-below pin that, and pin that recorded causation (a record naming the run, with
-the readback reflecting it) is what yields ``degraded`` instead.
+**Result.** While the coordinator holds ``_floor_hold`` and the read-back matches
+it exactly, the state is ``own_hold`` with the marker on (every current hold) or
+off (a hold written before the marker was claimed), and a planned start is not
+inhibited. Without that exact match the hold is not ours to prove: with the
+marker on it is ``unproven``, without it ``foreign``, and ``decide`` refuses the
+start either way. Ownership is never inferred from matching parameters alone. A
+restart loses the memory until it is restored from the persisted record (#2116).
+The tests below pin that, and pin that recorded causation (a record naming the
+run, with the readback reflecting it) is what yields ``degraded`` instead.
 """
 
 from __future__ import annotations
@@ -32,10 +28,13 @@ import pytest
 from custom_components.alpha_ems_manager.alphaess_adapter import DeviceSnapshot
 from custom_components.alpha_ems_manager.alphaess_device import (
     BOOLEAN_EXECUTION_OWNER,
+    DISPATCH_ENABLE,
     plan_dispatch_floor_hold,
+    plan_marker_claim,
 )
 from custom_components.alpha_ems_manager.const import (
     EXECUTION_INTENT_GRID_CHARGE,
+    EXECUTION_STATE_UNPROVEN,
     OWNERSHIP_OWN_HOLD,
     OWNERSHIP_OWNED,
     OWNERSHIP_STATES,
@@ -50,6 +49,7 @@ from custom_components.alpha_ems_manager.execution import (
     EXECUTION_STATE_INHIBITED,
     OWNERSHIP_DEGRADED,
     OWNERSHIP_FOREIGN,
+    OWNERSHIP_UNPROVEN,
     decide,
     measure_progress,
     ownership_of,
@@ -115,10 +115,14 @@ def _decide(evidence):
     )
 
 
-def test_the_floor_hold_writes_no_marker() -> None:
+def test_the_floor_hold_claims_the_marker_first_and_enables_last() -> None:
     steps = plan_dispatch_floor_hold(20, 20)
-    assert steps
-    assert all(step.entity_id != BOOLEAN_EXECUTION_OWNER for step in steps)
+    assert steps[: len(plan_marker_claim())] == plan_marker_claim()
+    assert steps[-1].entity_id == DISPATCH_ENABLE
+    assert steps[-1].service == "turn_on"
+    # The marker is claimed once and never released by the hold itself.
+    markers = [step for step in steps if step.entity_id == BOOLEAN_EXECUTION_OWNER]
+    assert [step.service for step in markers] == ["turn_on"]
 
 
 def test_a_restart_floor_hold_with_no_record_is_foreign_and_blocks_a_start() -> None:
@@ -179,6 +183,48 @@ def test_the_in_memory_hold_is_own_hold_and_does_not_block_a_start() -> None:
     assert decision.inhibit_reason != "foreign_dispatch"
     assert decision.ownership == OWNERSHIP_OWN_HOLD
     assert decision.stop_reason is None
+
+
+def test_the_marked_in_memory_hold_is_own_hold_and_does_not_block_a_start() -> None:
+    """The hold as it is written now: marker on, no record, exact read-back."""
+    evidence = _hold_evidence(_own_hold_coordinator(), owner_marker=True)
+    assert evidence.marker_on is True
+    assert evidence.own_floor_hold is True
+    assert ownership_of(evidence) == OWNERSHIP_OWN_HOLD
+    decision = _decide(evidence)
+    assert decision.ownership == OWNERSHIP_OWN_HOLD
+    assert decision.state != EXECUTION_STATE_INHIBITED
+    assert decision.stop_reason is None
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"dispatch_selected_mode": 1},
+        {"dispatch_setpoint_kw": -2.0},
+        {"dispatch_cutoff_percent": 20.6},
+        {"dispatch_duration_minutes": 7.0},
+    ],
+)
+def test_a_marked_readback_mismatch_is_unproven_never_own_hold(over) -> None:
+    evidence = _hold_evidence(_own_hold_coordinator(), owner_marker=True, **over)
+    assert ownership_of(evidence) == OWNERSHIP_UNPROVEN
+    # Never touched and never started over: the decision stops at ``unproven``.
+    assert _decide(evidence).state == EXECUTION_STATE_UNPROVEN
+
+
+def test_the_marker_without_the_in_memory_hold_is_unproven() -> None:
+    carried = SimpleNamespace(intent=EXECUTION_INTENT_GRID_CHARGE, run_id="run-1")
+    coordinator = _coordinator(hold=None, carried=carried)
+    evidence = _hold_evidence(coordinator, owner_marker=True)
+    assert ownership_of(evidence) == OWNERSHIP_UNPROVEN
+
+
+def test_a_run_record_beside_the_marked_hold_is_never_own_hold() -> None:
+    record = {"run_id": "other-run", "intent": EXECUTION_INTENT_GRID_CHARGE}
+    evidence = _hold_evidence(_own_hold_coordinator(record=record), owner_marker=True)
+    assert evidence.own_floor_hold is False
+    assert ownership_of(evidence) != OWNERSHIP_OWN_HOLD
 
 
 def test_own_hold_is_not_owned_and_gets_no_dispatch_write() -> None:

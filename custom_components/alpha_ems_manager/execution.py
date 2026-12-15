@@ -281,8 +281,10 @@ class OwnershipEvidence:
     #: supplied, and then the duration is reported rather than judged.
     readback_duration_permitted: bool | None = None
     #: The coordinator's own in-memory floor hold is what the read-back shows.
-    #: Supplied only when the hold record exists, no run record or carried run
-    #: exists, and the read-back matches the held floor exactly. Grants nothing.
+    #: Supplied only when the hold record exists, no run record exists, and the
+    #: read-back matches the held floor exactly. Yields ``own_hold`` with the
+    #: marker on (as every hold write claims it) or off (a hold written before
+    #: the marker was claimed). Grants nothing.
     own_floor_hold: bool = False
     #: What was observed when Alpha EMS released its own dispatch. **beta.43.**
     #: ``None`` -- the default, and what every existing caller passes -- leaves the
@@ -641,6 +643,12 @@ def ownership_of(evidence: OwnershipEvidence) -> str:
         if evidence.own_floor_hold:
             return OWNERSHIP_OWN_HOLD
         return OWNERSHIP_FOREIGN
+    # Our own floor hold with the marker on, as every hold write claims it
+    # (#2113). ``own_floor_hold`` already requires that no run record exists, so
+    # a run's dispatch never reaches this branch; without the exact in-memory
+    # hold match the marker alone stays ``unproven`` below.
+    if evidence.own_floor_hold:
+        return OWNERSHIP_OWN_HOLD
     if not evidence.record_matches:
         return OWNERSHIP_UNPROVEN
     return OWNERSHIP_OWNED

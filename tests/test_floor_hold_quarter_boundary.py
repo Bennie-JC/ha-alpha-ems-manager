@@ -5,6 +5,10 @@ so the read-back has no expected sign. The ownership rule must still call the
 exact read-back match of our recorded hold ``own_hold``, never ``foreign``,
 whatever the next plan step is. The real ``_evidence_for`` / ``_ownership_now``
 run here, against the FakeAlphaEss registers.
+
+Every hold write claims the owner marker (#2113), so a dispatch that is not our
+exact hold reads ``unproven`` (our marker, nothing that proves the dispatch) and
+``foreign`` once the marker is gone. Neither is ever ``own_hold``.
 """
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager.alphaess_device import (
+    BOOLEAN_EXECUTION_OWNER,
     DISPATCH_CUTOFF_SOC,
     DISPATCH_POWER,
     plan_dispatch_arm,
@@ -24,6 +29,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 from custom_components.alpha_ems_manager.execution import (
     EXECUTION_STATE_INHIBITED,
     OWNERSHIP_FOREIGN,
+    OWNERSHIP_UNPROVEN,
     decide,
     measure_progress,
 )
@@ -50,6 +56,14 @@ def _decide(evidence):
     )
 
 
+def _assert_not_ours(hass: HomeAssistant, fake, coord, now) -> None:
+    """Not our exact hold: ``unproven`` with our marker on, ``foreign`` without."""
+    assert fake.owner_marker is True
+    assert coord._ownership_now(_snapshot(hass), now) == OWNERSHIP_UNPROVEN
+    fake.write(BOOLEAN_EXECUTION_OWNER, False)
+    assert coord._ownership_now(_snapshot(hass), now) == OWNERSHIP_FOREIGN
+
+
 async def _held(hass: HomeAssistant):
     fake = _fake(hass)
     coord = _lp(hass, _reserve(10, 30), soc=31.0)
@@ -67,7 +81,7 @@ async def test_the_lp_hold_is_own_hold_at_the_quarter_boundary(
     _, coord = await _held(hass)
     boundary = NOW + timedelta(minutes=18)
     snap = _snapshot(hass)
-    assert not snap.owner_marker
+    assert snap.owner_marker is True  # the hold claimed the marker (#2113)
     assert coord._executing_intent() is None  # a hold step has no intent
     evidence = coord._evidence_for(snap, boundary)
     assert evidence.own_floor_hold is True
@@ -124,7 +138,9 @@ async def test_a_restored_hold_is_own_hold_at_the_boundary(
         execution_record=None, floor_hold=persisted, schedule_save=lambda: None
     )
     snap = _snapshot(hass)
-    assert coord._ownership_now(snap, NOW + timedelta(minutes=5)) == OWNERSHIP_FOREIGN
+    assert coord._ownership_now(snap, NOW + timedelta(minutes=5)) == (
+        OWNERSHIP_UNPROVEN
+    )
     coord._restore_floor_hold(NOW + timedelta(minutes=5))
     assert coord._floor_hold is not None
     boundary = NOW + timedelta(minutes=18)
@@ -137,7 +153,7 @@ async def test_a_restored_hold_is_own_hold_at_the_boundary(
 async def test_a_restored_hold_past_its_deadman_stays_foreign(
     hass: HomeAssistant,
 ) -> None:
-    _, coord = await _held(hass)
+    fake, coord = await _held(hass)
     persisted = dict(coord.store.floor_hold)
     coord._floor_hold = None
     coord.store = SimpleNamespace(
@@ -145,7 +161,7 @@ async def test_a_restored_hold_past_its_deadman_stays_foreign(
     )
     coord._restore_floor_hold(NOW + timedelta(minutes=60))
     assert coord._floor_hold is None
-    assert coord._ownership_now(_snapshot(hass), NOW) == OWNERSHIP_FOREIGN
+    _assert_not_ours(hass, fake, coord, NOW)
 
 
 @pytest.mark.parametrize("cutoff", [5.0, 99.0])
@@ -154,16 +170,16 @@ async def test_a_different_cutoff_stays_foreign(
 ) -> None:
     fake, coord = await _held(hass)
     fake.write(DISPATCH_CUTOFF_SOC, cutoff)
-    assert coord._ownership_now(_snapshot(hass), NOW) == OWNERSHIP_FOREIGN
+    _assert_not_ours(hass, fake, coord, NOW)
 
 
 async def test_a_nonzero_setpoint_stays_foreign(hass: HomeAssistant) -> None:
     fake, coord = await _held(hass)
     fake.write(DISPATCH_POWER, -2.0)
-    assert coord._ownership_now(_snapshot(hass), NOW) == OWNERSHIP_FOREIGN
+    _assert_not_ours(hass, fake, coord, NOW)
 
 
 async def test_no_record_means_foreign(hass: HomeAssistant) -> None:
-    _, coord = await _held(hass)
+    fake, coord = await _held(hass)
     coord._floor_hold = None
-    assert coord._ownership_now(_snapshot(hass), NOW) == OWNERSHIP_FOREIGN
+    _assert_not_ours(hass, fake, coord, NOW)

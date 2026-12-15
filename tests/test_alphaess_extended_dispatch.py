@@ -17,6 +17,7 @@ from custom_components.alpha_ems_manager import alphaess_adapter as adapter
 from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager import coordinator as coord_mod
 from custom_components.alpha_ems_manager.alphaess_device import (
+    BOOLEAN_EXECUTION_OWNER,
     DISPATCH_CUTOFF_SOC,
     DISPATCH_DURATION,
     DISPATCH_ENABLE,
@@ -395,7 +396,10 @@ def test_end_of_row_keeps_a_floor_hold_when_a_floor_applies(
     assert by_entity[DISPATCH_DURATION].value == 25.0
     assert DISPATCH_MODE_SELECT in by_entity
     assert second[-1].entity_id == DISPATCH_ENABLE
-    assert len(second) <= 6  # bounded writes per stop
+    # The owner marker is claimed first, as every own arm does (#2113).
+    assert second[0].entity_id == BOOLEAN_EXECUTION_OWNER
+    assert second[0].service == "turn_on"
+    assert len(second) <= 7  # bounded writes per stop: the marker plus six
     assert all(not s.entity_id.endswith("max_feed_to_grid") for s in second)
 
 
@@ -467,7 +471,12 @@ def test_the_floor_hold_is_renewed_before_it_expires_and_never_lapses(
             assert DISPATCH_DURATION in step_ids
             assert DISPATCH_CUTOFF_SOC in step_ids
             assert DISPATCH_ENABLE not in step_ids  # volatile re-arm only
-            assert step_ids[:2] == [DISPATCH_MODE_SELECT, DISPATCH_POWER]
+            # The marker is re-claimed first (#2113), then mode and power.
+            assert step_ids[:3] == [
+                BOOLEAN_EXECUTION_OWNER,
+                DISPATCH_MODE_SELECT,
+                DISPATCH_POWER,
+            ]
             duration = 20.0 if duration == 25.0 else 25.0
             expires = t + timedelta(minutes=duration)
             if minute <= 15:
