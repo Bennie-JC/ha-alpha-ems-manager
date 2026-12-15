@@ -1,0 +1,9 @@
+{
+  "domain": "sim_sources",
+  "name": "E2E simulated source sensors (synthetic)",
+  "codeowners": [],
+  "documentation": "https://example.invalid/e2e-sim-sources",
+  "iot_class": "calculated",
+  "requirements": [],
+  "version": "0.0.1"
+}

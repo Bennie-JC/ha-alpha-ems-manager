@@ -143,7 +143,7 @@ def _no_dashboard_fetch(monkeypatch):
     """No running Home Assistant here: the post-restart check sees a full export."""
     monkeypatch.setattr(scenarios.dashboard_check, "fetch_states", lambda *a: [])
     monkeypatch.setattr(
-        scenarios.dashboard_check, "check_dashboard", lambda result, states: None
+        scenarios.dashboard_check, "check_dashboard", lambda result, states, **kw: None
     )
 
 
@@ -183,14 +183,14 @@ def test_core_update_restarts_on_a_different_version_and_records_both(
         python="python3",
         timeout=1,
         ha_version="2026.2.3",
-        ha_from_version="2025.1.0",
+        ha_from_version="2025.6.0",
     )
     result = RestartResult("core-update", args.ha_version, "1")
     scenarios.core_update(result, args)
     starts = [exe for kind, exe in log if kind == "start"]
     assert starts == ["venv-a", "venv-2026.2.3"]
     doc = result.as_dict()
-    assert doc["ha_version"] == "2025.1.0"
+    assert doc["ha_version"] == "2025.6.0"
     assert doc["ha_version_after"] == "2026.2.3"
     assert result.ok and result.checks[-1].name == "integration_loaded"
     # The second venv shares the session's workdir (logs, cleanup), no new temp dir.

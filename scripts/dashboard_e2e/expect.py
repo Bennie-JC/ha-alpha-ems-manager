@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+from typing import Any
 
 from scripts.dashboard_e2e import seed
 from tests.fixtures import beta58_seed as fixture
@@ -154,19 +155,30 @@ def write_problems(states: list[dict]) -> list[str]:
 
     The Dispatch power is signed and negative charges, so a charge setpoint is a
     recorded value in ``-MAX_CHARGE_KW .. 0`` (exclusive of zero), sent together
-    with an armed enable.
+    with an armed enable. A zero setpoint (the EMS's floor hold) may precede it.
     """
     problems = []
     powers = recorded_writes(states, SIM_POWER_ENTITY)
     if not powers:
         problems.append(f"no write recorded on {SIM_POWER_ENTITY}")
+
+    def is_charge(value: Any) -> bool:
+        return (
+            not isinstance(value, bool)
+            and isinstance(value, (int, float))
+            and -MAX_CHARGE_KW <= value < 0
+        )
+
+    def is_hold(value: Any) -> bool:
+        return not isinstance(value, bool) and value == 0
+
+    # The EMS writes its floor hold (a zero setpoint at the floor cutoff) before the
+    # charge starts, so a zero is fine next to a charge; it is never the charge.
+    charged = any(is_charge(value) for value in powers)
     for value in powers:
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not -MAX_CHARGE_KW <= value < 0
-        ):
-            problems.append(f"{SIM_POWER_ENTITY} recorded {value!r}, not a charge")
+        if is_charge(value) or (charged and is_hold(value)):
+            continue
+        problems.append(f"{SIM_POWER_ENTITY} recorded {value!r}, not a charge")
     if True not in recorded_writes(states, SIM_ENABLE_ENTITY):
         problems.append(f"{SIM_ENABLE_ENTITY} was never turned on")
     return problems
@@ -177,14 +189,17 @@ def plan_reached(scenario: str, states: list[dict]) -> bool:
 
     ``blocked``: a sensor holds ``blocked_unconfirmed_tariffs`` (the live selector
     chose the LP and refused it on unconfirmed tariffs). ``confirmed``: the
-    explanation carries a numeric euro benefit.
+    explanation carries a numeric euro benefit. ``charge_write``: a charge write
+    is recorded on the simulated inverter.
     """
     if scenario == "blocked":
         return not state_problems(scenario, states)
     if scenario == "confirmed":
         return benefit_eur(states) is not None and not state_problems(scenario, states)
     if scenario == WRITE_SCENARIO:
-        return bool(recorded_writes(states, SIM_POWER_ENTITY))
+        # A charge write, not any write: while the plan recovers the EMS holds the
+        # battery with a zero setpoint, which must not end the wait.
+        return not write_problems(states)
     raise ValueError(f"unknown scenario {scenario!r}")
 
 

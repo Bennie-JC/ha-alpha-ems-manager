@@ -25,6 +25,7 @@ These lines are checked by the release workflow
 
 ## Upgrade notes
 
+- Home Assistant 2025.6.0 or newer is required (was 2025.1.0); older cores could not register the contract-comparison service.
 - No manual action is needed.
 - The inverter's own discharge cutoff is never written, changed or lowered. It is only read. No persistent inverter or battery setting is written.
 

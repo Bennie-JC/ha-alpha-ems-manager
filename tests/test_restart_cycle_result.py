@@ -205,7 +205,9 @@ def test_restart_runs_the_dashboard_check_after_a_loaded_start(monkeypatch):
     seen = []
     monkeypatch.setattr(scenarios, "post_restart_checks", lambda *a: None)
     monkeypatch.setattr(dashboard_check, "fetch_states", lambda *a: ["export"])
-    monkeypatch.setattr(dashboard_check, "check_dashboard", lambda r, s: seen.append(s))
+    monkeypatch.setattr(
+        dashboard_check, "check_dashboard", lambda r, s, **kw: seen.append(s)
+    )
 
     class Session:
         base_url, access = "http://x", "t"
