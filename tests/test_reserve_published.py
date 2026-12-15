@@ -320,3 +320,62 @@ def test_the_export_projection_is_the_same_read_at_the_meter_boundary() -> None:
 
     assert projection["next_export_campaign_id"] == "e-1"
     assert projection["battery_before_next_export_dc_kwh"] == pytest.approx(3.5)
+
+
+# --- the effective floor is the larger of the hard minimum and the reserve ----
+
+
+def _reserve_target(reserve_floor_kwh: float | None) -> dict:
+    """Return an actionable target (window around HEAD) with a reserve floor."""
+    target = {
+        "plan_id": "p-1",
+        "intent": "grid_charge",
+        "window_start": HEAD.isoformat(),
+        "window_end": (HEAD + timedelta(hours=1)).isoformat(),
+        "battery_target_kwh": 5.0,
+        "quarter_schedule": [],
+    }
+    if reserve_floor_kwh is not None:
+        target["reserve_floor_kwh"] = reserve_floor_kwh
+    return target
+
+
+@pytest.mark.parametrize(
+    ("state", "reserve_floor", "expected_at"),
+    [
+        # off: no raised floor on the target, the hard minimum (2.0) decides.
+        ("off", None, "2027-01-06T00:15:00+00:00"),
+        # on, not raised: the target floor sits below the hard minimum.
+        ("on_not_raised", 1.0, "2027-01-06T00:15:00+00:00"),
+        # on, raised: the plan stops at 3.0 and 2.0 is never reached.
+        ("on_raised", 3.0, "2027-01-06T00:00:00+00:00"),
+    ],
+)
+def test_the_effective_floor_is_the_larger_of_hard_and_reserve(
+    state, reserve_floor, expected_at
+) -> None:
+    # The plan holds at 3.0 (a raised reserve) and only dips to 2.0 at step 3.
+    view = _lp_view((4.0, 3.0, 2.0, 3.0))
+    targets = (_reserve_target(reserve_floor),)
+    projection = _fake_coordinator(view, targets, floor=2.0).plan_projection(HEAD)
+
+    assert projection["reserve_floor_reached_at"] == expected_at, state
+
+
+def test_a_raised_floor_that_is_never_reached_stays_not_reached() -> None:
+    view = _lp_view((4.0, 3.8, 3.6, 3.5))
+    targets = (_reserve_target(3.0),)
+    projection = _fake_coordinator(view, targets, floor=2.0).plan_projection(HEAD)
+
+    assert projection["reserve_floor_reached_at"] is None
+    assert projection["reserve_floor_reason"] == "not_reached_within_horizon"
+
+
+def test_a_start_below_the_raised_floor_uses_the_below_floor_branch() -> None:
+    # Start 2.5 is above the hard floor 2.0 but below the raised floor 3.0; it
+    # recovers to 3.0 at step 2, so the instant is that step's end.
+    view = _lp_view((2.8, 3.0, 3.2), soc0=2.5)
+    targets = (_reserve_target(3.0),)
+    projection = _fake_coordinator(view, targets, floor=2.0).plan_projection(HEAD)
+
+    assert projection["reserve_floor_reached_at"] == "2027-01-06T00:00:00+00:00"
