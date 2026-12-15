@@ -56,7 +56,7 @@ class FakeStore:
 class FakeClient:
     """Maps a URL fragment to a body; records every call."""
 
-    def __init__(self, bodies: dict[str, str | None]) -> None:
+    def __init__(self, bodies: dict[str, str | FetchResult | None]) -> None:
         self.bodies = bodies
         self.calls: list[tuple[str, dict[str, str]]] = []
 
@@ -64,6 +64,8 @@ class FakeClient:
         self.calls.append((url, dict(params or {})))
         for key, body in self.bodies.items():
             if key in url:
+                if isinstance(body, FetchResult):
+                    return body
                 if body is None:
                     return FetchResult(ok=False, status=503, error="http_503")
                 return FetchResult(ok=True, body=body, status=200)
@@ -336,6 +338,71 @@ async def test_unpublished_tomorrow_is_not_all_sources_down() -> None:
     assert not status.all_sources_down
     assert service.fallback_history == ()
     assert service.source_health[0].consecutive_failures == 1
+
+
+NO_CONTENT = FetchResult(ok=True, status=204, body="")
+BLANK = FetchResult(ok=True, status=200, body="  ")
+NOT_FOUND = FetchResult(ok=False, status=404, error="http_404")
+
+
+@pytest.mark.parametrize("answer", [NO_CONTENT, BLANK, NOT_FOUND])
+async def test_empty_or_404_is_not_published(answer: FetchResult) -> None:
+    service = svc.PriceService(FakeStore(), FakeClient({"nordpool": answer}))
+    day, reason, called = await service._fetch_source("nordpool", TODAY, _local(13))
+    assert (day, reason, called) == (None, "not_published", True)
+
+
+async def test_garbage_body_and_503_stay_failures() -> None:
+    service = svc.PriceService(
+        FakeStore(), FakeClient({"nordpool": "<html>", "energy-charts": None})
+    )
+    day, _, _ = await service._fetch_source("nordpool", TODAY, _local(13))
+    assert day is not None and "unparseable:JSONDecodeError" in str(day.reason)
+    _, reason, _ = await service._fetch_source("energycharts", TODAY, _local(13))
+    assert reason == "http_503"
+
+
+async def test_not_published_leaves_health_untouched() -> None:
+    service = svc.PriceService(
+        FakeStore((TODAY,)), FakeClient({"nordpool": NO_CONTENT, "energy-charts": OK})
+    )
+    await service.async_refresh(_local(13))
+    health = {h.source: h for h in service.source_health}
+    assert health["nordpool"].consecutive_failures == 0
+    assert health["nordpool"].last_failure is None
+    assert health["nordpool"].last_failure_reason is None
+
+
+async def test_all_not_published_today_is_not_all_down() -> None:
+    store = FakeStore()
+    client = FakeClient({"nordpool": NO_CONTENT, "energy-charts": NOT_FOUND})
+    service = svc.PriceService(store, client)
+    status = await service.async_refresh(_local(13))
+    assert not status.all_sources_down
+    assert all(h.consecutive_failures == 0 for h in service.source_health)
+    assert all(h.last_failure is None for h in service.source_health)
+    assert service.fallback_history == ()
+    assert any(f"{TODAY}: no source delivered a valid day" in e for e in status.errors)
+
+
+async def test_all_503_today_still_all_down() -> None:
+    service = svc.PriceService(
+        FakeStore(), FakeClient({"nordpool": None, "energy-charts": None})
+    )
+    status = await service.async_refresh(_local(13))
+    assert status.all_sources_down
+    assert [e.kind for e in service.fallback_history] == ["all_down"]
+
+
+async def test_not_published_primary_falls_back_for_today() -> None:
+    store = FakeStore()
+    service = svc.PriceService(
+        store, FakeClient({"nordpool": NOT_FOUND, "energy-charts": OK})
+    )
+    await service.async_refresh(_local(13))
+    assert TODAY in store.days
+    assert [e.kind for e in service.fallback_history] == ["fallback"]
+    assert service.source_health[0].consecutive_failures == 0
 
 
 def test_safe_reason_scrubs_urls_from_failure_reasons() -> None:
