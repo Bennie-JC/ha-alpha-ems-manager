@@ -243,7 +243,7 @@ def test_a_poisoned_blocked_price_does_not_change_the_plan():
     assert poisoned.terminal == clean.terminal
     # The end-state valuation comes from the last confirmed day.
     imp = [0.30] * 192
-    imp[24:120] = [0.40] * 96
+    imp[24:120] = [0.05] * 96
     assert _problem(_bridge_snapshot(120, imp=imp)).terminal != clean.terminal
 
 
