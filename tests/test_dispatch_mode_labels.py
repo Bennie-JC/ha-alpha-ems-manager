@@ -8,15 +8,21 @@ from homeassistant.core import HomeAssistant
 from custom_components.alpha_ems_manager.alphaess_adapter import (
     ControlActionNotPermitted,
     async_execute,
+    dispatch_mode_of,
 )
 from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_MODE_LABELS,
     DISPATCH_MODE_SELECT,
+    GATED_DISPATCH_MODE_LABELS,
     dispatch_mode_step,
     dispatch_refusal,
     plan_dispatch_arm,
     plan_dispatch_power,
     resolve_mode_labels,
+)
+from custom_components.alpha_ems_manager.alphaess_recognition import (
+    RecognitionInputs,
+    recognise,
 )
 from custom_components.alpha_ems_manager.const import (
     CONTROL_EXECUTABLE_DISPATCH_MODES,
@@ -189,3 +195,69 @@ async def test_async_execute_refuses_the_constant_spelling_when_options_differ(
 
 def test_standard_options_resolve_all_eight_modes() -> None:
     assert sorted(resolve_mode_labels(STANDARD_OPTIONS)) == list(range(1, 9))
+
+
+# -- issue #2459: dispatch_mode_of recognises a known mode by its number --------
+
+REAL_MODE_ONE = "Battery only Charges from PV (1)"
+REAL_OPTIONS = (
+    REAL_MODE_ONE,
+    "SoC control (2)",
+    "Mode three (3)",
+    "Mode four (4)",
+    "Mode five (5)",
+    "Optimise Consumption (6)",
+    "Maximise Output (7)",
+    "Other (19)",
+)
+
+
+def test_dispatch_mode_of_recognises_the_real_mode_one_label() -> None:
+    assert dispatch_mode_of(REAL_MODE_ONE) == 1
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        (DISPATCH_MODE_LABELS[2], 2),
+        (DISPATCH_MODE_LABELS[6], 6),
+        (DISPATCH_MODE_LABELS[7], 7),
+        (None, None),
+        ("no number here", None),
+        ("Other (19)", None),
+        ("Mode three (3)", None),
+        ("Mode eight (8)", None),
+    ],
+)
+def test_dispatch_mode_of_known_and_unknown_labels(label, expected) -> None:
+    assert dispatch_mode_of(label) == expected
+
+
+def test_real_spelling_resolves_mode_one_and_it_stays_refused() -> None:
+    labels = resolve_mode_labels(REAL_OPTIONS)
+    assert labels[1] == REAL_MODE_ONE
+    steps = (dispatch_mode_step(1, labels),)
+    assert steps[0].option == REAL_MODE_ONE
+    assert dispatch_refusal(CHARGE, steps, mode_labels=labels) == (
+        CONTROL_REFUSE_DISPATCH_MODE
+    )
+
+
+def test_options_with_nineteen_are_not_recognised() -> None:
+    inputs = RecognitionInputs(
+        model=None,
+        firmware=None,
+        version_sensors={},
+        select_options=REAL_OPTIONS,
+        helpers_present={},
+    )
+    report = recognise(inputs)
+    assert not report.recognised
+    options = next(c for c in report.checks if c.name == "select_options")
+    assert not options.ok
+
+
+def test_accepted_numbers_equal_the_known_mode_keys() -> None:
+    expected = set(GATED_DISPATCH_MODE_LABELS) | set(DISPATCH_MODE_LABELS)
+    accepted = {n for n in range(0, 30) if dispatch_mode_of(f"Any name ({n})")}
+    assert accepted == expected
