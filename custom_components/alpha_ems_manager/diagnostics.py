@@ -2237,6 +2237,12 @@ async def async_get_config_entry_diagnostics(
         floor_source=floor.source,
         floor_confirmed=floor.confirmed,
     )
+    runtime = getattr(getattr(coordinator, "ems_shadow", None), "_emergency", None)
+    report["reserve_gate"] = {
+        "state": getattr(coordinator, "reserve_gate_state", None),
+        "attempted": getattr(runtime, "_reserve_attempted", None),
+        "reserve_source": getattr(runtime, "reserve_source", None),
+    }
     enforcement = getattr(coordinator, "reserve_enforcement", None)
     report["emergency_reserve"]["enforcement"] = {
         "status": getattr(enforcement, "state", None),

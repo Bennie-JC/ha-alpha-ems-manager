@@ -9307,6 +9307,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         execution record: a hold must not look like an armed run. A write that
         does not land restores the previous claim, so the next tick retries.
         """
+        if self.reserve_gate_state == "closed":
+            return False  # no floor-hold command before the reserve attempt
         previous = getattr(self, "_floor_hold", None)
         self._set_floor_hold((floor, now))
         if await self._async_send_locked(steps, now=now, verify=verify):
@@ -11474,17 +11476,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Before the plan, so the plan floor sees this refresh's outage state.
         outage = self._publish_outage(now)
 
-        plan = self._build_battery_plan(
-            today=today,
-            elapsed=elapsed,
-            baseline_today=baseline_today,
-            tomorrow=forecast_tomorrow,
-            tz_key=str(tz),
-            pv_today=pv_forecasts.get(today),
-            pv_tomorrow=pv_forecasts.get(tomorrow),
-            absorb_surplus=absorb_surplus,
-            adapted_today_total_kwh=adapted.forecast_total_kwh,
-        )
+        plan_kwargs: dict[str, Any] = {
+            "today": today,
+            "elapsed": elapsed,
+            "baseline_today": baseline_today,
+            "tomorrow": forecast_tomorrow,
+            "tz_key": str(tz),
+            "pv_today": pv_forecasts.get(today),
+            "pv_tomorrow": pv_forecasts.get(tomorrow),
+            "absorb_surplus": absorb_surplus,
+            "adapted_today_total_kwh": adapted.forecast_total_kwh,
+        }
+        # **Reserve gate.** Until one reserve attempt has completed after a
+        # restart no plan is built: its floor would be the protection floor.
+        gate_closed_at_build = self.reserve_gate_state == "closed"
+        plan = None if gate_closed_at_build else self._build_battery_plan(**plan_kwargs)
 
         # **Written once per past day, and only here. beta.42.**
         #
@@ -11559,6 +11565,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._async_run_shadow(now, shadow_view)
         self._last_refresh_used_lp = self._lp_ran_this_refresh
         self._lp_ran_this_refresh = False
+        if gate_closed_at_build and self.reserve_gate_state != "closed":
+            # The runner has since completed its reserve attempt: build the plan
+            # once, now, so it carries the resolved reserve (or the protection
+            # floor of a failed attempt) instead of waiting for the next round.
+            plan = self._build_battery_plan(**plan_kwargs)
+            shadow_view = replace(shadow_view, plan=plan)
         fire_refresh(getattr(self, "ems_hooks", None), self, shadow_view)
         # **Publish-ordering, not control. beta.39.** Two blocks of the report above
         # describe facts the write boundary has only just settled; this re-renders
@@ -19014,6 +19026,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             },
         )
         del self._control_events[MAX_CONTROL_EVENTS_REPORTED:]
+
+    @property
+    def reserve_gate_state(self) -> str:
+        """``off`` (feature off), ``closed`` (no reserve attempt yet) or ``open``.
+
+        While closed after a restart the coordinator publishes no battery plan
+        and writes no floor hold: the plan floor would be the protection floor,
+        not the reserve. The gate opens once one ``async_prepare`` attempt has
+        completed, whether it resolved the reserve or fell back.
+        """
+        if not emergency_enabled(entry_options(self)):
+            return "off"
+        runtime = getattr(getattr(self, "ems_shadow", None), "_emergency", None)
+        if getattr(runtime, "_reserve_attempted", True) is False:
+            return "closed"
+        return "open"
 
     def _reserve_percent_now(self) -> float | None:
         """The current emergency reserve in percent, or None without one."""
