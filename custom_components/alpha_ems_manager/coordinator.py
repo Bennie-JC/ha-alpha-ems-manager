@@ -9708,21 +9708,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _campaign_booking_report(self) -> dict[str, Any]:
         """Reconcile the booked battery kWh with the kWh measured in those quarters.
 
-        Read-only. ``booked_kwh`` is the plan-bounded booking;
-        ``booked_battery_kwh`` is the uncapped battery-side total of the same
-        quarters (``realized_battery_kwh`` of the completed rows) and is the figure
-        judged against the trace (``basis`` is ``battery_side``). The measured
-        series is the battery-side energy of the plan-execution traces (net of
-        charge minus discharge, left-Riemann, clamped at zero), so a small offset
-        from the charge-only booking integral is possible. Anything that cannot be
-        reconciled is ``unknown`` with a reason.
+        Read-only. Booked kWh is the battery-boundary figure of
+        ``_accrue_campaign_progress``; the measured series is the AC battery
+        energy of the plan-execution traces, so a small systematic offset is
+        possible. Anything that cannot be reconciled is ``unknown`` with a reason.
         """
         rows = list(self._campaign_booking_rows)
         result: dict[str, Any] = {
             "campaign_id": self._campaign_id,
             "booked_kwh": None,
-            "booked_battery_kwh": None,
-            "basis": "battery_side",
             "measured_kwh": None,
             "deviation_pct": None,
             "status": "unknown",
@@ -9747,16 +9741,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return result
         booked = sum(r["booked_kwh"] for r in booked_rows)
         result["booked_kwh"] = round(booked, 4)
-        by_start = {
-            row.get("quarter_start"): float(row.get("realized_battery_kwh") or 0.0)
-            for row in self._campaign_row_records(self._campaign_id)
-        }
-        # A booked quarter without a completed row yet falls back to its booked
-        # figure (a lower bound) rather than vanishing from the total.
-        booked_battery = sum(
-            by_start.get(r["quarter_start"], r["booked_kwh"]) for r in booked_rows
-        )
-        result["booked_battery_kwh"] = round(booked_battery, 4)
         try:
             starts = [datetime.fromisoformat(r["quarter_start"]) for r in booked_rows]
             measured = campaign_measured_kwh(
@@ -9770,7 +9754,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if measured is None:
             result["reason"] = "no_measurement"
             return result
-        check = check_campaign(booked_battery, measured)
+        check = check_campaign(booked, measured)
         result["measured_kwh"] = round(measured, 4)
         result["deviation_pct"] = check.deviation_pct
         result["status"] = "ok" if check.ok else "deviates"

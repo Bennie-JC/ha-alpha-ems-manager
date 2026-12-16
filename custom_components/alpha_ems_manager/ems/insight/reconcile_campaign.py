@@ -85,9 +85,8 @@ def check_campaign(realised_kwh: float, measured_kwh: float) -> CampaignCheck:
 def trace_samples(traces: Iterable[QuarterTrace]) -> list[LedgerSample]:
     """Adapt plan-execution quarter traces into ledger samples.
 
-    Only ``measured_charge_kwh`` is meaningful: the battery-side energy of
-    the quarter (net battery power, charge positive, no efficiency step),
-    clamped at zero, or ``None`` when unmeasured.
+    Only ``measured_charge_kwh`` is meaningful: the AC battery energy of the
+    quarter, charge positive, clamped at zero, or ``None`` when unmeasured.
     The planned fields are zero because the caller reads nothing else.
     """
     return [
