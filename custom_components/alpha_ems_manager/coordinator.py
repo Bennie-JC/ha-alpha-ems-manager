@@ -10866,7 +10866,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         either end and refuses anything further out -- a reading of -20 % would
         otherwise compute a charge headroom larger than the pack itself.
         """
-        entity_id = self.config.battery_soc_entity
+        entity_id = getattr(self.config, "battery_soc_entity", None)
         if not entity_id:
             return None
         state = self.hass.states.get(entity_id)

@@ -920,6 +920,18 @@ async def test_close_survives_a_failing_booking_reconcile_and_never_keeps_an_old
     )
     assert coordinator._campaign_booking_rows
 
+    # #2577: the reconcile only reaches the measured integral once every booked
+    # quarter has a battery-side record, so give each one so the failure is the
+    # integral's and not the ``no_battery_record`` early return.
+    coordinator._completed_quarters.extend(
+        {
+            "campaign_id": coordinator._campaign_id,
+            "quarter_start": row["quarter_start"],
+            "realized_battery_kwh": 1.0,
+        }
+        for row in coordinator._campaign_booking_rows
+    )
+
     def boom(*_args, **_kwargs):
         raise RuntimeError("reconcile failed")
 

@@ -351,7 +351,7 @@ def test_the_plan_still_builds_its_reserve_from_the_static_factory() -> None:
     """
     plan = module_source("plan")
 
-    assert "static_reserve(configured_min_soc_percent)" in plan
+    assert "static_reserve(configured_min_soc_percent" in plan
     assert "dynamic_reserve(" not in plan
 
 

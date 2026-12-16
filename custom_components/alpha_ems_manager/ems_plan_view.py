@@ -111,8 +111,9 @@ def planned_grid_flows(
     """
     if view is None or solve_status != "ok" or abs(view.step_h - 0.25) > 1e-9:
         return (), ()
-    plan_steps = getattr(view.plan, "steps", None)
-    if not plan_steps or steps <= 0:
+    quarter_steps = getattr(view.plan, "steps", None)
+    # A plan whose ``steps`` is not a sequence is as unknown as no plan.
+    if not isinstance(quarter_steps, (list, tuple)) or not quarter_steps or steps <= 0:
         return (), ()
     delta = (first - view.anchor) / _QUARTER
     shift = round(delta)
@@ -122,10 +123,10 @@ def planned_grid_flows(
     imported = [0.0] * steps
     for i in range(steps):
         j = i + shift
-        if j >= len(plan_steps):
+        if j >= len(quarter_steps):
             break
-        export[i] = max(0.0, float(plan_steps[j].export_kwh))
-        imported[i] = max(0.0, float(plan_steps[j].import_kwh))
+        export[i] = max(0.0, float(quarter_steps[j].export_kwh))
+        imported[i] = max(0.0, float(quarter_steps[j].import_kwh))
     return tuple(export), tuple(imported)
 
 
