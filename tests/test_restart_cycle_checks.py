@@ -345,6 +345,19 @@ def test_entry_migration_saved_only_on_current_minor_version(tmp_path):
     assert scenarios._entry_migration_saved(tmp_path)
 
 
+def test_entry_migration_saved_on_an_old_release_minor_only_when_asked(tmp_path):
+    """Upgrade boot: the old release saves its own (lower) minor, not the tree's."""
+    from custom_components.alpha_ems_manager.const import CONFIG_ENTRY_MINOR_VERSION
+
+    old_minor = CONFIG_ENTRY_MINOR_VERSION - 1
+    _write_entries(tmp_path, 1)  # the seed, not yet rewritten by the old boot
+    assert not scenarios._entry_migration_saved(tmp_path, old_minor)
+    _write_entries(tmp_path, old_minor)
+    assert scenarios._entry_migration_saved(tmp_path, old_minor)
+    # Waiting for the tree's minor here can never succeed: the bug of #2358.
+    assert not scenarios._entry_migration_saved(tmp_path)
+
+
 def test_wait_for_entry_migration_gives_up_without_a_save(tmp_path):
     _write_entries(tmp_path, 1)
     assert scenarios._wait_entry_migration_saved(tmp_path, wait_s=0) is False

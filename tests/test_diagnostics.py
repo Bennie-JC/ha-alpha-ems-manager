@@ -87,6 +87,8 @@ async def test_diagnostics_report_every_documented_section(
         "advice",
         # Bounded forecast bias correction per quantity (load, pv).
         "bias_correction",
+        # Bounded learned reserve raise in the volatile floor hold.
+        "reserve_raise",
         # Outage shadow validation export (#939): counts and categories only.
         "outage",
         # Why control is not steering (#1119): blocker codes, reason and step.

@@ -221,10 +221,18 @@ def _upgrade(version: str) -> Callable[[RestartResult, argparse.Namespace], None
             target = session.config / "custom_components" / seed.DOMAIN
             shutil.rmtree(target, ignore_errors=True)
             shutil.copytree(old, target, ignore=shutil.ignore_patterns("__pycache__"))
+            # The old release migrates the seeded entry to its own minor version,
+            # not to the working tree's: wait for that one, never guess.
+            minor = _release_minor_version(target)
+            if minor is None:
+                result.add(
+                    "first_boot_state_saved",
+                    False,
+                    f"CONFIG_ENTRY_MINOR_VERSION not found in {version} const.py",
+                )
+                return
             _boot(result, session, args.timeout, "old_boot_settled")
-            if not wait_first_boot_saved(
-                result, session.config, minor=_release_minor_version(target)
-            ):
+            if not wait_first_boot_saved(result, session.config, minor=minor):
                 return
             _restart(
                 result,
@@ -344,13 +352,20 @@ def _wait_dashboard_record_saved(config: Path, wait_s: float = SAVE_WAIT_S) -> b
     return True
 
 
+#: ``CONFIG_ENTRY_MINOR_VERSION = 8`` or, as const.py spells it,
+#: ``CONFIG_ENTRY_MINOR_VERSION: Final = 8``.
+_MINOR_VERSION_LINE = re.compile(
+    r"^CONFIG_ENTRY_MINOR_VERSION\s*(?::[^=\n]*)?=\s*(\d+)\s*(?:#.*)?$", re.M
+)
+
+
 def _release_minor_version(integration: Path) -> int | None:
     """``CONFIG_ENTRY_MINOR_VERSION`` of an extracted release, None if unreadable."""
     try:
         text = (integration / "const.py").read_text()
     except OSError:
         return None
-    found = re.search(r"^CONFIG_ENTRY_MINOR_VERSION\s*=\s*(\d+)", text, re.M)
+    found = _MINOR_VERSION_LINE.search(text)
     return int(found.group(1)) if found else None
 
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from .types import ForecastSeries
@@ -131,25 +131,62 @@ def residuals_by_bucket(
     return out
 
 
+def _previous_entry(previous: Any, key: str) -> Mapping[str, Any] | None:
+    """The stored bucket entry when it holds a finite bias and sigma."""
+    entry = previous.get(key) if isinstance(previous, Mapping) else None
+    if not isinstance(entry, Mapping):
+        return None
+    for name in ("bias_k", "sigma_k"):
+        value = entry.get(name)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        if not math.isfinite(value):
+            return None
+    return entry
+
+
 def learn_error_table(
-    issues: list[Any], obs: Mapping[int, float], now_ts: float
+    issues: list[Any],
+    obs: Mapping[int, float],
+    now_ts: float,
+    previous: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Learn ``{lower_bound_h: {n, bias_k, sigma_k}}`` per lead bucket.
 
     Bias is the mean residual shrunk by ``n / (n + 20)`` and clamped to
     +-3 K; sigma is the population std about the raw mean. A bucket with
-    fewer than 48 pairs keeps bias 0 and the default sigma at its mid lead.
+    fewer than 48 pairs keeps the bias and sigma of ``previous`` (marked
+    ``kept: true``, carrying its ``last_trusted_day``); without a usable
+    previous entry it gets bias 0 and the default sigma at its mid lead.
+    A recomputed bucket records today's UTC date as ``last_trusted_day``.
     """
+    today = datetime.fromtimestamp(now_ts, tz=UTC).date().isoformat()
     table: dict[str, Any] = {}
     for (lower, mid), residuals in zip(
         BUCKETS, residuals_by_bucket(issues, obs, now_ts), strict=True
     ):
         n = len(residuals)
-        if n < MIN_PAIRS:
-            bias, sigma = 0.0, sigma_k(mid)
-        else:
+        key = str(int(lower))
+        if n >= MIN_PAIRS:
             raw = sum(residuals) / n
             bias = max(-BIAS_CLAMP_K, min(BIAS_CLAMP_K, raw * n / (n + SHRINK_K)))
             sigma = math.sqrt(sum((r - raw) ** 2 for r in residuals) / n)
-        table[str(int(lower))] = {"n": n, "bias_k": bias, "sigma_k": sigma}
+            table[key] = {
+                "n": n,
+                "bias_k": bias,
+                "sigma_k": sigma,
+                "last_trusted_day": today,
+            }
+            continue
+        old = _previous_entry(previous, key)
+        if old is None:
+            table[key] = {"n": n, "bias_k": 0.0, "sigma_k": sigma_k(mid)}
+        else:
+            table[key] = {
+                "n": n,
+                "bias_k": float(old["bias_k"]),
+                "sigma_k": float(old["sigma_k"]),
+                "kept": True,
+                "last_trusted_day": old.get("last_trusted_day"),
+            }
     return table
