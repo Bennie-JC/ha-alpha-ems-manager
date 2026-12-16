@@ -183,7 +183,8 @@ def check_log(text: str, allow: Iterable[str] = ()) -> Check:
 #: (``__init__.py:_migrate_2_3_to_2_4``, ``async_create_issue`` at line 236) and
 #: setup keeps it while a Frank config entry exists and it is not dismissed
 #: (``_clear_fqp_notice``). The issue is not persistent, so whether it is open
-#: after the restart depends on which boot ran the migration: the old release on the first boot
+#: after the restart depends on which boot ran the migration: the old release
+#: on the first boot
 #: (the notice then lapses on restart) or the new code (a first boot that did not
 #: flush its storage before stopping). Intended either way; beta.64 is past that
 #: migration and raises nothing.
