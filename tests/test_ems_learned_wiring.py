@@ -246,9 +246,12 @@ async def test_learning_the_battery_survives_a_later_quarter_save(
         round_trip_visible=0.9,
         windows_valid=6,
     )
+    # Pin the learner's clock so the stamped ``last_trusted`` day is known.
+    now = dt_util.now()
     with (
         patch.object(learned_mod, "estimate", return_value=estimate),
         patch.object(learned_mod, "estimate_windowed", return_value=windowed),
+        patch.object(learned_mod.dt_util, "now", return_value=now),
     ):
         await coordinator.async_learn_battery()
     coordinator._ingest([_quarter(1.0)], [])
@@ -262,6 +265,13 @@ async def test_learning_the_battery_survives_a_later_quarter_save(
         mixed_meter_devices=False,
         source_match="matched",
         legacy_days_used=0,
+        # #2428: a trusted windowed round trip (confidence 0.8, 6 windows) is
+        # kept as the last trusted value, stamped with the learner's day.
+        last_trusted={
+            "value_pct": 90.0,
+            "confidence": 0.8,
+            "day": now.date().isoformat(),
+        },
     )
     assert saved["battery"] == dataclasses.asdict(stamped)
     assert saved["battery"]["round_trip"] == 0.9
