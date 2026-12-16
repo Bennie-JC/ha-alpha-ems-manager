@@ -41,6 +41,29 @@ from ...const import (
 from .margins import wear_dc_from_ac_option
 from .wear_model import combined_factor
 
+#: Marginal-wear model (modelling judgement, not tuned to favour night charging):
+#: the multiplier g applied to the average derived wear is justified only by the
+#: learned usage ratio (history) and the configured warranty terms. The end of
+#: warranty capacity is physical and informational; it never feeds the euro value.
+MARGINAL_FACTOR_FLOOR = 0.4  # calendar ageing and residual value always apply
+MARGINAL_FACTOR_CAP = 2.0
+
+
+def marginal_wear_factor(ratio: Any) -> float:
+    """Multiplier g on the average wear for a usage ratio (pure, total).
+
+    Convex rise ``floor + (1 - floor) * r**2`` on 0..1 (exactly 1.0 at 1.0),
+    linear rise above 1, capped at ``MARGINAL_FACTOR_CAP``. Non-finite,
+    negative or non-numeric input returns 1.0 (the plain average).
+    """
+    r = _number(ratio)
+    if r is None or r < 0:
+        return 1.0
+    if r <= 1.0:
+        return MARGINAL_FACTOR_FLOOR + (1.0 - MARGINAL_FACTOR_FLOOR) * r * r
+    return min(MARGINAL_FACTOR_CAP, 1.0 + (r - 1.0))
+
+
 CAPACITY_SOURCE_SYSTEM = "system"
 CAPACITY_SOURCE_OPTION = "option"
 
