@@ -29,6 +29,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
 )
 from custom_components.alpha_ems_manager.dispatch import deadman_minutes
 
+from .dispatch_labels import STANDARD_MODE_LABELS
 from .fakes import ScenarioRunner
 from .test_floor_enforcement_own_mode import (
     _DISPATCH_ENTITIES,
@@ -64,6 +65,7 @@ async def _arm(hass: HomeAssistant, fake) -> None:
             power_kw=POWER_KW,
             cutoff_soc_percent=CUTOFF,
             duration_minutes=deadman_minutes(None),
+            mode_labels=STANDARD_MODE_LABELS,
         ),
     )
 
@@ -71,7 +73,7 @@ async def _arm(hass: HomeAssistant, fake) -> None:
 async def _sustain(hass: HomeAssistant, fake) -> None:
     """The sustain as the coordinator composes it: mode, power, the cutoff, then
     the alternating dead-man (P-1033: all volatile registers every renewal)."""
-    steps = (dispatch_mode_step(DISPATCH_MODE_SOC_CONTROL),)
+    steps = (dispatch_mode_step(DISPATCH_MODE_SOC_CONTROL, STANDARD_MODE_LABELS),)
     steps += plan_dispatch_power(POWER_KW)
     steps += plan_dispatch_cutoff(CUTOFF)
     steps += plan_dispatch_rearm(deadman_minutes(fake.registers[DISPATCH_DURATION]))

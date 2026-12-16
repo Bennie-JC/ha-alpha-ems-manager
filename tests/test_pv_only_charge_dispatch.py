@@ -46,19 +46,27 @@ from custom_components.alpha_ems_manager.safety import (
     SafetyVerdict,
     authorize_start,
 )
+from tests.dispatch_labels import STANDARD_MODE_LABELS, STANDARD_OPTIONS
 
 PV = EXECUTION_INTENT_PV_ONLY_CHARGE
 
 
 def arm1(power_kw: float = -2.0, mode: int = 1):
     return plan_dispatch_arm(
-        mode=mode, power_kw=power_kw, cutoff_soc_percent=95, duration_minutes=20
+        mode=mode,
+        power_kw=power_kw,
+        cutoff_soc_percent=95,
+        duration_minutes=20,
+        mode_labels=STANDARD_MODE_LABELS,
     )
 
 
 def fake_hass() -> MagicMock:
     hass = MagicMock()
     hass.services.async_call = AsyncMock()
+    hass.states.get.return_value = MagicMock(
+        attributes={"options": list(STANDARD_OPTIONS)}
+    )
     return hass
 
 
@@ -68,26 +76,43 @@ def test_static_executable_set_is_unchanged() -> None:
 
 
 def test_gate_closed_refuses_with_a_reason() -> None:
-    assert dispatch_refusal(PV, arm1()) == CONTROL_REFUSE_DISPATCH_MODE
+    assert (
+        dispatch_refusal(PV, arm1(), mode_labels=STANDARD_MODE_LABELS)
+        == CONTROL_REFUSE_DISPATCH_MODE
+    )
     # A mode-2 arm under the gated intent is refused too while closed.
-    assert dispatch_refusal(PV, arm1(mode=2)) == CONTROL_REFUSE_DISPATCH_MODE
+    assert (
+        dispatch_refusal(PV, arm1(mode=2), mode_labels=STANDARD_MODE_LABELS)
+        == CONTROL_REFUSE_DISPATCH_MODE
+    )
     # Other intents cannot use mode 1 even with the gate open.
     for intent in (EXECUTION_INTENT_GRID_CHARGE, None):
         assert (
-            dispatch_refusal(intent, arm1(), extended_open=True)
+            dispatch_refusal(
+                intent, arm1(), extended_open=True, mode_labels=STANDARD_MODE_LABELS
+            )
             == CONTROL_REFUSE_DISPATCH_MODE
         )
 
 
 def test_gate_open_accepts_mode_one_negative_only() -> None:
-    assert dispatch_refusal(PV, arm1(), extended_open=True) is None
     assert (
-        dispatch_refusal(PV, arm1(power_kw=1.0), extended_open=True)
+        dispatch_refusal(
+            PV, arm1(), extended_open=True, mode_labels=STANDARD_MODE_LABELS
+        )
+        is None
+    )
+    assert (
+        dispatch_refusal(
+            PV, arm1(power_kw=1.0), extended_open=True, mode_labels=STANDARD_MODE_LABELS
+        )
         == CONTROL_REFUSE_DISPATCH_SIGN
     )
     # Mode 2 is not the PV-only mode.
     assert (
-        dispatch_refusal(PV, arm1(mode=2), extended_open=True)
+        dispatch_refusal(
+            PV, arm1(mode=2), extended_open=True, mode_labels=STANDARD_MODE_LABELS
+        )
         == CONTROL_REFUSE_DISPATCH_MODE
     )
 
@@ -208,6 +233,7 @@ def pv_off_arm(power_kw: float = -2.0, mode: int = 2):
         cutoff_soc_percent=95,
         duration_minutes=20,
         pv_enabled=False,
+        mode_labels=STANDARD_MODE_LABELS,
     )
 
 
@@ -229,9 +255,14 @@ def test_pv_off_arm_has_the_switch_before_the_enable() -> None:
 
 @pytest.mark.parametrize("intent", [EXECUTION_INTENT_GRID_CHARGE, None])
 def test_gate_closed_refuses_every_pv_off_step(intent) -> None:
-    assert dispatch_refusal(intent, pv_off_arm()) == CONTROL_REFUSE_PV_SWITCH
+    assert (
+        dispatch_refusal(intent, pv_off_arm(), mode_labels=STANDARD_MODE_LABELS)
+        == CONTROL_REFUSE_PV_SWITCH
+    )
     # The gated intent is refused outright while closed.
-    assert dispatch_refusal(PV, pv_off_arm()) is not None
+    assert (
+        dispatch_refusal(PV, pv_off_arm(), mode_labels=STANDARD_MODE_LABELS) is not None
+    )
 
 
 async def test_gate_closed_sends_no_pv_off_step() -> None:
@@ -261,7 +292,12 @@ def test_a_pv_off_after_the_enable_is_refused_even_with_the_gate_open() -> None:
         _pv_off_steps(steps)
     )
     assert (
-        dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, reordered, extended_open=True)
+        dispatch_refusal(
+            EXECUTION_INTENT_GRID_CHARGE,
+            reordered,
+            extended_open=True,
+            mode_labels=STANDARD_MODE_LABELS,
+        )
         == CONTROL_REFUSE_PV_SWITCH
     )
 
