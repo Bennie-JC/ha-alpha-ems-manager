@@ -172,3 +172,90 @@ def test_boundary_is_dst_safe_in_summer_and_winter_zones():
     assert resolve_year_totals(shifted, shifted, LEDGER, now, AMS).source == (
         "statistics"
     )
+
+
+# --- manual year-to-date balance (priority and guards) ---------------------
+
+NOW_2027 = datetime(2027, 1, 5, 12, tzinfo=UTC)
+PARTIAL = NettingYtd(year=2026, import_kwh=12.3, export_kwh=0.0, partial_year=True)
+COMPLETE = NettingYtd(year=2026, import_kwh=7.0, export_kwh=3.0, partial_year=False)
+
+
+def test_manual_balance_replaces_a_partial_ledger():
+    r = resolve_year_totals([], [], PARTIAL, NOW, AMS, manual_balance_kwh=250.0)
+    assert (r.source, r.partial_year) == ("manual", False)
+    assert (r.import_kwh, r.export_kwh) == (250.0, 0.0)
+
+
+def test_manual_balance_replaces_a_ledger_of_another_year():
+    other = NettingYtd(year=2025, import_kwh=9.0, export_kwh=1.0, partial_year=False)
+    r = resolve_year_totals([], [], other, NOW, AMS, manual_balance_kwh=40.0)
+    assert (r.source, r.import_kwh, r.export_kwh) == ("manual", 40.0, 0.0)
+    r = resolve_year_totals([], [], NettingYtd(), NOW, AMS, manual_balance_kwh=0.0)
+    assert (r.source, r.import_kwh, r.partial_year) == ("manual", 0.0, False)
+
+
+def test_statistics_win_over_the_manual_balance():
+    imp = _series(START - timedelta(hours=1), [100.0, 101.0, 103.0])
+    exp = _series(START, [50.0, 51.0, 51.5])
+    r = resolve_year_totals(imp, exp, PARTIAL, NOW, AMS, manual_balance_kwh=250.0)
+    assert r.source == "statistics"
+    assert (r.import_kwh, r.export_kwh) == (3.0, 1.5)
+
+
+def test_complete_current_year_ledger_wins_over_the_manual_balance():
+    r = resolve_year_totals([], [], COMPLETE, NOW, AMS, manual_balance_kwh=250.0)
+    assert (r.source, r.partial_year) == ("ledger", False)
+    assert (r.import_kwh, r.export_kwh) == (7.0, 3.0)
+
+
+def test_unset_manual_balance_keeps_the_partial_ledger():
+    r = resolve_year_totals([], [], PARTIAL, NOW, AMS)
+    assert (r.source, r.partial_year, r.import_kwh) == ("ledger", True, 12.3)
+    r = resolve_year_totals([], [], NettingYtd(), NOW, AMS, manual_balance_kwh=None)
+    assert (r.source, r.partial_year, r.import_kwh) == ("ledger", True, 0.0)
+
+
+def test_manual_balance_is_ignored_outside_2026():
+    ledger = NettingYtd(year=2027, import_kwh=1.0, export_kwh=0.0, partial_year=True)
+    r = resolve_year_totals([], [], ledger, NOW_2027, AMS, manual_balance_kwh=250.0)
+    assert (r.source, r.partial_year, r.import_kwh) == ("ledger", True, 1.0)
+    r = resolve_year_totals(
+        [], [], NettingYtd(), NOW_2027, AMS, manual_balance_kwh=250.0
+    )
+    assert (r.source, r.import_kwh, r.partial_year) == ("ledger", 0.0, True)
+
+
+def test_manual_balance_uses_the_local_year_at_the_boundary():
+    # 31 Dec 23:30 UTC is already 1 Jan 2027 in Amsterdam.
+    now = datetime(2026, 12, 31, 23, 30, tzinfo=UTC)
+    r = resolve_year_totals([], [], PARTIAL, now, AMS, manual_balance_kwh=250.0)
+    assert r.source == "ledger"
+
+
+def test_invalid_manual_balances_are_ignored():
+    for bad in (-1.0, float("nan"), float("inf"), True, "250"):
+        r = resolve_year_totals([], [], PARTIAL, NOW, AMS, manual_balance_kwh=bad)
+        assert r.source == "ledger" and r.partial_year is True, bad
+
+
+def test_manual_balance_gives_headroom_to_the_marginal_export_price():
+    from custom_components.alpha_ems_manager.ems.tariffs.marginal_export import (
+        marginal_export_prices,
+    )
+
+    def prices(totals):
+        return marginal_export_prices(
+            [0.30],
+            [0.05],
+            [True],
+            [1.0],
+            totals.import_kwh,
+            totals.export_kwh,
+            partial_year=totals.partial_year,
+        ).prices
+
+    manual = resolve_year_totals([], [], PARTIAL, NOW, AMS, manual_balance_kwh=250.0)
+    partial = resolve_year_totals([], [], PARTIAL, NOW, AMS)
+    assert prices(partial) == (0.05,)  # budget 0: export at the feed-in price
+    assert prices(manual) == (0.30,)  # 250 kWh of room left: netted at import

@@ -1861,6 +1861,9 @@ def snapshot_from_refresh(
             export_configured=bool(
                 getattr(coordinator.config, "grid_export_energy_entity", None)
             ),
+            manual_balance_kwh=getattr(
+                coordinator.config, "netting_ytd_balance_kwh", None
+            ),
         ),
         pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
         pv_switch_open=getattr(

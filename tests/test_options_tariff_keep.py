@@ -187,6 +187,7 @@ ADVANCED_STORED: dict[str, Any] = {
     "battery_efficiency_override": 80.0,
     "boiler_kwh_day_override": 5.0,
     "ev_kwh_day_override": 7.0,
+    "netting_ytd_balance_kwh": 250.0,
     "grid_power_alt_entity": "sensor.synthetic_grid_alt",
     "pv_power_alt_entity": "sensor.synthetic_pv_alt",
     CONF_ENTSOE_TOKEN: TOKEN,

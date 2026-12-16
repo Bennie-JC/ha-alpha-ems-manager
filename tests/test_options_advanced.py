@@ -21,6 +21,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_GRID_IMPORT_ENERGY_ENTITY,
+    CONF_NETTING_YTD_BALANCE_KWH,
     CONF_OWN_PRICE_SOURCE_ENABLED,
 )
 from custom_components.alpha_ems_manager.ems_bridge import (
@@ -245,3 +246,69 @@ async def test_export_margin_field_defaults_and_saves(
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options[CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH] == 0.0
+
+
+async def test_netting_ytd_balance_is_saved_and_reaches_the_config(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_NETTING_YTD_BALANCE_KWH: 250.0}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[CONF_NETTING_YTD_BALANCE_KWH] == 250.0
+    assert setup_integration.runtime_data.config.netting_ytd_balance_kwh == 250.0
+
+
+@pytest.mark.parametrize("bad", [-1.0, "abc", -0.01])
+async def test_netting_ytd_balance_rejects_negative_and_non_numeric(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, bad: Any
+) -> None:
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    with pytest.raises(vol.Invalid):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], {CONF_NETTING_YTD_BALANCE_KWH: bad}
+        )
+    assert CONF_NETTING_YTD_BALANCE_KWH not in setup_integration.options
+
+
+async def test_netting_ytd_balance_absent_keeps_and_clear_unsets(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, CONF_NETTING_YTD_BALANCE_KWH: 250.0},
+    )
+    await hass.async_block_till_done()
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_EV_KWH_DAY_OVERRIDE: 6.0}
+    )
+    await hass.async_block_till_done()
+    assert setup_integration.options[CONF_NETTING_YTD_BALANCE_KWH] == 250.0
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    await hass.config_entries.options.async_configure(
+        result["flow_id"], {f"clear_{CONF_NETTING_YTD_BALANCE_KWH}": True}
+    )
+    await hass.async_block_till_done()
+    assert setup_integration.options[CONF_NETTING_YTD_BALANCE_KWH] is None
+    assert setup_integration.runtime_data.config.netting_ytd_balance_kwh is None
+
+
+async def test_netting_ytd_balance_form_serialises_like_the_frontend(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, CONF_NETTING_YTD_BALANCE_KWH: 250.0},
+    )
+    await hass.async_block_till_done()
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    out = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(out)
+    field = next(f for f in out if f["name"] == CONF_NETTING_YTD_BALANCE_KWH)
+    assert field["description"]["suggested_value"] == 250.0
+    assert f"clear_{CONF_NETTING_YTD_BALANCE_KWH}" in {f["name"] for f in out}

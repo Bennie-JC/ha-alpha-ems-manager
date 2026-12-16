@@ -143,6 +143,7 @@ from .const import (
     CONF_MAX_EXPORT_KW,
     CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_NAME,
+    CONF_NETTING_YTD_BALANCE_KWH,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_OWN_PRICE_SOURCE_ORDER,
@@ -486,6 +487,11 @@ _BOILER_DEMAND_SELECTOR = _number_selector(
 )
 _EV_DEMAND_SELECTOR = _number_selector(
     minimum=0, maximum=MAX_DEVICE_DEMAND_KWH_DAY["ev"], step=0.1, unit="kWh"
+)
+
+#: Year-to-date import minus export from the energy meters (2026 only).
+_NETTING_YTD_SELECTOR = _number_selector(
+    minimum=0, maximum=100000, step=0.01, unit="kWh"
 )
 
 #: The Phase-3 hardware facts that have no default, in form order.
@@ -1904,6 +1910,7 @@ _LEARNED_OVERRIDE_KEYS: tuple[str, ...] = (
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BOILER_KWH_DAY_OVERRIDE,
     CONF_EV_KWH_DAY_OVERRIDE,
+    CONF_NETTING_YTD_BALANCE_KWH,
     CONF_GRID_POWER_ALT_ENTITY,
     CONF_PV_POWER_ALT_ENTITY,
 )
@@ -1935,6 +1942,12 @@ def _learned_override_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
                     "suggested_value": current(CONF_EV_KWH_DAY_OVERRIDE, None)
                 },
             ): _EV_DEMAND_SELECTOR,
+            vol.Optional(
+                CONF_NETTING_YTD_BALANCE_KWH,
+                description={
+                    "suggested_value": current(CONF_NETTING_YTD_BALANCE_KWH, None)
+                },
+            ): _NETTING_YTD_SELECTOR,
             vol.Optional(
                 CONF_GRID_POWER_ALT_ENTITY,
                 description={
