@@ -50,6 +50,9 @@ def _validate(raw: Any) -> dict[str, Any]:
     trend = raw.get("forecast_error_trend")
     if isinstance(trend, dict):  # a malformed trend resets; it never blocks the store
         doc["forecast_error_trend"] = trend
+    power = raw.get("achievable_power")
+    if isinstance(power, dict):  # additive section: malformed resets, never blocks
+        doc["achievable_power"] = power
     cursor = raw.get("cursor", {})
     if not isinstance(cursor, dict):
         raise ValueError("cursor is malformed")

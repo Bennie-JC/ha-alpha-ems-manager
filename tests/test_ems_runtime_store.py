@@ -208,3 +208,28 @@ async def test_forecast_error_trend_round_trip_and_corrupt_reset(
     await reloaded.async_load()
     assert reloaded.get("forecast_error_trend") is None
     assert reloaded.set_section("forecast_error_trend", payload)  # not read-only
+
+
+async def test_achievable_power_round_trip_missing_and_malformed(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()  # no section: loads
+    assert store.get("achievable_power") is None
+    payload = {"bands": {}}
+    assert store.set_section("achievable_power", payload)
+    await store.async_flush()
+    again = EmsRuntimeStore(hass, "entry1")
+    await again.async_load()
+    assert again.get("achievable_power") == payload
+    hass_storage[KEY] = {
+        "version": 1,
+        "key": KEY,
+        "data": {"achievable_power": "corrupt", "cursor": {}},
+    }
+    reloaded = EmsRuntimeStore(hass, "entry1")
+    await reloaded.async_load()
+    assert reloaded.get("achievable_power") is None
+    assert reloaded.set_section("achievable_power", payload)  # not read-only
+    with pytest.raises(KeyError):
+        reloaded.set_section("unknown_section", {})
