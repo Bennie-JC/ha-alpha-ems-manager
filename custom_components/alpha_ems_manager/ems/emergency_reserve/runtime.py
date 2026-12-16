@@ -813,6 +813,7 @@ class EmergencyReserveRuntime:
             horizon_end=(starts[-1] + timedelta(minutes=_STEP_MIN) if starts else None),
             percent_basis=percent_basis,
             shortfall=shortfall,
+            current_season=step_seasons[0] if step_seasons else None,
         )
         if not raised:
             return self._with_min_soc_recovery(inputs)
