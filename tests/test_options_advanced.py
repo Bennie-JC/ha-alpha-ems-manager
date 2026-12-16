@@ -230,7 +230,7 @@ async def test_export_margin_field_defaults_and_saves(
     result = await open_options(hass, setup_integration.entry_id, "advanced")
     keys = {str(k): k for k in result["data_schema"].schema}
     marker = keys[CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH]
-    assert marker.description["suggested_value"] == 0.01
+    assert marker.description["suggested_value"] == 0.02
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: 0.0}
     )

@@ -19158,6 +19158,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         measurement.
         """
         try:
+            physical_floor = physical_floor_percent(
+                self.config.battery_min_soc_percent,
+                entry_options(self),
+                read_discharge_cutoff_percent(self.hass),
+            )
+            resolved_floor = effective_discharge_floor_percent(
+                physical_floor,
+                self._reserve_percent_now(),
+                outage_confirmed=getattr(self, "_outage_confirmed", False),
+            )
             return build_plan(
                 soc_percent=self._read_soc_percent(),
                 capacity_kwh=self.config.battery_capacity_kwh,
@@ -19166,13 +19176,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 round_trip_efficiency_percent=(
                     resolve_coordinator_efficiency(self).value_pct
                 ),
-                # The physical floor: with the emergency reserve on, the manual
-                # minimum no longer feeds it, and the inverter cutoff derives from it.
-                configured_min_soc_percent=physical_floor_percent(
-                    self.config.battery_min_soc_percent,
-                    entry_options(self),
-                    read_discharge_cutoff_percent(self.hass),
-                ),
+                # The resolved floor: max(physical floor, current emergency
+                # reserve); a confirmed outage releases the reserve. The
+                # trajectory, the policy target and the write floor all use it.
+                configured_min_soc_percent=resolved_floor,
                 today_forecast=load_forecast_from(baseline_today, tz_key=tz_key),
                 tomorrow_forecast=load_forecast_from(tomorrow, tz_key=tz_key),
                 elapsed_intervals=elapsed,
@@ -19184,15 +19191,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 tomorrow_pv=() if pv_tomorrow is None else pv_tomorrow.intervals,
                 absorb_surplus=absorb_surplus,
                 adapted_today_total_kwh=adapted_today_total_kwh,
-                discharge_floor_percent=effective_discharge_floor_percent(
-                    physical_floor_percent(
-                        self.config.battery_min_soc_percent,
-                        entry_options(self),
-                        read_discharge_cutoff_percent(self.hass),
-                    ),
-                    self._reserve_percent_now(),
-                    outage_confirmed=getattr(self, "_outage_confirmed", False),
-                ),
+                discharge_floor_percent=resolved_floor,
+                reserve_binds=resolved_floor > physical_floor,
             )
         except Exception:
             self._log.warning(

@@ -289,6 +289,7 @@ def build_plan(
     absorb_surplus: bool = False,
     discharge_floor_percent: float | None = None,
     adapted_today_total_kwh: float | None = None,
+    reserve_binds: bool = False,
 ) -> BatteryPlan:
     """Build one refresh's plan. Pure, total, and it never raises.
 
@@ -297,7 +298,7 @@ def build_plan(
     then does the forecast decide whether a *trajectory* is possible.
     """
     chosen: BatteryPolicy = policy or DEFAULT_POLICY()
-    reserve = static_reserve(configured_min_soc_percent)
+    reserve = static_reserve(configured_min_soc_percent, reserve_binds=reserve_binds)
     if discharge_floor_percent is not None:
         reserve = replace(
             reserve,
