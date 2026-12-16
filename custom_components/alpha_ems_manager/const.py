@@ -2712,11 +2712,13 @@ MAX_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: Final = 1.0
 #: makes the planner keep the energy in the house when exporting it earns only
 #: about the same, which the owner prefers when results are nearly equal.
 #:
-#: **Why 0.01.** Observed plans showed battery export winning over
-#: self-consumption by about 0.0065 EUR per kWh; a default above that gap makes
-#: such a case choose self-consumption. 0.01 is a small, documented floor, not
-#: a price estimate. This default changes plans for every installation; set 0 to
-#: restore the previous behaviour (no export margin).
+#: **Why 0.02.** The owner's decision of 16-12: battery export must beat the
+#: alternative by 0.02 EUR per kWh, configurable. Observed plans showed battery
+#: export winning over self-consumption by about 0.0065 EUR per kWh; a default
+#: above that gap makes such a case choose self-consumption. 0.02 is a small,
+#: documented floor, not a price estimate. This default changes plans for every
+#: installation (beta.72 first shipped 0.01); set 0 to restore the previous
+#: behaviour (no export margin).
 #:
 #: **It is a fourth basis next to the three disjoint ones above and stays
 #: disjoint from them:** ``minimum_trade_gain`` is per run,
@@ -2726,7 +2728,7 @@ MAX_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: Final = 1.0
 #: already charges wear per kWh). It never lowers the reserve, writes no
 #: inverter setting and leaves the inverter's own discharge cutoff untouched.
 CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: Final = "battery_export_margin_eur_per_kwh"
-DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: Final = 0.01
+DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: Final = 0.02
 MIN_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: Final = 0.0
 MAX_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: Final = 1.0
 
