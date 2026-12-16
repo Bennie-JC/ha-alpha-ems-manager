@@ -7,6 +7,7 @@ import pytest
 from custom_components.alpha_ems_manager.const import CONTROL_CUTOFF_MIN_PERCENT
 from custom_components.alpha_ems_manager.ems.emergency_reserve import runtime
 from custom_components.alpha_ems_manager.ems.emergency_reserve.runtime import (
+    FLOOR_SOURCE_CONFIGURED_MINIMUM,
     FLOOR_SOURCE_DEFAULT,
     FLOOR_SOURCE_INVERTER_REGISTER,
     physical_floor,
@@ -35,10 +36,13 @@ def _check_switch():
 def test_readback_below_manual(state, manual):
     floor = physical_floor(manual, _options(state), 12.0)
     if state == "off":
+        # The configured minimum is above the read-back cutoff, so it binds
+        # (#2520: inverter_register only when the cutoff binds).
         assert floor.percent == manual
+        assert floor.source == FLOOR_SOURCE_CONFIGURED_MINIMUM
     else:
         assert floor.percent == 12.0
-    assert floor.source == FLOOR_SOURCE_INVERTER_REGISTER
+        assert floor.source == FLOOR_SOURCE_INVERTER_REGISTER
     assert floor.confirmed is True
 
 

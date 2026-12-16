@@ -182,6 +182,7 @@ _PURE_PARENT_MODULES = {
     "data_provider.types",
     "data_provider.reasons",
     "option_provenance",
+    "quarter",
 }
 
 
