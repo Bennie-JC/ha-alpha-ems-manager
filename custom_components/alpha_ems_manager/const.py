@@ -2802,8 +2802,7 @@ WARRANTY_SOURCE_USER_OPTION: Final = "user option"
 WARRANTY_DOCUMENT: Final = (
     "AlphaESS, Warranty Conditions for the AlphaESS Residential Product"
     " SMILE-G3 Series (EU, systems installed from 2026-01-01),"
-    " https://www.alphaess.com//Public/Uploads/files/20260115/"
-    "20260115044658444_1083101_685473.pdf"
+    " PDF 20260115044658444_1083101_685473 (link: docs/en/economics.md)"
 )
 WARRANTY_TERMS: Final = {
     "warranty_years": {

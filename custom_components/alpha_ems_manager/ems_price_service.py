@@ -44,6 +44,8 @@ BURST_JITTER = timedelta(minutes=2)
 LATE_INTERVAL = timedelta(minutes=15)
 LATE_END_LOCAL = time(23, 0)
 HOURLY_INTERVAL = timedelta(hours=1)
+#: Poll interval for corrections once today and tomorrow are both held.
+CORRECTION_INTERVAL = timedelta(minutes=30)
 FAILURE_BASE_S = 60.0
 FAILURE_CAP_S = 3600.0
 #: Minimum seconds between two requests to one source.
@@ -108,8 +110,9 @@ def next_attempt(
             candidate = now + HOURLY_INTERVAL
     else:
         first = _local_at(today, FIRST_ATTEMPT_LOCAL)
-        candidate = first if local < first else _local_at(tomorrow, FIRST_ATTEMPT_LOCAL)
-        return candidate  # nothing missing: failures do not apply
+        following = first if local < first else _local_at(tomorrow, FIRST_ATTEMPT_LOCAL)
+        # Nothing missing: failures do not apply. Re-poll for corrections.
+        return min(following, now + CORRECTION_INTERVAL)
 
     if last_failures > 0:
         backoff = min(FAILURE_CAP_S, FAILURE_BASE_S * 2 ** (last_failures - 1))
@@ -431,13 +434,23 @@ class PriceService:
 
         return [(name, make(value)) for name, value in fetched.items()]
 
-    async def async_refresh(self, now: datetime) -> RefreshStatus:
-        """Load the missing days of today and tomorrow; never raises on fetch."""
+    async def async_refresh(
+        self, now: datetime, *, recheck: bool = False
+    ) -> RefreshStatus:
+        """Load the missing days of today and tomorrow; never raises on fetch.
+
+        With ``recheck`` and nothing missing, the held days are fetched again so
+        a corrected price replaces the stored one. A failed recheck changes
+        nothing: the held day stays and no failure is counted.
+        """
         if now.tzinfo is None:
             raise ValueError("now must be timezone-aware")
         today = now.astimezone(MARKET_TZ).date()
         window = [today, today + timedelta(days=1)]
         missing = self._store.missing_days(window)
+        rechecking = recheck and not missing
+        if rechecking:
+            missing = list(window)
         statuses: list[DayStatus] = []
         errors: list[str] = []
         calls = 0
@@ -449,7 +462,11 @@ class PriceService:
             if selection.day is not None:
                 self._record_selected(selection.day.source, now)
             # Only today's day is needed now; tomorrow is often not published yet.
-            elif day == today and self._record_none(selection.attempts, now):
+            elif (
+                day == today
+                and not rechecking
+                and self._record_none(selection.attempts, now)
+            ):
                 all_down = True
             attempts = tuple(
                 (a.source, a.ok, self._clean(a.reason) if a.reason else None)

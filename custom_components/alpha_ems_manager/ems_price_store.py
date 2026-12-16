@@ -107,6 +107,7 @@ class PriceStore:
         self._now = now
         self._days: dict[date, StoredPriceDay] = {}
         self._read_only = False
+        self._listeners: list[Callable[[], None]] = []
 
     @property
     def retention_days(self) -> int:
@@ -150,10 +151,31 @@ class PriceStore:
         current = self._days.get(day.day)
         if current is not None and current.day.complete and not day.complete:
             return False
+        changed = (
+            current is None
+            or current.day.prices != day.prices
+            or current.day.complete != day.complete
+        )
         self._days[day.day] = StoredPriceDay(day, fetched_at)
         self._prune()
         self.schedule_save()
+        if changed:
+            for listener in list(self._listeners):
+                try:
+                    listener()
+                except Exception:  # a listener must never break the store
+                    _LOGGER.debug("price store listener failed", exc_info=True)
         return True
+
+    def add_change_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Call ``listener`` when a day is added or its prices change."""
+        self._listeners.append(listener)
+
+        def _remove() -> None:
+            if listener in self._listeners:
+                self._listeners.remove(listener)
+
+        return _remove
 
     def get_day(self, day: date) -> PriceDay | None:
         """Return the stored day, or None."""

@@ -85,6 +85,10 @@ class PriceWatch:
 
     async def async_start(self) -> CALLBACK_TYPE:
         """Prime the baseline, register one state listener, return unsubscribe."""
+        return self.start()
+
+    def start(self) -> CALLBACK_TYPE:
+        """Synchronous form of :meth:`async_start` (nothing in it awaits)."""
         self._signatures = self._compute()
         entity_ids = list(self._adapter.watched_entity_ids()) if self._adapter else []
         if not entity_ids:
@@ -115,3 +119,39 @@ class PriceWatch:
     def notify_store_changed(self) -> None:
         """Store-change callback for an own price store."""
         self._hass.async_create_task(self.async_handle_event())
+
+
+class EntityPriceAdapter:
+    """Adapter for any price source that publishes its days on plain entities."""
+
+    def __init__(self, entity_ids: list[str]) -> None:
+        self._ids = [e for e in entity_ids if e]
+
+    def watched_entity_ids(self) -> list[str]:
+        """Return the configured entity ids."""
+        return list(self._ids)
+
+
+def read_entity_days(
+    hass: HomeAssistant, entity_ids: list[str], attribute: str = "prices"
+) -> dict[str, Any]:
+    """Read one content block per entity: its price attribute, never its state."""
+    days: dict[str, Any] = {}
+    for entity_id in entity_ids:
+        state = hass.states.get(entity_id)
+        blocks = state.attributes.get(attribute) if state is not None else None
+        days[entity_id] = {"blocks": blocks or [], "available": bool(blocks)}
+    return days
+
+
+def read_store_days(store: Any) -> dict[str, Any]:
+    """Read the complete days of an own price store as signature content."""
+    days: dict[str, Any] = {}
+    for day in store.days():
+        item = store.get_day(day)
+        if item is not None and item.complete:
+            days[day.isoformat()] = {
+                "blocks": [(q.isoformat(), price) for q, price in item.prices],
+                "available": True,
+            }
+    return days

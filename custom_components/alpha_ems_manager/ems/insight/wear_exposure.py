@@ -14,16 +14,9 @@ The SoC bands here are exposure bands for the stress factor
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, NamedTuple
+from typing import Any
 
-from ...const import (
-    CONF_BATTERY_WARRANTY_CYCLES,
-    WARRANTY_SOURCE_USER_OPTION,
-    WARRANTY_STATUS_ASSUMPTION,
-    WARRANTY_TERMS,
-)
 from .accounting import equivalent_cycles, throughput_from_soc_step
 
 #: Hours at or above / at or below these SoC edges count as high / low dwell.
@@ -212,14 +205,6 @@ EFC_DEFINITION = (
 )
 
 
-class WarrantyTerm(NamedTuple):
-    """One warranty parameter with where it comes from and how sure it is."""
-
-    value: Any
-    source: str
-    status: str
-
-
 def _annualised_efc(
     days: dict[str, dict[str, Any]], capacity_kwh: float | None
 ) -> tuple[int, float | None]:
@@ -277,21 +262,6 @@ def usage_ratio(
     ):
         return None
     return rolling * years / cycles_limit
-
-
-def warranty_terms(options: Mapping[str, Any] | None = None) -> dict[str, WarrantyTerm]:
-    """The five sourced warranty parameters; a user cycle value is an assumption."""
-    terms = {
-        name: WarrantyTerm(e["value"], e["source"], e["status"])
-        for name, e in WARRANTY_TERMS.items()
-    }
-    raw = (options or {}).get(CONF_BATTERY_WARRANTY_CYCLES)
-    user = _number(raw)
-    if user is not None:
-        terms["guaranteed_throughput_cycles"] = WarrantyTerm(
-            user, WARRANTY_SOURCE_USER_OPTION, WARRANTY_STATUS_ASSUMPTION
-        )
-    return terms
 
 
 def time_bound_report(

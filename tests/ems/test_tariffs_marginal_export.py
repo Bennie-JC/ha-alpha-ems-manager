@@ -255,3 +255,44 @@ def test_partial_year_gives_zero_headroom_but_full_year_subtracts_export():
         (2 * IMP + 2 * FEED) / 4
     )
     assert _partial(2.0, year_export=2.0, partial_year=False) == (FEED,) * 3
+
+
+# --- explicit starting headroom (#2669) ---------------------------------------
+
+
+def test_headroom_kwh_is_the_starting_headroom_and_priced_within_it():
+    # AC-1 / AC-8: within H at the import price, above H at the feed-in price.
+    p = _run(headroom=0.0, headroom_kwh=6.0).prices
+    assert p[0] == IMP
+    assert p[1] == pytest.approx((2 * IMP + 2 * FEED) / 4)
+    assert p[2:] == (FEED,) * 4
+
+
+def test_headroom_kwh_overrides_partial_year_and_year_totals():
+    # The partial-year zero and the year totals are ignored for the start.
+    res = _run(headroom=500.0, headroom_kwh=4.0, partial_year=True)
+    assert res.prices[0] == IMP
+    assert res.prices[1:] == (FEED,) * 5
+    assert res.partial_year is True
+
+
+@pytest.mark.parametrize("headroom", [0.0, -3.0, float("nan")])
+def test_headroom_kwh_without_room_gives_feed_in_everywhere(headroom):
+    # AC-3: an unreliable resolver result carries 0.
+    res = _run(headroom=500.0, headroom_kwh=headroom)
+    assert res.prices == (FEED,) * 6
+
+
+def test_headroom_kwh_does_not_survive_the_netting_end():
+    # AC-6: from the first non-netting quarter nothing carries over.
+    p = _run(n=4, headroom=0.0, headroom_kwh=100.0, flags=[True, False, True, True])
+    assert p.prices == (IMP, FEED, FEED, FEED)
+
+
+def test_without_headroom_kwh_the_year_totals_still_decide():
+    # AC-9: default call behaves as before and keeps partial_year.
+    res = _run(headroom=4.0)
+    assert res.prices == _run(headroom=4.0, headroom_kwh=None).prices
+    assert res.prices[:2] == (IMP, FEED)
+    assert _run(headroom=4.0, partial_year=True).prices == (FEED,) * 6
+    assert _run(headroom=4.0, partial_year=True).partial_year is True

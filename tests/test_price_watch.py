@@ -1,5 +1,6 @@
 """Tests for the generic PriceWatch module (synthetic data only)."""
 
+from datetime import date
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -102,3 +103,56 @@ def test_module_has_no_write_or_notification_calls():
         "persistent_notification",
     ):
         assert token not in src
+
+
+def test_frank_adapter_watches_today_tomorrow_and_availability():
+    from custom_components.alpha_ems_manager.frank_source import (
+        FrankCapability,
+        FrankPriceAdapter,
+    )
+
+    cap = FrankCapability(
+        today_entity_id="sensor.a",
+        tomorrow_entity_id="sensor.b",
+        availability_entity_id="binary_sensor.c",
+    )
+    assert FrankPriceAdapter(cap).watched_entity_ids() == [
+        "sensor.a",
+        "sensor.b",
+        "binary_sensor.c",
+    ]
+    assert FrankPriceAdapter(FrankCapability()).watched_entity_ids() == []
+
+
+def test_store_listener_fires_on_new_or_changed_day_only_and_unsubscribes():
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.prices.quarters import (
+        market_day_quarters,
+    )
+    from custom_components.alpha_ems_manager.ems.prices.types import build_price_day
+    from custom_components.alpha_ems_manager.ems_price_store import PriceStore
+
+    store = PriceStore(MagicMock(), "e")
+    store.schedule_save = MagicMock()
+    seen = []
+    unsub = store.add_change_listener(lambda: seen.append(1))
+    day = date(2026, 6, 11)
+
+    def put(price):
+        points = dict.fromkeys(market_day_quarters(day), price)
+        return store.put_day(
+            build_price_day(day, "nordpool", points, []),
+            datetime(2026, 6, 10, tzinfo=UTC),
+        )
+
+    put(0.1)
+    put(0.1)
+    assert seen == [1]
+    put(0.2)
+    assert seen == [1, 1]
+    unsub()
+    put(0.3)
+    assert seen == [1, 1]
+    days = pw.read_store_days(store)
+    assert list(days) == [day.isoformat()]

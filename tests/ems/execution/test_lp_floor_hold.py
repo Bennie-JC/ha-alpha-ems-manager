@@ -171,12 +171,38 @@ def test_unknown_command_keeps_the_other_refusals(kw, reason):
     assert d == LpHoldDecision(False, reason)
 
 
-@pytest.mark.parametrize("cmd", [0.0, 3.0, -3.0])
-def test_known_command_ignores_the_margin(cmd):
-    # Known steps keep SoC <= floor: a charge/discharge is never overridden and
-    # a hold step gets no margin.
-    d = _d(commanded_battery_kw=cmd, soc_percent=21.0, rearm_margin_percent=2.0)
-    assert d.write is False
-    assert _d(commanded_battery_kw=0.0, soc_percent=20.0, rearm_margin_percent=2.0) == (
-        LpHoldDecision(True, "write_hold")
+@pytest.mark.parametrize("cmd", [3.0, -3.0])
+def test_known_charge_or_discharge_inside_the_margin_writes_no_hold(cmd):
+    # A planned charge/discharge keeps the plain floor: the margin never lets
+    # the hold suppress it above the bare floor.
+    d = _d(
+        commanded_battery_kw=cmd,
+        soc_percent=22.0,
+        rearm_margin_percent=4.0,
+        executed_battery_kw=0.0,
     )
+    assert d == LpHoldDecision(False, "above_floor")
+    d = _d(
+        commanded_battery_kw=cmd,
+        soc_percent=20.5,
+        rearm_margin_percent=4.0,
+        executed_battery_kw=0.0,
+    )
+    assert d == LpHoldDecision(False, "above_floor")
+    # At or below the bare floor the hold is still written (#2113).
+    for soc in (20.0, 18.0):
+        d = _d(
+            commanded_battery_kw=cmd,
+            soc_percent=soc,
+            rearm_margin_percent=4.0,
+            executed_battery_kw=0.0,
+        )
+        assert d == LpHoldDecision(True, "write_hold")
+
+
+@pytest.mark.parametrize("cmd", [0.0, 0.01, -0.01])
+def test_known_hold_command_inside_the_margin_writes_the_hold(cmd):
+    inside = _d(commanded_battery_kw=cmd, soc_percent=24.0, rearm_margin_percent=4.0)
+    assert inside == LpHoldDecision(True, "write_hold")
+    above = _d(commanded_battery_kw=cmd, soc_percent=24.1, rearm_margin_percent=4.0)
+    assert above == LpHoldDecision(False, "above_floor")

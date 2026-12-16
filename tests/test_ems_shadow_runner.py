@@ -150,6 +150,7 @@ def _coordinator(solver=None, writes: MagicMock | None = None):
 
     coord = AlphaEmsCoordinator.__new__(AlphaEmsCoordinator)
     coord.hass = SimpleNamespace(
+        loop=MagicMock(),  # ``async_call_later`` schedules the #2660 retry on it
         async_add_executor_job=run_job,
         config=SimpleNamespace(
             path=lambda *parts: "/nonexistent/" + "/".join(parts),

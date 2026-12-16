@@ -12,9 +12,6 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_WARRANTY_CYCLES,
     FALLBACK_WEAR_EUR_PER_DC_KWH,
 )
-from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
-    warranty_terms,
-)
 from custom_components.alpha_ems_manager.ems.optimizer.margins import (
     wear_dc_from_ac_option,
 )
@@ -22,6 +19,7 @@ from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
     derive_wear_eur_per_dc_kwh,
     marginal_wear_factor,
     resolve_wear_dc,
+    warranty_terms,
 )
 
 OPTS = {CONF_BATTERY_INVESTMENT_EUR: 10000.0}

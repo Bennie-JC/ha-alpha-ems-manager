@@ -170,6 +170,7 @@ def test_missing_components_are_never_priced_as_zero(profile):
         pytest.skip("no missing component in this profile")
     for i in missing:
         assert profile.components[i].value is None
+    profile = _isolated(profile, missing[0])
     stripped = profile
     for i in sorted(missing, reverse=True):
         stripped = _without_component(stripped, i)
@@ -319,7 +320,11 @@ PINNED_2027 = {
         "purchase_markup": "missing",
         "fixed_monthly": "missing",
     },
-    "zonneplan": {"feed_in_markup": "confirmed", "feed_in_bonus": "confirmed"},
+    "zonneplan": {
+        "feed_in_markup": "confirmed",
+        "feed_in_bonus": "confirmed",
+        "purchase_markup": "confirmed",
+    },
     "tibber": {
         "purchase_markup": "assumed",
         "fixed_monthly": "assumed",
@@ -328,10 +333,13 @@ PINNED_2027 = {
     "anwb-energie": {
         "purchase_markup": "assumed",
         "feed_in_fee_per_kwh": "confirmed",
+        "fixed_monthly": "missing",
     },
     "nextenergy": {
         "feed_in_fee_per_kwh": "confirmed",
         "feed_in_markup": "confirmed",
+        "purchase_markup": "missing",
+        "fixed_monthly": "missing",
     },
 }
 COMPONENT_CASES_2027 = [
@@ -379,6 +387,7 @@ def test_2027_unconfirmed_component_reason_or_notice(profile, index):
 
 @pytest.mark.parametrize(("profile", "index"), COMPONENT_CASES_2027)
 def test_2027_unconfirmed_component_equals_removed_component(profile, index):
+    profile = _isolated(profile, index)
     stripped = _without_component(profile, index)
     for market in (MARKET_DIRECTION, MARKET_FLOOR):
         assert _core(_price(profile, market)) == _core(_price(stripped, market))

@@ -120,7 +120,11 @@ async def test_async_run_writes_only_when_not_suspended(state, writes) -> None:
         async_finish=AsyncMock(),
     )
     outcome = SimpleNamespace(
-        status="idle", plan=None, horizon_fallback=False, trigger=None
+        status="idle",
+        plan=None,
+        horizon_fallback=False,
+        trigger=None,
+        retry_after_s=None,
     )
     coord = _coord(state)
     coord.hass = SimpleNamespace(async_add_executor_job=AsyncMock(return_value=outcome))
