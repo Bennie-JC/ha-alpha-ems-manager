@@ -399,3 +399,22 @@ async def _assert_reserve_decision(
         assert max(floors) > min_soc_frac
     else:
         assert max(floors) <= min_soc_frac + 1e-9
+
+
+def test_day_payload_without_source_tag_loads_unchanged() -> None:
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    old = DayRecord(day=date(2026, 1, 1), tz_key="UTC")
+    old.measured[3] = 0.25
+    old.pv[4] = 0.5
+    payload = old.to_dict()
+    assert "st" not in payload
+    loaded = DayRecord.from_dict(date(2026, 1, 1), payload, "UTC")
+    assert loaded is not None
+    assert loaded.source_tag is None
+    assert loaded.measured == old.measured and loaded.pv == old.pv
+    assert loaded.to_dict() == payload
+    bad = DayRecord.from_dict(date(2026, 1, 1), {**payload, "st": "x"}, "UTC")
+    assert bad is not None and bad.source_tag is None
