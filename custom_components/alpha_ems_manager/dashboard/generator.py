@@ -206,9 +206,7 @@ _UPCOMING_TEMPLATE = (
     "{% set ns.end = ns.start + h * 3600 %}"
     "{% set ns.kwh = " + _KWH + " %}"
     "{% set ns.soc = r['soc_pct'] %}\n"
-    "{% else %}"
-    + _RUN_LINE
-    + "{% if ns.n < @MAX@ and " + _IN_RANGE + " %}\n"
+    "{% else %}" + _RUN_LINE + "{% if ns.n < @MAX@ and " + _IN_RANGE + " %}\n"
     "{% set kwh = " + _KWH + " %}\n"
     "{% if r['action'] == 'charge' and r['import_kw'] > 0 %}"
     "{% set ns.n = ns.n + 1 %}"
@@ -248,7 +246,7 @@ _UPCOMING_TEMPLATE = (
     + "\n"
     "{% endif %}\n{% endif %}{% endif %}\n{% endfor %}\n"
     + _RUN_LINE
-    "{% if ns.n == 0 %}@NONE@{% endif %}\n"
+    + "{% if ns.n == 0 %}@NONE@{% endif %}\n"
     "{% set reserve = state_attr('@E@', '@RESERVE@') %}"
     "{% if reserve is number %}\n\n**@LABEL_RESERVE@:** "
     "{{ reserve | round(0) | int }} %{% endif %}"

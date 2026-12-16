@@ -58,13 +58,28 @@ views:
       content: '{% set h = (state_attr(''sensor.alpha_ems_lp_plan_series'', ''step_minutes'')
         | float(15)) / 60 %}
 
-        {% set ns = namespace(n=0) %}
+        {% set ns = namespace(n=0, run=false, start=0, end=0, kwh=0, soc=none) %}
 
         {% for r in state_attr(''sensor.alpha_ems_lp_plan_series'', ''quarters'')
         | default([], true) %}
 
-        {% if ns.n < 8 and as_timestamp(r[''start'']) >= as_timestamp(now()) - h *
-        3600 %}
+        {% set sc = as_timestamp(r[''start'']) >= as_timestamp(now()) - h * 3600 and
+        r[''action''] == ''self_consume'' and r[''battery_kw''] is number and r[''battery_kw'']
+        < 0 %}{% if sc and ns.run %}{% set ns.end = as_timestamp(r[''start'']) + h
+        * 3600 %}{% set ns.kwh = ns.kwh + (r[''battery_kw''] | abs) * h %}{% set ns.soc
+        = r[''soc_pct''] %}
+
+        {% elif sc and ns.n < 8 %}{% set ns.run = true %}{% set ns.start = as_timestamp(r[''start''])
+        %}{% set ns.end = ns.start + h * 3600 %}{% set ns.kwh = (r[''battery_kw'']
+        | abs) * h %}{% set ns.soc = r[''soc_pct''] %}
+
+        {% else %}{% if ns.run %}{% set ns.n = ns.n + 1 %}- {{ ns.start | timestamp_custom(''%H:%M'')
+        }}–{{ ns.end | timestamp_custom(''%H:%M'') }} Battery covers house load, ≈
+        {{ ''%.2f'' | format(ns.kwh) }} kWh{% if ns.soc is number %}, expected SoC
+        {{ ns.soc | round(0) | int }} %{% endif %}
+
+        {% set ns.run = false %}{% endif %}{% if ns.n < 8 and as_timestamp(r[''start''])
+        >= as_timestamp(now()) - h * 3600 %}
 
         {% set kwh = (r[''battery_kw''] | abs) * h %}
 
@@ -93,11 +108,17 @@ views:
 
         {% endif %}
 
-        {% endif %}
+        {% endif %}{% endif %}
 
         {% endfor %}
 
-        {% if ns.n == 0 %}No actions planned.{% endif %}
+        {% if ns.run %}{% set ns.n = ns.n + 1 %}- {{ ns.start | timestamp_custom(''%H:%M'')
+        }}–{{ ns.end | timestamp_custom(''%H:%M'') }} Battery covers house load, ≈
+        {{ ''%.2f'' | format(ns.kwh) }} kWh{% if ns.soc is number %}, expected SoC
+        {{ ns.soc | round(0) | int }} %{% endif %}
+
+        {% set ns.run = false %}{% endif %}{% if ns.n == 0 %}No actions planned.{%
+        endif %}
 
         {% set reserve = state_attr(''sensor.alpha_ems_lp_plan_series'', ''reserve_pct'')
         %}{% if reserve is number %}
