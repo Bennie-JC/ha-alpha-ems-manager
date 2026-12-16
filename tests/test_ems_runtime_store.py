@@ -222,6 +222,22 @@ async def test_achievable_power_round_trip_missing_and_malformed(
     again = EmsRuntimeStore(hass, "entry1")
     await again.async_load()
     assert again.get("achievable_power") == payload
+    # A section with the additive guard fields round-trips unchanged.
+    guarded = {
+        "bands": {},
+        "auto": {
+            "charge_50_70": {
+                "auto_applied_since": "2027-01-01T00:00:00+00:00",
+                "confirmations": 4,
+                "guard_reason": None,
+            }
+        },
+    }
+    assert again.set_section("achievable_power", guarded)
+    await again.async_flush()
+    third = EmsRuntimeStore(hass, "entry1")
+    await third.async_load()
+    assert third.get("achievable_power") == guarded
     hass_storage[KEY] = {
         "version": 1,
         "key": KEY,

@@ -134,7 +134,7 @@ def test_no_state_on_the_coordinator_keeps_configured():
 )
 def test_floor_is_unchanged_and_the_bound_applied(options, min_soc):
     plain = _coord(AchievablePowerState(), options, min_soc)
-    learned = _coord(_state(charge=3.0, discharge=2.0), options, min_soc)
+    learned = _coord(_state(charge=3.0, discharge=2.5), options, min_soc)
     snap_plain, _ = _problem(plain)
     snap_learned, problem = _problem(learned)
     expected = rt.physical_floor_percent(min_soc, options)
@@ -142,7 +142,7 @@ def test_floor_is_unchanged_and_the_bound_applied(options, min_soc):
     assert snap_learned.battery_min_soc_percent == expected
     assert problem.battery.min_soc_frac == pytest.approx(expected / 100.0)
     assert problem.battery.max_charge_kw == 3.0
-    assert problem.battery.max_discharge_kw == 2.0
+    assert problem.battery.max_discharge_kw == 2.5
     if options and min_soc == 2.0:
         assert expected == 4.0  # raised above the configured minimum
 
@@ -155,20 +155,20 @@ def test_committed_step_rerun_sees_the_same_bounds(monkeypatch):
         seen["i"] = inputs
         return real(inputs, **kw)
 
-    coord = _coord(_state(charge=3.0, discharge=2.0))
+    coord = _coord(_state(charge=3.0, discharge=2.5))
     monkeypatch.setattr(ems_runner, "committed_steps", spy)
     asyncio.run(coord.ems_shadow.async_run(coord, NOW, _view()))
     assert seen["i"].max_charge_kw == 3.0
-    assert seen["i"].max_discharge_kw == 2.0
+    assert seen["i"].max_discharge_kw == 2.5
 
 
 def test_restored_state_applies_on_the_first_run():
-    stored = _state(charge=3.0, discharge=2.0).to_dict()
+    stored = _state(charge=3.0, discharge=2.5).to_dict()
     restored = AchievablePowerState.from_dict(stored)  # the restart path
     coord = _coord(restored)
     _, problem = _problem(coord)  # first snapshot after the restart
     assert problem.battery.max_charge_kw == 3.0
-    assert problem.battery.max_discharge_kw == 2.0
+    assert problem.battery.max_discharge_kw == 2.5
 
 
 def test_unknown_soc_keeps_configured_and_says_why():
@@ -181,3 +181,188 @@ def test_never_commanded_before_a_run_reports_not_computed():
     block = AchievablePowerState().diagnostics(datetime(2027, 1, 5, tzinfo=UTC))
     assert block["applied_by"]["charge"]["source"] == "not computed"
     assert block["applied_by"]["bms_limit"] == "not applicable"
+
+
+# --- bounded automatic application (P-1168) ---------------------------------
+
+from datetime import date  # noqa: E402
+
+from custom_components.alpha_ems_manager.ems.insight import (  # noqa: E402
+    achievable_power as ap,
+)
+
+
+def _by(state, direction="charge"):
+    return state.last_applied[direction]
+
+
+def _entry_state(limit, confirmations, evidence):
+    state = AchievablePowerState()
+    state.bands[band_key("charge", 50.0)] = BandEntry(
+        limit_kw=limit, confirmations=confirmations, last_evidence=evidence
+    )
+    return state
+
+
+def test_too_few_confirmations_is_not_applied_and_says_why():
+    state = _entry_state(3.0, ap.AUTO_LIMIT_MIN_CONFIRMATIONS - 1, EVIDENCE)
+    assert state.apply_limits(50.0, 5.0, 5.0, EVIDENCE) == (5.0, 5.0)
+    by = _by(state)
+    assert by["source"] == "configured"
+    assert by["auto_applied"] is False
+    assert by["guard_reason"] == ap.GUARD_INSUFFICIENT
+    coord = _coord(_entry_state(3.0, 1, EVIDENCE))
+    _, problem = _problem(coord)
+    assert problem.battery.max_charge_kw == 5.0
+
+
+def test_reduction_above_the_maximum_is_capped():
+    state = _entry_state(1.0, 3, EVIDENCE)
+    charge, _ = state.apply_limits(50.0, 5.0, 5.0, EVIDENCE)
+    assert charge == pytest.approx(5.0 * (1 - ap.AUTO_LIMIT_MAX_REDUCTION_REL))
+    by = _by(state)
+    assert by["capped_by_max_reduction"] is True
+    assert by["auto_applied"] is True
+    assert by["source"] == "learned"
+
+
+def test_reduction_within_the_maximum_is_not_capped():
+    state = _entry_state(3.0, 3, EVIDENCE)
+    assert state.apply_limits(50.0, 5.0, 5.0, EVIDENCE)[0] == 3.0
+    assert _by(state)["capped_by_max_reduction"] is False
+
+
+def test_applied_limit_lapses_after_ttl_and_stays_off_during_retest():
+    t0 = EVIDENCE
+    state = _entry_state(3.0, 3, t0)
+    assert state.apply_limits(50.0, 5.0, 5.0, t0)[0] == 3.0
+    # Evidence stays fresh (status active) but the TTL has passed.
+    late = t0 + ap.AUTO_LIMIT_TTL + timedelta(minutes=1)
+    state.bands[band_key("charge", 50.0)].last_evidence = late
+    assert state.apply_limits(50.0, 5.0, 5.0, late)[0] == 5.0
+    assert _by(state)["guard_reason"] == ap.GUARD_TTL
+    # Retest: no new confirmations, planning stays at configured power.
+    later = late + timedelta(hours=1)
+    state.bands[band_key("charge", 50.0)].last_evidence = later
+    assert state.apply_limits(50.0, 5.0, 5.0, later)[0] == 5.0
+    assert _by(state)["guard_reason"] == ap.GUARD_RETEST
+    # Fresh confirmations bring it back, with a new TTL window.
+    state.bands[band_key("charge", 50.0)].confirmations += 3
+    assert state.apply_limits(50.0, 5.0, 5.0, later)[0] == 3.0
+    assert state.guards[band_key("charge", 50.0)].applied_since == later
+
+
+def test_temporary_shortfall_leaves_planning_at_configured_afterwards():
+    key = band_key("charge", 50.0)
+    state = AchievablePowerState()
+    t = EVIDENCE
+    for i in range(ap.MIN_QUARTERS + 4):  # a temporary shortfall: 2 of 4 kW
+        state.record_quarter(50.0, 4.0, 2.0, 5.0, 5.0, t + timedelta(days=i))
+    now = t + timedelta(days=ap.MIN_QUARTERS + 4)
+    state.apply_limits(50.0, 5.0, 5.0, now)
+    # The shortfall ends: quarters deliver, so no evidence; the TTL lapses it.
+    after = now + ap.AUTO_LIMIT_TTL + timedelta(hours=1)
+    state.bands[key].last_evidence = after  # keep the entry active
+    for i in range(6):
+        state.record_quarter(50.0, 4.0, 4.0, 5.0, 5.0, after + timedelta(hours=i))
+    assert state.apply_limits(50.0, 5.0, 5.0, after) == (5.0, 5.0)
+    later = after + timedelta(days=30)
+    assert state.apply_limits(50.0, 5.0, 5.0, later) == (5.0, 5.0)
+
+
+def test_section_without_the_guard_fields_loads_and_applies_nothing():
+    legacy = _state(charge=3.0, discharge=2.5).to_dict()
+    del legacy["auto"]  # as written by P-1158
+    state = AchievablePowerState.from_dict(legacy)
+    assert state.apply_limits(50.0, 5.0, 5.0, NOW) == (5.0, 5.0)
+    assert _by(state)["guard_reason"] == ap.GUARD_RETEST
+    entry = state.bands[band_key("charge", 50.0)]
+    entry.confirmations += ap.AUTO_LIMIT_MIN_CONFIRMATIONS
+    assert state.apply_limits(50.0, 5.0, 5.0, NOW)[0] == 3.0
+
+
+def test_guard_fields_round_trip():
+    state = _entry_state(3.0, 3, EVIDENCE)
+    state.apply_limits(50.0, 5.0, 5.0, EVIDENCE)
+    raw = state.to_dict()
+    key = band_key("charge", 50.0)
+    assert raw["auto"][key] == {
+        "auto_applied_since": EVIDENCE.isoformat(),
+        "confirmations": 0,
+        "guard_reason": None,
+    }
+    again = AchievablePowerState.from_dict(raw)
+    assert again.guards[key].applied_since == EVIDENCE
+    assert again.to_dict() == raw
+    assert state.pop_dirty() is True
+    assert state.pop_dirty() is False
+
+
+def test_malformed_guard_entries_fall_back_to_defaults():
+    raw = _state(charge=3.0).to_dict()
+    raw["auto"] = {
+        band_key("charge", 50.0): {"auto_applied_since": "2027-01-01T00:00:00"},
+        "nonsense": {},
+    }
+    state = AchievablePowerState.from_dict(raw)
+    assert state.guards == {}
+
+
+def test_runtime_storage_version_is_unchanged():
+    from custom_components.alpha_ems_manager.const import RUNTIME_STORAGE_VERSION
+
+    assert RUNTIME_STORAGE_VERSION == 1
+
+
+def test_learner_saves_the_guard_change():
+    from types import SimpleNamespace
+
+    state = _entry_state(3.0, 3, EVIDENCE)
+    state.apply_limits(50.0, 5.0, 5.0, EVIDENCE)
+    saved = {}
+    store = SimpleNamespace(set_section=lambda k, v: saved.setdefault(k, v))
+    coord = SimpleNamespace(
+        achievable_power=state,
+        runtime_store=store,
+        config=SimpleNamespace(battery_max_charge_kw=5.0, battery_max_discharge_kw=5.0),
+        read_soc_percent=lambda: None,
+    )
+    trace = SimpleNamespace(commanded_battery_kw=None, measured_battery_kw=None)
+    ems_runner.ShadowRunner._learn_achievable_power(coord, trace, NOW)
+    assert "auto" in saved["achievable_power"]
+
+
+@pytest.mark.parametrize(
+    ("day", "ytd_import", "ytd_export", "expected"),
+    [
+        # 2026: netting. Export within the import headroom earns the import price.
+        (date(2026, 6, 1), 3000.0, 1000.0, 2.0 * 0.30),
+        # 2026 with the headroom used up: all at the feed-in price.
+        (date(2026, 6, 1), 1000.0, 1000.0, 2.0 * 0.05),
+        # 2026 with 1 kWh headroom left: 1 at import, 1 at feed-in.
+        (date(2026, 6, 1), 1001.0, 1000.0, 0.30 + 0.05),
+        # 2027: no netting, feed-in price regardless of the headroom.
+        (date(2027, 6, 1), 3000.0, 1000.0, 2.0 * 0.05),
+    ],
+    ids=["2026_headroom", "2026_none", "2026_partial", "2027"],
+)
+def test_modelled_cost_effect_follows_netting(day, ytd_import, ytd_export, expected):
+    from custom_components.alpha_ems_manager.ems.comparison.netting import (
+        netting_fraction,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.rules import (
+        DUTCH_RULES,
+        netting_active_at,
+    )
+
+    out = ap.modelled_cost_effect(day, 2.0, ytd_import, ytd_export, 0.30, 0.05)
+    assert out["label"] == "model"
+    assert out["value_eur"] == pytest.approx(expected)
+    assert netting_active_at(day, DUTCH_RULES) == (day.year == 2026)
+    fraction = netting_fraction([day.year], [ytd_import], [ytd_export])[day.year]
+    assert (fraction == 1.0) == (ytd_import >= ytd_export)
+
+
+def test_modelled_cost_effect_without_inputs_is_not_computed():
+    out = ap.modelled_cost_effect(date(2026, 6, 1), None, 0.0, 0.0, 0.3, 0.05)
+    assert out == {"label": "not computed", "reason": "missing_input"}

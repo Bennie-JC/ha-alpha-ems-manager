@@ -736,7 +736,13 @@ def test_achievable_power_block_has_pinned_keys() -> None:
     assert applied["charge"] == {
         "source": "configured",
         "reason": "insufficient_evidence",
+        "auto_applied": False,
+        "capped_by_max_reduction": False,
+        "guard_reason": None,
     }
+    assert applied["charge"]["auto_applied"] is False
+    assert applied["charge"]["capped_by_max_reduction"] is False
+    assert applied["charge"]["guard_reason"] is None
     for band in block["bands"].values():
         assert set(band) == {"limit_kw", "status", "reason", "confirmations"}
     assert block["bands"]["charge_90_95"]["status"] == "not computed"
