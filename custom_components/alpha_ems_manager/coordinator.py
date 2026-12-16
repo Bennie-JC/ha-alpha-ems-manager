@@ -2404,6 +2404,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_start_action: str | None = None
         self._last_start_window_end: datetime | None = None
         self._last_own_stop: tuple[str | None, datetime] | None = None
+        #: The last verified owned stop and the ten before it, for diagnostics.
+        self._last_stop: dict[str, Any] | None = None
+        self._recent_stops: deque[dict[str, Any]] = deque(maxlen=10)
         self._pending_starts_or_increases = False
         #: Commands the send site would have written while dry run is on.
         self._dry_run_commands = 0
@@ -6088,7 +6091,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
 
     @callback
-    def _quarter_ring_fields(self, now: datetime) -> dict[str, Any]:
+    def _quarter_ring_fields(
+        self, now: datetime, stop_reason: str | None = None
+    ) -> dict[str, Any]:
         """Return the quarter context every flight-recorder entry carries.
 
         **Enough to reconstruct the quarter, not just the instant.** Diagnostics are
@@ -6140,7 +6145,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "seconds_remaining": (
                 None if progress is None else round(progress.seconds_remaining, 1)
             ),
-            "stop_reason": None,
+            "stop_reason": stop_reason,
         }
 
     @callback
@@ -9256,6 +9261,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # precisely because the two are not the same thing -- and then published
         # one word for both. ``cleanup_complete`` was a constant with no writer.
         if authority != DISPATCH_WRITE_NONE:
+            self._note_stop(now, reason, scope, authority)
             self._note_lifecycle(LIFECYCLE_STOPPED, now)
         if authority == DISPATCH_WRITE_FULL:
             floor = (
@@ -9382,6 +9388,53 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._abandon_execution(now, EXECUTION_STOP_MARKER_LOST)
         self._applied_setpoint_kw = None
         self._last_tick_reason = EXECUTION_STOP_MARKER_LOST
+
+    @property
+    def last_stop(self) -> dict[str, Any] | None:
+        """Return the last verified owned execution stop, read-only."""
+        return None if self._last_stop is None else dict(self._last_stop)
+
+    @property
+    def recent_stops(self) -> list[dict[str, Any]]:
+        """Return up to ten recent verified owned stops, oldest first."""
+        return [dict(item) for item in self._recent_stops]
+
+    @callback
+    def _note_stop(
+        self, now: datetime, reason: str | None, scope: str, authority: str
+    ) -> None:
+        """Record a verified owned stop and its tick in the ring. Never raises.
+
+        Written before the stop clears the quarter, the setpoint and the record,
+        so the evidence survives. Evidence only: no write, no listener update.
+        """
+        try:
+            quarter = self._quarter
+            live = self._live_kw()
+            entry = {
+                "at": now.isoformat(),
+                "reason": reason,
+                "scope": scope,
+                "authority": authority,
+                "cadence": self._lifecycle_cadence,
+                "quarter_start": (
+                    None if quarter is None else quarter.quarter_start.isoformat()
+                ),
+                "applied_kw": self._applied_setpoint_kw,
+                "house_load_kw": None if live is None else round(live[0], 3),
+                "pv_kw": None if live is None else round(live[1], 3),
+                "limited_by": sorted(self._quarter_clamps),
+            }
+            self._last_stop = entry
+            self._recent_stops.append(dict(entry))
+            ring = {
+                "controller_refresh_at": now.isoformat(),
+                "update_reason": reason,
+            }
+            ring.update(self._quarter_ring_fields(now, stop_reason=reason))
+            self._physical_decisions.append(ring)
+        except Exception:  # noqa: BLE001 - a diagnostics fault never blocks a stop
+            _LOGGER.exception("Could not record the execution stop")
 
     @callback
     def _note_tick(self, now: datetime, reason: str, *, wrote: bool = False) -> None:
