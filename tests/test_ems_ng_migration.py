@@ -275,6 +275,79 @@ async def test_issue_is_deleted_on_setup_when_no_fqp_entry_remains(
     assert _issue(hass) is None
 
 
+def _create_fqp_issue(hass: HomeAssistant) -> None:
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "fqp_no_longer_needed",
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="fqp_no_longer_needed",
+    )
+
+
+async def test_dismissed_issue_is_deleted_on_setup_with_fqp_entry(
+    hass: HomeAssistant,
+) -> None:
+    from custom_components.alpha_ems_manager import async_setup_entry
+
+    entry = _beta59(
+        hass, minor=4, data={**beta59.DATA_WITH_FRANK, "house_load_entity": ""}
+    )
+    _create_fqp_issue(hass)
+    MockConfigEntry(domain=DOMAIN_FRANK).add_to_hass(hass)
+    ir.async_ignore_issue(hass, DOMAIN, "fqp_no_longer_needed", True)
+    assert _issue(hass).dismissed_version is not None
+    with pytest.raises(ConfigEntryError):
+        await async_setup_entry(hass, entry)
+    assert _issue(hass) is None
+
+
+async def test_not_dismissed_issue_stays_on_setup_with_fqp_entry(
+    hass: HomeAssistant,
+) -> None:
+    from custom_components.alpha_ems_manager import async_setup_entry
+
+    entry = _beta59(
+        hass, minor=4, data={**beta59.DATA_WITH_FRANK, "house_load_entity": ""}
+    )
+    _create_fqp_issue(hass)
+    MockConfigEntry(domain=DOMAIN_FRANK).add_to_hass(hass)
+    with pytest.raises(ConfigEntryError):
+        await async_setup_entry(hass, entry)
+    assert _issue(hass) is not None
+
+
+async def test_dismissed_issue_without_fqp_entry_is_deleted_and_other_issue_kept(
+    hass: HomeAssistant,
+) -> None:
+    from custom_components.alpha_ems_manager import _clear_fqp_notice
+
+    _create_fqp_issue(hass)
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        "dashboard_modified",
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="dashboard_modified",
+    )
+    ir.async_ignore_issue(hass, DOMAIN, "fqp_no_longer_needed", True)
+    _clear_fqp_notice(hass)
+    assert _issue(hass) is None
+    assert ir.async_get(hass).async_get_issue(DOMAIN, "dashboard_modified")
+
+
+async def test_clear_fqp_notice_without_issue_does_not_fail(
+    hass: HomeAssistant,
+) -> None:
+    from custom_components.alpha_ems_manager import _clear_fqp_notice
+
+    MockConfigEntry(domain=DOMAIN_FRANK).add_to_hass(hass)
+    _clear_fqp_notice(hass)
+    assert _issue(hass) is None
+
+
 async def test_issue_is_deleted_on_entry_removal_when_no_fqp_entry_remains(
     hass: HomeAssistant,
 ) -> None:

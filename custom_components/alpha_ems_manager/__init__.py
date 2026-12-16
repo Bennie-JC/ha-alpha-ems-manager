@@ -245,8 +245,13 @@ def _migrate_2_3_to_2_4(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
 
 
 def _clear_fqp_notice(hass: HomeAssistant) -> None:
-    """Drop the FQP notice once no FQP config entry remains (the user removed it)."""
-    if not hass.config_entries.async_entries(DOMAIN_FRANK):
+    """Drop the FQP notice once the user removed FQP or dismissed the notice."""
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_FQP_NO_LONGER_NEEDED)
+    if issue is None:
+        return
+    if issue.dismissed_version is not None or not hass.config_entries.async_entries(
+        DOMAIN_FRANK
+    ):
         ir.async_delete_issue(hass, DOMAIN, ISSUE_FQP_NO_LONGER_NEEDED)
 
 
