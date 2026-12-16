@@ -1285,6 +1285,7 @@ def evidence_store_diagnostics(coordinator: Any) -> dict[str, Any]:
         counts["sections_written"] = int(
             getattr(runner, "evidence_sections_written", 0)
         )
+        counts["evaluation_days"] = store.section_count("evaluation")
         counts["quarters_recorded"] = int(
             getattr(runner, "evidence_quarters_recorded", 0)
         )
@@ -1298,6 +1299,7 @@ def evidence_store_diagnostics(coordinator: Any) -> dict[str, Any]:
                 "sections",
                 "refused",
                 "sections_written",
+                "evaluation_days",
                 "quarters_recorded",
             ),
             f"not computed: {reason}",

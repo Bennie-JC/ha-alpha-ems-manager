@@ -647,9 +647,16 @@ async def test_runtime_store_block_has_nested_evidence_counts_only(
         "sections",
         "refused",
         "sections_written",
+        "evaluation_days",
         "quarters_recorded",
     }
     assert evidence["sections"] == 1 and evidence["refused"] == 0
+    assert evidence["evaluation_days"] == 0
+    coordinator.evidence_store.merge_section(
+        coordinator.evidence_store._now().date().isoformat(), "evaluation", {"x": 1}
+    )
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert report["ems_runtime_store"]["evidence"]["evaluation_days"] == 1
     assert all(isinstance(v, int) for v in evidence.values())
 
 

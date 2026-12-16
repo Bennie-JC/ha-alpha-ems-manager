@@ -125,6 +125,15 @@ class EmsEvidenceStore:
             "refused": self._refused,
         }
 
+    def section_count(self, section: str) -> int:
+        """Number of stored days that hold ``section``."""
+        return sum(
+            1
+            for part in self._months.values()
+            for sections in part["days"].values()
+            if section in sections
+        )
+
     def _store(self, month: str) -> _EvidenceStoreBackend:
         store = self._stores.get(month)
         if store is None:
