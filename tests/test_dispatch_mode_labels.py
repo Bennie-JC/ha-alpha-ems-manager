@@ -11,6 +11,7 @@ from custom_components.alpha_ems_manager.alphaess_adapter import (
     dispatch_mode_of,
 )
 from custom_components.alpha_ems_manager.alphaess_device import (
+    DISPATCH_ENTITIES,
     DISPATCH_MODE_LABELS,
     DISPATCH_MODE_SELECT,
     GATED_DISPATCH_MODE_LABELS,
@@ -243,18 +244,18 @@ def test_real_spelling_resolves_mode_one_and_it_stays_refused() -> None:
     )
 
 
-def test_options_with_nineteen_are_not_recognised() -> None:
+def test_options_with_nineteen_are_recognised() -> None:
     inputs = RecognitionInputs(
         model=None,
         firmware=None,
         version_sensors={},
         select_options=REAL_OPTIONS,
-        helpers_present={},
+        helpers_present=dict.fromkeys(DISPATCH_ENTITIES, True),
     )
     report = recognise(inputs)
-    assert not report.recognised
+    assert report.recognised
     options = next(c for c in report.checks if c.name == "select_options")
-    assert not options.ok
+    assert options.ok
 
 
 def test_accepted_numbers_equal_the_known_mode_keys() -> None:
