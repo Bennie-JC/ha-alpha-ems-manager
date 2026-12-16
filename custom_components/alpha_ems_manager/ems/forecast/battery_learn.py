@@ -13,6 +13,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from itertools import pairwise
+from typing import Any
 
 STANDBY_W_RANGE = (0.0, 150.0)
 #: Accepted *visible* battery round trip (``eta_b``, open interval). The visible
@@ -142,6 +143,10 @@ class BatteryEstimate:
     # median and windows skipped (too little evidence or outside the bounds).
     windows_valid: int | None = None
     windows_skipped: int | None = None
+    # The last proven round trip, kept across rejected runs: ``{"value_pct",
+    # "confidence", "day"}`` (ISO date). ``None`` until a result was trusted;
+    # old stored sections have none.
+    last_trusted: dict[str, Any] | None = None
     # How many windows were rejected per reason. Optional: absent in data
     # stored earlier.
     window_reject_reasons: Mapping[str, int] | None = None

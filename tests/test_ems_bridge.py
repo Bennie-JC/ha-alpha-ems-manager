@@ -6,6 +6,7 @@ import math
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -260,7 +261,8 @@ def test_snapshot_from_coordinator_reads_only():
         )
     )
     snap = b.snapshot_from_coordinator(coord, NOW)
-    assert snap == s
+    # The efficiency day is the wall-clock local date; everything else is equal.
+    assert snap == replace(s, battery_efficiency_today=snap.battery_efficiency_today)
     assert b.build_problem_inputs(snap).reason == "ok"
 
 
@@ -301,7 +303,7 @@ def test_learned_round_trip_equals_configured_percent():
     assert _spec(
         battery_round_trip_learned=0.90, battery_round_trip_confidence=0.9
     ) == _spec(battery_round_trip_efficiency_percent=90.0)
-    # P-1143 wires windows_valid from the bridge; until then no learned value is proven.
+    # This snapshot carries no windows_valid, so no learned value is proven.
     learned = _spec(battery_round_trip_learned=0.80, battery_round_trip_confidence=0.9)
     assert learned.bands[0].eta_charge == pytest.approx(math.sqrt(0.9))
 
@@ -395,9 +397,9 @@ def test_planner_eta_is_sqrt_of_the_composed_round_trip_and_adds_no_idle():
             battery_round_trip_confidence=snap.battery_round_trip_confidence,
         )
     )
-    # P-1143 wires windows_valid from the bridge; until then no learned value is proven.
+    # This snapshot carries no windows_valid, so no learned value is proven.
     assert math.sqrt(est.round_trip) == pytest.approx(0.968 * math.sqrt(0.98))
-    expected = math.sqrt(0.9)  # configured anchor: no windows_valid passed yet
+    expected = math.sqrt(0.9)  # configured anchor: no windows_valid passed
     assert spec.bands[0].eta_charge == pytest.approx(expected)
     assert spec.bands[0].eta_discharge == pytest.approx(expected)
     assert spec.standby_kw == pytest.approx(0.03)  # battery standby, unchanged
@@ -596,7 +598,7 @@ def test_effective_round_trip_percent_selection():
     # No confidence, or too little: the configured value stays.
     assert b.effective_round_trip_percent(90.0, 0.80) == 90.0
     assert b.effective_round_trip_percent(90.0, 0.80, 0.2) == 90.0
-    # P-1143 wires windows_valid from the bridge; until then no learned value is proven.
+    # This snapshot carries no windows_valid, so no learned value is proven.
     assert b.effective_round_trip_percent(90.0, 0.80, 0.9) == 90.0
     assert b.effective_round_trip_percent(90.0, 0.80, 0.9, 85.0) == 85.0
 
@@ -784,6 +786,68 @@ def test_resolve_coordinator_efficiency_sources():
         SimpleNamespace(config=cfg, learned_battery=None)
     )
     assert (none.source, none.value_pct) == ("default", 90.0)
+
+
+_RT_FIELDS = (
+    "battery_round_trip_learned",
+    "battery_round_trip_confidence",
+    "battery_round_trip_windows_valid",
+    "battery_round_trip_last_trusted",
+    "battery_efficiency_today",
+)
+
+
+def _held_coordinator(day, round_trip=0.5, conf=0.9):
+    """A coordinator whose latest run was rejected after a trusted one on ``day``."""
+    cfg = SimpleNamespace(
+        battery_round_trip_efficiency_percent=90.0,
+        battery_efficiency_override_percent=None,
+        battery_capacity_kwh=10.0,
+        battery_max_charge_kw=5.0,
+        battery_max_discharge_kw=5.0,
+        battery_min_soc_percent=10.0,
+    )
+    est = SimpleNamespace(
+        round_trip=round_trip,
+        confidence={"round_trip": conf},
+        windows_valid=6,
+        last_trusted={"value_pct": 84.0, "confidence": 0.8, "day": day.isoformat()},
+    )
+    return SimpleNamespace(config=cfg, learned_battery=est)
+
+
+def test_planner_snapshot_carries_the_last_trusted_value_after_a_rejected_run():
+    """AC-7 (and AC-1/AC-3 on the planner side)."""
+    from datetime import date
+
+    today = date(2026, 3, 20)
+    coord = _held_coordinator(date(2026, 3, 10))
+    with patch.object(b.dt_util, "now", return_value=datetime(2026, 3, 20, 12)):
+        res = b.resolve_coordinator_efficiency(coord)
+        snap = b.snapshot_from_coordinator(coord, NOW)
+        assert (res.source, res.age_days) == ("last_trusted", 10)
+        assert res.value_pct == pytest.approx(84.0)
+        assert snap.battery_round_trip_last_trusted.value_pct == 84.0
+        assert snap.battery_efficiency_today == today
+        # The LP battery spec uses the held value: eta = sqrt(0.84).
+        spec = _spec(**{k: getattr(snap, k) for k in _RT_FIELDS})
+    assert spec.bands[0].eta_charge == pytest.approx(math.sqrt(0.84))
+    # After the expiry the configured value applies again.
+    expired = _held_coordinator(date(2026, 1, 1))
+    with patch.object(b.dt_util, "now", return_value=datetime(2026, 3, 20, 12)):
+        res = b.resolve_coordinator_efficiency(expired)
+        snap = b.snapshot_from_coordinator(expired, NOW)
+        spec = _spec(**{k: getattr(snap, k) for k in _RT_FIELDS})
+    assert (res.source, res.value_pct) == ("default", 90.0)
+    assert spec.bands[0].eta_charge == pytest.approx(math.sqrt(0.90))
+
+
+def test_old_section_without_last_trusted_behaves_as_before():
+    """AC-4."""
+    coord = _held_coordinator(__import__("datetime").date(2026, 3, 10))
+    del coord.learned_battery.last_trusted
+    res = b.resolve_coordinator_efficiency(coord)
+    assert (res.source, res.value_pct, res.age_days) == ("default", 90.0, None)
 
 
 def test_netting_tariff_exports_sit_one_haircut_below_imports():
