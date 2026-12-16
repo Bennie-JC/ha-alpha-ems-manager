@@ -286,8 +286,7 @@ async def learn_battery(coord: Any) -> None:
             tag.get("fingerprint"),
             single_device=tag.get("single_device"),
         )
-        proposing = not capacity or capacity <= 0
-        if proposing:
+        if not capacity or capacity <= 0:
             # No configured capacity: propose one (``likely``, never confirmed).
             # It is shown with its source; the planner keeps getting ``None``.
             found = await coord.hass.async_add_executor_job(
@@ -330,11 +329,6 @@ async def learn_battery(coord: Any) -> None:
             legacy_days_used=info["legacy_days_used"],
         )
         result = _keep_previous_standby(result, getattr(coord, "learned_battery", None))
-        if proposing:
-            # A proposal is shown, never persisted: only a configured capacity
-            # (or a later confirmation) reaches the store.
-            coord.learned_battery = result
-            return
         # ``ems_learned`` is the single in-memory state shared with the
         # per-quarter save, so neither path can overwrite the other.
         learned = dataclasses.replace(
