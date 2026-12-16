@@ -233,3 +233,26 @@ async def test_achievable_power_round_trip_missing_and_malformed(
     assert reloaded.set_section("achievable_power", payload)  # not read-only
     with pytest.raises(KeyError):
         reloaded.set_section("unknown_section", {})
+
+
+async def test_wear_exposure_round_trip_missing_and_malformed(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()  # no section: loads
+    assert store.get("wear_exposure") is None
+    payload = {"days": {"2026-01-01": {"quarters": 1}}, "last_soc_percent": 50.0}
+    assert store.set_section("wear_exposure", payload)
+    await store.async_flush()
+    again = EmsRuntimeStore(hass, "entry1")
+    await again.async_load()
+    assert again.get("wear_exposure") == payload
+    hass_storage[KEY] = {
+        "version": 1,
+        "key": KEY,
+        "data": {"wear_exposure": "corrupt", "cursor": {}},
+    }
+    reloaded = EmsRuntimeStore(hass, "entry1")
+    await reloaded.async_load()
+    assert reloaded.get("wear_exposure") is None
+    assert reloaded.set_section("wear_exposure", payload)  # not read-only

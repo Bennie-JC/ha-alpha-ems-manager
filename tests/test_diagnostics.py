@@ -79,6 +79,8 @@ async def test_diagnostics_report_every_documented_section(
         "ems_runtime_store",
         # Learned achievable battery power per SoC band (limit, status, count).
         "achievable_power",
+        # Wear exposure counter: cycles, C-rate, SoC dwell hours, temperature.
+        "wear_exposure",
         # Outage shadow validation export (#939): counts and categories only.
         "outage",
         # Why control is not steering (#1119): blocker codes, reason and step.

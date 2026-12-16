@@ -244,6 +244,7 @@ from .const import (
     CONTROL_STATE_INHIBITED,
     CONTROL_STATE_OFF,
     CONTROL_TICK_ENERGY_HORIZON_SECONDS,
+    DEADMAN_EXPECTED_END_TOLERANCE,
     DEFAULT_ALLOW_BATTERY_EXPORT,
     DEFAULT_ALLOW_GRID_CHARGING,
     DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST,
@@ -552,6 +553,7 @@ from .ems.forecast.state import LearnedState
 from .ems.insight.achievable_power import AchievablePowerState
 from .ems.insight.counter_side import CounterWindow
 from .ems.insight.snapshot import build_snapshot
+from .ems.insight.wear_exposure import WearExposureState
 from .ems.optimizer.params import (
     PARAM_GRID_CHARGE_MARGIN,
     PARAM_MIN_TRADE_GAIN,
@@ -2247,6 +2249,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.source_resolution: dict[str, SourceResolution] = {}
         self.forecast_error_trend = ErrorTrend()
         self.achievable_power = AchievablePowerState()
+        self.wear_exposure = WearExposureState()
         #: Migration marker document, loaded read-only at setup (None = none).
         self.storage_marker: dict[str, Any] | None = None
         # Legacy baseline P50 per quarter start (UTC) as issued; lets a closed
@@ -2861,6 +2864,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: does not, the timer is not being refreshed and the run is stopped.
         self._sustained_deadline: datetime | None = None
         self._sustained_run_id: str | None = None
+        #: When the last duration write should have made the timer end (write time
+        #: plus the written minutes). The staleness test judges against this, not
+        #: against the pre-write reading, because the 20/25 alternation moves the
+        #: timer end earlier by design.
+        self._sustained_expected_end: datetime | None = None
         #: The floor hold left running after a row end or stop: the rounded floor
         #: it was written at and when it was last written. It is renewed by the
         #: physical tick until a run takes over or no floor applies any more.
@@ -2920,6 +2928,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.runtime_store.async_load()
         self.achievable_power = AchievablePowerState.from_dict(
             self.runtime_store.get("achievable_power")
+        )
+        self.wear_exposure = WearExposureState.from_dict(
+            self.runtime_store.get("wear_exposure")
         )
         await self.evidence_store.async_load()
         error_trend(self)  # restore the stored trend before sensors read it
@@ -8689,6 +8700,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._remember_abandoned_admission(key)
         self._clear_execution_record()
         self._sustained_deadline = None
+        self._sustained_expected_end = None
         self._sustained_run_id = None
         self._carried = None
         self._quarter = None
@@ -9604,6 +9616,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._last_own_stop = (reason, now)
             self._clear_execution_record()
             self._sustained_deadline = None
+            self._sustained_expected_end = None
             self._sustained_run_id = None
             self._carried = None
             if scope == STOP_SCOPE_CAMPAIGN:
@@ -12022,17 +12035,35 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         a previous sustain for *this* run to compare against -- a missing timer
         reading is "no evidence it advanced", which must not become "it failed",
         because that would stop a healthy run on a temporarily unavailable entity.
-        And it answers ``True`` only on a deadline that has not moved forward at all.
+        And it answers ``True`` only on evidence of a timer that was not renewed.
+
+        **Judged against the expected end of the last write, not the pre-write
+        reading.** The duration alternates 20/25 min, so a healthy re-arm can leave
+        the timer end earlier than the reading taken before the write. Stale means
+        either the timer ends more than the tolerance before the expected end
+        (write time plus written duration), or it did not move although the write
+        should have moved it by more than the tolerance. A failed 25 to 20 write
+        that leaves the old end is a known, accepted blind spot (expected end is at
+        most the previous end plus the tolerance).
+
+        After a restart nothing is stored, the run id does not match, and the
+        answer is ``False``.
         """
         if run_id is None or self._sustained_run_id != run_id:
             return False
         previous = self._sustained_deadline
-        if previous is None:
+        expected_end = self._sustained_expected_end
+        if previous is None or expected_end is None:
             return False
         current = None if snapshot is None else snapshot.dispatch_timer_finishes_at
         if current is None:
             return False
-        return current <= previous
+        if current < expected_end - DEADMAN_EXPECTED_END_TOLERANCE:
+            return True
+        return (
+            current <= previous
+            and expected_end > previous + DEADMAN_EXPECTED_END_TOLERANCE
+        )
 
     @callback
     def _power_moved_materially(self, command: Any) -> bool:
@@ -17180,6 +17211,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # start of it and looked fine.
                 self._sustained_deadline = self._pending_deadline
                 self._sustained_run_id = self._pending_run_id
+                # What this write should have made the timer end. The duration
+                # alternates 20/25 min, so the end may legitimately be earlier than
+                # the pre-write reading kept above.
+                written_minutes = next(
+                    (
+                        step.value
+                        for step in commands
+                        if step.entity_id == DISPATCH_DURATION
+                        and step.value is not None
+                    ),
+                    None,
+                )
+                self._sustained_expected_end = (
+                    None
+                    if written_minutes is None
+                    else now + timedelta(minutes=float(written_minutes))
+                )
             # **The claim is released only once the stop has actually landed.**
             # Clearing it while building the report would have been simpler and
             # would abandon a dispatch that is still running: with the record gone

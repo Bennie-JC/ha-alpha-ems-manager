@@ -368,6 +368,8 @@ def test_runtime_store_diagnostics_report_loaded_and_trend_samples():
                 "sections_written",
                 "evaluation_days",
                 "regret_days",
+                "findings_quarter",
+                "findings_day",
                 "quarters_recorded",
             ),
             "not computed: evidence store not available",
