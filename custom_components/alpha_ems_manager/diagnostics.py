@@ -75,6 +75,7 @@ from .ems.forecast.load_components import (
     ComponentBias,
 )
 from .ems.forecast.state import LearnedState
+from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import SIDE_UNDETERMINED, classify_counter_side
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
@@ -2062,7 +2063,13 @@ async def async_get_config_entry_diagnostics(
         "block_reason": getattr(enforcement, "block_reason", None),
         "attempts": getattr(enforcement, "attempts", None),
     }
-    report["parameter_provenance"] = provenance_report(entry_options(coordinator))
+    trend = getattr(coordinator, "capacity_trend", None)
+    trend = trend if isinstance(trend, CapacityTrendState) else None
+    report["parameter_provenance"] = provenance_report(
+        entry_options(coordinator),
+        None if trend is None else trend.raise_factor(dt_util.utcnow().date()),
+        None if trend is None else trend.status,
+    )
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)
     report["outage"] = export_summary(getattr(outage_shadow, "summary", None))
@@ -2107,6 +2114,12 @@ async def async_get_config_entry_diagnostics(
         else wear_state.summary(
             getattr(coordinator.config, "battery_capacity_kwh", None)
         )
+    )
+    trend_state = getattr(coordinator, "capacity_trend", None)
+    report["capacity_trend"] = (
+        trend_state.diagnostics(dt_util.utcnow().date())
+        if isinstance(trend_state, CapacityTrendState)
+        else None
     )
     ev_plan = getattr(ems_shadow, "ev_plan", None)
     if ev_plan is not None:

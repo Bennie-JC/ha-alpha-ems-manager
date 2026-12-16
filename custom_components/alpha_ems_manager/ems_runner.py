@@ -154,6 +154,7 @@ from .ems.forecast.types import ForecastSeries
 from .ems.forecast.weather_fallback import select_weather
 from .ems.forecast.weather_load import SLOTS_PER_DAY
 from .ems.forecast.weather_sigma import sigma_k
+from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.decision_text import explain_decision
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
 from .ems.insight.evidence_sections import (
@@ -262,6 +263,7 @@ from .ems_bridge import (
     curtail_decision,
     entry_options,
     ev_phase_indices,
+    resolved_wear_eur_per_kwh,
     shadow_pv_only_problem,
     solve_joint,
 )
@@ -1776,9 +1778,7 @@ def snapshot_from_refresh(
         inverter_max_ac_kw=_plain_number(
             getattr(coordinator, "inverter_max_ac_kw", None)
         ),
-        battery_throughput_cost_eur_per_kwh=getattr(
-            cfg, "battery_throughput_cost_eur_per_kwh", 0.0
-        ),
+        battery_throughput_cost_eur_per_kwh=resolved_wear_eur_per_kwh(coordinator),
     )
 
 
@@ -1873,9 +1873,7 @@ def _configured_wear_dc(coordinator: Any) -> float:
         rt = float(config.battery_round_trip_efficiency_percent)
         eta = math.sqrt(rt / 100.0)
         wear = wear_dc_from_ac_option(
-            max(
-                0.0, float(getattr(config, "battery_throughput_cost_eur_per_kwh", 0.0))
-            ),
+            max(0.0, float(resolved_wear_eur_per_kwh(coordinator))),
             eta,
             eta,
         )
@@ -2700,6 +2698,14 @@ class ShadowRunner:
             store = getattr(coordinator, "runtime_store", None)
             if store is not None:
                 store.set_section("wear_exposure", state.to_dict())
+            trend = getattr(coordinator, "capacity_trend", None)
+            changed = isinstance(trend, CapacityTrendState) and trend.update(
+                datetime.fromisoformat(day).date(),
+                state.days,
+                config.battery_capacity_kwh,
+            )
+            if changed and store is not None:
+                store.set_section("capacity_trend", trend.to_dict())
         except Exception:
             _LOGGER.debug("Wear exposure record failed", exc_info=True)
 

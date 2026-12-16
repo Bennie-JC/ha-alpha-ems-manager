@@ -34,6 +34,7 @@ RUNTIME_LEARNING_KEYS = (
     "forecast_error_trend",
     "achievable_power",
     "wear_exposure",
+    "capacity_trend",
 )
 
 

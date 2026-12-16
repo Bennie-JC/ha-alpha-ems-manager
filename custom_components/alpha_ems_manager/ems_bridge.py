@@ -21,7 +21,7 @@ import logging
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from .alphaess_adapter import read_discharge_cutoff_percent
@@ -53,9 +53,10 @@ from .ems.forecast.battery_learn import (
 from .ems.forecast.efficiency_resolve import EfficiencyResolution, resolve_efficiency
 from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
+from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.optimizer.margins import effective_hurdle, wear_dc_from_ac_option
 from .ems.optimizer.model import Problem, clamp_exports
-from .ems.optimizer.params import season_margin_factor
+from .ems.optimizer.params import resolve_wear_value, season_margin_factor
 from .ems.optimizer.result import DeviceIntent, PlanResult, solve_plan
 from .ems.optimizer.scenarios import expected_load_surplus, generate_scenarios
 from .ems.optimizer.terminal import (
@@ -1052,6 +1053,22 @@ def entry_options(coordinator: Any) -> dict[str, Any]:
     return merged
 
 
+def resolved_wear_eur_per_kwh(coordinator: Any, today: date | None = None) -> float:
+    """The one wear value (EUR per AC kWh) for the planner and the missed value.
+
+    The configured value resolved at entry load, raised by the capacity trend
+    when it holds fresh evidence; an override option always wins unchanged.
+    """
+    cfg = getattr(coordinator, "config", None)
+    raw = getattr(cfg, "battery_throughput_cost_eur_per_kwh", 0.0)
+    base = _non_negative(raw)
+    trend = getattr(coordinator, "capacity_trend", None)
+    raise_factor = None
+    if isinstance(trend, CapacityTrendState):
+        raise_factor = trend.raise_factor(today or datetime.now(UTC).date())
+    return resolve_wear_value(entry_options(coordinator), base, raise_factor)
+
+
 # Attribute names read from the coordinator (all optional, read-only).
 def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot:
     """Read the coordinator into a snapshot; only ``getattr``, never writes."""
@@ -1100,9 +1117,7 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         allow_grid_charging=bool(c("allow_grid_charging", DEFAULT_ALLOW_GRID_CHARGING)),
         minimum_trade_gain_eur=c("minimum_trade_gain_eur", 0.0),
         grid_charge_margin_eur_per_kwh=c("grid_charge_margin_eur_per_kwh", 0.0),
-        battery_throughput_cost_eur_per_kwh=c(
-            "battery_throughput_cost_eur_per_kwh", 0.0
-        ),
+        battery_throughput_cost_eur_per_kwh=resolved_wear_eur_per_kwh(coordinator),
     )
 
 
