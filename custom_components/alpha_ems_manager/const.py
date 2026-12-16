@@ -2197,6 +2197,8 @@ PRICE_EXPORT_BASIS_UNKNOWN: Final = "unavailable"
 #: netting blend when year totals are available (static labels).
 EXPORT_BASIS_SUPPLIER_FEED_IN: Final = "supplier_feed_in"
 EXPORT_BASIS_MARGINAL_NETTING_BLEND: Final = "marginal_netting_blend"
+#: Export price sensor while 2026 netting applies: it shows the import price.
+EXPORT_BASIS_NETTING_IMPORT_PRICE: Final = "netting_import_price"
 
 #: Optional explicit feed-in field. Absent from every block the live capture
 #: observed, and absent from Frank's pinned key set -- kept because Frank honours
@@ -4037,6 +4039,7 @@ QUARTER_TARGET_TOLERANCE_KWH: Final = 0.01
 #: gate, which beta.27 does not touch, and reusing them would make a reader think
 #: that gate had been widened. It has not.
 EXPORT_REFUSE_NOT_EXPORT_INTENT: Final = "not_an_export_intent"
+EXPORT_REFUSE_NOT_ALLOWED: Final = "battery_export_not_allowed"
 EXPORT_REFUSE_NO_QUARTER: Final = "no_admitted_quarter"
 EXPORT_REFUSE_QUARTER_NOT_OPEN: Final = "quarter_not_open"
 EXPORT_REFUSE_NOT_OWNED: Final = "ownership_not_provable"
@@ -4064,6 +4067,7 @@ EXPORT_AUTHORISED: Final = "authorised"
 #: from the source.
 EXPORT_AUTHORISATION_ORDER: Final = (
     EXPORT_REFUSE_NOT_EXPORT_INTENT,
+    EXPORT_REFUSE_NOT_ALLOWED,
     EXPORT_REFUSE_NO_QUARTER,
     EXPORT_REFUSE_QUARTER_NOT_OPEN,
     EXPORT_REFUSE_MISSING_ENTITY,
@@ -4090,6 +4094,9 @@ EXPORT_AUTHORISATION_ORDER: Final = (
 QUARTER_END_TARGET_REACHED: Final = "quarter_target_reached"
 QUARTER_END_EXPIRED: Final = "quarter_expired"
 QUARTER_END_SAFETY: Final = "quarter_safety_stop"
+#: Recorded in ``refusals`` of a planned grid-charge row that ended with no arm
+#: attempt and no refusal (the row never opened); not an ending reason itself.
+QUARTER_END_NEVER_OPENED: Final = "never_opened"
 
 #: What bound the delivered energy short of the plan, when something did.
 SHORTFALL_INVERTER_LIMIT: Final = "inverter_limit"

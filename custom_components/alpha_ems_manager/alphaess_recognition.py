@@ -16,8 +16,9 @@ from homeassistant.core import HomeAssistant, callback
 from .alphaess_device import (
     DISPATCH_ENTITIES,
     DISPATCH_MODE_SELECT,
+    RECOGNITION_ALLOWED_MODE_NUMBERS,
     RECOGNITION_MODE_LABEL_PATTERN,
-    RECOGNITION_MODE_NUMBERS,
+    RECOGNITION_REQUIRED_MODE_NUMBERS,
     RECOGNITION_VERSION_SENSORS,
 )
 
@@ -84,11 +85,15 @@ def _check_options(inputs: RecognitionInputs) -> CheckResult:
         if match is None:
             return CheckResult("select_options", False, "unnumbered label present")
         numbers.append(int(match.group(1)))
-    if sorted(numbers) != list(RECOGNITION_MODE_NUMBERS):
-        return CheckResult(
-            "select_options", False, f"modes are {sorted(numbers)}, not 1..8"
-        )
-    return CheckResult("select_options", True, "eight numbered modes")
+    if len(set(numbers)) != len(numbers):
+        return CheckResult("select_options", False, "duplicate mode number")
+    unknown = sorted(set(numbers) - RECOGNITION_ALLOWED_MODE_NUMBERS)
+    if unknown:
+        return CheckResult("select_options", False, f"unknown modes {unknown}")
+    missing = sorted(RECOGNITION_REQUIRED_MODE_NUMBERS - set(numbers))
+    if missing:
+        return CheckResult("select_options", False, f"EMS modes missing {missing}")
+    return CheckResult("select_options", True, f"numbered modes {sorted(numbers)}")
 
 
 def _check_versions(inputs: RecognitionInputs) -> list[CheckResult]:
@@ -97,16 +102,18 @@ def _check_versions(inputs: RecognitionInputs) -> list[CheckResult]:
         name = f"version_sensor_{index}"
         value = inputs.version_sensors.get(entity_id)
         if value is None:
-            results.append(CheckResult(name, False, "unknown or unreadable"))
+            detail = "unknown or unreadable"
         elif re.match(pattern, value.strip(), re.IGNORECASE) is None:
-            results.append(CheckResult(name, False, "label does not match"))
+            detail = "label does not match"
         else:
-            results.append(CheckResult(name, True, "label matches"))
+            detail = "label matches"
+        # Informational: the sensor names were never verified, so never failing.
+        results.append(CheckResult(name, True, f"{detail} (informational)"))
     return results
 
 
 def recognise(inputs: RecognitionInputs) -> RecognitionReport:
-    """Pure verdict. Registry identity is informational and never fails."""
+    """Pure verdict. Registry identity and version sensors never fail."""
     checks = [
         _check_helpers(inputs),
         _check_options(inputs),

@@ -79,9 +79,10 @@ async def test_round_trip_gap_resolves_from_last_trusted(monkeypatch) -> None:
 
     state = seed.trusted_battery_state()
     after = await seed.battery_gap(state, monkeypatch)
-    # Thin evidence clears the live fields by design ...
-    assert after.battery["round_trip"] is None
-    # ... and the resolver falls back on the stored last-trusted value.
+    # The learned round trip survives the empty round ...
+    assert after.battery["round_trip"] == 0.85
+    # ... and, with no windows to vouch for it, the resolver still falls back
+    # on the stored last-trusted value.
     resolved = seed.resolved_round_trip(after)
     assert resolved.source == SOURCE_LAST_TRUSTED
     assert resolved.value_pct == 85.0

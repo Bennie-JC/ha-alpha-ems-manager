@@ -93,7 +93,9 @@ _Shown as "Expected House Load Today (incl. EV)"; the entity id is unchanged._
 Your expected total house consumption for the whole day, **EV charging included**:
 the energy measured so far today (whole-house meter, EV included) plus what the LP plan
 still expects until midnight. The state never drops below the measured total. Without an
-LP plan it falls back to the legacy forecast (`source: legacy_forecast`).
+LP plan it falls back to the legacy forecast (`source: legacy_forecast`). This total differs by
+definition from the plan's baseline total and the adapted forecast total in
+`battery_plan.forecast.today` (`baseline_total_kwh`, `adapted_total_kwh`; see Diagnostics).
 
 **Shares:** `base_kwh`, `ev_kwh` and `components` (other planned loads, by name) add up to
 the state. `source` is `lp` or `legacy_forecast`.
@@ -154,6 +156,11 @@ battery.**
 
 ⚠️ This is the plan's own convention and is unrelated to your configured *battery power
 sign convention*. It is also an *average*, not a setpoint.
+
+In a `self_consume` quarter (the inverter's own discharge for the house load, no
+command) the value shows the plan's expected discharge as a negative number instead of
+0.0, and `basis` names it as expected inverter-native discharge, not a command. This is
+display only; nothing executes it.
 
 **Attributes:** `requested_mode`, `requested_power_kw`, `allowed_energy_kwh`,
 `limiting_constraints`, `policy`, `policy_version`, `sign_convention`, `basis`.
@@ -252,6 +259,12 @@ sent: `execution_not_enabled`, `mode_not_active`, `battery_export_not_permitted`
 
 What is planned next, with full timestamps. This sensor exists precisely because
 *Economic Action* only describes the present.
+
+When the plan has no earlier command, the next `self_consume` stretch (the battery
+discharging for your own consumption, no command) is shown as `discharge` with
+`starts_at`, `ends_at` and `planned_kwh`; consecutive quarters are merged. No command or
+execution target is created for it. *Economic Action* keeps showing `idle` for such a
+quarter, because natural inverter self-consumption is not an economic execution.
 
 **About the next campaign:** `starts_at`, `ends_at`, `planned_kwh`, `power_kw`,
 `purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur`, `reason`.
@@ -413,7 +426,11 @@ price). Unknown without prices.
 `sensor.alpha_ems_forecast_reliability` — %
 
 100 minus the absolute 7-day bias (%) of the active load forecaster, from
-`forecast_error_trend_load`. Unknown with too little data.
+`forecast_error_trend_load`. Unknown with too little data (fewer than 96 samples in the 7d
+and 30d windows). **Attributes:** `samples`, `window` (while known), `samples_7d`,
+`samples_30d` and `reason` (`too_few_samples`, `trend_bias_missing` or
+`active_predictor_missing` while unknown). This is not the WAPE-based accuracy in the
+diagnostics quality report, so the two figures differ.
 
 ### Plan sensors and plan_source
 
@@ -589,7 +606,8 @@ cash only; no forecast reaches it.
 `trailing_30d_eur`, `trailing_90d_eur`.
 
 **Payback:** `estimated_payback_date`, `estimated_payback_years`,
-`payback_unavailable_reason`.
+`payback_unavailable_reason`. While a per-device payback sensor is `unknown` for
+`insufficient_history` it also carries `sample_days` and `needed_days`.
 
 **Provenance:** `investment_date`, `accounting_start_date`, `sealed_through`,
 `unsealed_past_days`, `unsealed_by_reason`, `lifetime_history_complete` and more — these
@@ -622,6 +640,11 @@ The investment minus the cumulative sealed net return, divided by the mean daily
 return over the last 90 complete sealed days, summed over all devices. At least 30 such
 days are needed, otherwise `unknown` with `insufficient_history`. `unknown` with a reason
 also when any device has no known investment.
+
+The per-device payback sensors (for example `payback_battery`) stay `unknown` with
+`insufficient_history` below 30 complete days and then show `sample_days` (the complete
+days in the trailing window, the count compared with the minimum) and `needed_days` (30)
+in their attributes, so you can see the progress. No early estimate is shown.
 
 This sensor is created only when at least two devices have an investment amount (otherwise
 it would equal the single device sensor). When it is not created, an existing entry is

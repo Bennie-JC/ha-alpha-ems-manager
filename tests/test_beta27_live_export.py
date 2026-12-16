@@ -119,6 +119,15 @@ def export(
     )
 
 
+MODE1_GATE_REASONS = (
+    "not_recognised",
+    "snapshot_unavailable",
+    "helper_entity_missing",
+    "shadow_evidence_missing",
+    "open",
+)
+
+
 def authorised(**overrides) -> ExportRequest:
     """Return a request that passes every condition, for one field to be spoiled."""
     fields = {
@@ -146,6 +155,7 @@ def authorised(**overrides) -> ExportRequest:
         "inverter_max_discharge_kw": 5.0,
         "site_export_limit_kw": None,
         "tick_cap_kw": 40.0,
+        "allow_battery_export": True,
     }
     fields.update(overrides)
     return ExportRequest(**fields)
@@ -463,6 +473,71 @@ def test_a_fully_satisfied_request_is_authorised() -> None:
     assert verdict.checks_passed == verdict.checks_evaluated
 
 
+def test_a_request_that_omits_the_option_is_refused() -> None:
+    """``allow_battery_export`` fails closed: a caller that forgets it sells nothing."""
+    fields = {
+        name: getattr(authorised(), name)
+        for name in ExportRequest.__dataclass_fields__
+        if name != "allow_battery_export"
+    }
+    verdict = authorize_export(ExportRequest(**fields))
+
+    assert not verdict.safe
+    assert verdict.inhibit_reason == "battery_export_not_allowed"
+
+
+def test_the_option_is_checked_right_after_the_intent() -> None:
+    assert EXPORT_AUTHORISATION_ORDER[:2] == (
+        EXPORT_REFUSE_NOT_EXPORT_INTENT,
+        "battery_export_not_allowed",
+    )
+    verdict = authorize_export(authorised(allow_battery_export=False))
+    assert verdict.inhibit_reason == "battery_export_not_allowed"
+    assert verdict.checks_evaluated == 2
+
+
+@pytest.mark.parametrize("mode1_reason", MODE1_GATE_REASONS)
+@pytest.mark.parametrize("option", [True, False])
+@pytest.mark.parametrize(
+    ("structural", "planner_kwargs"),
+    [
+        ({}, {}),
+        ({"missing_entities": ("input_number.x",)}, {"missing_entities": ("x",)}),
+        ({"failsafe_available": False}, {"failsafe_available": False}),
+        ({"conflicting_feature": True}, {"conflicting_feature": True}),
+    ],
+)
+def test_planner_bound_and_execution_agree(
+    mode1_reason, option, structural, planner_kwargs
+) -> None:
+    """The plan never holds battery export that execution would refuse.
+
+    ``mode1_reason`` is deliberately not an input of either side: no mode1_gate
+    reason, ``not_recognised`` included, refuses export, and the parametrisation
+    pins that both sides stay blind to it.
+    """
+    from custom_components.alpha_ems_manager.ems.execution.export_gate import (
+        battery_export_block_reason,
+    )
+
+    planner = battery_export_block_reason(
+        **{
+            "mode": "active",
+            "execution_enabled": True,
+            "missing_entities": (),
+            "failsafe_available": True,
+            "conflicting_feature": False,
+            **planner_kwargs,
+        },
+        allow_battery_export=option,
+    )
+    verdict = authorize_export(authorised(allow_battery_export=option, **structural))
+
+    assert (planner is None) == verdict.safe
+    if not verdict.safe:
+        assert planner == verdict.inhibit_reason
+
+
 def test_the_published_order_matches_the_order_actually_checked() -> None:
     """The checklist is auditable from the constant, not only from the source."""
     verdict = authorize_export(authorised())
@@ -477,6 +552,7 @@ def test_the_published_order_matches_the_order_actually_checked() -> None:
         ({"intent": EXECUTION_INTENT_GRID_CHARGE}, EXPORT_REFUSE_NOT_EXPORT_INTENT),
         ({"intent": "serve_load"}, EXPORT_REFUSE_NOT_EXPORT_INTENT),
         ({"intent": None}, EXPORT_REFUSE_NOT_EXPORT_INTENT),
+        ({"allow_battery_export": False}, "battery_export_not_allowed"),
         ({"quarter_admitted": False}, EXPORT_REFUSE_NO_QUARTER),
         ({"quarter_open": False}, EXPORT_REFUSE_QUARTER_NOT_OPEN),
         # -- can anything be commanded at all? --

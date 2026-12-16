@@ -411,6 +411,7 @@ from .const import (
     PRICE_FLAG_IMPORT_CROSS_CHECK_FAILED,
     PRICE_LEG_ALL_IN_CASH,
     PRICE_SOURCES,
+    PRICE_TOMORROW_NOT_PUBLISHED,
     PRICE_UNAVAILABLE_NOT_CONFIGURED,
     PRICE_UNAVAILABLE_OPTIONS_UNREADABLE,
     PRICE_UNAVAILABLE_SOURCE_UNAVAILABLE,
@@ -443,6 +444,7 @@ from .const import (
     PV_UNAVAILABLE_SERVICE_FAILED,
     PV_UNAVAILABLE_SERVICE_MISSING,
     QUARTER_END_EXPIRED,
+    QUARTER_END_NEVER_OPENED,
     QUARTER_END_SAFETY,
     QUARTER_END_TARGET_REACHED,
     QUARTER_MINUTES,
@@ -545,9 +547,16 @@ from .ems.emergency_reserve.runtime import (
 )
 from .ems.emergency_reserve.types import ReserveDecision
 from .ems.execution.decision import decision_at
-from .ems.execution.export_gate import battery_export_plannable
+from .ems.execution.export_gate import (
+    battery_export_block_reason,
+    option_block_reason,
+)
 from .ems.execution.external_writes import ExternalWriteTracker
-from .ems.execution.lp_floor_hold import decide_lp_floor_hold, floor_hold_needed
+from .ems.execution.lp_floor_hold import (
+    decide_lp_floor_hold,
+    floor_hold_needed,
+    floor_hold_rearm_margin,
+)
 from .ems.execution.pv_curtail import battery_unable_to_take, pv_off_refusal
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.error_trend import ErrorTrend
@@ -2430,6 +2439,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Last result of ``battery_export_plannable``; the planner reads it at
         #: each replan. True (open) until a control context says otherwise.
         self.battery_export_plannable: bool = True
+        #: Why that gate is closed (None while open); reported in diagnostics.
+        self.battery_export_block_reason: str | None = None
         #: Session-scoped comparison of measured state of charge against measured
         #: battery power. Instrumentation: it gates nothing.
         self.soc_coherence = SocCoherenceMonitor()
@@ -4886,6 +4897,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return authorize_export(
             ExportRequest(
                 intent=None if quarter is None else quarter.intent,
+                allow_battery_export=bool(self.config.allow_battery_export),
                 quarter_admitted=quarter is not None,
                 quarter_open=quarter is not None and quarter.open_at(now),
                 dispatch_active=bool(context.dispatch_active),
@@ -7276,6 +7288,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         provenance = self._row_provenance(quarter.quarter_start)
         assert provenance is not None
         planned_battery = quarter.battery_allowance_kwh()
+        refusals = list(provenance["refusals"])
+        # **A planned charge row that never opened still says why.** Zero arms and
+        # zero refusals is silent otherwise, because the notes need an open row.
+        # Guarded on both, so a row that armed or was refused is unchanged.
+        if (
+            provenance["arm_attempts"] == 0
+            and not refusals
+            and quarter.intent == EXECUTION_INTENT_GRID_CHARGE
+            and quarter.intent in self._executable_dispatch_intents()
+        ):
+            refusals.append(
+                getattr(self, "_admission_refusal", None) or QUARTER_END_NEVER_OPENED
+            )
         export = quarter.intent == EXECUTION_INTENT_NET_EXPORT
         planned_grid = (
             quarter.grid_export_target_kwh if export else quarter.grid_authorised_kwh
@@ -7412,7 +7437,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "arm_attempts": provenance["arm_attempts"],
                 "write_count": provenance["write_count"],
                 "hold_writes": provenance["hold_writes"],
-                "refusals": list(provenance["refusals"]),
+                "refusals": refusals,
                 "write_or_refuse_rule": (
                     "an executable row either armed, or refused and said why. a row "
                     "that did neither is a lost quarter, and these fields are what "
@@ -9194,8 +9219,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @callback
     def _floor_hold_needed_now(self, floor: int, holding: bool) -> bool:
         """Return whether a power-0 hold may exist at the current SoC (hysteresis)."""
+        margin = floor_hold_rearm_margin(
+            capacity_kwh=getattr(self.config, "battery_capacity_kwh", None),
+            max_discharge_kw=getattr(self.config, "battery_max_discharge_kw", None),
+            tick_hours=QUARTER_MINUTES / 60.0,
+        )
         return floor_hold_needed(
-            soc_percent=self._read_soc_percent(), floor_percent=floor, holding=holding
+            soc_percent=self._read_soc_percent(),
+            floor_percent=floor,
+            holding=holding,
+            rearm_margin_percent=margin,
         )
 
     async def _async_release_floor_hold(
@@ -11341,6 +11374,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             pv_today=pv_forecasts.get(today),
             pv_tomorrow=pv_forecasts.get(tomorrow),
             absorb_surplus=absorb_surplus,
+            adapted_today_total_kwh=adapted.forecast_total_kwh,
         )
 
         # **Written once per past day, and only here. beta.42.**
@@ -11845,6 +11879,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "mode": CONTROL_MODE_OFF,
             "state": CONTROL_STATE_OFF,
             "extended_dispatch_gate": self._extended_dispatch_gate_report(snapshot),
+            "battery_export_plan_gate": {
+                "plannable": self.battery_export_plannable,
+                "closed_by": self.battery_export_block_reason,
+            },
             "pv_switch_gate": self._pv_switch_gate_report(snapshot),
             "recognition": self._recognition_report(snapshot),
             "execution_available": CONTROL_EXECUTION_AVAILABLE,
@@ -16620,6 +16658,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.price_own_rejected[day] = verdict.reason or "rejected"
             return None
         self.price_own_rejected.pop(day, None)
+        # The forecast carries only the target day; the flag reports whether the
+        # store also holds the next day completely (diagnostic only).
+        next_day = store.get_day(day + timedelta(days=1)) if store else None
+        tomorrow_ready = next_day is not None and next_day.complete
         forecast = build_price_forecast(
             (("today", price_day_to_blocks(stored)),),
             tz_key=str(tz),
@@ -16629,7 +16671,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             adjustment=0.0,
             apply_vat=False,
             today_available=True,
-            tomorrow_available=True,
+            tomorrow_available=tomorrow_ready,
+            tomorrow_reason=None if tomorrow_ready else PRICE_TOMORROW_NOT_PUBLISHED,
             provenance=PriceProvenance(
                 source_updated_at=store.fetched_at(day) if store is not None else None
             ),
@@ -17697,7 +17740,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # selecting Off means. So Off now looks for a dispatch of its own and
             # stops it; after that it is silent, and every later refresh returns
             # from here having written nothing.
-            self.battery_export_plannable = True
+            self.battery_export_block_reason = option_block_reason(
+                self.config.allow_battery_export
+            )
+            self.battery_export_plannable = self.battery_export_block_reason is None
             return self._off_report(now)
 
         capability = discover(self.hass)
@@ -17807,7 +17853,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         # Planner gate: same context fields ``_export_verdict`` feeds
         # ``authorize_export``; only persistent structural refusals close it.
-        self.battery_export_plannable = battery_export_plannable(
+        self.battery_export_block_reason = battery_export_block_reason(
             mode=mode,
             execution_enabled=self.config.control_execution_enabled,
             missing_entities=tuple(context.missing_entities)
@@ -17816,7 +17862,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             conflicting_feature=bool(
                 context.excess_export_active or context.peak_shaving_active
             ),
+            allow_battery_export=self.config.allow_battery_export,
         )
+        self.battery_export_plannable = self.battery_export_block_reason is None
         # **Our own floor hold is ours for the safety gate** (#2113). It carries
         # the marker but no run record, so it is not ``owned`` -- which stays strict for
         # every stop and sustain decision -- but it is a dispatch Alpha EMS wrote
@@ -18686,6 +18734,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "mode": mode,
             "state": state,
             "extended_dispatch_gate": self._extended_dispatch_gate_report(snapshot),
+            "battery_export_plan_gate": {
+                "plannable": self.battery_export_plannable,
+                "closed_by": self.battery_export_block_reason,
+            },
             "pv_switch_gate": self._pv_switch_gate_report(snapshot),
             "recognition": self._recognition_report(snapshot),
             "execution_available": CONTROL_EXECUTION_AVAILABLE,
@@ -18872,6 +18924,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         pv_today: PvForecast | None = None,
         pv_tomorrow: PvForecast | None = None,
         absorb_surplus: bool = False,
+        adapted_today_total_kwh: float | None = None,
     ) -> BatteryPlan | None:
         """Build this refresh's battery plan, or ``None`` if it could not be.
 
@@ -18913,6 +18966,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 today_pv=() if pv_today is None else pv_today.intervals,
                 tomorrow_pv=() if pv_tomorrow is None else pv_tomorrow.intervals,
                 absorb_surplus=absorb_surplus,
+                adapted_today_total_kwh=adapted_today_total_kwh,
                 discharge_floor_percent=effective_discharge_floor_percent(
                     physical_floor_percent(
                         self.config.battery_min_soc_percent,

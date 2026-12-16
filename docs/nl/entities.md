@@ -142,6 +142,11 @@ batterij in.**
 ⚠️ Dit is de eigen conventie van het plan en staat los van je ingestelde
 *battery power sign convention*. Het is bovendien een *gemiddelde*, geen setpoint.
 
+In een `self_consume`-kwartier (de eigen ontlading van de omvormer voor het huisverbruik,
+zonder commando) toont de waarde de verwachte ontlading van het plan als negatief getal
+in plaats van 0,0; `basis` noemt het verwachte omvormer-eigen ontlading, geen commando.
+Dit is alleen weergave; er wordt niets door uitgevoerd.
+
 **Attributen:** `requested_mode`, `requested_power_kw`, `allowed_energy_kwh`,
 `limiting_constraints`, `policy`, `policy_version`, `sign_convention`, `basis`.
 
@@ -242,6 +247,12 @@ betekent "er kon niets worden uitgerekend".
 
 Wat er hierna gepland staat, mét volledige tijdstippen. Deze sensor bestaat juist omdat
 *Economic Action* alleen over het heden gaat.
+
+Heeft het plan geen eerdere commando-campagne, dan toont de sensor de eerstvolgende
+`self_consume`-reeks (de batterij ontlaadt voor eigen verbruik, geen commando) als
+`discharge` met `starts_at`, `ends_at` en `planned_kwh`; opeenvolgende kwartieren worden
+samengevoegd. Er wordt geen commando of uitvoerdoel voor aangemaakt. *Economic Action*
+blijft `idle` tonen voor zo'n kwartier.
 
 **Over de eerstvolgende campagne:** `starts_at`, `ends_at`, `planned_kwh`, `power_kw`,
 `purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur`, `reason`.
@@ -405,7 +416,11 @@ prijs). Onbekend zonder prijzen.
 `sensor.alpha_ems_forecast_reliability` — %
 
 100 min de absolute 7-daagse afwijking (bias, %) van de actieve verbruiksverwachting, uit
-`forecast_error_trend_load`. Onbekend bij te weinig data.
+`forecast_error_trend_load`. Onbekend bij te weinig data (minder dan 96 metingen in het 7d-
+en 30d-venster). **Attributen:** `samples`, `window` (zolang bekend), `samples_7d`,
+`samples_30d` en `reason` (`too_few_samples`, `trend_bias_missing` of
+`active_predictor_missing` zolang onbekend). Dit is niet de op WAPE gebaseerde
+nauwkeurigheid in het kwaliteitsrapport van de diagnostiek, dus de twee cijfers verschillen.
 
 ### Plansensoren en plan_source
 
@@ -571,7 +586,8 @@ voordeel. Alleen gemeten geld; geen voorspelling.
 `trailing_30d_eur`, `trailing_90d_eur`.
 
 **Terugverdientijd:** `estimated_payback_date`, `estimated_payback_years`,
-`payback_unavailable_reason`.
+`payback_unavailable_reason`. Zolang een terugverdientijd-sensor per apparaat `unknown` is
+wegens `insufficient_history`, heeft die ook `sample_days` en `needed_days`.
 
 **Herkomst:** `investment_date`, `accounting_start_date`, `sealed_through`,
 `unsealed_past_days`, `unsealed_by_reason`, `lifetime_history_complete` en meer — die
@@ -606,6 +622,12 @@ dagelijkse nettorendement over de laatste 90 volledige afgesloten dagen, opgetel
 apparaten. Er zijn minstens 30 van zulke dagen nodig, anders `unknown` met
 `insufficient_history`. Ook `unknown` met een reden als een apparaat geen bekende
 investering heeft.
+
+De terugverdientijd-sensoren per apparaat (bijvoorbeeld `payback_battery`) blijven
+`unknown` met `insufficient_history` onder 30 volledige dagen en tonen dan `sample_days`
+(de volledige dagen in het meelopende venster, de teller die met het minimum wordt
+vergeleken) en `needed_days` (30) in hun attributen, zodat je de voortgang ziet. Er wordt
+geen vroege schatting getoond.
 
 Deze sensor wordt alleen aangemaakt als minstens twee apparaten een investeringsbedrag
 hebben; anders wordt hij niet aangemaakt en een bestaande entiteit stil verwijderd.

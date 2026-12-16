@@ -474,6 +474,34 @@ def test_reliability_boundary_on_the_7d_window() -> None:
     assert _total(below, "forecast_reliability") is None
     assert _attrs(below)["unavailable_reason"] == "too_few_samples"
     assert "samples" not in _attrs(below)
+    assert _attrs(at)["reason"] is None
+    assert _attrs(below)["reason"] == "too_few_samples"
+    assert _attrs(below)["samples_7d"] == MIN_N - 1
+    assert _attrs(below)["samples_30d"] == 0
+
+
+def test_reliability_reason_for_a_missing_bias() -> None:
+    coordinator = _with_pv(_coordinator(None), trend=_trend(None, n=MIN_N))
+    assert _total(coordinator, "forecast_reliability") is None
+    attrs = _attrs(coordinator)
+    assert attrs["reason"] == "trend_bias_missing"
+    assert attrs["samples_7d"] == MIN_N
+
+
+def test_reliability_reason_for_a_missing_active_predictor() -> None:
+    trend = _Trend(
+        {
+            "active": {},
+            "quantities": {
+                "load": {"a": {"7d": _win(1.0, MIN_N)}, "b": {"7d": _win(1.0, MIN_N)}}
+            },
+        }
+    )
+    coordinator = _with_pv(_coordinator(None), trend=trend)
+    assert _total(coordinator, "forecast_reliability") is None
+    attrs = _attrs(coordinator)
+    assert attrs["reason"] == "active_predictor_missing"
+    assert attrs["samples_7d"] == 0
 
 
 def test_reliability_falls_back_to_the_30d_window() -> None:

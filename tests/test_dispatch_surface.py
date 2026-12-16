@@ -800,6 +800,30 @@ def test_gate_default_shadow_evidence_is_closed():
     assert (result.open, result.reason) == (False, "shadow_evidence_missing")
 
 
+def test_recognised_install_without_shadow_evidence_keeps_the_gate_closed():
+    from custom_components.alpha_ems_manager.alphaess_adapter import mode1_gate
+    from custom_components.alpha_ems_manager.alphaess_device import DISPATCH_ENTITIES
+    from custom_components.alpha_ems_manager.alphaess_recognition import (
+        RecognitionInputs,
+        recognise,
+    )
+
+    inputs = RecognitionInputs(
+        None,
+        None,
+        {},
+        tuple(f"Mode ({n})" for n in (1, 2, 3, 4, 5, 6, 7, 19)),
+        dict.fromkeys(DISPATCH_ENTITIES, True),
+    )
+    report = recognise(inputs)
+    assert report.recognised is True
+    for result in (
+        mode1_gate(report, _gate_snapshot()),
+        mode1_gate(report, _gate_snapshot(), False),
+    ):
+        assert (result.open, result.reason) == (False, "shadow_evidence_missing")
+
+
 def test_gate_does_not_read_the_allowlist_or_last_pv_command():
     import inspect as _inspect
 

@@ -235,7 +235,18 @@ def test_finance_summary_quarter_prices_equal_the_service(monkeypatch):
     runner.net_return = ems_runner.NetReturnAccumulator()
     seen: dict = {}
 
-    def spy(now, flows, soc, price, tz, wear, quarter_prices=None, baseline=None):
+    def spy(
+        now,
+        flows,
+        soc,
+        price,
+        tz,
+        wear,
+        quarter_prices=None,
+        baseline=None,
+        round_trip_efficiency_percent=None,
+        terminal_slope_eur_kwh=None,
+    ):
         seen["quarter_prices"] = quarter_prices
         seen["price"] = price
         return None, None

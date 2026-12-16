@@ -845,6 +845,8 @@
         "no_pv_forecast_issued": "No PV forecast has been issued yet, so no day can be scored.",
         "no_day_scored_yet": "Forecasts are being issued, but no closed day has been scored yet.",
         "too_few_samples": "Fewer than 96 scored quarter-hours are available, which is too few to call a reliability.",
+        "trend_bias_missing": "The load forecast error trend has enough samples but no bias value, so no reliability can be derived.",
+        "active_predictor_missing": "The load forecast error trend names no active predictor, so no reliability can be derived.",
         "no_investment_configured": "No investment amount is configured, so there is no return to show.",
         "no_realised_benefit": "No benefit has been realised yet, so there is no payback to show.",
         "insufficient_history": "Fewer than 30 complete days of measured return are available, so there is no payback to show yet."

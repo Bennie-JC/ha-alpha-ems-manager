@@ -198,6 +198,41 @@ def _keep_previous_standby(
     return dataclasses.replace(result, standby_w=prev_w, confidence=conf)
 
 
+#: Confidence keys that belong to the learned round trip.
+_ROUND_TRIP_CONFIDENCE_KEYS = ("round_trip", "charge_eff", "discharge_eff")
+
+
+def _keep_previous_round_trip(
+    result: BatteryEstimate, previous: BatteryEstimate | None
+) -> BatteryEstimate:
+    """Carry the stored round trip (and related fields) over an empty result.
+
+    A learning round without valid windows gives ``round_trip=None``; the
+    previously learned value, its efficiencies, rejection reason and confidence
+    then survive. A new round trip always wins.
+    """
+    prev_rt = getattr(previous, "round_trip", None)
+    if result.round_trip is not None or prev_rt is None:
+        return result
+    conf = dict(result.confidence)
+    prev_conf = getattr(previous, "confidence", None)
+    if isinstance(prev_conf, Mapping):
+        for key in _ROUND_TRIP_CONFIDENCE_KEYS:
+            if key in prev_conf:
+                conf[key] = prev_conf[key]
+    return dataclasses.replace(
+        result,
+        round_trip=prev_rt,
+        round_trip_raw=previous.round_trip_raw,
+        round_trip_visible=previous.round_trip_visible,
+        inverter_efficiency=previous.inverter_efficiency,
+        charge_eff=previous.charge_eff,
+        discharge_eff=previous.discharge_eff,
+        rejected_reason=previous.rejected_reason,
+        confidence=conf,
+    )
+
+
 def _keep_capacity(
     result: BatteryEstimate, previous: BatteryEstimate | None
 ) -> BatteryEstimate:
@@ -348,6 +383,11 @@ async def learn_battery(coord: Any) -> None:
                 getattr(getattr(coord, "learned_battery", None), "last_trusted", None),
                 dt_util.now().date(),
             ),
+        )
+        # After ``last_trusted``: a kept round trip must not refresh the
+        # freshness of the trusted value.
+        result = _keep_previous_round_trip(
+            result, getattr(coord, "learned_battery", None)
         )
         # ``ems_learned`` is the single in-memory state shared with the
         # per-quarter save, so neither path can overwrite the other.

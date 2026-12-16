@@ -770,6 +770,10 @@ async def test_runtime_store_block_has_nested_evidence_counts_only(
         "findings_day",
         "quarters_recorded",
     }
+    block = report["ems_runtime_store"]
+    assert block["load_scored_quarters_today"] >= 0
+    assert "load_scored_day" in block
+    assert block["load_min_scored_quarters"] == 20
     assert evidence["sections"] == 1 and evidence["refused"] == 0
     assert evidence["evaluation_days"] == 0
     assert evidence["findings_quarter"] == 0 and evidence["findings_day"] == 0

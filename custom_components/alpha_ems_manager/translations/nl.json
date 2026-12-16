@@ -845,6 +845,8 @@
         "no_pv_forecast_issued": "Er is nog geen PV-voorspelling uitgebracht, dus er kan geen dag worden beoordeeld.",
         "no_day_scored_yet": "Er worden voorspellingen uitgebracht, maar er is nog geen afgesloten dag beoordeeld.",
         "too_few_samples": "Er zijn minder dan 96 beoordeelde kwartieren beschikbaar, te weinig voor een betrouwbaarheid.",
+        "trend_bias_missing": "De foutentrend van de verbruiksverwachting heeft genoeg metingen maar geen bias, dus er is geen betrouwbaarheid af te leiden.",
+        "active_predictor_missing": "De foutentrend van de verbruiksverwachting noemt geen actieve voorspeller, dus er is geen betrouwbaarheid af te leiden.",
         "no_investment_configured": "Er is geen investeringsbedrag ingesteld, dus er is geen rendement om te tonen.",
         "no_realised_benefit": "Er is nog geen voordeel gerealiseerd, dus er is geen terugverdientijd om te tonen.",
         "insufficient_history": "Er zijn minder dan 30 volledige dagen gemeten rendement, dus er is nog geen terugverdientijd om te tonen."

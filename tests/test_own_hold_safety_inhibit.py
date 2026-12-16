@@ -9,6 +9,7 @@ refresh. A dispatch with no own record must still inhibit.
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -127,6 +128,11 @@ def _export_quarter(run_id: str = "run-export"):
 def _export_verdict_over(coordinator, context, moment):
     from types import SimpleNamespace
 
+    # Selling must be on, or the verdict stops at the option check (#2477)
+    # before the own-hold / foreign-dispatch checks these tests are about.
+    coordinator.config = dataclasses.replace(
+        coordinator.config, allow_battery_export=True
+    )
     coordinator._quarter = _export_quarter()
     coordinator._quarter_progress = lambda now: None
     intent = SimpleNamespace(average_power_kw=2.0)

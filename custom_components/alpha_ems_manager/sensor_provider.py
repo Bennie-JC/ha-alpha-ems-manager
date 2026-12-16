@@ -20,10 +20,12 @@ from homeassistant.util import dt as dt_util
 
 from . import storage_reader as _storage_reader
 from .const import (
+    ROI_MIN_SAMPLE_DAYS,
     ROI_TRAILING_LONG_DAYS,
     ROI_UNAVAILABLE_NO_HISTORY,
 )
 from .data_provider.reasons import (
+    REASON_ACTIVE_PREDICTOR_MISSING,
     REASON_BOILER_INVALID_OPTIONS,
     REASON_BOILER_LEGIONELLA_UNREACHABLE,
     REASON_BOILER_NO_TEMPERATURE_SIGNAL,
@@ -65,6 +67,7 @@ from .data_provider.reasons import (
     REASON_SUPPLIER_UNRESOLVED,
     REASON_TARIFFS_UNCONFIRMED,
     REASON_TOO_FEW_SAMPLES,
+    REASON_TREND_BIAS_MISSING,
 )
 from .data_provider.types import Kind, Reading, reading
 from .ems.energy.load_flow import DEFAULT_TOLERANCE_KWH, assert_sums, separate
@@ -281,6 +284,14 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     REASON_TOO_FEW_SAMPLES: (
         "Fewer than 96 scored quarter-hours are available, which is too few "
         "to call a reliability."
+    ),
+    REASON_TREND_BIAS_MISSING: (
+        "The load forecast error trend has enough samples but no bias value, "
+        "so no reliability can be derived."
+    ),
+    REASON_ACTIVE_PREDICTOR_MISSING: (
+        "The load forecast error trend names no active predictor, so no "
+        "reliability can be derived."
     ),
     REASON_PLAN_NOT_AVAILABLE: "There is no current plan to take this value from.",
     REASON_NOT_PLANNED: "Nothing is planned for this period.",
@@ -575,9 +586,37 @@ def _trend_samples(coordinator: Any, quantity: str) -> int:
         return 0
 
 
+def _reliability_trend_reason(coordinator: Any) -> str | None:
+    """The reliability-only reason: no active predictor, or enough samples, no bias."""
+    try:
+        summary = coordinator.forecast_error_trend.summary(dt_util.now())
+        per = summary.get("quantities", {}).get("load") or {}
+        active = (summary.get("active") or {}).get("load")
+        if active not in per and len(per) == 1:
+            active = next(iter(per))
+        if not per:
+            return None
+        if active not in per:
+            return REASON_ACTIVE_PREDICTOR_MISSING
+        for name in ("7d", "30d"):
+            window = per[active].get(name) or {}
+            if (
+                window.get("bias_pct") is None
+                and (window.get("n") or 0) >= _RELIABILITY_MIN_SAMPLES
+            ):
+                return REASON_TREND_BIAS_MISSING
+    except Exception:
+        return None
+    return None
+
+
 def _trend_reason(coordinator: Any, key: str) -> str:
     """Why a trend or reliability sensor has no value, from the stored state."""
     quantity = TREND_KEYS[key]
+    if key == "forecast_reliability":
+        specific = _reliability_trend_reason(coordinator)
+        if specific is not None:
+            return specific
     samples = _trend_samples(coordinator, quantity)
     if samples > 0:
         if key == "forecast_reliability" and samples < _RELIABILITY_MIN_SAMPLES:
@@ -959,13 +998,19 @@ def payback_attributes(
     one = returns.get(device)
     residual = one.residual_value if one is not None else None
     payback = one.payback_days if one is not None else None
-    return {
+    attributes: dict[str, Any] = {
         "investment_eur": investments.get(device),
         "residual_value_eur": None if residual is None else residual.value,
         **_provenance([one] if one is not None else []),
         "recovered": _recovered(payback),
         "sealed_days": sealed,
     }
+    if payback is not None and payback.reason == REASON_INSUFFICIENT_HISTORY:
+        # The count the threshold compares (complete days in the trailing
+        # window), not ``sealed_days``; progress towards the minimum.
+        attributes["sample_days"] = one.sample_days
+        attributes["needed_days"] = ROI_MIN_SAMPLE_DAYS
+    return attributes
 
 
 def _recovered(payback: Reading | None) -> bool | None:

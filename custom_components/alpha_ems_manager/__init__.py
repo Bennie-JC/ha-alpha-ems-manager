@@ -85,6 +85,8 @@ from .ems_store import (
 )
 from .entity_cleanup import remove_sensor_registry_entries
 from .history_store import ForecastHistoryStore
+from .log_capture import attach_handler as attach_log_handler
+from .log_capture import detach_handler as detach_log_handler
 from .migration import (
     MIGRATION_BACKUP_KEY,
     apply_mapping,
@@ -245,8 +247,13 @@ def _migrate_2_3_to_2_4(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
 
 
 def _clear_fqp_notice(hass: HomeAssistant) -> None:
-    """Drop the FQP notice once no FQP config entry remains (the user removed it)."""
-    if not hass.config_entries.async_entries(DOMAIN_FRANK):
+    """Drop the FQP notice once the user removed FQP or dismissed the notice."""
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_FQP_NO_LONGER_NEEDED)
+    if issue is None:
+        return
+    if issue.dismissed_version is not None or not hass.config_entries.async_entries(
+        DOMAIN_FRANK
+    ):
         ir.async_delete_issue(hass, DOMAIN, ISSUE_FQP_NO_LONGER_NEEDED)
 
 
@@ -460,6 +467,7 @@ _MINOR_STEPS = {
 async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> bool:
     """Set up one Alpha EMS Manager instance."""
     _clear_fqp_notice(hass)
+    attach_log_handler()
     config = SourceConfig.from_entry(entry)
 
     # Nothing downstream can learn without this, and an integration that loads
@@ -657,6 +665,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         ]
         if not others:
             async_unregister_services(hass)
+            detach_log_handler()
     return unloaded
 
 

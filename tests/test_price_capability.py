@@ -424,6 +424,11 @@ async def test_the_publication_transition_needs_no_restart(
     and the next refresh reads what is there.
     """
     coordinator = setup_integration.runtime_data
+    # This pins the Frank path. Since #2437 the own-led forecast reports tomorrow
+    # from the price store, which Frank's publication does not fill, so the own
+    # source is switched off to let the Frank forecast answer.
+    coordinator.price_service = None
+    assert not coordinator._own_prices_active()
     frank.publish(today=synthetic_day(NORMAL), tomorrow=None)
     await drive(coordinator, hour=12)
 

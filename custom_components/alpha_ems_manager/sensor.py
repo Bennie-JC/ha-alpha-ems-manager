@@ -124,6 +124,7 @@ from .const import (
     EXECUTION_STATE_PREPARED,
     EXECUTION_STATE_RUNNING,
     EXPORT_BASIS_MARGINAL_NETTING_BLEND,
+    EXPORT_BASIS_NETTING_IMPORT_PRICE,
     EXPORT_BASIS_SUPPLIER_FEED_IN,
     FLOOR_HOLD_RENEW_MINUTES,
     LEDGER_BASIS_UNCLASSIFIED,
@@ -244,6 +245,7 @@ from .ems.outage.const import (
 )
 from .ems.outage.publisher import outage_detection_configured
 from .ems.outage.report import build_report, build_status
+from .ems.tariffs.rules import netting_active_at
 from .ems_bridge import MAX_STEPS, MAX_STEPS_EXTENDED, STEP_H, entry_options
 from .ems_history import FLEX_ROLES
 from .ems_plan_view import (
@@ -1165,6 +1167,9 @@ def _planned_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
     decision = _quarter_decision(coordinator)
     if decision is None:
         return None
+    expected = _self_consume_power_kw(coordinator)
+    if expected is not None:
+        return expected
     return _round(signed_power_kw(decision), BATTERY_KW_PRECISION)
 
 
@@ -1177,11 +1182,19 @@ def _planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
             "sign_convention": _SIGN_CONVENTION,
             "plan_source": PLAN_SOURCE_LP,
         }
+    expected = _self_consume_power_kw(coordinator)
+    power = (
+        expected
+        if expected is not None
+        else _round(signed_power_kw(decision), BATTERY_KW_PRECISION)
+    )
     return {
-        "planned_power_kw": _round(signed_power_kw(decision), BATTERY_KW_PRECISION),
+        "planned_power_kw": power,
         "step_start": decision.start.isoformat(),
         "sign_convention": _SIGN_CONVENTION,
         **_plan_meta(coordinator),
+        # Last: names the value as the plan's expectation, not a command.
+        **({} if expected is None else {"basis": _SELF_CONSUME_POWER_BASIS}),
         "decision": decision_view(decision),
         **_display_only_meta(coordinator),
     }
@@ -1337,17 +1350,43 @@ _LP_ROW_ACTION_TO_ECONOMIC = {
 }
 
 
+def _lp_current_index(view: Any) -> int | None:
+    """Index of the LP step that contains now (clamped to the horizon), or None."""
+    steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
+    if view is None or not steps or view.step_h <= 0:
+        return None
+    elapsed_h = (dt_util.utcnow() - view.anchor).total_seconds() / 3600.0
+    return min(max(math.floor(elapsed_h / view.step_h), 0), len(steps) - 1)
+
+
+def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Planned (negative) discharge kW of a self_consume current quarter, else None.
+
+    Display only. ``signed_power_kw`` stays 0 for self_consume because that value
+    feeds execution; the LP series row keeps the real discharge power.
+    """
+    view = coordinator.display_plan_view()
+    k = _lp_current_index(view)
+    if k is None:
+        return None
+    config = getattr(coordinator, "config", None)
+    rows = lp_series_rows(
+        view, None, bool(getattr(config, "allow_grid_charging", True))
+    )
+    if k >= len(rows) or rows[k]["action"] != ACTION_SELF_CONSUME:
+        return None
+    return _round(rows[k]["battery_kw"], BATTERY_KW_PRECISION)
+
+
 def _lp_current_row(coordinator: AlphaEmsCoordinator, view: Any) -> Any:
     """The translated, smoothed row of ``view`` for the quarter that contains now.
 
     ``None`` without a view, steps or a positive step length. Before the anchor
     the first row, past the horizon the last one.
     """
-    steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
-    if view is None or not steps or view.step_h <= 0:
+    k = _lp_current_index(view)
+    if k is None:
         return None
-    elapsed_h = (dt_util.utcnow() - view.anchor).total_seconds() / 3600.0
-    k = min(max(math.floor(elapsed_h / view.step_h), 0), len(steps) - 1)
     config = getattr(coordinator, "config", None)
     rows = plan_to_quarter_rows(
         view.plan, view.anchor, bool(getattr(config, "allow_grid_charging", True))
@@ -1510,11 +1549,60 @@ def _lp_next_target(
     return None if best is None else best[1]
 
 
+def _lp_next_self_consume(
+    coordinator: AlphaEmsCoordinator, view: LpPlanView
+) -> tuple[datetime, dict[str, Any]] | None:
+    """Return the earliest self_consume stretch at or after the current quarter.
+
+    Consecutive self_consume quarters merge into one start/end. Display only: it
+    never creates or changes an execution target (self_consume has no command).
+    """
+    k = _lp_current_index(view)
+    if k is None:
+        return None
+    config = getattr(coordinator, "config", None)
+    rows = plan_to_quarter_rows(
+        view.plan, view.anchor, bool(getattr(config, "allow_grid_charging", True))
+    )
+    first = next(
+        (i for i in range(k, len(rows)) if rows[i].action == ACTION_SELF_CONSUME),
+        None,
+    )
+    if first is None:
+        return None
+    last = first
+    while last + 1 < len(rows) and rows[last + 1].action == ACTION_SELF_CONSUME:
+        last += 1
+    step = timedelta(hours=view.step_h)
+    start = view.anchor + step * first
+    kwh = sum(
+        float(view.plan.steps[i].discharge_ac_kwh) for i in range(first, last + 1)
+    )
+    return start, {
+        "starts_at": iso_utc(start),
+        "ends_at": iso_utc(view.anchor + step * (last + 1)),
+        "planned_kwh": _round(kwh, BATTERY_KWH_PRECISION),
+        "price_eur_kwh": None,
+        "expected_value_eur": None,
+        "reason": coordinator.ems_live.reason,
+    }
+
+
 def _lp_next_action(
     coordinator: AlphaEmsCoordinator, view: LpPlanView
 ) -> tuple[str, dict[str, Any]]:
-    """Return ``(state, attributes)`` of the next planned action from the LP."""
+    """Return ``(state, attributes)`` of the next planned action from the LP.
+
+    A command target wins; a self_consume stretch (discharge for own use) is
+    reported when there is no target or when it starts earlier.
+    """
     target = _lp_next_target(coordinator, view)
+    stretch = _lp_next_self_consume(coordinator, view)
+    if stretch is not None and (
+        target is None
+        or stretch[0] < datetime.fromisoformat(str(target["window_start"]))
+    ):
+        return ECONOMIC_ACTION_DISCHARGE, stretch[1]
     if target is None:
         return ECONOMIC_ACTION_IDLE, {
             "starts_at": None,
@@ -1865,11 +1953,41 @@ def _import_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]
     return _with_reason(coordinator, SENSOR_IMPORT_PRICE, attrs, _IMPORT_COL)
 
 
+def _shown_quarter_start(coordinator: AlphaEmsCoordinator) -> datetime:
+    """Start of the quarter the price sensors show (the current one)."""
+    rows = _price_rows(coordinator)
+    if rows:
+        return rows[0][0]
+    now = dt_util.utcnow().astimezone(UTC)
+    return now - (now - _EPOCH) % _PRICE_STEP
+
+
+def _supplier_feed_in_price(
+    coordinator: AlphaEmsCoordinator, quarter: datetime
+) -> float | None:
+    """Return the supplier's return price of ``quarter``; ``None`` if unknown."""
+    try:
+        value = coordinator.current_prices(quarter)[1]
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return _round_price(float(value))
+
+
 def _export_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     attrs = _price_attributes(coordinator, _EXPORT_COL)
-    # Name both export valuations: the sensor shows the supplier feed-in price,
-    # the planner uses the marginal netting blend when year totals are known.
-    attrs["export_basis"] = EXPORT_BASIS_SUPPLIER_FEED_IN
+    # Name both export valuations. Under netting the state is the import price,
+    # so the basis says so and the supplier return price is shown beside it. The
+    # planner uses the marginal netting blend when year totals are known.
+    quarter = _shown_quarter_start(coordinator)
+    local_date = quarter.astimezone(dt_util.get_default_time_zone()).date()
+    attrs["export_basis"] = (
+        EXPORT_BASIS_NETTING_IMPORT_PRICE
+        if netting_active_at(local_date)
+        else EXPORT_BASIS_SUPPLIER_FEED_IN
+    )
+    attrs["supplier_feed_in_eur_kwh"] = _supplier_feed_in_price(coordinator, quarter)
     attrs["plan_export_basis"] = EXPORT_BASIS_MARGINAL_NETTING_BLEND
     return _with_reason(coordinator, SENSOR_EXPORT_PRICE, attrs, _EXPORT_COL)
 
@@ -2340,6 +2458,11 @@ _PLANNED_POWER_BASIS: str = (
     "interval-average AC power over the quarter-hour, after every hardware "
     "limit; not an instantaneous inverter setpoint. Advisory only: nothing "
     "executes it"
+)
+
+_SELF_CONSUME_POWER_BASIS: str = (
+    "expected inverter-native discharge of a self_consume quarter, from the LP "
+    "plan; not a command. Display only: nothing executes it"
 )
 
 _USABLE_ENERGY_BASIS: str = (
@@ -3675,9 +3798,15 @@ def _forecast_reliability_attributes(
     if found is not None:
         attrs["samples"] = found[1]["n"]
         attrs["window"] = found[0]
-    return _with_value_reason(
+    active, per = _trend_quantity(coordinator, "load")
+    windows = per.get(active) or {}
+    for name in ("7d", "30d"):
+        attrs[f"samples_{name}"] = (windows.get(name) or {}).get("n") or 0
+    _with_value_reason(
         coordinator, SENSOR_FORECAST_RELIABILITY, attrs, _forecast_reliability
     )
+    attrs["reason"] = attrs["unavailable_reason"]
+    return attrs
 
 
 def _energy_cost_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:

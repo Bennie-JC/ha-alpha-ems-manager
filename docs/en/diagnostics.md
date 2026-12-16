@@ -169,7 +169,7 @@ one.
 
 ## Does the installation look like the standard AlphaESS setup?
 
-`control.recognition` is a read-only report: `recognised` plus a list of named checks (dispatch helpers present, dispatch-mode select offers exactly the eight numbered modes, version sensors readable and in the expected format, registry identity as information only). It writes nothing and changes no gate; an unreadable input is a failed check.
+`control.recognition` is a read-only report: `recognised` plus a list of named checks (dispatch helpers present, dispatch-mode select offers only numbered modes from the documented set (1-7 and 19, 8 tolerated) and includes the modes the EMS uses (1, 2, 6, 7); version sensors and registry identity are shown as information only and never fail recognition). It writes nothing and changes no gate; an unreadable input is a failed check.
 
 ## Is the energy balance healthy?
 
@@ -325,6 +325,18 @@ the battery did and can differ from it. `executed_decision_key` (`quarter_decisi
 the diagnostics key that holds the real decision of the current quarter. The `reserve_pct`
 attribute of the LP plan series sensor shows the floor the plan and the writer use
 (`write_floor_percent`), not the policy target.
+
+`battery_plan.forecast.today` carries three different "today" house-load totals, each
+under its own name, so they cannot be mistaken for tomorrow's or for each other:
+
+| Key | Definition |
+|---|---|
+| `baseline_total_kwh` (same value as `total_kwh`; `total_source: baseline_forecast`) | The unadapted full-day baseline the plan is built on. |
+| `adapted_total_kwh` | The baseline adjusted by what was measured so far (the legacy forecast, `forecast.today_total_kwh`). |
+| `sensor.alpha_ems_expected_house_load_today` | Measured so far plus the plan remainder (see the entity docs); not part of this block. |
+
+`day` is the date of the forecast the block describes. These keys are reporting only:
+the plan's inputs and decisions do not change.
 
 ## Which learners are in use? (`learning.learners` block)
 
