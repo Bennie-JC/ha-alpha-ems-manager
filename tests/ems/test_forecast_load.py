@@ -94,6 +94,30 @@ def test_ratio_clamped(actual: float, expected: float) -> None:
     assert s.p50[0] == pytest.approx(0.5 * expected)
 
 
+def test_single_outlier_ratio_is_clamped_before_the_ema() -> None:
+    f = BiasCorrectedLoadForecaster(FlatBase(0.5), min_samples=1)
+    f.record(MONDAY, 0.5 * 20, 0.5)  # ratio 20 -> counts as 4.0
+    assert f._ratio[0] == pytest.approx(0.9 * 1.0 + 0.1 * 4.0)  # not clamped to 2.0
+    assert f._recent[-1] == (0, 4.0)
+    f2 = BiasCorrectedLoadForecaster(FlatBase(0.5), min_samples=1)
+    f2.record(MONDAY, 0.0, 0.5)  # ratio 0 -> counts as 0.25
+    assert f2._ratio[0] == pytest.approx(0.9 + 0.1 * 0.25)
+
+
+def test_ordinary_ratios_are_unchanged_by_the_outlier_clamp() -> None:
+    f = BiasCorrectedLoadForecaster(FlatBase(0.5), min_samples=1)
+    f.record(MONDAY, 0.5 * 1.5, 0.5)
+    assert f._ratio[0] == pytest.approx(0.9 + 0.1 * 1.5)
+    assert f._recent[-1] == (0, 1.5)
+
+
+def test_drift_reset_still_fires_on_sustained_extreme_step() -> None:
+    f = BiasCorrectedLoadForecaster(FlatBase())
+    _feed(f, 14, 20.0)  # sustained, far beyond the outlier clamp
+    assert f._resets >= 1
+    assert f._ratio[0] == pytest.approx(2.0)
+
+
 def test_small_forecasts_are_ignored() -> None:
     f = BiasCorrectedLoadForecaster(FlatBase(), min_samples=1)
     f.record(MONDAY, 1.0, 0.04)
