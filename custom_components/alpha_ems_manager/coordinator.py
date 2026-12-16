@@ -55,6 +55,7 @@ from .alphaess_adapter import (
     extended_dispatch_gate,
     parse_extended_allowlist,
     read_discharge_cutoff_percent,
+    read_dispatch_mode_labels,
     read_snapshot,
 )
 from .alphaess_device import (
@@ -87,6 +88,7 @@ from .alphaess_device import (
     plan_dispatch_stop,
     plan_marker_claim,
     plan_release_marker,
+    planning_mode_labels,
 )
 from .alphaess_recognition import read_recognition_inputs, recognise
 from .api import load_forecast_from
@@ -141,6 +143,8 @@ from .const import (
     CONF_ALPHAESS_EXTENDED_ALLOWLIST,
     CONF_AUTO_DASHBOARD,
     CONF_BATTERY_CAPACITY_KWH,
+    CONF_BATTERY_CHARGE_ENERGY_ENTITY,
+    CONF_BATTERY_DISCHARGE_ENERGY_ENTITY,
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
@@ -536,6 +540,7 @@ from .ems.forecast.load import (
 from .ems.forecast.load_components import ComponentBias
 from .ems.forecast.price_plausibility import price_plausibility
 from .ems.forecast.state import LearnedState
+from .ems.insight.counter_side import CounterWindow
 from .ems.insight.snapshot import build_snapshot
 from .ems.optimizer.params import (
     PARAM_GRID_CHARGE_MARGIN,
@@ -1073,6 +1078,8 @@ class SourceConfig:
     #: Optional cumulative export counter, read only by the beta.48 audit.
     grid_export_energy_entity: str | None
     grid_import_energy_entity: str | None
+    battery_charge_energy_entity: str | None
+    battery_discharge_energy_entity: str | None
     grid_power_sign: str
     frank_entry_id: str | None
     use_pv_forecast: bool
@@ -1241,6 +1248,8 @@ class SourceConfig:
             grid_power_entity=value(CONF_GRID_POWER_ENTITY),
             grid_export_energy_entity=value(CONF_GRID_EXPORT_ENERGY_ENTITY),
             grid_import_energy_entity=value(CONF_GRID_IMPORT_ENERGY_ENTITY),
+            battery_charge_energy_entity=value(CONF_BATTERY_CHARGE_ENERGY_ENTITY),
+            battery_discharge_energy_entity=value(CONF_BATTERY_DISCHARGE_ENERGY_ENTITY),
             grid_power_sign=value(CONF_GRID_POWER_SIGN, DEFAULT_GRID_POWER_SIGN),
             frank_entry_id=value(CONF_FRANK_ENTRY_ID),
             use_pv_forecast=bool(value(CONF_USE_PV_FORECAST, False)),
@@ -2071,6 +2080,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     #: The discovery installation profile, set once by ``async_setup_entry``.
     #: Diagnostics export a redacted view; nothing computes it here.
     installation_profile: InstallationProfile | None = None
+    #: Whether tariff auto-confirm can ever apply a period (``None``: unknown).
+    tariff_auto_confirm_possible: bool | None = None
 
     #: Display function per statistic id (memory only), read through
     #: ``device_function_results``.
@@ -2524,6 +2535,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._quarter_import_counter_from: float | None = None
         self._quarter_import_counter_to: float | None = None
         self._quarter_import_counter_at_cursor: float | None = None
+        self.battery_counter_window = CounterWindow()
         #: Finished meter reconciliations, bounded. Diagnostics only. beta.48.
         self._meter_audits: deque[dict[str, Any]] = deque(
             maxlen=MAX_METER_AUDITS_REPORTED
@@ -3452,6 +3464,54 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None
         return normalize_energy_kwh(
             state.state, state.attributes.get("unit_of_measurement")
+        )
+
+    def _read_energy_counter_kwh(self, entity_id: str | None) -> float | None:
+        """Read a cumulative energy counter in kWh; ``None`` is never a zero."""
+        if not entity_id:
+            return None
+        state = self.hass.states.get(entity_id)
+        if state is None:
+            return None
+        return normalize_energy_kwh(
+            state.state, state.attributes.get("unit_of_measurement")
+        )
+
+    def read_battery_charge_counter_kwh(self) -> float | None:
+        """Cumulative battery charge counter in kWh, or ``None`` (read-only)."""
+        return self._read_energy_counter_kwh(self.config.battery_charge_energy_entity)
+
+    def read_battery_discharge_counter_kwh(self) -> float | None:
+        """Cumulative battery discharge counter in kWh, or ``None`` (read-only)."""
+        return self._read_energy_counter_kwh(
+            self.config.battery_discharge_energy_entity
+        )
+
+    @callback
+    def _record_battery_counter_sample(self, now: datetime) -> None:
+        """Feed the diagnostics-only counter-side window (no effect elsewhere)."""
+        cfg = self.config
+        if not (
+            cfg.battery_charge_energy_entity and cfg.battery_discharge_energy_entity
+        ):
+            return
+        soc = self.read_soc_percent()
+        capacity = cfg.battery_capacity_kwh
+        soc_kwh = (
+            soc / 100.0 * capacity
+            if soc is not None and capacity and capacity > 0
+            else None
+        )
+        charge_w, discharge_w = split_battery_power(
+            self._read_power(cfg.battery_power_entity), cfg.battery_power_sign
+        )
+        self.battery_counter_window.record(
+            now.timestamp() / 3600.0,
+            self.read_battery_charge_counter_kwh(),
+            self.read_battery_discharge_counter_kwh(),
+            soc_kwh,
+            None if charge_w is None else charge_w / 1000.0,
+            None if discharge_w is None else discharge_w / 1000.0,
         )
 
     def read_daily_house_load_kwh(self) -> float | None:
@@ -5929,6 +5989,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         longer than :data:`MAX_SAMPLE_GAP_SECONDS` accrues nothing rather than
         extrapolating across a silence, and reset keyed on ``quarter_start`` alone.
         """
+        self._record_battery_counter_sample(now)
         quarter = self._quarter
         if quarter is None:
             self._quarter_sampled_at = None
@@ -8698,15 +8759,30 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # cleared it, and an unmarked hold reads as somebody else's (#2113).
             steps = (
                 *plan_marker_claim(),
-                dispatch_mode_step(DISPATCH_MODE_SOC_CONTROL),
+                dispatch_mode_step(
+                    DISPATCH_MODE_SOC_CONTROL, self._planning_mode_labels()
+                ),
                 *plan_dispatch_power(0.0),
                 *plan_dispatch_cutoff(wanted),
                 *plan_dispatch_rearm(duration),
             )
         else:
-            steps = plan_dispatch_floor_hold(wanted, duration)
+            steps = plan_dispatch_floor_hold(
+                wanted, duration, self._planning_mode_labels()
+            )
         await self._async_write_floor_hold(
             steps, wanted, now=now, verify=EXECUTION_VERIFY_DISPATCH_FIELDS
+        )
+
+    def _planning_mode_labels(self) -> Any:
+        """Return the labels to plan mode steps with: the select's own spelling.
+
+        A mode the select does not offer keeps the package spelling for planning
+        only; the send boundary refuses every mode step then.
+        """
+        hass = getattr(self, "hass", None)
+        return planning_mode_labels(
+            None if hass is None else read_dispatch_mode_labels(hass)
         )
 
     async def _async_write_floor_hold(
@@ -8852,7 +8928,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             None if snapshot is None else snapshot.dispatch_duration_minutes
         )
         if not await self._async_write_floor_hold(
-            plan_dispatch_floor_hold(wanted, duration),
+            plan_dispatch_floor_hold(wanted, duration, self._planning_mode_labels()),
             wanted,
             now=now,
             verify=EXECUTION_VERIFY_FLOOR_HOLD,
@@ -9285,6 +9361,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             if snapshot is None
                             else snapshot.dispatch_duration_minutes
                         ),
+                        self._planning_mode_labels(),
                     ),
                     floor,
                     now=now,
@@ -17293,7 +17370,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # volatile dispatch registers an external reset can change mid-run, so
             # the renewal rewrites them as the start does: mode, power, cutoff,
             # dead-man. One renewal per economic cadence, never a write storm.
-            stage_two = (dispatch_mode_step(DISPATCH_MODE_SOC_CONTROL),)
+            stage_two = (
+                dispatch_mode_step(
+                    DISPATCH_MODE_SOC_CONTROL, self._planning_mode_labels()
+                ),
+            )
             if setpoint is not None:
                 stage_two += plan_dispatch_power(setpoint.applied_kw)
             if safe_cutoff is None:
@@ -17358,6 +17439,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 verify_stage_two = EXECUTION_VERIFY_DISPATCH_FIELDS
                 stage_two = plan_dispatch_arm(
                     mode=DISPATCH_MODE_SOC_CONTROL,
+                    mode_labels=self._planning_mode_labels(),
                     power_kw=setpoint.applied_kw,
                     cutoff_soc_percent=safe_cutoff,
                     duration_minutes=deadman_minutes(None),
@@ -17390,7 +17472,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # answerable once you know what is being executed, and an unknown intent
         # fails closed rather than defaulting to a direction.
         if refusal is None and commands:
-            refusal = dispatch_refusal(live_intent, commands)
+            refusal = dispatch_refusal(
+                live_intent,
+                commands,
+                mode_labels=read_dispatch_mode_labels(self.hass),
+            )
         if refusal is not None:
             commands = ()
             stage_one = stage_two = ()

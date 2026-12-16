@@ -53,6 +53,28 @@ def decide(
     )
 
 
+def can_auto_confirm(
+    registry: Registry,
+    supplier_id: str,
+    contract_id: str,
+    confirmed_fallback: Profile | None,
+    terms: UserTerms | None,
+) -> bool | None:
+    """Whether ``decide`` can ever apply a profile of this contract.
+
+    ``decide`` copies the confirmation of the newest confirmed profile onto a
+    later profile with the same terms, so without a confirmed fallback it can
+    never answer. With one, a later period of the same contract can still turn
+    up. ``None`` when the inputs are unknown (no ids, no terms, an empty
+    registry): the caller then keeps what it has.
+    """
+    if not supplier_id or not contract_id or terms is None or not registry.profiles:
+        return None
+    if confirmed_fallback is None:
+        return False
+    return terms.confirmation_for(confirmed_fallback) is not None
+
+
 def _record(new: Profile, registry: Registry, applied_at: str) -> dict[str, Any]:
     return {
         "applied_at": applied_at,
@@ -63,6 +85,13 @@ def _record(new: Profile, registry: Registry, applied_at: str) -> dict[str, Any]
         "contract_id": new.contract_id,
         "catalogue_data_version": registry.data_version,
     }
+
+
+def _store_possible(entry: Any, possible: bool | None) -> None:
+    """Keep the answer on the runtime data for the sensor setup (``None``: unknown)."""
+    runtime = getattr(entry, "runtime_data", None)
+    if runtime is not None:
+        runtime.tariff_auto_confirm_possible = possible
 
 
 async def async_auto_confirm(
@@ -80,6 +109,7 @@ async def async_auto_confirm(
 
     supplier = entry.options.get(CONF_SUPPLIER_ID) or ""
     contract = entry.options.get(CONF_CONTRACT_ID) or ""
+    _store_possible(entry, None)
     if not supplier or not contract:
         return False
     today: date = dt_util.now().date()
@@ -94,9 +124,11 @@ async def async_auto_confirm(
     except ValueError:
         return False
     new = profile_at(registry, supplier, contract, today)
-    confirmation = decide(
-        new, _confirmed_fallback(registry, supplier, contract, terms), terms
+    fallback = _confirmed_fallback(registry, supplier, contract, terms)
+    _store_possible(
+        entry, can_auto_confirm(registry, supplier, contract, fallback, terms)
     )
+    confirmation = decide(new, fallback, terms)
     if new is None or confirmation is None:
         return False
     hass.config_entries.async_update_entry(

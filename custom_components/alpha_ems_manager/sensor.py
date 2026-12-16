@@ -2777,6 +2777,15 @@ def _payback_descriptions(
     )
 
 
+#: The total payback equals the one device sensor when only one device has an
+#: amount, so it is created only when at least two device sensors exist.
+PAYBACK_TOTAL_SENSOR = _payback_description(
+    SENSOR_PAYBACK_TOTAL, "Payback total", "mdi:timer-sand"
+)
+#: Removed silently (no repair notice) when the total is not created.
+_PAYBACK_TOTAL_REMOVAL_KEYS: frozenset[str] = frozenset({SENSOR_PAYBACK_TOTAL})
+
+
 SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     AlphaEmsSensorDescription(
         key=SENSOR_EXPECTED_LOAD_TODAY,
@@ -3066,7 +3075,6 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         value_fn=_net_return_after_wear_value,
         attributes_fn=_net_return_after_wear_attributes,
     ),
-    _payback_description(SENSOR_PAYBACK_TOTAL, "Payback total", "mdi:timer-sand"),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_NEXT_ACTION,
         name="Next action",
@@ -4190,7 +4198,10 @@ async def async_setup_entry(
         descriptions = descriptions + EV_PLAN_SENSORS
     await async_load_steering_texts(hass)
     descriptions = descriptions + _trend_descriptions(options)
-    descriptions = descriptions + _payback_descriptions(coordinator)
+    payback = _payback_descriptions(coordinator)
+    descriptions = descriptions + payback
+    if len(payback) >= 2:
+        descriptions = (*descriptions, PAYBACK_TOTAL_SENSOR)
     descriptions = descriptions + _expectation_descriptions(options, coordinator)
     if outage_detection_configured(options):
         descriptions = descriptions + OUTAGE_SENSORS
@@ -4198,8 +4209,22 @@ async def async_setup_entry(
         descriptions = tuple(
             d for d in descriptions if d.key != SENSOR_NG_START_ADVICE_TIME
         )
+    # Only False drops it: unknown (not computed yet) keeps today's behaviour.
+    if getattr(coordinator, "tariff_auto_confirm_possible", None) is False:
+        descriptions = tuple(
+            d for d in descriptions if d.key != SENSOR_NG_TARIFFS_UPDATED
+        )
     created = {d.key for d in descriptions}
-    remove_sensor_registry_entries(hass, entry, _option_gated_sensor_keys() - created)
+    remove_sensor_registry_entries(
+        hass,
+        entry,
+        (
+            _option_gated_sensor_keys()
+            | _PAYBACK_TOTAL_REMOVAL_KEYS
+            | {SENSOR_NG_TARIFFS_UPDATED}
+        )
+        - created,
+    )
     async_add_entities(
         (AlphaEmsUnrecordedSensor if description.unrecorded else AlphaEmsSensor)(
             coordinator, description

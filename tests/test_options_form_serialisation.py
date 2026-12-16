@@ -20,6 +20,8 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.config_flow import ADVANCED_MENU_STEPS
 from custom_components.alpha_ems_manager.const import (
+    CONF_BATTERY_CHARGE_ENERGY_ENTITY,
+    CONF_BATTERY_DISCHARGE_ENERGY_ENTITY,
     CONF_FRANK_ENTRY_ID,
     CONF_SOLCAST_ENTRY_ID,
     DOMAIN_FRANK,
@@ -167,3 +169,33 @@ def test_valid_default_never_returns_undefined() -> None:
         result = _valid_default(stale, options)
         assert result is None
         assert result is not vol.UNDEFINED
+
+
+@pytest.mark.parametrize(
+    "stored", [None, "", "sensor.battery_counter_that_no_longer_exists"]
+)
+async def test_advanced_step_with_battery_counters_serialises_and_submits(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: str | None
+) -> None:
+    """Stored None, a cleared entity and a vanished entity all serialise."""
+    options = dict(setup_integration.options)
+    options[CONF_BATTERY_CHARGE_ENERGY_ENTITY] = stored
+    options[CONF_BATTERY_DISCHARGE_ENERGY_ENTITY] = stored
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    result = await _open(hass, setup_integration.entry_id, "advanced")
+    assert result["type"] is FlowResultType.FORM
+    names = {str(key) for key in result["data_schema"].schema}
+    assert {
+        CONF_BATTERY_CHARGE_ENERGY_ENTITY,
+        CONF_BATTERY_DISCHARGE_ENERGY_ENTITY,
+    } <= names
+    fields = _serialise(result)
+    assert vol.UNDEFINED not in [
+        (f.get("description") or {}).get("suggested_value") for f in fields
+    ]
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], _defaults(fields)
+    )
+    assert not result.get("errors"), result.get("errors")
+    if result["type"] is FlowResultType.FORM:
+        _serialise(result)

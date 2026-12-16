@@ -41,6 +41,7 @@ from .const import (
     FORECAST_RAW_RETENTION_DAYS,
     FORECAST_STORAGE_VERSION,
     FORECAST_SUMMARY_RETENTION_DAYS,
+    MAX_BATTERY_POWER_KW,
     MAX_DECISION_RECORDS_PUBLISHED,
     MAX_HISTORY_DAYS,
     MIN_DAY_COMPLETENESS,
@@ -74,9 +75,11 @@ from .ems.forecast.load_components import (
     ComponentBias,
 )
 from .ems.forecast.state import LearnedState
+from .ems.insight.counter_side import SIDE_UNDETERMINED, classify_counter_side
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
+from .ems.insight.value_labels import LABEL_DERIVED, not_computed
 from .ems.optimizer.params import provenance_report
 from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import config_rule_statuses, options_from_config
@@ -908,7 +911,43 @@ def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
         "source": resolution.source,
         "confidence": resolution.confidence,
     }
+    report["counter_side"] = _counter_side_report(coordinator)
     return report
+
+
+def _counter_side_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Whether the battery energy counters count on the DC or the AC side.
+
+    ``side`` is ``dc``, ``ac`` or ``undetermined``; a verdict is labelled
+    ``derived``, anything else ``not computed`` with a reason. Read-only.
+    """
+    cfg = coordinator.config
+    configured = {
+        "charge_counter_configured": bool(cfg.battery_charge_energy_entity),
+        "discharge_counter_configured": bool(cfg.battery_discharge_energy_entity),
+    }
+    if not (cfg.battery_charge_energy_entity and cfg.battery_discharge_energy_entity):
+        return {**not_computed("no_counter"), "side": None, **configured}
+    window = getattr(coordinator, "battery_counter_window", None)
+    verdict = classify_counter_side(
+        window.samples if window is not None else [],
+        cfg.battery_max_charge_kw,
+        cfg.battery_max_discharge_kw,
+        MAX_BATTERY_POWER_KW,
+    )
+    result: dict[str, Any] = (
+        not_computed(verdict.reason)
+        if verdict.side == SIDE_UNDETERMINED
+        else {"label": LABEL_DERIVED, "reason": verdict.reason}
+    )
+    return {
+        **result,
+        "side": verdict.side,
+        "window_hours": (
+            None if verdict.window_hours is None else round(verdict.window_hours, 2)
+        ),
+        **configured,
+    }
 
 
 def _battery_capacity_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:

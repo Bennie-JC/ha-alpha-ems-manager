@@ -460,7 +460,6 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_net_return_today",
         "sensor.alpha_ems_next_action",
         "sensor.alpha_ems_next_planned_action",
-        "sensor.alpha_ems_payback_total",  # #1814
         "sensor.alpha_ems_plan_horizon",
         "sensor.alpha_ems_plan_net_cost",
         "sensor.alpha_ems_planned_battery_power",
@@ -471,7 +470,6 @@ async def test_the_entity_set_is_unchanged(
         "sensor.alpha_ems_solve_time",
         "sensor.alpha_ems_steering_status",  # #1119
         "sensor.alpha_ems_system_status",
-        "sensor.alpha_ems_tariffs_updated",  # #1540
         "sensor.alpha_ems_usable_battery_energy",
     ]
 

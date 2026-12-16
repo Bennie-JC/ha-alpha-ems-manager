@@ -101,6 +101,8 @@ class _Rig:
         self.c.config = SimpleNamespace(
             grid_export_energy_entity=None,
             grid_import_energy_entity=None,
+            battery_charge_energy_entity=None,
+            battery_discharge_energy_entity=None,
             grid_power_entity="sensor.p1",
         )
         self.counter_kwh: float | None = None

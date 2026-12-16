@@ -25,6 +25,7 @@ from custom_components.alpha_ems_manager.data_provider.reasons import (
 from custom_components.alpha_ems_manager.ems.insight.returns import DAYS_PER_YEAR
 from custom_components.alpha_ems_manager.net_return import SealedDay
 from custom_components.alpha_ems_manager.sensor import (
+    PAYBACK_TOTAL_SENSOR,
     SENSORS,
     _payback_descriptions,
 )
@@ -41,7 +42,7 @@ from custom_components.alpha_ems_manager.sensor_provider import (
     unavailable_reason,
 )
 
-SENSOR_BY_KEY = {d.key: d for d in SENSORS}
+SENSOR_BY_KEY = {d.key: d for d in (*SENSORS, PAYBACK_TOTAL_SENSOR)}
 TRANSLATIONS = Path(__file__).parent.parent / "custom_components/alpha_ems_manager"
 TODAY = date(2026, 12, 14)
 BOUGHT = "2025-12-14"  # exactly 365 days before TODAY
@@ -325,7 +326,7 @@ async def test_per_device_sensors_are_created_only_for_configured_amounts(
             e.unique_id for e in er.async_entries_for_config_entry(registry, entry_id)
         }
 
-    assert f"{entry_id}_payback_total" in unique_ids()
+    assert f"{entry_id}_payback_total" not in unique_ids()
     assert f"{entry_id}_net_return_after_wear" in unique_ids()
     assert not any(
         u.startswith(f"{entry_id}_payback_") and u != f"{entry_id}_payback_total"
@@ -345,6 +346,7 @@ async def test_per_device_sensors_are_created_only_for_configured_amounts(
     ids = unique_ids()
     assert f"{entry_id}_payback_battery" in ids
     assert f"{entry_id}_payback_boiler" in ids
+    assert f"{entry_id}_payback_total" in ids
     assert f"{entry_id}_payback_pv" not in ids
     assert f"{entry_id}_payback_heat_pump" not in ids
 
@@ -365,3 +367,55 @@ def test_payback_and_net_return_sensors_share_the_sealing_pending_reason(
         unavailable_reason(coord, "ng_net_return_month")["code"],
     }
     assert reasons == {"sealing_pending"}
+
+
+def _ids(hass, entry):
+    registry = er.async_get(hass)
+    return {
+        e.unique_id for e in er.async_entries_for_config_entry(registry, entry.entry_id)
+    }
+
+
+async def _reload(hass, entry, **options):
+    hass.config_entries.async_update_entry(entry, options={**entry.options, **options})
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_total_is_removed_silently_with_one_investment(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from homeassistant.helpers import issue_registry as ir
+
+    registry = er.async_get(hass)
+    entry_id = setup_integration.entry_id
+    # Seed a stale total entry, as left by an earlier version.
+    registry.async_get_or_create(
+        "sensor",
+        "alpha_ems_manager",
+        f"{entry_id}_payback_total",
+        config_entry=setup_integration,
+        suggested_object_id="alpha_ems_payback_total",
+    )
+    assert f"{entry_id}_payback_total" in _ids(hass, setup_integration)
+    issues_before = set(ir.async_get(hass).issues)
+    await _reload(hass, setup_integration, battery_investment_eur=5000.0)
+    ids = _ids(hass, setup_integration)
+    assert f"{entry_id}_payback_battery" in ids
+    assert f"{entry_id}_payback_total" not in ids
+    assert registry.async_get("sensor.alpha_ems_payback_total") is None
+    assert set(ir.async_get(hass).issues) == issues_before
+
+
+async def test_total_appears_at_next_setup_after_a_late_second_investment(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    entry_id = setup_integration.entry_id
+    await _reload(hass, setup_integration, battery_investment_eur=5000.0)
+    ids = _ids(hass, setup_integration)
+    assert f"{entry_id}_payback_total" not in ids
+    await _reload(hass, setup_integration, boiler_investment_eur=700.0)
+    ids = _ids(hass, setup_integration)
+    assert f"{entry_id}_payback_battery" in ids
+    assert f"{entry_id}_payback_boiler" in ids
+    assert f"{entry_id}_payback_total" in ids

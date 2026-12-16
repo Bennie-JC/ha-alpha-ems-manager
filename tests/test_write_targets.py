@@ -36,6 +36,7 @@ from custom_components.alpha_ems_manager.write_targets import (
     TARGETS_ENV,
     resolve_step,
 )
+from tests.dispatch_labels import STANDARD_OPTIONS
 
 PKG = Path("custom_components/alpha_ems_manager")
 NOW = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
@@ -250,6 +251,9 @@ def test_flow_schemas_expose_no_override_field() -> None:
 def _hass() -> MagicMock:
     hass = MagicMock()
     hass.services.async_call = AsyncMock()
+    hass.states.get.return_value = MagicMock(
+        attributes={"options": list(STANDARD_OPTIONS)}
+    )
     return hass
 
 

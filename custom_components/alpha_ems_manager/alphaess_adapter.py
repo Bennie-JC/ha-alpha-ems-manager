@@ -59,6 +59,7 @@ from .alphaess_device import (
     SENSOR_MAX_FEED_TO_GRID,
     CommandStep,
     dispatch_refusal,
+    resolve_mode_labels,
 )
 from .const import (
     CONF_SCHEDULE_CHARGE_START,
@@ -436,6 +437,29 @@ def scheduled_conflicts_active(
 
 
 @callback
+def read_dispatch_mode_options(hass: HomeAssistant) -> tuple[str, ...] | None:
+    """Return the options the dispatch mode select offers, or ``None``.
+
+    ``None`` means unreadable (no entity, no ``options`` attribute, or a malformed
+    one); callers then resolve no labels, so no mode is sendable.
+    """
+    try:
+        state = hass.states.get(DISPATCH_MODE_SELECT)
+        raw = None if state is None else state.attributes.get("options")
+    except Exception:
+        return None
+    if isinstance(raw, list | tuple) and all(isinstance(o, str) for o in raw):
+        return tuple(raw)
+    return None
+
+
+@callback
+def read_dispatch_mode_labels(hass: HomeAssistant) -> Mapping[int, str]:
+    """Return the mode labels the select really offers (empty when unreadable)."""
+    return resolve_mode_labels(read_dispatch_mode_options(hass))
+
+
+@callback
 def dispatch_mode_of(label: str | None) -> int | None:
     """Return the mode number a package label names, or ``None``.
 
@@ -772,7 +796,12 @@ async def async_execute(
         raise ControlActionNotPermitted(CONTROL_REFUSE_ACTION_NOT_EXECUTABLE, outside)
     # The value half of the same boundary: a positive dispatch power or a mode
     # outside the executable set, refused here whatever built the list.
-    refusal = dispatch_refusal(intent, steps, extended_open=extended_open)
+    refusal = dispatch_refusal(
+        intent,
+        steps,
+        extended_open=extended_open,
+        mode_labels=read_dispatch_mode_labels(hass),
+    )
     if refusal is not None:
         raise ControlActionNotPermitted(
             refusal, tuple(step.entity_id for step in steps)
