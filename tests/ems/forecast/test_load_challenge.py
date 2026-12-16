@@ -254,3 +254,47 @@ def test_pv_without_issued_forecast_records_nothing():
     for s in starts:
         learned.teach_pv(coord, SimpleNamespace(start_utc=s), 0.25, tz)
     assert coord.forecast_error_trend is None
+
+
+def test_champion_only_days_never_move_the_planning_bias_correction(monkeypatch):
+    """AC-5: many closed champion-only days (strong bias) leave planning at 1.0."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        BIAS_INSUFFICIENT,
+    )
+    from custom_components.alpha_ems_manager.ems_runtime import learned
+
+    tz = ZoneInfo("Europe/Amsterdam")
+    days = 12
+    coord = SimpleNamespace(
+        ems_learned=LearnedState(),
+        forecast_error_trend=None,
+        runtime_store=None,
+        evidence_store=None,
+        ems_store=None,
+        _ems_issued_champion={},
+        _ems_issued_challenger={},
+    )
+    starts = [
+        (datetime(2026, 6, 1, tzinfo=tz) + timedelta(minutes=15 * i)).astimezone(UTC)
+        for i in range(96 * days)
+    ]
+    for s in starts:
+        coord._ems_issued_champion[s] = 0.6  # champion far above the 0.25 actuals
+    calls = []
+    monkeypatch.setattr(learned, "persist_bias_correction", lambda c: calls.append(c))
+    monkeypatch.setattr(
+        learned, "update_bias_correction", lambda *a, **k: calls.append(a)
+    )
+    _feed_load(coord, starts, tz)
+    days_recorded = _load_days(coord)["load_champion"]["days"]
+    assert len(days_recorded) == days - 1  # the trend did fill
+    assert calls == []
+    assert getattr(coord, "bias_correction", None) is None
+    # A real state, restored fresh, is still neutral for planning.
+    assert learned.restore_bias_correction(coord).effective(
+        "load", date(2026, 6, days)
+    ) == (1.0, BIAS_INSUFFICIENT, "below_minimum_evidence")

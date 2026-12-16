@@ -412,7 +412,8 @@ def _score_champion_only(coord: Any, day: date, actual: float, champion: float):
                 if record_champion_trend(error_trend(coord), acc):
                     coord.forecast_error_trend.set_active("load", LOAD_CHAMPION_ID)
                     persist_error_trend(coord)
-                _advance_bias(coord, acc.day, ("load",))
+                # No ``_advance_bias`` here: the bias correction scales the
+                # planning load series, and this path only fills the trend.
             except Exception as err:
                 _LOGGER.warning(
                     "EMS load error trend failed (%s: %s)", type(err).__name__, err
