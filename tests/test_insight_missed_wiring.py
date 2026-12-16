@@ -94,8 +94,9 @@ def _run(coord: Any) -> None:
 
 
 def test_day_close_stores_the_report_object_and_diagnostics_show_it() -> None:
-    # The expected 0.25 EUR is the wear-free value: switch the wear off explicitly.
-    coord = _coord(_record(), options={CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.0})
+    # The expected 0.25 EUR is the wear-free value. A stored 0.0 is inert now, so
+    # the wear is made negligible with a derived value from a tiny investment.
+    coord = _coord(_record(), options={"battery_investment_eur": 1e-6})
     coord.insight_reports["quality"] = sentinel = object()
     _run(coord)
     report = coord.insight_reports["missed"]

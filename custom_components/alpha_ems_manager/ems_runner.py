@@ -2177,6 +2177,8 @@ class ShadowRunner:
     #: whether ``last_plan_view`` still belongs to the latest solve.
     last_solve_status: str | None = None
     last_reason: str | None = None
+    #: Netting budget of the last bridge run (diagnostics only), or ``None``.
+    netting: dict[str, Any] | None = None
     #: Trigger of the last replan that actually ran (closed set, see loop.py).
     last_trigger: str | None = None
     #: Planned versus measured battery energy per closed quarter (96 = 24 h).
@@ -2408,6 +2410,7 @@ class ShadowRunner:
             _LOGGER.debug("tariff notice failed", exc_info=True)
         result = build_problem_inputs(snapshot)
         self.last_reason = result.reason
+        self.netting = result.netting
         self.measured_soc_kwh = None
         self.recovery_status = None
         self.recovery_plan = None
