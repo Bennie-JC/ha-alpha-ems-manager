@@ -147,7 +147,13 @@ def test_prepare_always_creates_store() -> None:
         seeded = MagicMock()
         c._seed_own_prices = seeded
         for name in ("store", "history", "runtime_store", "evidence_store"):
-            setattr(c, name, SimpleNamespace(async_load=_load, execution_revisions={}))
+            setattr(
+                c,
+                name,
+                SimpleNamespace(
+                    async_load=_load, execution_revisions={}, get=lambda _key: None
+                ),
+            )
         c._restore_floor_hold = MagicMock()
         c._restore_diagnostics_counters = MagicMock()
         with (
