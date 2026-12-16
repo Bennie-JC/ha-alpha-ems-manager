@@ -93,12 +93,13 @@ def test_export_at_036_still_exports_with_margin_001(floor) -> None:
 
 
 @pytest.mark.parametrize("floor", FLOORS.values(), ids=FLOORS.keys())
-def test_margin_at_the_gap_resolves_to_self_consumption(floor) -> None:
-    """The boundary is the gap itself.
+def test_margin_just_above_the_gap_resolves_to_self_consumption(floor) -> None:
+    """Boundary: a margin just above the gap gives self-consumption.
 
-    At exactly margin == gap the two uses are an exact LP tie and the solver may
-    return either vertex, so the boundary is pinned from both sides with a margin
-    just above the gap (self-consumption) and just below it (export).
+    Exactly margin == gap is an exact LP tie on which the solver may return
+    either vertex (HiGHS returns the export one), so it is not asserted. The
+    boundary is pinned from both sides instead: just above the gap the battery
+    serves the load, just below it the battery exports.
     """
     above = _solve(EXPORT, GAP + 1e-5, floor)
     assert float(np.sum(above.export_kwh)) == pytest.approx(0.0, abs=1e-4)
