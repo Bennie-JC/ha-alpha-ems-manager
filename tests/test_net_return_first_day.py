@@ -116,6 +116,8 @@ def test_learned_history_exists_is_false_when_the_store_read_raises():
 # --- restore keeps every valid sealed day and reports its outcome -----------
 
 from datetime import datetime, timedelta  # noqa: E402
+
+import pytest  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 from zoneinfo import ZoneInfo  # noqa: E402
 
@@ -432,3 +434,82 @@ def test_runtime_store_diagnostics_scored_quarters_ignore_bad_input():
         out = diagnostics.runtime_store_diagnostics(coord)
         assert out["load_scored_quarters_today"] == 0
         assert out["load_scored_day"] is None
+
+
+# --- sealed days keep the throughput of the finished day ---------------------
+
+
+def _fresh_sealed(acc):
+    _seal(acc, datetime(2027, 1, 6, 0, 5, tzinfo=TZ))
+    return acc.sealed_days()[0]
+
+
+def test_new_sealed_day_carries_throughput_including_gap_quarters():
+    acc = _acc_with_a_finished_day()
+    base = _fresh_sealed(_acc_with_a_finished_day())
+    acc._gap_tally["2027-01-05"] = {
+        "throughput_dc_kwh": 1.5,
+        "discharge_dc_kwh": 0.5,
+        "estimated_quarters": 3.0,
+    }
+    day = _fresh_sealed(acc)
+    assert base.throughput_dc_kwh is not None and base.estimated_quarters == 0
+    assert day.throughput_dc_kwh == pytest.approx(base.throughput_dc_kwh + 1.5)
+    assert day.estimated_quarters == 3
+
+
+def test_throughput_fields_round_trip_and_version_stays_one():
+    acc = _acc_with_a_finished_day()
+    acc._gap_tally["2027-01-05"] = {
+        "throughput_dc_kwh": 2.0,
+        "discharge_dc_kwh": 1.0,
+        "estimated_quarters": 2.0,
+    }
+    day = _fresh_sealed(acc)
+    assert SealedDay.from_dict(day.to_dict()) == day
+    doc = acc.to_dict(datetime(2027, 1, 6, 0, 5, tzinfo=TZ), TZ)
+    assert doc["version"] == 1
+    fresh = NetReturnAccumulator()
+    assert fresh.restore(doc, datetime(2027, 1, 6, 0, 5, tzinfo=TZ), TZ)
+    assert fresh.sealed_days() == acc.sealed_days()
+
+
+def test_legacy_sealed_document_without_the_fields_keeps_none():
+    legacy = _sealed("2027-01-18")
+    assert "throughput_dc_kwh" not in legacy
+    assert "estimated_quarters" not in legacy
+    day = SealedDay.from_dict(legacy)
+    assert day.throughput_dc_kwh is None and day.estimated_quarters is None
+    assert day.to_dict() == legacy
+
+
+def test_invalid_throughput_fields_are_rejected():
+    for bad in ({"throughput_dc_kwh": -1.0}, {"estimated_quarters": -1}):
+        with pytest.raises(ValueError):
+            SealedDay.from_dict({**_sealed("2027-01-18"), **bad})
+
+
+def test_sealed_day_is_not_modified_when_sealing_runs_again():
+    acc = _acc_with_a_finished_day()
+    first = _fresh_sealed(acc)
+    acc._gap_tally["2027-01-05"] = {
+        "throughput_dc_kwh": 9.0,
+        "discharge_dc_kwh": 4.0,
+        "estimated_quarters": 5.0,
+    }
+    acc._day = None
+    _seal(acc, datetime(2027, 1, 7, 0, 5, tzinfo=TZ))
+    assert acc.sealed_days()[0] == first
+
+
+def test_euro_values_do_not_depend_on_the_throughput_fields():
+    acc = _acc_with_a_finished_day()
+    day = _fresh_sealed(acc)
+    plain = SealedDay.from_dict(
+        {
+            k: v
+            for k, v in day.to_dict().items()
+            if k not in ("throughput_dc_kwh", "estimated_quarters")
+        }
+    )
+    assert plain.total_eur == day.total_eur and plain.wear_eur == day.wear_eur
