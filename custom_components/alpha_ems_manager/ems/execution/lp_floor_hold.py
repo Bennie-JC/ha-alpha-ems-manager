@@ -56,10 +56,11 @@ def decide_lp_floor_hold(
     above the epsilon blocks the hold as before.
 
     When the command is unknown (``None``: outside the plan horizon, after a
-    discard or a reset) nothing commands the battery and the inverter runs
-    natively, so the hold is written once SoC <= floor + ``rearm_margin_percent``
-    (the margin covers the discharge between two ticks). A known command keeps
-    the plain SoC <= floor threshold.
+    discard or a reset) or a known hold step (``abs(kW) <= HOLD_EPSILON_KW``)
+    nothing commands the battery and the inverter runs natively, so the hold
+    is written once SoC <= floor + ``rearm_margin_percent`` (the margin covers
+    the discharge between two ticks). A known planned charge or discharge keeps
+    the plain SoC <= floor threshold: the margin never suppresses it.
     """
     if not lp_steering:
         return LpHoldDecision(False, REASON_NOT_STEERING)
@@ -83,7 +84,8 @@ def decide_lp_floor_hold(
     if soc_percent is None:
         return LpHoldDecision(False, REASON_NO_SOC)
     threshold = wanted_floor_percent
-    if unknown_command:
+    known_hold = not unknown_command and abs(commanded_battery_kw) <= HOLD_EPSILON_KW
+    if unknown_command or known_hold:
         threshold += max(0.0, rearm_margin_percent)
     if soc_percent > threshold:
         return LpHoldDecision(False, REASON_ABOVE_FLOOR)

@@ -25,6 +25,8 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     EVENT_CORE_CONFIG_UPDATE,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     SUN_EVENT_SUNRISE,
     SUN_EVENT_SUNSET,
 )
@@ -2563,6 +2565,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # before the enable, and a correction landing between them would arm a
         # dispatch against half-written values.
         self._execution_lock = asyncio.Lock()
+        self._soc_evaluation_pending = False
         # --- beta.27: the per-quarter execution envelope ---------------------
         #: The quarter currently authorised for execution. Carried in its own
         #: right, because a run that ends at a boundary used to leave the quarter
@@ -3255,6 +3258,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
 
+        # The floor hold is armed on an SoC change inside the re-arm margin, not
+        # only on the 60 s tick: the SoC can cross the threshold between samples.
+        if self.config.battery_soc_entity:
+            self.entry.async_on_unload(
+                async_track_state_change_event(
+                    self.hass, [self.config.battery_soc_entity], self._handle_soc_change
+                )
+            )
+
         start_weather_refresh(self)
         self.entry.async_on_unload(
             async_track_time_interval(
@@ -3794,6 +3806,56 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         something to rate-limit against.
         """
         self.hass.async_create_task(self.async_refresh())
+
+    @callback
+    def _handle_soc_change(self, event: Event) -> None:
+        """Arm the floor hold on an SoC change inside the re-arm margin.
+
+        Writes nothing itself. It returns when control is not active, a hold is
+        already in memory, the new state is unknown, the SoC is above
+        ``floor + margin``, the execution lock is held or an evaluation is
+        already pending; otherwise it schedules one evaluation of the tick's
+        floor-hold path. The 60 s tick stays as the fallback.
+        """
+        if self.control_mode != CONTROL_MODE_ACTIVE:
+            return
+        if not self.config.control_execution_enabled:
+            return
+        if getattr(self, "_floor_hold", None) is not None:
+            return
+        if getattr(self, "_soc_evaluation_pending", False):
+            return
+        new_state = event.data.get("new_state")
+        if new_state is None or new_state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+            return
+        soc = self._read_soc_percent()
+        wanted = self._floor_hold_percent()
+        if soc is None or wanted is None:
+            return
+        if soc > wanted + self._floor_hold_margin_percent():
+            return
+        if self._execution_lock.locked():
+            return
+        self._soc_evaluation_pending = True
+        self.hass.async_create_task(self._async_soc_evaluation(dt_util.utcnow()))
+
+    async def _async_soc_evaluation(self, now: datetime) -> None:
+        """Run the tick's floor-hold path once for an SoC event (lock, no queue)."""
+        try:
+            if self._execution_lock.locked():
+                return
+            async with self._execution_lock:
+                snapshot = read_snapshot(self.hass, options=self._schedule_options)
+                self._refresh_known_inverter_cutoff()
+                self._refresh_explicit_hold_row(now, snapshot)
+                await self._async_enforce_floor_hold(now, snapshot)
+        except Exception:
+            _LOGGER.exception(
+                "The SoC-triggered floor-hold evaluation failed; the next tick "
+                "will retry"
+            )
+        finally:
+            self._soc_evaluation_pending = False
 
     @callback
     def _handle_safety_sample(self, now: datetime) -> None:
