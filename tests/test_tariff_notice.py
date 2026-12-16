@@ -22,11 +22,12 @@ UNCONFIRMED = TariffAssessment(
 )
 
 
-def test_the_retired_ids_are_the_three_tariff_issues():
+def test_the_retired_ids_are_the_tariff_and_supplier_profile_issues():
     assert set(RETIRED_ISSUE_IDS) == {
         "tariffs_unconfirmed",
         "tariffs_unconfirmed_supplier",
         "tariffs_unconfirmed_notice",
+        "supplier_profile_unconfirmed",
     }
 
 

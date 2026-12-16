@@ -8,7 +8,6 @@ Opt-in: without a selected supplier nothing here does anything.
 
 from __future__ import annotations
 
-import contextlib
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -49,8 +48,6 @@ from ..ems.tariffs.terms import (
 )
 from ..ems.tariffs.timeline import ProfileTimeline
 
-ISSUE_ID = "supplier_profile_unconfirmed"
-_LAST_KEY = f"{DOMAIN}_registry_issue_state"
 INVALID_ISSUE_ID = "tariff_registry_invalid"
 _LAST_INVALID_KEY = f"{DOMAIN}_registry_invalid_issue_state"
 _INVALID_OVERRIDE_REASONS = frozenset({"override_unreadable", "override_invalid"})
@@ -545,7 +542,11 @@ def _sync_invalid_issue(hass: HomeAssistant, data: dict, entry_id: str) -> None:
 
 
 def sync_registry_issue(coord: Any) -> None:
-    """Make the repair issue match the confirmation state of the profile."""
+    """Keep the registry-invalid repair issue in line with the registry state.
+
+    The supplier-profile confirmation issue is retired (D-0314); the setup removes
+    leftovers of it (``tariff_notice.remove_retired_tariff_issues``).
+    """
     hass = getattr(coord, "hass", None)
     entry_id = getattr(getattr(coord, "entry", None), "entry_id", None)
     cfg = getattr(coord, "config", None)
@@ -555,44 +556,6 @@ def sync_registry_issue(coord: Any) -> None:
     if not isinstance(data, dict):
         return
     _sync_invalid_issue(hass, data, entry_id)
-    resolution = resolve_supplier(cfg)
-    needs = resolution is not None and resolution.needs_confirmation
-    reasons = "; ".join(resolution.reasons) if resolution else ""
-    groups = {"compensation": "-", "costs": "-", "conditional_bonus": "-"}
-    if resolution is not None:
-        with contextlib.suppress(ValueError):
-            groups = term_group_texts(
-                resolution.pending or resolution.profile,
-                _load_terms(cfg, _BUNDLED, dt_util.now().date()),
-            )
-    # Without any confirmed version to fall back on the prices stay unknown, so
-    # that state gets its own text; one issue id either way.
-    key = None
-    if needs:
-        key = "supplier_profile"
-        if resolution is not None and resolution.profile is None:
-            key = "supplier_profile_unconfirmed"
-    last: dict[str, str | None] = data.setdefault(_LAST_KEY, {})
-    if last.get(entry_id) == key:
-        return
-    if key is not None:
-        ir.async_create_issue(
-            hass,
-            DOMAIN,
-            ISSUE_ID,
-            is_fixable=True,
-            data={"entry_id": entry_id, "reasons": reasons, **groups},
-            severity=ir.IssueSeverity.WARNING,
-            translation_key=key,
-            translation_placeholders={
-                "supplier": f"{cfg.supplier_id} / {cfg.contract_id}",
-                "reasons": reasons,
-                **groups,
-            },
-        )
-    else:
-        ir.async_delete_issue(hass, DOMAIN, ISSUE_ID)
-    last[entry_id] = key
 
 
 FUTURE_ISSUE_ID = "tariff_missing_future_period"

@@ -19,6 +19,8 @@ RETIRED_ISSUE_IDS = (
     "tariffs_unconfirmed",
     "tariffs_unconfirmed_supplier",
     "tariffs_unconfirmed_notice",
+    # Fixable registry issue of ``registry_notice``; its fix flow is gone too.
+    "supplier_profile_unconfirmed",
 )
 
 

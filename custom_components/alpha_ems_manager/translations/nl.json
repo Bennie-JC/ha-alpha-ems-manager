@@ -2022,25 +2022,6 @@
       "title": "Weersverwachting verminderd",
       "description": "De weersverwachting komt niet van een live bron. Alpha EMS probeert vijf stappen in volgorde: 1 de primaire weerentiteit, 2 de tweede weerentiteit, 3 de opgeslagen verwachting (alleen het toekomstige deel, hoogstens 12 uur oud), 4 een seizoensprofiel per maand en uur, 5 de huidige temperatuur herhaald. Een bron wordt overgeslagen als zijn verwachting verouderd is: ouder dan 3 uur (uurlijks) of 12 uur (dagelijks). Plannen blijven geldig maar temperatuurafhankelijke schattingen zijn minder nauwkeurig. Deze melding verdwijnt na 3 planningsrondes met een live bron."
     },
-    "supplier_profile": {
-      "title": "Leveranciersprofiel moet worden bevestigd",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Bevestig het leveranciersprofiel",
-            "description": "Het tariefprofiel van {supplier} is gewijzigd of heeft een onbevestigde component ({reasons}). De prijzen blijven het laatst bevestigde profiel gebruiken. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden om het nieuwe profiel toe te passen.\n\nVergoeding (aan jou betaald): {compensation}\nKosten (door jou betaald): {costs}\nVoorwaardelijke bonus (alleen als aan de voorwaarde is voldaan): {conditional_bonus}\n\nProfiel van {supplier}, versie {version}.\n\nOnderdelen (waarde, teken, btw-basis):\n{components}\n\nBron: {source_url} (gedateerd {source_date}).\n\nBevestigen slaat uw bevestiging van deze onderdelen voor deze profielversie op. Een bonus die van een voorwaarde afhangt wordt hier niet bevestigd; doe dat in de integratie-opties.",
-            "data": {
-              "confirm_profile": "Ik heb deze voorwaarden met de bron vergeleken en bevestig ze"
-            }
-          }
-        },
-        "abort": {
-          "no_profile": "Er geldt vandaag geen leveranciersprofiel, dus er is niets te bevestigen. Controleer de leverancier in de integratie-opties.",
-          "entry_not_found": "De integratie-invoer van deze melding bestaat niet meer.",
-          "not_confirmed": "Er is niets bevestigd. De melding blijft staan tot het profiel is bevestigd."
-        }
-      }
-    },
     "device_function_unconfirmed": {
       "title": "Apparaat {name} heeft een functie nodig",
       "fix_flow": {
@@ -2056,25 +2037,6 @@
         "abort": {
           "entry_not_found": "De integratie van deze melding bestaat niet meer.",
           "invalid_role": "Die functie is niet beschikbaar. Er is niets gewijzigd."
-        }
-      }
-    },
-    "supplier_profile_unconfirmed": {
-      "title": "Leveranciersprofiel moet worden bevestigd",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Bevestig het leveranciersprofiel",
-            "description": "Het tariefprofiel van {supplier} is nog niet bevestigd ({reasons}) en er is geen eerder bevestigde versie, dus de import- en exportprijssensoren blijven onbekend (reden: supplier_unconfirmed) en handelen is geblokkeerd. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden. Deze melding verdwijnt zodra het profiel is bevestigd.\n\nVergoeding (aan jou betaald): {compensation}\nKosten (door jou betaald): {costs}\nVoorwaardelijke bonus (alleen als aan de voorwaarde is voldaan): {conditional_bonus}\n\nProfiel van {supplier}, versie {version}.\n\nOnderdelen (waarde, teken, btw-basis):\n{components}\n\nBron: {source_url} (gedateerd {source_date}).\n\nBevestigen slaat uw bevestiging van deze onderdelen voor deze profielversie op. Een bonus die van een voorwaarde afhangt wordt hier niet bevestigd; doe dat in de integratie-opties.",
-            "data": {
-              "confirm_profile": "Ik heb deze voorwaarden met de bron vergeleken en bevestig ze"
-            }
-          }
-        },
-        "abort": {
-          "no_profile": "Er geldt vandaag geen leveranciersprofiel, dus er is niets te bevestigen. Controleer de leverancier in de integratie-opties.",
-          "entry_not_found": "De integratie-invoer van deze melding bestaat niet meer.",
-          "not_confirmed": "Er is niets bevestigd. De melding blijft staan tot het profiel is bevestigd."
         }
       }
     },

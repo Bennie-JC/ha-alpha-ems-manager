@@ -21,7 +21,6 @@ from custom_components.alpha_ems_manager.ems.tariffs.registry import (
 )
 from custom_components.alpha_ems_manager.ems_runtime import registry_notice
 from custom_components.alpha_ems_manager.ems_runtime.registry_notice import (
-    ISSUE_ID,
     ProfileTerms,
     profile_terms_excl_vat,
     resolve_supplier,
@@ -260,7 +259,8 @@ def test_bundled_profiles_price_like_the_folded_adjustment():
             assert ne == pytest.approx(oe, abs=1e-12)
 
 
-def test_changed_version_keeps_old_profile_and_raises_one_issue(at, spies):
+def test_changed_version_keeps_old_profile_and_raises_no_issue(at, spies):
+    """D-0314: a pending profile version is no repair issue any more."""
     create, delete = spies
     at(date(2027, 7, 1), _registry(v2=True))
     cfg = _cfg()
@@ -270,36 +270,8 @@ def test_changed_version_keeps_old_profile_and_raises_one_issue(at, spies):
     coord = _coord(cfg)
     sync_registry_issue(coord)
     sync_registry_issue(coord)
-    assert create.call_count == 1
-    args, kwargs = create.call_args
-    assert args[1:] == (DOMAIN, ISSUE_ID)
-    assert kwargs["translation_key"] == "supplier_profile"
-    ph = kwargs["translation_placeholders"]
-    assert {"compensation", "costs", "conditional_bonus"} <= set(ph)
-    assert "feed_in_markup" in ph["compensation"] or ph["compensation"] == "-"
+    create.assert_not_called()
     delete.assert_not_called()
-
-
-def test_confirming_deletes_the_issue(at, spies):
-    create, delete = spies
-    at(date(2027, 7, 1), _registry(v2=True))
-    coord = _coord(_cfg())
-    sync_registry_issue(coord)
-    coord.config = _cfg(user_terms={"confirmed_profile_version": 2})
-    sync_registry_issue(coord)
-    sync_registry_issue(coord)
-    assert create.call_count == 1
-    assert delete.call_count == 1
-
-
-def test_removing_the_supplier_deletes_the_issue(at, spies):
-    _, delete = spies
-    at(date(2027, 7, 1), _registry(v2=True))
-    coord = _coord(_cfg())
-    sync_registry_issue(coord)
-    coord.config = _cfg(supplier_id="", contract_id="")
-    sync_registry_issue(coord)
-    assert delete.call_count == 1
 
 
 def test_no_supplier_touches_nothing(spies):
@@ -308,7 +280,6 @@ def test_no_supplier_touches_nothing(spies):
     sync_registry_issue(coord)
     create.assert_not_called()
     delete.assert_not_called()
-    assert coord.hass.data == {registry_notice._LAST_KEY: {}} or coord.hass.data == {}
 
 
 def test_a_bare_coordinator_is_a_noop(spies):
@@ -839,7 +810,7 @@ def test_fraction_floor_reaches_the_live_export_price(at):
 # --- #1298: unconfirmed supplier profile -----------------------------------------
 
 
-def test_unconfirmed_profile_reason_and_exactly_one_repair(at, spies):
+def test_unconfirmed_profile_reason_and_no_supplier_profile_repair(at, spies):
     from custom_components.alpha_ems_manager.sensor_provider import (
         REASON_SUPPLIER_UNCONFIRMED,
         price_unavailable_reason,
@@ -852,22 +823,9 @@ def test_unconfirmed_profile_reason_and_exactly_one_repair(at, spies):
     assert price_unavailable_reason(coord) == REASON_SUPPLIER_UNCONFIRMED
     sync_registry_issue(coord)
     registry_notice.sync_price_supplier_issue(coord)
-    registry_notice.sync_price_supplier_issue(coord)
-    sync_registry_issue(coord)
-    assert create.call_count == 1
-    assert create.call_args.args[2] == ISSUE_ID
-    assert create.call_args.kwargs["translation_key"] == "supplier_profile_unconfirmed"
-
-
-def test_unconfirmed_repair_switches_text_when_a_confirmed_version_exists(at, spies):
-    create, _ = spies
-    at(date(2027, 7, 1), _registry(v2=True))
-    coord = _price_coord(_cfg(user_terms={}))
-    sync_registry_issue(coord)
-    coord.config = _cfg()  # version 1 confirmed, version 2 pending
     sync_registry_issue(coord)
     keys = [c.kwargs["translation_key"] for c in create.call_args_list]
-    assert keys == ["supplier_profile_unconfirmed", "supplier_profile"]
+    assert not any(k.startswith("supplier_profile") for k in keys)
 
 
 def test_unresolvable_contract_stays_unresolved_with_its_own_repair(at, spies):
