@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 from custom_components.alpha_ems_manager import coordinator as coord_mod
@@ -124,7 +125,13 @@ def test_prepare_always_creates_store() -> None:
     for option in (True, False):
         c = object.__new__(AlphaEmsCoordinator)
         c.hass = MagicMock()
-        c.entry = SimpleNamespace(entry_id="x")
+        tasks: list[Any] = []
+
+        def _bg(hass: Any, coro: Any, name: str, _t: list[Any] = tasks) -> None:
+            _t.append(name)
+            coro.close()
+
+        c.entry = SimpleNamespace(entry_id="x", async_create_background_task=_bg)
         c.config = SimpleNamespace(
             own_price_source_enabled=option,
             price_retention_days=400,
@@ -139,7 +146,7 @@ def test_prepare_always_creates_store() -> None:
 
         seeded = MagicMock()
         c._seed_own_prices = seeded
-        for name in ("store", "history", "runtime_store"):
+        for name in ("store", "history", "runtime_store", "evidence_store"):
             setattr(c, name, SimpleNamespace(async_load=_load, execution_revisions={}))
         c._restore_floor_hold = MagicMock()
         c._restore_diagnostics_counters = MagicMock()
@@ -153,6 +160,9 @@ def test_prepare_always_creates_store() -> None:
             ps.return_value.async_load = _load
             asyncio.run(c.async_prepare())
         assert c.price_store is ps.return_value
+        # The backfill starts in the background with the option on or off.
+        assert tasks == ["alpha_ems_price_backfill"]
+        assert c.price_backfill is not None
         assert (c.price_service is not None) is option
         assert svc.called is option and http.called is option
         assert seeded.called is option
@@ -169,7 +179,19 @@ def test_diagnostics_and_notice_ignore_a_populated_store_with_option_off() -> No
         ems_price_notice=MagicMock(),
         hass=MagicMock(),
     )
-    assert _price_source_report(coord) == {"enabled": False}
+    assert _price_source_report(coord) == {
+        "enabled": False,
+        "backfilled_days": 0,
+        "backfill_last_run": None,
+        "backfill_reason": None,
+    }
+    coord.price_backfill = SimpleNamespace(
+        backfilled_days=2, last_run=NOW, reason="source_has_no_history"
+    )
+    report = _price_source_report(coord)
+    assert report["backfill_reason"] == "source_has_no_history"
+    assert report["backfilled_days"] == 2
+    assert report["backfill_last_run"] == "2026-06-10T07:00:00+00:00"
     price_notice.sync_price_issue(coord, NOW)
     coord.ems_price_notice.update.assert_not_called()
     store.get_day.assert_not_called()

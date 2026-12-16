@@ -567,6 +567,7 @@ from .ems_plan_view import (
     iso_utc,
     lp_plan_projection,
 )
+from .ems_price_backfill import PriceBackfill
 from .ems_price_client import PriceHttpClient
 from .ems_price_service import PriceService, next_attempt
 from .ems_price_store import PRICE_DAY_SOURCE_EXTERNAL, PriceStore
@@ -2146,6 +2147,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.config = SourceConfig.from_entry(entry)
         #: Own price source; stay ``None`` unless the option is on.
         self.price_store: PriceStore | None = None
+        self.price_backfill: PriceBackfill | None = None
         #: True while the statutory tariff table has no confirmed rule for today.
         self.tariff_rules_missing = False
         #: Why the last ``priced_quarters`` pricing failed, else ``None``.
@@ -2898,6 +2900,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.hass, self.entry.entry_id, self.config.price_retention_days
         )
         await self.price_store.async_load()
+        self.price_backfill = PriceBackfill(
+            self.hass, self.price_store, self._backfill_entity_id
+        )
+        # Background, bounded and read only: it never blocks or fails setup.
+        self.entry.async_create_background_task(
+            self.hass, self.price_backfill.async_run(), "alpha_ems_price_backfill"
+        )
         if self.config.own_price_source_enabled:
             self.price_service = PriceService(
                 self.price_store,
@@ -16033,6 +16042,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 store.put_day(new, now)
         except Exception:
             _LOGGER.debug("price day persistence failed", exc_info=True)
+
+    def _backfill_entity_id(self) -> str | None:
+        """Return the Frank current-price sensor whose statistics feed the backfill."""
+        entry_id = self.config.frank_entry_id
+        if not entry_id:
+            return None
+        return discover_frank(self.hass, entry_id).current_price_entity_id
 
     def _seed_own_prices(self) -> None:
         """Seed the price history and day capture from the store at startup."""

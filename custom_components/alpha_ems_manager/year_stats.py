@@ -32,13 +32,24 @@ def _points(rows: Any) -> list[StatPoint]:
     return points
 
 
-def _read(hass: HomeAssistant, ids: set[str], start: datetime, end: datetime) -> Any:
+def read_hourly_statistics(
+    hass: HomeAssistant,
+    ids: set[str],
+    start: datetime,
+    end: datetime,
+    types: set[str],
+) -> Any:
+    """Blocking hourly recorder read; call it through the recorder executor."""
     # Imported here: the recorder is only needed (and guaranteed) when loaded.
     from homeassistant.components.recorder.statistics import (
         statistics_during_period,
     )
 
-    return statistics_during_period(hass, start, end, ids, "hour", None, {"sum"})
+    return statistics_during_period(hass, start, end, ids, "hour", None, types)
+
+
+def _read(hass: HomeAssistant, ids: set[str], start: datetime, end: datetime) -> Any:
+    return read_hourly_statistics(hass, ids, start, end, {"sum"})
 
 
 async def async_read_year_points(

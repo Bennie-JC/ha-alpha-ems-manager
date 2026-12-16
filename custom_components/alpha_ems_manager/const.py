@@ -272,6 +272,10 @@ EVIDENCE_STORE_SAVE_DELAY: Final = 30
 DEFAULT_PRICE_RETENTION_DAYS: Final = 400
 PRICE_STORE_SAVE_DELAY: Final = 30
 PRICE_STORE_MIN_KEEP_DAYS: Final = 14
+#: One-off startup backfill of past price days from the recorder (read only).
+BACKFILL_MAX_DAYS_PER_RUN: Final = 30
+BACKFILL_MAX_ATTEMPTS: Final = 2
+BACKFILL_RETRY_DELAY_S: Final = 30
 
 #: Config-entry schema version. v1 was the previous integration's source model,
 #: which shares no configuration keys with this one and cannot be mapped onto
