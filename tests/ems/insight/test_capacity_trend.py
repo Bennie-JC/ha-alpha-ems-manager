@@ -173,14 +173,15 @@ def test_combined_factor_is_bounded_with_maximum_stress_and_evidence() -> None:
     assert wm.combined_factor(None, None) is None
 
 
-def test_override_wins_over_the_raise() -> None:
+def test_a_binding_floor_is_not_scaled_by_the_resolver_raise() -> None:
     options = {CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.07}
     got = resolve_wear_dc(options, 10.0, "option", 1.0, 1.0, 2.0)
-    assert got.source == "override" and got.eur_per_dc_kwh == pytest.approx(0.14)
+    assert got.source == "floor" and got.eur_per_dc_kwh == pytest.approx(0.14)
     model = wm.wear_model(
-        options, None, 2.0, ct.STATUS_RAISING, base=0.14, base_source="override"
+        options, None, 2.0, ct.STATUS_RAISING, base=0.14, base_source=got.source
     )
-    assert model["source"] == "override" and model["value"] == 0.14
+    # The model, not the stored value, now decides: the raise applies again.
+    assert model["source"] == wm.SOURCE_MODEL and model["value"] == pytest.approx(0.28)
 
 
 def _coord(options, trend):
@@ -209,9 +210,10 @@ def test_one_resolver_for_planner_and_missed_paths() -> None:
     assert ems_runner.resolved_wear_dc is resolved_wear_dc
     assert snap.wear_options == options
     assert snap.wear_capacity_raise == pytest.approx(1.0 + ct.RAISE_STEP)
-    # override: every path returns the configured number (eta 1: AC x 2)
-    over = _coord({CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.03}, trend)
-    assert resolved_wear_dc(over, today).eur_per_dc_kwh == pytest.approx(0.06)
+    # a stored value is a floor: above the derived value it binds (eta 1: AC x 2)
+    over = _coord({CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.05}, trend)
+    assert resolved_wear_dc(over, today).eur_per_dc_kwh == pytest.approx(0.10)
+    assert resolved_wear_dc(over, today).source == "floor"
 
 
 def test_module_reads_no_regret() -> None:
