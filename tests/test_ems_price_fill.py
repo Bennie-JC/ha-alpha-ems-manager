@@ -11,6 +11,7 @@ import pytest
 
 from custom_components.alpha_ems_manager import ems_runner
 from custom_components.alpha_ems_manager.ems.forecast.price import PriceForecaster
+from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
 from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
     options_from_mapping,
     prices_for_quarters,
@@ -173,7 +174,7 @@ def test_short_supplier_series_now_yields_a_plan_instead_of_no_prices():
 
 
 @pytest.mark.usefixtures("no_registry_cache")
-def test_runner_reports_price_fill_counts_and_enum():
+def test_runner_reports_price_fill_counts_and_enum(monkeypatch):
     import asyncio
 
     from .test_ems_shadow_runner import _coordinator
@@ -181,6 +182,10 @@ def test_runner_reports_price_fill_counts_and_enum():
     coord = _coordinator()
     coord.entry = SimpleNamespace(entry_id="test-entry", data={}, options={})
     coord.config = SimpleNamespace(**{**CONFIG_FIELDS, **TARIFF})
+    # Production always sets the learned state (the coordinator __init__ default).
+    coord.ems_learned = LearnedState()
+    # The fake hass has no event loop; a retry timer is irrelevant to this test.
+    monkeypatch.setattr(ems_runner, "async_call_later", lambda *a, **k: lambda: None)
     runner = coord.ems_shadow
     asyncio.run(runner.async_run(coord, NOW, _view_with_supplier(20)))
     assert runner.price_fill == {
