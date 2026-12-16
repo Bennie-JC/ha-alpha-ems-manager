@@ -566,6 +566,8 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
         "inverter_cutoff_percent",
         "inverter_cutoff_entity_class",
         "binding",
+        "manual_min_soc_ignored",
+        "manual_min_soc_stored_percent",
     }
     assert section["reserve_source"] is None
     assert section["level"] == "announced"
@@ -579,6 +581,8 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
         "next_change_status": "reserve_unavailable",
         "next_change_status_reason": "reserve_disabled",
         "next_change_horizon_end": None,
+        "manual_min_soc_ignored": None,
+        "manual_min_soc_stored_percent": None,
     }
     floors = rt.emergency_reserve_diagnostics(
         coord.emergency_reserve,

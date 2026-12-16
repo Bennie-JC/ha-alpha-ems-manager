@@ -904,6 +904,10 @@ async def test_emergency_reserve_section_reports_the_live_decision(
         "next_change_status": "reserve_unavailable",
         "next_change_status_reason": "reserve_disabled",
         "next_change_horizon_end": None,
+        "manual_min_soc_ignored": False,
+        "manual_min_soc_stored_percent": (
+            setup_integration.runtime_data.config.battery_min_soc_percent
+        ),
         "enforcement": {"status": "ok", "block_reason": None, "attempts": 0},
         "floor_hold": setup_integration.runtime_data.floor_hold_report(),
     }
@@ -1108,6 +1112,88 @@ async def test_emergency_reserve_section_reports_the_live_decision(
         "emergency_reserve"
     ]
     assert high["protection_floor_percent"] == 30.0
+
+
+@pytest.mark.parametrize("state", ["off", "on_not_raised", "on_raised"])
+async def test_manual_min_soc_is_reported_ignored_while_the_reserve_is_on(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+) -> None:
+    """On: the stored manual 20 is ignored and the resolved floor is reported."""
+    import dataclasses
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager import diagnostics as diagnostics_module
+    from custom_components.alpha_ems_manager.const import (
+        CONF_EMERGENCY_RESERVE_ENABLED,
+    )
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.runtime import (
+        physical_floor,
+    )
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
+        ReserveDecision,
+        RiskAssessment,
+        RiskLevel,
+    )
+
+    coordinator = setup_integration.runtime_data
+    monkeypatch.setattr(
+        coordinator,
+        "config",
+        dataclasses.replace(coordinator.config, battery_min_soc_percent=20.0),
+    )
+    reserve_on = state != "off"
+    real_options = diagnostics_module.entry_options
+    monkeypatch.setattr(
+        diagnostics_module,
+        "entry_options",
+        lambda c: {**real_options(c), CONF_EMERGENCY_RESERVE_ENABLED: reserve_on},
+    )
+    hass.states.async_set(
+        "number.alphaess_discharge_cutoff_soc", "12", {"unit_of_measurement": "%"}
+    )
+    now = dt_util.utcnow()
+    coordinator.emergency_reserve = ReserveDecision(
+        enabled=reserve_on,
+        risk=RiskAssessment(
+            level=RiskLevel.ANNOUNCED if state == "on_raised" else RiskLevel.NORMAL,
+            reason_code="planned_interruption" if state == "on_raised" else "none",
+            reason="x",
+            window_start=None,
+            window_end=None,
+            expected_duration=timedelta(hours=1),
+            since=now,
+        ),
+        floor_frac_per_step=(0.8 if state == "on_raised" else 0.0,),
+        current_reserve_frac=0.8 if state == "on_raised" else 0.0,
+        current_reserve_kwh=8.0 if state == "on_raised" else 0.0,
+        backup_hours=1.0,
+        next_change_at=None,
+        next_change_frac=None,
+        horizon_end=None,
+        cost_eur=None,
+        sources=(),
+    )
+    section = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "emergency_reserve"
+    ]
+    expected = physical_floor(
+        20.0,
+        {**real_options(coordinator), CONF_EMERGENCY_RESERVE_ENABLED: reserve_on},
+        12.0,
+    )
+    assert section["manual_min_soc_ignored"] is reserve_on
+    assert section["manual_min_soc_stored_percent"] == 20.0
+    assert section["protection_floor_percent"] == expected.percent
+    assert section["floor_source"] == expected.source
+    if reserve_on:
+        assert expected.percent == 12.0  # read-back, not the stored 20
+    else:
+        assert expected.percent == 20.0
 
 
 async def test_the_control_block_reports_the_extended_dispatch_gate(
