@@ -75,6 +75,29 @@ def baseline_step(flow: StepFlow, price: StepPrice) -> tuple[float, float]:
     return imp, exp
 
 
+def stored_value_eur_kwh(
+    export_price: float,
+    round_trip_efficiency_percent: float | None,
+    terminal_slope_eur_kwh: float | None,
+) -> float:
+    """Per-kWh value of stored energy: price x one-way efficiency, capped.
+
+    The export price is floored at zero and multiplied by the one-way
+    efficiency (square root of the round trip); the plan's terminal slope caps
+    it when known. The one figure values a gain and a loss alike, so day
+    buckets keep telescoping.
+    """
+    value = max(0.0, export_price)
+    rt = round_trip_efficiency_percent
+    if isinstance(rt, (int, float)) and math.isfinite(rt) and rt > 0:
+        value *= math.sqrt(min(rt, 100.0) / 100.0)
+    if isinstance(terminal_slope_eur_kwh, (int, float)) and math.isfinite(
+        terminal_slope_eur_kwh
+    ):
+        value = min(value, terminal_slope_eur_kwh)
+    return max(0.0, value)
+
+
 def net_return(
     flows: Sequence[StepFlow],
     prices: Sequence[StepPrice],

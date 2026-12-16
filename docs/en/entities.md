@@ -415,7 +415,11 @@ price). Unknown without prices.
 `sensor.alpha_ems_forecast_reliability` — %
 
 100 minus the absolute 7-day bias (%) of the active load forecaster, from
-`forecast_error_trend_load`. Unknown with too little data.
+`forecast_error_trend_load`. Unknown with too little data (fewer than 96 samples in the 7d
+and 30d windows). **Attributes:** `samples`, `window` (while known), `samples_7d`,
+`samples_30d` and `reason` (`too_few_samples`, `trend_bias_missing` or
+`active_predictor_missing` while unknown). This is not the WAPE-based accuracy in the
+diagnostics quality report, so the two figures differ.
 
 ### Plan sensors and plan_source
 

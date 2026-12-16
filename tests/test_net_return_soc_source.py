@@ -31,9 +31,10 @@ class Coordinator:
         self.config = SimpleNamespace(battery_capacity_kwh=capacity)
         self.ems_shadow = ems_runner.ShadowRunner()
         self.insight = SimpleNamespace(net_today=None)
+        self.prices = (0.2, 0.1)
 
     def priced_quarters(self):
-        return [(ems_runner._quarter_floor(self.now), 0.0, 0.2, 0.1)]
+        return [(ems_runner._quarter_floor(self.now), 0.0, *self.prices)]
 
     def read_soc_percent(self):
         return self.percent
@@ -187,3 +188,103 @@ def test_day_skipped_at_the_first_refresh_after_midnight_is_sealed_later():
     _refresh(coord, datetime(2027, 1, 6, 0, 20, tzinfo=TZ))
     assert [d.date for d in acc.sealed_days()] == ["2027-01-05"]
     assert acc.last_seal()["outcome"] == "sealed"
+
+
+@pytest.mark.parametrize(("slope", "expected"), [(None, 2.85), (0.20, 2.00)])
+def test_accumulator_values_a_soc_gain_at_the_capped_figure(slope, expected):
+    from custom_components.alpha_ems_manager.net_return import NetReturnAccumulator
+
+    acc = NetReturnAccumulator()
+    t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
+    flows = PowerFlows(
+        house_load_w=0.0,
+        pv_w=0.0,
+        battery_charge_w=0.0,
+        battery_discharge_w=0.0,
+        grid_import_w=0.0,
+        grid_export_w=0.0,
+    )
+    acc.add(t, flows, 5.0, (0.3, 0.3), TZ, 0.0, None, None, 90.25, slope)
+    acc.add(
+        t + timedelta(minutes=15),
+        flows,
+        15.0,
+        (0.3, 0.3),
+        TZ,
+        0.0,
+        None,
+        None,
+        90.25,
+        slope,
+    )
+    fields = acc.snapshot_fields()
+    assert fields["soc_revaluation_today_eur"] == pytest.approx(expected)
+    assert fields["soc_revaluation_month_eur"] == pytest.approx(expected)
+
+
+def _revaluation(coord):
+    return coord.ems_shadow.net_return.snapshot_fields()["soc_revaluation_today_eur"]
+
+
+def _gain_through_runner(coord):
+    """+5 kWh (50 % -> 100 % of 10 kWh) at export price 0.30 via the runner."""
+    coord.prices = (0.2, 0.3)
+    t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
+    _refresh(coord, t)
+    coord.percent = 100.0
+    _refresh(coord, t + timedelta(minutes=15))
+    return _revaluation(coord)
+
+
+def test_runner_feeds_the_configured_efficiency_to_the_ledger():
+    coord = Coordinator(50.0)
+    coord.config.battery_round_trip_efficiency_percent = 64.0
+    # one-way 0.8: 5 kWh x 0.30 x 0.8
+    assert _gain_through_runner(coord) == pytest.approx(1.2)
+
+
+def test_runner_feeds_the_plan_terminal_slope_to_the_ledger():
+    coord = Coordinator(50.0)
+    coord.config.battery_round_trip_efficiency_percent = 100.0
+    coord.insight.plan_terminal_slope_eur_kwh = 0.10
+    assert _gain_through_runner(coord) == pytest.approx(0.5)
+
+
+def test_runner_without_a_terminal_slope_applies_only_the_efficiency():
+    coord = Coordinator(50.0)
+    coord.config.battery_round_trip_efficiency_percent = 100.0
+    assert _gain_through_runner(coord) == pytest.approx(1.5)
+
+
+def _sealing_acc(slope):
+    from custom_components.alpha_ems_manager.net_return import NetReturnAccumulator
+
+    acc = NetReturnAccumulator()
+    flows = PowerFlows(
+        house_load_w=0.0,
+        pv_w=0.0,
+        battery_charge_w=0.0,
+        battery_discharge_w=0.0,
+        grid_import_w=0.0,
+        grid_export_w=0.0,
+    )
+    t = datetime(2027, 1, 5, 23, 30, tzinfo=TZ)
+    # SoC 5 -> 15 kWh on day one, back to 5 on day two, then a third day opens.
+    socs = [5.0, 15.0, 15.0, 5.0, 5.0, 5.0]
+    times = [t + timedelta(minutes=15 * i) for i in range(4)]
+    times += [
+        datetime(2027, 1, 7, 0, 0, tzinfo=TZ),
+        datetime(2027, 1, 7, 0, 15, tzinfo=TZ),
+    ]
+    for at, soc in zip(times, socs, strict=True):
+        acc.add(at, flows, soc, (0.3, 0.3), TZ, 0.0, None, None, 90.25, slope)
+    return acc
+
+
+@pytest.mark.parametrize(("slope", "value"), [(None, 0.285), (0.20, 0.20)])
+def test_sealed_days_use_the_capped_figure_and_telescope(slope, value):
+    days = _sealing_acc(slope).sealed_days()
+    assert [d.date for d in days] == ["2027-01-05", "2027-01-06"]
+    assert days[0].soc_adjust_eur == pytest.approx(10 * value)
+    assert days[1].soc_adjust_eur == pytest.approx(-10 * value)
+    assert sum(d.soc_adjust_eur for d in days) == pytest.approx(0.0)
