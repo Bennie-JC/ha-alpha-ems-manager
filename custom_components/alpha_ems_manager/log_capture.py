@@ -69,7 +69,7 @@ class LogSummaryHandler(logging.Handler):
             # getMessage() carries no traceback, unlike Formatter.format().
             message = sanitise_message(record.getMessage())
             self.last.append({"level": level, "message": message})
-        except Exception:  # noqa: BLE001
+        except Exception:
             return
 
     def summary(self) -> dict[str, Any]:

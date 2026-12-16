@@ -53,7 +53,6 @@ from .const import (
 from .contract_comparison import build_comparison
 from .coordinator import AlphaEmsCoordinator
 from .easee_write import EvWriteState
-from .log_capture import log_summary
 from .ems.discovery.export import redacted_profile
 from .ems.emergency_reserve.runtime import (
     emergency_enabled,
@@ -121,6 +120,7 @@ from .forecast_history import (
 )
 from .frank_source import FrankCapability, read_current_prices
 from .frank_source import discover as discover_frank
+from .log_capture import log_summary
 from .metrics import compute_window, window_from_summaries
 from .migration import MIGRATION_BACKUP_KEY
 from .option_suggestions import suggest_battery_capacity

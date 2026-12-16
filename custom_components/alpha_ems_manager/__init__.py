@@ -85,6 +85,8 @@ from .ems_store import (
 )
 from .entity_cleanup import remove_sensor_registry_entries
 from .history_store import ForecastHistoryStore
+from .log_capture import attach_handler as attach_log_handler
+from .log_capture import detach_handler as detach_log_handler
 from .migration import (
     MIGRATION_BACKUP_KEY,
     apply_mapping,
@@ -92,8 +94,6 @@ from .migration import (
     map_control_mode,
     map_permit_options,
 )
-from .log_capture import attach_handler as attach_log_handler
-from .log_capture import detach_handler as detach_log_handler
 from .services import async_register_services, async_unregister_services
 from .storage import LearningStore
 from .storage_dual_write import converge_sealed_cursor

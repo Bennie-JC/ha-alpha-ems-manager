@@ -99,7 +99,7 @@ def test_message_capped_at_200_characters(handler) -> None:
 
 
 def test_cut_inside_a_token_leaves_no_long_run() -> None:
-    token = "Zq7Xw3Vn9Bm2Lk5Jh8Gf1Dc4Sa6Pt"
+    token = "Zq7Xw3Vn9Bm2Lk5Jh8Gf1Dc4Sa6PtX"
     assert len(token) == 30
     text = "a" * 189 + " " + token + " tail"
     assert text.index(token) == 190
@@ -114,7 +114,9 @@ def test_handler_never_raises(handler) -> None:
         def __str__(self) -> str:
             raise RuntimeError("nope")
 
-    PKG.warning("%s", Bad())
+    record = logging.LogRecord(PACKAGE_LOGGER, logging.WARNING, "f", 1, "%s", (), None)
+    record.args = (Bad(),)
+    handler.emit(record)
     PKG.warning("fine")
     assert handler.warnings >= 1
 
