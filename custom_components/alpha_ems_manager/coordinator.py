@@ -554,6 +554,7 @@ from .ems.insight.achievable_power import AchievablePowerState
 from .ems.insight.advice import AdviceState
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import CounterWindow
+from .ems.insight.reserve_raise import ReserveRaiseState
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.wear_exposure import WearExposureState
 from .ems.optimizer.params import (
@@ -2255,6 +2256,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.wear_exposure = WearExposureState()
         self.capacity_trend = CapacityTrendState()
         self.advice_state = AdviceState()
+        self.reserve_raise = ReserveRaiseState()
         #: Migration marker document, loaded read-only at setup (None = none).
         self.storage_marker: dict[str, Any] | None = None
         # Legacy baseline P50 per quarter start (UTC) as issued; lets a closed
@@ -2942,6 +2944,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.advice_state = AdviceState.from_dict(
             self.runtime_store.get("advice_state")
+        )
+        self.reserve_raise = ReserveRaiseState.from_dict(
+            self.runtime_store.get("reserve_raise")
         )
         await self.evidence_store.async_load()
         error_trend(self)  # restore the stored trend before sensors read it
@@ -9355,8 +9360,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _floor_hold_percent(self) -> int | None:
         """Return the rounded floor a stop must hold, or ``None``.
 
-        The value is ``max(plan floor, emergency reserve, read-back inverter
-        discharge cutoff)``: the inverter cutoff is a permanent floor and the
+        The value is ``max(plan floor + learned raise, emergency reserve, read-back
+        inverter discharge cutoff)``: the inverter cutoff is a permanent floor and the
         reserve only adds above it. The emergency reserve is taken from the
         current decision as well as from the plan, because after an HA restart
         the plan is built before the first reserve decision exists, so its floor
@@ -9365,6 +9370,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         cutoff value) is written at all.
         """
         floor = self._plan_floor_percent()
+        if floor is not None:
+            floor = min(100, floor + self._learned_reserve_raise())
         reserve = self._reserve_floor_percent()
         if reserve is not None:
             floor = reserve if floor is None else max(floor, reserve)
@@ -9372,6 +9379,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None
         readback = self._discharge_cutoff_readback()
         return None if readback is None else max(floor, readback)
+
+    @callback
+    def _learned_reserve_raise(self) -> int:
+        """Return the learned raise (percent points) for the volatile hold.
+
+        Zero without enough fresh evidence. It only lifts the held floor; the
+        inverter cutoff setting is never written (the read-back max follows).
+        """
+        state = getattr(self, "reserve_raise", None)
+        if not isinstance(state, ReserveRaiseState):
+            return 0
+        return state.active_percent(dt_util.utcnow())
 
     @callback
     def _reserve_floor_percent(self) -> int | None:

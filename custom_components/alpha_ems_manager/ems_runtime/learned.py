@@ -540,6 +540,7 @@ def teach_weather_errors(coord: Any, tz: tzinfo) -> None:
             issues if isinstance(issues, list) else [],
             obs,
             dt_util.utcnow().timestamp(),
+            weather.get("error_table"),
         )
         coord.ems_learned = dataclasses.replace(
             coord.ems_learned, weather={**weather, "error_table": table}
