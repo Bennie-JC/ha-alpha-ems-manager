@@ -53,6 +53,7 @@ from .const import (
 from .contract_comparison import build_comparison
 from .coordinator import AlphaEmsCoordinator
 from .easee_write import EvWriteState
+from .log_capture import log_summary
 from .ems.discovery.export import redacted_profile
 from .ems.emergency_reserve.runtime import (
     emergency_enabled,
@@ -2043,6 +2044,8 @@ async def async_get_config_entry_diagnostics(
         # Insight: plan summary, net return, forecast quality, missed value.
         # Aggregates and closed-enum strings only.
         "insight": _insight_report(coordinator),
+        # Counts and the last masked messages of the integration's own log.
+        "log_summary": log_summary(),
         # Neutral contract comparison: aggregate ranges, component status and
         # disclaimers. No per-quarter values, no ranking.
         "contract_comparison": await _comparison_report(hass, coordinator),

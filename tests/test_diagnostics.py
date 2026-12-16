@@ -52,6 +52,7 @@ async def test_diagnostics_report_every_documented_section(
         "battery_capacity",
         "emergency_reserve_normal",
         "insight",
+        "log_summary",
         # Neutral contract comparison report (aggregates, component status,
         # disclaimers); empty with a reason while no quarter flows are offered.
         "contract_comparison",

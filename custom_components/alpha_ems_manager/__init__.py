@@ -92,6 +92,8 @@ from .migration import (
     map_control_mode,
     map_permit_options,
 )
+from .log_capture import attach_handler as attach_log_handler
+from .log_capture import detach_handler as detach_log_handler
 from .services import async_register_services, async_unregister_services
 from .storage import LearningStore
 from .storage_dual_write import converge_sealed_cursor
@@ -465,6 +467,7 @@ _MINOR_STEPS = {
 async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> bool:
     """Set up one Alpha EMS Manager instance."""
     _clear_fqp_notice(hass)
+    attach_log_handler()
     config = SourceConfig.from_entry(entry)
 
     # Nothing downstream can learn without this, and an integration that loads
@@ -662,6 +665,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
         ]
         if not others:
             async_unregister_services(hass)
+            detach_log_handler()
     return unloaded
 
 
