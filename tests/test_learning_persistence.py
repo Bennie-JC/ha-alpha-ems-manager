@@ -26,14 +26,7 @@ from custom_components.alpha_ems_manager.ems_store import EmsLearnedStore
 
 from .fixtures import learning_persistence_seed as seed
 
-XFAIL: dict[tuple[str, str], str] = {
-    ("battery_round_trip", "gap"): (
-        "merge_windowed clears round_trip, charge_eff and discharge_eff when a "
-        "gap leaves fewer than MIN_VALID_WINDOWS valid windows, and the battery "
-        "section keeps no last-trusted round trip (#2300 adds one on beta70 "
-        "but is not merged yet): follow-up needed to keep the trusted value"
-    ),
-}
+XFAIL: dict[tuple[str, str], str] = {}
 
 
 def _cases(case: str) -> list[Any]:
@@ -70,11 +63,28 @@ def test_every_learner_names_its_module_and_section(monkeypatch) -> None:
 
 @pytest.mark.parametrize("learner", _cases("gap"), indirect=True)
 async def test_gap_keeps_trusted_value(learner: seed.Learner) -> None:
+    values = learner.gap_values or learner.values
     state = learner.trusted()
-    trusted = learner.values(state)
+    trusted = values(state)
     assert all(v is not None for v in _flat(trusted)), "seed holds no trusted value"
     after = await learner.gap(state)
-    assert learner.values(after) == trusted
+    assert values(after) == trusted
+
+
+async def test_round_trip_gap_resolves_from_last_trusted(monkeypatch) -> None:
+    """After a gap the planner still gets the trusted value, source last_trusted."""
+    from custom_components.alpha_ems_manager.ems.forecast.efficiency_resolve import (
+        SOURCE_LAST_TRUSTED,
+    )
+
+    state = seed.trusted_battery_state()
+    after = await seed.battery_gap(state, monkeypatch)
+    # Thin evidence clears the live fields by design ...
+    assert after.battery["round_trip"] is None
+    # ... and the resolver falls back on the stored last-trusted value.
+    resolved = seed.resolved_round_trip(after)
+    assert resolved.source == SOURCE_LAST_TRUSTED
+    assert resolved.value_pct == 85.0
 
 
 @pytest.mark.parametrize("learner", _cases("restart"), indirect=True)

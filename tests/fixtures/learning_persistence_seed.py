@@ -32,6 +32,10 @@ from custom_components.alpha_ems_manager.ems.forecast.cop_learn import (
     CopParams,
     gate_cop,
 )
+from custom_components.alpha_ems_manager.ems.forecast.efficiency_resolve import (
+    last_trusted_from_mapping,
+    resolve_efficiency,
+)
 from custom_components.alpha_ems_manager.ems.forecast.load import (
     N_BUCKETS,
     BiasCorrectedLoadForecaster,
@@ -79,6 +83,10 @@ class Learner:
     previous_layout: Callable[[], dict[str, Any]]
     #: What ``values`` must return after loading ``previous_layout``.
     previous_values: Callable[[], Any]
+    #: Values that must survive a gap, when they differ from ``values`` (the
+    #: live round trip is cleared on thin evidence by design: the trusted
+    #: value then lives in ``last_trusted``).
+    gap_values: Callable[[LearnedState], Any] | None = None
 
 
 def _state(**sections: Any) -> LearnedState:
@@ -109,6 +117,8 @@ TRUSTED_BATTERY = BatteryEstimate(
     windows_skipped=1,
     days_used=28,
     days_skipped=0,
+    # The proven round trip the planner falls back on (``resolve_efficiency``).
+    last_trusted={"value_pct": 85.0, "confidence": 0.5, "day": "2026-08-18"},
 )
 
 #: Battery section as the beta.40-era layout stored it: no windows, no loss
@@ -153,6 +163,8 @@ async def battery_gap(state: LearnedState, monkeypatch: Any) -> LearnedState:
     monkeypatch.setattr(
         learned_rt, "select_consistent_days", lambda *a, **k: ([], info)
     )
+    # ``learn_battery`` stamps ``last_trusted`` with the local date.
+    monkeypatch.setattr(learned_rt.dt_util, "now", lambda: NOW)
     store = _FakeBatteryStore()
 
     async def run_in_executor(func: Callable[[], Any]) -> Any:
@@ -184,6 +196,29 @@ def battery_values(*names: str) -> Callable[[LearnedState], Any]:
         return {name: state.battery.get(name) for name in names}
 
     return values
+
+
+def resolved_round_trip(state: LearnedState) -> Any:
+    """The round-trip efficiency the planner resolves from the battery section."""
+    battery = state.battery
+    confidence = (battery.get("confidence") or {}).get("round_trip")
+    return resolve_efficiency(
+        90.0,
+        None,
+        battery.get("round_trip"),
+        confidence,
+        windows_valid=battery.get("windows_valid"),
+        last_trusted=last_trusted_from_mapping(battery.get("last_trusted")),
+        today=TODAY,
+    )
+
+
+def round_trip_trusted_values(state: LearnedState) -> Any:
+    """Stored ``last_trusted`` and the value the resolver returns from it."""
+    return {
+        "last_trusted": state.battery.get("last_trusted"),
+        "resolved_pct": resolved_round_trip(state).value_pct,
+    }
 
 
 # ----------------------------------------------------------------- weather error
@@ -395,6 +430,9 @@ def learners(monkeypatch: Any) -> dict[str, Learner]:
             previous_values=lambda fields=fields: {
                 f: PREVIOUS_BATTERY[f] for f in fields
             },
+            gap_values=round_trip_trusted_values
+            if name == "battery_round_trip"
+            else None,
         )
     out["weather_error"] = Learner(
         id="weather_error",
