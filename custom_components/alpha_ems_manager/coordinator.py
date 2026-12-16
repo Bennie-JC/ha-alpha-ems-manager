@@ -305,6 +305,7 @@ from .const import (
     EXECUTION_STOP_QUARTER_PROGRESS_UNKNOWN,
     EXECUTION_STOP_QUARTER_TARGET_REACHED,
     EXECUTION_STOP_SAFETY,
+    EXECUTION_STOP_STAGE_A_HOLD,
     EXECUTION_STOP_SWITCHED_OFF,
     EXECUTION_STOP_TIMER_NOT_REFRESHED,
     EXECUTION_STOP_WINDOW_ENDED,
@@ -326,6 +327,7 @@ from .const import (
     FLOOR_ENFORCE_NOT_LIVE,
     FLOOR_ENFORCE_NOT_OWN_MODE,
     FLOOR_ENFORCE_NOT_OWNED,
+    FLOOR_ENFORCE_RUN_STOPPED_FOR_RESERVE,
     FLOOR_ENFORCE_WRITTEN,
     FLOOR_HOLD_RENEW_MINUTES,
     HOLD_REASON_LOAD_ABOVE_FORECAST,
@@ -9465,6 +9467,30 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.reserve_enforcement = new
             sync_reserve_enforcement_issue(self.hass, new)
 
+    async def _async_stop_run_for_raised_reserve(
+        self, now: datetime, snapshot: Any
+    ) -> bool:
+        """Stop a running run whose cutoff the reserve has risen above.
+
+        A run keeps the cutoff it was armed with, and the hold is not written
+        while it runs. When the wanted floor is above that recorded cutoff and
+        SoC is within the re-arm margin of the wanted floor, the run is stopped
+        with the existing volatile stop (row scope: the plan survives); the
+        hold then takes over, at ``_safe_dispatch_cutoff``. A run's cutoff is
+        never lowered or re-written, and nothing persistent is written.
+        Returns whether a run was stopped.
+        """
+        record = self.store.execution_record
+        recorded = None if record is None else record.get("cutoff_soc_percent")
+        wanted = self._floor_hold_percent()
+        if recorded is None or wanted is None or wanted <= recorded:
+            return False
+        if not self._floor_hold_needed_now(wanted, False):
+            return False
+        return await self._async_stop_dispatch(
+            now, snapshot, EXECUTION_STOP_STAGE_A_HOLD, scope=STOP_SCOPE_ROW
+        )
+
     async def _floor_enforcement_attempt(self, now: datetime, snapshot: Any) -> str:
         if self.control_mode != CONTROL_MODE_ACTIVE:
             return FLOOR_ENFORCE_NOT_LIVE
@@ -9480,6 +9506,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # or a record a failed or unverified start left behind with nothing
         # running, commands nothing, so it never keeps the hold away (#2113).
         if self._run_owns_battery(now, snapshot):
+            if await self._async_stop_run_for_raised_reserve(now, snapshot):
+                return FLOOR_ENFORCE_RUN_STOPPED_FOR_RESERVE
             return FLOOR_ENFORCE_BUSY
         if getattr(self, "_floor_hold", None) is not None:
             return FLOOR_ENFORCE_HELD
