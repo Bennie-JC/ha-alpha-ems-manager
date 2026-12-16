@@ -535,7 +535,7 @@ In Active mode the plan also stops planning battery-to-grid export while a Live 
 | Allow selling from the battery | `allow_battery_export` | `economics` | **the plan** |
 | Minimum gain per trade | `minimum_trade_gain_eur` | `advanced` | **the plan** |
 | Extra margin per grid-charged kWh | `grid_charge_margin_eur_per_kwh` | `advanced` | **the plan** |
-| Battery wear cost per kWh | `battery_throughput_cost_eur_per_kwh` | `advanced` | **the plan** |
+| Battery wear cost override (EUR per AC kWh, optional) | `battery_throughput_cost_eur_per_kwh` | `advanced` | **the plan** |
 | Battery investment (gross) | `battery_investment_eur` | `economics` | reporting only |
 | Subsidy received | `battery_subsidy_eur` | `economics` | reporting only |
 | Other one-time credit | `other_one_time_credit_eur` | `economics` | reporting only |
@@ -578,13 +578,20 @@ for too little margin.
 Your own solar, the solar share of a mixed quarter, discharging to your house and buying
 for safety all fall **outside** it.
 
-### Battery wear cost per kWh
+### Battery wear cost override
 
-**What is this?** What a moved kWh costs you in battery wear.
+**What is this?** What a discharged kWh costs you in battery wear. By default the plan derives
+it: (investment - subsidy) x (1 - residual value) / (warranty cycles x capacity), in EUR per
+kWh DC discharged, charged once per cycle on the discharge only. The capacity is the learned
+one when plausible, otherwise the configured one. When no battery investment is known the
+fixed fallback `0.06` EUR per DC kWh applies.
 
-**Unit:** EUR/kWh. **Range:** 0.000 – 1.000, step 0.001. **Default:** `0.0`.
+**This field is an optional override.** Leave it empty for the derived value. A value here
+replaces it and counts per AC kWh through the battery, both ways.
 
-**Normal choice:** the default `0`, unless you have a figure you trust.
+**Unit:** EUR/kWh AC. **Range:** 0.000 – 1.000, step 0.001. **Default:** none (derived).
+
+**Normal choice:** leave it empty.
 
 ### Allow buying from the grid
 

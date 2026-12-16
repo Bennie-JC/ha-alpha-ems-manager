@@ -39,11 +39,10 @@ from ..ems.insight.regret_ladder import (
     replay_issued,
     unavailable_record,
 )
-from ..ems.optimizer.margins import wear_dc_from_ac_option
 from ..ems_bridge import (
     _battery,
     entry_options,
-    resolved_wear_eur_per_kwh,
+    wear_for_battery,
     snapshot_from_coordinator,
 )
 from ..ems_insight_inputs import (
@@ -217,10 +216,7 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
                 coord, day, unavailable_record("no_battery_model", len(inputs.actuals))
             )
             return
-        band = battery.bands[0]
-        wear = wear_dc_from_ac_option(
-            resolved_wear_eur_per_kwh(coord), band.eta_charge, band.eta_discharge
-        )
+        wear = wear_for_battery(snapshot, battery).eur_per_dc_kwh
         battery = replace(battery, wear_eur_per_dc_kwh=wear)
         ac = snapshot.inverter_max_ac_kw
         if ac is None:

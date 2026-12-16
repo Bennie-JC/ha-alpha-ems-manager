@@ -35,6 +35,7 @@ from homeassistant.util import dt as dt_util
 from .airco_write import restore_airco_units
 from .const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    LEGACY_UNTOUCHED_WEAR_DEFAULT,
     CONF_CONTRACT_ID,
     CONF_CONTROL_MODE,
     CONF_FRANK_ENTRY_ID,
@@ -451,6 +452,42 @@ def _migrate_2_8_to_2_9(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     remove_sensor_registry_entries(hass, entry, _RETIRED_SENSOR_KEYS_2_9)
 
 
+def _migrate_2_9_to_2_10(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Drop the old untouched wear default; wear is derived from the purchase now.
+
+    Every untouched install stored the old form default exactly. That value is
+    removed and recorded in ``migration_backup``; any other stored value is a
+    deliberate override and stays. Options only; a rerun changes nothing.
+    """
+    options = dict(entry.options)
+    stored = options.get(CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH)
+    if (
+        isinstance(stored, int | float)
+        and not isinstance(stored, bool)
+        and stored == LEGACY_UNTOUCHED_WEAR_DEFAULT
+    ):
+        del options[CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH]
+        item = {
+            "key": CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+            "value": stored,
+            "target": None,
+        }
+        marker = options.get(MIGRATION_BACKUP_KEY)
+        if isinstance(marker, dict):
+            recorded = marker.get("dropped")
+            options[MIGRATION_BACKUP_KEY] = {
+                **marker,
+                "dropped": [*(recorded if isinstance(recorded, list) else []), item],
+            }
+        else:
+            options[MIGRATION_BACKUP_KEY] = {
+                "source_minor_version": entry.minor_version,
+                "timestamp": dt_util.utcnow().isoformat(),
+                "dropped": [item],
+            }
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=10)
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
 _MINOR_STEPS = {
     (2, 1): _migrate_2_1_to_2_2,
@@ -461,6 +498,7 @@ _MINOR_STEPS = {
     (2, 6): _migrate_2_6_to_2_7,
     (2, 7): _migrate_2_7_to_2_8,
     (2, 8): _migrate_2_8_to_2_9,
+    (2, 9): _migrate_2_9_to_2_10,
 }
 
 
