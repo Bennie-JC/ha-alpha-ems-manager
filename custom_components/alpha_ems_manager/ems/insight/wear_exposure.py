@@ -1,0 +1,199 @@
+"""Battery wear exposure counter (pure, no HA imports).
+
+Wear cannot be learned from data, exposure can be measured: equivalent cycles,
+C-rate (mean and p95), hours at a high and at a low SoC, and cell temperature
+when a source exists. One closed quarter is recorded per call, into daily
+buckets that are pruned to a fixed window. A quarter with a missing SoC or
+power is counted as missing, never as zero exposure.
+
+Sampling smooths peaks, so the C-rate statistics are labelled ``derived``.
+The SoC bands here are exposure bands for the stress factor
+(``ems.optimizer.wear_model``), not the inverter cutoff.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Any
+
+from .accounting import equivalent_cycles, throughput_from_soc_step
+
+#: Hours at or above / at or below these SoC edges count as high / low dwell.
+HIGH_SOC_PERCENT = 90.0
+LOW_SOC_PERCENT = 20.0
+#: Daily buckets kept (older ones are pruned on every record).
+WINDOW_DAYS = 90
+QUARTER_HOURS = 0.25
+LABEL_DERIVED = "derived"
+NOT_COMPUTED = "not computed"
+REASON_NO_SOURCE = "no_source"
+REASON_NO_DATA = "no_data"
+
+_C_RATE_DIGITS = 4
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _new_day() -> dict[str, Any]:
+    return {
+        "quarters": 0,
+        "missing": 0,
+        "step_quarters": 0,
+        "throughput_kwh": 0.0,
+        "high_soc_h": 0.0,
+        "low_soc_h": 0.0,
+        "c_rates": [],
+        "temp_sum": 0.0,
+        "temp_n": 0,
+    }
+
+
+def percentile(values: list[float], fraction: float) -> float | None:
+    """Nearest-rank percentile; ``None`` for an empty series."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    rank = max(1, math.ceil(fraction * len(ordered)))
+    return ordered[rank - 1]
+
+
+@dataclass
+class WearExposureState:
+    """Daily exposure buckets and the previous SoC; round-trips as a section."""
+
+    days: dict[str, dict[str, Any]] = field(default_factory=dict)
+    last_soc_percent: float | None = None
+
+    def record_quarter(
+        self,
+        day: str,
+        soc_percent: float | None,
+        battery_power_kw: float | None,
+        capacity_kwh: float | None,
+        temperature_c: float | None = None,
+    ) -> bool:
+        """Add one closed quarter to ``day`` (``YYYY-MM-DD``); True when changed.
+
+        ``battery_power_kw`` is a signed power, only its magnitude is used.
+        Missing SoC, power or capacity counts the quarter as missing and adds
+        no exposure; the SoC step chain restarts after it.
+        """
+        soc = _number(soc_percent)
+        power = _number(battery_power_kw)
+        capacity = _number(capacity_kwh)
+        bucket = self.days.setdefault(day, _new_day())
+        bucket["quarters"] += 1
+        if soc is None or power is None or capacity is None or capacity <= 0:
+            bucket["missing"] += 1
+            self.last_soc_percent = None
+            self._prune()
+            return True
+        if self.last_soc_percent is not None:
+            bucket["step_quarters"] += 1
+            bucket["throughput_kwh"] += throughput_from_soc_step(
+                self.last_soc_percent / 100.0 * capacity, soc / 100.0 * capacity
+            )
+        self.last_soc_percent = soc
+        bucket["c_rates"].append(round(abs(power) / capacity, _C_RATE_DIGITS))
+        if soc >= HIGH_SOC_PERCENT:
+            bucket["high_soc_h"] += QUARTER_HOURS
+        if soc <= LOW_SOC_PERCENT:
+            bucket["low_soc_h"] += QUARTER_HOURS
+        temp = _number(temperature_c)
+        if temp is not None:
+            bucket["temp_sum"] += temp
+            bucket["temp_n"] += 1
+        self._prune()
+        return True
+
+    def _prune(self) -> None:
+        for old in sorted(self.days)[:-WINDOW_DAYS]:
+            del self.days[old]
+
+    def summary(self, capacity_kwh: float | None) -> dict[str, Any]:
+        """Exposure over the window; unknown parts say why they are unknown."""
+        days = self.days.values()
+        measured = sum(d["quarters"] - d["missing"] for d in days)
+        missing = sum(d["missing"] for d in days)
+        out: dict[str, Any] = {
+            "window_days": WINDOW_DAYS,
+            "days": len(self.days),
+            "quarters_measured": measured,
+            "quarters_missing": missing,
+        }
+        if measured == 0:
+            out.update(
+                status=NOT_COMPUTED,
+                reason=REASON_NO_DATA,
+                temperature_c=_temperature(days),
+            )
+            return out
+        c_rates = [c for d in days for c in d["c_rates"]]
+        cycles = equivalent_cycles(sum(d["throughput_kwh"] for d in days), capacity_kwh)
+        out.update(
+            status="computed",
+            equivalent_cycles=None if cycles is None else round(cycles, 4),
+            c_rate_mean=round(sum(c_rates) / len(c_rates), _C_RATE_DIGITS),
+            c_rate_p95=percentile(c_rates, 0.95),
+            c_rate_label=LABEL_DERIVED,
+            high_soc_hours=round(sum(d["high_soc_h"] for d in days), 4),
+            low_soc_hours=round(sum(d["low_soc_h"] for d in days), 4),
+            high_soc_edge_percent=HIGH_SOC_PERCENT,
+            low_soc_edge_percent=LOW_SOC_PERCENT,
+            temperature_c=_temperature(days),
+        )
+        return out
+
+    def to_dict(self) -> dict[str, Any]:
+        """JSON-safe section."""
+        return {
+            "days": {
+                k: dict(v, c_rates=list(v["c_rates"])) for k, v in self.days.items()
+            },
+            "last_soc_percent": self.last_soc_percent,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> WearExposureState:
+        """Restore a section; malformed days are dropped, never raised."""
+        state = cls()
+        if not isinstance(raw, dict):
+            return state
+        days = raw.get("days")
+        for key, value in (days if isinstance(days, dict) else {}).items():
+            bucket = _restore_day(value)
+            if isinstance(key, str) and bucket is not None:
+                state.days[key] = bucket
+        state.last_soc_percent = _number(raw.get("last_soc_percent"))
+        state._prune()
+        return state
+
+
+def _restore_day(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    bucket = _new_day()
+    for name, default in bucket.items():
+        if name == "c_rates":
+            rates = value.get(name)
+            parsed = [_number(x) for x in rates] if isinstance(rates, list) else []
+            bucket[name] = [r for r in parsed if r is not None]
+            continue
+        got = _number(value.get(name))
+        if got is None:
+            return None
+        bucket[name] = type(default)(got)
+    return bucket
+
+
+def _temperature(days: Any) -> dict[str, Any]:
+    n = sum(d["temp_n"] for d in days)
+    if n == 0:
+        return {"status": NOT_COMPUTED, "reason": REASON_NO_SOURCE}
+    mean = sum(d["temp_sum"] for d in days) / n
+    return {"status": "computed", "mean": round(mean, 2), "samples": n}
