@@ -276,6 +276,7 @@ from .ems_bridge import (
     build_problem_inputs,
     capacity_raise_for,
     curtail_decision,
+    efficiency_evidence_fields,
     entry_options,
     ev_phase_indices,
     resolve_coordinator_efficiency,
@@ -1833,6 +1834,7 @@ def snapshot_from_refresh(
             if isinstance(learned_confidence, Mapping)
             else None
         ),
+        **efficiency_evidence_fields(learned),
         battery_efficiency_override_percent=getattr(
             cfg, "battery_efficiency_override_percent", None
         ),
