@@ -37,7 +37,8 @@ from .ems.insight.ledger import (
     add_totals,
     aggregate_weeks,
 )
-from .ems.tariffs.netting_cap import split_export, year_key
+from .ems.tariffs.netting_cap import settlement_year_key, split_export
+from .ems.tariffs.netting_period import DEFAULT_PERIOD_START, NETTING_END
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -76,6 +77,9 @@ class LedgerStore:
         self._weeks: dict[str, dict[WeekKey, WeekTotals]] = {}
         self._last_slot: dict[str, datetime] = {}
         self._ytd = NettingYtd()
+        #: Settlement period start (month, day); set from the options at setup.
+        #: The default 1 January keeps the calendar-year counters.
+        self.period_start: tuple[int, int] = DEFAULT_PERIOD_START
 
     @property
     def weeks(self) -> dict[str, dict[WeekKey, WeekTotals]]:
@@ -160,7 +164,9 @@ class LedgerStore:
     ) -> tuple[list[LedgerSample], NettingYtd]:
         """Cap the net-metered exports of the slots and advance the counters.
 
-        Slots run oldest first. A slot of a later local year first resets the
+        Slots run oldest first. A slot on or after local 2027-01-01 is neither
+        capped nor counted. A slot of a later settlement year (see
+        :func:`settlement_year_key`) first resets the
         counters (and clears ``partial_year``); a slot of an earlier year than
         the counters is left uncapped and uncounted. Within a slot every sample
         is capped against the volumes *before* the slot, then the counter
@@ -174,7 +180,11 @@ class LedgerStore:
             by_slot[sample.slot_start].append(sample)
         out: list[LedgerSample] = []
         for slot in sorted(by_slot):
-            year = year_key(slot, tz)
+            if slot.astimezone(tz).date() >= NETTING_END:
+                # Netting ends on 2027-01-01: not capped, not counted.
+                out.extend(by_slot[slot])
+                continue
+            year = settlement_year_key(slot, tz, self.period_start)
             if ytd.year is None:
                 ytd = replace(ytd, year=year)
             elif year > ytd.year:

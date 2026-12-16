@@ -200,6 +200,8 @@ from .const import (
     CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_MAX_EXPORT_KW,
+    CONF_NETTING_PERIOD_START_DAY,
+    CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_YTD_BALANCE_KWH,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_OWN_PRICE_SOURCE_ENABLED,
@@ -1239,6 +1241,9 @@ class SourceConfig:
     #: Optional year-to-date netting balance in kWh (import minus export); only a
     #: last-resort budget source when recorder statistics are missing.
     netting_ytd_balance_kwh: float | None = None
+    #: Netting settlement period start (month, day); ``None`` = 1 January.
+    netting_period_start_month: int | None = None
+    netting_period_start_day: int | None = None
     #: Advanced override of the normal emergency reserve in percent; ``None`` =
     #: the learned suggestion or the configured target.
     emergency_reserve_override_percent: float | None = None
@@ -1345,6 +1350,12 @@ class SourceConfig:
             netting_ytd_balance_kwh=_optional_number(
                 value(CONF_NETTING_YTD_BALANCE_KWH)
             ),
+            netting_period_start_month=_optional_whole(
+                value(CONF_NETTING_PERIOD_START_MONTH)
+            ),
+            netting_period_start_day=_optional_whole(
+                value(CONF_NETTING_PERIOD_START_DAY)
+            ),
             emergency_reserve_override_percent=_optional_number(
                 value(CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT)
             ),
@@ -1449,6 +1460,14 @@ class SourceConfig:
                 or ""
             ),
         )
+
+
+def _optional_whole(raw: Any) -> int | None:
+    """Return a stored whole number (month or day) as an int, or ``None``."""
+    number = _optional_number(raw)
+    if number is None or not number.is_integer():
+        return None
+    return int(number)
 
 
 def _optional_number(raw: Any) -> float | None:

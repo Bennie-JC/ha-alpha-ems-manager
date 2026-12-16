@@ -21,8 +21,13 @@ from custom_components.alpha_ems_manager.const import (
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_GRID_IMPORT_ENERGY_ENTITY,
+    CONF_NETTING_PERIOD_START_DAY,
+    CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_YTD_BALANCE_KWH,
     CONF_OWN_PRICE_SOURCE_ENABLED,
+)
+from custom_components.alpha_ems_manager.ems.tariffs.netting_period import (
+    resolve_period_start,
 )
 from custom_components.alpha_ems_manager.ems_bridge import (
     resolve_coordinator_efficiency,
@@ -312,3 +317,130 @@ async def test_netting_ytd_balance_form_serialises_like_the_frontend(
     field = next(f for f in out if f["name"] == CONF_NETTING_YTD_BALANCE_KWH)
     assert field["description"]["suggested_value"] == 250.0
     assert f"clear_{CONF_NETTING_YTD_BALANCE_KWH}" in {f["name"] for f in out}
+
+
+async def test_netting_period_start_round_trips_and_reaches_the_config(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    config = setup_integration.runtime_data.config
+    assert resolve_period_start(
+        config.netting_period_start_month, config.netting_period_start_day
+    ) == (1, 1, "default_calendar_year")
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_NETTING_PERIOD_START_MONTH: 7, CONF_NETTING_PERIOD_START_DAY: 1},
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[CONF_NETTING_PERIOD_START_MONTH] == 7
+    assert setup_integration.options[CONF_NETTING_PERIOD_START_DAY] == 1
+    config = setup_integration.runtime_data.config
+    assert (config.netting_period_start_month, config.netting_period_start_day) == (
+        7,
+        1,
+    )
+    assert resolve_period_start(
+        config.netting_period_start_month, config.netting_period_start_day
+    ) == (7, 1, "option")
+    assert setup_integration.runtime_data.ledger.period_start == (7, 1)
+    # The saved value comes back as the suggestion of the reopened form.
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    out = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    month = next(f for f in out if f["name"] == CONF_NETTING_PERIOD_START_MONTH)
+    assert month["description"]["suggested_value"] == 7
+
+
+@pytest.mark.parametrize(
+    ("month", "day"), [(2, 30), (2, 29), (13, 1), (4, 31), (0, 1), (1, 0)]
+)
+async def test_netting_period_start_rejects_invalid_dates(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, month: int, day: int
+) -> None:
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    try:
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                CONF_NETTING_PERIOD_START_MONTH: month,
+                CONF_NETTING_PERIOD_START_DAY: day,
+            },
+        )
+    except vol.Invalid:
+        # Out of the selector range: refused by the schema itself.
+        assert month in (0, 13) or day == 0
+    else:
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {
+            CONF_NETTING_PERIOD_START_DAY: "netting_period_invalid_date"
+        }
+    assert CONF_NETTING_PERIOD_START_MONTH not in setup_integration.options
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_netting_period_error_is_translated(lang: str) -> None:
+    import json
+    from pathlib import Path
+
+    path = Path(__file__).parent.parent / "custom_components" / "alpha_ems_manager"
+    data = json.loads((path / "translations" / f"{lang}.json").read_text())
+    assert data["options"]["error"]["netting_period_invalid_date"].strip()
+
+
+async def test_netting_period_start_partial_pair_is_unset_and_not_an_error(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_NETTING_PERIOD_START_MONTH: 7}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    config = setup_integration.runtime_data.config
+    assert resolve_period_start(
+        config.netting_period_start_month, config.netting_period_start_day
+    ) == (1, 1, "default_calendar_year")
+
+
+async def test_netting_period_start_clear_unsets_both(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            CONF_NETTING_PERIOD_START_MONTH: 7,
+            CONF_NETTING_PERIOD_START_DAY: 1,
+        },
+    )
+    await hass.async_block_till_done()
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            f"clear_{CONF_NETTING_PERIOD_START_MONTH}": True,
+            f"clear_{CONF_NETTING_PERIOD_START_DAY}": True,
+        },
+    )
+    await hass.async_block_till_done()
+    assert setup_integration.options[CONF_NETTING_PERIOD_START_MONTH] is None
+    assert setup_integration.options[CONF_NETTING_PERIOD_START_DAY] is None
+    assert setup_integration.runtime_data.config.netting_period_start_month is None
+
+
+async def test_netting_period_start_creates_no_issue_or_notification(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from homeassistant.helpers import issue_registry as ir
+
+    before = set(ir.async_get(hass).issues)
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_NETTING_PERIOD_START_MONTH: 7, CONF_NETTING_PERIOD_START_DAY: 1},
+    )
+    await hass.async_block_till_done()
+    assert set(ir.async_get(hass).issues) == before
+    assert not hass.states.async_all("persistent_notification")
