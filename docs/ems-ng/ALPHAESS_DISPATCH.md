@@ -46,13 +46,15 @@ Open API.
 
 ## Extended dispatch (gated)
 
-Mode 1 (PV-only charge) and the PV switch off (curtail, a mode-2 arm with the
-switch off) are executable only while the mode-1 flag (`mode1_gate`) is open.
-The flag needs the setup recogniser to say recognised, the helper entities, and
-shadow evidence. Nothing supplies shadow evidence yet, so it ships closed. The
-`alphaess_extended_allowlist` option is kept but no gate reads it. The PV switch
-and curtail move to their own flag in P-1186; until then they follow this closed
-flag. Unknown means refuse, and the mode-2-only behaviour stays.
+Mode 1 (PV-only charge) is executable only while the mode-1 flag (`mode1_gate`)
+is open. The flag needs the setup recogniser to say recognised, the helper
+entities, and shadow evidence. Nothing supplies shadow evidence yet, so it ships
+closed. The `alphaess_extended_allowlist` option is kept but no gate reads it.
+The PV switch off and curtail follow their own flag (`pv_switch_gate`): the
+mode-1 flag plus the PV read-back. An unreadable read-back closes it, and so
+does a recorded last PV command that differs from the read-back; with no
+command history it does not close. It is always closed while the mode-1 flag is
+closed. Unknown means refuse, and the mode-2-only behaviour stays.
 
 - Transitions: PV-only charge and PV off never jump from or to discharge; they
   pass through hold, and the dwell applies.
