@@ -109,6 +109,7 @@
   },
   "options": {
     "error": {
+      "netting_period_invalid_date": "Maand en dag vormen geen echte datum. Gebruik een geldige datum zoals 1 juli (29 februari wordt niet geaccepteerd).",
       "entity_not_found": "Die entiteit bestaat niet. Kies er een die op dit moment beschikbaar is.",
       "invalid_power_entity": "Dit moet een vermogenssensor in W of kW zijn.",
       "invalid_energy_entity": "Dit moet een energiesensor in Wh of kWh zijn.",
@@ -707,6 +708,8 @@
           "boiler_kwh_day_override": "Boilerenergie overschrijven",
           "ev_kwh_day_override": "EV-energie overschrijven (geavanceerd)",
           "netting_ytd_balance_kwh": "Saldo sinds 1 januari",
+          "netting_period_start_month": "Start salderingsperiode: maand",
+          "netting_period_start_day": "Start salderingsperiode: dag",
           "grid_power_alt_entity": "Alternatieve netvermogensensor",
           "grid_source_override": "Bron netvermogen (geavanceerd)",
           "pv_power_alt_entity": "Alternatieve PV-vermogensensor",
@@ -734,6 +737,8 @@
           "clear_boiler_kwh_day_override": "Wissen: Boilerenergie overschrijven",
           "clear_ev_kwh_day_override": "Wissen: EV-energie overschrijven",
           "clear_netting_ytd_balance_kwh": "Wissen: Saldo sinds 1 januari",
+          "clear_netting_period_start_month": "Wissen: Start salderingsperiode (maand)",
+          "clear_netting_period_start_day": "Wissen: Start salderingsperiode (dag)",
           "clear_grid_power_alt_entity": "Wissen: Alternatieve netvermogensensor",
           "clear_pv_power_alt_entity": "Wissen: Alternatieve PV-vermogensensor"
         },
@@ -742,6 +747,8 @@
           "boiler_kwh_day_override": "Optioneel. Forceert de dagelijkse boilerenergie van de planner, in kWh per dag. Leeg gebruikt de geleerde waarde zodra die betrouwbaar is, anders een veilige standaard.",
           "ev_kwh_day_override": "Optioneel. Forceert de dagelijkse EV-laadenergie van de planner, in kWh per dag. Leeg gebruikt de geleerde waarde zodra die betrouwbaar is, anders een veilige standaard.",
           "netting_ytd_balance_kwh": "Optioneel. Import min export sinds 1 januari in kWh (0+), van de energiemeters. Alleen in 2026, zonder recorder-statistieken en bij een onvolledig grootboek. Leeg behoudt de opgeslagen waarde.",
+          "netting_period_start_month": "Optioneel. Maand (1-12) waarin het saldeerjaar van je leverancier begint. Vul maand en dag samen in; leeg betekent 1 januari.",
+          "netting_period_start_day": "Optioneel. Dag van die maand (1-31) waarop het saldeerjaar van je leverancier begint. 29 februari wordt niet geaccepteerd.",
           "grid_power_alt_entity": "Optioneel. Een tweede sensor die hetzelfde netvermogen meet. De EMS vergelijkt hem met de ingestelde sensor en schakelt in automatische stand alleen over als hij duidelijk beter is.",
           "grid_source_override": "Automatisch volgt de vergelijking: de ingestelde sensor blijft, tenzij het alternatief duidelijk beter is. Primair of alternatief dwingt die sensor af.",
           "pv_power_alt_entity": "Optioneel. Een tweede sensor die hetzelfde PV-vermogen meet. De EMS vergelijkt hem met de ingestelde sensor en schakelt in automatische stand alleen over als hij duidelijk beter is.",
@@ -769,6 +776,8 @@
           "clear_boiler_kwh_day_override": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_ev_kwh_day_override": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_netting_ytd_balance_kwh": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_netting_period_start_month": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_netting_period_start_day": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_grid_power_alt_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_pv_power_alt_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
         }
@@ -964,6 +973,7 @@
         "no_plan_yet": "Er is nog geen plan gemaakt.",
         "not_reached_within_horizon": "Het plan brengt de batterij binnen de planningshorizon niet tot de minimale laadtoestand.",
         "no_price_data": "Er zijn nog geen day-ahead-prijzen opgeslagen.",
+        "no_price_for_current_quarter": "Er zijn prijzen opgeslagen, maar geen enkele dekt het huidige kwartier.",
         "no_pv": "Er is geen PV-voorspelling beschikbaar.",
         "no_reserve_projection": "Er kon geen reserveprojectie worden gevormd.",
         "no_change_planned": "De noodreservevloer verandert niet binnen de planningshorizon.",
@@ -2022,25 +2032,6 @@
       "title": "Weersverwachting verminderd",
       "description": "De weersverwachting komt niet van een live bron. Alpha EMS probeert vijf stappen in volgorde: 1 de primaire weerentiteit, 2 de tweede weerentiteit, 3 de opgeslagen verwachting (alleen het toekomstige deel, hoogstens 12 uur oud), 4 een seizoensprofiel per maand en uur, 5 de huidige temperatuur herhaald. Een bron wordt overgeslagen als zijn verwachting verouderd is: ouder dan 3 uur (uurlijks) of 12 uur (dagelijks). Plannen blijven geldig maar temperatuurafhankelijke schattingen zijn minder nauwkeurig. Deze melding verdwijnt na 3 planningsrondes met een live bron."
     },
-    "supplier_profile": {
-      "title": "Leveranciersprofiel moet worden bevestigd",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Bevestig het leveranciersprofiel",
-            "description": "Het tariefprofiel van {supplier} is gewijzigd of heeft een onbevestigde component ({reasons}). De prijzen blijven het laatst bevestigde profiel gebruiken. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden om het nieuwe profiel toe te passen.\n\nVergoeding (aan jou betaald): {compensation}\nKosten (door jou betaald): {costs}\nVoorwaardelijke bonus (alleen als aan de voorwaarde is voldaan): {conditional_bonus}\n\nProfiel van {supplier}, versie {version}.\n\nOnderdelen (waarde, teken, btw-basis):\n{components}\n\nBron: {source_url} (gedateerd {source_date}).\n\nBevestigen slaat uw bevestiging van deze onderdelen voor deze profielversie op. Een bonus die van een voorwaarde afhangt wordt hier niet bevestigd; doe dat in de integratie-opties.",
-            "data": {
-              "confirm_profile": "Ik heb deze voorwaarden met de bron vergeleken en bevestig ze"
-            }
-          }
-        },
-        "abort": {
-          "no_profile": "Er geldt vandaag geen leveranciersprofiel, dus er is niets te bevestigen. Controleer de leverancier in de integratie-opties.",
-          "entry_not_found": "De integratie-invoer van deze melding bestaat niet meer.",
-          "not_confirmed": "Er is niets bevestigd. De melding blijft staan tot het profiel is bevestigd."
-        }
-      }
-    },
     "device_function_unconfirmed": {
       "title": "Apparaat {name} heeft een functie nodig",
       "fix_flow": {
@@ -2059,32 +2050,9 @@
         }
       }
     },
-    "supplier_profile_unconfirmed": {
-      "title": "Leveranciersprofiel moet worden bevestigd",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Bevestig het leveranciersprofiel",
-            "description": "Het tariefprofiel van {supplier} is nog niet bevestigd ({reasons}) en er is geen eerder bevestigde versie, dus de import- en exportprijssensoren blijven onbekend (reden: supplier_unconfirmed) en handelen is geblokkeerd. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden. Deze melding verdwijnt zodra het profiel is bevestigd.\n\nVergoeding (aan jou betaald): {compensation}\nKosten (door jou betaald): {costs}\nVoorwaardelijke bonus (alleen als aan de voorwaarde is voldaan): {conditional_bonus}\n\nProfiel van {supplier}, versie {version}.\n\nOnderdelen (waarde, teken, btw-basis):\n{components}\n\nBron: {source_url} (gedateerd {source_date}).\n\nBevestigen slaat uw bevestiging van deze onderdelen voor deze profielversie op. Een bonus die van een voorwaarde afhangt wordt hier niet bevestigd; doe dat in de integratie-opties.",
-            "data": {
-              "confirm_profile": "Ik heb deze voorwaarden met de bron vergeleken en bevestig ze"
-            }
-          }
-        },
-        "abort": {
-          "no_profile": "Er geldt vandaag geen leveranciersprofiel, dus er is niets te bevestigen. Controleer de leverancier in de integratie-opties.",
-          "entry_not_found": "De integratie-invoer van deze melding bestaat niet meer.",
-          "not_confirmed": "Er is niets bevestigd. De melding blijft staan tot het profiel is bevestigd."
-        }
-      }
-    },
     "tariff_registry_invalid": {
       "title": "Leveranciersregister is niet het bedoelde register",
       "description": "De lokale registeroverschrijving is ongeldig of het meegeleverde leveranciersregister is onleesbaar (redencode: {reason}). Alpha EMS gebruikt het meegeleverde register zolang dat kan, anders geldt er geen leveranciersprofiel. Herstel of verwijder het overschrijvingsbestand, of installeer de integratie opnieuw."
-    },
-    "registry_update_available": {
-      "title": "Update van het leveranciersregister beschikbaar",
-      "description": "Een gevalideerde update van het leveranciersregister (versie {version}) is gedownload en bewaard. Er is nog niets toegepast. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden."
     },
     "health_sensor_missing": {
       "title": "Een sensor ontbreekt",
@@ -2154,36 +2122,9 @@
       "description": "De ingestelde leverancier ({supplier}) kan niet worden omgezet naar een prijsprofiel, dus de import- en exportprijssensoren blijven onbekend (reden: supplier_unresolved); marktprijzen worden nooit als all-in prijs getoond. Open Alpha EMS Manager, kies Configureren, ga naar de economiepagina en controleer of kies de leverancier en het contract opnieuw. Deze melding verdwijnt zodra de leverancier wordt herkend.",
       "title": "Prijsleverancier kan niet worden bepaald"
     },
-    "tariffs_unconfirmed": {
-      "description": "Alpha EMS kan deze tariefonderdelen niet bevestigen: {missing}. Tot ze bevestigd zijn blijft de batterij in eigen verbruik en wordt er niet van het net geladen of teruggeleverd, noch gepland noch uitgevoerd. Dit geldt ook kort na een herstart, tot de eerste planningsronde. Open Alpha EMS Manager, kies Configureren, ga naar de economiepagina en vul de onderdelen aan. Staat bij een onderdeel leveranciersvoorwaarden, dan heeft de leverancier die voor die periode nog niet gepubliceerd: de handel blijft voor die kwartieren geblokkeerd tot ze gepubliceerd en bevestigd zijn, terwijl het eigen verbruik doorgaat. Deze melding verdwijnt zodra de tarieven bevestigd zijn.",
-      "title": "Tarieven zijn niet bevestigd: geen netshandel"
-    },
-    "tariffs_unconfirmed_notice": {
-      "description": "Alpha EMS kan deze leveranciersvoorwaarden niet bevestigen: {missing}. Ze hebben geen invloed op de handel, dus de planning loopt door, maar ze zitten niet in getoonde kosten en tellen niet als 0 mee. Open Alpha EMS Manager, kies Configureren, ga naar de economiepagina en bevestig ze. Deze melding verdwijnt zodra ze bevestigd zijn.",
-      "title": "Sommige leveranciersvoorwaarden zijn niet bevestigd"
-    },
     "tariff_missing_future_period": {
       "title": "Geen bevestigd tarief voor een toekomstige periode",
       "description": "Het planningsvenster bevat datums zonder tariefprofiel van {supplier}, van {from} tot {to}. De betreffende kwartieren worden niet voor handel gepland totdat een profiel ze dekt. Deze melding verdwijnt zodra een profiel deze datums dekt."
-    },
-    "tariffs_unconfirmed_supplier": {
-      "title": "Tarieven zijn niet bevestigd: geen netshandel",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Bevestig het leveranciersprofiel",
-            "description": "Alpha EMS kan deze tariefonderdelen niet bevestigen: {missing}. Zolang ze onbevestigd zijn, blijft de batterij in zelfverbruikmodus en wordt er niet van het net geladen of geëxporteerd. Het bevestigen van de leveranciersvoorwaarden hieronder lost dit op.\n\nProfiel van {supplier}, versie {version}.\n\nOnderdelen (waarde, teken, btw-basis):\n{components}\n\nBron: {source_url} (gedateerd {source_date}).\n\nBevestigen slaat uw bevestiging van deze onderdelen voor deze profielversie op. Een bonus die van een voorwaarde afhangt wordt hier niet bevestigd; doe dat in de integratie-opties.",
-            "data": {
-              "confirm_profile": "Ik heb deze voorwaarden met de bron vergeleken en bevestig ze"
-            }
-          }
-        },
-        "abort": {
-          "no_profile": "Er geldt vandaag geen leveranciersprofiel, dus er is niets te bevestigen. Controleer de leverancier in de integratie-opties.",
-          "entry_not_found": "De integratie-invoer van deze melding bestaat niet meer.",
-          "not_confirmed": "Er is niets bevestigd. De melding blijft staan tot het profiel is bevestigd."
-        }
-      }
     }
   },
   "services": {

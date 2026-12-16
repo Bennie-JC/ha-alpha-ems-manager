@@ -531,3 +531,114 @@ def test_zero_power_actions_stay_hold_only():
     from custom_components.alpha_ems_manager import ems_plan_view
 
     assert {"hold"} == ems_plan_view._ZERO_POWER_ACTIONS
+
+
+# --- P-1335: a hold row that is not executed is modelled as self_consume ---------
+
+
+def _hold_view(load_kwh: float = 0.5, pv_kwh: float = 0.0) -> LpPlanView:
+    """Three all-zero (hold) quarters with a chosen house load and PV."""
+    view = _plan_view([(0, 0, 0)] * 3)
+    view.load_kwh[:] = [load_kwh] * 3
+    view.pv_kwh[:] = [pv_kwh] * 3
+    return view
+
+
+def _record(start: str, decision: str = "model_self_consume"):
+    from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
+        HoldExecutionRecord,
+    )
+
+    return HoldExecutionRecord(quarter_start=start, decision=decision, reason="r")
+
+
+START0 = "2030-01-10T00:00:00+00:00"
+
+
+def test_modelled_hold_row_becomes_self_consume_with_native_discharge():
+    # load 2.0 kW, pv 0.4 kW, cap 3 kW -> -1.6 ; cap 1 kW -> -1.0 ; pv > load -> 0
+    for load, pv, cap, expected in [
+        (0.5, 0.1, 3.0, -1.6),
+        (0.5, 0.1, 1.0, -1.0),
+        (0.1, 0.5, 3.0, 0.0),
+    ]:
+        rows = lp_series_rows(
+            _hold_view(load, pv),
+            None,
+            hold_execution=_record(START0),
+            max_discharge_kw=cap,
+        )
+        assert rows[0]["action"] == "self_consume"
+        assert rows[0]["battery_kw"] == expected
+        assert rows[0]["house_load_kw"] == round(load * 4, 3)
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        None,
+        _record(START0, "write_hold"),
+        _record("2030-01-09T23:45:00Z"),
+        _record("2030-01-10T00:15:00+00:00"),
+    ],
+)
+def test_unmodelled_hold_row_stays_hold_at_zero_kw(record):
+    rows = lp_series_rows(
+        _hold_view(), None, hold_execution=record, max_discharge_kw=3.0
+    )
+    # The first quarter is never modelled by these records.
+    assert rows[0]["action"] == "hold"
+    assert rows[0]["battery_kw"] == 0.0
+    if record is not None and record.quarter_start.endswith("00:15:00+00:00"):
+        assert rows[1]["action"] == "self_consume"  # only the record's own quarter
+    else:
+        assert [r["action"] for r in rows] == ["hold"] * 3
+        assert [r["battery_kw"] for r in rows] == [0.0] * 3
+
+
+def test_only_the_current_quarter_is_modelled():
+    rows = lp_series_rows(
+        _hold_view(), None, hold_execution=_record(START0), max_discharge_kw=3.0
+    )
+    assert [r["action"] for r in rows] == ["self_consume", "hold", "hold"]
+    assert [r["battery_kw"] for r in rows[1:]] == [0.0, 0.0]
+
+
+@pytest.mark.parametrize("cap", [None, 0.0, -1.0, float("nan"), float("inf")])
+def test_modelled_hold_without_a_usable_discharge_cap_stays_hold(cap):
+    rows = lp_series_rows(
+        _hold_view(), None, hold_execution=_record(START0), max_discharge_kw=cap
+    )
+    assert rows[0]["action"] == "hold"
+    assert rows[0]["battery_kw"] == 0.0
+
+
+def _modelled_coordinator(view, record, cap=3.0):
+    coord = _advice_coordinator(view)
+    coord.hold_execution_record = record
+    coord.config = SimpleNamespace(
+        allow_grid_charging=True, battery_max_discharge_kw=cap
+    )
+    coord.display_plan_view = lambda: view
+    coord.battery_plan = None
+    return coord
+
+
+def test_next_action_and_planned_kw_follow_the_modelled_row(monkeypatch):
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
+    view = _hold_view(0.5, 0.1)
+    coord = _modelled_coordinator(view, _record(START0))
+    assert sensor_module._ng_next_action_value(coord) == "self_consume"
+    attrs = sensor_module._ng_next_action_attributes(coord)
+    assert attrs["planned_battery_kw"] == -1.6
+    assert sensor_module._lp_series(coord)[0]["action"] == "self_consume"
+    for record in (
+        None,
+        _record(START0, "write_hold"),
+        _record("2030-01-09T23:45:00Z"),
+    ):
+        coord = _modelled_coordinator(view, record)
+        assert sensor_module._ng_next_action_value(coord) == "hold"
+        assert sensor_module._ng_next_action_attributes(coord) == {
+            "planned_battery_kw": None
+        }

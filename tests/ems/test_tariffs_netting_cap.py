@@ -7,6 +7,7 @@ import pytest
 
 from custom_components.alpha_ems_manager.ems.comparison import netting_fraction
 from custom_components.alpha_ems_manager.ems.tariffs.netting_cap import (
+    settlement_year_key,
     split_export,
     year_key,
 )
@@ -74,3 +75,42 @@ def test_agrees_with_netting_fraction_on_full_year(imp_scale):
     # Imports first, exports after: identical to f * export.
     credited_total, _ = split_export(sum(imp), 0.0, sum(exp))
     assert credited_total == pytest.approx(f * sum(exp))
+
+
+_AMS = ZoneInfo("Europe/Amsterdam")
+
+
+def _slots():
+    return [
+        datetime(y, m, d, h, tzinfo=UTC)
+        for y in (2025, 2026, 2027)
+        for m, d in ((1, 1), (2, 28), (6, 30), (7, 1), (12, 31))
+        for h in (0, 12, 23)
+    ]
+
+
+@pytest.mark.parametrize("slot", _slots())
+def test_settlement_key_with_default_start_equals_year_key(slot):
+    assert settlement_year_key(slot, _AMS) == year_key(slot, _AMS)
+    assert settlement_year_key(slot, _AMS, (1, 1)) == year_key(slot, _AMS)
+
+
+def test_settlement_key_with_a_1_july_start():
+    key = lambda d: settlement_year_key(d, _AMS, (7, 1))  # noqa: E731
+    jun = datetime(2026, 6, 1, 10, tzinfo=UTC)
+    jan = datetime(2026, 1, 1, 10, tzinfo=UTC)
+    jul = datetime(2026, 7, 1, 10, tzinfo=UTC)
+    assert key(jun) == key(jan) == 2025
+    assert key(jul) == 2026
+
+
+def test_settlement_key_uses_the_local_date():
+    # 22:30 UTC on 30 June is 00:30 local on 1 July.
+    assert (
+        settlement_year_key(datetime(2026, 6, 30, 22, 30, tzinfo=UTC), _AMS, (7, 1))
+        == 2026
+    )
+    assert (
+        settlement_year_key(datetime(2026, 6, 30, 21, 30, tzinfo=UTC), _AMS, (7, 1))
+        == 2025
+    )

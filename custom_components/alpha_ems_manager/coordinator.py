@@ -25,6 +25,8 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     EVENT_CORE_CONFIG_UPDATE,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     SUN_EVENT_SUNRISE,
     SUN_EVENT_SUNSET,
 )
@@ -200,6 +202,8 @@ from .const import (
     CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_MAX_EXPORT_KW,
+    CONF_NETTING_PERIOD_START_DAY,
+    CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_YTD_BALANCE_KWH,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_OWN_PRICE_SOURCE_ENABLED,
@@ -422,6 +426,7 @@ from .const import (
     PRICE_FLAG_EXPORT_CROSS_CHECK_FAILED,
     PRICE_FLAG_IMPORT_CROSS_CHECK_FAILED,
     PRICE_LEG_ALL_IN_CASH,
+    PRICE_NEXT_DAY_NOT_PUBLISHED,
     PRICE_SOURCES,
     PRICE_TOMORROW_NOT_PUBLISHED,
     PRICE_UNAVAILABLE_NOT_CONFIGURED,
@@ -1239,6 +1244,9 @@ class SourceConfig:
     #: Optional year-to-date netting balance in kWh (import minus export); only a
     #: last-resort budget source when recorder statistics are missing.
     netting_ytd_balance_kwh: float | None = None
+    #: Netting settlement period start (month, day); ``None`` = 1 January.
+    netting_period_start_month: int | None = None
+    netting_period_start_day: int | None = None
     #: Advanced override of the normal emergency reserve in percent; ``None`` =
     #: the learned suggestion or the configured target.
     emergency_reserve_override_percent: float | None = None
@@ -1345,6 +1353,12 @@ class SourceConfig:
             netting_ytd_balance_kwh=_optional_number(
                 value(CONF_NETTING_YTD_BALANCE_KWH)
             ),
+            netting_period_start_month=_optional_whole(
+                value(CONF_NETTING_PERIOD_START_MONTH)
+            ),
+            netting_period_start_day=_optional_whole(
+                value(CONF_NETTING_PERIOD_START_DAY)
+            ),
             emergency_reserve_override_percent=_optional_number(
                 value(CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT)
             ),
@@ -1449,6 +1463,14 @@ class SourceConfig:
                 or ""
             ),
         )
+
+
+def _optional_whole(raw: Any) -> int | None:
+    """Return a stored whole number (month or day) as an int, or ``None``."""
+    number = _optional_number(raw)
+    if number is None or not number.is_integer():
+        return None
+    return int(number)
 
 
 def _optional_number(raw: Any) -> float | None:
@@ -2563,6 +2585,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # before the enable, and a correction landing between them would arm a
         # dispatch against half-written values.
         self._execution_lock = asyncio.Lock()
+        self._soc_evaluation_pending = False
         # --- beta.27: the per-quarter execution envelope ---------------------
         #: The quarter currently authorised for execution. Carried in its own
         #: right, because a run that ends at a boundary used to leave the quarter
@@ -3255,6 +3278,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
 
+        # The floor hold is armed on an SoC change inside the re-arm margin, not
+        # only on the 60 s tick: the SoC can cross the threshold between samples.
+        if self.config.battery_soc_entity:
+            self.entry.async_on_unload(
+                async_track_state_change_event(
+                    self.hass, [self.config.battery_soc_entity], self._handle_soc_change
+                )
+            )
+
         start_weather_refresh(self)
         self.entry.async_on_unload(
             async_track_time_interval(
@@ -3794,6 +3826,56 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         something to rate-limit against.
         """
         self.hass.async_create_task(self.async_refresh())
+
+    @callback
+    def _handle_soc_change(self, event: Event) -> None:
+        """Arm the floor hold on an SoC change inside the re-arm margin.
+
+        Writes nothing itself. It returns when control is not active, a hold is
+        already in memory, the new state is unknown, the SoC is above
+        ``floor + margin``, the execution lock is held or an evaluation is
+        already pending; otherwise it schedules one evaluation of the tick's
+        floor-hold path. The 60 s tick stays as the fallback.
+        """
+        if self.control_mode != CONTROL_MODE_ACTIVE:
+            return
+        if not self.config.control_execution_enabled:
+            return
+        if getattr(self, "_floor_hold", None) is not None:
+            return
+        if getattr(self, "_soc_evaluation_pending", False):
+            return
+        new_state = event.data.get("new_state")
+        if new_state is None or new_state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+            return
+        soc = self._read_soc_percent()
+        wanted = self._floor_hold_percent()
+        if soc is None or wanted is None:
+            return
+        if soc > wanted + self._floor_hold_margin_percent():
+            return
+        if self._execution_lock.locked():
+            return
+        self._soc_evaluation_pending = True
+        self.hass.async_create_task(self._async_soc_evaluation(dt_util.utcnow()))
+
+    async def _async_soc_evaluation(self, now: datetime) -> None:
+        """Run the tick's floor-hold path once for an SoC event (lock, no queue)."""
+        try:
+            if self._execution_lock.locked():
+                return
+            async with self._execution_lock:
+                snapshot = read_snapshot(self.hass, options=self._schedule_options)
+                self._refresh_known_inverter_cutoff()
+                self._refresh_explicit_hold_row(now, snapshot)
+                await self._async_enforce_floor_hold(now, snapshot)
+        except Exception:
+            _LOGGER.exception(
+                "The SoC-triggered floor-hold evaluation failed; the next tick "
+                "will retry"
+            )
+        finally:
+            self._soc_evaluation_pending = False
 
     @callback
     def _handle_safety_sample(self, now: datetime) -> None:
@@ -5875,7 +5957,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if options is None:
             return []
         if getattr(self.config, "supplier_id", "") and price_unavailable_reason(
-            self
+            self, check_current_quarter=False
         ) in (REASON_SUPPLIER_UNRESOLVED, REASON_SUPPLIER_UNCONFIRMED):
             # A configured supplier that does not resolve (or has no confirmed
             # profile) is never priced from
@@ -5911,7 +5993,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def price_rows_unconfirmed(self) -> bool:
         """Return True when :meth:`display_price_rows` shows market prices (#1618)."""
         return (
-            price_unavailable_reason(self) == REASON_SUPPLIER_UNCONFIRMED
+            price_unavailable_reason(self, check_current_quarter=False)
+            == REASON_SUPPLIER_UNCONFIRMED
             and not self.priced_quarters()
             and bool(self.market_quarters())
         )
@@ -17025,10 +17108,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.price_own_rejected[day] = verdict.reason or "rejected"
             return None
         self.price_own_rejected.pop(day, None)
-        # The forecast carries only the target day; the flag reports whether the
-        # store also holds the next day completely (diagnostic only).
-        next_day = store.get_day(day + timedelta(days=1)) if store else None
-        tomorrow_ready = next_day is not None and next_day.complete
+
+        # The forecast carries only the target day. ``next_day_available`` says
+        # whether the store also holds the day after the target day completely;
+        # the deprecated ``tomorrow_available`` alias says whether the day after
+        # *today* is priced, so it agrees with the ``price.tomorrow`` block.
+        def _priced(d: date) -> bool:
+            held = store.get_day(d) if store else None
+            return held is not None and held.complete
+
+        today = now.astimezone(tz).date()
+        next_ready = _priced(day + timedelta(days=1))
+        tomorrow_ready = _priced(today + timedelta(days=1))
         forecast = build_price_forecast(
             (("today", price_day_to_blocks(stored)),),
             tz_key=str(tz),
@@ -17039,7 +17130,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             apply_vat=False,
             today_available=True,
             tomorrow_available=tomorrow_ready,
-            tomorrow_reason=None if tomorrow_ready else PRICE_TOMORROW_NOT_PUBLISHED,
+            tomorrow_reason=None if tomorrow_ready else PRICE_NEXT_DAY_NOT_PUBLISHED,
+            next_day_available=next_ready,
+            next_day_reason=None if next_ready else PRICE_NEXT_DAY_NOT_PUBLISHED,
             provenance=PriceProvenance(
                 source_updated_at=store.fetched_at(day) if store is not None else None
             ),
@@ -17342,6 +17435,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 today_available=True,
                 tomorrow_available=tomorrow_read.available,
                 tomorrow_reason=tomorrow_read.reason,
+                # Same definition as the own path: the day after the target day.
+                # The source never publishes beyond tomorrow, so for the
+                # tomorrow target it is not published.
+                next_day_available=tomorrow_read.available if day == today else False,
+                next_day_reason=(
+                    tomorrow_read.reason
+                    if day == today
+                    else PRICE_TOMORROW_NOT_PUBLISHED
+                ),
                 provenance=provenance,
                 extra_flags=flags,
             )

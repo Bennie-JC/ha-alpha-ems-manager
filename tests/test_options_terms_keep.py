@@ -128,6 +128,18 @@ async def test_empty_submission_keeps_everything(
     assert terms.is_confirmed(profile)
 
 
+async def test_options_flow_confirms_the_profile_and_stores_user_terms(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The options flow is the confirmation route once the repair flow is gone."""
+    assert CONF_USER_TERMS not in setup_integration.options
+    terms, profile = await _submit(
+        hass, setup_integration, "supplier_terms", {"confirm_profile": True}
+    )
+    assert CONF_USER_TERMS in setup_integration.options
+    assert terms.is_confirmed(profile)
+
+
 @pytest.mark.parametrize("kind", ["fixed_monthly", "purchase_markup"])
 @pytest.mark.parametrize("step_id", STEPS)
 async def test_clear_checkbox_removes_exactly_that_override(

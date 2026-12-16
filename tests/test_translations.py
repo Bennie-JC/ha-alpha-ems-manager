@@ -102,6 +102,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "boiler_kwh_day_override",
         "ev_kwh_day_override",
         "netting_ytd_balance_kwh",
+        "netting_period_start_month",
+        "netting_period_start_day",
         "grid_power_alt_entity",
         "grid_source_override",
         "pv_power_alt_entity",
@@ -131,6 +133,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "clear_boiler_kwh_day_override",
         "clear_ev_kwh_day_override",
         "clear_netting_ytd_balance_kwh",
+        "clear_netting_period_start_month",
+        "clear_netting_period_start_day",
         "clear_grid_power_alt_entity",
         "clear_pv_power_alt_entity",
     ],
@@ -730,12 +734,10 @@ def test_price_supplier_issue_text_exists_in_en_and_nl():
         assert options["supplier_unconfirmed"]
         assert options["tariffs_unconfirmed"]
         assert options["comparison_disabled"]
-        unconfirmed = data["issues"]["supplier_profile_unconfirmed"]
-        text = unconfirmed["fix_flow"]["step"]["confirm"]["description"]
-        assert unconfirmed["title"] and "{supplier}" in text
-        # No text may promise a last confirmed profile when none exists.
-        assert "last confirmed" not in text.lower()
-        assert "laatst bevestigd" not in text.lower()
+        # D-0314: the supplier-profile repair issues are retired.
+        assert "supplier_profile" not in data["issues"]
+        assert "supplier_profile_unconfirmed" not in data["issues"]
+        assert not any(k.startswith("tariffs_unconfirmed") for k in data["issues"])
 
 
 pytestmark = pytest.mark.usefixtures("full_profile")
