@@ -53,6 +53,7 @@ from .alphaess_adapter import (
     dispatch_mode_of,
     dispatch_readback_compatible,
     mode1_gate,
+    pv_switch_gate,
     read_discharge_cutoff_percent,
     read_dispatch_mode_labels,
     read_snapshot,
@@ -11293,6 +11294,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "mode": CONTROL_MODE_OFF,
             "state": CONTROL_STATE_OFF,
             "extended_dispatch_gate": self._extended_dispatch_gate_report(snapshot),
+            "pv_switch_gate": self._pv_switch_gate_report(snapshot),
             "recognition": self._recognition_report(snapshot),
             "execution_available": CONTROL_EXECUTION_AVAILABLE,
             "execution_enabled": self.config.control_execution_enabled,
@@ -11375,12 +11377,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None
         return max(float(write_floor), float(math.ceil(cutoff)))
 
+    def _pv_switch_gate(self, snapshot: Any, mode1: Any) -> Any:
+        """The PV-switch flag: the mode-1 flag plus the PV read-back condition.
+
+        No PV command is recorded anywhere yet, so the history is ``None`` (the
+        first-use procedure belongs to the PV-switch issue).
+        """
+        return pv_switch_gate(mode1, snapshot, None)
+
     def _extended_dispatch_gate_report(self, snapshot: Any) -> dict[str, Any]:
         """The mode-1 flag as reported in the control block (diagnostics key kept).
 
         Reported, never acted on here.
         """
         gate = self._mode1_gate(snapshot)
+        return {"open": gate.open, "reason": gate.reason}
+
+    def _pv_switch_gate_report(self, snapshot: Any) -> dict[str, Any]:
+        """The PV-switch flag as reported in the control block; never acted on."""
+        gate = self._pv_switch_gate(snapshot, self._mode1_gate(snapshot))
         return {"open": gate.open, "reason": gate.reason}
 
     @callback
@@ -17016,6 +17031,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         mode1_gate = self._mode1_gate(snapshot)
         mode1_open = mode1_gate.open
         self.ems_shadow.extended_dispatch_open = mode1_open
+        pv_switch_open = self._pv_switch_gate(snapshot, mode1_gate).open
+        self.ems_shadow.pv_switch_open = pv_switch_open
         self._sync_shadow_evidence(getattr(mode1_gate, "reason", None))
         # One snapshot for the whole evaluation, so the gate cannot see a
         # different world halfway through deciding.
@@ -17531,6 +17548,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 live_intent,
                 commands,
                 extended_open=mode1_open,
+                pv_switch_open=pv_switch_open,
                 mode_labels=read_dispatch_mode_labels(self.hass),
             )
         if refusal is not None:
@@ -17957,6 +17975,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "mode": mode,
             "state": state,
             "extended_dispatch_gate": self._extended_dispatch_gate_report(snapshot),
+            "pv_switch_gate": self._pv_switch_gate_report(snapshot),
             "recognition": self._recognition_report(snapshot),
             "execution_available": CONTROL_EXECUTION_AVAILABLE,
             "execution_enabled": self.config.control_execution_enabled,

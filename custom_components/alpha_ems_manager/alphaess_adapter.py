@@ -714,6 +714,29 @@ def mode1_gate(
     return GateResult(True, "open")
 
 
+def pv_switch_gate(
+    mode1: GateResult,
+    snapshot: DeviceSnapshot | None,
+    last_pv_command: bool | None,
+) -> GateResult:
+    """Decide whether the PV switch (curtail, PV off) may be used.
+
+    Pure and fail closed. It is the mode-1 flag plus the PV read-back condition:
+    an unreadable read-back refuses, and so does a recorded ``last_pv_command``
+    that differs from the read-back. With no command history the flag does not
+    close on that account (requiring a recorded command before the first command
+    could be sent would be a deadlock); the first-use procedure is defined
+    elsewhere. Reads nothing and writes nothing.
+    """
+    if not mode1.open:
+        return GateResult(False, "mode1_closed")
+    if snapshot is None or snapshot.dispatch_pv_enabled is None:
+        return GateResult(False, "pv_switch_readback_unavailable")
+    if last_pv_command is not None and snapshot.dispatch_pv_enabled != last_pv_command:
+        return GateResult(False, "pv_switch_readback_mismatch")
+    return GateResult(True, "open")
+
+
 @callback
 def steps_outside_capability(steps: tuple[CommandStep, ...]) -> tuple[str, ...]:
     """Return the entity ids this release may not write, in order.
@@ -747,11 +770,14 @@ async def async_execute(
     intent: str | None = None,
     context_registry: OwnContextRegistry | None = None,
     extended_open: bool = False,
+    pv_switch_open: bool = False,
 ) -> int:
     """Send a planned command, and return how many steps were sent.
 
     ``extended_open`` is the result of :func:`mode1_gate`; it defaults
     to closed, and only while it is true may mode 1 (PV-only charge) be sent.
+    ``pv_switch_open`` is the result of :func:`pv_switch_gate`; it defaults to
+    closed, and only while it is true may the PV switch be turned off.
 
     **Never reached in this release.** The pipeline refuses first, and this
     refuses again: the barrier is checked here so that the only way to command an
@@ -792,6 +818,7 @@ async def async_execute(
         intent,
         steps,
         extended_open=extended_open,
+        pv_switch_open=pv_switch_open,
         mode_labels=read_dispatch_mode_labels(hass),
     )
     if refusal is not None:

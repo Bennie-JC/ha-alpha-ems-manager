@@ -275,7 +275,7 @@ async def test_gate_open_sends_pv_off_with_mode_two_and_enable_last() -> None:
     hass = fake_hass()
     steps = pv_off_arm()
     sent = await async_execute(
-        hass, steps, intent=EXECUTION_INTENT_GRID_CHARGE, extended_open=True
+        hass, steps, intent=EXECUTION_INTENT_GRID_CHARGE, pv_switch_open=True
     )
     calls = hass.services.async_call.await_args_list
     assert sent == len(calls) == len(steps)
@@ -283,6 +283,19 @@ async def test_gate_open_sends_pv_off_with_mode_two_and_enable_last() -> None:
     assert calls[0].args[2]["option"] == DISPATCH_MODE_LABELS[2]
     assert entities.index(DISPATCH_PV_SWITCH) < entities.index(DISPATCH_ENABLE)
     assert entities[-1] == DISPATCH_ENABLE
+
+
+def test_pv_off_follows_the_pv_switch_flag_only() -> None:
+    def refusal(**flags):
+        return dispatch_refusal(
+            EXECUTION_INTENT_GRID_CHARGE,
+            pv_off_arm(),
+            mode_labels=STANDARD_MODE_LABELS,
+            **flags,
+        )
+
+    assert refusal(extended_open=True) == CONTROL_REFUSE_PV_SWITCH
+    assert refusal(pv_switch_open=True) is None
 
 
 def test_a_pv_off_after_the_enable_is_refused_even_with_the_gate_open() -> None:
@@ -295,6 +308,7 @@ def test_a_pv_off_after_the_enable_is_refused_even_with_the_gate_open() -> None:
             EXECUTION_INTENT_GRID_CHARGE,
             reordered,
             extended_open=True,
+            pv_switch_open=True,
             mode_labels=STANDARD_MODE_LABELS,
         )
         == CONTROL_REFUSE_PV_SWITCH

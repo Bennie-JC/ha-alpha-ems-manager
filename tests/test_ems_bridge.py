@@ -653,11 +653,16 @@ def test_curtail_write_path_is_true_only_while_the_gate_is_open():
         None,
     )
     closed = ActuatorCapability.from_specs(*spec)
-    opened = ActuatorCapability.from_specs(*spec, extended_dispatch_open=True)
+    opened = ActuatorCapability.from_specs(*spec, pv_switch_open=True)
+    mode1_only = ActuatorCapability.from_specs(*spec, extended_dispatch_open=True)
     shut = b.build_problem_inputs(_snap(actuator_capability=closed)).inputs.problem
     live = b.build_problem_inputs(_snap(actuator_capability=opened)).inputs.problem
     assert shut.curtail_write_path is False
     assert live.curtail_write_path is True
+    # The mode-1 flag alone neither opens curtail nor loses its own row kinds.
+    assert "curtail" in mode1_only.uncommandable_actions
+    assert mode1_only.executable_row_kinds != closed.executable_row_kinds
+    assert opened.executable_row_kinds == closed.executable_row_kinds
 
 
 def test_resolve_coordinator_efficiency_sources():

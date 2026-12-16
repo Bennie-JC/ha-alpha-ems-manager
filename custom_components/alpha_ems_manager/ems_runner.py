@@ -2090,6 +2090,7 @@ class ShadowRunner:
     #: Result of the extended-dispatch gate, set by the owner of the gate. Closed
     #: by default; it only adds ``pv_only_charge`` to the capability.
     extended_dispatch_open: bool = False
+    pv_switch_open: bool = False
     #: Running net-return totals for the insight snapshot; in memory only.
     net_return: NetReturnAccumulator = field(default_factory=NetReturnAccumulator)
     #: ``(today, month)`` totals of the last ``feed_net_return``; in memory only.
@@ -3224,6 +3225,7 @@ class ShadowRunner:
                     problem.inverter,
                     problem.max_export_kw,
                     extended_dispatch_open=self.extended_dispatch_open,
+                    pv_switch_open=self.pv_switch_open,
                 )
                 target.capability = capability
                 target.problem = problem

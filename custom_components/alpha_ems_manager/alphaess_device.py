@@ -1023,6 +1023,7 @@ def dispatch_refusal(
     steps: tuple[CommandStep, ...],
     *,
     extended_open: bool = False,
+    pv_switch_open: bool = False,
     mode_labels: Mapping[int, str] | None = None,
 ) -> str | None:
     """Return why a Dispatch step list must not be sent, or ``None`` if it may be.
@@ -1053,7 +1054,8 @@ def dispatch_refusal(
       bare 32000 for anything outside modes 1, 2, 3 and 5.
     * an **unknown intent**, refused before either of the above is considered.
 
-    **PV switch off (curtail)** is refused unless the gate is open, and always when
+    **PV switch off (curtail)** is refused unless the PV-switch flag
+    (``pv_switch_open``, separate from ``extended_open``) is open, and always when
     it follows the activation boolean.
 
     **Gate-conditional intent and modes.** ``extended_open`` is the result of the
@@ -1084,8 +1086,9 @@ def dispatch_refusal(
         executable = {
             labels[mode] for mode in CONTROL_GATED_DISPATCH_MODES if mode in labels
         }
-    # **PV switch off is curtailment, and only the open gate may send it.** It must
-    # also come before the activation boolean, which is what makes it take effect.
+    # **PV switch off is curtailment, and only the open PV-switch flag may send
+    # it.** It must also come before the activation boolean, which is what makes it
+    # take effect.
     enable_seen = False
     for step in steps:
         if step.entity_id == DISPATCH_ENABLE:
@@ -1093,7 +1096,7 @@ def dispatch_refusal(
         pv_off = (
             step.entity_id == DISPATCH_PV_SWITCH and step.service == SERVICE_TURN_OFF[1]
         )
-        if pv_off and (not extended_open or enable_seen):
+        if pv_off and (not pv_switch_open or enable_seen):
             return CONTROL_REFUSE_PV_SWITCH
     for step in steps:
         if step.entity_id == DISPATCH_POWER:

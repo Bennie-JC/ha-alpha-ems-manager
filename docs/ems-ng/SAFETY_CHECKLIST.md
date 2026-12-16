@@ -146,8 +146,12 @@ only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`,
   the count is saved through the existing learning-store save (no new write
   site) and shown under `ems_shadow.shadow_evidence`. The option
   `alphaess_extended_allowlist` is kept but no gate reads it, and the gate does
-  not read a last PV command. Until the separate PV-switch flag (P-1186) exists,
-  the PV switch off and curtail follow the same closed flag. Unknown or
+  not read a last PV command. The separate PV-switch flag
+  (`pv_switch_gate`: the mode-1 flag plus the PV read-back; a recorded last PV
+  command must equal it, no history does not close it; reasons `mode1_closed`,
+  `pv_switch_readback_unavailable`, `pv_switch_readback_mismatch`, `open`) is
+  the only flag the PV switch off and curtail follow, and it is reported as
+  `control.pv_switch_gate`. Unknown or
   unreadable means refuse; a refusal keeps the mode-2-only behaviour. The gate
   adds no write site; diagnostics report it as `control.extended_dispatch_gate`.
 - The EV charger write path is the generic adapter (`ev_adapter.py::_call_service`,
