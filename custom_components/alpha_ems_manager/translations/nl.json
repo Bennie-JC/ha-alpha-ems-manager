@@ -569,7 +569,9 @@
           "price_retention_days": "Prijsgeschiedenis bewaren (dagen)",
           "daily_house_load_entity": "Dagelijks huisverbruik (validatie)",
           "grid_import_energy_entity": "Cumulatieve afnamemeter (optioneel)",
-          "grid_export_energy_entity": "Cumulatieve teruglevermeter (optioneel)"
+          "grid_export_energy_entity": "Cumulatieve teruglevermeter (optioneel)",
+          "battery_charge_energy_entity": "Batterij-laadteller (cumulatief)",
+          "battery_discharge_energy_entity": "Batterij-ontlaadteller (cumulatief)"
         },
         "data_description": {
           "battery_efficiency_override": "Optioneel. Forceert het rendement heen en terug dat de planner gebruikt, in procent (50 tot 100). Leeg gebruikt de geleerde waarde zodra die betrouwbaar is, anders het getal hierboven.",
@@ -588,7 +590,9 @@
           "price_retention_days": "Hoeveel dagen prijsgeschiedenis bewaard blijven. 0 bewaart alles. Standaard 400.",
           "daily_house_load_entity": "Optioneel cumulatief dagtotaal in kWh, alleen als controle aan het eind van de dag.",
           "grid_import_energy_entity": "Een totaalteller voor afgenomen energie van de meter zelf, in kWh. Optioneel en alleen-lezen; wordt alleen gebruikt voor de jaarlijkse saldering. Heeft geen invloed op planning, handel of aansturing.",
-          "grid_export_energy_entity": "Een totale teruggeleverde-energieteller van de meter, in kWh. Optioneel; alleen gebruikt om gerapporteerde export te controleren. Beïnvloedt planning, handel of besturing nooit."
+          "grid_export_energy_entity": "Een totale teruggeleverde-energieteller van de meter, in kWh. Optioneel; alleen gebruikt om gerapporteerde export te controleren. Beïnvloedt planning, handel of besturing nooit.",
+          "battery_charge_energy_entity": "Optionele, alleen-lezen batterij-laadteller in kWh. Alleen diagnostiek: bepaalt of hij DC- of AC-zijde telt. Beïnvloedt de besturing nooit.",
+          "battery_discharge_energy_entity": "Optionele, alleen-lezen batterij-ontlaadteller in kWh. Alleen diagnostiek: bepaalt of hij DC- of AC-zijde telt. Beïnvloedt de besturing nooit."
         }
       },
       "advanced_menu": {

@@ -143,6 +143,8 @@ from .const import (
     CONF_ALPHAESS_EXTENDED_ALLOWLIST,
     CONF_AUTO_DASHBOARD,
     CONF_BATTERY_CAPACITY_KWH,
+    CONF_BATTERY_CHARGE_ENERGY_ENTITY,
+    CONF_BATTERY_DISCHARGE_ENERGY_ENTITY,
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
@@ -538,6 +540,7 @@ from .ems.forecast.load import (
 from .ems.forecast.load_components import ComponentBias
 from .ems.forecast.price_plausibility import price_plausibility
 from .ems.forecast.state import LearnedState
+from .ems.insight.counter_side import CounterWindow
 from .ems.insight.snapshot import build_snapshot
 from .ems.optimizer.params import (
     PARAM_GRID_CHARGE_MARGIN,
@@ -1074,6 +1077,8 @@ class SourceConfig:
     #: Optional cumulative export counter, read only by the beta.48 audit.
     grid_export_energy_entity: str | None
     grid_import_energy_entity: str | None
+    battery_charge_energy_entity: str | None
+    battery_discharge_energy_entity: str | None
     grid_power_sign: str
     frank_entry_id: str | None
     use_pv_forecast: bool
@@ -1242,6 +1247,8 @@ class SourceConfig:
             grid_power_entity=value(CONF_GRID_POWER_ENTITY),
             grid_export_energy_entity=value(CONF_GRID_EXPORT_ENERGY_ENTITY),
             grid_import_energy_entity=value(CONF_GRID_IMPORT_ENERGY_ENTITY),
+            battery_charge_energy_entity=value(CONF_BATTERY_CHARGE_ENERGY_ENTITY),
+            battery_discharge_energy_entity=value(CONF_BATTERY_DISCHARGE_ENERGY_ENTITY),
             grid_power_sign=value(CONF_GRID_POWER_SIGN, DEFAULT_GRID_POWER_SIGN),
             frank_entry_id=value(CONF_FRANK_ENTRY_ID),
             use_pv_forecast=bool(value(CONF_USE_PV_FORECAST, False)),
@@ -2524,6 +2531,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._quarter_import_counter_from: float | None = None
         self._quarter_import_counter_to: float | None = None
         self._quarter_import_counter_at_cursor: float | None = None
+        self.battery_counter_window = CounterWindow()
         #: Finished meter reconciliations, bounded. Diagnostics only. beta.48.
         self._meter_audits: deque[dict[str, Any]] = deque(
             maxlen=MAX_METER_AUDITS_REPORTED
@@ -3445,6 +3453,54 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None
         return normalize_energy_kwh(
             state.state, state.attributes.get("unit_of_measurement")
+        )
+
+    def _read_energy_counter_kwh(self, entity_id: str | None) -> float | None:
+        """Read a cumulative energy counter in kWh; ``None`` is never a zero."""
+        if not entity_id:
+            return None
+        state = self.hass.states.get(entity_id)
+        if state is None:
+            return None
+        return normalize_energy_kwh(
+            state.state, state.attributes.get("unit_of_measurement")
+        )
+
+    def read_battery_charge_counter_kwh(self) -> float | None:
+        """Cumulative battery charge counter in kWh, or ``None`` (read-only)."""
+        return self._read_energy_counter_kwh(self.config.battery_charge_energy_entity)
+
+    def read_battery_discharge_counter_kwh(self) -> float | None:
+        """Cumulative battery discharge counter in kWh, or ``None`` (read-only)."""
+        return self._read_energy_counter_kwh(
+            self.config.battery_discharge_energy_entity
+        )
+
+    @callback
+    def _record_battery_counter_sample(self, now: datetime) -> None:
+        """Feed the diagnostics-only counter-side window (no effect elsewhere)."""
+        cfg = self.config
+        if not (
+            cfg.battery_charge_energy_entity and cfg.battery_discharge_energy_entity
+        ):
+            return
+        soc = self.read_soc_percent()
+        capacity = cfg.battery_capacity_kwh
+        soc_kwh = (
+            soc / 100.0 * capacity
+            if soc is not None and capacity and capacity > 0
+            else None
+        )
+        charge_w, discharge_w = split_battery_power(
+            self._read_power(cfg.battery_power_entity), cfg.battery_power_sign
+        )
+        self.battery_counter_window.record(
+            now.timestamp() / 3600.0,
+            self.read_battery_charge_counter_kwh(),
+            self.read_battery_discharge_counter_kwh(),
+            soc_kwh,
+            None if charge_w is None else charge_w / 1000.0,
+            None if discharge_w is None else discharge_w / 1000.0,
         )
 
     def read_daily_house_load_kwh(self) -> float | None:
@@ -5922,6 +5978,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         longer than :data:`MAX_SAMPLE_GAP_SECONDS` accrues nothing rather than
         extrapolating across a silence, and reset keyed on ``quarter_start`` alone.
         """
+        self._record_battery_counter_sample(now)
         quarter = self._quarter
         if quarter is None:
             self._quarter_sampled_at = None
