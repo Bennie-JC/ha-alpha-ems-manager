@@ -225,6 +225,18 @@ Onbekende waarden zijn `null`. Alleen getallen en vaste labels: geen entiteits-i
 
 ---
 
+## Wat zegt het dashboard-blok?
+
+**Kijk in:** `dashboard`
+
+`state` is `managed` (Alpha EMS houdt het dashboard bij), `user_modified` (je hebt het
+aangepast, dus Alpha EMS laat jouw versie staan), `unavailable` (Lovelace was niet
+bereikbaar) of `disabled` (de optie staat uit); `not_synced` vóór de eerste sync.
+`action` is de laatste beslissing. Voor een aangepast dashboard wordt geen reparatie
+gemaakt.
+
+---
+
 ## Wat is het installation-profile-blok?
 
 **Kijk in:** `installation_profile`

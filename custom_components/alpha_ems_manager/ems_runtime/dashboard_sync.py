@@ -5,8 +5,8 @@ The dashboard is created once in Home Assistant's own Lovelace dashboards
 language of the config we last wrote are kept in a Store. A later version, or a
 change of Home Assistant's language, regenerates the dashboard only while the
 live config still hashes to the stored value; an edited dashboard is never
-overwritten and raises the ``dashboard_modified`` repair issue instead. No other
-dashboard is ever read or written.
+overwritten; that state is reported in diagnostics (no repair issue is raised).
+No other dashboard is ever read or written.
 
 Lovelace internals are not a stable API, so everything that touches them sits
 behind :class:`DashboardBackend`; when it is unavailable the sync logs and skips.
@@ -16,6 +16,8 @@ belongs to the user's Home Assistant.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 from collections.abc import Callable
 from typing import Any, Protocol
@@ -174,19 +176,12 @@ def clear_dashboard_issue(hass: Any, entry_id: str) -> None:
     ir.async_delete_issue(hass, DOMAIN, dashboard_issue_id(entry_id))
 
 
-def _raise_modified_issue(hass: Any, entry_id: str) -> None:
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        dashboard_issue_id(entry_id),
-        is_fixable=False,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key=ISSUE_TRANSLATION_KEY,
-        translation_placeholders={
-            "title": DASHBOARD_TITLE,
-            "url_path": DASHBOARD_URL_PATH,
-        },
-    )
+def clear_stale_dashboard_issues(hass: Any) -> None:
+    """Delete every ``dashboard_modified_*`` repair left by an earlier version."""
+    registry = ir.async_get(hass)
+    for domain, issue_id in list(registry.issues):
+        if domain == DOMAIN and issue_id.startswith("dashboard_modified_"):
+            ir.async_delete_issue(hass, DOMAIN, issue_id)
 
 
 async def async_sync_dashboard(
@@ -209,7 +204,6 @@ async def async_sync_dashboard(
     """
     language = normalize_language(language)
     if not enabled:
-        clear_dashboard_issue(hass, entry_id)
         return None
     backend = backend or LovelaceBackend(hass)
     store = dashboard_store(hass, entry_id)
@@ -254,10 +248,6 @@ async def async_sync_dashboard(
     except DashboardUnavailable as err:
         _LOGGER.info("Alpha EMS dashboard not managed: %s", err)
         return None
-    if action is DashboardAction.OWNER_MODIFIED:
-        _raise_modified_issue(hass, entry_id)
-    else:
-        clear_dashboard_issue(hass, entry_id)
     return action
 
 
@@ -320,32 +310,85 @@ def _device_views(coordinator: Any, hass: Any) -> tuple[DeviceView, ...]:
     )
 
 
+def _sync_lock(coordinator: Any) -> asyncio.Lock:
+    """The per-entry lock that serialises dashboard syncs (created lazily)."""
+    lock = getattr(coordinator, "_dashboard_sync_lock", None)
+    if not isinstance(lock, asyncio.Lock):
+        lock = asyncio.Lock()
+        with contextlib.suppress(AttributeError):
+            coordinator._dashboard_sync_lock = lock
+    return lock
+
+
+def dashboard_state(coordinator: Any) -> dict[str, Any]:
+    """Last dashboard sync outcome of an entry, for diagnostics."""
+    state = getattr(coordinator, "_dashboard_state", None)
+    if not isinstance(state, dict):
+        return {"state": "not_synced", "action": None}
+    return dict(state)
+
+
+def _record_state(
+    coordinator: Any, enabled: bool, action: DashboardAction | None
+) -> None:
+    if not enabled:
+        state = "disabled"
+    elif action is None:
+        state = "unavailable"
+    elif action is DashboardAction.OWNER_MODIFIED:
+        state = "user_modified"
+    else:
+        state = "managed"
+    previous = getattr(coordinator, "_dashboard_state", None)
+    if state == "user_modified" and not (
+        isinstance(previous, dict) and previous.get("state") == "user_modified"
+    ):
+        _LOGGER.info("Alpha EMS dashboard was edited; leaving your version untouched")
+    with contextlib.suppress(AttributeError):
+        coordinator._dashboard_state = {
+            "state": state,
+            "action": action.value if action is not None else None,
+        }
+
+
 async def async_run_dashboard_sync(hass: Any, entry: Any) -> None:
-    """Sync once for ``entry``; never raises (a dashboard must not stop setup)."""
+    """Sync once for ``entry``; never raises (a dashboard must not stop setup).
+
+    Syncs of one entry run one at a time: each loads the stored hash, decides,
+    saves and writes the new hash, so an overlapping run would otherwise compare
+    a stale stored hash with the config the first run just saved.
+    """
     from homeassistant.loader import async_get_integration
 
     try:
-        integration = await async_get_integration(hass, DOMAIN)
-        config = entry.runtime_data.config
-        resolver = registry_resolver(
-            er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id),
-            entry.entry_id,
-        )
-        await async_sync_dashboard(
-            hass,
-            entry.entry_id,
-            enabled=bool(config.auto_dashboard),
-            profile=profile_from_config(
-                config,
-                _device_views(entry.runtime_data, hass),
-                ev_planning=_ev_planning_enabled(entry),
-            ),
-            version=str(integration.version),
-            resolve=resolver,
-            language=getattr(hass.config, "language", None) or DEFAULT_LANGUAGE,
-        )
+        clear_stale_dashboard_issues(hass)
+        async with _sync_lock(entry.runtime_data):
+            await _run_locked(hass, entry, async_get_integration)
     except Exception as err:
         _LOGGER.warning("Alpha EMS dashboard sync failed: %s", err)
+
+
+async def _run_locked(hass: Any, entry: Any, async_get_integration: Any) -> None:
+    integration = await async_get_integration(hass, DOMAIN)
+    config = entry.runtime_data.config
+    resolver = registry_resolver(
+        er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id),
+        entry.entry_id,
+    )
+    action = await async_sync_dashboard(
+        hass,
+        entry.entry_id,
+        enabled=bool(config.auto_dashboard),
+        profile=profile_from_config(
+            config,
+            _device_views(entry.runtime_data, hass),
+            ev_planning=_ev_planning_enabled(entry),
+        ),
+        version=str(integration.version),
+        resolve=resolver,
+        language=getattr(hass.config, "language", None) or DEFAULT_LANGUAGE,
+    )
+    _record_state(entry.runtime_data, bool(config.auto_dashboard), action)
 
 
 #: Seconds a burst of registry events is collected into one sync.

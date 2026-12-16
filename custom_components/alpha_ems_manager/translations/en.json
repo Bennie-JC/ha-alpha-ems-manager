@@ -1949,10 +1949,6 @@
     }
   },
   "issues": {
-    "dashboard_modified": {
-      "title": "Alpha EMS dashboard was changed",
-      "description": "The {title} dashboard (/{url_path}) was edited, so Alpha EMS no longer updates it and keeps your version. To get the new dashboard: delete the {title} dashboard in Settings > Dashboards and reload the Alpha EMS Manager integration, or turn off \"Create and update the Alpha EMS dashboard\" in the integration options to stop this notice."
-    },
     "outage_failsafe": {
       "title": "Outage automatic control fell back to shadow mode",
       "description": "Outage automatic control hit a fault (reason: {reason}) and was switched back to shadow mode. It stays off until you re-enable it: open Alpha EMS Manager, choose Configure, go to the outage page and confirm the private simulation approval and automatic control again."
