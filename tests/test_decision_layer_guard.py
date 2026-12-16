@@ -141,6 +141,7 @@ def _bare_coordinator(decisions, *, source="lp"):
     coord.ems_live = SimpleNamespace(
         source=source, blocked_reason=None, quarter_decisions=decisions
     )
+    coord.ems_shadow = SimpleNamespace(last_plan_view=None)
     return coord
 
 
