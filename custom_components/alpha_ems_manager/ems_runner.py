@@ -156,6 +156,14 @@ from .ems.forecast.weather_load import SLOTS_PER_DAY
 from .ems.forecast.weather_sigma import sigma_k
 from .ems.insight.decision_text import explain_decision
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
+from .ems.insight.evidence_sections import (
+    SECTION_EXECUTION,
+    SECTION_PLANS,
+    execution_entry,
+    merge_quarter,
+    plan_entry,
+    quarter_key,
+)
 from .ems.insight.explain import Action
 from .ems.insight.plan_execution import PlanExecutionTrace
 from .ems.insight.recovery_label import (
@@ -2024,6 +2032,9 @@ class ShadowRunner:
     would_write: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: Committed-step samples (dp, lp, baseline) of the last 3 days; in memory.
     committed_samples: list[SequencedSample] = field(default_factory=list)
+    #: Counts only, for diagnostics: evidence sections kept and quarters seen.
+    evidence_sections_written: int = 0
+    evidence_quarters_recorded: int = 0
     #: ``"learned"`` or ``"legacy"``: where the last LP load series came from.
     load_source: str | None = None
     #: ``"corrected"`` or ``"legacy"``: where the last LP PV series came from.
@@ -2454,13 +2465,15 @@ class ShadowRunner:
                 self.net_return.restore(getattr(store, "loaded", None), now, view.tz)
             flows = coordinator.read_flows()
             try:
-                self.plan_execution.sample(
+                closed = self.plan_execution.sample(
                     now,
                     getattr(flows, "battery_charge_w", None),
                     getattr(flows, "battery_discharge_w", None),
                     getattr(flows, "grid_import_w", None),
                     getattr(flows, "grid_export_w", None),
                 )
+                if closed is not None:
+                    self._record_closed_quarter(coordinator, closed, view.tz)
             except Exception:
                 _LOGGER.debug("Plan-execution sample failed", exc_info=True)
             quarter_prices = self._quarter_prices(coordinator)
@@ -2570,6 +2583,30 @@ class ShadowRunner:
             x for x in merged if newest - x.sample.slot_start <= _SAMPLE_RETENTION
         ]
         self._sequence += 1
+
+    def _record_closed_quarter(self, coordinator: Any, trace: Any, tz: Any) -> None:
+        """Store the plan and execution of a closed quarter (never raises).
+
+        In-memory merge with a delayed save; a read-only partition refuses the
+        write quietly.
+        """
+        try:
+            store = getattr(coordinator, "evidence_store", None)
+            if store is None:
+                return
+            day, key = quarter_key(trace, tz)
+            entries = (
+                (SECTION_PLANS, plan_entry(trace, self.committed_samples)),
+                (SECTION_EXECUTION, execution_entry(trace)),
+            )
+            for section, entry in entries:
+                current = (store.get_day(day) or {}).get(section)
+                merged = merge_quarter(current, key, entry)
+                if store.merge_section(day, section, merged):
+                    self.evidence_sections_written += 1
+            self.evidence_quarters_recorded += 1
+        except Exception:
+            _LOGGER.debug("Evidence quarter record failed", exc_info=True)
 
     def _note_would_write(self, coordinator: Any, device: str, planned: bool) -> None:
         """Publish whether the cycle's plan holds a command for ``device``."""

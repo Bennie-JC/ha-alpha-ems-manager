@@ -334,7 +334,7 @@ from .ems.outage.validation_gate import (
 )
 from .ems.tariffs import parse_tax_table
 from .ems.tariffs.from_options import options_from_mapping
-from .ems.tariffs.registry import Profile, Registry, profile_at
+from .ems.tariffs.registry import Profile, Registry, next_profile_after, profile_at
 from .ems.tariffs.rule_status import OVERRIDE, tariff_rule_statuses
 from .ems.tariffs.rules import CONFIRMED
 from .ems.tariffs.terms import ProfileConfirmation, UserTerms, unconfirmed_kinds
@@ -1315,6 +1315,14 @@ def _confirm_key(kind: str) -> str:
     return f"confirm_{kind}"
 
 
+#: Overrides where the user states the VAT basis of the typed amount.
+_VAT_CHOICE_KINDS = ("purchase_markup", "fixed_monthly")
+
+
+def _incl_vat_key(kind: str) -> str:
+    return f"override_{kind}_incl_vat"
+
+
 def _open_kinds(profile: Profile, terms: UserTerms) -> tuple[str, ...]:
     """Unconfirmed kinds with a catalogue value that the user has not settled.
 
@@ -1343,6 +1351,7 @@ def _supplier_terms_schema(
 ) -> vol.Schema:
     """Confirm/correct form: one number box per component, a condition list."""
     overrides = dict(terms.overrides_for(profile))
+    vat_basis = dict(terms.incl_vat_for(profile))
     fields: dict[Any, Any] = {
         vol.Required(
             "confirm_profile",
@@ -1374,6 +1383,13 @@ def _supplier_terms_schema(
             description={"suggested_value": overrides.get(comp.kind)},
         )
         fields[key] = _override_selector(_component_unit(comp, text))
+        if comp.kind in _VAT_CHOICE_KINDS:
+            fields[
+                vol.Optional(
+                    _incl_vat_key(comp.kind),
+                    default=vat_basis.get(comp.kind, comp.incl_vat),
+                )
+            ] = selector.BooleanSelector()
     return vol.Schema(fields)
 
 
@@ -3982,19 +3998,36 @@ class AlphaEmsOptionsFlow(OptionsFlow):
 
         Reached only from the supplier page when a supplier is selected. The
         result is stored as a ``UserTerms`` dict in the options; nothing is
-        applied to prices here.
+        applied to prices here. When the supplier has an upcoming profile, the
+        flow continues with ``supplier_terms_next`` instead of saving.
         """
+        return await self._supplier_terms_form("supplier_terms", user_input)
+
+    async def async_step_supplier_terms_next(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Confirm or correct the next upcoming profile of the chosen supplier.
+
+        Stored in the same ``user_terms``, keyed by that profile's version and
+        ``valid_from``, so the current profile's data stays untouched. Skipped
+        (the options are saved) when no upcoming profile exists.
+        """
+        return await self._supplier_terms_form("supplier_terms_next", user_input)
+
+    async def _supplier_terms_form(
+        self, step_id: str, user_input: dict[str, Any] | None
+    ) -> ConfigFlowResult:
         data = dict(getattr(self, "_pending_options", None) or {})
         if not data.get(CONF_SUPPLIER_ID):
             return await self.async_step_supplier()
         registry = await async_load_registry(self.hass)
-        profile = profile_at(
-            registry,
-            data[CONF_SUPPLIER_ID],
-            data[CONF_CONTRACT_ID],
-            dt_util.now().date(),
-        )
+        today = dt_util.now().date()
+        is_next = step_id == "supplier_terms_next"
+        find = next_profile_after if is_next else profile_at
+        profile = find(registry, data[CONF_SUPPLIER_ID], data[CONF_CONTRACT_ID], today)
         if profile is None:
+            if is_next:
+                return self.async_create_entry(title="", data=data)
             return await self.async_step_supplier()
         try:
             terms = UserTerms.from_dict(
@@ -4002,7 +4035,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 registry=registry,
                 supplier_id=data[CONF_SUPPLIER_ID],
                 contract_id=data[CONF_CONTRACT_ID],
-                today=dt_util.now().date(),
+                today=today,
             )
         except ValueError:
             terms = UserTerms()
@@ -4014,9 +4047,14 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     if user_input.get(_override_key(comp.kind)) is not None
                 )
             )
+            vat_basis = tuple(
+                (kind, bool(user_input[_incl_vat_key(kind)]))
+                for kind in _VAT_CHOICE_KINDS
+                if user_input.get(_incl_vat_key(kind)) is not None
+            )
             # The confirmation is stored against this profile only (version and
             # valid_from); other profiles keep theirs, and unticking removes it.
-            terms = terms.with_overrides(profile, overrides)
+            terms = terms.with_overrides(profile, overrides, vat_basis)
             if user_input["confirm_profile"]:
                 terms = terms.confirm_profile(
                     profile,
@@ -4030,9 +4068,14 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             else:
                 terms = terms.with_confirmation(profile, None)
             data[CONF_USER_TERMS] = terms.to_dict()
+            if not is_next and next_profile_after(
+                registry, data[CONF_SUPPLIER_ID], data[CONF_CONTRACT_ID], today
+            ):
+                self._pending_options = data
+                return await self.async_step_supplier_terms_next()
             return self.async_create_entry(title="", data=data)
         return self.async_show_form(
-            step_id="supplier_terms",
+            step_id=step_id,
             data_schema=_supplier_terms_schema(
                 profile, terms, self.hass.config.language
             ),

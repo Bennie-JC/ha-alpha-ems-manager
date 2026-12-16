@@ -646,6 +646,8 @@ async def test_runtime_store_block_has_nested_evidence_counts_only(
         "read_only_partitions",
         "sections",
         "refused",
+        "sections_written",
+        "quarters_recorded",
     }
     assert evidence["sections"] == 1 and evidence["refused"] == 0
     assert all(isinstance(v, int) for v in evidence.values())

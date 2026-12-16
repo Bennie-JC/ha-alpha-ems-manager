@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **53 sensors, one binary sensor, one select and one switch** — 56 in total, plus up to three optional expectation sensors, the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning).
+**In one sentence:** Alpha EMS creates **52 sensors, one binary sensor, one select and one switch** — 55 in total, plus up to three optional expectation sensors, the tariffs updated sensor (only when your contract can ever get an automatically confirmed period), the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning).
 
-<!-- entity-count: 56 -->
+<!-- entity-count: 55 -->
 
 ## Why this matters
 
@@ -368,7 +368,7 @@ The expected base load of tomorrow without EV charging.
 
 `sensor.alpha_ems_tariffs_updated` — timestamp (diagnostic)
 
-When the last supplier period was applied automatically; empty before any. Its attributes name the effective period and ids, never an amount.
+When the last supplier period was applied automatically; empty before any. Its attributes name the effective period and ids, never an amount. Created only when your contract can ever get an automatically confirmed period (a confirmed earlier period exists); the choice is made at setup, so a contract change takes effect at the next reload.
 
 `sensor.alpha_ems_expected_pv` — kWh
 

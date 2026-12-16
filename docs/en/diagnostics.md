@@ -261,6 +261,9 @@ The `parameter_provenance` block has the keys `wear`, `minimum_trade_gain`,
 `grid_charge_margin` and `season`. Each holds `value`, `unit`, `source` and `confidence`.
 For `season` the value is the factor per season (`winter`, `summer`), the unit is
 `factor on grid_charge_margin` and the source is `default_unconfirmed`.
+`wear` also holds `bounds` (the wear range for a stress factor of 1.0 to 2.0) and
+`stress_factor`. Without exposure data the factor says `not computed` with a reason and the
+value stays the default; an override always wins and reports `override`.
 
 ## Is PV curtailment planned?
 

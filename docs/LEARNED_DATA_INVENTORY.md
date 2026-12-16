@@ -12,7 +12,7 @@ version) and fails when one is named in a `RETIRED_*` table or touched by
 | Forecast history | `FORECAST_INDEX_KEY_TEMPLATE`, `FORECAST_MONTH_KEY_TEMPLATE` (const) | `FORECAST_STORAGE_VERSION` = 1 | `forecast_history.py:ForecastHistoryStore` |
 | Quarter store | `QUARTER_STORAGE_KEY` (const) | `QUARTER_STORAGE_VERSION` = 1 | `ems_quarter_store.py:EmsQuarterStore` |
 | Ledger | `LEDGER_STORAGE_KEY` (const) | `LEDGER_STORAGE_VERSION` = 1 | `ems_ledger_store.py:LedgerStore` |
-| Evidence | `EVIDENCE_STORAGE_KEY` (const) | `EVIDENCE_STORAGE_VERSION` = 1 | none yet (no optimizer-path reader; no prices) `ems_evidence_store.py:EmsEvidenceStore` |
+| Evidence | `EVIDENCE_STORAGE_KEY` (const) | `EVIDENCE_STORAGE_VERSION` = 1 | none yet (no optimizer-path reader; no prices). Sections `plans` and `execution`: per closed quarter, labelled, written by `ems_runner.py:_record_closed_quarter` via `ems/insight/evidence_sections.py`. `ems_evidence_store.py:EmsEvidenceStore` |
 | Runtime | `RUNTIME_STORAGE_KEY` (const) | `RUNTIME_STORAGE_VERSION` = 1 | `ems_runtime_store.py:EmsRuntimeStore` |
 | Prices | `PRICE_STORAGE_KEY` (const) | `PRICE_STORAGE_VERSION` = 1 | `ems_price_store.py:PriceStore` |
 | Registry cache | `REGISTRY_CACHE_STORAGE_KEY` (const) | `REGISTRY_CACHE_STORAGE_VERSION` = 1 | `ems/tariffs/registry_source.py:RegistryCache` |

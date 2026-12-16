@@ -169,3 +169,30 @@ async def test_remove_deletes_file(
     await store.async_remove()
     assert KEY not in hass_storage
     assert store.days() == []
+
+
+async def test_resolution_round_trips_and_old_documents_read_as_quarter(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = _store(hass)
+    await store.async_load()
+    hourly = PriceDay(
+        TODAY,
+        "backfill_recorder",
+        _day(TODAY).prices,
+        True,
+        resolution="hour",
+    )
+    store.put_day(hourly, FETCHED)
+    store.put_day(_day(TODAY + timedelta(days=1)), FETCHED)
+    await store.async_flush()
+    doc = hass_storage[KEY]["data"]["days"]
+    assert doc[TODAY.isoformat()]["resolution"] == "hour"
+    for entry in doc.values():
+        if entry["resolution"] == "quarter":
+            del entry["resolution"]  # an old document has no such field
+    fresh = _store(hass)
+    await fresh.async_load()
+    assert not fresh.read_only
+    assert fresh.get_day(TODAY).resolution == "hour"
+    assert fresh.get_day(TODAY + timedelta(days=1)).resolution == "quarter"

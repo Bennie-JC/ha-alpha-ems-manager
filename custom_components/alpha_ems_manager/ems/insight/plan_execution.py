@@ -85,11 +85,14 @@ class PlanExecutionTrace:
         discharge_w: float | None,
         grid_import_w: float | None = None,
         grid_export_w: float | None = None,
-    ) -> None:
-        """Add one flow sample; a sample in a new quarter closes the old one."""
+    ) -> QuarterTrace | None:
+        """Add one flow sample; a sample in a new quarter closes the old one.
+
+        Returns the closed ``QuarterTrace`` when a quarter closed, else ``None``.
+        """
         if charge_w is None and discharge_w is None:
-            return
-        self.close(now)
+            return None
+        closed = self.close(now)
         slot = _floor(now)
         net_w = (charge_w or 0.0) - (discharge_w or 0.0)
         if self._slot is None:
@@ -110,6 +113,7 @@ class PlanExecutionTrace:
             band = max(abs(target) * _RESPONSE_TOLERANCE, _RESPONSE_FLOOR_KW)
             if abs(net_w / 1000.0 - target) <= band:
                 self._response_s = (now - max(command[0], slot)).total_seconds()
+        return closed
 
     def close(self, now: datetime) -> QuarterTrace | None:
         """Emit the open quarter when ``now`` lies in a later one."""

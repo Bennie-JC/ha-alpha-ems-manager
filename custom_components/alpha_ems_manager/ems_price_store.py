@@ -55,6 +55,7 @@ def _day_to_dict(item: StoredPriceDay) -> dict[str, Any]:
         "fetched_at": item.fetched_at.isoformat(),
         "complete": day.complete,
         "reason": day.reason,
+        "resolution": day.resolution,
         "quarter_count": len(day.prices),
         "prices": {start.isoformat(): price for start, price in day.prices},
     }
@@ -81,6 +82,7 @@ def _day_from_dict(key: str, raw: dict[str, Any]) -> StoredPriceDay:
         prices=prices,
         complete=bool(raw["complete"]),
         reason=None if reason is None else str(reason),
+        resolution=str(raw.get("resolution") or "quarter"),
     )
     return StoredPriceDay(day, fetched_at)
 

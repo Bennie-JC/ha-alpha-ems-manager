@@ -24,6 +24,7 @@ from ...const import (
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
 )
 from ..provenance import SOURCE_DEFAULT_UNCONFIRMED, SOURCE_OVERRIDE, Sourced
+from .wear_model import wear_model
 
 PARAM_WEAR = "wear"
 PARAM_MIN_TRADE_GAIN = "minimum_trade_gain"
@@ -106,4 +107,8 @@ def provenance_report(options: Mapping[str, Any] | None) -> dict[str, dict[str, 
         "source": SOURCE_DEFAULT_UNCONFIRMED,
         "confidence": None,
     }
+    wear = wear_model(options)
+    report[PARAM_WEAR].update(
+        bounds=wear["bounds"], stress_factor=wear["stress_factor"]
+    )
     return report
