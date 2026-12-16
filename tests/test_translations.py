@@ -157,12 +157,15 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "grid_power_entity",
         "grid_power_sign",
         "frank_entry_id",
+        "clear_frank_entry_id",
     ],
     "solar": [
         "has_pv",
         "pv_power_entity",
         "use_pv_forecast",
         "solcast_entry_id",
+        "clear_pv_power_entity",
+        "clear_solcast_entry_id",
     ],
     "battery": [
         "battery_soc_entity",
@@ -176,6 +179,9 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "battery_min_soc_percent",
         "battery_max_charge_kw",
         "battery_max_discharge_kw",
+        "clear_battery_capacity_kwh",
+        "clear_battery_max_charge_kw",
+        "clear_battery_max_discharge_kw",
     ],
     # Phase 4. Two fields, both with defaults. The execution-enable key is
     # deliberately absent: while the release barrier makes it unable to change
@@ -244,6 +250,18 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "ev_manual_km",
         "ev_kwh_per_100km",
         "ev_grid_import_limit_kw",
+        "clear_ev_power_entity",
+        "clear_ev_departure_mon",
+        "clear_ev_departure_tue",
+        "clear_ev_departure_wed",
+        "clear_ev_departure_thu",
+        "clear_ev_departure_fri",
+        "clear_ev_departure_sat",
+        "clear_ev_departure_sun",
+        "clear_ev_manual_kwh",
+        "clear_ev_manual_km",
+        "clear_ev_kwh_per_100km",
+        "clear_ev_grid_import_limit_kw",
     ],
     # Trading and battery economics; the supplier and tariff fields are on `supplier`.
     "economics": [
