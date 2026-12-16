@@ -179,6 +179,8 @@ class BridgeSnapshot:
     # Shadow-LP only: the PV-curtail option and the steering mode it depends on.
     # Off/legacy defaults keep every existing construction unchanged.
     pv_curtail_supported: bool = False
+    # The PV-switch flag: an executable curtail command exists (live steering).
+    pv_switch_open: bool = False
     # Emergency-reserve risk level and its source; None: no recovery mode.
     reserve_risk_level: RiskLevel | None = None
     reserve_source: str | None = None
@@ -1015,14 +1017,15 @@ CURTAIL_EMS_LP_NO_COMMAND = "steering_ems_lp_no_executable_command"
 def curtail_decision(snap: BridgeSnapshot) -> tuple[bool, str]:
     """Whether the LP may plan curtailment, with the reason for the answer.
 
-    With ``ems_lp`` steering the plan is executed, and no executable curtail
-    command exists, so the LP must not plan one; the option is then ignored.
-    Reasons: ``allowed``, ``pv_curtail_not_supported`` (option off) and
+    With ``ems_lp`` steering the plan is executed, so the LP may plan a curtail
+    only while an executable command exists: the PV-switch flag is open. No profit
+    threshold applies; the decision belongs to the LP. Otherwise the option is
+    ignored. Reasons: ``allowed``, ``pv_curtail_not_supported`` (option off) and
     ``steering_ems_lp_no_executable_command``.
     """
     if snap.pv_curtail_supported is not True:
         return False, CURTAIL_NOT_SUPPORTED
-    if parse_steering(snap.steering) is Steering.EMS_LP:
+    if parse_steering(snap.steering) is Steering.EMS_LP and not snap.pv_switch_open:
         return False, CURTAIL_EMS_LP_NO_COMMAND
     return True, CURTAIL_ALLOWED
 

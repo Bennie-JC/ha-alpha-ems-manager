@@ -1050,6 +1050,10 @@ class LearningStore:
         self.execution_record: dict[str, Any] | None = None
         #: The EMS's own floor hold, ``{floor_percent, written_at}`` and nothing else.
         self.floor_hold: dict[str, Any] | None = None
+        #: Whether the EMS commanded the PV switch off and has not restored it on.
+        #: Additive key in the same ``execution`` section as the floor hold; a
+        #: restart reads it to switch PV on before anything else.
+        self.pv_off: bool = False
         #: Compact diagnostics counters that must survive a restart: the local day
         #: they belong to, the campaign starts of that day, a bounded tail of the
         #: control events and dispatch-gap records, and the lifetime
@@ -1232,6 +1236,8 @@ class LearningStore:
             # Absent or malformed reads as no hold, never as an assertion of one.
             hold = execution.get("floor_hold")
             self.floor_hold = dict(hold) if isinstance(hold, dict) else None
+            # Only a literal True is a claim; anything else reads as none.
+            self.pv_off = execution.get("pv_off") is True
             # Absent or invalid (non-numeric, bool, NaN, outside 0..100) reads as
             # unknown, never as a value.
             cutoff = execution.get("last_inverter_cutoff_percent")
@@ -1341,6 +1347,8 @@ class LearningStore:
             execution["record"] = self.execution_record
         if self.floor_hold is not None:
             execution["floor_hold"] = dict(self.floor_hold)
+        if self.pv_off:
+            execution["pv_off"] = True
         if self.last_inverter_cutoff_percent is not None:
             execution["last_inverter_cutoff_percent"] = (
                 self.last_inverter_cutoff_percent
