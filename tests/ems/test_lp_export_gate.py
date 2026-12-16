@@ -128,14 +128,10 @@ def test_open_gate_has_no_reason() -> None:
     "recognised_snapshot",
     ["unrecognised", "no_snapshot", "helper_missing", "complete"],
 )
-def test_mode1_gate_reasons_never_close_the_export_bound(
+def test_real_mode1_gate_reason_closes_the_active_bound(
     recognised_snapshot, option, shadow_evidence_ok
 ) -> None:
-    """The extended dispatch gate (mode1_gate) does not refuse battery export.
-
-    Only the option and the structural refusals do, so every mode1_gate reason,
-    ``not_recognised`` included, leaves the bound as the option alone sets it.
-    """
+    """A real ``mode1_gate`` verdict closes the active bound and names its reason."""
     from types import SimpleNamespace
 
     recognition = SimpleNamespace(recognised=recognised_snapshot != "unrecognised")
@@ -156,7 +152,54 @@ def test_mode1_gate_reasons_never_close_the_export_bound(
         )
     gate = mode1_gate(recognition, snapshot, shadow_evidence_ok)
     assert isinstance(gate.reason, str)
-    assert _gate(allow_battery_export=option) is option
+    reason = battery_export_block_reason(
+        **_OK, allow_battery_export=option, extended_gate_reason=gate.reason
+    )
+    if not option:
+        assert reason == "battery_export_not_allowed"
+    elif gate.open:
+        assert reason is None
+    else:
+        assert reason == gate.reason
+    # Shadow ignores the gate.
+    shadow = battery_export_block_reason(
+        **{**_OK, "mode": "shadow"},
+        allow_battery_export=option,
+        extended_gate_reason=gate.reason,
+    )
+    assert shadow == (None if option else "battery_export_not_allowed")
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "not_recognised",
+        "snapshot_unavailable",
+        "helper_entity_missing",
+        "shadow_evidence_missing",
+        "a_reason_added_next_year",
+    ],
+)
+def test_closed_gate_reason_closes_active_bound_ac1_ac2(reason) -> None:
+    assert _gate(extended_gate_reason=reason) is False
+    assert battery_export_block_reason(**_OK, extended_gate_reason=reason) == reason
+
+
+@pytest.mark.parametrize("reason", [None, "", "open"])
+def test_open_gate_keeps_active_bound_open_ac3(reason) -> None:
+    assert _gate(extended_gate_reason=reason) is True
+
+
+def test_option_off_wins_over_gate_reason_ac6() -> None:
+    for mode in ("active", "shadow", "observe", "off"):
+        assert (
+            battery_export_block_reason(
+                **{**_OK, "mode": mode},
+                allow_battery_export=False,
+                extended_gate_reason="not_recognised",
+            )
+            == "battery_export_not_allowed"
+        )
 
 
 # -- LP model ------------------------------------------------------------------
@@ -303,3 +346,23 @@ def test_contract_rerun_still_exports_under_the_configured_cap_ac8() -> None:
         max_export_kw=8.0,
     )
     assert any(st.export_kwh > 1.0 for st in result.steps)
+
+
+def test_closed_active_gate_yields_zero_export_in_real_lp_rows_ac7() -> None:
+    """Real LP output, driven by the planner predicate, holds no battery export."""
+    problem = _full_battery_high_export(
+        battery_export_blocked=not battery_export_plannable(
+            **_OK, extended_gate_reason="shadow_evidence_missing"
+        )
+    )
+    assert problem.battery_export_blocked is True
+    plan = solve_plan(problem)
+    assert sum(s.export_kwh for s in plan.steps) == pytest.approx(0.0, abs=1e-6)
+    rows = plan_to_quarter_rows(plan, datetime(2027, 1, 5, tzinfo=UTC))
+    assert all(r.action in ("hold", "self_consume") for r in rows)
+    open_problem = _full_battery_high_export(
+        battery_export_blocked=not battery_export_plannable(
+            **_OK, extended_gate_reason="open"
+        )
+    )
+    assert sum(s.export_kwh for s in solve_plan(open_problem).steps) > 1.0

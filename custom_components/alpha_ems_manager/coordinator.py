@@ -18036,7 +18036,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             command=requested,
         )
         # Planner gate: same context fields ``_export_verdict`` feeds
-        # ``authorize_export``; only persistent structural refusals close it.
+        # ``authorize_export``; persistent structural refusals and, in active
+        # mode, a closed extended dispatch gate close it.
         self.battery_export_block_reason = battery_export_block_reason(
             mode=mode,
             execution_enabled=self.config.control_execution_enabled,
@@ -18047,6 +18048,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 context.excess_export_active or context.peak_shaving_active
             ),
             allow_battery_export=self.config.allow_battery_export,
+            extended_gate_reason=self._mode1_gate_reason,
         )
         self.battery_export_plannable = self.battery_export_block_reason is None
         # **Our own floor hold is ours for the safety gate** (#2113). It carries

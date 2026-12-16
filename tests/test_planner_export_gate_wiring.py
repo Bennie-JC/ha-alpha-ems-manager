@@ -70,3 +70,45 @@ async def test_option_off_closes_the_gate_and_is_reported(
     await step_once(hass, coordinator, live_surface, minute=30)
     assert coordinator.battery_export_plannable is True
     assert coordinator.battery_export_block_reason is None
+
+
+async def test_closed_extended_gate_closes_the_active_bound_and_the_real_plan(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,  # noqa: F811
+    monkeypatch,
+) -> None:
+    """The tick feeds the gate reason to the bound; the real LP then plans no export."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.const import CONTROL_MODE_SHADOW
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+
+    from .ems.test_lp_export_gate import _full_battery_high_export
+
+    coordinator = await live_coordinator(hass, config_data)
+    coordinator.config = replace(coordinator.config, allow_battery_export=True)
+    closed = SimpleNamespace(open=False, reason="shadow_evidence_missing")
+    monkeypatch.setattr(coordinator, "_mode1_gate", lambda snapshot: closed)
+
+    report = await step_once(hass, coordinator, live_surface)
+    assert coordinator.battery_export_plannable is False
+    assert coordinator.battery_export_block_reason == "shadow_evidence_missing"
+    assert report["battery_export_plan_gate"] == {
+        "plannable": False,
+        "closed_by": "shadow_evidence_missing",
+    }
+    plan = solve_plan(
+        _full_battery_high_export(
+            battery_export_blocked=not coordinator.battery_export_plannable
+        )
+    )
+    assert sum(s.export_kwh for s in plan.steps) < 1e-6
+
+    # Shadow is advisory: the same closed gate does not close the bound.
+    coordinator.set_control_mode(CONTROL_MODE_SHADOW)
+    await step_once(hass, coordinator, live_surface, minute=0)
+    assert coordinator.battery_export_plannable is True
+    assert coordinator.battery_export_block_reason is None
