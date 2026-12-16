@@ -170,6 +170,6 @@ def test_diagnostics_and_notice_ignore_a_populated_store_with_option_off() -> No
         hass=MagicMock(),
     )
     assert _price_source_report(coord) == {"enabled": False}
-    price_notice.sync_price_issue(coord, NOW.astimezone(UTC))
+    price_notice.sync_price_issue(coord, NOW)
     coord.ems_price_notice.update.assert_not_called()
     store.get_day.assert_not_called()
