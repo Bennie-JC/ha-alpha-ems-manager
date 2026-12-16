@@ -166,6 +166,33 @@ def test_raised_floor_wins_over_the_minimum_soc() -> None:
     assert np.asarray(sol.soc_kwh)[-1] >= RAISED * CAP - TOL
 
 
+def test_winter_window_lifts_the_not_raised_reserve_to_the_winter_target() -> None:
+    # The planning date (2027-01-05) is inside the default winter window, so the
+    # same "on, not raised" reserve (normal target = minimum SoC) now plans the
+    # winter target of 0.40 as its floor: the winter floor wins over the minimum.
+    from custom_components.alpha_ems_manager.const import (
+        DEFAULT_EMERGENCY_TARGET_WINTER,
+    )
+    from custom_components.alpha_ems_manager.ems.emergency_reserve import runtime as rt
+
+    options = {
+        rt.CONF_EMERGENCY_RESERVE_ENABLED: True,
+        rt.CONF_EMERGENCY_TARGET_NORMAL: MIN_SOC,
+    }
+    out = _prepare_state("on_not_raised", _planner_inputs(ABOVE), options)
+    problem = out.problem
+    assert DEFAULT_EMERGENCY_TARGET_WINTER > MIN_SOC
+    assert min(problem.recovery_floor_frac) == pytest.approx(
+        DEFAULT_EMERGENCY_TARGET_WINTER
+    )
+    assert problem.recovery_grid_charge_kwh == pytest.approx(
+        DEFAULT_EMERGENCY_TARGET_WINTER * CAP - ABOVE
+    )
+    sol = build_and_solve(problem)
+    assert sol.status == "Optimal"
+    assert np.asarray(sol.soc_kwh)[-1] >= DEFAULT_EMERGENCY_TARGET_WINTER * CAP - TOL
+
+
 # --- Layer 2: the own-mode floor hold on the fake inverter ----------------------
 
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
