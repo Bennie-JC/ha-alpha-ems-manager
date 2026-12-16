@@ -155,3 +155,45 @@ def test_restart_flags_the_figure_as_not_measurable_and_pins_the_rest() -> None:
     assert after["campaign_realized_kwh"] == before["campaign_realized_kwh"]
     assert after["campaign_committed_kwh"] == before["campaign_committed_kwh"]
     assert c._campaign_measured_now() == pytest.approx(own, abs=1e-3)
+
+
+def test_sensor_output_ignores_the_battery_total_keys() -> None:
+    """#2576/AC-7: the Activity execution view reads the objective pair only."""
+    from custom_components.alpha_ems_manager.sensor import _execution_view
+
+    rig = _rig(_charge_quarter(), charging=True)
+    c = rig.c
+    finished = c._quarter
+    _run_row(rig)
+    c._record_completed_quarter(finished, "quarter_expired")
+    c._reset_quarter_progress(None)
+    c._campaign_frozen_target_kwh = 5.0
+    c._campaign_opening_target_kwh = 5.0
+    c._campaign_started_at = ROW_OPENS
+    c._campaign_end_utc = ROW_OPENS + timedelta(hours=1)
+    c._campaign_planned_end_utc = ROW_OPENS + timedelta(hours=1)
+    c._campaign_instance_id = "i1"
+    c._campaign_accrued_row = None
+    block = c._open_campaign_block()
+    assert block["campaign_battery_kwh"] > block["campaign_realized_kwh"]
+    legacy = {
+        k: v
+        for k, v in block.items()
+        if k not in ("campaign_battery_kwh", "campaign_battery_measurable")
+    }
+
+    def view(open_campaign: dict):
+        report = {
+            "intent": "grid_charge",
+            "target": {"battery_target_kwh": 5.0},
+            "open_campaign": open_campaign,
+        }
+        coordinator = SimpleNamespace(
+            data={"control": {"execution": report}}, activation_confirmed=False
+        )
+        return _execution_view(coordinator)
+
+    with_keys = view(block)
+    assert with_keys is not None
+    assert with_keys == view(legacy)
+    assert with_keys.objective_realized_kwh == pytest.approx(1.0)
