@@ -573,9 +573,9 @@ def sync_future_period_issue(coord: Any, now: datetime, tz: tzinfo, steps: int) 
     """Raise ``tariff_missing_future_period`` for dates without any profile.
 
     Only dates where the timeline resolves to no profile count; a date that falls
-    back to an older confirmed profile stays with ``supplier_profile``, and a date
-    covered by a profile that is merely unconfirmed (``Resolution.pending``) is
-    not missing: ``supplier_profile_unconfirmed`` covers it. The issue
+    back to an older confirmed profile is not missing, and a date covered by a
+    profile that is merely unconfirmed (``Resolution.pending``) is not missing
+    either (the tariff gate covers it). The issue
     names the first and last such local date and the supplier, never an amount.
     Deduped per entry on the ``(first, last)`` pair; cleared when none remain.
     """
