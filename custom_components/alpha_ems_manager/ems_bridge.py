@@ -88,6 +88,7 @@ from .ems.reserve_model.recovery_mode import resolve_recovery_mode
 from .ems.tariffs.gate import TariffGateState
 from .ems.tariffs.marginal_export import marginal_export_prices
 from .ems.tariffs.model import TariffRules, quarter_prices
+from .ems.tariffs.netting_headroom import NettingHeadroom
 from .ems.tariffs.year_totals import YearTotals
 
 _LOGGER = logging.getLogger(__name__)
@@ -242,6 +243,8 @@ class BridgeSnapshot:
     padded_from_index: int | None = None
     # Year-to-date grid totals (recorder statistics, ledger fallback), or None.
     year_totals: YearTotals | None = None
+    # Resolved netting headroom of the current period; None keeps the year totals.
+    netting_headroom: NettingHeadroom | None = None
     # Legacy settings the LP honours: grid-charge switch, per-run minimum gain
     # (EUR), grid-charge margin (EUR/kWh) and the wear option (EUR per AC kWh
     # charged plus discharged). Neutral defaults change no existing construction.
@@ -665,6 +668,8 @@ def _netting_exports(
     flags += [False] * (n - len(flags))
     feed += [None] * (n - len(feed))
     feed = [f if _fin(f) else None for f in feed]
+    headroom = snap.netting_headroom
+    start_headroom = headroom.headroom_kwh if headroom is not None else None
     marginal = marginal_export_prices(
         imports,
         feed,
@@ -675,6 +680,7 @@ def _netting_exports(
         planned_import_kwh=_planned_slice(snap.planned_import_kwh, off, n),
         partial_year=totals.partial_year,
         export_consumption_kwh=_planned_slice(snap.planned_export_kwh, off, n),
+        headroom_kwh=start_headroom,
     )
     if report is not None:
         basis: list[str | None] = [
@@ -684,7 +690,9 @@ def _netting_exports(
         report.update(
             source=totals.source,
             headroom_kwh=(
-                0.0
+                max(0.0, start_headroom)
+                if start_headroom is not None
+                else 0.0
                 if totals.partial_year
                 else max(0.0, totals.import_kwh - totals.export_kwh)
             ),

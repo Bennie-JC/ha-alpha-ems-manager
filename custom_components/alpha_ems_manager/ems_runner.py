@@ -254,12 +254,17 @@ from .ems.tariffs.from_options import (
 )
 from .ems.tariffs.gate import TariffGateState, build_tariff_gate
 from .ems.tariffs.model import TariffRules
+from .ems.tariffs.netting_headroom import (
+    NettingHeadroom,
+    netting_period_bounds,
+    resolve_netting_headroom,
+)
+from .ems.tariffs.netting_period import resolve_period_start
 from .ems.tariffs.rules import DUTCH_RULES, netting_active_at
 from .ems.tariffs.year_totals import (
     StatPoint,
     YearTotals,
     resolve_year_totals,
-    year_start_utc,
 )
 from .ems_bridge import (
     MAX_STEPS,
@@ -1618,6 +1623,15 @@ def _planner_power_limits(
         return _margin_charge(charge), discharge
 
 
+def _period_start(cfg: Any) -> tuple[int, int]:
+    """Settlement period start ``(month, day)`` of the config (default 1-1)."""
+    month, day, _ = resolve_period_start(
+        getattr(cfg, "netting_period_start_month", None),
+        getattr(cfg, "netting_period_start_day", None),
+    )
+    return month, day
+
+
 def snapshot_from_refresh(
     coordinator: Any,
     now: datetime,
@@ -1866,6 +1880,15 @@ def snapshot_from_refresh(
             manual_balance_kwh=getattr(
                 coordinator.config, "netting_ytd_balance_kwh", None
             ),
+        ),
+        netting_headroom=resolve_netting_headroom(
+            year_points[0],
+            year_points[1],
+            now,
+            view.tz,
+            _period_start(coordinator.config),
+            getattr(coordinator.config, "netting_ytd_balance_kwh", None),
+            getattr(getattr(coordinator, "ledger", None), "netting_ytd", NettingYtd()),
         ),
         pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
         pv_switch_open=getattr(
@@ -2210,6 +2233,8 @@ class ShadowRunner:
     price_fill: dict[str, Any] | None = None
     #: Year-to-date grid totals of the last cycle (source and partial flag).
     year_totals: YearTotals | None = None
+    #: Netting headroom of the last cycle (provenance for diagnostics).
+    netting_headroom: NettingHeadroom | None = None
     #: Input ages and modelled quarters of the last run, read by ``LiveSelector``.
     input_guard: InputGuard | None = None
     #: Tariff assessment of the last run (read from the snapshot, never
@@ -2353,11 +2378,13 @@ class ShadowRunner:
             coordinator.hass,
             getattr(cfg, "grid_import_energy_entity", None),
             getattr(cfg, "grid_export_energy_entity", None),
-            year_start_utc(now, view.tz) - timedelta(hours=1),
+            netting_period_bounds(now, view.tz, _period_start(cfg))[0]
+            - timedelta(hours=1),
             now,
         )
         snapshot = snapshot_from_refresh(coordinator, now, view, sources, year_points)
         self.year_totals = snapshot.year_totals
+        self.netting_headroom = snapshot.netting_headroom
         from .ems_runtime.weather_notice import sync_weather_issue
 
         sync_weather_issue(coordinator)
