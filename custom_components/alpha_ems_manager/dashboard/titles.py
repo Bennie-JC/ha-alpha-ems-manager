@@ -122,6 +122,8 @@ TITLES: dict[str, dict[str, str]] = {
         "payback_no_reason": "Niet te berekenen (geen reden gemeld)",
         "card_outage_management": "Storingsbeheer",
         "card_learning": "Leren",
+        "learning_reliability": "Betrouwbaarheid voorspelling",
+        "learning_no_reason": "Nog geen waarde (geen reden gemeld)",
         "card_system_status": "Systeemstatus en problemen",
     },
     "en": {
@@ -230,6 +232,8 @@ TITLES: dict[str, dict[str, str]] = {
         "payback_no_reason": "Cannot be computed (no reason reported)",
         "card_outage_management": "Outage management",
         "card_learning": "Learning",
+        "learning_reliability": "Forecast reliability",
+        "learning_no_reason": "No value yet (no reason reported)",
         "card_system_status": "System status and problems",
     },
 }

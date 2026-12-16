@@ -829,19 +829,25 @@ def build_dashboard(
     if safety:
         views.append(("reserve", t("view_reserve"), "mdi:shield-home", safety))
 
-    views.append(
-        (
-            "learning",
-            t("view_learning"),
-            "mdi:school",
-            [
-                _entities(
-                    keys(const.SENSOR_FORECAST_RELIABILITY),
-                    t("card_learning"),
-                )
-            ],
+    learning = [_entities(keys(const.SENSOR_FORECAST_RELIABILITY), t("card_learning"))]
+    reliability = e(const.SENSOR_FORECAST_RELIABILITY)
+    if reliability is not None:
+        # While the sensor has no value, show the reason it publishes (#2284).
+        learning.append(
+            {
+                "type": "markdown",
+                "content": _fill(
+                    _PAYBACK_ROW,
+                    {
+                        "LABEL": t("learning_reliability"),
+                        "E": reliability,
+                        "NO_REASON": t("learning_no_reason"),
+                        "YEARS": "%",
+                    },
+                ),
+            }
         )
-    )
+    views.append(("learning", t("view_learning"), "mdi:school", learning))
 
     status = keys(_SYSTEM_STATUS_KEY, _PROBLEM_KEY)
     views.append(

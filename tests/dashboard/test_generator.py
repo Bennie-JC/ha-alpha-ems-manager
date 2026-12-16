@@ -38,7 +38,7 @@ NO_EV = InstallationProfile(
 PV_ONLY = InstallationProfile(has_pv=True)
 
 #: Golden hash of the full profile; update on purpose when the layout changes.
-FULL_HASH = "505c8fc6091d86ad72a7ddbad8b735b9f8cbbe12cdfcf3cb5e61eb14a497c6ef"
+FULL_HASH = "7e2165a1d0db3e574916dfb8b7438d6cbd8c6f8b7fbcb653eb184005356dd5ad"
 
 
 class _Entry:
@@ -450,3 +450,27 @@ def test_ev_expectation_cards_need_ev_planning():
         assert key not in off
     # The rest of the EV view is untouched.
     assert "ev_charge_plan" in off
+
+
+def test_learning_card_shows_the_reliability_reason_while_unknown():
+    """The learning view renders the reason text of the reliability sensor (#2284)."""
+    entity = "sensor.reg_forecast_reliability"
+    cards = [c for c in _cards(_build(FULL)) if entity in str(c.get("content", ""))]
+    assert len(cards) == 1 and cards[0]["type"] == "markdown"
+    text = _render(
+        cards[0]["content"],
+        {entity: "unknown"},
+        {
+            entity: {
+                "unavailable_reason": "no_challenger_forecast",
+                "unavailable_reason_text": "No weather-based comparison forecast.",
+            }
+        },
+    )
+    assert "No weather-based comparison forecast." in text
+    assert "unknown" not in text
+    shown = _render(cards[0]["content"], {entity: "95.0"}, {})
+    assert "95.0 %" in shown
+    # Without any reason the row still never renders blank.
+    bare = _render(cards[0]["content"], {entity: "unknown"}, {})
+    assert "No value yet (no reason reported)" in bare

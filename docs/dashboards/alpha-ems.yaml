@@ -391,16 +391,8 @@ views:
     cards:
     - type: markdown
       title: Payback
-      content: '**Total:** {% if states(''sensor.alpha_ems_payback_total'') in [''unknown'',
-        ''unavailable'', ''none'', ''''] -%}{{ state_attr(''sensor.alpha_ems_payback_total'',
-        ''unavailable_reason_text'') | default(state_attr(''sensor.alpha_ems_payback_total'',
-        ''unavailable_reason''), true) | default(''Cannot be computed (no reason reported)'',
-        true) }}{%- else -%}{{ states(''sensor.alpha_ems_payback_total'') }} years{%-
-        endif %}
-
-
-        **Battery:** {% if states(''sensor.alpha_ems_payback_battery'') in [''unknown'',
-        ''unavailable'', ''none'', ''''] -%}{{ state_attr(''sensor.alpha_ems_payback_battery'',
+      content: '**Battery:** {% if states(''sensor.alpha_ems_payback_battery'') in
+        [''unknown'', ''unavailable'', ''none'', ''''] -%}{{ state_attr(''sensor.alpha_ems_payback_battery'',
         ''unavailable_reason_text'') | default(state_attr(''sensor.alpha_ems_payback_battery'',
         ''unavailable_reason''), true) | default(''Cannot be computed (no reason reported)'',
         true) }}{%- else -%}{{ states(''sensor.alpha_ems_payback_battery'') }} years{%-
@@ -592,6 +584,15 @@ views:
       title: Learning
       entities:
       - sensor.alpha_ems_forecast_reliability
+  - type: grid
+    cards:
+    - type: markdown
+      content: '**Forecast reliability:** {% if states(''sensor.alpha_ems_forecast_reliability'')
+        in [''unknown'', ''unavailable'', ''none'', ''''] -%}{{ state_attr(''sensor.alpha_ems_forecast_reliability'',
+        ''unavailable_reason_text'') | default(state_attr(''sensor.alpha_ems_forecast_reliability'',
+        ''unavailable_reason''), true) | default(''No value yet (no reason reported)'',
+        true) }}{%- else -%}{{ states(''sensor.alpha_ems_forecast_reliability'') }}
+        %{%- endif %}'
 - type: sections
   title: System status
   path: status

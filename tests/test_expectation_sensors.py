@@ -472,7 +472,7 @@ def test_reliability_boundary_on_the_7d_window() -> None:
     assert _attrs(at)["unavailable_reason_text"] is None
     below = _with_pv(_coordinator(None), trend=_trend(5.0, n=MIN_N - 1))
     assert _total(below, "forecast_reliability") is None
-    assert _attrs(below)["unavailable_reason"] == "learning_in_progress"
+    assert _attrs(below)["unavailable_reason"] == "too_few_samples"
     assert "samples" not in _attrs(below)
 
 

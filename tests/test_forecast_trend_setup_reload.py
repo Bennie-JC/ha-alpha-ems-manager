@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import inspect
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from homeassistant.util import dt as dt_util
 
+from custom_components.alpha_ems_manager import coordinator as coordinator_module
 from custom_components.alpha_ems_manager import sensor as sensor_module
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.diagnostics import (
@@ -42,17 +44,42 @@ def _stored(n: int) -> dict:
     return trend.to_dict()
 
 
+def _close_background_task(hass, coro, name):
+    coro.close()
+
+
+class _FakePriceStore(_Async):
+    def __init__(self, *args):
+        pass
+
+    async def async_run(self):
+        return None
+
+
 def _setup(doc: dict):
     coord = SimpleNamespace(
         store=SimpleNamespace(async_load=_Async().async_load, execution_revisions={}),
         history=_Async(),
         runtime_store=_RuntimeStore(doc),
+        evidence_store=_Async(),
+        hass=None,
+        entry=SimpleNamespace(
+            entry_id="e", async_create_background_task=_close_background_task
+        ),
+        _backfill_entity_id=None,
+        _restore_pv_off_claim=lambda: None,
         forecast_error_trend=ErrorTrend(),  # what __init__ creates
-        config=SimpleNamespace(own_price_source_enabled=False, has_pv=True),
+        config=SimpleNamespace(
+            own_price_source_enabled=False, has_pv=True, price_retention_days=1
+        ),
         _restore_floor_hold=lambda now: None,
         _restore_diagnostics_counters=lambda: None,
     )
-    asyncio.run(AlphaEmsCoordinator.async_prepare(coord))
+    with (
+        patch.object(coordinator_module, "PriceStore", _FakePriceStore),
+        patch.object(coordinator_module, "PriceBackfill", _FakePriceStore),
+    ):
+        asyncio.run(AlphaEmsCoordinator.async_prepare(coord))
     return coord
 
 
@@ -75,19 +102,19 @@ def test_stored_trend_is_visible_to_sensor_and_diagnostics_after_setup():
     assert "load_champion" in diag["quantities"]["load"]
 
 
-def test_empty_store_stays_learning_in_progress():
+def test_empty_store_names_the_missing_challenger_forecast():
     coord = _setup({})
     value, attrs = _reliability(coord)
     assert value is None
-    assert attrs["unavailable_reason"] == "learning_in_progress"
+    assert attrs["unavailable_reason"] == "no_challenger_forecast"
     assert forecast_error_trend_diagnostics(coord) == {"active": {}, "quantities": {}}
 
 
-def test_stored_trend_below_the_threshold_stays_learning_in_progress():
+def test_stored_trend_below_the_threshold_reports_too_few_samples():
     coord = _setup({"forecast_error_trend": _stored(95)})
     value, attrs = _reliability(coord)
     assert value is None
-    assert attrs["unavailable_reason"] == "learning_in_progress"
+    assert attrs["unavailable_reason"] == "too_few_samples"
 
 
 def test_coordinator_owns_a_runtime_store_that_is_flushed_on_shutdown():

@@ -31,8 +31,10 @@ from .data_provider.reasons import (
     REASON_INSUFFICIENT_HISTORY,
     REASON_LEARNED_REJECTED,
     REASON_LEARNING_IN_PROGRESS,
+    REASON_NO_CHALLENGER_FORECAST,
     REASON_NO_CHANGE_PLANNED,
     REASON_NO_DAY_DATA,
+    REASON_NO_DAY_SCORED_YET,
     REASON_NO_DEFERRABLE_DEVICE,
     REASON_NO_FLOWS_YET,
     REASON_NO_HEALTH_CHECK_YET,
@@ -43,6 +45,7 @@ from .data_provider.reasons import (
     REASON_NO_PLAN_YET,
     REASON_NO_PRICE_DATA,
     REASON_NO_PV,
+    REASON_NO_PV_FORECAST_ISSUED,
     REASON_NO_REALISED_BENEFIT,
     REASON_NO_RESERVE_PROJECTION,
     REASON_NO_SELF_CONSUMPTION_BASELINE,
@@ -61,6 +64,7 @@ from .data_provider.reasons import (
     REASON_SUPPLIER_UNCONFIRMED,
     REASON_SUPPLIER_UNRESOLVED,
     REASON_TARIFFS_UNCONFIRMED,
+    REASON_TOO_FEW_SAMPLES,
 )
 from .data_provider.types import Kind, Reading, reading
 from .ems.emergency_reserve.runtime import NEXT_CHANGE_NONE_PLANNED, next_change_status
@@ -265,6 +269,20 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     REASON_LEARNING_IN_PROGRESS: (
         "The system is still learning this value, so it is not available yet."
     ),
+    REASON_NO_CHALLENGER_FORECAST: (
+        "No weather-based comparison forecast has been issued yet (the weather "
+        "model or the load history is missing), so no day can be scored."
+    ),
+    REASON_NO_PV_FORECAST_ISSUED: (
+        "No PV forecast has been issued yet, so no day can be scored."
+    ),
+    REASON_NO_DAY_SCORED_YET: (
+        "Forecasts are being issued, but no closed day has been scored yet."
+    ),
+    REASON_TOO_FEW_SAMPLES: (
+        "Fewer than 96 scored quarter-hours are available, which is too few "
+        "to call a reliability."
+    ),
     REASON_PLAN_NOT_AVAILABLE: "There is no current plan to take this value from.",
     REASON_NOT_PLANNED: "Nothing is planned for this period.",
     REASON_BOILER_INVALID_OPTIONS: (
@@ -289,7 +307,7 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     ),
     REASON_SEALING_PENDING: (
         "Finalised days exist, but the net return has not sealed one yet; "
-        "it retries at the next refresh."
+        "the next day is sealed after the next day change."
     ),
     REASON_NO_INVESTMENT: (
         "No investment amount is configured, so there is no return to show."
@@ -530,6 +548,50 @@ def _plan_sensor_reason(coordinator: Any, key: str) -> str:
     return REASON_NOT_PLANNED if present else REASON_NOT_CONFIGURED
 
 
+TREND_KEYS: dict[str, str] = {
+    "forecast_error_trend_cop": "cop",
+    "forecast_error_trend_load": "load",
+    "forecast_error_trend_pv": "pv",
+    "forecast_reliability": "load",
+}
+#: Same threshold as ``sensor.FORECAST_RELIABILITY_MIN_SAMPLES``; pinned by
+#: ``test_reliability_threshold_matches_the_sensor_constant``.
+_RELIABILITY_MIN_SAMPLES = 96
+
+
+def _trend_samples(coordinator: Any, quantity: str) -> int:
+    """Most scored intervals any trend window of ``quantity`` holds; 0 on error."""
+    try:
+        summary = coordinator.forecast_error_trend.summary(dt_util.now())
+        per = summary.get("quantities", {}).get(quantity) or {}
+        return max(
+            (
+                int((entry.get(name) or {}).get("n") or 0)
+                for entry in per.values()
+                for name in ("24h", "7d", "30d")
+            ),
+            default=0,
+        )
+    except Exception:
+        return 0
+
+
+def _trend_reason(coordinator: Any, key: str) -> str:
+    """Why a trend or reliability sensor has no value, from the stored state."""
+    quantity = TREND_KEYS[key]
+    samples = _trend_samples(coordinator, quantity)
+    if samples > 0:
+        if key == "forecast_reliability" and samples < _RELIABILITY_MIN_SAMPLES:
+            return REASON_TOO_FEW_SAMPLES
+        return REASON_LEARNING_IN_PROGRESS
+    issued = "_ems_issued_pv" if quantity == "pv" else "_ems_issued_challenger"
+    if not getattr(coordinator, issued, None):
+        if quantity == "pv":
+            return REASON_NO_PV_FORECAST_ISSUED
+        return REASON_NO_CHALLENGER_FORECAST
+    return REASON_NO_DAY_SCORED_YET
+
+
 def _keys(code: str, *keys: str) -> dict[str, str]:
     return dict.fromkeys(keys, code)
 
@@ -665,6 +727,8 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
         ):
             return reason_payload(REASON_NOT_REACHED_WITHIN_HORIZON)
         return reason_payload(DEFAULT_REASONS[key])
+    if key in TREND_KEYS:
+        return reason_payload(_trend_reason(coordinator, key))
     if key in DEFAULT_REASONS:
         return reason_payload(DEFAULT_REASONS[key])
     if key not in PRICE_KEYS:

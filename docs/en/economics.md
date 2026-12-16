@@ -282,7 +282,7 @@ your battery trades. See [Configuration](configuration.md#economics).
 |---|---|
 | `no_investment_configured` | You entered no amount. Different from an investment of zero. |
 | `no_finalised_days` | No day has closed yet. |
-| `sealing_pending` | Finalised days exist, but the net return has not sealed one yet; it retries at every refresh. The last attempt is in the diagnostics as `net_return_last_seal`. |
+| `sealing_pending` | Finalised days exist, but the net return has not sealed one yet; the next day is sealed after the next day change. The last attempt is in the diagnostics as `net_return_last_seal`. |
 | `no_finalised_days_in_accounting_period` | Closed days exist, but none inside the period since your purchase date. |
 
 The attributes `unsealed_past_days`, `unsealed_by_reason` and `sealed_through` say which

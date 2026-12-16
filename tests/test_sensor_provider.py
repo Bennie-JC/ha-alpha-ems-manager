@@ -12,6 +12,7 @@ from custom_components.alpha_ems_manager.sensor_provider import (
     HouseholdLoad,
     household_load_from_record,
     household_load_today,
+    unavailable_reason,
 )
 from custom_components.alpha_ems_manager.storage import DayRecord
 
@@ -175,3 +176,92 @@ def test_tariffs_unconfirmed_is_an_explained_reason():
 
     assert UNAVAILABLE_REASONS["tariffs_unconfirmed"]
     assert len(TARIFF_DEPENDENT_KEYS) == 3
+
+
+# --- forecast trend / reliability reasons (#2284) and sealing text (#2287) ---
+
+
+def _trend_coord(summary, challenger=None, pv=None):
+    class _T:
+        def summary(self, now):
+            return summary
+
+    return SimpleNamespace(
+        forecast_error_trend=_T(),
+        _ems_issued_challenger=challenger or {},
+        _ems_issued_pv=pv or {},
+    )
+
+
+_TREND_KEYS = (
+    "forecast_error_trend_cop",
+    "forecast_error_trend_load",
+    "forecast_error_trend_pv",
+    "forecast_reliability",
+)
+
+
+def _code(coord, key):
+    return unavailable_reason(coord, key)["code"]
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"),
+    [
+        ("forecast_error_trend_cop", "no_challenger_forecast"),
+        ("forecast_error_trend_load", "no_challenger_forecast"),
+        ("forecast_error_trend_pv", "no_pv_forecast_issued"),
+        ("forecast_reliability", "no_challenger_forecast"),
+    ],
+)
+def test_no_samples_and_no_forecast_issued_names_the_missing_forecast(key, expected):
+    coord = _trend_coord({"active": {}, "quantities": {}})
+    assert _code(coord, key) == expected
+
+
+def test_no_samples_but_forecasts_issued_says_no_day_scored_yet():
+    coord = _trend_coord(
+        {"active": {}, "quantities": {}}, challenger={1: 1.0}, pv={1: 1.0}
+    )
+    for key in _TREND_KEYS:
+        assert _code(coord, key) == "no_day_scored_yet"
+
+
+def test_reliability_with_too_few_samples_and_load_trend_still_learning():
+    window = {"mae": 0.2, "bias_pct": 1.0, "n": 95}
+    summary = {"quantities": {"load": {"c": {"24h": None, "7d": window}}}}
+    coord = _trend_coord(summary)
+    assert _code(coord, "forecast_reliability") == "too_few_samples"
+    assert _code(coord, "forecast_error_trend_load") == "learning_in_progress"
+    assert _code(coord, "forecast_error_trend_pv") == "no_pv_forecast_issued"
+
+
+def test_a_broken_trend_does_not_raise():
+    coord = SimpleNamespace(forecast_error_trend=object())
+    assert _code(coord, "forecast_reliability") == "no_challenger_forecast"
+
+
+def test_sealing_pending_text_names_the_next_day_change():
+    import json
+    import pathlib
+
+    from custom_components.alpha_ems_manager.sensor_provider import (
+        UNAVAILABLE_REASONS,
+    )
+
+    root = pathlib.Path("custom_components/alpha_ems_manager/translations")
+    for lang in ("en", "nl"):
+        text = json.loads((root / f"{lang}.json").read_text())
+        assert "refresh" not in json.dumps(text).split('"sealing_pending"')[1][:200]
+    assert "next refresh" not in UNAVAILABLE_REASONS["sealing_pending"]
+    assert "next day change" in UNAVAILABLE_REASONS["sealing_pending"]
+
+
+def test_reliability_threshold_matches_the_sensor_constant():
+    from custom_components.alpha_ems_manager import sensor, sensor_provider
+
+    assert (
+        sensor_provider._RELIABILITY_MIN_SAMPLES
+        == sensor.FORECAST_RELIABILITY_MIN_SAMPLES
+    )
+    assert "96" in sensor_provider.UNAVAILABLE_REASONS["too_few_samples"]
