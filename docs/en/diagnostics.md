@@ -37,6 +37,7 @@ unavailable — including `input_boolean.alpha_ems_dispatch_owner` and
 
 **Look in:** `learning` and `confidence`
 
+- The bounds and fallbacks of every learner are listed in [Learning limits](learning-limits.md).
 - `measured_valid_intervals` rising → your house-load sensor is producing usable data
 - `measured_coverage` high but `baseline_coverage` low → your EV sensor is the problem,
   not your house-load sensor
