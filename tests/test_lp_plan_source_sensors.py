@@ -64,7 +64,7 @@ def make_view(anchor: datetime = ANCHOR) -> LpPlanView:
     return LpPlanView(
         anchor=anchor,
         step_h=0.25,
-        plan=SimpleNamespace(steps=steps),
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
         import_price=IMPORT,
         export_price=EXPORT,
         load_kwh=(0.2,) * STEPS,
@@ -527,7 +527,7 @@ def _power_view() -> LpPlanView:
     return LpPlanView(
         anchor=ANCHOR,
         step_h=0.25,
-        plan=SimpleNamespace(steps=steps),
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
         import_price=(0.3,) * 3,
         export_price=(0.05,) * 3,
         load_kwh=(0.2,) * 3,
@@ -931,7 +931,7 @@ def _row_view(*steps) -> LpPlanView:
     return LpPlanView(
         anchor=ANCHOR,
         step_h=0.25,
-        plan=SimpleNamespace(steps=steps),
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
         import_price=(0.3,) * n,
         export_price=(0.05,) * n,
         load_kwh=(0.2,) * n,
