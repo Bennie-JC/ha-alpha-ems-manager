@@ -61,7 +61,7 @@ WORDING_ALLOW_LIST: dict[Key, tuple[str, str]] = {
 # path (registry_notice, calculator) ignores it for feed-in amounts, while
 # simulator._incl adds VAT to a value stored excl. VAT.
 FEED_IN_VAT_FLAG: dict[Key, bool] = {
-    ("frank-energie", "2026-01-01", "feed_in_markup"): False,
+    ("frank-energie", "2026-01-01", "feed_in_markup"): True,
     ("frank-energie", "2026-01-01", "feed_in_bonus"): False,
     ("frank-energie", "2027-01-01", "feed_in_markup"): False,
     ("zonneplan", "2026-01-01", "feed_in_markup"): True,

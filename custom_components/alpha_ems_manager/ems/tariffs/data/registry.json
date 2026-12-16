@@ -48,18 +48,18 @@
           "confirmed": false,
           "source_url": "https://www.frankenergie.nl/nl/bang-voor-dynamisch5",
           "source_date": "2026-12-16",
-          "note": "Unconfirmed: the page states 'Inkoopvergoeding van €0,0182 per kWh'. VAT basis is incl. 21% VAT, derived from Frank's worked example (2400 kWh x 0.01815 = 43.56, i.e. 0.015 x 1.21, shown rounded as 0.0182) and supported by a secondary source. Frank itself states no VAT basis. Sources: https://www.frankenergie.nl/nl/bang-voor-dynamisch5 (checked 2026-12-16) and https://jouweigenenergie.nl/en/energieprijzen/ (checked 2026-12-14; fee 0.0182/kWh incl. VAT, excl. energy tax; fixed fee 7.00 per month incl. VAT; valid since 2026-09-28)."
+          "note": "Unconfirmed: the page states 'Inkoopvergoeding van €0,0182 per kWh'. VAT basis is incl. 21% VAT, derived from Frank's worked example (2400 kWh x 0.01815 = 43.56, i.e. 0.015 x 1.21, shown rounded as 0.0182) and supported by a secondary source. Frank itself states no VAT basis. The same fee is used for feed_in_markup. Sources: https://www.frankenergie.nl/nl/bang-voor-dynamisch5 (checked 2026-12-16) and https://jouweigenenergie.nl/en/energieprijzen/ (checked 2026-12-14; fee 0.0182/kWh incl. VAT, excl. energy tax; fixed fee 7.00 per month incl. VAT; valid since 2026-09-28)."
         },
         {
           "kind": "feed_in_markup",
-          "value": 0.0182,
+          "value": 0.01815,
           "unit": "eur_per_kwh",
-          "incl_vat": false,
+          "incl_vat": true,
           "condition": null,
           "confirmed": false,
           "source_url": "https://frankenergie.nl/nl/kennisbank/zonnepanelen/terugleververgoeding",
           "source_date": "2026-12-13",
-          "note": "Official page quote: 'de actuele marktprijs plus een inkoopvergoeding van €0,0182/kWh'. This is money paid to the customer, so it is stored as a feed-in compensation (added to the export price), not as a fee. The page does not state whether VAT is included (incl_vat false is kept as stored, no VAT basis is asserted), so this stays unconfirmed. Re-checked 2026-12-13. Open rounding difference: 0.0182 here versus 0.01815 for the purchase markup."
+          "note": "Official page quote: 'de actuele marktprijs plus een inkoopvergoeding van €0,0182/kWh'. This is money paid to the customer, so it is stored as a feed-in compensation (added to the export price), not as a fee. Stays unconfirmed. Re-checked 2026-12-13. Same fee as purchase_markup, 0.015 x 1.21 = 0.01815, advertised rounded as 0.0182; Frank states no VAT basis"
         },
         {
           "kind": "fixed_monthly",

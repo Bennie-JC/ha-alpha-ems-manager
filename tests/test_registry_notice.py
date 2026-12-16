@@ -1410,13 +1410,13 @@ def _bundled_groups(supplier, day):
 def test_frank_2026_groups_compensation_and_unconfirmed_bonus():
     groups, texts = _bundled_groups("frank-energie", date(2026, 6, 1))
     assert [(e["kind"], e["value"]) for e in groups["compensation"]] == [
-        ("feed_in_markup", 0.0182)
+        ("feed_in_markup", 0.01815)
     ]
     (bonus,) = groups["conditional_bonus"]
     assert bonus["condition"] == "frank_panel_control_daytime"
     assert bonus["value"] == 0.15 and bonus["status"] == "unconfirmed"
     assert all(e["kind"] != "feed_in_markup" for e in groups["costs"])
-    assert "feed_in_markup 0.0182" in texts["compensation"]
+    assert "feed_in_markup 0.01815" in texts["compensation"]
     assert "feed_in_markup" not in texts["costs"]
     assert "15%" in texts["conditional_bonus"]
     assert "frank_panel_control_daytime" in texts["conditional_bonus"]
