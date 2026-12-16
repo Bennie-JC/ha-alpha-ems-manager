@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Diagnostics: new report-only `emergency_reserve.floor_hold` block (armed, threshold, floor, last write, last reason and a counter and flag for SoC within the margin without a hold) (#2540).
+
 ## [1.0.0-beta.71]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.71.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.71.md).
