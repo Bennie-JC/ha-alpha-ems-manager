@@ -451,3 +451,23 @@ def watched_entities(capability: FrankCapability) -> list[str]:
         )
         if entity_id
     ]
+
+
+class FrankPriceAdapter:
+    """PriceWatch adapter: the Frank today, tomorrow and availability entities."""
+
+    def __init__(self, capability: FrankCapability) -> None:
+        self._capability = capability
+
+    def watched_entity_ids(self) -> list[str]:
+        """Return the entities whose change may carry new prices."""
+        return watched_entities(self._capability)
+
+
+def read_frank_days(hass: HomeAssistant, capability: FrankCapability) -> dict[str, Any]:
+    """Return per-day content (blocks plus availability) for a PriceWatch."""
+    days: dict[str, Any] = {}
+    for key, read in (("today", read_today), ("tomorrow", read_tomorrow)):
+        day = read(hass, capability)
+        days[key] = {"blocks": list(day.blocks), "available": day.available}
+    return days

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -128,10 +129,19 @@ def test_after_burst_is_quarter_hourly_until_late_cutoff(
     assert svc.next_attempt(now, {TODAY}) == now + wait
 
 
-def test_tomorrow_stored_after_burst_is_unchanged() -> None:
+def test_tomorrow_stored_after_burst_polls_for_corrections() -> None:
     both = {TODAY, TOMORROW}
-    assert svc.next_attempt(_local(15, 30), both) == _local(12, 45, TOMORROW)
-    assert svc.next_attempt(_local(23, 30), both) == _local(12, 45, TOMORROW)
+    now = _local(15, 30)
+    assert svc.next_attempt(now, both) == now + svc.CORRECTION_INTERVAL
+    # Close to the next first attempt, that attempt wins.
+    late = _local(23, 50)
+    assert svc.next_attempt(late, both) == late + svc.CORRECTION_INTERVAL
+    near = _local(12, 30)
+    assert svc.next_attempt(near, both) == _local(12, 45)
+
+
+def test_correction_interval_is_modest() -> None:
+    assert timedelta(minutes=15) <= svc.CORRECTION_INTERVAL <= timedelta(hours=1)
 
 
 @pytest.mark.parametrize(
@@ -170,10 +180,14 @@ def test_late_boundaries_are_market_local_on_dst_days(
     assert svc.next_attempt(now, {day}) == now + wait
 
 
-def test_both_complete_waits_for_next_1245() -> None:
+def test_both_complete_waits_for_next_1245_or_the_correction_poll() -> None:
     both = {TODAY, TOMORROW}
-    assert svc.next_attempt(_local(9), both) == _local(12, 45)
-    assert svc.next_attempt(_local(14), both) == _local(12, 45, TOMORROW)
+    assert svc.next_attempt(_local(9), both) == _local(9) + svc.CORRECTION_INTERVAL
+    assert svc.next_attempt(_local(12, 40), both) == _local(12, 45)
+    assert svc.next_attempt(_local(14), both) == _local(14) + svc.CORRECTION_INTERVAL
+    assert svc.next_attempt(_local(12, 50, TOMORROW), {TOMORROW}) == _local(
+        12, 50, TOMORROW
+    ) + timedelta(minutes=12)
 
 
 def test_at_most_five_attempts_between_1245_and_1345() -> None:
@@ -216,7 +230,7 @@ async def test_both_days_stored_makes_no_http_call() -> None:
     status = await service.async_refresh(_local(13))
     assert client.calls == []
     assert status.http_calls == 0
-    assert status.next_attempt == _local(12, 45, TOMORROW)
+    assert status.next_attempt == _local(13) + svc.CORRECTION_INTERVAL
 
 
 async def test_primary_wins_and_is_stored_with_fetched_at() -> None:
@@ -309,7 +323,7 @@ async def test_entsoe_only_service_gets_late_cadence_and_min_interval() -> None:
     assert service.sources == ("entsoe",)
     now = _local(15, 30)
     status = await service.async_refresh(now)
-    assert status.next_attempt == _local(12, 45, TOMORROW)  # tomorrow stored
+    assert status.next_attempt == now + svc.CORRECTION_INTERVAL  # tomorrow stored
     assert len(client.calls) == 1
     assert svc.MIN_INTERVAL_S["entsoe"] >= 35.0
 
@@ -523,3 +537,71 @@ async def test_energycharts_404_for_tomorrow_is_not_published() -> None:
         "energycharts", TOMORROW, _local(13)
     )
     assert (day, reason, called) == (None, "not_published", True)
+
+
+class _CorrectingStore(FakeStore):
+    """FakeStore that replaces a complete day and reports content changes."""
+
+    def __init__(self, complete: tuple[date, ...] = ()) -> None:
+        super().__init__(complete)
+        self.changes = 0
+
+    def put_day(self, day: PriceDay, fetched_at: datetime) -> bool:
+        if day.day in self.days and self.days[day.day][0].prices != day.prices:
+            self.changes += 1
+        return super().put_day(day, fetched_at)
+
+
+def _corrected(d: date, price: float) -> PriceDay:
+    return PriceDay(
+        d, "nordpool", tuple((q, price) for q in market_day_quarters(d)), True
+    )
+
+
+def _selecting(day_prices: dict[date, float | None]):
+    async def _select(day, now):
+        price = day_prices[day]
+        if price is None:
+            return SimpleNamespace(day=None, attempts=(), plausibility=None), 1
+        return (
+            SimpleNamespace(
+                day=_corrected(day, price),
+                attempts=(),
+                plausibility=SimpleNamespace(status="ok"),
+            ),
+            1,
+        )
+
+    return _select
+
+
+async def test_recheck_replaces_a_corrected_price_once() -> None:
+    store = _CorrectingStore((TODAY, TOMORROW))
+    service = svc.PriceService(store, FakeClient({}))
+    service._select_day = _selecting({TODAY: 0.1, TOMORROW: 0.25})
+    await service.async_refresh(_local(14), recheck=True)
+    assert store.changes == 1  # only tomorrow differs from the stored 0.1
+    assert store.days[TOMORROW][0].prices[0][1] == 0.25
+    await service.async_refresh(_local(14, 30), recheck=True)
+    assert store.changes == 1  # identical re-poll: no further change
+
+
+async def test_no_recheck_without_the_flag_or_with_a_missing_day() -> None:
+    store = _CorrectingStore((TODAY, TOMORROW))
+    client = FakeClient({})
+    await svc.PriceService(store, client).async_refresh(_local(14))
+    assert client.calls == []
+    partial = _CorrectingStore((TODAY,))
+    client = FakeClient({"nordpool": OK})
+    await svc.PriceService(partial, client).async_refresh(_local(14), recheck=True)
+    assert len(client.calls) == 1  # only the missing day, not a recheck of today
+
+
+async def test_failed_recheck_keeps_the_day_and_counts_no_failure() -> None:
+    store = _CorrectingStore((TODAY, TOMORROW))
+    service = svc.PriceService(store, FakeClient({}))
+    service._select_day = _selecting({TODAY: None, TOMORROW: None})
+    status = await service.async_refresh(_local(14), recheck=True)
+    assert set(store.days) == {TODAY, TOMORROW}
+    assert status.failures == 0
+    assert status.all_sources_down is False
