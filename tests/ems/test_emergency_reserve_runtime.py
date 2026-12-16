@@ -557,6 +557,7 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
         "cost_eur",
         "next_change_at",
         "next_change_percent",
+        "season",
         "sources",
         "reserve_source",
         "protection_floor_percent",
@@ -569,6 +570,15 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
         "binding",
         "manual_min_soc_ignored",
         "manual_min_soc_stored_percent",
+    }
+    assert set(section["season"]) == {
+        "mean_temp_c",
+        "threshold_c",
+        "weather_source",
+        "basis",
+        "step_levels",
+        "window_start_month",
+        "window_end_month",
     }
     assert section["reserve_source"] is None
     assert section["level"] == "announced"
@@ -1324,6 +1334,42 @@ async def test_winter_target_holds_outside_a_risk_window(monkeypatch, kind, stat
     assert max(cold) >= max(mild)
     # After the window the season floor returns, not the normal target.
     assert cold[-1] > mild[-1]
+
+
+@pytest.mark.parametrize(
+    ("weather", "mean", "source", "basis", "level"),
+    [
+        (_weather(2.04), 2.0, "primary", "temperature", "winter"),
+        (_weather(10.0, slot="secondary"), 10.0, "secondary", None, "normal"),
+        (None, None, None, None, "normal"),
+    ],
+)
+async def test_season_block_reports_mean_source_basis_and_levels(
+    monkeypatch, weather, mean, source, basis, level
+):
+    decision, _ = await _decision(monkeypatch, ON, weather)
+    season = rt.emergency_reserve_diagnostics(decision, NOW)["season"]
+    assert season["mean_temp_c"] == mean
+    assert season["weather_source"] == source
+    assert season["basis"] == basis
+    assert season["threshold_c"] == 5.0
+    assert (season["window_start_month"], season["window_end_month"]) == (12, 2)
+    assert [c["level"] for c in season["step_levels"]] == [level]
+    assert rt.forecast_temperatures_with_source(weather, NOW)[1] == source
+
+
+async def test_season_block_shows_the_switch_at_the_window_edge(monkeypatch):
+    start = datetime(2026, 11, 30, 20, 0, tzinfo=NOW.tzinfo)
+    monkeypatch.setattr(rt.dt_util, "as_local", lambda d: d)
+    _use(monkeypatch)
+    coord = _coord(ON)
+    now = start
+    await rt.EmergencyReserveRuntime().async_prepare(coord, ON, now, _inputs())
+    season = rt.emergency_reserve_diagnostics(coord.emergency_reserve, now)["season"]
+    levels = season["step_levels"]
+    assert [c["level"] for c in levels][:2] == ["normal", "winter"]
+    assert levels[1]["from"] >= "2026-12-01"
+    assert season["weather_source"] is None and season["mean_temp_c"] is None
 
 
 def _mild_then_cold(hours: int = 72) -> WeatherState:
