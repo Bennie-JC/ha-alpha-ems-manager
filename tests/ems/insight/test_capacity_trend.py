@@ -14,9 +14,11 @@ from custom_components.alpha_ems_manager.ems.optimizer import wear_model as wm
 from custom_components.alpha_ems_manager.ems.optimizer.params import (
     PARAM_WEAR,
     provenance_report,
-    resolve_wear_value,
 )
-from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_eur_per_kwh
+from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
+    resolve_wear_dc,
+)
+from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
 
 CAP = 10.0
 START = date(2030, 1, 1)
@@ -45,13 +47,15 @@ def test_below_minimum_cycles_stays_at_base_with_insufficient_evidence() -> None
     state.update(_today(40), days, CAP)
     assert state.status == ct.STATUS_INSUFFICIENT
     assert state.raise_factor(_today(40)) is None
-    model = wm.wear_model(None, None, state.raise_factor(), state.status)
-    assert model["source"] == "insufficient_evidence"
-    assert model["value"] == wm.wear_model(None)["value"]
-    assert (
-        provenance_report(None, None, state.status)[PARAM_WEAR]["source"]
-        == "insufficient_evidence"
+    model = wm.wear_model(
+        None, None, state.raise_factor(), state.status, base=0.06, base_source="x"
     )
+    assert model["source"] == "insufficient_evidence"
+    assert model["value"] == 0.06
+    # The report keeps the resolved source and names the evidence apart.
+    wear = provenance_report(None, None, state.status)[PARAM_WEAR]
+    assert wear["source"] == "fallback"
+    assert wear["capacity_evidence"] == "insufficient_evidence"
 
 
 def test_too_few_days_is_insufficient() -> None:
@@ -159,8 +163,10 @@ def test_combined_factor_is_bounded_with_maximum_stress_and_evidence() -> None:
         "temperature_stress_c": 99.0,
     }
     for raise_factor in (1.0, 1.5, ct.RAISE_MAX, 50.0):
-        model = wm.wear_model(None, top, raise_factor, ct.STATUS_RAISING)
-        base = wm.wear_model(None)["value"]
+        model = wm.wear_model(
+            None, top, raise_factor, ct.STATUS_RAISING, base=0.06, base_source="x"
+        )
+        base = 0.06
         assert base <= model["value"] <= 2.0 * base + 1e-12
         assert 1.0 <= model["stress_factor"] <= 2.0
     assert wm.combined_factor(2.0, ct.RAISE_MAX) == 2.0
@@ -169,15 +175,20 @@ def test_combined_factor_is_bounded_with_maximum_stress_and_evidence() -> None:
 
 def test_override_wins_over_the_raise() -> None:
     options = {CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.07}
-    assert resolve_wear_value(options, 0.07, 2.0) == 0.07
-    model = wm.wear_model(options, None, 2.0, ct.STATUS_RAISING)
-    assert model["source"] == "override" and model["value"] == 0.07
+    got = resolve_wear_dc(options, 10.0, "option", 1.0, 1.0, 2.0)
+    assert got.source == "override" and got.eur_per_dc_kwh == pytest.approx(0.14)
+    model = wm.wear_model(
+        options, None, 2.0, ct.STATUS_RAISING, base=0.14, base_source="override"
+    )
+    assert model["source"] == "override" and model["value"] == 0.14
 
 
-def _coord(options, base, trend):
+def _coord(options, trend):
     return SimpleNamespace(
         entry=SimpleNamespace(data={}, options=options),
-        config=SimpleNamespace(battery_throughput_cost_eur_per_kwh=base),
+        config=SimpleNamespace(
+            battery_capacity_kwh=CAP, battery_round_trip_efficiency_percent=100.0
+        ),
         capacity_trend=trend,
     )
 
@@ -189,18 +200,18 @@ def test_one_resolver_for_planner_and_missed_paths() -> None:
     trend = ct.CapacityTrendState()
     trend.update(_today(40), _days(40, 0.5), CAP)
     today = _today(40)
-    coord = _coord({}, 0.02, trend)
-    expected = 0.02 * (1.0 + ct.RAISE_STEP)
-    assert resolved_wear_eur_per_kwh(coord, today) == pytest.approx(expected)
+    options = {"battery_investment_eur": 10000.0}
+    coord = _coord(options, trend)
+    expected = 6000.0 / (3110 * CAP) * (1.0 + ct.RAISE_STEP)
+    assert resolved_wear_dc(coord, today).eur_per_dc_kwh == pytest.approx(expected)
     snap = ems_bridge.snapshot_from_coordinator(coord, None)
-    assert missed.resolved_wear_eur_per_kwh is resolved_wear_eur_per_kwh
-    assert ems_runner.resolved_wear_eur_per_kwh is resolved_wear_eur_per_kwh
-    assert snap.battery_throughput_cost_eur_per_kwh == pytest.approx(
-        resolved_wear_eur_per_kwh(coord)
-    )
-    # override: every path returns the configured number
-    over = _coord({CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.03}, 0.03, trend)
-    assert resolved_wear_eur_per_kwh(over, today) == 0.03
+    assert missed.wear_for_battery is ems_bridge.wear_for_battery
+    assert ems_runner.resolved_wear_dc is resolved_wear_dc
+    assert snap.wear_options == options
+    assert snap.wear_capacity_raise == pytest.approx(1.0 + ct.RAISE_STEP)
+    # override: every path returns the configured number (eta 1: AC x 2)
+    over = _coord({CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.03}, trend)
+    assert resolved_wear_dc(over, today).eur_per_dc_kwh == pytest.approx(0.06)
 
 
 def test_module_reads_no_regret() -> None:

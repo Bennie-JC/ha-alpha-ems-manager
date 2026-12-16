@@ -233,8 +233,10 @@ def test_feed_net_return_charges_the_configured_wear():
     coord = MagicMock()
     coord.config = SimpleNamespace(
         battery_round_trip_efficiency_percent=100.0,
-        battery_throughput_cost_eur_per_kwh=0.04,
         battery_capacity_kwh=10.0,
+    )
+    coord.entry = SimpleNamespace(
+        data={}, options={"battery_throughput_cost_eur_per_kwh": 0.04}
     )
     coord.read_flows.return_value = _flows()
     coord.read_soc_percent.return_value = 50.0

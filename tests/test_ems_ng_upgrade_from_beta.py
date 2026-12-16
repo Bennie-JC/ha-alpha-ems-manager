@@ -142,7 +142,7 @@ async def test_bare_migration_changes_only_the_options(
         ),
     }
     assert DEFAULT_STEERING == STEERING_EMS_LP
-    assert (beta_entry.version, beta_entry.minor_version) == (2, 9)
+    assert (beta_entry.version, beta_entry.minor_version) == (2, 10)
 
 
 async def _unload(hass: HomeAssistant, entry: MockConfigEntry) -> None:
@@ -177,7 +177,7 @@ async def test_full_setup_keeps_entities_and_learned_data(
     assert await hass.config_entries.async_setup(beta_entry.entry_id)
     await hass.async_block_till_done()
     assert beta_entry.state is ConfigEntryState.LOADED
-    assert (beta_entry.version, beta_entry.minor_version) == (2, 9)
+    assert (beta_entry.version, beta_entry.minor_version) == (2, 10)
     assert beta_entry.options[CONF_STEERING] == STEERING_EMS_LP
 
     # #2343 deliberately drops the tariffs-updated sensor once the selected
@@ -266,9 +266,9 @@ async def test_migrating_twice_gives_the_same_result(
 
 
 def _reset_steering_step(hass, entry) -> None:
-    """Mutant: a step that rewrites the options of an entry already at (2, 9)."""
+    """Mutant: a step that rewrites the options of an entry already at (2, 10)."""
     options = {**entry.options, CONF_STEERING: DEFAULT_STEERING}
-    hass.config_entries.async_update_entry(entry, options=options, minor_version=10)
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=11)
 
 
 async def _downgrade_run(
@@ -278,7 +278,7 @@ async def _downgrade_run(
     *,
     mutant: bool = False,
 ) -> tuple[str, dict, dict]:
-    """Set up a (2, 9) entry with code that only knows minor 1 (or the mutant)."""
+    """Set up a (2, 10) entry with code that only knows minor 1 (or the mutant)."""
     _, ems_key = _storage_keys(entry.entry_id)
     hass_storage[ems_key] = {
         "version": STORAGE_VERSION_EMS,
@@ -289,7 +289,7 @@ async def _downgrade_run(
     raw_before = json.dumps(hass_storage[ems_key], sort_keys=True)
     options_before = dict(entry.options)
 
-    minor = 10 if mutant else 1
+    minor = 11 if mutant else 1
     patches = [
         patch.object(integration, "CONFIG_ENTRY_MINOR_VERSION", minor),
         patch(
@@ -300,7 +300,7 @@ async def _downgrade_run(
     ]
     if mutant:
         patches.append(
-            patch.dict(integration._MINOR_STEPS, {(2, 9): _reset_steering_step})
+            patch.dict(integration._MINOR_STEPS, {(2, 10): _reset_steering_step})
         )
     for p in patches:
         p.start()
@@ -320,7 +320,7 @@ def _assert_downgrade_safe(
     entry: MockConfigEntry, raw_before: str, options_before: dict, storage: dict
 ) -> None:
     _, ems_key = _storage_keys(entry.entry_id)
-    assert (entry.version, entry.minor_version) == (2, 9)
+    assert (entry.version, entry.minor_version) == (2, 10)
     # The control select writes the single control mode once at startup, and a
     # fresh entry maps to ``off`` (never toward ``active``). Nothing else moves.
     assert dict(entry.options) == {**options_before, CONF_CONTROL_MODE: "off"}
