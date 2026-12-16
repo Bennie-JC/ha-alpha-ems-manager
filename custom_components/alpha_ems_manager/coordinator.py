@@ -5960,16 +5960,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             write_floor_kwh = _plan_floor_energy_kwh(
                 plan, None if lp_state is None else lp_state.limits
             )
+            # One floor: the plan's resolved write floor, the same value the LP
+            # and battery_plan use (nominal, unrounded). The LP-state hard
+            # minimum is only the fallback while the plan has no reserve yet;
+            # the actionable target's reserve floor is no longer a second term.
             if write_floor_kwh is not None:
-                floor_energy_kwh = max(floor_energy_kwh, write_floor_kwh)
-            # The plan never goes below its emergency-reserve floor, so the
-            # time "the plan reaches the floor" is read against the larger of
-            # the hard minimum and the actionable target's reserve floor (same
-            # DC kWh). The target's value is an approximation for later steps.
-            # Read-only: the hard floor and every write path are untouched.
-            floor_target = actionable_target(self.execution_targets, moment)
-            if floor_target is not None:
-                floor_energy_kwh = max(floor_energy_kwh, floor_target.reserve_floor_kwh)
+                floor_energy_kwh = write_floor_kwh
             return lp_plan_projection(
                 view,
                 self.execution_targets,
