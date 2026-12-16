@@ -898,8 +898,14 @@ def emergency_reserve_diagnostics(
     inverter_cutoff_percent: float | None = None,
     inverter_cutoff_entity_class: str | None = None,
     binding: str | None = None,
+    manual_min_soc_ignored: bool | None = None,
+    manual_min_soc_stored_percent: float | None = None,
 ) -> dict[str, Any]:
-    """The diagnostics section: no postcode, key, coordinates or entity ids."""
+    """The diagnostics section: no postcode, key, coordinates or entity ids.
+
+    ``manual_min_soc_ignored`` is true while the reserve option is on: the
+    stored manual minimum is then no floor; ``protection_floor_percent`` is.
+    """
     status, status_reason, horizon_end = next_change_status(decision)
     if decision is None:
         return {
@@ -907,6 +913,8 @@ def emergency_reserve_diagnostics(
             "next_change_status": status,
             "next_change_status_reason": status_reason,
             "next_change_horizon_end": None,
+            "manual_min_soc_ignored": manual_min_soc_ignored,
+            "manual_min_soc_stored_percent": manual_min_soc_stored_percent,
         }
     risk = decision.risk
     sources = []
@@ -983,4 +991,6 @@ def emergency_reserve_diagnostics(
         "inverter_cutoff_percent": inverter_cutoff_percent,
         "inverter_cutoff_entity_class": inverter_cutoff_entity_class,
         "binding": binding,
+        "manual_min_soc_ignored": manual_min_soc_ignored,
+        "manual_min_soc_stored_percent": manual_min_soc_stored_percent,
     }

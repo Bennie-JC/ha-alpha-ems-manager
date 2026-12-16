@@ -2231,6 +2231,7 @@ async def async_get_config_entry_diagnostics(
         entry_options(coordinator),
         cutoff_percent,
     )
+    reserve_options = entry_options(coordinator)
     report["emergency_reserve"] = emergency_reserve_diagnostics(
         getattr(coordinator, "emergency_reserve", None),
         dt_util.utcnow(),
@@ -2247,6 +2248,8 @@ async def async_get_config_entry_diagnostics(
         inverter_cutoff_percent=cutoff_percent,
         inverter_cutoff_entity_class=cutoff_class,
         binding=floor.binding,
+        manual_min_soc_ignored=emergency_enabled(reserve_options),
+        manual_min_soc_stored_percent=coordinator.config.battery_min_soc_percent,
     )
     runtime = getattr(getattr(coordinator, "ems_shadow", None), "_emergency", None)
     report["reserve_gate"] = {
