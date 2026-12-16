@@ -459,6 +459,38 @@ def test_the_pv_flag_closes_when_the_read_back_differs_from_the_record() -> None
     assert pv_switch_gate(GateResult(True, "open"), snap, False).open is False
 
 
+def test_the_pv_flag_stays_closed_for_a_recognised_install_without_shadow() -> None:
+    from custom_components.alpha_ems_manager.alphaess_adapter import (
+        mode1_gate,
+        pv_switch_gate,
+    )
+    from custom_components.alpha_ems_manager.alphaess_device import DISPATCH_ENTITIES
+    from custom_components.alpha_ems_manager.alphaess_recognition import (
+        RecognitionInputs,
+        recognise,
+    )
+
+    report = recognise(
+        RecognitionInputs(
+            None,
+            None,
+            {},
+            tuple(f"Mode ({n})" for n in (1, 2, 3, 4, 5, 6, 7, 19)),
+            dict.fromkeys(DISPATCH_ENTITIES, True),
+        )
+    )
+    assert report.recognised is True
+    snap = SimpleNamespace(
+        dispatch_pv_enabled=True,
+        dispatch_enabled=False,
+        dispatch_selected_mode="x",
+        owner_marker="x",
+    )
+    mode1 = mode1_gate(report, snap)
+    assert mode1.open is False
+    assert pv_switch_gate(mode1, snap, None).open is False
+
+
 # -- the LP's curtail rows, the bridge flag and the send site -------------------
 
 

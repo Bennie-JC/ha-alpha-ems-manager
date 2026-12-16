@@ -7,6 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager import alphaess_recognition as rec
@@ -16,7 +17,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     RECOGNITION_VERSION_SENSORS,
 )
 
-OPTIONS = tuple(f"Mode name ({n})" for n in range(1, 9))
+OPTIONS = tuple(f"Mode name ({n})" for n in (1, 2, 3, 4, 5, 6, 7, 19))
 
 
 def _good() -> rec.RecognitionInputs:
@@ -60,29 +61,66 @@ def test_missing_helper_fails_one_check() -> None:
     assert report.recognised is False
 
 
-def test_options_unreadable_or_wrong_fail() -> None:
-    for options in (None, OPTIONS[:7], (*OPTIONS, "Extra (9)"), ("a",) * 8):
-        report = rec.recognise(replace(_good(), select_options=options))
-        assert _failed(report) == ["select_options"], options
-        assert report.recognised is False
+def _opts(numbers) -> tuple[str, ...]:
+    return tuple(f"Mode name ({n})" for n in numbers)
 
 
-def test_unknown_or_mismatching_version_sensor_fails() -> None:
+@pytest.mark.parametrize(
+    "numbers",
+    [
+        [1, 2, 3, 4, 5, 6, 7, 19],
+        [1, 2, 3, 4, 5, 6, 7, 8, 19],
+        [1, 2, 3, 4, 5, 6, 7, 8],
+        [1, 2, 6, 7],
+    ],
+)
+def test_documented_mode_sets_pass(numbers) -> None:
+    report = rec.recognise(replace(_good(), select_options=_opts(numbers)))
+    assert _failed(report) == []
+    assert report.recognised is True
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        None,
+        _opts([1, 2, 3, 4, 5, 6, 7, 19, 9]),
+        _opts([1, 2, 3, 4, 5, 6, 7, 7]),
+        (*_opts([1, 2, 6, 7]), "Unnumbered"),
+        ("a",) * 8,
+        _opts([2, 3, 4, 5, 6, 7, 19]),
+        _opts([1, 3, 4, 5, 6, 7, 19]),
+        _opts([1, 2, 3, 4, 5, 7, 19]),
+        _opts([1, 2, 3, 4, 5, 6, 19]),
+    ],
+)
+def test_options_unreadable_or_wrong_fail(options) -> None:
+    report = rec.recognise(replace(_good(), select_options=options))
+    assert _failed(report) == ["select_options"], options
+    assert report.recognised is False
+
+
+def test_version_sensors_are_informational_and_never_fail() -> None:
     entity = RECOGNITION_VERSION_SENSORS[0][0]
     assert not any("." in c.name for c in rec.recognise(_good()).checks)
     for value in (None, "garbage"):
         sensors = {e: "1.2.3" for e, _ in RECOGNITION_VERSION_SENSORS}
         sensors[entity] = value
         report = rec.recognise(replace(_good(), version_sensors=sensors))
-        assert _failed(report) == ["version_sensor_1"]
-        assert report.recognised is False
+        assert _failed(report) == []
+        assert report.recognised is True
+        check = next(c for c in report.checks if c.name == "version_sensor_1")
+        assert "informational" in check.detail
+    none = rec.recognise(replace(_good(), version_sensors={}))
+    assert none.recognised is True
 
 
 def test_all_checks_reported_when_everything_fails() -> None:
     bad = rec.RecognitionInputs(None, None, {}, None, {})
     report = rec.recognise(bad)
     assert len(report.checks) == len(rec.recognise(_good()).checks)
-    assert len(_failed(report)) == len(report.checks) - 1
+    # Version sensors and registry identity are informational.
+    assert _failed(report) == ["helpers_present", "select_options"]
 
 
 async def test_read_inputs_uses_state_options_attribute(hass: HomeAssistant) -> None:

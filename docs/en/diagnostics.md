@@ -169,7 +169,7 @@ one.
 
 ## Does the installation look like the standard AlphaESS setup?
 
-`control.recognition` is a read-only report: `recognised` plus a list of named checks (dispatch helpers present, dispatch-mode select offers exactly the eight numbered modes, version sensors readable and in the expected format, registry identity as information only). It writes nothing and changes no gate; an unreadable input is a failed check.
+`control.recognition` is a read-only report: `recognised` plus a list of named checks (dispatch helpers present, dispatch-mode select offers only numbered modes from the documented set (1-7 and 19, 8 tolerated) and includes the modes the EMS uses (1, 2, 6, 7); version sensors and registry identity are shown as information only and never fail recognition). It writes nothing and changes no gate; an unreadable input is a failed check.
 
 ## Is the energy balance healthy?
 
