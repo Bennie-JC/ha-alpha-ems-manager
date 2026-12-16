@@ -267,14 +267,30 @@ LP_SERIES_KEYS: Final = (
 )
 
 
+# Labels that carry no battery power in the series (the translated row is 0 kWh).
+_ZERO_POWER_ACTIONS = frozenset({"hold", "self_consume"})
+
+
+def advice_action(row_action: str) -> str:
+    """Map a translated row label to the advice vocabulary (``NG_ACTION_OPTIONS``).
+
+    ``export`` is a discharge to the grid; hold, self_consume and every refused
+    or unknown label show ``hold``.
+    """
+    if row_action in ("charge", "discharge", "curtail"):
+        return row_action
+    return "discharge" if row_action == "export" else "hold"
+
+
 def lp_series_rows(
     view: LpPlanView | None, limits: Any, allow_grid_charging: bool = True
 ) -> list[dict[str, Any]]:
     """Return one compact dict per LP step, over the full solver horizon (#530).
 
-    ``battery_kw`` is positive when charging. House load, PV and both prices come
-    from the view's series; ``action`` from ``plan_to_quarter_rows``. ``soc`` is
-    the DC state at the end of the step. Numbers are rounded to 3 decimals
+    ``battery_kw`` is positive when charging and 0 for hold/self_consume. House
+    load, PV and both prices come from the view's series; ``action`` from
+    ``plan_to_quarter_rows``. ``soc`` is the DC state at the end of the step.
+    Numbers are rounded to 3 decimals
     (prices 5). An absent view gives an empty list.
     """
     steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
@@ -295,8 +311,13 @@ def lp_series_rows(
                     None if limits is None else round(limits.soc_for_energy(soc), 3)
                 ),
                 "soc_kwh": round(soc, 3),
-                "battery_kw": round(
-                    (float(step.charge_ac_kwh) - float(step.discharge_ac_kwh)) / h, 3
+                "battery_kw": (
+                    0.0
+                    if row.action in _ZERO_POWER_ACTIONS
+                    else round(
+                        (float(step.charge_ac_kwh) - float(step.discharge_ac_kwh)) / h,
+                        3,
+                    )
                 ),
                 "house_load_kw": round(view.load_kwh[k] / h, 3),
                 "pv_kw": round(view.pv_kwh[k] / h, 3),
