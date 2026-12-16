@@ -221,8 +221,11 @@ class DispatchDecision:
     limited_by: str
     update_needed: bool
     update_reason: str
+    # The raw signed catch-up rate before the physical charge ceiling, set by
+    # ``decide_charge`` only. ``required_kw``/``calculated_kw`` are capped there.
+    uncapped_required_kw: float | None = None
 
-    def as_dict(self) -> dict[str, float | bool | str]:
+    def as_dict(self) -> dict[str, float | bool | str | None]:
         """Return the bounded diagnostics form."""
         return {
             "desired_grid_kw": round(self.desired_grid_kw, 3),
@@ -235,6 +238,12 @@ class DispatchDecision:
             "dispatch_limited_by": self.limited_by,
             "update_needed": self.update_needed,
             "update_reason": self.update_reason,
+            # ``None`` (not a dispatch path that reports it) stays ``None``.
+            "uncapped_required_dispatch_kw": (
+                None
+                if self.uncapped_required_kw is None
+                else round(self.uncapped_required_kw, 3)
+            ),
         }
 
 
@@ -777,6 +786,12 @@ def decide_charge(
     """
     pv_surplus_kw = max(0.0, pv_kw - house_load_kw)
     required_battery_kw = progress.battery_rate_kw
+    # Reported figure: the raw catch-up rate under the physical charge ceiling only
+    # (same clamp as ``applied_kw`` below, without the grid authorisation). The raw
+    # rate stays visible as ``uncapped_required_kw``.
+    reported_battery_kw, _ = clamp_charge_kw(
+        required_battery_kw, replace(limits, remaining_grid_kw=None)
+    )
 
     # **One grid domain, and both bounds live in it.** The row's own remaining
     # authorisation, and the run-level remainder carrying the downward revision,
@@ -938,8 +953,9 @@ def decide_charge(
                 desired_grid_kw=house_load_kw - pv_kw,
                 house_load_kw=house_load_kw,
                 pv_kw=pv_kw,
-                required_kw=-required_battery_kw,
-                calculated_kw=-required_battery_kw,
+                required_kw=-reported_battery_kw,
+                calculated_kw=-reported_battery_kw,
+                uncapped_required_kw=-required_battery_kw,
                 applied_kw=0.0,
                 achievable_grid_kw=achievable_grid_kw(
                     house_load_kw=house_load_kw, pv_kw=pv_kw, applied_kw=0.0
@@ -953,8 +969,9 @@ def decide_charge(
         desired_grid_kw=house_load_kw - pv_kw + applied_kw,
         house_load_kw=house_load_kw,
         pv_kw=pv_kw,
-        required_kw=-required_battery_kw,
-        calculated_kw=-required_battery_kw,
+        required_kw=-reported_battery_kw,
+        calculated_kw=-reported_battery_kw,
+        uncapped_required_kw=-required_battery_kw,
         signed_kw=-applied_kw,
         reason=reason,
         last_applied_kw=last_applied_kw,
@@ -1083,6 +1100,7 @@ def _finish(
     reason: str,
     last_applied_kw: float | None,
     deadband_kw: float,
+    uncapped_required_kw: float | None = None,
 ) -> DispatchDecision:
     """Quantise, apply the deadband and hysteresis, and assemble the decision.
 
@@ -1119,6 +1137,7 @@ def _finish(
         limited_by=reason,
         update_needed=update_needed,
         update_reason=update_reason,
+        uncapped_required_kw=uncapped_required_kw,
     )
 
 

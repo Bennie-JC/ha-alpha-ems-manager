@@ -3435,6 +3435,7 @@ def control_intent_for(
     target_day: date,
     start_index: int,
     built_at: datetime,
+    max_charge_kw: float | None = None,
 ) -> ControlIntent | None:
     """Return the command Stage B wants, or ``None`` to leave the path alone.
 
@@ -3472,6 +3473,11 @@ def control_intent_for(
         # on the one path that can move energy early is a guard with a hole in it.
         return None
     power_kw = max(0.0, decision.request_kw)
+    # ``0 <= x < inf`` is False for NaN and infinity, so only a finite limit applies.
+    if max_charge_kw is not None and 0.0 <= max_charge_kw < float("inf"):
+        # ``request_kw`` comes from the rolling rate, which is not bounded by the
+        # inverter; no charge command may exceed the pack's maximum charge power.
+        power_kw = min(power_kw, max_charge_kw)
     if power_kw <= 0.0:
         return None
     if target.purchase_reason not in PURCHASE_REASONS:
