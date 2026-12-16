@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "data_version": 11,
+  "data_version": 12,
   "generated_at": "2026-12-14T00:00:00+00:00",
   "statutory_rules": [
     {
@@ -47,8 +47,8 @@
           "condition": null,
           "confirmed": false,
           "source_url": "https://www.frankenergie.nl/nl/bang-voor-dynamisch5",
-          "source_date": "2026-12-13",
-          "note": "Unconfirmed: the page states 'Inkoopvergoeding van €0,0182 per kWh' with no VAT basis (disclaimer 'D.D. 03-01-2025'). Its worked breakdown shows 43.56 = 2400 kWh x 0.01815, which supports 0.01815 as Frank's own figure (also seen in a contract capture; 0.015 x 1.21). The VAT basis stays unconfirmed. Retrieved 2026-12-13."
+          "source_date": "2026-12-16",
+          "note": "Unconfirmed: the page states 'Inkoopvergoeding van €0,0182 per kWh'. VAT basis is incl. 21% VAT, derived from Frank's worked example (2400 kWh x 0.01815 = 43.56, i.e. 0.015 x 1.21, shown rounded as 0.0182) and supported by a secondary source. Frank itself states no VAT basis. Sources: https://www.frankenergie.nl/nl/bang-voor-dynamisch5 (checked 2026-12-16) and https://jouweigenenergie.nl/en/energieprijzen/ (checked 2026-12-14; fee 0.0182/kWh incl. VAT, excl. energy tax; fixed fee 7.00 per month incl. VAT; valid since 2026-09-28)."
         },
         {
           "kind": "feed_in_markup",
@@ -65,13 +65,13 @@
           "kind": "fixed_monthly",
           "value": 7.0,
           "unit": "eur",
-          "incl_vat": false,
+          "incl_vat": true,
           "condition": null,
           "confirmed": false,
           "status": "assumed",
           "source_url": "https://www.frankenergie.nl/nl/bang-voor-dynamisch5",
-          "source_date": "2026-12-13",
-          "note": "Unconfirmed: the page states 'Vaste vergoeding van €7 euro per maand'; its example breakdown shows 84.00 per year. No VAT basis is given, so incl_vat false is only the schema default. calculator.py counts only confirmed fixed_monthly components, so this value stays out of the cost sensors until the VAT basis is confirmed. Retrieved 2026-12-13."
+          "source_date": "2026-12-16",
+          "note": "Unconfirmed: the page states 'Vaste vergoeding van €7 euro per maand'; its example breakdown shows 84.00 per year (12 x 7). VAT basis is incl. 21% VAT, derived from Frank's worked example (2400 kWh x 0.01815 = 43.56, i.e. 0.015 x 1.21, shown rounded as 0.0182) and supported by a secondary source. Frank itself states no VAT basis. Sources: https://www.frankenergie.nl/nl/bang-voor-dynamisch5 (checked 2026-12-16) and https://jouweigenenergie.nl/en/energieprijzen/ (checked 2026-12-14; fee 0.0182/kWh incl. VAT, excl. energy tax; fixed fee 7.00 per month incl. VAT; valid since 2026-09-28). calculator.py counts only confirmed fixed_monthly components, so this value stays out of the cost sensors until confirmed."
         },
         {
           "kind": "feed_in_bonus",
@@ -116,7 +116,7 @@
           "condition": null,
           "confirmed": false,
           "status": "missing",
-          "note": "Frank has not published a purchase mark-up for 2027 (checked 2026-12-12). Never read as 0; trading stays blocked until it is published and confirmed."
+          "note": "Frank has not published a purchase mark-up for 2027 (checked 2026-12-12; re-checked 2026-12-16, still no 2027 publication found). Never read as 0; trading stays blocked until it is published and confirmed."
         },
         {
           "kind": "fixed_monthly",
@@ -126,7 +126,7 @@
           "condition": null,
           "confirmed": false,
           "status": "missing",
-          "note": "Frank has not published a fixed monthly fee for 2027 (checked 2026-12-12). Never read as 0; trading stays blocked until it is published and confirmed."
+          "note": "Frank has not published a fixed monthly fee for 2027 (checked 2026-12-12; re-checked 2026-12-16, still no 2027 publication found). Never read as 0; trading stays blocked until it is published and confirmed."
         }
       ]
     },
