@@ -7,7 +7,7 @@ import logging
 from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
 from homeassistant.util import dt as dt_util
@@ -33,7 +33,9 @@ from ..ems.forecast.device_roles import resolve_device_roles
 from ..ems.forecast.error_trend import (
     LOAD_CHAMPION_ID,
     PV_CORRECTION_ID,
+    BiasCorrectionState,
     ErrorTrend,
+    forecast_day_eligible,
 )
 from ..ems.forecast.indoor_obs import IndoorBuffer
 from ..ems.forecast.load import BiasCorrectedLoadForecaster
@@ -228,6 +230,75 @@ def persist_error_trend(coord: Any) -> None:
         )
 
 
+BIAS_KEY = "bias_correction"
+_BIAS_FORECASTERS = {"load": LOAD_CHAMPION_ID, "pv": PV_CORRECTION_ID}
+
+
+def restore_bias_correction(coord: Any) -> BiasCorrectionState:
+    """The coordinator's bias corrections, restored from the runtime store once."""
+    state = getattr(coord, "bias_correction", None)
+    if isinstance(state, BiasCorrectionState):
+        return state
+    store = getattr(coord, "runtime_store", None)
+    state = BiasCorrectionState.from_dict(
+        None if store is None else store.get(BIAS_KEY)
+    )
+    coord.bias_correction = state
+    return state
+
+
+def persist_bias_correction(coord: Any) -> None:
+    """Hand the bias corrections to the runtime store (debounced); never raises."""
+    store = getattr(coord, "runtime_store", None)
+    if store is None:
+        return
+    try:
+        store.set_section(BIAS_KEY, restore_bias_correction(coord).to_dict())
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS bias correction could not be saved (%s: %s)", type(err).__name__, err
+        )
+
+
+def update_bias_correction(
+    coord: Any,
+    day: date,
+    eligible: bool,
+    quantities: tuple[str, ...] = ("load", "pv"),
+) -> None:
+    """Advance the bias corrections by one day; never raises.
+
+    ``eligible`` is the day gate (forecast component dominates). The signed
+    direction and size of each quantity come from its own error-trend bucket.
+    """
+    try:
+        state = restore_bias_correction(coord)
+        trend = error_trend(coord)
+        changed = False
+        for quantity in quantities:
+            bias = trend.day_bias(quantity, _BIAS_FORECASTERS[quantity], day)
+            changed |= state.step_day(quantity, day, eligible, bias)
+        if changed:
+            persist_bias_correction(coord)
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS bias correction update failed (%s: %s)", type(err).__name__, err
+        )
+
+
+def _advance_bias(coord: Any, completed: date, quantities: tuple[str, ...]) -> None:
+    """Evaluate the day before ``completed``: its regret split is stored by now."""
+    day = completed - timedelta(days=1)
+    eligible = False
+    try:
+        evidence = getattr(coord, "evidence_store", None)
+        record = None if evidence is None else evidence.get_day(day.isoformat())
+        eligible = forecast_day_eligible((record or {}).get("regret"))
+    except Exception as err:
+        _LOGGER.debug("EMS bias gate unreadable (%s)", err)
+    update_bias_correction(coord, day, eligible, quantities)
+
+
 def _load_learner(coord: Any) -> BiasCorrectedLoadForecaster:
     state = coord.ems_learned.load
     if state:
@@ -284,6 +355,7 @@ def _score_quarter(coord: Any, result: Any, actual: float, tz: tzinfo) -> None:
                 if record_trend(error_trend(coord), acc):
                     coord.forecast_error_trend.set_active("load", LOAD_CHAMPION_ID)
                     persist_error_trend(coord)
+                _advance_bias(coord, acc.day, ("load",))
             except Exception as err:
                 _LOGGER.warning(
                     "EMS load error trend failed (%s: %s)", type(err).__name__, err
@@ -367,6 +439,8 @@ def _record_pv_trend(coord: Any, closed: list[tuple[Any, list[float], list[float
         if recorded:
             trend.set_active("pv", PV_CORRECTION_ID)
             persist_error_trend(coord)
+        if closed:
+            _advance_bias(coord, max(day for day, _, _ in closed), ("pv",))
     except Exception as err:
         _LOGGER.warning("EMS PV error trend failed (%s: %s)", type(err).__name__, err)
 

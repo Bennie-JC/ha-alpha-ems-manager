@@ -135,6 +135,7 @@ from .ems.execution.translate import (
 )
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_roles import resolve_device_roles
+from .ems.forecast.error_trend import apply_bias_factor
 from .ems.forecast.load_components import (
     BOILER_OK,
     FALLBACK_NO_HEATING,
@@ -1286,7 +1287,7 @@ def _remember_challenger(
         _LOGGER.debug("EMS challenger series not remembered (%s)", err)
 
 
-def _load_series(
+def _load_series_unscaled(
     coordinator: Any, now: datetime, view: RefreshView, legacy: ForecastSeries | None
 ) -> tuple[ForecastSeries | None, str]:
     """Pick the LP load series: weather (opt-in or gate), learned, else the legacy one.
@@ -1336,7 +1337,7 @@ def _load_series(
     return learned, LOAD_SOURCE_LEARNED
 
 
-def _pv_series(
+def _pv_series_unscaled(
     coordinator: Any, now: datetime, view: RefreshView, legacy: ForecastSeries | None
 ) -> tuple[ForecastSeries | None, str]:
     """Pick the LP PV series: the learned-corrected one when usable, else legacy."""
@@ -1357,6 +1358,44 @@ def _pv_series(
     if corrected is None:
         return legacy, PV_SOURCE_LEGACY
     return corrected, PV_SOURCE_CORRECTED
+
+
+def _bias_scaled(
+    coordinator: Any,
+    quantity: str,
+    picked: tuple[ForecastSeries | None, str],
+    learned_source: str,
+    view: RefreshView,
+) -> tuple[ForecastSeries | None, str]:
+    """Scale the learned series by its own bias factor (never raises)."""
+    series, source = picked
+    if series is None or source != learned_source:
+        return picked
+    try:
+        state = getattr(coordinator, "bias_correction", None)
+        if state is None:
+            return picked
+        factor, _source, _reason = state.effective(quantity, view.today)
+        return apply_bias_factor(series, factor), source
+    except Exception as err:
+        _LOGGER.warning("EMS %s bias correction skipped (%s)", quantity, err)
+        return picked
+
+
+def _load_series(
+    coordinator: Any, now: datetime, view: RefreshView, legacy: ForecastSeries | None
+) -> tuple[ForecastSeries | None, str]:
+    """The LP load series, scaled by the learned load bias factor when learned."""
+    picked = _load_series_unscaled(coordinator, now, view, legacy)
+    return _bias_scaled(coordinator, "load", picked, LOAD_SOURCE_LEARNED, view)
+
+
+def _pv_series(
+    coordinator: Any, now: datetime, view: RefreshView, legacy: ForecastSeries | None
+) -> tuple[ForecastSeries | None, str]:
+    """The LP PV series, scaled by the learned PV bias factor when corrected."""
+    picked = _pv_series_unscaled(coordinator, now, view, legacy)
+    return _bias_scaled(coordinator, "pv", picked, PV_SOURCE_CORRECTED, view)
 
 
 LOAD_EXTENSION_DAY_TYPE = "day_type"

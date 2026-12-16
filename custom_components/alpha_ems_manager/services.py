@@ -21,9 +21,11 @@ from .const import (
     SERVICE_COMPARE_CONTRACTS,
     SERVICE_OUTAGE_PRIORITY_OVERRIDE,
     SERVICE_RELEASE,
+    SERVICE_RESET_LEARNED_BIAS,
     SERVICE_TAKE_OVER,
 )
 from .contract_comparison import build_comparison
+from .ems.forecast.error_trend import BIAS_QUANTITIES
 from .ems.outage.const import CONF_OUTAGE_PROTECTED_EXTRA, OUTAGE_PRIORITIES
 from .ems.outage.override import (
     OVERRIDE_MAX_SECONDS,
@@ -38,6 +40,7 @@ from .ems.outage.protected import (
 )
 from .ems.outage.resolver import resolve_device
 from .ems.outage.store import OutageConfigStore
+from .ems_runtime.learned import persist_bias_correction, restore_bias_correction
 from .ems_runtime.registry_notice import async_load_registry
 
 TAKE_OVER_SCHEMA = vol.Schema(
@@ -57,6 +60,13 @@ OVERRIDE_SCHEMA = vol.Schema(
     }
 )
 RELEASE_SCHEMA = vol.Schema({vol.Optional(ATTR_ENTRY_ID): str})
+ATTR_QUANTITY = "quantity"
+RESET_BIAS_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_QUANTITY): vol.In((*BIAS_QUANTITIES, "all")),
+        vol.Optional(ATTR_ENTRY_ID): str,
+    }
+)
 COMPARE_SCHEMA = vol.Schema({vol.Optional(ATTR_ENTRY_ID): str})
 
 
@@ -119,6 +129,17 @@ async def _async_compare_contracts(call: ServiceCall) -> dict[str, Any]:
     coordinator = _resolve_coordinator(hass, call.data.get(ATTR_ENTRY_ID))
     registry = await async_load_registry(hass)
     return build_comparison(coordinator, registry, dt_util.now().date())
+
+
+async def _async_reset_learned_bias(call: ServiceCall) -> None:
+    """Clear the stored bias correction of one quantity (or both).
+
+    Touches only the ``bias_correction`` runtime section; calls no service.
+    """
+    coordinator = _resolve_coordinator(call.hass, call.data.get(ATTR_ENTRY_ID))
+    restore_bias_correction(coordinator).reset(call.data[ATTR_QUANTITY])
+    persist_bias_correction(coordinator)
+    coordinator.async_update_listeners()
 
 
 async def _async_outage_priority_override(call: ServiceCall) -> None:
@@ -200,6 +221,13 @@ def async_register_services(hass: HomeAssistant) -> None:
         _async_outage_priority_override,
         OVERRIDE_SCHEMA,
     )
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_RESET_LEARNED_BIAS,
+        _async_reset_learned_bias,
+        RESET_BIAS_SCHEMA,
+    )
 
 
 def async_unregister_services(hass: HomeAssistant) -> None:
@@ -208,3 +236,4 @@ def async_unregister_services(hass: HomeAssistant) -> None:
     hass.services.async_remove(DOMAIN, SERVICE_RELEASE)
     hass.services.async_remove(DOMAIN, SERVICE_COMPARE_CONTRACTS)
     hass.services.async_remove(DOMAIN, SERVICE_OUTAGE_PRIORITY_OVERRIDE)
+    hass.services.async_remove(DOMAIN, SERVICE_RESET_LEARNED_BIAS)

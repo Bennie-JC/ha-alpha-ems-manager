@@ -66,6 +66,7 @@ from .ems.execution.decision import as_view as decision_view
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_demand_resolve import resolve_device_demand
 from .ems.forecast.efficiency_resolve import rejected_learned
+from .ems.forecast.error_trend import BiasCorrectionState
 from .ems.forecast.load_components import (
     BOILER_NO_BOILER,
     BOILER_OK,
@@ -2126,6 +2127,12 @@ async def async_get_config_entry_diagnostics(
     report["advice"] = (
         advice_state.diagnostics(dt_util.utcnow())
         if isinstance(advice_state, AdviceState)
+        else None
+    )
+    bias_state = getattr(coordinator, "bias_correction", None)
+    report["bias_correction"] = (
+        bias_state.diagnostics(dt_util.utcnow().date())
+        if isinstance(bias_state, BiasCorrectionState)
         else None
     )
     ev_plan = getattr(ems_shadow, "ev_plan", None)

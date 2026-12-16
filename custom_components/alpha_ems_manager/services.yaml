@@ -54,3 +54,19 @@ outage_priority_override:
       selector:
         config_entry:
           integration: alpha_ems_manager
+reset_learned_bias:
+  fields:
+    quantity:
+      required: true
+      example: all
+      selector:
+        select:
+          options:
+            - load
+            - pv
+            - all
+    entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: alpha_ems_manager

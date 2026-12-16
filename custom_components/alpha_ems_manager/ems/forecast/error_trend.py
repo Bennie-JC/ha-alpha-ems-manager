@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any
 
 from .score import ForecastScore
+from .types import ForecastSeries
 
 QUANTITIES = ("load", "pv", "cop")
 MAX_WEEKS = 12
@@ -115,6 +117,13 @@ class ErrorTrend:
             for key in sorted(items)[:-limit]:
                 del items[key]
 
+    def day_bias(self, quantity: str, forecaster_id: str, day: date) -> float | None:
+        """Signed bias in percent of one recorded day (forecast - actual), or None."""
+        entry = self._data.get(quantity, {}).get(forecaster_id)
+        bucket = entry["days"].get(day.isoformat()) if entry else None
+        view = _view(bucket) if bucket else None
+        return None if view is None else view["bias_pct"]
+
     def summary(self, now: date | datetime) -> dict[str, Any]:
         """Per quantity and forecaster: 24 h, 7 d, 30 d and weekly values.
 
@@ -211,3 +220,223 @@ class ErrorTrend:
                         entry[name][key] = clean
                 self._prune(entry)
                 self._data.setdefault(q, {})[str(fid)] = entry
+
+
+# --- bounded bias correction (load and PV) ---------------------------------
+
+BIAS_QUANTITIES = ("load", "pv")
+#: A day is eligible when its forecast component is the largest of the three
+#: and at least this share of the summed absolute components.
+BIAS_MIN_FORECAST_SHARE = 0.4
+#: Eligible days with a scored bias needed before any correction is applied.
+BIAS_MIN_EVIDENCE_DAYS = 5
+#: Largest change of the factor per day.
+BIAS_MAX_STEP = 0.01
+#: The factor stays within 1 +/- this bound.
+BIAS_MAX_DEVIATION = 0.15
+#: No move while the target is closer to the factor than this (hysteresis).
+BIAS_DEADBAND = 0.01
+#: Consecutive days with the opposite direction needed to reverse.
+BIAS_REVERSE_DAYS = 2
+#: The correction lapses this many days after the last evidence day.
+BIAS_TTL_DAYS = 14
+
+BIAS_SOURCE = "bias_correction"
+BIAS_INSUFFICIENT = "insufficient_evidence"
+
+
+def forecast_day_eligible(regret: Any) -> bool:
+    """Whether the forecast component dominates the day (the P-1156 split)."""
+    if not isinstance(regret, Mapping) or regret.get("split") != "computed":
+        return False
+    comps = regret.get("components")
+    if not isinstance(comps, Mapping):
+        return False
+    values: dict[str, float] = {}
+    for name in ("execution", "forecast", "model_threshold"):
+        cell = comps.get(name)
+        v = _finite(cell.get("value")) if isinstance(cell, Mapping) else None
+        if v is None:
+            return False
+        values[name] = abs(v)
+    total = sum(values.values())
+    mine = values["forecast"]
+    if total <= 0 or mine < max(values.values()):
+        return False
+    if mine == values["execution"] or mine == values["model_threshold"]:
+        return False  # a tie is not dominance
+    return mine / total >= BIAS_MIN_FORECAST_SHARE
+
+
+@dataclass(frozen=True)
+class BiasCorrection:
+    """The correction of one quantity (pure, JSON-safe)."""
+
+    factor: float = 1.0
+    last_day: str | None = None  # last day handled (idempotence)
+    evidence_days: int = 0
+    evidence_day: str | None = None  # last eligible day with a scored bias
+    direction: int = 0  # direction of the last move
+    pending_direction: int = 0
+    pending_days: int = 0
+
+    def step_day(self, day: date, eligible: bool, bias_pct: float | None):
+        """The state after one closed day; unchanged for a day already handled."""
+        if self.last_day is not None and day.isoformat() <= self.last_day:
+            return self
+        base = replace(self, last_day=day.isoformat())
+        bias = _finite(bias_pct)
+        if not eligible or bias is None or bias <= -100.0:
+            return base
+        evidence = base.evidence_days + 1
+        base = replace(base, evidence_days=evidence, evidence_day=day.isoformat())
+        if evidence < BIAS_MIN_EVIDENCE_DAYS:
+            return base
+        target = min(
+            max(1.0 / (1.0 + bias / 100.0), 1.0 - BIAS_MAX_DEVIATION),
+            1.0 + BIAS_MAX_DEVIATION,
+        )
+        gap = target - base.factor
+        if abs(gap) < BIAS_DEADBAND:
+            return replace(base, pending_direction=0, pending_days=0)
+        sign = 1 if gap > 0 else -1
+        if base.direction not in (0, sign):
+            consecutive = (
+                base.pending_direction == sign
+                and self.last_day is not None
+                and date.fromisoformat(self.last_day) == day - timedelta(days=1)
+            )
+            days = base.pending_days + 1 if consecutive else 1
+            if days < BIAS_REVERSE_DAYS:
+                return replace(base, pending_direction=sign, pending_days=days)
+        step = sign * min(BIAS_MAX_STEP, abs(gap))
+        factor = min(
+            max(base.factor + step, 1.0 - BIAS_MAX_DEVIATION),
+            1.0 + BIAS_MAX_DEVIATION,
+        )
+        return replace(
+            base,
+            factor=round(factor, 6),
+            direction=sign,
+            pending_direction=0,
+            pending_days=0,
+        )
+
+    def effective(self, today: date) -> tuple[float, str, str]:
+        """``(factor, source, reason)`` that applies on ``today``."""
+        if self.evidence_days < BIAS_MIN_EVIDENCE_DAYS or self.evidence_day is None:
+            return 1.0, BIAS_INSUFFICIENT, "below_minimum_evidence"
+        age = (today - date.fromisoformat(self.evidence_day)).days
+        if age > BIAS_TTL_DAYS:
+            return 1.0, BIAS_INSUFFICIENT, "expired"
+        if self.factor == 1.0:
+            return 1.0, BIAS_INSUFFICIENT, "no_correction_needed"
+        return self.factor, BIAS_SOURCE, ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "factor": self.factor,
+            "last_day": self.last_day,
+            "evidence_days": self.evidence_days,
+            "evidence_day": self.evidence_day,
+            "direction": self.direction,
+            "pending_direction": self.pending_direction,
+            "pending_days": self.pending_days,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> BiasCorrection:
+        """Rebuild from a stored payload; a corrupt one gives the neutral state."""
+        try:
+            factor = _finite(raw["factor"])
+            if factor is None:
+                return cls()
+            days: list[str | None] = []
+            for key in ("last_day", "evidence_day"):
+                text = raw.get(key)
+                if text is not None:
+                    date.fromisoformat(text)
+                days.append(text)
+            sign = lambda k: max(-1, min(1, int(raw.get(k, 0))))  # noqa: E731
+            return cls(
+                factor=min(
+                    max(factor, 1.0 - BIAS_MAX_DEVIATION), 1.0 + BIAS_MAX_DEVIATION
+                ),
+                last_day=days[0],
+                evidence_days=max(0, int(raw.get("evidence_days", 0))),
+                evidence_day=days[1],
+                direction=sign("direction"),
+                pending_direction=sign("pending_direction"),
+                pending_days=max(0, int(raw.get("pending_days", 0))),
+            )
+        except Exception:
+            return cls()
+
+
+class BiasCorrectionState:
+    """The corrections of load and PV (the ``bias_correction`` runtime section)."""
+
+    def __init__(self) -> None:
+        self.items: dict[str, BiasCorrection] = {
+            q: BiasCorrection() for q in BIAS_QUANTITIES
+        }
+
+    def step_day(
+        self, quantity: str, day: date, eligible: bool, bias_pct: float | None
+    ) -> bool:
+        """Advance one quantity; return whether the state changed."""
+        old = self.items[quantity]
+        new = old.step_day(day, eligible, bias_pct)
+        self.items[quantity] = new
+        return new != old
+
+    def reset(self, quantity: str) -> list[str]:
+        """Clear one quantity or ``all``; return the quantities cleared."""
+        chosen = BIAS_QUANTITIES if quantity == "all" else (quantity,)
+        for q in chosen:
+            if q not in self.items:
+                raise ValueError(quantity)
+            self.items[q] = BiasCorrection()
+        return list(chosen)
+
+    def effective(self, quantity: str, today: date) -> tuple[float, str, str]:
+        return self.items[quantity].effective(today)
+
+    def diagnostics(self, today: date) -> dict[str, Any]:
+        out: dict[str, Any] = {}
+        for q, item in self.items.items():
+            factor, source, reason = item.effective(today)
+            out[q] = {
+                "applied_factor": factor,
+                "source": source,
+                "reason": reason,
+                "stored_factor": item.factor,
+                "evidence_days": item.evidence_days,
+                "evidence_day": item.evidence_day,
+            }
+        return out
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"v": 1, **{q: i.to_dict() for q, i in self.items.items()}}
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> BiasCorrectionState:
+        state = cls()
+        if isinstance(raw, Mapping):
+            for q in BIAS_QUANTITIES:
+                if q in raw:
+                    state.items[q] = BiasCorrection.from_dict(raw[q])
+        return state
+
+
+def apply_bias_factor(series: ForecastSeries, factor: float) -> ForecastSeries:
+    """The series with every percentile scaled by ``factor`` (1.0: unchanged)."""
+    f = _finite(factor)
+    if f is None or f == 1.0 or f <= 0:
+        return series
+    return replace(
+        series,
+        p10=tuple(v * f for v in series.p10),
+        p50=tuple(v * f for v in series.p50),
+        p90=tuple(v * f for v in series.p90),
+    )

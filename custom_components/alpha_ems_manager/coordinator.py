@@ -636,6 +636,7 @@ from .ems_runtime.learned import (
     SourceSeries,
     error_trend,
     record_source_samples,
+    restore_bias_correction,
 )
 from .ems_runtime.load_models import teach_load_models
 from .ems_runtime.price_notice import PriceNotice, sync_price_issue
@@ -2944,6 +2945,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         await self.evidence_store.async_load()
         error_trend(self)  # restore the stored trend before sensors read it
+        restore_bias_correction(self)  # corrections survive a restart
         # The store always exists: realized and external-sensor price days are
         # persisted whatever the option says. Only the option decides whether
         # stored days are read back into planning (see _own_prices_active).
