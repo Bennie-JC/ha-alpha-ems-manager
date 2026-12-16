@@ -103,6 +103,8 @@ async def test_diagnostics_report_every_documented_section(
         "health",
         # Where wear, minimum trade gain and grid margin came from (#1712).
         "parameter_provenance",
+        # The one wear value (EUR per DC kWh) and its basis.
+        "wear_cost",
     }
 
 
@@ -1441,6 +1443,64 @@ async def test_parameter_provenance_reports_the_derived_wear(
     assert block["source"] == "derived"
     assert block["inputs"]["capacity_source"] in ("system", "option")
     assert block["value"] == pytest.approx(6000.0 / (3110 * capacity))
+
+
+async def test_wear_cost_block_shape_and_value(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The wear_cost block is the derived value on the DC-discharge basis."""
+    options = {
+        k: v
+        for k, v in setup_integration.options.items()
+        if k != "battery_throughput_cost_eur_per_kwh"
+    }
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**options, "battery_investment_eur": 10000.0},
+    )
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "wear_cost"
+    ]
+    assert set(block) == {
+        "value",
+        "source",
+        "capacity_source",
+        "warranty_basis",
+        "inputs",
+        "formula",
+        "basis",
+    }
+    assert block["basis"] == "dc_discharge"
+    assert block["source"] == "derived"
+    assert block["capacity_source"] in ("system", "option")
+    assert block["warranty_basis"]["warranty_cycles"] == 3110
+    assert block["inputs"]["net_investment_eur"] == 10000.0
+    assert block["value"] > 0
+    assert "out_of_band" not in block
+
+
+async def test_wear_cost_block_reports_the_override(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """An override is the source and its converted value is the block value."""
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "battery_throughput_cost_eur_per_kwh": 0.05,
+        },
+    )
+    diag = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert diag["wear_cost"]["source"] == "override"
+    assert diag["wear_cost"]["value"] == pytest.approx(
+        diag["parameter_provenance"]["wear"]["value"]
+    )
+    # the counter rate is the same number as the diagnostics value
+    from custom_components.alpha_ems_manager.ems_runner import _configured_wear_dc
+
+    assert diag["wear_cost"]["value"] == pytest.approx(
+        _configured_wear_dc(setup_integration.runtime_data)
+    )
 
 
 async def test_installation_profile_evidence_shape_is_pinned(

@@ -36,6 +36,7 @@ def _flows(shift=0.0, extra_end_soc=0.0):
                 0.0,
                 0.1,
                 soc + (extra_end_soc if i == N - 1 else 0.0),
+                discharge_dc_kwh=0.05,
             )
         )
     return out

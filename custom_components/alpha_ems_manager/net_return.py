@@ -361,6 +361,8 @@ class NetReturnAccumulator:
                 return False
             ledger = self._ledger_from_dict(data.get("trade_ledger"))
             flows = [step_flow_from_dict(f) for f in data["flows"]]
+            if any(f.discharge_dc_kwh is None for f in flows):
+                raise ValueError("flow without discharge_dc_kwh")
             prices = []
             for pair in data["prices"]:
                 imp, exp = pair

@@ -589,6 +589,11 @@ kWh DC discharged, charged once per cycle on the discharge only. The capacity is
 one when plausible, otherwise the configured one. When no battery investment is known the
 fixed fallback `0.06` EUR per DC kWh applies.
 
+The diagnostics block `wear_cost` shows the value, its `source` (`derived`, `fallback` or
+`override`), the `capacity_source` (`system` or `option`), the warranty basis and the
+inputs. The `basis` is `dc_discharge`: the daily and sealed-day wear in the net return is
+this same value times the measured DC discharge, never charge plus discharge.
+
 **This field is an optional override.** Leave it empty for the derived value. A value here
 replaces it and counts per AC kWh through the battery, both ways.
 

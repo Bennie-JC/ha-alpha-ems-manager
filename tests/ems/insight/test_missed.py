@@ -95,6 +95,7 @@ def _hold_run(actuals, soc=SOC0):
             0.0,
             0.0,
             soc,
+            discharge_dc_kwh=0.0,
         )
         for a in actuals
     ]
@@ -213,7 +214,17 @@ def test_missed_report_carries_the_hindsight_flows():
     run = StrategyRun(
         "actual",
         [
-            StepFlow(a.start, DT, a.load_kwh, 0.0, a.load_kwh, 0.0, 0.0, SOC0)
+            StepFlow(
+                a.start,
+                DT,
+                a.load_kwh,
+                0.0,
+                a.load_kwh,
+                0.0,
+                0.0,
+                SOC0,
+                discharge_dc_kwh=0.0,
+            )
             for a in actuals
         ],
         SOC0,

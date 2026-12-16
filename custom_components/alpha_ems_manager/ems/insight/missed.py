@@ -65,6 +65,7 @@ def plan_to_flows(
                 grid_export_kwh=sp.export_kwh,
                 throughput_dc_kwh=abs(sp.soc_kwh - prev),
                 soc_end_kwh=sp.soc_kwh,
+                discharge_dc_kwh=max(prev - sp.soc_kwh, 0.0),
             )
         )
         prev = sp.soc_kwh
