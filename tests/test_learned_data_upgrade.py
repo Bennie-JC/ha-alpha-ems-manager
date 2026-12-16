@@ -157,6 +157,31 @@ def test_stored_battery_section_without_loss_accounting_fields_restores() -> Non
     assert coord.learned_battery.round_trip == 0.88
 
 
+def test_stored_battery_section_without_last_trusted_loads_as_before() -> None:
+    """AC-4: an old section has no ``last_trusted``; the planner keeps the default."""
+    from custom_components.alpha_ems_manager import ems_bridge
+    from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+    from custom_components.alpha_ems_manager.ems_runtime import (
+        restore_learned_battery,
+    )
+
+    old = {
+        "standby_w": 30.0,
+        "round_trip": 0.88,
+        "capacity_kwh": 9.0,
+        "confidence": {"round_trip": 0.3},
+    }
+    coord = SimpleNamespace(
+        ems_learned=LearnedState(battery=dict(old)),
+        learned_battery=None,
+        config=SimpleNamespace(battery_round_trip_efficiency_percent=90.0),
+    )
+    restore_learned_battery(coord)
+    assert coord.learned_battery.last_trusted is None
+    res = ems_bridge.resolve_coordinator_efficiency(coord)
+    assert (res.source, res.value_pct, res.age_days) == ("default", 90.0, None)
+
+
 def test_seed_covers_every_learned_store() -> None:
     keys = set(learned_seed.learned_documents("E"))
     for suffix in (

@@ -928,7 +928,8 @@ def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
     """Configured, learned and effective round-trip efficiency (percent).
 
     ``resolved`` nests the value the LP uses, where it came from
-    (``override|learned|default``) and the learned value's confidence.
+    (``override|learned|last_trusted|default``), the confidence and, for a
+    held value, ``last_trusted_age_days``.
     """
     configured = getattr(
         coordinator.config, "battery_round_trip_efficiency_percent", None
@@ -958,6 +959,8 @@ def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
         "value": None if effective is None else round(effective, 2),
         "source": resolution.source,
         "confidence": resolution.confidence,
+        "last_trusted_age_days": resolution.age_days,
+        "not_used_reason": resolution.not_used_reason,
     }
     learned_b = getattr(coordinator, "learned_battery", None)
     report["days_used"] = getattr(learned_b, "days_used", None)

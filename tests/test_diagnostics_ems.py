@@ -336,6 +336,8 @@ async def test_battery_efficiency_block(
         "value": block["configured_pct"],
         "source": "default",
         "confidence": None,
+        "last_trusted_age_days": None,
+        "not_used_reason": "no_learned_value",
     }
     assert block["learned_pct"] is None
     assert block["learned_raw"] is None
@@ -777,6 +779,44 @@ async def test_runtime_store_block_has_nested_evidence_counts_only(
     report = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert report["ems_runtime_store"]["evidence"]["evaluation_days"] == 1
     assert all(isinstance(v, int) for v in evidence.values())
+
+
+async def test_battery_efficiency_resolved_reports_source_confidence_and_age(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-5: ``resolved`` has stable keys; a held value shows its age."""
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.ems.forecast.battery_learn import (
+        BatteryEstimate,
+    )
+
+    day = dt_util.now().date() - timedelta(days=3)
+    coordinator = setup_integration.runtime_data
+    coordinator.learned_battery = BatteryEstimate(
+        30.0,
+        0.5,
+        9.0,
+        confidence={"round_trip": 0.9},
+        windows_valid=6,
+        last_trusted={"value_pct": 84.0, "confidence": 0.8, "day": day.isoformat()},
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    resolved = payload["battery_efficiency"]["resolved"]
+    assert set(resolved) == {
+        "value",
+        "source",
+        "confidence",
+        "last_trusted_age_days",
+        "not_used_reason",
+    }
+    assert resolved["source"] == "last_trusted"
+    assert resolved["last_trusted_age_days"] == 3
+    assert resolved["confidence"] == 0.8
+    assert resolved["not_used_reason"] == "out_of_range"
+    assert resolved["value"] == 84.0
 
 
 async def test_battery_efficiency_counter_side_block_keys_are_pinned(

@@ -61,7 +61,10 @@ constants are listed as `NAME`.
   the last trusted value; a later rejected or thin result falls back to it for at most 30
   days (`LAST_TRUSTED_MAX_AGE_DAYS`), then to the configured value. The resolution reports
   `source` (`override`, `learned`, `last_trusted`, `default`), `age_days` and
-  `not_used_reason`. Storing the last trusted value is not wired in yet.
+  `not_used_reason`. The daily learning job stores the last trusted value inside the
+  `battery` section (`last_trusted`: value, confidence, day) and a rejected run never
+  clears it; the planner and diagnostics resolve with it. Diagnostics show it under
+  `battery_efficiency.resolved` (`source`, `confidence`, `last_trusted_age_days`).
 - The bounds rest on public datasheets and one field analysis, not on a calibration. The
   tests run six synthetic installation profiles (`tests/fixtures/installation_profiles.py`).
 
