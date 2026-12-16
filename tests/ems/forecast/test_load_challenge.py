@@ -137,3 +137,120 @@ def test_record_trend_uses_the_gate_scores_and_the_same_minimum():
     short = make_day(1, n=3)
     assert lc.record_trend(ErrorTrend(), short) is False
     assert lc.record_trend(ErrorTrend(), lc.LoadScoreDay(date(2026, 1, 1))) is False
+
+
+# --- champion-only trend scoring (issue #2288) ---------------------------------
+
+
+def _trend_coord(with_challenger: bool):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo("Europe/Amsterdam")
+    coord = SimpleNamespace(
+        ems_learned=LearnedState(),
+        forecast_error_trend=None,
+        runtime_store=None,
+        evidence_store=None,
+        ems_store=None,
+        _ems_issued_champion={},
+        _ems_issued_challenger={},
+        _ems_issued_pv={},
+    )
+    starts = [
+        (datetime(2026, 6, 1, tzinfo=tz) + timedelta(minutes=15 * i)).astimezone(UTC)
+        for i in range(96 * 3)
+    ]
+    for s in starts:
+        coord._ems_issued_champion[s] = 0.3
+        coord._ems_issued_pv[s] = 0.3
+        if with_challenger:
+            coord._ems_issued_challenger[s] = 0.28
+    return coord, starts, tz
+
+
+def _feed_load(coord, starts, tz):
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.ems_runtime import learned
+
+    for s in starts:
+        learned._score_quarter(coord, SimpleNamespace(start_utc=s), 0.25, tz)
+
+
+def _load_days(coord):
+    entry = coord.forecast_error_trend.to_dict()["data"]["load"]
+    return entry
+
+
+def test_champion_without_challenger_records_one_sample_per_closed_day():
+    """AC-1: no challenger, champion + actuals -> one trend sample per closed day."""
+    coord, starts, tz = _trend_coord(with_challenger=False)
+    _feed_load(coord, starts, tz)
+    entry = _load_days(coord)
+    assert set(entry) == {"load_champion"}  # no challenger series invented
+    days = entry["load_champion"]["days"]
+    assert sorted(days) == ["2026-06-01", "2026-06-02"]  # third day still open
+    assert all(row[0] == 96.0 for row in days.values())
+    assert coord.forecast_error_trend.to_dict()["active"]["load"] == "load_champion"
+
+
+def test_champion_only_scoring_leaves_the_gate_untouched():
+    """AC-2/AC-5: no challenger -> no gate accumulator, no promotion state change."""
+    coord, starts, tz = _trend_coord(with_challenger=False)
+    before = coord.ems_learned
+    _feed_load(coord, starts, tz)
+    assert "load_score_day" not in coord.ems_learned.extra
+    gate_keys = set(coord.ems_learned.extra) - {"load_trend_day"}
+    assert gate_keys == set(before.extra)
+    assert coord.ems_learned.load == before.load
+
+
+def test_with_challenger_the_gate_path_still_records_both_and_not_twice():
+    coord, starts, tz = _trend_coord(with_challenger=True)
+    _feed_load(coord, starts, tz)
+    entry = _load_days(coord)
+    assert set(entry) == {"load_champion", "load_challenger"}
+    assert entry["load_champion"]["days"]["2026-06-01"][0] == 96.0
+    assert "load_trend_day" not in coord.ems_learned.extra
+
+
+def test_reliability_window_available_after_one_closed_day():
+    """AC-4: 96 samples in the 7d window make the reliability value available."""
+    from custom_components.alpha_ems_manager import sensor
+
+    coord, starts, tz = _trend_coord(with_challenger=False)
+    _feed_load(coord, starts, tz)
+    summary = coord.forecast_error_trend.summary(
+        __import__("datetime").datetime(2026, 6, 3, 12, tzinfo=tz)
+    )
+    window = summary["quantities"]["load"]["load_champion"]["7d"]
+    assert window["n"] >= sensor.FORECAST_RELIABILITY_MIN_SAMPLES
+    assert window["bias_pct"] is not None
+
+
+def test_closed_pv_days_record_trend_samples_and_open_day_does_not():
+    """AC-3: closed PV days (one per bucket set) reach the trend; today does not."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.ems_runtime import learned
+
+    coord, starts, tz = _trend_coord(with_challenger=False)
+    for s in starts:
+        learned.teach_pv(coord, SimpleNamespace(start_utc=s), 0.25, tz)
+    days = coord.forecast_error_trend.to_dict()["data"]["pv"]["pv_correction"]["days"]
+    assert sorted(days) == ["2026-06-01", "2026-06-02"]
+
+
+def test_pv_without_issued_forecast_records_nothing():
+    """The documented precondition: PV needs an issued forecast per quarter."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.ems_runtime import learned
+
+    coord, starts, tz = _trend_coord(with_challenger=False)
+    coord._ems_issued_pv = {}
+    for s in starts:
+        learned.teach_pv(coord, SimpleNamespace(start_utc=s), 0.25, tz)
+    assert coord.forecast_error_trend is None
