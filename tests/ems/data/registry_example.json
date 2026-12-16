@@ -17,7 +17,7 @@
       "resolution": "quarter",
       "battery_double_tax": "unknown",
       "components": [
-        {"kind": "purchase_markup", "value": 0.02, "unit": "eur_per_kwh", "incl_vat": true, "condition": null, "confirmed": true, "note": null},
+        {"kind": "purchase_markup", "value": 0.02, "unit": "eur_per_kwh", "incl_vat": true, "condition": null, "confirmed": true, "source_url": "https://example.invalid/proof", "source_date": "2026-11-15", "note": null},
         {"kind": "fixed_monthly", "value": 5.5, "unit": "eur", "incl_vat": true, "condition": null, "confirmed": false, "note": "invented"}
       ]
     },

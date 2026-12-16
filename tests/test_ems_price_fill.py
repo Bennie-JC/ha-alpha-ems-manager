@@ -342,6 +342,8 @@ def _edge_registry(monkeypatch, valid_to: str):
                 "incl_vat": True,
                 "condition": None,
                 "confirmed": True,
+                "source_url": "https://example.invalid/proof",
+                "source_date": "2026-11-01",
                 "note": None,
             }
         ],

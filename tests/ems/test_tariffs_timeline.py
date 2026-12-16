@@ -54,6 +54,8 @@ def _profile(valid_from, valid_to, margin):
                 "incl_vat": True,
                 "condition": None,
                 "confirmed": True,
+                "source_url": "https://example.invalid/proof",
+                "source_date": "2026-11-01",
                 "note": None,
             }
         ],
