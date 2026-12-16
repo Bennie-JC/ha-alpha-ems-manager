@@ -1921,6 +1921,69 @@ def test_every_tariff_gate_key_is_documented(lang: str) -> None:
     assert not missing
 
 
+# --- netting block (#2646) ---
+
+NETTING_KEYS = (
+    "source",
+    "headroom_kwh",
+    "partial_year",
+    "quarters_at_import",
+    "quarters_at_feed_in",
+    "price_basis",
+)
+
+
+def test_netting_block_is_none_without_plan_or_shadow() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _netting_block
+
+    assert _netting_block(SimpleNamespace()) is None
+    assert _netting_block(SimpleNamespace(ems_shadow=None)) is None
+    assert (
+        _netting_block(SimpleNamespace(ems_shadow=SimpleNamespace(netting=None)))
+        is None
+    )
+
+
+def test_netting_block_has_exactly_the_documented_keys() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _netting_block
+
+    report = {
+        "source": "ledger",
+        "headroom_kwh": 0.0,
+        "partial_year": True,
+        "quarters_at_import": 0,
+        "quarters_at_feed_in": 2,
+        "price_basis": ["feed_in", "feed_in"],
+    }
+    block = _netting_block(SimpleNamespace(ems_shadow=SimpleNamespace(netting=report)))
+    assert tuple(block) == NETTING_KEYS
+    assert block == report
+    json.dumps(block)
+
+
+async def test_diagnostics_price_block_carries_the_netting_key(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert "netting" in payload["price"]
+    block = payload["price"]["netting"]
+    assert block is None or tuple(block) == NETTING_KEYS
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_every_netting_key_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    assert [k for k in NETTING_KEYS if f"`{k}`" not in text] == []
+
+
 # --- strategy_season (#2200) ---
 
 
