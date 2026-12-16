@@ -215,6 +215,23 @@ def row_battery_state(row: RowSpec) -> str:
     return BATTERY_STATE_HOLD
 
 
+def step_has_no_battery_command(
+    step: StepPlan, start: datetime, allow_grid_charging: bool = True
+) -> bool:
+    """True when the step's row commands nothing to the battery.
+
+    That is a hold, a self-consume or a not-executable (e.g. PV-sourced) charge
+    row; the inverter then self-consumes by itself. Export and curtail rows are
+    never included.
+    """
+    row = _row(step, start, allow_grid_charging)
+    if row_battery_state(row) != BATTERY_STATE_HOLD:
+        return False
+    if row.action in (ACTION_HOLD, ACTION_SELF_CONSUME):
+        return True
+    return row.action == ACTION_CHARGE and row.not_executable is not None
+
+
 def plan_battery_states(plan: PlanResult) -> list[str]:
     """The battery state of every plan step, as the translation would row it."""
     start = datetime(2000, 1, 1, tzinfo=UTC)

@@ -158,6 +158,7 @@ def round_to_hold(
     hysteresis_kwh: float = 0.0,
     previous_charging: Collection[int] = (),
     recovery_kwh: float = 0.0,
+    natural_steps: Collection[int] = (),
 ) -> tuple[PlanResult, dict[int, str]]:
     """Round sub-minimum battery quarters to hold; return the plan and reasons.
 
@@ -170,9 +171,12 @@ def round_to_hold(
     reserve shortfall (AC kWh): the earliest grid-charge quarters that cover it
     are exempt from both minimums, so a deficit below the minimum is still
     recovered. Charges beyond that budget are rounded as before.
+    ``natural_steps`` are quarters pinned to the inverter's natural
+    self-consumption: they carry no command, so they are never rounded.
     """
     minimum = capability.min_controllable_quarter_kwh
     exempt = _recovery_steps(plan, recovery_kwh) if recovery_kwh > 0 else set()
+    exempt |= set(natural_steps)
     reasons: dict[int, str] = {}
     short = (
         _short_campaign_steps(

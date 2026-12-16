@@ -419,3 +419,38 @@ def test_transition_table_drives_the_check():
     assert t.battery_transition_issues(["a", "b", "a"], 2, table) == [
         (2, t.ISSUE_DWELL)
     ]
+
+
+# --- step_has_no_battery_command (#2481) ---
+
+
+@pytest.mark.parametrize(
+    ("st", "expected"),
+    [
+        (step(0), True),  # plain hold
+        (step(0, exp=0.3), True),  # PV export without battery: hold
+        (step(0, imp=0.2, dis=0.4), True),  # natural discharge: self_consume
+        (_charge_step(0.8, 0.5, 1.0), True),  # PV-sourced charge: not executable
+        (_charge_step(0.05, 0.01, 0.2), True),  # below the minimum: not executable
+        (_charge_step(1.0, 1.0, 0.4), False),  # grid charge: a command
+        (step(0, exp=0.8, dis=1.0), False),  # export row
+        (step(0, curt=0.4), False),  # curtail row
+    ],
+    ids=[
+        "hold",
+        "pv_export_hold",
+        "self_consume",
+        "pv_charge",
+        "below_minimum_charge",
+        "grid_charge",
+        "export",
+        "curtail",
+    ],
+)
+def test_step_has_no_battery_command(st, expected):
+    assert t.step_has_no_battery_command(st, NOW) is expected
+
+
+def test_grid_charge_without_grid_charging_allowed_has_no_command():
+    st = _charge_step(1.0, 1.0, 0.4)
+    assert t.step_has_no_battery_command(st, NOW, allow_grid_charging=False) is True

@@ -515,3 +515,31 @@ def test_upcoming_renders_a_margin_capped_charge_from_real_lp_series_rows():
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
     out = env.from_string(_plan_section()[1]["content"]).render()
     assert [x for x in out.splitlines() if x.startswith("- ")]
+
+
+def test_upcoming_finds_the_natural_deficit_block_in_real_lp_series_rows():
+    """The natural-deficit quarter is one covers-house-load block (real rows)."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems_plan_view import lp_series_rows
+    from tests.test_lp_plan_series import ANCHOR, natural_view
+
+    rows = lp_series_rows(natural_view(), None)
+    assert [r["action"] for r in rows] == ["self_consume", "charge", "hold"]
+    env = Environment()
+    states = {PLAN: {"state": "3", "attrs": {"quarters": rows, "step_minutes": 15}}}
+    env.globals["states"] = lambda e: states[e]["state"]
+    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
+    env.globals["now"] = lambda: ANCHOR.astimezone(UTC).isoformat()
+    env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
+    out = env.from_string(_plan_section()[1]["content"]).render()
+    start = int(ANCHOR.timestamp())
+    battery_kwh = abs(rows[0]["battery_kw"]) * 0.25
+    lines = [x for x in out.splitlines() if x.startswith("- ")]
+    # The deficit quarter is one block; the PV-surplus charge is a separate line.
+    assert lines[0] == (
+        f"- t{start}\u2013t{start + 900} Battery covers house load, "
+        f"\u2248 {battery_kwh:.2f} kWh"
+    )
+    assert len(lines) == 2 and "Charge from solar" in lines[1]
