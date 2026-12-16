@@ -52,6 +52,14 @@ constants are listed as `NAME`.
   (`windows_skipped`). With fewer than 4 valid windows (`MIN_VALID_WINDOWS`) there is no round
   trip. Confidence falls with fewer windows and a wider spread. It reacts more slowly to real
   ageing than a single fit.
+- The configured efficiency (default 90 %) is the anchor. `resolve_efficiency` replaces it
+  with a learned value only when the confidence is at least 0.5
+  (`MIN_LEARNED_EFFICIENCY_CONFIDENCE`), at least 4 valid windows back it
+  (`MIN_TRUSTED_WINDOWS`) and it lies inside the composed AC range. A proven value becomes
+  the last trusted value; a later rejected or thin result falls back to it for at most 30
+  days (`LAST_TRUSTED_MAX_AGE_DAYS`), then to the configured value. The resolution reports
+  `source` (`override`, `learned`, `last_trusted`, `default`), `age_days` and
+  `not_used_reason`. Storing the last trusted value is not wired in yet.
 - The bounds rest on public datasheets and one field analysis, not on a calibration. The
   tests run six synthetic installation profiles (`tests/fixtures/installation_profiles.py`).
 
