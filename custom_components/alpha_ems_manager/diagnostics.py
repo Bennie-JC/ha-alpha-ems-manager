@@ -23,7 +23,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from . import AlphaEmsConfigEntry, storage_reader
-from .alphaess_adapter import read_discharge_cutoff_percent
 from .const import (
     BATTERY_KW_PRECISION,
     BATTERY_MAX_SOC_PERCENT,
@@ -52,6 +51,7 @@ from .const import (
 )
 from .contract_comparison import build_comparison
 from .coordinator import AlphaEmsCoordinator
+from .discharge_cutoff_read import read_discharge_cutoff_with_class
 from .easee_write import EvWriteState
 from .ems.discovery.export import redacted_profile
 from .ems.emergency_reserve.runtime import (
@@ -2223,10 +2223,13 @@ async def async_get_config_entry_diagnostics(
     # No postcode, key, coordinates or entity ids: levels, numbers, source health.
     battery_plan = (coordinator.data or {}).get("battery_plan")
     plan_reserve = getattr(battery_plan, "reserve", None)
+    cutoff_percent, cutoff_class = read_discharge_cutoff_with_class(
+        getattr(coordinator, "hass", None)
+    )
     floor = physical_floor(
         coordinator.config.battery_min_soc_percent,
         entry_options(coordinator),
-        read_discharge_cutoff_percent(getattr(coordinator, "hass", None)),
+        cutoff_percent,
     )
     report["emergency_reserve"] = emergency_reserve_diagnostics(
         getattr(coordinator, "emergency_reserve", None),
@@ -2240,6 +2243,10 @@ async def async_get_config_entry_diagnostics(
         write_floor_percent=getattr(plan_reserve, "write_floor_percent", None),
         floor_source=floor.source,
         floor_confirmed=floor.confirmed,
+        configured_min_soc_percent=coordinator.config.battery_min_soc_percent,
+        inverter_cutoff_percent=cutoff_percent,
+        inverter_cutoff_entity_class=cutoff_class,
+        binding=floor.binding,
     )
     runtime = getattr(getattr(coordinator, "ems_shadow", None), "_emergency", None)
     report["reserve_gate"] = {

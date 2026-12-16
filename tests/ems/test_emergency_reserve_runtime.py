@@ -562,6 +562,10 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
         "write_floor_percent",
         "floor_source",
         "floor_confirmed",
+        "configured_min_soc_percent",
+        "inverter_cutoff_percent",
+        "inverter_cutoff_entity_class",
+        "binding",
     }
     assert section["reserve_source"] is None
     assert section["level"] == "announced"
@@ -812,32 +816,89 @@ _RAISED = {**ON, CONF_EMERGENCY_TARGET_NORMAL: 0.5}  # on, reserve above the flo
 _STATES = {"off": {}, "on_not_raised": ON, "on_raised": _RAISED}
 
 
+_H = 4.0  # CONTROL_CUTOFF_MIN_PERCENT
+
+
+def _reference_percent(configured, device, reserve_on):
+    """The pre-change formula for the floor percent."""
+    if reserve_on:
+        return max([_H] + ([device] if device is not None else []))
+    if device is None:
+        return configured
+    return max(configured, max(device, _H))
+
+
 @pytest.mark.parametrize("state", sorted(_STATES))
+@pytest.mark.parametrize("configured", [2.0, 4.0, 10.0, 15.0, 30.0])
+@pytest.mark.parametrize("device", [None, 1.0, 4.0, 10.0, 12.0, 30.0])
+def test_physical_floor_percent_is_unchanged_over_the_grid(state, configured, device):
+    expected = _reference_percent(configured, device, state != "off")
+    floor = rt.physical_floor(configured, _STATES[state], device)
+    assert floor.percent == expected
+    assert rt.physical_floor_percent(configured, _STATES[state], device) == expected
+
+
 @pytest.mark.parametrize(
-    ("configured", "device", "expected", "source", "confirmed"),
+    ("configured", "device", "percent", "binding", "source", "confirmed"),
     [
-        (20.0, 30.0, 30.0, "inverter_register", True),  # device above minimum
-        (20.0, 10.0, 20.0, "inverter_register", True),  # minimum stays active
-        (2.0, 0.0, 4.0, "inverter_register", True),  # absolute minimum
-        (10.0, 10.0, 10.0, "inverter_register", True),
-        (20.0, None, 20.0, "default", False),  # missing register
+        (15.0, None, 15.0, "configured_min", "default", False),
+        (2.0, 30.0, 30.0, "inverter_cutoff", "inverter_register", True),
+        (2.0, 1.0, 4.0, "hard_minimum", "hard_minimum", True),
+        (15.0, 10.0, 15.0, "configured_min", "configured_minimum", True),
+        (10.0, 10.0, 10.0, "configured_min", "configured_minimum", True),
     ],
 )
-def test_physical_floor_is_max_of_minimum_and_device_limit(
-    state, configured, device, expected, source, confirmed
+def test_physical_floor_binding_and_source_reserve_off(
+    configured, device, percent, binding, source, confirmed
 ):
-    # Reserve ON ignores the manual minimum: max(device limit, protection).
-    if state != "off":
-        expected = max(device or 0.0, 4.0)
-        if device is None:
-            assert (source, confirmed) == ("default", False)
-    floor = rt.physical_floor(configured, _STATES[state], device)
-    assert (floor.percent, floor.source, floor.confirmed) == (
-        expected,
+    floor = rt.physical_floor(configured, _STATES["off"], device)
+    assert (floor.percent, floor.binding, floor.source, floor.confirmed) == (
+        percent,
+        binding,
         source,
         confirmed,
     )
-    assert rt.physical_floor_percent(configured, _STATES[state], device) == expected
+
+
+@pytest.mark.parametrize("state", ["on_not_raised", "on_raised"])
+@pytest.mark.parametrize("configured", [2.0, 15.0])
+@pytest.mark.parametrize(
+    ("device", "percent", "binding", "source", "confirmed"),
+    [
+        (None, 4.0, "hard_minimum", "default", False),
+        (1.0, 4.0, "hard_minimum", "hard_minimum", True),
+        (10.0, 10.0, "inverter_cutoff", "inverter_register", True),
+        (30.0, 30.0, "inverter_cutoff", "inverter_register", True),
+    ],
+)
+def test_physical_floor_binding_and_source_reserve_on(
+    state, configured, device, percent, binding, source, confirmed
+):
+    floor = rt.physical_floor(configured, _STATES[state], device)
+    assert (floor.percent, floor.binding, floor.source, floor.confirmed) == (
+        percent,
+        binding,
+        source,
+        confirmed,
+    )
+
+
+@pytest.mark.parametrize("configured", [2.0, 15.0, 30.0])
+@pytest.mark.parametrize("device", [None, 1.0, 10.0, 30.0])
+def test_on_not_raised_and_on_raised_agree(configured, device):
+    assert rt.physical_floor(configured, ON, device) == rt.physical_floor(
+        configured, _RAISED, device
+    )
+
+
+def test_inverter_register_source_only_when_the_cutoff_binds():
+    for state in _STATES.values():
+        for configured in (2.0, 4.0, 10.0, 15.0, 30.0):
+            for device in (None, 1.0, 4.0, 10.0, 12.0, 30.0):
+                f = rt.physical_floor(configured, state, device)
+                assert (f.source == "inverter_register") == (
+                    f.binding == "inverter_cutoff"
+                )
 
 
 def test_missing_register_keeps_the_previous_floor_per_state():
@@ -1344,3 +1405,20 @@ async def test_a_held_winter_level_no_longer_lifts_the_floors_of_mild_steps(
     assert decision.risk.level is RiskLevel.WINTER  # held by the dwell
     floors = decision.floor_frac_per_step
     assert floors == (pytest.approx(0.3),) * len(floors)
+
+
+@pytest.mark.parametrize("raised", [False, True])
+async def test_decision_publishes_the_season_of_the_current_step(monkeypatch, raised):
+    sources = (_Source(_planned(NOW)),) if raised else ()
+    _use(monkeypatch, *sources)
+    for temp, level in ((2.0, RiskLevel.WINTER), (12.0, RiskLevel.NORMAL)):
+        coord = _coord(ON)
+        coord.weather = _weather(temp)
+        await rt.EmergencyReserveRuntime().async_prepare(coord, ON, NOW, _inputs())
+        assert coord.emergency_reserve.current_season is level
+
+
+async def test_decision_has_no_season_while_the_reserve_is_off(monkeypatch):
+    options = {**ON, CONF_EMERGENCY_RESERVE_ENABLED: False}
+    decision, _ = await _decision(monkeypatch, options, _mild_then_cold())
+    assert decision is None

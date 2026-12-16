@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 - Diagnostics: new report-only `emergency_reserve.floor_hold` block (armed, threshold, floor, last write, last reason and a counter and flag for SoC within the margin without a hold) (#2540).
+- Diagnostics: `emergency_reserve` now reports `configured_min_soc_percent`, `inverter_cutoff_percent`, `inverter_cutoff_entity_class` and `binding` separately. `floor_source` is `inverter_register` only when the read inverter cutoff binds; new values `configured_minimum` and `hard_minimum`. The floor value is unchanged (#2520).
 
 ## [1.0.0-beta.71]
 
