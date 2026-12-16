@@ -704,9 +704,9 @@ _TRANSLATIONS_DIR = (
 )
 
 
-def _supplier_terms_texts(lang: str) -> dict:
+def _supplier_terms_texts(lang: str, step: str = "supplier_terms") -> dict:
     data = json.loads((_TRANSLATIONS_DIR / f"{lang}.json").read_text("utf-8"))
-    return data["options"]["step"]["supplier_terms"]
+    return data["options"]["step"][step]
 
 
 def _all_profiles():
@@ -725,6 +725,22 @@ def test_supplier_terms_has_a_name_and_description_for_every_schema_key(
             assert texts["data_description"].get(key), (lang, profile.supplier_id, key)
             if key.startswith(("confirm_", "override_")) and key != "confirm_profile":
                 assert "EUR" in texts["data"][key] or "%" in texts["data"][key]
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_supplier_terms_next_covers_every_schema_key_and_matches_the_other_step(
+    lang: str,
+) -> None:
+    texts = _supplier_terms_texts(lang, "supplier_terms_next")
+    assert texts["title"] and texts["description"]
+    for profile in _all_profiles():
+        for marker in _supplier_terms_schema(profile, UserTerms()).schema:
+            key = str(marker)
+            assert texts["data"].get(key), (lang, profile.supplier_id, key)
+            assert texts["data_description"].get(key), (lang, profile.supplier_id, key)
+    current = _supplier_terms_texts(lang)
+    assert set(texts["data"]) == set(current["data"])
+    assert set(texts["data_description"]) == set(current["data_description"])
 
 
 def _synthetic_terms_profile() -> Profile:

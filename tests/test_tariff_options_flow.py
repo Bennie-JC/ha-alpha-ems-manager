@@ -669,3 +669,105 @@ def _assert_serialisable(result: dict[str, Any]) -> None:
             result["data_schema"], custom_serializer=cv.custom_serializer
         )
     )
+
+
+async def test_next_profile_confirmation_settles_the_2027_blocking_kind(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+        unconfirmed_kinds,
+    )
+
+    registry = load_bundled()
+    profile_2027 = next(
+        p
+        for p in registry.profiles
+        if p.supplier_id == "frank-energie" and p.valid_from == date(2027, 1, 1)
+    )
+    assert "purchase_markup" in unconfirmed_kinds(profile_2027)
+    step = await submit(
+        hass,
+        setup_integration.entry_id,
+        supplier_id="frank-energie",
+        contract_id="dynamic",
+    )
+    nxt = await hass.config_entries.options.async_configure(
+        step["flow_id"], {"confirm_profile": False}
+    )
+    result = await hass.config_entries.options.async_configure(
+        nxt["flow_id"],
+        {
+            "confirm_profile": True,
+            "override_purchase_markup": 0.02,
+            "override_fixed_monthly": 4.0,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    terms = UserTerms.from_dict(setup_integration.options[CONF_USER_TERMS])
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import resolve
+
+    res = resolve(registry, terms, "frank-energie", "dynamic", date(2027, 1, 1))
+    assert res.profile.version == profile_2027.version
+    assert "purchase_markup" not in unconfirmed_kinds(res.profile)
+
+
+@pytest.mark.parametrize("step_id", ["supplier_terms", "supplier_terms_next"])
+async def test_vat_choice_is_shown_stored_and_reloaded_as_default(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, step_id: str
+) -> None:
+    async def open_terms() -> dict[str, Any]:
+        form = await submit(
+            hass,
+            setup_integration.entry_id,
+            supplier_id="frank-energie",
+            contract_id="dynamic",
+        )
+        if step_id == "supplier_terms_next":
+            form = await hass.config_entries.options.async_configure(
+                form["flow_id"], {"confirm_profile": False}
+            )
+        assert form["step_id"] == step_id
+        _assert_serialisable(form)
+        return form
+
+    def defaults(form: dict[str, Any]) -> dict[str, Any]:
+        return {
+            str(k): k.default()
+            for k in form["data_schema"].schema
+            if str(k).endswith("_incl_vat")
+        }
+
+    form = await open_terms()
+    shown = defaults(form)
+    assert set(shown) == {
+        "override_purchase_markup_incl_vat",
+        "override_fixed_monthly_incl_vat",
+    }
+    flipped = {k: not v for k, v in shown.items()}
+    user_input = {"confirm_profile": False, **flipped}
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"], user_input
+    )
+    if step_id == "supplier_terms":
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"confirm_profile": False}
+        )
+    # The flags are only stored together with a value; supply one and repeat.
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    form = await open_terms()
+    user_input = {
+        "confirm_profile": False,
+        "override_purchase_markup": 0.02,
+        "override_fixed_monthly": 4.0,
+        **flipped,
+    }
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"], user_input
+    )
+    if step_id == "supplier_terms":
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"confirm_profile": False}
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    form = await open_terms()
+    assert defaults(form) == flipped

@@ -136,6 +136,13 @@ def test_next_profile_after_picks_the_smallest_later_valid_from():
     assert next_profile_after(reg, "example-energy", "other", date(2026, 5, 1)) is None
 
 
+def test_next_profile_after_on_the_bundled_registry():
+    reg = load_bundled()
+    nxt = next_profile_after(reg, "frank-energie", "dynamic", date(2026, 12, 31))
+    assert nxt is not None and nxt.valid_from == date(2027, 1, 1)
+    assert next_profile_after(reg, "frank-energie", "dynamic", date(2027, 1, 1)) is None
+
+
 def test_module_imports_nothing_from_homeassistant():
     code = (
         "import sys, importlib.util;"

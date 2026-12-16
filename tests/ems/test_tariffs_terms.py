@@ -222,6 +222,55 @@ def test_with_overrides_drops_vat_flags_of_kinds_without_a_value():
     assert dict(terms.incl_vat_for(prof)) == {"purchase_markup": True}
 
 
+def test_next_profile_terms_are_confirmed_only_from_its_valid_from():
+    reg = _registry(V1, V2)
+    both = UserTerms(
+        profile_overrides=(ProfileOverrides(2, START27, (("purchase_markup", 0.03),)),),
+        confirmations=(
+            ProfileConfirmation(1, START26, frozenset(), frozenset()),
+            ProfileConfirmation(2, START27, frozenset(), frozenset()),
+        ),
+    )
+    last_2026 = resolve(reg, both, "s", "c", date(2026, 12, 31))
+    assert last_2026.profile.version == 1
+    first_2027 = resolve(reg, both, "s", "c", START27)
+    assert not first_2027.needs_confirmation
+    assert first_2027.profile.version == 2
+    assert first_2027.profile.components[0].value == 0.03
+    # A 2026 confirmation does not cover the 2027 profile.
+    only_2026 = resolve(reg, _terms(), "s", "c", START27)
+    assert only_2026.needs_confirmation
+
+
+def test_vat_basis_applies_only_to_its_own_profile():
+    reg = _registry(V1, V2)
+    terms = UserTerms(
+        profile_overrides=(
+            ProfileOverrides(
+                2,
+                START27,
+                (("purchase_markup", 0.03),),
+                (("purchase_markup", False),),
+            ),
+            ProfileOverrides(
+                1,
+                START26,
+                (("purchase_markup", 0.03),),
+            ),
+        ),
+        confirmations=(
+            ProfileConfirmation(1, START26),
+            ProfileConfirmation(2, START27),
+        ),
+    )
+    assert dict(terms.incl_vat_for(reg.profiles[0])) == {}
+    assert dict(terms.incl_vat_for(reg.profiles[1])) == {"purchase_markup": False}
+    v1 = resolve(reg, terms, "s", "c", D26).profile.components[0]
+    v2 = resolve(reg, terms, "s", "c", D27).profile.components[0]
+    assert v1.incl_vat is True  # catalogue flag of V1 kept
+    assert v2.incl_vat is False
+
+
 def test_round_trip():
     terms = UserTerms(
         profile_overrides=(

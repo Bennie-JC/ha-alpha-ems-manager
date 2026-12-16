@@ -112,6 +112,52 @@ def test_vat_inclusive_markup_divided_by_vat():
     assert t.import_price == pytest.approx((0.1 + 0.02 + 0.1) * 1.21)
 
 
+def test_same_typed_override_is_21_percent_higher_when_stored_incl_vat():
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+        ProfileConfirmation,
+        ProfileOverrides,
+        UserTerms,
+        resolve,
+    )
+
+    day = date(2026, 6, 1)
+    base = registry(profile([comp("purchase_markup", 0.5, confirmed=False)]))
+    base_profile = base.profiles[0]
+    prices = {}
+    for flag in (True, False):
+        terms = UserTerms(
+            profile_overrides=(
+                ProfileOverrides(
+                    1,
+                    base_profile.valid_from,
+                    (("purchase_markup", 0.0242),),
+                    (("purchase_markup", flag),),
+                ),
+            ),
+            confirmations=(ProfileConfirmation(1, base_profile.valid_from),),
+        )
+        resolved = resolve(base, terms, "demo", "dyn", day).profile
+        reg = registry(
+            profile(
+                [
+                    comp(
+                        c.kind,
+                        c.value,
+                        incl_vat=c.incl_vat,
+                        confirmed=c.confirmed,
+                    )
+                    for c in resolved.components
+                ]
+            )
+        )
+        [t] = calc(reg, [0.1], day_starts(day)[:1], tax=0.0)
+        prices[flag] = t.import_price
+    # incl. VAT: markup 0.0242 / 1.21 = 0.02 excl.; excl.: 0.0242 as typed.
+    assert prices[True] == pytest.approx((0.1 + 0.02) * 1.21)
+    assert prices[False] == pytest.approx((0.1 + 0.0242) * 1.21)
+    assert prices[False] - prices[True] == pytest.approx(0.0042 * 1.21)
+
+
 def test_bonus_only_when_confirmed():
     starts = day_starts(date(2026, 6, 1))[:1]
     conf = registry(profile([comp("feed_in_bonus", 0.03, condition="app")]))
