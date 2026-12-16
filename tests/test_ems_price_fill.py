@@ -398,3 +398,16 @@ def test_snapshot_blocks_quarters_of_an_incomplete_profile_per_step(monkeypatch)
     assert "no_profile_for_quarter" in snap.tariff_reasons
     assert snap.tariffs_confirmed is False
     assert snap.tariff_global_block is False
+
+
+def test_padded_from_index_marks_the_first_padded_quarter():
+    k = 20  # tomorrow partly published: only the later quarters are padded
+    snap = _snap(_view_with_supplier(k))
+    assert snap.padded_from_index == k
+    assert snap.price_low_confidence[k - 1] is False
+    assert snap.price_low_confidence[k] is True
+
+
+def test_padded_from_index_is_none_without_padding():
+    snap = _snap(_view_with_supplier(20, history={}))
+    assert snap.padded_from_index is None

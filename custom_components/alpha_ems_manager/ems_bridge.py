@@ -209,6 +209,8 @@ class BridgeSnapshot:
     # when no quarter is netted; the weekly ledger caps netted exports with them.
     netting_quarters: tuple[bool, ...] = ()
     feed_in_prices: tuple[float | None, ...] = ()
+    # First quarter filled in by the price extension (None: no padded quarters).
+    padded_from_index: int | None = None
     # Year-to-date grid totals (recorder statistics, ledger fallback), or None.
     year_totals: YearTotals | None = None
     # Legacy settings the LP honours: grid-charge switch, per-run minimum gain
@@ -543,10 +545,16 @@ def _netting_exports(
         totals.export_kwh,
         partial_year=totals.partial_year,
     )
-    return [
-        p - NETTING_EXPORT_HAIRCUT_EUR_KWH if p >= i else p
-        for p, i in zip(marginal.prices, imports, strict=True)
-    ]
+    pad = snap.padded_from_index
+    out: list[float] = []
+    for k, (p, i) in enumerate(zip(marginal.prices, imports, strict=True)):
+        if pad is not None and off + k >= pad and feed[k] is None:
+            # Padded quarter without feed-in: keep the extension's own export
+            # price (market + markup); never copy the import price.
+            out.append(exports[k])
+        else:
+            out.append(p - NETTING_EXPORT_HAIRCUT_EUR_KWH if p >= i else p)
+    return out
 
 
 def _legacy_netting_flags(

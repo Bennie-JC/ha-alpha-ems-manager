@@ -1806,6 +1806,7 @@ def snapshot_from_refresh(
         export_prices=tuple(exports) if imports or not market else None,
         netting_quarters=netting_quarters,
         feed_in_prices=feed_in_prices,
+        padded_from_index=supplier_steps if add_imp else None,
         year_totals=resolve_year_totals(
             year_points[0],
             year_points[1],
