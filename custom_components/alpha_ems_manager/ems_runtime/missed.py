@@ -42,8 +42,8 @@ from ..ems.insight.regret_ladder import (
 from ..ems_bridge import (
     _battery,
     entry_options,
-    wear_for_battery,
     snapshot_from_coordinator,
+    wear_for_battery,
 )
 from ..ems_insight_inputs import (
     MISSED_STORED_VALUE_EUR_KWH,

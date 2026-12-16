@@ -65,12 +65,6 @@ from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.optimizer.margins import effective_hurdle
 from .ems.optimizer.model import Problem, clamp_exports
 from .ems.optimizer.params import season_margin_factor
-from .ems.optimizer.wear_derivation import (
-    CAPACITY_SOURCE_OPTION,
-    CAPACITY_SOURCE_SYSTEM,
-    WearResolution,
-    resolve_wear_dc,
-)
 from .ems.optimizer.result import DeviceIntent, PlanResult, solve_plan
 from .ems.optimizer.scenarios import expected_load_surplus, generate_scenarios
 from .ems.optimizer.terminal import (
@@ -78,6 +72,12 @@ from .ems.optimizer.terminal import (
     conservative_import_price,
     terminal_from_outlook,
     terminal_from_scenarios,
+)
+from .ems.optimizer.wear_derivation import (
+    CAPACITY_SOURCE_OPTION,
+    CAPACITY_SOURCE_SYSTEM,
+    WearResolution,
+    resolve_wear_dc,
 )
 from .ems.planner.loop import PlannerInputs
 from .ems.reserve_model.recovery_mode import resolve_recovery_mode
@@ -390,8 +390,12 @@ def resolve_coordinator_efficiency(coordinator: Any) -> EfficiencyResolution:
 
 def _system_first_capacity(cap: Any, learned: Any) -> tuple[Any, str]:
     """The learned capacity when it passes the sanity range, else the option."""
-    if _fin(cap) and cap > 0 and _in_range(
-        learned, CAPACITY_FRAC_RANGE[0] * cap, CAPACITY_FRAC_RANGE[1] * cap
+    if (
+        _fin(cap)
+        and cap > 0
+        and _in_range(
+            learned, CAPACITY_FRAC_RANGE[0] * cap, CAPACITY_FRAC_RANGE[1] * cap
+        )
     ):
         return learned, CAPACITY_SOURCE_SYSTEM
     return cap, CAPACITY_SOURCE_OPTION
@@ -423,7 +427,9 @@ def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
         snap.battery_round_trip_last_trusted,
         snap.battery_efficiency_today,
     )
-    cap, _capacity_source = _system_first_capacity(cap, snap.battery_capacity_learned_kwh)
+    cap, _capacity_source = _system_first_capacity(
+        cap, snap.battery_capacity_learned_kwh
+    )
     eta = math.sqrt(rt / 100.0)
     try:
         return BatterySpec(
@@ -1145,7 +1151,9 @@ def resolved_wear_dc(
     an override). Total: unknown inputs resolve to the fallback.
     """
     cfg = getattr(coordinator, "config", None)
-    learned = getattr(getattr(coordinator, "learned_battery", None), "capacity_kwh", None)
+    learned = getattr(
+        getattr(coordinator, "learned_battery", None), "capacity_kwh", None
+    )
     cap, source = _system_first_capacity(
         getattr(cfg, "battery_capacity_kwh", None), learned
     )

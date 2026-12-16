@@ -35,7 +35,6 @@ from homeassistant.util import dt as dt_util
 from .airco_write import restore_airco_units
 from .const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
-    LEGACY_UNTOUCHED_WEAR_DEFAULT,
     CONF_CONTRACT_ID,
     CONF_CONTROL_MODE,
     CONF_FRANK_ENTRY_ID,
@@ -50,6 +49,7 @@ from .const import (
     EMS_STORE_DATA_KEY,
     LEDGER_STORE_DATA_KEY,
     LEGACY_CONF_MARKER,
+    LEGACY_UNTOUCHED_WEAR_DEFAULT,
     PLATFORMS,
     RELOAD_TOKEN_DATA_KEY,
     SERVICE_TAKE_OVER,

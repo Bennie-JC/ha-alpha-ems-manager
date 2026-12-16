@@ -52,10 +52,6 @@ WEAR_UNIT = "EUR/kWh DC discharged"
 
 #: name -> (option key, default, unit)
 PARAMETERS: dict[str, tuple[str, float, str]] = {
-    PARAM_WEAR: (
-        CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
-            "EUR/kWh throughput",
-    ),
     PARAM_MIN_TRADE_GAIN: (
         CONF_MINIMUM_TRADE_GAIN_EUR,
         DEFAULT_MINIMUM_TRADE_GAIN_EUR,
