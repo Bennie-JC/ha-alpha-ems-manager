@@ -356,6 +356,18 @@ Learners: `battery_round_trip`, `battery_capacity`, `emergency_reserve_normal`,
 last-trusted value today. Missing learner state gives `null`/`default`, never an
 error. The battery entry reuses the resolution behind `battery_efficiency.resolved`.
 
+## Is the floor hold armed? (`emergency_reserve.floor_hold` block)
+
+Report-only block next to `emergency_reserve.enforcement`. It shows whether the own 0 kW floor hold exists, so a missing or blocked hold can be told from a healthy one. Seven keys:
+
+- `armed`: true while a floor hold is recorded.
+- `threshold_percent`: the SoC at or below which a hold is needed (`floor_percent` plus the re-arm margin); `null` when no floor is known.
+- `floor_percent`: the floor a hold is written at (the write floor: plan floor, emergency reserve and read-back inverter cutoff, whichever is highest); `null` when unknown.
+- `last_write_at`: ISO time the armed hold was last written, or `null`.
+- `last_reason`: result of the last enforcement attempt (for example `written` or a block reason), or `null`.
+- `soc_within_margin_without_hold`: counter (in memory, reset on restart) of enforcement ticks where SoC was known and at or below `threshold_percent` while no hold was armed. Ticks with an unknown SoC or floor never count.
+- `soc_within_margin_without_hold_active`: true while the last enforcement tick was such a tick.
+
 ## What is not in diagnostics
 
 No credentials (redacted in the `entry` block), no full learning history, and no price series. The `price` block carries

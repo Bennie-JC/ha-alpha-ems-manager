@@ -2947,6 +2947,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.dispatch_register_mode: float | None = None
         #: The result of the last own-mode floor enforcement attempt, and when.
         self._floor_enforcement: tuple[str, datetime] | None = None
+        #: Diagnostics only (in memory): ticks with SoC within the hold margin of
+        #: the floor and no armed hold, and whether the last tick was such a tick.
+        self._soc_within_margin_without_hold = 0
+        self._soc_within_margin_without_hold_active = False
         #: What the pending write would do, held between building and sending.
         self._pending_deadline: datetime | None = None
         self._pending_run_id: str | None = None
@@ -9247,17 +9251,58 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @callback
     def _floor_hold_needed_now(self, floor: int, holding: bool) -> bool:
         """Return whether a power-0 hold may exist at the current SoC (hysteresis)."""
-        margin = floor_hold_rearm_margin(
-            capacity_kwh=getattr(self.config, "battery_capacity_kwh", None),
-            max_discharge_kw=getattr(self.config, "battery_max_discharge_kw", None),
-            tick_hours=QUARTER_MINUTES / 60.0,
-        )
         return floor_hold_needed(
             soc_percent=self._read_soc_percent(),
             floor_percent=floor,
             holding=holding,
-            rearm_margin_percent=margin,
+            rearm_margin_percent=self._floor_hold_margin_percent(),
         )
+
+    def _floor_hold_margin_percent(self) -> float:
+        """Return the re-arm margin shared by the hold decision and the report."""
+        return floor_hold_rearm_margin(
+            capacity_kwh=getattr(self.config, "battery_capacity_kwh", None),
+            max_discharge_kw=getattr(self.config, "battery_max_discharge_kw", None),
+            tick_hours=QUARTER_MINUTES / 60.0,
+        )
+
+    def floor_hold_report(self) -> dict[str, Any]:
+        """Return the read-only floor-hold diagnostics block."""
+        hold = self._floor_hold
+        enforcement = self._floor_enforcement
+        floor = self._floor_hold_percent()
+        return {
+            "armed": hold is not None,
+            "threshold_percent": (
+                None if floor is None else floor + self._floor_hold_margin_percent()
+            ),
+            "floor_percent": floor,
+            "last_write_at": None if hold is None else hold[1].isoformat(),
+            "last_reason": None if enforcement is None else enforcement[0],
+            "soc_within_margin_without_hold": getattr(
+                self, "_soc_within_margin_without_hold", 0
+            ),
+            "soc_within_margin_without_hold_active": getattr(
+                self, "_soc_within_margin_without_hold_active", False
+            ),
+        }
+
+    @callback
+    def _note_soc_within_margin(self) -> None:
+        """Count a tick with a known SoC inside the margin and no armed hold."""
+        soc = self._read_soc_percent()
+        floor = self._floor_hold_percent()
+        within = (
+            soc is not None
+            and floor is not None
+            and self._floor_hold is None
+            and soc <= floor + self._floor_hold_margin_percent()
+        )
+        if within:
+            self._soc_within_margin_without_hold = (
+                getattr(self, "_soc_within_margin_without_hold", 0) + 1
+            )
+        self._soc_within_margin_without_hold_active = bool(within)
 
     async def _async_release_floor_hold(
         self, now: datetime, snapshot: Any, active: bool
@@ -9343,10 +9388,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not attempt_due(
             self.reserve_enforcement, self._reserve_enforcement_tried, now
         ):
+            self._note_soc_within_margin()
             return FLOOR_ENFORCE_BACKOFF
         result = await self._floor_enforcement_attempt(now, snapshot)
         self._floor_enforcement = (result, now)
         self._note_reserve_enforcement(result, now)
+        self._note_soc_within_margin()
         return result
 
     @callback

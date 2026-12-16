@@ -2249,6 +2249,10 @@ async def async_get_config_entry_diagnostics(
         "block_reason": getattr(enforcement, "block_reason", None),
         "attempts": getattr(enforcement, "attempts", None),
     }
+    floor_hold = getattr(coordinator, "floor_hold_report", None)
+    report["emergency_reserve"]["floor_hold"] = (
+        floor_hold() if callable(floor_hold) else None
+    )
     trend = getattr(coordinator, "capacity_trend", None)
     trend = trend if isinstance(trend, CapacityTrendState) else None
     report["parameter_provenance"] = provenance_report(
