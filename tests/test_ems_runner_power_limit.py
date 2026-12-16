@@ -18,6 +18,7 @@ from custom_components.alpha_ems_manager.ems.forecast.power_learn import (
     band_key,
 )
 from custom_components.alpha_ems_manager.ems.insight.achievable_power import (
+    CHARGE_POWER_MARGIN_FRACTION,
     AchievablePowerState,
     effective_power_limits,
 )
@@ -27,6 +28,7 @@ from .test_ems_shadow_comparisons import _lp_solver
 from .test_ems_shadow_runner import NOW, _coordinator, _view
 
 # SoC 5.0 of 10.0 kWh is 50 %: the 50-70 band, in both directions.
+KEEP = 1.0 - CHARGE_POWER_MARGIN_FRACTION
 EVIDENCE = NOW.astimezone(UTC)
 ON = {CONF_EMERGENCY_RESERVE_ENABLED: True, CONF_EMERGENCY_TARGET_NORMAL: 0.3}
 
@@ -69,8 +71,11 @@ def test_effective_power_limits_is_a_min_that_ignores_none():
 def test_active_learned_limit_below_configured_is_the_bound():
     coord = _coord(_state(charge=3.0, discharge=2.5))
     snap, problem = _problem(coord)
-    assert (snap.battery_max_charge_kw, snap.battery_max_discharge_kw) == (3.0, 2.5)
-    assert problem.battery.max_charge_kw == 3.0
+    assert (snap.battery_max_charge_kw, snap.battery_max_discharge_kw) == (
+        pytest.approx(3.0 * KEEP),
+        2.5,
+    )
+    assert problem.battery.max_charge_kw == pytest.approx(3.0 * KEEP)
     assert problem.battery.max_discharge_kw == 2.5
     applied = coord.achievable_power.diagnostics()["applied_by"]
     assert applied["charge"]["source"] == "learned"
@@ -80,7 +85,7 @@ def test_active_learned_limit_below_configured_is_the_bound():
 def test_one_direction_only_lowers_that_direction():
     coord = _coord(_state(charge=3.0))
     _, problem = _problem(coord)
-    assert problem.battery.max_charge_kw == 3.0
+    assert problem.battery.max_charge_kw == pytest.approx(3.0 * KEEP)
     assert problem.battery.max_discharge_kw == 5.0
     applied = coord.achievable_power.last_applied
     assert applied["discharge"]["source"] == "configured"
@@ -92,7 +97,7 @@ def test_one_direction_only_lowers_that_direction():
 def test_retest_and_expired_use_the_configured_limit(age):
     coord = _coord(_state(charge=3.0, discharge=2.5, age=age))
     _, problem = _problem(coord)
-    assert problem.battery.max_charge_kw == 5.0
+    assert problem.battery.max_charge_kw == pytest.approx(5.0 * KEEP)
     assert problem.battery.max_discharge_kw == 5.0
     assert coord.achievable_power.last_applied["charge"]["source"] == "configured"
 
@@ -100,7 +105,7 @@ def test_retest_and_expired_use_the_configured_limit(age):
 def test_not_computed_uses_the_configured_limit():
     coord = _coord(AchievablePowerState())
     _, problem = _problem(coord)
-    assert problem.battery.max_charge_kw == 5.0
+    assert problem.battery.max_charge_kw == pytest.approx(5.0 * KEEP)
     assert problem.battery.max_discharge_kw == 5.0
 
 
@@ -110,13 +115,13 @@ def test_a_learned_limit_in_another_band_is_ignored():
         limit_kw=1.0, confirmations=3, last_evidence=EVIDENCE
     )
     _, problem = _problem(_coord(state))
-    assert problem.battery.max_charge_kw == 5.0
+    assert problem.battery.max_charge_kw == pytest.approx(5.0 * KEEP)
 
 
 def test_learned_above_configured_never_raises():
     coord = _coord(_state(charge=9.0, discharge=9.0))
     _, problem = _problem(coord)
-    assert problem.battery.max_charge_kw == 5.0
+    assert problem.battery.max_charge_kw == pytest.approx(5.0 * KEEP)
     assert problem.battery.max_discharge_kw == 5.0
     assert coord.achievable_power.last_applied["charge"]["source"] == "configured"
 
@@ -124,7 +129,7 @@ def test_learned_above_configured_never_raises():
 def test_no_state_on_the_coordinator_keeps_configured():
     coord = _coord(None)
     _, problem = _problem(coord)
-    assert problem.battery.max_charge_kw == 5.0
+    assert problem.battery.max_charge_kw == pytest.approx(5.0 * KEEP)
 
 
 @pytest.mark.parametrize(
@@ -141,7 +146,7 @@ def test_floor_is_unchanged_and_the_bound_applied(options, min_soc):
     assert snap_plain.battery_min_soc_percent == expected
     assert snap_learned.battery_min_soc_percent == expected
     assert problem.battery.min_soc_frac == pytest.approx(expected / 100.0)
-    assert problem.battery.max_charge_kw == 3.0
+    assert problem.battery.max_charge_kw == pytest.approx(3.0 * KEEP)
     assert problem.battery.max_discharge_kw == 2.5
     if options and min_soc == 2.0:
         assert expected == 4.0  # raised above the configured minimum
@@ -158,7 +163,7 @@ def test_committed_step_rerun_sees_the_same_bounds(monkeypatch):
     coord = _coord(_state(charge=3.0, discharge=2.5))
     monkeypatch.setattr(ems_runner, "committed_steps", spy)
     asyncio.run(coord.ems_shadow.async_run(coord, NOW, _view()))
-    assert seen["i"].max_charge_kw == 3.0
+    assert seen["i"].max_charge_kw == pytest.approx(3.0 * KEEP)
     assert seen["i"].max_discharge_kw == 2.5
 
 
@@ -167,7 +172,7 @@ def test_restored_state_applies_on_the_first_run():
     restored = AchievablePowerState.from_dict(stored)  # the restart path
     coord = _coord(restored)
     _, problem = _problem(coord)  # first snapshot after the restart
-    assert problem.battery.max_charge_kw == 3.0
+    assert problem.battery.max_charge_kw == pytest.approx(3.0 * KEEP)
     assert problem.battery.max_discharge_kw == 2.5
 
 
@@ -213,7 +218,7 @@ def test_too_few_confirmations_is_not_applied_and_says_why():
     assert by["guard_reason"] == ap.GUARD_INSUFFICIENT
     coord = _coord(_entry_state(3.0, 1, EVIDENCE))
     _, problem = _problem(coord)
-    assert problem.battery.max_charge_kw == 5.0
+    assert problem.battery.max_charge_kw == pytest.approx(5.0 * KEEP)
 
 
 def test_reduction_above_the_maximum_is_capped():
@@ -366,3 +371,50 @@ def test_modelled_cost_effect_follows_netting(day, ytd_import, ytd_export, expec
 def test_modelled_cost_effect_without_inputs_is_not_computed():
     out = ap.modelled_cost_effect(date(2026, 6, 1), None, 0.0, 0.0, 0.3, 0.05)
     assert out == {"label": "not computed", "reason": "missing_input"}
+
+
+@pytest.mark.parametrize(
+    ("options", "min_soc"),
+    [({}, 10.0), (ON, 20.0), (ON, 2.0)],
+    ids=["reserve_off", "on_not_raised", "on_raised"],
+)
+@pytest.mark.parametrize("learned", [None, 3.0, 9.0])
+def test_charge_bound_is_margin_adjusted_and_discharge_untouched(
+    options, min_soc, learned
+):
+    """AC-1/2/5/7/8: margin on charge only; discharge equals apply_limits."""
+    state = _state(charge=learned, discharge=2.5) if learned else AchievablePowerState()
+    coord = _coord(state, options, min_soc)
+    cfg = coord.config
+    capacity = float(cfg.battery_capacity_kwh)
+    soc = 0.5 * capacity
+    charge, discharge = ems_runner._planner_power_limits(coord, cfg, soc, NOW)
+    ref_charge, ref_discharge = state.apply_limits(
+        50.0, cfg.battery_max_charge_kw, cfg.battery_max_discharge_kw, NOW
+    )
+    assert charge == pytest.approx(ref_charge * (1.0 - CHARGE_POWER_MARGIN_FRACTION))
+    assert discharge == ref_discharge
+    snap, _ = _problem(coord)
+    assert snap.battery_min_soc_percent == rt.physical_floor_percent(min_soc, options)
+
+
+def test_margin_applies_without_any_achievable_power_state():
+    """AC-7: no state on the coordinator, the configured bound still gets it."""
+    coord = _coord(None)
+    charge, discharge = ems_runner._planner_power_limits(coord, coord.config, 5.0, NOW)
+    assert charge == pytest.approx(5.0 * KEEP)
+    assert discharge == 5.0
+
+
+def test_margin_applies_when_apply_limits_raises():
+    class Boom:
+        def apply_limits(self, *a):
+            raise RuntimeError
+
+    coord = _coord(Boom())
+    charge, discharge = ems_runner._planner_power_limits(coord, coord.config, 5.0, NOW)
+    assert (charge, discharge) == (pytest.approx(5.0 * KEEP), 5.0)
+
+
+def test_the_margin_is_small_and_named():
+    assert 0.0 < CHARGE_POWER_MARGIN_FRACTION <= 0.1

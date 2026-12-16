@@ -76,6 +76,7 @@ from .ems.forecast.load_components import (
     ComponentBias,
 )
 from .ems.forecast.state import LearnedState
+from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import AdviceState
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import SIDE_UNDETERMINED, classify_counter_side
@@ -91,8 +92,10 @@ from .ems.tariffs.from_options import config_rule_statuses, options_from_config
 from .ems.tariffs.rule_status import OVERRIDE
 from .ems.tariffs.rules import CONFIRMED, netting_active_at
 from .ems_bridge import entry_options, resolve_coordinator_efficiency
+from .ems_plan_view import charge_ceiling_report
 from .ems_price_service import RefreshStatus
 from .ems_runner import (
+    _planner_power_limits,
     airco_planning_state,
     boiler_legionella_report,
     boiler_planning_state,
@@ -816,6 +819,28 @@ def _max_feed_percent(coordinator: AlphaEmsCoordinator) -> float | None:
     capability = report.get("capability") or {}
     value = capability.get("max_feed_to_grid_percent")
     return value if isinstance(value, (int, float)) else None
+
+
+def _charge_ceiling_block(coordinator: Any) -> dict[str, Any] | None:
+    """Admitted LP charge quarters at or above the margin-adjusted ceiling."""
+    view_fn = getattr(coordinator, "lp_plan_view", None)
+    view = view_fn() if callable(view_fn) else None
+    if view is None:
+        return None
+    ceiling = None
+    try:
+        ceiling = _planner_power_limits(
+            coordinator,
+            coordinator.config,
+            view.soc0_kwh,
+            view.anchor,
+        )[0]
+    except Exception:  # diagnostics never raise
+        ceiling = None
+    return {
+        "margin_fraction": CHARGE_POWER_MARGIN_FRACTION,
+        **charge_ceiling_report(view, ceiling),
+    }
 
 
 def _round_kw(value: float | None) -> float | None:
@@ -2110,6 +2135,7 @@ async def async_get_config_entry_diagnostics(
     report["achievable_power"] = (
         None if power_state is None else power_state.diagnostics(dt_util.utcnow())
     )
+    report["charge_ceiling"] = _charge_ceiling_block(coordinator)
     wear_state = getattr(coordinator, "wear_exposure", None)
     report["wear_exposure"] = (
         None

@@ -79,6 +79,8 @@ async def test_diagnostics_report_every_documented_section(
         "ems_runtime_store",
         # Learned achievable battery power per SoC band (limit, status, count).
         "achievable_power",
+        # Admitted LP charge quarters at the margin-adjusted ceiling.
+        "charge_ceiling",
         # Wear exposure counter: cycles, C-rate, SoC dwell hours, temperature.
         "wear_exposure",
         # Capacity trend: band, expectation, status and the wear raise factor.

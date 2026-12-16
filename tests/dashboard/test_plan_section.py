@@ -465,3 +465,53 @@ def test_upcoming_counts_a_self_consume_run_as_one_entry():
     _, lines = _upcoming_lines(quarters)
     assert len(lines) == generator.UPCOMING_ACTIONS
     assert "Battery covers house load, \u2248 2.00 kWh" in lines[0]
+
+
+def test_upcoming_renders_a_margin_capped_charge_from_real_lp_series_rows():
+    """AC-6: a charge planned at the margin-adjusted ceiling still renders."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        LpPlanView,
+        lp_series_rows,
+    )
+
+    anchor = datetime(2030, 1, 10, 0, 0, tzinfo=UTC)
+    steps = tuple(
+        SimpleNamespace(
+            step=i,
+            import_kwh=2.4,
+            export_kwh=0.0,
+            charge_ac_kwh=9.5 * 0.25,
+            discharge_ac_kwh=0.0,
+            pv_used_kwh=0.0,
+            grid_charge_kwh=9.5 * 0.25,
+            curtailed_kwh=0.0,
+            spill_kwh=0.0,
+            soc_kwh=3.0 + i,
+            stored_energy_value_eur_kwh=0.1,
+        )
+        for i in range(2)
+    )
+    view = LpPlanView(
+        anchor=anchor,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        load_kwh=[0.0] * 2,
+        pv_kwh=[0.0] * 2,
+        import_price=[0.1] * 2,
+        export_price=[0.05] * 2,
+        soc0_kwh=3.0,
+    )
+    rows = lp_series_rows(view, None)
+    assert [r["action"] for r in rows] == ["charge", "charge"]
+    assert [r["battery_kw"] for r in rows] == [9.5, 9.5]
+    env = Environment()
+    states = {PLAN: {"state": "2", "attrs": {"quarters": rows, "step_minutes": 15}}}
+    env.globals["states"] = lambda e: states[e]["state"]
+    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
+    env.globals["now"] = lambda: anchor.isoformat()
+    env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
+    out = env.from_string(_plan_section()[1]["content"]).render()
+    assert [x for x in out.splitlines() if x.startswith("- ")]
