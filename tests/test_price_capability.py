@@ -453,6 +453,11 @@ async def test_the_midnight_rollover_is_the_sources_to_perform(
     whatever the source is carrying is what gets normalised.
     """
     coordinator = setup_integration.runtime_data
+    # This pins the Frank path. Since #2332 the price store persists the realized
+    # Frank day whatever the option says, and the own source would lead with that
+    # stored day; switching the own source off keeps the store from answering.
+    coordinator.price_service = None
+    assert not coordinator._own_prices_active()
     frank.publish(today=synthetic_day(NORMAL), tomorrow=synthetic_day(TOMORROW))
     await drive(coordinator, hour=23)
 
