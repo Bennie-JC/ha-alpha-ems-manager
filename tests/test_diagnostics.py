@@ -1049,8 +1049,8 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert read["floor_source"] == "inverter_register"
     assert read["floor_confirmed"] is True
 
-    # Reserve ON, option 15, read-back cutoff 12 (synthetic): at least the
-    # option, never the fixed 4 and never below the cutoff.
+    # Reserve ON, option 15, read-back cutoff 12 (synthetic): the manual option
+    # is ignored; the floor is the read-back cutoff, never below it.
     from custom_components.alpha_ems_manager.const import (
         CONF_EMERGENCY_RESERVE_ENABLED,
     )
@@ -1074,9 +1074,9 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     on = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "emergency_reserve"
     ]
-    assert on["protection_floor_percent"] == 15.0
+    assert on["protection_floor_percent"] == 12.0
     assert on["floor_source"] == "inverter_register"
-    # A cutoff above the option wins over it.
+    # A cutoff above the option is followed as well.
     hass.states.async_set(
         "number.alphaess_discharge_cutoff_soc", "30", {"unit_of_measurement": "%"}
     )
