@@ -361,7 +361,8 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # 60 -> 59 with the start advice sensor, which needs a deferrable device (#2060).
     # 59 -> 57 with the two EV plan sensors, created only while EV planning is on.
     # 57 -> 56: the total payback sensor needs two devices with an amount.
-    assert len(created) == 56
+    # 56 -> 55: the tariffs updated sensor needs a contract that can auto-confirm.
+    assert len(created) == 55
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
@@ -760,18 +761,12 @@ NG_CONTRACT: dict[str, dict[str, object]] = {
         "device_class": None,
         "state_class": "total",
     },
-    "ng_tariffs_updated": {
-        "entity_id": "sensor.alpha_ems_tariffs_updated",
-        "unit": None,
-        "device_class": "timestamp",
-        "state_class": None,
-    },
 }
 
 
 def test_ng_contract_covers_exactly_the_insight_sensors() -> None:
     """The table below pins all eleven ``ng_*`` sensors and no other."""
-    assert len(NG_CONTRACT) == 14
+    assert len(NG_CONTRACT) == 13
     assert {row["entity_id"] for row in NG_CONTRACT.values()} == INSIGHT_ENTITIES
 
 

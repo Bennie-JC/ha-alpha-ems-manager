@@ -2079,6 +2079,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     #: The discovery installation profile, set once by ``async_setup_entry``.
     #: Diagnostics export a redacted view; nothing computes it here.
     installation_profile: InstallationProfile | None = None
+    #: Whether tariff auto-confirm can ever apply a period (``None``: unknown).
+    tariff_auto_confirm_possible: bool | None = None
 
     #: Display function per statistic id (memory only), read through
     #: ``device_function_results``.

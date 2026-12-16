@@ -268,3 +268,64 @@ async def test_setup_calls_auto_confirm_with_the_entry_and_a_registry(
     auto.assert_awaited_once()
     assert auto.await_args.args[1] is mock_config_entry
     assert isinstance(auto.await_args.args[2], Registry)
+
+
+# --- can_auto_confirm: the same inputs as decide ---------------------------
+
+_FIXED_OLD = replace(OLD, contract_type="fixed")
+_FIXED_NEW = replace(NEW, contract_type="fixed")
+
+
+@pytest.mark.parametrize(
+    ("profiles", "fallback", "terms", "expected"),
+    [
+        # a confirmed period followed by a same-terms one: decide applies it
+        ((OLD, NEW), OLD, _terms(), True),
+        ((_FIXED_OLD, _FIXED_NEW), _FIXED_OLD, _terms(), True),
+        # a confirmed single profile: a later period can still follow
+        ((OLD,), OLD, _terms(), True),
+        # nothing confirmed: decide never answers, whatever the contract type
+        ((OLD, NEW), None, UserTerms(), False),
+        ((_FIXED_OLD, _FIXED_NEW), None, UserTerms(), False),
+        ((OLD,), None, UserTerms(), False),
+    ],
+)
+def test_can_auto_confirm_agrees_with_decide(profiles, fallback, terms, expected):
+    registry = _registry(*profiles)
+    assert ac.can_auto_confirm(registry, "sup", "con", fallback, terms) is expected
+    applied = ac.decide(NEW, fallback, terms) is not None
+    if expected is False:
+        assert not applied  # False means decide can never apply a profile
+    if applied:
+        assert expected is True
+
+
+def test_can_auto_confirm_is_unknown_without_inputs():
+    registry = _registry(OLD, NEW)
+    assert ac.can_auto_confirm(registry, "", "con", OLD, _terms()) is None
+    assert ac.can_auto_confirm(registry, "sup", "", OLD, _terms()) is None
+    assert ac.can_auto_confirm(registry, "sup", "con", OLD, None) is None
+    assert ac.can_auto_confirm(_registry(), "sup", "con", None, UserTerms()) is None
+
+
+@pytest.mark.parametrize(
+    ("terms", "expected"), [(_terms(), True), (UserTerms(), False)]
+)
+async def test_auto_confirm_stores_the_answer_on_the_runtime_data(
+    hass, terms, expected
+):
+    from types import SimpleNamespace
+
+    entry = _entry(hass, terms)
+    entry.runtime_data = SimpleNamespace(tariff_auto_confirm_possible="stale")
+    await _run(hass, entry, _registry(OLD, NEW))
+    assert entry.runtime_data.tariff_auto_confirm_possible is expected
+
+
+async def test_auto_confirm_stores_unknown_without_a_contract(hass):
+    from types import SimpleNamespace
+
+    entry = _entry(hass, None, **{CONF_CONTRACT_ID: ""})
+    entry.runtime_data = SimpleNamespace(tariff_auto_confirm_possible=False)
+    await _run(hass, entry, _registry(OLD, NEW))
+    assert entry.runtime_data.tariff_auto_confirm_possible is None
