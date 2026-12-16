@@ -11,6 +11,7 @@ from unittest.mock import patch
 import pytest
 
 from custom_components.alpha_ems_manager import ems_bridge as b
+from custom_components.alpha_ems_manager.const import CONTROL_CUTOFF_MIN_PERCENT
 from custom_components.alpha_ems_manager.ems.emergency_reserve.types import RiskLevel
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
 from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
@@ -636,11 +637,13 @@ def test_manual_min_soc_feeds_the_lp_floor_while_the_reserve_is_off():
 
 
 # (reserve switched on, level floor now in percent or None, expected LP floor,
-# expected enforced floor). The manual minimum in the fixture is 20 %.
+# expected enforced floor). The manual minimum in the fixture is 20 %; with the
+# reserve on it is ignored (#2513) and the LP floor is the protection default.
+RESERVE_ON_LP_FLOOR = float(CONTROL_CUTOFF_MIN_PERCENT)
 _FLOOR_RULE_CASES = [
     pytest.param(False, None, 20.0, 20.0, id="reserve-off"),
-    pytest.param(True, 30.0, 20.0, 30.0, id="reserve-on-not-raised"),
-    pytest.param(True, 60.0, 20.0, 60.0, id="reserve-on-raised"),
+    pytest.param(True, 30.0, RESERVE_ON_LP_FLOOR, 30.0, id="reserve-on-not-raised"),
+    pytest.param(True, 60.0, RESERVE_ON_LP_FLOOR, 60.0, id="reserve-on-raised"),
 ]
 
 
