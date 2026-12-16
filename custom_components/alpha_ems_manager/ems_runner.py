@@ -1500,6 +1500,30 @@ def _later_outlook(
     )
 
 
+def _planner_power_limits(
+    coordinator: Any, cfg: Any, soc_kwh: Any, now: datetime
+) -> tuple[Any, Any]:
+    """Planner power bounds: ``min(configured, active learned limit)`` (reads only).
+
+    The band follows the current SoC. SoC floors are not touched here.
+    """
+    charge, discharge = cfg.battery_max_charge_kw, cfg.battery_max_discharge_kw
+    state = getattr(coordinator, "achievable_power", None)
+    if state is None or not hasattr(state, "apply_limits"):
+        return charge, discharge
+    try:
+        capacity = float(cfg.battery_capacity_kwh)
+        percent = (
+            100.0 * float(soc_kwh) / capacity
+            if soc_kwh is not None and capacity > 0
+            else None
+        )
+        return state.apply_limits(percent, charge, discharge, now)
+    except Exception:
+        _LOGGER.debug("Learned power limit not applied", exc_info=True)
+        return charge, discharge
+
+
 def snapshot_from_refresh(
     coordinator: Any,
     now: datetime,
@@ -1669,6 +1693,7 @@ def snapshot_from_refresh(
         tariffs_confirmed,
         rules,
     )
+    power_limits = _planner_power_limits(coordinator, cfg, soc, now)
     return BridgeSnapshot(
         now=now,
         # The mode-1 flag the coordinator set from its last gate evaluation;
@@ -1695,8 +1720,8 @@ def snapshot_from_refresh(
             entry_options(coordinator),
             read_discharge_cutoff_percent(getattr(coordinator, "hass", None)),
         ),
-        battery_max_charge_kw=cfg.battery_max_charge_kw,
-        battery_max_discharge_kw=cfg.battery_max_discharge_kw,
+        battery_max_charge_kw=power_limits[0],
+        battery_max_discharge_kw=power_limits[1],
         battery_round_trip_efficiency_percent=(
             cfg.battery_round_trip_efficiency_percent
         ),

@@ -723,7 +723,20 @@ def test_achievable_power_block_has_pinned_keys() -> None:
     )
 
     block = AchievablePowerState().diagnostics()
-    assert set(block) == {"min_quarters", "bands"}
+    assert set(block) == {"min_quarters", "bands", "applied_by"}
+    assert block["applied_by"] == {
+        "charge": {"source": "not computed", "reason": "no_plan_yet"},
+        "discharge": {"source": "not computed", "reason": "no_plan_yet"},
+        "bms_limit": "not applicable",
+    }
+    state = AchievablePowerState()
+    state.apply_limits(50.0, 5.0, 5.0)
+    applied = state.diagnostics()["applied_by"]
+    assert set(applied) == {"charge", "discharge", "bms_limit"}
+    assert applied["charge"] == {
+        "source": "configured",
+        "reason": "insufficient_evidence",
+    }
     for band in block["bands"].values():
         assert set(band) == {"limit_kw", "status", "reason", "confirmations"}
     assert block["bands"]["charge_90_95"]["status"] == "not computed"

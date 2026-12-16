@@ -6,6 +6,7 @@ configured power; nothing here writes to the inverter.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -21,6 +22,43 @@ from ..forecast.power_learn import (
 )
 
 INSUFFICIENT = "insufficient_evidence"
+APPLIED_CONFIGURED = "configured"
+APPLIED_LEARNED = "learned"
+NOT_COMPUTED = "not computed"
+NO_PLAN_YET = "no_plan_yet"
+NOT_APPLICABLE = "not applicable"
+
+
+def effective_power_limits(
+    configured: float | None, learned: float | None
+) -> float | None:
+    """``min(configured, learned)`` over the finite terms; never above configured.
+
+    ``None`` (or a non-finite or negative value) is ignored. The learned limit
+    only ever lowers the configured one.
+    """
+    terms = [
+        float(x)
+        for x in (configured, learned)
+        if isinstance(x, (int, float))
+        and not isinstance(x, bool)
+        and math.isfinite(x)
+        and x >= 0
+    ]
+    return min(terms) if terms else None
+
+
+def applied_direction(
+    configured: float | None, learned: float | None
+) -> tuple[float | None, dict[str, Any]]:
+    """The bound to use and how it came about (``applied_by`` entry)."""
+    value = effective_power_limits(configured, learned)
+    if learned is None or value is None:
+        reason = INSUFFICIENT if learned is None else None
+        return configured, {"source": APPLIED_CONFIGURED, "reason": reason}
+    if configured is not None and value >= float(configured):
+        return configured, {"source": APPLIED_CONFIGURED, "reason": None}
+    return value, {"source": APPLIED_LEARNED, "reason": None}
 
 
 @dataclass
@@ -28,6 +66,38 @@ class AchievablePowerState:
     """Learned limit per band; round-trips through the runtime section."""
 
     bands: dict[str, BandEntry] = field(default_factory=dict)
+    #: Last bounds handed to the planner (memory only, never stored).
+    last_applied: dict[str, Any] | None = field(default=None, repr=False, compare=False)
+
+    def apply_limits(
+        self,
+        soc_percent: float | None,
+        configured_charge_kw: float | None,
+        configured_discharge_kw: float | None,
+        now: datetime | None = None,
+    ) -> tuple[float | None, float | None]:
+        """Planner power bounds: ``min(configured, active learned)`` per direction.
+
+        Only ``active`` learned limits count. Without a SoC the configured
+        values stay. Records ``applied_by`` for the diagnostics.
+        """
+        now = now or datetime.now(UTC)
+        learned = {"charge": None, "discharge": None}
+        if soc_percent is not None:
+            for direction in learned:
+                learned[direction] = self.limit_kw(direction, soc_percent, now)
+        charge, by_charge = applied_direction(configured_charge_kw, learned["charge"])
+        discharge, by_discharge = applied_direction(
+            configured_discharge_kw, learned["discharge"]
+        )
+        if soc_percent is None:
+            by_charge["reason"] = by_discharge["reason"] = "soc_unknown"
+        self.last_applied = {
+            "charge": by_charge,
+            "discharge": by_discharge,
+            "bms_limit": NOT_APPLICABLE,
+        }
+        return charge, discharge
 
     def record_quarter(
         self,
@@ -103,4 +173,9 @@ class AchievablePowerState:
                 "reason": None,
                 "confirmations": entry.confirmations,
             }
-        return {"min_quarters": MIN_QUARTERS, "bands": out}
+        applied = self.last_applied or {
+            "charge": {"source": NOT_COMPUTED, "reason": NO_PLAN_YET},
+            "discharge": {"source": NOT_COMPUTED, "reason": NO_PLAN_YET},
+            "bms_limit": NOT_APPLICABLE,
+        }
+        return {"min_quarters": MIN_QUARTERS, "bands": out, "applied_by": applied}
