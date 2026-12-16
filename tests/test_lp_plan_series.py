@@ -12,6 +12,11 @@ import pytest
 from custom_components.alpha_ems_manager import sensor as sensor_module
 from custom_components.alpha_ems_manager.battery import BatteryReserve
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+from custom_components.alpha_ems_manager.ems.assets.battery import (
+    BatterySpec,
+    EfficiencyBand,
+)
+from custom_components.alpha_ems_manager.ems.optimizer.natural import natural_quarter
 from custom_components.alpha_ems_manager.ems_plan_view import (
     LP_SERIES_KEYS,
     LpPlanView,
@@ -410,3 +415,103 @@ def test_series_rows_are_unchanged_and_feed_the_sensor_with_the_margin_applied()
     assert {r["battery_kw"] for r in rows} == {9.5}
     out = attrs(view)
     assert out["quarters"] == rows
+
+
+# --- natural self-consumption quarters (#2483, after #2481) ---
+
+_NATURAL_BAT = BatterySpec(
+    capacity_kwh=10.0, bands=(EfficiencyBand(5.0, 0.95, 0.95),), standby_kw=0.04
+)
+#: (load, pv, SoC) kWh per quarter: deficit, surplus, then a hold at the floor.
+_NATURAL_CASES = ((1.0, 0.2, 5.0), (0.1, 0.6, 5.0), (0.0, 0.0, 1.0))
+
+
+def natural_view() -> LpPlanView:
+    """A synthetic LP result whose quarters carry the natural flows (real model)."""
+    steps = []
+    for i, (load, pv, soc) in enumerate(_NATURAL_CASES):
+        nat = natural_quarter(
+            load_kwh=load,
+            pv_kwh=pv,
+            soc_kwh=soc,
+            floor_kwh=1.0,
+            ceiling_kwh=9.0,
+            standby_kw=0.04,
+            step_h=0.25,
+            charge_segments=_NATURAL_BAT.charge_segments(0.25),
+            discharge_segments=_NATURAL_BAT.discharge_segments(0.25),
+        )
+        steps.append(
+            SimpleNamespace(
+                step=i,
+                import_kwh=nat.import_kwh,
+                export_kwh=nat.export_kwh,
+                charge_ac_kwh=nat.charge_ac_kwh,
+                discharge_ac_kwh=nat.discharge_ac_kwh,
+                pv_used_kwh=min(pv, load + nat.charge_ac_kwh),
+                grid_charge_kwh=0.0,  # PV-sourced charge, never a grid purchase
+                curtailed_kwh=0.0,
+                spill_kwh=0.0,
+                soc_kwh=nat.end_soc_kwh,
+                stored_energy_value_eur_kwh=0.1,
+            )
+        )
+    return LpPlanView(
+        anchor=ANCHOR,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=tuple(steps), simultaneous_steps=()),
+        load_kwh=[c[0] for c in _NATURAL_CASES],
+        pv_kwh=[c[1] for c in _NATURAL_CASES],
+        import_price=[0.25] * 3,
+        export_price=[0.05] * 3,
+        soc0_kwh=5.0,
+    )
+
+
+def test_natural_deficit_quarter_is_self_consume_with_negative_power():
+    deficit = lp_series_rows(natural_view(), None)[0]
+    assert deficit["action"] == "self_consume"
+    assert deficit["battery_kw"] < 0
+    assert deficit["import_kw"] == 0.0
+
+
+def test_natural_surplus_charges_without_import_and_floor_quarter_holds():
+    _, surplus, floor = lp_series_rows(natural_view(), None)
+    assert surplus["action"] == "charge"
+    assert surplus["battery_kw"] > 0
+    assert surplus["import_kw"] == 0.0
+    assert floor["action"] == "hold"
+    assert floor["battery_kw"] == 0.0
+
+
+def _natural_coordinator(minute: int, monkeypatch):
+    monkeypatch.setattr(
+        sensor_module.dt_util, "utcnow", lambda: ANCHOR.replace(minute=minute)
+    )
+    coord = fake_coordinator(natural_view())
+    coord.battery_plan = SimpleNamespace(state=SimpleNamespace(limits=_Limits()))
+    return coord
+
+
+def test_sensor_series_reads_the_natural_rows(monkeypatch):
+    coord = _natural_coordinator(0, monkeypatch)
+    rows = sensor_module._lp_series(coord)
+    assert [r["action"] for r in rows] == ["self_consume", "charge", "hold"]
+    assert all(r["soc_pct"] is not None for r in rows)
+    assert description().attributes_fn(coord)["quarters"] == rows
+
+
+def test_sensor_current_quarter_helpers_read_the_natural_rows(monkeypatch):
+    # Deficit quarter: the display power is the real (negative) discharge.
+    coord = _natural_coordinator(0, monkeypatch)
+    assert sensor_module._self_consume_power_kw(coord) < 0
+    # Surplus quarter (no command) and the hold at the floor: no self-consume power.
+    for minute in (20, 35):
+        coord = _natural_coordinator(minute, monkeypatch)
+        assert sensor_module._self_consume_power_kw(coord) is None
+
+
+def test_zero_power_actions_stay_hold_only():
+    from custom_components.alpha_ems_manager import ems_plan_view
+
+    assert {"hold"} == ems_plan_view._ZERO_POWER_ACTIONS
