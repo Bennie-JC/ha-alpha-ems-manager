@@ -40,7 +40,7 @@ constant in `scripts/restart_cycle/checks.py`.
 
 - After a clean restart (install, upgrade, core update, warm restart) no
   repair notice of the integration is open.
-- A notice such as `supplier_profile_unconfirmed` is expected only in a
+- A notice such as `tariff_registry_invalid` is expected only in a
   scenario that sets it up on purpose, never after a clean restart.
 
 ## Log

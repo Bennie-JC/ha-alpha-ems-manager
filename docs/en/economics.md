@@ -429,6 +429,13 @@ A missing override file is normal and is not an error.
 
 ---
 
+## Battery warranty source
+
+The warranty terms behind the default warranty cycles come from the AlphaESS
+document "Warranty Conditions for the AlphaESS Residential Product SMILE-G3 Series
+(EU, systems installed from 2026-01-01)":
+<https://www.alphaess.com//Public/Uploads/files/20260115/20260115044658444_1083101_685473.pdf>
+
 ## Further reading
 
 [Sensors and entities](entities.md) · [How Alpha EMS works](how-it-works.md) ·
