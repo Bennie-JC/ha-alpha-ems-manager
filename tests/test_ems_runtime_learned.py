@@ -6,6 +6,7 @@ import dataclasses
 import json
 from datetime import date, timedelta
 from types import SimpleNamespace
+from typing import ClassVar
 from unittest.mock import patch
 
 import pytest
@@ -345,3 +346,133 @@ def test_teach_load_without_bias_object_does_not_raise():
     coord._ems_issued_components = {start: (1.0, 0.0, 0.0)}
     result = SimpleNamespace(start_utc=start, energy_kwh=1.0)
     learned.teach_load(coord, result, None, False, _TZ)
+
+
+# --- keep the learned round trip over a round without valid windows ---------
+
+from custom_components.alpha_ems_manager.const import (  # noqa: E402
+    EMS_STORE_DATA_KEY,
+)
+from custom_components.alpha_ems_manager.ems.forecast.battery_learn import (  # noqa: E402
+    BatteryEstimate,
+)
+
+
+def _rt_est(round_trip, reason=None, conf=None, **kw):
+    return BatteryEstimate(
+        30.0,
+        round_trip,
+        9.0,
+        charge_eff=0.95 if round_trip else None,
+        discharge_eff=0.94 if round_trip else None,
+        confidence=conf if conf is not None else {},
+        round_trip_raw=0.91 if round_trip else None,
+        round_trip_visible=0.93 if round_trip else None,
+        inverter_efficiency=0.96 if round_trip else None,
+        rejected_reason=reason,
+        **kw,
+    )
+
+
+class _Store:
+    def __init__(self):
+        self.saved = []
+
+    def async_save(self, state):
+        self.saved.append(state)
+
+
+async def _learn(previous, new):
+    store = _Store()
+
+    class _Hass:
+        data: ClassVar = {EMS_STORE_DATA_KEY: {"e1": store}}
+
+        async def async_add_executor_job(self, fn, *args):
+            return fn(*args)
+
+    coord = SimpleNamespace(
+        ems_learned=LearnedState(),
+        hass=_Hass(),
+        entry=SimpleNamespace(entry_id="e1"),
+        config=SimpleNamespace(battery_capacity_kwh=10.0),
+        learned_battery=previous,
+    )
+    with (
+        patch.object(learned, "all_days", return_value=[]),
+        patch.object(learned, "merge_windowed", return_value=new),
+    ):
+        await learned.learn_battery(coord)
+    return coord, store
+
+
+_RT_FIELDS = (
+    "round_trip",
+    "round_trip_raw",
+    "round_trip_visible",
+    "inverter_efficiency",
+    "charge_eff",
+    "discharge_eff",
+    "rejected_reason",
+)
+
+
+async def test_empty_round_keeps_previous_round_trip_and_persists_it():
+    prev = _rt_est(
+        0.88,
+        reason="at_bound",
+        conf={"round_trip": 0.7, "charge_eff": 0.6, "discharge_eff": 0.5},
+    )
+    new = _rt_est(None, conf={"standby_w": 0.4, "capacity_kwh": 0.8})
+    coord, store = await _learn(prev, new)
+    kept = coord.learned_battery
+    for name in _RT_FIELDS:
+        assert getattr(kept, name) == getattr(prev, name), name
+    assert kept.rejected_reason == "at_bound"
+    assert kept.confidence == {
+        "standby_w": 0.4,
+        "capacity_kwh": 0.8,
+        "round_trip": 0.7,
+        "charge_eff": 0.6,
+        "discharge_eff": 0.5,
+    }
+    (saved,) = store.saved
+    assert saved.battery["round_trip"] == 0.88
+    assert saved.battery["rejected_reason"] == "at_bound"
+    assert saved.battery["confidence"]["round_trip"] == 0.7
+
+
+async def test_only_present_previous_confidence_keys_are_copied():
+    prev = _rt_est(0.88, conf={"round_trip": 0.7})
+    new = _rt_est(None, conf={"standby_w": 0.4})
+    coord, _ = await _learn(prev, new)
+    assert coord.learned_battery.confidence == {"standby_w": 0.4, "round_trip": 0.7}
+
+
+async def test_new_round_trip_replaces_previous_including_reason():
+    prev = _rt_est(0.88, reason="at_bound", conf={"round_trip": 0.7})
+    new = _rt_est(0.85, conf={"round_trip": 0.9})
+    new = dataclasses.replace(new, round_trip_raw=0.84, charge_eff=0.9)
+    coord, _ = await _learn(prev, new)
+    got = coord.learned_battery
+    for name in _RT_FIELDS:
+        assert getattr(got, name) == getattr(new, name), name
+    assert got.rejected_reason is None
+    assert got.confidence["round_trip"] == 0.9
+
+
+async def test_no_previous_or_previous_without_round_trip_is_unchanged():
+    new = _rt_est(None, conf={"standby_w": 0.4})
+    for prev in (None, _rt_est(None, conf={"round_trip": 0.7})):
+        coord, _ = await _learn(prev, new)
+        got = coord.learned_battery
+        assert got.round_trip is None and got.rejected_reason is None
+        assert got.confidence == {"standby_w": 0.4}
+
+
+def test_keep_helper_leaves_standby_and_capacity_handling_alone():
+    prev = _rt_est(0.88, conf={"round_trip": 0.7, "standby_w": 0.1})
+    new = BatteryEstimate(None, None, None)
+    out = learned._keep_previous_round_trip(new, prev)
+    assert out.standby_w is None and out.capacity_kwh is None
+    assert "standby_w" not in out.confidence
