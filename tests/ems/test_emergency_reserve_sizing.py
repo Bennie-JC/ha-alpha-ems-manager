@@ -181,3 +181,69 @@ def test_basis_is_none_without_steps_and_size_reserve_matches():
     )
     a = _assess(RiskLevel.STORM, T0, T0 + timedelta(hours=2))
     assert _size(a, load=0.3) == _basis(a, load=0.3)[0]
+
+
+NORMAL_WINTER = [RiskLevel.NORMAL] * 6 + [RiskLevel.WINTER] * 6
+
+
+def test_scalar_season_level_is_unchanged_by_the_sequence_support():
+    start = T0 + timedelta(hours=4)
+    a = _assess(RiskLevel.ELEVATED, start, start + timedelta(hours=3))
+    assert _size(a, season_level=RiskLevel.WINTER) == _size(
+        a, season_level=[RiskLevel.WINTER] * len(STARTS)
+    )
+
+
+def test_sequence_season_sizes_each_step_with_its_own_season():
+    out = _size(_assess(RiskLevel.NORMAL), season_level=NORMAL_WINTER)
+    assert out[:6] == (pytest.approx(0.30),) * 6
+    assert out[6:] == (pytest.approx(0.40),) * 6
+
+
+def test_sequence_season_outside_window_applies_the_step_season():
+    start = T0 + timedelta(hours=4)
+    a = _assess(RiskLevel.ELEVATED, start, start + timedelta(hours=3))
+    out = _size(a, load=2.0, season_level=NORMAL_WINTER)
+    assert out[0] == pytest.approx(0.30)
+    assert out[4] == pytest.approx(0.60)
+    assert out[7] == pytest.approx(0.40)
+    assert out[10] == pytest.approx(0.40)
+
+
+def test_sequence_season_above_the_assessed_level_wins_inside_the_window():
+    targets = ReserveTargets(winter=0.7, elevated=0.5)
+    a = _assess(RiskLevel.ELEVATED, T0, T0 + timedelta(hours=12))
+    out = size_reserve(
+        a,
+        targets,
+        step_starts=STARTS,
+        load_kwh_per_step=[2.0] * 12,
+        capacity_kwh=10.0,
+        physical_floor_frac=0.10,
+        max_soc_frac=0.95,
+        backup_max_kw=None,
+        critical_load_kw=None,
+        discharge_efficiency=1.0,
+        season_level=NORMAL_WINTER,
+    )
+    assert out[:6] == (pytest.approx(0.5),) * 6
+    assert out[6:] == (pytest.approx(0.7),) * 6
+
+
+@pytest.mark.parametrize("assessed", [RiskLevel.ELEVATED, RiskLevel.STORM])
+@pytest.mark.parametrize("season", [RiskLevel.NORMAL, RiskLevel.WINTER])
+def test_warning_or_outage_window_combines_with_the_step_season_as_max(
+    assessed, season
+):
+    a = _assess(assessed, T0, T0 + timedelta(hours=12))
+    out = _size(a, load=2.0, season_level=[season] * 12)
+    expected = max(
+        _size(a, load=2.0, season_level=season)[0],
+        _size(_assess(season), load=2.0)[0],
+    )
+    assert out == (pytest.approx(expected),) * 12
+
+
+def test_sequence_season_must_match_the_steps():
+    with pytest.raises(ValueError, match="must match"):
+        _size(_assess(RiskLevel.NORMAL), season_level=[RiskLevel.NORMAL])
