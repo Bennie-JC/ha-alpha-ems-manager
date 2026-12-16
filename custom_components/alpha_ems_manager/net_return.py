@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
@@ -23,6 +23,7 @@ from .ems.insight.accounting import (
     step_flow_from_dict,
     step_flow_to_dict,
     stored_value_eur_kwh,
+    throughput_from_soc_step,
 )
 from .ems.insight.baseline import self_consumption_realised_by_day
 from .ems.insight.battery_flow_meter import MeasuredQuarter
@@ -192,6 +193,12 @@ class NetReturnAccumulator:
     (the last seen local date) and ``sealed_days`` (see ``SealedDay``; absent
     in older documents and then read as empty).
 
+    Refresh gaps add no step, but their battery throughput is tallied per
+    local day (optional keys ``gap_throughput`` and ``last_soc_kwh``; absent
+    in older documents and then read as zero): the measured quarter where the
+    meter has it, else the net SoC change of the whole gap (a lower bound)
+    spread over the gap's other quarters, counted as estimated quarters.
+
     When the local day changes, every finished day that is still present in
     the flows is sealed (once, newest ``SEALED_DAYS_KEPT`` kept) BEFORE
     ``_drop_old_months`` discards the earlier months, so the last day of a
@@ -216,6 +223,11 @@ class NetReturnAccumulator:
         #: True while the last ``add`` had no SoC and no SoC start exists.
         self._no_soc_source = False
         self._last_at: datetime | None = None
+        #: SoC at the previous refresh (kWh); the start of a gap's SoC bound.
+        self._last_soc_kwh: float | None = None
+        #: Battery throughput of refresh gaps per local day:
+        #: ``{day: {"throughput_dc_kwh", "discharge_dc_kwh", "estimated_quarters"}}``.
+        self._gap_tally: dict[str, dict[str, float]] = {}
         #: Last seen local date (ISO); a change triggers the sealing.
         self._day: str | None = None
         #: Last seal attempt (date, outcome, reason, count); no amounts. Shown
@@ -250,6 +262,8 @@ class NetReturnAccumulator:
             "prices": [[p[0], p[1]] for p in self._prices],
             "soc_start": self._soc_start,
             "last_at": self._last_at.isoformat() if self._last_at else None,
+            "last_soc_kwh": self._last_soc_kwh,
+            "gap_throughput": {k: dict(v) for k, v in self._gap_tally.items()},
             "incomplete_minutes": dict(self._incomplete_minutes),
             "day": self._day,
             "last_reset_day": _iso(self._last_reset_day),
@@ -359,6 +373,7 @@ class NetReturnAccumulator:
             info["reason"] = "flows_invalid"
             return False
         self._flows, self._prices = flows, prices
+        self._last_soc_kwh, self._gap_tally = self._gap_from_dict(data)
         if ledger is not None:
             self._ledger, self._ledger_since, self._ledger_incomplete_days = ledger
         self._soc_start = None if soc_start is None else float(soc_start)
@@ -369,6 +384,32 @@ class NetReturnAccumulator:
         self._last_reset_day, self._last_reset_month = reset_day, reset_month
         self._drop_old_months(now, tz)
         return True
+
+    @staticmethod
+    def _gap_from_dict(data: Mapping[str, Any]) -> tuple[float | None, dict]:
+        """Optional gap keys of a document; anything unusable reads as zero."""
+        last_soc = data.get("last_soc_kwh")
+        last_soc = float(last_soc) if _finite(last_soc) else None
+        tally: dict[str, dict[str, float]] = {}
+        try:
+            for day_key, rec in (data.get("gap_throughput") or {}).items():
+                date.fromisoformat(day_key)
+                values = [
+                    rec["throughput_dc_kwh"],
+                    rec["discharge_dc_kwh"],
+                    rec["estimated_quarters"],
+                ]
+                if not all(_finite(v) and v >= 0 for v in values):
+                    raise ValueError("gap tally is not valid")
+                tally[day_key] = {
+                    "throughput_dc_kwh": float(values[0]),
+                    "discharge_dc_kwh": float(values[1]),
+                    "estimated_quarters": float(values[2]),
+                }
+        except Exception:
+            _LOGGER.warning("Net-return gap tally unusable; read as zero")
+            tally = {}
+        return last_soc, tally
 
     @staticmethod
     def _ledger_from_dict(
@@ -636,6 +677,7 @@ class NetReturnAccumulator:
             if dt_h > 0 and not (
                 dt_h <= _MAX_FLOW_GAP_H and all(_finite(v) for v in values)
             ):
+                self._tally_gap(previous, now, soc_kwh, tz, measured_battery)
                 for seg_start, seg_end in _quarter_parts(previous, now):
                     key = seg_start.astimezone(tz).strftime("%Y-%m-%d")
                     minutes = (seg_end - seg_start).total_seconds() / 60.0
@@ -676,6 +718,8 @@ class NetReturnAccumulator:
                     )
                     self._prices.append(seg_price)
                     self._record_ledger(seg_start, imp, exp, seg_price)
+        if soc_kwh is not None and _finite(soc_kwh):
+            self._last_soc_kwh = float(soc_kwh)
         self._seal_finished_days(
             now, tz, wear_eur_per_dc_kwh, value_price, baseline_battery
         )
@@ -687,6 +731,92 @@ class NetReturnAccumulator:
         }
         self._ledger_incomplete_days &= keep_days
         return self._totals(now, tz, wear_eur_per_dc_kwh, value_price)
+
+    def _tally_gap(
+        self,
+        previous: datetime,
+        now: datetime,
+        soc_kwh: float,
+        tz: tzinfo,
+        lookup: Callable[[datetime], MeasuredQuarter | None] | None,
+    ) -> None:
+        """Add the battery throughput of a lost interval to the day tallies.
+
+        A quarter wholly inside the gap with a measured value of enough
+        coverage adds that value. Every other segment is estimated: the net SoC
+        change of the whole gap (once, a lower bound) is spread over those
+        segments by duration, each share going to the local day of its segment.
+        Without the SoC of the previous refresh nothing is estimated.
+        """
+        estimated: list[tuple[str, float]] = []
+        for seg_start, seg_end in _quarter_parts(previous, now):
+            day = seg_start.astimezone(tz).strftime("%Y-%m-%d")
+            quarter = _quarter_floor(seg_start)
+            measured = None
+            if (
+                lookup is not None
+                and seg_start == quarter
+                and seg_end == quarter + _STEP
+            ):
+                try:
+                    measured = lookup(quarter)
+                except Exception:
+                    _LOGGER.debug("Measured battery lookup failed", exc_info=True)
+            if (
+                measured is not None
+                and _finite(measured.charge_kwh)
+                and _finite(measured.discharge_kwh)
+                and _finite(measured.coverage)
+                and measured.coverage >= MIN_QUARTER_COVERAGE
+            ):
+                self._add_gap(
+                    day,
+                    measured.charge_kwh + measured.discharge_kwh,
+                    measured.discharge_kwh,
+                    0,
+                )
+            else:
+                estimated.append((day, (seg_end - seg_start).total_seconds()))
+        total = sum(seconds for _, seconds in estimated)
+        if not estimated or total <= 0 or self._last_soc_kwh is None:
+            return
+        delta = soc_kwh - self._last_soc_kwh
+        throughput = throughput_from_soc_step(self._last_soc_kwh, soc_kwh)
+        discharge = max(-delta, 0.0)
+        for day, seconds in estimated:
+            share = seconds / total
+            self._add_gap(day, throughput * share, discharge * share, 1)
+
+    def _add_gap(self, day: str, throughput: float, discharge: float, quarters: int):
+        tally = self._gap_tally.setdefault(
+            day,
+            {
+                "throughput_dc_kwh": 0.0,
+                "discharge_dc_kwh": 0.0,
+                "estimated_quarters": 0.0,
+            },
+        )
+        tally["throughput_dc_kwh"] += max(0.0, throughput)
+        tally["discharge_dc_kwh"] += max(0.0, discharge)
+        tally["estimated_quarters"] += quarters
+
+    def _with_gap(
+        self, net: NetReturn | None, days: Iterable[str], wear: float
+    ) -> NetReturn | None:
+        """``net`` plus the gap tallies of ``days``; wear and total move together."""
+        tallies = [self._gap_tally[d] for d in days if d in self._gap_tally]
+        if net is None or not tallies:
+            return net
+        throughput = sum(t["throughput_dc_kwh"] for t in tallies)
+        discharge = sum(t["discharge_dc_kwh"] for t in tallies)
+        quarters = int(sum(t["estimated_quarters"] for t in tallies))
+        return replace(
+            net,
+            wear_eur=net.wear_eur - wear * discharge,
+            total_eur=net.total_eur - wear * discharge,
+            throughput_dc_kwh=(net.throughput_dc_kwh or 0.0) + throughput,
+            estimated_quarters=quarters or None,
+        )
 
     def _measured_remainder(
         self,
@@ -744,6 +874,8 @@ class NetReturnAccumulator:
             del self._flows[:keep], self._prices[:keep]
         for day_key in [k for k in self._incomplete_minutes if not k.startswith(month)]:
             del self._incomplete_minutes[day_key]
+        for day_key in [k for k in self._gap_tally if not k.startswith(month)]:
+            del self._gap_tally[day_key]
 
     def _totals(
         self,
@@ -771,15 +903,23 @@ class NetReturnAccumulator:
         args = (self._prices, wear, self._soc_start, self._stored_value(price), tz)
         day = aggregate(self._flows, *args, "day").get(local.strftime("%Y-%m-%d"))
         month = aggregate(self._flows, *args, "month").get(local.strftime("%Y-%m"))
+        day_key, month_key = local.strftime("%Y-%m-%d"), local.strftime("%Y-%m")
+        day_net = None if day is None else self._with_gap(day.net, [day_key], wear)
+        month_net = (
+            None
+            if month is None
+            else self._with_gap(
+                month.net,
+                [k for k in self._gap_tally if k.startswith(month_key)],
+                wear,
+            )
+        )
         self._soc_revaluation = (
             None if day is None else day.net.soc_adjust_eur,
             None if month is None else month.net.soc_adjust_eur,
         )
-        self._net = (
-            None if day is None else day.net,
-            None if month is None else month.net,
-        )
+        self._net = (day_net, month_net)
         return (
-            None if day is None else day.net.realized_eur,
-            None if month is None else month.net.realized_eur,
+            None if day_net is None else day_net.realized_eur,
+            None if month_net is None else month_net.realized_eur,
         )

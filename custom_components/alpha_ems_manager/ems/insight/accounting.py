@@ -52,6 +52,9 @@ class NetReturn:
     soc_adjust_eur: float
     total_eur: float
     throughput_dc_kwh: float | None = None
+    #: Quarters whose battery throughput is a SoC lower bound (a refresh gap
+    #: without a usable measurement); ``None`` when there are none.
+    estimated_quarters: int | None = None
 
     @property
     def realized_eur(self) -> float:

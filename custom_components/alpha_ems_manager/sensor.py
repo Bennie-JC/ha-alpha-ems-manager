@@ -741,6 +741,11 @@ def _battery_throughput_attributes(coordinator: AlphaEmsCoordinator) -> dict[str
         "equivalent_cycles": _ng_equivalent_cycles_today(coordinator),
         **_ng_cycles_attributes(coordinator),
     }
+    snapshot = _insight(coordinator)
+    net = None if snapshot is None else getattr(snapshot, "net_today", None)
+    estimated = getattr(net, "estimated_quarters", None)
+    if isinstance(estimated, int) and estimated > 0:
+        attrs["estimated_quarters"] = estimated
     return _with_value_reason(
         coordinator, SENSOR_BATTERY_THROUGHPUT, attrs, _ng_throughput_today
     )
