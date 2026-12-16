@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.71]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.71.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.71.md).
+
+Release: #2457 is resolved by publishing beta.71 as a full release (`release.yml` dispatched with `prerelease=false`), so HACS and the update entity name it as the latest version. The workflow is unchanged.
+
+### Fixed
+
+- Keep the learned round trip over a learning round without valid windows (#2441, issue #2434).
+- Cap the stored-energy valuation in the net-return ledger at price x one-way efficiency and the plan's terminal value (#2442, issue #2403).
+- Derive tomorrow availability and reason in the own-led price forecast (#2443, issue #2437).
+- Name the real export basis on the export price sensor under netting (#2446, issue #2435).
+- Scale the floor-hold rearm margin by maximum discharge power and tick length (#2448, issue #2439).
+- Clear the `fqp_no_longer_needed` repair once the user has dismissed it (#2463, issue #2458).
+- Describe `self_consume` quarters as discharge for own use in the decision explanation (#2464, issues #2450, #2455, #2456).
+- Recognise the real mode-1 dispatch label by number in `dispatch_mode_of` (#2470, issue #2459).
+- Loosen the AlphaESS recogniser to the documented dispatch modes and make version sensors informational (#2466, issue #2451).
+
+### Added
+
+- Expose why the forecast reliability sensor is unknown (#2444, issue #2436).
+- Make the three 'today' house-load totals traceable: name baseline, adapted and sensor totals in `battery_plan.forecast.today` (#2445, issue #2404).
+- Record a reason for planned grid-charge quarters that never opened (#2447, issue #2438).
+- Add `sample_days` and `needed_days` to `payback_battery` attributes while history is insufficient (#2465, issue #2452).
+- Diagnostics: bounded, privacy-safe log summary of the integration's own warnings and errors, with an error counter (#2471, issue #2460).
+- Scored-quarter diagnostics for the load forecast error trend (#2467, issue #2453).
+
+### Tests and CI
+
+- Restart round-trip test for the load forecast error trend (#2467, issue #2453).
+- Options-flow menu walk test: every step opens, submits unchanged, saves stable options and writes no inverter setting (#2473, issue #2449).
+- CI alignment fixes (#2469, #2474).
+
+### Documentation
+
+- CHANGELOG documents the removal of `emergency_next_change` and the conditional `payback_total` (#2468, issue #2454).
+
 ### Removed
 
 - The `emergency_next_change` sensor (`sensor.alpha_ems_emergency_next_change`) was retired in 1.0.0-beta.70. Its information is now in the `next_change_at` and `next_change_reason` attributes of the emergency reserve reason sensor (`sensor.alpha_ems_emergency_reserve_reason`).
