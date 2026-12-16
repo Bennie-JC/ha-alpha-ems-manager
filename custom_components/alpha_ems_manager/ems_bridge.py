@@ -348,6 +348,7 @@ def resolve_coordinator_efficiency(coordinator: Any) -> EfficiencyResolution:
         getattr(cfg, "battery_efficiency_override_percent", None),
         getattr(learned, "round_trip", None),
         conf.get("round_trip") if isinstance(conf, Mapping) else None,
+        windows_valid=getattr(learned, "windows_used", None),
     )
 
 

@@ -65,7 +65,10 @@ def _coordinator(raw, conf, learned, override=None):
             battery_efficiency_override_percent=override,
         ),
         learned_battery=SimpleNamespace(
-            round_trip=learned, round_trip_raw=raw, confidence={"round_trip": conf}
+            round_trip=learned,
+            round_trip_raw=raw,
+            confidence={"round_trip": conf},
+            windows_used=6,
         ),
     )
 
@@ -281,9 +284,9 @@ def test_resolution_expressed_as_sourced() -> None:
     )
     from custom_components.alpha_ems_manager.ems.provenance import Sourced
 
-    assert resolve_efficiency(90.0, None, 0.85, 0.8).as_sourced() == Sourced(
-        85.0, "learned", 0.8
-    )
+    assert resolve_efficiency(
+        90.0, None, 0.85, 0.8, windows_valid=6
+    ).as_sourced() == Sourced(85.0, "learned", 0.8)
     assert resolve_efficiency(90.0, None, None, None).as_sourced().source == (
         "default_unconfirmed"
     )

@@ -301,8 +301,9 @@ def test_learned_round_trip_equals_configured_percent():
     assert _spec(
         battery_round_trip_learned=0.90, battery_round_trip_confidence=0.9
     ) == _spec(battery_round_trip_efficiency_percent=90.0)
+    # P-1143 wires windows_valid from the bridge; until then no learned value is proven.
     learned = _spec(battery_round_trip_learned=0.80, battery_round_trip_confidence=0.9)
-    assert learned.bands[0].eta_charge == pytest.approx(math.sqrt(0.8))
+    assert learned.bands[0].eta_charge == pytest.approx(math.sqrt(0.9))
 
 
 def test_learned_standby_and_capacity_are_used_inside_bounds():
@@ -394,8 +395,9 @@ def test_planner_eta_is_sqrt_of_the_composed_round_trip_and_adds_no_idle():
             battery_round_trip_confidence=snap.battery_round_trip_confidence,
         )
     )
-    expected = math.sqrt(est.round_trip)
-    assert expected == pytest.approx(0.968 * math.sqrt(0.98))
+    # P-1143 wires windows_valid from the bridge; until then no learned value is proven.
+    assert math.sqrt(est.round_trip) == pytest.approx(0.968 * math.sqrt(0.98))
+    expected = math.sqrt(0.9)  # configured anchor: no windows_valid passed yet
     assert spec.bands[0].eta_charge == pytest.approx(expected)
     assert spec.bands[0].eta_discharge == pytest.approx(expected)
     assert spec.standby_kw == pytest.approx(0.03)  # battery standby, unchanged
@@ -594,10 +596,8 @@ def test_effective_round_trip_percent_selection():
     # No confidence, or too little: the configured value stays.
     assert b.effective_round_trip_percent(90.0, 0.80) == 90.0
     assert b.effective_round_trip_percent(90.0, 0.80, 0.2) == 90.0
-    assert b.effective_round_trip_percent(90.0, 0.80, 0.9) == pytest.approx(80.0)
-    # Out-of-range learned values are clamped to the accepted 50..100 range.
-    assert b.effective_round_trip_percent(90.0, 0.01, 0.9) == 50.0
-    assert b.effective_round_trip_percent(90.0, 5.0, 0.9) == 100.0
+    # P-1143 wires windows_valid from the bridge; until then no learned value is proven.
+    assert b.effective_round_trip_percent(90.0, 0.80, 0.9) == 90.0
     assert b.effective_round_trip_percent(90.0, 0.80, 0.9, 85.0) == 85.0
 
 
@@ -725,13 +725,17 @@ def test_resolve_coordinator_efficiency_sources():
         battery_round_trip_efficiency_percent=90.0,
         battery_efficiency_override_percent=None,
     )
-    est = SimpleNamespace(round_trip=0.82, confidence={"round_trip": 0.8})
+    est = SimpleNamespace(
+        round_trip=0.82, confidence={"round_trip": 0.8}, windows_used=6
+    )
     learned = b.resolve_coordinator_efficiency(
         SimpleNamespace(config=cfg, learned_battery=est)
     )
     assert (learned.source, learned.confidence) == ("learned", 0.8)
     assert learned.value_pct == pytest.approx(82.0)
-    thin = SimpleNamespace(round_trip=0.82, confidence={"round_trip": 0.1})
+    thin = SimpleNamespace(
+        round_trip=0.82, confidence={"round_trip": 0.1}, windows_used=6
+    )
     assert b.resolve_coordinator_efficiency(
         SimpleNamespace(config=cfg, learned_battery=thin)
     ).value_pct == pytest.approx(90.0)
@@ -743,6 +747,11 @@ def test_resolve_coordinator_efficiency_sources():
         SimpleNamespace(config=cfg_override, learned_battery=est)
     )
     assert (over.source, over.value_pct) == ("override", 70.0)
+    few = SimpleNamespace(round_trip=0.82, confidence={"round_trip": 0.9})
+    r_few = b.resolve_coordinator_efficiency(
+        SimpleNamespace(config=cfg, learned_battery=few)
+    )
+    assert (r_few.source, r_few.not_used_reason) == ("default", "insufficient_evidence")
     none = b.resolve_coordinator_efficiency(
         SimpleNamespace(config=cfg, learned_battery=None)
     )
