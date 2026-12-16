@@ -36,6 +36,7 @@ RUNTIME_LEARNING_KEYS = (
     "wear_exposure",
     "capacity_trend",
     "advice_state",
+    "bias_correction",
 )
 
 

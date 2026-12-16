@@ -328,3 +328,31 @@ async def test_advice_state_round_trip_old_store_and_malformed(
     await reloaded.async_load()
     assert reloaded.get("advice_state") is None
     assert reloaded.set_section("advice_state", payload)  # not read-only
+
+
+async def test_bias_correction_round_trip_old_store_and_malformed(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[KEY] = {  # an old store without the section still loads
+        "version": 1,
+        "key": KEY,
+        "data": {"advice_state": {"topics": {}}, "cursor": {}},
+    }
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()
+    assert store.get("bias_correction") is None
+    payload = {"v": 1, "load": {"factor": 0.95}, "pv": {"factor": 1.02}}
+    assert store.set_section("bias_correction", payload)
+    await store.async_flush()
+    again = EmsRuntimeStore(hass, "entry1")
+    await again.async_load()
+    assert again.get("bias_correction") == payload
+    hass_storage[KEY] = {
+        "version": 1,
+        "key": KEY,
+        "data": {"bias_correction": "corrupt", "cursor": {}},
+    }
+    reloaded = EmsRuntimeStore(hass, "entry1")
+    await reloaded.async_load()
+    assert reloaded.get("bias_correction") is None
+    assert reloaded.set_section("bias_correction", payload)  # not read-only

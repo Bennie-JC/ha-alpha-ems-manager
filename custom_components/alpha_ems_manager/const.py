@@ -5868,6 +5868,7 @@ SERVICE_TAKE_OVER: Final = "take_over"
 SERVICE_RELEASE: Final = "release"
 SERVICE_COMPARE_CONTRACTS: Final = "compare_contracts"
 SERVICE_OUTAGE_PRIORITY_OVERRIDE: Final = "outage_priority_override"
+SERVICE_RESET_LEARNED_BIAS: Final = "reset_learned_bias"
 ATTR_DURATION: Final = "duration"
 ATTR_ENTRY_ID: Final = "entry_id"
 

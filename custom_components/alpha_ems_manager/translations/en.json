@@ -2093,6 +2093,20 @@
           "description": "Config entry to act on; optional when only one entry is loaded."
         }
       }
+    },
+    "reset_learned_bias": {
+      "name": "Reset learned forecast bias",
+      "description": "Clear the stored automatic correction of the load and PV forecast bias for the chosen quantity. The forecast then runs uncorrected until new evidence builds up again.",
+      "fields": {
+        "quantity": {
+          "name": "Quantity",
+          "description": "Which correction to clear: load, pv or all."
+        },
+        "entry_id": {
+          "name": "Entry ID",
+          "description": "Config entry to act on; optional when only one entry is loaded."
+        }
+      }
     }
   }
 }

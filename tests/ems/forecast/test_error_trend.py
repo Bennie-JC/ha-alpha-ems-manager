@@ -165,3 +165,139 @@ def test_no_homeassistant_import():
         if isinstance(n, (ast.Import, ast.ImportFrom))
     ]
     assert not any(str(x).startswith("homeassistant") for x in names)
+
+
+# --- bounded bias correction ------------------------------------------------
+
+
+def _regret(execution, forecast, model, split="computed"):
+    return {
+        "split": split,
+        "components": {
+            "execution": {"value": execution},
+            "forecast": {"value": forecast},
+            "model_threshold": {"value": model},
+        },
+    }
+
+
+def _run(state, quantity, bias, days, start=date(2026, 3, 1), eligible=True):
+    for i in range(days):
+        state.step_day(quantity, start + timedelta(days=i), eligible, bias)
+    return state.items[quantity]
+
+
+def test_gate_needs_forecast_to_dominate_and_a_computed_split():
+    assert et.forecast_day_eligible(_regret(0.1, 1.0, 0.2))
+    assert not et.forecast_day_eligible(_regret(1.0, 0.5, 0.1))  # execution
+    assert not et.forecast_day_eligible(_regret(0.1, 0.2, 1.0))  # model/threshold
+    assert not et.forecast_day_eligible(_regret(0.3, 0.3, 0.3))  # tie, below share
+    assert not et.forecast_day_eligible(_regret(1.0, 1.0, 0.0))  # tie is no dominance
+    assert not et.forecast_day_eligible(_regret(0.1, 1.0, 0.2, split="unavailable"))
+    assert not et.forecast_day_eligible(None)
+    assert not et.forecast_day_eligible(_regret(0.1, None, 0.2))
+
+
+def test_below_minimum_evidence_nothing_applies():
+    s = et.BiasCorrectionState()
+    item = _run(s, "load", 10.0, et.BIAS_MIN_EVIDENCE_DAYS - 1)
+    assert item.factor == 1.0
+    assert s.effective("load", date(2026, 3, 10)) == (
+        1.0,
+        et.BIAS_INSUFFICIENT,
+        "below_minimum_evidence",
+    )
+
+
+def test_each_quantity_moves_by_its_own_signed_bounded_step():
+    s = et.BiasCorrectionState()
+    n = et.BIAS_MIN_EVIDENCE_DAYS + 3
+    for i in range(n):
+        day = date(2026, 3, 1) + timedelta(days=i)
+        s.step_day("load", day, True, 10.0)  # over-forecast: factor goes down
+        s.step_day("pv", day, True, -5.0)  # under-forecast: factor goes up
+    load, pv = s.items["load"].factor, s.items["pv"].factor
+    assert load == pytest.approx(1 - 4 * et.BIAS_MAX_STEP)  # first 4 days no move
+    assert pv == pytest.approx(1 + 4 * et.BIAS_MAX_STEP)
+    assert load < 1.0 < pv
+
+
+def test_factor_converges_to_target_and_never_passes_the_hard_bound():
+    s = et.BiasCorrectionState()
+    _run(s, "load", 10.0, 60)  # target 1/1.1 = 0.909
+    assert s.items["load"].factor == pytest.approx(1 / 1.1, abs=et.BIAS_DEADBAND)
+    t = et.BiasCorrectionState()
+    _run(t, "load", 90.0, 80)  # target far outside the bound
+    assert t.items["load"].factor == pytest.approx(1 - et.BIAS_MAX_DEVIATION)
+
+
+def test_a_one_day_outlier_moves_at_most_one_step():
+    s = et.BiasCorrectionState()
+    _run(s, "load", 0.0, et.BIAS_MIN_EVIDENCE_DAYS)
+    s.step_day("load", date(2026, 3, 20), True, 80.0)
+    assert s.items["load"].factor == pytest.approx(1 - et.BIAS_MAX_STEP)
+
+
+def test_a_direction_change_needs_two_consecutive_days():
+    s = et.BiasCorrectionState()
+    _run(s, "load", 10.0, 10)  # factor moving down
+    low = s.items["load"].factor
+    d = date(2026, 3, 11)
+    s.step_day("load", d, True, -10.0)  # first opposite day: only pending
+    assert s.items["load"].factor == low
+    s.step_day("load", d + timedelta(days=2), True, -10.0)  # not consecutive
+    assert s.items["load"].factor == low
+    s.step_day("load", d + timedelta(days=3), True, -10.0)  # consecutive
+    assert s.items["load"].factor == pytest.approx(low + et.BIAS_MAX_STEP)
+
+
+def test_ineligible_or_unscored_days_move_nothing_and_a_day_counts_once():
+    s = et.BiasCorrectionState()
+    _run(s, "load", 10.0, 10, eligible=False)
+    assert s.items["load"] == et.BiasCorrection(last_day="2026-03-10")
+    s.step_day("pv", date(2026, 3, 1), True, None)  # no scored day
+    assert s.items["pv"].evidence_days == 0
+    first = s.step_day("load", date(2026, 3, 10), True, 10.0)  # replayed day
+    assert first is False
+
+
+def test_correction_expires_without_fresh_evidence_and_reset_clears():
+    s = et.BiasCorrectionState()
+    _run(s, "load", 10.0, 10)
+    last = date(2026, 3, 10)
+    factor, source, _ = s.effective("load", last)
+    assert source == et.BIAS_SOURCE and factor < 1.0
+    late = last + timedelta(days=et.BIAS_TTL_DAYS + 1)
+    assert s.effective("load", late) == (1.0, et.BIAS_INSUFFICIENT, "expired")
+    _run(s, "pv", -5.0, 10)
+    assert s.reset("load") == ["load"]
+    assert s.items["load"] == et.BiasCorrection() and s.items["pv"].factor > 1.0
+    assert s.reset("all") == ["load", "pv"]
+    with pytest.raises(ValueError, match="cop"):
+        s.reset("cop")
+
+
+def test_state_round_trips_and_corrupt_payloads_are_neutral():
+    s = et.BiasCorrectionState()
+    _run(s, "load", 10.0, 10)
+    again = et.BiasCorrectionState.from_dict(json.loads(json.dumps(s.to_dict())))
+    assert again.items == s.items
+    assert et.BiasCorrectionState.from_dict("x").items["load"].factor == 1.0
+    assert et.BiasCorrection.from_dict({"factor": "nan"}) == et.BiasCorrection()
+    assert et.BiasCorrection.from_dict({"factor": 9.0}).factor == 1.15  # bounded
+    assert et.BiasCorrection.from_dict({"factor": 1.0, "last_day": "x"}) == (
+        et.BiasCorrection()
+    )
+
+
+def test_apply_bias_factor_scales_all_percentiles_only():
+    from datetime import UTC
+
+    from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
+
+    t0 = datetime(2026, 3, 1, tzinfo=UTC)
+    series = ForecastSeries(t0, t0, 15, (1.0, 1.0), (2.0, 2.0), (3.0, 3.0))
+    out = et.apply_bias_factor(series, 0.5)
+    assert out.p10 == (0.5, 0.5) and out.p50 == (1.0, 1.0) and out.p90 == (1.5, 1.5)
+    assert out.start == series.start
+    assert et.apply_bias_factor(series, 1.0) is series

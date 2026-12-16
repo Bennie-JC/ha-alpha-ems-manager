@@ -2093,6 +2093,20 @@
           "description": "Config entry waarop de actie van toepassing is; optioneel als slechts één entry geladen is."
         }
       }
+    },
+    "reset_learned_bias": {
+      "name": "Geleerde prognosebias wissen",
+      "description": "Wis de opgeslagen automatische correctie van de bias in de verbruiks- en PV-prognose voor de gekozen grootheid. De prognose draait daarna ongecorrigeerd tot er opnieuw bewijs is opgebouwd.",
+      "fields": {
+        "quantity": {
+          "name": "Grootheid",
+          "description": "Welke correctie gewist wordt: load, pv of all."
+        },
+        "entry_id": {
+          "name": "Entry ID",
+          "description": "Te gebruiken config-entry; optioneel als maar één entry geladen is."
+        }
+      }
     }
   }
 }
