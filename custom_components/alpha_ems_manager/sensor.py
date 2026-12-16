@@ -3675,9 +3675,15 @@ def _forecast_reliability_attributes(
     if found is not None:
         attrs["samples"] = found[1]["n"]
         attrs["window"] = found[0]
-    return _with_value_reason(
+    active, per = _trend_quantity(coordinator, "load")
+    windows = per.get(active) or {}
+    for name in ("7d", "30d"):
+        attrs[f"samples_{name}"] = (windows.get(name) or {}).get("n") or 0
+    _with_value_reason(
         coordinator, SENSOR_FORECAST_RELIABILITY, attrs, _forecast_reliability
     )
+    attrs["reason"] = attrs["unavailable_reason"]
+    return attrs
 
 
 def _energy_cost_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
