@@ -24,6 +24,8 @@ from custom_components.alpha_ems_manager.ems.emergency_reserve import runtime as
 from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
     Interruption,
     RiskLevel,
+    WarningLevel,
+    WeatherWarning,
     SourceReport,
     SourceStatus,
 )
@@ -1198,3 +1200,61 @@ async def test_shortfall_minutes_restart_after_reserve_off_then_on(monkeypatch):
     again = rt.emergency_reserve_diagnostics(coord.emergency_reserve, at)
     assert again["minutes_below_level_target"] == 0.0
     assert again["soc_below_level_target"] is True
+
+
+def _window_report(kind: str) -> SourceReport:
+    start, end = NOW + timedelta(hours=3), NOW + timedelta(hours=7)
+    if kind == "announced":
+        return _planned()
+    level = WarningLevel.YELLOW if kind == "elevated" else WarningLevel.ORANGE
+    return SourceReport(
+        source_id="fake",
+        status=SourceStatus.OK,
+        fetched_at=NOW,
+        max_age=timedelta(hours=6),
+        warnings=(WeatherWarning("wind", level, start, end, None),),
+    )
+
+
+@pytest.mark.parametrize("kind", ["elevated", "storm", "announced"])
+@pytest.mark.parametrize("state", ["off", "on_not_raised", "on_raised"])
+async def test_winter_target_holds_outside_a_risk_window(monkeypatch, kind, state):
+    _use(monkeypatch, _Source(_window_report(kind)))
+    options = {
+        "off": {},
+        "on_not_raised": {
+            **ON,
+            CONF_EMERGENCY_TARGET_NORMAL: 0.0,
+            "emergency_target_winter": 0.0,
+            "emergency_target_elevated": 0.0,
+            "emergency_target_storm": 0.0,
+            "emergency_target_announced": 0.0,
+        },
+        "on_raised": {**ON, "emergency_target_winter": 0.4},
+    }[state]
+    outs = {}
+    for label, temp in (("cold", 2.0), ("mild", 10.0)):
+        coord = _coord(options)
+        coord.weather = _weather(temp)
+        out = await rt.EmergencyReserveRuntime().async_prepare(
+            coord, options, NOW, _inputs()
+        )
+        outs[label] = (out.problem.emergency_floor_frac, coord.emergency_reserve)
+    cold, cold_decision = outs["cold"]
+    mild, mild_decision = outs["mild"]
+    if state == "off":
+        assert cold is None and mild is None and cold_decision is None
+        return
+    assert cold_decision.risk.season_level is RiskLevel.WINTER
+    assert mild_decision.risk.season_level is RiskLevel.NORMAL
+    assert cold_decision.risk.level is mild_decision.risk.level
+    if state == "on_not_raised":
+        assert cold is None and mild is None
+        return
+    assert cold is not None and mild is not None
+    # Before the window the winter target (never below normal) applies.
+    assert cold[0] > mild[0]
+    # Inside the window the assessed level applies, the higher floor wins.
+    assert max(cold) >= max(mild)
+    # After the window the season floor returns, not the normal target.
+    assert cold[-1] > mild[-1]
