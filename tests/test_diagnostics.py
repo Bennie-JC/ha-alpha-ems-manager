@@ -1899,6 +1899,36 @@ async def test_diagnostics_price_block_carries_the_tariff_gate(
     assert tuple(payload["price"]["tariff_gate"]) == TARIFF_GATE_KEYS
 
 
+async def test_diagnostics_price_block_carries_the_tariff_status_check(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["price"]["tariff_status_check"]
+    # The coordinator ran the check at startup (no network, no remote update).
+    assert tuple(block) == (
+        "checked_local_date",
+        "year",
+        "supplier_id",
+        "contract_id",
+        "profile_status",
+        "missing_kinds",
+        "unconfirmed_kinds",
+        "statutory_status",
+        "next_year_ready",
+    )
+    assert block["year"] == int(block["checked_local_date"][:4]) + 1
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_tariff_status_check_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    assert "`tariff_status_check`" in text
+
+
 @pytest.mark.parametrize("lang", ["en", "nl"])
 def test_every_tariff_gate_key_is_documented(lang: str) -> None:
     from pathlib import Path

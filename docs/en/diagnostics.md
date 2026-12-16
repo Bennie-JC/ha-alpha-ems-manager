@@ -435,3 +435,15 @@ series itself.
 
 [Troubleshooting](troubleshooting.md) · [Sensors and entities](entities.md) ·
 [How Alpha EMS works](how-it-works.md)
+
+## Is next year's tariff ready?
+
+The `price` block holds a `tariff_status_check` block next to `tariff_gate`. Once per
+local day (and once at startup) the integration checks the bundled registry for the
+active supplier's profile of the next calendar year (local year + 1; on 1 January it
+moves on to the following year). It needs no network, works with the remote registry
+update option off, and creates no repair issue or notification. The block holds
+`checked_local_date`, `year`, `supplier_id`, `contract_id`, `profile_status` (`ready`,
+`no_profile` or `no_supplier`), `missing_kinds`, `unconfirmed_kinds`, `statutory_status`
+(state per statutory field) and `next_year_ready`. It shows names only, never amounts.
+Before the first run the whole block is `null`.
