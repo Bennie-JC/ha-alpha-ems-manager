@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from datetime import UTC, date, datetime
@@ -17,6 +18,9 @@ from custom_components.alpha_ems_manager.ems.tariffs.registry import load_regist
 from custom_components.alpha_ems_manager.ems.tariffs.update_check import (
     MAX_UPDATE_BYTES,
     is_allowed_url,
+)
+from custom_components.alpha_ems_manager.ems_runtime.tariff_applied import (
+    candidate_version,
 )
 
 DATA_DIR = Path(rs.__file__).parent / "data"
@@ -121,6 +125,49 @@ def test_shipped_index_matches_the_bundled_file():
     assert index["data_version"] == json.loads(raw)["data_version"]
 
 
+def test_no_repair_issue_is_created_for_an_accepted_candidate():
+    raw, index = _candidate()
+    with (
+        patch.object(rs.ir, "async_create_issue") as create,
+        patch(REPRIME, new=AsyncMock()),
+    ):
+        assert asyncio.run(
+            rs.async_check_registry_update(
+                _hass(), _Cache(), _session(raw, index), lambda: NOW
+            )
+        )
+    create.assert_not_called()
+
+
+@pytest.mark.parametrize("option", [True, False])
+def test_leftover_repair_issue_is_deleted_at_startup(option):
+    hass = _hass()
+    entry = MagicMock()
+    entry.options = {const.CONF_REGISTRY_REMOTE_UPDATE: option}
+    with patch.object(rs.ir, "async_delete_issue") as delete:
+        unsub = rs.async_setup_registry_update(hass, entry)
+    delete.assert_called_once_with(hass, const.DOMAIN, "registry_update_available")
+    unsub()
+    if entry.async_create_background_task.call_args:
+        entry.async_create_background_task.call_args.args[1].close()
+
+
+def test_accepted_candidate_is_mirrored_for_the_sensor():
+    hass = SimpleNamespace(
+        data={}, async_add_executor_job=AsyncMock(side_effect=lambda f, *a: f(*a))
+    )
+    hass.config_entries = MagicMock()
+    hass.config_entries.async_get_entry.return_value = None
+    raw, index = _candidate()
+    with patch(REPRIME, new=AsyncMock()):
+        asyncio.run(
+            rs.async_check_registry_update(
+                hass, _Cache(), _session(raw, index), lambda: NOW
+            )
+        )
+    assert candidate_version(hass, _Cache().entry_id) == 3
+
+
 def test_option_defaults_to_off():
     assert const.DEFAULT_REGISTRY_REMOTE_UPDATE is False
 
@@ -177,8 +224,7 @@ async def test_valid_update_is_cached_and_applied_by_the_reprime():
     assert cache.state["candidate_sha256"] == hashlib.sha256(raw).hexdigest()
     reprime.assert_awaited_once()
     assert reprime.await_args.args[1] == cache.entry_id
-    assert create.call_args.args[2] == rs.ISSUE_ID
-    assert create.call_args.kwargs["is_fixable"] is False
+    create.assert_not_called()
 
 
 async def test_no_reprime_for_a_rejected_or_failed_update():

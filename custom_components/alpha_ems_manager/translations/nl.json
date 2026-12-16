@@ -2091,10 +2091,6 @@
       "title": "Leveranciersregister is niet het bedoelde register",
       "description": "De lokale registeroverschrijving is ongeldig of het meegeleverde leveranciersregister is onleesbaar (redencode: {reason}). Alpha EMS gebruikt het meegeleverde register zolang dat kan, anders geldt er geen leveranciersprofiel. Herstel of verwijder het overschrijvingsbestand, of installeer de integratie opnieuw."
     },
-    "registry_update_available": {
-      "title": "Update van het leveranciersregister beschikbaar",
-      "description": "Een gevalideerde update van het leveranciersregister (versie {version}) is gedownload en bewaard. Er is nog niets toegepast. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden."
-    },
     "health_sensor_missing": {
       "title": "Een sensor ontbreekt",
       "description": "De sensor voor {role} bestaat niet. Open Alpha EMS Manager, kies Configureren en selecteer een bestaande sensor."

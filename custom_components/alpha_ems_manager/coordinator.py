@@ -424,6 +424,7 @@ from .const import (
     PRICE_FLAG_EXPORT_CROSS_CHECK_FAILED,
     PRICE_FLAG_IMPORT_CROSS_CHECK_FAILED,
     PRICE_LEG_ALL_IN_CASH,
+    PRICE_NEXT_DAY_NOT_PUBLISHED,
     PRICE_SOURCES,
     PRICE_TOMORROW_NOT_PUBLISHED,
     PRICE_UNAVAILABLE_NOT_CONFIGURED,
@@ -17044,10 +17045,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.price_own_rejected[day] = verdict.reason or "rejected"
             return None
         self.price_own_rejected.pop(day, None)
-        # The forecast carries only the target day; the flag reports whether the
-        # store also holds the next day completely (diagnostic only).
-        next_day = store.get_day(day + timedelta(days=1)) if store else None
-        tomorrow_ready = next_day is not None and next_day.complete
+
+        # The forecast carries only the target day. ``next_day_available`` says
+        # whether the store also holds the day after the target day completely;
+        # the deprecated ``tomorrow_available`` alias says whether the day after
+        # *today* is priced, so it agrees with the ``price.tomorrow`` block.
+        def _priced(d: date) -> bool:
+            held = store.get_day(d) if store else None
+            return held is not None and held.complete
+
+        today = now.astimezone(tz).date()
+        next_ready = _priced(day + timedelta(days=1))
+        tomorrow_ready = _priced(today + timedelta(days=1))
         forecast = build_price_forecast(
             (("today", price_day_to_blocks(stored)),),
             tz_key=str(tz),
@@ -17058,7 +17067,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             apply_vat=False,
             today_available=True,
             tomorrow_available=tomorrow_ready,
-            tomorrow_reason=None if tomorrow_ready else PRICE_TOMORROW_NOT_PUBLISHED,
+            tomorrow_reason=None if tomorrow_ready else PRICE_NEXT_DAY_NOT_PUBLISHED,
+            next_day_available=next_ready,
+            next_day_reason=None if next_ready else PRICE_NEXT_DAY_NOT_PUBLISHED,
             provenance=PriceProvenance(
                 source_updated_at=store.fetched_at(day) if store is not None else None
             ),
@@ -17361,6 +17372,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 today_available=True,
                 tomorrow_available=tomorrow_read.available,
                 tomorrow_reason=tomorrow_read.reason,
+                # Same definition as the own path: the day after the target day.
+                # The source never publishes beyond tomorrow, so for the
+                # tomorrow target it is not published.
+                next_day_available=tomorrow_read.available if day == today else False,
+                next_day_reason=(
+                    tomorrow_read.reason
+                    if day == today
+                    else PRICE_TOMORROW_NOT_PUBLISHED
+                ),
                 provenance=provenance,
                 extra_flags=flags,
             )

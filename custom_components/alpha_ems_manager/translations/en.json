@@ -2091,10 +2091,6 @@
       "title": "Supplier registry is not the intended one",
       "description": "The local registry override is invalid or the bundled supplier registry is unreadable (reason code: {reason}). Alpha EMS keeps using the bundled registry when it can, otherwise no supplier profile applies. Fix or remove the override file, or reinstall the integration."
     },
-    "registry_update_available": {
-      "title": "Supplier registry update available",
-      "description": "A validated update of the supplier registry (version {version}) was downloaded and stored. Nothing is applied yet. Open the integration options, go to the economics page and confirm the supplier terms."
-    },
     "health_sensor_missing": {
       "title": "A sensor is missing",
       "description": "The sensor for {role} does not exist. Open Alpha EMS Manager, choose Configure and select an existing sensor for it."
