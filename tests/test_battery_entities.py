@@ -94,6 +94,9 @@ async def drive(coordinator, *, hour: int = 12) -> None:
     await refresh_at(coordinator, local(NORMAL, hour, 5))
 
 
+LP_INTENT_KEYS = {"basis", "row_action", "advice_action", "ng_next_action"}
+
+
 def attributes_of(hass: HomeAssistant, entity_id: str) -> dict:
     """Return one entity's attributes, asserting the entity exists."""
     state = hass.states.get(entity_id)
@@ -508,6 +511,7 @@ async def test_diagnostics_names_the_shipped_policies_and_the_charging_rule(
 
     assert set(catalogue["shipped"]) == {"hold", "reserve_guard"}
     assert catalogue["default"] == "reserve_guard"
+    assert set(payload["battery_plan"]["lp_intent"]) == LP_INTENT_KEYS
     assert "ever asks to charge" in catalogue["charging_rule"]
 
 
@@ -524,6 +528,8 @@ async def test_diagnostics_says_when_the_hardware_is_simply_not_configured(
     assert plan["available"] is False
     assert plan["unavailable_reason"] == REASON_MISSING_CAPACITY
     assert plan["hardware_configured"] is False
+    assert set(plan["lp_intent"]) == LP_INTENT_KEYS
+    assert plan["lp_intent"]["basis"] == "forecast_not_lp"
 
 
 async def test_the_battery_block_is_bounded_and_serialisable(
