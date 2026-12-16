@@ -223,6 +223,14 @@ Een dag telt pas mee als hij is afgesloten. Zijn dat er nog geen, dan staat de s
 (`coverage`, `bias`, `n`, `calibrated`) en `missed` (`lost_eur`, `bound_label`).
 Onbekende waarden zijn `null`. Alleen getallen en vaste labels: geen entiteits-id's en geen reeksen.
 
+Het geneste blok `insight.year_totals` verklaart de jaar-tot-nu netafname- en teruglevertotalen
+achter de saldeerruimte: `source` (`statistics` of `ledger`), `partial_year`, `import_kwh`,
+`export_kwh` en per meter `import_reason` en `export_reason`. Een reden geeft aan waarom
+recorderstatistieken wel of niet zijn gebruikt: `ok`, `not_configured` (geen energie-entiteit
+ingesteld), `no_statistics` (helemaal geen rijen; dit omvat ook geen recorder en een leesfout,
+die niet te onderscheiden zijn) of `no_row_at_year_start` (er zijn rijen, maar geen op of voor
+de lokale start van 1 januari). Het blok is `null` tot de eerste planrun.
+
 ---
 
 ## Wat zegt het dashboard-blok?

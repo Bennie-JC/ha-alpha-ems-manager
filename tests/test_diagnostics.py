@@ -709,7 +709,16 @@ async def test_insight_year_totals_show_source_and_flag(
         "partial_year": True,
         "import_kwh": 4.0,
         "export_kwh": 1.5,
+        "import_reason": "ok",
+        "export_reason": "ok",
     }
+    coordinator.ems_shadow.year_totals = YearTotals(
+        0.0, 0.0, "ledger", True, "not_configured", "no_row_at_year_start"
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["insight"]["year_totals"]
+    assert block["import_reason"] == "not_configured"
+    assert block["export_reason"] == "no_row_at_year_start"
 
 
 async def test_unloaded_entry_reports_the_price_source_disabled(
