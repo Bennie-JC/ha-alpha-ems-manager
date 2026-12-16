@@ -48,6 +48,7 @@ from .const import (
     CONTROL_EXECUTABLE_DISPATCH_MODES,
     CONTROL_EXECUTABLE_DISPATCH_SIGNS,
     CONTROL_GATED_DISPATCH_SIGNS,
+    CONTROL_MIN_POWER_KW,
     CONTROL_TICK_ENERGY_HORIZON_SECONDS,
     DISPATCH_LIMIT_COMPELLED_OBJECTIVE,
     DISPATCH_LIMIT_DEADBAND,
@@ -58,7 +59,8 @@ from .const import (
     DISPATCH_LIMIT_GRID_LIMIT,
     DISPATCH_LIMIT_HEADROOM,
     DISPATCH_LIMIT_INVERTER_POWER,
-    DISPATCH_LIMIT_LOAD_ABOVE_FORECAST,
+    DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_PAUSED,
+    DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_REDUCED,
     DISPATCH_LIMIT_MAX_DISCHARGE,
     DISPATCH_LIMIT_MIN_SOC,
     DISPATCH_LIMIT_NONE,
@@ -938,32 +940,37 @@ def decide_charge(
         applied_kw, reason = tick_cap_kw, DISPATCH_LIMIT_TICK_HORIZON
 
     # **Forecast-error guard, after every clamp.** The energy budget above counts
-    # charge energy only, so it cannot see house load rising above the forecast. When
-    # the projected grid power (with at most the planned charge, so catch-up above
-    # plan is not read as load) exceeds the plan by more than the threshold the charge
-    # is dropped for the rest of the row; the caller releases the battery.
+    # charge energy only, so it cannot see house load rising above the forecast. The
+    # projected grid power (with at most the planned charge, so catch-up above plan
+    # is not read as load) may exceed the plan by the margin. Above that the charge
+    # is reduced by the excess; below the control minimum the tick pauses at zero
+    # (the caller holds the row, it does not stop it) and a later tick resumes.
     if progress.planned_grid_kw is not None:
         charge_kw = applied_kw
         if progress.planned_charge_kw is not None:
             charge_kw = min(applied_kw, max(0.0, progress.planned_charge_kw))
         projected_kw = house_load_kw - pv_kw + charge_kw
-        planned_kw = max(0.0, progress.planned_grid_kw)
-        if projected_kw > planned_kw + CHARGE_LOAD_ABOVE_FORECAST_KW:
-            return DispatchDecision(
-                desired_grid_kw=house_load_kw - pv_kw,
-                house_load_kw=house_load_kw,
-                pv_kw=pv_kw,
-                required_kw=-reported_battery_kw,
-                calculated_kw=-reported_battery_kw,
-                uncapped_required_kw=-required_battery_kw,
-                applied_kw=0.0,
-                achievable_grid_kw=achievable_grid_kw(
-                    house_load_kw=house_load_kw, pv_kw=pv_kw, applied_kw=0.0
-                ),
-                limited_by=DISPATCH_LIMIT_LOAD_ABOVE_FORECAST,
-                update_needed=True,
-                update_reason=TICK_APPLIED,
-            )
+        limit_kw = max(0.0, progress.planned_grid_kw) + CHARGE_LOAD_ABOVE_FORECAST_KW
+        if projected_kw > limit_kw:
+            reduced_kw = max(0.0, applied_kw - (projected_kw - limit_kw))
+            if reduced_kw < CONTROL_MIN_POWER_KW:
+                return DispatchDecision(
+                    desired_grid_kw=house_load_kw - pv_kw,
+                    house_load_kw=house_load_kw,
+                    pv_kw=pv_kw,
+                    required_kw=-reported_battery_kw,
+                    calculated_kw=-reported_battery_kw,
+                    uncapped_required_kw=-required_battery_kw,
+                    applied_kw=0.0,
+                    achievable_grid_kw=achievable_grid_kw(
+                        house_load_kw=house_load_kw, pv_kw=pv_kw, applied_kw=0.0
+                    ),
+                    limited_by=DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_PAUSED,
+                    update_needed=True,
+                    update_reason=TICK_APPLIED,
+                )
+            applied_kw = reduced_kw
+            reason = DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_REDUCED
 
     return _finish(
         desired_grid_kw=house_load_kw - pv_kw + applied_kw,
