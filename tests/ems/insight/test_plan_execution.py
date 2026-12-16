@@ -157,3 +157,29 @@ def test_late_command_measures_response_from_the_command() -> None:
         trace.sample(T0 + timedelta(minutes=m), 3000.0 if m == 7 else 0.0, 0.0)
     trace.close(T0 + timedelta(minutes=15))
     assert trace.traces[0].first_response_s == pytest.approx(120, abs=1)
+
+
+def test_unplanned_quarter_is_taken_once_and_close_returns_none() -> None:
+    trace = PlanExecutionTrace()
+    _feed(trace, T0, 14, 2000.0)
+    assert trace.close(T0 + timedelta(minutes=15)) is None
+    unplanned = trace.last_unplanned
+    assert unplanned is not None
+    assert unplanned.slot_start == T0
+    assert unplanned.samples == 15
+    assert unplanned.measured_battery_kw == pytest.approx(2.0)
+    assert trace.take_unplanned() is unplanned
+    assert trace.take_unplanned() is None
+    assert not trace.traces
+
+
+def test_planned_quarter_leaves_no_unplanned_and_clears_the_old_one() -> None:
+    trace = PlanExecutionTrace()
+    _feed(trace, T0, 3, 2000.0)
+    trace.close(T0 + timedelta(minutes=15))
+    assert trace.last_unplanned is not None
+    nxt = T0 + timedelta(minutes=15)
+    trace.plan(nxt, 0.5)
+    _feed(trace, nxt, 3, 2000.0)
+    assert trace.close(nxt + timedelta(minutes=15)) is not None
+    assert trace.take_unplanned() is None

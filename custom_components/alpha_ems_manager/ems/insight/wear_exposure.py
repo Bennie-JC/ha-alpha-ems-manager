@@ -84,12 +84,17 @@ class WearExposureState:
         battery_power_kw: float | None,
         capacity_kwh: float | None,
         temperature_c: float | None = None,
+        measured_throughput_kwh: float | None = None,
     ) -> bool:
         """Add one closed quarter to ``day`` (``YYYY-MM-DD``); True when changed.
 
         ``battery_power_kw`` is a signed power, only its magnitude is used.
         Missing SoC, power or capacity counts the quarter as missing and adds
         no exposure; the SoC step chain restarts after it.
+
+        ``measured_throughput_kwh`` (charge plus discharge of the quarter) replaces
+        the net SoC step as the throughput increment when given; like the step it
+        only counts once a previous SoC is known.
         """
         soc = _number(soc_percent)
         power = _number(battery_power_kw)
@@ -105,8 +110,13 @@ class WearExposureState:
             bucket["step_quarters"] += 1
             bucket["energy_kwh"] += abs(power) * QUARTER_HOURS
             bucket["soc_step_pct"] += abs(soc - self.last_soc_percent)
-            bucket["throughput_kwh"] += throughput_from_soc_step(
-                self.last_soc_percent / 100.0 * capacity, soc / 100.0 * capacity
+            measured = _number(measured_throughput_kwh)
+            bucket["throughput_kwh"] += (
+                max(0.0, measured)
+                if measured is not None
+                else throughput_from_soc_step(
+                    self.last_soc_percent / 100.0 * capacity, soc / 100.0 * capacity
+                )
             )
         self.last_soc_percent = soc
         bucket["c_rates"].append(round(abs(power) / capacity, _C_RATE_DIGITS))

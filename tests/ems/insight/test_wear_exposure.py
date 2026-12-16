@@ -201,3 +201,50 @@ def test_runner_updates_and_saves_capacity_trend_section() -> None:
     ShadowRunner._record_wear_exposure(coord, trace, UTC)
     assert saved["capacity_trend"]["status"] == "raising"
     assert coord.capacity_trend.factor > 1.0
+
+
+def test_measured_throughput_replaces_the_net_soc_step() -> None:
+    state = WearExposureState()
+    state.record_quarter(DAY, 50.0, 1.0, CAP)
+    # Charge and discharge cancel inside the quarter: the net step is zero.
+    state.record_quarter(DAY, 50.0, 1.0, CAP, measured_throughput_kwh=1.5)
+    bucket = state.days[DAY]
+    assert bucket["throughput_kwh"] == pytest.approx(1.5)
+    assert bucket["step_quarters"] == 1
+
+
+def test_measured_throughput_needs_a_previous_soc() -> None:
+    state = WearExposureState()
+    state.record_quarter(DAY, 50.0, 1.0, CAP, measured_throughput_kwh=2.0)
+    assert state.days[DAY]["throughput_kwh"] == 0.0
+
+
+@pytest.mark.parametrize(
+    "args", [(None, 1.0, CAP), (50.0, None, CAP), (50.0, 1.0, None), (50.0, 1.0, 0.0)]
+)
+def test_missing_input_still_counts_missing_with_measured_throughput(args) -> None:
+    state = WearExposureState()
+    state.record_quarter(DAY, 40.0, 1.0, CAP)
+    state.record_quarter(DAY, *args, measured_throughput_kwh=2.0)
+    bucket = state.days[DAY]
+    assert bucket["missing"] == 1
+    assert bucket["throughput_kwh"] == 0.0
+    assert state.last_soc_percent is None
+
+
+def test_runner_uses_the_flow_meter_when_covered() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.battery_flow_meter import (
+        BatteryFlowMeter,
+    )
+
+    coord, trace = _coord(None, "negative_is_charge", 1.0)
+    meter = BatteryFlowMeter(UTC)
+    coord.battery_flow_meter = meter
+    t0 = trace.slot_start
+    for second in range(0, 901, 30):
+        power = 4000.0 if second < 450 else -4000.0
+        meter.add_sample(t0 + timedelta(seconds=second), power)
+    ShadowRunner._record_wear_exposure(coord, trace, UTC)
+    ShadowRunner._record_wear_exposure(coord, trace, UTC)
+    # Second call has a previous SoC: measured charge + discharge, not net 0.
+    assert coord.wear_exposure.days[DAY]["throughput_kwh"] == pytest.approx(1.0)
