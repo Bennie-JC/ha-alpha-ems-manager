@@ -1040,3 +1040,57 @@ def test_lp_through_the_bridge_plans_no_charge_above_the_margin_ceiling(floor):
     rates = [s.charge_ac_kwh / p.step_h for s in plan.steps]
     assert max(rates) > 0.0
     assert all(r <= ceiling + 1e-6 for r in rates)
+
+
+# --- planned export consumes the netting headroom (#2527) --------------------
+
+
+def _headroom_prices(planned_export=(), planned_import=(), off=0, quarters=24):
+    imports = [0.35] * quarters
+    exports = [0.30] * quarters
+    snap = _snap(
+        year_totals=YearTotals(5.0, 0.0, "statistics", False),
+        feed_in_prices=(0.20,) * (quarters + off),
+        netting_quarters=(True,) * (quarters + off),
+        planned_export_kwh=tuple(planned_export),
+        planned_import_kwh=tuple(planned_import),
+    )
+    # 12 kW AC is 3 kWh per quarter.
+    return b._netting_exports(snap, imports, exports, off, 12.0)
+
+
+def test_planned_export_series_default_to_empty():
+    snap = _snap()
+    assert snap.planned_export_kwh == ()
+    assert snap.planned_import_kwh == ()
+
+
+def test_zero_planned_export_keeps_the_headroom_for_later_quarters():
+    full = 0.35
+    without = _headroom_prices()
+    assert without[0] == pytest.approx(full, abs=1e-3)
+    assert without[1] < full - 0.01  # mix after two quarters
+    planned = _headroom_prices(planned_export=[0.0] * 8 + [3.0] * 16)
+    assert planned[:8] == pytest.approx([full] * 8, abs=1e-3)
+
+
+def test_empty_series_equal_the_full_capacity_output():
+    assert _headroom_prices(planned_export=(), planned_import=()) == (
+        _headroom_prices()
+    )
+
+
+def test_planned_export_is_indexed_from_off():
+    full = 0.35
+    out = _headroom_prices(planned_export=[3.0] * 4 + [0.0] * 24, off=4)
+    assert out[:8] == pytest.approx([full] * 8, abs=1e-3)
+
+
+def test_series_that_does_not_reach_off_is_ignored():
+    assert _headroom_prices(planned_export=[0.0] * 2, off=2) == _headroom_prices(off=2)
+
+
+def test_planned_import_refills_the_headroom():
+    base = _headroom_prices(planned_export=[3.0] * 24)
+    refilled = _headroom_prices(planned_export=[3.0] * 24, planned_import=[3.0] * 24)
+    assert refilled[-1] > base[-1]
