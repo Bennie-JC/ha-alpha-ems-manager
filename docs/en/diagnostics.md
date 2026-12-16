@@ -326,6 +326,18 @@ the diagnostics key that holds the real decision of the current quarter. The `re
 attribute of the LP plan series sensor shows the floor the plan and the writer use
 (`write_floor_percent`), not the policy target.
 
+`battery_plan.forecast.today` carries three different "today" house-load totals, each
+under its own name, so they cannot be mistaken for tomorrow's or for each other:
+
+| Key | Definition |
+|---|---|
+| `baseline_total_kwh` (same value as `total_kwh`; `total_source: baseline_forecast`) | The unadapted full-day baseline the plan is built on. |
+| `adapted_total_kwh` | The baseline adjusted by what was measured so far (the legacy forecast, `forecast.today_total_kwh`). |
+| `sensor.alpha_ems_expected_house_load_today` | Measured so far plus the plan remainder (see the entity docs); not part of this block. |
+
+`day` is the date of the forecast the block describes. These keys are reporting only:
+the plan's inputs and decisions do not change.
+
 ## Which learners are in use? (`learning.learners` block)
 
 `learning.learners` lists every learner with the same three fields, so you can

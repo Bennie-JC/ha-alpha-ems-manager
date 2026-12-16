@@ -11342,6 +11342,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             pv_today=pv_forecasts.get(today),
             pv_tomorrow=pv_forecasts.get(tomorrow),
             absorb_surplus=absorb_surplus,
+            adapted_today_total_kwh=adapted.forecast_total_kwh,
         )
 
         # **Written once per past day, and only here. beta.42.**
@@ -18878,6 +18879,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         pv_today: PvForecast | None = None,
         pv_tomorrow: PvForecast | None = None,
         absorb_surplus: bool = False,
+        adapted_today_total_kwh: float | None = None,
     ) -> BatteryPlan | None:
         """Build this refresh's battery plan, or ``None`` if it could not be.
 
@@ -18919,6 +18921,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 today_pv=() if pv_today is None else pv_today.intervals,
                 tomorrow_pv=() if pv_tomorrow is None else pv_tomorrow.intervals,
                 absorb_surplus=absorb_surplus,
+                adapted_today_total_kwh=adapted_today_total_kwh,
                 discharge_floor_percent=effective_discharge_floor_percent(
                     physical_floor_percent(
                         self.config.battery_min_soc_percent,

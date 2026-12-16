@@ -93,7 +93,9 @@ _Shown as "Expected House Load Today (incl. EV)"; the entity id is unchanged._
 Your expected total house consumption for the whole day, **EV charging included**:
 the energy measured so far today (whole-house meter, EV included) plus what the LP plan
 still expects until midnight. The state never drops below the measured total. Without an
-LP plan it falls back to the legacy forecast (`source: legacy_forecast`).
+LP plan it falls back to the legacy forecast (`source: legacy_forecast`). This total differs by
+definition from the plan's baseline total and the adapted forecast total in
+`battery_plan.forecast.today` (`baseline_total_kwh`, `adapted_total_kwh`; see Diagnostics).
 
 **Shares:** `base_kwh`, `ev_kwh` and `components` (other planned loads, by name) add up to
 the state. `source` is `lp` or `legacy_forecast`.
