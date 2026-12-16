@@ -81,6 +81,7 @@ def weather_load_series(
     tz: ZoneInfo,
     min_samples: int = MIN_SAMPLES,
     sigma_table: Sequence[tuple[float, float]] | None = None,
+    weights: np.ndarray | None = None,
 ) -> tuple[ForecastSeries, str]:
     """House load per quarter from ``start``; returns the series and a status.
 
@@ -91,6 +92,10 @@ def weather_load_series(
     ``sigma_table`` (lead hours, sigma K) replaces the ``sigma_k`` array: each
     quarter's sigma is then ``weather_sigma.sigma_k`` at lead = quarter start
     minus ``issued_at`` (never negative). ``None`` keeps ``sigma_k`` as given.
+
+    ``weights`` (96 non-negative slots) replaces the profile-derived spreading
+    weights of the non-default path; the daily energy is unchanged because each
+    day is normalised by its own weight mass. ``None`` keeps the profile shape.
     """
     profile = np.asarray(profile, dtype=float)
     temps = np.asarray(temps_c, dtype=float)
@@ -104,6 +109,13 @@ def weather_load_series(
         raise ValueError(f"profile must have shape ({SLOTS_PER_DAY},)")
     if np.any(profile[~np.isnan(profile)] < 0):
         raise ValueError("profile must not contain negative values")
+
+    if weights is not None:
+        weights = np.asarray(weights, dtype=float)
+        if weights.shape != (SLOTS_PER_DAY,):
+            raise ValueError(f"weights must have shape ({SLOTS_PER_DAY},)")
+        if not np.all(np.isfinite(weights)) or np.any(weights < 0):
+            raise ValueError("weights must be finite and not negative")
 
     filled = ~np.isnan(profile)
     n_filled = int(filled.sum())
@@ -142,8 +154,11 @@ def weather_load_series(
     if np.any(sigmas < 0):
         raise ValueError("sigma_k must not be negative")
 
-    flat = n_filled < min_samples or n_filled == 0 or clean.sum() <= 0
-    weights = np.ones(SLOTS_PER_DAY) if flat else clean
+    if weights is None:
+        flat = n_filled < min_samples or n_filled == 0 or clean.sum() <= 0
+        weights = np.ones(SLOTS_PER_DAY) if flat else clean
+    else:
+        flat = False
 
     days = [loc.date() for loc in locals_]
     p10 = np.zeros(n)

@@ -184,3 +184,25 @@ def test_load_bands_use_learned_sigma():
     # Default (no table) is unchanged by the new argument.
     again, _ = _run(FakeSig(), temps, start, sigma=1.0, sigma_table=None)
     assert again == base
+
+
+def test_weights_none_is_identical_to_before():
+    temps = np.full(96, 5.0)
+    a, sa = _run(FakeSig(), temps, ISSUED)
+    b, sb = _run(FakeSig(), temps, ISSUED, weights=None)
+    assert a == b and sa == sb
+
+
+def test_weights_replace_profile_shape_and_keep_day_total():
+    temps = np.full(96, 5.0)
+    series, _ = _run(FakeSig(), temps, ISSUED, weights=np.ones(96))
+    assert series.p50 == pytest.approx([series.p50[0]] * 96)
+    assert sum(series.p50) == pytest.approx(10.0 + 1.5 * 13.0)
+
+
+@pytest.mark.parametrize(
+    "bad", [np.ones(95), np.ones((96, 1)), -np.ones(96), np.full(96, np.nan)]
+)
+def test_bad_weights_raise(bad):
+    with pytest.raises(ValueError, match="weights"):
+        _run(FakeSig(), np.full(96, 5.0), ISSUED, weights=bad)

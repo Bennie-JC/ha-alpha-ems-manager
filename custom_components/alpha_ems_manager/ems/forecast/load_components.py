@@ -228,8 +228,10 @@ def compose_load(
 
     ``base_profile`` is the 96-slot mean base kWh (NaN = unfilled) on the
     non-heating, non-boiler basis. Heating is ``heating_energy_kwh`` per local
-    day, spread over that day's quarters with the base-profile shape by the
-    existing ``weather_load_series`` (not a second spreading routine).
+    day, spread flat over that day's quarters (a heating load such as a heat
+    pump keeps running at night, where the base profile is low) by the
+    existing ``weather_load_series`` (not a second spreading routine). The base
+    part keeps the base-profile shape.
     ``boiler_profile`` is kWh per quarter (``None`` = no boiler part). The
     P10/P90 band comes from ``sigma`` (or ``sigma_table``) on the heating part
     only; base and boiler are the same in all three. Returns the series and per
@@ -251,6 +253,7 @@ def compose_load(
         start,
         tz,
         sigma_table=sigma_table,
+        weights=np.ones(SLOTS_PER_DAY),
     )
     boiler = [0.0] * steps if boiler_profile is None else list(boiler_profile)
     kb, kh, ko = (1.0, 1.0, 1.0)
