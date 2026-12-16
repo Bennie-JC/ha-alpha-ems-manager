@@ -2197,6 +2197,8 @@ PRICE_EXPORT_BASIS_UNKNOWN: Final = "unavailable"
 #: netting blend when year totals are available (static labels).
 EXPORT_BASIS_SUPPLIER_FEED_IN: Final = "supplier_feed_in"
 EXPORT_BASIS_MARGINAL_NETTING_BLEND: Final = "marginal_netting_blend"
+#: Export price sensor while 2026 netting applies: it shows the import price.
+EXPORT_BASIS_NETTING_IMPORT_PRICE: Final = "netting_import_price"
 
 #: Optional explicit feed-in field. Absent from every block the live capture
 #: observed, and absent from Frank's pinned key set -- kept because Frank honours
