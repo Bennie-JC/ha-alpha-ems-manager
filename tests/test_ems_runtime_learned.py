@@ -52,6 +52,31 @@ def test_apply_cop_gate_without_samples_keeps_prior():
     assert coord.ems_learned.thermal["cop"]["status"] == "default"
 
 
+def test_apply_cop_gate_keeps_last_trusted_and_reader_uses_it():
+    from custom_components.alpha_ems_manager.ems_runner import _learned_entry
+
+    today = datetime.now(UTC).date()
+    prev = {
+        "heating": {
+            "status": "learned",
+            "c0": 3.3,
+            "c1": 0.1,
+            "last_trusted_day": (today - timedelta(days=5)).isoformat(),
+            "age_days": 0,
+        },
+        "status": "partial",
+    }
+    coord = SimpleNamespace(
+        ems_learned=LearnedState(thermal={"cop": prev}), ems_cop_samples=[]
+    )
+    with patch.object(learned, "persist_learned"):
+        learned.apply_cop_gate(coord)
+    heating = coord.ems_learned.thermal["cop"]["heating"]
+    assert heating["status"] == "last_trusted"
+    assert (heating["c0"], heating["c1"], heating["age_days"]) == (3.3, 0.1, 5)
+    assert _learned_entry(heating) is heating
+
+
 # --- challenger gate wiring in the quarter hook (invented numbers) ---------
 
 from datetime import UTC, datetime  # noqa: E402
