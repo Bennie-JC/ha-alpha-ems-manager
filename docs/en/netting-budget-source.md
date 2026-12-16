@@ -79,7 +79,12 @@ conservative; it is only bounded by `year_import` of the partial ledger.
   while a wrong "no room" only costs the lost upside in case A. Implemented: with
   `partial_year` the headroom is 0.
 - Last resort for the final days: an optional user-entered year-to-date
-  balance, used only when statistics are missing.
+  balance (`netting_ytd_balance_kwh`, import minus export, 0 or more), used only
+  when statistics are missing. Fixed priority: statistics for both meters; a
+  complete (`partial_year` False) ledger of the current year; the manual value
+  (source `manual`, import = balance, export 0, `partial_year` False), only in
+  local year 2026 and when the ledger is partial or of another year; the
+  partial ledger (budget 0).
 
 ## Follow-up acceptance criteria
 
@@ -98,5 +103,5 @@ conservative; it is only bounded by `year_import` of the partial ledger.
   tolerance of at most one hour of energy.
 - AC-F5: quarters from 1 January 2027 keep their own feed-in price and carry no
   headroom (existing behaviour; regression test across the year boundary).
-- AC-F6 (optional): the manual year-to-date option, with validation and a test
+- AC-F6 (done): the manual year-to-date option, with validation and a test
   that it is ignored whenever statistics resolve.

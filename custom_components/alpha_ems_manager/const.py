@@ -907,6 +907,9 @@ CONF_BATTERY_EFFICIENCY_OVERRIDE: Final = "battery_efficiency_override"
 #: Advanced overrides of the learned daily energy of the boiler and the EV, in
 #: kWh/day. Empty (absent) means the learned value, or the default while the
 #: learned one is not reliable.
+#: Optional year-to-date netting balance (import minus export, kWh, 0 or more).
+#: Used only when recorder statistics cannot resolve the year totals.
+CONF_NETTING_YTD_BALANCE_KWH: Final = "netting_ytd_balance_kwh"
 CONF_BOILER_KWH_DAY_OVERRIDE: Final = "boiler_kwh_day_override"
 CONF_EV_KWH_DAY_OVERRIDE: Final = "ev_kwh_day_override"
 #: Advanced measurement-source selection for the grid-power and PV-power flows:

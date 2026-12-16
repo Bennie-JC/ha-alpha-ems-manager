@@ -294,6 +294,18 @@ wat er echt is verkocht.
 
 **Leeg laten?** Prima; die controle vervalt, verder verandert er niets.
 
+### Netto-saldo sinds 1 januari (optioneel)
+
+`netting_ytd_balance_kwh`
+**Waar?** Op de pagina Geavanceerd van de opties.
+**Wat is dit?** Je import min export in 2026 sinds 1 januari, in kWh, van de energiemeters.
+
+**Eenheid:** kWh. **Bereik:** 0 of meer. **Verplicht:** nee.
+
+**Waarvoor?** Een laatste redmiddel voor het salderingsbudget. Vaste volgorde: (1) recorder-statistieken van beide energiemeters; (2) een volledig grootboek van het huidige jaar; (3) deze waarde, alleen in 2026 en alleen als het grootboek gedeeltelijk is of bij een ander jaar hoort (diagnostiek noemt de bron `manual`); (4) het gedeeltelijke grootboek, dat budget 0 geeft. Statistieken winnen altijd. Geen omvormer- of acu-instelling.
+
+**Leeg laten?** Prima; er verandert niets. Leeg behoudt de opgeslagen waarde; vink **Wissen** aan om hem te verwijderen.
+
 ---
 
 ## Stap 5: Prices and forecast
@@ -530,7 +542,7 @@ technische instellingen, die nu onder **Geavanceerd** staan.
 | `supplier_terms_next` | Bevestig je volgende leveranciersvoorwaarden | Dezelfde velden (`confirm_profile`, `confirmed_conditions`, `confirm_*`, `override_*`) voor het aankomende profiel, zodat het vóór de ingangsdatum bevestigd is; elke inkoopopslag- en vast-bedrag-override heeft een incl. btw-schakelaar (ook op de leveranciersvoorwaarden-stap) |
 | `supplier_advanced` | Wettelijke waarden - alleen overschrijven (menu-item: Leverancier: wettelijke waarden) | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update` |
 | `economics` | Handel en accu-economie (menu-item: Leverancier: handel en economie) | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur` |
-| `advanced` | Geavanceerd: geleerde waarden (menu-item: Geavanceerd: geleerd en overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, plus de bron- en overschrijfvelden van de besturing en sensoren |
+| `advanced` | Geavanceerd: geleerde waarden (menu-item: Geavanceerd: geleerd en overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, `netting_ytd_balance_kwh`, plus de bron- en overschrijfvelden van de besturing en sensoren |
 
 **Jij bevestigt** je contractgegevens op `supplier` en `supplier_terms`. **Automatisch** zijn de
 wettelijke waarden (energiebelasting, teruggave exportbelasting, ondergrens teruglevering,

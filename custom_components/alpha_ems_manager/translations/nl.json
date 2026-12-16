@@ -702,6 +702,7 @@
           "battery_efficiency_override": "Rendement-override (geavanceerd)",
           "boiler_kwh_day_override": "Boilerenergie overschrijven",
           "ev_kwh_day_override": "EV-energie overschrijven (geavanceerd)",
+          "netting_ytd_balance_kwh": "Saldo sinds 1 januari",
           "grid_power_alt_entity": "Alternatieve netvermogensensor",
           "grid_source_override": "Bron netvermogen (geavanceerd)",
           "pv_power_alt_entity": "Alternatieve PV-vermogensensor",
@@ -728,6 +729,7 @@
           "clear_battery_efficiency_override": "Wissen: Rendement-override (geavanceerd)",
           "clear_boiler_kwh_day_override": "Wissen: Boilerenergie overschrijven",
           "clear_ev_kwh_day_override": "Wissen: EV-energie overschrijven",
+          "clear_netting_ytd_balance_kwh": "Wissen: Saldo sinds 1 januari",
           "clear_grid_power_alt_entity": "Wissen: Alternatieve netvermogensensor",
           "clear_pv_power_alt_entity": "Wissen: Alternatieve PV-vermogensensor"
         },
@@ -735,6 +737,7 @@
           "battery_efficiency_override": "Optioneel. Forceert het rendement heen en terug dat de planner gebruikt, in procent (50 tot 100). Leeg gebruikt de geleerde waarde zodra die betrouwbaar is, anders het getal hierboven.",
           "boiler_kwh_day_override": "Optioneel. Forceert de dagelijkse boilerenergie van de planner, in kWh per dag. Leeg gebruikt de geleerde waarde zodra die betrouwbaar is, anders een veilige standaard.",
           "ev_kwh_day_override": "Optioneel. Forceert de dagelijkse EV-laadenergie van de planner, in kWh per dag. Leeg gebruikt de geleerde waarde zodra die betrouwbaar is, anders een veilige standaard.",
+          "netting_ytd_balance_kwh": "Optioneel. Import min export sinds 1 januari in kWh (0+), van de energiemeters. Alleen in 2026, zonder recorder-statistieken en bij een onvolledig grootboek. Leeg behoudt de opgeslagen waarde.",
           "grid_power_alt_entity": "Optioneel. Een tweede sensor die hetzelfde netvermogen meet. De EMS vergelijkt hem met de ingestelde sensor en schakelt in automatische stand alleen over als hij duidelijk beter is.",
           "grid_source_override": "Automatisch volgt de vergelijking: de ingestelde sensor blijft, tenzij het alternatief duidelijk beter is. Primair of alternatief dwingt die sensor af.",
           "pv_power_alt_entity": "Optioneel. Een tweede sensor die hetzelfde PV-vermogen meet. De EMS vergelijkt hem met de ingestelde sensor en schakelt in automatische stand alleen over als hij duidelijk beter is.",
@@ -761,6 +764,7 @@
           "clear_battery_efficiency_override": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_boiler_kwh_day_override": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_ev_kwh_day_override": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_netting_ytd_balance_kwh": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_grid_power_alt_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_pv_power_alt_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
         }

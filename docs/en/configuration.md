@@ -289,6 +289,18 @@ discharge unintentionally reaching the grid, and to measure what was really sold
 
 **Leave it empty?** Fine; that check is skipped and nothing else changes.
 
+### Year-to-date netting balance (optional)
+
+`netting_ytd_balance_kwh`
+**Where?** On the Advanced page of the options.
+**What is this?** Your 2026 import minus export since 1 January, in kWh, from the energy meters.
+
+**Unit:** kWh. **Range:** 0 or more. **Required:** no.
+
+**What for?** A last resort for the netting budget. Priority, fixed: (1) recorder statistics of both energy meters; (2) a complete ledger of the current year; (3) this value, only in 2026 and only when the ledger is partial or of another year (diagnostics name the source `manual`); (4) the partial ledger, which gives budget 0. Statistics always win. Not an inverter or battery setting.
+
+**Leave it empty?** Fine; nothing changes. Empty keeps the stored value; tick **Clear** to remove it.
+
 ---
 
 ## Step 5: Prices and forecast
@@ -517,7 +529,7 @@ technical settings, which now live on **Advanced**.
 | `supplier_terms_next` | Confirm your next supplier terms | The same fields (`confirm_profile`, `confirmed_conditions`, `confirm_*`, `override_*`) for the upcoming profile, so it is confirmed before its start date; each purchase markup and fixed fee override has an incl. VAT switch (also on the supplier terms step) |
 | `supplier_advanced` | Statutory values - override only (menu entry: Supplier: statutory values) | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update` |
 | `economics` | Trading and battery economics (menu entry: Supplier: trading and economics) | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur` |
-| `advanced` | Advanced: learned values (menu entry: Advanced: learned and overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, plus the source and override fields of the control and sensor settings |
+| `advanced` | Advanced: learned values (menu entry: Advanced: learned and overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, `netting_ytd_balance_kwh`, plus the source and override fields of the control and sensor settings |
 
 **You confirm** your contract data on `supplier` and `supplier_terms`. **Automatic** are the
 statutory values (energy tax, export tax refund, export floor, feed-in fee, tax reduction): they

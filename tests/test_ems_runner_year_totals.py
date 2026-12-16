@@ -134,3 +134,42 @@ def test_configured_meters_with_rows_report_ok() -> None:
     totals = snap.year_totals
     assert totals is not None
     assert (totals.import_reason, totals.export_reason) == ("ok", "ok")
+
+
+NOW_2026 = NOW.replace(year=2026)
+
+
+def _partial_coord(**cfg: Any) -> Any:
+    coord = _coord(**cfg)
+    coord.ledger = SimpleNamespace(
+        netting_ytd=NettingYtd(
+            year=2026, import_kwh=12.3, export_kwh=0.0, partial_year=True
+        )
+    )
+    return coord
+
+
+def test_manual_balance_from_the_config_reaches_the_resolver() -> None:
+    coord = _partial_coord(netting_ytd_balance_kwh=250.0)
+    snap = ems_runner.snapshot_from_refresh(coord, NOW_2026, _view())
+    totals = snap.year_totals
+    assert totals is not None
+    assert (totals.source, totals.partial_year) == ("manual", False)
+    assert (totals.import_kwh, totals.export_kwh) == (250.0, 0.0)
+
+
+def test_unset_manual_balance_keeps_the_partial_ledger() -> None:
+    snap = ems_runner.snapshot_from_refresh(
+        _partial_coord(netting_ytd_balance_kwh=None), NOW_2026, _view()
+    )
+    totals = snap.year_totals
+    assert totals is not None
+    assert (totals.source, totals.partial_year) == ("ledger", True)
+
+
+def test_manual_balance_is_ignored_in_another_local_year() -> None:
+    snap = ems_runner.snapshot_from_refresh(
+        _coord(netting_ytd_balance_kwh=250.0), NOW, _view()
+    )
+    assert snap.year_totals is not None
+    assert snap.year_totals.source == "ledger"
