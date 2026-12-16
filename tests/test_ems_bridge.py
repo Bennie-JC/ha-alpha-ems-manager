@@ -670,7 +670,7 @@ def test_lp_floor_and_enforced_floor_follow_the_one_reserve_rule(
         effective_discharge_floor_percent(snap.battery_min_soc_percent, level_now)
         == enforced_floor
     )
-    assert snap.battery_min_soc_percent >= 20.0  # never below the manual min
+    assert snap.battery_min_soc_percent >= lp_floor  # never below the LP floor
 
 
 def _pv_only_cap(kinds):
