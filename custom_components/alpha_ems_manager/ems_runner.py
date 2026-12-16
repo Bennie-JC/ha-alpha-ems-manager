@@ -2663,7 +2663,8 @@ class ShadowRunner:
                 now,
             )
             store = getattr(coordinator, "runtime_store", None)
-            if changed and store is not None:
+            guard_changed = state.pop_dirty()
+            if (changed or guard_changed) and store is not None:
                 store.set_section("achievable_power", state.to_dict())
         except Exception:
             _LOGGER.debug("Achievable-power learning failed", exc_info=True)
