@@ -75,8 +75,12 @@ async def test_form_shows_the_three_fields_with_defaults(
     assert form["type"] is FlowResultType.FORM
     schema = form["data_schema"].schema
     assert {str(k) for k in schema} >= TARIFF_KEYS
-    defaults = {str(k): k.default() for k in schema if k.default is not vol.UNDEFINED}
-    assert [str(k) for k in schema] == [
+    defaults = {
+        str(k): k.default()
+        for k in schema
+        if k.default is not vol.UNDEFINED and not str(k).startswith("clear_")
+    }
+    assert [str(k) for k in schema if not str(k).startswith("clear_")] == [
         CONF_ENERGY_TAX_EUR_KWH,
         CONF_EXPORT_TAX_REFUND_EUR_KWH,
         CONF_EXPORT_FLOOR_EUR_KWH,
@@ -86,6 +90,15 @@ async def test_form_shows_the_three_fields_with_defaults(
         "tax_reduction_from",
         "registry_remote_update",
     ]
+    assert {str(k) for k in schema if str(k).startswith("clear_")} == {
+        f"clear_{key}"
+        for key in (
+            CONF_ENERGY_TAX_EUR_KWH,
+            CONF_EXPORT_TAX_REFUND_EUR_KWH,
+            CONF_FEED_IN_FEE_EUR_KWH,
+            CONF_EXPORT_FLOOR_EUR_KWH,
+        )
+    }
     assert CONF_TARIFF_RULES_FROM not in {str(k) for k in schema}
     assert CONF_ENERGY_TAX_EUR_KWH not in defaults
     tax_key = next(k for k in schema if str(k) == CONF_ENERGY_TAX_EUR_KWH)
@@ -108,8 +121,8 @@ async def test_saving_untouched_stores_the_defaults(
     assert CONF_ENERGY_TAX_EUR_KWH not in options
     assert CONF_EXPORT_TAX_REFUND_EUR_KWH not in options
     assert CONF_FEED_IN_FEE_EUR_KWH not in options
-    assert options[CONF_ENERGY_TAX_TABLE] == ""
-    assert options[CONF_EXPORT_FLOOR_EUR_KWH] == ""
+    assert CONF_ENERGY_TAX_TABLE not in options
+    assert CONF_EXPORT_FLOOR_EUR_KWH not in options
     assert setup_integration.version == CONFIG_ENTRY_VERSION
 
 
@@ -126,7 +139,7 @@ async def test_clearing_an_automatic_field_removes_the_stored_key(
 ) -> None:
     await submit(hass, setup_integration.entry_id, **{key: 0.05})
     assert setup_integration.options[key] == 0.05
-    result = await submit(hass, setup_integration.entry_id)
+    result = await submit(hass, setup_integration.entry_id, **{f"clear_{key}": True})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert key not in setup_integration.options
 
@@ -186,7 +199,9 @@ async def test_clearing_the_energy_tax_drops_the_stored_value(
         k for k in form["data_schema"].schema if str(k) == CONF_ENERGY_TAX_EUR_KWH
     )
     assert key.description["suggested_value"] == 0.05
-    result = await hass.config_entries.options.async_configure(form["flow_id"], {})
+    result = await hass.config_entries.options.async_configure(
+        form["flow_id"], {f"clear_{CONF_ENERGY_TAX_EUR_KWH}": True}
+    )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert CONF_ENERGY_TAX_EUR_KWH not in setup_integration.options
     opts = options_from_mapping(setup_integration.options)
@@ -335,7 +350,9 @@ async def test_cleared_floor_is_stored_as_off(
         **{CONF_EXPORT_FLOOR_EUR_KWH: 0.02},
     )
     assert setup_integration.options[CONF_EXPORT_FLOOR_EUR_KWH] == 0.02
-    result = await submit(hass, setup_integration.entry_id)
+    result = await submit(
+        hass, setup_integration.entry_id, **{f"clear_{CONF_EXPORT_FLOOR_EUR_KWH}": True}
+    )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options[CONF_EXPORT_FLOOR_EUR_KWH] == ""
 
@@ -343,6 +360,14 @@ async def test_cleared_floor_is_stored_as_off(
 async def test_no_supplier_stores_nothing_and_skips_the_terms_step(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            k: v
+            for k, v in setup_integration.options.items()
+            if k not in (CONF_SUPPLIER_ID, CONF_CONTRACT_ID, CONF_USER_TERMS)
+        },
+    )
     result = await submit(hass, setup_integration.entry_id, step="supplier")
     assert result["type"] is FlowResultType.CREATE_ENTRY
     for key in (CONF_SUPPLIER_ID, CONF_CONTRACT_ID, CONF_USER_TERMS):
@@ -426,7 +451,12 @@ async def test_clearing_the_supplier_drops_stored_terms(
     )
     await finish_next(hass, nxt)
     assert setup_integration.options[CONF_USER_TERMS]["confirmations"] == []
-    result = await submit(hass, setup_integration.entry_id, step="supplier")
+    result = await submit(
+        hass,
+        setup_integration.entry_id,
+        step="supplier",
+        **{f"clear_{CONF_SUPPLIER_ID}": True},
+    )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     for key in (CONF_SUPPLIER_ID, CONF_CONTRACT_ID, CONF_USER_TERMS):
         assert key not in setup_integration.options

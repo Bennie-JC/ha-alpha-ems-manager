@@ -289,7 +289,15 @@
           "battery_investment_date": "Aankoopdatum",
           "boiler_investment_eur": "Investering boiler",
           "pv_investment_eur": "Investering zonnepanelen",
-          "heat_pump_investment_eur": "Investering warmtepomp of airco"
+          "heat_pump_investment_eur": "Investering warmtepomp of airco",
+          "clear_max_export_kw": "Wissen: Exportlimiet van de woning (kW)",
+          "clear_battery_investment_eur": "Wissen: Investering batterij (bruto)",
+          "clear_battery_subsidy_eur": "Wissen: Ontvangen subsidie",
+          "clear_other_one_time_credit_eur": "Wissen: Overige eenmalige vergoeding",
+          "clear_battery_investment_date": "Wissen: Aankoopdatum",
+          "clear_boiler_investment_eur": "Wissen: Investering boiler",
+          "clear_pv_investment_eur": "Wissen: Investering zonnepanelen",
+          "clear_heat_pump_investment_eur": "Wissen: Investering warmtepomp of airco"
         },
         "data_description": {
           "max_export_kw": "Optioneel maximaal terugleververmogen op de meter, in kW. Leeg laten voor geen limiet.",
@@ -301,7 +309,15 @@
           "battery_investment_date": "Wanneer de batterij is gekocht. Alleen gebruikt om te melden welke periode het totaal dekt; hiaten worden nooit geschat.",
           "boiler_investment_eur": "Wat de slimme boiler kostte, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing.",
           "pv_investment_eur": "Wat de zonnepanelen kostten, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing.",
-          "heat_pump_investment_eur": "Wat de warmtepomp of airco kostte, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing."
+          "heat_pump_investment_eur": "Wat de warmtepomp of airco kostte, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing.",
+          "clear_max_export_kw": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_battery_investment_eur": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_battery_subsidy_eur": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_other_one_time_credit_eur": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_battery_investment_date": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_boiler_investment_eur": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_pv_investment_eur": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_heat_pump_investment_eur": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
         }
       },
       "supplier_terms": {
@@ -608,11 +624,15 @@
         "description": "Je leverancier en contract en de prijsbronnen. Wettelijke waarden en vergoedingen staan op de pagina Wettelijke waarden - alleen overschrijven.\n\n{origins}",
         "data": {
           "supplier_id": "Leverancier (optioneel)",
-          "contract_id": "Contract (optioneel)"
+          "contract_id": "Contract (optioneel)",
+          "clear_supplier_id": "Wissen: Leverancier (optioneel)",
+          "clear_contract_id": "Wissen: Contract (optioneel)"
         },
         "data_description": {
           "supplier_id": "Optioneel. Kies je leverancier om de tariefonderdelen te bevestigen. Leeg laten zet dit uit; er verandert dan niets.",
-          "contract_id": "Optioneel. Het contracttype bij de leverancier hierboven. Kies beide samen."
+          "contract_id": "Optioneel. Het contracttype bij de leverancier hierboven. Kies beide samen.",
+          "clear_supplier_id": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_contract_id": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
         }
       },
       "supplier_advanced": {
@@ -626,7 +646,11 @@
           "energy_tax_table": "Energiebelastingtabel (datums, JSON)",
           "tax_reduction_eur_year": "Heffingskorting (EUR per jaar)",
           "tax_reduction_from": "Heffingskorting geldig vanaf (datum)",
-          "registry_remote_update": "Leveranciersregister bijwerken (GitHub)"
+          "registry_remote_update": "Leveranciersregister bijwerken (GitHub)",
+          "clear_energy_tax_eur_kwh": "Wissen: Energiebelasting (EUR/kWh)",
+          "clear_export_tax_refund_eur_kwh": "Wissen: Belastingteruggave levering",
+          "clear_feed_in_fee_eur_kwh": "Wissen: Terugleverkosten (EUR/kWh)",
+          "clear_export_floor_eur_kwh": "Wissen: Ondergrens terugleverprijs"
         },
         "data_description": {
           "energy_tax_eur_kwh": "Optioneel. Energiebelasting per kWh, excl. btw. Laat leeg voor het wettelijke tarief op de datum. Een waarde boven 0 overschrijft dat; 0 is gelijk aan leeg.",
@@ -636,7 +660,11 @@
           "energy_tax_table": "Optioneel, je eigen aanname: JSON-lijst van [geldig-vanaf datum, EUR/kWh excl. btw] rijen in oplopende volgorde, bv. [[\"2026-01-01\", 0.0916]] (verzonnen). Leeg betekent geen tabel.",
           "tax_reduction_eur_year": "Optioneel. Je eigen heffingskorting in euro per jaar, die de contractvergelijking gebruikt in plaats van de ingebouwde waarde. Laat leeg om de ingebouwde waarde te gebruiken.",
           "tax_reduction_from": "Datum (JJJJ-MM-DD) vanaf wanneer je heffingskorting geldt. Geldt voor het hele kalenderjaar van deze datum en latere jaren: 2027-07-01 telt voor heel 2027. Genegeerd zolang het bedrag leeg is.",
-          "registry_remote_update": "Standaard uit. Aan: het leveranciersregister wordt eenmaal per dag opgehaald van raw.githubusercontent.com (geen account). Een update wordt alleen als reparatiemelding getoond tot je bevestigt."
+          "registry_remote_update": "Standaard uit. Aan: het leveranciersregister wordt eenmaal per dag opgehaald van raw.githubusercontent.com (geen account). Een update wordt alleen als reparatiemelding getoond tot je bevestigt.",
+          "clear_energy_tax_eur_kwh": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_export_tax_refund_eur_kwh": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_feed_in_fee_eur_kwh": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_export_floor_eur_kwh": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
         }
       },
       "advanced": {
@@ -663,7 +691,17 @@
           "grid_import_energy_entity": "Cumulatieve afnamemeter (optioneel)",
           "grid_export_energy_entity": "Cumulatieve teruglevermeter (optioneel)",
           "battery_charge_energy_entity": "Batterij-laadteller (cumulatief)",
-          "battery_discharge_energy_entity": "Batterij-ontlaadteller (cumulatief)"
+          "battery_discharge_energy_entity": "Batterij-ontlaadteller (cumulatief)",
+          "clear_daily_house_load_entity": "Wissen: Dagelijks huisverbruik",
+          "clear_grid_import_energy_entity": "Wissen: Cumulatieve afnamemeter",
+          "clear_grid_export_energy_entity": "Wissen: Cumulatieve teruglevermeter",
+          "clear_battery_charge_energy_entity": "Wissen: Batterij-laadteller (cumulatief)",
+          "clear_battery_discharge_energy_entity": "Wissen: Batterij-ontlaadteller",
+          "clear_battery_efficiency_override": "Wissen: Rendement-override (geavanceerd)",
+          "clear_boiler_kwh_day_override": "Wissen: Boilerenergie overschrijven",
+          "clear_ev_kwh_day_override": "Wissen: EV-energie overschrijven",
+          "clear_grid_power_alt_entity": "Wissen: Alternatieve netvermogensensor",
+          "clear_pv_power_alt_entity": "Wissen: Alternatieve PV-vermogensensor"
         },
         "data_description": {
           "battery_efficiency_override": "Optioneel. Forceert het rendement heen en terug dat de planner gebruikt, in procent (50 tot 100). Leeg gebruikt de geleerde waarde zodra die betrouwbaar is, anders het getal hierboven.",
@@ -686,7 +724,17 @@
           "grid_import_energy_entity": "Een totaalteller voor afgenomen energie van de meter zelf, in kWh. Optioneel en alleen-lezen; wordt alleen gebruikt voor de jaarlijkse saldering. Heeft geen invloed op planning, handel of aansturing.",
           "grid_export_energy_entity": "Een totale teruggeleverde-energieteller van de meter, in kWh. Optioneel; alleen gebruikt om gerapporteerde export te controleren. Beïnvloedt planning, handel of besturing nooit.",
           "battery_charge_energy_entity": "Optionele, alleen-lezen batterij-laadteller in kWh. Alleen diagnostiek: bepaalt of hij DC- of AC-zijde telt. Beïnvloedt de besturing nooit.",
-          "battery_discharge_energy_entity": "Optionele, alleen-lezen batterij-ontlaadteller in kWh. Alleen diagnostiek: bepaalt of hij DC- of AC-zijde telt. Beïnvloedt de besturing nooit."
+          "battery_discharge_energy_entity": "Optionele, alleen-lezen batterij-ontlaadteller in kWh. Alleen diagnostiek: bepaalt of hij DC- of AC-zijde telt. Beïnvloedt de besturing nooit.",
+          "clear_daily_house_load_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_grid_import_energy_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_grid_export_energy_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_battery_charge_energy_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_battery_discharge_energy_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_battery_efficiency_override": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_boiler_kwh_day_override": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_ev_kwh_day_override": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_grid_power_alt_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_pv_power_alt_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
         }
       },
       "advanced_menu": {

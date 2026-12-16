@@ -621,7 +621,11 @@ async def test_clearing_the_optional_validation_sensor_removes_it(
     # switch) and omits the cleared meter.
     result = await open_options(hass, setup_integration.entry_id, "advanced")
     await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_OWN_PRICE_SOURCE_ENABLED: True}
+        result["flow_id"],
+        {
+            CONF_OWN_PRICE_SOURCE_ENABLED: True,
+            f"clear_{CONF_DAILY_HOUSE_LOAD_ENTITY}": True,
+        },
     )
     await hass.async_block_till_done()
 
@@ -659,8 +663,14 @@ async def test_grid_import_counter_is_optional_stored_and_clearable(
         == "sensor.p1_import_total"
     )
 
-    payload.pop(CONF_GRID_IMPORT_ENERGY_ENTITY)
-    await submit_sources(hass, setup_integration.entry_id, payload)
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_OWN_PRICE_SOURCE_ENABLED: True,
+            f"clear_{CONF_GRID_IMPORT_ENERGY_ENTITY}": True,
+        },
+    )
     await hass.async_block_till_done()
     assert setup_integration.options[CONF_GRID_IMPORT_ENERGY_ENTITY] is None
     assert setup_integration.runtime_data.config.grid_import_energy_entity is None
@@ -822,7 +832,7 @@ async def test_options_flow_max_export_kw_is_optional(
 
     result = await open_options(hass, setup_integration.entry_id, "economics")
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], dict(defaults)
+        result["flow_id"], {**defaults, f"clear_{CONF_MAX_EXPORT_KW}": True}
     )
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -2262,7 +2272,13 @@ async def test_an_emptied_investment_field_is_removed_not_zeroed(
         if m.default is not vol.UNDEFINED
     }
     await hass.config_entries.options.async_configure(
-        result["flow_id"], {**defaults, "pv_investment_eur": 222.0}
+        result["flow_id"],
+        {
+            **defaults,
+            "pv_investment_eur": 222.0,
+            "clear_boiler_investment_eur": True,
+            "clear_heat_pump_investment_eur": True,
+        },
     )
     await hass.async_block_till_done()
     options = setup_integration.options
@@ -2311,7 +2327,13 @@ async def test_an_emptied_battery_economics_field_is_removed_alone(
     control_mode = setup_integration.options.get("control_mode")
     submitted = {k: v for k, v in _BATTERY_ECONOMICS_VALUES.items() if k != key}
     await _submit_economics(
-        hass, setup_integration, {**submitted, "boiler_investment_eur": 111.0}
+        hass,
+        setup_integration,
+        {
+            **submitted,
+            "boiler_investment_eur": 111.0,
+            f"clear_{key}": True,
+        },
     )
     options = setup_integration.options
     assert key not in options
