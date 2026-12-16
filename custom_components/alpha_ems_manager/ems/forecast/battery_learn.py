@@ -76,6 +76,24 @@ _SPLIT_CONFIDENCE_FACTOR = 0.5
 _CONFIDENCE_SPAN_DAYS = 4 * MIN_SPAN_DAYS
 _CONFIDENCE_EVIDENCE_FACTOR = 3
 
+# Windowed round-trip estimate: each closed window is solved on its own, so one
+# bad window is dropped instead of discarding the whole history.
+# Length of one window.
+WINDOW_DAYS = 7
+# Fewer active (charging or discharging) quarters than this in a window is too
+# little evidence (a full week of daily cycling has well above this).
+MIN_WINDOW_ACTIVE_QUARTERS = 100
+# A window whose stored energy (max - min of ``soc_kwh``) moves less than this
+# is the least stable one and is dropped.
+MIN_WINDOW_SWING_KWH = 2.0
+# Only the newest windows count, so the estimate follows slow ageing.
+MAX_WINDOWS = 8
+# Fewer valid windows than this gives no round trip (None), never a guess.
+MIN_VALID_WINDOWS = 4
+# Spread (max - min of the valid windows) at which the spread part of the
+# confidence reaches zero.
+_WINDOW_SPREAD_LIMIT = 0.10
+
 
 @dataclass(frozen=True)
 class QuarterSample:
@@ -115,6 +133,10 @@ class BatteryEstimate:
     # outside its range) or ``ac_out_of_range`` (composed value outside its range).
     # Optional: absent in data stored earlier.
     rejected_reason: str | None = None
+    # Windowed estimate only (``estimate_windowed``): valid windows that fed the
+    # median and windows skipped (too little evidence or outside the bounds).
+    windows_used: int | None = None
+    windows_skipped: int | None = None
 
 
 def _clamp(value: float, bounds: tuple[float, float]) -> float:
@@ -187,11 +209,15 @@ def _standby(segs: list[list[QuarterSample]]) -> float | None:
 
 
 def _round_trip_raw(
-    segs: list[list[QuarterSample]], standby_w: float | None, scale: float
+    segs: list[list[QuarterSample]],
+    standby_w: float | None,
+    scale: float,
+    min_active: int = MIN_ACTIVE_QUARTERS,
+    min_span: timedelta = _MIN_SPAN,
 ) -> float | None:
     """The unclamped round-trip solution (None when the evidence is thin)."""
     active = [s for seg in segs for s in seg if not s.idle]
-    if len(active) < MIN_ACTIVE_QUARTERS or _span(active) < _MIN_SPAN:
+    if len(active) < min_active or _span(active) < min_span:
         return None
     charge = discharge = delta = 0.0
     loss_kw = (standby_w or 0.0) / 1000.0
@@ -474,4 +500,90 @@ def estimate(
         round_trip_visible=visible,
         inverter_efficiency=None if visible is None else eta_i,
         rejected_reason=rejected_reason,
+    )
+
+
+def _window_raw(window: list[QuarterSample]) -> float | None:
+    """Unclamped visible round trip of one window; None when evidence is thin."""
+    active = sum(1 for s in window if not s.idle)
+    if active < MIN_WINDOW_ACTIVE_QUARTERS:
+        return None
+    socs = [s.soc_kwh for s in window]
+    if max(socs) - min(socs) < MIN_WINDOW_SWING_KWH:
+        return None
+    segs = _segments(window)
+    standby = _standby(segs)
+    if standby is not None:
+        standby = _clamp(standby, STANDBY_W_RANGE)
+    return _round_trip_raw(segs, standby, 1.0, MIN_WINDOW_ACTIVE_QUARTERS, timedelta(0))
+
+
+def estimate_windowed(
+    samples: Iterable[QuarterSample],
+    capacity_kwh: float,
+    inverter_efficiency: float | None = None,
+) -> BatteryEstimate:
+    """Round trip as the median over the newest closed windows of ``WINDOW_DAYS``.
+
+    Windows end at the last sample, so the newest one is complete. Only the
+    newest ``MAX_WINDOWS`` are looked at. A window with too little evidence
+    (``MIN_WINDOW_ACTIVE_QUARTERS``, ``MIN_WINDOW_SWING_KWH``) or a visible
+    solution outside ``ROUND_TRIP_VISIBLE_RANGE`` is skipped and counted in
+    ``windows_skipped``. With fewer than ``MIN_VALID_WINDOWS`` valid windows the
+    round trip is None. ``capacity_kwh`` (the configured capacity, which scales
+    ``soc_kwh``) must be positive; it is not re-learned here. Pure; not wired in.
+    """
+    eta_i = (
+        DEFAULT_INVERTER_EFFICIENCY
+        if inverter_efficiency is None or not _finite(inverter_efficiency)
+        else _clamp(inverter_efficiency, (0.5, 1.0))
+    )
+    clean = _clean(samples)
+    if not clean or not (_finite(capacity_kwh) and capacity_kwh > 0):
+        return BatteryEstimate(None, None, None)
+    width = timedelta(days=WINDOW_DAYS)
+    end = clean[-1].start + timedelta(hours=clean[-1].dt_h)
+    first = clean[0].start
+    values: list[float] = []
+    skipped = 0
+    for k in range(MAX_WINDOWS):
+        hi = end - k * width
+        lo = hi - width
+        if lo < first:
+            break
+        raw = _window_raw([s for s in clean if lo <= s.start < hi])
+        if (
+            raw is not None
+            and ROUND_TRIP_VISIBLE_RANGE[0] < raw < ROUND_TRIP_VISIBLE_RANGE[1]
+        ):
+            values.append(raw)
+        else:
+            skipped += 1
+    if len(values) < MIN_VALID_WINDOWS:
+        return BatteryEstimate(
+            None, None, None, windows_used=len(values), windows_skipped=skipped
+        )
+    visible = statistics.median(values)
+    round_trip = eta_i * eta_i * visible
+    rejected = (
+        REJECTED_AC_OUT_OF_RANGE
+        if not ROUND_TRIP_AC_RANGE[0] < round_trip < ROUND_TRIP_AC_RANGE[1]
+        else None
+    )
+    spread = max(values) - min(values)
+    conf = min(1.0, len(values) / MAX_WINDOWS) * max(
+        0.0, 1.0 - spread / _WINDOW_SPREAD_LIMIT
+    )
+    conf = 0.0 if rejected else round(conf, 4)
+    return BatteryEstimate(
+        None,
+        round_trip,
+        None,
+        confidence={"round_trip": conf},
+        round_trip_raw=visible,
+        round_trip_visible=visible,
+        inverter_efficiency=eta_i,
+        rejected_reason=rejected,
+        windows_used=len(values),
+        windows_skipped=skipped,
     )
