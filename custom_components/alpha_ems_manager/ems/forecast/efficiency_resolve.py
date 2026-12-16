@@ -7,6 +7,7 @@ confidence gate from ``const`` (the insight package stays import-pure).
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -97,6 +98,51 @@ def _last_trusted_usable(
     if age < 0 or age > LAST_TRUSTED_MAX_AGE_DAYS:
         return None
     return last_trusted, age
+
+
+def last_trusted_from_mapping(raw: Any) -> LastTrusted | None:
+    """Parse a stored ``last_trusted`` dict; ``None`` when absent or malformed."""
+    if not isinstance(raw, Mapping):
+        return None
+    value = _pct(raw.get("value_pct"))
+    try:
+        day = date.fromisoformat(str(raw.get("day")))
+    except ValueError:
+        return None
+    if value is None:
+        return None
+    return LastTrusted(value, _pct(raw.get("confidence")), day)
+
+
+def next_last_trusted(
+    estimate: Any, previous: Any, today: date
+) -> dict[str, Any] | None:
+    """The ``last_trusted`` dict to store with a new battery estimate.
+
+    A result is trusted with ``confidence >= MIN_LEARNED_EFFICIENCY_CONFIDENCE``,
+    inside ``ROUND_TRIP_AC_RANGE`` and (for a windowed result) at least
+    ``MIN_TRUSTED_WINDOWS`` valid windows: it replaces the stored value. Any other
+    result keeps ``previous`` untouched (a rejected run never clears it).
+    """
+    value = _pct(getattr(estimate, "round_trip", None))
+    conf_map = getattr(estimate, "confidence", None)
+    conf = _pct(conf_map.get("round_trip")) if isinstance(conf_map, Mapping) else None
+    windows = getattr(
+        estimate, "windows_valid", getattr(estimate, "windows_used", None)
+    )
+    if (
+        value is not None
+        and conf is not None
+        and conf >= MIN_LEARNED_EFFICIENCY_CONFIDENCE
+        and ROUND_TRIP_AC_RANGE[0] < value < ROUND_TRIP_AC_RANGE[1]
+        and (windows is None or windows >= MIN_TRUSTED_WINDOWS)
+    ):
+        return {
+            "value_pct": round(value * 100.0, 4),
+            "confidence": conf,
+            "day": today.isoformat(),
+        }
+    return dict(previous) if isinstance(previous, Mapping) else None
 
 
 def resolve_efficiency(

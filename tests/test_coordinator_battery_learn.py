@@ -262,6 +262,57 @@ async def test_sequence_new_standby_replaces_then_none_keeps_it():
     assert me.learned_battery.confidence["standby_w"] == 0.9
 
 
+def _trusted_est(rt=0.85, conf=0.8, windows=6):
+    return BatteryEstimate(
+        30.0, rt, 9.0, confidence={"round_trip": conf}, windows_used=windows
+    )
+
+
+async def _run(me, est, day):
+    with (
+        patch.object(learned_mod, "estimate", return_value=est),
+        patch.object(
+            learned_mod.dt_util,
+            "now",
+            return_value=datetime.combine(day, datetime.min.time()),
+        ),
+    ):
+        await Coordinator.async_learn_battery(me)
+    me._battery_learn_day = None
+
+
+async def test_last_trusted_survives_rejected_runs_and_a_restart():
+    """AC-1/AC-2: good, rejected, rejected keeps the stored value; restart too."""
+    state = LearnedState()
+    store = FakeStore(state)
+    me = _make(store, state=state)
+    d0 = date(2026, 3, 1)
+    await _run(me, _trusted_est(), d0)
+    held = {"value_pct": 85.0, "confidence": 0.8, "day": d0.isoformat()}
+    assert me.learned_battery.last_trusted == held
+    low_conf = _trusted_est(conf=0.1)
+    out_of_range = _trusted_est(rt=0.5, conf=0.9)
+    thin = _trusted_est(windows=1)
+    nothing = BatteryEstimate(None, None, 9.0)
+    for i, est in enumerate((low_conf, out_of_range, thin, nothing), start=1):
+        await _run(me, est, d0 + timedelta(days=i))
+        assert me.learned_battery.last_trusted == held
+        assert store.saved[-1].battery["last_trusted"] == held
+    restarted = SimpleNamespace(ems_learned=me.ems_learned, learned_battery=None)
+    learned_mod.restore_learned_battery(restarted)
+    assert restarted.learned_battery.last_trusted == held
+    # A newer trusted result replaces it.
+    await _run(me, _trusted_est(rt=0.88, conf=0.9), d0 + timedelta(days=9))
+    assert me.learned_battery.last_trusted["value_pct"] == 88.0
+
+
+async def test_rejected_first_run_stores_no_last_trusted():
+    state = LearnedState()
+    me = _make(FakeStore(state), state=state)
+    await _run(me, _trusted_est(conf=0.1), date(2026, 3, 1))
+    assert me.learned_battery.last_trusted is None
+
+
 async def test_none_standby_without_previous_stays_none():
     state = LearnedState()
     me = _make(FakeStore(state), state=state)

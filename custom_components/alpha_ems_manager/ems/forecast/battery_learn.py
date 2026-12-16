@@ -13,6 +13,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from itertools import pairwise
+from typing import Any
 
 STANDBY_W_RANGE = (0.0, 150.0)
 #: Accepted *visible* battery round trip (``eta_b``, open interval). The visible
@@ -137,6 +138,10 @@ class BatteryEstimate:
     # median and windows skipped (too little evidence or outside the bounds).
     windows_used: int | None = None
     windows_skipped: int | None = None
+    # The last proven round trip, kept across rejected runs: ``{"value_pct",
+    # "confidence", "day"}`` (ISO date). ``None`` until a result was trusted;
+    # old stored sections have none.
+    last_trusted: dict[str, Any] | None = None
 
 
 def _clamp(value: float, bounds: tuple[float, float]) -> float:

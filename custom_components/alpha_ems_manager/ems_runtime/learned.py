@@ -33,6 +33,7 @@ from ..ems.energy.source_select import Candidate, SourceChoice, select_source
 from ..ems.forecast.battery_learn import BatteryEstimate, estimate, learn_capacity
 from ..ems.forecast.cop_learn import fit_cop, gate_cop
 from ..ems.forecast.device_roles import resolve_device_roles
+from ..ems.forecast.efficiency_resolve import next_last_trusted
 from ..ems.forecast.error_trend import (
     LOAD_CHAMPION_ID,
     PV_CORRECTION_ID,
@@ -329,6 +330,14 @@ async def learn_battery(coord: Any) -> None:
             legacy_days_used=info["legacy_days_used"],
         )
         result = _keep_previous_standby(result, getattr(coord, "learned_battery", None))
+        result = dataclasses.replace(
+            result,
+            last_trusted=next_last_trusted(
+                result,
+                getattr(getattr(coord, "learned_battery", None), "last_trusted", None),
+                dt_util.now().date(),
+            ),
+        )
         # ``ems_learned`` is the single in-memory state shared with the
         # per-quarter save, so neither path can overwrite the other.
         learned = dataclasses.replace(

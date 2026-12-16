@@ -24,6 +24,8 @@ from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
+from homeassistant.util import dt as dt_util
+
 from .alphaess_adapter import read_discharge_cutoff_percent
 from .const import (
     AIRCO_THERMAL_A,
@@ -51,7 +53,12 @@ from .ems.forecast.battery_learn import (
     CAPACITY_FRAC_RANGE,
     STANDBY_W_RANGE,
 )
-from .ems.forecast.efficiency_resolve import EfficiencyResolution, resolve_efficiency
+from .ems.forecast.efficiency_resolve import (
+    EfficiencyResolution,
+    LastTrusted,
+    last_trusted_from_mapping,
+    resolve_efficiency,
+)
 from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.capacity_trend import CapacityTrendState
@@ -181,6 +188,11 @@ class BridgeSnapshot:
     # percent (None = no override); see ``resolve_efficiency``.
     battery_round_trip_confidence: float | None = None
     battery_efficiency_override_percent: float | None = None
+    # Valid windows behind the learned value, the stored last-trusted value and
+    # the local day it is aged against.
+    battery_round_trip_windows_valid: int | None = None
+    battery_round_trip_last_trusted: LastTrusted | None = None
+    battery_efficiency_today: date | None = None
     battery_capacity_learned_kwh: float | None = None
     # Shadow-LP only: the PV-curtail option and the steering mode it depends on.
     # Off/legacy defaults keep every existing construction unchanged.
@@ -327,11 +339,24 @@ def effective_round_trip_percent(
     learned: Any,
     confidence: Any = None,
     override_pct: Any = None,
+    windows_valid: int | None = None,
+    last_trusted: LastTrusted | None = None,
+    today: date | None = None,
 ) -> float:
     """The round-trip efficiency in percent the LP uses (``resolve_efficiency``)."""
     return resolve_efficiency(
-        configured_pct, override_pct, learned, confidence
+        configured_pct,
+        override_pct,
+        learned,
+        confidence,
+        windows_valid=windows_valid,
+        last_trusted=last_trusted,
+        today=today,
     ).value_pct
+
+
+def _windows_valid(learned: Any) -> int | None:
+    return getattr(learned, "windows_valid", getattr(learned, "windows_used", None))
 
 
 def resolve_coordinator_efficiency(coordinator: Any) -> EfficiencyResolution:
@@ -348,7 +373,9 @@ def resolve_coordinator_efficiency(coordinator: Any) -> EfficiencyResolution:
         getattr(cfg, "battery_efficiency_override_percent", None),
         getattr(learned, "round_trip", None),
         conf.get("round_trip") if isinstance(conf, Mapping) else None,
-        windows_valid=getattr(learned, "windows_used", None),
+        windows_valid=_windows_valid(learned),
+        last_trusted=last_trusted_from_mapping(getattr(learned, "last_trusted", None)),
+        today=dt_util.now().date(),
     )
 
 
@@ -374,6 +401,9 @@ def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
         snap.battery_round_trip_learned,
         snap.battery_round_trip_confidence,
         snap.battery_efficiency_override_percent,
+        snap.battery_round_trip_windows_valid,
+        snap.battery_round_trip_last_trusted,
+        snap.battery_efficiency_today,
     )
     if cap > 0 and _in_range(
         snap.battery_capacity_learned_kwh,
@@ -1110,9 +1140,14 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
             conf_map.get("standby_w") if isinstance(conf_map, Mapping) else None
         ),
         battery_round_trip_learned=getattr(learned, "round_trip", None),
-        battery_round_trip_confidence=resolve_coordinator_efficiency(
-            coordinator
-        ).confidence,
+        battery_round_trip_confidence=(
+            conf_map.get("round_trip") if isinstance(conf_map, Mapping) else None
+        ),
+        battery_round_trip_windows_valid=_windows_valid(learned),
+        battery_round_trip_last_trusted=last_trusted_from_mapping(
+            getattr(learned, "last_trusted", None)
+        ),
+        battery_efficiency_today=dt_util.now().date(),
         battery_efficiency_override_percent=c("battery_efficiency_override_percent"),
         battery_capacity_learned_kwh=getattr(learned, "capacity_kwh", None),
         soc_kwh=g("soc_kwh"),
