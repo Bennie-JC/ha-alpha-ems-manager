@@ -612,7 +612,7 @@ from .ems.optimizer.params import (
 from .ems.outage.publisher import OutagePublisher, outage_detection_configured
 from .ems.outage.state import OutageState
 from .ems.prices.blocks import price_day_to_blocks
-from .ems.prices.quarters import market_day_of, market_day_quarters
+from .ems.prices.quarters import MARKET_TZ, market_day_of, market_day_quarters
 from .ems.prices.types import build_price_day
 from .ems.tariffs import priced_intervals
 from .ems.tariffs.all_in import AllInPriceService
@@ -762,7 +762,9 @@ from .frank_source import (
     DayRead,
     FrankCapability,
     FrankOptions,
+    FrankPriceAdapter,
     read_current_prices,
+    read_frank_days,
     read_options,
     read_today,
     read_tomorrow,
@@ -789,6 +791,7 @@ from .price_forecast import (
     cross_check_import,
     unavailable_price_forecast,
 )
+from .price_watch import PriceWatch, read_store_days
 from .pv_forecast import (
     PvForecast,
     PvProvenance,
@@ -3233,6 +3236,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             async_at_started(self.hass, self._handle_hass_started)
         )
         self._start_own_price_timer()
+        self._start_price_watch()
+        self.entry.async_on_unload(self._stop_price_watch)
+        self.entry.async_on_unload(self._price_refresh_debouncer.async_shutdown)
         self.entry.async_on_unload(self.ems_shadow.cancel_retry)
 
         watched = [
@@ -3842,6 +3848,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _handle_hass_started(self, _hass: HomeAssistant) -> None:
         """Replace the setup-time snapshot once everything else is up.
 
+        The price watch is rebuilt first: the price integration may only have
+        published its entities now.
+
         A refresh rather than a partial re-read, because every layer took its
         provisional values from the same instant: the sources, the consumed
         integrations and the derived plan. Re-running one of them would leave the
@@ -3855,6 +3864,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         until the next quarter-hour tick. This fires once at startup and is not
         something to rate-limit against.
         """
+        self._start_price_watch()
         self.hass.async_create_task(self.async_refresh())
 
     @callback
@@ -17309,6 +17319,51 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.entry.async_on_unload(self._price_refresh_debouncer.async_shutdown)
             self._arm_own_price_timer(dt_util.utcnow())
 
+    async def _on_price_source_change(self) -> None:
+        """Route a changed price signature to the one shared refresh debouncer."""
+        await self._price_refresh_debouncer.async_call()
+
+    def _start_price_watch(self) -> None:
+        """Watch every price source: Frank entities and the own price store.
+
+        A changed per-day signature (a new day or a correction) requests one
+        debounced refresh instead of waiting for the next quarter tick. The
+        watch is primed with what is held now, so a day already present at
+        startup is planned in the first refresh and is not reported as news.
+        """
+        self._stop_price_watch()
+        unsubs: list[Callable[[], None]] = []
+        hass = self.hass
+        try:
+            if self.config.frank_entry_id:
+                capability = discover_frank(hass, self.config.frank_entry_id)
+                watch = PriceWatch(
+                    hass,
+                    partial(read_frank_days, hass, capability),
+                    self._on_price_source_change,
+                    dt_util.utcnow,
+                    FrankPriceAdapter(capability),
+                )
+                unsubs.append(watch.start())
+            store = self.price_store
+            if self.price_service is not None and store is not None:
+                own = PriceWatch(
+                    hass,
+                    partial(read_store_days, store),
+                    self._on_price_source_change,
+                    dt_util.utcnow,
+                )
+                own.start()
+                unsubs.append(store.add_change_listener(own.notify_store_changed))
+        except Exception:
+            _LOGGER.debug("price watch setup failed", exc_info=True)
+        self._price_watch_unsubs = unsubs
+
+    def _stop_price_watch(self) -> None:
+        for unsub in getattr(self, "_price_watch_unsubs", []):
+            unsub()
+        self._price_watch_unsubs = []
+
     def _cancel_own_price_timer(self) -> None:
         if self._own_price_unsub is not None:
             self._own_price_unsub()
@@ -17332,7 +17387,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 for d in store.days()
                 if (s := store.get_day(d)) is not None and s.complete
             }
-            await service.async_refresh(now)
+            window = {now.astimezone(MARKET_TZ).date()}
+            window.add(min(window) + timedelta(days=1))
+            if window <= before:
+                # Both days held: poll for corrections; a changed price reaches
+                # the planner through the store listener (one debounced refresh).
+                await service.async_refresh(now, recheck=True)
+            else:
+                await service.async_refresh(now)
             tz = dt_util.get_default_time_zone()
             local = now.astimezone(tz)
             merged = self._with_own_prices(
