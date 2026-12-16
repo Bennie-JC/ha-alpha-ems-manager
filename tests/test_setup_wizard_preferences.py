@@ -349,6 +349,11 @@ async def test_wizard_and_options_economics_store_the_same_keys(
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {"confirm_profile": True}
     )
+    # #2349: an upcoming profile adds a second terms page before saving.
+    assert result["step_id"] == "supplier_terms_next"
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"confirm_profile": True}
+    )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     classic = {k: result["data"][k] for k in (CONF_SUPPLIER_ID, CONF_CONTRACT_ID)}
 
