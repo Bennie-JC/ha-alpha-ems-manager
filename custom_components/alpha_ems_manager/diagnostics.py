@@ -826,6 +826,8 @@ def _year_totals(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
         "partial_year": totals.partial_year,
         "import_kwh": totals.import_kwh,
         "export_kwh": totals.export_kwh,
+        "import_reason": totals.import_reason,
+        "export_reason": totals.export_reason,
     }
 
 

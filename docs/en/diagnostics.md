@@ -223,6 +223,15 @@ A day only counts once it is closed. If there are none yet, the sensor reads `un
 (`coverage`, `bias`, `n`, `calibrated`) and `missed` (`lost_eur`, `bound_label`).
 Unknown values are `null`. Only numbers and fixed labels appear: no entity ids and no series.
 
+The nested block `insight.year_totals` explains the year-to-date grid totals behind the
+netting headroom: `source` (`statistics` or `ledger`), `partial_year`, `import_kwh`,
+`export_kwh`, and per meter `import_reason` and `export_reason`. A reason says why recorder
+statistics were or were not used: `ok`, `not_configured` (no energy entity set),
+`no_statistics` (no rows at all; this also covers no recorder and a read error, which cannot be
+told apart) or `no_row_at_year_start` (rows exist but none at or before the local 1 January
+start). The block is `null` until the first plan run.
+
+
 ---
 
 ## What does the dashboard block say?

@@ -1855,6 +1855,12 @@ def snapshot_from_refresh(
             getattr(getattr(coordinator, "ledger", None), "netting_ytd", NettingYtd()),
             now,
             view.tz,
+            import_configured=bool(
+                getattr(coordinator.config, "grid_import_energy_entity", None)
+            ),
+            export_configured=bool(
+                getattr(coordinator.config, "grid_export_energy_entity", None)
+            ),
         ),
         pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
         pv_switch_open=getattr(
