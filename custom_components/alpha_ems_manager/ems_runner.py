@@ -292,6 +292,7 @@ from .net_return import (
     _finite,
     _quarter_floor,
 )
+from .normalization import split_battery_power
 from .shadow_evidence import (
     VERDICT_NOT_RECOGNISED,
     ShadowEvidence,
@@ -2507,6 +2508,7 @@ class ShadowRunner:
                 if closed is not None:
                     self._record_closed_quarter(coordinator, closed, view.tz)
                     self._learn_achievable_power(coordinator, closed, now)
+                    self._record_wear_exposure(coordinator, closed, view.tz)
             except Exception:
                 _LOGGER.debug("Plan-execution sample failed", exc_info=True)
             quarter_prices = self._quarter_prices(coordinator)
@@ -2638,6 +2640,39 @@ class ShadowRunner:
                 store.set_section("achievable_power", state.to_dict())
         except Exception:
             _LOGGER.debug("Achievable-power learning failed", exc_info=True)
+
+    @staticmethod
+    def _record_wear_exposure(coordinator: Any, trace: Any, tz: Any) -> None:
+        """Add a closed quarter to the wear exposure counter (never raises).
+
+        Power is the closed trace's measured battery power, else a direct read
+        of the battery power entity. No temperature source is read today.
+        """
+        try:
+            state = getattr(coordinator, "wear_exposure", None)
+            if state is None:
+                return
+            config = coordinator.config
+            power_kw = trace.measured_battery_kw
+            if power_kw is None and getattr(config, "battery_power_entity", None):
+                raw_w = coordinator.read_power_w(config.battery_power_entity)
+                charge_w, discharge_w = split_battery_power(
+                    raw_w, getattr(config, "battery_power_sign", None)
+                )
+                if charge_w is not None and discharge_w is not None:
+                    power_kw = (charge_w - discharge_w) / 1000.0
+            day = trace.slot_start.astimezone(tz).date().isoformat()
+            state.record_quarter(
+                day,
+                coordinator.read_soc_percent(),
+                power_kw,
+                getattr(config, "battery_capacity_kwh", None),
+            )
+            store = getattr(coordinator, "runtime_store", None)
+            if store is not None:
+                store.set_section("wear_exposure", state.to_dict())
+        except Exception:
+            _LOGGER.debug("Wear exposure record failed", exc_info=True)
 
     def _record_closed_quarter(self, coordinator: Any, trace: Any, tz: Any) -> None:
         """Store the plan and execution of a closed quarter (never raises).

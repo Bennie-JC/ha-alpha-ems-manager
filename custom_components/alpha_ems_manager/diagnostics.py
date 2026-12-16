@@ -2100,6 +2100,14 @@ async def async_get_config_entry_diagnostics(
     report["achievable_power"] = (
         None if power_state is None else power_state.diagnostics(dt_util.utcnow())
     )
+    wear_state = getattr(coordinator, "wear_exposure", None)
+    report["wear_exposure"] = (
+        None
+        if wear_state is None
+        else wear_state.summary(
+            getattr(coordinator.config, "battery_capacity_kwh", None)
+        )
+    )
     ev_plan = getattr(ems_shadow, "ev_plan", None)
     if ev_plan is not None:
         report["ev_shadow"] = ev_plan.diagnostics()
