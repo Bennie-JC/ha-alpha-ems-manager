@@ -564,11 +564,22 @@ def _ng_decision_explanation_value(coordinator: AlphaEmsCoordinator) -> str | No
 def _ng_decision_explanation_attributes(
     coordinator: AlphaEmsCoordinator,
 ) -> dict[str, Any]:
+    gate = getattr(getattr(coordinator, "ems_shadow", None), "tariff_gate", None)
+    gate_attrs: dict[str, Any] = (
+        {}
+        if gate is None
+        else {
+            "tariff_status": str(gate.tariff_status),
+            "gate_reasons": sorted(str(r) for r in gate.reasons),
+            "safe_behaviour": str(gate.safe_behaviour),
+        }
+    )
     found = _decision_explanation(coordinator)
     if found is None:
-        return {}
+        return gate_attrs
     decision = _quarter_decision(coordinator)
     return {
+        **gate_attrs,
         "action": found.action,
         "benefit_eur": found.benefit_eur,
         "alternative": found.alternative,
