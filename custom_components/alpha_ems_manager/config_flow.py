@@ -108,6 +108,8 @@ from .const import (
     CONF_EMERGENCY_TARGET_NORMAL,
     CONF_EMERGENCY_TARGET_STORM,
     CONF_EMERGENCY_TARGET_WINTER,
+    CONF_EMERGENCY_WINTER_END_MONTH,
+    CONF_EMERGENCY_WINTER_START_MONTH,
     CONF_ENERGY_PREFILL_SOURCES,
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
@@ -211,6 +213,8 @@ from .const import (
     DEFAULT_EMERGENCY_TARGET_NORMAL,
     DEFAULT_EMERGENCY_TARGET_STORM,
     DEFAULT_EMERGENCY_TARGET_WINTER,
+    DEFAULT_EMERGENCY_WINTER_END_MONTH,
+    DEFAULT_EMERGENCY_WINTER_START_MONTH,
     DEFAULT_ENERGY_TAX_TABLE,
     DEFAULT_EV_CONTROL_ENABLED,
     DEFAULT_EV_DEPARTURE_TIME,
@@ -2811,6 +2815,20 @@ _EMERGENCY_TARGET_DEFAULTS = (
     DEFAULT_EMERGENCY_TARGET_STORM,
     DEFAULT_EMERGENCY_TARGET_ANNOUNCED,
 )
+# Winter window months of the emergency step (whole numbers 1..12).
+_EMERGENCY_WINTER_MONTH_DEFAULTS = {
+    CONF_EMERGENCY_WINTER_START_MONTH: DEFAULT_EMERGENCY_WINTER_START_MONTH,
+    CONF_EMERGENCY_WINTER_END_MONTH: DEFAULT_EMERGENCY_WINTER_END_MONTH,
+}
+
+
+def _valid_month(value: Any, default: int) -> int:
+    """Return ``value`` as a whole month 1..12, else ``default``."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    return int(value) if value == int(value) and 1 <= value <= 12 else default
+
+
 # Marker the diagnostics redaction puts in place of a secret value. It is never
 # a real value, so the emergency step ignores it for every stored value.
 _REDACTION_MARKER = "**REDACTED**"
@@ -3019,6 +3037,17 @@ def _emergency_schema(
         fields[vol.Required(key, default=round(float(current(key, default)) * 100))] = (
             percent
         )
+    month = selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=1, max=12, step=1, mode=selector.NumberSelectorMode.BOX
+        )
+    )
+    for key, month_default in _EMERGENCY_WINTER_MONTH_DEFAULTS.items():
+        fields[
+            vol.Required(
+                key, default=_valid_month(current(key, month_default), month_default)
+            )
+        ] = month
     return vol.Schema(fields)
 
 
@@ -3771,6 +3800,9 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                         data.pop(CONF_EMERGENCY_POSTCODE, None)
                 for key in _EMERGENCY_TARGET_KEYS:
                     data[key] = float(user_input[key]) / 100
+                for key in _EMERGENCY_WINTER_MONTH_DEFAULTS:
+                    if key in user_input:
+                        data[key] = int(user_input[key])
                 for key in _EMERGENCY_OPTIONAL_KEYS:
                     if key in clear_fields or data.get(key) in (None, ""):
                         data.pop(key, None)

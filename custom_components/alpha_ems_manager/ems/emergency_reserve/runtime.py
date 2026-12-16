@@ -15,6 +15,8 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
+from homeassistant.util import dt as dt_util
+
 from ...const import (
     CONF_EMERGENCY_CALENDAR_ENTITY,
     CONF_EMERGENCY_CRITICAL_LOAD_KW,
@@ -30,6 +32,8 @@ from ...const import (
     CONF_EMERGENCY_TARGET_NORMAL,
     CONF_EMERGENCY_TARGET_STORM,
     CONF_EMERGENCY_TARGET_WINTER,
+    CONF_EMERGENCY_WINTER_END_MONTH,
+    CONF_EMERGENCY_WINTER_START_MONTH,
     CONTROL_CUTOFF_MIN_PERCENT,
     DEFAULT_EMERGENCY_CRITICAL_LOAD_KW,
     DEFAULT_EMERGENCY_RESERVE_ENABLED,
@@ -38,6 +42,8 @@ from ...const import (
     DEFAULT_EMERGENCY_TARGET_NORMAL,
     DEFAULT_EMERGENCY_TARGET_STORM,
     DEFAULT_EMERGENCY_TARGET_WINTER,
+    DEFAULT_EMERGENCY_WINTER_END_MONTH,
+    DEFAULT_EMERGENCY_WINTER_START_MONTH,
     EMERGENCY_LAST_GOOD_TTL_HOURS,
 )
 from ...discharge_cutoff_read import read_discharge_cutoff_percent
@@ -46,7 +52,7 @@ from ..planner.loop import PlannerInputs, PlannerOutcome
 from ..reserve_model import EmergencyState, build_reserve_snapshot
 from .cost import reserve_cost
 from .duration import backup_hours, expected_backup_load_kw
-from .risk import assess_risk, season_levels_per_step
+from .risk import RiskConfig, assess_risk, season_levels_per_step
 from .sizing import _target_for, size_reserve_with_basis
 from .sources.calendar import CalendarSource
 from .sources.outages import GridOutageSource
@@ -245,6 +251,31 @@ def targets_from_options(options: Mapping[str, Any]) -> ReserveTargets:
     except ValueError:
         return defaults
     return targets
+
+
+def _month(value: Any, default: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    if value != int(value) or not 1 <= value <= 12:
+        return default
+    return int(value)
+
+
+def risk_config_from_options(options: Mapping[str, Any]) -> RiskConfig:
+    """The risk config with the configured winter window months.
+
+    A missing, non-numeric or out-of-range month falls back to its default.
+    """
+    return RiskConfig(
+        winter_start_month=_month(
+            options.get(CONF_EMERGENCY_WINTER_START_MONTH),
+            DEFAULT_EMERGENCY_WINTER_START_MONTH,
+        ),
+        winter_end_month=_month(
+            options.get(CONF_EMERGENCY_WINTER_END_MONTH),
+            DEFAULT_EMERGENCY_WINTER_END_MONTH,
+        ),
+    )
 
 
 #: Confidence from which the learned suggestion replaces the configured target.
@@ -742,21 +773,26 @@ class EmergencyReserveRuntime:
         )
         reports = await self._sources_for(coordinator.hass, options).async_refresh(now)
         previous = getattr(coordinator, "emergency_reserve", None)
+        risk_config = risk_config_from_options(options)
+        # The winter window is a local-date rule: season calls get local time.
         assessment = assess_risk(
-            now,
+            dt_util.as_local(now),
             reports,
             forecast_temperatures_c(getattr(coordinator, "weather", None), now),
             None if previous is None else previous.risk,
+            config=risk_config,
         )
         starts = _step_starts(now, problem.steps)
+        local_starts = [dt_util.as_local(s) for s in starts]
         step_end = starts[-1] + timedelta(minutes=_STEP_MIN) if starts else now
         step_seasons, _ = season_levels_per_step(
-            starts,
+            local_starts,
             forecast_temperature_points(
                 getattr(coordinator, "weather", None),
                 now,
                 step_end + timedelta(hours=24),
             ),
+            config=risk_config,
         )
         eta = battery.bands[0].eta_discharge
         configured = targets_from_options(options)

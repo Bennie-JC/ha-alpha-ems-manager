@@ -6080,6 +6080,12 @@ CONF_EMERGENCY_TARGET_WINTER: Final = "emergency_target_winter"
 CONF_EMERGENCY_TARGET_ELEVATED: Final = "emergency_target_elevated"
 CONF_EMERGENCY_TARGET_STORM: Final = "emergency_target_storm"
 CONF_EMERGENCY_TARGET_ANNOUNCED: Final = "emergency_target_announced"
+#: First and last month (1..12, inclusive) of the winter window; a start after
+#: the end wraps over the new year (default December to February).
+CONF_EMERGENCY_WINTER_START_MONTH: Final = "emergency_winter_start_month"
+CONF_EMERGENCY_WINTER_END_MONTH: Final = "emergency_winter_end_month"
+DEFAULT_EMERGENCY_WINTER_START_MONTH: Final = 12
+DEFAULT_EMERGENCY_WINTER_END_MONTH: Final = 2
 #: How long the last reliable reserve floors are re-applied when the reserve
 #: calculation fails (hours); after that a flat normal-target floor is used.
 EMERGENCY_LAST_GOOD_TTL_HOURS: Final = 6.0
