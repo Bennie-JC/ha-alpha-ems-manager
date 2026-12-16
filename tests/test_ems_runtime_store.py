@@ -210,6 +210,40 @@ async def test_forecast_error_trend_round_trip_and_corrupt_reset(
     assert reloaded.set_section("forecast_error_trend", payload)  # not read-only
 
 
+async def test_load_error_trend_samples_survive_a_restart(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    from datetime import date
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import diagnostics
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import ErrorTrend
+    from custom_components.alpha_ems_manager.ems.forecast.score import ForecastScore
+
+    trend = ErrorTrend()
+    trend.record(
+        "load", "champ", date(2027, 1, 5), ForecastScore(0.2, 5.0, 0, 0, 0, 1.0, 7)
+    )
+    trend.record(
+        "load", "champ", date(2027, 1, 6), ForecastScore(0.1, 4.0, 0, 0, 0, 1.0, 22)
+    )
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()
+    assert store.set_section("forecast_error_trend", trend.to_dict())
+    await store.async_flush()
+    fresh_store = EmsRuntimeStore(hass, "entry1")
+    await fresh_store.async_load()
+    restored = ErrorTrend.from_dict(fresh_store.get("forecast_error_trend"))
+    before = diagnostics.runtime_store_diagnostics(
+        SimpleNamespace(forecast_error_trend=trend)
+    )["load_error_trend_samples"]
+    after = diagnostics.runtime_store_diagnostics(
+        SimpleNamespace(forecast_error_trend=restored)
+    )["load_error_trend_samples"]
+    assert before == 29
+    assert after == before
+
+
 async def test_achievable_power_round_trip_missing_and_malformed(
     hass: HomeAssistant, hass_storage: dict[str, Any]
 ) -> None:
