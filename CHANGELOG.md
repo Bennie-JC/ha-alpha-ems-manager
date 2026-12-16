@@ -11,7 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.70.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.70.md).
 
-The beta71 learning items #2298, #2299, #2300, #2307 and #2308 are not part of this release.
+Issue #2308 (restart and upgrade regression suite per learner) is not part of this release.
+
+Learning chain (#2425, #2424, #2428, #2429): efficiency resolved with the configured value as anchor, a last-trusted value, age and expiry; the daily battery job uses the 7-day window round trip; the last trusted round trip is persisted and used by the planner; new diagnostics `learning.learners.*` and `battery_efficiency.resolved.last_trusted_age_days` / `not_used_reason`. Tests only: #2427.
 
 ### Fixed
 
