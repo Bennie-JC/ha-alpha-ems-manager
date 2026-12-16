@@ -19,6 +19,7 @@ from dataclasses import dataclass
 HOLD_EPSILON_KW = 0.01
 
 REASON_WRITE = "write_hold"
+REASON_WRITE_UNKNOWN_COMMAND = "write_hold_unknown_command"
 REASON_NOT_STEERING = "lp_not_steering"
 REASON_RUN_IN_PROGRESS = "run_in_progress"
 REASON_DISPATCH_FOREIGN = "dispatch_foreign"
@@ -44,6 +45,7 @@ def decide_lp_floor_hold(
     wanted_floor_percent: int | None,
     run_in_progress: bool,
     dispatch_foreign: bool,
+    rearm_margin_percent: float = 0.0,
 ) -> LpHoldDecision:
     """Return whether the volatile floor hold must be written this tick.
 
@@ -52,6 +54,12 @@ def decide_lp_floor_hold(
     charge or discharge (above the epsilon) blocks the hold; a planned step
     whose start was refused does not (#2113). When it is unknown, a raw LP step
     above the epsilon blocks the hold as before.
+
+    When the command is unknown (``None``: outside the plan horizon, after a
+    discard or a reset) nothing commands the battery and the inverter runs
+    natively, so the hold is written once SoC <= floor + ``rearm_margin_percent``
+    (the margin covers the discharge between two ticks). A known command keeps
+    the plain SoC <= floor threshold.
     """
     if not lp_steering:
         return LpHoldDecision(False, REASON_NOT_STEERING)
@@ -59,9 +67,13 @@ def decide_lp_floor_hold(
         return LpHoldDecision(False, REASON_RUN_IN_PROGRESS)
     if dispatch_foreign:
         return LpHoldDecision(False, REASON_DISPATCH_FOREIGN)
-    if commanded_battery_kw is None:
-        return LpHoldDecision(False, REASON_NO_COMMAND)
-    if executed_battery_kw is None:
+    unknown_command = commanded_battery_kw is None
+    if unknown_command:
+        if executed_battery_kw is not None and (
+            abs(executed_battery_kw) > HOLD_EPSILON_KW
+        ):
+            return LpHoldDecision(False, REASON_STEP_NOT_HOLD)
+    elif executed_battery_kw is None:
         if abs(commanded_battery_kw) > HOLD_EPSILON_KW:
             return LpHoldDecision(False, REASON_STEP_NOT_HOLD)
     elif abs(executed_battery_kw) > HOLD_EPSILON_KW:
@@ -70,8 +82,13 @@ def decide_lp_floor_hold(
         return LpHoldDecision(False, REASON_NO_FLOOR)
     if soc_percent is None:
         return LpHoldDecision(False, REASON_NO_SOC)
-    if soc_percent > wanted_floor_percent:
+    threshold = wanted_floor_percent
+    if unknown_command:
+        threshold += max(0.0, rearm_margin_percent)
+    if soc_percent > threshold:
         return LpHoldDecision(False, REASON_ABOVE_FLOOR)
+    if unknown_command:
+        return LpHoldDecision(True, REASON_WRITE_UNKNOWN_COMMAND)
     return LpHoldDecision(True, REASON_WRITE)
 
 

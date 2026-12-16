@@ -9499,6 +9499,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 wanted_floor_percent=wanted,
                 run_in_progress=self._run_owns_battery(now, snapshot),
                 dispatch_foreign=foreign,
+                rearm_margin_percent=self._floor_hold_margin_percent(),
             )
             if not decision.write:
                 return decision.reason

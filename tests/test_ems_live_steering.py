@@ -2121,3 +2121,29 @@ def test_cold_start_confirmed_outage_releases_the_reserve_so_nothing_starts():
     out = _run_cold(coord, patches)
     assert out == () and coord.ems_live.own_mode_active
     assert coord.ems_live.reason == "lp_recovering"
+
+
+# --- #2542: an unknown command reaches the floor-hold decision -----------------
+
+
+def test_discard_plan_leaves_the_command_unknown_and_the_hold_decision_writes():
+    from custom_components.alpha_ems_manager.ems.execution.lp_floor_hold import (
+        REASON_WRITE_UNKNOWN_COMMAND,
+        decide_lp_floor_hold,
+    )
+
+    selector, _ = _select(STEERING_EMS_LP, CHARGING)
+    assert selector.commanded_battery_kw is not None
+    selector.discard_plan()
+    assert selector.commanded_battery_kw is None
+    decision = decide_lp_floor_hold(
+        lp_steering=True,
+        commanded_battery_kw=selector.commanded_battery_kw,
+        executed_battery_kw=0.0,
+        soc_percent=21.0,
+        wanted_floor_percent=20,
+        run_in_progress=False,
+        dispatch_foreign=False,
+        rearm_margin_percent=2.0,
+    )
+    assert decision.write is True and decision.reason == REASON_WRITE_UNKNOWN_COMMAND
