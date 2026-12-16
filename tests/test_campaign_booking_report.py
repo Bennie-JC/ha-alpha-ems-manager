@@ -6,6 +6,8 @@ from collections import deque
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import pytest
+
 from custom_components.alpha_ems_manager import coordinator as coordinator_module
 from custom_components.alpha_ems_manager.const import (
     BOOKING_SKIP_NO_OPEN_QUARTER,
@@ -81,7 +83,7 @@ def test_each_accrued_quarter_and_each_skip_appends_a_row() -> None:
     ]
     assert c._campaign_booking_rows[0]["booked_kwh"] == 0.9
     assert c._campaign_booking_rows[0]["quarter_start"] == T0.isoformat()
-    assert c._campaign_realized_kwh == 1.6
+    assert c._campaign_realized_kwh == pytest.approx(1.6)
 
 
 def test_rows_are_bounded_and_truncation_gives_unknown() -> None:
