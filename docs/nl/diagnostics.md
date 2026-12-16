@@ -146,6 +146,10 @@ feit.
 
 ---
 
+## Lijkt de installatie op de standaard AlphaESS-opzet?
+
+`control.recognition` is een alleen-lezen rapport: `recognised` plus een lijst benoemde controles (dispatch-helpers aanwezig, de dispatch-modus-select biedt precies de acht genummerde modi, versiesensoren leesbaar en in het verwachte formaat, registeridentiteit alleen als informatie). Het schrijft niets en verandert geen poort; een onleesbare invoer is een gefaalde controle.
+
 ## Is de energiebalans gezond?
 
 **Kijk in:** `energy_balance`

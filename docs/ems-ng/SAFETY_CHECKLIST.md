@@ -85,6 +85,10 @@ config_flow.py::AlphaEmsOptionsFlow.async_step_outage_priorities::async_save sto
 ems_price_store.py::PriceStore.async_flush::async_save storage writes our own price-day store; no actuator effect
 ems_price_store.py::PriceStore.async_remove::async_remove storage deletes our own price-day store on entry removal
 ems_price_store.py::PriceStore.schedule_save::async_delay_save storage delayed write of our own price-day store
+ems_evidence_store.py::EmsEvidenceStore.async_flush::async_save storage writes our own evidence month partitions; no actuator effect
+ems_evidence_store.py::EmsEvidenceStore.async_prune::async_remove storage deletes expired, emptied month partitions of our own evidence store
+ems_evidence_store.py::EmsEvidenceStore.async_remove::async_remove storage deletes our own writable evidence partitions on entry removal
+ems_evidence_store.py::EmsEvidenceStore.schedule_save::async_delay_save storage delayed write of the dirty month partitions of our own evidence store
 ems_quarter_store.py::EmsQuarterStore.async_flush::async_save storage writes our own quarter-measurement month partitions; no actuator effect
 ems_quarter_store.py::EmsQuarterStore.async_prune::async_remove storage deletes expired month partitions of our own quarter store
 ems_quarter_store.py::EmsQuarterStore.async_remove::async_remove storage deletes all our own quarter-measurement partitions on entry removal
@@ -111,7 +115,7 @@ weather_source.py::_get_forecasts::async_call service read-only query action wit
 -->
 
 `ems/`, `ems_runtime/` and `ems_runner.py` have no `service` site, except the read-only `calendar.get_events` query in `ems/emergency_reserve/sources/calendar.py`. A `Store` import is allowed
-only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py`, `ems_price_store.py`, `ems_quarter_store.py`, `ems_runtime_store.py`, `ems_restart_marker_store.py` and `storage_migration.py`.
+only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py`, `ems_price_store.py`, `ems_evidence_store.py`, `ems_quarter_store.py`, `ems_runtime_store.py`, `ems_restart_marker_store.py` and `storage_migration.py`.
 
 ## 2. Default-off flags
 

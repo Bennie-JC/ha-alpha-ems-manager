@@ -211,6 +211,23 @@ DISPATCH_PV_SWITCH = "input_boolean.alphaess_helper_dispatch_pv_switch"
 #: re-arm is measured rather than assumed.
 DISPATCH_TIMER = "timer.alphaess_helper_dispatch_timer"
 
+#: Version sensors the read-only recogniser (``alphaess_recognition``) expects, with
+#: the regular expression their state must match. Named after the entity list of the
+#: public Home Assistant AlphaESS Modbus integration documentation (its README entity
+#: list); never taken from data of a real installation. NOTE: the builder sandbox is
+#: offline, so these names could not be re-checked against that document; a mismatch
+#: fails closed (the check fails) and costs only recognition, never safety.
+RECOGNITION_VERSION_SENSORS: tuple[tuple[str, str], ...] = (
+    ("sensor.alphaess_ems_version", r"^v?\d+(\.\d+)+"),
+    ("sensor.alphaess_inverter_version", r"^v?\d+(\.\d+)+"),
+)
+
+#: Pattern of a dispatch-mode select label: ``<name> (<number>)``.
+RECOGNITION_MODE_LABEL_PATTERN = r"^.+ \((\d+)\)$"
+
+#: The numbered dispatch modes the standard setup offers.
+RECOGNITION_MODE_NUMBERS: tuple[int, ...] = (1, 2, 3, 4, 5, 6, 7, 8)
+
 #: Every writable Dispatch entity, for the send-site subset test.
 DISPATCH_ENTITIES: tuple[str, ...] = (
     DISPATCH_ENABLE,

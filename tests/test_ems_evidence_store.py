@@ -1,0 +1,156 @@
+"""EmsEvidenceStore: merge, restart, migration, read-only, retention, wiring."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+
+from custom_components.alpha_ems_manager import ems_evidence_store
+from custom_components.alpha_ems_manager.ems_evidence_store import EmsEvidenceStore
+
+ENTRY = "entry1"
+NOW = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
+
+
+def _key(month: str) -> str:
+    return f"alpha_ems_manager.{ENTRY}.ev.{month}"
+
+
+def _store(hass: HomeAssistant, retention: int = 400) -> EmsEvidenceStore:
+    return EmsEvidenceStore(hass, ENTRY, retention, now=lambda: NOW)
+
+
+def _doc(month: str, days: dict[str, Any], version: int = 1) -> dict[str, Any]:
+    return {
+        "version": version,
+        "minor_version": 1,
+        "key": _key(month),
+        "data": {"days": days},
+    }
+
+
+async def test_merge_replaces_only_the_named_section(hass: HomeAssistant) -> None:
+    store = _store(hass)
+    await store.async_load()
+    assert store.merge_section("2026-06-10", "a", {"v": 1})
+    assert store.merge_section("2026-06-10", "b", {"v": 2})
+    assert store.merge_section("2026-06-11", "a", {"v": 9})
+    assert store.merge_section("2026-06-10", "a", {"v": 3})
+    assert store.get_day("2026-06-10") == {"a": {"v": 3}, "b": {"v": 2}}
+    assert store.get_day("2026-06-11") == {"a": {"v": 9}}
+    assert store.get_day("2026-06-12") is None
+
+
+async def test_new_instance_returns_the_same_data(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = _store(hass)
+    await store.async_load()
+    store.merge_section("2026-05-31", "a", {"v": 1})
+    store.merge_section("2026-06-01", "a", {"v": 2})
+    await store.async_flush()
+    fresh = _store(hass)
+    await fresh.async_load()
+    assert fresh.days() == ["2026-05-31", "2026-06-01"]
+    assert fresh.get_day("2026-05-31") == {"a": {"v": 1}}
+    assert fresh.get_day("2026-06-01") == {"a": {"v": 2}}
+    assert hass_storage[_key("2026-06")]["version"] == 1
+
+
+async def test_invalid_sections_are_refused_and_counted(hass: HomeAssistant) -> None:
+    store = _store(hass)
+    await store.async_load()
+    assert not store.merge_section("2026-06-10", "a", [1])  # type: ignore[arg-type]
+    assert not store.merge_section("2026-06-10", "", {"v": 1})
+    assert not store.merge_section("2026-06-10", "a", {"v": float("nan")})
+    assert not store.merge_section("2026-06-10", "a", {"v": object()})
+    assert store.refused == 4
+    assert store.get_day("2026-06-10") is None
+    assert store.counts()["sections"] == 0
+
+
+async def test_unreadable_and_newer_partitions_are_read_only_and_untouched(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[_key("2026-04")] = _doc("2026-04", {"2026-04-01": "garbage"})
+    hass_storage[_key("2026-05")] = _doc(
+        "2026-05", {"2026-05-01": {"a": {"v": 1}}}, version=99
+    )
+    snap = {
+        m: json.dumps(hass_storage[_key(m)], sort_keys=True)
+        for m in ("2026-04", "2026-05")
+    }
+    store = _store(hass)
+    await store.async_load()
+    assert store.read_only_months() == ["2026-04", "2026-05"]
+    assert store.get_day("2026-05-01") is None
+    assert not store.merge_section("2026-05-20", "a", {"v": 1})
+    assert store.merge_section("2026-06-01", "a", {"v": 2})  # other months work
+    await store.async_flush()
+    await store.async_prune()
+    await store.async_remove()
+    for m, text in snap.items():
+        assert json.dumps(hass_storage[_key(m)], sort_keys=True) == text
+    assert _key("2026-06") not in hass_storage  # writable one was removed
+    assert store.counts()["read_only_partitions"] == 2
+
+
+async def test_older_version_is_migrated_and_saved_current(
+    hass: HomeAssistant, hass_storage: dict[str, Any], monkeypatch: Any
+) -> None:
+    seen: list[int] = []
+
+    def migrate(old: int, data: dict[str, Any]) -> dict[str, Any]:
+        seen.append(old)
+        return {"days": {d: {"legacy": p} for d, p in data["days"].items()}}
+
+    monkeypatch.setattr(ems_evidence_store, "migrate_evidence", migrate)
+    monkeypatch.setattr(ems_evidence_store, "EVIDENCE_STORAGE_VERSION", 2)
+    hass_storage[_key("2026-06")] = _doc("2026-06", {"2026-06-01": {"v": 1}}, version=1)
+    store = _store(hass)
+    await store.async_load()
+    assert seen == [1]
+    assert not store.read_only
+    assert store.get_day("2026-06-01") == {"legacy": {"v": 1}}
+    await store.async_flush()
+    saved = hass_storage[_key("2026-06")]
+    assert saved["version"] == 2
+    assert saved["data"]["days"] == {"2026-06-01": {"legacy": {"v": 1}}}
+
+
+async def test_retention_prunes_days_and_removes_emptied_partition(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[_key("2026-05")] = _doc("2026-05", {"2026-05-01": {"a": {"v": 1}}})
+    hass_storage[_key("2026-06")] = _doc("2026-06", {"2026-06-01": {"a": {"v": 1}}})
+    store = _store(hass, retention=30)  # cutoff 2026-05-16
+    await store.async_load()
+    await store.async_prune()
+    assert store.days() == ["2026-06-01"]
+    assert _key("2026-05") not in hass_storage
+    assert _key("2026-06") in hass_storage
+
+
+async def test_flush_writes_only_dirty_months(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[_key("2026-05")] = _doc("2026-05", {"2026-05-20": {"a": {"v": 1}}})
+    store = _store(hass)
+    await store.async_load()
+    store.merge_section("2026-06-01", "a", {"v": 2})
+    await store.async_flush()
+    assert _key("2026-06") in hass_storage
+    assert hass_storage[_key("2026-05")]["data"]["days"]["2026-05-20"] == {
+        "a": {"v": 1}
+    }
+
+
+async def test_coordinator_wires_evidence_store_not_quarter_store(
+    hass: HomeAssistant, setup_integration: Any
+) -> None:
+    coordinator = setup_integration.runtime_data
+    assert isinstance(coordinator.evidence_store, EmsEvidenceStore)
+    assert coordinator.evidence_store is not getattr(coordinator, "quarter_store", None)
