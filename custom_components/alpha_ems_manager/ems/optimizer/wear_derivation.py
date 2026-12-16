@@ -45,7 +45,6 @@ from ...const import (
     WEAR_SOURCE_FALLBACK,
     WEAR_SOURCE_FLOOR,
 )
-from ..insight.wear_exposure import warranty_terms
 from .margins import wear_dc_from_ac_option
 from .wear_model import combined_factor
 
