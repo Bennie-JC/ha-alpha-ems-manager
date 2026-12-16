@@ -136,3 +136,33 @@ def test_control_intent_unclamped_without_limit_and_clamped_with_it() -> None:
     assert nan.average_power_kw == 12.0
     assert _intent(decision, opens, max_charge_kw=float("inf")).average_power_kw == 12.0
     assert _intent(decision, opens, max_charge_kw=0.0) is None
+
+
+def test_coordinator_passes_the_pack_charge_limit_to_the_intent() -> None:
+    """The call site in ``_stage_b_intent`` hands over ``limits.max_charge_kw``."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    decision, opens = _stage_a_decision()
+    coord = object.__new__(AlphaEmsCoordinator)
+    coord._stage_b_decision = decision
+    coord._quarter = None
+
+    def plan(max_charge_kw):
+        return SimpleNamespace(
+            state=SimpleNamespace(
+                limits=SimpleNamespace(
+                    max_soc_percent=100.0, max_charge_kw=max_charge_kw
+                )
+            ),
+            reserve=SimpleNamespace(write_floor_percent=20.0),
+            target_day=opens.date(),
+            start_index=56,
+        )
+
+    capped = coord._stage_b_intent(plan=plan(10.0), now=opens)
+    assert capped is not None
+    assert capped.average_power_kw == 10.0
+    free = coord._stage_b_intent(plan=plan(15.0), now=opens)
+    assert free.average_power_kw == 12.0
