@@ -5,6 +5,8 @@ from __future__ import annotations
 import copy
 import json
 import re
+import textwrap
+import types
 from pathlib import Path
 
 import pytest
@@ -88,7 +90,7 @@ def check(
     if not (version.get("required") is True and version.get("type") == "string"):
         problems.append("version input")
     pre_in = (on.get("workflow_dispatch") or {}).get("inputs", {}).get("prerelease", {})
-    if not (pre_in.get("type") == "boolean" and pre_in.get("default") is True):
+    if not (pre_in.get("type") == "boolean" and pre_in.get("default") is False):
         problems.append("prerelease input")
     if wf.get("permissions") != {"contents": "write"}:
         problems.append("permissions")
@@ -185,6 +187,27 @@ def test_prerelease_flag_reaches_the_release_step_through_env():
     assert env["RELEASE_PRERELEASE"] == "${{ inputs.prerelease }}"
 
 
+def _payload_for(prerelease: str) -> dict:
+    run = _step(_real()[0], RELEASE_STEP)["run"]
+    is_pre = re.search(r"^ *is_pre = .*$", run, re.M).group(0)
+    block = re.search(r"^ *payload = \{.*?^ *\}$", run, re.M | re.S).group(0)
+    code = textwrap.dedent(is_pre + "\n" + block)
+    scope = {
+        "os": types.SimpleNamespace(environ={"RELEASE_PRERELEASE": prerelease}),
+        "version": "1.0.0-beta.1",
+        "body": "notes",
+    }
+    exec(code, scope)
+    return scope["payload"]
+
+
+def test_release_payload_follows_the_prerelease_input():
+    full = _payload_for("false")
+    assert full["prerelease"] is False and full["make_latest"] == "true"
+    pre = _payload_for("true")
+    assert pre["prerelease"] is True and pre["make_latest"] == "false"
+
+
 def test_tag_is_annotated_and_pushed():
     run = _step(_real()[0], TAG)["run"]
     assert "git tag -a" in run and "git push origin" in run
@@ -265,9 +288,9 @@ MUTATIONS = {
     "prerelease env dropped": lambda wf, t: _step(wf, RELEASE_STEP)["env"].pop(
         "RELEASE_PRERELEASE"
     ),
-    "prerelease input default false": lambda wf, t: wf[True]["workflow_dispatch"][
+    "prerelease input default true": lambda wf, t: wf[True]["workflow_dispatch"][
         "inputs"
-    ]["prerelease"].update(default=False),
+    ]["prerelease"].update(default=True),
     "make_latest dropped": lambda wf, t: _step(wf, RELEASE_STEP).update(
         run=_step(wf, RELEASE_STEP)["run"].replace('"make_latest":', '"x":')
     ),
