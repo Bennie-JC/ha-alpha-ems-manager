@@ -323,7 +323,7 @@ PINNED_2027 = {
     "zonneplan": {
         "feed_in_markup": "confirmed",
         "feed_in_bonus": "confirmed",
-        "purchase_markup": "missing",
+        "purchase_markup": "confirmed",
     },
     "tibber": {
         "purchase_markup": "assumed",

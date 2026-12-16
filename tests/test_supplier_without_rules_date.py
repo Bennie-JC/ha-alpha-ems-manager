@@ -25,7 +25,8 @@ def make_config() -> SimpleNamespace:
         feed_in_fee_eur_kwh=None,
         supplier_id="zonneplan",
         contract_id="dynamic",
-        user_terms={"confirmed_profile_version": 1},
+        # Zonneplan 2027 is version 2 since its purchase fee was added (#2647).
+        user_terms={"confirmed_profile_version": 2},
     )
 
 

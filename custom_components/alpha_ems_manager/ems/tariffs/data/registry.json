@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "data_version": 14,
+  "data_version": 15,
   "generated_at": "2026-12-14T00:00:00+00:00",
   "statutory_rules": [
     {
@@ -178,7 +178,7 @@
       "contract_id": "dynamic",
       "valid_from": "2027-01-01",
       "valid_to": null,
-      "version": 1,
+      "version": 2,
       "source": {
         "url": "https://www.zonneplan.nl/energie/dynamische-energie-en-zonnepanelen",
         "retrieved_at": "2026-12-12",
@@ -213,13 +213,15 @@
         },
         {
           "kind": "purchase_markup",
-          "value": null,
+          "value": 0.02,
           "unit": "eur_per_kwh",
-          "incl_vat": false,
+          "incl_vat": true,
           "condition": null,
-          "confirmed": false,
-          "status": "missing",
-          "note": "A 2027 purchase markup for Zonneplan is not present in the registry sources as of data_version 14 and has not been researched for 2027. Never read as 0."
+          "confirmed": true,
+          "status": "confirmed",
+          "note": "Source https://www.zonneplan.nl/energie/zonnepanelen, quotes: 'de vaste inkoopvergoeding van € 0,02 per kWh (incl. btw)' and 'Ook vanaf 1 januari 2027 krijg je bij Zonneplan bovenop de marktprijs de inkoopvergoeding terug'. Same figure on https://www.zonneplan.nl/energie/dynamisch-energiecontract ('Inkoopvergoeding: €0,02 (incl. btw)'). Retrieved 2026-12-16. Profile version 2: a user who confirmed version 1 is asked to confirm again, because this component changes the import price.",
+          "source_url": "https://www.zonneplan.nl/energie/zonnepanelen",
+          "source_date": "2026-12-16"
         }
       ]
     },
@@ -293,7 +295,9 @@
           "condition": null,
           "confirmed": false,
           "status": "assumed",
-          "note": "Unconfirmed: the source does not state the VAT basis. Source quote: 'plus een inkoopvergoeding van €0,0180 per kWh voor stroom'. Valid since 2026-09-01. incl_vat=true is the nearest schema value (the schema has no unknown). Retrieved 2026-12-12."
+          "note": "Unconfirmed: the source states no VAT basis for the purchase fee and names no 2027 change; the value is the term valid since 2026-09-01. Source https://tibber.com/nl/energiecontract, quote: 'Per 1 september 2026 zijn je enige vaste kosten bij Tibber €6,99 per maand voor stroom en €5,99 voor gas. Je betaalt verder altijd de beursprijs voor energie op het moment dat je het verbruikt, plus een inkoopvergoeding van €0,0180 per kWh voor stroom'. Retrieved 2026-12-16. incl_vat=true is the nearest schema value (the schema has no unknown).",
+          "source_url": "https://tibber.com/nl/energiecontract",
+          "source_date": "2026-12-16"
         },
         {
           "kind": "fixed_monthly",
@@ -303,7 +307,9 @@
           "condition": null,
           "confirmed": false,
           "status": "assumed",
-          "note": "Unconfirmed: the VAT basis is not stated and the rest of the source quote was not available. Source quote starts: 'Per 1 september 2026 zijn je enige vaste kosten'. Valid since 2026-09-01. incl_vat=true is the nearest schema value. Retrieved 2026-12-12."
+          "note": "Unconfirmed: the source states no VAT basis and names no 2027 change; the value is the term valid since 2026-09-01. Source https://tibber.com/nl/energiecontract, quote: 'Per 1 september 2026 zijn je enige vaste kosten bij Tibber €6,99 per maand voor stroom en €5,99 voor gas. Je betaalt verder altijd de beursprijs voor energie op het moment dat je het verbruikt, plus een inkoopvergoeding van €0,0180 per kWh voor stroom'. Retrieved 2026-12-16. incl_vat=true is the nearest schema value.",
+          "source_url": "https://tibber.com/nl/energiecontract",
+          "source_date": "2026-12-16"
         },
         {
           "kind": "feed_in_fee_per_kwh",
@@ -377,7 +383,9 @@
           "condition": null,
           "confirmed": false,
           "status": "assumed",
-          "note": "Unconfirmed: one of two figures on the page, picked by assumption, and no VAT basis stated (unverified). Applies to connections with feed-in only. Source https://www.anwb.nl/energie/wat-kost-1-kwh, figures: EUR 0.015 without feed-in, EUR 0.017 with feed-in. Source quote: 'Per 1 januari 2027 verlagen wij onze inkoopkosten per kWh naar € 0,015 voor aansluitingen zonder teruglevering'; 0.017 is the figure for connections with feed-in (the page's second figure), chosen because this integration targets homes with PV or a battery; the schema holds one purchase_markup. VAT treatment is not stated; incl_vat=true is the nearest schema value. Retrieved 2026-12-12. fixed_monthly and feed_in_markup are unconfirmed and left out."
+          "note": "Unconfirmed: ANWB publishes a 2027 figure, but the page states no VAT basis. Source https://www.anwb.nl/energie/wat-kost-1-kwh, quote: 'Per 1 januari 2027 verlagen wij onze inkoopkosten per kWh naar € 0,015 voor aansluitingen zonder teruglevering en € 0,017 voor aansluitingen mét teruglevering.' Retrieved 2026-12-16. The 0.017 figure applies to connections with feed-in, as for an EMS user with solar or a battery. This is the published 2027 value, not a copy of 2026 (0.018).",
+          "source_url": "https://www.anwb.nl/energie/wat-kost-1-kwh",
+          "source_date": "2026-12-16"
         },
         {
           "kind": "feed_in_fee_per_kwh",
@@ -399,7 +407,9 @@
           "condition": null,
           "confirmed": false,
           "status": "missing",
-          "note": "A 2027 fixed monthly for ANWB is not present in the registry sources as of data_version 14 and has not been researched for 2027. Never read as 0."
+          "note": "No 2027 amount is published. Source https://www.anwb.nl/energie/vaste-leveringskosten-energie states 'Bij ANWB Energie bedragen de vaste leveringskosten voor stroom €8,50 [...] per aansluiting per maand' without a VAT basis or a validity period, so it is not recorded as the 2027 value. Retrieved 2026-12-16. Never read as 0.",
+          "source_url": "https://www.anwb.nl/energie/vaste-leveringskosten-energie",
+          "source_date": "2026-12-16"
         }
       ]
     },
@@ -485,7 +495,9 @@
           "condition": null,
           "confirmed": false,
           "status": "missing",
-          "note": "A 2027 purchase markup for NextEnergy is not present in the registry sources as of data_version 14 and has not been researched for 2027. Never read as 0."
+          "note": "No public 2027 amount: NextEnergy sets the 2027 purchase fee per customer. Source https://www.nextenergy.nl/2027, quote: 'Voor een deel van de klanten veranderen ook de vaste leveringskosten en het gastarief. Jouw tarieven staan in je mail, in je contractbevestiging en in de app.' The product terms (NE Aanvullende Voorwaarden per Energieproduct, 2026-11-30, art. 8.2) say: 'Jouw tarief en looptijd zijn opgenomen in jouw contractbevestiging.' Retrieved 2026-12-16. Enter your own value from your contract confirmation. Never read as 0.",
+          "source_url": "https://www.nextenergy.nl/2027",
+          "source_date": "2026-12-16"
         },
         {
           "kind": "fixed_monthly",
@@ -495,7 +507,9 @@
           "condition": null,
           "confirmed": false,
           "status": "missing",
-          "note": "A 2027 fixed monthly for NextEnergy is not present in the registry sources as of data_version 14 and has not been researched for 2027. Never read as 0."
+          "note": "No public 2027 amount: NextEnergy sets the 2027 fixed delivery costs per customer. Source https://www.nextenergy.nl/2027, quote: 'Voor een deel van de klanten veranderen ook de vaste leveringskosten en het gastarief. Jouw tarieven staan in je mail, in je contractbevestiging en in de app.' The product terms (NE Aanvullende Voorwaarden per Energieproduct, 2026-11-30, art. 8.2) say: 'Jouw tarief en looptijd zijn opgenomen in jouw contractbevestiging.' Retrieved 2026-12-16. Enter your own value from your contract confirmation. Never read as 0.",
+          "source_url": "https://www.nextenergy.nl/2027",
+          "source_date": "2026-12-16"
         }
       ]
     }
