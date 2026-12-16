@@ -312,8 +312,9 @@ async def test_clearing_the_ev_power_entity_stores_none(
         for m in page["data_schema"].schema
         if m.default is not vol.UNDEFINED
     }
+    # Absent keeps the stored value; the clear checkbox stores an explicit None.
     result = await hass.config_entries.options.async_configure(
-        page["flow_id"], defaults
+        page["flow_id"], {**defaults, f"clear_{CONF_EV_POWER_ENTITY}": True}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options[CONF_EV_POWER_ENTITY] is None
