@@ -126,3 +126,56 @@ def test_capacity_raise_scales_the_derived_value_within_bounds() -> None:
     assert resolve_wear_dc(OPTS, 20.0, "option", 1, 1, None).eur_per_dc_kwh == (
         pytest.approx(base)
     )
+
+
+def _coordinator(options, learned_kwh):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        config=SimpleNamespace(
+            battery_capacity_kwh=20.0, battery_round_trip_efficiency_percent=90.0
+        ),
+        entry=SimpleNamespace(data={}, options=options),
+        learned_battery=SimpleNamespace(capacity_kwh=learned_kwh),
+    )
+
+
+def test_every_reader_gets_the_derived_value_and_capacity_source() -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import (
+        resolved_wear_dc,
+        snapshot_from_coordinator,
+        wear_for_battery,
+    )
+    from custom_components.alpha_ems_manager.ems_runner import _configured_wear_dc
+
+    system = _coordinator(OPTS, 18.0)
+    got = resolved_wear_dc(system)
+    assert got.source == "derived" and got.inputs["capacity_source"] == "system"
+    assert got.eur_per_dc_kwh == pytest.approx(6000 / (3110 * 18.0))
+    assert _configured_wear_dc(system) == got.eur_per_dc_kwh
+
+    option = _coordinator(OPTS, None)  # no learned capacity
+    got = resolved_wear_dc(option)
+    assert got.inputs["capacity_source"] == "option"
+    assert got.eur_per_dc_kwh == pytest.approx(6000 / (3110 * 20.0))
+    # An out-of-range learned capacity is not used.
+    odd = resolved_wear_dc(_coordinator(OPTS, 2.0))
+    assert odd.inputs["capacity_source"] == "option"
+
+    # The planner and missed-value path read the same value from the snapshot.
+    from datetime import UTC, datetime
+
+    coord = system
+    coord.config.battery_min_soc_percent = 10.0
+    coord.config.battery_max_charge_kw = 5.0
+    coord.config.battery_max_discharge_kw = 5.0
+    snap = snapshot_from_coordinator(coord, datetime(2027, 1, 5, tzinfo=UTC))
+    from custom_components.alpha_ems_manager.ems_bridge import _battery
+
+    battery = _battery(snap)
+    assert battery is not None
+    planned = wear_for_battery(snap, battery)
+    assert planned.eur_per_dc_kwh == pytest.approx(
+        resolved_wear_dc(system).eur_per_dc_kwh
+    )
+    assert planned.source == "derived"
