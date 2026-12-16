@@ -201,10 +201,12 @@ def test_bridge_passes_the_effective_hurdle_wear_and_switch() -> None:
         allow_grid_charging=False,
         minimum_trade_gain_eur=0.9,
         grid_charge_margin_eur_per_kwh=0.02,
-        wear_options={"battery_throughput_cost_eur_per_kwh": 0.01},
+        wear_options={"battery_throughput_cost_eur_per_kwh": 0.05},
     )
     problem = bridge.build_problem_inputs(snap).inputs.problem
-    wear = wear_dc_from_ac_option(0.01, ETA, ETA)
+    # The stored value is a floor: 0.05 AC is above the 0.06 fallback once converted.
+    wear = wear_dc_from_ac_option(0.05, ETA, ETA)
+    assert wear > 0.06
     assert problem.battery.wear_eur_per_dc_kwh == pytest.approx(wear)
     usable = 10.0 * (bridge.BATTERY_MAX_SOC_PERCENT / 100.0 - 0.1)
     assert problem.hurdle_eur_kwh == pytest.approx(

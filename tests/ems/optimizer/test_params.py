@@ -90,8 +90,21 @@ def test_an_old_stored_zero_is_dropped_and_wear_is_resolved() -> None:
 def test_a_deliberate_stored_value_survives_the_migration() -> None:
     migrated = _migrate({CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.037})
     wear = provenance_report(migrated)[PARAM_WEAR]
-    assert wear["source"] == SOURCE_OVERRIDE
+    assert wear["source"] == "floor"
     assert wear["value"] == pytest.approx(0.037 * 2.0)
+    assert wear["inputs"]["floor_binding"] is True
+    assert wear["inputs"]["override_eur_per_ac_kwh"] == 0.037
+
+
+def test_a_stored_value_below_the_derived_one_is_not_applied() -> None:
+    options = {"battery_investment_eur": 10000.0}
+    plain = provenance_report(options)[PARAM_WEAR]
+    low = provenance_report(
+        {**options, CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.01}
+    )[PARAM_WEAR]
+    assert plain["source"] == "fallback"
+    assert (low["value"], low["source"]) == (plain["value"], plain["source"])
+    assert low["inputs"]["floor_binding"] is False
 
 
 def test_season_factor_defaults_and_report() -> None:

@@ -8,11 +8,15 @@ share the later discharge carries, so no charge-leg or house-leg term exists.
 
 :func:`resolve_wear_dc` is the one resolver every reader calls. Sources:
 
-* ``override``: the stored ``battery_throughput_cost_eur_per_kwh`` (legacy
-  meaning, EUR per AC kWh in both directions), converted to the DC basis;
-* ``derived``: the formula above;
+* ``derived``: the formula above times the marginal factor g(usage ratio) and
+  the capacity-trend raise;
 * ``fallback``: :data:`FALLBACK_WEAR_EUR_PER_DC_KWH`, only when no net
-  investment is known or the capacity is not positive.
+  investment is known or the capacity is not positive;
+* ``floor``: the stored ``battery_throughput_cost_eur_per_kwh`` (legacy
+  meaning, EUR per AC kWh in both directions), converted to the DC basis, when
+  it is above the derived or fallback value. The stored option is only a
+  floor: ``value = max(derived, floor)``. A stored 0.0, negative, non-numeric
+  or bool value is inert.
 """
 
 from __future__ import annotations
@@ -36,8 +40,9 @@ from ...const import (
     MIN_BATTERY_WARRANTY_CYCLES,
     WEAR_SOURCE_DERIVED,
     WEAR_SOURCE_FALLBACK,
-    WEAR_SOURCE_OVERRIDE,
+    WEAR_SOURCE_FLOOR,
 )
+from ..insight.wear_exposure import warranty_terms
 from .margins import wear_dc_from_ac_option
 from .wear_model import combined_factor
 
@@ -122,22 +127,25 @@ def resolve_wear_dc(
     eta_charge: float,
     eta_discharge: float,
     capacity_raise: float | None = None,
+    usage_ratio: float | None = None,
 ) -> WearResolution:
     """The one wear value (EUR per DC kWh) for planning, missed value and returns.
 
-    Total: it never raises for missing or unusable inputs. An override wins
-    unchanged; a derived value is scaled by the bounded capacity-trend raise.
+    Total: it never raises for missing or unusable inputs. The derived average
+    is scaled by the marginal factor of ``usage_ratio`` (None: 1.0) and the
+    bounded capacity-trend raise. The stored option is only a floor:
+    ``value = max(derived, floor_dc)``.
     """
     opts = options or {}
     stored = _number(opts.get(CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH))
-    if stored is not None and stored >= 0:
+    floor_ac = stored if stored is not None and stored > 0 else None
+    floor_dc: float | None = None
+    if floor_ac is not None:
         eta_c = eta_charge if 0 < eta_charge <= 1 else 1.0
         eta_d = eta_discharge if 0 < eta_discharge <= 1 else 1.0
-        return WearResolution(
-            wear_dc_from_ac_option(stored, eta_c, eta_d),
-            WEAR_SOURCE_OVERRIDE,
-            {"override_eur_per_ac_kwh": stored},
-        )
+        floor_dc = wear_dc_from_ac_option(floor_ac, eta_c, eta_d)
+    terms = warranty_terms(opts)
+    marginal = marginal_wear_factor(usage_ratio)
     investment = _number(opts.get(CONF_BATTERY_INVESTMENT_EUR))
     subsidy = _number(opts.get(CONF_BATTERY_SUBSIDY_EUR)) or 0.0
     capacity = _number(capacity_kwh) or 0.0
@@ -146,21 +154,39 @@ def resolve_wear_dc(
         "net_investment_eur": net,
         "capacity_kwh": capacity if capacity > 0 else None,
         "capacity_source": capacity_source,
+        "usage_ratio": _number(usage_ratio),
+        "marginal_factor": marginal,
+        "average_eur_per_dc_kwh": None,
+        "floor_eur_per_ac_kwh": floor_ac,
+        "floor_eur_per_dc_kwh": floor_dc,
+        "floor_binding": False,
+        # Alias of ``floor_eur_per_ac_kwh`` for older readers (not an override).
+        "override_eur_per_ac_kwh": floor_ac,
+        "warranty_years": terms["warranty_years"].value,
+        "warranty_terms": {
+            name: {"value": t.value, "source": t.source, "status": t.status}
+            for name, t in terms.items()
+        },
     }
     if net is None or net <= 0 or capacity <= 0:
-        return WearResolution(
-            FALLBACK_WEAR_EUR_PER_DC_KWH, WEAR_SOURCE_FALLBACK, inputs
+        value, source = FALLBACK_WEAR_EUR_PER_DC_KWH, WEAR_SOURCE_FALLBACK
+    else:
+        cycles = resolve_warranty_cycles(opts)
+        residual = _bounded(
+            opts.get(CONF_BATTERY_RESIDUAL_VALUE_PERCENT),
+            DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
+            MIN_BATTERY_RESIDUAL_VALUE_PERCENT,
+            MAX_BATTERY_RESIDUAL_VALUE_PERCENT,
         )
-    cycles = resolve_warranty_cycles(opts)
-    residual = _bounded(
-        opts.get(CONF_BATTERY_RESIDUAL_VALUE_PERCENT),
-        DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
-        MIN_BATTERY_RESIDUAL_VALUE_PERCENT,
-        MAX_BATTERY_RESIDUAL_VALUE_PERCENT,
-    )
-    inputs.update(warranty_cycles=cycles, residual_value_percent=residual)
-    value = derive_wear_eur_per_dc_kwh(net, 0.0, residual, cycles, capacity)
-    factor = combined_factor(None, capacity_raise)
-    return WearResolution(
-        value if factor is None else value * factor, WEAR_SOURCE_DERIVED, inputs
-    )
+        inputs.update(warranty_cycles=cycles, residual_value_percent=residual)
+        average = derive_wear_eur_per_dc_kwh(net, 0.0, residual, cycles, capacity)
+        inputs["average_eur_per_dc_kwh"] = average
+        value = average * marginal
+        factor = combined_factor(None, capacity_raise)
+        if factor is not None:
+            value *= factor
+        source = WEAR_SOURCE_DERIVED
+    if floor_dc is not None and floor_dc > value:
+        inputs["floor_binding"] = True
+        return WearResolution(floor_dc, WEAR_SOURCE_FLOOR, inputs)
+    return WearResolution(value, source, inputs)

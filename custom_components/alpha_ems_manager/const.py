@@ -2847,7 +2847,7 @@ MAX_BATTERY_RESIDUAL_VALUE_PERCENT: Final = 90
 FALLBACK_WEAR_EUR_PER_DC_KWH: Final = 0.06
 WEAR_SOURCE_DERIVED: Final = "derived"
 WEAR_SOURCE_FALLBACK: Final = "fallback"
-WEAR_SOURCE_OVERRIDE: Final = "override"
+WEAR_SOURCE_FLOOR: Final = "floor"
 
 #: How many priceable days the payback estimate requires before it will publish.
 #:
