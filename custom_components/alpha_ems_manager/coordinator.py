@@ -9736,15 +9736,31 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _campaign_booking_report(self) -> dict[str, Any]:
         """Reconcile the booked battery kWh with the kWh measured in those quarters.
 
-        Read-only. Booked kWh is the battery-boundary figure of
-        ``_accrue_campaign_progress``; the measured series is the AC battery
-        energy of the plan-execution traces, so a small systematic offset is
-        possible. Anything that cannot be reconciled is ``unknown`` with a reason.
+        Read-only. **Both series are battery side**: the power sensor's own side,
+        with no efficiency conversion in either path. ``booked_kwh`` is the
+        plan-bounded objective of ``_accrue_campaign_progress`` and keeps its
+        meaning. ``booked_battery_kwh`` is the uncapped pack throughput of the
+        same booked quarters (the sum of their completed rows'
+        ``realized_battery_kwh``) and is the figure the trace is judged against,
+        so energy above a quarter's plan allowance no longer reads as a deviation.
+        ``basis`` names that comparison (``battery_side``).
+
+        The measured series is the left-Riemann integral of the *net* battery
+        power of the plan-execution traces, clamped at zero, with the last sample
+        held to the quarter end; the booked side is a charge-only integral with a
+        gap guard. A small offset therefore remains by construction (net versus
+        charge-only, tail hold, gap rule); quarters with a discharge inside them
+        differ more. Skipped rows (not measurable, no ownership, no open quarter)
+        add nothing to ``booked_battery_kwh``. A meter-boundary (export) campaign
+        is ``not_applicable``. Anything that cannot be reconciled, including a
+        restart, is ``unknown`` with a reason.
         """
         rows = list(self._campaign_booking_rows)
         result: dict[str, Any] = {
             "campaign_id": self._campaign_id,
+            "basis": "battery_side",
             "booked_kwh": None,
+            "booked_battery_kwh": None,
             "measured_kwh": None,
             "deviation_pct": None,
             "status": "unknown",
@@ -9767,8 +9783,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._campaign_booking_dropped:
             result["reason"] = "rows_truncated"
             return result
-        booked = sum(r["booked_kwh"] for r in booked_rows)
-        result["booked_kwh"] = round(booked, 4)
+        result["booked_kwh"] = round(sum(r["booked_kwh"] for r in booked_rows), 4)
+        recorded = {
+            row.get("quarter_start"): float(row.get("realized_battery_kwh") or 0.0)
+            for row in self._campaign_row_records(self._campaign_id)
+        }
+        if any(r["quarter_start"] not in recorded for r in booked_rows):
+            result["reason"] = "no_battery_record"
+            return result
+        booked = sum(recorded[r["quarter_start"]] for r in booked_rows)
+        result["booked_battery_kwh"] = round(booked, 4)
         try:
             starts = [datetime.fromisoformat(r["quarter_start"]) for r in booked_rows]
             measured = campaign_measured_kwh(
