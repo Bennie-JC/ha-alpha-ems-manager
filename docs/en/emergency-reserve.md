@@ -111,7 +111,7 @@ Targets must not decrease from normal up to announced; otherwise the form shows 
 
 ## Sensors
 
-Nine optional sensors show the state of the feature. Entity ids below use the placeholder
+Eight optional sensors show the state of the feature. Entity ids below use the placeholder
 `sensor.<device>_<key>`; see [Finding your entity ids](dashboard.md#finding-your-entity-ids).
 
 | Key | What it shows |

@@ -114,7 +114,7 @@ De doelen mogen van normaal tot aangekondigd niet dalen; anders toont het formul
 
 ## Sensoren
 
-Negen optionele sensoren tonen de toestand van de functie. De entiteit-ids hieronder gebruiken
+Acht optionele sensoren tonen de toestand van de functie. De entiteit-ids hieronder gebruiken
 de plaatsaanduiding `sensor.<device>_<key>`; zie
 [Je entiteit-ids vinden](dashboard.md#je-entiteit-ids-vinden).
 
