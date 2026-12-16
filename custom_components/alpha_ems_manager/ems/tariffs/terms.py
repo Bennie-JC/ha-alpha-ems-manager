@@ -106,23 +106,33 @@ class ProfileOverrides:
     version: int
     valid_from: date
     values: tuple[tuple[str, float], ...] = ()
+    # VAT basis the user typed per kind; a kind without an entry keeps the
+    # catalogue component's own ``incl_vat``.
+    incl_vat: tuple[tuple[str, bool], ...] = ()
 
     def __post_init__(self) -> None:
         for kind, value in self.values:
             if kind not in COMPONENT_KINDS:
                 raise ValueError(f"overrides has unknown kind {kind!r}")
             _number(value, f"overrides.{kind}")
+        for kind, flag in self.incl_vat:
+            if kind not in COMPONENT_KINDS:
+                raise ValueError(f"overrides incl_vat has unknown kind {kind!r}")
+            _bool(flag, f"overrides.incl_vat.{kind}")
 
     @property
     def key(self) -> tuple[int, date]:
         return (self.version, self.valid_from)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "version": self.version,
             "valid_from": self.valid_from.isoformat(),
             "values": dict(self.values),
         }
+        if self.incl_vat:
+            out["incl_vat"] = dict(self.incl_vat)
+        return out
 
     @classmethod
     def from_dict(cls, data: Any) -> ProfileOverrides:
@@ -138,7 +148,20 @@ class ProfileOverrides:
             raise ValueError(
                 f"overrides valid_from must be an ISO date, got {raw_from!r}"
             ) from None
-        return cls(version, valid_from, _override_values(data.get("values", {})))
+        return cls(
+            version,
+            valid_from,
+            _override_values(data.get("values", {})),
+            _incl_vat_values(data.get("incl_vat", {})),
+        )
+
+
+def _incl_vat_values(raw: Any) -> tuple[tuple[str, bool], ...]:
+    if not isinstance(raw, Mapping):
+        raise ValueError(f"overrides incl_vat must be an object, got {raw!r}")
+    return tuple(
+        sorted((str(k), _bool(v, f"overrides.incl_vat.{k}")) for k, v in raw.items())
+    )
 
 
 def _override_values(raw: Any) -> tuple[tuple[str, float], ...]:
@@ -245,14 +268,28 @@ class UserTerms:
                 return item.values
         return ()
 
+    def incl_vat_for(self, profile: Profile | None) -> tuple[tuple[str, bool], ...]:
+        """The VAT basis chosen per overridden kind for this profile, else empty."""
+        if profile is None:
+            return ()
+        for item in self.profile_overrides:
+            if item.key == (profile.version, profile.valid_from):
+                return item.incl_vat
+        return ()
+
     def with_overrides(
-        self, profile: Profile, values: tuple[tuple[str, float], ...]
+        self,
+        profile: Profile,
+        values: tuple[tuple[str, float], ...],
+        incl_vat: tuple[tuple[str, bool], ...] = (),
     ) -> UserTerms:
         """Replace the overrides of ``profile``; other profiles stay untouched."""
         key = (profile.version, profile.valid_from)
         kept = tuple(o for o in self.profile_overrides if o.key != key)
         if values:
-            kept = (*kept, ProfileOverrides(*key, tuple(sorted(values))))
+            kept_kinds = {k for k, _ in values}
+            flags = tuple(sorted(f for f in incl_vat if f[0] in kept_kinds))
+            kept = (*kept, ProfileOverrides(*key, tuple(sorted(values)), flags))
         return replace(self, profile_overrides=tuple(sorted(kept, key=lambda o: o.key)))
 
     def confirmation_for(self, profile: Profile | None) -> ProfileConfirmation | None:
@@ -422,13 +459,21 @@ def _confirmed_fallback(
 def _apply(profile: Profile, terms: UserTerms) -> tuple[Profile, list[str]]:
     """Apply overrides and bonus gating; return the profile and reasons."""
     overrides = dict(terms.overrides_for(profile))
+    vat_basis = dict(terms.incl_vat_for(profile))
     reasons: list[str] = []
     used: list[Component] = []
     confirmed_conditions = terms.conditions_for(profile)
     confirmed_components = terms.components_for(profile)
     for comp in profile.components:
         if comp.kind in overrides:
-            used.append(replace(comp, value=overrides[comp.kind], confirmed=True))
+            used.append(
+                replace(
+                    comp,
+                    value=overrides[comp.kind],
+                    confirmed=True,
+                    incl_vat=vat_basis.get(comp.kind, comp.incl_vat),
+                )
+            )
             continue
         if comp.condition is not None and comp.condition not in (confirmed_conditions):
             continue  # bonus without a confirmed condition never counts

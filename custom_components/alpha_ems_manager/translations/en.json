@@ -301,7 +301,9 @@
           "override_feed_in_fee_per_kwh": "Own feed-in fee (EUR/kWh, optional)",
           "override_feed_in_fee_fixed_month": "Own feed-in fee (EUR/month, optional)",
           "override_feed_in_bonus": "Own feed-in bonus (% or EUR/kWh)",
-          "override_fixed_monthly": "Own fixed monthly fee (EUR/month)"
+          "override_fixed_monthly": "Own fixed monthly fee (EUR/month)",
+          "override_purchase_markup_incl_vat": "Purchase markup incl. VAT (EUR/kWh)",
+          "override_fixed_monthly_incl_vat": "Fixed fee incl. VAT (EUR/month)"
         },
         "data_description": {
           "confirm_profile": "Leave off to keep the profile unchecked.",
@@ -317,7 +319,49 @@
           "override_feed_in_fee_per_kwh": "A cost: what you pay per kWh fed in. Leave empty to keep the catalogue value.",
           "override_feed_in_fee_fixed_month": "A cost: a fixed amount you pay per month for feeding in, regardless of volume. Leave empty to keep the catalogue value.",
           "override_feed_in_bonus": "Extra feed-in pay, only when its conditions apply to you. Leave empty to keep the catalogue value.",
-          "override_fixed_monthly": "A cost: the fixed amount you pay the supplier every month, regardless of usage. Leave empty to keep the catalogue value."
+          "override_fixed_monthly": "A cost: the fixed amount you pay the supplier every month, regardless of usage. Leave empty to keep the catalogue value.",
+          "override_purchase_markup_incl_vat": "Switch on when the amount you typed includes VAT, off when it excludes VAT.",
+          "override_fixed_monthly_incl_vat": "Switch on when the amount you typed includes VAT, off when it excludes VAT."
+        }
+      },
+      "supplier_terms_next": {
+        "title": "Confirm your next supplier terms",
+        "description": "This is the profile that takes over on its start date. Fill in and confirm it now so trading is not blocked when it starts.\n\nProfile {supplier} (source: {source}). Check every component below against your own contract. Each line shows the amount, its unit and whether VAT is included. Components marked \"please confirm\" are never applied silently: confirm the profile as shown, or enter your own value.\n\n{components_summary}\n\nStill open: {open}. Confirm each one below or enter an amount; an open component is not applied silently; when it matters for a decision, trading pauses for the affected quarters until you confirm or fill it in. Non-blocking items are left out of the costs shown.\n\n{origins}",
+        "data": {
+          "confirm_profile": "I checked and confirm these components",
+          "confirmed_conditions": "Bonus conditions that apply to me",
+          "confirm_purchase_markup": "Confirm purchase markup (EUR/kWh)",
+          "confirm_feed_in_markup": "Confirm feed-in markup (EUR/kWh)",
+          "confirm_feed_in_fee_per_kwh": "Confirm feed-in fee (EUR/kWh)",
+          "confirm_feed_in_fee_fixed_month": "Confirm feed-in fee (EUR/month)",
+          "confirm_feed_in_bonus": "Confirm feed-in bonus (% or EUR/kWh)",
+          "confirm_fixed_monthly": "Confirm fixed monthly fee (EUR/month)",
+          "override_purchase_markup": "Own purchase markup (EUR/kWh, optional)",
+          "override_feed_in_markup": "Own feed-in markup (EUR/kWh, optional)",
+          "override_feed_in_fee_per_kwh": "Own feed-in fee (EUR/kWh, optional)",
+          "override_feed_in_fee_fixed_month": "Own feed-in fee (EUR/month, optional)",
+          "override_feed_in_bonus": "Own feed-in bonus (% or EUR/kWh)",
+          "override_fixed_monthly": "Own fixed monthly fee (EUR/month)",
+          "override_purchase_markup_incl_vat": "Purchase markup incl. VAT (EUR/kWh)",
+          "override_fixed_monthly_incl_vat": "Fixed fee incl. VAT (EUR/month)"
+        },
+        "data_description": {
+          "confirm_profile": "Leave off to keep the profile unchecked.",
+          "confirmed_conditions": "Only confirmed bonus conditions count.",
+          "confirm_purchase_markup": "What the supplier adds to the market price per kWh you buy. Confirm the catalogue value or enter your own below.",
+          "confirm_feed_in_markup": "What the supplier pays on top of the market price per kWh fed in. Confirm the catalogue value or enter your own below.",
+          "confirm_feed_in_fee_per_kwh": "A cost: what you pay per kWh fed in. Confirm the catalogue value or enter your own below.",
+          "confirm_feed_in_fee_fixed_month": "A cost: a fixed monthly amount for feeding in. Confirm the catalogue value or enter your own below.",
+          "confirm_feed_in_bonus": "Extra feed-in pay, only when its conditions apply to you. Confirm the catalogue value or enter your own below.",
+          "confirm_fixed_monthly": "A cost: the fixed amount you pay the supplier each month. Confirm the catalogue value or enter your own below.",
+          "override_purchase_markup": "The markup the supplier adds to the market price for each kWh you buy. Leave empty to keep the catalogue value.",
+          "override_feed_in_markup": "What the supplier pays on top of the market price per kWh fed in. Leave empty to keep the catalogue value.",
+          "override_feed_in_fee_per_kwh": "A cost: what you pay per kWh fed in. Leave empty to keep the catalogue value.",
+          "override_feed_in_fee_fixed_month": "A cost: a fixed amount you pay per month for feeding in, regardless of volume. Leave empty to keep the catalogue value.",
+          "override_feed_in_bonus": "Extra feed-in pay, only when its conditions apply to you. Leave empty to keep the catalogue value.",
+          "override_fixed_monthly": "A cost: the fixed amount you pay the supplier every month, regardless of usage. Leave empty to keep the catalogue value.",
+          "override_purchase_markup_incl_vat": "Switch on when the amount you typed includes VAT, off when it excludes VAT.",
+          "override_fixed_monthly_incl_vat": "Switch on when the amount you typed includes VAT, off when it excludes VAT."
         }
       },
       "ev": {
@@ -1418,8 +1462,7 @@
           "no_solver": "No solver available",
           "runner_error": "Runner error",
           "blocked_unconfirmed_tariffs": "Not trading: tariffs not confirmed",
-          "unknown_fallback": "Unknown fallback",
-          "none": "No fallback"
+          "unknown_fallback": "Unknown fallback"
         },
         "state_attributes": {
           "ok_solves": {

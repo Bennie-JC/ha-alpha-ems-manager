@@ -168,6 +168,60 @@ def test_override_counts_as_confirmed_and_replaces_value():
     assert comp.confirmed
 
 
+def test_override_vat_basis_replaces_the_catalogue_flag():
+    v = _profile(1, "2026-01-01", None, [_comp("purchase_markup", 0.02)])
+    for flag in (True, False):
+        terms = UserTerms(
+            profile_overrides=(
+                ProfileOverrides(
+                    1,
+                    date(2026, 1, 1),
+                    (("purchase_markup", 0.005),),
+                    (("purchase_markup", flag),),
+                ),
+            ),
+            confirmations=(ProfileConfirmation(1, date(2026, 1, 1)),),
+        )
+        res = resolve(_registry(v), terms, "s", "c", D26)
+        assert res.profile.components[0].incl_vat is flag
+
+
+def test_override_without_a_vat_choice_keeps_the_catalogue_flag():
+    comp = _comp("purchase_markup", 0.02)
+    comp["incl_vat"] = False
+    v = _profile(1, "2026-01-01", None, [comp])
+    terms = _terms(overrides=(("purchase_markup", 0.005),))
+    res = resolve(_registry(v), terms, "s", "c", D26)
+    assert res.profile.components[0].incl_vat is False
+
+
+def test_vat_basis_round_trips_and_stays_off_the_dict_when_unset():
+    plain = ProfileOverrides(1, date(2026, 1, 1), (("fixed_monthly", 5.0),))
+    assert "incl_vat" not in plain.to_dict()
+    chosen = ProfileOverrides(
+        1, date(2026, 1, 1), (("fixed_monthly", 5.0),), (("fixed_monthly", False),)
+    )
+    assert ProfileOverrides.from_dict(chosen.to_dict()) == chosen
+    assert ProfileOverrides.from_dict(plain.to_dict()) == plain
+    with pytest.raises(ValueError, match="unknown kind"):
+        ProfileOverrides.from_dict({**chosen.to_dict(), "incl_vat": {"x": True}})
+    with pytest.raises(ValueError, match="true or false"):
+        ProfileOverrides.from_dict(
+            {**chosen.to_dict(), "incl_vat": {"fixed_monthly": "yes"}}
+        )
+
+
+def test_with_overrides_drops_vat_flags_of_kinds_without_a_value():
+    v = _profile(1, "2026-01-01", None, [_comp("purchase_markup", 0.02)])
+    prof = _registry(v).profiles[0]
+    terms = UserTerms().with_overrides(
+        prof,
+        (("purchase_markup", 0.01),),
+        (("purchase_markup", True), ("fixed_monthly", False)),
+    )
+    assert dict(terms.incl_vat_for(prof)) == {"purchase_markup": True}
+
+
 def test_round_trip():
     terms = UserTerms(
         profile_overrides=(

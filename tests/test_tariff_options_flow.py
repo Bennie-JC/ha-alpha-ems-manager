@@ -371,6 +371,15 @@ def test_unknown_pair_is_rejected_by_the_validator() -> None:
     assert _validate_supplier(registry, good, today) == {}
 
 
+async def finish_next(hass: HomeAssistant, result: dict[str, Any]) -> dict[str, Any]:
+    """Pass the upcoming-profile step untouched so the options get saved."""
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "supplier_terms_next"
+    return await hass.config_entries.options.async_configure(
+        result["flow_id"], {"confirm_profile": False}
+    )
+
+
 async def test_supplier_shows_components_and_stores_confirmation_and_correction(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -392,6 +401,7 @@ async def test_supplier_shows_components_and_stores_confirmation_and_correction(
         step["flow_id"],
         {"confirm_profile": True, "override_purchase_markup": 0.01},
     )
+    result = await finish_next(hass, result)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     options = setup_integration.options
     assert options[CONF_SUPPLIER_ID] == "frank-energie"
@@ -411,9 +421,10 @@ async def test_clearing_the_supplier_drops_stored_terms(
         supplier_id="zonneplan",
         contract_id="dynamic",
     )
-    await hass.config_entries.options.async_configure(
+    nxt = await hass.config_entries.options.async_configure(
         step["flow_id"], {"confirm_profile": False}
     )
+    await finish_next(hass, nxt)
     assert setup_integration.options[CONF_USER_TERMS]["confirmations"] == []
     result = await submit(hass, setup_integration.entry_id, step="supplier")
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -448,8 +459,8 @@ def test_config_flow_never_loads_the_bundled_registry_directly():
                     sites.append((cls.name, fn.name))
     assert sorted(sites) == [
         ("AlphaEmsConfigFlow", "async_step_supplier_terms"),
+        ("AlphaEmsOptionsFlow", "_supplier_terms_form"),
         ("AlphaEmsOptionsFlow", "async_step_supplier"),
-        ("AlphaEmsOptionsFlow", "async_step_supplier_terms"),
     ]
 
 
@@ -541,6 +552,7 @@ async def test_terms_form_lists_open_components_and_stores_confirmation(
             "override_feed_in_markup": 0.01,
         },
     )
+    result = await finish_next(hass, result)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     terms = UserTerms.from_dict(setup_integration.options[CONF_USER_TERMS])
     assert terms.confirmations[0].components == frozenset({"purchase_markup"})
@@ -556,7 +568,7 @@ async def test_terms_form_shows_nothing_open_once_settled(
         supplier_id="frank-energie",
         contract_id="dynamic",
     )
-    await hass.config_entries.options.async_configure(
+    nxt = await hass.config_entries.options.async_configure(
         first["flow_id"],
         {
             "confirm_profile": True,
@@ -567,6 +579,7 @@ async def test_terms_form_shows_nothing_open_once_settled(
             "confirmed_conditions": ["frank_panel_control_daytime"],
         },
     )
+    await finish_next(hass, nxt)
     again = await submit(
         hass,
         setup_integration.entry_id,
@@ -574,3 +587,85 @@ async def test_terms_form_shows_nothing_open_once_settled(
         contract_id="dynamic",
     )
     assert again["description_placeholders"]["open"] == "-"
+
+
+async def test_next_profile_step_stores_overrides_and_vat_basis_separately(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    step = await submit(
+        hass,
+        setup_integration.entry_id,
+        supplier_id="frank-energie",
+        contract_id="dynamic",
+    )
+    nxt = await hass.config_entries.options.async_configure(
+        step["flow_id"],
+        {
+            "confirm_profile": True,
+            "override_purchase_markup": 0.01,
+            "override_purchase_markup_incl_vat": True,
+        },
+    )
+    assert nxt["step_id"] == "supplier_terms_next"
+    _assert_serialisable(nxt)
+    keys = [str(k) for k in nxt["data_schema"].schema]
+    assert "override_purchase_markup_incl_vat" in keys
+    assert "override_fixed_monthly_incl_vat" in keys
+    result = await hass.config_entries.options.async_configure(
+        nxt["flow_id"],
+        {
+            "confirm_profile": True,
+            "override_purchase_markup": 0.02,
+            "override_purchase_markup_incl_vat": False,
+            "override_fixed_monthly": 5.0,
+            "override_fixed_monthly_incl_vat": True,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    terms = UserTerms.from_dict(setup_integration.options[CONF_USER_TERMS])
+    first, second = terms.profile_overrides
+    assert first.valid_from == date(2026, 1, 1)
+    assert dict(first.values) == {"purchase_markup": 0.01}
+    assert dict(first.incl_vat) == {"purchase_markup": True}
+    assert second.valid_from == date(2027, 1, 1)
+    assert dict(second.values) == {"fixed_monthly": 5.0, "purchase_markup": 0.02}
+    assert dict(second.incl_vat) == {
+        "fixed_monthly": True,
+        "purchase_markup": False,
+    }
+    assert [c.valid_from for c in terms.confirmations] == [
+        date(2026, 1, 1),
+        date(2027, 1, 1),
+    ]
+
+
+async def test_next_profile_step_is_skipped_without_an_upcoming_profile(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, monkeypatch
+) -> None:
+    import custom_components.alpha_ems_manager.config_flow as cf
+
+    monkeypatch.setattr(cf, "next_profile_after", lambda *a, **k: None)
+    step = await submit(
+        hass,
+        setup_integration.entry_id,
+        supplier_id="frank-energie",
+        contract_id="dynamic",
+    )
+    result = await hass.config_entries.options.async_configure(
+        step["flow_id"], {"confirm_profile": True}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    terms = UserTerms.from_dict(setup_integration.options[CONF_USER_TERMS])
+    assert len(terms.confirmations) == 1
+
+
+def _assert_serialisable(result: dict[str, Any]) -> None:
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    json_dumps(
+        voluptuous_serialize.convert(
+            result["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    )

@@ -759,7 +759,7 @@ def test_supplier_terms_override_unit_matches_the_component_and_label(
     units = {
         str(m): v.config["unit_of_measurement"]
         for m, v in schema.items()
-        if str(m).startswith("override_")
+        if str(m).startswith("override_") and not str(m).endswith("_incl_vat")
     }
     assert units == {
         "override_purchase_markup": "EUR/kWh",
@@ -786,7 +786,7 @@ def test_supplier_terms_override_unit_follows_the_language(
     units = {
         str(m): v.config["unit_of_measurement"]
         for m, v in schema.items()
-        if str(m).startswith("override_")
+        if str(m).startswith("override_") and not str(m).endswith("_incl_vat")
     }
     assert units["override_fixed_monthly"] == f"EUR/{word}"
     assert units["override_feed_in_fee_fixed_month"] == f"EUR/{word}"
