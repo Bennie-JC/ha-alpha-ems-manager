@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.md). Evidence per gate point: [`docs/ems-ng/RELEASE_GATE_BETA72.md`](docs/ems-ng/RELEASE_GATE_BETA72.md).
 
-Release: published as a full release (`release.yml` dispatched with `prerelease=false`). Open issues #2482, #2576, #2577, #2544, #2557, #2558, #2559, #2578, #2579 and #2580 move to the next release.
+Release: published as a full release (`release.yml` dispatched with `prerelease=false`). The line has no open issues: #2482, #2544, #2557, #2558, #2559, #2576, #2577, #2578, #2579 and #2580 are part of this release.
 
 ### Reserve enforced physically (gate point 1)
 
@@ -43,6 +43,9 @@ Release: published as a full release (`release.yml` dispatched with `prerelease=
 
 - Planned export consumes the netting headroom, in the bridge and the runner snapshot (#2555); test on the 2027 switch and the 2026 DST changes (#2546).
 - One consistent VAT basis and value for a supplier's 2026 feed-in and purchase markup (#2548).
+- A partial year ledger gives netting headroom 0, so export is valued at the feed-in price; a full year keeps using the balance (#2578).
+- `insight.year_totals` reports a reason per import and export meter (statistics missing, no row at the start of the year, not configured) (#2579).
+- New optional setting `netting_ytd_balance_kwh`: a manual year-to-date netting balance, used only when the statistics are missing and only in 2026 (#2580).
 
 ### Dashboard
 
@@ -54,6 +57,10 @@ Release: published as a full release (`release.yml` dispatched with `prerelease=
 - New report-only `emergency_reserve.floor_hold` block (armed, threshold, floor, last write, last reason and a counter and flag for SoC within the margin without a hold) (#2540, #2561).
 - `emergency_reserve` reports `configured_min_soc_percent`, `inverter_cutoff_percent`, `inverter_cutoff_entity_class` and `binding` separately; `floor_source` is `inverter_register` only when the read inverter cutoff binds (#2520, #2565).
 - `wear_cost` block and wear counter on the shared value, one leg only (DC discharge) (#2599).
+- New `plan_execution.hold_divergence`: per day, the number of quarters without a battery command in which plan and reality diverge (#2482); fields in `docs/ems-ng/QUARTER_WATCH_FIELDS.md`.
+- New `wear_cost.time_bound`: equivalent full cycles per year against the time-bound warranty limit, display and flag only (#2559).
+- The live status and the lifecycle mark carry the measured battery-side campaign total (`campaign_battery_kwh`, `campaign_battery_measurable`, mark `battery_kwh`) (#2576).
+- The campaign booking report is judged on the battery side (`booked_battery_kwh`, `basis`), with a parity test (#2577).
 - Per-quarter campaign booking rows reconciled against measured kWh; `net_value_eur` beside the gross expected value; the price-blind battery advice is removed (#2490, #2492, #2512).
 
 ### Wear, accounting and planning
@@ -61,7 +68,14 @@ Release: published as a full release (`release.yml` dispatched with `prerelease=
 - Measure battery charge and discharge per quarter from every power sample; count measured throughput in the net return steps and unplanned quarters in the wear counter; keep throughput in sealed days; parity test (#2575, #2587, #2582, #2589, #2591).
 - Plan quarters without a battery command as natural self-consumption (#2585, #2592); the load champion is scored on base load so the forecast reliability sensor can fill (#2514).
 
+### Reserve and own run
+
+- A running `net_export` run is stopped when the reserve rises above its volatile cutoff; the floor hold takes over. A lowered floor never changes a running run (#2544).
+
 ### Tools and tests
+
+- Offline tool `tools/daily_performance.py`: planned versus actual net cost per 24 h window, with the hindsight optimum; see `docs/DAILY_PERFORMANCE.md` (#2557, #2558).
+- Repair of stale tests after integration (insight purity, floor source, docs tables, matrix harness for the reserve gate, registry index sha); no behaviour change (#2571, PR #2610).
 
 - Synthetic scenario-comparison harness with an optional replay mode (#2562, #2566).
 - Test files per gate point are listed in `docs/ems-ng/RELEASE_GATE_BETA72.md`.
