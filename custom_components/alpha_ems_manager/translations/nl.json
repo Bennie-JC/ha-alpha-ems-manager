@@ -973,6 +973,7 @@
         "no_plan_yet": "Er is nog geen plan gemaakt.",
         "not_reached_within_horizon": "Het plan brengt de batterij binnen de planningshorizon niet tot de minimale laadtoestand.",
         "no_price_data": "Er zijn nog geen day-ahead-prijzen opgeslagen.",
+        "no_price_for_current_quarter": "Er zijn prijzen opgeslagen, maar geen enkele dekt het huidige kwartier.",
         "no_pv": "Er is geen PV-voorspelling beschikbaar.",
         "no_reserve_projection": "Er kon geen reserveprojectie worden gevormd.",
         "no_change_planned": "De noodreservevloer verandert niet binnen de planningshorizon.",

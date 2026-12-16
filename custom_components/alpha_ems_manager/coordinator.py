@@ -5895,7 +5895,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if options is None:
             return []
         if getattr(self.config, "supplier_id", "") and price_unavailable_reason(
-            self
+            self, check_current_quarter=False
         ) in (REASON_SUPPLIER_UNRESOLVED, REASON_SUPPLIER_UNCONFIRMED):
             # A configured supplier that does not resolve (or has no confirmed
             # profile) is never priced from
@@ -5931,7 +5931,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def price_rows_unconfirmed(self) -> bool:
         """Return True when :meth:`display_price_rows` shows market prices (#1618)."""
         return (
-            price_unavailable_reason(self) == REASON_SUPPLIER_UNCONFIRMED
+            price_unavailable_reason(self, check_current_quarter=False)
+            == REASON_SUPPLIER_UNCONFIRMED
             and not self.priced_quarters()
             and bool(self.market_quarters())
         )
