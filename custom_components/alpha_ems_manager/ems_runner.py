@@ -17,6 +17,7 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
 import numpy as np
+from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
 from .airco_write import (
@@ -2168,6 +2169,8 @@ class ShadowRunner:
     _solved_season: Any = None
     #: When the last season-triggered replan was requested (the dwell clock).
     _season_replan_at: datetime | None = None
+    #: Cancel callback of the one pending debounce retry, or ``None``.
+    _retry_unsub: Any = None
     #: The last good LP plan with its inputs; idle cycles keep the previous one.
     last_plan_view: LpPlanView | None = None
     #: Status of the last real (non-idle) solve; idle cycles keep it. Tells
@@ -2317,6 +2320,23 @@ class ShadowRunner:
             return ()
         return (SEASON,)
 
+    def cancel_retry(self) -> None:
+        """Drop the pending debounce retry (unload)."""
+        unsub, self._retry_unsub = self._retry_unsub, None
+        if unsub is not None:
+            unsub()
+
+    def _schedule_retry(self, coordinator: Any, delay_s: float) -> None:
+        """Queue one refresh after ``delay_s``; never more than one is pending."""
+        if self._retry_unsub is not None:
+            return
+
+        async def _fire(_now: Any) -> None:
+            self._retry_unsub = None
+            await coordinator.async_refresh()
+
+        self._retry_unsub = async_call_later(coordinator.hass, delay_s, _fire)
+
     async def async_run(
         self, coordinator: Any, now: datetime, view: RefreshView
     ) -> PlannerOutcome | None:
@@ -2414,6 +2434,8 @@ class ShadowRunner:
         )
         if outcome.trigger == SEASON and outcome.status == STATUS_OK:
             self._season_replan_at = now
+        if outcome.retry_after_s is not None:
+            self._schedule_retry(coordinator, outcome.retry_after_s)
         self.last_outcome = outcome
         if outcome.status != "idle":
             self.last_solved_at = dt_util.utcnow()
