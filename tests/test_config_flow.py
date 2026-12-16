@@ -734,6 +734,59 @@ async def test_control_step_offers_the_schedule_fields_and_keeps_other_options(
             assert options[key] == old
 
 
+async def test_stored_export_margin_survives_saving_another_page(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A stored battery export margin is kept when another page is saved and it
+    reaches the planner as ``Problem.export_margin_eur_kwh``."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import ems_bridge
+    from custom_components.alpha_ems_manager.const import (
+        CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH as MARGIN,
+    )
+
+    from .test_ems_bridge import NOW, _snap
+
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {MARGIN: 0.035}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert setup_integration.options[MARGIN] == 0.035
+
+    # Save a different page with its own form defaults.
+    result = await open_options(hass, setup_integration.entry_id, "control")
+    defaults = {
+        str(m): m.default()
+        for m in result["data_schema"].schema
+        if m.default is not vol.UNDEFINED
+    }
+    assert MARGIN not in defaults
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], defaults
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert setup_integration.options[MARGIN] == 0.035
+
+    config = setup_integration.runtime_data.config
+    assert config.battery_export_margin_eur_per_kwh == 0.035
+    snap = ems_bridge.snapshot_from_coordinator(SimpleNamespace(config=config), NOW)
+    assert snap.battery_export_margin_eur_per_kwh == 0.035
+    from dataclasses import replace
+
+    built = ems_bridge.build_problem_inputs(
+        replace(
+            _snap(),
+            battery_export_margin_eur_per_kwh=snap.battery_export_margin_eur_per_kwh,
+        )
+    )
+    assert built.inputs is not None
+    assert built.inputs.problem.export_margin_eur_kwh == 0.035
+
+
 async def test_options_flow_max_export_kw_is_optional(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:

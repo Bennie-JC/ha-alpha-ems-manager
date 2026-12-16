@@ -208,3 +208,39 @@ def test_non_netting_quarter_resets_headroom_with_consumption():
         export_consumption_kwh=[0.0] * 3,
     )
     assert q.prices == (IMP, FEED, FEED)
+
+
+def _partial(headroom, n=3, capacity=4.0, year_export=0.0, partial_year=True):
+    return marginal_export_prices(
+        [IMP] * n,
+        [FEED] * n,
+        [True] * n,
+        [capacity] * n,
+        headroom,
+        year_export,
+        None,
+        partial_year,
+    ).prices
+
+
+def test_partial_year_without_known_headroom_prices_every_quarter_at_feed_in():
+    p = _partial(0.0)
+    assert p == (FEED, FEED, FEED)
+    assert all(x < IMP for x in p)
+
+
+def test_partial_year_capacity_above_the_headroom_blends_then_feed_in():
+    p = _partial(2.0)
+    assert p[0] == pytest.approx((2 * IMP + 2 * FEED) / 4)
+    assert p[1:] == (FEED, FEED)
+
+
+def test_partial_year_headroom_covering_the_whole_quarter_prices_at_import():
+    p = _partial(4.0)
+    assert p == (IMP, FEED, FEED)
+    assert _partial(100.0)[0] == IMP
+
+
+def test_partial_year_ignores_ledger_export_but_full_year_subtracts_it():
+    assert _partial(2.0, year_export=2.0)[0] == pytest.approx((2 * IMP + 2 * FEED) / 4)
+    assert _partial(2.0, year_export=2.0, partial_year=False) == (FEED,) * 3
