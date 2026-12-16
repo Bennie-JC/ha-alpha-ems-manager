@@ -101,10 +101,15 @@ async def async_auto_confirm(
 
     True when a confirmation was added. Fills the sensor mirror from the store.
     """
-    from .tariff_applied import set_last_applied
+    from .tariff_applied import set_candidate_version, set_last_applied
 
     cache = RegistryCache(hass, entry.entry_id)
-    stored = (await cache.async_load()).get("last_applied")
+    state = await cache.async_load()
+    stored = state.get("last_applied")
+    cached = state.get("candidate_version")
+    set_candidate_version(
+        hass, entry.entry_id, cached if isinstance(cached, int) else None
+    )
     set_last_applied(hass, entry.entry_id, stored if isinstance(stored, dict) else None)
 
     supplier = entry.options.get(CONF_SUPPLIER_ID) or ""

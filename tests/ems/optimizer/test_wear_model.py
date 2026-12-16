@@ -82,15 +82,28 @@ def test_model_source_and_value_with_known_exposure() -> None:
     assert got["bounds"] == {"min": base, "max": base * 2}
 
 
-def test_override_wins_and_reports_override() -> None:
-    options = {CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.0123}
-    got = wm.wear_model(options, {**BASE, "c_rate": 3.0}, base=0.0123, base_source="x")
-    assert got["value"] == 0.0123
-    assert got["source"] == "override"
-    zero = wm.wear_model(
-        {CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.0}, base=0.0, base_source="x"
+def test_a_stored_value_never_reports_override() -> None:
+    from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
+        resolve_wear_dc,
     )
-    assert zero["value"] == 0
+
+    exposure = {**BASE, "c_rate": 3.0}
+    for stored, source in ((0.5, "floor"), (0.0, "fallback"), (0.01, "fallback")):
+        options = {CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: stored}
+        res = resolve_wear_dc(options, None, "option", 1.0, 1.0)
+        assert res.source == source
+        got = wm.wear_model(
+            options, None, base=res.eur_per_dc_kwh, base_source=res.source
+        )
+        assert got["source"] == source
+        assert got["value"] == res.eur_per_dc_kwh
+        # The stress model applies to a stored value again.
+        stressed = wm.wear_model(
+            options, exposure, base=res.eur_per_dc_kwh, base_source=res.source
+        )
+        assert stressed["source"] == wm.SOURCE_MODEL
+        assert stressed["value"] > res.eur_per_dc_kwh
+        assert stressed["stress_factor"] > 1.0
 
 
 def test_diagnostics_block_carries_bounds_and_factor() -> None:

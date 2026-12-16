@@ -19,6 +19,8 @@ from custom_components.alpha_ems_manager.const import (
     CONF_EMERGENCY_RESERVE_ENABLED,
     CONF_EMERGENCY_TARGET_NORMAL,
     EXECUTION_INTENT_GRID_CHARGE,
+    RESERVE_CONFIGURED,
+    RESERVE_EMERGENCY,
 )
 from custom_components.alpha_ems_manager.ems.emergency_reserve import runtime as rt
 from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
@@ -1610,3 +1612,129 @@ async def test_the_window_uses_local_time_not_utc(monkeypatch):
         assert decision.risk.season_level is RiskLevel.NORMAL
     finally:
         dt_util.set_default_time_zone(UTC)
+
+
+# --- floor guarantees through the production path (issue #2619) --------------
+
+_QUIET = SourceReport(
+    source_id="fake",
+    status=SourceStatus.OK,
+    fetched_at=NOW,
+    max_age=timedelta(hours=6),
+)
+_FLOOR_CASES = {
+    "off": ({}, None),
+    "on_not_raised": (ON, _QUIET),
+    "on_raised": (ON, _planned(NOW - timedelta(hours=3))),
+}
+_DEVICE_CUTOFF = 10.0  # the inverter's own cutoff as read; never written here
+
+
+class _SpyServices:
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+
+    async def async_call(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+
+
+async def _write_floor(monkeypatch, case, configured=0.0):
+    """Run the runtime, the coordinator's floor resolution and the plan build.
+
+    Mirrors ``_build_battery_plan`` with the real functions: the decision the
+    runtime stored, ``physical_floor_percent``, ``effective_discharge_floor_percent``
+    and ``build_plan``. Returns the plan reserve and the inverter write spies.
+    """
+    from custom_components.alpha_ems_manager import alphaess_device
+    from custom_components.alpha_ems_manager.plan import build_plan
+
+    options, report = _FLOOR_CASES[case]
+    _use(monkeypatch, *([] if report is None else [_Source(report)]))
+    writes: list = []
+    monkeypatch.setattr(
+        alphaess_device,
+        "plan_dispatch_cutoff",
+        lambda *a, **k: writes.append(("plan_dispatch_cutoff", a, k)),
+    )
+    services = _SpyServices()
+    coord = _coord(options)
+    coord.hass = SimpleNamespace(
+        async_add_executor_job=coord.hass.async_add_executor_job, services=services
+    )
+    await rt.EmergencyReserveRuntime().async_prepare(
+        coord, options, NOW, _inputs(min_soc=configured)
+    )
+    decision = coord.emergency_reserve
+    reserve_now = (
+        decision.current_reserve_frac * 100.0
+        if decision is not None and decision.enabled
+        else None
+    )
+    physical = rt.physical_floor_percent(configured, options, _DEVICE_CUTOFF)
+    resolved = rt.effective_discharge_floor_percent(physical, reserve_now)
+    plan = build_plan(
+        soc_percent=50.0,
+        capacity_kwh=10.0,
+        max_charge_kw=5.0,
+        max_discharge_kw=5.0,
+        round_trip_efficiency_percent=90.0,
+        configured_min_soc_percent=resolved,
+        today_forecast=None,
+        tomorrow_forecast=None,
+        elapsed_intervals=0,
+        today=NOW.date(),
+        discharge_floor_percent=resolved,
+        reserve_binds=resolved > physical,
+    )
+    return plan.reserve, physical, reserve_now, writes, services.calls
+
+
+@pytest.mark.parametrize("configured", [0.0, 2.0])
+async def test_write_floor_per_reserve_state_through_the_production_path(
+    monkeypatch, configured
+):
+    from custom_components.alpha_ems_manager.ems.reserve_model.rounding import (
+        rounded_cutoff_percent,
+    )
+
+    results = {}
+    for case in _FLOOR_CASES:
+        results[case] = await _write_floor(monkeypatch, case, configured)
+    off, not_raised, raised = (results[c][0] for c in _FLOOR_CASES)
+
+    # Off: the policy floor alone (device cutoff binds), no reserve decision.
+    assert results["off"][2] is None
+    assert off.write_floor_percent == max(configured, _DEVICE_CUTOFF)
+    # On, not raised: the reserve target (normal 30 %) beats the physical floor.
+    assert not_raised.write_floor_percent == pytest.approx(
+        max(results["on_not_raised"][1], results["on_not_raised"][2])
+    )
+    assert not_raised.write_floor_percent > off.write_floor_percent
+    # On, raised: the higher floor wins.
+    assert raised.write_floor_percent > not_raised.write_floor_percent
+    assert raised.write_floor_percent == pytest.approx(results["on_raised"][2])
+    for reserve, physical, *_ in results.values():
+        # Policy floor (physical) and real write floor differ when on; never 0.
+        assert reserve.write_floor_percent > 0.0
+        assert reserve.write_floor_percent >= physical
+        assert reserve.rounded_write_floor_percent == rounded_cutoff_percent(
+            reserve.write_floor_percent
+        )
+    assert not_raised.write_floor_percent != results["on_not_raised"][1]
+    assert raised.write_floor_percent != results["on_raised"][1]
+    assert not_raised.source == RESERVE_EMERGENCY
+    assert off.source == RESERVE_CONFIGURED
+
+
+@pytest.mark.parametrize("case", sorted(_FLOOR_CASES))
+async def test_reserve_path_never_writes_or_lowers_the_inverter_cutoff(
+    monkeypatch, case
+):
+    reserve, _physical, _now, writes, service_calls = await _write_floor(
+        monkeypatch, case
+    )
+    assert writes == []
+    assert service_calls == []
+    # The floor handed to control is never below the cutoff the inverter holds.
+    assert reserve.write_floor_percent >= _DEVICE_CUTOFF
+    assert reserve.rounded_write_floor_percent >= _DEVICE_CUTOFF
