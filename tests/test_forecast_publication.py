@@ -325,3 +325,98 @@ def test_a_published_forecast_still_adapts_and_reports_a_total() -> None:
     assert today.forecast_total_kwh is not None
     assert today.forecast_remaining_kwh is not None
     assert today.forecast_total_kwh == pytest.approx(baseline.total_kwh, rel=1e-6)
+
+
+# -- the three "today" totals are named in battery_plan.forecast ---------------
+
+
+def _plan_for(today_total, tomorrow_total, *, adapted=None, day=TODAY):
+    """Build a plan against two synthetic forecasts and return its report."""
+    from custom_components.alpha_ems_manager.api import load_forecast_from
+    from custom_components.alpha_ems_manager.plan import build_plan
+
+    today_fc = build_forecast(live_records(), day, day, TZ)
+    tomorrow_fc = build_forecast(live_records(), day, day + timedelta(days=1), TZ)
+    plan = build_plan(
+        soc_percent=50.0,
+        capacity_kwh=10.0,
+        max_charge_kw=5.0,
+        max_discharge_kw=5.0,
+        round_trip_efficiency_percent=90.0,
+        configured_min_soc_percent=10.0,
+        today_forecast=load_forecast_from(today_fc, tz_key=str(TZ)),
+        tomorrow_forecast=load_forecast_from(tomorrow_fc, tz_key=str(TZ)),
+        elapsed_intervals=2,
+        today=day,
+        adapted_today_total_kwh=adapted,
+    )
+    return plan, today_fc, tomorrow_fc
+
+
+def test_plan_report_names_baseline_and_adapted_totals() -> None:
+    plan, today_fc, tomorrow_fc = _plan_for(None, None, adapted=7.25)
+    block = plan.forecast["today"]
+    other = plan.forecast["tomorrow"]
+
+    assert block["baseline_total_kwh"] == today_fc.total_kwh
+    assert block["total_kwh"] == block["baseline_total_kwh"]
+    assert block["total_source"] == "baseline_forecast"
+    assert block["adapted_total_kwh"] == 7.25
+    assert block["day"] == TODAY.isoformat()
+    # Tomorrow never carries today's figures, and vice versa.
+    assert "adapted_total_kwh" not in other
+    assert other["day"] == (TODAY + timedelta(days=1)).isoformat()
+    assert other["baseline_total_kwh"] == tomorrow_fc.total_kwh
+
+
+def test_plan_report_without_adapted_total_or_forecast() -> None:
+    plan, _, _ = _plan_for(None, None, adapted=None)
+    assert plan.forecast["today"]["adapted_total_kwh"] is None
+
+    from custom_components.alpha_ems_manager.plan import _forecast_report
+
+    report = _forecast_report(None, None, 3.0)
+    assert report["today"] == {
+        "available": False,
+        "unavailable_reason": "forecast_not_built",
+        "adapted_total_kwh": 3.0,
+    }
+    assert report["tomorrow"] == {
+        "available": False,
+        "unavailable_reason": "forecast_not_built",
+    }
+
+
+def test_adapted_total_does_not_change_planned_decisions() -> None:
+    with_total, _, _ = _plan_for(None, None, adapted=99.0)
+    without, _, _ = _plan_for(None, None, adapted=None)
+
+    assert with_total.decision == without.decision
+    assert with_total.candidate == without.candidate
+    assert with_total.reference == without.reference
+
+
+async def test_coordinator_feeds_adapted_total_across_midnight(
+    hass, setup_integration
+) -> None:
+    from .forecast_helpers import history_before, local, refresh_at, seed
+
+    coordinator = setup_integration.runtime_data
+    day_one = date(2026, 8, 19)
+    seed(coordinator, history_before(day_one))
+
+    for moment, today in (
+        (local(day_one, 12, 5), day_one),
+        # First refresh after the midnight rollover.
+        (local(day_one + timedelta(days=1), 0, 5), day_one + timedelta(days=1)),
+    ):
+        await refresh_at(coordinator, moment)
+        block = coordinator.battery_plan.forecast["today"]
+        adapted = coordinator.data["today"]
+
+        assert block["day"] == today.isoformat()
+        assert block["adapted_total_kwh"] == adapted.forecast_total_kwh
+        assert block["baseline_total_kwh"] == block["total_kwh"]
+        assert coordinator.battery_plan.forecast["tomorrow"]["day"] == (
+            (today + timedelta(days=1)).isoformat()
+        )

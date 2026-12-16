@@ -289,6 +289,7 @@ def build_plan(
     tomorrow_pv: Sequence[float | None] = (),
     absorb_surplus: bool = False,
     discharge_floor_percent: float | None = None,
+    adapted_today_total_kwh: float | None = None,
 ) -> BatteryPlan:
     """Build one refresh's plan. Pure, total, and it never raises.
 
@@ -367,7 +368,9 @@ def build_plan(
             unavailable_reason=None,
             target_day=today,
             start_index=min(elapsed_intervals + 1, _count(today_forecast)),
-            forecast=_forecast_report(today_forecast, tomorrow_forecast),
+            forecast=_forecast_report(
+                today_forecast, tomorrow_forecast, adapted_today_total_kwh
+            ),
         )
 
     # Both trajectories absorb on the same terms, so the comparison between them
@@ -391,7 +394,9 @@ def build_plan(
         candidate=candidate,
         target_day=today,
         start_index=min(elapsed_intervals + 1, _count(today_forecast)),
-        forecast=_forecast_report(today_forecast, tomorrow_forecast),
+        forecast=_forecast_report(
+            today_forecast, tomorrow_forecast, adapted_today_total_kwh
+        ),
     )
 
 
@@ -497,13 +502,21 @@ def _projection_note(trajectory: SimulatedTrajectory) -> str:
 
 
 def _forecast_report(
-    today_forecast: LoadForecast | None, tomorrow_forecast: LoadForecast | None
+    today_forecast: LoadForecast | None,
+    tomorrow_forecast: LoadForecast | None,
+    adapted_today_total_kwh: float | None = None,
 ) -> dict[str, Any]:
     """Return what the plan was built against, for diagnostics.
 
     The forecast's identity rather than its contents: the day, whether it was
     published, why not, and how much history stood behind it. That is what joins
     a plan back to the forecast evidence that produced it.
+
+    Three day totals exist for today and differ by definition: the plan's
+    unadapted full-day baseline (``baseline_total_kwh``, also ``total_kwh``),
+    the baseline adjusted by what was measured so far (``adapted_total_kwh``,
+    the coordinator's ``today`` payload), and the house-load sensor (measured
+    so far plus the plan remainder). Reporting only; no decision reads these.
     """
 
     def describe(forecast: LoadForecast | None) -> dict[str, Any]:
@@ -517,10 +530,14 @@ def _forecast_report(
             "model_days": forecast.model_days,
             "confidence_percent": forecast.confidence_percent,
             "total_kwh": forecast.total_kwh,
+            "baseline_total_kwh": forecast.total_kwh,
+            "total_source": "baseline_forecast",
             "timezone": forecast.tz_key,
         }
 
-    return {"today": describe(today_forecast), "tomorrow": describe(tomorrow_forecast)}
+    today_block = describe(today_forecast)
+    today_block["adapted_total_kwh"] = adapted_today_total_kwh
+    return {"today": today_block, "tomorrow": describe(tomorrow_forecast)}
 
 
 # -- reporting ---------------------------------------------------------------
