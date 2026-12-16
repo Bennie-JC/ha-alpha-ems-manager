@@ -305,3 +305,15 @@ def test_reserve_off_with_a_known_plan_keeps_the_old_meaning(
     coord._floor_hold = (RECORDED_HOLD, NOW)
     # The reserve is off and the plan says no floor applies: the hold may end.
     assert coord._held_floor_percent() is None
+
+
+@pytest.fixture(autouse=True)
+def _soc_unknown(monkeypatch):
+    """These tests pin the hold's floor and writes, not the release margins.
+
+    An unreadable SoC keeps the protection (the hold is never dropped blind);
+    the release and re-arm margins are pinned in test_floor_hold_release_above_floor.
+    """
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    monkeypatch.setattr(AlphaEmsCoordinator, "_read_soc_percent", lambda self: None)

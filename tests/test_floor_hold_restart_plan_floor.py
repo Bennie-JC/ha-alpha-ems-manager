@@ -98,6 +98,7 @@ def _stop_coordinator(sent: list):
     coord = _coordinator(sent, const.EXECUTION_INTENT_GRID_CHARGE)
     coord._discharge_cutoff_readback = lambda: 10
     coord._floor_hold = None
+    coord._read_soc_percent = lambda: 12.4  # near the floor: the hold applies
     coord.data = {}  # plan still loading
     return coord
 
@@ -207,6 +208,7 @@ async def test_once_the_plan_is_known_the_hold_moves_to_the_plan_floor(
     from types import SimpleNamespace
 
     coord.data = {"battery_plan": SimpleNamespace(reserve=_reserve(10, 13.09))}
+    coord._read_soc_percent = lambda: 16.0  # within the re-arm margin of 15
     await coord._async_renew_floor_hold(NOW + timedelta(minutes=1), _snapshot(hass))
     assert coord._floor_hold[0] == 15
     assert fake.read_back()[DISPATCH_CUTOFF_SOC] == 15.0

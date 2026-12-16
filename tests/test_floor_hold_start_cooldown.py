@@ -58,6 +58,9 @@ async def _coordinator(hass, config_data, frank, monkeypatch):
     allow_trading(coordinator, allow_grid_charging=True, allow_battery_export=True)
     # The battery sits below this floor: every hold write keeps it.
     monkeypatch.setattr(coordinator, "_held_floor_percent", lambda snapshot=None: FLOOR)
+    monkeypatch.setattr(
+        coordinator, "_floor_hold_needed_now", lambda floor, holding: True
+    )
     return coordinator
 
 

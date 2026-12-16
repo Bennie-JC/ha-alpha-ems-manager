@@ -115,3 +115,15 @@ def test_without_an_own_hold_record_nothing_is_renewed(reserve, floor) -> None:
         )
     )
     assert sent == []
+
+
+@pytest.fixture(autouse=True)
+def _soc_unknown(monkeypatch):
+    """These tests pin the hold's floor and writes, not the release margins.
+
+    An unreadable SoC keeps the protection (the hold is never dropped blind);
+    the release and re-arm margins are pinned in test_floor_hold_release_above_floor.
+    """
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    monkeypatch.setattr(AlphaEmsCoordinator, "_read_soc_percent", lambda self: None)
