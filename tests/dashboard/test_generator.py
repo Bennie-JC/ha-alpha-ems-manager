@@ -450,3 +450,27 @@ def test_ev_expectation_cards_need_ev_planning():
         assert key not in off
     # The rest of the EV view is untouched.
     assert "ev_charge_plan" in off
+
+
+def test_learning_card_shows_the_reliability_reason_while_unknown():
+    """The learning view renders the reason text of the reliability sensor (#2284)."""
+    entity = "sensor.reg_forecast_reliability"
+    cards = [c for c in _cards(_build(FULL)) if entity in str(c.get("content", ""))]
+    assert len(cards) == 1 and cards[0]["type"] == "markdown"
+    text = _render(
+        cards[0]["content"],
+        {entity: "unknown"},
+        {
+            entity: {
+                "unavailable_reason": "no_challenger_forecast",
+                "unavailable_reason_text": "No weather-based comparison forecast.",
+            }
+        },
+    )
+    assert "No weather-based comparison forecast." in text
+    assert "unknown" not in text
+    shown = _render(cards[0]["content"], {entity: "95.0"}, {})
+    assert "95.0 %" in shown
+    # Without any reason the row still never renders blank.
+    bare = _render(cards[0]["content"], {entity: "unknown"}, {})
+    assert "No value yet (no reason reported)" in bare

@@ -255,3 +255,13 @@ def test_sealing_pending_text_names_the_next_day_change():
         assert "refresh" not in json.dumps(text).split('"sealing_pending"')[1][:200]
     assert "next refresh" not in UNAVAILABLE_REASONS["sealing_pending"]
     assert "next day change" in UNAVAILABLE_REASONS["sealing_pending"]
+
+
+def test_reliability_threshold_matches_the_sensor_constant():
+    from custom_components.alpha_ems_manager import sensor, sensor_provider
+
+    assert (
+        sensor_provider._RELIABILITY_MIN_SAMPLES
+        == sensor.FORECAST_RELIABILITY_MIN_SAMPLES
+    )
+    assert "96" in sensor_provider.UNAVAILABLE_REASONS["too_few_samples"]
