@@ -644,3 +644,62 @@ def test_profile_from_config_carries_ev_planning() -> None:
     for options, expected in (({}, False), ({"ev_planning_enabled": True}, True)):
         entry = SimpleNamespace(data={}, options=options)
         assert ds._ev_planning_enabled(entry) is expected
+
+
+async def test_own_sensor_removal_and_creation_resync_the_dashboard(
+    hass: HomeAssistant,
+) -> None:
+    """A sensor dropped by an option change must leave the dashboard (#2500)."""
+    from datetime import timedelta
+    from unittest.mock import AsyncMock, patch
+
+    from homeassistant.helpers import entity_registry as er
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import (
+        MockConfigEntry,
+        async_fire_time_changed,
+    )
+
+    entry = _registry_entry(hass)
+    real = MockConfigEntry(domain="alpha_ems_manager", entry_id=entry.entry_id)
+    real.add_to_hass(hass)
+    registry = er.async_get(hass)
+    own = registry.async_get_or_create(
+        "sensor",
+        "alpha_ems_manager",
+        f"{entry.entry_id}_payback_total",
+        config_entry=real,
+    )
+    with (
+        patch.object(ds, "async_run_dashboard_sync", AsyncMock()) as run_mock,
+        patch.object(ds, "async_apply_device_functions", AsyncMock()),
+    ):
+        unsub = ds.async_track_registry_changes(hass, entry)
+        later = dt_util.utcnow() + timedelta(seconds=ds.REGISTRY_DEBOUNCE_SECONDS + 1)
+        # A foreign entity removed: ignored.
+        hass.bus.async_fire(
+            er.EVENT_ENTITY_REGISTRY_UPDATED,
+            {"action": "remove", "entity_id": "sensor.foreign"},
+        )
+        await hass.async_block_till_done()
+        async_fire_time_changed(hass, later)
+        await hass.async_block_till_done()
+        run_mock.assert_not_awaited()
+        # Our own sensor removed: one sync.
+        registry.async_remove(own.entity_id)
+        await hass.async_block_till_done()
+        async_fire_time_changed(hass, later + timedelta(seconds=10))
+        await hass.async_block_till_done()
+        assert run_mock.await_count == 1
+        # Our own sensor created again: another sync.
+        registry.async_get_or_create(
+            "sensor",
+            "alpha_ems_manager",
+            f"{entry.entry_id}_payback_total",
+            config_entry=real,
+        )
+        await hass.async_block_till_done()
+        async_fire_time_changed(hass, later + timedelta(seconds=30))
+        await hass.async_block_till_done()
+        assert run_mock.await_count == 2
+        unsub()

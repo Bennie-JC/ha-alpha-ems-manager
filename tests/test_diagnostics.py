@@ -1732,10 +1732,34 @@ def test_every_curtailment_key_and_reason_is_documented(lang: str) -> None:
     assert not missing
 
 
-async def test_battery_plan_block_marks_the_legacy_decision_as_not_executed(
-    hass: HomeAssistant, setup_integration: MockConfigEntry
+def _walk_keys(node):
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield key
+            yield from _walk_keys(value)
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _walk_keys(item)
+
+
+def _walk_values(node):
+    if isinstance(node, dict):
+        for value in node.values():
+            yield from _walk_values(value)
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _walk_values(item)
+    else:
+        yield node
+
+
+@pytest.mark.parametrize(
+    "floor_percent", [None, 10.0, 30.0], ids=["off", "on_not_raised", "on_raised"]
+)
+async def test_diagnostics_carry_no_battery_advice_beside_a_hold_plan(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, floor_percent
 ) -> None:
-    """The legacy plan says discharge-like things; the real decision holds (#2243)."""
+    """The price-blind advice is gone; the leading plan's hold is the only word."""
     from datetime import UTC, datetime
 
     from custom_components.alpha_ems_manager.ems.execution.decision import (
@@ -1745,7 +1769,7 @@ async def test_battery_plan_block_marks_the_legacy_decision_as_not_executed(
     from .test_reserve_published import _plan_for
 
     coordinator = setup_integration.runtime_data
-    plan = _plan_for(None)
+    plan = _plan_for(floor_percent)
     coordinator.data = {**(coordinator.data or {}), "battery_plan": plan}
     held = QuarterDecision(
         datetime(2027, 1, 6, 12, 0, tzinfo=UTC),
@@ -1761,23 +1785,18 @@ async def test_battery_plan_block_marks_the_legacy_decision_as_not_executed(
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     block = payload["battery_plan"]
 
-    # The legacy decision moved; the old key is gone and nothing was copied.
+    keys = set(_walk_keys(payload))
+    assert "battery_recommendation" not in keys
+    assert "legacy_decision" not in keys
+    assert "legacy_decision" not in block
+    assert "battery_recommendation" not in block["published"]
+    assert "planned_battery_power_kw" not in block["published"]
+    assert "usable_battery_energy_kwh" in block["published"]
     assert "decision" not in block
-    legacy = block["legacy_decision"]
-    assert legacy["executed"] is False
-    assert {"action", "requested_power_kw", "published_power_kw", "reason"} <= set(
-        legacy
-    )
-    assert legacy["action"] == plan.decision.action
-    # The pointer names a section of the same report: the real decision.
     assert block["executed_decision_key"] == "quarter_decision"
     assert payload[block["executed_decision_key"]]["action"] == "hold"
-    assert "not the executed" in block["published"]["gate"]
-    assert "exactly what the entities show" not in block["published"]["gate"]
-    # Bounded: nothing per-interval was added by the move.
-    assert not any(
-        isinstance(v, list) and len(v) > 16 for v in (*block.values(), *legacy.values())
-    )
+    # Nothing in the report names a discharge as an action value.
+    assert "discharge" not in {v for v in _walk_values(payload) if isinstance(v, str)}
 
 
 # -- persisted diagnostics counters (#2234) -----------------------------------

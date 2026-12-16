@@ -319,11 +319,11 @@ Entiteit-id's staan er zoals ingesteld.
 
 ## Welke beslissing is uitgevoerd? (blok `battery_plan`)
 
-Het blok `battery_plan` is het oude informatieve plan. De actie, het gevraagde vermogen en
-het gepubliceerde vermogen staan onder `legacy_decision` met `executed: false`: ze zijn niet
-wat de batterij deed en kunnen daarvan afwijken. `executed_decision_key` (`quarter_decision`)
-noemt de diagnostiek-sleutel met de echte beslissing van het huidige kwartier. Het attribuut
-`reserve_pct` van de LP-plansensor toont de ondergrens die plan en schrijver gebruiken
+Het blok `battery_plan` bevat geen batterijadvies: er staan geen actie, gevraagd vermogen
+of gepubliceerd vermogen in. `quarter_decision` is de enige beslissing van het huidige
+kwartier, en `executed_decision_key` (`quarter_decision`) noemt die diagnostiek-sleutel.
+Het blok houdt de reserve, het model, de toestand, de prognose en de bruikbare energie
+onder `published`. Het attribuut `reserve_pct` van de LP-plansensor toont de ondergrens die plan en schrijver gebruiken
 (`write_floor_percent`), niet het beleidsdoel.
 
 ## Wat er níet in de diagnostiek staat
