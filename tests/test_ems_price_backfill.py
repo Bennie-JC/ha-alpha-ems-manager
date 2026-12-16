@@ -189,3 +189,14 @@ def test_the_coordinator_resolves_the_frank_current_price_entity() -> None:
     assert discover.call_args.args[1] == "frank1"
     coord.config = SimpleNamespace(frank_entry_id=None)
     assert coord._backfill_entity_id() is None
+
+
+def test_an_unexpected_error_never_escapes_the_background_task() -> None:
+    store = _store()
+    hass = SimpleNamespace(config=SimpleNamespace(components={"recorder"}))
+    job = bf.PriceBackfill(hass, store, lambda: ENTITY, now=lambda: NOW)
+    with patch(
+        "homeassistant.components.recorder.get_instance", side_effect=ValueError("x")
+    ):
+        assert asyncio.run(job.async_run()) == 0
+    assert job.reason == "read_failed" and job.last_run == NOW

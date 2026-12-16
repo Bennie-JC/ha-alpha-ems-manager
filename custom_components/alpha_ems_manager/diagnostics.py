@@ -1316,6 +1316,12 @@ def price_source_diagnostics(
         "retention_days": retention_days,
         "last_plausibility": plausibility,
         "fetched_at": {day.isoformat(): _iso(store.fetched_at(day)) for day in days},
+        **_backfill_block(backfill),
+    }
+
+
+def _backfill_block(backfill: Any) -> dict[str, Any]:
+    return {
         "backfilled_days": getattr(backfill, "backfilled_days", 0),
         "backfill_last_run": _iso(getattr(backfill, "last_run", None)),
         "backfill_reason": getattr(backfill, "reason", None),
@@ -1326,8 +1332,12 @@ def _price_source_report(coordinator: Any) -> dict[str, Any]:
     """Read the optional service and store off the coordinator."""
     service = getattr(coordinator, "price_service", None)
     store = getattr(coordinator, "price_store", None)
-    if service is None or store is None:
+    if store is None:
         return {"enabled": False}
+    if service is None:
+        # The own source is off; the startup backfill still ran against the store.
+        backfill = getattr(coordinator, "price_backfill", None)
+        return {"enabled": False, **_backfill_block(backfill)}
     status = getattr(service, "last_status", None) or getattr(
         coordinator, "price_status", None
     )
