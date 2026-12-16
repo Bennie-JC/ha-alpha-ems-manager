@@ -317,3 +317,111 @@ def _soc_unknown(monkeypatch):
     from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 
     monkeypatch.setattr(AlphaEmsCoordinator, "_read_soc_percent", lambda self: None)
+
+
+# --- rearm margin scaled by max discharge power and tick length (#2439) -----
+# Synthetic: capacity 10 kWh, release margin 5, tick 0.25 h.
+
+from custom_components.alpha_ems_manager.ems.execution.lp_floor_hold import (  # noqa: E402
+    FLOOR_HOLD_RELEASE_MARGIN_PERCENT,
+    floor_hold_needed,
+    floor_hold_rearm_margin,
+)
+
+# (configured floor, emergency reserve floor, wanted = the higher floor wins)
+_RESERVE_STATES = [
+    pytest.param(20, None, 20, id="reserve-off"),
+    pytest.param(20, 15, 20, id="reserve-on-not-raised"),
+    pytest.param(20, 30, 30, id="reserve-on-raised"),
+]
+
+
+def _margin(kw):
+    return floor_hold_rearm_margin(
+        capacity_kwh=10.0, max_discharge_kw=kw, tick_hours=0.25
+    )
+
+
+def test_margin_is_capped_below_release_margin() -> None:
+    assert _margin(5.0) == FLOOR_HOLD_RELEASE_MARGIN_PERCENT - 1.0 == 4.0
+
+
+def test_margin_keeps_base_for_low_power() -> None:
+    assert _margin(0.5) == 2.0
+
+
+@pytest.mark.parametrize("kw", [None, 0.0, -1.0])
+def test_margin_unknown_discharge_keeps_base(kw) -> None:
+    assert _margin(kw) == 2.0
+    assert (
+        floor_hold_rearm_margin(
+            capacity_kwh=None, max_discharge_kw=5.0, tick_hours=0.25
+        )
+        == 2.0
+    )
+
+
+def _needed(coord_floor, soc, holding, kw):
+    margin = _margin(kw)
+    return floor_hold_needed(
+        soc_percent=soc,
+        floor_percent=coord_floor,
+        holding=holding,
+        rearm_margin_percent=margin,
+    )
+
+
+@pytest.mark.parametrize(("configured", "reserve", "wanted"), _RESERVE_STATES)
+def test_high_power_rearms_at_floor_plus_four(configured, reserve, wanted) -> None:
+    assert _needed(wanted, wanted + 3.0, False, 5.0) is True
+    assert _needed(wanted, wanted + 4.0, False, 5.0) is True
+    assert _needed(wanted, wanted + 4.5, False, 5.0) is False
+
+
+@pytest.mark.parametrize(("configured", "reserve", "wanted"), _RESERVE_STATES)
+def test_low_power_keeps_base_margin(configured, reserve, wanted) -> None:
+    assert _needed(wanted, wanted + 2.0, False, 0.5) is True
+    assert _needed(wanted, wanted + 2.5, False, 0.5) is False
+
+
+@pytest.mark.parametrize("kw", [0.5, 5.0, 50.0])
+def test_scaled_margin_cannot_flap(kw) -> None:
+    floor = 20
+    held = False
+    seen = []
+    # SoC falls to the rearm point, then rises past the release margin and back.
+    path = [28, 26, 24.5, 23, 22, 23, 24.5, 25.5, 24.5, 23, 22]
+    for soc in path:
+        held = _needed(floor, soc, held, kw)
+        seen.append(held)
+    # Released only above floor + release; never released below it, and a
+    # SoC inside the band keeps the previous state.
+    assert all(
+        h for soc, h in zip(path, seen, strict=True) if soc <= floor + _margin(kw)
+    )
+    assert all(not h for soc, h in zip(path, seen, strict=True) if soc > floor + 5.0)
+    for i in range(1, len(path)):
+        if floor + _margin(kw) < path[i] <= floor + 5.0:
+            assert seen[i] == seen[i - 1]
+
+
+@pytest.mark.parametrize(("configured", "reserve", "wanted"), _RESERVE_STATES)
+def test_call_site_passes_capacity_and_discharge_limit(
+    configured, reserve, wanted
+) -> None:
+    """``_floor_hold_needed_now`` feeds the config values into the margin."""
+    from custom_components.alpha_ems_manager import coordinator as coord_mod
+
+    coord = object.__new__(coord_mod.AlphaEmsCoordinator)
+    coord.config = SimpleNamespace(
+        battery_capacity_kwh=10.0, battery_max_discharge_kw=5.0
+    )
+    coord._read_soc_percent = lambda: wanted + 3.0
+    assert coord._floor_hold_needed_now(wanted, False) is True
+    coord._read_soc_percent = lambda: wanted + 4.5
+    assert coord._floor_hold_needed_now(wanted, False) is False
+    coord.config = SimpleNamespace(
+        battery_capacity_kwh=10.0, battery_max_discharge_kw=0.5
+    )
+    coord._read_soc_percent = lambda: wanted + 3.0
+    assert coord._floor_hold_needed_now(wanted, False) is False

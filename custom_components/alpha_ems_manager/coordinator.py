@@ -549,7 +549,11 @@ from .ems.emergency_reserve.types import ReserveDecision
 from .ems.execution.decision import decision_at
 from .ems.execution.export_gate import battery_export_plannable
 from .ems.execution.external_writes import ExternalWriteTracker
-from .ems.execution.lp_floor_hold import decide_lp_floor_hold, floor_hold_needed
+from .ems.execution.lp_floor_hold import (
+    decide_lp_floor_hold,
+    floor_hold_needed,
+    floor_hold_rearm_margin,
+)
 from .ems.execution.pv_curtail import battery_unable_to_take, pv_off_refusal
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.error_trend import ErrorTrend
@@ -9209,8 +9213,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @callback
     def _floor_hold_needed_now(self, floor: int, holding: bool) -> bool:
         """Return whether a power-0 hold may exist at the current SoC (hysteresis)."""
+        margin = floor_hold_rearm_margin(
+            capacity_kwh=getattr(self.config, "battery_capacity_kwh", None),
+            max_discharge_kw=getattr(self.config, "battery_max_discharge_kw", None),
+            tick_hours=QUARTER_MINUTES / 60.0,
+        )
         return floor_hold_needed(
-            soc_percent=self._read_soc_percent(), floor_percent=floor, holding=holding
+            soc_percent=self._read_soc_percent(),
+            floor_percent=floor,
+            holding=holding,
+            rearm_margin_percent=margin,
         )
 
     async def _async_release_floor_hold(
