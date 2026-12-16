@@ -84,8 +84,38 @@ FLOOR_HOLD_REARM_MARGIN_PERCENT = 2.0
 FLOOR_HOLD_RELEASE_MARGIN_PERCENT = 5.0
 
 
+def floor_hold_rearm_margin(
+    *,
+    capacity_kwh: float | None,
+    max_discharge_kw: float | None,
+    tick_hours: float,
+) -> float:
+    """Return the rearm margin (percent points above the wanted floor).
+
+    Between ticks the inverter runs natively, so the margin covers what the
+    battery can discharge in one tick: ``max_discharge_kw * tick_hours /
+    capacity_kwh * 100``, never below :data:`FLOOR_HOLD_REARM_MARGIN_PERCENT`
+    and capped one point under the release margin so the hold cannot flap.
+    Unknown or non-positive inputs keep the base margin.
+    """
+    margin = FLOOR_HOLD_REARM_MARGIN_PERCENT
+    if (
+        capacity_kwh is not None
+        and max_discharge_kw is not None
+        and capacity_kwh > 0
+        and max_discharge_kw > 0
+        and tick_hours > 0
+    ):
+        margin = max(margin, max_discharge_kw * tick_hours / capacity_kwh * 100.0)
+    return min(margin, FLOOR_HOLD_RELEASE_MARGIN_PERCENT - 1.0)
+
+
 def floor_hold_needed(
-    *, soc_percent: float | None, floor_percent: int, holding: bool
+    *,
+    soc_percent: float | None,
+    floor_percent: int,
+    holding: bool,
+    rearm_margin_percent: float = FLOOR_HOLD_REARM_MARGIN_PERCENT,
 ) -> bool:
     """Return whether a power-0 floor hold may be in place at this SoC.
 
@@ -94,7 +124,7 @@ def floor_hold_needed(
     """
     if soc_percent is None:
         return True
-    if soc_percent <= floor_percent + FLOOR_HOLD_REARM_MARGIN_PERCENT:
+    if soc_percent <= floor_percent + rearm_margin_percent:
         return True
     if soc_percent > floor_percent + FLOOR_HOLD_RELEASE_MARGIN_PERCENT:
         return False
