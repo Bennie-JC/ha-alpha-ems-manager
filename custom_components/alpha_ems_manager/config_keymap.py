@@ -105,6 +105,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "ev_power_min_w",
         "ev_required_energy_kwh",
         "export_floor_eur_kwh",
+        "export_uncertainty_cap_eur_per_kwh",
         "export_tax_refund_eur_kwh",
         "feed_in_fee_eur_kwh",
         "frank_entry_id",

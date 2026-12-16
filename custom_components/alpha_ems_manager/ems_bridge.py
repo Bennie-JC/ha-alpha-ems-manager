@@ -62,11 +62,15 @@ from .ems.forecast.efficiency_resolve import (
 from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.capacity_trend import CapacityTrendState
-from .ems.optimizer.margins import effective_hurdle
+from .ems.optimizer.margins import effective_export_margin, effective_hurdle
 from .ems.optimizer.model import Problem, clamp_exports
 from .ems.optimizer.params import season_margin_factor
 from .ems.optimizer.result import DeviceIntent, PlanResult, solve_plan
-from .ems.optimizer.scenarios import expected_load_surplus, generate_scenarios
+from .ems.optimizer.scenarios import (
+    expected_load_surplus,
+    export_uncertainty_margin,
+    generate_scenarios,
+)
 from .ems.optimizer.terminal import (
     TerminalValue,
     conservative_import_price,
@@ -269,6 +273,9 @@ class BridgeSnapshot:
     wear_capacity_raise: float | None = None
     # EUR per exported AC battery kWh; reaches ``Problem.export_margin_eur_kwh``.
     battery_export_margin_eur_per_kwh: float = 0.0
+    # Cap of the forecast-uncertainty export margin (EUR per exported AC kWh);
+    # 0 disables it. Only ever part of ``Problem.export_margin_eur_kwh``.
+    export_uncertainty_cap_eur_per_kwh: float = 0.0
     # Longest horizon to plan (quarters); above MAX_STEPS a 192-step fallback
     # problem is built as well.
     horizon_steps: int = MAX_STEPS
@@ -454,6 +461,36 @@ def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
 
 def _non_negative(value: Any) -> float:
     return max(0.0, float(value)) if _fin(value) else 0.0
+
+
+def _export_margins(
+    snap: BridgeSnapshot, start: datetime, steps: int, imports: Sequence[float]
+) -> tuple[float, ...]:
+    """Per-step battery export margin: max(flat, uncertainty), never a sum.
+
+    The uncertainty part comes from the load and PV bands (0 without them or
+    with a zero cap). Only the export side is touched.
+    """
+    flat = _non_negative(snap.battery_export_margin_eur_per_kwh)
+    load = pv = None
+    if snap.load_forecast is not None and snap.pv_forecast is not None:
+        load = _slice_series(snap.load_forecast, start, steps)
+        pv = _slice_series(snap.pv_forecast, start, steps)
+    cap = _non_negative(snap.export_uncertainty_cap_eur_per_kwh)
+    unc = export_uncertainty_margin(load, pv, imports[:steps], cap)
+    return tuple(effective_export_margin(flat, u) for u in unc)
+
+
+def _step_export_margin(
+    snap: BridgeSnapshot, steps: int, margins: Sequence[float] | None
+) -> float | Sequence[float]:
+    """The flat margin when no per-step margin is given or all steps agree."""
+    flat = _non_negative(snap.battery_export_margin_eur_per_kwh)
+    if margins is None or len(margins) != steps:
+        return flat
+    if all(m == margins[0] for m in margins):
+        return margins[0]
+    return tuple(margins)
 
 
 def wear_for_battery(snap: BridgeSnapshot, battery: BatterySpec) -> WearResolution:
@@ -750,6 +787,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         battery.capacity_kwh * battery.max_soc_frac,
     )
     hurdle, battery = _hurdle_and_wear(snap, battery)
+    export_margins = _export_margins(snap, start, steps, imports)
     scenario_bands = None
     if steps > MAX_STEPS:
         scenario_bands = (
@@ -768,6 +806,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         soc,
         hurdle,
         scenario_bands,
+        export_margins,
     )
     fallback = None
     if steps > MAX_STEPS:
@@ -782,6 +821,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
             ac,
             soc,
             hurdle,
+            export_margin=export_margins[:MAX_STEPS],
         )
     digest = hashlib.sha256(
         repr((start.isoformat(), tuple(market), tuple(exports), snap.tariff)).encode()
@@ -816,6 +856,7 @@ def _make_problem(
     soc: float,
     hurdle: float,
     scenario_bands: tuple[ForecastSeries | None, ForecastSeries | None] | None = None,
+    export_margin: Sequence[float] | None = None,
 ) -> Problem:
     """``scenario_bands`` (extended horizon) selects the scenario terminal value."""
     terminal: TerminalValue | None = None
@@ -881,7 +922,7 @@ def _make_problem(
         recovery_soc0_kwh=snap.soc_kwh,
         recovery_mode=None if mode is None else str(mode.mode),
         hurdle_eur_kwh=hurdle,
-        export_margin_eur_kwh=_non_negative(snap.battery_export_margin_eur_per_kwh),
+        export_margin_eur_kwh=_step_export_margin(snap, steps, export_margin),
         allow_grid_charging=snap.allow_grid_charging,
         block_arbitrage=block_all,
         block_arbitrage_steps=block_steps,
@@ -1253,6 +1294,7 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         wear_options=options,
         wear_capacity_raise=capacity_raise_for(coordinator),
         battery_export_margin_eur_per_kwh=c("battery_export_margin_eur_per_kwh", 0.0),
+        export_uncertainty_cap_eur_per_kwh=c("export_uncertainty_cap_eur_per_kwh", 0.0),
     )
 
 

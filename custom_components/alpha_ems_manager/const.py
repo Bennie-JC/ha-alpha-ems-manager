@@ -2734,6 +2734,19 @@ DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: Final = 0.02
 MIN_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: Final = 0.0
 MAX_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: Final = 1.0
 
+#: Upper bound of the forecast-uncertainty margin on battery export. beta.72.
+#:
+#: **Basis: EUR per AC kWh the battery exports.** The bridge derives a
+#: per-quarter margin from the load (P90) and PV (P10) spread against P50 (see
+#: ``scenarios.export_uncertainty_margin``) and caps it here. The planner uses
+#: ``max(flat export margin, uncertainty margin)`` per step, never a sum. It
+#: touches no buy-side price, hurdle or reserve and is separate from the
+#: reserve's own uncertainty margin. 0 disables it.
+CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH: Final = "export_uncertainty_cap_eur_per_kwh"
+DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH: Final = 0.01
+MIN_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH: Final = 0.0
+MAX_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH: Final = 0.5
+
 #: What the battery cost, what came back, and when it was bought. beta.42.
 #:
 #: **All four optional, because they are genuinely absent rather than defaulted** --

@@ -62,6 +62,7 @@ async def test_advanced_page_has_only_optional_fields(
         "grid_charge_margin_eur_per_kwh",
         "battery_throughput_cost_eur_per_kwh",
         "battery_export_margin_eur_per_kwh",
+        "export_uncertainty_cap_eur_per_kwh",
         "own_price_source_enabled",
         "own_price_source_order",
         "entsoe_token",
