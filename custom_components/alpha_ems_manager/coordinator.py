@@ -6880,7 +6880,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             record["write_count"] += 1
 
     @callback
-    def _note_quarter_arm_attempt(self, now: datetime | None = None) -> None:
+    def _note_quarter_arm_attempt(self, now: datetime) -> None:
         """Count one authorised arm sequence for this row.
 
         Authorised, not merely planned, so ``armed`` is exactly true. A refused arm
@@ -6889,10 +6889,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         record = self._open_row_provenance()
         if record is not None:
             record["arm_attempts"] += 1
-            if now is not None:
-                # Row-scoped, not cleared by the progress reset: the reset the arm
-                # triggers runs on the next tick and must still find this.
-                self._quarter_armed_at = now
+            # Row-scoped, not cleared by the progress reset: the reset the arm
+            # triggers runs on the next tick and must still find this.
+            self._quarter_armed_at = now
 
     @callback
     def _note_quarter_refusal(self, reason: str | None) -> None:

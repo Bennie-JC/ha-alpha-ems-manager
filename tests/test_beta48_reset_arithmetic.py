@@ -772,3 +772,47 @@ def test_crosscheck_is_none_without_a_soc_pair() -> None:
     result = _crosscheck_after(lambda _m: None)
     assert result["realised_crosscheck"] is None
     assert result["realised_crosscheck_soc_kwh"] is None
+
+
+def test_the_arm_note_records_the_arm_time_on_the_open_row() -> None:
+    """The arm event is what feeds the seed: it stores ``now`` for the open row."""
+    rig = _charging_rig(armed_at=None)
+    arm = ROW_OPENS + timedelta(seconds=2)
+    rig.c._quarter_provenance = {}
+    rig.c._note_quarter_arm_attempt(arm)
+    assert rig.c._quarter_armed_at == arm
+    # And the stored time is what the next accrual seeds from, end to end.
+    rig.tick(ROW_OPENS + timedelta(seconds=31))
+    assert rig.c._quarter_battery_kwh == pytest.approx(_kwh_for(29.0), abs=1e-9)
+
+
+def test_the_published_row_carries_the_crosscheck_and_the_integrated_energy() -> None:
+    """AC-4 on the real record path: ``_record_completed_quarter``."""
+    rig = _charging_rig(armed_at=ROW_OPENS)
+    _run_early_stopped_charge(rig, _soc_rising(16.64 / 599.0))
+    integrated = rig.c._quarter_battery_kwh
+    row = _publish(rig)
+    assert row["realised_crosscheck"] == "agrees"
+    assert row["realised_crosscheck_soc_kwh"] == pytest.approx(1.664, abs=0.01)
+    assert row["realised_crosscheck_efficiency_pct"] is not None
+    assert row["realized_battery_kwh"] == pytest.approx(integrated, abs=1e-3)
+
+    rig = _charging_rig(armed_at=ROW_OPENS)
+    _run_early_stopped_charge(rig, _soc_rising(5.0 / 599.0))
+    row = _publish(rig)
+    assert row["realised_crosscheck"] == "disagrees"
+    assert row["realized_battery_kwh"] == pytest.approx(1.75, rel=0.05)
+
+    rig = _charging_rig(armed_at=ROW_OPENS)
+    _run_early_stopped_charge(rig, lambda _m: None)
+    assert _publish(rig)["realised_crosscheck"] is None
+
+
+def _publish(rig: _Rig) -> dict:
+    """Run the real ``_record_completed_quarter`` and return the stored row."""
+    rig.c._completed_quarters = deque(maxlen=50)
+    rig.c._quarter_provenance = {}
+    rig.c._plan = None
+    rig.c._carried = None
+    rig.c._record_completed_quarter(rig.c._quarter, "quarter_expired", accrue=False)
+    return rig.c._completed_quarters[-1]
