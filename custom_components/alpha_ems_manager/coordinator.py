@@ -9433,7 +9433,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             }
             ring.update(self._quarter_ring_fields(now, stop_reason=reason))
             self._physical_decisions.append(ring)
-        except Exception:  # noqa: BLE001 - a diagnostics fault never blocks a stop
+        except Exception:  # a diagnostics fault never blocks a stop
             _LOGGER.exception("Could not record the execution stop")
 
     @callback
