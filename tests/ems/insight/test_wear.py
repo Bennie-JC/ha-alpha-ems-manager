@@ -44,3 +44,23 @@ def test_measured_and_planned_wear_share_the_dc_discharge_basis() -> None:
     # Prices are zero, so the net return is the wear plus the SoC adjustment (0).
     result = net_return([flow], [(0.0, 0.0)], wear, 4.0, 0.0)
     assert result.wear_eur == pytest.approx(-planned)
+
+
+def test_consumers_keep_the_same_wear_for_unchanged_inputs() -> None:
+    """The AC conversion of the unchanged default is what every consumer reads."""
+    from custom_components.alpha_ems_manager.ems.optimizer.margins import (
+        wear_dc_from_ac_option,
+    )
+    from custom_components.alpha_ems_manager.ems.optimizer.params import (
+        PARAM_WEAR,
+        resolve_parameters,
+    )
+    from custom_components.alpha_ems_manager.ems.optimizer.wear_model import (
+        wear_model,
+    )
+
+    option = resolve_parameters({})[PARAM_WEAR].value
+    assert option == wear_model({})["value"] == 0.005
+    assert wear_dc_from_ac_option(option, 0.9, 0.9) == pytest.approx(
+        0.005 * (0.9 + 1 / 0.9)
+    )
