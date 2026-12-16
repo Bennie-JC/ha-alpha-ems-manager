@@ -24,6 +24,7 @@ from custom_components.alpha_ems_manager.ems.discovery.profile import (
     InstallationProfile,
 )
 from custom_components.alpha_ems_manager.ems.forecast import battery_learn as bl
+from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
 from custom_components.alpha_ems_manager.ems_runtime import learned as learned_mod
 from custom_components.alpha_ems_manager.option_suggestions import (
     suggest_battery_capacity,
@@ -169,7 +170,7 @@ def _coord(configured):
         hass=_Hass(_Store()),
         entry=SimpleNamespace(entry_id="e1"),
         config=SimpleNamespace(battery_capacity_kwh=configured),
-        ems_learned=SimpleNamespace(),
+        ems_learned=LearnedState(),
         learned_battery=None,
     )
 
@@ -185,7 +186,13 @@ def test_learn_battery_without_capacity_proposes_a_likely_value(configured):
     est = coord.learned_battery
     assert est.capacity_kwh == pytest.approx(10.0, rel=0.02)
     assert est.capacity_source == "learned" and est.capacity_confidence == "likely"
-    assert coord.hass.data[learned_mod.EMS_STORE_DATA_KEY]["e1"].saved == []
+    # The proposal is persisted through the save path (#2394) with its source.
+    saved = coord.hass.data[learned_mod.EMS_STORE_DATA_KEY]["e1"].saved
+    assert len(saved) == 1
+    assert saved[0].battery["capacity_source"] == "learned"
+    assert saved[0].battery["capacity_confidence"] == "likely"
+    assert saved[0].battery["capacity_kwh"] == pytest.approx(est.capacity_kwh)
+    assert coord.ems_learned is saved[0]
 
 
 def test_learn_battery_without_capacity_and_weak_evidence_proposes_nothing():
