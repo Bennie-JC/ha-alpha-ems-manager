@@ -27,7 +27,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
@@ -619,13 +619,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     # a reload cannot leave a duplicate behind.
     coordinator.async_start()
 
+    unsub_stop: CALLBACK_TYPE | None = None
+
     async def _flush_on_stop(_event: Event) -> None:
         """Persist learning data when Home Assistant shuts down."""
+        nonlocal unsub_stop
+        unsub_stop = None  # the bus removed this one-time listener itself
         await coordinator.async_shutdown_store()
 
-    entry.async_on_unload(
-        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _flush_on_stop)
-    )
+    unsub_stop = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _flush_on_stop)
+
+    @callback
+    def _unsub_stop_if_pending() -> None:
+        if unsub_stop is not None:
+            unsub_stop()
+
+    entry.async_on_unload(_unsub_stop_if_pending)
     entry.async_on_unload(async_setup_registry_update(hass, entry))
     # The dashboard needs Lovelace, which can come up after this entry on a
     # cold start: sync now, and once more when Home Assistant has started.
@@ -635,15 +644,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
         name=f"{DOMAIN}_dashboard_sync_{entry.entry_id}",
     )
     if not hass.is_running:
+        unsub_started: CALLBACK_TYPE | None = None
 
         async def _sync_dashboard_when_started(_event: Event) -> None:
+            # A listen_once listener is removed by the bus when it fires; the
+            # unload must not call its stale handle again.
+            nonlocal unsub_started
+            unsub_started = None
             await async_run_dashboard_sync(hass, entry)
 
-        entry.async_on_unload(
-            hass.bus.async_listen_once(
-                EVENT_HOMEASSISTANT_STARTED, _sync_dashboard_when_started
-            )
+        unsub_started = hass.bus.async_listen_once(
+            EVENT_HOMEASSISTANT_STARTED, _sync_dashboard_when_started
         )
+
+        @callback
+        def _unsub_started_if_pending() -> None:
+            if unsub_started is not None:
+                unsub_started()
+
+        entry.async_on_unload(_unsub_started_if_pending)
     entry.async_on_unload(async_track_language_change(hass, entry))
     entry.async_on_unload(async_track_registry_changes(hass, entry))
     entry.async_on_unload(

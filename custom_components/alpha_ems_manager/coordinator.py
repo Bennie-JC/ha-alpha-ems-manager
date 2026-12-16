@@ -184,6 +184,7 @@ from .const import (
     CONF_EV_POWER_ENTITY,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
+    CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     CONF_FEED_IN_FEE_EUR_KWH,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
@@ -258,6 +259,7 @@ from .const import (
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     DEFAULT_DRY_RUN,
+    DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_POWER_SIGN,
     DEFAULT_OWN_PRICE_SOURCE_ENABLED,
@@ -1173,6 +1175,9 @@ class SourceConfig:
     #: Margin battery export must beat self-consumption by (EUR per exported AC
     #: kWh); see :data:`CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH`.
     battery_export_margin_eur_per_kwh: float
+    #: Cap of the forecast-uncertainty export margin (EUR per exported AC kWh);
+    #: see :data:`CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH`. 0 disables it.
+    export_uncertainty_cap_eur_per_kwh: float
     allow_grid_charging: bool
     allow_battery_export: bool
     #: What the battery cost, what came back, and when it was bought. beta.42.
@@ -1353,6 +1358,10 @@ class SourceConfig:
             battery_export_margin_eur_per_kwh=_number(
                 value(CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH),
                 DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+            ),
+            export_uncertainty_cap_eur_per_kwh=_number(
+                value(CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH),
+                DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
             ),
             allow_grid_charging=bool(
                 value(CONF_ALLOW_GRID_CHARGING, DEFAULT_ALLOW_GRID_CHARGING)

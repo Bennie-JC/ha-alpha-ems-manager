@@ -110,6 +110,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "grid_charge_margin_eur_per_kwh",
         "battery_throughput_cost_eur_per_kwh",
         "battery_export_margin_eur_per_kwh",
+        "export_uncertainty_cap_eur_per_kwh",
         "own_price_source_enabled",
         "own_price_source_order",
         "entsoe_token",
@@ -120,6 +121,16 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "grid_export_energy_entity",
         "battery_charge_energy_entity",
         "battery_discharge_energy_entity",
+        "clear_daily_house_load_entity",
+        "clear_grid_import_energy_entity",
+        "clear_grid_export_energy_entity",
+        "clear_battery_charge_energy_entity",
+        "clear_battery_discharge_energy_entity",
+        "clear_battery_efficiency_override",
+        "clear_boiler_kwh_day_override",
+        "clear_ev_kwh_day_override",
+        "clear_grid_power_alt_entity",
+        "clear_pv_power_alt_entity",
     ],
     "emergency": [
         "emergency_reserve_enabled",
@@ -279,6 +290,14 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "boiler_investment_eur",
         "pv_investment_eur",
         "heat_pump_investment_eur",
+        "clear_max_export_kw",
+        "clear_battery_investment_eur",
+        "clear_battery_subsidy_eur",
+        "clear_other_one_time_credit_eur",
+        "clear_battery_investment_date",
+        "clear_boiler_investment_eur",
+        "clear_pv_investment_eur",
+        "clear_heat_pump_investment_eur",
     ],
     # Boiler and airco: one page each, planning inputs only.
     "boiler": [
@@ -311,6 +330,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     "supplier": [
         "supplier_id",
         "contract_id",
+        "clear_supplier_id",
+        "clear_contract_id",
     ],
     # Statutory values and fees; empty means automatic.
     "supplier_advanced": [
@@ -322,6 +343,10 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "tax_reduction_eur_year",
         "tax_reduction_from",
         "registry_remote_update",
+        "clear_energy_tax_eur_kwh",
+        "clear_export_tax_refund_eur_kwh",
+        "clear_feed_in_fee_eur_kwh",
+        "clear_export_floor_eur_kwh",
     ],
 }
 

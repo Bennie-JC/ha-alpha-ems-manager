@@ -91,3 +91,13 @@ def test_effective_export_margin_is_max_not_sum() -> None:
     assert effective_export_margin(0.02, 0.0) == pytest.approx(0.02)
     with pytest.raises(ValueError, match="margins"):
         effective_export_margin(-0.01, 0.0)
+
+
+def test_effective_export_margin_is_the_max_of_flat_and_uncertainty() -> None:
+    from custom_components.alpha_ems_manager.ems.optimizer.margins import (
+        effective_export_margin,
+    )
+
+    assert effective_export_margin(0.02, 0.01) == 0.02
+    assert effective_export_margin(0.02, 0.03) == 0.03  # not 0.05
+    assert effective_export_margin(0.0, 0.0) == 0.0

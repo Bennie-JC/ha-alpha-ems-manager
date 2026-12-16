@@ -1888,6 +1888,9 @@ def snapshot_from_refresh(
         battery_export_margin_eur_per_kwh=getattr(
             cfg, "battery_export_margin_eur_per_kwh", 0.0
         ),
+        export_uncertainty_cap_eur_per_kwh=getattr(
+            cfg, "export_uncertainty_cap_eur_per_kwh", 0.0
+        ),
     )
 
 

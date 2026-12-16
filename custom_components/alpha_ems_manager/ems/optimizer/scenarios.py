@@ -4,6 +4,9 @@ Scenarios are quarter-hour paths of load, PV and market price drawn from the
 P10/P50/P90 bands of the forecasts with an AR(1) correlation over the lead
 time. They feed ``terminal_from_scenarios`` (see ``terminal_inputs``) and an
 informational night reserve (``robust_reserve_kwh``).
+
+``export_uncertainty_margin`` turns the load and PV bands into a capped
+per-quarter EUR/kWh margin for battery export only.
 """
 
 from __future__ import annotations
@@ -201,3 +204,48 @@ def robust_reserve_kwh(
     hi = min(lo + 1, len(needs) - 1)
     value = needs[lo] + (pos - lo) * (needs[hi] - needs[lo])
     return min(max(value, 0.0), battery.usable_kwh)
+
+
+def export_uncertainty_margin(
+    load: ForecastSeries | None,
+    pv: ForecastSeries | None,
+    import_price_eur_kwh: Sequence[float],
+    cap_eur_per_kwh: float,
+) -> tuple[float, ...]:
+    """Per-quarter export risk margin (EUR per exported battery kWh), capped.
+
+    Modelling choice (a convention, not a price estimate): exporting battery
+    energy is regretted when load turns out higher or PV lower than the P50
+    plan, because the missing energy is bought back at the import price. Per
+    quarter the energy at risk is ``(P90 load - P50 load) + (P50 PV - P10 PV)``
+    and its share of the quarter's energy flow is
+    ``risk / (risk + P50 load + P50 PV)`` (in [0, 1)). The margin is that
+    share times the import price, never above ``cap_eur_per_kwh``.
+
+    Returns zeros when a series is missing, malformed or does not cover the
+    prices, or when the cap is 0 or unusable. It is applied only as part of the
+    export margin (``margins.effective_export_margin``, a max, never a sum);
+    the buy side, hurdle and reserve are never touched.
+    """
+    n = len(import_price_eur_kwh)
+    zeros = (0.0,) * n
+    try:
+        cap = float(cap_eur_per_kwh)
+    except (TypeError, ValueError):
+        return zeros
+    if load is None or pv is None or not math.isfinite(cap) or cap <= 0 or n == 0:
+        return zeros
+    if len(load.p50) < n or len(pv.p50) < n:
+        return zeros
+    out: list[float] = []
+    for t in range(n):
+        try:
+            risk = max(0.0, load.p90[t] - load.p50[t]) + max(0.0, pv.p50[t] - pv.p10[t])
+            flow = max(0.0, load.p50[t]) + max(0.0, pv.p50[t])
+            price = max(0.0, float(import_price_eur_kwh[t]))
+        except (TypeError, ValueError, IndexError):
+            return zeros
+        share = risk / (risk + flow) if risk + flow > 0 else 0.0
+        margin = share * price
+        out.append(min(cap, margin) if math.isfinite(margin) else 0.0)
+    return tuple(out)

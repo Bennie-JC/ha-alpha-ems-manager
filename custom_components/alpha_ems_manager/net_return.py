@@ -93,6 +93,11 @@ class SealedDay:
     the realised return, after wear, of plain self-consumption over the same
     measured flows (``ems.insight.baseline``); ``None`` when the battery could
     not be described at sealing time. It is never replaced by a guess.
+
+    ``throughput_dc_kwh`` (DC charge plus discharge of the day, refresh-gap
+    quarters included) and ``estimated_quarters`` (how many of those quarters
+    were estimated) are optional too: absent in older documents, ``None``
+    there. They let a finished day's equivalent cycles be computed later.
     """
 
     date: str
@@ -105,6 +110,8 @@ class SealedDay:
     incomplete_minutes: float
     complete: bool
     self_consumption_realized_eur: float | None = None
+    throughput_dc_kwh: float | None = None
+    estimated_quarters: int | None = None
 
     @property
     def realized_eur(self) -> float:
@@ -112,11 +119,13 @@ class SealedDay:
         return self.import_saving_eur + self.export_gain_eur + self.wear_eur
 
     def to_dict(self) -> dict[str, Any]:
-        extra = (
-            {}
-            if self.self_consumption_realized_eur is None
-            else {"self_consumption_realized_eur": self.self_consumption_realized_eur}
-        )
+        extra: dict[str, Any] = {}
+        if self.self_consumption_realized_eur is not None:
+            extra["self_consumption_realized_eur"] = self.self_consumption_realized_eur
+        if self.throughput_dc_kwh is not None:
+            extra["throughput_dc_kwh"] = self.throughput_dc_kwh
+        if self.estimated_quarters is not None:
+            extra["estimated_quarters"] = self.estimated_quarters
         return {
             **extra,
             "date": self.date,
@@ -158,6 +167,14 @@ class SealedDay:
         baseline = data.get("self_consumption_realized_eur")
         if baseline is not None and not _finite(baseline):
             raise ValueError("sealed day self-consumption return is not finite")
+        throughput = data.get("throughput_dc_kwh")
+        if throughput is not None and (not _finite(throughput) or throughput < 0):
+            raise ValueError("sealed day throughput is not valid")
+        quarters = data.get("estimated_quarters")
+        if quarters is not None and (
+            isinstance(quarters, bool) or not isinstance(quarters, int) or quarters < 0
+        ):
+            raise ValueError("sealed day estimated quarters is not valid")
         return cls(
             day,
             *numbers[:5],
@@ -165,6 +182,8 @@ class SealedDay:
             numbers[5],
             complete,
             None if baseline is None else float(baseline),
+            None if throughput is None else float(throughput),
+            quarters,
         )
 
 
@@ -566,6 +585,7 @@ class NetReturnAccumulator:
                 continue
             missing = self._incomplete_minutes.get(key, 0.0)
             net = period.net
+            gap = self._gap_tally.get(key, {})
             new.append(
                 SealedDay(
                     key,
@@ -578,6 +598,8 @@ class NetReturnAccumulator:
                     missing,
                     missing <= 0,
                     baseline.get(key),
+                    (net.throughput_dc_kwh or 0.0) + gap.get("throughput_dc_kwh", 0.0),
+                    int(gap.get("estimated_quarters", 0.0)),
                 )
             )
         if new:

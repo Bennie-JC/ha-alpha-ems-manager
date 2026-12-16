@@ -225,6 +225,17 @@ Unknown values are `null`. Only numbers and fixed labels appear: no entity ids a
 
 ---
 
+## What does the dashboard block say?
+
+**Look in:** `dashboard`
+
+`state` is `managed` (Alpha EMS keeps the dashboard in sync), `user_modified` (you
+edited it, so Alpha EMS leaves your version alone), `unavailable` (Lovelace could not
+be reached) or `disabled` (the option is off); `not_synced` before the first sync.
+`action` is the last decision. No repair is raised for an edited dashboard.
+
+---
+
 ## What is the installation profile block?
 
 **Look in:** `installation_profile`

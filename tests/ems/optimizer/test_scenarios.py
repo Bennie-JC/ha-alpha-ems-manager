@@ -17,6 +17,7 @@ from custom_components.alpha_ems_manager.ems.optimizer.scenarios import (
     Scenario,
     TerminalInputs,
     expected_load_surplus,
+    export_uncertainty_margin,
     generate_scenarios,
     robust_reserve_kwh,
     terminal_inputs,
@@ -232,3 +233,47 @@ def test_short_horizons_generate_scenarios(n):
     assert len(sc) == 3
     assert all(len(s.market_price_eur_kwh) == n for s in sc)
     assert terminal_inputs(sc, n // 2, RULES).later_import_eur_kwh
+
+
+def _band(p10: float, p50: float, p90: float, n: int = 4) -> ForecastSeries:
+    t0 = datetime(2027, 1, 5, tzinfo=UTC)
+    return ForecastSeries(t0, t0, 15, (p10,) * n, (p50,) * n, (p90,) * n)
+
+
+def test_uncertainty_margin_is_zero_without_scenarios() -> None:
+    prices = (0.30,) * 4
+    wide = _band(0.0, 1.0, 2.0)
+    assert export_uncertainty_margin(None, wide, prices, 0.05) == (0.0,) * 4
+    assert export_uncertainty_margin(wide, None, prices, 0.05) == (0.0,) * 4
+    # Bands shorter than the prices count as missing.
+    assert (
+        export_uncertainty_margin(_band(0, 1, 2, 2), wide, prices, 0.05) == (0.0,) * 4
+    )
+
+
+@pytest.mark.parametrize("cap", [0.0, -0.1, float("nan"), None])
+def test_uncertainty_margin_is_zero_when_cap_is_zero_or_unusable(cap) -> None:
+    wide = _band(0.0, 1.0, 2.0)
+    assert export_uncertainty_margin(wide, wide, (0.30,) * 4, cap) == (0.0,) * 4
+
+
+def test_uncertainty_margin_never_exceeds_the_cap() -> None:
+    wide = _band(0.0, 1.0, 5.0)
+    out = export_uncertainty_margin(wide, wide, (0.50, 5.0, 0.005, 0.0), 0.01)
+    assert all(0.0 <= m <= 0.01 for m in out)
+    assert out[0] == 0.01 and out[1] == 0.01  # capped
+    assert out[2] < 0.01 and out[3] == 0.0  # uncapped, zero price
+
+
+def test_uncertainty_margin_grows_with_the_spread() -> None:
+    prices = (0.30,) * 4
+    narrow = export_uncertainty_margin(
+        _band(0.9, 1.0, 1.1), _band(0.9, 1.0, 1.1), prices, 1.0
+    )
+    wide = export_uncertainty_margin(
+        _band(0.0, 1.0, 2.0), _band(0.0, 1.0, 2.0), prices, 1.0
+    )
+    assert 0.0 < narrow[0] < wide[0] < 0.30
+    # Degenerate bands carry no uncertainty.
+    flat = _band(1.0, 1.0, 1.0)
+    assert export_uncertainty_margin(flat, flat, prices, 1.0) == (0.0,) * 4
