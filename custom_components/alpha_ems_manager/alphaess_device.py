@@ -216,9 +216,9 @@ DISPATCH_TIMER = "timer.alphaess_helper_dispatch_timer"
 #: Version sensors the read-only recogniser (``alphaess_recognition``) expects, with
 #: the regular expression their state must match. Named after the entity list of the
 #: public Home Assistant AlphaESS Modbus integration documentation (its README entity
-#: list); never taken from data of a real installation. NOTE: the builder sandbox is
-#: offline, so these names could not be re-checked against that document; a mismatch
-#: fails closed (the check fails) and costs only recognition, never safety.
+#: list); never taken from data of a real installation. NOTE: these names were never
+#: verified against a real installation, so the recogniser reports them as
+#: informational only: a missing or non-matching sensor never fails recognition.
 RECOGNITION_VERSION_SENSORS: tuple[tuple[str, str], ...] = (
     ("sensor.alphaess_ems_version", r"^v?\d+(\.\d+)+"),
     ("sensor.alphaess_inverter_version", r"^v?\d+(\.\d+)+"),
@@ -227,8 +227,14 @@ RECOGNITION_VERSION_SENSORS: tuple[tuple[str, str], ...] = (
 #: Pattern of a dispatch-mode select label: ``<name> (<number>)``.
 RECOGNITION_MODE_LABEL_PATTERN = r"^.+ \((\d+)\)$"
 
-#: The numbered dispatch modes the standard setup offers.
-RECOGNITION_MODE_NUMBERS: tuple[int, ...] = (1, 2, 3, 4, 5, 6, 7, 8)
+#: The numbered dispatch modes the public AlphaESS Modbus documentation lists
+#: (1-7 and 19); mode 8 is tolerated because some setups offer it.
+RECOGNITION_ALLOWED_MODE_NUMBERS: frozenset[int] = frozenset(
+    {1, 2, 3, 4, 5, 6, 7, 8, 19}
+)
+
+#: The modes the EMS itself uses; the select must offer all of them.
+RECOGNITION_REQUIRED_MODE_NUMBERS: frozenset[int] = frozenset({1, 2, 6, 7})
 
 #: Every writable Dispatch entity, for the send-site subset test.
 DISPATCH_ENTITIES: tuple[str, ...] = (
