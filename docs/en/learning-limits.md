@@ -45,6 +45,13 @@ constants are listed as `NAME`.
   sensor report it, with the rejected value (visible raw for `at_bound`, the composed value
   for `ac_out_of_range`); an estimate restored without the field falls back to the visible
   raw value.
+- `estimate_windowed` (not wired in yet) solves the round trip per closed 7-day window
+  (`WINDOW_DAYS`) and takes the median of the newest 8 (`MAX_WINDOWS`). A window with fewer
+  than 100 active quarters (`MIN_WINDOW_ACTIVE_QUARTERS`), a stored-energy swing below 2 kWh
+  (`MIN_WINDOW_SWING_KWH`) or a visible value outside the range above is skipped and counted
+  (`windows_skipped`). With fewer than 4 valid windows (`MIN_VALID_WINDOWS`) there is no round
+  trip. Confidence falls with fewer windows and a wider spread. It reacts more slowly to real
+  ageing than a single fit.
 - The bounds rest on public datasheets and one field analysis, not on a calibration. The
   tests run six synthetic installation profiles (`tests/fixtures/installation_profiles.py`).
 
