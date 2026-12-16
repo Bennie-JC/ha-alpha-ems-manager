@@ -17,6 +17,7 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
 import numpy as np
+from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
 from .airco_write import (
@@ -130,7 +131,6 @@ from .ems.execution.translate import (
     ACTION_CHARGE,
     ACTION_DISCHARGE,
     ACTION_EXPORT,
-    ACTION_SELF_CONSUME,
     RowSpec,
     plan_to_quarter_rows,
     rows_for_intent,
@@ -2169,6 +2169,8 @@ class ShadowRunner:
     _solved_season: Any = None
     #: When the last season-triggered replan was requested (the dwell clock).
     _season_replan_at: datetime | None = None
+    #: Cancel callback of the one pending debounce retry, or ``None``.
+    _retry_unsub: Any = None
     #: The last good LP plan with its inputs; idle cycles keep the previous one.
     last_plan_view: LpPlanView | None = None
     #: Status of the last real (non-idle) solve; idle cycles keep it. Tells
@@ -2318,6 +2320,23 @@ class ShadowRunner:
             return ()
         return (SEASON,)
 
+    def cancel_retry(self) -> None:
+        """Drop the pending debounce retry (unload)."""
+        unsub, self._retry_unsub = self._retry_unsub, None
+        if unsub is not None:
+            unsub()
+
+    def _schedule_retry(self, coordinator: Any, delay_s: float) -> None:
+        """Queue one refresh after ``delay_s``; never more than one is pending."""
+        if self._retry_unsub is not None:
+            return
+
+        async def _fire(_now: Any) -> None:
+            self._retry_unsub = None
+            await coordinator.async_refresh()
+
+        self._retry_unsub = async_call_later(coordinator.hass, delay_s, _fire)
+
     async def async_run(
         self, coordinator: Any, now: datetime, view: RefreshView
     ) -> PlannerOutcome | None:
@@ -2415,6 +2434,8 @@ class ShadowRunner:
         )
         if outcome.trigger == SEASON and outcome.status == STATUS_OK:
             self._season_replan_at = now
+        if outcome.retry_after_s is not None:
+            self._schedule_retry(coordinator, outcome.retry_after_s)
         self.last_outcome = outcome
         if outcome.status != "idle":
             self.last_solved_at = dt_util.utcnow()
@@ -2636,7 +2657,6 @@ class ShadowRunner:
         action = None if snapshot is None else snapshot.next_action
         if action is None or not outcome.plan.steps:
             return
-        self_consume = False
         if recovery is None:
             # Same classification as ``ng_next_action``: the translated row.
             config = getattr(coordinator, "config", None)
@@ -2646,7 +2666,6 @@ class ShadowRunner:
                 bool(getattr(config, "allow_grid_charging", True)),
             )[0]
             action = Action(advice_action(head.action))
-            self_consume = head.action == ACTION_SELF_CONSUME
         assessment = self.tariff_assessment or TariffAssessment(False)
         segments = problem.battery.discharge_segments(problem.step_h)
         eta = segments[0].eta_discharge if segments else 1.0
@@ -2659,7 +2678,6 @@ class ShadowRunner:
             export_price=problem.export_price[0],
             wear_eur_per_ac_kwh=problem.battery.wear_eur_per_dc_kwh / eta,
             recovery=recovery,
-            self_consume=self_consume,
         )
         reserve = getattr(coordinator, "emergency_reserve", None)
         mode = resolve_recovery_mode(
@@ -4091,6 +4109,14 @@ def _commanded_kw(plan: Any, anchor: datetime, now: datetime) -> float | None:
         return None
 
 
+def _row_at(rows: Iterable[RowSpec], now: datetime) -> tuple[str | None, Any]:
+    """Return ``(action, start)`` of the row covering ``now``, else ``(None, None)``."""
+    for row in rows:
+        if row.start <= now < row.end:
+            return row.action, row.start
+    return None, None
+
+
 def _executed_kw(rows: Iterable[RowSpec], now: datetime) -> float | None:
     """Battery power (kW, unsigned) the decision of the quarter at ``now`` executes.
 
@@ -4184,6 +4210,10 @@ class LiveSelector:
         #: (a hold, or a step below the minimum delivery); ``None`` when no
         #: decision covers ``now``. Read by the floor-hold decision.
         self.executed_step_kw: float | None = None
+        #: Action and start of the plan row covering ``now`` (``None`` when no
+        #: row covers it). Read by the explicit-hold execution.
+        self.current_row_action: str | None = None
+        self.current_row_start: datetime | None = None
         #: Last ``ok`` outcome with its solve time, reused on idle cycles.
         self._last_ok: tuple[PlannerOutcome, datetime] | None = None
         #: Shadow count of the non-steerable quarters of the last LP plan.
@@ -4314,6 +4344,8 @@ class LiveSelector:
         self._prev_charge_starts = frozenset()
         self.commanded_battery_kw = None
         self.executed_step_kw = None
+        self.current_row_action = None
+        self.current_row_start = None
 
     def _curtail_rows_of(
         self, plan: PlanResult, rows: tuple[RowSpec, ...]
@@ -4733,6 +4765,8 @@ class LiveSelector:
         self.purchase_class_counts = _empty_purchase_counts()
         self.commanded_battery_kw = None
         self.executed_step_kw = None
+        self.current_row_action = None
+        self.current_row_start = None
         try:
             mode = parse_steering(steering)
             if mode is Steering.EMS_LP:
@@ -4903,6 +4937,7 @@ class LiveSelector:
             self.source = SOURCE_LP
             self.commanded_battery_kw = _commanded_kw(outcome.plan, anchor, now)
             self.executed_step_kw = _executed_kw(rows, now)
+            self.current_row_action, self.current_row_start = _row_at(rows, now)
             if revision is not None:
                 for target in targets:
                     target["revision"] = revision(

@@ -150,6 +150,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "emergency_target_elevated",
         "emergency_target_storm",
         "emergency_target_announced",
+        "emergency_winter_start_month",
+        "emergency_winter_end_month",
         "outage_areas",
         "outage_devices",
         "outage_entities",

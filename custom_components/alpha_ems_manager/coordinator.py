@@ -564,12 +564,19 @@ from .ems.execution.export_gate import (
     option_block_reason,
 )
 from .ems.execution.external_writes import ExternalWriteTracker
+from .ems.execution.hold_execution import (
+    DECISION_WRITE_HOLD,
+    HoldExecutionRecord,
+    decide_hold_execution,
+)
 from .ems.execution.lp_floor_hold import (
+    REASON_ABOVE_FLOOR,
     decide_lp_floor_hold,
     floor_hold_needed,
     floor_hold_rearm_margin,
 )
 from .ems.execution.pv_curtail import battery_unable_to_take, pv_off_refusal
+from .ems.execution.translate import ACTION_HOLD
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.error_trend import ErrorTrend
 from .ems.forecast.inverter_profiles import InverterProfile
@@ -2980,6 +2987,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: it was written at and when it was last written. It is renewed by the
         #: physical tick until a run takes over or no floor applies any more.
         self._floor_hold: tuple[int, datetime] | None = None
+        #: Whether the current LP row is an explicit ``hold`` (set each physical
+        #: tick). While set, the above-floor hysteresis does not release the hold.
+        self._explicit_hold_row_now: bool = False
+        #: The hold-execution decision for the current plan quarter; ``None``
+        #: when the current row is not a hold. Not persisted.
+        self._hold_execution_record: HoldExecutionRecord | None = None
         #: The dispatch mode register as the physical tick last read it (shown
         #: read-only on the reserve status card; never used to decide anything).
         self.dispatch_register_mode: float | None = None
@@ -3193,6 +3206,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             async_at_started(self.hass, self._handle_hass_started)
         )
         self._start_own_price_timer()
+        self.entry.async_on_unload(self.ems_shadow.cancel_retry)
 
         watched = [
             entity_id
@@ -3892,6 +3906,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._observe_arm(snapshot, now)
 
         self._refresh_known_inverter_cutoff()
+        self._refresh_explicit_hold_row(now, snapshot)
         self._schedule_counters_save()
         await self._async_pv_switch(now, snapshot)
         await self._async_renew_floor_hold(now, snapshot)
@@ -9234,7 +9249,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         held_floor, written_at = hold
         due = (now - written_at).total_seconds() >= FLOOR_HOLD_RENEW_MINUTES * 60
         wanted = self._held_floor_percent()
-        if wanted is not None and not self._floor_hold_needed_now(wanted, True):
+        if (
+            wanted is not None
+            and not getattr(self, "_explicit_hold_row_now", False)
+            and not self._floor_hold_needed_now(wanted, True)
+        ):
             # Well above the floor a power-0 hold only blocks the battery while
             # the house imports: release it, the inverter supplies the house.
             await self._async_release_floor_hold(now, snapshot, active)
@@ -9526,6 +9545,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ):
                 return FLOOR_ENFORCE_NO_READBACK
             return FLOOR_ENFORCE_NO_FLOOR
+        explicit_above = False
         active = bool(snapshot is not None and snapshot.dispatch_active)
         # Reached only with no in-memory hold (the ``_floor_hold`` check above
         # returns first), so an own hold never lands here: this is the restart
@@ -9559,9 +9579,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 dispatch_foreign=foreign,
                 rearm_margin_percent=self._floor_hold_margin_percent(),
             )
-            if not decision.write:
+            explicit = getattr(self, "_explicit_hold_row_now", False)
+            if not decision.write and not (
+                explicit and decision.reason == REASON_ABOVE_FLOOR
+            ):
                 return decision.reason
-        if not self._floor_hold_needed_now(wanted, False):
+            if not decision.write:
+                # An explicit hold row above the floor: the volatile hold is the
+                # plan's decision, so the shared decision says write or why not.
+                held = getattr(self, "_hold_execution_record", None)
+                if held is None or held.decision != DECISION_WRITE_HOLD:
+                    return FLOOR_ENFORCE_NO_READBACK if held is None else held.reason
+                explicit_above = True
+        if not explicit_above and not self._floor_hold_needed_now(wanted, False):
             # Above the re-arm margin no hold is written; an own dispatch left
             # behind (a restart lost the in-memory claim) is released now.
             if active:
@@ -9590,6 +9620,55 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # withdrawn, so the next tick attempts again.
             return FLOOR_ENFORCE_FAILED
         return FLOOR_ENFORCE_WRITTEN
+
+    @property
+    def hold_execution_record(self) -> HoldExecutionRecord | None:
+        """Return the hold-execution decision of the current plan quarter, if any."""
+        return getattr(self, "_hold_execution_record", None)
+
+    @callback
+    def _refresh_explicit_hold_row(self, now: datetime, snapshot: Any) -> None:
+        """Set the explicit-hold flag and the decision record from the LP row now.
+
+        Read only. A row counts only while the LP steers and the row covers
+        ``now``. The record is replaced when the quarter changes and cleared when
+        the row is not a hold; nothing is persisted.
+        """
+        live = getattr(self, "ems_live", None)
+        start = getattr(live, "current_row_start", None)
+        is_hold = bool(
+            getattr(live, "source", None) == SOURCE_LP
+            and getattr(live, "current_row_action", None) == ACTION_HOLD
+            and start is not None
+            and start <= now < start + timedelta(minutes=QUARTER_MINUTES)
+        )
+        self._explicit_hold_row_now = is_hold
+        if not is_hold:
+            self._hold_execution_record = None
+            return
+        active = bool(snapshot is not None and snapshot.dispatch_active)
+        foreign = active and self._ownership_now(snapshot, now) != OWNERSHIP_OWNED
+        wanted = self._floor_hold_percent()
+        decision = decide_hold_execution(
+            row_is_hold=True,
+            control_mode_active=(
+                self.control_mode == CONTROL_MODE_ACTIVE
+                and bool(self.config.control_execution_enabled)
+            ),
+            readback_fresh=snapshot is not None and wanted is not None,
+            inverter_cutoff_known=(
+                self._known_inverter_cutoff()[0] is not None
+                and not self._inverter_cutoff_pending()
+            ),
+            run_in_progress=self._run_owns_battery(now, snapshot),
+            dispatch_foreign=foreign,
+            floor_percent=wanted,
+        )
+        self._hold_execution_record = HoldExecutionRecord(
+            quarter_start=str(iso_utc(start)),
+            decision=decision.decision,
+            reason=decision.reason,
+        )
 
     @callback
     def _run_owns_battery(self, now: datetime, snapshot: Any) -> bool:

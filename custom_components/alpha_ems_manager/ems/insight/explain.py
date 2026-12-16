@@ -18,6 +18,7 @@ class Action(StrEnum):
     DISCHARGE = "discharge"
     HOLD = "hold"
     CURTAIL = "curtail"
+    SELF_CONSUME = "self_consume"
 
 
 REASON_KEYS: tuple[str, ...] = (

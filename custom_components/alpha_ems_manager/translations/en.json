@@ -584,6 +584,8 @@
           "emergency_target_elevated": "Target: elevated risk",
           "emergency_target_storm": "Target: storm",
           "emergency_target_announced": "Target: announced interruption",
+          "emergency_winter_start_month": "Winter window: first month",
+          "emergency_winter_end_month": "Winter window: last month",
           "outage_areas": "Areas",
           "outage_devices": "Devices",
           "outage_entities": "Entities",
@@ -606,6 +608,8 @@
           "emergency_target_elevated": "Reserve in % at elevated risk.",
           "emergency_target_storm": "Reserve in % when a storm is expected.",
           "emergency_target_announced": "Reserve in % before an announced interruption. Targets may not decrease in this order.",
+          "emergency_winter_start_month": "First month (1-12) of the winter window, in local time. Default 12 (December).",
+          "emergency_winter_end_month": "Last month (1-12) of the winter window, in local time. Default 2 (February).",
           "outage_areas": "Areas whose devices may be considered. Selecting an area never selects its devices.",
           "outage_devices": "Devices that take part in outage management.",
           "outage_entities": "Individual entities that take part in outage management.",
@@ -1589,7 +1593,8 @@
           "charge": "Charge",
           "discharge": "Discharge",
           "hold": "Hold",
-          "curtail": "Curtail"
+          "curtail": "Curtail",
+          "self_consume": "Self-consume"
         }
       },
       "ng_active_strategy": {

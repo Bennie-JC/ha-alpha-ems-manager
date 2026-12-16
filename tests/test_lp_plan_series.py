@@ -316,7 +316,7 @@ def _advice_coordinator(view, *, own_mode=False, insight_action="discharge"):
 @pytest.mark.parametrize(
     ("head", "expected"),
     [
-        ((0, 0.8, 0), "hold"),  # self_consume
+        ((0, 0.8, 0), "self_consume"),
         ((0, 0.8, 0.5), "discharge"),  # export row
         ((1, 0, 0), "charge"),
     ],
@@ -509,6 +509,22 @@ def test_sensor_current_quarter_helpers_read_the_natural_rows(monkeypatch):
     for minute in (20, 35):
         coord = _natural_coordinator(minute, monkeypatch)
         assert sensor_module._self_consume_power_kw(coord) is None
+
+
+def test_next_action_attribute_carries_the_planned_kw_of_a_self_consume_row(
+    monkeypatch,
+):
+    # Real lp_series_rows output through the sensor description.
+    coord = _natural_coordinator(0, monkeypatch)
+    assert sensor_module._ng_next_action_value(coord) == "self_consume"
+    attrs = sensor_module._ng_next_action_attributes(coord)
+    assert attrs["planned_battery_kw"] < 0
+    for minute in (20, 35):
+        coord = _natural_coordinator(minute, monkeypatch)
+        assert sensor_module._ng_next_action_value(coord) != "self_consume"
+        assert sensor_module._ng_next_action_attributes(coord) == {
+            "planned_battery_kw": None
+        }
 
 
 def test_zero_power_actions_stay_hold_only():

@@ -40,8 +40,10 @@ from custom_components.alpha_ems_manager.ems.tariffs.rules import (
     RULES_2027,
     RuleSet,
     RuleValue,
+    netting_active_at,
 )
 from custom_components.alpha_ems_manager.ems.tariffs.terms import Resolution
+from tests.year_transition_helpers import catalogue_suppliers, complete_registry
 
 AMS = ZoneInfo("Europe/Amsterdam")
 SUPPLIER = "synthetic_supplier"
@@ -462,3 +464,69 @@ def test_lp_year_change_values_each_quarter_under_its_own_regime(
     assert values == pytest.approx(list(prices))
     assert sum(values[midnight:]) == pytest.approx(feed * (n - midnight))
     assert -sol.objective == pytest.approx(sum(prices))
+
+
+# --- LP across 31-12/1-1 with the real calculator on every catalogue supplier ---
+
+
+def _calc_quarter(registry, supplier, contract, start, market):
+    """The calculator for one quarter, with the tax and VAT of that quarter's year."""
+    tax = tax_at(_options(), start.astimezone(AMS).date())
+    assert tax is not None
+    (result,) = supplier_quarter_tariffs(
+        [market],
+        [start],
+        registry,
+        supplier,
+        contract,
+        AMS,
+        energy_tax_excl=tax,
+        vat=VAT,
+    )
+    assert result is not None, f"{supplier}/{contract}: no profile on {start}"
+    return result
+
+
+@pytest.mark.parametrize(("supplier", "contract"), catalogue_suppliers())
+def test_lp_year_change_uses_calculator_prices_of_each_quarters_year(
+    bundled_registry, supplier, contract
+):
+    """24 quarters in 2026 and 24 in 2027, priced per quarter, one LP solve."""
+    from custom_components.alpha_ems_manager.ems.tariffs.marginal_export import (
+        marginal_export_prices,
+    )
+    from tests.ems.lp_scenario_helpers import battery, make_problem, no_battery
+
+    starts = _quarters(datetime(2026, 12, 31, 18, 0), 48)
+    years = [_local_year(s) for s in starts]
+    assert years == [2026] * 24 + [2027] * 24
+    market = [0.04 + 0.01 * (i % 5) for i in range(48)]
+    bundled_registry = complete_registry(bundled_registry)
+    expected = [
+        _calc_quarter(bundled_registry, supplier, contract, s, m)
+        for s, m in zip(starts, market, strict=True)
+    ]
+    netted = [netting_active_at(s.astimezone(AMS).date(), DUTCH_RULES) for s in starts]
+    assert netted == [True] * 24 + [False] * 24
+
+    imp = [t.import_price for t in expected]
+    feed = [t.net_feed_in for t in expected]
+    exp = marginal_export_prices(imp, feed, netted, [1.0] * 48, 100.0, 0.0).prices
+
+    # Netted 2026 quarters export at the import price, 2027 at the feed-in price.
+    assert list(exp[:24]) == pytest.approx(imp[:24])
+    assert list(exp[24:]) == pytest.approx(feed[24:])
+    # No 2026 price in a 2027 quarter: the same market price under the 2026
+    # tax would price the import differently.
+    for s, m, t in zip(starts[24:], market[24:], expected[24:], strict=True):
+        stale = _calc_quarter(
+            bundled_registry, supplier, contract, s - timedelta(days=1), m
+        )
+        assert t.import_price != pytest.approx(stale.import_price)
+
+    sol = no_battery(
+        make_problem(imp, list(exp), [0.0] * 48, [1.0] * 48, battery(), soc0_kwh=4.0)
+    )
+    assert sol.status == "Optimal"
+    assert list(sol.export_kwh) == pytest.approx([1.0] * 48)
+    assert -sol.objective == pytest.approx(sum(exp))

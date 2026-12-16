@@ -67,6 +67,8 @@ class PlannerOutcome:
     detail: str | None = None
     # True when the plan comes from the fallback problem after a timeout.
     horizon_fallback: bool = False
+    # Idle only: seconds left of the debounce window when an event was held back.
+    retry_after_s: float | None = None
 
 
 def _quarter_index(t: datetime) -> int:
@@ -91,6 +93,18 @@ def should_replan(
     if not events or (now - last.at).total_seconds() < DEBOUNCE_S:
         return None
     return events[0]
+
+
+def debounce_remaining_s(
+    now: datetime, last: LastPlan | None, events: Iterable[str]
+) -> float | None:
+    """Seconds until a debounced event may fire, or None when none is held back."""
+    if last is None or _quarter_index(now) != _quarter_index(last.at):
+        return None
+    if not tuple(events):
+        return None
+    remaining = DEBOUNCE_S - (now - last.at).total_seconds()
+    return remaining if remaining > 0 else None
 
 
 def _detect_events(last: LastPlan | None, inputs: PlannerInputs) -> list[str]:
@@ -142,7 +156,8 @@ class PlannerLoop:
         all_events = [*_detect_events(self._last, inputs), *events]
         trigger = self.should_replan(now, self._last, all_events)
         if trigger is None:
-            return PlannerOutcome(None, "idle", 0.0, None)
+            retry = debounce_remaining_s(now, self._last, all_events)
+            return PlannerOutcome(None, "idle", 0.0, None, retry_after_s=retry)
         if not self._highspy_available():
             return PlannerOutcome(None, "no_solver", 0.0, trigger)
         t0 = self._clock()

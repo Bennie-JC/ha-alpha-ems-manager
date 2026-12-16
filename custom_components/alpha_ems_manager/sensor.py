@@ -564,11 +564,22 @@ def _ng_decision_explanation_value(coordinator: AlphaEmsCoordinator) -> str | No
 def _ng_decision_explanation_attributes(
     coordinator: AlphaEmsCoordinator,
 ) -> dict[str, Any]:
+    gate = getattr(getattr(coordinator, "ems_shadow", None), "tariff_gate", None)
+    gate_attrs: dict[str, Any] = (
+        {}
+        if gate is None
+        else {
+            "tariff_status": str(gate.tariff_status),
+            "gate_reasons": sorted(str(r) for r in gate.reasons),
+            "safe_behaviour": str(gate.safe_behaviour),
+        }
+    )
     found = _decision_explanation(coordinator)
     if found is None:
-        return {}
+        return gate_attrs
     decision = _quarter_decision(coordinator)
     return {
+        **gate_attrs,
         "action": found.action,
         "benefit_eur": found.benefit_eur,
         "alternative": found.alternative,
@@ -1381,6 +1392,13 @@ def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
     if k >= len(rows) or rows[k]["action"] != ACTION_SELF_CONSUME:
         return None
     return _round(rows[k]["battery_kw"], BATTERY_KW_PRECISION)
+
+
+def _ng_next_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """``planned_battery_kw``: planned kW (negative) of a self_consume row."""
+    if not callable(getattr(coordinator, "display_plan_view", None)):
+        return {"planned_battery_kw": None}
+    return {"planned_battery_kw": _self_consume_power_kw(coordinator)}
 
 
 def _lp_current_row(coordinator: AlphaEmsCoordinator, view: Any) -> Any:
@@ -3271,6 +3289,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         translation_key=SENSOR_NG_NEXT_ACTION,
         options=list(NG_ACTION_OPTIONS),
         value_fn=_ng_next_action_value,
+        attributes_fn=_ng_next_action_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_DECISION_REASON,

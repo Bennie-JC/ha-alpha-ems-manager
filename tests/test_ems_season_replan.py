@@ -158,3 +158,78 @@ def test_a_failed_solve_keeps_the_old_season_so_the_change_is_retried():
     rig.coord.ems_shadow.loop._solve_fn = ok
     assert rig.run(W, at=NOW + timedelta(minutes=6)) == 1
     assert rig.coord.ems_shadow._solved_season is W
+
+
+class _Timers:
+    """Stands in for ``async_call_later``: records what is scheduled."""
+
+    def __init__(self) -> None:
+        self.pending: list[tuple[float, object]] = []
+        self.cancelled = 0
+
+    def __call__(self, hass, delay, action):
+        item = (delay, action)
+        self.pending.append(item)
+
+        def cancel():
+            self.cancelled += 1
+            self.pending.remove(item)
+
+        return cancel
+
+
+def _debounced_rig(monkeypatch):
+    """A rig where every round after the first sees a price event."""
+    timers = _Timers()
+    monkeypatch.setattr(ems_runner, "async_call_later", timers)
+    monkeypatch.setattr(
+        loop_mod,
+        "_detect_events",
+        lambda last, inputs: [] if last is None else ["price_set"],
+    )
+    return Rig("off"), timers
+
+
+def test_debounced_event_schedules_exactly_one_retry(monkeypatch):
+    rig, timers = _debounced_rig(monkeypatch)
+    assert rig.run(N, at=NOW) == 1
+    assert rig.run(N, at=NOW + timedelta(seconds=20)) == 0
+    assert [round(d) for d, _ in timers.pending] == [40]
+    # Repeated events while the retry is pending queue no second one.
+    assert rig.run(N, at=NOW + timedelta(seconds=30)) == 0
+    assert len(timers.pending) == 1
+    # The timer fires: marker cleared, one normal refresh runs.
+    refreshed = []
+
+    async def refresh():
+        refreshed.append(1)
+
+    rig.coord.async_refresh = refresh
+    _, action = timers.pending.pop()
+    asyncio.run(action(None))
+    assert refreshed == [1]
+    assert rig.coord.ems_shadow._retry_unsub is None
+    # After firing, a new debounced event may schedule again.
+    assert rig.run(N, at=NOW + timedelta(seconds=70)) == 1
+    assert rig.run(N, at=NOW + timedelta(seconds=80)) == 0
+    assert len(timers.pending) == 1
+
+
+def test_pending_retry_is_cancelled_on_shutdown(monkeypatch):
+    rig, timers = _debounced_rig(monkeypatch)
+    rig.run(N, at=NOW)
+    rig.run(N, at=NOW + timedelta(seconds=20))
+    assert len(timers.pending) == 1
+    rig.coord.ems_shadow.cancel_retry()
+    assert timers.pending == [] and timers.cancelled == 1
+    rig.coord.ems_shadow.cancel_retry()  # idempotent
+    assert timers.cancelled == 1
+
+
+def test_coordinator_registers_the_retry_cancel_on_unload():
+    import inspect
+
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    src = inspect.getsource(AlphaEmsCoordinator)
+    assert "self.entry.async_on_unload(self.ems_shadow.cancel_retry)" in src
