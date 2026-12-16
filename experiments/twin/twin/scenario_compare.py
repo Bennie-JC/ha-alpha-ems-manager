@@ -17,6 +17,12 @@ The terminal value is the one ``EmsLP`` uses (``terminal_frac x median import pr
 eta_d`` per DC kWh above the floor), so held energy is not free and exported energy is
 not lost. A variant the LP cannot satisfy is reported as ``infeasible``.
 
+Optional replay (``--replay <path>`` or ``TWIN_REPLAY``): one day (96 quarters) read
+from a CSV with columns ``load_kw, pv_kw, spot_eur_kwh`` that lives OUTSIDE the
+repository; a path inside a git work tree is refused. Nothing replay-derived is ever
+written to a file: the aggregated result is only printed, after ``check_output``, and
+errors never echo file contents. Without a replay path the harness runs synthetic only.
+
 Only frames tagged synthetic (``generate_day`` or a preset) are accepted unless
 ``allow_external=True``. Output is a plain dict / markdown with no dates or series, and
 is passed through the twin's ``check_output`` size guard. Nothing is written to any
@@ -29,7 +35,9 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import os
 from dataclasses import dataclass, replace
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -38,7 +46,7 @@ from .battery import BatteryParams
 from .ems_core import load_ems
 from .frame import DT_H
 from .integration_shim import PACKAGE
-from .private_run import check_output
+from .private_run import check_output, inside_git_worktree
 from .strategies.ems_lp import NO_AC_LIMIT_KW, _pin_single_thread
 from .synthetic import generate
 from .tariff import TariffParams
@@ -91,6 +99,30 @@ def scenario_from_frame(
         tuple(np.asarray(t.export_price(spot), float)),
         synthetic=bool(frame.attrs.get("synthetic", False)),
     )
+
+
+REPLAY_COLUMNS = ("load_kw", "pv_kw", "spot_eur_kwh")
+
+
+def load_replay(path) -> Scenario:
+    """One replayed day from a CSV outside the repo. Errors never echo file contents."""
+    p = Path(path)
+    if inside_git_worktree(p):
+        raise ValueError(
+            "refusing a replay file inside a git work tree (privacy); "
+            "keep it outside the repository"
+        )
+    if not p.is_file():
+        raise ValueError("replay path is not a readable file")
+    df = pd.read_csv(p)
+    if set(REPLAY_COLUMNS) - set(df.columns):
+        raise ValueError(f"replay file needs the columns {', '.join(REPLAY_COLUMNS)}")
+    df = df[list(REPLAY_COLUMNS)].apply(pd.to_numeric, errors="coerce")
+    if len(df) != 96 or not np.isfinite(df.to_numpy(float)).all():
+        raise ValueError("replay file must hold exactly 96 finite quarter rows")
+    if (df[["load_kw", "pv_kw"]] < 0).any().any():
+        raise ValueError("replay load_kw and pv_kw must not be negative")
+    return scenario_from_frame("replay", df, allow_external=True)
 
 
 def preset(name: str) -> Scenario:
@@ -290,7 +322,7 @@ def sweep(
     res = {}
     for w in wears:
         for m in margins:
-            r = compare(sc, battery, margin=m, wear=w)
+            r = compare(sc, battery, margin=m, wear=w, allow_external=True)
             v = r["variants"]
             a, b = v["self_consumption_plain"], v["export_plain"]
             diff = (
@@ -337,14 +369,24 @@ def main(argv=None) -> int:
     ap.add_argument("--margin", type=float, default=DEFAULT_MARGIN)
     ap.add_argument("--wear", type=float, default=None)
     ap.add_argument("--sweep", action="store_true", help="sweep export margin and wear")
+    ap.add_argument(
+        "--replay",
+        default=os.environ.get("TWIN_REPLAY"),
+        help="CSV of one replayed day OUTSIDE the repo (default: env TWIN_REPLAY)",
+    )
     ap.add_argument("--format", choices=("md", "json"), default="md")
     a = ap.parse_args(argv)
-    sc = preset(a.preset)
+    try:
+        sc = load_replay(a.replay) if a.replay else preset(a.preset)
+    except ValueError as e:
+        raise SystemExit(str(e)) from None
     if a.sweep:
         result = {"scenario": sc.name, "sweep": _round(sweep(sc))}
         text = json.dumps(result, indent=1)
     else:
-        result = _round(compare(sc, margin=a.margin, wear=a.wear))
+        result = _round(
+            compare(sc, margin=a.margin, wear=a.wear, allow_external=bool(a.replay))
+        )
         text = to_markdown(result) if a.format == "md" else json.dumps(result, indent=1)
     check_output(result)
     print(text)

@@ -2909,6 +2909,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pending_verify_stage_two: str | None = None
         # The mode-1 flag of the last control refresh; closed until one has run.
         self._mode1_open = False
+        self._mode1_gate_reason: str | None = None
         #: The PV-switch flag, recomputed before every PV-off send.
         self._pv_switch_open = False
         #: The last PV command that read back as sent (``True`` on, ``False``
@@ -4912,6 +4913,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ExportRequest(
                 intent=None if quarter is None else quarter.intent,
                 allow_battery_export=bool(self.config.allow_battery_export),
+                # Active mode only; the other modes never see the gate here.
+                extended_gate_reason=(
+                    self._mode1_gate_reason
+                    if self.control_mode == CONTROL_MODE_ACTIVE
+                    else None
+                ),
                 quarter_admitted=quarter is not None,
                 quarter_open=quarter is not None and quarter.open_at(now),
                 dispatch_active=bool(context.dispatch_active),
@@ -17928,6 +17935,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Kept for the send sites and the quarter command, so the gate stays the
         # only switch for mode 1.
         self._mode1_open = mode1_open
+        self._mode1_gate_reason = getattr(mode1_gate, "reason", None)
         self.ems_shadow.extended_dispatch_open = mode1_open
         pv_switch_open = self._pv_switch_gate(snapshot, mode1_gate).open
         self._pv_switch_open = pv_switch_open
