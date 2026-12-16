@@ -7,6 +7,7 @@ from .model import (
     RawSolution,
     SolveError,
     SolveTimeout,
+    StepFlowBounds,
     build_and_solve,
     clamp_exports,
 )
@@ -21,6 +22,7 @@ __all__ = [
     "RawSolution",
     "SolveError",
     "SolveTimeout",
+    "StepFlowBounds",
     "StepPlan",
     "TerminalValue",
     "build_and_solve",
