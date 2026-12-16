@@ -405,7 +405,11 @@ prijs). Onbekend zonder prijzen.
 `sensor.alpha_ems_forecast_reliability` — %
 
 100 min de absolute 7-daagse afwijking (bias, %) van de actieve verbruiksverwachting, uit
-`forecast_error_trend_load`. Onbekend bij te weinig data.
+`forecast_error_trend_load`. Onbekend bij te weinig data (minder dan 96 metingen in het 7d-
+en 30d-venster). **Attributen:** `samples`, `window` (zolang bekend), `samples_7d`,
+`samples_30d` en `reason` (`too_few_samples`, `trend_bias_missing` of
+`active_predictor_missing` zolang onbekend). Dit is niet de op WAPE gebaseerde
+nauwkeurigheid in het kwaliteitsrapport van de diagnostiek, dus de twee cijfers verschillen.
 
 ### Plansensoren en plan_source
 

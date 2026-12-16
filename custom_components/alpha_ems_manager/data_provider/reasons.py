@@ -13,6 +13,10 @@ REASON_NO_CHALLENGER_FORECAST = "no_challenger_forecast"
 REASON_NO_PV_FORECAST_ISSUED = "no_pv_forecast_issued"
 REASON_NO_DAY_SCORED_YET = "no_day_scored_yet"
 REASON_TOO_FEW_SAMPLES = "too_few_samples"
+# Reliability only: a window holds enough samples but no bias, or the trend names
+# no active load predictor.
+REASON_TREND_BIAS_MISSING = "trend_bias_missing"
+REASON_ACTIVE_PREDICTOR_MISSING = "active_predictor_missing"
 REASON_PLAN_NOT_AVAILABLE = "plan_not_available"
 REASON_NOT_PLANNED = "not_planned"
 REASON_LEARNED_REJECTED = "learned_rejected"
