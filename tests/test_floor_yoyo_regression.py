@@ -248,6 +248,7 @@ async def test_hold_keeps_the_soc_at_the_floor_over_sixteen_quarters(
     assert floor == device_cutoff_percent(reserve.write_floor_percent)
     fake = _house_fake(hass, start)
     coord = _coordinator(hass, fake, reserve)
+    coord._read_soc_percent = lambda: fake.soc  # the fake's own SoC, in percent
     quarters = []
     for q in range(QUARTERS):
         for tick in range(15 // TICK_MINUTES):
