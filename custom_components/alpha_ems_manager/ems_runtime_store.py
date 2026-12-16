@@ -59,6 +59,9 @@ def _validate(raw: Any) -> dict[str, Any]:
     capacity = raw.get("capacity_trend")
     if isinstance(capacity, dict):  # additive section: malformed resets, never blocks
         doc["capacity_trend"] = capacity
+    advice = raw.get("advice_state")
+    if isinstance(advice, dict):  # additive section: malformed resets, never blocks
+        doc["advice_state"] = advice
     cursor = raw.get("cursor", {})
     if not isinstance(cursor, dict):
         raise ValueError("cursor is malformed")
