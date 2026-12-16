@@ -3206,6 +3206,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             async_at_started(self.hass, self._handle_hass_started)
         )
         self._start_own_price_timer()
+        self.entry.async_on_unload(self.ems_shadow.cancel_retry)
 
         watched = [
             entity_id
