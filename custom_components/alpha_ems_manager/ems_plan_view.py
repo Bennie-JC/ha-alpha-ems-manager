@@ -93,6 +93,42 @@ def build_plan_view(
     )
 
 
+def planned_grid_flows(
+    view: LpPlanView | None,
+    solve_status: str | None,
+    first: datetime,
+    steps: int,
+) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """Planned (export, import) kWh of the previous solve on the grid from ``first``.
+
+    ``first`` is the UTC start of the new first quarter and ``steps`` the new
+    length. The previous plan is shifted by ``(first - anchor) / step_h``
+    quarters (indexing is by absolute UTC quarter, never by local date).
+    Quarters beyond the previous horizon get 0.0: the export headroom stays
+    unused there, the optimistic side. Without a view, with a step other than a
+    quarter, after a failed last solve or when ``first`` lies before the anchor,
+    both series are empty (unknown).
+    """
+    if view is None or solve_status != "ok" or abs(view.step_h - 0.25) > 1e-9:
+        return (), ()
+    plan_steps = getattr(view.plan, "steps", None)
+    if not plan_steps or steps <= 0:
+        return (), ()
+    delta = (first - view.anchor) / _QUARTER
+    shift = round(delta)
+    if abs(delta - shift) > 1e-6 or shift < 0:
+        return (), ()
+    export = [0.0] * steps
+    imported = [0.0] * steps
+    for i in range(steps):
+        j = i + shift
+        if j >= len(plan_steps):
+            break
+        export[i] = max(0.0, float(plan_steps[j].export_kwh))
+        imported[i] = max(0.0, float(plan_steps[j].import_kwh))
+    return tuple(export), tuple(imported)
+
+
 #: Projection key words and the intent each one is read at (charge, export).
 _PROJECTION_INTENTS: Final = (
     ("charge", EXECUTION_INTENT_GRID_CHARGE),
