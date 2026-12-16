@@ -38,7 +38,7 @@ NO_EV = InstallationProfile(
 PV_ONLY = InstallationProfile(has_pv=True)
 
 #: Golden hash of the full profile; update on purpose when the layout changes.
-FULL_HASH = "eac15916dd8f90d07289901a7307a538ed9e4b4db232bead0e6553a017607709"
+FULL_HASH = "505c8fc6091d86ad72a7ddbad8b735b9f8cbbe12cdfcf3cb5e61eb14a497c6ef"
 
 
 class _Entry:
@@ -328,6 +328,22 @@ def test_payback_card_shows_value_or_reason():
     # A sensor without any reason still never renders blank.
     assert "Cannot be computed (no reason reported)" in text
     assert "unknown" not in text
+
+
+def test_payback_card_has_no_total_row_without_the_total_entity():
+    """No total entity in the registry snapshot: no total row, no unknown row."""
+    entries = [e for e in _all_present() if e.unique_id != f"{ENTRY_ID}_payback_total"]
+    resolve = registry_resolver(entries, ENTRY_ID)
+    assert resolve("payback_total") is None
+    card = _card(build_dashboard(FULL, resolve), "Payback")
+    battery = "sensor.reg_payback_battery"
+    assert battery in str(card)
+    assert "payback_total" not in str(card)
+    text = _render(card["content"], {battery: "6.0"}, {})
+    assert "6.0 years" in text
+    assert "unknown" not in text.lower()
+    with_total = _card(_build(FULL), "Payback")
+    assert "sensor.reg_payback_total" in str(with_total)
 
 
 def test_net_return_and_savings_card_present():

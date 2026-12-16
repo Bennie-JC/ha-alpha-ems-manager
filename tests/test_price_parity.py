@@ -149,9 +149,11 @@ def _state() -> SimpleNamespace:
         config=_config(),
         price_forecasts=forecasts,
         price_store=_Store(days),
+        price_service=object(),
         priced_quarters_error=None,
         _priced_quarters_cache=None,
     )
+    state._own_prices_active = lambda: AlphaEmsCoordinator._own_prices_active(state)
     # Holes are filled from the store; that is outside price parity.
     state._fill_price_holes_from_store = lambda day, buy, sell: None
     return state

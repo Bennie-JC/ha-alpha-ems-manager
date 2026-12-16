@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **54 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 57 (plus maximaal drie optionele verwachtingssensoren, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning)).
+**In één zin:** Alpha EMS maakt **53 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 56 (plus maximaal drie optionele verwachtingssensoren, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning)).
 
-<!-- entity-count: 57 -->
+<!-- entity-count: 56 -->
 
 ## Waarom dit belangrijk is
 
@@ -601,6 +601,9 @@ de waarde kan dalen wanneer de oudste dag eruit schuift.
 De nog niet terugverdiende investering (min restwaarde) gedeeld door het lopende
 nettorendement per dag, opgeteld over alle apparaten. `unknown` met een reden als een
 apparaat geen bekende investering heeft of er te weinig historie is.
+
+Deze sensor wordt alleen aangemaakt als minstens twee apparaten een investeringsbedrag
+hebben; anders wordt hij niet aangemaakt en een bestaande entiteit stil verwijderd.
 
 ---
 

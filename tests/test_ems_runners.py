@@ -472,7 +472,11 @@ def _arm_jobs(wf: dict) -> list[str]:
     ]
 
 
-PROGRAMME_BRANCHES = ("agent/ems-next-generation", "agent/ems-beta68")
+PROGRAMME_BRANCHES = (
+    "agent/ems-next-generation",
+    "agent/ems-beta68",
+    "agent/ems-beta70",
+)
 
 
 def test_arm_jobs_are_not_reachable_from_programme_branch_prs():

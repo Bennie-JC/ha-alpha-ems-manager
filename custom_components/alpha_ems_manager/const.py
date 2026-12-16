@@ -263,6 +263,11 @@ QUARTER_STORE_SAVE_DELAY: Final = 30
 RUNTIME_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.runtime"
 RUNTIME_STORAGE_VERSION: Final = 1
 RUNTIME_STORE_SAVE_DELAY: Final = 30
+# Evidence store: per-day sections of evaluation evidence, one partition per
+# month, own version. Holds no prices (PriceStore stays the only price store).
+EVIDENCE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev.{{month}}"
+EVIDENCE_STORAGE_VERSION: Final = 1
+EVIDENCE_STORE_SAVE_DELAY: Final = 30
 #: Retention of stored price days; 0 keeps everything. Never below 14 days.
 DEFAULT_PRICE_RETENTION_DAYS: Final = 400
 PRICE_STORE_SAVE_DELAY: Final = 30

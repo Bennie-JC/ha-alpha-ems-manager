@@ -1,5 +1,12 @@
 name: EMS-NG CI
 
+# CI-standard deviations, settled (see tests/test_ems_ci_workflow.py):
+# W4: this workflow and ems-ng-highspy-smoke.yml stay separate PR workflows (an
+#   approved exception); they are not merged into ci.yml and have no paths filter.
+# W6: no label trigger or label gate exists in any workflow; keep it that way.
+# W14: the arm jobs run on ubuntu-24.04-arm (approved exception, no aarch64
+#   pool); every other job keeps the guarded pool expression in runs-on.
+
 # Pull requests into programme branches (agent/ems-*) run only `lint`: the full
 # suite runs once per release, on the PR to main (ci.yml), and on the nightly
 # pushes below. Every job except `lint` is skipped on pull_request events. `lint`

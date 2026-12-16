@@ -43,4 +43,5 @@ INSIGHT_ENTITIES = frozenset(
 # 41 -> 43 with the two realised savings sensors (#1811), 43 -> 45 with the net
 # return after wear and total payback sensors (#1814).
 # 45 -> 43 with the two EV plan sensors, created only while EV planning is on.
-LEGACY_ENTITY_COUNT = 43
+# 43 -> 42: the total payback sensor needs two devices with an amount.
+LEGACY_ENTITY_COUNT = 42

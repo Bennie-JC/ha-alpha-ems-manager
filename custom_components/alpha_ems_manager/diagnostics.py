@@ -1234,6 +1234,22 @@ def forecast_error_trend_diagnostics(coordinator: Any) -> dict[str, Any]:
     return {"active": dict(summary["active"]), "quantities": quantities}
 
 
+def evidence_store_diagnostics(coordinator: Any) -> dict[str, Any]:
+    """Counts of the evidence store: partitions, read-only partitions, sections.
+
+    Counts only; no stored values. Never raises.
+    """
+    store = getattr(coordinator, "evidence_store", None)
+    try:
+        return dict(store.counts())
+    except Exception:
+        reason = "evidence store not available"
+        return dict.fromkeys(
+            ("partitions", "read_only_partitions", "sections", "refused"),
+            f"not computed: {reason}",
+        )
+
+
 def runtime_store_diagnostics(coordinator: Any) -> dict[str, Any]:
     """Whether the runtime store was loaded at setup, and the load-trend samples.
 
@@ -1253,6 +1269,7 @@ def runtime_store_diagnostics(coordinator: Any) -> dict[str, Any]:
         "loaded": getattr(store, "loaded", None),
         "read_only": getattr(store, "read_only", None),
         "load_error_trend_samples": samples,
+        "evidence": evidence_store_diagnostics(coordinator),
     }
 
 

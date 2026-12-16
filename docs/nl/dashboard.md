@@ -109,6 +109,36 @@ series:
       duration: 1d
 ```
 
+## Optioneel: batterijverwachting 48 uur (ApexCharts)
+
+De planreeks bevat elk geplande kwartier. Deze kaart telt een kwartier als ontladen wanneer
+de actie `discharge` is, of wanneer die `self_consume` is en `battery_kw` negatief is (de
+batterij dekt het huisverbruik). Ze vraagt de community-kaart `custom:apexcharts-card`, apart
+te installeren. De kWh in de tooltip is een schatting: kW maal een kwartier.
+
+```yaml optional
+type: custom:apexcharts-card
+header:
+  show: true
+  title: Batterijverwachting, 48 uur
+graph_span: 48h
+span:
+  start: hour
+apex_config:
+  tooltip:
+    y:
+      formatter: |
+        EVAL:function(v) { return v.toFixed(2) + ' kW, ~' + (v * 0.25).toFixed(2) + ' kWh'; }
+series:
+  - entity: sensor.<device>_lp_plan_series
+    name: Eigen verbruik uit batterij
+    type: column
+    data_generator: |
+      return entity.attributes.quarters
+        .filter((q) => q.action === 'discharge' || (q.action === 'self_consume' && q.battery_kw < 0))
+        .map((q) => [new Date(q.start).getTime(), -q.battery_kw]);
+```
+
 ## Volledig dashboardbestand
 
 Alpha EMS maakt en werkt zijn eigen dashboard automatisch bij (optie `auto_dashboard`,

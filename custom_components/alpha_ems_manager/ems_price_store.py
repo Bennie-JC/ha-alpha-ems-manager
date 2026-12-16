@@ -30,6 +30,9 @@ from .ems.prices.types import PriceDay
 
 _LOGGER = logging.getLogger(__name__)
 
+#: Source label of days persisted from realized or external-sensor prices.
+PRICE_DAY_SOURCE_EXTERNAL = "external"
+
 
 class StoredPriceDay:
     """A stored price day with its fetch time."""
