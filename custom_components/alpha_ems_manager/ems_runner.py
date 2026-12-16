@@ -1377,9 +1377,12 @@ def _bias_scaled(
     if series is None or source != learned_source:
         return picked
     try:
-        state = getattr(coordinator, "bias_correction", None)
-        if state is None:
-            return picked
+        # Restored from the runtime store on first use, so the correction also
+        # applies after a restart (the coordinator defines no such attribute).
+        # Imported here: ems_runtime imports this module at load time.
+        from .ems_runtime.learned import restore_bias_correction
+
+        state = restore_bias_correction(coordinator)
         factor, _source, _reason = state.effective(quantity, view.today)
         return apply_bias_factor(series, factor), source
     except Exception as err:

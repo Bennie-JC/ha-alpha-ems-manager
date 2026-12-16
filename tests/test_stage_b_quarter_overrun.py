@@ -73,6 +73,10 @@ from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
     RiskAssessment,
     RiskLevel,
 )
+from custom_components.alpha_ems_manager.ems.execution.lp_floor_hold import (
+    FLOOR_HOLD_REARM_MARGIN_PERCENT,
+    FLOOR_HOLD_RELEASE_MARGIN_PERCENT,
+)
 from custom_components.alpha_ems_manager.execution import QuarterRow
 
 from .beta36_trace import (
@@ -289,16 +293,25 @@ async def test_no_charge_after_an_admitted_row_ends_into_a_non_executable_row(
     # first. The tick path names it itself.
     if not refresh_first:
         assert notes[0] == TICK_STOPPED_QUARTER_EXPIRED, trace
-    # (d) what is left running is the volatile floor hold and nothing else: power
-    # zero, cutoff at the active floor of this reserve state, never below the 4 %
-    # protection floor.
+    # (d) nothing of the row keeps charging. Close to the floor what is left is
+    # the volatile floor hold: power zero, cutoff at the active floor of this
+    # reserve state, never below the 4 % protection floor. Well above the floor
+    # (#2417/#2422) the own hold is released instead: the dispatch is stopped and
+    # the resting cutoff (the read-back inverter cutoff, never lower) is written.
     floor = coordinator.data["battery_plan"].reserve.rounded_write_floor_percent
     assert floor >= 4, trace
-    # The refresh's own reset may restore the resting cutoff first; the last
-    # write is the one that stays.
-    assert cutoffs and float(cutoffs[-1]) == floor, trace
+    soc = coordinator._read_soc_percent()
+    assert soc is not None, trace
     assert float(hass.states.get(DISPATCH_POWER).state) == 0.0, trace
     assert coordinator._applied_setpoint_kw is None, trace
+    assert all(float(c) >= 4 for c in cutoffs), trace
+    if soc <= floor + FLOOR_HOLD_REARM_MARGIN_PERCENT:
+        # The refresh's own reset may restore the resting cutoff first; the last
+        # write is the one that stays.
+        assert cutoffs and float(cutoffs[-1]) == floor, trace
+    elif soc > floor + FLOOR_HOLD_RELEASE_MARGIN_PERCENT:
+        assert hass.states.get(DISPATCH_ENABLE).state == "off", trace
+        assert cutoffs and float(cutoffs[-1]) < floor, trace
 
 
 @pytest.mark.parametrize("reserve_state", RESERVE_STATES)

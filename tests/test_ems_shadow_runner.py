@@ -18,6 +18,9 @@ from custom_components.alpha_ems_manager.coordinator import (
     AlphaEmsCoordinator,
     SourceConfig,
 )
+from custom_components.alpha_ems_manager.ems.insight.achievable_power import (
+    CHARGE_POWER_MARGIN_FRACTION,
+)
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerLoop
 from custom_components.alpha_ems_manager.ems_runtime import registry_notice
 from custom_components.alpha_ems_manager.forecast import DayForecast
@@ -495,7 +498,12 @@ def _limits_after_a_shadow_run():
 def test_shadow_run_hands_plan_limits_to_the_live_selector():
     limits = _limits_after_a_shadow_run().plan_limits
     assert limits is not None
-    assert limits.max_charge_kw == 5.0 and limits.max_discharge_kw == 5.0
+    # #2393: the problem's charge bound carries the planner headroom margin; the
+    # selector checks plans against the same bound the planner used.
+    assert limits.max_charge_kw == pytest.approx(
+        5.0 * (1.0 - CHARGE_POWER_MARGIN_FRACTION)
+    )
+    assert limits.max_discharge_kw == 5.0
     assert limits.soc_max_kwh > limits.soc_min_kwh > 0
 
 
