@@ -496,7 +496,7 @@ def test_the_option_is_checked_right_after_the_intent() -> None:
     assert verdict.checks_evaluated == 2
 
 
-@pytest.mark.parametrize("mode1_reason", MODE1_GATE_REASONS)
+@pytest.mark.parametrize("mode1_reason", [*MODE1_GATE_REASONS, "future_reason"])
 @pytest.mark.parametrize("option", [True, False])
 @pytest.mark.parametrize(
     ("structural", "planner_kwargs"),
@@ -512,9 +512,9 @@ def test_planner_bound_and_execution_agree(
 ) -> None:
     """The plan never holds battery export that execution would refuse.
 
-    ``mode1_reason`` is deliberately not an input of either side: no mode1_gate
-    reason, ``not_recognised`` included, refuses export, and the parametrisation
-    pins that both sides stay blind to it.
+    Active mode: the planner and ``authorize_export`` read the same option, the
+    same extended gate reason and the same structural refusals, so the reason
+    they name is equal, an unknown gate reason included.
     """
     from custom_components.alpha_ems_manager.ems.execution.export_gate import (
         battery_export_block_reason,
@@ -530,12 +530,42 @@ def test_planner_bound_and_execution_agree(
             **planner_kwargs,
         },
         allow_battery_export=option,
+        extended_gate_reason=mode1_reason,
     )
-    verdict = authorize_export(authorised(allow_battery_export=option, **structural))
+    verdict = authorize_export(
+        authorised(
+            allow_battery_export=option,
+            extended_gate_reason=mode1_reason,
+            **structural,
+        )
+    )
 
     assert (planner is None) == verdict.safe
     if not verdict.safe:
         assert planner == verdict.inhibit_reason
+
+
+@pytest.mark.parametrize("mode1_reason", [*MODE1_GATE_REASONS, "future_reason"])
+@pytest.mark.parametrize("option", [True, False])
+@pytest.mark.parametrize("mode", ["shadow", "observe", "off"])
+def test_planner_bound_ignores_the_gate_outside_active(
+    mode1_reason, option, mode
+) -> None:
+    """Advisory modes: only the option closes the bound, the gate never does."""
+    from custom_components.alpha_ems_manager.ems.execution.export_gate import (
+        battery_export_block_reason,
+    )
+
+    reason = battery_export_block_reason(
+        mode=mode,
+        execution_enabled=True,
+        missing_entities=(),
+        failsafe_available=True,
+        conflicting_feature=False,
+        allow_battery_export=option,
+        extended_gate_reason=mode1_reason,
+    )
+    assert reason == (None if option else "battery_export_not_allowed")
 
 
 def test_the_published_order_matches_the_order_actually_checked() -> None:
