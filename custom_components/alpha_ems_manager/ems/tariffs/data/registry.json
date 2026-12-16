@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "data_version": 13,
+  "data_version": 14,
   "generated_at": "2026-12-14T00:00:00+00:00",
   "statutory_rules": [
     {
@@ -108,7 +108,8 @@
           "confirmed": true,
           "source_url": "https://frankenergie.nl/nl/kennisbank/zonnepanelen/terugleververgoeding",
           "source_date": "2026-12-12",
-          "note": "Confirmed lower bound, not an exact value. Source quote: 'minimaal 50 procent van het kale leveringstarief'. Retrieved 2026-12-12. The purchase_markup and fixed_monthly are listed below as missing: Frank has not published them for 2027."
+          "note": "Confirmed lower bound, not an exact value. Source quote: 'minimaal 50 procent van het kale leveringstarief'. Retrieved 2026-12-12. The purchase_markup and fixed_monthly are listed below as missing: Frank has not published them for 2027.",
+          "status": "confirmed"
         },
         {
           "kind": "purchase_markup",
@@ -155,7 +156,8 @@
           "confirmed": true,
           "source_url": "https://www.zonneplan.nl/energie/dynamische-energie-en-zonnepanelen",
           "source_date": "2026-12-11",
-          "note": "Purchase compensation (inkoopvergoeding) of 0.02 EUR/kWh incl. VAT, paid to the customer on top of the market price; not a fee."
+          "note": "Purchase compensation (inkoopvergoeding) of 0.02 EUR/kWh incl. VAT, paid to the customer on top of the market price; not a fee.",
+          "status": "confirmed"
         },
         {
           "kind": "feed_in_bonus",
@@ -166,7 +168,8 @@
           "confirmed": true,
           "source_url": "https://www.zonneplan.nl/energie/dynamische-energie-en-zonnepanelen",
           "source_date": "2026-12-11",
-          "note": "Zonnebonus: 10% on feed-in between sunrise and sunset at a positive price; no maximum stated."
+          "note": "Zonnebonus: 10% on feed-in between sunrise and sunset at a positive price; no maximum stated.",
+          "status": "confirmed"
         }
       ]
     },
@@ -193,7 +196,8 @@
           "confirmed": true,
           "source_url": "https://www.zonneplan.nl/energie/dynamische-energie-en-zonnepanelen",
           "source_date": "2026-12-12",
-          "note": "Source quote: 'de inkoopvergoeding van €0,02 per kWh (incl. btw)'. Compensation paid to the customer, not a fee and not an import markup. Retrieved 2026-12-12."
+          "note": "Source quote: 'de inkoopvergoeding van €0,02 per kWh (incl. btw)'. Compensation paid to the customer, not a fee and not an import markup. Retrieved 2026-12-12.",
+          "status": "confirmed"
         },
         {
           "kind": "feed_in_bonus",
@@ -204,7 +208,18 @@
           "confirmed": true,
           "source_url": "https://www.zonneplan.nl/energie/dynamische-energie-en-zonnepanelen",
           "source_date": "2026-12-12",
-          "note": "Source quote: 'Dan ontvang je daarbovenop nog 10% extra'. Daytime, positive price only. Retrieved 2026-12-12."
+          "note": "Source quote: 'Dan ontvang je daarbovenop nog 10% extra'. Daytime, positive price only. Retrieved 2026-12-12.",
+          "status": "confirmed"
+        },
+        {
+          "kind": "purchase_markup",
+          "value": null,
+          "unit": "eur_per_kwh",
+          "incl_vat": false,
+          "condition": null,
+          "confirmed": false,
+          "status": "missing",
+          "note": "Zonneplan has not published a purchase markup for 2027 (checked 2026-12-16, no 2027 publication found). Never read as 0."
         }
       ]
     },
@@ -299,7 +314,8 @@
           "confirmed": true,
           "source_url": "https://tibber.com/nl/magazine/power-hacks/einde-salderingsregeling",
           "source_date": "2026-12-12",
-          "note": "Source https://tibber.com/nl/magazine/power-hacks/einde-salderingsregeling, quote: 'Je betaalt geen kosten voor terugleveren'. The old sales fee lapses from 2027. feed_in_markup is unconfirmed and left out. Retrieved 2026-12-12."
+          "note": "Source https://tibber.com/nl/magazine/power-hacks/einde-salderingsregeling, quote: 'Je betaalt geen kosten voor terugleveren'. The old sales fee lapses from 2027. feed_in_markup is unconfirmed and left out. Retrieved 2026-12-12.",
+          "status": "confirmed"
         }
       ]
     },
@@ -372,7 +388,18 @@
           "confirmed": true,
           "source_url": "https://www.anwb.nl/energie/dynamisch-energiecontract-zonnepanelen",
           "source_date": "2026-12-12",
-          "note": "Source https://www.anwb.nl/energie/dynamisch-energiecontract-zonnepanelen, quote: 'Bij ANWB Energie betaal je geen aparte terugleverkosten voor stroom die je teruglevert.' Retrieved 2026-12-12."
+          "note": "Source https://www.anwb.nl/energie/dynamisch-energiecontract-zonnepanelen, quote: 'Bij ANWB Energie betaal je geen aparte terugleverkosten voor stroom die je teruglevert.' Retrieved 2026-12-12.",
+          "status": "confirmed"
+        },
+        {
+          "kind": "fixed_monthly",
+          "value": null,
+          "unit": "eur",
+          "incl_vat": false,
+          "condition": null,
+          "confirmed": false,
+          "status": "missing",
+          "note": "ANWB has not published a fixed monthly for 2027 (checked 2026-12-16, no 2027 publication found). Never read as 0."
         }
       ]
     },
@@ -435,7 +462,8 @@
           "confirmed": true,
           "source_url": "https://www.nextenergy.nl/2027",
           "source_date": "2026-12-14",
-          "note": "Source quote: 'Nee, bij NextEnergy betaal je geen terugleverkosten.' Retrieved 2026-12-14. purchase_markup and fixed_monthly are unpublished for 2027 and left out, never read as 0. No feed_in_bonus: the Zonnebonus (max EUR 75 per contract year) lapses with a battery, V2G or a wind turbine, and the EMS user has a battery, so it does not apply; the schema also has no per-year unit and the calculator refuses fraction bonuses."
+          "note": "Source quote: 'Nee, bij NextEnergy betaal je geen terugleverkosten.' Retrieved 2026-12-14. purchase_markup and fixed_monthly are unpublished for 2027 and left out, never read as 0. No feed_in_bonus: the Zonnebonus (max EUR 75 per contract year) lapses with a battery, V2G or a wind turbine, and the EMS user has a battery, so it does not apply; the schema also has no per-year unit and the calculator refuses fraction bonuses.",
+          "status": "confirmed"
         },
         {
           "kind": "feed_in_markup",
@@ -446,7 +474,28 @@
           "confirmed": true,
           "source_url": "https://www.nextenergy.nl/2027",
           "source_date": "2026-12-14",
-          "note": "Confirmed lower bound, not an exact value. Source https://www.nextenergy.nl/2027, quotes: 'Voor stroom die je teruglevert krijg je elk uur minstens 50% van de kale leveringsprijs.' and 'Over een hele maand is het terugleveringstarief gemiddeld nooit negatief.' The bare supply price is the market price plus the purchase fee, without energy tax and VAT. The floor is hourly; the hourly feed-in price can still be negative in a single hour, only the monthly average is never negative (not modelled per quarter by the calculator). Retrieved 2026-12-14."
+          "note": "Confirmed lower bound, not an exact value. Source https://www.nextenergy.nl/2027, quotes: 'Voor stroom die je teruglevert krijg je elk uur minstens 50% van de kale leveringsprijs.' and 'Over een hele maand is het terugleveringstarief gemiddeld nooit negatief.' The bare supply price is the market price plus the purchase fee, without energy tax and VAT. The floor is hourly; the hourly feed-in price can still be negative in a single hour, only the monthly average is never negative (not modelled per quarter by the calculator). Retrieved 2026-12-14.",
+          "status": "confirmed"
+        },
+        {
+          "kind": "purchase_markup",
+          "value": null,
+          "unit": "eur_per_kwh",
+          "incl_vat": false,
+          "condition": null,
+          "confirmed": false,
+          "status": "missing",
+          "note": "NextEnergy has not published a purchase markup for 2027 (checked 2026-12-16, no 2027 publication found). Never read as 0."
+        },
+        {
+          "kind": "fixed_monthly",
+          "value": null,
+          "unit": "eur",
+          "incl_vat": false,
+          "condition": null,
+          "confirmed": false,
+          "status": "missing",
+          "note": "NextEnergy has not published a fixed monthly for 2027 (checked 2026-12-16, no 2027 publication found). Never read as 0."
         }
       ]
     }

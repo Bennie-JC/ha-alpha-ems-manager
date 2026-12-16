@@ -545,7 +545,11 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
         "purchase_markup": None,
         "fixed_monthly": None,
     }
-    assert got["zonneplan"] == {"feed_in_markup": 0.02, "feed_in_bonus": 0.1}
+    assert got["zonneplan"] == {
+        "feed_in_markup": 0.02,
+        "feed_in_bonus": 0.1,
+        "purchase_markup": None,
+    }
     assert got["tibber"] == {
         "purchase_markup": 0.018,
         "fixed_monthly": 6.99,
@@ -554,8 +558,14 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
     assert got["anwb-energie"] == {
         "purchase_markup": 0.017,
         "feed_in_fee_per_kwh": 0.0,
+        "fixed_monthly": None,
     }
-    assert got["nextenergy"] == {"feed_in_fee_per_kwh": 0.0, "feed_in_markup": 0.5}
+    assert got["nextenergy"] == {
+        "feed_in_fee_per_kwh": 0.0,
+        "feed_in_markup": 0.5,
+        "purchase_markup": None,
+        "fixed_monthly": None,
+    }
 
 
 _SOURCED_CONFIRMED = {
@@ -597,8 +607,8 @@ def test_bundled_over_confirmed_terms_are_assumed_with_unchanged_value(
     assert comp.note
 
 
-def test_bundled_data_version_is_thirteen():
-    assert load_bundled().data_version == 13
+def test_bundled_data_version_is_fourteen():
+    assert load_bundled().data_version == 14
 
 
 @pytest.mark.parametrize("with_status", [False, True])
@@ -951,3 +961,26 @@ def test_shipped_registry_stays_schema_1_without_legal_rates():
     reg = load_bundled()
     assert reg.schema_version == 1
     assert reg.legal_rates == ()
+
+
+def test_registry_components_have_explicit_status_and_source_when_confirmed():
+    import json
+    from pathlib import Path
+
+    import custom_components.alpha_ems_manager.ems.tariffs as pkg
+
+    doc = json.loads((Path(pkg.__file__).parent / "data" / "registry.json").read_text())
+    for profile in doc["profiles"]:
+        if profile["valid_from"] != "2027-01-01":
+            continue
+        for comp in profile["components"]:
+            where = (profile["supplier_id"], profile["valid_from"], comp["kind"])
+            assert comp.get("status") in {"confirmed", "assumed", "missing"}, where
+            if comp["status"] == "confirmed":
+                assert comp["confirmed"] is True, where
+                assert str(comp.get("source_url", "")).startswith("https://"), where
+                assert comp.get("source_date"), where
+            else:
+                assert comp["confirmed"] is False, where
+            if comp["status"] == "missing":
+                assert comp["value"] is None, where
