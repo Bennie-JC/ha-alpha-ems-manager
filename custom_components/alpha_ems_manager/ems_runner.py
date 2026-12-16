@@ -128,6 +128,7 @@ from .ems.execution.translate import (
     ACTION_CHARGE,
     ACTION_DISCHARGE,
     ACTION_EXPORT,
+    ACTION_SELF_CONSUME,
     RowSpec,
     plan_to_quarter_rows,
     rows_for_intent,
@@ -2542,6 +2543,7 @@ class ShadowRunner:
         action = None if snapshot is None else snapshot.next_action
         if action is None or not outcome.plan.steps:
             return
+        self_consume = False
         if recovery is None:
             # Same classification as ``ng_next_action``: the translated row.
             config = getattr(coordinator, "config", None)
@@ -2551,6 +2553,7 @@ class ShadowRunner:
                 bool(getattr(config, "allow_grid_charging", True)),
             )[0]
             action = Action(advice_action(head.action))
+            self_consume = head.action == ACTION_SELF_CONSUME
         assessment = self.tariff_assessment or TariffAssessment(False)
         segments = problem.battery.discharge_segments(problem.step_h)
         eta = segments[0].eta_discharge if segments else 1.0
@@ -2563,6 +2566,7 @@ class ShadowRunner:
             export_price=problem.export_price[0],
             wear_eur_per_ac_kwh=problem.battery.wear_eur_per_dc_kwh / eta,
             recovery=recovery,
+            self_consume=self_consume,
         )
         reserve = getattr(coordinator, "emergency_reserve", None)
         mode = resolve_recovery_mode(

@@ -1167,6 +1167,9 @@ def _planned_power_value(coordinator: AlphaEmsCoordinator) -> float | None:
     decision = _quarter_decision(coordinator)
     if decision is None:
         return None
+    expected = _self_consume_power_kw(coordinator)
+    if expected is not None:
+        return expected
     return _round(signed_power_kw(decision), BATTERY_KW_PRECISION)
 
 
@@ -1179,11 +1182,19 @@ def _planned_power_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
             "sign_convention": _SIGN_CONVENTION,
             "plan_source": PLAN_SOURCE_LP,
         }
+    expected = _self_consume_power_kw(coordinator)
+    power = (
+        expected
+        if expected is not None
+        else _round(signed_power_kw(decision), BATTERY_KW_PRECISION)
+    )
     return {
-        "planned_power_kw": _round(signed_power_kw(decision), BATTERY_KW_PRECISION),
+        "planned_power_kw": power,
         "step_start": decision.start.isoformat(),
         "sign_convention": _SIGN_CONVENTION,
         **_plan_meta(coordinator),
+        # Last: names the value as the plan's expectation, not a command.
+        **({} if expected is None else {"basis": _SELF_CONSUME_POWER_BASIS}),
         "decision": decision_view(decision),
         **_display_only_meta(coordinator),
     }
@@ -1339,17 +1350,43 @@ _LP_ROW_ACTION_TO_ECONOMIC = {
 }
 
 
+def _lp_current_index(view: Any) -> int | None:
+    """Index of the LP step that contains now (clamped to the horizon), or None."""
+    steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
+    if view is None or not steps or view.step_h <= 0:
+        return None
+    elapsed_h = (dt_util.utcnow() - view.anchor).total_seconds() / 3600.0
+    return min(max(math.floor(elapsed_h / view.step_h), 0), len(steps) - 1)
+
+
+def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Planned (negative) discharge kW of a self_consume current quarter, else None.
+
+    Display only. ``signed_power_kw`` stays 0 for self_consume because that value
+    feeds execution; the LP series row keeps the real discharge power.
+    """
+    view = coordinator.display_plan_view()
+    k = _lp_current_index(view)
+    if k is None:
+        return None
+    config = getattr(coordinator, "config", None)
+    rows = lp_series_rows(
+        view, None, bool(getattr(config, "allow_grid_charging", True))
+    )
+    if k >= len(rows) or rows[k]["action"] != ACTION_SELF_CONSUME:
+        return None
+    return _round(rows[k]["battery_kw"], BATTERY_KW_PRECISION)
+
+
 def _lp_current_row(coordinator: AlphaEmsCoordinator, view: Any) -> Any:
     """The translated, smoothed row of ``view`` for the quarter that contains now.
 
     ``None`` without a view, steps or a positive step length. Before the anchor
     the first row, past the horizon the last one.
     """
-    steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
-    if view is None or not steps or view.step_h <= 0:
+    k = _lp_current_index(view)
+    if k is None:
         return None
-    elapsed_h = (dt_util.utcnow() - view.anchor).total_seconds() / 3600.0
-    k = min(max(math.floor(elapsed_h / view.step_h), 0), len(steps) - 1)
     config = getattr(coordinator, "config", None)
     rows = plan_to_quarter_rows(
         view.plan, view.anchor, bool(getattr(config, "allow_grid_charging", True))
@@ -1512,11 +1549,60 @@ def _lp_next_target(
     return None if best is None else best[1]
 
 
+def _lp_next_self_consume(
+    coordinator: AlphaEmsCoordinator, view: LpPlanView
+) -> tuple[datetime, dict[str, Any]] | None:
+    """Return the earliest self_consume stretch at or after the current quarter.
+
+    Consecutive self_consume quarters merge into one start/end. Display only: it
+    never creates or changes an execution target (self_consume has no command).
+    """
+    k = _lp_current_index(view)
+    if k is None:
+        return None
+    config = getattr(coordinator, "config", None)
+    rows = plan_to_quarter_rows(
+        view.plan, view.anchor, bool(getattr(config, "allow_grid_charging", True))
+    )
+    first = next(
+        (i for i in range(k, len(rows)) if rows[i].action == ACTION_SELF_CONSUME),
+        None,
+    )
+    if first is None:
+        return None
+    last = first
+    while last + 1 < len(rows) and rows[last + 1].action == ACTION_SELF_CONSUME:
+        last += 1
+    step = timedelta(hours=view.step_h)
+    start = view.anchor + step * first
+    kwh = sum(
+        float(view.plan.steps[i].discharge_ac_kwh) for i in range(first, last + 1)
+    )
+    return start, {
+        "starts_at": iso_utc(start),
+        "ends_at": iso_utc(view.anchor + step * (last + 1)),
+        "planned_kwh": _round(kwh, BATTERY_KWH_PRECISION),
+        "price_eur_kwh": None,
+        "expected_value_eur": None,
+        "reason": coordinator.ems_live.reason,
+    }
+
+
 def _lp_next_action(
     coordinator: AlphaEmsCoordinator, view: LpPlanView
 ) -> tuple[str, dict[str, Any]]:
-    """Return ``(state, attributes)`` of the next planned action from the LP."""
+    """Return ``(state, attributes)`` of the next planned action from the LP.
+
+    A command target wins; a self_consume stretch (discharge for own use) is
+    reported when there is no target or when it starts earlier.
+    """
     target = _lp_next_target(coordinator, view)
+    stretch = _lp_next_self_consume(coordinator, view)
+    if stretch is not None and (
+        target is None
+        or stretch[0] < datetime.fromisoformat(str(target["window_start"]))
+    ):
+        return ECONOMIC_ACTION_DISCHARGE, stretch[1]
     if target is None:
         return ECONOMIC_ACTION_IDLE, {
             "starts_at": None,
@@ -2372,6 +2458,11 @@ _PLANNED_POWER_BASIS: str = (
     "interval-average AC power over the quarter-hour, after every hardware "
     "limit; not an instantaneous inverter setpoint. Advisory only: nothing "
     "executes it"
+)
+
+_SELF_CONSUME_POWER_BASIS: str = (
+    "expected inverter-native discharge of a self_consume quarter, from the LP "
+    "plan; not a command. Display only: nothing executes it"
 )
 
 _USABLE_ENERGY_BASIS: str = (

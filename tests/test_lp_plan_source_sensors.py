@@ -52,7 +52,7 @@ def _provider_from_forecast(monkeypatch):
 
 
 def _step(i: int, imp: float = 0.0, exp: float = 0.0):
-    return SimpleNamespace(step=i, import_kwh=imp, export_kwh=exp)
+    return _sc_step(i, imp=imp, exp=exp)
 
 
 def make_view(anchor: datetime = ANCHOR) -> LpPlanView:
@@ -512,9 +512,7 @@ def test_lp_daily_delta_sums_to_the_cumulative_figure_and_skips_gaps():
 
 
 def _power_step(i: int, charge: float = 0.0, discharge: float = 0.0):
-    return SimpleNamespace(
-        step=i, charge_ac_kwh=charge, discharge_ac_kwh=discharge, soc_kwh=3.0
-    )
+    return _sc_step(i, discharge=discharge, charge=charge)
 
 
 def _power_view() -> LpPlanView:
@@ -1264,3 +1262,132 @@ def test_lp_entry_points_pick_the_reason_by_learned_history(monkeypatch, history
     coord = _roi_coord("ems_lp", [], started=True)
     assert _ev(coord)["unavailable_reason"] == expected
     assert _roi(coord)["unavailable_reason"] == expected
+
+
+# ---- self_consume stretch and planned power (#2455, #2456) ----
+
+
+def _sc_step(
+    i: int,
+    discharge: float = 0.0,
+    charge: float = 0.0,
+    imp: float = 0.0,
+    exp: float = 0.0,
+):
+    """A full step; ``discharge`` without export is a self_consume quarter."""
+    return SimpleNamespace(
+        step=i,
+        import_kwh=imp,
+        export_kwh=exp,
+        charge_ac_kwh=charge,
+        discharge_ac_kwh=discharge,
+        pv_used_kwh=0.0,
+        grid_charge_kwh=0.0,
+        curtailed_kwh=0.0,
+        spill_kwh=0.0,
+        soc_kwh=3.0,
+        stored_energy_value_eur_kwh=0.1,
+    )
+
+
+def _sc_view(discharges) -> LpPlanView:
+    steps = tuple(_sc_step(i, d) for i, d in enumerate(discharges))
+    n = len(steps)
+    return LpPlanView(
+        anchor=ANCHOR,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        import_price=(0.3,) * n,
+        export_price=(0.05,) * n,
+        load_kwh=(0.2,) * n,
+        pv_kwh=(0.0,) * n,
+        soc0_kwh=3.0,
+    )
+
+
+def _sc_coord(view, targets=()):
+    coord = fake_coordinator(source="lp", view=view, targets=targets)
+    coord.config = SimpleNamespace(allow_grid_charging=True)
+    return coord
+
+
+def test_next_planned_action_reports_the_next_self_consume_stretch(monkeypatch):
+    # Quarters 2-3 and 5 discharge for own use; the stretch is 2-3 merged.
+    view = _sc_view([0, 0, 0.1, 0.12, 0, 0.1, 0])
+    coord = _sc_coord(view)
+    _at(monkeypatch, ANCHOR + timedelta(minutes=5))
+    assert sensor_module._next_planned_action_value(coord) == "discharge"
+    attrs = sensor_module._next_planned_action_attributes(coord)
+    assert attrs["starts_at"] == (ANCHOR + timedelta(minutes=30)).isoformat()
+    assert attrs["ends_at"] == (ANCHOR + timedelta(minutes=60)).isoformat()
+    assert attrs["planned_kwh"] == pytest.approx(0.22, abs=1e-3)
+    assert attrs["plan_source"] == "lp"
+    # No command was created for it.
+    assert coord.execution_targets == ()
+
+
+def test_next_planned_action_stretch_starts_now_in_a_self_consume_quarter(
+    monkeypatch,
+):
+    view = _sc_view([0, 0.1, 0.1, 0])
+    _at(monkeypatch, ANCHOR + timedelta(minutes=20))
+    attrs = sensor_module._next_planned_action_attributes(_sc_coord(view))
+    assert attrs["starts_at"] == (ANCHOR + timedelta(minutes=15)).isoformat()
+    assert attrs["ends_at"] == (ANCHOR + timedelta(minutes=45)).isoformat()
+
+
+def test_next_planned_action_is_idle_without_a_self_consume_quarter(monkeypatch):
+    view = _sc_view([0.1, 0, 0, 0])  # the only self_consume quarter is past
+    _at(monkeypatch, ANCHOR + timedelta(minutes=20))
+    coord = _sc_coord(view)
+    assert sensor_module._next_planned_action_value(coord) == ECONOMIC_ACTION_IDLE
+    attrs = sensor_module._next_planned_action_attributes(coord)
+    assert attrs["starts_at"] is None and attrs["planned_kwh"] is None
+
+
+def test_an_earlier_command_target_wins_over_a_later_self_consume_stretch(
+    monkeypatch,
+):
+    view = _sc_view([0, 0, 0, 0, 0.1, 0.1])
+    start = ANCHOR + timedelta(minutes=15)
+    target = lp_charge_target(start, start + timedelta(minutes=15))
+    _at(monkeypatch, ANCHOR)
+    coord = _sc_coord(view, targets=(target,))
+    assert sensor_module._next_planned_action_value(coord) == ECONOMIC_ACTION_CHARGE
+    # ...and an earlier self_consume stretch wins over a later target.
+    view = _sc_view([0, 0.1, 0, 0, 0, 0])
+    later = ANCHOR + timedelta(hours=1)
+    target = lp_charge_target(later, later + timedelta(minutes=15))
+    coord = _sc_coord(view, targets=(target,))
+    assert sensor_module._next_planned_action_value(coord) == "discharge"
+    assert coord.execution_targets == (target,)
+
+
+def test_planned_power_shows_the_self_consume_discharge_as_negative(monkeypatch):
+    # 0.1 kWh in a quarter = 0.4 kW out; real lp_series_rows output is the source.
+    view = _sc_view([0.1, 0, 0])
+    coord = _sc_coord(view)
+    power = _description("battery_planned_power")
+    _at(monkeypatch, ANCHOR + timedelta(minutes=5))
+    from custom_components.alpha_ems_manager.ems_plan_view import lp_series_rows
+
+    series = lp_series_rows(view, None)
+    assert series[0]["action"] == "self_consume" and series[0]["battery_kw"] == -0.4
+    assert power.value_fn(coord) == -0.4
+    attrs = power.attributes_fn(coord)
+    assert attrs["planned_power_kw"] == -0.4
+    assert attrs["basis"] == sensor_module._SELF_CONSUME_POWER_BASIS
+    assert "not a command" in attrs["basis"]
+
+
+def test_planned_power_of_a_hold_quarter_stays_zero_with_the_normal_basis(
+    monkeypatch,
+):
+    view = _sc_view([0.1, 0, 0])
+    coord = _sc_coord(view)
+    power = _description("battery_planned_power")
+    _at(monkeypatch, ANCHOR + timedelta(minutes=20))
+    assert power.value_fn(coord) == 0.0
+    attrs = power.attributes_fn(coord)
+    assert attrs["planned_power_kw"] == 0.0
+    assert attrs["basis"] == "lp_plan"
