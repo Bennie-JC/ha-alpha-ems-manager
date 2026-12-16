@@ -30,6 +30,7 @@ from ..ems.insight.daily_evaluation import (
     build_record,
     not_computed_record,
 )
+from ..ems.insight.findings import SECTION_FINDINGS, build_findings
 from ..ems.insight.missed import curtailment_value, missed_value
 from ..ems.insight.regret_ladder import (
     REASON_NO_ISSUED_PLAN,
@@ -111,6 +112,18 @@ def _store_regret(coord: Any, day: date, record: dict[str, Any]) -> None:
             store.merge_section(day.isoformat(), SECTION_REGRET, record)
     except Exception:
         _LOGGER.debug("Regret record for %s not stored", day, exc_info=True)
+
+
+def _store_findings(coord: Any, day: date, regret: dict[str, Any]) -> None:
+    """Replace the `findings` section of `day` from its regret (never raises)."""
+    try:
+        store = getattr(coord, "evidence_store", None)
+        if store is not None:
+            store.merge_section(
+                day.isoformat(), SECTION_FINDINGS, build_findings(regret)
+            )
+    except Exception:
+        _LOGGER.debug("Findings for %s not stored", day, exc_info=True)
 
 
 def _regret_record(
@@ -275,6 +288,7 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
         except Exception as err:
             regret = unavailable_record(type(err).__name__, len(inputs.actuals))
         _store_regret(coord, day, regret)
+        _store_findings(coord, day, regret)
         if options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True:
             try:
                 coord.insight_reports[

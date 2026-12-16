@@ -134,6 +134,15 @@ class EmsEvidenceStore:
             if section in sections
         )
 
+    def section_payloads(self, section: str) -> list[dict[str, Any]]:
+        """The stored payloads of ``section``, one per day that holds it."""
+        return [
+            sections[section]
+            for part in self._months.values()
+            for sections in part["days"].values()
+            if section in sections
+        ]
+
     def _store(self, month: str) -> _EvidenceStoreBackend:
         store = self._stores.get(month)
         if store is None:

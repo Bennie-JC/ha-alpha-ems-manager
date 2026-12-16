@@ -649,10 +649,13 @@ async def test_runtime_store_block_has_nested_evidence_counts_only(
         "sections_written",
         "evaluation_days",
         "regret_days",
+        "findings_quarter",
+        "findings_day",
         "quarters_recorded",
     }
     assert evidence["sections"] == 1 and evidence["refused"] == 0
     assert evidence["evaluation_days"] == 0
+    assert evidence["findings_quarter"] == 0 and evidence["findings_day"] == 0
     coordinator.evidence_store.merge_section(
         coordinator.evidence_store._now().date().isoformat(), "evaluation", {"x": 1}
     )
@@ -725,3 +728,40 @@ def test_achievable_power_block_has_pinned_keys() -> None:
         assert set(band) == {"limit_kw", "status", "reason", "confirmations"}
     assert block["bands"]["charge_90_95"]["status"] == "not computed"
     assert block["bands"]["charge_90_95"]["reason"] == "insufficient_evidence"
+
+
+async def test_evidence_diagnostics_count_stored_findings(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    store = coordinator.evidence_store
+    from datetime import timedelta
+
+    today = store._now().date()
+    found = {
+        "day": {"regret_eur": 0.7, "label": "model", "reason": "dominant_forecast"},
+        "quarters": {
+            "00:00": {
+                "regret_eur": 0.2,
+                "label": "model",
+                "reason": "dominant_forecast",
+            },
+            "00:15": {
+                "regret_eur": -0.3,
+                "label": "model",
+                "reason": "dominant_model_threshold",
+            },
+        },
+    }
+    quiet = {"day": {"listed": False}, "quarters": {}}
+    unavailable = {
+        "day": {"label": "not computed", "reason": "x"},
+        "quarters": {"label": "not computed", "reason": "split_unavailable"},
+    }
+    for offset, payload in enumerate((found, quiet, unavailable)):
+        day = (today - timedelta(days=offset)).isoformat()
+        assert store.merge_section(day, "findings", payload)
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+    evidence = report["ems_runtime_store"]["evidence"]
+    assert evidence["findings_quarter"] == 2
+    assert evidence["findings_day"] == 1
