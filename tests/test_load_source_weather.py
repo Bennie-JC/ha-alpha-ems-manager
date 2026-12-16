@@ -162,3 +162,38 @@ def test_switched_without_inputs_falls_back_without_raising():
         )
     )
     assert ems_runner._weather_load(airco, NOW, _view(), None) is None
+
+
+# --- the comparison-disabled flag (in memory) --------------------------------
+
+
+def test_comparison_flag_set_when_option_off_and_gate_not_switched():
+    coord = _gated(False, False)
+    assert ems_runner._weather_load(coord, NOW, _view(), None) is None
+    assert coord._ems_comparison_disabled is True
+
+
+def test_comparison_flag_set_when_the_airco_is_modelled():
+    airco = _gated(
+        False,
+        True,
+        extra={
+            "airco_planning_enabled": True,
+            "airco_outdoor_temperature_entity": "sensor.test_out",
+            "airco_indoor_temperature_entity": "sensor.test_in",
+        },
+    )
+    airco.hass = SimpleNamespace(
+        states=SimpleNamespace(
+            get=lambda eid: SimpleNamespace(state="10.0", attributes={})
+        )
+    )
+    assert ems_runner._weather_load(airco, NOW, _view(), None) is None
+    assert airco._ems_comparison_disabled is True
+
+
+def test_comparison_flag_cleared_when_the_comparison_is_issued():
+    coord = _gated(True, False)
+    coord._ems_comparison_disabled = True
+    assert ems_runner._weather_load(coord, NOW, _view(), None) is not None
+    assert coord._ems_comparison_disabled is False

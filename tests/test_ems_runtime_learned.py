@@ -108,13 +108,15 @@ def _gate_coord(*, champion=2.0, challenger_kwh=1.0, attrs=True, state=None):
     return coord
 
 
-def _quarter(coord, start, champion=2.0, challenger_kwh=1.0, actual=1.0, raw=1.0):
+def _quarter(
+    coord, start, champion=2.0, challenger_kwh=1.0, actual=1.0, raw=1.0, role_kwh=None
+):
     coord._ems_issued_load[start] = raw
     if hasattr(coord, "_ems_issued_champion"):
         coord._ems_issued_champion[start] = champion
         coord._ems_issued_challenger[start] = challenger_kwh
     result = SimpleNamespace(start_utc=start, energy_kwh=actual)
-    learned.teach_load(coord, result, None, False, _TZ)
+    learned.teach_load(coord, result, None, False, _TZ, role_kwh=role_kwh)
 
 
 def _day(coord, n, quarters=96, **kw):
@@ -187,6 +189,99 @@ def test_flexible_roles_leave_the_gate_untouched():
     with patch.object(learned, "flex_roles", return_value=frozenset({"airco"})):
         _day(coord, 0, quarters=3)
     assert "load_score_day" not in coord.ems_learned.extra
+
+
+def test_flexible_roles_score_the_champion_on_base_load_into_the_trend():
+    coord = _gate_coord()
+    coord.forecast_error_trend = ErrorTrend()
+    coord.runtime_store = _FakeRuntimeStore()
+    coord.entry = SimpleNamespace(data={}, options={})
+    gate_before = challenger.read_gate(coord.ems_learned)
+    with (
+        patch.object(learned, "flex_roles", return_value=frozenset({"airco"})),
+        patch.object(learned, "_advance_bias") as bias,
+        patch.object(learned, "advance_gate") as gate_fn,
+    ):
+        _day(coord, 0, role_kwh={"airco": 0.0})  # champion 2.0 against base actual 1.0
+        _day(coord, 1, quarters=1, role_kwh={"airco": 0.0})
+    load = coord.forecast_error_trend.summary(date(2026, 3, 3))["quantities"]["load"]
+    assert load["load_champion"]["24h"]["n"] == 96
+    assert load["load_champion"]["24h"]["mae"] == 1.0
+    assert "load_challenger" not in load
+    bias.assert_not_called()
+    gate_fn.assert_not_called()
+    assert "load_score_day" not in coord.ems_learned.extra
+    assert challenger.read_gate(coord.ems_learned) == gate_before
+
+
+def test_record_issued_champion_also_records_under_flexible_roles():
+    learner = BiasCorrectedLoadForecaster(FixedSeriesForecaster(None))
+    for _ in range(30):
+        learner.record(_D0, 1.5, 1.0)  # bucket of 00:00 learns about x1.5
+    coord = _gate_coord(state=LearnedState(load=learner.to_state()))
+    with patch.object(learned, "flex_roles", return_value=frozenset({"airco"})):
+        learned.record_issued_champion(coord, {_D0: 1.0}, _TZ)
+    expected = 1.0 * _load_learner_correction(coord, _D0)
+    assert expected > 1.0
+    assert coord._ems_issued_champion[_D0] == pytest.approx(expected)
+
+
+def _load_learner_correction(coord, when):
+    return learned._load_learner(coord).correction_for(when)
+
+
+def test_flexible_scoring_failure_is_logged_and_does_not_propagate(caplog):
+    coord = _gate_coord()
+    coord.entry = SimpleNamespace(data={}, options={})
+    with (
+        patch.object(learned, "flex_roles", return_value=frozenset({"airco"})),
+        patch.object(learned, "_score_champion_only", side_effect=RuntimeError("x")),
+        caplog.at_level("WARNING"),
+    ):
+        _day(coord, 0, quarters=3, role_kwh={"airco": 0.0})
+    assert "EMS load gate update failed" in caplog.text
+    assert coord.ems_learned.load  # the learner still trained
+
+
+def test_flexible_champion_trend_survives_a_restart_and_fills_the_sensor():
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager import sensor as sensor_module
+
+    day0 = dt_util.now().date() - timedelta(days=1)
+    d0 = datetime(day0.year, day0.month, day0.day, tzinfo=UTC)
+    coord = _gate_coord()
+    coord.forecast_error_trend = ErrorTrend()
+    coord.runtime_store = _FakeRuntimeStore()
+    coord.entry = SimpleNamespace(data={}, options={})
+    quarters = [d0 + timedelta(minutes=15 * q) for q in range(96)]
+    quarters.append(d0 + timedelta(days=1))
+    with patch.object(learned, "flex_roles", return_value=frozenset({"airco"})):
+        learned.record_issued_champion(coord, dict.fromkeys(quarters, 1.0), _TZ)
+        for start in quarters:
+            coord._ems_issued_load[start] = 1.0
+            result = SimpleNamespace(start_utc=start, energy_kwh=1.0)
+            learned.teach_load(coord, result, None, False, _TZ, role_kwh={"airco": 0.0})
+    stored = json.loads(json.dumps(coord.runtime_store.doc["forecast_error_trend"]))
+    learned_state = LearnedState.from_dict(
+        json.loads(json.dumps(coord.ems_learned.to_dict()))
+    )
+    restarted = SimpleNamespace(
+        forecast_error_trend=ErrorTrend.from_dict(stored),
+        ems_learned=learned_state,
+        _ems_issued_challenger={},
+        _ems_issued_pv={},
+    )
+    desc = next(
+        d
+        for d in sensor_module._expectation_descriptions({}, restarted)
+        if d.key == "forecast_reliability"
+    )
+    assert desc.value_fn(restarted) is not None
+    window = restarted.forecast_error_trend.summary(dt_util.now().date())["quantities"][
+        "load"
+    ]["load_champion"]
+    assert any((w or {}).get("n", 0) >= 96 for w in window.values())
 
 
 def test_record_issued_champion_uses_the_bucket_correction_once():
