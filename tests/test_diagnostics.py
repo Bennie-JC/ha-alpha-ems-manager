@@ -1056,8 +1056,19 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     read = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "emergency_reserve"
     ]
-    assert read["floor_source"] == "inverter_register"
+    # Configured minimum (reserve OFF) vs a read cutoff of 10: the option binds
+    # when it is higher; the cutoff is only reported separately.
+    configured = coordinator.config.battery_min_soc_percent
+    assert read["configured_min_soc_percent"] == configured
+    assert read["inverter_cutoff_percent"] == 10.0
+    assert read["inverter_cutoff_entity_class"] == "number"
     assert read["floor_confirmed"] is True
+    if configured >= 10.0:
+        assert read["binding"] == "configured_min"
+        assert read["floor_source"] == "configured_minimum"
+    else:
+        assert read["binding"] == "inverter_cutoff"
+        assert read["floor_source"] == "inverter_register"
 
     # Reserve ON, option 15, read-back cutoff 12 (synthetic): the manual option
     # is ignored; the floor is the read-back cutoff, never below it.
@@ -1086,6 +1097,9 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     ]
     assert on["protection_floor_percent"] == 12.0
     assert on["floor_source"] == "inverter_register"
+    assert on["binding"] == "inverter_cutoff"
+    assert on["configured_min_soc_percent"] == 15.0
+    assert on["inverter_cutoff_percent"] == 12.0
     # A cutoff above the option is followed as well.
     hass.states.async_set(
         "number.alphaess_discharge_cutoff_soc", "30", {"unit_of_measurement": "%"}
@@ -1269,8 +1283,9 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
     block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "parameter_provenance"
     ]
-    assert block["wear"]["value"] == 0.005
-    assert block["wear"]["unit"] == "EUR/kWh throughput"
+    assert block["wear"]["value"] == 0.06
+    assert block["wear"]["unit"] == "EUR/kWh DC discharged"
+    assert block["wear"]["source"] == "fallback"
     assert block["minimum_trade_gain"]["value"] == 0.10
     assert block["minimum_trade_gain"]["unit"] == "EUR/run"
     assert block["grid_charge_margin"]["value"] == 0.0
@@ -1285,8 +1300,8 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
     assert block["wear"]["bounds"]["max"] == 2 * block["wear"]["bounds"]["min"]
     assert block["season"]["value"] == {"winter": 1.0, "summer": 1.0}
     assert block["season"]["unit"] == "factor on grid_charge_margin"
-    # Wear carries the capacity-trend evidence state while there is too little.
-    assert block["wear"]["source"] == "insufficient_evidence"
+    # The capacity-trend evidence state is reported apart from the wear source.
+    assert block["wear"]["capacity_evidence"] == "insufficient_evidence"
     assert {b["source"] for n, b in block.items() if n != "wear"} == {
         "default_unconfirmed"
     }
@@ -1311,12 +1326,34 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
         "season": "default_unconfirmed",
     }
     config = SourceConfig.from_entry(setup_integration)
-    assert block["wear"]["value"] == config.battery_throughput_cost_eur_per_kwh == 0.0
+    assert block["wear"]["value"] == 0.0
     assert block["minimum_trade_gain"]["value"] == config.minimum_trade_gain_eur
     assert block["grid_charge_margin"]["value"] == (
         config.grid_charge_margin_eur_per_kwh
     )
     assert config.minimum_trade_gain_eur == 0.25
+
+
+async def test_parameter_provenance_reports_the_derived_wear(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """With an investment and no override the block shows the derived value."""
+    options = {
+        k: v
+        for k, v in setup_integration.options.items()
+        if k != "battery_throughput_cost_eur_per_kwh"
+    }
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**options, "battery_investment_eur": 10000.0},
+    )
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "parameter_provenance"
+    ]["wear"]
+    capacity = block["inputs"]["capacity_kwh"]
+    assert block["source"] == "derived"
+    assert block["inputs"]["capacity_source"] in ("system", "option")
+    assert block["value"] == pytest.approx(6000.0 / (3110 * capacity))
 
 
 async def test_installation_profile_evidence_shape_is_pinned(

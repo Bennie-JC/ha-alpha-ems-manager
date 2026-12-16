@@ -1,0 +1,138 @@
+"""Wear cost per DC kWh derived from what the battery cost (pure).
+
+``derived = (investment - subsidy) * (1 - residual) / (warranty_cycles *
+capacity_kwh)``, in EUR per kWh of DC discharge. There is no efficiency or depth
+factor. Wear is charged once per cycle, on the discharge leg only: the LP puts
+it on the discharge columns and the grid-charge hurdle already subtracts the
+share the later discharge carries, so no charge-leg or house-leg term exists.
+
+:func:`resolve_wear_dc` is the one resolver every reader calls. Sources:
+
+* ``override``: the stored ``battery_throughput_cost_eur_per_kwh`` (legacy
+  meaning, EUR per AC kWh in both directions), converted to the DC basis;
+* ``derived``: the formula above;
+* ``fallback``: :data:`FALLBACK_WEAR_EUR_PER_DC_KWH`, only when no net
+  investment is known or the capacity is not positive.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping
+from typing import Any, NamedTuple
+
+from ...const import (
+    CONF_BATTERY_INVESTMENT_EUR,
+    CONF_BATTERY_RESIDUAL_VALUE_PERCENT,
+    CONF_BATTERY_SUBSIDY_EUR,
+    CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    CONF_BATTERY_WARRANTY_CYCLES,
+    DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
+    DEFAULT_BATTERY_WARRANTY_CYCLES,
+    FALLBACK_WEAR_EUR_PER_DC_KWH,
+    MAX_BATTERY_RESIDUAL_VALUE_PERCENT,
+    MAX_BATTERY_WARRANTY_CYCLES,
+    MIN_BATTERY_RESIDUAL_VALUE_PERCENT,
+    MIN_BATTERY_WARRANTY_CYCLES,
+    WEAR_SOURCE_DERIVED,
+    WEAR_SOURCE_FALLBACK,
+    WEAR_SOURCE_OVERRIDE,
+)
+from .margins import wear_dc_from_ac_option
+from .wear_model import combined_factor
+
+CAPACITY_SOURCE_SYSTEM = "system"
+CAPACITY_SOURCE_OPTION = "option"
+
+
+class WearResolution(NamedTuple):
+    """The wear in EUR per DC kWh discharged, where it came from and its inputs."""
+
+    eur_per_dc_kwh: float
+    source: str
+    inputs: dict[str, Any]
+
+
+def derive_wear_eur_per_dc_kwh(
+    investment: float,
+    subsidy: float,
+    residual_percent: float,
+    warranty_cycles: float,
+    capacity_kwh: float,
+) -> float:
+    """EUR per DC kWh discharged over the warranted life of the pack."""
+    if not warranty_cycles > 0:
+        raise ValueError("warranty_cycles must be > 0")
+    if not capacity_kwh > 0:
+        raise ValueError("capacity_kwh must be > 0")
+    if not 0 <= residual_percent <= 100:
+        raise ValueError("residual_percent must lie in 0..100")
+    net = max(0.0, investment - subsidy)
+    return net * (1.0 - residual_percent / 100.0) / (warranty_cycles * capacity_kwh)
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _bounded(value: Any, default: float, low: float, high: float) -> float:
+    number = _number(value)
+    return default if number is None or not low <= number <= high else number
+
+
+def resolve_wear_dc(
+    options: Mapping[str, Any] | None,
+    capacity_kwh: float | None,
+    capacity_source: str,
+    eta_charge: float,
+    eta_discharge: float,
+    capacity_raise: float | None = None,
+) -> WearResolution:
+    """The one wear value (EUR per DC kWh) for planning, missed value and returns.
+
+    Total: it never raises for missing or unusable inputs. An override wins
+    unchanged; a derived value is scaled by the bounded capacity-trend raise.
+    """
+    opts = options or {}
+    stored = _number(opts.get(CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH))
+    if stored is not None and stored >= 0:
+        eta_c = eta_charge if 0 < eta_charge <= 1 else 1.0
+        eta_d = eta_discharge if 0 < eta_discharge <= 1 else 1.0
+        return WearResolution(
+            wear_dc_from_ac_option(stored, eta_c, eta_d),
+            WEAR_SOURCE_OVERRIDE,
+            {"override_eur_per_ac_kwh": stored},
+        )
+    investment = _number(opts.get(CONF_BATTERY_INVESTMENT_EUR))
+    subsidy = _number(opts.get(CONF_BATTERY_SUBSIDY_EUR)) or 0.0
+    capacity = _number(capacity_kwh) or 0.0
+    net = None if investment is None else max(0.0, investment - subsidy)
+    inputs: dict[str, Any] = {
+        "net_investment_eur": net,
+        "capacity_kwh": capacity if capacity > 0 else None,
+        "capacity_source": capacity_source,
+    }
+    if net is None or net <= 0 or capacity <= 0:
+        return WearResolution(
+            FALLBACK_WEAR_EUR_PER_DC_KWH, WEAR_SOURCE_FALLBACK, inputs
+        )
+    cycles = _bounded(
+        opts.get(CONF_BATTERY_WARRANTY_CYCLES),
+        DEFAULT_BATTERY_WARRANTY_CYCLES,
+        MIN_BATTERY_WARRANTY_CYCLES,
+        MAX_BATTERY_WARRANTY_CYCLES,
+    )
+    residual = _bounded(
+        opts.get(CONF_BATTERY_RESIDUAL_VALUE_PERCENT),
+        DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
+        MIN_BATTERY_RESIDUAL_VALUE_PERCENT,
+        MAX_BATTERY_RESIDUAL_VALUE_PERCENT,
+    )
+    inputs.update(warranty_cycles=cycles, residual_value_percent=residual)
+    value = derive_wear_eur_per_dc_kwh(net, 0.0, residual, cycles, capacity)
+    factor = combined_factor(None, capacity_raise)
+    return WearResolution(
+        value if factor is None else value * factor, WEAR_SOURCE_DERIVED, inputs
+    )

@@ -90,6 +90,7 @@ from .ems.assets.boiler_legionella import (
     next_cycle_due,
 )
 from .ems.emergency_reserve.recovery_status import recovery_status
+from .ems.emergency_reserve.risk import RiskConfig
 from .ems.emergency_reserve.runtime import (
     EmergencyReserveRuntime,
     physical_floor_percent,
@@ -181,7 +182,6 @@ from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.insight.trading_gain import trading_gain_vs_self_consumption_eur
 from .ems.optimizer.hold_rounding import round_to_hold
-from .ems.optimizer.margins import wear_dc_from_ac_option
 from .ems.optimizer.model import recovery_shortfall_kwh
 from .ems.optimizer.result import (
     ObjectiveBreakdown,
@@ -220,7 +220,7 @@ from .ems.planner.fallback import (
     FallbackReason,
     choose,
 )
-from .ems.planner.loop import PlannerLoop, PlannerOutcome
+from .ems.planner.loop import SEASON, PlannerLoop, PlannerOutcome
 from .ems.planner.restart_marker import (
     PLAN_SLOT,
     FirstActionGate,
@@ -265,11 +265,12 @@ from .ems_bridge import (
     LaterOutlook,
     baseline_battery_spec,
     build_problem_inputs,
+    capacity_raise_for,
     curtail_decision,
     entry_options,
     ev_phase_indices,
     resolve_coordinator_efficiency,
-    resolved_wear_eur_per_kwh,
+    resolved_wear_dc,
     shadow_pv_only_problem,
     solve_joint,
 )
@@ -1873,7 +1874,8 @@ def snapshot_from_refresh(
         inverter_max_ac_kw=_plain_number(
             getattr(coordinator, "inverter_max_ac_kw", None)
         ),
-        battery_throughput_cost_eur_per_kwh=resolved_wear_eur_per_kwh(coordinator),
+        wear_options=options,
+        wear_capacity_raise=capacity_raise_for(coordinator),
         battery_export_margin_eur_per_kwh=getattr(
             cfg, "battery_export_margin_eur_per_kwh", 0.0
         ),
@@ -1965,19 +1967,8 @@ def _measured_soc_kwh(coordinator: Any) -> float | None:
 
 
 def _configured_wear_dc(coordinator: Any) -> float:
-    """Configured wear (EUR per AC kWh) as the DC-discharge rate; 0 if unknown."""
-    try:
-        config = coordinator.config
-        rt = float(config.battery_round_trip_efficiency_percent)
-        eta = math.sqrt(rt / 100.0)
-        wear = wear_dc_from_ac_option(
-            max(0.0, float(resolved_wear_eur_per_kwh(coordinator))),
-            eta,
-            eta,
-        )
-        return wear if math.isfinite(wear) else 0.0
-    except Exception:
-        return 0.0
+    """The resolved wear as the DC-discharge rate (EUR per DC kWh)."""
+    return resolved_wear_dc(coordinator).eur_per_dc_kwh
 
 
 def _apply_totals(
@@ -2151,6 +2142,10 @@ class ShadowRunner:
     last_outcome: PlannerOutcome | None = None
     #: When the planner last ran for real (any non-idle outcome); health age source.
     last_solved_at: datetime | None = None
+    #: Season level of the current step the plan in use was solved with.
+    _solved_season: Any = None
+    #: When the last season-triggered replan was requested (the dwell clock).
+    _season_replan_at: datetime | None = None
     #: The last good LP plan with its inputs; idle cycles keep the previous one.
     last_plan_view: LpPlanView | None = None
     #: Status of the last real (non-idle) solve; idle cycles keep it. Tells
@@ -2278,6 +2273,28 @@ class ShadowRunner:
                 live.discard_plan()
         self.suspended = now_suspended
 
+    @staticmethod
+    def _current_season(coordinator: Any) -> Any:
+        """Season level of the current step; ``None`` while the reserve is off."""
+        decision = getattr(coordinator, "emergency_reserve", None)
+        if decision is None or not getattr(decision, "enabled", False):
+            return None
+        return getattr(decision, "current_season", None)
+
+    def _season_events(self, season: Any, now: datetime) -> tuple[str, ...]:
+        """``(SEASON,)`` when the season changed since the plan in use was solved.
+
+        At most one such replan per ``min_dwell``, so a temperature oscillating
+        around the season threshold cannot flap. Nothing is cleared or discarded:
+        the held plan stays valid until the new solve lands.
+        """
+        if season is None or self._solved_season in (None, season):
+            return ()
+        last = self._season_replan_at
+        if last is not None and now - last < RiskConfig().min_dwell:
+            return ()
+        return (SEASON,)
+
     async def async_run(
         self, coordinator: Any, now: datetime, view: RefreshView
     ) -> PlannerOutcome | None:
@@ -2368,13 +2385,19 @@ class ShadowRunner:
         self.measured_soc_kwh = getattr(
             result.inputs.problem, "recovery_soc0_kwh", None
         )
+        season = self._current_season(coordinator)
+        events = self._season_events(season, now)
         outcome = await coordinator.hass.async_add_executor_job(
-            self.loop.step, now, inputs
+            self.loop.step, now, inputs, *((events,) if events else ())
         )
+        if outcome.trigger == SEASON and outcome.status == STATUS_OK:
+            self._season_replan_at = now
         self.last_outcome = outcome
         if outcome.status != "idle":
             self.last_solved_at = dt_util.utcnow()
             self.last_solve_status = outcome.status
+        if outcome.status == STATUS_OK:
+            self._solved_season = season
         await self._emergency.async_finish(coordinator, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             await self._async_shadow_pv_only(coordinator, inputs.problem, outcome.plan)

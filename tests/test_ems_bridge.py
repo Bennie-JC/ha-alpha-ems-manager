@@ -262,7 +262,11 @@ def test_snapshot_from_coordinator_reads_only():
     )
     snap = b.snapshot_from_coordinator(coord, NOW)
     # The efficiency day is the wall-clock local date; everything else is equal.
-    assert snap == replace(s, battery_efficiency_today=snap.battery_efficiency_today)
+    assert snap == replace(
+        s,
+        battery_efficiency_today=snap.battery_efficiency_today,
+        wear_options=snap.wear_options,
+    )
     assert b.build_problem_inputs(snap).reason == "ok"
 
 

@@ -317,6 +317,31 @@ Entiteit-id's staan er zoals ingesteld.
 
 ---
 
+## Welke vloer gebruikt de reserve? (`emergency_reserve` vloervelden)
+
+Het blok `emergency_reserve` meldt het ingestelde minimum, de eigen cutoff van de omvormer en de bepalende waarde apart. De vloerwaarde zelf is ongewijzigd.
+
+- `configured_min_soc_percent`: de EMS-optie `battery_min_soc_percent`.
+- `inverter_cutoff_percent`: de uit de omvormer gelezen ontlaadcutoff, of null als die niet te lezen is.
+- `inverter_cutoff_entity_class`: `number`, `sensor` of null. Nooit een entiteit-id.
+- `binding`: welke waarde `protection_floor_percent` bepaalt: `configured_min`, `inverter_cutoff` of `hard_minimum`.
+- `floor_source`: `inverter_register` alleen als de gelezen cutoff de bepalende waarde is; `configured_minimum` als de optie bepaalt; `hard_minimum` als het beschermingsminimum bepaalt; `default` als de cutoff niet te lezen was.
+- `floor_confirmed`: true als de cutoff leesbaar was.
+
+Met c het ingestelde minimum, v de gelezen cutoff en H het beschermingsminimum; bij gelijkstand wint `configured_min`:
+
+| Reserve | Cutoff | Binding | `floor_source` | Bevestigd | Percentage |
+|---|---|---|---|---|---|
+| uit | onleesbaar | `configured_min` | `default` | false | c |
+| uit | leesbaar, max(v, H) boven c, v minstens H | `inverter_cutoff` | `inverter_register` | true | v |
+| uit | leesbaar, max(v, H) boven c, v onder H | `hard_minimum` | `hard_minimum` | true | H |
+| uit | leesbaar, max(v, H) hoogstens c | `configured_min` | `configured_minimum` | true | c |
+| aan | onleesbaar | `hard_minimum` | `default` | false | H |
+| aan | leesbaar, v minstens H | `inverter_cutoff` | `inverter_register` | true | v |
+| aan | leesbaar, v onder H | `hard_minimum` | `hard_minimum` | true | H |
+
+Met de reserve aan voedt het ingestelde minimum de vloer niet, dus `configured_min` kan alleen bepalen met de reserve uit. Verhoogd of niet verhoogd geeft dezelfde binding en bron.
+
 ## Welke beslissing is uitgevoerd? (blok `battery_plan`)
 
 Het blok `battery_plan` bevat geen batterijadvies: er staan geen actie, gevraagd vermogen

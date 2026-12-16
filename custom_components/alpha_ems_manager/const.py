@@ -301,7 +301,7 @@ CONFIG_ENTRY_VERSION: Final = 2
 #: Minor 7 moves the retired ``ev_label`` and ``boiler_control_confirmed``
 #: options into ``options["_retired_options"]``.
 #: Minor 8 fills source sensors that were never stored from discovery.
-CONFIG_ENTRY_MINOR_VERSION: Final = 9
+CONFIG_ENTRY_MINOR_VERSION: Final = 10
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -2686,37 +2686,21 @@ CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH: Final = "grid_charge_margin_eur_per_kwh"
 DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH: Final = 0.0
 MIN_GRID_CHARGE_MARGIN_EUR_PER_KWH: Final = 0.0
 
-#: What one kWh through the battery costs in wear, in euros per kWh of **AC
-#: throughput in both directions**: ``charge_ac + discharge_ac``.
+#: The wear cost of the battery, resolved by ``resolve_wear_dc`` in euros per kWh
+#: of **DC discharge**, charged once per cycle on the discharge leg only (the LP
+#: puts it on the discharge columns; charging carries none).
 #:
-#: **The third economic term, and the only one on the discharge side.** The two
-#: above gate *buying* -- one per run, one per grid-caused kWh -- so nothing at
-#: all priced the discharge and export half. Freeing the pack from the autonomy
-#: reserve gives the optimiser far more room to move energy, and room without a
-#: price on movement is how a newly-freed optimiser finds churn.
-#:
-#: **The default is 0.0, and that is a derivation rather than a shrug.** The
-#: obvious figure -- system cost over rated cycles -- is 11000 / (10000 x 21.6) =
-#: 0.051 EUR per discharged kWh, or 0.025 across both directions. Both are wrong
-#: as *marginal* costs, for two reasons. Most of that capital is the inverter and
-#: the installation, which are sunk however the pack is cycled. And decisively:
-#: ten thousand cycles at roughly one a day is twenty-seven years, so **calendar
-#: life ends this battery long before cycle count does** -- a cycle not used is
-#: not a cycle kept, and the marginal cost of one more ordinary cycle is about
-#: nothing. It becomes real only past ~2 cycles/day, where the two limits
-#: converge; that shape is convex, and a convex term would need throughput-so-far
-#: as a fourth solver dimension. So this is offered linear, documented, and
-#: defaulted to a small non-zero floor (0.005 EUR per AC kWh on the charge and on
-#: the discharge energy, about 0.01 EUR per DC kWh cycled at efficiency 1.0) so
-#: that flat and sub-cent spread curves do not cycle the pack. It is not a
-#: depreciation estimate.
-#:
-#: **Three disjoint bases, and they must stay disjoint.** ``minimum_trade_gain``
-#: is per run; ``grid_charge_margin`` is per grid-caused charge kWh; this is per
-#: kWh of total throughput. Setting two of them to "depreciation" double-charges
-#: the buy side, which is why none of the three is named after it.
+#: **Derived, not defaulted.** ``(investment - subsidy) x (1 - residual) /
+#: (warranty_cycles x capacity_kwh)``, from the purchase options below, the
+#: warranty cycles and the residual value. The constant
+#: :data:`FALLBACK_WEAR_EUR_PER_DC_KWH` applies only when no net investment is
+#: known. This key is an optional **override** with its legacy meaning, euros per
+#: kWh of AC throughput in both directions (``charge_ac + discharge_ac``); there
+#: is no default for it.
 CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: Final = "battery_throughput_cost_eur_per_kwh"
-DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: Final = 0.005
+#: The old form default, saved by every untouched install. Used only by the 2.9 to
+#: 2.10 migration (which drops it) and its tests; it is not a wear default.
+LEGACY_UNTOUCHED_WEAR_DEFAULT: Final = 0.005
 MIN_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: Final = 0.0
 MAX_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: Final = 1.0
 
@@ -2754,11 +2738,10 @@ MAX_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: Final = 1.0
 #: whose battery cost nothing; it is one that has not said. So the return sensor is
 #: unavailable with a named reason rather than publishing a recovery against zero.
 #:
-#: **None of them reaches anything that decides.** Capital cost is not a marginal
-#: cost and most of an installed battery is sunk, which is the reasoning the three
-#: economic levers are already built on -- adding a fourth here would let a
-#: purchase price change a dispatch. A boundary test asserts these keys are absent
-#: from the settings fingerprint's decision inputs.
+#: **The purchase keys feed only the wear derivation inside the resolver**
+#: (``resolve_wear_dc``), never the settings fingerprint arguments. A boundary
+#: test asserts these keys are absent from the settings fingerprint's decision
+#: inputs.
 CONF_BATTERY_INVESTMENT_EUR: Final = "battery_investment_eur"
 CONF_BATTERY_SUBSIDY_EUR: Final = "battery_subsidy_eur"
 CONF_OTHER_ONE_TIME_CREDIT_EUR: Final = "other_one_time_credit_eur"
@@ -2775,6 +2758,20 @@ CONF_PV_INVESTMENT_EUR: Final = "pv_investment_eur"
 CONF_HEAT_PUMP_INVESTMENT_EUR: Final = "heat_pump_investment_eur"
 
 MAX_BATTERY_INVESTMENT_EUR: Final = 1_000_000.0
+#: Wear derivation inputs (see :data:`CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH`).
+CONF_BATTERY_WARRANTY_CYCLES: Final = "battery_warranty_cycles"
+DEFAULT_BATTERY_WARRANTY_CYCLES: Final = 3110
+MIN_BATTERY_WARRANTY_CYCLES: Final = 100
+MAX_BATTERY_WARRANTY_CYCLES: Final = 20000
+CONF_BATTERY_RESIDUAL_VALUE_PERCENT: Final = "battery_residual_value_percent"
+DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT: Final = 40
+MIN_BATTERY_RESIDUAL_VALUE_PERCENT: Final = 0
+MAX_BATTERY_RESIDUAL_VALUE_PERCENT: Final = 90
+#: Wear in EUR per DC kWh, used only when no net investment is known.
+FALLBACK_WEAR_EUR_PER_DC_KWH: Final = 0.06
+WEAR_SOURCE_DERIVED: Final = "derived"
+WEAR_SOURCE_FALLBACK: Final = "fallback"
+WEAR_SOURCE_OVERRIDE: Final = "override"
 
 #: How many priceable days the payback estimate requires before it will publish.
 #:

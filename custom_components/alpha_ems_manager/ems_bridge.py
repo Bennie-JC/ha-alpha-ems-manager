@@ -62,9 +62,9 @@ from .ems.forecast.efficiency_resolve import (
 from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.capacity_trend import CapacityTrendState
-from .ems.optimizer.margins import effective_hurdle, wear_dc_from_ac_option
+from .ems.optimizer.margins import effective_hurdle
 from .ems.optimizer.model import Problem, clamp_exports
-from .ems.optimizer.params import resolve_wear_value, season_margin_factor
+from .ems.optimizer.params import season_margin_factor
 from .ems.optimizer.result import DeviceIntent, PlanResult, solve_plan
 from .ems.optimizer.scenarios import expected_load_surplus, generate_scenarios
 from .ems.optimizer.terminal import (
@@ -72,6 +72,12 @@ from .ems.optimizer.terminal import (
     conservative_import_price,
     terminal_from_outlook,
     terminal_from_scenarios,
+)
+from .ems.optimizer.wear_derivation import (
+    CAPACITY_SOURCE_OPTION,
+    CAPACITY_SOURCE_SYSTEM,
+    WearResolution,
+    resolve_wear_dc,
 )
 from .ems.planner.loop import PlannerInputs
 from .ems.reserve_model.recovery_mode import resolve_recovery_mode
@@ -257,7 +263,10 @@ class BridgeSnapshot:
     strategy_season: str = "winter"
     minimum_trade_gain_eur: float = 0.0
     grid_charge_margin_eur_per_kwh: float = 0.0
-    battery_throughput_cost_eur_per_kwh: float = 0.0
+    # The options and capacity-trend raise ``resolve_wear_dc`` reads (wear is
+    # derived, never a stored default).
+    wear_options: Mapping[str, Any] | None = None
+    wear_capacity_raise: float | None = None
     # EUR per exported AC battery kWh; reaches ``Problem.export_margin_eur_kwh``.
     battery_export_margin_eur_per_kwh: float = 0.0
     # Longest horizon to plan (quarters); above MAX_STEPS a 192-step fallback
@@ -386,6 +395,19 @@ def resolve_coordinator_efficiency(coordinator: Any) -> EfficiencyResolution:
     )
 
 
+def _system_first_capacity(cap: Any, learned: Any) -> tuple[Any, str]:
+    """The learned capacity when it passes the sanity range, else the option."""
+    if (
+        _fin(cap)
+        and cap > 0
+        and _in_range(
+            learned, CAPACITY_FRAC_RANGE[0] * cap, CAPACITY_FRAC_RANGE[1] * cap
+        )
+    ):
+        return learned, CAPACITY_SOURCE_SYSTEM
+    return cap, CAPACITY_SOURCE_OPTION
+
+
 def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
     cap = snap.battery_capacity_kwh
     chg, dis = snap.battery_max_charge_kw, snap.battery_max_discharge_kw
@@ -412,12 +434,9 @@ def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
         snap.battery_round_trip_last_trusted,
         snap.battery_efficiency_today,
     )
-    if cap > 0 and _in_range(
-        snap.battery_capacity_learned_kwh,
-        CAPACITY_FRAC_RANGE[0] * cap,
-        CAPACITY_FRAC_RANGE[1] * cap,
-    ):
-        cap = snap.battery_capacity_learned_kwh
+    cap, _capacity_source = _system_first_capacity(
+        cap, snap.battery_capacity_learned_kwh
+    )
     eta = math.sqrt(rt / 100.0)
     try:
         return BatterySpec(
@@ -437,16 +456,28 @@ def _non_negative(value: Any) -> float:
     return max(0.0, float(value)) if _fin(value) else 0.0
 
 
+def wear_for_battery(snap: BridgeSnapshot, battery: BatterySpec) -> WearResolution:
+    """The one wear resolution (EUR per DC kWh) for a planned battery."""
+    band = battery.bands[0]
+    _cap, source = _system_first_capacity(
+        snap.battery_capacity_kwh, snap.battery_capacity_learned_kwh
+    )
+    return resolve_wear_dc(
+        snap.wear_options,
+        battery.capacity_kwh,
+        source,
+        band.eta_charge,
+        band.eta_discharge,
+        snap.wear_capacity_raise,
+    )
+
+
 def _hurdle_and_wear(
     snap: BridgeSnapshot, battery: BatterySpec
 ) -> tuple[float, BatterySpec]:
-    """The effective hurdle and the battery with the converted wear."""
+    """The effective hurdle and the battery with the resolved wear."""
     band = battery.bands[0]
-    wear = wear_dc_from_ac_option(
-        _non_negative(snap.battery_throughput_cost_eur_per_kwh),
-        band.eta_charge,
-        band.eta_discharge,
-    )
+    wear = wear_for_battery(snap, battery).eur_per_dc_kwh
     hurdle = effective_hurdle(
         _non_negative(snap.minimum_trade_gain_eur),
         battery.usable_kwh,
@@ -1125,20 +1156,41 @@ def entry_options(coordinator: Any) -> dict[str, Any]:
     return merged
 
 
-def resolved_wear_eur_per_kwh(coordinator: Any, today: date | None = None) -> float:
-    """The one wear value (EUR per AC kWh) for the planner and the missed value.
+def capacity_raise_for(coordinator: Any, today: date | None = None) -> float | None:
+    trend = getattr(coordinator, "capacity_trend", None)
+    if isinstance(trend, CapacityTrendState):
+        return trend.raise_factor(today or datetime.now(UTC).date())
+    return None
 
-    The configured value resolved at entry load, raised by the capacity trend
-    when it holds fresh evidence; an override option always wins unchanged.
+
+def resolved_wear_dc(
+    coordinator: Any, today: date | None = None, *, apply_raise: bool = True
+) -> WearResolution:
+    """The one wear resolution (EUR per DC kWh) outside a plan snapshot.
+
+    Same inputs as the planner: the learned capacity when in range, else the
+    configured one, and the resolved round-trip efficiency (it only matters for
+    an override). Total: unknown inputs resolve to the fallback.
     """
     cfg = getattr(coordinator, "config", None)
-    raw = getattr(cfg, "battery_throughput_cost_eur_per_kwh", 0.0)
-    base = _non_negative(raw)
-    trend = getattr(coordinator, "capacity_trend", None)
-    raise_factor = None
-    if isinstance(trend, CapacityTrendState):
-        raise_factor = trend.raise_factor(today or datetime.now(UTC).date())
-    return resolve_wear_value(entry_options(coordinator), base, raise_factor)
+    learned = getattr(
+        getattr(coordinator, "learned_battery", None), "capacity_kwh", None
+    )
+    cap, source = _system_first_capacity(
+        getattr(cfg, "battery_capacity_kwh", None), learned
+    )
+    try:
+        eta = math.sqrt(resolve_coordinator_efficiency(coordinator).value_pct / 100.0)
+    except Exception:
+        eta = 1.0
+    return resolve_wear_dc(
+        entry_options(coordinator),
+        cap if _fin(cap) else None,
+        source,
+        eta,
+        eta,
+        capacity_raise_for(coordinator, today) if apply_raise else None,
+    )
 
 
 # Attribute names read from the coordinator (all optional, read-only).
@@ -1198,7 +1250,8 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         allow_grid_charging=bool(c("allow_grid_charging", DEFAULT_ALLOW_GRID_CHARGING)),
         minimum_trade_gain_eur=c("minimum_trade_gain_eur", 0.0),
         grid_charge_margin_eur_per_kwh=c("grid_charge_margin_eur_per_kwh", 0.0),
-        battery_throughput_cost_eur_per_kwh=resolved_wear_eur_per_kwh(coordinator),
+        wear_options=options,
+        wear_capacity_raise=capacity_raise_for(coordinator),
         battery_export_margin_eur_per_kwh=c("battery_export_margin_eur_per_kwh", 0.0),
     )
 

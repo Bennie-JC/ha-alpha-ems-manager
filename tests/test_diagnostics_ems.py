@@ -29,6 +29,7 @@ CLOSED = {
     "price_set",
     "soc_deviation",
     "forecast",
+    "season",
     "initial",
     "no_prices",
     "no_soc",

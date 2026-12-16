@@ -189,7 +189,6 @@ from .const import (
     DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
-    DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     DEFAULT_BOILER_CONTROL_ENABLED,
     DEFAULT_BOILER_PLANNING_ENABLED,
     DEFAULT_BOILER_POWER_MAX_KW,
@@ -1096,12 +1095,13 @@ def _economics_schema(
                 CONF_MAX_EXPORT_KW,
                 description={"suggested_value": current(CONF_MAX_EXPORT_KW, None)},
             ): _MAX_EXPORT_SELECTOR,
-            vol.Required(
+            vol.Optional(
                 CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
-                default=current(
-                    CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
-                    DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
-                ),
+                description={
+                    "suggested_value": current(
+                        CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH, None
+                    )
+                },
             ): _THROUGHPUT_COST_SELECTOR,
             vol.Required(
                 CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,

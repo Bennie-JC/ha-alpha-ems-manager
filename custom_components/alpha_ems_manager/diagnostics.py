@@ -23,7 +23,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from . import AlphaEmsConfigEntry, storage_reader
-from .alphaess_adapter import read_discharge_cutoff_percent
 from .const import (
     BATTERY_KW_PRECISION,
     BATTERY_MAX_SOC_PERCENT,
@@ -52,6 +51,7 @@ from .const import (
 )
 from .contract_comparison import build_comparison
 from .coordinator import AlphaEmsCoordinator
+from .discharge_cutoff_read import read_discharge_cutoff_with_class
 from .easee_write import EvWriteState
 from .ems.discovery.export import redacted_profile
 from .ems.emergency_reserve.runtime import (
@@ -91,7 +91,11 @@ from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import config_rule_statuses, options_from_config
 from .ems.tariffs.rule_status import OVERRIDE
 from .ems.tariffs.rules import CONFIRMED, netting_active_at
-from .ems_bridge import entry_options, resolve_coordinator_efficiency
+from .ems_bridge import (
+    entry_options,
+    resolve_coordinator_efficiency,
+    resolved_wear_dc,
+)
 from .ems_plan_view import charge_ceiling_report
 from .ems_price_service import RefreshStatus
 from .ems_runner import (
@@ -2219,10 +2223,13 @@ async def async_get_config_entry_diagnostics(
     # No postcode, key, coordinates or entity ids: levels, numbers, source health.
     battery_plan = (coordinator.data or {}).get("battery_plan")
     plan_reserve = getattr(battery_plan, "reserve", None)
+    cutoff_percent, cutoff_class = read_discharge_cutoff_with_class(
+        getattr(coordinator, "hass", None)
+    )
     floor = physical_floor(
         coordinator.config.battery_min_soc_percent,
         entry_options(coordinator),
-        read_discharge_cutoff_percent(getattr(coordinator, "hass", None)),
+        cutoff_percent,
     )
     report["emergency_reserve"] = emergency_reserve_diagnostics(
         getattr(coordinator, "emergency_reserve", None),
@@ -2236,6 +2243,10 @@ async def async_get_config_entry_diagnostics(
         write_floor_percent=getattr(plan_reserve, "write_floor_percent", None),
         floor_source=floor.source,
         floor_confirmed=floor.confirmed,
+        configured_min_soc_percent=coordinator.config.battery_min_soc_percent,
+        inverter_cutoff_percent=cutoff_percent,
+        inverter_cutoff_entity_class=cutoff_class,
+        binding=floor.binding,
     )
     runtime = getattr(getattr(coordinator, "ems_shadow", None), "_emergency", None)
     report["reserve_gate"] = {
@@ -2259,6 +2270,7 @@ async def async_get_config_entry_diagnostics(
         entry_options(coordinator),
         None if trend is None else trend.raise_factor(dt_util.utcnow().date()),
         None if trend is None else trend.status,
+        resolved_wear_dc(coordinator, apply_raise=False),
     )
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)

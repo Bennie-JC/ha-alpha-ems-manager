@@ -585,7 +585,6 @@ from .ems.insight.wear_exposure import WearExposureState
 from .ems.optimizer.params import (
     PARAM_GRID_CHARGE_MARGIN,
     PARAM_MIN_TRADE_GAIN,
-    PARAM_WEAR,
     resolve_parameters,
 )
 from .ems.outage.publisher import OutagePublisher, outage_detection_configured
@@ -1170,10 +1169,6 @@ class SourceConfig:
     #: is, and since beta.24 it decides exactly that.
     minimum_trade_gain_eur: float
     grid_charge_margin_eur_per_kwh: float
-    #: Wear per kWh of AC throughput in both directions. Off by default; see
-    #: :data:`CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH` for why the honest default
-    #: is zero rather than a plausible-looking couple of cents.
-    battery_throughput_cost_eur_per_kwh: float
     #: Margin battery export must beat self-consumption by (EUR per exported AC
     #: kWh); see :data:`CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH`.
     battery_export_margin_eur_per_kwh: float
@@ -1354,7 +1349,6 @@ class SourceConfig:
             # value used and the provenance reported cannot drift apart.
             minimum_trade_gain_eur=resolved[PARAM_MIN_TRADE_GAIN].value,
             grid_charge_margin_eur_per_kwh=resolved[PARAM_GRID_CHARGE_MARGIN].value,
-            battery_throughput_cost_eur_per_kwh=resolved[PARAM_WEAR].value,
             battery_export_margin_eur_per_kwh=_number(
                 value(CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH),
                 DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,

@@ -33,6 +33,29 @@ def _read_percent(hass: HomeAssistant, entity_id: str) -> float | None:
 
 
 @callback
+def read_discharge_cutoff_with_class(
+    hass: HomeAssistant | None,
+) -> tuple[float | None, str | None]:
+    """The inverter's cutoff and the entity class it came from. Read only.
+
+    The class is ``number`` or ``sensor`` (never an entity id); the higher of
+    the two readings wins, a tie goes to ``number``. ``(None, None)`` when
+    neither is readable. Never raises.
+    """
+    if hass is None:
+        return None, None
+    best: tuple[float | None, str | None] = (None, None)
+    for cls, entity_id in (
+        ("number", NUMBER_DISCHARGE_CUTOFF_SOC),
+        ("sensor", SENSOR_DISCHARGE_CUTOFF_SOC),
+    ):
+        value = _read_percent(hass, entity_id)
+        if value is not None and (best[0] is None or value > best[0]):
+            best = (value, cls)
+    return best
+
+
+@callback
 def read_discharge_cutoff_percent(hass: HomeAssistant | None) -> float | None:
     """The inverter's own discharge cutoff in percent, or ``None``. Read only.
 
@@ -42,17 +65,7 @@ def read_discharge_cutoff_percent(hass: HomeAssistant | None) -> float | None:
     unavailable, non-numeric, a unit other than percent, outside 0..100).
     A user ``input_number`` helper is deliberately never read. Never raises.
     """
-    if hass is None:
-        return None
-    readings = [
-        v
-        for v in (
-            _read_percent(hass, NUMBER_DISCHARGE_CUTOFF_SOC),
-            _read_percent(hass, SENSOR_DISCHARGE_CUTOFF_SOC),
-        )
-        if v is not None
-    ]
-    return max(readings) if readings else None
+    return read_discharge_cutoff_with_class(hass)[0]
 
 
 def discharge_cutoff_entity_pending(hass: HomeAssistant | None) -> bool:
