@@ -46,12 +46,16 @@ def natural_quarter(
 
     Same energy balance as the LP: ``end = soc - standby*dt + eta_c*charge -
     discharge/eta_d``. Segments are filled from the first (most efficient) up,
-    like the LP's cost order. Below the floor nothing is discharged; above the
-    ceiling nothing is charged (the surplus is exported).
+    like the LP's cost order. Standby loss alone never takes the SoC below the
+    floor. Below the floor nothing is discharged; above the ceiling nothing is
+    charged (the surplus is exported).
     """
     load = max(0.0, load_kwh)
     pv = max(0.0, pv_kwh)
     base = max(0.0, soc_kwh - max(0.0, standby_kw) * step_h)
+    if soc_kwh >= floor_kwh:
+        # Standby loss alone never takes the SoC below the floor.
+        base = max(base, floor_kwh)
     discharge = charge = 0.0
     soc = base
     if load > pv:
