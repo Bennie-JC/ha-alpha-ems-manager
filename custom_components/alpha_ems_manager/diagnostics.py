@@ -120,6 +120,7 @@ from .forecast_history import (
 )
 from .frank_source import FrankCapability, read_current_prices
 from .frank_source import discover as discover_frank
+from .log_capture import log_summary
 from .metrics import compute_window, window_from_summaries
 from .migration import MIGRATION_BACKUP_KEY
 from .option_suggestions import suggest_battery_capacity
@@ -2043,6 +2044,8 @@ async def async_get_config_entry_diagnostics(
         # Insight: plan summary, net return, forecast quality, missed value.
         # Aggregates and closed-enum strings only.
         "insight": _insight_report(coordinator),
+        # Counts and the last masked messages of the integration's own log.
+        "log_summary": log_summary(),
         # Neutral contract comparison: aggregate ranges, component status and
         # disclaimers. No per-quarter values, no ranking.
         "contract_comparison": await _comparison_report(hass, coordinator),
