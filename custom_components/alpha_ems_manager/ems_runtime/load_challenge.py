@@ -135,3 +135,15 @@ def record_trend(trend: ErrorTrend, accumulator: LoadScoreDay) -> bool:
     trend.record("load", LOAD_CHAMPION_ID, accumulator.day, s_champ)
     trend.record("load", LOAD_CHALLENGER_ID, accumulator.day, s_chall)
     return True
+
+
+def record_champion_trend(trend: ErrorTrend, accumulator: LoadScoreDay) -> bool:
+    """Record only the champion's score of a day that had no challenger.
+
+    Same minimum of valid quarters as ``record_trend``; the gate is not involved.
+    """
+    scored = accumulator.scores()
+    if scored is None or scored[0].n < challenger.MIN_SCORED_STEPS:
+        return False
+    trend.record("load", LOAD_CHAMPION_ID, accumulator.day, scored[0])
+    return True

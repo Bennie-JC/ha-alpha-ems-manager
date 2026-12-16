@@ -56,7 +56,12 @@ from ..ems_history import (
 )
 from ..energy_balance import evaluate_balance
 from ..storage_reader import all_days
-from .load_challenge import LoadScoreDay, advance_gate, record_trend
+from .load_challenge import (
+    LoadScoreDay,
+    advance_gate,
+    record_champion_trend,
+    record_trend,
+)
 from .quality import store_weather_quality
 
 _LOGGER = logging.getLogger(__name__)
@@ -255,6 +260,7 @@ async def learn_battery(coord: Any) -> None:
 
 
 SCORE_KEY = "load_score_day"
+TREND_DAY_KEY = "load_trend_day"
 TREND_KEY = "forecast_error_trend"
 
 
@@ -385,14 +391,53 @@ def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) 
         )
 
 
+def _score_champion_only(coord: Any, day: date, actual: float, champion: float):
+    """Trend-only scoring of quarters that had no challenger; never touches the gate.
+
+    Kept in its own accumulator (``TREND_DAY_KEY``), disjoint from the gate's
+    ``SCORE_KEY`` quarters, so a quarter is never counted twice and
+    ``advance_gate`` still only sees quarters with both forecasters.
+    """
+    learned = coord.ems_learned
+    raw = learned.extra.get(TREND_DAY_KEY)
+    try:
+        acc = LoadScoreDay.from_dict(raw) if raw else None
+    except (KeyError, TypeError, ValueError):
+        acc = None
+    completed = False
+    if acc is None or acc.day != day:
+        if acc is not None and acc.day < day:
+            completed = True
+            try:
+                if record_champion_trend(error_trend(coord), acc):
+                    coord.forecast_error_trend.set_active("load", LOAD_CHAMPION_ID)
+                    persist_error_trend(coord)
+                # No ``_advance_bias`` here: the bias correction scales the
+                # planning load series, and this path only fills the trend.
+            except Exception as err:
+                _LOGGER.warning(
+                    "EMS load error trend failed (%s: %s)", type(err).__name__, err
+                )
+        acc = LoadScoreDay(day)
+    acc.add(actual, champion, champion)
+    coord.ems_learned = dataclasses.replace(
+        learned, extra={**learned.extra, TREND_DAY_KEY: acc.to_dict()}
+    )
+    if completed:
+        persist_learned(coord)
+
+
 def _score_quarter(coord: Any, result: Any, actual: float, tz: tzinfo) -> None:
     """Add the quarter to the day accumulator; advance the gate at a day change."""
     start = result.start_utc
     champion = getattr(coord, "_ems_issued_champion", {}).get(start)
     challenger = getattr(coord, "_ems_issued_challenger", {}).get(start)
-    if champion is None or challenger is None:
+    if champion is None:
         return
     day = start.astimezone(tz).date()
+    if challenger is None:
+        _score_champion_only(coord, day, actual, champion)
+        return
     learned = coord.ems_learned
     raw = learned.extra.get(SCORE_KEY)
     try:
