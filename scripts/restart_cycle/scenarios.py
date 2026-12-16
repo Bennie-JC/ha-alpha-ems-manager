@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import time
 import urllib.request
@@ -22,6 +23,8 @@ LOG_FILE = "home-assistant.log"
 #: HA version the core-update scenario first boots on (``hacs.json`` minimum).
 CORE_UPDATE_FROM_HA_VERSION = "2025.6.0"
 PLAN_WAIT_S = 180
+#: Bound of the wait for the first boot's state to reach the disk before a stop.
+SAVE_WAIT_S = 30
 
 
 @dataclass(frozen=True)
@@ -217,6 +220,10 @@ def _upgrade(version: str) -> Callable[[RestartResult, argparse.Namespace], None
             shutil.rmtree(target, ignore_errors=True)
             shutil.copytree(old, target, ignore=shutil.ignore_patterns("__pycache__"))
             _boot(result, session, args.timeout, "old_boot_settled")
+            if not wait_first_boot_saved(
+                result, session.config, minor=_release_minor_version(target)
+            ):
+                return
             _restart(
                 result,
                 session,
@@ -265,26 +272,48 @@ def _marker(config: Path) -> list[Path]:
     return sorted((config / ".storage").glob("*.restart_marker"))
 
 
-def _entry_migration_saved(config: Path) -> bool:
-    """True once the stored EMS config entry sits on the current minor version."""
+def _entry_migration_saved(config: Path, minor: int | None = None) -> bool:
+    """True once the stored EMS config entry sits on ``minor`` (default: current)."""
     from custom_components.alpha_ems_manager.const import (
         CONFIG_ENTRY_MINOR_VERSION,
         DOMAIN,
     )
 
+    if minor is None:
+        minor = CONFIG_ENTRY_MINOR_VERSION
     try:
         store = json.loads((config / ".storage" / "core.config_entries").read_text())
         entries = store["data"]["entries"]
     except (OSError, ValueError, KeyError, TypeError):
         return False
     return any(
-        entry.get("domain") == DOMAIN
-        and entry.get("minor_version") == CONFIG_ENTRY_MINOR_VERSION
+        entry.get("domain") == DOMAIN and entry.get("minor_version") == minor
         for entry in entries
     )
 
 
-def _wait_entry_migration_saved(config: Path, wait_s: float = 30) -> bool:
+def _dashboard_record_saved(config: Path) -> bool:
+    """True once ``.storage/<domain>.dashboard.<entry_id>`` holds a non-empty hash.
+
+    That Store (``ems_runtime/dashboard_sync.py``: ``DASHBOARD_STORAGE_KEY``) is
+    what ``decide_dashboard_action`` reads as ``stored_hash``; a boot that stops
+    before it is written makes the next boot see an owner-modified dashboard.
+    """
+    from custom_components.alpha_ems_manager.const import DOMAIN
+
+    for path in (config / ".storage").glob(f"{DOMAIN}.dashboard.*"):
+        try:
+            record = json.loads(path.read_text())["data"]["hash"]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if record:
+            return True
+    return False
+
+
+def _wait_entry_migration_saved(
+    config: Path, wait_s: float = SAVE_WAIT_S, minor: int | None = None
+) -> bool:
     """Wait until the first boot's entry migration is on disk before the restart.
 
     The seeded entry is an old-minor FQP setup, so the first boot migrates it and
@@ -294,11 +323,61 @@ def _wait_entry_migration_saved(config: Path, wait_s: float = 30) -> bool:
     does. Waiting for the write makes the restart start from the saved entry.
     """
     deadline = time.monotonic() + wait_s
-    while not _entry_migration_saved(config):
+    while not _entry_migration_saved(config, minor):
         if time.monotonic() > deadline:
             return False
         time.sleep(1)
     return True
+
+
+def _wait_dashboard_record_saved(config: Path, wait_s: float = SAVE_WAIT_S) -> bool:
+    """Wait until the first boot's dashboard record (hash) is on disk."""
+    deadline = time.monotonic() + wait_s
+    while not _dashboard_record_saved(config):
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(1)
+    return True
+
+
+def _release_minor_version(integration: Path) -> int | None:
+    """``CONFIG_ENTRY_MINOR_VERSION`` of an extracted release, None if unreadable."""
+    try:
+        text = (integration / "const.py").read_text()
+    except OSError:
+        return None
+    found = re.search(r"^CONFIG_ENTRY_MINOR_VERSION\s*=\s*(\d+)", text, re.M)
+    return int(found.group(1)) if found else None
+
+
+def wait_first_boot_saved(
+    result: RestartResult,
+    config: Path,
+    wait_s: float = SAVE_WAIT_S,
+    minor: int | None = None,
+) -> bool:
+    """Block until entry and dashboard record are saved; record the outcome."""
+    started = time.monotonic()
+    entry_ok = _wait_entry_migration_saved(config, wait_s, minor)
+    left = max(0.0, wait_s - (time.monotonic() - started))
+    dashboard_ok = _wait_dashboard_record_saved(config, left)
+    took = time.monotonic() - started
+    missing = [
+        name
+        for name, ok in (
+            ("core.config_entries", entry_ok),
+            ("dashboard record", dashboard_ok),
+        )
+        if not ok
+    ]
+    detail = (
+        f"saved after {took:.1f}s"
+        if not missing
+        else f"not saved within {wait_s:.0f}s: {', '.join(missing)}"
+    )
+    print(f"first boot state: {detail}", flush=True)
+    result.add("first_boot_state_saved", not missing, detail)
+    return not missing
 
 
 def warm(result: RestartResult, args: argparse.Namespace) -> None:
@@ -316,7 +395,8 @@ def warm(result: RestartResult, args: argparse.Namespace) -> None:
             bool(_marker(session.config)),
             f"restart marker files: {len(_marker(session.config))}",
         )
-        _wait_entry_migration_saved(session.config)
+        if not wait_first_boot_saved(result, session.config):
+            return
         _restart(result, session, args.timeout, "", "warm", args)
     finally:
         session.stop()
