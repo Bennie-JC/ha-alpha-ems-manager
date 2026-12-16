@@ -281,3 +281,38 @@ def test_a_current_reserve_adds_a_constrained_hindsight_solve() -> None:
     regret = coord.evidence_store.days[DAY.isoformat()]["regret"]
     assert regret["steps"]["constrained"]["label"] != "not computed"
     assert regret["components"]["model_threshold"]["value"] >= -1e-6
+
+
+def test_day_close_stores_findings_built_from_the_stored_regret() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.findings import (
+        SECTION_FINDINGS,
+        build_findings,
+    )
+
+    coord = _coord(_record(), options={CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.0})
+    coord.evidence_store = _Evidence({DAY.isoformat(): {"plans": _plans([0.0] * 6)}})
+    _run(coord)
+    day = coord.evidence_store.days[DAY.isoformat()]
+    assert SECTION_FINDINGS in day
+    assert day[SECTION_FINDINGS] == build_findings(day["regret"])
+    assert set(day[SECTION_FINDINGS]) == {"day", "quarters"}
+
+
+def test_day_close_without_issued_plans_stores_findings_not_computed() -> None:
+    coord = _coord(_record())
+    coord.evidence_store = _Evidence()
+    _run(coord)
+    findings = coord.evidence_store.days[DAY.isoformat()]["findings"]
+    assert findings["quarters"] == {
+        "label": "not computed",
+        "reason": "split_unavailable:issued",
+    }
+
+
+def test_a_failing_findings_build_is_swallowed_and_keeps_regret() -> None:
+    coord = _coord(_record())
+    coord.evidence_store = _Evidence()
+    with patch.object(missed_mod, "build_findings", side_effect=RuntimeError("x")):
+        _run(coord)
+    days = coord.evidence_store.days[DAY.isoformat()]
+    assert "findings" not in days and "regret" in days and "evaluation" in days

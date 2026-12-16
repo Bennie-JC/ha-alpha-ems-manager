@@ -251,3 +251,21 @@ async def test_findings_section_survives_a_restart_and_version_load(
         json.dumps(findings)
     )
     assert len(fresh.section_payloads(SECTION_FINDINGS)) == 2
+
+
+async def test_findings_of_a_2027_day_survive_a_restart_with_a_2027_clock(
+    hass: HomeAssistant,
+) -> None:
+    from custom_components.alpha_ems_manager.ems.insight.findings import (
+        SECTION_FINDINGS,
+    )
+
+    now = datetime(2027, 2, 4, 12, 0, tzinfo=UTC)
+    payload = {"day": {"listed": False}, "quarters": {}}
+    store = EmsEvidenceStore(hass, ENTRY, 400, now=lambda: now)
+    await store.async_load()
+    assert store.merge_section("2027-02-03", SECTION_FINDINGS, payload)
+    await store.async_flush()
+    fresh = EmsEvidenceStore(hass, ENTRY, 400, now=lambda: now)
+    await fresh.async_load()
+    assert fresh.get_day("2027-02-03")[SECTION_FINDINGS] == payload
