@@ -352,6 +352,15 @@ async def async_run_dashboard_sync(hass: Any, entry: Any) -> None:
 REGISTRY_DEBOUNCE_SECONDS = 5.0
 
 
+def _own_entity_ids(hass: Any, entry: Any) -> set[str]:
+    """Entity ids registered by this config entry."""
+    registry = er.async_get(hass)
+    return {
+        reg.entity_id
+        for reg in er.async_entries_for_config_entry(registry, entry.entry_id)
+    }
+
+
 def _profile_ids(hass: Any, entry: Any) -> tuple[set[str], set[str], bool]:
     """Entity ids, their device ids and whether any device shows an area."""
     results = device_function_results(entry.runtime_data)
@@ -373,6 +382,9 @@ def async_track_registry_changes(hass: Any, entry: Any) -> Callable[[], None]:
     leaves an edited dashboard untouched. Returns the unsubscribe callback.
     """
     cancel_timer: CALLBACK_TYPE | None = None
+    # Entity ids of this entry's own entities: a removed registry entry no
+    # longer says whom it belonged to, so remember them (#2500).
+    own_ids = _own_entity_ids(hass, entry)
 
     async def _refresh_and_sync() -> None:
         # Stored device names and areas are a snapshot: refresh them first.
@@ -395,7 +407,21 @@ def async_track_registry_changes(hass: Any, entry: Any) -> Callable[[], None]:
     @callback
     def _relevant(event: Any) -> bool:
         data = event.data or {}
-        if data.get("action") != "update":
+        action = data.get("action")
+        if event.event_type == er.EVENT_ENTITY_REGISTRY_UPDATED and action in (
+            "create",
+            "remove",
+        ):
+            # An own sensor appears or disappears: the cards that name it must
+            # follow (a sensor dropped by an option change, #2500).
+            eid = data.get("entity_id")
+            if action == "remove":
+                known = eid in own_ids
+                own_ids.discard(eid)
+                return known
+            own_ids.update(_own_entity_ids(hass, entry))
+            return eid in own_ids
+        if action != "update":
             return False
         entity_ids, device_ids, has_area = _profile_ids(hass, entry)
         if event.event_type == dr.EVENT_DEVICE_REGISTRY_UPDATED:
