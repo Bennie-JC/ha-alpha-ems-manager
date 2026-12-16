@@ -66,6 +66,7 @@ from .alphaess_device import (
     DISPATCH_DEADMAN_MINUTES,
     DISPATCH_DURATION,
     DISPATCH_ENABLE,
+    DISPATCH_MODE_PV_ONLY_CHARGE,
     DISPATCH_MODE_SELECT,
     DISPATCH_MODE_SOC_CONTROL,
     DISPATCH_POWER,
@@ -77,6 +78,7 @@ from .alphaess_device import (
     build_command,
     device_cutoff_percent,
     device_power_kw,
+    dispatch_mode_for_intent,
     dispatch_mode_step,
     dispatch_refusal,
     limit_command,
@@ -219,6 +221,7 @@ from .const import (
     CONTROL_CUTOFF_MIN_PERCENT,
     CONTROL_DURATION_STEP_MINUTES,
     CONTROL_EXECUTION_AVAILABLE,
+    CONTROL_GATED_DISPATCH_SIGNS,
     CONTROL_HORIZON_MINUTES,
     CONTROL_LIVE_DISPATCH_INTENTS,
     CONTROL_MAX_SOURCE_AGE_SECONDS,
@@ -2827,6 +2830,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: The read-back that follows stage two (the arm and the sustain), where
         #: ``_pending_verify`` follows stage one.
         self._pending_verify_stage_two: str | None = None
+        # The mode-1 flag of the last control refresh; closed until one has run.
+        self._mode1_open = False
+        # The snapshot the last dispatch-field read-back took, so a failed mode-1
+        # read-back can stop on it without reading the device again.
+        self._fields_readback_snapshot: Any = None
         #: Whether the pending step list ends in an activation, so a *confirmed*
         #: physical start can be distinguished from a computed one. Activity says
         #: "started" only when a write carrying this actually succeeded.
@@ -3921,6 +3929,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await self._async_finish_satisfied_row(now, snapshot)
                 return
 
+        # **The mode-1 floor guard on every tick send.** A PV-only run at or below
+        # its floor (or with the floor unreadable) is stopped, not corrected; the
+        # floor hold takes over once no run owns the battery.
+        if self._mode1_send_refusal(self._executing_intent()) is not None:
+            await self._async_stop_dispatch(
+                now, snapshot, EXECUTION_STOP_SAFETY, scope=STOP_SCOPE_ABORT
+            )
+            return
         decision = self._dispatch_setpoint(now)
         if decision is None:
             self._note_tick(now, TICK_SKIPPED_STALE_TARGET)
@@ -8107,7 +8123,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         configured horizon could break ownership. The two are separate, and this is
         where the separation becomes explicit.
         """
-        if self._executing_intent() in CONTROL_LIVE_DISPATCH_INTENTS:
+        intent = self._executing_intent()
+        if intent in CONTROL_LIVE_DISPATCH_INTENTS or (
+            intent in CONTROL_GATED_DISPATCH_SIGNS
+        ):
             return deadman_minutes(
                 None if snapshot is None else snapshot.dispatch_duration_minutes
             )
@@ -8383,6 +8402,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     steps,
                     intent=self._executing_intent(),
                     context_registry=self.own_contexts,
+                    # The mode-1 flag is the only switch for mode 1: closed (the
+                    # default) the adapter refuses every mode-1 step.
+                    extended_open=getattr(self, "_mode1_open", False),
                 )
             except (ControlExecutionUnavailable, ControlActionNotPermitted):
                 _LOGGER.warning("A Dispatch write was refused at the send site")
@@ -8898,7 +8920,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         foreign = active and self._ownership_now(snapshot, now) != OWNERSHIP_OWNED
         if foreign:
             return FLOOR_ENFORCE_NOT_OWNED
-        if not own_mode:
+        # **A mode-1 row at its floor gets the hold instead.** The arm refused
+        # mode 1 (the guard below is the same one), so the floor hold is written
+        # here without waiting for an LP hold step.
+        quarter = getattr(self, "_quarter", None)
+        mode1_at_floor = (
+            quarter is not None and self._mode1_send_refusal(quarter.intent) is not None
+        )
+        if not own_mode and not mode1_at_floor:
             # LP steering: write only for a hold step that has reached the floor.
             # What runs is read back, not taken from the quarter decision: a
             # charge the decision plans but whose start was refused commands
@@ -9266,7 +9295,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return readback if current is None else max(current, readback)
 
     async def _async_stop_dispatch(
-        self, now: datetime, snapshot: Any, reason: str | None, *, scope: str
+        self,
+        now: datetime,
+        snapshot: Any,
+        reason: str | None,
+        *,
+        scope: str,
+        own_sequence: bool = False,
     ) -> bool:
         """Stop a dispatch we own, at the named scope, with the lock held.
 
@@ -9305,6 +9340,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # cannot prove is ours) untouched. The in-memory teardown below still runs.
         ownership = self._ownership_now(snapshot, now)
         authority = _dispatch_write_authority(ownership)
+        if own_sequence:
+            # Only for a mode-1 send whose read-back failed in this refresh's own
+            # locked sequence (``_async_stop_failed_mode1``): the dispatch is the
+            # one just written, and the read-back factor that failed is exactly
+            # what would call it unproven.
+            authority = DISPATCH_WRITE_FULL
         if authority == DISPATCH_WRITE_FULL:
             self._foreign_stop_logged_key = None
         elif authority == DISPATCH_WRITE_NONE:
@@ -9583,7 +9624,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 and expected_sign is not None
                 and dispatch_readback_compatible(
                     snapshot,
-                    expected_mode=DISPATCH_MODE_SOC_CONTROL,
+                    # Mode 1 for the gated PV-only intent, mode 2 for every other.
+                    expected_mode=dispatch_mode_for_intent(self._executing_intent()),
                     expected_sign=expected_sign,
                 )
             ),
@@ -11075,6 +11117,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 target_day=day,
                 start_index=index,
                 built_at=now,
+                gated_open=getattr(self, "_mode1_open", False),
             )
         return control_intent_for(
             decision,
@@ -11362,6 +11405,61 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         self.store.note_shadow_evidence(runner.shadow_evidence.refreshes)
 
+    async def _async_stop_failed_mode1(self, now: datetime) -> None:
+        """Stop and clean up a mode-1 dispatch whose read-back failed twice.
+
+        A mismatch of the mode, the PV field or the power sign after the one
+        retry is doubt about the first new physical action, so it ends now,
+        through the existing stop path: enable off first, the resting values
+        (cutoff at or above the inverter cutoff, never the cutoff setting entity)
+        only once the stop reads back inactive, then the abort teardown. An
+        unverified stop keeps the evidence, as every stop does.
+
+        **Why the stop does not wait for the ownership rule.** Its read-back
+        factor is exactly what just failed (a wrong mode or sign reads as
+        "unproven"), so it would leave the dispatch running until the dead-man.
+        This is called only right after this refresh's own sequence wrote every
+        field under the execution lock, so the dispatch is the one just armed or
+        renewed, never a foreign one. Uses the snapshot the failed read-back
+        took; no new device read. Other modes keep their existing handling.
+        """
+        if dispatch_mode_for_intent(self._executing_intent()) != (
+            DISPATCH_MODE_PV_ONLY_CHARGE
+        ):
+            return
+        async with self._execution_lock:
+            await self._async_stop_dispatch(
+                now,
+                getattr(self, "_fields_readback_snapshot", None),
+                EXECUTION_STOP_EXECUTION_ERROR,
+                scope=STOP_SCOPE_ABORT,
+                own_sequence=True,
+            )
+
+    @callback
+    def _executable_dispatch_intents(self) -> frozenset[str]:
+        """The intents a dispatch may be admitted and armed for right now.
+
+        The static live set, plus the gated ``pv_only_charge`` while the mode-1
+        flag of the last control refresh is open. Closed, nothing changes.
+        """
+        if getattr(self, "_mode1_open", False):
+            return CONTROL_LIVE_DISPATCH_INTENTS | frozenset(
+                CONTROL_GATED_DISPATCH_SIGNS
+            )
+        return CONTROL_LIVE_DISPATCH_INTENTS
+
+    @callback
+    def _mode1_send_refusal(self, intent: str | None) -> str | None:
+        """Why a mode-1 send or renewal for ``intent`` must not happen now.
+
+        ``None`` for every intent that does not run in mode 1, and for a mode-1
+        intent whose SoC is above its floor (:meth:`mode1_floor_refusal`).
+        """
+        if dispatch_mode_for_intent(intent) != DISPATCH_MODE_PV_ONLY_CHARGE:
+            return None
+        return self.mode1_floor_refusal(self._read_soc_percent())
+
     @callback
     def mode1_floor_refusal(self, soc_percent: float | None) -> str | None:
         """Why mode 1 must not be sent or renewed now, or ``None`` if it may.
@@ -11371,7 +11469,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         whichever is higher; neither is a constant, and the cutoff is only read.
         A refusal means the caller uses the existing floor hold (mode 2).
         """
-        plan = (getattr(self, "data", None) or {}).get("battery_plan")
+        plan = self.battery_plan
         write_floor = getattr(
             getattr(plan, "reserve", None), "rounded_write_floor_percent", None
         )
@@ -12206,7 +12304,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._carried,
             self.execution_targets,
             now,
-            executable_intents=CONTROL_LIVE_DISPATCH_INTENTS,
+            executable_intents=self._executable_dispatch_intents(),
             abandoned_admissions=frozenset(self._abandoned_admissions),
             final_campaigns=frozenset(self._final_campaigns),
             # **beta.38.** An opened frozen row is not withdrawn because Stage A's
@@ -12238,7 +12336,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             now,
             run=self._carried,
             frozen_remaining_kwh=self._frozen_battery_remaining_kwh(),
-            executable_intents=CONTROL_LIVE_DISPATCH_INTENTS,
+            executable_intents=self._executable_dispatch_intents(),
         )
         self._admission_refusal = refusal
         # **After the derivation, because the derivation can itself refuse.** A plan
@@ -16519,6 +16617,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             return landed
         if verify == EXECUTION_VERIFY_DISPATCH_FIELDS:
+            self._fields_readback_snapshot = snapshot
             # All four volatile fields, from the snapshot taken above. Power is
             # compared as sent (signed) within one actuator step, the
             # cutoff within half a percent and the duration within one helper
@@ -16721,6 +16820,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         stage_one,
                         intent=intent,
                         context_registry=self.own_contexts,
+                        extended_open=getattr(self, "_mode1_open", False),
                     )
                     landed = verify is None or self._staged_write_landed(verify)
                 if landed and stage_two:
@@ -16733,6 +16833,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             stage_two,
                             intent=intent,
                             context_registry=self.own_contexts,
+                            extended_open=getattr(self, "_mode1_open", False),
                         )
                         sent = tuple(stage_two)
                         if stage_two_verify is None or self._staged_write_landed(
@@ -16785,6 +16886,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "A dispatch write did not read back in mode, power, cutoff and "
                     "duration after one retry"
                 )
+                await self._async_stop_failed_mode1(now)
                 return
             if not landed:
                 # **Stage two was withheld, and which failure it was matters.**
@@ -17061,6 +17163,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # consumer; closed while nothing supplies shadow evidence.
         mode1_gate = self._mode1_gate(snapshot)
         mode1_open = mode1_gate.open
+        # Kept for the send sites and the quarter command, so the gate stays the
+        # only switch for mode 1.
+        self._mode1_open = mode1_open
         self.ems_shadow.extended_dispatch_open = mode1_open
         pv_switch_open = self._pv_switch_gate(snapshot, mode1_gate).open
         self.ems_shadow.pv_switch_open = pv_switch_open
@@ -17364,6 +17469,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 result.get("reset_required") or unsafe_while_owned or progress_unknown
             )
         )
+        # **The mode-1 floor guard on every renewal.** An owned PV-only run whose
+        # SoC is at or below ``max(write floor, read cutoff)`` (or whose floor is
+        # unreadable) is not renewed: it is stopped and cleaned up, and the floor
+        # hold takes over on the next physical tick.
+        if (
+            owned
+            and not resetting
+            and self._mode1_send_refusal(self._executing_intent()) is not None
+        ):
+            resetting = True
+            withheld_stop_reason = None
+            stop_reason = stop_reason or EXECUTION_STOP_SAFETY
         if degraded and not stop_reason:
             stop_reason = EXECUTION_STOP_MARKER_LOST
         # The ownership layer's own verdict, read rather than recomputed. There is
@@ -17475,7 +17592,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # dead-man. One renewal per economic cadence, never a write storm.
             stage_two = (
                 dispatch_mode_step(
-                    DISPATCH_MODE_SOC_CONTROL, self._planning_mode_labels()
+                    dispatch_mode_for_intent(live_intent),
+                    self._planning_mode_labels(),
                 ),
             )
             if setpoint is not None:
@@ -17493,7 +17611,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     None if snapshot is None else snapshot.dispatch_duration_minutes
                 )
             )
-        elif live_intent not in CONTROL_LIVE_DISPATCH_INTENTS:
+        elif live_intent not in self._executable_dispatch_intents():
             # **The advisory path, and the branch that must not be keyed on the
             # action.** It used to read ``command.action != ACTION_CHARGE``, which
             # was sound only while ``ACTION_CHARGE`` was the one action an intent
@@ -17534,14 +17652,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Zero is excluded here for the reason stated below -- it is not an arm
             # -- and a sign that does not match the admitted intent falls through
             # to no writes at all rather than being corrected into one.
+            mode1_refusal = self._mode1_send_refusal(live_intent)
             if safe_cutoff is None:
                 # Cutoff pending: nothing is armed and nothing is written.
                 self._note_no_readback(now, "start")
+            elif mode1_refusal is not None:
+                # **Mode 1 at or below its floor (or the floor unreadable).**
+                # Nothing is armed; with no run armed the physical tick's floor
+                # hold (mode 2) takes the battery instead.
+                self._note_start_refusal(now, mode1_refusal)
             else:
                 arming = True
                 verify_stage_two = EXECUTION_VERIFY_DISPATCH_FIELDS
                 stage_two = plan_dispatch_arm(
-                    mode=DISPATCH_MODE_SOC_CONTROL,
+                    mode=dispatch_mode_for_intent(live_intent),
                     mode_labels=self._planning_mode_labels(),
                     power_kw=setpoint.applied_kw,
                     cutoff_soc_percent=safe_cutoff,

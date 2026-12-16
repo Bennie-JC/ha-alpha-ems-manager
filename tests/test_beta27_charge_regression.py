@@ -189,7 +189,9 @@ def test_the_arm_branch_keys_on_the_intent_and_never_on_the_action() -> None:
 
     source = inspect.getsource(module)
 
-    assert "elif live_intent not in CONTROL_LIVE_DISPATCH_INTENTS:" in source
+    # Keyed on the intent set (the live set, plus the gated PV-only intent while
+    # the mode-1 flag is open), never on the action.
+    assert "elif live_intent not in self._executable_dispatch_intents():" in source
     assert "elif command.action != ACTION_CHARGE:" not in source
 
 
