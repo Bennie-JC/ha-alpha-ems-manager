@@ -189,6 +189,7 @@ jobs:
           from pathlib import Path
 
           version = os.environ["RELEASE_VERSION"].strip()
+          prerelease = os.environ["RELEASE_PRERELEASE"].strip().lower() == "true"
           body = Path("docs/ems-ng/RELEASE_NOTES_%s.md" % version).read_text(
               encoding="utf-8"
           )
