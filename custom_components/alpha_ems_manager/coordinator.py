@@ -444,6 +444,7 @@ from .const import (
     PV_UNAVAILABLE_SERVICE_FAILED,
     PV_UNAVAILABLE_SERVICE_MISSING,
     QUARTER_END_EXPIRED,
+    QUARTER_END_NEVER_OPENED,
     QUARTER_END_SAFETY,
     QUARTER_END_TARGET_REACHED,
     QUARTER_MINUTES,
@@ -7277,6 +7278,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         provenance = self._row_provenance(quarter.quarter_start)
         assert provenance is not None
         planned_battery = quarter.battery_allowance_kwh()
+        refusals = list(provenance["refusals"])
+        # **A planned charge row that never opened still says why.** Zero arms and
+        # zero refusals is silent otherwise, because the notes need an open row.
+        # Guarded on both, so a row that armed or was refused is unchanged.
+        if (
+            provenance["arm_attempts"] == 0
+            and not refusals
+            and quarter.intent == EXECUTION_INTENT_GRID_CHARGE
+            and quarter.intent in self._executable_dispatch_intents()
+        ):
+            refusals.append(
+                getattr(self, "_admission_refusal", None) or QUARTER_END_NEVER_OPENED
+            )
         export = quarter.intent == EXECUTION_INTENT_NET_EXPORT
         planned_grid = (
             quarter.grid_export_target_kwh if export else quarter.grid_authorised_kwh
@@ -7413,7 +7427,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "arm_attempts": provenance["arm_attempts"],
                 "write_count": provenance["write_count"],
                 "hold_writes": provenance["hold_writes"],
-                "refusals": list(provenance["refusals"]),
+                "refusals": refusals,
                 "write_or_refuse_rule": (
                     "an executable row either armed, or refused and said why. a row "
                     "that did neither is a lost quarter, and these fields are what "

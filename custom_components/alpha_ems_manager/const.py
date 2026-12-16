@@ -4092,6 +4092,9 @@ EXPORT_AUTHORISATION_ORDER: Final = (
 QUARTER_END_TARGET_REACHED: Final = "quarter_target_reached"
 QUARTER_END_EXPIRED: Final = "quarter_expired"
 QUARTER_END_SAFETY: Final = "quarter_safety_stop"
+#: Recorded in ``refusals`` of a planned grid-charge row that ended with no arm
+#: attempt and no refusal (the row never opened); not an ending reason itself.
+QUARTER_END_NEVER_OPENED: Final = "never_opened"
 
 #: What bound the delivered energy short of the plan, when something did.
 SHORTFALL_INVERTER_LIMIT: Final = "inverter_limit"
