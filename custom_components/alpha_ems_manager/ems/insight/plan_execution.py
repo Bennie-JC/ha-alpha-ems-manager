@@ -231,23 +231,28 @@ class PlanExecutionTrace:
             },
         )
         counts["quarters"] += 1
-        if trace.measured_battery_kwh is None:
+        if trace.measured_battery_kwh is None or trace.measured_grid_kw is None:
+            # A counter that cannot be evaluated is never divergent.
             counts["unmeasured_quarters"] += 1
-        else:
+        if trace.measured_battery_kwh is not None:
             gap = abs(trace.measured_battery_kwh - trace.planned_battery_kwh)
             if gap > HOLD_BATTERY_THRESHOLD_KWH:
                 counts["battery_divergent_quarters"] += 1
-            if trace.measured_grid_kw is not None:
-                measured_import = max(0.0, trace.measured_grid_kw) * QUARTER.total_seconds() / 3600.0
-                if abs(measured_import - record.import_kwh) > HOLD_IMPORT_THRESHOLD_KWH:
-                    counts["import_divergent_quarters"] += 1
+        if trace.measured_grid_kw is not None:
+            measured_import = (
+                max(0.0, trace.measured_grid_kw) * QUARTER.total_seconds() / 3600.0
+            )
+            if abs(measured_import - record.import_kwh) > HOLD_IMPORT_THRESHOLD_KWH:
+                counts["import_divergent_quarters"] += 1
         for old in sorted(self._hold_days)[:-HOLD_DAYS_KEEP]:
             del self._hold_days[old]
 
     def hold_divergence(self) -> dict[str, Any]:
         """Per-day counters of no-command quarters; see QUARTER_WATCH_FIELDS."""
         return {
-            "days": {d.isoformat(): dict(c) for d, c in sorted(self._hold_days.items())},
+            "days": {
+                d.isoformat(): dict(c) for d, c in sorted(self._hold_days.items())
+            },
             "battery_threshold_kwh": HOLD_BATTERY_THRESHOLD_KWH,
             "import_threshold_kwh": HOLD_IMPORT_THRESHOLD_KWH,
         }

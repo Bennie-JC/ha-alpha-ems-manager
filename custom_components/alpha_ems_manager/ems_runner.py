@@ -2451,10 +2451,16 @@ class ShadowRunner:
                         True,
                     )
                 )
+                try:
+                    no_command = step_has_no_battery_command(step, now, allow_grid)
+                except Exception:
+                    # The plan record itself must survive a classification error.
+                    no_command = False
+                    _LOGGER.debug("No-battery-command check failed", exc_info=True)
                 self.plan_execution.plan(
                     _quarter_floor(now),
                     step.charge_ac_kwh - step.discharge_ac_kwh,
-                    no_command=step_has_no_battery_command(step, now, allow_grid),
+                    no_command=no_command,
                     import_kwh=step.import_kwh,
                     day=_quarter_floor(now).astimezone(view.tz).date(),
                 )
