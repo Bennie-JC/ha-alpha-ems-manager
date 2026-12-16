@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import dataclasses
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager import coordinator as coord
 from custom_components.alpha_ems_manager.const import EMS_STORE_DATA_KEY
@@ -74,6 +77,128 @@ async def test_hook_sets_estimate_and_keeps_other_sections():
     (saved,) = store.saved
     assert saved == dataclasses.replace(state, battery=dataclasses.asdict(stamped))
     assert saved.load == {"a": 1} and saved.extra == {"z": 4}
+
+
+def _profile_coord(hass, soc_entity="sensor.soc"):
+    return SimpleNamespace(
+        hass=hass,
+        config=SimpleNamespace(battery_soc_entity=soc_entity),
+        inverter_profile=None,
+        _inverter_profile_checked=None,
+    )
+
+
+def _registry_with_voltage(hass, model=None):
+    """A synthetic device with a SoC entity and a voltage entity."""
+    entry = MockConfigEntry(domain="test")
+    entry.add_to_hass(hass)
+    dev = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={("test", "dev1")},
+        manufacturer="Acme",
+        model=model,
+    )
+    ereg = er.async_get(hass)
+    ereg.async_get_or_create(
+        "sensor", "test", "soc", suggested_object_id="soc", device_id=dev.id
+    )
+    ereg.async_get_or_create(
+        "sensor",
+        "test",
+        "volt",
+        suggested_object_id="batt_volt",
+        device_id=dev.id,
+        original_device_class="voltage",
+    )
+
+
+async def test_inverter_profile_default_then_voltage_class_once_available(hass):
+    """AC-5/AC-6: default while the voltage is unavailable, then one retry per hour."""
+    _registry_with_voltage(hass)
+    hass.states.async_set("sensor.batt_volt", "unavailable")
+    me = _profile_coord(hass)
+    Coordinator._resolve_inverter_profile(me)
+    assert (me.inverter_profile.key, me.inverter_profile.source) == (
+        "generic_default",
+        "default",
+    )
+    first = me._inverter_profile_checked
+
+    hass.states.async_set("sensor.batt_volt", "590")
+    soon = first + timedelta(minutes=59)
+    learned_mod.retry_inverter_profile(me, soon)
+    assert me.inverter_profile.source == "default"  # at most one retry per hour
+
+    learned_mod.retry_inverter_profile(me, first + timedelta(hours=1))
+    assert (me.inverter_profile.key, me.inverter_profile.source) == (
+        "hv_hybrid",
+        "voltage_class",
+    )
+
+    # Resolved: no further lookup, however often it is called.
+    with patch.object(learned_mod, "_device_identity", side_effect=AssertionError):
+        for hours in range(2, 6):
+            learned_mod.retry_inverter_profile(me, first + timedelta(hours=hours))
+    assert me.inverter_profile.key == "hv_hybrid"
+
+    # A reload rebuilds the same profile from the same registry and state.
+    reloaded = _profile_coord(hass)
+    Coordinator._resolve_inverter_profile(reloaded)
+    assert reloaded.inverter_profile == me.inverter_profile
+
+
+async def test_inverter_profile_registry_model_wins_over_voltage(hass):
+    _registry_with_voltage(hass, model="MultiPlus-II 48/5000")
+    hass.states.async_set("sensor.batt_volt", "590")
+    me = _profile_coord(hass)
+    Coordinator._resolve_inverter_profile(me)
+    assert (me.inverter_profile.key, me.inverter_profile.source) == (
+        "lv48_hybrid",
+        "registry",
+    )
+
+
+async def test_inverter_profile_without_a_device_is_the_default(hass):
+    me = _profile_coord(hass, soc_entity="sensor.unknown")
+    Coordinator._resolve_inverter_profile(me)
+    assert me.inverter_profile.source == "default"
+
+
+async def test_inverter_profile_lookup_failure_never_raises(hass):
+    me = _profile_coord(hass)
+    with patch.object(learned_mod, "_device_identity", side_effect=RuntimeError("x")):
+        Coordinator._resolve_inverter_profile(me)
+    assert me.inverter_profile.source == "default"
+
+
+async def test_physical_tick_and_quarter_hook_feed_the_retry():
+    """The retry is wired into both call sites, not just defined."""
+    calls = []
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    me = SimpleNamespace(control_mode="off", _note_tick=lambda *a: None)
+    with patch.object(coord, "retry_inverter_profile", lambda c, n: calls.append(n)):
+        await Coordinator._async_physical_tick(me, now)
+    assert calls == [now]
+    me2 = SimpleNamespace(hass=SimpleNamespace(), _battery_learn_day=None)
+    with (
+        patch.object(coord, "retry_inverter_profile", lambda c, n: calls.append(n)),
+        patch.object(coord, "schedule_battery_learning"),
+    ):
+        Coordinator._schedule_battery_learning(me2)
+    assert len(calls) == 2
+
+
+async def test_learner_gets_the_profile_efficiency():
+    state = LearnedState()
+    me = _make(FakeStore(state), state=state)
+    me.inverter_profile = SimpleNamespace(eta_i=1.0)
+    with patch.object(learned_mod, "estimate", return_value=EST) as est:
+        await Coordinator.async_learn_battery(me)
+    assert est.call_args.args[2] == 1.0
+    me2 = _make(FakeStore(LearnedState()))
+    with patch.object(learned_mod, "estimate", return_value=EST) as est:
+        await Coordinator.async_learn_battery(me2)
+    assert est.call_args.args[2] is None
 
 
 @pytest.mark.parametrize("failing", ["estimator", "store"])
