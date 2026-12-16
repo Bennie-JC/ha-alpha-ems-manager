@@ -71,9 +71,15 @@ def _wear(options):
 def test_missed_wear_falls_back_to_the_resolver_constant():
     assert _wear({}) == FALLBACK_WEAR_EUR_PER_DC_KWH == 0.06
     assert _wear({KEY: "junk"}) == FALLBACK_WEAR_EUR_PER_DC_KWH
-    assert _wear({KEY: 0.0}) == 0.0
+    # A stored 0.0 is inert: the stored value is only a floor.
+    assert _wear({KEY: 0.0}) == FALLBACK_WEAR_EUR_PER_DC_KWH
     eta = math.sqrt(DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT / 100.0)
-    assert _wear({KEY: 0.03}) == pytest.approx(wear_dc_from_ac_option(0.03, eta, eta))
+    # With an unknown investment the result is max(fallback, floor).
+    assert _wear({KEY: 0.03}) == pytest.approx(
+        max(FALLBACK_WEAR_EUR_PER_DC_KWH, wear_dc_from_ac_option(0.03, eta, eta))
+    )
+    assert _wear({KEY: 0.02}) == FALLBACK_WEAR_EUR_PER_DC_KWH
+    assert _wear({KEY: 0.1}) == pytest.approx(wear_dc_from_ac_option(0.1, eta, eta))
 
 
 def test_the_legacy_untouched_default_is_only_a_migration_marker():

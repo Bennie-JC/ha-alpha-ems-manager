@@ -57,7 +57,8 @@ _LOGGER = logging.getLogger(__name__)
 FETCH_TIMEOUT_S = 15
 MAX_INDEX_BYTES = 4 * 1024
 CHECK_INTERVAL = timedelta(days=1)
-ISSUE_ID = "registry_update_available"
+#: Repair issue of earlier versions; deleted at startup (D-0314: no notifications).
+LEGACY_ISSUE_ID = "registry_update_available"
 
 #: Why a stored candidate is not used. The first two are normal and stay silent;
 #: every other code is logged and raises the invalid-registry notice.
@@ -225,18 +226,11 @@ async def async_check_registry_update(
         }
     )
     from ...ems_runtime.registry_notice import async_reprime_registry
+    from ...ems_runtime.tariff_applied import set_candidate_version
 
+    set_candidate_version(hass, cache.entry_id, version)
     await async_reprime_registry(hass, cache.entry_id)
     await _auto_confirm_applied(hass, cache.entry_id)
-    ir.async_create_issue(
-        hass,
-        DOMAIN,
-        ISSUE_ID,
-        is_fixable=False,
-        severity=ir.IssueSeverity.WARNING,
-        translation_key=ISSUE_ID,
-        translation_placeholders={"version": str(version)},
-    )
     return True
 
 
@@ -257,8 +251,10 @@ async def _auto_confirm_applied(hass: HomeAssistant, entry_id: str) -> None:
 def async_setup_registry_update(hass: HomeAssistant, entry: Any) -> Callable[[], None]:
     """Schedule the daily check when the option is on; returns the unsubscribe.
 
-    Option off (the default): returns at once, no timer, no session, no request.
+    Option off (the default): no timer, no session, no request. A leftover repair
+    issue of earlier versions is deleted either way.
     """
+    ir.async_delete_issue(hass, DOMAIN, LEGACY_ISSUE_ID)
     if not entry.options.get(
         CONF_REGISTRY_REMOTE_UPDATE, DEFAULT_REGISTRY_REMOTE_UPDATE
     ):

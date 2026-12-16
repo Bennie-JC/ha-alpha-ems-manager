@@ -18,9 +18,7 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
-from ...const import CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH
 from ..insight.value_labels import not_computed
-from ..provenance import SOURCE_OVERRIDE
 
 SOURCE_MODEL = "model"
 STRESS_MIN = 1.0
@@ -102,17 +100,6 @@ def wear_model(
     """
     base = float(base)
     bounds = {"min": base * STRESS_MIN, "max": base * STRESS_MAX}
-    stored = (options or {}).get(CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH)
-    if _known(stored):
-        return {
-            "value": base,
-            "source": SOURCE_OVERRIDE,
-            "confidence": None,
-            "bounds": bounds,
-            "stress_factor": not_computed(
-                "override in force; the model is not applied"
-            ),
-        }
     factor = combined_factor(stress_factor(exposure), capacity_raise)
     if factor is None:
         insufficient = capacity_evidence == SOURCE_INSUFFICIENT_EVIDENCE
