@@ -814,6 +814,12 @@ def _privacy_allow_list(entry: MockConfigEntry) -> dict[str, set[str]]:
         if key.endswith("_entity") and isinstance(value, str):
             allowed[f"entry.data.{key}"] = {value}
     allowed["entry.data.frank_entry_id"] = {str(entry.data["frank_entry_id"])}
+    # Documented: the sourced warranty terms of the wear resolver cite the public
+    # vendor warranty document (a constant of the code base, not user data).
+    for name, term in const.WARRANTY_TERMS.items():
+        allowed[f"parameter_provenance.wear.inputs.warranty_terms.{name}.source"] = {
+            term["source"]
+        }
     return allowed
 
 
@@ -1414,7 +1420,9 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
         "default_unconfirmed"
     }
 
-    # Stored values are overrides, and the planner's config reads the same numbers.
+    # Stored trade-gain and margin are overrides, and the planner's config reads the
+    # same numbers. A stored wear of 0.0 is inert (only a floor): the resolver
+    # still reports the no-investment fallback, never ``override``.
     hass.config_entries.async_update_entry(
         setup_integration,
         options={
@@ -1428,13 +1436,14 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
         "parameter_provenance"
     ]
     assert {k: b["source"] for k, b in block.items()} == {
-        "wear": "override",
+        "wear": "fallback",
         "minimum_trade_gain": "override",
         "grid_charge_margin": "override",
         "season": "default_unconfirmed",
     }
     config = SourceConfig.from_entry(setup_integration)
-    assert block["wear"]["value"] == 0.0
+    assert block["wear"]["value"] == 0.06
+    assert block["wear"]["inputs"]["floor_binding"] is False
     assert block["minimum_trade_gain"]["value"] == config.minimum_trade_gain_eur
     assert block["grid_charge_margin"]["value"] == (
         config.grid_charge_margin_eur_per_kwh
@@ -1537,10 +1546,10 @@ def test_time_bound_block_without_wear_exposure() -> None:
     assert block["below_time_bound"] is False
 
 
-async def test_wear_cost_block_reports_the_override(
+async def test_wear_cost_block_reports_the_floor(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    """An override is the source and its converted value is the block value."""
+    """A binding stored floor is the source and its converted value the block value."""
     hass.config_entries.async_update_entry(
         setup_integration,
         options={
@@ -1549,7 +1558,9 @@ async def test_wear_cost_block_reports_the_override(
         },
     )
     diag = await async_get_config_entry_diagnostics(hass, setup_integration)
-    assert diag["wear_cost"]["source"] == "override"
+    # 0.05 AC is about 0.10 DC, above the 0.06 fallback of this fixture (no investment).
+    assert diag["wear_cost"]["source"] == "floor"
+    assert diag["wear_cost"]["value"] > 0.06
     assert diag["wear_cost"]["value"] == pytest.approx(
         diag["parameter_provenance"]["wear"]["value"]
     )
@@ -1938,6 +1949,69 @@ def test_every_tariff_gate_key_is_documented(lang: str) -> None:
     )
     missing = [k for k in TARIFF_GATE_KEYS if f"`{k}`" not in text]
     assert not missing
+
+
+# --- netting block (#2646) ---
+
+NETTING_KEYS = (
+    "source",
+    "headroom_kwh",
+    "partial_year",
+    "quarters_at_import",
+    "quarters_at_feed_in",
+    "price_basis",
+)
+
+
+def test_netting_block_is_none_without_plan_or_shadow() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _netting_block
+
+    assert _netting_block(SimpleNamespace()) is None
+    assert _netting_block(SimpleNamespace(ems_shadow=None)) is None
+    assert (
+        _netting_block(SimpleNamespace(ems_shadow=SimpleNamespace(netting=None)))
+        is None
+    )
+
+
+def test_netting_block_has_exactly_the_documented_keys() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _netting_block
+
+    report = {
+        "source": "ledger",
+        "headroom_kwh": 0.0,
+        "partial_year": True,
+        "quarters_at_import": 0,
+        "quarters_at_feed_in": 2,
+        "price_basis": ["feed_in", "feed_in"],
+    }
+    block = _netting_block(SimpleNamespace(ems_shadow=SimpleNamespace(netting=report)))
+    assert tuple(block) == NETTING_KEYS
+    assert block == report
+    json.dumps(block)
+
+
+async def test_diagnostics_price_block_carries_the_netting_key(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert "netting" in payload["price"]
+    block = payload["price"]["netting"]
+    assert block is None or tuple(block) == NETTING_KEYS
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_every_netting_key_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    assert [k for k in NETTING_KEYS if f"`{k}`" not in text] == []
 
 
 # --- strategy_season (#2200) ---

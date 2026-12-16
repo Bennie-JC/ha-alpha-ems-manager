@@ -220,6 +220,14 @@ def _tariff_status_check_block(coordinator: Any) -> dict[str, Any] | None:
     return None if check is None else check.as_dict()
 
 
+def _netting_block(coordinator: Any) -> dict[str, Any] | None:
+    """Netting budget the LP used for the last plan, or ``None`` (pure read)."""
+    report = getattr(getattr(coordinator, "ems_shadow", None), "netting", None)
+    if not isinstance(report, dict):
+        return None
+    return {**report, "price_basis": list(report.get("price_basis") or [])}
+
+
 def _curtailment_block(coordinator: Any) -> dict[str, Any]:
     """Why PV curtailment is on or off in the last plan (``None`` before a plan)."""
     shadow = getattr(coordinator, "ems_shadow", None)
@@ -2223,6 +2231,7 @@ async def async_get_config_entry_diagnostics(
             "tariff_registry": registry_health(config, dt_util.now().date()),
             "tariff_gate": _tariff_gate_block(coordinator, dt_util.now().date()),
             "tariff_status_check": _tariff_status_check_block(coordinator),
+            "netting": _netting_block(coordinator),
             "strategy_season": getattr(
                 getattr(coordinator, "ems_shadow", None), "strategy_season", None
             ),

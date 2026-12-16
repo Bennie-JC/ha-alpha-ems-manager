@@ -288,6 +288,21 @@ is elke waarde behalve `regime_today` `null`.
 
 ---
 
+## Welk salderingsbudget gebruikte het plan?
+
+Het `price`-blok bevat een `netting`-blok naast `tariff_gate`. Het toont het
+salderingsbudget achter de exportprijzen van het laatste plan. Het is `null` tot een plan
+een salderingsvenster heeft geprijsd (en als er geen jaartotalen of terugleverprijzen waren).
+
+| Sleutel | Betekenis |
+| --- | --- |
+| `source` | Herkomst van de jaartotalen: `statistics`, `ledger` of `manual`. |
+| `headroom_kwh` | Eigen jaarlijks afnamevolume waartegen nog gesaldeerd kan worden bij de start van de horizon. 0 bij `partial_year`. |
+| `partial_year` | `true` als de totalen maar een deel van het jaar dekken; het budget is dan 0. |
+| `quarters_at_import` | Salderingskwartieren gewaardeerd op de afnameprijs. |
+| `quarters_at_feed_in` | Salderingskwartieren onder afnameniveau (terugleverprijs). |
+| `price_basis` | Per kwartier: `import`, `feed_in`, of `null` buiten saldering. |
+
 ## Welke seizoen gebruikt de EMS?
 
 Het `price`-blok bevat een `strategy_season`-sleutel naast `tariff_gate`: `winter` of

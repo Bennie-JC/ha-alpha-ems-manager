@@ -258,7 +258,7 @@ from .ems_plan_view import (
     lp_series_rows,
 )
 from .ems_runtime.health_collect import summarize
-from .ems_runtime.tariff_applied import last_applied
+from .ems_runtime.tariff_applied import candidate_version, last_applied
 from .entity_cleanup import remove_sensor_registry_entries
 from .plan import BatteryPlan
 from .realized import _basis_map
@@ -714,11 +714,15 @@ def _ng_tariffs_updated(coordinator: AlphaEmsCoordinator) -> datetime | None:
 def _ng_tariffs_updated_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Effective period and ids of the last applied period; never an amount."""
     record = last_applied(coordinator.hass, coordinator.entry.entry_id)
+    pending = candidate_version(coordinator.hass, coordinator.entry.entry_id)
+    extra = {} if pending is None else {"registry_update_version": pending}
     if record is None:
-        return _with_value_reason(
+        attrs = _with_value_reason(
             coordinator, SENSOR_NG_TARIFFS_UPDATED, {}, lambda c: None
         )
+        return {**attrs, **extra}
     return {
+        **extra,
         "effective_from": record.get("valid_from"),
         "effective_to": record.get("valid_to"),
         "supplier_id": record.get("supplier_id"),

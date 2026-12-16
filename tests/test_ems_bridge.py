@@ -1104,6 +1104,82 @@ def test_planned_import_refills_the_headroom():
     assert refilled[-1] > base[-1]
 
 
+# --- netting budget report and partial_year path (#2646) ---------------------
+
+
+def _budget_report(totals, planned_export=(), quarters=8):
+    snap = _snap(
+        year_totals=totals,
+        feed_in_prices=(0.20,) * quarters,
+        netting_quarters=(True,) * quarters,
+        planned_export_kwh=tuple(planned_export),
+    )
+    report: dict = {}
+    prices = b._netting_exports(
+        snap, [0.35] * quarters, [0.30] * quarters, 0, 12.0, report
+    )
+    return prices, report
+
+
+def test_partial_year_ledger_gives_no_budget_and_feed_in_price_everywhere():
+    totals = YearTotals(12.3, 0.0, "ledger", True)
+    prices, report = _budget_report(totals)
+    assert report["headroom_kwh"] == 0.0
+    assert report["partial_year"] is True
+    assert report["source"] == "ledger"
+    assert report["quarters_at_import"] == 0
+    assert report["quarters_at_feed_in"] == 8
+    assert report["price_basis"] == ["feed_in"] * 8
+    assert prices == pytest.approx([0.20] * 8)
+
+
+def test_manual_balance_headroom_is_consumed_by_planned_export_only():
+    totals = YearTotals(12.3, 0.0, "manual", False)
+    # 4 kWh planned in quarter 2 only; every other quarter plans no export.
+    planned = [0.0, 0.0, 4.0] + [0.0] * 5
+    prices, report = _budget_report(totals, planned_export=planned)
+    assert report["headroom_kwh"] == pytest.approx(12.3)
+    assert report["partial_year"] is False
+    assert report["source"] == "manual"
+    assert report["price_basis"] == ["import"] * 8
+    assert report["quarters_at_import"] == 8
+    assert report["quarters_at_feed_in"] == 0
+    assert all(p >= 0.35 - b.NETTING_EXPORT_HAIRCUT_EUR_KWH - 1e-9 for p in prices)
+
+
+def test_manual_balance_runs_dry_after_planned_export_uses_the_headroom():
+    totals = YearTotals(12.3, 0.0, "manual", False)
+    prices, report = _budget_report(totals, planned_export=[3.0] * 8)
+    assert report["price_basis"][0] == "import"
+    assert report["price_basis"][-1] == "feed_in"
+    assert prices[-1] == pytest.approx(0.20)
+
+
+def test_build_problem_inputs_carries_the_netting_report():
+    quarters = 400
+    r = b.build_problem_inputs(
+        _snap(
+            tariff=TariffRules(
+                energy_tax=0.1,
+                purchase_margin=0.015,
+                export_adjustment=0.0182,
+                netting=True,
+            ),
+            year_totals=YearTotals(12.3, 0.0, "ledger", True),
+            feed_in_prices=(0.05,) * quarters,
+            netting_quarters=(True,) * quarters,
+        )
+    )
+    assert r.netting is not None
+    assert r.netting["partial_year"] is True
+    assert r.netting["headroom_kwh"] == 0.0
+    assert r.netting["quarters_at_import"] == 0
+
+
+def test_no_netting_window_gives_no_report():
+    assert b.build_problem_inputs(_snap()).netting is None
+
+
 def test_export_margin_option_reaches_the_problem():
     r = b.build_problem_inputs(_snap(battery_export_margin_eur_per_kwh=0.01))
     assert r.inputs is not None

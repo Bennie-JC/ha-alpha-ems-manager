@@ -85,6 +85,10 @@ async def test_the_unpublished_next_day_is_not_shown_as_a_fault(
     assert price["capability"]["unavailable_reason"] is None
     assert price["today"]["available"] is True
     assert price["today"]["tomorrow_reason"] == PRICE_TOMORROW_NOT_PUBLISHED
+    # Frank path: the next-day pair carries the Frank reason, per target day.
+    assert price["today"]["next_day_available"] is False
+    assert price["today"]["next_day_reason"] == PRICE_TOMORROW_NOT_PUBLISHED
+    assert price["tomorrow"]["next_day_available"] is False
 
 
 async def test_the_capability_is_probed_now_and_also_recorded(
