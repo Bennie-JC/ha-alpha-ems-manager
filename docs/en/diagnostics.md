@@ -141,6 +141,26 @@ but the record does not match. See
 with its reason, target, delivered energy and what was left — so you can ask hours
 afterwards.
 
+**Why did the last execution stop?** `execution.last_stop` holds the last verified stop of a
+dispatch we own (`null` before any stop), and `execution.recent_stops` the last ten, oldest
+first (`[]` before any stop). Nothing is recorded when the dispatch was not ours or the stop
+could not be verified.
+
+| Field | Meaning |
+|---|---|
+| `at` | ISO time of the stop |
+| `reason` | The stop reason (`null` if none was given) |
+| `scope` | `row`, `campaign` or `abort` |
+| `authority` | How far we were allowed to write (`full` or `stop_only`) |
+| `cadence` | `physical_tick` or `quarter_refresh` |
+| `quarter_start` | Start of the open quarter, or `null` |
+| `applied_kw` | The setpoint before the stop, or `null` |
+| `house_load_kw`, `pv_kw` | Live readings at the stop, or `null` when unreadable |
+| `limited_by` | Sorted clamps that bound the quarter, `[]` when none |
+
+The stop tick also appears in `stage_b.physical_decisions` with `stop_reason` set to the same
+reason; other entries keep `stop_reason: null`.
+
 ⚠️ This is **session-local**. A restart clears it, deliberately: a retained claim about a
 session that is no longer running would be a stale fact wearing the clothes of a current
 one.
