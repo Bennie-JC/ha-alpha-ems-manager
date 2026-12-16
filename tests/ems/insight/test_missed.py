@@ -206,3 +206,19 @@ def test_make_default_builds_the_same_problem() -> None:
     actuals = _actuals()
     assert _make(actuals, SOC0, SOC0) == _make(actuals, SOC0, SOC0, False)
     assert _make(actuals, SOC0, SOC0, True).inverter.curtail_supported is True
+
+
+def test_missed_report_carries_the_hindsight_flows():
+    actuals = _actuals()
+    run = StrategyRun(
+        "actual",
+        [
+            StepFlow(a.start, DT, a.load_kwh, 0.0, a.load_kwh, 0.0, 0.0, SOC0)
+            for a in actuals
+        ],
+        SOC0,
+        "measured",
+    )
+    report = missed_value(run, actuals, _make, 0.0, 0.0, True)
+    assert len(report.perfect_flows) == len(actuals)
+    assert report.perfect_flows[-1].soc_end_kwh >= SOC0 - 1e-6

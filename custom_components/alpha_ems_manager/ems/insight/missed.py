@@ -39,6 +39,8 @@ class MissedReport:
     end_soc_actual_kwh: float
     end_soc_perfect_kwh: float
     bound_label: Literal["upper-bound", "near-upper-bound"]
+    #: Flows of the hindsight plan; the cost ladder splits the regret on them.
+    perfect_flows: tuple[StepFlow, ...] = ()
 
 
 def plan_to_flows(
@@ -110,6 +112,7 @@ def missed_value(
         end_soc_actual_kwh=end_actual,
         end_soc_perfect_kwh=plan.end_soc_kwh,
         bound_label="upper-bound" if same_physics else "near-upper-bound",
+        perfect_flows=tuple(perfect_flows),
     )
 
 

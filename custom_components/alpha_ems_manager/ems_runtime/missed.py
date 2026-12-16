@@ -31,6 +31,17 @@ from ..ems.insight.daily_evaluation import (
     not_computed_record,
 )
 from ..ems.insight.missed import curtailment_value, missed_value
+from ..ems.insight.regret_ladder import (
+    REASON_NO_ISSUED_PLAN,
+    SECTION_REGRET,
+    STEP_CONSTRAINED,
+    STEP_ISSUED,
+    STEP_UNCONSTRAINED,
+    issued_plan_from_evidence,
+    ladder_from_flows,
+    replay_issued,
+    unavailable_record,
+)
 from ..ems.optimizer.margins import wear_dc_from_ac_option
 from ..ems_bridge import _battery, entry_options, snapshot_from_coordinator
 from ..ems_insight_inputs import (
@@ -92,6 +103,75 @@ def _store_evaluation(coord: Any, day: date, record: dict[str, Any]) -> None:
         _LOGGER.debug("Evaluation record for %s not stored", day, exc_info=True)
 
 
+def _store_regret(coord: Any, day: date, record: dict[str, Any]) -> None:
+    """Replace the `regret` section of `day` (never raises)."""
+    try:
+        store = getattr(coord, "evidence_store", None)
+        if store is not None:
+            store.merge_section(day.isoformat(), SECTION_REGRET, record)
+    except Exception:
+        _LOGGER.debug("Regret record for %s not stored", day, exc_info=True)
+
+
+def _regret_record(
+    coord: Any,
+    day: date,
+    tz: Any,
+    inputs: Any,
+    report: Any,
+    battery: Any,
+    wear: float,
+    make_problem: Any,
+    reserve_frac: float | None,
+) -> dict[str, Any]:
+    """The cost ladder of the day (runs in the executor, never raises)."""
+    failures: dict[str, str] = {}
+    issued = constrained = None
+    try:
+        store = getattr(coord, "evidence_store", None)
+        day_sections = store.get_day(day.isoformat()) if store is not None else None
+        plan = issued_plan_from_evidence(
+            (day_sections or {}).get("plans"), [a.start for a in inputs.actuals], tz
+        )
+        issued = replay_issued(plan, inputs.actuals, battery, inputs.run.soc_start_kwh)
+    except ValueError as err:
+        failures[STEP_ISSUED] = str(err) or REASON_NO_ISSUED_PLAN
+    except Exception as err:
+        failures[STEP_ISSUED] = type(err).__name__
+    try:
+        if reserve_frac is None or reserve_frac <= battery.min_soc_frac:
+            constrained = report.perfect_flows
+        else:
+            reserved = replace(
+                battery, min_soc_frac=min(reserve_frac, battery.max_soc_frac - 0.01)
+            )
+            constrained = missed_value(
+                inputs.run,
+                inputs.actuals,
+                partial(make_problem, battery=reserved),
+                wear,
+                MISSED_STORED_VALUE_EUR_KWH,
+                False,
+            ).perfect_flows
+    except Exception as err:
+        failures[STEP_CONSTRAINED] = type(err).__name__
+    return ladder_from_flows(
+        inputs.run.flows,
+        inputs.actuals,
+        inputs.run.soc_start_kwh,
+        wear,
+        MISSED_STORED_VALUE_EUR_KWH,
+        tz,
+        issued_flows=issued,
+        constrained_flows=constrained,
+        unconstrained_flows=report.perfect_flows or None,
+        failures={
+            **failures,
+            **({} if report.perfect_flows else {STEP_UNCONSTRAINED: "no_hindsight"}),
+        },
+    )
+
+
 async def async_close_day(coord: Any, day: date, tz: Any) -> None:
     """Compute and store the reports of one closed day; never raises."""
     try:
@@ -119,6 +199,7 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
                 else "incomplete_inputs"
             )
             _store_evaluation(coord, day, not_computed_record(reason))
+            _store_regret(coord, day, unavailable_record(reason))
             return
         options = entry_options(coord)
         snapshot = snapshot_from_coordinator(coord, dt_util.utcnow())
@@ -127,6 +208,9 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
             _LOGGER.debug("Missed value for %s skipped: no battery model", day)
             _store_evaluation(
                 coord, day, not_computed_record("no_battery_model", len(inputs.actuals))
+            )
+            _store_regret(
+                coord, day, unavailable_record("no_battery_model", len(inputs.actuals))
             )
             return
         band = battery.bands[0]
@@ -170,6 +254,27 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
             day,
             build_record(report, base_return, base_end_soc, len(inputs.actuals)),
         )
+        try:
+            reserve = coord._reserve_percent_now()
+            reserve_frac = None if reserve is None else float(reserve) / 100.0
+        except Exception:
+            reserve_frac = None
+        try:
+            regret = await coord.hass.async_add_executor_job(
+                _regret_record,
+                coord,
+                day,
+                tz,
+                inputs,
+                report,
+                battery,
+                wear,
+                make_problem,
+                reserve_frac,
+            )
+        except Exception as err:
+            regret = unavailable_record(type(err).__name__, len(inputs.actuals))
+        _store_regret(coord, day, regret)
         if options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True:
             try:
                 coord.insight_reports[

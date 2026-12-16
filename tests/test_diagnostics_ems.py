@@ -648,6 +648,7 @@ async def test_runtime_store_block_has_nested_evidence_counts_only(
         "refused",
         "sections_written",
         "evaluation_days",
+        "regret_days",
         "quarters_recorded",
     }
     assert evidence["sections"] == 1 and evidence["refused"] == 0
