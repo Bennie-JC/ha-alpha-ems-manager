@@ -788,6 +788,36 @@ async def test_the_live_and_recovered_ladders_agree_for_every_reason(
         assert live["outcome"] == recovered, (stop_reason, realised, measurable)
 
 
+async def test_the_closing_total_equals_the_live_battery_figure_unchanged(
+    hass: HomeAssistant, config_data: dict
+) -> None:
+    """#2576/AC-7: the live figure and the closing figures agree and stay put."""
+    coordinator, _ = await _started_campaign(hass, config_data)
+    coordinator._campaign_frozen_target_kwh = 1.5
+    coordinator._campaign_realized_kwh = 1.0
+    coordinator._campaign_quarters_admitted = 3
+    coordinator._campaign_objective_rows = 3
+    coordinator._campaign_measurable = True
+    coordinator._read_soc_percent = lambda: 100.0  # type: ignore[method-assign]
+    coordinator._completed_quarters.clear()
+    coordinator._completed_quarters.append(
+        {
+            "quarter_start": START.isoformat(),
+            "campaign_id": coordinator._campaign_id,
+            "realized_battery_kwh": 1.6,  # above the 1.0 the objective holds
+        }
+    )
+    live = coordinator._open_campaign_block()
+    coordinator._close_campaign(START + timedelta(minutes=50), "window_ended")
+    terminal = coordinator._closed_campaign
+    assert terminal is not None
+
+    assert live["campaign_battery_kwh"] == pytest.approx(1.6)
+    assert live["campaign_realized_kwh"] == pytest.approx(1.0)
+    assert terminal["battery_measured_total_kwh"] == pytest.approx(1.6)
+    assert terminal["objective_realized_kwh"] == pytest.approx(1.0)
+
+
 async def test_a_short_campaign_on_a_full_pack_says_so(
     hass: HomeAssistant, config_data: dict
 ) -> None:
