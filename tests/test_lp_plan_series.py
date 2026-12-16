@@ -96,7 +96,7 @@ def test_battery_kw_is_signed_and_action_is_a_rowspec_word():
     rows = lp_series_rows(make_view(8), _Limits())
     assert rows[0]["battery_kw"] == 4.0  # charging 1.0 kWh in 15 minutes
     assert rows[2]["action"] == "self_consume"
-    assert rows[2]["battery_kw"] == 0.0  # discharge into the house, no export
+    assert rows[2]["battery_kw"] == -3.2  # the battery covers the house load
     assert rows[1]["battery_kw"] == 0.0
     assert rows[0]["soc_pct"] == 20.0 and rows[0]["soc_kwh"] == 2.0
     assert {r["action"] for r in rows} <= ACTIONS
@@ -291,10 +291,10 @@ def test_a_smoothed_hold_quarter_carries_zero_battery_power():
     assert [r["battery_kw"] for r in rows] == [4.0, 0.0, 0.0, -4.0]
 
 
-def test_self_consume_is_zero_while_export_keep_the_export_power():
+def test_self_consume_and_export_keep_their_power_while_hold_is_zero():
     rows = lp_series_rows(_plan_view([(0, 0.8, 0), (0, 0, 0), (0, 0.8, 0.5)]), None)
     assert [r["action"] for r in rows] == ["self_consume", "hold", "export"]
-    assert [r["battery_kw"] for r in rows] == [0.0, 0.0, -3.2]
+    assert [r["battery_kw"] for r in rows] == [-3.2, 0.0, -3.2]
     assert tuple(rows[0]) == LP_SERIES_KEYS
     assert rows[0]["soc_kwh"] == 3.0
 

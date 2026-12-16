@@ -268,7 +268,9 @@ LP_SERIES_KEYS: Final = (
 
 
 # Labels that carry no battery power in the series (the translated row is 0 kWh).
-_ZERO_POWER_ACTIONS = frozenset({"hold", "self_consume"})
+# ``self_consume`` keeps its (negative) power: the battery covers the house load,
+# and the dashboard's "Upcoming actions" card reads it (#2328).
+_ZERO_POWER_ACTIONS = frozenset({"hold"})
 
 
 def advice_action(row_action: str) -> str:
@@ -287,7 +289,7 @@ def lp_series_rows(
 ) -> list[dict[str, Any]]:
     """Return one compact dict per LP step, over the full solver horizon (#530).
 
-    ``battery_kw`` is positive when charging and 0 for hold/self_consume. House
+    ``battery_kw`` is positive when charging and 0 for a hold quarter. House
     load, PV and both prices come from the view's series; ``action`` from
     ``plan_to_quarter_rows``. ``soc`` is the DC state at the end of the step.
     Numbers are rounded to 3 decimals
