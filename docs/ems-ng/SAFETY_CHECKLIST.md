@@ -133,12 +133,15 @@ only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`,
   `OUTAGE_EXECUTOR_WIRED` (`ems/outage/const.py`, shipped False) is False, because
   no runtime code executes the outage plan yet; the executor wiring change flips it.
 - The extended AlphaESS dispatch features (mode 1, PV switch, curtail) are behind
-  a gate in `alphaess_adapter.py::extended_dispatch_gate`: the option
-  `alphaess_extended_allowlist` (default empty, comma-separated `model|firmware`
-  entries), the Hillview helper entities, and a PV-switch readback equal to the
-  last commanded value. Unknown or unreadable means refuse; a refusal keeps the
-  mode-2-only behaviour. The gate adds no write site; diagnostics report it as
-  `control.extended_dispatch_gate`.
+  the mode-1 flag from `alphaess_adapter.py::mode1_gate`. It opens only when the
+  setup recogniser (`alphaess_recognition.py`) says recognised, the Hillview
+  helper entities are present, and shadow evidence holds. Nothing supplies
+  shadow evidence yet, so the flag ships closed. The option
+  `alphaess_extended_allowlist` is kept but no gate reads it, and the gate does
+  not read a last PV command. Until the separate PV-switch flag (P-1186) exists,
+  the PV switch off and curtail follow the same closed flag. Unknown or
+  unreadable means refuse; a refusal keeps the mode-2-only behaviour. The gate
+  adds no write site; diagnostics report it as `control.extended_dispatch_gate`.
 - The EV charger write path is the generic adapter (`ev_adapter.py::_call_service`,
   the single service call site). It is off by default and has three gates that must
   all hold: the option `ev_control_enabled` (default false), control mode `active` and a
@@ -238,9 +241,10 @@ is no middle step.
 ### Extended AlphaESS dispatch: limits and protections
 
 - **Gate.** Mode 1 (PV-only charge), the PV switch off and curtail run only
-  while `extended_dispatch_gate` is open. Every unknown, unreadable or
-  mismatching input refuses, and a lost snapshot (communication loss) closes
-  an open gate. The allowlist ships empty, so the gate ships closed.
+  while the mode-1 flag (`mode1_gate`) is open. A setup that is not
+  recognised, an unreadable snapshot, a missing helper entity or missing
+  shadow evidence refuses, and a lost snapshot (communication loss) closes an
+  open gate. Nothing supplies shadow evidence yet, so the gate ships closed.
 - **Modes.** Mode 2 stays the only always-executable mode; mode 1 and a mode-2
   arm with the PV switch off are gated. Neither may jump from or to discharge:
   the state passes through hold, and a change inside the dwell is reported.
