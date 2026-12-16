@@ -84,7 +84,7 @@ async def test_a_raised_reserve_wins_over_a_lower_register(
 async def test_pending_readback_writes_nothing_and_notes_it(
     hass: HomeAssistant, reserve, floor
 ) -> None:
-    _fake_, coord = _rig(hass, reserve, None)  # entity exists, state unavailable
+    _, coord = _rig(hass, reserve, None)  # entity exists, state unavailable
     written = _recording(coord)
     await coord._async_guard_released_floor(NOW, _snapshot(hass))
     assert written == []
@@ -93,7 +93,7 @@ async def test_pending_readback_writes_nothing_and_notes_it(
 
 
 async def test_a_running_dispatch_is_never_touched(hass: HomeAssistant) -> None:
-    _fake_, coord = _rig(hass, _STATES[0].values[0], 10.0)
+    _, coord = _rig(hass, _STATES[0].values[0], 10.0)
     snapshot = _snapshot(hass)
     object.__setattr__(snapshot, "dispatch_active", True)
     written = _recording(coord)
@@ -102,7 +102,7 @@ async def test_a_running_dispatch_is_never_touched(hass: HomeAssistant) -> None:
 
 
 async def test_an_own_hold_in_memory_is_not_fought(hass: HomeAssistant) -> None:
-    _fake_, coord = _rig(hass, _STATES[0].values[0], 10.0)
+    _, coord = _rig(hass, _STATES[0].values[0], 10.0)
     coord._floor_hold = (11, NOW)
     written = _recording(coord)
     await coord._async_guard_released_floor(NOW, _snapshot(hass))
