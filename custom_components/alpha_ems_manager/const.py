@@ -1003,6 +1003,9 @@ MAX_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT: Final = 100.0
 #: A learned round-trip efficiency feeds the LP only from this confidence on
 #: (0..1, the learner's own scale); below it the configured value is used.
 MIN_LEARNED_EFFICIENCY_CONFIDENCE: Final = 0.5
+#: A learned standby loss feeds the LP only from this confidence on (0..1, the
+#: learner's own scale); below it the configured (zero) standby is used.
+MIN_LEARNED_STANDBY_CONFIDENCE: Final = 0.5
 
 #: How far outside 0..100 a state-of-charge reading may sit and still be clamped
 #: back rather than refused. Sensor noise around either end is real; anything

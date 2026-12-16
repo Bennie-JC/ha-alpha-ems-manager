@@ -158,6 +158,20 @@ def restore_learned_battery(coord: Any) -> None:
         _LOGGER.debug("stored battery model not restored: %s", err)
 
 
+def _keep_previous_standby(
+    result: BatteryEstimate, previous: BatteryEstimate | None
+) -> BatteryEstimate:
+    """Carry the stored standby loss (and its confidence) over an empty result."""
+    prev_w = getattr(previous, "standby_w", None)
+    if result.standby_w is not None or prev_w is None:
+        return result
+    conf = dict(result.confidence)
+    prev_conf = getattr(previous, "confidence", None)
+    if isinstance(prev_conf, Mapping) and "standby_w" in prev_conf:
+        conf["standby_w"] = prev_conf["standby_w"]
+    return dataclasses.replace(result, standby_w=prev_w, confidence=conf)
+
+
 async def learn_battery(coord: Any) -> None:
     """Estimate the battery model and persist it; never raises."""
     try:
@@ -189,6 +203,7 @@ async def learn_battery(coord: Any) -> None:
             return estimate(samples_from_records(records, capacity), capacity)
 
         result = await coord.hass.async_add_executor_job(_learn)
+        result = _keep_previous_standby(result, getattr(coord, "learned_battery", None))
         # ``ems_learned`` is the single in-memory state shared with the
         # per-quarter save, so neither path can overwrite the other.
         learned = dataclasses.replace(

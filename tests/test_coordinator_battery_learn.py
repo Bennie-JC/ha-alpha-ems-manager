@@ -88,6 +88,64 @@ async def test_missing_store_is_a_no_op():
     assert me.learned_battery is None
 
 
+async def test_none_standby_keeps_previous_value_and_confidence():
+    prev = BatteryEstimate(
+        standby_w=30.0,
+        round_trip=0.9,
+        capacity_kwh=9.0,
+        confidence={"standby_w": 0.8},
+    )
+    new = BatteryEstimate(
+        standby_w=None,
+        round_trip=0.85,
+        capacity_kwh=9.5,
+        confidence={"round_trip": 0.6},
+    )
+    state = LearnedState()
+    store = FakeStore(state)
+    me = _make(store, learned=prev, state=state)
+    with patch.object(learned_mod, "estimate", return_value=new):
+        await Coordinator.async_learn_battery(me)
+    assert me.learned_battery.standby_w == 30.0
+    assert me.learned_battery.confidence == {"round_trip": 0.6, "standby_w": 0.8}
+    assert me.learned_battery.round_trip == 0.85
+    (saved,) = store.saved
+    assert saved.battery["standby_w"] == 30.0
+    assert saved.battery["capacity_kwh"] == 9.5
+
+
+async def test_sequence_new_standby_replaces_then_none_keeps_it():
+    state = LearnedState()
+    store = FakeStore(state)
+    me = _make(store, state=state)
+    first = BatteryEstimate(30.0, 0.9, 9.0, confidence={"standby_w": 0.7})
+    second = BatteryEstimate(45.0, 0.9, 9.0, confidence={"standby_w": 0.9})
+    empty = BatteryEstimate(None, 0.9, 9.0)
+    for est in (first, second, empty):
+        with patch.object(learned_mod, "estimate", return_value=est):
+            await Coordinator.async_learn_battery(me)
+        me._battery_learn_day = None
+    assert me.learned_battery.standby_w == 45.0
+    assert me.learned_battery.confidence["standby_w"] == 0.9
+
+
+async def test_none_standby_without_previous_stays_none():
+    state = LearnedState()
+    me = _make(FakeStore(state), state=state)
+    new = BatteryEstimate(None, 0.9, 9.0)
+    with patch.object(learned_mod, "estimate", return_value=new):
+        await Coordinator.async_learn_battery(me)
+    assert me.learned_battery == new
+
+
+def test_stored_section_without_standby_confidence_still_loads():
+    old = {"standby_w": 30.0, "round_trip": 0.9, "capacity_kwh": 9.0}
+    me = SimpleNamespace(ems_learned=LearnedState(battery=old), learned_battery=None)
+    learned_mod.restore_learned_battery(me)
+    assert me.learned_battery.standby_w == 30.0
+    assert me.learned_battery.confidence == {}
+
+
 def test_runs_at_most_once_per_local_day():
     me = _make(FakeStore(LearnedState()))
     me.async_learn_battery = lambda: coro()
