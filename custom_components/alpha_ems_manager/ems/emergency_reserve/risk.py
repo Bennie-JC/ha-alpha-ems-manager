@@ -244,10 +244,12 @@ def assess_risk(
                 best.duration,
             )
 
-    return _apply_hysteresis(now, best, previous, expired, config)
+    return _apply_hysteresis(now, best, previous, expired, config, season.level)
 
 
-def _make(cand: _Candidate, since: datetime, now: datetime) -> RiskAssessment:
+def _make(
+    cand: _Candidate, since: datetime, now: datetime, season_level: RiskLevel
+) -> RiskAssessment:
     return RiskAssessment(
         level=cand.level,
         reason_code=cand.code,
@@ -257,6 +259,7 @@ def _make(cand: _Candidate, since: datetime, now: datetime) -> RiskAssessment:
         expected_duration=cand.duration,
         since=since,
         last_supported=now,
+        season_level=season_level,
     )
 
 
@@ -266,16 +269,17 @@ def _apply_hysteresis(
     previous: RiskAssessment | None,
     expired: list[str],
     config: RiskConfig,
+    season_level: RiskLevel,
 ) -> RiskAssessment:
     if previous is None or cand.level > previous.level:
-        return _make(cand, now, now)
+        return _make(cand, now, now, season_level)
     if cand.level == previous.level:
-        return _make(cand, previous.since, now)
+        return _make(cand, previous.since, now, season_level)
     # Candidate is lower: hold unless the cause source expired, or the window
     # has ended and the level has been stable for the minimum dwell.
     cause = previous.reason_code.partition(":")[2]
     if cause and cause in expired:
-        return _make(cand, now, now)
+        return _make(cand, now, now, season_level)
     window_over = previous.window_end is None or now >= previous.window_end
     # The level must also have gone unsupported for the dwell, so a source that
     # flaps on and off keeps pushing the drop back instead of toggling it.
@@ -284,7 +288,7 @@ def _apply_hysteresis(
         now - previous.since >= config.min_dwell and now - supported >= config.min_dwell
     )
     if window_over and dwelled:
-        return _make(cand, now, now)
+        return _make(cand, now, now, season_level)
     base = previous.reason.partition("; holding")[0]
     return RiskAssessment(
         level=previous.level,
@@ -295,4 +299,5 @@ def _apply_hysteresis(
         expected_duration=previous.expected_duration,
         since=previous.since,
         last_supported=previous.last_supported,
+        season_level=season_level,
     )

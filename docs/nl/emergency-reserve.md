@@ -75,7 +75,8 @@ sensor **Emergency sources healthy**. Een verouderde of onbereikbare bron blijft
 keer zijn normale versheidsvenster meetellen. Daarna wordt hij genegeerd en de reden noemt de
 bron (bijvoorbeeld `stale_source:<naam>`, of `source_unavailable:<naam>` als hij nooit gelukt is), zodat een falende feed nooit stilletjes als
 "geen risico" overkomt. Het seizoensniveau (normaal of winter) blijft altijd als ondergrens
-van het risico gelden.
+van het risico gelden: ook voor en na een risicovenster geldt het seizoensdoel (winter
+bij een gemiddelde voorspelling onder 5 °C), niet het normale doel.
 
 Een bron die niet beschikbaar, verouderd of verlopen is, staat in de redencode en in `unavailable_sources`. Dat is een gezondheidslabel. Het verhoogt het niveau nooit en het percentage ook niet; het percentage wordt verklaard door `percent_basis`.
 

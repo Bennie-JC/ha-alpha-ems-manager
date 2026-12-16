@@ -121,6 +121,8 @@ class RiskAssessment:
     since: datetime
     #: Last assessment that still supported this level (``None``: ``since``).
     last_supported: datetime | None = None
+    #: Season floor of this call (normal or winter), apart from ``level``.
+    season_level: RiskLevel = RiskLevel.NORMAL
 
 
 @dataclass(frozen=True)
