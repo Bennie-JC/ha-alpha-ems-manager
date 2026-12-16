@@ -512,12 +512,13 @@ def _load_learner(coord: Any) -> BiasCorrectedLoadForecaster:
 def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) -> None:
     """Store ``issued * bucket correction`` per quarter at issue time; never raises.
 
-    Only on the base-load basis (no flexible sub-meters). A value stored
-    earlier is kept, so the champion is the one issued before its quarter.
+    The issued load is always the base-load series under flexible roles (the
+    basis the learner trains on), so it is recorded on either basis. A value
+    stored earlier is kept, so the champion is the one issued before its quarter.
     """
     try:
         store = getattr(coord, "_ems_issued_champion", None)
-        if store is None or flex_roles(resolve_device_roles(entry_options(coord))):
+        if store is None:
             return
         learner = _load_learner(coord)
         remember_issued(
@@ -659,9 +660,14 @@ def teach_load(
             "EMS load learner update failed (%s: %s)", type(err).__name__, err
         )
         return
-    if flex:
-        return
     try:
+        if flex:
+            # Base-load champion into the trend only: no gate, no bias.
+            champion = getattr(coord, "_ems_issued_champion", {}).get(result.start_utc)
+            if champion is not None:
+                day = result.start_utc.astimezone(tz).date()
+                _score_champion_only(coord, day, actual, champion)
+            return
         _score_quarter(coord, result, actual, tz)
     except Exception as err:
         _LOGGER.warning("EMS load gate update failed (%s: %s)", type(err).__name__, err)
