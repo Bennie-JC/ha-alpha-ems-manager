@@ -16,6 +16,8 @@ from custom_components.alpha_ems_manager.const import (
     BOOKING_SKIP_NO_OWNERSHIP,
     BOOKING_SKIP_NOT_MEASURABLE,
     MAX_CONTROL_EVENTS_REPORTED,
+    QUARTER_END_EXPIRED,
+    QUARTER_END_NEVER_OPENED,
     TICK_RETURN_NO_OPEN_QUARTER,
     TICK_RETURN_NO_OWNERSHIP,
     TICK_SKIPPED_NO_QUARTER,
@@ -149,3 +151,59 @@ async def test_records_are_bounded_and_in_diagnostics(
 
     payload = await async_get_config_entry_diagnostics(hass, coordinator.config_entry)
     assert len(payload["dispatch_gap_records"]) == MAX_CONTROL_EVENTS_REPORTED
+
+
+async def test_never_opened_grid_charge_row_records_never_opened(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """AC-1: no arm and no refusal on a planned charge row names why."""
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    quarter = quarter_at(10, 45)
+    install(coordinator, quarter)
+    coordinator._admission_refusal = None
+
+    coordinator._record_completed_quarter(quarter, QUARTER_END_EXPIRED)
+
+    row = list(coordinator._completed_quarters)[-1]
+    assert row["armed"] is False
+    assert row["refusals"] == [QUARTER_END_NEVER_OPENED] == ["never_opened"]
+
+
+async def test_never_opened_row_records_the_admission_refusal_instead(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """AC-2: a set admission refusal replaces the generic reason."""
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    quarter = quarter_at(10, 45)
+    install(coordinator, quarter)
+    coordinator._admission_refusal = "admission_abandoned"
+
+    coordinator._record_completed_quarter(quarter, QUARTER_END_EXPIRED)
+
+    row = list(coordinator._completed_quarters)[-1]
+    assert row["armed"] is False
+    assert row["refusals"] == ["admission_abandoned"]
+
+
+async def test_armed_or_refused_rows_keep_their_refusals(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """AC-3: a row that armed, or was refused with a reason, is unchanged."""
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    coordinator._admission_refusal = "admission_abandoned"
+    armed = quarter_at(10, 45)
+    install(coordinator, armed)
+    coordinator._quarter_provenance.clear()
+    coordinator._row_provenance(armed.quarter_start)["arm_attempts"] = 1
+    coordinator._record_completed_quarter(armed, QUARTER_END_EXPIRED)
+    row = list(coordinator._completed_quarters)[-1]
+    assert row["armed"] is True
+    assert row["refusals"] == []
+
+    refused = quarter_at(11, 0)
+    install(coordinator, refused)
+    coordinator._row_provenance(refused.quarter_start)["refusals"].append("no_command")
+    coordinator._record_completed_quarter(refused, QUARTER_END_EXPIRED)
+    row = list(coordinator._completed_quarters)[-1]
+    assert row["armed"] is False
+    assert row["refusals"] == ["no_command"]
