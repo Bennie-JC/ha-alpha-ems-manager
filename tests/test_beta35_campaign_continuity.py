@@ -41,6 +41,7 @@ from custom_components.alpha_ems_manager.const import (
     EXECUTION_ABORT_STOP_REASONS,
     EXECUTION_INTENT_NET_EXPORT,
     EXECUTION_STOP_CAMPAIGN_COMPLETE,
+    EXECUTION_STOP_EXECUTION_ERROR,
     EXECUTION_STOP_SAFETY,
     EXECUTION_STOP_STAGE_A_HOLD,
     EXECUTION_STOP_STALE_PLAN,
@@ -814,3 +815,91 @@ async def test_the_abort_clears_every_field_the_vocabulary_names(
 
     left = {name: read() for name, read in reads.items() if read()}
     assert left == {}, left
+
+
+async def test_the_arming_refresh_feeds_the_arm_time_to_the_accrual(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """The real arming refresh passes ``now`` to ``_note_quarter_arm_attempt`` (#2399).
+
+    Spied on the class, so the call site in the refresh is what is exercised.
+    """
+    from datetime import datetime
+
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    seen: list[datetime] = []
+    real = AlphaEmsCoordinator._note_quarter_arm_attempt
+
+    def spy(self, now):
+        seen.append(now)
+        return real(self, now)
+
+    monkeypatch.setattr(AlphaEmsCoordinator, "_note_quarter_arm_attempt", spy)
+    await start_the_campaign(hass, config_data, frank, live_surface, monkeypatch)
+
+    assert seen, "the replay arms, so the arm note must have run"
+    assert all(isinstance(moment, datetime) for moment in seen)
+
+
+async def test_campaign_close_uses_corrected_realised_energy(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """A 10 kWh campaign whose row delivered about 9.6 kWh is not Failed (#2399).
+
+    The realised figure comes from the real accrual of an arm-seeded row, not from
+    a value written into the campaign. Counted from the first tick only, the same
+    row reports about 9.1 kWh, outside the tolerance, and the campaign would be
+    closed as Failed by its stop reason.
+    """
+    from types import SimpleNamespace
+
+    coordinator = await start_the_campaign(
+        hass, config_data, frank, live_surface, monkeypatch
+    )
+    quarter = coordinator._quarter
+    assert quarter is not None
+
+    # One synthetic row: 54.857 kW held for 630 s from the arm is 9.6 kWh.
+    power_w = 9.6 / (630.0 / 3600.0) * 1000.0
+    coordinator.read_flows = lambda: SimpleNamespace(
+        grid_export_w=power_w,
+        grid_import_w=0.0,
+        battery_discharge_w=power_w,
+        battery_charge_w=0.0,
+    )
+    coordinator._reset_quarter_progress(quarter)
+    coordinator._campaign_accrued_row = None
+    coordinator._campaign_realized_kwh = 0.0
+    coordinator._campaign_quarters_admitted = 0
+    start = quarter.quarter_start
+    coordinator._quarter_armed_at = start
+    moment = start + timedelta(seconds=31)
+    while moment < start + timedelta(seconds=630):
+        coordinator._accrue_quarter_progress(moment)
+        moment += timedelta(seconds=60)
+    coordinator._accrue_quarter_progress(start + timedelta(seconds=630))
+
+    realised = coordinator._quarter_grid_export_kwh
+    assert realised == pytest.approx(9.6, rel=0.01)
+    coordinator._accrue_campaign_progress(quarter, realised)
+    coordinator._campaign_frozen_target_kwh = 10.0
+    coordinator._campaign_quarters_admitted = 16
+    coordinator._quarter = None
+
+    coordinator._close_campaign(opens_at(2), EXECUTION_STOP_EXECUTION_ERROR)
+
+    terminal = coordinator._closed_campaign
+    assert terminal is not None
+    assert terminal["objective_realized_kwh"] == pytest.approx(9.6, rel=0.01)
+    assert terminal["outcome"] == "success", terminal

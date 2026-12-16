@@ -124,7 +124,7 @@ class PlanExecutionTrace:
         trace = None
         if planned is not None:
             measured = None
-            if self._samples >= 2 and self._last is not None:
+            if self._samples >= 1 and self._last is not None:
                 # Hold the last sample to the quarter end (left Riemann).
                 tail_h = (slot + QUARTER - self._last[0]).total_seconds() / 3600.0
                 measured = self._kwh + self._last[1] * max(tail_h, 0.0) / 1000.0
