@@ -105,6 +105,36 @@ series:
       duration: 1d
 ```
 
+## Optional: 48 h battery outlook (ApexCharts)
+
+The plan series lists every planned quarter. This card counts a quarter as discharge when
+its action is `discharge`, or when it is `self_consume` and `battery_kw` is negative (the
+battery covers the house load). It needs the community card `custom:apexcharts-card`,
+installed separately. The kWh in the tooltip is an estimate: kW times a quarter of an hour.
+
+```yaml optional
+type: custom:apexcharts-card
+header:
+  show: true
+  title: Battery outlook, 48 h
+graph_span: 48h
+span:
+  start: hour
+apex_config:
+  tooltip:
+    y:
+      formatter: |
+        EVAL:function(v) { return v.toFixed(2) + ' kW, ~' + (v * 0.25).toFixed(2) + ' kWh'; }
+series:
+  - entity: sensor.<device>_lp_plan_series
+    name: Own consumption from battery
+    type: column
+    data_generator: |
+      return entity.attributes.quarters
+        .filter((q) => q.action === 'discharge' || (q.action === 'self_consume' && q.battery_kw < 0))
+        .map((q) => [new Date(q.start).getTime(), -q.battery_kw]);
+```
+
 ## Complete dashboard file
 
 Alpha EMS creates and updates its own dashboard automatically (option `auto_dashboard`, on

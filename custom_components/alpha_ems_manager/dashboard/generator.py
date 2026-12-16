@@ -177,13 +177,37 @@ _SOC = (
     "{% endif %}"
 )
 _ROW = "- {{ as_timestamp(r['start']) | timestamp_custom('%H:%M') }} @TEXT@" + _SOC
+# The kWh estimate of one quarter; the only place the formula is written.
+_KWH = "(r['battery_kw'] | abs) * h"
+_IN_RANGE = "as_timestamp(r['start']) >= as_timestamp(now()) - h * 3600"
+# A run of consecutive ``self_consume`` quarters with negative battery power
+# (the battery covers the house load) is one line, written when the run ends.
+_RUN_LINE = (
+    "{% if ns.run %}{% set ns.n = ns.n + 1 %}"
+    "- {{ ns.start | timestamp_custom('%H:%M') }}"
+    "\u2013{{ ns.end | timestamp_custom('%H:%M') }} @SELF_CONSUME@, "
+    "\u2248 {{ '%.2f' | format(ns.kwh) }} kWh"
+    + _SOC.replace("r['soc_pct']", "ns.soc")
+    + "\n{% set ns.run = false %}{% endif %}"
+)
 _UPCOMING_TEMPLATE = (
     "{% set h = (state_attr('@E@', '@STEP@') | float(15)) / 60 %}\n"
-    "{% set ns = namespace(n=0) %}\n"
+    "{% set ns = namespace(n=0, run=false, start=0, end=0, kwh=0, soc=none) %}\n"
     "{% for r in state_attr('@E@', '@QUARTERS@') | default([], true) %}\n"
-    "{% if ns.n < @MAX@ and as_timestamp(r['start']) "
-    ">= as_timestamp(now()) - h * 3600 %}\n"
-    "{% set kwh = (r['battery_kw'] | abs) * h %}\n"
+    "{% set sc = " + _IN_RANGE + " and r['action'] == 'self_consume' "
+    "and r['battery_kw'] is number and r['battery_kw'] < 0 %}"
+    "{% if sc and ns.run %}"
+    "{% set ns.end = as_timestamp(r['start']) + h * 3600 %}"
+    "{% set ns.kwh = ns.kwh + " + _KWH + " %}"
+    "{% set ns.soc = r['soc_pct'] %}\n"
+    "{% elif sc and ns.n < @MAX@ %}"
+    "{% set ns.run = true %}"
+    "{% set ns.start = as_timestamp(r['start']) %}"
+    "{% set ns.end = ns.start + h * 3600 %}"
+    "{% set ns.kwh = " + _KWH + " %}"
+    "{% set ns.soc = r['soc_pct'] %}\n"
+    "{% else %}" + _RUN_LINE + "{% if ns.n < @MAX@ and " + _IN_RANGE + " %}\n"
+    "{% set kwh = " + _KWH + " %}\n"
     "{% if r['action'] == 'charge' and r['import_kw'] > 0 %}"
     "{% set ns.n = ns.n + 1 %}"
     + _ROW.replace(
@@ -220,8 +244,9 @@ _UPCOMING_TEMPLATE = (
         "EUR/kWh",
     )
     + "\n"
-    "{% endif %}\n{% endif %}\n{% endfor %}\n"
-    "{% if ns.n == 0 %}@NONE@{% endif %}\n"
+    "{% endif %}\n{% endif %}{% endif %}\n{% endfor %}\n"
+    + _RUN_LINE
+    + "{% if ns.n == 0 %}@NONE@{% endif %}\n"
     "{% set reserve = state_attr('@E@', '@RESERVE@') %}"
     "{% if reserve is number %}\n\n**@LABEL_RESERVE@:** "
     "{{ reserve | round(0) | int }} %{% endif %}"
@@ -281,6 +306,7 @@ def _plan_cards(
                     "PV": t("plan_action_charge_pv"),
                     "DISCHARGE": t("plan_action_discharge"),
                     "EXPORT": t("plan_action_export"),
+                    "SELF_CONSUME": t("plan_action_self_consume"),
                     "NONE": t("plan_no_actions"),
                     "SOC": t("plan_label_soc_expected"),
                     "RESERVE": PLAN_RESERVE_ATTR,
