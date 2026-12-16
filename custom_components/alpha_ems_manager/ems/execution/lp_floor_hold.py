@@ -129,18 +129,3 @@ def floor_hold_needed(
     if soc_percent > floor_percent + FLOOR_HOLD_RELEASE_MARGIN_PERCENT:
         return False
     return holding
-
-
-def released_cutoff_write_needed(
-    *, register_percent: int | None, target_percent: int | None
-) -> bool:
-    """Return whether the volatile cutoff register must be set to ``target``.
-
-    Used while the power-0 hold is released: no dispatch runs, so the register
-    is the only physical guard at the reserve. ``target`` is the caller's safe
-    floor (never below the read-back inverter cutoff); ``None`` means no safe
-    value exists and nothing is written. An unreadable register is written.
-    """
-    if target_percent is None:
-        return False
-    return register_percent != target_percent
