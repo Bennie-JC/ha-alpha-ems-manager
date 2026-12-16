@@ -248,7 +248,8 @@ from .const import (
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PRICE_RETENTION_DAYS,
     DEFAULT_STEERING,
-    DISPATCH_LIMIT_LOAD_ABOVE_FORECAST,
+    DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_PAUSED,
+    DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_REDUCED,
     DISPATCH_LIMIT_NONE,
     DISPATCH_POWER_DEADBAND_KW,
     DISPATCH_POWER_STEP_KW,
@@ -273,7 +274,6 @@ from .const import (
     EXECUTION_STOP_COHERENCE_LOST,
     EXECUTION_STOP_EXECUTION_ERROR,
     EXECUTION_STOP_EXTERNAL_WRITER,
-    EXECUTION_STOP_LOAD_ABOVE_FORECAST,
     EXECUTION_STOP_MANUAL_TAKEOVER,
     EXECUTION_STOP_MARKER_LOST,
     EXECUTION_STOP_NO_BATTERY_PLAN,
@@ -304,6 +304,7 @@ from .const import (
     FLOOR_ENFORCE_NOT_OWNED,
     FLOOR_ENFORCE_WRITTEN,
     FLOOR_HOLD_RENEW_MINUTES,
+    HOLD_REASON_LOAD_ABOVE_FORECAST,
     HOLD_REASON_QUARTER_SATISFIED,
     HOLD_REASON_RATE_BELOW_RESOLUTION,
     HOLD_WRITE_FAILURE_LIMIT,
@@ -476,6 +477,8 @@ from .const import (
     TICK_HELD_QUARTER_SATISFIED,
     TICK_HELD_RATE_BELOW_RESOLUTION,
     TICK_HOLD_WRITE_FAILED,
+    TICK_LOAD_ABOVE_FORECAST_PAUSED,
+    TICK_LOAD_ABOVE_FORECAST_REDUCED,
     TICK_RETURN_NO_OPEN_QUARTER,
     TICK_RETURN_NO_OWNERSHIP,
     TICK_SKIPPED_DISPATCH_INACTIVE,
@@ -3839,15 +3842,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if decision is None:
             self._note_tick(now, TICK_SKIPPED_STALE_TARGET)
             return
-        # **Forecast-error guard.** A zero setpoint would be a Mode 2 total hold,
-        # which does not release discharge, so the row is stopped instead and the
-        # battery serves the house again. The next row is admitted as usual.
-        if decision.limited_by == DISPATCH_LIMIT_LOAD_ABOVE_FORECAST:
-            await self._async_stop_dispatch(
-                now,
-                snapshot,
-                EXECUTION_STOP_LOAD_ABOVE_FORECAST,
-                scope=STOP_SCOPE_ROW,
+        # **Forecast-error guard.** A load above the forecast reduces the charge
+        # power (the normal write path below). Only when nothing commandable is left
+        # does the tick pause: a zero-power hold (Mode 2 total hold, discharge is not
+        # released for that tick) that keeps ownership, the record and ``_carried``;
+        # a later tick with a lower load resumes. This branch stays before the
+        # generic rate-below-resolution rest so the specific reason wins.
+        if decision.limited_by == DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_PAUSED:
+            await self._async_hold_at_zero(
+                now, snapshot, HOLD_REASON_LOAD_ABOVE_FORECAST
             )
             return
         # **A rate the actuator cannot express is a rest, not a fault. beta.36.**
@@ -3888,6 +3891,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self._async_finish_satisfied_row(now, snapshot)
             return
         self._record_physical_decision(now, decision, coherence)
+        reduced = decision.limited_by == DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_REDUCED
         if not decision.update_needed:
             self._note_tick(now, decision.update_reason)
             return
@@ -3897,7 +3901,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             verify=EXECUTION_VERIFY_DISPATCH_SETPOINT,
         )
         self._applied_setpoint_kw = decision.applied_kw
-        self._note_tick(now, TICK_APPLIED, wrote=True)
+        self._note_tick(
+            now,
+            TICK_LOAD_ABOVE_FORECAST_REDUCED if reduced else TICK_APPLIED,
+            wrote=True,
+        )
 
     @callback
     def _measured_charging(self) -> bool:
@@ -6657,11 +6665,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         a real abort after :data:`HOLD_WRITE_FAILURE_LIMIT` consecutive failures: a
         dispatch we cannot command down is a dispatch we do not control.
         """
-        tick_reason = (
-            TICK_HELD_QUARTER_SATISFIED
-            if hold_reason == HOLD_REASON_QUARTER_SATISFIED
-            else TICK_HELD_RATE_BELOW_RESOLUTION
-        )
+        if hold_reason == HOLD_REASON_QUARTER_SATISFIED:
+            tick_reason = TICK_HELD_QUARTER_SATISFIED
+        elif hold_reason == HOLD_REASON_LOAD_ABOVE_FORECAST:
+            tick_reason = TICK_LOAD_ABOVE_FORECAST_PAUSED
+        else:
+            tick_reason = TICK_HELD_RATE_BELOW_RESOLUTION
         self._hold_reason = hold_reason
         if self._applied_setpoint_kw == 0.0:
             self._quarter_hold_failures = 0

@@ -3871,10 +3871,14 @@ DISPATCH_LIMIT_FREE_PV_ABSORPTION: Final = "free_pv_absorption"
 #: A reader seeing it knows the row bought past the split its forecast assumed, and
 #: that it bought no more than the objective it was already committed to.
 DISPATCH_LIMIT_COMPELLED_OBJECTIVE: Final = "compelled_objective"
-#: Projected grid import exceeds the row's planned import: forecast-error guard.
-DISPATCH_LIMIT_LOAD_ABOVE_FORECAST: Final = "load_above_forecast"
-#: kW the projected grid import may exceed the plan before a charge row is released.
+#: kW the projected grid import may exceed the plan before the charge is reduced.
 CHARGE_LOAD_ABOVE_FORECAST_KW: Final = 0.5
+#: Projected grid import exceeds the row's planned import: forecast-error guard cut
+#: the charge power so the import stays within the plan plus the margin.
+DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_REDUCED: Final = "load_above_forecast_reduced"
+#: The allowed power fell below ``CONTROL_MIN_POWER_KW``: a zero-power hold for this
+#: tick, the row keeps its ownership and resumes when the load drops.
+DISPATCH_LIMIT_LOAD_ABOVE_FORECAST_PAUSED: Final = "load_above_forecast_paused"
 
 #: What bounded a charge row's grid contribution. beta.54.
 #:
@@ -4154,6 +4158,9 @@ TICK_STOPPED_ORPHAN_DISPATCH: Final = "stopped_orphan_dispatch"
 #: one may recover within the same quarter.
 TICK_HELD_QUARTER_SATISFIED: Final = "held_quarter_satisfied"
 TICK_HELD_RATE_BELOW_RESOLUTION: Final = "held_rate_below_resolution"
+#: The charge load guard reduced the charge power / paused it for one tick.
+TICK_LOAD_ABOVE_FORECAST_REDUCED: Final = "load_above_forecast_reduced"
+TICK_LOAD_ABOVE_FORECAST_PAUSED: Final = "load_above_forecast_paused"
 #: The zero-kilowatt hold write did not read back.
 TICK_HOLD_WRITE_FAILED: Final = "hold_write_not_verified"
 TICK_ERROR: Final = "controller_error"
@@ -4739,10 +4746,13 @@ STOP_SCOPES: Final = (STOP_SCOPE_ROW, STOP_SCOPE_CAMPAIGN, STOP_SCOPE_ABORT)
 #: drops or the grid budget frees up, and the row resumes inside its own window.
 HOLD_REASON_QUARTER_SATISFIED: Final = "quarter_satisfied"
 HOLD_REASON_RATE_BELOW_RESOLUTION: Final = "rate_below_resolution"
+#: The charge load guard paused the row for a tick; recoverable like the rate rest.
+HOLD_REASON_LOAD_ABOVE_FORECAST: Final = "load_above_forecast"
 
 HOLD_REASONS: Final = (
     HOLD_REASON_QUARTER_SATISFIED,
     HOLD_REASON_RATE_BELOW_RESOLUTION,
+    HOLD_REASON_LOAD_ABOVE_FORECAST,
 )
 
 #: How many consecutive unverified zero-kilowatt hold writes before the hold
