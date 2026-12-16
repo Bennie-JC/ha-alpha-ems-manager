@@ -199,6 +199,8 @@ def install(result: RestartResult, args: argparse.Namespace) -> None:
     )
     try:
         _boot(result, session, args.timeout, "boot_settled")
+        if not wait_first_boot_saved(result, session.config):
+            return
         _restart(result, session, args.timeout, "", "install", args)
     finally:
         session.stop()
@@ -253,6 +255,8 @@ def core_update(result: RestartResult, args: argparse.Namespace) -> None:
     )
     try:
         _boot(result, session, args.timeout, "boot_settled")
+        if not wait_first_boot_saved(result, session.config):
+            return
         stopped = session.stop()
         result.add("process_stopped", stopped, "hass process exited")
         if not stopped:
