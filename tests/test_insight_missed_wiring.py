@@ -111,7 +111,7 @@ def test_day_close_stores_the_report_object_and_diagnostics_show_it() -> None:
 def test_the_solve_goes_through_the_executor() -> None:
     coord = _coord(_record())
     _run(coord)
-    assert coord.hass.jobs == [missed_mod.missed_value]
+    assert coord.hass.jobs == [missed_mod.missed_value, missed_mod._regret_record]
 
 
 def test_the_lp_solve_runs_off_the_event_loop() -> None:
@@ -185,7 +185,11 @@ def test_a_raising_solve_warns_and_keeps_the_previous_report(
 def test_curtailment_only_with_the_option_and_via_the_executor() -> None:
     coord = _coord(_record(), options={"pv_curtail_supported": True})
     _run(coord)
-    assert coord.hass.jobs == [missed_mod.missed_value, missed_mod.curtailment_value]
+    assert coord.hass.jobs == [
+        missed_mod.missed_value,
+        missed_mod._regret_record,
+        missed_mod.curtailment_value,
+    ]
     value = coord.insight_reports["curtailment"]
     assert isinstance(value, CurtailValue) and value.executable is False
     block = diagnostics._insight_report(coord)
@@ -218,3 +222,62 @@ def test_on_day_close_schedules_a_task_and_never_raises() -> None:
 
 def test_price_capture_cap_constant() -> None:
     assert PRICE_CAPTURE_DAYS == 3
+
+
+class _Evidence:
+    def __init__(self, days: dict[str, dict[str, Any]] | None = None) -> None:
+        self.days = days or {}
+
+    def get_day(self, day: str) -> dict[str, Any] | None:
+        return self.days.get(day)
+
+    def merge_section(self, day: str, section: str, payload: dict[str, Any]) -> bool:
+        self.days.setdefault(day, {})[section] = payload
+        return True
+
+
+def _plans(values: list[float | None]) -> dict[str, Any]:
+    quarters = {}
+    for i, v in enumerate(values):
+        key = interval_start_utc(DAY, i, TZ).astimezone(TZ).strftime("%H:%M")
+        if v is not None:
+            quarters[key] = {"planned_battery_kwh": {"value": v, "label": "model"}}
+    return {"quarters": quarters}
+
+
+def test_day_close_stores_the_regret_ladder_from_the_issued_plans() -> None:
+    coord = _coord(_record(), options={CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.0})
+    coord.evidence_store = _Evidence({DAY.isoformat(): {"plans": _plans([0.0] * 6)}})
+    _run(coord)
+    regret = coord.evidence_store.days[DAY.isoformat()]["regret"]
+    assert regret["split"] == "computed"
+    total = sum(c["value"] for c in regret["components"].values())
+    assert total == pytest.approx(regret["regret_eur"]["value"], abs=1e-5)
+    evaluation = coord.evidence_store.days[DAY.isoformat()]["evaluation"]
+    assert regret["regret_eur"]["value"] == pytest.approx(
+        evaluation["regret_eur"]["value"], abs=1e-5
+    )
+    assert len(regret["quarters"]) == 6
+
+
+def test_day_close_without_issued_plans_marks_the_split_unavailable() -> None:
+    coord = _coord(_record())
+    coord.evidence_store = _Evidence()
+    _run(coord)
+    days = coord.evidence_store.days[DAY.isoformat()]
+    regret = days["regret"]
+    assert regret["split"] == "unavailable"
+    assert regret["failed_step"] == "issued"
+    assert regret["failure_reasons"]["issued"] == "no_issued_plan"
+    assert "value" in regret["regret_eur"]
+    assert "value" in days["evaluation"]["realised_cost_eur"]
+
+
+def test_a_current_reserve_adds_a_constrained_hindsight_solve() -> None:
+    coord = _coord(_record())
+    coord.evidence_store = _Evidence({DAY.isoformat(): {"plans": _plans([0.0] * 6)}})
+    coord._reserve_percent_now = lambda: 60.0
+    _run(coord)
+    regret = coord.evidence_store.days[DAY.isoformat()]["regret"]
+    assert regret["steps"]["constrained"]["label"] != "not computed"
+    assert regret["components"]["model_threshold"]["value"] >= -1e-6
