@@ -1076,6 +1076,82 @@ def _learned_reserve_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     }
 
 
+_LEARNER_SOURCES = ("learned", "last_trusted")
+
+
+def _learner_entry(
+    source: Any, confidence: Any = None, age_days: Any = None
+) -> dict[str, Any]:
+    """One learner as ``{source, confidence, last_trusted_age_days}``.
+
+    ``source`` is ``learned``, ``last_trusted`` or ``default``: any other
+    resolution (override, configured, unconfirmed) reads as ``default``, because
+    it is not a learned value. ``confidence`` and the age are ``None`` unless a
+    finite number / whole days are known.
+    """
+    conf = (
+        float(confidence)
+        if isinstance(confidence, (int, float))
+        and not isinstance(confidence, bool)
+        and math.isfinite(confidence)
+        else None
+    )
+    age = (
+        age_days
+        if isinstance(age_days, int) and not isinstance(age_days, bool)
+        else None
+    )
+    return {
+        "source": source if source in _LEARNER_SOURCES else "default",
+        "confidence": conf,
+        "last_trusted_age_days": age,
+    }
+
+
+def _safe_learner(build: Any) -> dict[str, Any]:
+    """Run one learner's reader; missing or broken state gives ``None`` fields."""
+    try:
+        return build()
+    except Exception:  # diagnostics must never fail on one learner
+        return _learner_entry(None)
+
+
+def _learners_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Source, confidence and last-trusted age per learner (read-only).
+
+    Reuses the values the battery round-trip, capacity and reserve blocks
+    already resolve. Learners without a last-trusted concept report
+    ``last_trusted_age_days`` as ``None``.
+    """
+
+    def round_trip() -> dict[str, Any]:
+        res = resolve_coordinator_efficiency(coordinator)
+        return _learner_entry(res.source, res.confidence, res.age_days)
+
+    def capacity() -> dict[str, Any]:
+        block = _battery_capacity_report(coordinator)
+        return _learner_entry(block["source"], block["confidence"])
+
+    def reserve() -> dict[str, Any]:
+        block = _learned_reserve_report(coordinator)
+        return _learner_entry(block["source"], block["confidence"])
+
+    def cop() -> dict[str, Any]:
+        status = _cop_status(coordinator)
+        return _learner_entry("learned" if status != "default" else "default")
+
+    def sigma() -> dict[str, Any]:
+        return _learner_entry(_sigma_source(coordinator))
+
+    return {
+        "battery_round_trip": _safe_learner(round_trip),
+        "battery_capacity": _safe_learner(capacity),
+        "emergency_reserve_normal": _safe_learner(reserve),
+        "heat_pump_cop": _safe_learner(cop),
+        "forecast_sigma": _safe_learner(sigma),
+    }
+
+
 def _measurement_source_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Chosen measurement source per flow as ``{value, source, confidence}``.
 
@@ -1747,6 +1823,7 @@ async def async_get_config_entry_diagnostics(
             # makes the two incapable of disagreeing.
             "learned_days": learned_days,
             "device_demand": _device_demand_report(coordinator),
+            "learners": _learners_report(coordinator),
             "measurement_source": _measurement_source_report(coordinator),
             "retained_days": len(days_by_date),
             # Real quarter-hours, so a fall-back day contributes 100 and a
