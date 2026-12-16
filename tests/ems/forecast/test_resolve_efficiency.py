@@ -67,6 +67,18 @@ def test_learned_at_bound_resolves_default_via_estimate():
     assert res.value_pct == 90.0
 
 
+def test_ac_out_of_range_reason_is_a_defined_constant():
+    from custom_components.alpha_ems_manager.ems.forecast import battery_learn
+    from custom_components.alpha_ems_manager.ems.forecast.efficiency_resolve import (
+        REJECTED_AC_OUT_OF_RANGE,
+        REJECTED_AT_BOUND,
+    )
+
+    assert REJECTED_AC_OUT_OF_RANGE == "ac_out_of_range"
+    assert REJECTED_AC_OUT_OF_RANGE == battery_learn.REJECTED_AC_OUT_OF_RANGE
+    assert REJECTED_AT_BOUND == battery_learn.REJECTED_AT_BOUND
+
+
 def test_rejected_learned_uses_the_visible_range():
     from custom_components.alpha_ems_manager.ems.forecast.efficiency_resolve import (
         REJECTED_AT_BOUND,

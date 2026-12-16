@@ -14,7 +14,7 @@ constants are listed as `NAME`.
 
 | Learner | Module | Constants | Bound or minimum evidence | Source | Fallback | Persistence |
 | --- | --- | --- | --- | --- | --- | --- |
-| Battery round trip | `ems/forecast/battery_learn.py` | `ROUND_TRIP_VISIBLE_RANGE`, `ROUND_TRIP_RANGE`, `DEFAULT_INVERTER_EFFICIENCY`, `CHARGE_EFF_RANGE`, `DISCHARGE_EFF_RANGE`, `MIN_ACTIVE_QUARTERS`, `MIN_SPAN_DAYS`, `MIN_SWINGS` | Visible battery part (`eta_b`) accepted 0.70 to 0.995 (open interval); composed AC round trip `eta_i**2 * eta_b` (inverter efficiency `eta_i`, default 0.95) kept within 0.75 to 0.97; one-way efficiency 0.85 to 0.99; at least 500 active quarters over 7 days and 5 swings | Physical: a visible round trip at or beyond 99.5 % is implausible, not a measurement | Result rejected, confidence 0, the fixed fallback round trip (0.90) is used | Learned state in storage, restored on restart |
+| Battery round trip | `ems/forecast/battery_learn.py` | `ROUND_TRIP_VISIBLE_RANGE`, `ROUND_TRIP_AC_RANGE`, `AC_SIDE_VISIBLE_BELOW`, `DEFAULT_INVERTER_EFFICIENCY`, `CHARGE_EFF_RANGE`, `DISCHARGE_EFF_RANGE`, `MIN_ACTIVE_QUARTERS`, `MIN_SPAN_DAYS`, `MIN_SWINGS` | Visible battery part (`eta_b`) accepted 0.70 to 0.995 (open interval, reason `at_bound`); composed AC round trip `eta_i**2 * eta_b` accepted 0.70 to 0.95 (open interval, reason `ac_out_of_range`); one-way efficiency clamped to 0.83 to 0.998; at least 500 active quarters over 7 days and 5 swings | Physical and datasheet based: a visible round trip at or beyond 99.5 % is implausible, not a measurement; hybrid inverters 95 to 97.6 % per conversion, LFP visible round trip 0.95 to 0.99, lead-acid 0.78 to 0.88 (public datasheets); one field analysis found about 0.98 on the battery side | Result rejected, confidence 0, the fixed fallback round trip (0.90) is used | Learned state in storage, restored on restart |
 | Standby loss | `ems/forecast/battery_learn.py` | `STANDBY_W_RANGE`, `MIN_IDLE_QUARTERS` | 0 to 150 W; at least 200 idle quarters | Physical plausibility range for a home battery | Learned value rejected; the configured or default standby loss stays | Learned state in storage |
 | Capacity | `ems/forecast/battery_learn.py` | `CAPACITY_FRAC_RANGE`, `CAPACITY_MAX_SPREAD_FRAC`, `CAPACITY_MIN_COVERAGE_SOC_DELTA`, `SWING_MIN_FRACTION` | 0.7 to 1.05 of the configured capacity; per-swing spread at most 15 %; swings cover at least 30 % of the SoC range | Provisional engineering limits, not calibrated | The configured capacity is kept; nothing is learned when evidence or spread fails | Learned state in storage |
 | Load bias | `ems/forecast/load.py` | `ERROR_WINDOW`, `MIN_ERRORS_FOR_BAND`, `DRIFT_MIN_ERRORS`, `DRIFT_THRESHOLD`, `RATIO_OUTLIER_CLAMP`, `MIN_FORECAST_KWH` | Window of 672 errors; at least 96 errors for a band or drift check; ratio clamped to 0.25 to 4.0 | Statistical: one week of quarter-hour errors; clamp stops tiny forecasts giving huge ratios | Uncorrected forecast (bias 1.0) and no band | Error history in the learned state |
@@ -29,6 +29,24 @@ constants are listed as `NAME`.
 | Price forecast | `ems/forecast/price.py` | `PROFILE_DAYS`, `MIN_HISTORY_DAYS`, `SCALE_MIN`, `SCALE_MAX`, `SHRINK`, `BAND_LOW_Q`, `BAND_HIGH_Q` | 28 day profile; at least 7 days of history; scale clamped to 0.5 to 2.0; band from the 10th to 90th percentile | Statistical window; the clamp is provisional | No learned price forecast; known prices only | Not persisted: rebuilt from price history |
 | Legacy day profile | `forecast.py`, `const.py` | `REASON_NO_HISTORY`, `REASON_INSUFFICIENT_MODEL_DAYS`, `MIN_DAY_COMPLETENESS`, `MIN_DAYS_FOR_DAY_TYPE`, `MIN_OBSERVATIONS_PER_WINDOW`, `TODAY_ADAPT_MIN_ELAPSED_SLOTS`, `TODAY_ADAPT_MIN_BASELINE_KWH` | Day counts only with 80 % valid data; day-type split needs 2 days; 2 observations per window; same-day adaptation after 8 quarters and 0.5 kWh | Provisional engineering choices | All-day statistics, then a reason code and no baseline | Rebuilt from the stored day records |
 | Error trend | `ems/forecast/error_trend.py` | `MAX_WEEKS`, `MAX_DAYS`, `BIAS_MIN_EVIDENCE_DAYS`, `BIAS_MAX_STEP`, `BIAS_MAX_DEVIATION`, `BIAS_DEADBAND`, `BIAS_TTL_DAYS` | 12 weeks and 35 days kept; bias needs 5 evidence days, moves at most 0.01 per step, stays within 0.15, deadband 0.01, expires after 14 days | Provisional bounds that keep an automatic correction small and reversible | `insufficient_evidence`; no correction applied | Trend and bias entries in the learned state |
+
+### Battery round trip: how the bounds combine
+
+- The visible battery part `eta_b` outside 0.70 to 0.995, on either side, is a measurement
+  fault: confidence 0, reason `at_bound`.
+- Only when nothing is known about the inverter (profile source `default`), a visible value
+  below 0.90 is taken as measured on the AC side: the inverter efficiency counts as 1.0 and
+  the value is kept. With a registry or voltage-class profile the known inverter efficiency
+  is used, even below 0.90, so lead-acid on a known hybrid composes to its real AC range.
+- Only the composed AC value decides acceptance, in the open interval 0.70 to 0.95. The
+  lower bound covers lead-acid; the upper bound sits just above `0.976**2 * 0.99 = 0.943`.
+  Outside it: confidence 0, reason `ac_out_of_range`.
+- The estimate carries the reason (`rejected_reason`). The diagnostics and the efficiency
+  sensor report it, with the rejected value (visible raw for `at_bound`, the composed value
+  for `ac_out_of_range`); an estimate restored without the field falls back to the visible
+  raw value.
+- The bounds rest on public datasheets and one field analysis, not on a calibration. The
+  tests run six synthetic installation profiles (`tests/fixtures/installation_profiles.py`).
 
 No learner writes an inverter or battery setting. The inverter's own discharge cutoff is
 never changed by any of them.

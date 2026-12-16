@@ -16,7 +16,11 @@ from ...const import (
     MIN_LEARNED_EFFICIENCY_CONFIDENCE,
 )
 from ..provenance import SOURCE_DEFAULT_UNCONFIRMED, Sourced
-from .battery_learn import ROUND_TRIP_VISIBLE_RANGE
+from .battery_learn import (
+    REJECTED_AC_OUT_OF_RANGE,
+    REJECTED_AT_BOUND,
+    ROUND_TRIP_VISIBLE_RANGE,
+)
 
 SOURCE_OVERRIDE = "override"
 SOURCE_LEARNED = "learned"
@@ -82,7 +86,22 @@ def resolve_efficiency(
     return EfficiencyResolution(configured_pct, SOURCE_DEFAULT, conf)
 
 
-REJECTED_AT_BOUND = "at_bound"
+__all__ = ["REJECTED_AC_OUT_OF_RANGE", "REJECTED_AT_BOUND", "rejected_learned"]
+
+
+def rejected_estimate(estimate: Any, confidence: Any) -> tuple[float, str] | None:
+    """The rejected learned value (percent) and reason of a battery estimate.
+
+    The estimate's own ``rejected_reason`` wins: ``ac_out_of_range`` reports the
+    composed round trip, ``at_bound`` the visible raw value. An estimate without
+    the field (restored older data) falls back to ``rejected_learned``.
+    """
+    reason = getattr(estimate, "rejected_reason", None)
+    if reason == REJECTED_AC_OUT_OF_RANGE:
+        value = _pct(getattr(estimate, "round_trip", None))
+        if value is not None:
+            return round(value * 100.0, 2), reason
+    return rejected_learned(getattr(estimate, "round_trip_raw", None), confidence)
 
 
 def rejected_learned(raw: Any, confidence: Any) -> tuple[float, str] | None:
