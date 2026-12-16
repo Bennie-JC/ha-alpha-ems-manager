@@ -239,3 +239,10 @@ def test_rules_at_uses_valid_from_not_the_calendar_year():
     rs = dataclasses.replace(rules.DUTCH_RULES, years=(a, mid))
     assert rules.rules_at(date(2026, 6, 30), rs) is a
     assert rules.rules_at(date(2026, 7, 1), rs) is mid
+
+
+def test_frank_2027_energy_tax_is_not_confirmed_at_the_year_edge():
+    # Guard for the Frank 2027 profile: the 2027 energy tax never reads as confirmed.
+    assert rules.energy_tax_at(date(2027, 1, 1)) == (0.0880, "announced")
+    assert rules.energy_tax_at(date(2027, 12, 31))[1] != "confirmed"
+    assert rules.RULES_2027.energy_tax_eur_kwh.status != "confirmed"

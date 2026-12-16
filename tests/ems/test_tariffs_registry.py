@@ -280,7 +280,7 @@ def test_bundled_frank_2026_purchase_compensation_is_a_feed_in_markup():
     profile = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
     kinds = {c.kind: c for c in profile.components}
     assert "feed_in_fee_per_kwh" not in kinds
-    assert kinds["feed_in_markup"].value == 0.0182
+    assert kinds["feed_in_markup"].value == 0.01815
     assert kinds["feed_in_markup"].unit == "eur_per_kwh"
     assert not kinds["feed_in_markup"].confirmed
     bonus = kinds["feed_in_bonus"]
@@ -308,8 +308,8 @@ def test_frank_2026_purchase_markup_pins_value_vat_and_source():
 def test_frank_2026_feed_in_markup_pins_value_vat_and_source():
     _, _, kinds = _frank_2026()
     c = kinds["feed_in_markup"]
-    assert c.value == 0.0182
-    assert c.incl_vat is False
+    assert c.value == 0.01815
+    assert c.incl_vat is True
     assert c.confirmed is False
     assert c.source_url.startswith("https://frankenergie.nl/")
     assert c.source_date == date(2026, 12, 13)
@@ -425,7 +425,7 @@ def test_frank_2026_markup_is_added_to_the_export_price_when_confirmed():
         for c in profile.components
     )
     confirmed = dataclasses.replace(profile, components=comps)
-    assert export(confirmed) == pytest.approx(0.1182)
+    assert export(confirmed) == pytest.approx(0.11815)
 
 
 def test_bundled_other_suppliers_are_unconfirmed_unless_individually_sourced():

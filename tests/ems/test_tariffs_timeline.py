@@ -3,18 +3,31 @@
 from __future__ import annotations
 
 import ast
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from custom_components.alpha_ems_manager.ems.tariffs.registry import load_registry
+from custom_components.alpha_ems_manager.ems.tariffs import registry as registry_module
+from custom_components.alpha_ems_manager.ems.tariffs.calculator import (
+    _sum,
+    markup_fraction,
+)
+from custom_components.alpha_ems_manager.ems.tariffs.registry import (
+    load_bundled,
+    load_registry,
+)
 from custom_components.alpha_ems_manager.ems.tariffs.terms import (
     ProfileConfirmation,
     UserTerms,
 )
 from custom_components.alpha_ems_manager.ems.tariffs.timeline import ProfileTimeline
+from custom_components.alpha_ems_manager.ems_runtime.registry_notice import (
+    missing_component_reason,
+    profile_terms_excl_vat,
+)
 
 AMS = ZoneInfo("Europe/Amsterdam")
 
@@ -167,3 +180,83 @@ def test_module_is_pure():
     assert not any("homeassistant" in n or n == "dt_util" for n in names)
     src = Path(mod.__file__).read_text()
     assert "open(" not in src and "read_text" not in src and "now(" not in src
+
+
+def _frank_timeline(registry=None):
+    registry = registry or load_bundled()
+    confirmations = tuple(
+        ProfileConfirmation(version=p.version, valid_from=p.valid_from)
+        for p in registry.profiles
+    )
+    return ProfileTimeline.build(
+        registry,
+        UserTerms(confirmations=confirmations),
+        "frank-energie",
+        "dynamic",
+        AMS,
+    )
+
+
+def _frank_2027_terms(timeline, when):
+    profile = timeline.at(when).profile
+    assert profile is not None
+    return profile, profile_terms_excl_vat(profile)
+
+
+def test_frank_2027_blocks_trading_from_local_midnight_not_before():
+    tl = _frank_timeline()
+    # 2026-12-31 local: the 2026 profile, purchase markup present (unconfirmed)
+    before, _ = _frank_2027_terms(tl, _local(2026, 12, 31, 23, 45))
+    assert before.valid_from.year == 2026
+    assert {c.kind: c for c in before.components}["purchase_markup"].value == 0.01815
+    # 2027-01-01 local (also 2026-12-31 23:00 UTC): the 2027 profile blocks
+    for when in (_local(2027, 1, 1, 0, 0), datetime(2026, 12, 31, 23, 0, tzinfo=UTC)):
+        profile, terms = _frank_2027_terms(tl, when)
+        assert profile.valid_from.year == 2027
+        assert terms.purchase_margin is None  # unknown, never 0
+        assert terms.missing == ("purchase_markup",)
+        assert missing_component_reason(terms) == "missing_component:purchase_markup"
+        kinds = {c.kind: c for c in profile.components}
+        for kind in ("purchase_markup", "fixed_monthly"):
+            assert kinds[kind].value is None and kinds[kind].status == "missing"
+
+
+def test_frank_2027_fraction_floor_is_never_a_per_kwh_export_price():
+    tl = _frank_timeline()
+    profile, terms = _frank_2027_terms(tl, _local(2027, 1, 1, 12, 0))
+    assert markup_fraction(profile) == 0.5
+    assert _sum(profile, "feed_in_markup") == 0.0
+    assert _sum(profile, "feed_in_markup", confirmed_only=False) == 0.0
+    assert terms.feed_in_compensation == 0.0
+    assert terms.feed_in_floor_fraction == 0.5
+
+
+def test_frank_2027_numbers_left_unconfirmed_still_block_trading():
+    doc = json.loads(
+        (Path(registry_module.__file__).parent / "data" / "registry.json").read_text()
+    )
+    p27 = next(
+        p
+        for p in doc["profiles"]
+        if p["supplier_id"] == "frank-energie" and p["valid_from"] == "2027-01-01"
+    )
+    for comp in p27["components"]:
+        if comp["kind"] == "purchase_markup":
+            comp["value"] = 0.02
+        elif comp["kind"] == "fixed_monthly":
+            comp["value"] = 7.0
+        else:
+            continue
+        comp.pop("status")  # numbers, not "missing"; still confirmed False
+        assert comp["confirmed"] is False
+    tl = _frank_timeline(load_registry(doc))
+    profile, terms = _frank_2027_terms(tl, _local(2027, 1, 1, 0, 0))
+    kinds = {c.kind: c for c in profile.components}
+    assert (
+        kinds["purchase_markup"].value == 0.02
+        and not kinds["purchase_markup"].confirmed
+    )
+    assert terms.purchase_margin is None  # unconfirmed number is not used
+    assert terms.missing == ("purchase_markup",)
+    assert "purchase_markup" in terms.unconfirmed
+    assert terms.feed_in_fee_fixed_month_eur == 0.0
