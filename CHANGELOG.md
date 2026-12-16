@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- The `emergency_next_change` sensor (`sensor.alpha_ems_emergency_next_change`) was retired in 1.0.0-beta.70. Its information is now in the `next_change_at` and `next_change_reason` attributes of the emergency reserve reason sensor (`sensor.alpha_ems_emergency_reserve_reason`).
+
+### Changed
+
+- The `payback_total` sensor is created only when at least two devices have an investment amount (already the case since 1.0.0-beta.70).
+
 ## [1.0.0-beta.70]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.70.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.70.md).
