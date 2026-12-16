@@ -109,6 +109,7 @@
   },
   "options": {
     "error": {
+      "netting_period_invalid_date": "Maand en dag vormen geen echte datum. Gebruik een geldige datum zoals 1 juli (29 februari wordt niet geaccepteerd).",
       "entity_not_found": "Die entiteit bestaat niet. Kies er een die op dit moment beschikbaar is.",
       "invalid_power_entity": "Dit moet een vermogenssensor in W of kW zijn.",
       "invalid_energy_entity": "Dit moet een energiesensor in Wh of kWh zijn.",
@@ -707,6 +708,8 @@
           "boiler_kwh_day_override": "Boilerenergie overschrijven",
           "ev_kwh_day_override": "EV-energie overschrijven (geavanceerd)",
           "netting_ytd_balance_kwh": "Saldo sinds 1 januari",
+          "netting_period_start_month": "Start salderingsperiode: maand",
+          "netting_period_start_day": "Start salderingsperiode: dag",
           "grid_power_alt_entity": "Alternatieve netvermogensensor",
           "grid_source_override": "Bron netvermogen (geavanceerd)",
           "pv_power_alt_entity": "Alternatieve PV-vermogensensor",
@@ -734,6 +737,8 @@
           "clear_boiler_kwh_day_override": "Wissen: Boilerenergie overschrijven",
           "clear_ev_kwh_day_override": "Wissen: EV-energie overschrijven",
           "clear_netting_ytd_balance_kwh": "Wissen: Saldo sinds 1 januari",
+          "clear_netting_period_start_month": "Wissen: Start salderingsperiode (maand)",
+          "clear_netting_period_start_day": "Wissen: Start salderingsperiode (dag)",
           "clear_grid_power_alt_entity": "Wissen: Alternatieve netvermogensensor",
           "clear_pv_power_alt_entity": "Wissen: Alternatieve PV-vermogensensor"
         },
@@ -742,6 +747,8 @@
           "boiler_kwh_day_override": "Optioneel. Forceert de dagelijkse boilerenergie van de planner, in kWh per dag. Leeg gebruikt de geleerde waarde zodra die betrouwbaar is, anders een veilige standaard.",
           "ev_kwh_day_override": "Optioneel. Forceert de dagelijkse EV-laadenergie van de planner, in kWh per dag. Leeg gebruikt de geleerde waarde zodra die betrouwbaar is, anders een veilige standaard.",
           "netting_ytd_balance_kwh": "Optioneel. Import min export sinds 1 januari in kWh (0+), van de energiemeters. Alleen in 2026, zonder recorder-statistieken en bij een onvolledig grootboek. Leeg behoudt de opgeslagen waarde.",
+          "netting_period_start_month": "Optioneel. Maand (1-12) waarin het saldeerjaar van je leverancier begint. Vul maand en dag samen in; leeg betekent 1 januari.",
+          "netting_period_start_day": "Optioneel. Dag van die maand (1-31) waarop het saldeerjaar van je leverancier begint. 29 februari wordt niet geaccepteerd.",
           "grid_power_alt_entity": "Optioneel. Een tweede sensor die hetzelfde netvermogen meet. De EMS vergelijkt hem met de ingestelde sensor en schakelt in automatische stand alleen over als hij duidelijk beter is.",
           "grid_source_override": "Automatisch volgt de vergelijking: de ingestelde sensor blijft, tenzij het alternatief duidelijk beter is. Primair of alternatief dwingt die sensor af.",
           "pv_power_alt_entity": "Optioneel. Een tweede sensor die hetzelfde PV-vermogen meet. De EMS vergelijkt hem met de ingestelde sensor en schakelt in automatische stand alleen over als hij duidelijk beter is.",
@@ -769,6 +776,8 @@
           "clear_boiler_kwh_day_override": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_ev_kwh_day_override": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_netting_ytd_balance_kwh": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_netting_period_start_month": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_netting_period_start_day": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_grid_power_alt_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
           "clear_pv_power_alt_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
         }
@@ -2081,10 +2090,6 @@
     "tariff_registry_invalid": {
       "title": "Leveranciersregister is niet het bedoelde register",
       "description": "De lokale registeroverschrijving is ongeldig of het meegeleverde leveranciersregister is onleesbaar (redencode: {reason}). Alpha EMS gebruikt het meegeleverde register zolang dat kan, anders geldt er geen leveranciersprofiel. Herstel of verwijder het overschrijvingsbestand, of installeer de integratie opnieuw."
-    },
-    "registry_update_available": {
-      "title": "Update van het leveranciersregister beschikbaar",
-      "description": "Een gevalideerde update van het leveranciersregister (versie {version}) is gedownload en bewaard. Er is nog niets toegepast. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden."
     },
     "health_sensor_missing": {
       "title": "Een sensor ontbreekt",

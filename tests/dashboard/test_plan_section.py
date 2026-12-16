@@ -430,6 +430,67 @@ def test_upcoming_shows_self_consume_from_real_lp_series_rows():
     ]
 
 
+def test_upcoming_shows_a_modelled_hold_from_real_lp_series_rows():
+    """A hold row modelled as self_consume feeds the "covers house load" line."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
+        HoldExecutionRecord,
+    )
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        LpPlanView,
+        lp_series_rows,
+    )
+
+    anchor = datetime(2030, 1, 10, 0, 0, tzinfo=UTC)
+    steps = tuple(
+        SimpleNamespace(
+            step=i,
+            import_kwh=0.0,
+            export_kwh=0.0,
+            charge_ac_kwh=0.0,
+            discharge_ac_kwh=0.0,
+            pv_used_kwh=0.0,
+            grid_charge_kwh=0.0,
+            curtailed_kwh=0.0,
+            spill_kwh=0.0,
+            soc_kwh=3.0,
+            stored_energy_value_eur_kwh=0.1,
+        )
+        for i in range(2)
+    )
+    view = LpPlanView(
+        anchor=anchor,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        load_kwh=[0.5] * 2,
+        pv_kwh=[0.0] * 2,
+        import_price=[0.25] * 2,
+        export_price=[0.05] * 2,
+        soc0_kwh=3.0,
+    )
+    record = HoldExecutionRecord(
+        quarter_start="2030-01-10T00:00:00+00:00",
+        decision="model_self_consume",
+        reason="not_live",
+    )
+    rows = lp_series_rows(view, None, hold_execution=record, max_discharge_kw=3.0)
+    assert [r["action"] for r in rows] == ["self_consume", "hold"]
+    assert rows[0]["battery_kw"] == -2.0
+
+    env = Environment()
+    states = {PLAN: {"state": "2", "attrs": {"quarters": rows, "step_minutes": 15}}}
+    env.globals["states"] = lambda e: states[e]["state"]
+    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
+    env.globals["now"] = lambda: anchor.isoformat()
+    env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
+    out = env.from_string(_plan_section()[1]["content"]).render()
+    lines = [x for x in out.splitlines() if x.startswith("- ")]
+    assert len(lines) == 1
+    assert "Battery covers house load" in lines[0]
+
+
 @pytest.mark.parametrize("kw", [0.0, 0.5])
 def test_upcoming_ignores_self_consume_without_discharge(kw):
     out, lines = _upcoming_lines([_sc(900, kw), _sc(1800, 0.0)])

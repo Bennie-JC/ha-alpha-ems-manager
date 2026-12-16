@@ -814,6 +814,12 @@ def _privacy_allow_list(entry: MockConfigEntry) -> dict[str, set[str]]:
         if key.endswith("_entity") and isinstance(value, str):
             allowed[f"entry.data.{key}"] = {value}
     allowed["entry.data.frank_entry_id"] = {str(entry.data["frank_entry_id"])}
+    # Documented: the sourced warranty terms of the wear resolver cite the public
+    # vendor warranty document (a constant of the code base, not user data).
+    for name, term in const.WARRANTY_TERMS.items():
+        allowed[f"parameter_provenance.wear.inputs.warranty_terms.{name}.source"] = {
+            term["source"]
+        }
     return allowed
 
 
@@ -1414,7 +1420,9 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
         "default_unconfirmed"
     }
 
-    # Stored values are overrides, and the planner's config reads the same numbers.
+    # Stored trade-gain and margin are overrides, and the planner's config reads the
+    # same numbers. A stored wear of 0.0 is inert (only a floor): the resolver
+    # still reports the no-investment fallback, never ``override``.
     hass.config_entries.async_update_entry(
         setup_integration,
         options={
@@ -1428,13 +1436,14 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
         "parameter_provenance"
     ]
     assert {k: b["source"] for k, b in block.items()} == {
-        "wear": "override",
+        "wear": "fallback",
         "minimum_trade_gain": "override",
         "grid_charge_margin": "override",
         "season": "default_unconfirmed",
     }
     config = SourceConfig.from_entry(setup_integration)
-    assert block["wear"]["value"] == 0.0
+    assert block["wear"]["value"] == 0.06
+    assert block["wear"]["inputs"]["floor_binding"] is False
     assert block["minimum_trade_gain"]["value"] == config.minimum_trade_gain_eur
     assert block["grid_charge_margin"]["value"] == (
         config.grid_charge_margin_eur_per_kwh
@@ -1537,10 +1546,10 @@ def test_time_bound_block_without_wear_exposure() -> None:
     assert block["below_time_bound"] is False
 
 
-async def test_wear_cost_block_reports_the_override(
+async def test_wear_cost_block_reports_the_floor(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    """An override is the source and its converted value is the block value."""
+    """A binding stored floor is the source and its converted value the block value."""
     hass.config_entries.async_update_entry(
         setup_integration,
         options={
@@ -1549,7 +1558,9 @@ async def test_wear_cost_block_reports_the_override(
         },
     )
     diag = await async_get_config_entry_diagnostics(hass, setup_integration)
-    assert diag["wear_cost"]["source"] == "override"
+    # 0.05 AC is about 0.10 DC, above the 0.06 fallback of this fixture (no investment).
+    assert diag["wear_cost"]["source"] == "floor"
+    assert diag["wear_cost"]["value"] > 0.06
     assert diag["wear_cost"]["value"] == pytest.approx(
         diag["parameter_provenance"]["wear"]["value"]
     )

@@ -12,6 +12,7 @@ from homeassistant.const import EntityCategory
 from custom_components.alpha_ems_manager import sensor as sensor_module
 from custom_components.alpha_ems_manager.const import SENSOR_NG_TARIFFS_UPDATED
 from custom_components.alpha_ems_manager.ems_runtime.tariff_applied import (
+    set_candidate_version,
     set_last_applied,
 )
 
@@ -117,3 +118,18 @@ def test_description_is_a_diagnostic_timestamp() -> None:
     assert sensor.entity_description.device_class is SensorDeviceClass.TIMESTAMP
     assert sensor.entity_description.entity_category is EntityCategory.DIAGNOSTIC
     assert sensor.unique_id == f"e1_{SENSOR_NG_TARIFFS_UPDATED}"
+
+
+def test_a_cached_registry_update_is_visible_as_an_attribute() -> None:
+    coordinator = _coordinator()
+    set_candidate_version(coordinator.hass, "e1", 4)
+    assert _sensor(coordinator).extra_state_attributes["registry_update_version"] == 4
+    set_last_applied(coordinator.hass, "e1", RECORD)
+    attrs = _sensor(coordinator).extra_state_attributes
+    assert attrs["registry_update_version"] == 4
+    assert attrs["supplier_id"] == "supplier-a"
+
+
+def test_no_update_attribute_without_a_cached_candidate() -> None:
+    attrs = _sensor(_coordinator()).extra_state_attributes
+    assert "registry_update_version" not in attrs

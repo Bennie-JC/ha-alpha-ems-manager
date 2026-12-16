@@ -910,6 +910,10 @@ CONF_BATTERY_EFFICIENCY_OVERRIDE: Final = "battery_efficiency_override"
 #: Optional year-to-date netting balance (import minus export, kWh, 0 or more).
 #: Used only when recorder statistics cannot resolve the year totals.
 CONF_NETTING_YTD_BALANCE_KWH: Final = "netting_ytd_balance_kwh"
+#: Optional start (month and day) of the netting settlement period; both unset
+#: means 1 January. A partially filled pair counts as unset.
+CONF_NETTING_PERIOD_START_MONTH: Final = "netting_period_start_month"
+CONF_NETTING_PERIOD_START_DAY: Final = "netting_period_start_day"
 CONF_BOILER_KWH_DAY_OVERRIDE: Final = "boiler_kwh_day_override"
 CONF_EV_KWH_DAY_OVERRIDE: Final = "ev_kwh_day_override"
 #: Advanced measurement-source selection for the grid-power and PV-power flows:
@@ -2178,6 +2182,8 @@ PRICE_UNAVAILABLE_SOURCE_UNAVAILABLE: Final = "frank_prices_unavailable"
 PRICE_UNAVAILABLE_ATTRIBUTE_UNUSABLE: Final = "frank_prices_attribute_unusable"
 PRICE_UNAVAILABLE_EMPTY: Final = "frank_prices_empty"
 PRICE_TOMORROW_NOT_PUBLISHED: Final = "frank_tomorrow_not_published"
+#: Source-neutral twin of the above for the own price path.
+PRICE_NEXT_DAY_NOT_PUBLISHED: Final = "price_next_day_not_published"
 PRICE_UNAVAILABLE_UNUSABLE_ROWS: Final = "frank_prices_rows_unusable"
 PRICE_UNAVAILABLE_OPTIONS_UNREADABLE: Final = "frank_options_unreadable"
 
@@ -2189,6 +2195,7 @@ PRICE_UNAVAILABLE_REASONS: Final = (
     PRICE_UNAVAILABLE_ATTRIBUTE_UNUSABLE,
     PRICE_UNAVAILABLE_EMPTY,
     PRICE_TOMORROW_NOT_PUBLISHED,
+    PRICE_NEXT_DAY_NOT_PUBLISHED,
     PRICE_UNAVAILABLE_UNUSABLE_ROWS,
     PRICE_UNAVAILABLE_OPTIONS_UNREADABLE,
 )
@@ -2846,7 +2853,7 @@ MAX_BATTERY_RESIDUAL_VALUE_PERCENT: Final = 90
 FALLBACK_WEAR_EUR_PER_DC_KWH: Final = 0.06
 WEAR_SOURCE_DERIVED: Final = "derived"
 WEAR_SOURCE_FALLBACK: Final = "fallback"
-WEAR_SOURCE_OVERRIDE: Final = "override"
+WEAR_SOURCE_FLOOR: Final = "floor"
 
 #: How many priceable days the payback estimate requires before it will publish.
 #:

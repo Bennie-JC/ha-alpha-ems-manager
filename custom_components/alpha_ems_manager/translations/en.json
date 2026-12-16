@@ -109,6 +109,7 @@
   },
   "options": {
     "error": {
+      "netting_period_invalid_date": "Month and day do not form a real date. Use a valid date such as 1 July (29 February is not accepted).",
       "entity_not_found": "That entity does not exist. Pick one that is currently available.",
       "invalid_power_entity": "This must be a power sensor measured in W or kW.",
       "invalid_energy_entity": "This must be an energy sensor measured in Wh or kWh.",
@@ -707,6 +708,8 @@
           "boiler_kwh_day_override": "Boiler energy override (advanced)",
           "ev_kwh_day_override": "EV energy override (advanced)",
           "netting_ytd_balance_kwh": "Year-to-date netting balance",
+          "netting_period_start_month": "Netting period start: month",
+          "netting_period_start_day": "Netting period start: day",
           "grid_power_alt_entity": "Alternative grid power sensor (advanced)",
           "grid_source_override": "Grid power source (advanced)",
           "pv_power_alt_entity": "Alternative PV power sensor (advanced)",
@@ -734,6 +737,8 @@
           "clear_boiler_kwh_day_override": "Clear: Boiler energy override (advanced)",
           "clear_ev_kwh_day_override": "Clear: EV energy override (advanced)",
           "clear_netting_ytd_balance_kwh": "Clear: Netting balance (YTD)",
+          "clear_netting_period_start_month": "Clear: Netting period start (month)",
+          "clear_netting_period_start_day": "Clear: Netting period start (day)",
           "clear_grid_power_alt_entity": "Clear: Alternative grid power sensor",
           "clear_pv_power_alt_entity": "Clear: Alternative PV power sensor"
         },
@@ -742,6 +747,8 @@
           "boiler_kwh_day_override": "Optional. Forces the daily boiler energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default.",
           "ev_kwh_day_override": "Optional. Forces the daily EV charging energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default.",
           "netting_ytd_balance_kwh": "Optional. Import minus export since 1 January in kWh (0 or more), from the energy meters. Used only in 2026, without recorder statistics and with an incomplete ledger. Empty keeps the stored value.",
+          "netting_period_start_month": "Optional. Month (1-12) in which your supplier's netting year starts. Set month and day together; leave both empty for 1 January.",
+          "netting_period_start_day": "Optional. Day of that month (1-31) on which your supplier's netting year starts. 29 February is not accepted.",
           "grid_power_alt_entity": "Optional. A second sensor measuring the same grid power. The EMS compares it with the configured sensor and, in automatic mode, only switches when it is clearly better.",
           "grid_source_override": "Automatic follows the comparison: the configured sensor stays unless the alternative is clearly better. Primary or alternative forces that sensor.",
           "pv_power_alt_entity": "Optional. A second sensor measuring the same PV power. The EMS compares it with the configured sensor and, in automatic mode, only switches when it is clearly better.",
@@ -769,6 +776,8 @@
           "clear_boiler_kwh_day_override": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_ev_kwh_day_override": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_netting_ytd_balance_kwh": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_netting_period_start_month": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_netting_period_start_day": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_grid_power_alt_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_pv_power_alt_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
@@ -2081,10 +2090,6 @@
     "tariff_registry_invalid": {
       "title": "Supplier registry is not the intended one",
       "description": "The local registry override is invalid or the bundled supplier registry is unreadable (reason code: {reason}). Alpha EMS keeps using the bundled registry when it can, otherwise no supplier profile applies. Fix or remove the override file, or reinstall the integration."
-    },
-    "registry_update_available": {
-      "title": "Supplier registry update available",
-      "description": "A validated update of the supplier registry (version {version}) was downloaded and stored. Nothing is applied yet. Open the integration options, go to the economics page and confirm the supplier terms."
     },
     "health_sensor_missing": {
       "title": "A sensor is missing",
