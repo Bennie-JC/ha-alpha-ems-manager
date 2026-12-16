@@ -145,14 +145,24 @@ def _lp_view(soc_after: tuple[float, ...], *, soc0: float = 5.0) -> LpPlanView:
 
 
 def _limits() -> SimpleNamespace:
-    return SimpleNamespace(soc_for_energy=lambda energy: energy * 10.0)
+    return SimpleNamespace(
+        soc_for_energy=lambda energy: energy * 10.0,
+        energy_for_soc=lambda pct: pct / 10.0,
+    )
 
 
-def _fake_coordinator(view: LpPlanView, targets=(), floor: float = 2.0):
+def _fake_coordinator(
+    view: LpPlanView, targets=(), floor: float = 2.0, write_floor_pct=None
+):
     """Return the minimum a real ``plan_projection`` call reads from ``self``."""
     fake = SimpleNamespace(
         battery_plan=SimpleNamespace(
-            state=SimpleNamespace(limits=_limits(), floor_energy_kwh=floor)
+            state=SimpleNamespace(limits=_limits(), floor_energy_kwh=floor),
+            reserve=(
+                None
+                if write_floor_pct is None
+                else SimpleNamespace(write_floor_percent=write_floor_pct)
+            ),
         ),
         execution_targets=targets,
         lp_plan_view=lambda: view,
@@ -364,7 +374,11 @@ def test_the_effective_floor_is_the_larger_of_hard_and_reserve(
     # The plan holds at 3.0 (a raised reserve) and only dips to 2.0 at step 3.
     view = _lp_view((4.0, 3.0, 2.0, 3.0))
     targets = (_reserve_target(reserve_floor),)
-    projection = _fake_coordinator(view, targets, floor=2.0).plan_projection(HEAD)
+    # The single resolved floor is the plan's write floor (never the target's).
+    write_pct = 20.0 if reserve_floor is None else max(reserve_floor, 2.0) * 10.0
+    projection = _fake_coordinator(
+        view, targets, floor=2.0, write_floor_pct=write_pct
+    ).plan_projection(HEAD)
 
     assert projection["reserve_floor_reached_at"] == expected_at, state
 
@@ -383,6 +397,8 @@ def test_a_start_below_the_raised_floor_uses_the_below_floor_branch() -> None:
     # recovers to 3.0 at step 2, so the instant is that step's end.
     view = _lp_view((2.8, 3.0, 3.2), soc0=2.5)
     targets = (_reserve_target(3.0),)
-    projection = _fake_coordinator(view, targets, floor=2.0).plan_projection(HEAD)
+    projection = _fake_coordinator(
+        view, targets, floor=2.0, write_floor_pct=30.0
+    ).plan_projection(HEAD)
 
     assert projection["reserve_floor_reached_at"] == "2027-01-06T00:00:00+00:00"

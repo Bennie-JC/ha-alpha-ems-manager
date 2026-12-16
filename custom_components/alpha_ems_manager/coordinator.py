@@ -572,6 +572,7 @@ from .ems.forecast.price_plausibility import price_plausibility
 from .ems.forecast.state import LearnedState
 from .ems.insight.achievable_power import AchievablePowerState
 from .ems.insight.advice import AdviceState
+from .ems.insight.battery_flow_meter import BatteryFlowMeter
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import CounterWindow
 from .ems.insight.reconcile_campaign import (
@@ -2242,6 +2243,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: every refresh. Sign-normalised charge only -- discharge is a separate
         #: question and is not what a charge target is measured against.
         self._battery_charge_accumulator: QuarterAccumulator | None = None
+        self.battery_flow_meter: BatteryFlowMeter | None = None
         self._log = _ThrottledLogger()
         self.last_balance: BalanceSample | None = None
         #: The Stage-A execution targets this refresh published. Read by the
@@ -3134,6 +3136,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             QuarterAccumulator(tz, sanitizer=sanitize_load_w)
             if self.config.battery_power_entity
             else None
+        )
+        # Day-scoped measurement of charge and discharge per quarter, fed from
+        # every ``_sample``. Deliberately not reset with the execution run.
+        self.battery_flow_meter = (
+            BatteryFlowMeter(tz) if self.config.battery_power_entity else None
         )
 
         # Home Assistant has not necessarily finished starting when this entry is
@@ -5960,16 +5967,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             write_floor_kwh = _plan_floor_energy_kwh(
                 plan, None if lp_state is None else lp_state.limits
             )
+            # One floor: the plan's resolved write floor, the same value the LP
+            # and battery_plan use (nominal, unrounded). The LP-state hard
+            # minimum is only the fallback while the plan has no reserve yet;
+            # the actionable target's reserve floor is no longer a second term.
             if write_floor_kwh is not None:
-                floor_energy_kwh = max(floor_energy_kwh, write_floor_kwh)
-            # The plan never goes below its emergency-reserve floor, so the
-            # time "the plan reaches the floor" is read against the larger of
-            # the hard minimum and the actionable target's reserve floor (same
-            # DC kWh). The target's value is an approximation for later steps.
-            # Read-only: the hard floor and every write path are untouched.
-            floor_target = actionable_target(self.execution_targets, moment)
-            if floor_target is not None:
-                floor_energy_kwh = max(floor_energy_kwh, floor_target.reserve_floor_kwh)
+                floor_energy_kwh = write_floor_kwh
             return lp_plan_projection(
                 view,
                 self.execution_targets,
@@ -10625,6 +10628,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.hass, self._role_accumulators, self._role_entities, moment
         )
 
+        power = None
+        if (
+            self.battery_flow_meter is not None
+            or self._battery_charge_accumulator is not None
+        ):
+            power = self._canonical_battery_power_w()
+        if self.battery_flow_meter is not None:
+            self.battery_flow_meter.add_sample(moment, power)
+
         if self._battery_charge_accumulator is not None:
             # Charging only: a charge target is measured against energy that went
             # *in*, and netting a discharge against it would report a pack that
@@ -10632,7 +10644,6 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # nothing persists this series -- it exists to be read in flight, via
             # ``open_energy_kwh``, which is the only way to know progress inside a
             # quarter rather than after it.
-            power = self._canonical_battery_power_w()
             charge_w = None if power is None else max(0.0, power)
             for closed in self._battery_charge_accumulator.add_sample(moment, charge_w):
                 # Closed quarters are added to the window total rather than
