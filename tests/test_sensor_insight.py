@@ -743,16 +743,16 @@ def _explained(step_args, insight_action, recovery=None, confirmed=True):
     return coordinator.decision_explanation
 
 
-def test_decision_explanation_shows_hold_for_a_self_consume_head_row() -> None:
+def test_decision_explanation_shows_self_consume_for_a_self_consume_head_row() -> None:
     # The raw step discharges without export: the plan row is self_consume.
     raw_discharge = (0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 4.0, 0.0)
-    assert _explained_action(raw_discharge, Action.DISCHARGE) == "hold"
+    assert _explained_action(raw_discharge, Action.DISCHARGE) == "self_consume"
 
 
 def test_decision_explanation_describes_self_consume_as_own_use() -> None:
     raw_discharge = (0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 4.0, 0.0)
     found = _explained(raw_discharge, Action.DISCHARGE)
-    assert found.action == "hold"
+    assert found.action == "self_consume"
     assert "discharging the battery for own consumption" in found.text_en
     assert "de batterij ontlaadt voor eigen verbruik" in found.text_nl
     assert "holding" not in found.text_en

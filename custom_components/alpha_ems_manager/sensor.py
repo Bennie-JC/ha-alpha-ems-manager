@@ -1383,6 +1383,13 @@ def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
     return _round(rows[k]["battery_kw"], BATTERY_KW_PRECISION)
 
 
+def _ng_next_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """``planned_battery_kw``: planned kW (negative) of a self_consume row."""
+    if not callable(getattr(coordinator, "display_plan_view", None)):
+        return {"planned_battery_kw": None}
+    return {"planned_battery_kw": _self_consume_power_kw(coordinator)}
+
+
 def _lp_current_row(coordinator: AlphaEmsCoordinator, view: Any) -> Any:
     """The translated, smoothed row of ``view`` for the quarter that contains now.
 
@@ -3271,6 +3278,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         translation_key=SENSOR_NG_NEXT_ACTION,
         options=list(NG_ACTION_OPTIONS),
         value_fn=_ng_next_action_value,
+        attributes_fn=_ng_next_action_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_DECISION_REASON,

@@ -1589,7 +1589,8 @@
           "charge": "Laden",
           "discharge": "Ontladen",
           "hold": "Vasthouden",
-          "curtail": "Begrenzen"
+          "curtail": "Begrenzen",
+          "self_consume": "Eigen verbruik"
         }
       },
       "ng_active_strategy": {

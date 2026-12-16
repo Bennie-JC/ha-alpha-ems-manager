@@ -3138,7 +3138,7 @@ SENSOR_NG_TARIFFS_UPDATED: Final = "ng_tariffs_updated"
 
 #: The four values of the insight ``Action``. Its own tuple on purpose:
 #: ``ECONOMIC_ACTION_OPTIONS`` has a larger vocabulary and stays untouched.
-NG_ACTION_OPTIONS: Final = ("charge", "discharge", "hold", "curtail")
+NG_ACTION_OPTIONS: Final = ("charge", "discharge", "hold", "curtail", "self_consume")
 NG_STRATEGY_OPTIONS: Final = ("lp", "dp", "native", "off")
 NG_FALLBACK_REASON_OPTIONS: Final = (
     "solver_failed",

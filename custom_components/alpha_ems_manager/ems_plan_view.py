@@ -314,10 +314,11 @@ _ZERO_POWER_ACTIONS = frozenset({"hold"})
 def advice_action(row_action: str) -> str:
     """Map a translated row label to the advice vocabulary (``NG_ACTION_OPTIONS``).
 
-    ``export`` is a discharge to the grid; hold, self_consume and every refused
-    or unknown label show ``hold``.
+    ``export`` is a discharge to the grid; ``self_consume`` stays its own
+    advice (the battery covers the house load); hold and every refused or
+    unknown label show ``hold``.
     """
-    if row_action in ("charge", "discharge", "curtail"):
+    if row_action in ("charge", "discharge", "curtail", "self_consume"):
         return row_action
     return "discharge" if row_action == "export" else "hold"
 
