@@ -629,7 +629,7 @@
           "pv_power_alt_entity": "Optional. A second sensor measuring the same PV power. The EMS compares it with the configured sensor and, in automatic mode, only switches when it is clearly better.",
           "pv_source_override": "Automatic follows the comparison: the configured sensor stays unless the alternative is clearly better. Primary or alternative forces that sensor.",
           "battery_throughput_cost_eur_per_kwh": "Optional override. Empty: wear is derived from investment, subsidy, residual value and warranty cycles (EUR per DC kWh; 0.06 without investment). A value here is EUR per AC kWh, both ways.",
-          "battery_export_margin_eur_per_kwh": "Extra gain in euros per kWh the battery exports, on top of what self-consumption earns (default 0.01). Zero switches it off. Own solar export is exempt. Never lowers the reserve.",
+          "battery_export_margin_eur_per_kwh": "Extra gain in euros per kWh the battery exports, on top of what self-consumption earns (default 0.02). Zero switches it off. Own solar export is exempt. Never lowers the reserve.",
           "grid_charge_margin_eur_per_kwh": "Extra required gain in euros per kWh bought from the grid for charging (default 0.005 floor). Zero switches it off. Own solar, house supply and reserve charging are exempt.",
           "minimum_trade_gain_eur": "Minimum gain in euros a single charge or discharge stretch must earn before it is planned. Zero takes every trade the prices justify. Reserve charging and own solar ignore it.",
           "own_price_source_enabled": "On by default. Prices are fetched from the sources below instead of requiring a Frank entry. Turn it off only to fall back on a Frank entry.",
