@@ -33,6 +33,7 @@ from . import upgrade_fixtures as uf
 
 START_ADVICE = "ng_start_advice_time"
 COP_TREND = "forecast_error_trend_cop"
+RETIRED_NEXT_CHANGE = "emergency_next_change"
 
 
 def _entry(hass, mock_config_entry, **options) -> MockConfigEntry:
@@ -122,6 +123,18 @@ async def test_reserve_sensor_entries_follow_the_option(
         assert (f"{entry.entry_id}_{description.key}" in ids) is enabled
 
 
+@pytest.mark.parametrize("enabled", [False, True], ids=["reserve_off", "reserve_on"])
+async def test_retired_next_change_entry_is_removed_silently(
+    hass, mock_config_entry, source_entities, enabled
+) -> None:
+    """The merged next-change sensor goes at setup, whatever the reserve option."""
+    entry = _entry(hass, mock_config_entry, **{CONF_EMERGENCY_RESERVE_ENABLED: enabled})
+    uf.register_sensor(hass, entry, RETIRED_NEXT_CHANGE)
+    await _setup(hass, entry)
+    assert f"{entry.entry_id}_{RETIRED_NEXT_CHANGE}" not in _unique_ids(hass, entry)
+    assert not [i for (_, i) in ir.async_get(hass).issues if "next_change" in i]
+
+
 async def test_cleanup_ignores_other_platforms_and_domains(
     hass, mock_config_entry
 ) -> None:
@@ -181,3 +194,51 @@ def test_gated_set_covers_every_conditional_expectation_sensor() -> None:
     } <= conditional
     assert conditional <= _option_gated_sensor_keys()
     assert always.isdisjoint(_option_gated_sensor_keys())
+
+
+TARIFFS_UPDATED = "ng_tariffs_updated"
+
+
+@pytest.mark.parametrize(
+    ("possible", "kept"),
+    [(False, False), (True, True), (None, True)],
+    ids=["false_drops", "true_keeps", "unset_keeps"],
+)
+async def test_tariffs_updated_sensor_follows_the_auto_confirm_answer(
+    hass, mock_config_entry, source_entities, possible, kept
+) -> None:
+    """The answer is stored before the platform forward; the registry follows it."""
+    from unittest.mock import patch
+
+    entry = _entry(hass, mock_config_entry)
+    uf.register_sensor(hass, entry, TARIFFS_UPDATED)
+
+    async def _answer(hass_, entry_, registry) -> bool:
+        entry_.runtime_data.tariff_auto_confirm_possible = possible
+        return False
+
+    with patch(
+        "custom_components.alpha_ems_manager.ems_runtime.tariff_auto_confirm"
+        ".async_auto_confirm",
+        _answer,
+    ):
+        await _setup(hass, entry)
+    assert (f"{entry.entry_id}_{TARIFFS_UPDATED}" in _unique_ids(hass, entry)) is kept
+    assert not [i for (_, i) in ir.async_get(hass).issues if "tariffs_updated" in i]
+
+
+async def test_tariffs_updated_sensor_created_when_the_answer_comes_after(
+    hass, mock_config_entry, source_entities
+) -> None:
+    """Sensor setup before any answer exists (nothing stored): the sensor stays."""
+    from unittest.mock import AsyncMock, patch
+
+    entry = _entry(hass, mock_config_entry)
+    with patch(
+        "custom_components.alpha_ems_manager.ems_runtime.tariff_auto_confirm"
+        ".async_auto_confirm",
+        AsyncMock(return_value=False),
+    ):
+        await _setup(hass, entry)
+    assert entry.runtime_data.tariff_auto_confirm_possible is None
+    assert f"{entry.entry_id}_{TARIFFS_UPDATED}" in _unique_ids(hass, entry)

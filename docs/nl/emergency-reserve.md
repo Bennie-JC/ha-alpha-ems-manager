@@ -114,7 +114,7 @@ De doelen mogen van normaal tot aangekondigd niet dalen; anders toont het formul
 
 ## Sensoren
 
-Negen optionele sensoren tonen de toestand van de functie. De entiteit-ids hieronder gebruiken
+Acht optionele sensoren tonen de toestand van de functie. De entiteit-ids hieronder gebruiken
 de plaatsaanduiding `sensor.<device>_<key>`; zie
 [Je entiteit-ids vinden](dashboard.md#je-entiteit-ids-vinden).
 
@@ -123,10 +123,9 @@ de plaatsaanduiding `sensor.<device>_<key>`; zie
 | `emergency_reserve_percent` | Huidige reserve, % |
 | `emergency_reserve_kwh` | Huidige reserve, kWh |
 | `emergency_backup_hours` | Hoe lang de reserve de kritieke belasting kan voeden |
-| `emergency_reserve_reason` | Risiconiveau en reden (attributen: niveau, redencode, venster) |
+| `emergency_reserve_reason` | Risiconiveau en reden (attributen: niveau, redencode, venster, tijd en reden van de volgende wijziging) |
 | `emergency_weather_warnings` | Aantal actieve waarschuwingen (attributen noemen ze) |
 | `emergency_interruptions` | Aantal bekende onderbrekingen (attributen noemen ze) |
-| `emergency_next_change` | Wanneer de reserve naar verwachting weer verandert |
 | `emergency_reserve_cost` | Geschatte kosten van het vasthouden van de reserve, euro |
 | `emergency_sources` | Aantal gezonde bronnen (attributen: status en leeftijd per bron) |
 
@@ -139,7 +138,6 @@ type: entities
 title: Noodreserve
 entities:
   - entity: sensor.<device>_emergency_reserve_reason
-  - entity: sensor.<device>_emergency_next_change
   - entity: sensor.<device>_emergency_sources
 ```
 
@@ -194,3 +192,15 @@ een schatting: het echte verbruik tijdens een storing kan afwijken.
 - De weerfeeds worden lokaal vergeleken; er worden geen coördinaten verstuurd.
 - De storingsfeed krijgt alleen de postcode van 4 cijfers, verder niets.
 - De agenda wordt lokaal uit Home Assistant gelezen.
+
+## De ondergrens-hold en wanneer die wordt losgelaten
+
+Als er geen actie wordt uitgevoerd (besturing geblokkeerd, niets te commanderen, een
+geweigerde start), wordt de reserve gedragen door een vluchtige ondergrens-hold: een
+dispatch op 0 kW met als afkapwaarde het hoogste van de reservegrens en de eigen
+ontlaadgrens van de omvormer. Die hold heeft alleen zin dicht bij de ondergrens. Zolang de
+batterij meer dan 5 procentpunt boven de ondergrens zit, laat Alpha EMS zijn eigen hold
+los (stop, daarna de rustwaarden), zodat de omvormer het huis zelf voedt. De hold wordt
+opnieuw geschreven zodra de batterij op of binnen 2 punten boven de ondergrens zit; ertussen
+verandert er niets, zodat een laadtoestand die rond een drempel schommelt geen herhaalde
+writes veroorzaakt. De eigen afkapinstelling van de omvormer wordt nooit geschreven.

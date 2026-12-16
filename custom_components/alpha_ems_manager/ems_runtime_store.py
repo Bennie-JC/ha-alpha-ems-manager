@@ -50,6 +50,24 @@ def _validate(raw: Any) -> dict[str, Any]:
     trend = raw.get("forecast_error_trend")
     if isinstance(trend, dict):  # a malformed trend resets; it never blocks the store
         doc["forecast_error_trend"] = trend
+    power = raw.get("achievable_power")
+    if isinstance(power, dict):  # additive section: malformed resets, never blocks
+        doc["achievable_power"] = power
+    wear = raw.get("wear_exposure")
+    if isinstance(wear, dict):  # additive section: malformed resets, never blocks
+        doc["wear_exposure"] = wear
+    capacity = raw.get("capacity_trend")
+    if isinstance(capacity, dict):  # additive section: malformed resets, never blocks
+        doc["capacity_trend"] = capacity
+    advice = raw.get("advice_state")
+    if isinstance(advice, dict):  # additive section: malformed resets, never blocks
+        doc["advice_state"] = advice
+    bias = raw.get("bias_correction")
+    if isinstance(bias, dict):  # additive section: malformed resets, never blocks
+        doc["bias_correction"] = bias
+    raise_doc = raw.get("reserve_raise")
+    if isinstance(raise_doc, dict):  # additive section: malformed resets, never blocks
+        doc["reserve_raise"] = raise_doc
     cursor = raw.get("cursor", {})
     if not isinstance(cursor, dict):
         raise ValueError("cursor is malformed")

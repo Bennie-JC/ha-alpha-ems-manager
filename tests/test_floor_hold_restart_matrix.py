@@ -185,3 +185,15 @@ async def test_the_hold_is_unchanged_across_an_options_reload(
     assert cutoffs and all(c >= READBACK for c in cutoffs), cutoffs
     assert all(c >= coord._discharge_cutoff_readback() for c in cutoffs)
     assert min(cutoffs) >= PLAN_CUTOFF
+
+
+@pytest.fixture(autouse=True)
+def _soc_unknown(monkeypatch):
+    """These tests pin the hold's floor and writes, not the release margins.
+
+    An unreadable SoC keeps the protection (the hold is never dropped blind);
+    the release and re-arm margins are pinned in test_floor_hold_release_above_floor.
+    """
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    monkeypatch.setattr(AlphaEmsCoordinator, "_read_soc_percent", lambda self: None)

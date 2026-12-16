@@ -208,3 +208,179 @@ async def test_forecast_error_trend_round_trip_and_corrupt_reset(
     await reloaded.async_load()
     assert reloaded.get("forecast_error_trend") is None
     assert reloaded.set_section("forecast_error_trend", payload)  # not read-only
+
+
+async def test_achievable_power_round_trip_missing_and_malformed(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()  # no section: loads
+    assert store.get("achievable_power") is None
+    payload = {"bands": {}}
+    assert store.set_section("achievable_power", payload)
+    await store.async_flush()
+    again = EmsRuntimeStore(hass, "entry1")
+    await again.async_load()
+    assert again.get("achievable_power") == payload
+    # A section with the additive guard fields round-trips unchanged.
+    guarded = {
+        "bands": {},
+        "auto": {
+            "charge_50_70": {
+                "auto_applied_since": "2027-01-01T00:00:00+00:00",
+                "confirmations": 4,
+                "guard_reason": None,
+            }
+        },
+    }
+    assert again.set_section("achievable_power", guarded)
+    await again.async_flush()
+    third = EmsRuntimeStore(hass, "entry1")
+    await third.async_load()
+    assert third.get("achievable_power") == guarded
+    hass_storage[KEY] = {
+        "version": 1,
+        "key": KEY,
+        "data": {"achievable_power": "corrupt", "cursor": {}},
+    }
+    reloaded = EmsRuntimeStore(hass, "entry1")
+    await reloaded.async_load()
+    assert reloaded.get("achievable_power") is None
+    assert reloaded.set_section("achievable_power", payload)  # not read-only
+    with pytest.raises(KeyError):
+        reloaded.set_section("unknown_section", {})
+
+
+async def test_wear_exposure_round_trip_missing_and_malformed(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()  # no section: loads
+    assert store.get("wear_exposure") is None
+    payload = {"days": {"2026-01-01": {"quarters": 1}}, "last_soc_percent": 50.0}
+    assert store.set_section("wear_exposure", payload)
+    await store.async_flush()
+    again = EmsRuntimeStore(hass, "entry1")
+    await again.async_load()
+    assert again.get("wear_exposure") == payload
+    hass_storage[KEY] = {
+        "version": 1,
+        "key": KEY,
+        "data": {"wear_exposure": "corrupt", "cursor": {}},
+    }
+    reloaded = EmsRuntimeStore(hass, "entry1")
+    await reloaded.async_load()
+    assert reloaded.get("wear_exposure") is None
+    assert reloaded.set_section("wear_exposure", payload)  # not read-only
+
+
+async def test_capacity_trend_round_trip_old_store_and_malformed(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[KEY] = {  # an old store without the section still loads
+        "version": 1,
+        "key": KEY,
+        "data": {"wear_exposure": {"days": {}}, "cursor": {}},
+    }
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()
+    assert store.get("capacity_trend") is None
+    payload = {"factor": 1.1, "status": "raising", "last_direction": 1}
+    assert store.set_section("capacity_trend", payload)
+    await store.async_flush()
+    again = EmsRuntimeStore(hass, "entry1")
+    await again.async_load()
+    assert again.get("capacity_trend") == payload
+    hass_storage[KEY] = {
+        "version": 1,
+        "key": KEY,
+        "data": {"capacity_trend": "corrupt", "cursor": {}},
+    }
+    reloaded = EmsRuntimeStore(hass, "entry1")
+    await reloaded.async_load()
+    assert reloaded.get("capacity_trend") is None
+    assert reloaded.set_section("capacity_trend", payload)  # not read-only
+
+
+async def test_advice_state_round_trip_old_store_and_malformed(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[KEY] = {  # an old store without the section still loads
+        "version": 1,
+        "key": KEY,
+        "data": {"capacity_trend": {"factor": 1.0}, "cursor": {}},
+    }
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()
+    assert store.get("advice_state") is None
+    payload = {"topics": {"reserve": {"pending": None, "streak": 1}}}
+    assert store.set_section("advice_state", payload)
+    await store.async_flush()
+    again = EmsRuntimeStore(hass, "entry1")
+    await again.async_load()
+    assert again.get("advice_state") == payload
+    hass_storage[KEY] = {
+        "version": 1,
+        "key": KEY,
+        "data": {"advice_state": "corrupt", "cursor": {}},
+    }
+    reloaded = EmsRuntimeStore(hass, "entry1")
+    await reloaded.async_load()
+    assert reloaded.get("advice_state") is None
+    assert reloaded.set_section("advice_state", payload)  # not read-only
+
+
+async def test_bias_correction_round_trip_old_store_and_malformed(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[KEY] = {  # an old store without the section still loads
+        "version": 1,
+        "key": KEY,
+        "data": {"advice_state": {"topics": {}}, "cursor": {}},
+    }
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()
+    assert store.get("bias_correction") is None
+    payload = {"v": 1, "load": {"factor": 0.95}, "pv": {"factor": 1.02}}
+    assert store.set_section("bias_correction", payload)
+    await store.async_flush()
+    again = EmsRuntimeStore(hass, "entry1")
+    await again.async_load()
+    assert again.get("bias_correction") == payload
+    hass_storage[KEY] = {
+        "version": 1,
+        "key": KEY,
+        "data": {"bias_correction": "corrupt", "cursor": {}},
+    }
+    reloaded = EmsRuntimeStore(hass, "entry1")
+    await reloaded.async_load()
+    assert reloaded.get("bias_correction") is None
+    assert reloaded.set_section("bias_correction", payload)  # not read-only
+
+
+async def test_reserve_raise_round_trip_old_store_and_malformed(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[KEY] = {
+        "version": 1,
+        "key": KEY,
+        "data": {"advice_state": {"topics": {}}, "cursor": {}},
+    }
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()
+    assert store.get("reserve_raise") is None
+    payload = {"v": 1, "raise_percent": 2, "evidence_days": 20}
+    assert store.set_section("reserve_raise", payload)
+    await store.async_flush()
+    again = EmsRuntimeStore(hass, "entry1")
+    await again.async_load()
+    assert again.get("reserve_raise") == payload
+    hass_storage[KEY] = {
+        "version": 1,
+        "key": KEY,
+        "data": {"reserve_raise": "corrupt", "cursor": {}},
+    }
+    reloaded = EmsRuntimeStore(hass, "entry1")
+    await reloaded.async_load()
+    assert reloaded.get("reserve_raise") is None
+    assert reloaded.set_section("reserve_raise", payload)

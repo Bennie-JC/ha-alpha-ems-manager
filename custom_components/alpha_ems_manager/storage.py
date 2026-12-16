@@ -170,6 +170,19 @@ def index_for_start_utc(day: date, start: datetime, tz: Any) -> int:
     return round(delta.total_seconds() / (QUARTER_MINUTES * 60))
 
 
+def _source_tag(raw: Any) -> dict[str, Any] | None:
+    """Validate a stored source tag; anything malformed reads as no tag."""
+    if not isinstance(raw, dict):
+        return None
+    fingerprint = raw.get("fingerprint")
+    single = raw.get("single_device")
+    if not isinstance(fingerprint, str) or not fingerprint:
+        return None
+    if single is not None and not isinstance(single, bool):
+        single = None
+    return {"fingerprint": fingerprint, "single_device": single}
+
+
 @dataclass(slots=True)
 class DayRecord:
     """One calendar day of learned household load, in chronological intervals."""
@@ -303,6 +316,10 @@ class DayRecord:
     #: on any day that never became finalisable -- which is a defined state that
     #: withholds the lifetime total's completeness claim, never a zero.
     final_benefit: dict[str, Any] | None = None
+    #: Which configured sensors fed this day's series: ``{"fingerprint": str,
+    #: "single_device": bool | None}``. Set once when the record is created and
+    #: never rewritten; ``None`` on a day stored before the tag existed.
+    source_tag: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         """Size the parallel lists to the day's real interval count."""
@@ -645,6 +662,9 @@ class DayRecord:
                 # Omitted entirely without a usable reading, like the arrays
                 # above: a record without roles serialises as before.
                 payload[key] = series
+        if self.source_tag is not None:
+            # Omitted while absent: an untagged record serialises as before.
+            payload["st"] = dict(self.source_tag)
         if self.open_value is not None:
             # Omitted while absent, exactly as the five arrays above are, so a
             # document from a day that never had a usable opening reading is
@@ -714,6 +734,7 @@ class DayRecord:
         # dataset a later phase will price.
         record.grid_import = _numeric_list(raw.get("gi"), count)
         record.grid_export = _numeric_list(raw.get("gx"), count)
+        record.source_tag = _source_tag(raw.get("st"))
         # Absent on every document written before the per-role series existed.
         for role, key in ROLE_KEYS.items():
             if key in raw:
@@ -1050,6 +1071,10 @@ class LearningStore:
         self.execution_record: dict[str, Any] | None = None
         #: The EMS's own floor hold, ``{floor_percent, written_at}`` and nothing else.
         self.floor_hold: dict[str, Any] | None = None
+        #: Whether the EMS commanded the PV switch off and has not restored it on.
+        #: Additive key in the same ``execution`` section as the floor hold; a
+        #: restart reads it to switch PV on before anything else.
+        self.pv_off: bool = False
         #: Compact diagnostics counters that must survive a restart: the local day
         #: they belong to, the campaign starts of that day, a bounded tail of the
         #: control events and dispatch-gap records, and the lifetime
@@ -1059,6 +1084,8 @@ class LearningStore:
         # Last successfully read inverter discharge cutoff (percent). Read-only
         # memory; nothing ever writes it to the inverter.
         self.last_inverter_cutoff_percent: float | None = None
+        #: Shadow-evidence refresh count (diagnostic memory, never executed).
+        self.shadow_evidence_refreshes: int = 0
         #: One compact record per Stage-A refresh, oldest first, bounded.
         #:
         #: **Without this nothing this optimiser decides is auditable.** The
@@ -1230,6 +1257,8 @@ class LearningStore:
             # Absent or malformed reads as no hold, never as an assertion of one.
             hold = execution.get("floor_hold")
             self.floor_hold = dict(hold) if isinstance(hold, dict) else None
+            # Only a literal True is a claim; anything else reads as none.
+            self.pv_off = execution.get("pv_off") is True
             # Absent or invalid (non-numeric, bool, NaN, outside 0..100) reads as
             # unknown, never as a value.
             cutoff = execution.get("last_inverter_cutoff_percent")
@@ -1239,6 +1268,13 @@ class LearningStore:
                 and not isinstance(cutoff, bool)
                 and 0.0 <= cutoff <= 100.0
                 else None
+            )
+            # Absent or unusable reads as zero evidence.
+            count = execution.get("shadow_evidence_refreshes")
+            self.shadow_evidence_refreshes = (
+                count
+                if isinstance(count, int) and not isinstance(count, bool) and count > 0
+                else 0
             )
             # Absent on every document written before beta.42, and absence means no
             # campaign was open -- never an assertion that one was. A malformed entry
@@ -1332,10 +1368,14 @@ class LearningStore:
             execution["record"] = self.execution_record
         if self.floor_hold is not None:
             execution["floor_hold"] = dict(self.floor_hold)
+        if self.pv_off:
+            execution["pv_off"] = True
         if self.last_inverter_cutoff_percent is not None:
             execution["last_inverter_cutoff_percent"] = (
                 self.last_inverter_cutoff_percent
             )
+        if self.shadow_evidence_refreshes:
+            execution["shadow_evidence_refreshes"] = self.shadow_evidence_refreshes
         if self.campaign_lifecycle is not None:
             execution["lifecycle"] = dict(self.campaign_lifecycle)
         if self.campaign_announcement is not None:
@@ -1380,6 +1420,14 @@ class LearningStore:
         if value is None or self.last_inverter_cutoff_percent == value:
             return False
         self.last_inverter_cutoff_percent = float(value)
+        self.schedule_save()
+        return True
+
+    def note_shadow_evidence(self, refreshes: int) -> bool:
+        """Remember the shadow-evidence count; save only when it changed."""
+        if self.shadow_evidence_refreshes == refreshes:
+            return False
+        self.shadow_evidence_refreshes = int(refreshes)
         self.schedule_save()
         return True
 
@@ -1428,14 +1476,21 @@ class LearningStore:
         self.open_integration = None
         await self._store.async_remove()
 
-    def get_or_create(self, day: date, tz: Any) -> DayRecord:
-        """Return the record for ``day``, creating and pruning as needed."""
+    def get_or_create(
+        self, day: date, tz: Any, *, source_tag: dict[str, Any] | None = None
+    ) -> DayRecord:
+        """Return the record for ``day``, creating and pruning as needed.
+
+        ``source_tag`` is applied only when the record is created; an existing
+        record is never re-tagged.
+        """
         record = self.days.get(day)
         if record is None:
             record = DayRecord(
                 day=day,
                 tz_key=str(tz),
                 interval_count=expected_quarters_for(day, tz),
+                source_tag=dict(source_tag) if source_tag is not None else None,
             )
             # Pruned *before* the new day joins the history, not after. Inserting
             # first put the new day inside the set ``prune`` clamps against, so

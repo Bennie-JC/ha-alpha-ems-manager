@@ -15,15 +15,37 @@ from typing import Any
 
 from homeassistant.util import dt as dt_util
 
-from ..const import (
-    CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
-    CONF_PV_CURTAIL_SUPPORTED,
-    DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
-)
+from ..const import CONF_PV_CURTAIL_SUPPORTED
 from ..ems.assets.pv import InverterSpec
+from ..ems.insight.baseline import (
+    self_consumption_net_return,
+    simulate_self_consumption_flows,
+)
+from ..ems.insight.daily_evaluation import (
+    SECTION_EVALUATION,
+    build_record,
+    not_computed_record,
+)
+from ..ems.insight.findings import SECTION_FINDINGS, build_findings
 from ..ems.insight.missed import curtailment_value, missed_value
+from ..ems.insight.regret_ladder import (
+    REASON_NO_ISSUED_PLAN,
+    SECTION_REGRET,
+    STEP_CONSTRAINED,
+    STEP_ISSUED,
+    STEP_UNCONSTRAINED,
+    issued_plan_from_evidence,
+    ladder_from_flows,
+    replay_issued,
+    unavailable_record,
+)
 from ..ems.optimizer.margins import wear_dc_from_ac_option
-from ..ems_bridge import _battery, entry_options, snapshot_from_coordinator
+from ..ems_bridge import (
+    _battery,
+    entry_options,
+    resolved_wear_eur_per_kwh,
+    snapshot_from_coordinator,
+)
 from ..ems_insight_inputs import (
     MISSED_STORED_VALUE_EUR_KWH,
     build_day_inputs,
@@ -31,16 +53,6 @@ from ..ems_insight_inputs import (
 )
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def _wear(options: Any) -> float:
-    value = options.get(
-        CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
-        DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
-    )
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH
-    return max(0.0, float(value))
 
 
 def on_day_close(coord: Any, day: date, tz: Any) -> None:
@@ -53,6 +65,117 @@ def on_day_close(coord: Any, day: date, tz: Any) -> None:
         )
 
 
+def _day_prices(coord: Any, day: date, tz: Any) -> dict[Any, tuple[float, float]]:
+    """Quarter prices of ``day``: the in-memory capture, else the stored quarters.
+
+    The stored quarters are priced from the price options (feed-in fee per kWh,
+    netting regime of the day), as the price sensors are; never the fixed fee.
+    """
+    prices = dict(coord._day_prices.get(day, {}))
+    if prices:
+        return prices
+    try:
+        rows = coord.display_price_rows()
+    except Exception:
+        return {}
+    return {
+        start: (imp, exp)
+        for start, _market, imp, exp in rows
+        if imp is not None and exp is not None and start.astimezone(tz).date() == day
+    }
+
+
+def _store_evaluation(coord: Any, day: date, record: dict[str, Any]) -> None:
+    """Replace the ``evaluation`` section of ``day`` (never raises)."""
+    try:
+        store = getattr(coord, "evidence_store", None)
+        if store is not None:
+            store.merge_section(day.isoformat(), SECTION_EVALUATION, record)
+    except Exception:
+        _LOGGER.debug("Evaluation record for %s not stored", day, exc_info=True)
+
+
+def _store_regret(coord: Any, day: date, record: dict[str, Any]) -> None:
+    """Replace the `regret` section of `day` (never raises)."""
+    try:
+        store = getattr(coord, "evidence_store", None)
+        if store is not None:
+            store.merge_section(day.isoformat(), SECTION_REGRET, record)
+    except Exception:
+        _LOGGER.debug("Regret record for %s not stored", day, exc_info=True)
+
+
+def _store_findings(coord: Any, day: date, regret: dict[str, Any]) -> None:
+    """Replace the `findings` section of `day` from its regret (never raises)."""
+    try:
+        store = getattr(coord, "evidence_store", None)
+        if store is not None:
+            store.merge_section(
+                day.isoformat(), SECTION_FINDINGS, build_findings(regret)
+            )
+    except Exception:
+        _LOGGER.debug("Findings for %s not stored", day, exc_info=True)
+
+
+def _regret_record(
+    coord: Any,
+    day: date,
+    tz: Any,
+    inputs: Any,
+    report: Any,
+    battery: Any,
+    wear: float,
+    make_problem: Any,
+    reserve_frac: float | None,
+) -> dict[str, Any]:
+    """The cost ladder of the day (runs in the executor, never raises)."""
+    failures: dict[str, str] = {}
+    issued = constrained = None
+    try:
+        store = getattr(coord, "evidence_store", None)
+        day_sections = store.get_day(day.isoformat()) if store is not None else None
+        plan = issued_plan_from_evidence(
+            (day_sections or {}).get("plans"), [a.start for a in inputs.actuals], tz
+        )
+        issued = replay_issued(plan, inputs.actuals, battery, inputs.run.soc_start_kwh)
+    except ValueError as err:
+        failures[STEP_ISSUED] = str(err) or REASON_NO_ISSUED_PLAN
+    except Exception as err:
+        failures[STEP_ISSUED] = type(err).__name__
+    try:
+        if reserve_frac is None or reserve_frac <= battery.min_soc_frac:
+            constrained = report.perfect_flows
+        else:
+            reserved = replace(
+                battery, min_soc_frac=min(reserve_frac, battery.max_soc_frac - 0.01)
+            )
+            constrained = missed_value(
+                inputs.run,
+                inputs.actuals,
+                partial(make_problem, battery=reserved),
+                wear,
+                MISSED_STORED_VALUE_EUR_KWH,
+                False,
+            ).perfect_flows
+    except Exception as err:
+        failures[STEP_CONSTRAINED] = type(err).__name__
+    return ladder_from_flows(
+        inputs.run.flows,
+        inputs.actuals,
+        inputs.run.soc_start_kwh,
+        wear,
+        MISSED_STORED_VALUE_EUR_KWH,
+        tz,
+        issued_flows=issued,
+        constrained_flows=constrained,
+        unconstrained_flows=report.perfect_flows or None,
+        failures={
+            **failures,
+            **({} if report.perfect_flows else {STEP_UNCONSTRAINED: "no_hindsight"}),
+        },
+    )
+
+
 async def async_close_day(coord: Any, day: date, tz: Any) -> None:
     """Compute and store the reports of one closed day; never raises."""
     try:
@@ -60,29 +183,43 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
         if record is None:
             return
         capacity = getattr(coord.config, "battery_capacity_kwh", None)
+        prices = _day_prices(coord, day, tz)
         previous = coord.store.days.get(day - timedelta(days=1))
         prev_soc = None
         if previous is not None and previous.interval_count > 0:
             prev_soc = previous.soc_at(previous.interval_count - 1)
         inputs = (
-            build_day_inputs(
-                record, coord._day_prices.get(day, {}), float(capacity), prev_soc, tz
-            )
+            build_day_inputs(record, prices, float(capacity), prev_soc, tz)
             if capacity
             else None
         )
         if inputs is None:
             _LOGGER.debug("Missed value for %s skipped: incomplete inputs", day)
+            reason = (
+                "no_battery_capacity"
+                if not capacity
+                else "no_prices"
+                if not prices
+                else "incomplete_inputs"
+            )
+            _store_evaluation(coord, day, not_computed_record(reason))
+            _store_regret(coord, day, unavailable_record(reason))
             return
         options = entry_options(coord)
         snapshot = snapshot_from_coordinator(coord, dt_util.utcnow())
         battery = _battery(snapshot)
         if battery is None:
             _LOGGER.debug("Missed value for %s skipped: no battery model", day)
+            _store_evaluation(
+                coord, day, not_computed_record("no_battery_model", len(inputs.actuals))
+            )
+            _store_regret(
+                coord, day, unavailable_record("no_battery_model", len(inputs.actuals))
+            )
             return
         band = battery.bands[0]
         wear = wear_dc_from_ac_option(
-            _wear(options), band.eta_charge, band.eta_discharge
+            resolved_wear_eur_per_kwh(coord), band.eta_charge, band.eta_discharge
         )
         battery = replace(battery, wear_eur_per_dc_kwh=wear)
         ac = snapshot.inverter_max_ac_kw
@@ -92,6 +229,7 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
             build_missed_problem,
             battery=battery,
             inverter=InverterSpec(max_ac_kw=ac, curtail_supported=False),
+            # Retrospective: the configured cap, never the live export gate.
             max_export_kw=snapshot.max_export_kw,
         )
         report = await coord.hass.async_add_executor_job(
@@ -104,6 +242,45 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
             False,
         )
         coord.insight_reports["missed"] = report
+        base_return = base_end_soc = None
+        try:
+            step_prices = [(a.import_price, a.export_price) for a in inputs.actuals]
+            soc0 = inputs.run.soc_start_kwh
+            base_return = self_consumption_net_return(
+                inputs.run.flows, step_prices, battery, soc0, wear
+            ).total_eur
+            base_end_soc = simulate_self_consumption_flows(
+                inputs.run.flows, battery, soc0
+            )[-1].soc_end_kwh
+        except Exception as err:
+            _LOGGER.debug("Baseline for %s not computed (%s)", day, err)
+        _store_evaluation(
+            coord,
+            day,
+            build_record(report, base_return, base_end_soc, len(inputs.actuals)),
+        )
+        try:
+            reserve = coord._reserve_percent_now()
+            reserve_frac = None if reserve is None else float(reserve) / 100.0
+        except Exception:
+            reserve_frac = None
+        try:
+            regret = await coord.hass.async_add_executor_job(
+                _regret_record,
+                coord,
+                day,
+                tz,
+                inputs,
+                report,
+                battery,
+                wear,
+                make_problem,
+                reserve_frac,
+            )
+        except Exception as err:
+            regret = unavailable_record(type(err).__name__, len(inputs.actuals))
+        _store_regret(coord, day, regret)
+        _store_findings(coord, day, regret)
         if options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True:
             try:
                 coord.insight_reports[

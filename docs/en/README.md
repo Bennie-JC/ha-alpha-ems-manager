@@ -23,6 +23,7 @@ Back to the [project page](../../README.md) (Dutch).
 | [Control and safety](control-and-safety.md) | Off, Shadow and Live |
 | [Solar](solar.md) | Solcast, forecasting and headroom |
 | [Diagnostics](diagnostics.md) | Why did Alpha EMS do that? |
+| [Learning limits](learning-limits.md) | The bounds and fallbacks of every learner |
 | [Troubleshooting](troubleshooting.md) | Common problems |
 
 ## Where do I start?
@@ -37,5 +38,6 @@ Puzzled by a decision it made? See [Diagnostics](diagnostics.md).
 
 ## Developer documentation
 
+- [Netting budget source for the last days of 2026](netting-budget-source.md) — research note
 - [Architecture](../ARCHITECTURE.md) — how the integration is built internally
 - [Trading Log](../TRADING_LOG.md) — a worked example of a logbook view

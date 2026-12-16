@@ -50,6 +50,7 @@ TITLES: dict[str, dict[str, str]] = {
         "plan_action_charge_pv": "Laden met zonnestroom",
         "plan_action_discharge": "Ontladen naar het huis",
         "plan_action_export": "Terugleveren",
+        "plan_action_self_consume": "Batterij dekt huisverbruik",
         "plan_no_actions": "Geen acties gepland.",
         "plan_blocked_warning": (
             "**Geen handel:** de tarieven zijn niet bevestigd. De batterij "
@@ -121,6 +122,8 @@ TITLES: dict[str, dict[str, str]] = {
         "payback_no_reason": "Niet te berekenen (geen reden gemeld)",
         "card_outage_management": "Storingsbeheer",
         "card_learning": "Leren",
+        "learning_reliability": "Betrouwbaarheid voorspelling",
+        "learning_no_reason": "Nog geen waarde (geen reden gemeld)",
         "card_system_status": "Systeemstatus en problemen",
     },
     "en": {
@@ -157,6 +160,7 @@ TITLES: dict[str, dict[str, str]] = {
         "plan_action_charge_pv": "Charge from solar",
         "plan_action_discharge": "Discharge to the house",
         "plan_action_export": "Export",
+        "plan_action_self_consume": "Battery covers house load",
         "plan_no_actions": "No actions planned.",
         "plan_blocked_warning": (
             "**Not trading:** the tariffs are not confirmed. The battery will "
@@ -228,6 +232,8 @@ TITLES: dict[str, dict[str, str]] = {
         "payback_no_reason": "Cannot be computed (no reason reported)",
         "card_outage_management": "Outage management",
         "card_learning": "Learning",
+        "learning_reliability": "Forecast reliability",
+        "learning_no_reason": "No value yet (no reason reported)",
         "card_system_status": "System status and problems",
     },
 }

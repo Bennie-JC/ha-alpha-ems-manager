@@ -843,6 +843,39 @@ def test_no_workflow_has_a_label_trigger_or_heavy_label():
         assert "labeled" not in (pr.get("types") or []), path.name
 
 
+ARM_RUNNER = "ubuntu-24.04-arm"
+ARM_JOBS = {
+    "ci.yml": {"ha_smoke_arm", "highspy_smoke_314"},
+    "ems-ng-highspy-smoke.yml": {
+        "smoke-py313",
+        "smoke-py314",
+        "smoke-ha-core",
+        "smoke-ha-integration-arm",
+    },
+}
+
+
+def test_w14_arm_jobs_run_on_arm_runner_and_amd64_leg_does_not():
+    wf_dir = WORKFLOW.parent
+    for name, ids in ARM_JOBS.items():
+        jobs = yaml.safe_load((wf_dir / name).read_text())["jobs"]
+        for job_id in ids:
+            assert jobs[job_id]["runs-on"] == ARM_RUNNER, (name, job_id)
+    smoke = yaml.safe_load((wf_dir / "ems-ng-highspy-smoke.yml").read_text())["jobs"]
+    amd = smoke["smoke-ha-integration"]["runs-on"]
+    assert ARM_RUNNER not in amd
+    assert "alpha-ems-ci" in amd
+
+
+def test_w4_pr_workflows_have_no_paths_filter():
+    for name in ("ems-ng-ci.yml", "ems-ng-highspy-smoke.yml"):
+        on = _on_of(WORKFLOW.parent / name)
+        for event in ("pull_request", "push"):
+            cfg = on.get(event) or {}
+            assert "paths" not in cfg, (name, event)
+            assert "paths-ignore" not in cfg, (name, event)
+
+
 def test_only_ems_ng_ci_triggers_on_programme_prs():
     matching = []
     for path in ALL_WORKFLOWS:
@@ -876,3 +909,44 @@ def test_required_checks_always_report():
     assert _smoke_wf()["jobs"]["gate"]["name"] == "HiGHS smoke gate"
     ng_names = {str(j.get("name", "")) for j in _load()["jobs"].values()}
     assert REQUIRED_CHECKS["agent/ems-*"] <= ng_names
+
+
+def _ci_wf() -> dict:
+    return yaml.safe_load(CI.read_text())
+
+
+def test_ci_has_dispatch_and_no_push_trigger_on_agent_branches():
+    on = _on_of(CI)
+    assert "workflow_dispatch" in on
+    branches = (on.get("push") or {}).get("branches") or []
+    assert branches == ["main"]
+    assert not any(_branch_matches(b, "agent/ems-beta70") for b in branches)
+    assert not any(_branch_matches(b, "agent/anything") for b in branches)
+
+
+def test_ci_explains_how_to_dispatch_on_a_programme_branch():
+    head = CI.read_text().split("\non:\n")[0]
+    assert "workflow_dispatch" in head
+    assert "gh workflow run ci.yml --ref agent/ems-beta70" in head
+
+
+def test_ci_every_job_has_a_timeout():
+    for name, job in _ci_wf()["jobs"].items():
+        assert isinstance(job.get("timeout-minutes"), int), name
+
+
+def test_ci_only_three_jobs_have_a_job_level_if_and_none_excludes_dispatch():
+    jobs = _ci_wf()["jobs"]
+    conds = {n: j["if"] for n, j in jobs.items() if "if" in j}
+    assert set(conds) == {"test", "coverage-report", "twin"}
+    for name, cond in conds.items():
+        assert "event_name" not in cond, name
+        assert "github.ref" not in cond, name
+    # The skip gate outputs already_passed=false for a dispatch (see
+    # tests/test_ci_skip.py), so these conditions are true.
+    skip = "needs.verify_sha.outputs.already_passed != 'true'"
+    assert conds["test"] == skip
+    assert conds["twin"] == skip
+    assert (
+        conds["coverage-report"] == "${{ always() && needs.test.result != 'skipped' }}"
+    )

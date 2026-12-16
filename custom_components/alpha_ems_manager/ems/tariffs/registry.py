@@ -576,6 +576,20 @@ def profile_at(
     return None
 
 
+def next_profile_after(
+    registry: Registry, supplier_id: str, contract_id: str, local_date: date
+) -> Profile | None:
+    """Profile with the smallest ``valid_from`` after ``local_date``, else ``None``."""
+    upcoming = [
+        p
+        for p in registry.profiles
+        if p.supplier_id == supplier_id
+        and p.contract_id == contract_id
+        and p.valid_from > local_date
+    ]
+    return min(upcoming, key=lambda p: p.valid_from, default=None)
+
+
 def load_bundled(path: Path | None = None) -> Registry:
     """Load the registry file shipped inside the package (blocking file read)."""
     target = BUNDLED_PATH if path is None else path

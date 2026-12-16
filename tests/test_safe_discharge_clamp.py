@@ -1018,7 +1018,8 @@ async def test_the_entity_count_and_the_economic_contract_are_untouched(
     # 28 -> 30 with the two realised savings sensors (#1811), 30 -> 32 with the
     # net return after wear and total payback sensors (#1814).
     # 32 -> 30 with the two EV plan sensors (planning-gated).
-    assert len(CONTRACT) == 30
+    # 30 -> 29: the total payback sensor is created only with two devices.
+    assert len(CONTRACT) == 29
     assert "safety_limited" not in ECONOMIC_ATTRIBUTES
 
     economic = hass.states.get("sensor.alpha_ems_economic_action")

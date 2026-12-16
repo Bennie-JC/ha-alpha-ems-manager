@@ -301,7 +301,9 @@
           "override_feed_in_fee_per_kwh": "Own feed-in fee (EUR/kWh, optional)",
           "override_feed_in_fee_fixed_month": "Own feed-in fee (EUR/month, optional)",
           "override_feed_in_bonus": "Own feed-in bonus (% or EUR/kWh)",
-          "override_fixed_monthly": "Own fixed monthly fee (EUR/month)"
+          "override_fixed_monthly": "Own fixed monthly fee (EUR/month)",
+          "override_purchase_markup_incl_vat": "Purchase markup incl. VAT (EUR/kWh)",
+          "override_fixed_monthly_incl_vat": "Fixed fee incl. VAT (EUR/month)"
         },
         "data_description": {
           "confirm_profile": "Leave off to keep the profile unchecked.",
@@ -317,7 +319,49 @@
           "override_feed_in_fee_per_kwh": "A cost: what you pay per kWh fed in. Leave empty to keep the catalogue value.",
           "override_feed_in_fee_fixed_month": "A cost: a fixed amount you pay per month for feeding in, regardless of volume. Leave empty to keep the catalogue value.",
           "override_feed_in_bonus": "Extra feed-in pay, only when its conditions apply to you. Leave empty to keep the catalogue value.",
-          "override_fixed_monthly": "A cost: the fixed amount you pay the supplier every month, regardless of usage. Leave empty to keep the catalogue value."
+          "override_fixed_monthly": "A cost: the fixed amount you pay the supplier every month, regardless of usage. Leave empty to keep the catalogue value.",
+          "override_purchase_markup_incl_vat": "Switch on when the amount you typed includes VAT, off when it excludes VAT.",
+          "override_fixed_monthly_incl_vat": "Switch on when the amount you typed includes VAT, off when it excludes VAT."
+        }
+      },
+      "supplier_terms_next": {
+        "title": "Confirm your next supplier terms",
+        "description": "This is the profile that takes over on its start date. Fill in and confirm it now so trading is not blocked when it starts.\n\nProfile {supplier} (source: {source}). Check every component below against your own contract. Each line shows the amount, its unit and whether VAT is included. Components marked \"please confirm\" are never applied silently: confirm the profile as shown, or enter your own value.\n\n{components_summary}\n\nStill open: {open}. Confirm each one below or enter an amount; an open component is not applied silently; when it matters for a decision, trading pauses for the affected quarters until you confirm or fill it in. Non-blocking items are left out of the costs shown.\n\n{origins}",
+        "data": {
+          "confirm_profile": "I checked and confirm these components",
+          "confirmed_conditions": "Bonus conditions that apply to me",
+          "confirm_purchase_markup": "Confirm purchase markup (EUR/kWh)",
+          "confirm_feed_in_markup": "Confirm feed-in markup (EUR/kWh)",
+          "confirm_feed_in_fee_per_kwh": "Confirm feed-in fee (EUR/kWh)",
+          "confirm_feed_in_fee_fixed_month": "Confirm feed-in fee (EUR/month)",
+          "confirm_feed_in_bonus": "Confirm feed-in bonus (% or EUR/kWh)",
+          "confirm_fixed_monthly": "Confirm fixed monthly fee (EUR/month)",
+          "override_purchase_markup": "Own purchase markup (EUR/kWh, optional)",
+          "override_feed_in_markup": "Own feed-in markup (EUR/kWh, optional)",
+          "override_feed_in_fee_per_kwh": "Own feed-in fee (EUR/kWh, optional)",
+          "override_feed_in_fee_fixed_month": "Own feed-in fee (EUR/month, optional)",
+          "override_feed_in_bonus": "Own feed-in bonus (% or EUR/kWh)",
+          "override_fixed_monthly": "Own fixed monthly fee (EUR/month)",
+          "override_purchase_markup_incl_vat": "Purchase markup incl. VAT (EUR/kWh)",
+          "override_fixed_monthly_incl_vat": "Fixed fee incl. VAT (EUR/month)"
+        },
+        "data_description": {
+          "confirm_profile": "Leave off to keep the profile unchecked.",
+          "confirmed_conditions": "Only confirmed bonus conditions count.",
+          "confirm_purchase_markup": "What the supplier adds to the market price per kWh you buy. Confirm the catalogue value or enter your own below.",
+          "confirm_feed_in_markup": "What the supplier pays on top of the market price per kWh fed in. Confirm the catalogue value or enter your own below.",
+          "confirm_feed_in_fee_per_kwh": "A cost: what you pay per kWh fed in. Confirm the catalogue value or enter your own below.",
+          "confirm_feed_in_fee_fixed_month": "A cost: a fixed monthly amount for feeding in. Confirm the catalogue value or enter your own below.",
+          "confirm_feed_in_bonus": "Extra feed-in pay, only when its conditions apply to you. Confirm the catalogue value or enter your own below.",
+          "confirm_fixed_monthly": "A cost: the fixed amount you pay the supplier each month. Confirm the catalogue value or enter your own below.",
+          "override_purchase_markup": "The markup the supplier adds to the market price for each kWh you buy. Leave empty to keep the catalogue value.",
+          "override_feed_in_markup": "What the supplier pays on top of the market price per kWh fed in. Leave empty to keep the catalogue value.",
+          "override_feed_in_fee_per_kwh": "A cost: what you pay per kWh fed in. Leave empty to keep the catalogue value.",
+          "override_feed_in_fee_fixed_month": "A cost: a fixed amount you pay per month for feeding in, regardless of volume. Leave empty to keep the catalogue value.",
+          "override_feed_in_bonus": "Extra feed-in pay, only when its conditions apply to you. Leave empty to keep the catalogue value.",
+          "override_fixed_monthly": "A cost: the fixed amount you pay the supplier every month, regardless of usage. Leave empty to keep the catalogue value.",
+          "override_purchase_markup_incl_vat": "Switch on when the amount you typed includes VAT, off when it excludes VAT.",
+          "override_fixed_monthly_incl_vat": "Switch on when the amount you typed includes VAT, off when it excludes VAT."
         }
       },
       "ev": {
@@ -569,7 +613,9 @@
           "price_retention_days": "Keep price history (days)",
           "daily_house_load_entity": "Daily house load (validation, optional)",
           "grid_import_energy_entity": "Cumulative grid import counter",
-          "grid_export_energy_entity": "Cumulative grid export counter"
+          "grid_export_energy_entity": "Cumulative grid export counter",
+          "battery_charge_energy_entity": "Cumulative battery charge counter",
+          "battery_discharge_energy_entity": "Cumulative battery discharge counter"
         },
         "data_description": {
           "battery_efficiency_override": "Optional. Forces the round-trip efficiency the planner uses, in percent (50 to 100). Empty uses the learned value once it is reliable, otherwise the figure above.",
@@ -588,7 +634,9 @@
           "price_retention_days": "How many days of price history to keep. 0 keeps everything. Default 400.",
           "daily_house_load_entity": "Optional cumulative daily total in kWh, used only as an end-of-day cross-check.",
           "grid_import_energy_entity": "A total imported energy counter from the meter itself, in kWh. Optional and read-only; it is used only for the annual netting position. It never influences planning, trading or control.",
-          "grid_export_energy_entity": "A total exported energy counter from the meter, in kWh. Optional; only used to audit reported export. It never influences planning, trading or control."
+          "grid_export_energy_entity": "A total exported energy counter from the meter, in kWh. Optional; only used to audit reported export. It never influences planning, trading or control.",
+          "battery_charge_energy_entity": "Optional, read-only battery charge counter in kWh. Diagnostics only: tells whether it counts DC or AC side. Never affects control.",
+          "battery_discharge_energy_entity": "Optional, read-only battery discharge counter in kWh. Diagnostics only: tells whether it counts DC or AC side. Never affects control."
         }
       },
       "advanced_menu": {
@@ -792,9 +840,14 @@
         "no_period_applied": "No supplier period has been applied yet, so there is no update time to show.",
         "pattern_unreliable": "The charging history is too short or too irregular to expect a value.",
         "first_day_in_progress": "The first day is still in progress, so there is no complete value yet.",
-        "sealing_pending": "Finalised days exist, but the net return has not sealed one yet; it retries at the next refresh.",
+        "sealing_pending": "Finalised days exist, but the net return has not sealed one yet; the next day is sealed after the next day change.",
+        "no_challenger_forecast": "No weather-based comparison forecast has been issued yet (the weather model or the load history is missing), so no day can be scored.",
+        "no_pv_forecast_issued": "No PV forecast has been issued yet, so no day can be scored.",
+        "no_day_scored_yet": "Forecasts are being issued, but no closed day has been scored yet.",
+        "too_few_samples": "Fewer than 96 scored quarter-hours are available, which is too few to call a reliability.",
         "no_investment_configured": "No investment amount is configured, so there is no return to show.",
-        "no_realised_benefit": "No benefit has been realised yet, so there is no payback to show."
+        "no_realised_benefit": "No benefit has been realised yet, so there is no payback to show.",
+        "insufficient_history": "Fewer than 30 complete days of measured return are available, so there is no payback to show yet."
       }
     },
     "value_origin": {
@@ -1414,8 +1467,7 @@
           "no_solver": "No solver available",
           "runner_error": "Runner error",
           "blocked_unconfirmed_tariffs": "Not trading: tariffs not confirmed",
-          "unknown_fallback": "Unknown fallback",
-          "none": "No fallback"
+          "unknown_fallback": "Unknown fallback"
         },
         "state_attributes": {
           "ok_solves": {
@@ -1471,6 +1523,12 @@
           },
           "window_end": {
             "name": "Window end"
+          },
+          "next_change_at": {
+            "name": "Next change"
+          },
+          "next_change_reason": {
+            "name": "Next change reason"
           }
         }
       },
@@ -1487,23 +1545,6 @@
         "state_attributes": {
           "interruptions": {
             "name": "Interruptions"
-          }
-        }
-      },
-      "emergency_next_change": {
-        "name": "Emergency reserve next change",
-        "state_attributes": {
-          "next_percent": {
-            "name": "Next reserve"
-          },
-          "status": {
-            "name": "Status"
-          },
-          "reason": {
-            "name": "Reason"
-          },
-          "horizon_end": {
-            "name": "Horizon end"
           }
         }
       },
@@ -2040,6 +2081,20 @@
         "duration": {
           "name": "Duration",
           "description": "Override length in seconds (60 to 86400)."
+        },
+        "entry_id": {
+          "name": "Entry ID",
+          "description": "Config entry to act on; optional when only one entry is loaded."
+        }
+      }
+    },
+    "reset_learned_bias": {
+      "name": "Reset learned forecast bias",
+      "description": "Clear the stored automatic correction of the load and PV forecast bias for the chosen quantity. The forecast then runs uncorrected until new evidence builds up again.",
+      "fields": {
+        "quantity": {
+          "name": "Quantity",
+          "description": "Which correction to clear: load, pv or all."
         },
         "entry_id": {
           "name": "Entry ID",

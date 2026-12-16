@@ -310,7 +310,7 @@ wanneer je batterij handelt. Zie [Configuratie](configuration.md#economie-econom
 |---|---|
 | `no_investment_configured` | Je hebt geen bedrag ingevuld. Iets anders dan een investering van nul. |
 | `no_finalised_days` | Er is nog geen enkele dag afgesloten. |
-| `sealing_pending` | Er zijn afgesloten dagen, maar het netto rendement heeft er nog geen verzegeld; het wordt bij elke verversing opnieuw geprobeerd. De laatste poging staat in de diagnostiek als `net_return_last_seal`. |
+| `sealing_pending` | Er zijn afgesloten dagen, maar het netto rendement heeft er nog geen verzegeld; de volgende dag wordt verzegeld na de eerstvolgende dagwisseling. De laatste poging staat in de diagnostiek als `net_return_last_seal`. |
 | `no_finalised_days_in_accounting_period` | Wel afgesloten dagen, maar geen binnen de periode sinds je aankoopdatum. |
 
 De attributen `unsealed_past_days`, `unsealed_by_reason` en `sealed_through` vertellen

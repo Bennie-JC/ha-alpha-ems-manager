@@ -359,6 +359,21 @@ def test_runtime_store_diagnostics_report_loaded_and_trend_samples():
         "loaded": True,
         "read_only": False,
         "load_error_trend_samples": 7,
+        "evidence": dict.fromkeys(
+            (
+                "partitions",
+                "read_only_partitions",
+                "sections",
+                "refused",
+                "sections_written",
+                "evaluation_days",
+                "regret_days",
+                "findings_quarter",
+                "findings_day",
+                "quarters_recorded",
+            ),
+            "not computed: evidence store not available",
+        ),
     }
     empty = diagnostics.runtime_store_diagnostics(SimpleNamespace())
     assert empty["loaded"] is None and empty["load_error_trend_samples"] == 0

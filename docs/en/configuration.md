@@ -511,6 +511,7 @@ technical settings, which now live on **Advanced**.
 |---|---|---|
 | `supplier` | Supplier and prices (menu entry: Supplier and tariff) | `supplier_id`, `contract_id` |
 | `supplier_terms` | Confirm your supplier terms | `confirm_profile`, `confirmed_conditions`, `confirm_*` and `override_*` per component |
+| `supplier_terms_next` | Confirm your next supplier terms | The same fields (`confirm_profile`, `confirmed_conditions`, `confirm_*`, `override_*`) for the upcoming profile, so it is confirmed before its start date; each purchase markup and fixed fee override has an incl. VAT switch (also on the supplier terms step) |
 | `supplier_advanced` | Statutory values - override only (menu entry: Supplier: statutory values) | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update` |
 | `economics` | Trading and battery economics (menu entry: Supplier: trading and economics) | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur` |
 | `advanced` | Advanced: learned values (menu entry: Advanced: learned and overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, plus the source and override fields of the control and sensor settings |
@@ -524,6 +525,8 @@ The technical trading settings (wear cost, extra margin, minimum gain) and the p
 The `economics` page has seven fields. **Three affect the plan** (`max_export_kw`,
 `allow_grid_charging`, `allow_battery_export`) and **seven affect only reporting**. `max_export_kw`
 is your site export limit in kW.
+
+In Active mode the plan also stops planning battery-to-grid export while a Live export is known to be refused for a persistent reason (execution disabled, a missing entity, no failsafe automation or a conflicting feature). PV surplus export stays planned, and `max_export_kw` is not changed. Unknown signals never close this gate, and Off and Shadow are unaffected.
 
 | Setting | Key | Page | Affects |
 |---|---|---|---|

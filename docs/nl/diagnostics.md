@@ -166,6 +166,10 @@ feit.
 
 ---
 
+## Lijkt de installatie op de standaard AlphaESS-opzet?
+
+`control.recognition` is een alleen-lezen rapport: `recognised` plus een lijst benoemde controles (dispatch-helpers aanwezig, de dispatch-modus-select biedt precies de acht genummerde modi, versiesensoren leesbaar en in het verwachte formaat, registeridentiteit alleen als informatie). Het schrijft niets en verandert geen poort; een onleesbare invoer is een gefaalde controle.
+
 ## Is de energiebalans gezond?
 
 **Kijk in:** `energy_balance`
@@ -279,19 +283,25 @@ Het blok `parameter_provenance` heeft de sleutels `wear`, `minimum_trade_gain`,
 `grid_charge_margin` en `season`. Elk bevat `value`, `unit`, `source` en `confidence`. Bij
 `season` is de waarde de factor per seizoen (`winter`, `summer`), de eenheid
 `factor on grid_charge_margin` en de bron `default_unconfirmed`.
+`wear` bevat ook `bounds` (het slijtagebereik bij een stressfactor van 1,0 tot 2,0) en
+`stress_factor`. Zonder blootstellingsdata staat de factor op `not computed` met een reden en
+blijft de waarde de standaard; een override wint altijd en meldt `override`.
 
 ## Wordt PV-curtailment gepland?
 
 Het `price`-blok bevat een `curtailment`-blok naast `tariff_gate`. Het toont of het laatste
 plan PV mocht afknijpen bij negatieve terugleverprijzen, en waarom. Onder `ems_lp`-sturing
-blijft curtailment uit, omdat er geen uitvoerbaar curtail-commando bestaat; het plan
+blijft curtailment uit zolang de PV-schakelaarvlag dicht is (pas dan bestaat er een
+uitvoerbaar curtail-commando); met de vlag open gaat PV alleen uit in een kwartier waarin
+het plan afknijpt bij een negatieve exportwaarde en de batterij de energie niet kan
+opnemen, en daarna, na een herstart en bij elke fout gaat PV weer aan. Het plan
 vermijdt export tegen een negatieve prijs door de batterij te laden en belasting te
 verschuiven. Voordat het eerste plan gedraaid heeft zijn beide waarden `null`.
 
 | Sleutel | Betekenis |
 |---|---|
 | `allowed` | `true` als het plan PV mag afknijpen, anders `false`. |
-| `reason` | `allowed`, `pv_curtail_not_supported` (de optie staat uit) of `steering_ems_lp_no_executable_command` (sturing is `ems_lp`). |
+| `reason` | `allowed`, `pv_curtail_not_supported` (de optie staat uit) of `steering_ems_lp_no_executable_command` (sturing is `ems_lp` en de PV-schakelaarvlag is dicht). |
 
 ---
 

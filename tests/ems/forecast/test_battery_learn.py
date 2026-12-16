@@ -15,7 +15,7 @@ import pytest
 from custom_components.alpha_ems_manager.ems.forecast import battery_learn as bl
 from custom_components.alpha_ems_manager.ems.forecast.battery_learn import (
     CAPACITY_FRAC_RANGE,
-    ROUND_TRIP_RANGE,
+    ROUND_TRIP_AC_RANGE,
     STANDBY_W_RANGE,
     BatteryEstimate,
     QuarterSample,
@@ -67,7 +67,8 @@ def simulate(
 
 
 def test_recovers_known_model_within_five_percent():
-    est = estimate(simulate(), CONFIGURED)
+    # An AC-side profile: the simulated 0.88 is the whole round trip.
+    est = estimate(simulate(), CONFIGURED, inverter_efficiency=1.0)
     assert est.standby_w == pytest.approx(40.0, rel=0.05)
     assert est.round_trip == pytest.approx(0.88, rel=0.05)
     assert est.capacity_kwh == pytest.approx(9.0, rel=0.05)
@@ -84,7 +85,10 @@ def test_input_is_not_mutated_and_result_is_frozen():
 
 def test_range_constants_are_exported():
     assert STANDBY_W_RANGE == (0.0, 150.0)
-    assert ROUND_TRIP_RANGE == (0.75, 0.97)
+    assert ROUND_TRIP_AC_RANGE == (0.70, 0.95)
+    assert bl.CHARGE_EFF_RANGE == bl.DISCHARGE_EFF_RANGE == (0.83, 0.998)
+    assert not hasattr(bl, "ROUND_TRIP_RANGE")
+    assert bl.ROUND_TRIP_VISIBLE_RANGE == (0.70, 0.995)
     assert CAPACITY_FRAC_RANGE == (0.7, 1.05)
 
 
@@ -162,11 +166,10 @@ def test_swing_minimum():
     [
         ({"standby_w": 400.0}, "standby_w", STANDBY_W_RANGE[1]),
         (
-            {"rt": 0.60, "charge_ac": 0.8, "discharge_ac": 0.5},
-            "round_trip",
-            ROUND_TRIP_RANGE[0],
+            {"rt": 1.3, "discharge_ac": 0.7},
+            "round_trip_visible",
+            bl.ROUND_TRIP_VISIBLE_RANGE[1],
         ),
-        ({"rt": 0.995, "discharge_ac": 0.7}, "round_trip", ROUND_TRIP_RANGE[1]),
         (
             {"cap_frac": 0.4, "charge_ac": 0.35, "discharge_ac": 0.28},
             "capacity_kwh",
@@ -176,7 +179,7 @@ def test_swing_minimum():
     ],
 )
 def test_out_of_range_truth_is_clamped(kwargs, field, bound):
-    est = estimate(simulate(**kwargs), CONFIGURED)
+    est = estimate(simulate(**kwargs), CONFIGURED, inverter_efficiency=1.0)
     assert getattr(est, field) == pytest.approx(bound)
 
 
@@ -238,7 +241,11 @@ def test_module_imports_nothing_from_homeassistant():
 
 
 def test_split_efficiencies_recovered_within_one_percent():
-    est = estimate(simulate(cap_frac=1.0, ec=0.95, ed=0.88 / 0.95), CONFIGURED)
+    est = estimate(
+        simulate(cap_frac=1.0, ec=0.95, ed=0.88 / 0.95),
+        CONFIGURED,
+        inverter_efficiency=1.0,
+    )
     assert est.charge_eff == pytest.approx(0.95, abs=0.01)
     assert est.discharge_eff == pytest.approx(0.88 / 0.95, abs=0.01)
     assert est.round_trip == pytest.approx(0.88, abs=0.01)
@@ -295,39 +302,252 @@ def test_old_stored_dict_loads_with_defaults():
     assert BatteryEstimate(**new).confidence == new["confidence"]
 
 
+def test_round_trip_above_visible_bound_is_not_learned():
+    est = estimate(
+        simulate(rt=1.3, discharge_ac=0.7), CONFIGURED, inverter_efficiency=1.0
+    )
+    assert est.confidence["round_trip"] == 0.0
+    assert est.round_trip_raw > bl.ROUND_TRIP_VISIBLE_RANGE[1]
+    assert est.round_trip_visible == pytest.approx(bl.ROUND_TRIP_VISIBLE_RANGE[1])
+    assert est.rejected_reason == bl.REJECTED_AT_BOUND
+
+
+def test_round_trip_below_visible_bound_is_not_learned(monkeypatch):
+    # The simulator cannot reach a raw value this low (SoC clipping), so pin it.
+    monkeypatch.setattr(bl, "_round_trip_raw", lambda *_: 0.5)
+    est = estimate(simulate(), CONFIGURED, inverter_efficiency=1.0)
+    assert est.confidence["round_trip"] == 0.0
+    assert est.round_trip_visible == pytest.approx(bl.ROUND_TRIP_VISIBLE_RANGE[0])
+    assert est.rejected_reason == bl.REJECTED_AT_BOUND
+
+
+def _visible_for(ac: float, eta_i: float) -> float:
+    """The visible value that composes to exactly ``ac`` with ``eta_i`` twice."""
+    v = ac / (eta_i * eta_i)
+    while eta_i * eta_i * v > ac:
+        v = math.nextafter(v, 0.0)
+    while eta_i * eta_i * v < ac:
+        v = math.nextafter(v, 2.0)
+    return v
+
+
+def _estimate_with_visible(monkeypatch, visible, eta_i, source):
+    monkeypatch.setattr(bl, "_round_trip_raw", lambda *_: visible)
+    return estimate(simulate(), CONFIGURED, eta_i, inverter_profile_source=source)
+
+
 @pytest.mark.parametrize(
-    ("kwargs", "above"),
+    ("ac", "eta_i", "accepted"),
     [
-        ({"rt": 0.995, "discharge_ac": 0.7}, True),
-        ({"rt": 0.60, "charge_ac": 0.8, "discharge_ac": 0.5}, False),
+        (0.70, 0.9, False),
+        (0.7001, 0.9, True),
+        (0.9499, 0.98, True),
+        (0.95, 0.98, False),
     ],
 )
-def test_round_trip_at_bound_is_not_learned(kwargs, above):
-    est = estimate(simulate(**kwargs), CONFIGURED)
-    assert est.confidence["round_trip"] == 0.0
-    assert est.round_trip_raw is not None
-    if above:
-        assert est.round_trip_raw > ROUND_TRIP_RANGE[1]
+def test_composed_ac_range_is_an_open_interval(monkeypatch, ac, eta_i, accepted):
+    visible = _visible_for(ac, eta_i)
+    est = _estimate_with_visible(monkeypatch, visible, eta_i, "registry")
+    assert est.round_trip == ac
+    if accepted:
+        assert est.rejected_reason is None
+        assert est.confidence["round_trip"] > 0.0
+        assert est.confidence["charge_eff"] > 0.0
+        # The one-way split is never clamped for an accepted AC value.
+        assert est.charge_eff == pytest.approx(math.sqrt(ac))
+        assert est.discharge_eff == pytest.approx(math.sqrt(ac))
     else:
-        assert est.round_trip_raw < ROUND_TRIP_RANGE[0]
+        assert est.rejected_reason == bl.REJECTED_AC_OUT_OF_RANGE
+        assert est.confidence["round_trip"] == 0.0
+        assert est.confidence["charge_eff"] == est.confidence["discharge_eff"] == 0.0
+
+
+def test_one_way_clamp_never_cuts_an_accepted_ac_value():
+    for ac in (0.7001, 0.9499):
+        root = math.sqrt(ac)
+        assert bl.CHARGE_EFF_RANGE[0] < root < bl.CHARGE_EFF_RANGE[1]
+        assert bl.DISCHARGE_EFF_RANGE[0] < root < bl.DISCHARGE_EFF_RANGE[1]
+
+
+@pytest.mark.parametrize("visible", [0.995, 0.69])
+def test_visible_outside_its_range_is_at_bound(monkeypatch, visible):
+    est = _estimate_with_visible(monkeypatch, visible, 0.968, "registry")
+    assert est.rejected_reason == bl.REJECTED_AT_BOUND
+    assert est.confidence["round_trip"] == 0.0
+
+
+def test_low_visible_is_reclassified_only_for_the_default_source(monkeypatch):
+    est = _estimate_with_visible(monkeypatch, 0.8999, 0.95, "default")
+    assert est.inverter_efficiency == 1.0
+    assert est.round_trip == pytest.approx(0.8999)
+    assert est.rejected_reason is None and est.confidence["round_trip"] > 0.0
+    # Known inverter: the real eta_i is used even below 0.90.
+    est = _estimate_with_visible(monkeypatch, 0.8999, 0.968, "voltage_class")
+    assert est.inverter_efficiency == 0.968
+    assert est.round_trip == pytest.approx(0.968**2 * 0.8999)
+    assert est.round_trip == pytest.approx(0.843, abs=0.001)
+    assert est.rejected_reason is None and est.confidence["round_trip"] > 0.0
+    # At 0.90 and above nothing is reclassified, also for the default source.
+    est = _estimate_with_visible(monkeypatch, 0.90, 0.95, "default")
+    assert est.inverter_efficiency == 0.95
+
+
+def test_visible_below_its_range_is_not_reclassified_to_hide_the_fault(monkeypatch):
+    est = _estimate_with_visible(monkeypatch, 0.69, 0.95, "default")
+    assert est.rejected_reason == bl.REJECTED_AT_BOUND  # not reclassified, not hidden
+    assert est.inverter_efficiency == 0.95
+
+
+def test_estimate_without_the_reason_field_loads_with_none():
+    est = BatteryEstimate(
+        **{"standby_w": 40.0, "round_trip": 0.88, "capacity_kwh": 9.0}
+    )
+    assert est.rejected_reason is None
 
 
 def test_bound_without_split_zeroes_one_way_confidence():
-    est = estimate(simulate(rt=0.995, discharge_ac=0.7, cap_frac=0.8), CONFIGURED)
+    est = estimate(simulate(rt=1.3, discharge_ac=0.7, cap_frac=0.8), CONFIGURED)
     assert est.confidence["charge_eff"] == 0.0
     assert est.confidence["discharge_eff"] == 0.0
 
 
 def test_bound_with_anchored_split_keeps_one_way_confidence():
-    est = estimate(
-        simulate(cap_frac=1.0, ec=0.995, ed=0.995, discharge_ac=0.7), CONFIGURED
-    )
+    est = estimate(simulate(cap_frac=1.0, ec=1.0, ed=1.0, discharge_ac=0.8), CONFIGURED)
     assert est.confidence["round_trip"] == 0.0
     assert est.confidence["charge_eff"] > 0.0
     assert est.confidence["discharge_eff"] > 0.0
 
 
 def test_inside_range_round_trip_keeps_confidence_and_raw():
-    est = estimate(simulate(), CONFIGURED)
+    est = estimate(simulate(), CONFIGURED, inverter_efficiency=1.0)
     assert est.confidence["round_trip"] > 0.0
     assert est.round_trip_raw == pytest.approx(est.round_trip)
+    assert est.round_trip_raw == pytest.approx(est.round_trip_visible)
+
+
+def _weeks(rts, **kw):
+    out = []
+    for w, rt in enumerate(rts):
+        week = simulate(
+            days=7, rt=rt, seed=w + 1, cap_frac=1.0, discharge_ac=0.8 * rt - 0.03, **kw
+        )
+        shift = timedelta(days=7 * w)
+        out += [replace(s, start=s.start + shift) for s in week]
+    return out
+
+
+def test_windowed_stable_weeks_recover_round_trip():
+    est = bl.estimate_windowed(_weeks([0.9] * 6), CONFIGURED)
+    assert est.windows_valid == 6 and est.windows_skipped == 0
+    assert est.round_trip_visible == pytest.approx(0.9, abs=0.03)
+    assert est.round_trip == pytest.approx(0.95**2 * est.round_trip_visible)
+    assert 0.0 < est.confidence["round_trip"] <= 1.0
+
+
+def test_windowed_skips_and_counts_thin_windows():
+    samples = _weeks([0.9] * 6)
+    # Make the oldest week almost idle (below the active-quarter minimum).
+    samples = [
+        replace(s, charge_ac_kwh=0.0, discharge_ac_kwh=0.0, idle=True)
+        if s.start < T0 + timedelta(days=7) and s.start.hour % 3
+        else s
+        for s in samples
+    ]
+    est = bl.estimate_windowed(samples, CONFIGURED)
+    assert est.windows_skipped == 1 and est.windows_valid == 5
+
+
+def test_windowed_skips_small_swing_window():
+    samples = _weeks([0.9] * 6)
+    flat = [
+        replace(s, soc_kwh=5.0 + 0.1 * (s.start.minute % 2))
+        if s.start < T0 + timedelta(days=7)
+        else s
+        for s in samples
+    ]
+    est = bl.estimate_windowed(flat, CONFIGURED)
+    assert est.windows_skipped == 1 and est.windows_valid == 5
+
+
+def test_windowed_counts_reject_reasons_per_window():
+    est = bl.estimate_windowed(_weeks([0.5] + [0.9] * 5), CONFIGURED)
+    assert est.window_reject_reasons == {bl.WINDOW_REJECT_OUT_OF_BOUNDS: 1}
+    assert est.windows_valid == 5 and est.windows_skipped == 1
+    clean = bl.estimate_windowed(_weeks([0.9] * 6), CONFIGURED)
+    assert clean.window_reject_reasons == {}
+
+
+def test_windowed_too_few_windows_still_reports_reasons():
+    est = bl.estimate_windowed(_weeks([0.5] * 4 + [0.9] * 2), CONFIGURED)
+    assert est.round_trip is None
+    assert est.windows_valid == 2
+    assert est.window_reject_reasons == {bl.WINDOW_REJECT_OUT_OF_BOUNDS: 4}
+
+
+def test_merge_windowed_replaces_only_round_trip_fields():
+    full = bl.estimate(simulate(days=30), CONFIGURED)
+    win = bl.estimate_windowed(_weeks([0.9] * 6), CONFIGURED)
+    merged = bl.merge_windowed(full, win)
+    assert (merged.standby_w, merged.capacity_kwh) == (
+        full.standby_w,
+        full.capacity_kwh,
+    )
+    assert merged.confidence["standby_w"] == full.confidence["standby_w"]
+    assert merged.confidence["capacity_kwh"] == full.confidence["capacity_kwh"]
+    for name in ("round_trip", "round_trip_raw", "round_trip_visible"):
+        assert getattr(merged, name) == getattr(win, name)
+    assert merged.confidence["round_trip"] == win.confidence["round_trip"]
+    assert merged.rejected_reason == win.rejected_reason
+    assert merged.windows_valid == 6 and merged.windows_skipped == 0
+    assert merged.charge_eff == pytest.approx(math.sqrt(win.round_trip), abs=0.05)
+
+
+def test_merge_windowed_without_windowed_round_trip_never_falls_back():
+    full = bl.estimate(simulate(days=30), CONFIGURED)
+    assert full.round_trip is not None
+    win = bl.estimate_windowed(_weeks([0.9] * 2), CONFIGURED)
+    merged = bl.merge_windowed(full, win)
+    assert merged.round_trip is None and merged.round_trip_raw is None
+    assert merged.round_trip_visible is None and merged.rejected_reason is None
+    assert merged.charge_eff is None and merged.discharge_eff is None
+    assert merged.confidence["round_trip"] == 0.0
+    assert merged.standby_w == full.standby_w
+
+
+def test_windowed_out_of_bounds_window_skipped_rest_stay():
+    # 0.5 round trip solves below the visible range.
+    est = bl.estimate_windowed(_weeks([0.5] + [0.9] * 5), CONFIGURED)
+    assert est.windows_skipped == 1 and est.windows_valid == 5
+    assert est.round_trip_visible == pytest.approx(0.9, abs=0.03)
+
+
+def test_windowed_outlier_week_moves_median_less_than_outlier_shift():
+    base = bl.estimate_windowed(_weeks([0.9] * 7), CONFIGURED)
+    out = bl.estimate_windowed(_weeks([0.9] * 3 + [0.75] + [0.9] * 3), CONFIGURED)
+    assert out.windows_valid == 7
+    shift = abs(0.9 - 0.75)
+    assert abs(out.round_trip_visible - base.round_trip_visible) < shift / 3
+    assert out.confidence["round_trip"] < base.confidence["round_trip"]
+
+
+def test_windowed_too_few_valid_windows_gives_none():
+    est = bl.estimate_windowed(_weeks([0.9] * (bl.MIN_VALID_WINDOWS - 1)), CONFIGURED)
+    assert est.round_trip is None and est.round_trip_visible is None
+    assert est.windows_valid == bl.MIN_VALID_WINDOWS - 1
+    assert bl.estimate_windowed([], CONFIGURED).round_trip is None
+    assert bl.estimate_windowed(_weeks([0.9] * 6), 0.0).round_trip is None
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_windowed_median_within_range_of_valid_windows(seed):
+    rng = random.Random(seed)
+    rts = [rng.uniform(0.8, 0.95) for _ in range(10)]
+    est = bl.estimate_windowed(_weeks(rts), CONFIGURED)
+    assert est.windows_valid + est.windows_skipped == bl.MAX_WINDOWS
+    singles = [
+        bl.estimate_windowed(_weeks([r] * bl.MIN_VALID_WINDOWS), CONFIGURED)
+        for r in rts[-bl.MAX_WINDOWS :]
+    ]
+    lo = min(s.round_trip_visible for s in singles)
+    hi = max(s.round_trip_visible for s in singles)
+    assert lo - 0.01 <= est.round_trip_visible <= hi + 0.01

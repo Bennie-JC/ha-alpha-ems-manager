@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import math
 from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
-from ..battery_history import samples_from_records
+from ..battery_history import samples_from_records, select_consistent_days
 from ..const import (
     CONF_EMERGENCY_CRITICAL_LOAD_KW,
     EMS_STORE_DATA_KEY,
@@ -27,15 +30,29 @@ from ..ems.discovery.capacity import (
 from ..ems.emergency_reserve.learned import OutageProfile, suggest_reserve
 from ..ems.emergency_reserve.runtime import targets_from_options
 from ..ems.energy.source_select import Candidate, SourceChoice, select_source
-from ..ems.forecast.battery_learn import BatteryEstimate, estimate, learn_capacity
+from ..ems.forecast.battery_learn import (
+    BatteryEstimate,
+    estimate,
+    estimate_windowed,
+    learn_capacity,
+    merge_windowed,
+)
 from ..ems.forecast.cop_learn import fit_cop, gate_cop
 from ..ems.forecast.device_roles import resolve_device_roles
+from ..ems.forecast.efficiency_resolve import next_last_trusted
 from ..ems.forecast.error_trend import (
     LOAD_CHAMPION_ID,
     PV_CORRECTION_ID,
+    BiasCorrectionState,
     ErrorTrend,
+    forecast_day_eligible,
 )
 from ..ems.forecast.indoor_obs import IndoorBuffer
+from ..ems.forecast.inverter_profiles import (
+    SOURCE_DEFAULT,
+    InverterProfile,
+    select_inverter_profile,
+)
 from ..ems.forecast.load import BiasCorrectedLoadForecaster
 from ..ems.forecast.score import score
 from ..ems.forecast.thermal import DEFAULT_COP_COOLING, DEFAULT_COP_HEATING
@@ -54,7 +71,12 @@ from ..ems_history import (
 )
 from ..energy_balance import evaluate_balance
 from ..storage_reader import all_days
-from .load_challenge import LoadScoreDay, advance_gate, record_trend
+from .load_challenge import (
+    LoadScoreDay,
+    advance_gate,
+    record_champion_trend,
+    record_trend,
+)
 from .quality import store_weather_quality
 
 _LOGGER = logging.getLogger(__name__)
@@ -85,8 +107,14 @@ def apply_cop_gate(coord: Any) -> None:
     try:
         rows = tuple(getattr(coord, "ems_cop_samples", None) or ())
         prior = (DEFAULT_COP_HEATING, DEFAULT_COP_COOLING)
-        result = gate_cop(rows, fit_cop(rows, *prior), prior)
         state = coord.ems_learned
+        result = gate_cop(
+            rows,
+            fit_cop(rows, *prior),
+            prior,
+            state.thermal.get("cop"),
+            datetime.now(UTC).date(),
+        )
         coord.ems_learned = dataclasses.replace(
             state, thermal={**state.thermal, "cop": result}
         )
@@ -156,6 +184,101 @@ def restore_learned_battery(coord: Any) -> None:
         _LOGGER.debug("stored battery model not restored: %s", err)
 
 
+def _keep_previous_standby(
+    result: BatteryEstimate, previous: BatteryEstimate | None
+) -> BatteryEstimate:
+    """Carry the stored standby loss (and its confidence) over an empty result."""
+    prev_w = getattr(previous, "standby_w", None)
+    if result.standby_w is not None or prev_w is None:
+        return result
+    conf = dict(result.confidence)
+    prev_conf = getattr(previous, "confidence", None)
+    if isinstance(prev_conf, Mapping) and "standby_w" in prev_conf:
+        conf["standby_w"] = prev_conf["standby_w"]
+    return dataclasses.replace(result, standby_w=prev_w, confidence=conf)
+
+
+def _keep_capacity(
+    result: BatteryEstimate, previous: BatteryEstimate | None
+) -> BatteryEstimate:
+    """Carry the previous capacity over when the new result has none."""
+    if result.capacity_kwh is not None or previous is None:
+        return result
+    if previous.capacity_kwh is None:
+        return result
+    return dataclasses.replace(
+        result,
+        capacity_kwh=previous.capacity_kwh,
+        capacity_source=previous.capacity_source,
+        capacity_confidence=previous.capacity_confidence,
+    )
+
+
+#: A default profile whose voltage was unavailable is retried at most this often.
+INVERTER_PROFILE_RETRY = timedelta(hours=1)
+
+
+def _read_voltage(hass: Any, entity_ids: list[str]) -> float | None:
+    for entity_id in entity_ids:
+        state = hass.states.get(entity_id)
+        try:
+            value = float(state.state) if state is not None else None
+        except (TypeError, ValueError):
+            continue
+        if value is not None and math.isfinite(value):
+            return value
+    return None
+
+
+def _device_identity(coord: Any) -> tuple[str | None, str | None, list[str]]:
+    """Manufacturer, model and voltage entities of the battery source device."""
+    entity_id = getattr(coord.config, "battery_soc_entity", None) or getattr(
+        coord.config, "battery_power_entity", None
+    )
+    if not entity_id:
+        return None, None, []
+    ereg = er.async_get(coord.hass)
+    entry = ereg.async_get(entity_id)
+    if entry is None or not entry.device_id:
+        return None, None, []
+    device = dr.async_get(coord.hass).async_get(entry.device_id)
+    volts = [
+        e.entity_id
+        for e in er.async_entries_for_device(ereg, entry.device_id)
+        if (e.device_class or e.original_device_class) == "voltage"
+    ]
+    # A pack voltage is preferred over any other voltage on the same device.
+    volts.sort(key=lambda eid: "batt" not in eid.lower())
+    if device is None:
+        return None, None, volts
+    return device.manufacturer, device.model, volts
+
+
+def resolve_inverter_profile(coord: Any) -> InverterProfile:
+    """Pick and cache the inverter profile; never raises, no setting involved."""
+    try:
+        manufacturer, model, volts = _device_identity(coord)
+        voltage = _read_voltage(coord.hass, volts)
+    except Exception as err:
+        _LOGGER.debug("Inverter profile lookup failed: %s", err)
+        manufacturer = model = voltage = None
+    profile = select_inverter_profile(manufacturer, model, voltage)
+    coord.inverter_profile = profile
+    coord._inverter_profile_checked = dt_util.utcnow()
+    return profile
+
+
+def retry_inverter_profile(coord: Any, now: datetime) -> None:
+    """Re-resolve a ``default`` profile at most once per hour; no-op once resolved."""
+    profile = getattr(coord, "inverter_profile", None)
+    if profile is not None and profile.source != SOURCE_DEFAULT:
+        return
+    checked = getattr(coord, "_inverter_profile_checked", None)
+    if checked is not None and now - checked < INVERTER_PROFILE_RETRY:
+        return
+    resolve_inverter_profile(coord)
+
+
 async def learn_battery(coord: Any) -> None:
     """Estimate the battery model and persist it; never raises."""
     try:
@@ -163,7 +286,13 @@ async def learn_battery(coord: Any) -> None:
         capacity = getattr(coord.config, "battery_capacity_kwh", None)
         if store is None:
             return
-        records = all_days(coord)
+        tag = getattr(coord, "source_tag", None)
+        tag = tag if isinstance(tag, Mapping) else {}
+        records, info = select_consistent_days(
+            all_days(coord),
+            tag.get("fingerprint"),
+            single_device=tag.get("single_device"),
+        )
         if not capacity or capacity <= 0:
             # No configured capacity: propose one (``likely``, never confirmed).
             # It is shown with its source; the planner keeps getting ``None``.
@@ -180,13 +309,46 @@ async def learn_battery(coord: Any) -> None:
                 capacity_source=CAPACITY_SOURCE_LEARNED,
                 capacity_confidence=CAPACITY_CONFIDENCE_LEARNED,
             )
-            coord.learned_battery = proposal
-            return
+            result = proposal
+        else:
 
-        def _learn() -> BatteryEstimate:
-            return estimate(samples_from_records(records, capacity), capacity)
+            def _learn() -> BatteryEstimate:
+                samples = samples_from_records(records, capacity)
+                eta_i = getattr(getattr(coord, "inverter_profile", None), "eta_i", None)
+                # Standby and capacity come from the whole history; the round
+                # trip comes from the 7-day windows.
+                full = estimate(
+                    samples,
+                    capacity,
+                    eta_i,
+                    inverter_profile_source=getattr(
+                        getattr(coord, "inverter_profile", None),
+                        "source",
+                        SOURCE_DEFAULT,
+                    ),
+                )
+                return merge_windowed(full, estimate_windowed(samples, capacity, eta_i))
 
-        result = await coord.hass.async_add_executor_job(_learn)
+            result = await coord.hass.async_add_executor_job(_learn)
+            result = _keep_capacity(result, coord.learned_battery)
+
+        result = dataclasses.replace(
+            result,
+            days_used=info["days_used"],
+            days_skipped=info["days_skipped"],
+            mixed_meter_devices=info["mixed_meter_devices"],
+            source_match=info["match"],
+            legacy_days_used=info["legacy_days_used"],
+        )
+        result = _keep_previous_standby(result, getattr(coord, "learned_battery", None))
+        result = dataclasses.replace(
+            result,
+            last_trusted=next_last_trusted(
+                result,
+                getattr(getattr(coord, "learned_battery", None), "last_trusted", None),
+                dt_util.now().date(),
+            ),
+        )
         # ``ems_learned`` is the single in-memory state shared with the
         # per-quarter save, so neither path can overwrite the other.
         learned = dataclasses.replace(
@@ -200,6 +362,7 @@ async def learn_battery(coord: Any) -> None:
 
 
 SCORE_KEY = "load_score_day"
+TREND_DAY_KEY = "load_trend_day"
 TREND_KEY = "forecast_error_trend"
 
 
@@ -226,6 +389,75 @@ def persist_error_trend(coord: Any) -> None:
         _LOGGER.warning(
             "EMS error trend could not be saved (%s: %s)", type(err).__name__, err
         )
+
+
+BIAS_KEY = "bias_correction"
+_BIAS_FORECASTERS = {"load": LOAD_CHAMPION_ID, "pv": PV_CORRECTION_ID}
+
+
+def restore_bias_correction(coord: Any) -> BiasCorrectionState:
+    """The coordinator's bias corrections, restored from the runtime store once."""
+    state = getattr(coord, "bias_correction", None)
+    if isinstance(state, BiasCorrectionState):
+        return state
+    store = getattr(coord, "runtime_store", None)
+    state = BiasCorrectionState.from_dict(
+        None if store is None else store.get(BIAS_KEY)
+    )
+    coord.bias_correction = state
+    return state
+
+
+def persist_bias_correction(coord: Any) -> None:
+    """Hand the bias corrections to the runtime store (debounced); never raises."""
+    store = getattr(coord, "runtime_store", None)
+    if store is None:
+        return
+    try:
+        store.set_section(BIAS_KEY, restore_bias_correction(coord).to_dict())
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS bias correction could not be saved (%s: %s)", type(err).__name__, err
+        )
+
+
+def update_bias_correction(
+    coord: Any,
+    day: date,
+    eligible: bool,
+    quantities: tuple[str, ...] = ("load", "pv"),
+) -> None:
+    """Advance the bias corrections by one day; never raises.
+
+    ``eligible`` is the day gate (forecast component dominates). The signed
+    direction and size of each quantity come from its own error-trend bucket.
+    """
+    try:
+        state = restore_bias_correction(coord)
+        trend = error_trend(coord)
+        changed = False
+        for quantity in quantities:
+            bias = trend.day_bias(quantity, _BIAS_FORECASTERS[quantity], day)
+            changed |= state.step_day(quantity, day, eligible, bias)
+        if changed:
+            persist_bias_correction(coord)
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS bias correction update failed (%s: %s)", type(err).__name__, err
+        )
+
+
+def _advance_bias(coord: Any, completed: date, quantities: tuple[str, ...]) -> None:
+    """Evaluate the day before ``completed``: its regret split is stored by now."""
+    day = completed - timedelta(days=1)
+    eligible = False
+    try:
+        evidence = getattr(coord, "evidence_store", None)
+        record = None if evidence is None else evidence.get_day(day.isoformat())
+        eligible = forecast_day_eligible((record or {}).get("regret"))
+    except Exception as err:
+        _LOGGER.debug("EMS bias gate unreadable (%s)", err)
+    update_bias_correction(coord, day, eligible, quantities)
 
 
 def _load_learner(coord: Any) -> BiasCorrectedLoadForecaster:
@@ -261,14 +493,53 @@ def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) 
         )
 
 
+def _score_champion_only(coord: Any, day: date, actual: float, champion: float):
+    """Trend-only scoring of quarters that had no challenger; never touches the gate.
+
+    Kept in its own accumulator (``TREND_DAY_KEY``), disjoint from the gate's
+    ``SCORE_KEY`` quarters, so a quarter is never counted twice and
+    ``advance_gate`` still only sees quarters with both forecasters.
+    """
+    learned = coord.ems_learned
+    raw = learned.extra.get(TREND_DAY_KEY)
+    try:
+        acc = LoadScoreDay.from_dict(raw) if raw else None
+    except (KeyError, TypeError, ValueError):
+        acc = None
+    completed = False
+    if acc is None or acc.day != day:
+        if acc is not None and acc.day < day:
+            completed = True
+            try:
+                if record_champion_trend(error_trend(coord), acc):
+                    coord.forecast_error_trend.set_active("load", LOAD_CHAMPION_ID)
+                    persist_error_trend(coord)
+                # No ``_advance_bias`` here: the bias correction scales the
+                # planning load series, and this path only fills the trend.
+            except Exception as err:
+                _LOGGER.warning(
+                    "EMS load error trend failed (%s: %s)", type(err).__name__, err
+                )
+        acc = LoadScoreDay(day)
+    acc.add(actual, champion, champion)
+    coord.ems_learned = dataclasses.replace(
+        learned, extra={**learned.extra, TREND_DAY_KEY: acc.to_dict()}
+    )
+    if completed:
+        persist_learned(coord)
+
+
 def _score_quarter(coord: Any, result: Any, actual: float, tz: tzinfo) -> None:
     """Add the quarter to the day accumulator; advance the gate at a day change."""
     start = result.start_utc
     champion = getattr(coord, "_ems_issued_champion", {}).get(start)
     challenger = getattr(coord, "_ems_issued_challenger", {}).get(start)
-    if champion is None or challenger is None:
+    if champion is None:
         return
     day = start.astimezone(tz).date()
+    if challenger is None:
+        _score_champion_only(coord, day, actual, champion)
+        return
     learned = coord.ems_learned
     raw = learned.extra.get(SCORE_KEY)
     try:
@@ -284,6 +555,7 @@ def _score_quarter(coord: Any, result: Any, actual: float, tz: tzinfo) -> None:
                 if record_trend(error_trend(coord), acc):
                     coord.forecast_error_trend.set_active("load", LOAD_CHAMPION_ID)
                     persist_error_trend(coord)
+                _advance_bias(coord, acc.day, ("load",))
             except Exception as err:
                 _LOGGER.warning(
                     "EMS load error trend failed (%s: %s)", type(err).__name__, err
@@ -367,6 +639,8 @@ def _record_pv_trend(coord: Any, closed: list[tuple[Any, list[float], list[float
         if recorded:
             trend.set_active("pv", PV_CORRECTION_ID)
             persist_error_trend(coord)
+        if closed:
+            _advance_bias(coord, max(day for day, _, _ in closed), ("pv",))
     except Exception as err:
         _LOGGER.warning("EMS PV error trend failed (%s: %s)", type(err).__name__, err)
 
@@ -451,6 +725,7 @@ def teach_weather_errors(coord: Any, tz: tzinfo) -> None:
             issues if isinstance(issues, list) else [],
             obs,
             dt_util.utcnow().timestamp(),
+            weather.get("error_table"),
         )
         coord.ems_learned = dataclasses.replace(
             coord.ems_learned, weather={**weather, "error_table": table}

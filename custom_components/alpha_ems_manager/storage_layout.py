@@ -18,7 +18,7 @@ from .storage import _KWH_PRECISION
 #: Per-day quarter series kept in an S1 month partition.
 S1_SERIES_KEYS = ("m", "e", "x", "s", "p", "gi", "gx", "ra", "rb", "rd")
 #: Scalar per-day fields kept in an S1 month partition.
-S1_SCALAR_KEYS = ("tz", "n")
+S1_SCALAR_KEYS = ("tz", "n", "st")
 #: Per-day totals of S2, derived from the series: name -> series key.
 S2_TOTAL_SOURCES = {"load": "m", "pv": "p", "import": "gi", "export": "gx"}
 #: Ledger sources converted to week aggregates (``dp`` is dropped).
@@ -32,6 +32,12 @@ RUNTIME_LEARNING_KEYS = (
     "last_finalized",
     "execution",
     "forecast_error_trend",
+    "achievable_power",
+    "wear_exposure",
+    "capacity_trend",
+    "advice_state",
+    "bias_correction",
+    "reserve_raise",
 )
 
 

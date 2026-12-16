@@ -34,7 +34,7 @@ config_flow.py::AlphaEmsOptionsFlow.async_step_outage_priorities::async_save sto
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
 ems_runtime/dashboard_sync.py::LovelaceBackend.async_save::async_save storage saves the generated dashboard config into the integration's own "alpha-ems" Lovelace dashboard, only when the live config is empty or still hashes to the stored hash; never touches another dashboard; no actuator effect
 ems_runtime/dashboard_sync.py::async_sync_dashboard::async_save storage saves the hash and integration version of the dashboard config we last wrote in our own store; no actuator effect
-alphaess_adapter.py::async_execute::async_call service the only inverter write; capability check, executable-set check and dispatch value check refuse first; its coordinator callers (`_async_send_locked` and the refresh path `_async_dispatch`) skip it entirely while the option dry_run (default off) is on; a test-only, fail-closed redirect to `sim_inverter` targets exists at send time (`write_targets.resolve_step`)
+alphaess_adapter.py::async_execute::async_call service the only inverter write; capability check, executable-set check and dispatch value check refuse first; its coordinator callers (`_async_send_locked` and the refresh path `_async_dispatch`) skip it entirely while the option dry_run (default off) is on; the PV switch off (curtail) is the floor-hold list with PV off, sent only for the LP's own curtail row at a negative export value while the PV-switch flag is open, and always restored on (see Extended AlphaESS dispatch); a test-only, fail-closed redirect to `sim_inverter` targets exists at send time (`write_targets.resolve_step`)
 easee_write.py::async_write_ev_limit.call::async_call service legacy device-specific EV charger write (deprecated, superseded by the generic adapter below, used only when no generic charger entity is configured), one literal call, payload carries time_to_live (EV_WRITE_TIME_TO_LIVE_MINUTES); needs option ev_control_enabled (default off) and control mode active; refuses while the battery owner is not automatic; writes on change only; yields for 4 h when the limit was changed externally; fails closed when the limit cannot be read; runs through the shared actuation layer (permission, read-back, one retry on a mismatch, then fallback `verify_failed`); the same test-only, fail-closed `sim_inverter` redirect applies to its call
 ev_adapter.py::_call_service::async_call service generic EV charger write of the configured switch, number or select entity through a fixed service table (the service domain must match the entity domain, else refused before the call); same gates as the legacy path: option ev_control_enabled (default off), control mode active and battery owner automatic; skips on a reported conflict, honours min-on and min-off times, writes on change only, yields for 4 h after an external change, fails closed when the read-back is unavailable; runs through the shared actuation layer: one retry on a read-back mismatch, then fallback `verify_failed`, a failing call is never retried
 boiler_write.py::async_write_boiler_setpoint::async_call service the only boiler write, one literal call to the water heater set-temperature service; needs option boiler_control_enabled (default off) and control mode active; writes on change only
@@ -85,6 +85,10 @@ config_flow.py::AlphaEmsOptionsFlow.async_step_outage_priorities::async_save sto
 ems_price_store.py::PriceStore.async_flush::async_save storage writes our own price-day store; no actuator effect
 ems_price_store.py::PriceStore.async_remove::async_remove storage deletes our own price-day store on entry removal
 ems_price_store.py::PriceStore.schedule_save::async_delay_save storage delayed write of our own price-day store
+ems_evidence_store.py::EmsEvidenceStore.async_flush::async_save storage writes our own evidence month partitions; no actuator effect
+ems_evidence_store.py::EmsEvidenceStore.async_prune::async_remove storage deletes expired, emptied month partitions of our own evidence store
+ems_evidence_store.py::EmsEvidenceStore.async_remove::async_remove storage deletes our own writable evidence partitions on entry removal
+ems_evidence_store.py::EmsEvidenceStore.schedule_save::async_delay_save storage delayed write of the dirty month partitions of our own evidence store
 ems_quarter_store.py::EmsQuarterStore.async_flush::async_save storage writes our own quarter-measurement month partitions; no actuator effect
 ems_quarter_store.py::EmsQuarterStore.async_prune::async_remove storage deletes expired month partitions of our own quarter store
 ems_quarter_store.py::EmsQuarterStore.async_remove::async_remove storage deletes all our own quarter-measurement partitions on entry removal
@@ -111,7 +115,7 @@ weather_source.py::_get_forecasts::async_call service read-only query action wit
 -->
 
 `ems/`, `ems_runtime/` and `ems_runner.py` have no `service` site, except the read-only `calendar.get_events` query in `ems/emergency_reserve/sources/calendar.py`. A `Store` import is allowed
-only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py`, `ems_price_store.py`, `ems_quarter_store.py`, `ems_runtime_store.py`, `ems_restart_marker_store.py` and `storage_migration.py`.
+only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`, `ems_flow_store.py`, `ems_price_store.py`, `ems_evidence_store.py`, `ems_quarter_store.py`, `ems_runtime_store.py`, `ems_restart_marker_store.py` and `storage_migration.py`.
 
 ## 2. Default-off flags
 
@@ -129,12 +133,27 @@ only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`,
   `OUTAGE_EXECUTOR_WIRED` (`ems/outage/const.py`, shipped False) is False, because
   no runtime code executes the outage plan yet; the executor wiring change flips it.
 - The extended AlphaESS dispatch features (mode 1, PV switch, curtail) are behind
-  a gate in `alphaess_adapter.py::extended_dispatch_gate`: the option
-  `alphaess_extended_allowlist` (default empty, comma-separated `model|firmware`
-  entries), the Hillview helper entities, and a PV-switch readback equal to the
-  last commanded value. Unknown or unreadable means refuse; a refusal keeps the
-  mode-2-only behaviour. The gate adds no write site; diagnostics report it as
-  `control.extended_dispatch_gate`.
+  the mode-1 flag from `alphaess_adapter.py::mode1_gate`. It opens only when the
+  setup recogniser (`alphaess_recognition.py`) says recognised, the Hillview
+  helper entities are present, and shadow evidence holds. Shadow evidence is
+  a counter (`shadow_evidence.py`): a second LP solve with `pv_only_charge`
+  forced on, run only while the flag is closed and recognition holds, counts
+  refreshes whose would-be rows are inside the command limits and keep the SoC at
+  or above the floor (`rounded_write_floor_percent` combined with the read-back
+  cutoff; an unreadable cutoff is no evidence). It is true at
+  `SHADOW_EVIDENCE_MIN_REFRESHES`; an out-of-limit row or failed recognition
+  resets it. The shadow plan is diagnostics only and never reaches an actuator;
+  the count is saved through the existing learning-store save (no new write
+  site) and shown under `ems_shadow.shadow_evidence`. The option
+  `alphaess_extended_allowlist` is kept but no gate reads it, and the gate does
+  not read a last PV command. The separate PV-switch flag
+  (`pv_switch_gate`: the mode-1 flag plus the PV read-back; a recorded last PV
+  command must equal it, no history does not close it; reasons `mode1_closed`,
+  `pv_switch_readback_unavailable`, `pv_switch_readback_mismatch`, `open`) is
+  the only flag the PV switch off and curtail follow, and it is reported as
+  `control.pv_switch_gate`. Unknown or
+  unreadable means refuse; a refusal keeps the mode-2-only behaviour. The gate
+  adds no write site; diagnostics report it as `control.extended_dispatch_gate`.
 - The EV charger write path is the generic adapter (`ev_adapter.py::_call_service`,
   the single service call site). It is off by default and has three gates that must
   all hold: the option `ev_control_enabled` (default false), control mode `active` and a
@@ -234,9 +253,38 @@ is no middle step.
 ### Extended AlphaESS dispatch: limits and protections
 
 - **Gate.** Mode 1 (PV-only charge), the PV switch off and curtail run only
-  while `extended_dispatch_gate` is open. Every unknown, unreadable or
-  mismatching input refuses, and a lost snapshot (communication loss) closes
-  an open gate. The allowlist ships empty, so the gate ships closed.
+  while the mode-1 flag (`mode1_gate`) is open. A setup that is not
+  recognised, an unreadable snapshot, a missing helper entity or missing
+  shadow evidence refuses, and a lost snapshot (communication loss) closes an
+  open gate. Shadow evidence comes from the counter in `shadow_evidence.py`.
+- **The first real action (mode 1).** With the flag open, a `pv_only_charge`
+  row is armed and renewed in mode 1 with a negative power and the PV switch
+  on. The send sites (`_async_send_locked`, `_async_dispatch`) pass the flag to
+  `async_execute`, so closed, every mode-1 step is refused there too. Before
+  every send and renewal (arm, sustain, tick) the floor guard
+  (`mode1_floor_refusal`) reads `max(rounded_write_floor_percent, read-back
+  cutoff)`; unreadable means refuse. At or below it a start arms nothing (the
+  existing floor hold takes over) and a running run is stopped and cleaned up.
+  A read-back mismatch of the mode, the PV field or the power sign after one
+  retry stops the dispatch and cleans up (`_async_stop_failed_mode1`, enable
+  off first, cleanup only after the stop reads back). The cutoff setting
+  entity is never written. Verified by `tests/test_mode1_live_action.py`.
+- **PV off (curtail).** Sent by `_async_pv_switch`, first in the physical tick,
+  through the same send site (no new write site). It needs the PV-switch flag,
+  the LP's own curtail row for the current quarter with a negative export value
+  (`LiveSelector.curtail_rows`), and a battery that cannot take the surplus:
+  the read-back SoC at or above the readable maximum SoC, or the read-back
+  charge limit at or below the PV surplus (`ems/execution/pv_curtail.py`;
+  unreadable means refuse, no constants). The command is the floor hold (mode 2,
+  power 0, cutoff `max(write floor, read-back cutoff)`) with PV off; the cutoff
+  setting entity is never written. First use: while no PV command is recorded
+  the PV-off counts only with a matching read-back, otherwise PV is switched on
+  again and no further PV-off is sent. The claim is persisted as `pv_off` in the
+  `execution` section of the learning store (additive key, no schema bump) and
+  read through `_holds_pv_off_claim`. A restart with the claim sends PV on before
+  any other write; the end of the window, a missing plan, a closed flag and every
+  cleanup (a PV-on step that reads back on) end in PV on. Verified by
+  `tests/test_pv_curtail_switch.py`.
 - **Modes.** Mode 2 stays the only always-executable mode; mode 1 and a mode-2
   arm with the PV switch off are gated. Neither may jump from or to discharge:
   the state passes through hold, and a change inside the dwell is reported.

@@ -46,7 +46,12 @@ from custom_components.alpha_ems_manager.ems.optimizer.result import (
     PlanResult,
     StepPlan,
 )
-from tests.test_dispatch_surface import _gate_snapshot
+from tests.test_dispatch_surface import (
+    _closed_gate,
+    _gate_snapshot,
+    _mode1,
+    _open_gate,
+)
 
 NOW = datetime(2027, 1, 5, 10, 7, tzinfo=UTC)
 DT = 0.25
@@ -57,55 +62,18 @@ ALLOW = adapter.parse_extended_allowlist("G3-T10|1.2.3")
 
 
 def test_the_gate_ships_closed() -> None:
-    result = adapter.extended_dispatch_gate(_gate_snapshot(), frozenset(), True)
-    assert result == adapter.GateResult(False, "allowlist_empty")
+    result = _closed_gate()
+    assert result == adapter.GateResult(False, "shadow_evidence_missing")
 
 
 def test_the_gate_opens_only_when_every_condition_holds() -> None:
-    result = adapter.extended_dispatch_gate(_gate_snapshot(), ALLOW, True)
-    assert result == adapter.GateResult(True, "open")
-
-
-@pytest.mark.parametrize(
-    ("snapshot", "allow", "last_pv", "reason"),
-    [
-        (_gate_snapshot(), frozenset(), True, "allowlist_empty"),
-        (None, ALLOW, True, "snapshot_unavailable"),
-        (_gate_snapshot(inverter_model=None), ALLOW, True, "model_unreadable"),
-        (_gate_snapshot(inverter_firmware=""), ALLOW, True, "firmware_unreadable"),
-        (
-            _gate_snapshot(inverter_firmware="9.9"),
-            ALLOW,
-            True,
-            "model_firmware_not_allowlisted",
-        ),
-        (_gate_snapshot(dispatch_enabled=None), ALLOW, True, "helper_entity_missing"),
-        (
-            _gate_snapshot(dispatch_pv_enabled=None),
-            ALLOW,
-            True,
-            "helper_entity_missing",
-        ),
-        (_gate_snapshot(owner_marker=None), ALLOW, True, "helper_entity_missing"),
-        (_gate_snapshot(), ALLOW, None, "pv_switch_no_command"),
-        (
-            _gate_snapshot(dispatch_pv_enabled=False),
-            ALLOW,
-            True,
-            "pv_switch_readback_mismatch",
-        ),
-    ],
-)
-def test_every_unknown_or_mismatch_refuses(snapshot, allow, last_pv, reason):
-    assert adapter.extended_dispatch_gate(snapshot, allow, last_pv) == (
-        adapter.GateResult(False, reason)
-    )
+    assert _open_gate() == adapter.GateResult(True, "open")
 
 
 def test_a_lost_snapshot_closes_a_gate_that_was_open() -> None:
     """Communication loss: no readback means refuse, never reuse the last verdict."""
-    assert adapter.extended_dispatch_gate(_gate_snapshot(), ALLOW, True).open
-    assert not adapter.extended_dispatch_gate(None, ALLOW, True).open
+    assert _open_gate().open
+    assert not _mode1(None).open
 
 
 # -- grid, export and power limits --------------------------------------------
@@ -254,6 +222,8 @@ def test_a_change_inside_the_dwell_is_reported() -> None:
 def _coordinator(sent: list, intent: str, *, stop_lands: bool = True):
     coord = object.__new__(coord_mod.AlphaEmsCoordinator)
     coord._discharge_cutoff_readback = lambda: 4
+    # An unreadable SoC keeps the hold; the release margins have their own tests.
+    coord._read_soc_percent = lambda: None
     coord.store = SimpleNamespace(
         execution_record={"intent": intent, "action": None},
         floor_hold=None,
@@ -583,13 +553,9 @@ RESERVE_STATES = {
 }
 
 
-def _open_gate(monkeypatch) -> adapter.GateResult:
-    return adapter.extended_dispatch_gate(_gate_snapshot(), ALLOW, True)
-
-
 @pytest.mark.parametrize("state", list(RESERVE_STATES))
 def test_curtail_permission_follows_the_reserve_floor(monkeypatch, state) -> None:
-    gate = _open_gate(monkeypatch)
+    gate = _open_gate()
     assert gate.open
     perm = adapter.pv_curtail_permission(
         "active", True, "automatic", RESERVE_STATES[state], gate
@@ -610,21 +576,19 @@ def test_curtail_permission_follows_the_reserve_floor(monkeypatch, state) -> Non
 def test_no_curtail_in_trial_off_or_without_permit(
     monkeypatch, mode, permit, blocker
 ) -> None:
-    gate = _open_gate(monkeypatch)
+    gate = _open_gate()
     perm = adapter.pv_curtail_permission(
         mode, permit, "automatic", RESERVE_STATES["normal"], gate
     )
     assert (perm.allowed, perm.blocker_code) == (False, blocker)
 
 
-@pytest.mark.parametrize(
-    "allow",
-    [frozenset(), adapter.parse_extended_allowlist("other|9.9.9")],
-)
-def test_a_model_off_the_allowlist_is_capability_not_available(
-    monkeypatch, allow
-) -> None:
-    gate = adapter.extended_dispatch_gate(_gate_snapshot(), allow, True)
+@pytest.mark.parametrize("recognition", [None, "failed"])
+def test_an_unrecognised_setup_is_capability_not_available(recognition) -> None:
+    from tests.test_dispatch_surface import _recognised
+
+    rec = None if recognition is None else _recognised(False)
+    gate = _mode1(_gate_snapshot(), rec)
     perm = adapter.pv_curtail_permission(
         "active", True, "automatic", RESERVE_STATES["normal"], gate
     )
@@ -632,7 +596,7 @@ def test_a_model_off_the_allowlist_is_capability_not_available(
 
 
 def test_the_shipped_closed_gate_refuses_curtail() -> None:
-    gate = adapter.extended_dispatch_gate(_gate_snapshot(), frozenset(), True)
+    gate = _closed_gate()
     perm = adapter.pv_curtail_permission(
         "active", True, "automatic", RESERVE_STATES["normal"], gate
     )
@@ -640,7 +604,7 @@ def test_the_shipped_closed_gate_refuses_curtail() -> None:
 
 
 async def test_curtail_is_written_verified_and_restored(hass, monkeypatch) -> None:
-    gate = _open_gate(monkeypatch)
+    gate = _open_gate()
     pv = FakePvLimit(hass)
     act = _pv_actuator(hass, pv)
     perm = adapter.pv_curtail_permission(
@@ -658,7 +622,7 @@ async def test_curtail_is_written_verified_and_restored(hass, monkeypatch) -> No
 async def test_a_limit_that_does_not_land_falls_back_to_the_previous(
     hass, monkeypatch
 ) -> None:
-    gate = _open_gate(monkeypatch)
+    gate = _open_gate()
     pv = FakePvLimit(hass)
     base_write = _pv_actuator(hass, pv)._write
     writes: list[float] = []
@@ -697,7 +661,7 @@ async def test_a_denied_permission_writes_nothing(hass) -> None:
 
 
 async def test_the_limit_is_clamped_into_the_device_range(hass, monkeypatch) -> None:
-    gate = _open_gate(monkeypatch)
+    gate = _open_gate()
     pv = FakePvLimit(hass)
     act = _pv_actuator(hass, pv)
     perm = adapter.pv_curtail_permission(

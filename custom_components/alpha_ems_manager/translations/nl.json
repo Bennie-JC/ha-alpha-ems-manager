@@ -301,7 +301,9 @@
           "override_feed_in_fee_per_kwh": "Eigen terugleverkosten (EUR/kWh)",
           "override_feed_in_fee_fixed_month": "Eigen terugleverkosten (EUR/maand)",
           "override_feed_in_bonus": "Eigen terugleverbonus (% of EUR/kWh)",
-          "override_fixed_monthly": "Eigen vast maandbedrag (EUR/maand)"
+          "override_fixed_monthly": "Eigen vast maandbedrag (EUR/maand)",
+          "override_purchase_markup_incl_vat": "Inkoopopslag incl. btw (EUR/kWh)",
+          "override_fixed_monthly_incl_vat": "Vast bedrag incl. btw (EUR/maand)"
         },
         "data_description": {
           "confirm_profile": "Laat uit om het profiel onbevestigd te laten.",
@@ -317,7 +319,49 @@
           "override_feed_in_fee_per_kwh": "Een kostenpost: wat je betaalt per kWh teruglevering. Leeg laten om de catalogus te houden.",
           "override_feed_in_fee_fixed_month": "Een kostenpost: een vast maandbedrag voor terugleveren. Leeg laten om de catalogus te houden.",
           "override_feed_in_bonus": "Extra vergoeding voor teruglevering, alleen als de voorwaarden voor jou gelden. Leeg laten om de catalogus te houden.",
-          "override_fixed_monthly": "Een kostenpost: het vaste bedrag per maand aan de leverancier. Leeg laten om de catalogus te houden."
+          "override_fixed_monthly": "Een kostenpost: het vaste bedrag per maand aan de leverancier. Leeg laten om de catalogus te houden.",
+          "override_purchase_markup_incl_vat": "Aan als het ingevulde bedrag inclusief btw is, uit als het exclusief btw is.",
+          "override_fixed_monthly_incl_vat": "Aan als het ingevulde bedrag inclusief btw is, uit als het exclusief btw is."
+        }
+      },
+      "supplier_terms_next": {
+        "title": "Bevestig je volgende leveranciersvoorwaarden",
+        "description": "Dit is het profiel dat op de ingangsdatum overneemt. Vul het nu in en bevestig het, zodat handelen bij de start niet geblokkeerd wordt.\n\nProfiel {supplier} (bron: {source}). Controleer elk onderdeel hieronder met je eigen contract. Elke regel toont het bedrag, de eenheid en of btw is inbegrepen. Onderdelen met \"graag bevestigen\" worden nooit stilzwijgend toegepast: bevestig het profiel zoals getoond, of vul je eigen waarde in.\n\n{components_summary}\n\nNog open: {open}. Bevestig elk onderdeel hieronder of vul een bedrag in; een open onderdeel wordt niet stilzwijgend toegepast; als het voor de beslissing telt, pauzeert de handel voor de betrokken kwartieren tot je het bevestigt of invult. Onderdelen die niets beslissen blijven weg uit de getoonde kosten.\n\n{origins}",
+        "data": {
+          "confirm_profile": "Ik heb deze onderdelen gecontroleerd",
+          "confirmed_conditions": "Bonusvoorwaarden die voor mij gelden",
+          "confirm_purchase_markup": "Bevestig inkoopopslag (EUR/kWh)",
+          "confirm_feed_in_markup": "Bevestig terugleveropslag (EUR/kWh)",
+          "confirm_feed_in_fee_per_kwh": "Bevestig terugleverkosten (EUR/kWh)",
+          "confirm_feed_in_fee_fixed_month": "Bevestig terugleverkosten (EUR/maand)",
+          "confirm_feed_in_bonus": "Bevestig terugleverbonus (% of EUR/kWh)",
+          "confirm_fixed_monthly": "Bevestig vast maandbedrag (EUR/maand)",
+          "override_purchase_markup": "Eigen inkoopopslag (EUR/kWh, optioneel)",
+          "override_feed_in_markup": "Eigen terugleveropslag (EUR/kWh)",
+          "override_feed_in_fee_per_kwh": "Eigen terugleverkosten (EUR/kWh)",
+          "override_feed_in_fee_fixed_month": "Eigen terugleverkosten (EUR/maand)",
+          "override_feed_in_bonus": "Eigen terugleverbonus (% of EUR/kWh)",
+          "override_fixed_monthly": "Eigen vast maandbedrag (EUR/maand)",
+          "override_purchase_markup_incl_vat": "Inkoopopslag incl. btw (EUR/kWh)",
+          "override_fixed_monthly_incl_vat": "Vast bedrag incl. btw (EUR/maand)"
+        },
+        "data_description": {
+          "confirm_profile": "Laat uit om het profiel onbevestigd te laten.",
+          "confirmed_conditions": "Alleen bevestigde bonusvoorwaarden tellen mee.",
+          "confirm_purchase_markup": "De opslag die de leverancier op de marktprijs rekent per kWh inkoop. Bevestig de catalogus of vul een bedrag in.",
+          "confirm_feed_in_markup": "Wat de leverancier boven de marktprijs betaalt per kWh teruglevering. Bevestig de catalogus of vul een bedrag in.",
+          "confirm_feed_in_fee_per_kwh": "Een kostenpost: wat je betaalt per kWh teruglevering. Bevestig de catalogus of vul hieronder je eigen bedrag in.",
+          "confirm_feed_in_fee_fixed_month": "Een kostenpost: een vast maandbedrag voor terugleveren. Bevestig de catalogus of vul hieronder je eigen bedrag in.",
+          "confirm_feed_in_bonus": "Extra vergoeding voor teruglevering, onder voorwaarden. Bevestig de catalogus of vul hieronder een bedrag in.",
+          "confirm_fixed_monthly": "Een kostenpost: het vaste maandbedrag aan de leverancier. Bevestig de catalogus of vul hieronder een bedrag in.",
+          "override_purchase_markup": "De opslag op de marktprijs per kWh inkoop. Leeg laten om de catalogus te houden.",
+          "override_feed_in_markup": "Wat de leverancier bovenop de marktprijs betaalt per kWh teruglevering. Leeg laten om de catalogus te houden.",
+          "override_feed_in_fee_per_kwh": "Een kostenpost: wat je betaalt per kWh teruglevering. Leeg laten om de catalogus te houden.",
+          "override_feed_in_fee_fixed_month": "Een kostenpost: een vast maandbedrag voor terugleveren. Leeg laten om de catalogus te houden.",
+          "override_feed_in_bonus": "Extra vergoeding voor teruglevering, alleen als de voorwaarden voor jou gelden. Leeg laten om de catalogus te houden.",
+          "override_fixed_monthly": "Een kostenpost: het vaste bedrag per maand aan de leverancier. Leeg laten om de catalogus te houden.",
+          "override_purchase_markup_incl_vat": "Aan als het ingevulde bedrag inclusief btw is, uit als het exclusief btw is.",
+          "override_fixed_monthly_incl_vat": "Aan als het ingevulde bedrag inclusief btw is, uit als het exclusief btw is."
         }
       },
       "ev": {
@@ -569,7 +613,9 @@
           "price_retention_days": "Prijsgeschiedenis bewaren (dagen)",
           "daily_house_load_entity": "Dagelijks huisverbruik (validatie)",
           "grid_import_energy_entity": "Cumulatieve afnamemeter (optioneel)",
-          "grid_export_energy_entity": "Cumulatieve teruglevermeter (optioneel)"
+          "grid_export_energy_entity": "Cumulatieve teruglevermeter (optioneel)",
+          "battery_charge_energy_entity": "Batterij-laadteller (cumulatief)",
+          "battery_discharge_energy_entity": "Batterij-ontlaadteller (cumulatief)"
         },
         "data_description": {
           "battery_efficiency_override": "Optioneel. Forceert het rendement heen en terug dat de planner gebruikt, in procent (50 tot 100). Leeg gebruikt de geleerde waarde zodra die betrouwbaar is, anders het getal hierboven.",
@@ -588,7 +634,9 @@
           "price_retention_days": "Hoeveel dagen prijsgeschiedenis bewaard blijven. 0 bewaart alles. Standaard 400.",
           "daily_house_load_entity": "Optioneel cumulatief dagtotaal in kWh, alleen als controle aan het eind van de dag.",
           "grid_import_energy_entity": "Een totaalteller voor afgenomen energie van de meter zelf, in kWh. Optioneel en alleen-lezen; wordt alleen gebruikt voor de jaarlijkse saldering. Heeft geen invloed op planning, handel of aansturing.",
-          "grid_export_energy_entity": "Een totale teruggeleverde-energieteller van de meter, in kWh. Optioneel; alleen gebruikt om gerapporteerde export te controleren. Beïnvloedt planning, handel of besturing nooit."
+          "grid_export_energy_entity": "Een totale teruggeleverde-energieteller van de meter, in kWh. Optioneel; alleen gebruikt om gerapporteerde export te controleren. Beïnvloedt planning, handel of besturing nooit.",
+          "battery_charge_energy_entity": "Optionele, alleen-lezen batterij-laadteller in kWh. Alleen diagnostiek: bepaalt of hij DC- of AC-zijde telt. Beïnvloedt de besturing nooit.",
+          "battery_discharge_energy_entity": "Optionele, alleen-lezen batterij-ontlaadteller in kWh. Alleen diagnostiek: bepaalt of hij DC- of AC-zijde telt. Beïnvloedt de besturing nooit."
         }
       },
       "advanced_menu": {
@@ -792,9 +840,14 @@
         "no_period_applied": "Er is nog geen leveranciersperiode toegepast, dus er is geen updatetijd om te tonen.",
         "pattern_unreliable": "De laadhistorie is te kort of te onregelmatig om een waarde te verwachten.",
         "first_day_in_progress": "De eerste dag loopt nog, dus er is nog geen volledige waarde.",
-        "sealing_pending": "Er zijn afgesloten dagen, maar het netto rendement heeft er nog geen verzegeld; bij de volgende verversing wordt het opnieuw geprobeerd.",
+        "sealing_pending": "Er zijn afgesloten dagen, maar het netto rendement heeft er nog geen verzegeld; de volgende dag wordt verzegeld na de eerstvolgende dagwisseling.",
+        "no_challenger_forecast": "Er is nog geen weersgebaseerde vergelijkingsvoorspelling uitgebracht (het weermodel of de verbruikshistorie ontbreekt), dus er kan geen dag worden beoordeeld.",
+        "no_pv_forecast_issued": "Er is nog geen PV-voorspelling uitgebracht, dus er kan geen dag worden beoordeeld.",
+        "no_day_scored_yet": "Er worden voorspellingen uitgebracht, maar er is nog geen afgesloten dag beoordeeld.",
+        "too_few_samples": "Er zijn minder dan 96 beoordeelde kwartieren beschikbaar, te weinig voor een betrouwbaarheid.",
         "no_investment_configured": "Er is geen investeringsbedrag ingesteld, dus er is geen rendement om te tonen.",
-        "no_realised_benefit": "Er is nog geen voordeel gerealiseerd, dus er is geen terugverdientijd om te tonen."
+        "no_realised_benefit": "Er is nog geen voordeel gerealiseerd, dus er is geen terugverdientijd om te tonen.",
+        "insufficient_history": "Er zijn minder dan 30 volledige dagen gemeten rendement, dus er is nog geen terugverdientijd om te tonen."
       }
     },
     "value_origin": {
@@ -1414,8 +1467,7 @@
           "no_solver": "Geen solver beschikbaar",
           "runner_error": "Fout in runner",
           "blocked_unconfirmed_tariffs": "Geen handel: tarieven niet bevestigd",
-          "unknown_fallback": "Onbekende terugval",
-          "none": "Geen terugval"
+          "unknown_fallback": "Onbekende terugval"
         },
         "state_attributes": {
           "ok_solves": {
@@ -1471,6 +1523,12 @@
           },
           "window_end": {
             "name": "Einde venster"
+          },
+          "next_change_at": {
+            "name": "Volgende wijziging"
+          },
+          "next_change_reason": {
+            "name": "Reden volgende wijziging"
           }
         }
       },
@@ -1487,23 +1545,6 @@
         "state_attributes": {
           "interruptions": {
             "name": "Onderbrekingen"
-          }
-        }
-      },
-      "emergency_next_change": {
-        "name": "Volgende wijziging noodreserve",
-        "state_attributes": {
-          "next_percent": {
-            "name": "Volgende reserve"
-          },
-          "status": {
-            "name": "Status"
-          },
-          "reason": {
-            "name": "Reden"
-          },
-          "horizon_end": {
-            "name": "Einde horizon"
           }
         }
       },
@@ -2044,6 +2085,20 @@
         "entry_id": {
           "name": "Entry-ID",
           "description": "Config entry waarop de actie van toepassing is; optioneel als slechts één entry geladen is."
+        }
+      }
+    },
+    "reset_learned_bias": {
+      "name": "Geleerde prognosebias wissen",
+      "description": "Wis de opgeslagen automatische correctie van de bias in de verbruiks- en PV-prognose voor de gekozen grootheid. De prognose draait daarna ongecorrigeerd tot er opnieuw bewijs is opgebouwd.",
+      "fields": {
+        "quantity": {
+          "name": "Grootheid",
+          "description": "Welke correctie gewist wordt: load, pv of all."
+        },
+        "entry_id": {
+          "name": "Entry ID",
+          "description": "Te gebruiken config-entry; optioneel als maar één entry geladen is."
         }
       }
     }

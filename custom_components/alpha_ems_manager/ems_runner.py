@@ -135,6 +135,7 @@ from .ems.execution.translate import (
 )
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_roles import resolve_device_roles
+from .ems.forecast.error_trend import apply_bias_factor
 from .ems.forecast.load_components import (
     BOILER_OK,
     FALLBACK_NO_HEATING,
@@ -154,14 +155,27 @@ from .ems.forecast.types import ForecastSeries
 from .ems.forecast.weather_fallback import select_weather
 from .ems.forecast.weather_load import SLOTS_PER_DAY
 from .ems.forecast.weather_sigma import sigma_k
+from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
+from .ems.insight.advice import floor_inputs, update_advice
+from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.decision_text import explain_decision
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
+from .ems.insight.evidence_sections import (
+    SECTION_EXECUTION,
+    SECTION_PLANS,
+    execution_entry,
+    merge_quarter,
+    plan_entry,
+    quarter_key,
+)
+from .ems.insight.explain import Action
 from .ems.insight.plan_execution import PlanExecutionTrace
 from .ems.insight.recovery_label import (
     RecoveryContext,
     RecoveryStep,
     classify_recovery,
 )
+from .ems.insight.reserve_raise import evidence as reserve_raise_evidence
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.insight.trading_gain import trading_gain_vs_self_consumption_eur
@@ -253,6 +267,8 @@ from .ems_bridge import (
     curtail_decision,
     entry_options,
     ev_phase_indices,
+    resolved_wear_eur_per_kwh,
+    shadow_pv_only_problem,
     solve_joint,
 )
 from .ems_history import (
@@ -266,7 +282,7 @@ from .ems_history import (
     role_quarter_means,
 )
 from .ems_ledger_store import NettingYtd
-from .ems_plan_view import LpPlanView, build_plan_view
+from .ems_plan_view import LpPlanView, advice_action, build_plan_view
 from .ev_adapter import (
     EvAdapterState,
     async_write_ev,
@@ -282,6 +298,14 @@ from .net_return import (
     _finite,
     _quarter_floor,
 )
+from .normalization import split_battery_power
+from .shadow_evidence import (
+    VERDICT_NOT_RECOGNISED,
+    ShadowEvidence,
+    floor_kwh,
+    judge_shadow_plan,
+)
+from .shadow_value import shadow_value_estimate
 from .storage import interval_start_utc
 from .storage_reader import learned_days
 from .weather_select import learned_sigma_table, select_inputs
@@ -506,8 +530,11 @@ def observed_indoor_c(coordinator: Any, options: Mapping[str, Any]) -> float | N
 
 
 def _learned_entry(entry: Any) -> Mapping[str, Any] | None:
-    """The entry when it is a mapping with ``status == "learned"``, else ``None``."""
-    if isinstance(entry, Mapping) and entry.get("status") == "learned":
+    """The entry when a mapping with status learned or last_trusted, else None."""
+    if isinstance(entry, Mapping) and entry.get("status") in (
+        "learned",
+        "last_trusted",
+    ):
         return entry
     return None
 
@@ -1265,7 +1292,7 @@ def _remember_challenger(
         _LOGGER.debug("EMS challenger series not remembered (%s)", err)
 
 
-def _load_series(
+def _load_series_unscaled(
     coordinator: Any, now: datetime, view: RefreshView, legacy: ForecastSeries | None
 ) -> tuple[ForecastSeries | None, str]:
     """Pick the LP load series: weather (opt-in or gate), learned, else the legacy one.
@@ -1315,7 +1342,7 @@ def _load_series(
     return learned, LOAD_SOURCE_LEARNED
 
 
-def _pv_series(
+def _pv_series_unscaled(
     coordinator: Any, now: datetime, view: RefreshView, legacy: ForecastSeries | None
 ) -> tuple[ForecastSeries | None, str]:
     """Pick the LP PV series: the learned-corrected one when usable, else legacy."""
@@ -1336,6 +1363,47 @@ def _pv_series(
     if corrected is None:
         return legacy, PV_SOURCE_LEGACY
     return corrected, PV_SOURCE_CORRECTED
+
+
+def _bias_scaled(
+    coordinator: Any,
+    quantity: str,
+    picked: tuple[ForecastSeries | None, str],
+    learned_source: str,
+    view: RefreshView,
+) -> tuple[ForecastSeries | None, str]:
+    """Scale the learned series by its own bias factor (never raises)."""
+    series, source = picked
+    if series is None or source != learned_source:
+        return picked
+    try:
+        # Restored from the runtime store on first use, so the correction also
+        # applies after a restart (the coordinator defines no such attribute).
+        # Imported here: ems_runtime imports this module at load time.
+        from .ems_runtime.learned import restore_bias_correction
+
+        state = restore_bias_correction(coordinator)
+        factor, _source, _reason = state.effective(quantity, view.today)
+        return apply_bias_factor(series, factor), source
+    except Exception as err:
+        _LOGGER.warning("EMS %s bias correction skipped (%s)", quantity, err)
+        return picked
+
+
+def _load_series(
+    coordinator: Any, now: datetime, view: RefreshView, legacy: ForecastSeries | None
+) -> tuple[ForecastSeries | None, str]:
+    """The LP load series, scaled by the learned load bias factor when learned."""
+    picked = _load_series_unscaled(coordinator, now, view, legacy)
+    return _bias_scaled(coordinator, "load", picked, LOAD_SOURCE_LEARNED, view)
+
+
+def _pv_series(
+    coordinator: Any, now: datetime, view: RefreshView, legacy: ForecastSeries | None
+) -> tuple[ForecastSeries | None, str]:
+    """The LP PV series, scaled by the learned PV bias factor when corrected."""
+    picked = _pv_series_unscaled(coordinator, now, view, legacy)
+    return _bias_scaled(coordinator, "pv", picked, PV_SOURCE_CORRECTED, view)
 
 
 LOAD_EXTENSION_DAY_TYPE = "day_type"
@@ -1480,6 +1548,45 @@ def _later_outlook(
         expected_load_kwh=load_kwh,
         expected_surplus_kwh=max(0.0, pv_kwh - load_kwh),
     )
+
+
+def _margin_charge(charge: Any) -> Any:
+    """Charge bound with the planner headroom margin; non-numbers pass through."""
+    if isinstance(charge, bool) or not isinstance(charge, int | float):
+        return charge
+    if not math.isfinite(charge):
+        return charge
+    return charge * (1.0 - CHARGE_POWER_MARGIN_FRACTION)
+
+
+def _planner_power_limits(
+    coordinator: Any, cfg: Any, soc_kwh: Any, now: datetime
+) -> tuple[Any, Any]:
+    """Planner power bounds (reads only).
+
+    Charge: ``min(configured, active learned limit) * (1 - margin)``, the margin
+    being ``CHARGE_POWER_MARGIN_FRACTION``; it applies with or without a learned
+    limit. Discharge: exactly what ``apply_limits`` returns. The band follows the
+    current SoC. SoC floors are not touched here.
+    """
+    charge, discharge = cfg.battery_max_charge_kw, cfg.battery_max_discharge_kw
+    state = getattr(coordinator, "achievable_power", None)
+    if state is None or not hasattr(state, "apply_limits"):
+        return _margin_charge(charge), discharge
+    try:
+        capacity = float(cfg.battery_capacity_kwh)
+        percent = (
+            100.0 * float(soc_kwh) / capacity
+            if soc_kwh is not None and capacity > 0
+            else None
+        )
+        limited_charge, limited_discharge = state.apply_limits(
+            percent, charge, discharge, now
+        )
+        return _margin_charge(limited_charge), limited_discharge
+    except Exception:
+        _LOGGER.debug("Learned power limit not applied", exc_info=True)
+        return _margin_charge(charge), discharge
 
 
 def snapshot_from_refresh(
@@ -1651,8 +1758,19 @@ def snapshot_from_refresh(
         tariffs_confirmed,
         rules,
     )
+    power_limits = _planner_power_limits(coordinator, cfg, soc, now)
     return BridgeSnapshot(
         now=now,
+        # The mode-1 flag the coordinator set from its last gate evaluation;
+        # closed unless it is exactly True.
+        extended_dispatch_open=(
+            getattr(
+                getattr(coordinator, "ems_shadow", None),
+                "extended_dispatch_open",
+                False,
+            )
+            is True
+        ),
         tariffs_confirmed=tariffs_confirmed,
         tariff_reasons=tariff_reasons,
         tariff_blocked_steps=by_step.blocked,
@@ -1667,8 +1785,8 @@ def snapshot_from_refresh(
             entry_options(coordinator),
             read_discharge_cutoff_percent(getattr(coordinator, "hass", None)),
         ),
-        battery_max_charge_kw=cfg.battery_max_charge_kw,
-        battery_max_discharge_kw=cfg.battery_max_discharge_kw,
+        battery_max_charge_kw=power_limits[0],
+        battery_max_discharge_kw=power_limits[1],
         battery_round_trip_efficiency_percent=(
             cfg.battery_round_trip_efficiency_percent
         ),
@@ -1691,6 +1809,7 @@ def snapshot_from_refresh(
         export_prices=tuple(exports) if imports or not market else None,
         netting_quarters=netting_quarters,
         feed_in_prices=feed_in_prices,
+        padded_from_index=supplier_steps if add_imp else None,
         year_totals=resolve_year_totals(
             year_points[0],
             year_points[1],
@@ -1699,6 +1818,10 @@ def snapshot_from_refresh(
             view.tz,
         ),
         pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
+        pv_switch_open=getattr(
+            getattr(coordinator, "ems_shadow", None), "pv_switch_open", False
+        )
+        is True,
         steering=str(parse_steering(options.get(CONF_STEERING))),
         airco=airco,
         aircos=_airco_units(airco, options),
@@ -1716,12 +1839,12 @@ def snapshot_from_refresh(
             cfg, "grid_charge_margin_eur_per_kwh", 0.0
         ),
         max_export_kw=getattr(cfg, "max_export_kw", None),
+        battery_export_blocked=getattr(coordinator, "battery_export_plannable", True)
+        is False,
         inverter_max_ac_kw=_plain_number(
             getattr(coordinator, "inverter_max_ac_kw", None)
         ),
-        battery_throughput_cost_eur_per_kwh=getattr(
-            cfg, "battery_throughput_cost_eur_per_kwh", 0.0
-        ),
+        battery_throughput_cost_eur_per_kwh=resolved_wear_eur_per_kwh(coordinator),
     )
 
 
@@ -1816,9 +1939,7 @@ def _configured_wear_dc(coordinator: Any) -> float:
         rt = float(config.battery_round_trip_efficiency_percent)
         eta = math.sqrt(rt / 100.0)
         wear = wear_dc_from_ac_option(
-            max(
-                0.0, float(getattr(config, "battery_throughput_cost_eur_per_kwh", 0.0))
-            ),
+            max(0.0, float(resolved_wear_eur_per_kwh(coordinator))),
             eta,
             eta,
         )
@@ -2023,6 +2144,9 @@ class ShadowRunner:
     would_write: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: Committed-step samples (dp, lp, baseline) of the last 3 days; in memory.
     committed_samples: list[SequencedSample] = field(default_factory=list)
+    #: Counts only, for diagnostics: evidence sections kept and quarters seen.
+    evidence_sections_written: int = 0
+    evidence_quarters_recorded: int = 0
     #: ``"learned"`` or ``"legacy"``: where the last LP load series came from.
     load_source: str | None = None
     #: ``"corrected"`` or ``"legacy"``: where the last LP PV series came from.
@@ -2052,9 +2176,19 @@ class ShadowRunner:
     #: Where the shadow count of non-steerable quarters is read from (the live
     #: selector); ``None`` leaves it out of the diagnostics.
     non_steerable_source: Any = None
+    #: Set by the coordinator from its mode-1 gate evaluation: whether the device
+    #: was recognised. Closed (False) until it says otherwise.
+    recognition_ok: bool = False
+    #: Would-be ``pv_only_charge`` evidence from the shadow solve (diagnostics and
+    #: the mode-1 flag only; nothing it sees is executed).
+    shadow_evidence: ShadowEvidence = field(default_factory=ShadowEvidence)
+    #: Estimated euro value of the shadow plan against the live plan at equal end
+    #: SoC (diagnostics only); ``None`` until a comparable pair was solved.
+    shadow_value: dict[str, Any] | None = None
     #: Result of the extended-dispatch gate, set by the owner of the gate. Closed
     #: by default; it only adds ``pv_only_charge`` to the capability.
     extended_dispatch_open: bool = False
+    pv_switch_open: bool = False
     #: Running net-return totals for the insight snapshot; in memory only.
     net_return: NetReturnAccumulator = field(default_factory=NetReturnAccumulator)
     #: ``(today, month)`` totals of the last ``feed_net_return``; in memory only.
@@ -2118,6 +2252,8 @@ class ShadowRunner:
         """Plan once in shadow; returns the outcome, ``None`` without inputs."""
         self.sync_suspension(coordinator)
         suspended = self.suspended
+        if not self.recognition_ok:
+            self.shadow_evidence.observe(VERDICT_NOT_RECOGNISED)
         sources: dict[str, str] = {}
         cfg = coordinator.config
         year_points = await async_read_year_points(
@@ -2208,6 +2344,8 @@ class ShadowRunner:
             self.last_solved_at = dt_util.utcnow()
             self.last_solve_status = outcome.status
         await self._emergency.async_finish(coordinator, inputs, outcome)
+        if outcome.status == STATUS_OK and outcome.plan is not None:
+            await self._async_shadow_pv_only(coordinator, inputs.problem, outcome.plan)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             self.last_plan_view = _plan_view_with_expectation(
                 outcome.plan,
@@ -2380,6 +2518,7 @@ class ShadowRunner:
                 inputs,
                 outcome,
                 recovery_steps[0] if recovery_steps else None,
+                now,
             )
         except Exception:
             _LOGGER.debug("Insight snapshot failed", exc_info=True)
@@ -2390,6 +2529,7 @@ class ShadowRunner:
         inputs: Any,
         outcome: Any,
         recovery: RecoveryStep | None = None,
+        now: datetime | None = None,
     ) -> None:
         """Set ``coordinator.decision_explanation`` for ``ng_decision_explanation``.
 
@@ -2401,6 +2541,15 @@ class ShadowRunner:
         action = None if snapshot is None else snapshot.next_action
         if action is None or not outcome.plan.steps:
             return
+        if recovery is None:
+            # Same classification as ``ng_next_action``: the translated row.
+            config = getattr(coordinator, "config", None)
+            head = plan_to_quarter_rows(
+                outcome.plan,
+                dt_util.utcnow() if now is None else now,
+                bool(getattr(config, "allow_grid_charging", True)),
+            )[0]
+            action = Action(advice_action(head.action))
         assessment = self.tariff_assessment or TariffAssessment(False)
         segments = problem.battery.discharge_segments(problem.step_h)
         eta = segments[0].eta_discharge if segments else 1.0
@@ -2442,13 +2591,19 @@ class ShadowRunner:
                 self.net_return.restore(getattr(store, "loaded", None), now, view.tz)
             flows = coordinator.read_flows()
             try:
-                self.plan_execution.sample(
+                closed = self.plan_execution.sample(
                     now,
                     getattr(flows, "battery_charge_w", None),
                     getattr(flows, "battery_discharge_w", None),
                     getattr(flows, "grid_import_w", None),
                     getattr(flows, "grid_export_w", None),
                 )
+                if closed is not None:
+                    self._record_closed_quarter(coordinator, closed, view.tz)
+                    self._learn_achievable_power(coordinator, closed, now)
+                    self._record_wear_exposure(coordinator, closed, view.tz)
+                    self._update_advice(coordinator, closed, view.tz, now)
+                    self._update_reserve_raise(coordinator, closed, view.tz, now)
             except Exception:
                 _LOGGER.debug("Plan-execution sample failed", exc_info=True)
             quarter_prices = self._quarter_prices(coordinator)
@@ -2558,6 +2713,160 @@ class ShadowRunner:
             x for x in merged if newest - x.sample.slot_start <= _SAMPLE_RETENTION
         ]
         self._sequence += 1
+
+    @staticmethod
+    def _learn_achievable_power(coordinator: Any, trace: Any, now: datetime) -> None:
+        """Feed a closed quarter to the achievable-power learner (never raises)."""
+        try:
+            state = getattr(coordinator, "achievable_power", None)
+            if state is None:
+                return
+            config = coordinator.config
+            changed = state.record_quarter(
+                coordinator.read_soc_percent(),
+                trace.commanded_battery_kw,
+                trace.measured_battery_kw,
+                getattr(config, "battery_max_charge_kw", None),
+                getattr(config, "battery_max_discharge_kw", None),
+                now,
+            )
+            store = getattr(coordinator, "runtime_store", None)
+            guard_changed = state.pop_dirty()
+            if (changed or guard_changed) and store is not None:
+                store.set_section("achievable_power", state.to_dict())
+        except Exception:
+            _LOGGER.debug("Achievable-power learning failed", exc_info=True)
+
+    @staticmethod
+    def _record_wear_exposure(coordinator: Any, trace: Any, tz: Any) -> None:
+        """Add a closed quarter to the wear exposure counter (never raises).
+
+        Power is the closed trace's measured battery power, else a direct read
+        of the battery power entity. No temperature source is read today.
+        """
+        try:
+            state = getattr(coordinator, "wear_exposure", None)
+            if state is None:
+                return
+            config = coordinator.config
+            power_kw = trace.measured_battery_kw
+            if power_kw is None and getattr(config, "battery_power_entity", None):
+                raw_w = coordinator.read_power_w(config.battery_power_entity)
+                charge_w, discharge_w = split_battery_power(
+                    raw_w, getattr(config, "battery_power_sign", None)
+                )
+                if charge_w is not None and discharge_w is not None:
+                    power_kw = (charge_w - discharge_w) / 1000.0
+            day = trace.slot_start.astimezone(tz).date().isoformat()
+            state.record_quarter(
+                day,
+                coordinator.read_soc_percent(),
+                power_kw,
+                getattr(config, "battery_capacity_kwh", None),
+            )
+            store = getattr(coordinator, "runtime_store", None)
+            if store is not None:
+                store.set_section("wear_exposure", state.to_dict())
+            trend = getattr(coordinator, "capacity_trend", None)
+            changed = isinstance(trend, CapacityTrendState) and trend.update(
+                datetime.fromisoformat(day).date(),
+                state.days,
+                config.battery_capacity_kwh,
+            )
+            if changed and store is not None:
+                store.set_section("capacity_trend", trend.to_dict())
+        except Exception:
+            _LOGGER.debug("Wear exposure record failed", exc_info=True)
+
+    @staticmethod
+    def _update_advice(coordinator: Any, trace: Any, tz: Any, now: datetime) -> None:
+        """Advance the advice hysteresis once per day (never raises).
+
+        Advice only: reads the regret split, the findings, the plan's write
+        floor and the learned limits; writes nothing but its own state.
+        """
+        try:
+            state = getattr(coordinator, "advice_state", None)
+            evidence = getattr(coordinator, "evidence_store", None)
+            if state is None or evidence is None:
+                return
+            options = entry_options(coordinator)
+            plan_reserve = getattr(
+                (coordinator.data or {}).get("battery_plan"), "reserve", None
+            )
+            cutoff = read_discharge_cutoff_percent(getattr(coordinator, "hass", None))
+            protection = physical_floor_percent(
+                coordinator.config.battery_min_soc_percent, options, cutoff
+            )
+            power = getattr(coordinator, "achievable_power", None)
+            changed = update_advice(
+                state,
+                regret_days=evidence.section_payloads("regret"),
+                finding_days=evidence.section_payloads("findings"),
+                inputs=floor_inputs(plan_reserve, options, cutoff, protection),
+                bands=None if power is None else power.diagnostics(now)["bands"],
+                day=trace.slot_start.astimezone(tz).date().isoformat(),
+                now=now,
+            )
+            store = getattr(coordinator, "runtime_store", None)
+            if changed and store is not None:
+                store.set_section("advice_state", state.to_dict())
+        except Exception:
+            _LOGGER.debug("Advice update failed", exc_info=True)
+
+    @staticmethod
+    def _update_reserve_raise(
+        coordinator: Any, trace: Any, tz: Any, now: datetime
+    ) -> None:
+        """Advance the bounded reserve raise once per day (never raises).
+
+        Reads the regret split and the findings; writes only its own state,
+        which the volatile floor hold reads. The cutoff setting is not touched.
+        """
+        try:
+            state = getattr(coordinator, "reserve_raise", None)
+            evidence = getattr(coordinator, "evidence_store", None)
+            if state is None or evidence is None:
+                return
+            warranted, days = reserve_raise_evidence(
+                evidence.section_payloads("regret"),
+                evidence.section_payloads("findings"),
+            )
+            changed = state.update(
+                warranted,
+                days,
+                trace.slot_start.astimezone(tz).date().isoformat(),
+                now,
+            )
+            store = getattr(coordinator, "runtime_store", None)
+            if changed and store is not None:
+                store.set_section("reserve_raise", state.to_dict())
+        except Exception:
+            _LOGGER.debug("Reserve raise update failed", exc_info=True)
+
+    def _record_closed_quarter(self, coordinator: Any, trace: Any, tz: Any) -> None:
+        """Store the plan and execution of a closed quarter (never raises).
+
+        In-memory merge with a delayed save; a read-only partition refuses the
+        write quietly.
+        """
+        try:
+            store = getattr(coordinator, "evidence_store", None)
+            if store is None:
+                return
+            day, key = quarter_key(trace, tz)
+            entries = (
+                (SECTION_PLANS, plan_entry(trace, self.committed_samples)),
+                (SECTION_EXECUTION, execution_entry(trace)),
+            )
+            for section, entry in entries:
+                current = (store.get_day(day) or {}).get(section)
+                merged = merge_quarter(current, key, entry)
+                if store.merge_section(day, section, merged):
+                    self.evidence_sections_written += 1
+            self.evidence_quarters_recorded += 1
+        except Exception:
+            _LOGGER.debug("Evidence quarter record failed", exc_info=True)
 
     def _note_would_write(self, coordinator: Any, device: str, planned: bool) -> None:
         """Publish whether the cycle's plan holds a command for ``device``."""
@@ -3034,6 +3343,8 @@ class ShadowRunner:
         if outcome is None:
             return None
         return {
+            "shadow_evidence": self.shadow_evidence.as_dict(),
+            "shadow_value": self.shadow_value,
             "timings": self.timings.summary(),
             "last_status": outcome.status,
             "last_trigger": self.last_trigger,
@@ -3106,6 +3417,60 @@ class ShadowRunner:
         except Exception:
             return empty
 
+    async def _async_shadow_pv_only(
+        self, coordinator: Any, problem: Any, live_plan: Any = None
+    ) -> None:
+        """Second solve with ``pv_only_charge`` forced on; evidence only.
+
+        Skipped while recognition fails (CPU) and while the flag is open (the live
+        problem then has the intent itself). The result goes to the counter and
+        nowhere else: no actuator, plan view, sensor or dispatch sees it. A failed
+        solve leaves the counter as it was.
+        """
+        if not self.recognition_ok or self.extended_dispatch_open:
+            return
+        try:
+            floor_pct = coordinator.shadow_evidence_floor_percent()
+            shadow = shadow_pv_only_problem(problem)
+            plan = await coordinator.hass.async_add_executor_job(
+                lambda: solve_joint(shadow, time_limit_s=10.0)
+            )
+            capability = ActuatorCapability.from_specs(
+                problem.battery, problem.inverter, problem.max_export_kw
+            )
+            verdict = judge_shadow_plan(
+                plan,
+                max_charge_kw=capability.max_charge_kw,
+                floor_kwh_value=floor_kwh(floor_pct, problem.battery.capacity_kwh),
+                min_command_kw=capability.min_command_kw,
+                max_power_kw=capability.max_power_kw,
+            )
+        except Exception:  # evidence must never stop the planning run
+            _LOGGER.debug("shadow pv_only_charge solve failed", exc_info=True)
+            return
+        self.shadow_evidence.observe(verdict)
+        self.shadow_value = self._shadow_value(problem, plan, live_plan)
+
+    @staticmethod
+    def _shadow_value(problem: Any, shadow_plan: Any, live_plan: Any) -> Any:
+        """Estimate block for a shadow/live pair of the same horizon; else ``None``.
+
+        Pure arithmetic on the two plans; never raises and calls no service.
+        """
+        try:
+            prices = tuple(problem.export_price)
+            if live_plan is None or len(live_plan.steps) != len(prices):
+                return None
+            return shadow_value_estimate(
+                shadow_objective_eur=shadow_plan.objective_eur,
+                live_objective_eur=live_plan.objective_eur,
+                shadow_end_soc_kwh=shadow_plan.end_soc_kwh,
+                live_end_soc_kwh=live_plan.end_soc_kwh,
+                export_prices=prices,
+            )
+        except Exception:  # an estimate must never stop the planning run
+            return None
+
     def _share_plan_limits(self, problem: Any) -> None:
         """Hand the limits of this run's problem to the shadow count; never raises."""
         try:
@@ -3116,6 +3481,7 @@ class ShadowRunner:
                     problem.inverter,
                     problem.max_export_kw,
                     extended_dispatch_open=self.extended_dispatch_open,
+                    pv_switch_open=self.pv_switch_open,
                 )
                 target.capability = capability
                 target.problem = problem
@@ -3661,6 +4027,10 @@ class LiveSelector:
         #: Charge rows of the last ``select`` left out of the steered target
         #: because their quarter is priced by the local forecast.
         self.skipped_modelled_quarters: int = 0
+        #: Curtail rows of the last selected plan: quarter start -> the export
+        #: value (EUR/kWh) and the PV surplus (kW) the LP curtails there. Empty
+        #: whenever the plan is not the LP's. Read by the PV-switch step only.
+        self.curtail_rows: dict[datetime, tuple[float, float]] = {}
         #: One frozen decision per quarter of the last selected plan.
         self.quarter_decisions: tuple[QuarterDecision, ...] = ()
         #: Grid-charge targets of the last ``select`` withheld as a tiny
@@ -3803,9 +4173,27 @@ class LiveSelector:
         self.commanded_battery_kw = None
         self.executed_step_kw = None
 
+    def _curtail_rows_of(
+        self, plan: PlanResult, rows: tuple[RowSpec, ...]
+    ) -> dict[datetime, tuple[float, float]]:
+        """The LP's own curtail rows with their export value and PV surplus."""
+        problem = self.problem
+        out: dict[datetime, tuple[float, float]] = {}
+        if problem is None:
+            return out
+        for step, row in zip(plan.steps, rows, strict=True):
+            if not row.pv_off or step.step >= len(problem.export_price):
+                continue
+            out[row.start] = (
+                float(problem.export_price[step.step]),
+                step.curtailed_kwh / STEP_H,
+            )
+        return out
+
     def _own_mode(self, reason: str) -> None:
         """Hand the battery to the native AlphaESS mode for this cycle."""
         self.own_mode_active = True
+        self.curtail_rows = {}
         self.source, self.reason = SOURCE_OWN, reason
         self.chosen = SOURCE_OWN
 
@@ -4129,6 +4517,7 @@ class LiveSelector:
                 (ACTION_CHARGE, ACTION_DISCHARGE, ACTION_EXPORT),
             )
             self.skipped_modelled_quarters = skipped
+            self.curtail_rows = self._curtail_rows_of(rounded, quarter_rows)
             self._measure_non_steerable(outcome.plan, rows, anchor)
             start_soc = _first_charge_start_soc(
                 outcome.plan, rows, anchor, measured_soc_kwh

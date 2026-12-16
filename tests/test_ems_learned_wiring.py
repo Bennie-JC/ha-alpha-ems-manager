@@ -235,12 +235,54 @@ async def test_learning_the_battery_survives_a_later_quarter_save(
         coordinator.config, battery_capacity_kwh=10.0
     )
     estimate = BatteryEstimate(standby_w=30.0, round_trip=0.9, capacity_kwh=9.0)
-    with patch.object(learned_mod, "estimate", return_value=estimate):
+    # #2298: standby and capacity come from the full estimate, the round trip
+    # only from the 7-day window estimate (no fallback to the full value).
+    windowed = BatteryEstimate(
+        None,
+        0.9,
+        None,
+        confidence={"round_trip": 0.8},
+        round_trip_raw=0.9,
+        round_trip_visible=0.9,
+        windows_valid=6,
+    )
+    # Pin the learner's clock so the stamped ``last_trusted`` day is known.
+    now = dt_util.now()
+    with (
+        patch.object(learned_mod, "estimate", return_value=estimate),
+        patch.object(learned_mod, "estimate_windowed", return_value=windowed),
+        patch.object(learned_mod.dt_util, "now", return_value=now),
+    ):
         await coordinator.async_learn_battery()
+    # The quarter save schedules the daily learning job when the date changed;
+    # that job would run unpatched after the ``with`` block and re-learn from
+    # the single ingested quarter. Mark today's learning as done (as the weather
+    # test does) so only the pinned learner result is saved.
+    coordinator._battery_learn_day = now.date()
     coordinator._ingest([_quarter(1.0)], [])
     assert await hass.config_entries.async_unload(setup_integration.entry_id)
     saved = hass_storage[_key(setup_integration)]["data"]
-    assert saved["battery"] == dataclasses.asdict(estimate)
+    # The learner stamps its source-set report (#2412) on top of the merge.
+    stamped = dataclasses.replace(
+        learned_mod.merge_windowed(estimate, windowed),
+        days_used=0,
+        days_skipped=0,
+        mixed_meter_devices=False,
+        source_match="matched",
+        legacy_days_used=0,
+        # #2428: a trusted windowed round trip (confidence 0.8, 6 windows) is
+        # kept as the last trusted value, stamped with the learner's day.
+        last_trusted={
+            "value_pct": 90.0,
+            "confidence": 0.8,
+            "day": now.date().isoformat(),
+        },
+    )
+    assert saved["battery"] == dataclasses.asdict(stamped)
+    assert saved["battery"]["round_trip"] == 0.9
+    assert saved["battery"]["standby_w"] == 30.0
+    assert saved["battery"]["capacity_kwh"] == 9.0
+    assert saved["battery"]["windows_valid"] == 6
     assert saved["wiring"] == {"k": 1}
 
 

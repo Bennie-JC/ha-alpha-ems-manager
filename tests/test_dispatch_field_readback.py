@@ -7,6 +7,7 @@ one field, so the real read-back (``_staged_write_landed``) decides the result.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -24,6 +25,7 @@ from custom_components.alpha_ems_manager.alphaess_device import (
     plan_dispatch_arm,
 )
 
+from .dispatch_labels import STANDARD_MODE_LABELS
 from .fakes import FakeAlphaEss
 
 NOW = datetime(2026, 12, 14, 12, 0, tzinfo=UTC)
@@ -114,3 +116,74 @@ async def test_the_expectation_comes_from_the_steps(hass) -> None:
         "cutoff": 40.0,
         "duration": 20.0,
     }
+
+
+def _mode1_steps(power_kw: float = -3.0):
+    return plan_dispatch_arm(
+        mode=1,
+        power_kw=power_kw,
+        cutoff_soc_percent=40,
+        duration_minutes=20,
+        mode_labels=STANDARD_MODE_LABELS,
+    )
+
+
+async def test_mode_one_expects_the_pv_field_on_and_a_negative_power() -> None:
+    expected = coord_mod.AlphaEmsCoordinator._expected_dispatch_fields(_mode1_steps())
+    assert expected["mode"] == 1
+    assert expected["pv"] is True
+    # Mode 2 arms keep their four-field expectation.
+    assert "pv" not in coord_mod.AlphaEmsCoordinator._expected_dispatch_fields(_steps())
+
+
+async def test_a_healthy_mode_one_write_passes(hass, monkeypatch) -> None:
+    coord, state = _rig(hass, monkeypatch, drop=None, drops=0)
+    landed = await coord._async_send_locked(
+        _mode1_steps(), now=NOW, verify=const.EXECUTION_VERIFY_DISPATCH_FIELDS
+    )
+    assert landed is True
+    assert state["sends"] == 1
+
+
+async def test_a_dropped_mode_one_select_is_retried_once_then_fails(
+    hass, monkeypatch
+) -> None:
+    coord, state = _rig(hass, monkeypatch, drop=DISPATCH_MODE_SELECT, drops=5)
+    landed = await coord._async_send_locked(
+        _mode1_steps(), now=NOW, verify=const.EXECUTION_VERIFY_DISPATCH_FIELDS
+    )
+    assert landed is False
+    assert state["sends"] == 2
+    assert coord._send_failure is not None
+
+
+async def test_a_mode_one_power_with_the_wrong_sign_is_not_a_success(
+    hass, monkeypatch
+) -> None:
+    coord, state = _rig(hass, monkeypatch, drop=None, drops=0)
+    landed = await coord._async_send_locked(
+        _mode1_steps(power_kw=0.0),
+        now=NOW,
+        verify=const.EXECUTION_VERIFY_DISPATCH_FIELDS,
+    )
+    assert landed is False
+    assert state["sends"] == 2
+
+
+async def test_a_pv_field_reading_off_is_not_a_mode_one_success(
+    hass, monkeypatch
+) -> None:
+    """The PV field reads back off after the send: retried once, then a failure."""
+    coord, state = _rig(hass, monkeypatch, drop=None, drops=0)
+    real = coord_mod.read_snapshot
+
+    def off_pv(hass_, **kwargs):
+        return replace(real(hass_, **kwargs), dispatch_pv_enabled=False)
+
+    monkeypatch.setattr(coord_mod, "read_snapshot", off_pv)
+    landed = await coord._async_send_locked(
+        _mode1_steps(), now=NOW, verify=const.EXECUTION_VERIFY_DISPATCH_FIELDS
+    )
+    assert landed is False
+    assert state["sends"] == 2
+    assert coord._send_failure == coord_mod.BLOCK_READBACK_MISMATCH

@@ -31,7 +31,6 @@ PREFIXES = tuple(
         "ng_decision_reason",
         "ng_fallback_reason",
         "ng_next_action",
-        "emergency_next_change",
         "ng_decision_explanation",
     )
 )
@@ -82,11 +81,6 @@ EXPECTED_KEYS = (
     "entity.sensor.ng_next_action.state.discharge",
     "entity.sensor.ng_next_action.state.hold",
     "entity.sensor.ng_next_action.state.curtail",
-    "entity.sensor.emergency_next_change.name",
-    "entity.sensor.emergency_next_change.state_attributes.next_percent.name",
-    "entity.sensor.emergency_next_change.state_attributes.status.name",
-    "entity.sensor.emergency_next_change.state_attributes.reason.name",
-    "entity.sensor.emergency_next_change.state_attributes.horizon_end.name",
     "entity.sensor.ng_decision_explanation.name",
     "entity.sensor.ng_decision_explanation.state_attributes.recovery_mode.name",
     "entity.sensor.ng_decision_explanation.state_attributes.reserve_level.name",

@@ -46,11 +46,30 @@ Open API.
 
 ## Extended dispatch (gated)
 
-Mode 1 (PV-only charge) and the PV switch off (curtail, a mode-2 arm with the
-switch off) are executable only while `extended_dispatch_gate` is open. The gate
-needs a non-empty model and firmware allowlist match, the
-helper entities, and a PV-switch readback equal to the last commanded value.
-Unknown means refuse, and the mode-2-only behaviour stays.
+Mode 1 (PV-only charge) is executable only while the mode-1 flag (`mode1_gate`)
+is open. The flag needs the setup recogniser to say recognised, the helper
+entities, and shadow evidence (the counter in `shadow_evidence.py`). The flag is
+the only switch: there is no extra option. The `alphaess_extended_allowlist`
+option is kept but no gate reads it.
+
+With the flag open, a `pv_only_charge` row is armed and renewed in mode 1 with a
+negative power, the mode label the select itself offers and the PV switch on
+(never off on this path). Before every send and renewal (the refresh arm and
+sustain, and the sixty-second tick) the floor guard reads
+`max(rounded_write_floor_percent, read-back discharge cutoff)`; an unreadable
+cutoff, SoC or write floor refuses. At or below that floor mode 1 is not sent:
+a start arms nothing and the existing floor hold (mode 2 at zero) takes the
+battery, and a running mode-1 run is stopped and cleaned up. After a mode-1
+send the read-back also checks the PV field (on) and the power sign
+(negative); a mismatch after the one retry stops the dispatch and cleans up.
+The inverter's own discharge cutoff entity is only read, never written. A stop,
+a cleanup and the floor hold (no non-zero power) stay sendable under the
+PV-only intent whatever the flag says.
+The PV switch off and curtail follow their own flag (`pv_switch_gate`): the
+mode-1 flag plus the PV read-back. An unreadable read-back closes it, and so
+does a recorded last PV command that differs from the read-back; with no
+command history it does not close. It is always closed while the mode-1 flag is
+closed. Unknown means refuse, and the mode-2-only behaviour stays.
 
 - Transitions: PV-only charge and PV off never jump from or to discharge; they
   pass through hold, and the dwell applies.
@@ -58,7 +77,12 @@ Unknown means refuse, and the mode-2-only behaviour stays.
   checked on the plan; the cutoff rounds in the safe direction.
 - Restore: stop (enable off), then, after the readback, cleanup with the PV
   switch on. The same path serves window end, an error and communication loss.
-- **Not available:** battery temperature and charge/discharge current limits.
-  No register source was found, so they are neither read nor enforced here.
+- **Not available:** battery temperature is neither read nor enforced here.
+- **Current limits, not yet used:** the standard configuration provides read-only
+  BMS max charge current and max discharge current sensors (unit A; the unit is
+  not confirmed on every firmware). They are neither read nor enforced here.
+  Converting a current to a power needs a voltage source. Which source to use is
+  an open design choice, left to the charge-power learning work, which also
+  covers learning the feasible charge power.
 
 Covered by `tests/test_alphaess_extended_dispatch.py`.

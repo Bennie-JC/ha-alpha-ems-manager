@@ -65,7 +65,10 @@ def _coordinator(raw, conf, learned, override=None):
             battery_efficiency_override_percent=override,
         ),
         learned_battery=SimpleNamespace(
-            round_trip=learned, round_trip_raw=raw, confidence={"round_trip": conf}
+            round_trip=learned,
+            round_trip_raw=raw,
+            confidence={"round_trip": conf},
+            windows_valid=6,
         ),
     )
 
@@ -76,13 +79,116 @@ def test_learned_value_at_the_bound_is_rejected_and_not_used() -> None:
     )
     from custom_components.alpha_ems_manager.sensor_provider import battery_efficiency
 
-    coordinator = _coordinator(raw=0.985, conf=0.0, learned=0.97)
+    coordinator = _coordinator(raw=0.998, conf=0.0, learned=0.97)
     report = battery_efficiency(coordinator)
     resolution = resolve_coordinator_efficiency(coordinator)
     assert report["effective_pct"] == resolution.value_pct == 90.0
     assert report["source"] == "default"
-    assert report["learned_rejected"] == 98.5
+    assert report["learned_rejected"] == 99.8
     assert report["rejected_reason"] == "at_bound"
+
+
+def _with_reason(coordinator, reason, **over):
+    from types import SimpleNamespace
+
+    lb = coordinator.learned_battery
+    coordinator.learned_battery = SimpleNamespace(
+        **{**vars(lb), "rejected_reason": reason, **over}
+    )
+    return coordinator
+
+
+def test_ac_out_of_range_reports_the_composed_value_and_is_not_used() -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import (
+        resolve_coordinator_efficiency,
+    )
+    from custom_components.alpha_ems_manager.sensor import (
+        _battery_efficiency_attributes,
+        _battery_efficiency_value,
+    )
+    from custom_components.alpha_ems_manager.sensor_provider import battery_efficiency
+
+    # Visible raw 0.96 is inside its range, the composed 0.9604 is not.
+    coordinator = _with_reason(
+        _coordinator(raw=0.96, conf=0.0, learned=0.9604), "ac_out_of_range"
+    )
+    report = battery_efficiency(coordinator)
+    assert report["rejected_reason"] == "ac_out_of_range"
+    assert report["learned_rejected"] == 96.04
+    assert (
+        report["effective_pct"]
+        == 90.0
+        == resolve_coordinator_efficiency(coordinator).value_pct
+    )
+    assert _battery_efficiency_value(coordinator) == 90.0
+    attrs = _battery_efficiency_attributes(coordinator)
+    assert attrs["rejected_reason"] == "ac_out_of_range"
+    assert attrs["learned_rejected"] == 96.04
+    # Without the field the same visible value reports no rejection (old data).
+    legacy = battery_efficiency(_coordinator(raw=0.96, conf=0.0, learned=0.9604))
+    assert legacy["rejected_reason"] is None and legacy["learned_rejected"] is None
+
+
+def test_estimate_reason_wins_and_restored_estimate_falls_back() -> None:
+    from custom_components.alpha_ems_manager.sensor_provider import battery_efficiency
+
+    at_bound = battery_efficiency(
+        _with_reason(_coordinator(raw=0.995, conf=0.0, learned=0.97), "at_bound")
+    )
+    assert (at_bound["learned_rejected"], at_bound["rejected_reason"]) == (
+        99.5,
+        "at_bound",
+    )
+    # A restored estimate has no field: the visible raw value decides.
+    assert (
+        battery_efficiency(_coordinator(raw=0.995, conf=0.0, learned=0.97))[
+            "rejected_reason"
+        ]
+        == "at_bound"
+    )
+    assert (
+        battery_efficiency(_coordinator(raw=0.97, conf=0.0, learned=0.9))[
+            "rejected_reason"
+        ]
+        is None
+    )
+
+
+def test_diagnostics_report_carries_the_ac_out_of_range_reason() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _battery_efficiency_report,
+    )
+
+    coordinator = _with_reason(
+        _coordinator(raw=0.96, conf=0.0, learned=0.9604), "ac_out_of_range"
+    )
+    coordinator.config.battery_charge_energy_entity = None
+    coordinator.config.battery_discharge_energy_entity = None
+    report = _battery_efficiency_report(coordinator)
+    assert report["rejected_reason"] == "ac_out_of_range"
+    assert report["learned_rejected"] == 96.04
+    assert report["learned_raw"] == 96.0
+    assert report["resolved"]["value"] == 90.0
+
+
+def test_visible_98_percent_is_not_reported_as_rejected() -> None:
+    from custom_components.alpha_ems_manager.sensor import (
+        _battery_efficiency_attributes,
+    )
+    from custom_components.alpha_ems_manager.sensor_provider import battery_efficiency
+
+    # A visible 0.98 is inside the visible range: kept, no at_bound report.
+    coordinator = _coordinator(raw=0.98, conf=0.8, learned=0.918)
+    report = battery_efficiency(coordinator)
+    assert report["learned_rejected"] is None
+    assert report["rejected_reason"] is None
+    attrs = _battery_efficiency_attributes(coordinator)
+    assert attrs["learned_rejected"] is None
+    assert attrs["rejected_reason"] is None
+    # ... while 99.5 % still is at the bound.
+    bound = battery_efficiency(_coordinator(raw=0.995, conf=0.0, learned=0.97))
+    assert bound["learned_rejected"] == 99.5
+    assert bound["rejected_reason"] == "at_bound"
 
 
 def test_accepted_learned_value_is_effective_and_nothing_rejected() -> None:
@@ -162,8 +268,12 @@ def test_diagnostics_report_carries_the_rejected_value() -> None:
         _battery_efficiency_report,
     )
 
-    report = _battery_efficiency_report(_coordinator(raw=0.99, conf=0.0, learned=0.97))
-    assert report["learned_rejected"] == 99.0
+    coordinator = _coordinator(raw=0.998, conf=0.0, learned=0.97)
+    # The counter-side report reads these; the stub did not carry them.
+    coordinator.config.battery_charge_energy_entity = None
+    coordinator.config.battery_discharge_energy_entity = None
+    report = _battery_efficiency_report(coordinator)
+    assert report["learned_rejected"] == 99.8
     assert report["rejected_reason"] == "at_bound"
     assert report["resolved"]["value"] == 90.0
 
@@ -174,9 +284,9 @@ def test_resolution_expressed_as_sourced() -> None:
     )
     from custom_components.alpha_ems_manager.ems.provenance import Sourced
 
-    assert resolve_efficiency(90.0, None, 0.85, 0.8).as_sourced() == Sourced(
-        85.0, "learned", 0.8
-    )
+    assert resolve_efficiency(
+        90.0, None, 0.85, 0.8, windows_valid=6
+    ).as_sourced() == Sourced(85.0, "learned", 0.8)
     assert resolve_efficiency(90.0, None, None, None).as_sourced().source == (
         "default_unconfirmed"
     )

@@ -187,6 +187,11 @@ class Problem:
     # treatment (grid charge fixed at 0, ``export <= pv_used``) and no other.
     # ``block_arbitrage=True`` means every step; None means no step.
     block_arbitrage_steps: Sequence[bool] | None = None
+    # True while a Live net_export is known to be refused for a persistent
+    # reason: only the ``export <= pv_used`` row of ``block_arbitrage`` is added
+    # (no battery-to-grid export, PV surplus still leaves, grid charging and the
+    # configured ``max_export_kw`` untouched). False leaves the solve unchanged.
+    battery_export_blocked: bool = False
     # Grid energy (AC kWh) the LP may charge in total under ``block_arbitrage``
     # to recover an emergency-reserve shortfall (see ``recovery_shortfall_kwh``).
     # 0.0 keeps the block exactly as it was; no effect without the block. It
@@ -894,7 +899,7 @@ def build_and_solve(
             # grid_charge >= charge_ac - pv_used (the part PV does not cover)
             cols = [int(idx["grid_charge"][t]), int(idx["pv_used"][t]), *ccols]
             h.addRow(0.0, inf, len(cols), cols, [1.0, 1.0] + [-1.0] * len(ccols))
-        if _blocked(problem, t):
+        if _blocked(problem, t) or problem.battery_export_blocked:
             # export <= pv_used: only PV surplus leaves the house
             h.addRow(
                 -inf,

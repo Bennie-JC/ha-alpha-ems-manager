@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from custom_components.alpha_ems_manager.const import ROI_MIN_SAMPLE_DAYS
 from custom_components.alpha_ems_manager.data_provider.types import Kind
 from custom_components.alpha_ems_manager.ems.insight.accounting import (
     StepFlow,
@@ -108,6 +109,8 @@ def _return(mode: str, year: int):
         investment_eur=5000.0,
         invested_on=date(2025, 1, 1),
         as_of=AS_OF,
+        # The replay covers hours: stand in for a full trailing window.
+        sample_days=ROI_MIN_SAMPLE_DAYS,
     )
     return s, flows, net, dev
 

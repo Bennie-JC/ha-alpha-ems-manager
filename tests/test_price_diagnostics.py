@@ -423,6 +423,20 @@ def test_the_price_source_block_lists_the_allow_listed_fields() -> None:
     assert block["retention_days"] == 30
     assert block["last_plausibility"] == "ok"
     assert block["fetched_at"]["2026-12-11"] == "2026-12-11T13:05:00+00:00"
+    assert {"backfilled_days", "backfill_last_run", "backfill_reason"} <= set(block)
+    assert block["backfilled_days"] == 0
+    assert block["backfill_last_run"] is None
+    assert block["backfill_reason"] is None
+
+
+def test_the_price_source_block_reports_the_backfill_outcome() -> None:
+    backfill = SimpleNamespace(
+        backfilled_days=3, last_run=_AT, reason="source_has_no_history"
+    )
+    block = price_source_diagnostics(None, _Store(), backfill=backfill)
+    assert block["backfilled_days"] == 3
+    assert block["backfill_last_run"] == "2026-12-11T13:05:00+00:00"
+    assert block["backfill_reason"] == "source_has_no_history"
 
 
 def test_the_price_source_block_without_a_status_or_store() -> None:
@@ -528,4 +542,22 @@ async def test_the_fallback_block_degrades_without_service_attributes(
         "active_source": None,
         "source_health": [],
         "history": [],
+    }
+
+
+def test_the_price_source_block_key_set_is_pinned() -> None:
+    block = price_source_diagnostics(None, _Store(), sources=("nordpool",))
+    assert set(block) == {
+        "enabled",
+        "source_order",
+        "last_attempt",
+        "last_refresh_at",
+        "stored_days",
+        "stored_range",
+        "retention_days",
+        "last_plausibility",
+        "fetched_at",
+        "backfilled_days",
+        "backfill_last_run",
+        "backfill_reason",
     }

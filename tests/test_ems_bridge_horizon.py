@@ -352,3 +352,59 @@ def test_midnight_series_plans_on_dst_days(
         assert result.reason == b.OK, (zone, elapsed)
         assert result.inputs is not None
         assert result.inputs.problem.steps == remaining
+
+
+def _padded_snap(padded_from: int | None, **kw: Any) -> b.BridgeSnapshot:
+    from custom_components.alpha_ems_manager.ems.tariffs.year_totals import (
+        YearTotals,
+    )
+
+    n_sup, n_pad = 8, 4
+    n = n_sup + n_pad
+    base = {
+        "import_prices": (0.31,) * n,
+        "export_prices": (0.19,) * n_sup + (0.08,) * n_pad,
+        "netting_quarters": (True,) * n_sup,
+        "feed_in_prices": (0.19,) * n_sup,
+        "year_totals": YearTotals(1000.0, 0.0, "statistics", False),
+        "padded_from_index": padded_from,
+        "inverter_max_ac_kw": 4.0,
+        "load_forecast": _fc(n, 0.2),
+        "pv_forecast": _fc(n, 0.1),
+    }
+    base.update(kw)
+    return _snap(n, **base)
+
+
+def test_padded_quarters_keep_the_extension_export_price() -> None:
+    res = b.build_problem_inputs(_padded_snap(8))
+    assert res.reason == "ok"
+    exp = res.inputs.problem.export_price
+    assert len(exp) == 12
+    for k in range(8, 12):
+        assert exp[k] == pytest.approx(0.08)
+        assert exp[k] < 0.31 - 0.0001
+
+
+def test_without_padded_from_index_the_import_copy_remains() -> None:
+    # AC-5: the default behaves as before (import minus the haircut).
+    res = b.build_problem_inputs(_padded_snap(None))
+    exp = res.inputs.problem.export_price
+    for k in range(8, 12):
+        assert exp[k] == pytest.approx(0.31 - 0.0001)
+
+
+def test_padded_quarters_do_not_change_published_quarter_prices() -> None:
+    padded = b.build_problem_inputs(_padded_snap(8)).inputs.problem.export_price
+    plain = b.build_problem_inputs(_padded_snap(None)).inputs.problem.export_price
+    assert padded[:8] == plain[:8]
+
+
+def test_padded_expensive_later_plans_no_export_or_arbitrage() -> None:
+    from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+
+    imports = (0.10,) * 4 + (0.31,) * 8
+    res = b.build_problem_inputs(_padded_snap(8, import_prices=imports, soc_kwh=9.0))
+    plan = solve_plan(res.inputs.problem)
+    assert plan.status == "Optimal"
+    assert all(s.export_kwh < 1e-6 for s in plan.steps[8:])

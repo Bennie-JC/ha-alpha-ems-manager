@@ -37,6 +37,7 @@ unavailable — including `input_boolean.alpha_ems_dispatch_owner` and
 
 **Look in:** `learning` and `confidence`
 
+- The bounds and fallbacks of every learner are listed in [Learning limits](learning-limits.md).
 - `measured_valid_intervals` rising → your house-load sensor is producing usable data
 - `measured_coverage` high but `baseline_coverage` low → your EV sensor is the problem,
   not your house-load sensor
@@ -166,6 +167,10 @@ one.
 
 ---
 
+## Does the installation look like the standard AlphaESS setup?
+
+`control.recognition` is a read-only report: `recognised` plus a list of named checks (dispatch helpers present, dispatch-mode select offers exactly the eight numbered modes, version sensors readable and in the expected format, registry identity as information only). It writes nothing and changes no gate; an unreadable input is a failed check.
+
 ## Is the energy balance healthy?
 
 **Look in:** `energy_balance`
@@ -277,19 +282,26 @@ The `parameter_provenance` block has the keys `wear`, `minimum_trade_gain`,
 `grid_charge_margin` and `season`. Each holds `value`, `unit`, `source` and `confidence`.
 For `season` the value is the factor per season (`winter`, `summer`), the unit is
 `factor on grid_charge_margin` and the source is `default_unconfirmed`.
+`wear` also holds `bounds` (the wear range for a stress factor of 1.0 to 2.0) and
+`stress_factor`. Without exposure data the factor says `not computed` with a reason and the
+value stays the default; an override always wins and reports `override`.
 
 ## Is PV curtailment planned?
 
 The `price` block holds a `curtailment` block next to `tariff_gate`. It says whether the
 last plan was allowed to curtail PV at negative feed-in prices, and why. Under `ems_lp`
-steering curtailment stays off, because no executable curtail command exists; the plan
-avoids negative-price export by charging the battery and shifting load instead. Before
+steering curtailment stays off unless the PV-switch flag is open (only then does an
+executable curtail command exist), with the reason `steering_ems_lp_no_executable_command`;
+the plan avoids negative-price export by charging the battery and shifting load instead.
+With the flag open, PV is switched off only for a quarter in which the plan curtails at a
+negative export value and the battery cannot take the energy, and it is switched on again
+afterwards, after a restart and on any failure. Before
 the first plan has run, both values are `null`.
 
 | Key | Meaning |
 |---|---|
 | `allowed` | `true` when the plan may curtail PV, otherwise `false`. |
-| `reason` | `allowed`, `pv_curtail_not_supported` (the option is off) or `steering_ems_lp_no_executable_command` (steering is `ems_lp`). |
+| `reason` | `allowed`, `pv_curtail_not_supported` (the option is off) or `steering_ems_lp_no_executable_command` (steering is `ems_lp` and the PV-switch flag is closed). |
 
 ---
 
@@ -313,6 +325,23 @@ the battery did and can differ from it. `executed_decision_key` (`quarter_decisi
 the diagnostics key that holds the real decision of the current quarter. The `reserve_pct`
 attribute of the LP plan series sensor shows the floor the plan and the writer use
 (`write_floor_percent`), not the policy target.
+
+## Which learners are in use? (`learning.learners` block)
+
+`learning.learners` lists every learner with the same three fields, so you can
+see at a glance whether a value is learned, a remembered last-trusted value or
+the default:
+
+| Field | Meaning |
+|---|---|
+| `source` | `learned`, `last_trusted` or `default`. An override or configured value counts as `default`: it is not learned. |
+| `confidence` | The learner's confidence (0 to 1), or `null` when unknown. |
+| `last_trusted_age_days` | Days since the last-trusted value was proven, or `null` when the learner has no last-trusted value in use. |
+
+Learners: `battery_round_trip`, `battery_capacity`, `emergency_reserve_normal`,
+`heat_pump_cop` and `forecast_sigma`. Only `battery_round_trip` has a
+last-trusted value today. Missing learner state gives `null`/`default`, never an
+error. The battery entry reuses the resolution behind `battery_efficiency.resolved`.
 
 ## What is not in diagnostics
 

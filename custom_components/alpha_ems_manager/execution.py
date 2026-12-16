@@ -62,6 +62,7 @@ from .const import (
     ACTION_DISCHARGE,
     CAP_FORWARD,
     CAP_FROZEN,
+    CONTROL_GATED_DISPATCH_SIGNS,
     CONTROL_LIVE_DISPATCH_INTENTS,
     ECONOMIC_BUCKET_KWH,
     ECONOMIC_FINGERPRINT_CHARS,
@@ -3434,6 +3435,7 @@ def control_intent_for(
     target_day: date,
     start_index: int,
     built_at: datetime,
+    max_charge_kw: float | None = None,
 ) -> ControlIntent | None:
     """Return the command Stage B wants, or ``None`` to leave the path alone.
 
@@ -3471,6 +3473,11 @@ def control_intent_for(
         # on the one path that can move energy early is a guard with a hole in it.
         return None
     power_kw = max(0.0, decision.request_kw)
+    # ``0 <= x < inf`` is False for NaN and infinity, so only a finite limit applies.
+    if max_charge_kw is not None and 0.0 <= max_charge_kw < float("inf"):
+        # ``request_kw`` comes from the rolling rate, which is not bounded by the
+        # inverter; no charge command may exceed the pack's maximum charge power.
+        power_kw = min(power_kw, max_charge_kw)
     if power_kw <= 0.0:
         return None
     if target.purchase_reason not in PURCHASE_REASONS:
@@ -3504,8 +3511,13 @@ def quarter_intent_for(
     start_index: int,
     built_at: datetime,
     holds_at_zero: bool = False,
+    gated_open: bool = False,
 ) -> ControlIntent | None:
     """Return the command an **open quarter** wants, or ``None``.
+
+    ``gated_open`` is the mode-1 flag. Only while it is true does a
+    ``pv_only_charge`` quarter build a (charge) command; closed, it returns
+    ``None`` exactly as before, so nothing is planned or sent for it.
 
     **The quarter is the execution object, and since beta.29 that is true of both
     intents.** beta.27 said so and implemented it for ``net_export`` only: a charge
@@ -3524,8 +3536,8 @@ def quarter_intent_for(
 
     * the action is chosen from the quarter's **frozen** intent and nothing else --
       ``net_export`` discharges, ``grid_charge`` charges, and every other intent
-      returns ``None`` rather than a guess (``pv_only_charge`` included: it has a stop
-      action but no command here). An intent carries a surface; an action
+      returns ``None`` rather than a guess (``pv_only_charge`` included unless the
+      mode-1 flag is open, see ``gated_open``). An intent carries a surface; an action
       carries only a direction, which is the distinction the beta.27 routing trap
       turned on;
     * it takes a :class:`CarriedQuarter` as its first positional argument, so
@@ -3547,8 +3559,10 @@ def quarter_intent_for(
     the discharge floor would write "stop at 21 %" to a pack already at 61 %.
     """
     # The action map also names intents that only a stop reads (pv_only_charge), so
-    # a command is built for the live-dispatch intents alone.
-    if quarter.intent not in CONTROL_LIVE_DISPATCH_INTENTS:
+    # a command is built for the live-dispatch intents alone -- and for the gated
+    # intent only while the mode-1 flag is open.
+    gated = gated_open and quarter.intent in CONTROL_GATED_DISPATCH_SIGNS
+    if quarter.intent not in CONTROL_LIVE_DISPATCH_INTENTS and not gated:
         return None
     action = EXECUTION_INTENT_ACTIONS.get(quarter.intent)
     if action not in (ACTION_CHARGE, ACTION_DISCHARGE):
@@ -3572,10 +3586,12 @@ def quarter_intent_for(
     if (
         action == ACTION_CHARGE
         and not holds_at_zero
+        and not gated
         and quarter.purchase_reason not in PURCHASE_REASONS
     ):
         # A charge row needs a class or plan reason: ``stage_b_quarter`` alone
-        # never justifies a buy.
+        # never justifies a buy. A PV-only charge buys nothing (mode 1 cannot
+        # import for the battery), so it needs none.
         return None
     if holds_at_zero:
         power_kw = 0.0

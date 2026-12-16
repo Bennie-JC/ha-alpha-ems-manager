@@ -114,12 +114,15 @@ def test_pv_only_charge_row_kind_only_when_the_gate_is_open():
     }
 
 
-def test_curtail_is_commandable_only_while_the_gate_is_open():
+def test_curtail_is_commandable_only_while_the_pv_switch_gate_is_open():
+    # #2355: curtail follows the PV-switch flag only, never the extended gate.
     closed = ActuatorCapability.from_specs(BATTERY, INVERTER, None)
-    opened = ActuatorCapability.from_specs(
+    extended = ActuatorCapability.from_specs(
         BATTERY, INVERTER, None, extended_dispatch_open=True
     )
+    opened = ActuatorCapability.from_specs(BATTERY, INVERTER, None, pv_switch_open=True)
     assert "curtail" in closed.uncommandable_actions
+    assert "curtail" in extended.uncommandable_actions
     assert "curtail" not in opened.uncommandable_actions
     # Everything else stays uncommandable with the gate open.
     assert set(opened.uncommandable_actions) == {"self_consume", "target_soc"}

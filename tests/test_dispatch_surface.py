@@ -75,6 +75,7 @@ from custom_components.alpha_ems_manager.ems.planner.fallback import (
     choose,
 )
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
+from tests.dispatch_labels import STANDARD_MODE_LABELS
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .test_ems_live_steering import CHARGING
@@ -85,7 +86,11 @@ pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
 def arm(power_kw: float = -2.3, mode: int = 2) -> tuple[CommandStep, ...]:
     """Return a healthy mode-2 charge arm."""
     return plan_dispatch_arm(
-        mode=mode, power_kw=power_kw, cutoff_soc_percent=95, duration_minutes=20
+        mode=mode,
+        power_kw=power_kw,
+        cutoff_soc_percent=95,
+        duration_minutes=20,
+        mode_labels=STANDARD_MODE_LABELS,
     )
 
 
@@ -127,7 +132,7 @@ def test_the_six_conflicting_families_are_all_declared() -> None:
 
 def test_selecting_a_mode_uses_the_exact_package_label() -> None:
     """The package parses the number out of the label, so near enough is wrong."""
-    step = dispatch_mode_step(2)
+    step = dispatch_mode_step(2, STANDARD_MODE_LABELS)
 
     assert (step.domain, step.service) == SERVICE_SELECT_OPTION
     assert step.entity_id == DISPATCH_MODE_SELECT
@@ -138,7 +143,7 @@ def test_selecting_a_mode_uses_the_exact_package_label() -> None:
 def test_an_unknown_mode_fails_loudly_rather_than_selecting_nothing() -> None:
     """A select that silently sends nothing is worse than one that raises."""
     with pytest.raises(KeyError):
-        dispatch_mode_step(19)
+        dispatch_mode_step(19, STANDARD_MODE_LABELS)
 
 
 def test_the_select_service_is_permitted_and_is_the_only_addition() -> None:
@@ -186,6 +191,7 @@ def test_the_arm_asserts_the_pv_switch_rather_than_assuming_it() -> None:
         cutoff_soc_percent=95,
         duration_minutes=20,
         pv_enabled=False,
+        mode_labels=STANDARD_MODE_LABELS,
     )
     pv_off = next(step for step in curtailing if step.entity_id == DISPATCH_PV_SWITCH)
     assert pv_off.service == "turn_off"
@@ -268,7 +274,12 @@ def test_a_healthy_mode_two_charge_is_permitted_at_both_boundaries() -> None:
     steps = arm()
 
     assert steps_outside_capability(steps) == ()
-    assert dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, steps) is None
+    assert (
+        dispatch_refusal(
+            EXECUTION_INTENT_GRID_CHARGE, steps, mode_labels=STANDARD_MODE_LABELS
+        )
+        is None
+    )
 
 
 @pytest.mark.parametrize("power_kw", [0.1, 1.0, 2.3, 20.0])
@@ -282,7 +293,9 @@ def test_a_positive_dispatch_power_is_refused(power_kw: float) -> None:
 
     assert steps_outside_capability(steps) == (), "the entity itself is permitted"
     assert (
-        dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, steps)
+        dispatch_refusal(
+            EXECUTION_INTENT_GRID_CHARGE, steps, mode_labels=STANDARD_MODE_LABELS
+        )
         == CONTROL_REFUSE_DISPATCH_SIGN
     )
 
@@ -297,7 +310,11 @@ def test_zero_and_negative_powers_are_permitted(power_kw: float) -> None:
     previous charge running into the reversal it was told to stop.
     """
     assert (
-        dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, plan_dispatch_power(power_kw))
+        dispatch_refusal(
+            EXECUTION_INTENT_GRID_CHARGE,
+            plan_dispatch_power(power_kw),
+            mode_labels=STANDARD_MODE_LABELS,
+        )
         is None
     )
 
@@ -313,7 +330,11 @@ def test_a_gated_mode_is_refused_even_though_it_is_modelled(mode: int) -> None:
     assert mode in DISPATCH_MODE_LABELS
     assert mode not in CONTROL_EXECUTABLE_DISPATCH_MODES
     assert (
-        dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, (dispatch_mode_step(mode),))
+        dispatch_refusal(
+            EXECUTION_INTENT_GRID_CHARGE,
+            (dispatch_mode_step(mode, STANDARD_MODE_LABELS),),
+            mode_labels=STANDARD_MODE_LABELS,
+        )
         == CONTROL_REFUSE_DISPATCH_MODE
     )
 
@@ -321,7 +342,9 @@ def test_a_gated_mode_is_refused_even_though_it_is_modelled(mode: int) -> None:
 def test_an_arm_in_a_gated_mode_is_refused_whole() -> None:
     """The refusal is on the list, so there are no partial writes."""
     assert (
-        dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, arm(mode=7))
+        dispatch_refusal(
+            EXECUTION_INTENT_GRID_CHARGE, arm(mode=7), mode_labels=STANDARD_MODE_LABELS
+        )
         == CONTROL_REFUSE_DISPATCH_MODE
     )
 
@@ -333,7 +356,9 @@ def test_an_unlabelled_mode_string_is_refused() -> None:
     )
 
     assert (
-        dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, (step,))
+        dispatch_refusal(
+            EXECUTION_INTENT_GRID_CHARGE, (step,), mode_labels=STANDARD_MODE_LABELS
+        )
         == CONTROL_REFUSE_DISPATCH_MODE
     )
 
@@ -383,7 +408,9 @@ async def test_the_send_site_refuses_a_gated_mode(hass: HomeAssistant) -> None:
     """Same boundary, other half of the value check."""
     with pytest.raises(ControlActionNotPermitted) as caught:
         await async_execute(
-            hass, (dispatch_mode_step(7),), intent=EXECUTION_INTENT_GRID_CHARGE
+            hass,
+            (dispatch_mode_step(7, STANDARD_MODE_LABELS),),
+            intent=EXECUTION_INTENT_GRID_CHARGE,
         )
 
     assert CONTROL_REFUSE_DISPATCH_MODE in str(caught.value)
@@ -705,59 +732,116 @@ def _gate_snapshot(**over):
     return DeviceSnapshot(**base)
 
 
-_ALLOW = "G3-T10|1.2.3, other|9"
-
-
-def _gate(snapshot, allow=_ALLOW, last=True):
-    from custom_components.alpha_ems_manager.alphaess_adapter import (
-        extended_dispatch_gate,
-        parse_extended_allowlist,
+def _recognised(ok=True):
+    from custom_components.alpha_ems_manager.alphaess_recognition import (
+        CheckResult,
+        RecognitionReport,
     )
 
-    return extended_dispatch_gate(snapshot, parse_extended_allowlist(allow), last)
+    return RecognitionReport((CheckResult("x", ok, "d"),), ok)
 
 
-def test_gate_refuses_with_the_default_empty_allowlist():
-    from custom_components.alpha_ems_manager.const import (
-        DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST,
-    )
+def _mode1(snapshot, recognition="ok", shadow=True):
+    """Call mode1_gate with injected conditions (recognised, shadow evidence)."""
+    from custom_components.alpha_ems_manager.alphaess_adapter import mode1_gate
 
-    assert DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST == ""
-    result = _gate(_gate_snapshot(), allow=DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST)
-    assert (result.open, result.reason) == (False, "allowlist_empty")
-
-
-def test_gate_refuses_an_empty_allowlist():
-    result = _gate(_gate_snapshot(), allow="")
-    assert (result.open, result.reason) == (False, "allowlist_empty")
+    if recognition == "ok":
+        recognition = _recognised(True)
+    return mode1_gate(recognition, snapshot, shadow)
 
 
-def test_gate_opens_for_an_allowlisted_readback_match():
-    assert _gate(_gate_snapshot()).open is True
+def _open_gate():
+    """An open mode-1 flag, every condition injected."""
+    return _mode1(_gate_snapshot())
+
+
+def _closed_gate():
+    """The shipped closed flag: no shadow evidence."""
+    return _mode1(_gate_snapshot(), shadow=False)
+
+
+def test_gate_opens_only_when_every_condition_holds():
+    assert _mode1(_gate_snapshot()).open is True
 
 
 @pytest.mark.parametrize(
-    ("over", "last", "reason"),
+    ("over", "recognition", "shadow", "reason"),
     [
-        ({"inverter_model": "SMILE-T10"}, True, "model_firmware_not_allowlisted"),
-        ({"inverter_firmware": "9.9"}, True, "model_firmware_not_allowlisted"),
-        ({"inverter_firmware": None}, True, "firmware_unreadable"),
-        ({"inverter_model": None}, True, "model_unreadable"),
-        ({"dispatch_pv_enabled": None}, True, "helper_entity_missing"),
-        ({"dispatch_enabled": None}, True, "helper_entity_missing"),
-        ({"dispatch_selected_mode": None}, True, "helper_entity_missing"),
-        ({"owner_marker": None}, True, "helper_entity_missing"),
-        ({"dispatch_pv_enabled": False}, True, "pv_switch_readback_mismatch"),
-        ({}, None, "pv_switch_no_command"),
+        ({}, None, True, "not_recognised"),
+        ({}, _recognised(False), True, "not_recognised"),
+        ({}, "ok", False, "shadow_evidence_missing"),
+        ({"dispatch_pv_enabled": None}, "ok", True, "helper_entity_missing"),
+        ({"dispatch_enabled": None}, "ok", True, "helper_entity_missing"),
+        ({"dispatch_selected_mode": None}, "ok", True, "helper_entity_missing"),
+        ({"owner_marker": None}, "ok", True, "helper_entity_missing"),
     ],
 )
-def test_gate_refuses_unknown_or_unreadable(over, last, reason):
-    result = _gate(_gate_snapshot(**over), last=last)
+def test_gate_refuses_unknown_or_unreadable(over, recognition, shadow, reason):
+    result = _mode1(_gate_snapshot(**over), recognition, shadow)
     assert (result.open, result.reason) == (False, reason)
 
 
 def test_gate_refuses_without_a_snapshot():
-    assert _gate(None).reason == "snapshot_unavailable"
+    assert _mode1(None).reason == "snapshot_unavailable"
+
+
+def test_gate_order_not_recognised_first_then_snapshot_then_helpers_then_shadow():
+    assert _mode1(None, None, False).reason == "not_recognised"
+    assert _mode1(None, "ok", False).reason == "snapshot_unavailable"
+    missing = _gate_snapshot(owner_marker=None)
+    assert _mode1(missing, "ok", False).reason == "helper_entity_missing"
+    assert _mode1(_gate_snapshot(), "ok", False).reason == "shadow_evidence_missing"
+
+
+def test_gate_default_shadow_evidence_is_closed():
+    from custom_components.alpha_ems_manager.alphaess_adapter import mode1_gate
+
+    result = mode1_gate(_recognised(True), _gate_snapshot())
+    assert (result.open, result.reason) == (False, "shadow_evidence_missing")
+
+
+def test_gate_does_not_read_the_allowlist_or_last_pv_command():
+    import inspect as _inspect
+
+    from custom_components.alpha_ems_manager.alphaess_adapter import mode1_gate
+
+    params = set(_inspect.signature(mode1_gate).parameters)
+    assert params == {"recognition", "snapshot", "shadow_evidence_ok"}
+    body = _inspect.getsource(mode1_gate).split('"""')[2]
+    assert "allowlist" not in body
+    assert "last_pv" not in body
+    assert "inverter_model" not in body
+
+
+def test_gate_has_no_open_return_without_shadow_evidence():
+    """Source-level: the one open return sits behind the shadow-evidence refusal."""
+    import inspect as _inspect
+
+    from custom_components.alpha_ems_manager.alphaess_adapter import mode1_gate
+
+    src = _inspect.getsource(mode1_gate)
+    assert src.count("GateResult(True") == 1
+    assert src.index("if not shadow_evidence_ok") < src.index("GateResult(True")
+
+
+def test_extended_dispatch_gate_function_is_gone():
+    import ast
+    import pathlib
+
+    root = pathlib.Path(__file__).resolve().parents[1]
+    for base in ("custom_components", "tests"):
+        for path in (root / base).rglob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text())):
+                names = []
+                if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                    names.append(node.name)
+                elif isinstance(node, ast.Name):
+                    names.append(node.id)
+                elif isinstance(node, ast.Attribute):
+                    names.append(node.attr)
+                elif isinstance(node, ast.ImportFrom | ast.Import):
+                    names.extend(a.name for a in node.names)
+                assert "extended_dispatch_gate" not in names, path
 
 
 def test_the_snapshot_dict_carries_model_and_firmware():
@@ -771,3 +855,16 @@ def test_the_coordinator_reads_the_option_and_keeps_eight_snapshot_reads():
     assert src.count("read_snapshot(self.hass, options=self._schedule_options)") == 8
     cfg = coord_mod.SourceConfig
     assert cfg.__dataclass_fields__["alphaess_extended_allowlist"].default == ""
+
+
+def test_every_consumer_is_fed_the_mode1_flag():
+    """The coordinator hands one mode-1 flag to dispatch_refusal and the runner."""
+    src = inspect.getsource(coord_mod)
+    assert "extended_open=mode1_open" in src
+    assert "self.ems_shadow.extended_dispatch_open = mode1_open" in src
+    # Curtail stays closed until the PV-switch flag exists.
+    from custom_components.alpha_ems_manager import ems_runner
+
+    assert "extended_dispatch_open" in inspect.getsource(
+        ems_runner.snapshot_from_refresh
+    )

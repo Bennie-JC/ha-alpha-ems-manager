@@ -7,6 +7,7 @@ series are copied, so later mutation of the problem cannot change the view.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any, Final
@@ -267,14 +268,32 @@ LP_SERIES_KEYS: Final = (
 )
 
 
+# Labels that carry no battery power in the series (the translated row is 0 kWh).
+# ``self_consume`` keeps its (negative) power: the battery covers the house load,
+# and the dashboard's "Upcoming actions" card reads it (#2328).
+_ZERO_POWER_ACTIONS = frozenset({"hold"})
+
+
+def advice_action(row_action: str) -> str:
+    """Map a translated row label to the advice vocabulary (``NG_ACTION_OPTIONS``).
+
+    ``export`` is a discharge to the grid; hold, self_consume and every refused
+    or unknown label show ``hold``.
+    """
+    if row_action in ("charge", "discharge", "curtail"):
+        return row_action
+    return "discharge" if row_action == "export" else "hold"
+
+
 def lp_series_rows(
     view: LpPlanView | None, limits: Any, allow_grid_charging: bool = True
 ) -> list[dict[str, Any]]:
     """Return one compact dict per LP step, over the full solver horizon (#530).
 
-    ``battery_kw`` is positive when charging. House load, PV and both prices come
-    from the view's series; ``action`` from ``plan_to_quarter_rows``. ``soc`` is
-    the DC state at the end of the step. Numbers are rounded to 3 decimals
+    ``battery_kw`` is positive when charging and 0 for a hold quarter. House
+    load, PV and both prices come from the view's series; ``action`` from
+    ``plan_to_quarter_rows``. ``soc`` is the DC state at the end of the step.
+    Numbers are rounded to 3 decimals
     (prices 5). An absent view gives an empty list.
     """
     steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
@@ -295,8 +314,13 @@ def lp_series_rows(
                     None if limits is None else round(limits.soc_for_energy(soc), 3)
                 ),
                 "soc_kwh": round(soc, 3),
-                "battery_kw": round(
-                    (float(step.charge_ac_kwh) - float(step.discharge_ac_kwh)) / h, 3
+                "battery_kw": (
+                    0.0
+                    if row.action in _ZERO_POWER_ACTIONS
+                    else round(
+                        (float(step.charge_ac_kwh) - float(step.discharge_ac_kwh)) / h,
+                        3,
+                    )
                 ),
                 "house_load_kw": round(view.load_kwh[k] / h, 3),
                 "pv_kw": round(view.pv_kwh[k] / h, 3),
@@ -308,3 +332,41 @@ def lp_series_rows(
             }
         )
     return out
+
+
+#: Most flagged quarter starts listed (diagnostics lists stay short).
+MAX_CEILING_STARTS: Final = 16
+
+
+def charge_ceiling_report(
+    view: LpPlanView | None, ceiling_kw: Any, allow_grid_charging: bool = True
+) -> dict[str, Any]:
+    """Admitted charge quarters planned at or above the margin-adjusted ceiling.
+
+    ``ceiling_kw`` is the planner's charge bound (margin already applied). Only
+    quarters the translation admits as ``charge`` count. Reads only; the series
+    rows of :func:`lp_series_rows` are unchanged.
+    """
+    steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
+    usable = (
+        isinstance(ceiling_kw, int | float)
+        and not isinstance(ceiling_kw, bool)
+        and math.isfinite(ceiling_kw)
+        and ceiling_kw > 0
+    )
+    if view is None or not steps or view.step_h <= 0 or not usable:
+        return {"ceiling_kw": None, "quarters_at_ceiling": 0, "starts": []}
+    from .ems.execution.translate import plan_to_quarter_rows
+
+    rows = plan_to_quarter_rows(view.plan, view.anchor, allow_grid_charging)
+    starts = [
+        iso_utc(view.anchor + timedelta(hours=view.step_h * k))
+        for k, (step, row) in enumerate(zip(steps, rows, strict=True))
+        if row.action == "charge"
+        and float(step.charge_ac_kwh) / view.step_h >= ceiling_kw - 1e-6
+    ]
+    return {
+        "ceiling_kw": round(float(ceiling_kw), 3),
+        "quarters_at_ceiling": len(starts),
+        "starts": starts[:MAX_CEILING_STARTS],
+    }

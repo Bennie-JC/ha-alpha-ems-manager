@@ -35,6 +35,8 @@ ones used here by a single word.
 from __future__ import annotations
 
 import math
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -211,6 +213,23 @@ DISPATCH_PV_SWITCH = "input_boolean.alphaess_helper_dispatch_pv_switch"
 #: re-arm is measured rather than assumed.
 DISPATCH_TIMER = "timer.alphaess_helper_dispatch_timer"
 
+#: Version sensors the read-only recogniser (``alphaess_recognition``) expects, with
+#: the regular expression their state must match. Named after the entity list of the
+#: public Home Assistant AlphaESS Modbus integration documentation (its README entity
+#: list); never taken from data of a real installation. NOTE: the builder sandbox is
+#: offline, so these names could not be re-checked against that document; a mismatch
+#: fails closed (the check fails) and costs only recognition, never safety.
+RECOGNITION_VERSION_SENSORS: tuple[tuple[str, str], ...] = (
+    ("sensor.alphaess_ems_version", r"^v?\d+(\.\d+)+"),
+    ("sensor.alphaess_inverter_version", r"^v?\d+(\.\d+)+"),
+)
+
+#: Pattern of a dispatch-mode select label: ``<name> (<number>)``.
+RECOGNITION_MODE_LABEL_PATTERN = r"^.+ \((\d+)\)$"
+
+#: The numbered dispatch modes the standard setup offers.
+RECOGNITION_MODE_NUMBERS: tuple[int, ...] = (1, 2, 3, 4, 5, 6, 7, 8)
+
 #: Every writable Dispatch entity, for the send-site subset test.
 DISPATCH_ENTITIES: tuple[str, ...] = (
     DISPATCH_ENABLE,
@@ -239,6 +258,32 @@ DISPATCH_MODE_LABELS: dict[int, str] = {
 GATED_DISPATCH_MODE_LABELS: dict[int, str] = {
     1: "Charge from PV only (1)",
 }
+
+
+def resolve_mode_labels(options: Sequence[str] | None) -> Mapping[int, str]:
+    """Map each mode number to the exact option string the select offers.
+
+    The number is parsed with :data:`RECOGNITION_MODE_LABEL_PATTERN`. An unreadable
+    select (``None``) gives an empty mapping, and a number offered by two options
+    is left out: sending either could select the wrong mode. A label that does not
+    follow the pattern is skipped.
+    """
+    if options is None:
+        return {}
+    found: dict[int, str] = {}
+    ambiguous: set[int] = set()
+    for option in options:
+        if not isinstance(option, str):
+            continue
+        match = re.match(RECOGNITION_MODE_LABEL_PATTERN, option)
+        if match is None:
+            continue
+        number = int(match.group(1))
+        if number in found:
+            ambiguous.add(number)
+        found[number] = option
+    return {n: label for n, label in found.items() if n not in ambiguous}
+
 
 #: Confirmation status of a dispatch-map entry. Nothing here is verified against
 #: the official PDF or the Open API.
@@ -320,6 +365,22 @@ DISPATCH_MODE_MAP: dict[int, DispatchModeInfo] = {
 #: The one mode beta.25 may select in Live, and the only one that takes both a
 #: signed power and a live cutoff.
 DISPATCH_MODE_SOC_CONTROL: int = 2
+
+#: Charge from PV only. Sent only for the gated ``pv_only_charge`` intent, and only
+#: while the mode-1 flag is open (:func:`dispatch_refusal`).
+DISPATCH_MODE_PV_ONLY_CHARGE: int = 1
+
+
+def dispatch_mode_for_intent(intent: str | None) -> int:
+    """Return the dispatch mode an intent runs in: mode 1 for the gated intent.
+
+    Every other intent (and ``None``) stays on mode 2. This only names the mode;
+    whether it may be sent is :func:`dispatch_refusal`'s question.
+    """
+    if intent in CONTROL_GATED_DISPATCH_SIGNS:
+        return DISPATCH_MODE_PV_ONLY_CHARGE
+    return DISPATCH_MODE_SOC_CONTROL
+
 
 #: The dead-man, and the alternation that makes it re-armable.
 #:
@@ -978,6 +1039,8 @@ def dispatch_refusal(
     steps: tuple[CommandStep, ...],
     *,
     extended_open: bool = False,
+    pv_switch_open: bool = False,
+    mode_labels: Mapping[int, str] | None = None,
 ) -> str | None:
     """Return why a Dispatch step list must not be sent, or ``None`` if it may be.
 
@@ -1007,37 +1070,52 @@ def dispatch_refusal(
       bare 32000 for anything outside modes 1, 2, 3 and 5.
     * an **unknown intent**, refused before either of the above is considered.
 
-    **PV switch off (curtail)** is refused unless the gate is open, and always when
+    **PV switch off (curtail)** is refused unless the PV-switch flag
+    (``pv_switch_open``, separate from ``extended_open``) is open, and always when
     it follows the activation boolean.
 
     **Gate-conditional intent and modes.** ``extended_open`` is the result of the
     extended-dispatch gate and defaults to closed. Only while it is true is mode 1
     (:data:`CONTROL_GATED_DISPATCH_MODES`) accepted and the gated intent
     (``pv_only_charge``, negative power only) known. With the gate closed that
-    intent is refused outright, whatever mode its steps select.
+    intent is refused whatever mode its steps select, except for a list that
+    commands no power (a stop, a cleanup or the mode-2 floor hold): ending a
+    mode-1 run and falling back to the hold must never depend on the flag.
+
+    **Labels come from the select.** ``mode_labels`` is
+    :func:`resolve_mode_labels` of the options the select really offers. A mode
+    step is allowed only when its option equals the resolved label of an executable
+    mode. The default is empty, so no mode step passes: fail closed.
 
     Trusts no caller, for the same reason :func:`action_refusal` does:
     "impossible" is a property of today's code.
     """
-    if intent in CONTROL_GATED_DISPATCH_SIGNS and not extended_open:
+    labels = mode_labels or {}
+    gated = intent in CONTROL_GATED_DISPATCH_SIGNS
+    # A list that commands no power at all is a stop, a cleanup or the floor hold
+    # (mode 2 at zero). Those must stay sendable under the gated intent whatever
+    # the flag says, or a mode-1 run could not be stopped once the flag closed.
+    hold_only = all(
+        (step.value or 0.0) == 0.0 for step in steps if step.entity_id == DISPATCH_POWER
+    )
+    if gated and not extended_open and not hold_only:
         return CONTROL_REFUSE_DISPATCH_MODE
     sign = CONTROL_EXECUTABLE_DISPATCH_SIGNS.get(intent) if intent else None
-    if extended_open and intent in CONTROL_GATED_DISPATCH_SIGNS:
+    if extended_open and gated:
         sign = CONTROL_GATED_DISPATCH_SIGNS[intent]
     executable = {
-        DISPATCH_MODE_LABELS[mode]
-        for mode in CONTROL_EXECUTABLE_DISPATCH_MODES
-        if mode in DISPATCH_MODE_LABELS
+        labels[mode] for mode in CONTROL_EXECUTABLE_DISPATCH_MODES if mode in labels
     }
-    if extended_open and intent in CONTROL_GATED_DISPATCH_SIGNS:
-        # Mode 1 is only for the gated intent; mode 2 stays refused for it.
-        executable = {
-            GATED_DISPATCH_MODE_LABELS[mode]
-            for mode in CONTROL_GATED_DISPATCH_MODES
-            if mode in GATED_DISPATCH_MODE_LABELS
+    if extended_open and gated:
+        # Mode 1 is only for the gated intent. Mode 2 stays refused for it,
+        # except as the zero-power floor hold the guard falls back to.
+        gated_labels = {
+            labels[mode] for mode in CONTROL_GATED_DISPATCH_MODES if mode in labels
         }
-    # **PV switch off is curtailment, and only the open gate may send it.** It must
-    # also come before the activation boolean, which is what makes it take effect.
+        executable = gated_labels | executable if hold_only else gated_labels
+    # **PV switch off is curtailment, and only the open PV-switch flag may send
+    # it.** It must also come before the activation boolean, which is what makes it
+    # take effect.
     enable_seen = False
     for step in steps:
         if step.entity_id == DISPATCH_ENABLE:
@@ -1045,7 +1123,7 @@ def dispatch_refusal(
         pv_off = (
             step.entity_id == DISPATCH_PV_SWITCH and step.service == SERVICE_TURN_OFF[1]
         )
-        if pv_off and (not extended_open or enable_seen):
+        if pv_off and (not pv_switch_open or enable_seen):
             return CONTROL_REFUSE_PV_SWITCH
     for step in steps:
         if step.entity_id == DISPATCH_POWER:
@@ -1218,23 +1296,39 @@ def plan_reset_cleanup(action: str | None) -> tuple[CommandStep, ...]:
 # are kept from ever meeting in one expression.
 
 
-def dispatch_mode_step(mode: int) -> CommandStep:
-    """Return the step that selects a dispatch mode by its exact package label.
+def dispatch_mode_step(mode: int, mode_labels: Mapping[int, str]) -> CommandStep:
+    """Return the step that selects a dispatch mode by the select's own label.
 
-    Raises for a mode this integration has no label for, because a select that
-    silently sends nothing is worse than one that fails loudly: the package parses
-    the number out of the label, so a near-miss string chooses a different mode or
-    none at all.
+    ``mode_labels`` is :func:`resolve_mode_labels` of the select's options. Raises
+    ``KeyError`` for a mode the select does not (unambiguously) offer, because a
+    select that silently sends nothing is worse than one that fails loudly: the
+    package parses the number out of the label, so a near-miss string chooses a
+    different mode or none at all.
     """
-    label = DISPATCH_MODE_LABELS.get(mode) or GATED_DISPATCH_MODE_LABELS.get(mode)
+    label = mode_labels.get(mode)
     if label is None:
-        raise KeyError(f"no package label is known for dispatch mode {mode}")
+        raise KeyError(f"the dispatch select offers no label for mode {mode}")
     return CommandStep(*SERVICE_SELECT_OPTION, DISPATCH_MODE_SELECT, option=label)
+
+
+def planning_mode_labels(
+    mode_labels: Mapping[int, str] | None = None,
+) -> Mapping[int, str]:
+    """Return the labels a planner builds with: the select's own over the package's.
+
+    A label the select offers wins; a mode it does not offer falls back to the
+    package spelling so a pure planner never raises mid-tick. That fallback never
+    reaches the inverter: :func:`dispatch_refusal` checks every mode step against
+    the labels the select really offers, and refuses all of them when none were
+    read.
+    """
+    return {**GATED_DISPATCH_MODE_LABELS, **DISPATCH_MODE_LABELS, **(mode_labels or {})}
 
 
 def plan_dispatch_arm(
     *,
     mode: int,
+    mode_labels: Mapping[int, str] | None = None,
     power_kw: float,
     cutoff_soc_percent: int,
     duration_minutes: int,
@@ -1255,7 +1349,7 @@ def plan_dispatch_arm(
     cheaper than reasoning about who set it last.
     """
     return (
-        dispatch_mode_step(mode),
+        dispatch_mode_step(mode, planning_mode_labels(mode_labels)),
         CommandStep(*SERVICE_SET_VALUE, DISPATCH_POWER, power_kw),
         CommandStep(*SERVICE_SET_VALUE, DISPATCH_CUTOFF_SOC, float(cutoff_soc_percent)),
         CommandStep(*SERVICE_SET_VALUE, DISPATCH_DURATION, float(duration_minutes)),
@@ -1264,6 +1358,49 @@ def plan_dispatch_arm(
         ),
         CommandStep(*SERVICE_TURN_ON, DISPATCH_ENABLE),
     )
+
+
+MODE1_REFUSE_CUTOFF_UNREADABLE = "mode1_cutoff_unreadable"
+MODE1_REFUSE_SOC_UNREADABLE = "mode1_soc_unreadable"
+MODE1_REFUSE_FLOOR_UNKNOWN = "mode1_write_floor_unknown"
+MODE1_REFUSE_AT_FLOOR = "mode1_soc_at_or_below_floor"
+
+
+def mode1_floor_percent(
+    write_floor_percent: float | None, cutoff_percent: float | None
+) -> float | None:
+    """Return ``max(write floor, read-back cutoff)``, or ``None`` if either is unknown.
+
+    The write floor is the plan's ``rounded_write_floor_percent`` and the cutoff is
+    the inverter's own, read back and rounded up so an integer write is never below
+    it. Neither is a constant here, and the cutoff entity is only ever read.
+    """
+    if write_floor_percent is None or cutoff_percent is None:
+        return None
+    return max(float(write_floor_percent), float(math.ceil(cutoff_percent)))
+
+
+def mode1_floor_refusal(
+    soc_percent: float | None,
+    write_floor_percent: float | None,
+    cutoff_percent: float | None,
+) -> str | None:
+    """Return why mode 1 must not be sent or renewed now, or ``None`` if it may.
+
+    Checked before **every** send and renewal. An unreadable cutoff or SoC refuses,
+    and so does a SoC at or below the floor; the caller then uses the existing floor
+    hold (mode 2) instead of mode 1.
+    """
+    if cutoff_percent is None:
+        return MODE1_REFUSE_CUTOFF_UNREADABLE
+    floor = mode1_floor_percent(write_floor_percent, cutoff_percent)
+    if floor is None:
+        return MODE1_REFUSE_FLOOR_UNKNOWN
+    if soc_percent is None:
+        return MODE1_REFUSE_SOC_UNREADABLE
+    if float(soc_percent) <= floor:
+        return MODE1_REFUSE_AT_FLOOR
+    return None
 
 
 def plan_dispatch_power(power_kw: float) -> tuple[CommandStep, ...]:
@@ -1348,9 +1485,15 @@ def plan_dispatch_cleanup(
 
 
 def plan_dispatch_floor_hold(
-    floor_soc_percent: int, duration_minutes: int
+    floor_soc_percent: int,
+    duration_minutes: int,
+    mode_labels: Mapping[int, str] | None = None,
+    pv_enabled: bool = True,
 ) -> tuple[CommandStep, ...]:
     """Return the volatile dispatch writes that hold the battery at the floor.
+
+    ``pv_enabled`` False is the curtail command (PV switch off, battery idle at
+    the same floor); only the PV-switch flag lets it past :func:`dispatch_refusal`.
 
     Mode 2, power 0, cutoff at the (already rounded) reserve floor, PV on. Used at
     a row end with no next row and on a stop instead of :func:`plan_dispatch_cleanup`
@@ -1365,10 +1508,11 @@ def plan_dispatch_floor_hold(
     """
     return plan_marker_claim() + plan_dispatch_arm(
         mode=DISPATCH_MODE_SOC_CONTROL,
+        mode_labels=mode_labels,
         power_kw=0.0,
         cutoff_soc_percent=floor_soc_percent,
         duration_minutes=duration_minutes,
-        pv_enabled=True,
+        pv_enabled=pv_enabled,
     )
 
 

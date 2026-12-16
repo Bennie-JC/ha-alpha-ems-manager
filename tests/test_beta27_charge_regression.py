@@ -38,6 +38,7 @@ from custom_components.alpha_ems_manager.safety import (
     safe_discharge_power_kw,
 )
 
+from .dispatch_labels import STANDARD_MODE_LABELS
 from .forecast_helpers import NORMAL, local
 from .test_beta24_live_charge import LiveSurface
 
@@ -188,7 +189,9 @@ def test_the_arm_branch_keys_on_the_intent_and_never_on_the_action() -> None:
 
     source = inspect.getsource(module)
 
-    assert "elif live_intent not in CONTROL_LIVE_DISPATCH_INTENTS:" in source
+    # Keyed on the intent set (the live set, plus the gated PV-only intent while
+    # the mode-1 flag is open), never on the action.
+    assert "elif live_intent not in self._executable_dispatch_intents():" in source
     assert "elif command.action != ACTION_CHARGE:" not in source
 
 
@@ -238,7 +241,11 @@ def test_an_unexecutable_mode_is_still_refused_under_either_intent() -> None:
 
     for intent in (EXECUTION_INTENT_GRID_CHARGE, EXECUTION_INTENT_NET_EXPORT):
         assert (
-            dispatch_refusal(intent, (dispatch_mode_step(7),))
+            dispatch_refusal(
+                intent,
+                (dispatch_mode_step(7, STANDARD_MODE_LABELS),),
+                mode_labels=STANDARD_MODE_LABELS,
+            )
             == CONTROL_REFUSE_DISPATCH_MODE
         )
 
@@ -246,11 +253,19 @@ def test_an_unexecutable_mode_is_still_refused_under_either_intent() -> None:
 def test_the_sign_gate_refuses_a_charge_the_wrong_way_round() -> None:
     """The beta.25 guarantee, unchanged in substance and now keyed on the intent."""
     assert (
-        dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, plan_dispatch_power(3.0))
+        dispatch_refusal(
+            EXECUTION_INTENT_GRID_CHARGE,
+            plan_dispatch_power(3.0),
+            mode_labels=STANDARD_MODE_LABELS,
+        )
         == CONTROL_REFUSE_DISPATCH_SIGN
     )
     assert (
-        dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, plan_dispatch_power(-3.0))
+        dispatch_refusal(
+            EXECUTION_INTENT_GRID_CHARGE,
+            plan_dispatch_power(-3.0),
+            mode_labels=STANDARD_MODE_LABELS,
+        )
         is None
     )
 

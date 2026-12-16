@@ -20,6 +20,7 @@ from homeassistant.util import dt as dt_util
 
 from . import storage_reader as _storage_reader
 from .const import (
+    ROI_TRAILING_LONG_DAYS,
     ROI_UNAVAILABLE_NO_HISTORY,
 )
 from .data_provider.reasons import (
@@ -27,10 +28,13 @@ from .data_provider.reasons import (
     REASON_BOILER_LEGIONELLA_UNREACHABLE,
     REASON_BOILER_NO_TEMPERATURE_SIGNAL,
     REASON_FIRST_DAY_IN_PROGRESS,
+    REASON_INSUFFICIENT_HISTORY,
     REASON_LEARNED_REJECTED,
     REASON_LEARNING_IN_PROGRESS,
+    REASON_NO_CHALLENGER_FORECAST,
     REASON_NO_CHANGE_PLANNED,
     REASON_NO_DAY_DATA,
+    REASON_NO_DAY_SCORED_YET,
     REASON_NO_DEFERRABLE_DEVICE,
     REASON_NO_FLOWS_YET,
     REASON_NO_HEALTH_CHECK_YET,
@@ -41,6 +45,7 @@ from .data_provider.reasons import (
     REASON_NO_PLAN_YET,
     REASON_NO_PRICE_DATA,
     REASON_NO_PV,
+    REASON_NO_PV_FORECAST_ISSUED,
     REASON_NO_REALISED_BENEFIT,
     REASON_NO_RESERVE_PROJECTION,
     REASON_NO_SELF_CONSUMPTION_BASELINE,
@@ -59,9 +64,9 @@ from .data_provider.reasons import (
     REASON_SUPPLIER_UNCONFIRMED,
     REASON_SUPPLIER_UNRESOLVED,
     REASON_TARIFFS_UNCONFIRMED,
+    REASON_TOO_FEW_SAMPLES,
 )
 from .data_provider.types import Kind, Reading, reading
-from .ems.emergency_reserve.runtime import NEXT_CHANGE_NONE_PLANNED, next_change_status
 from .ems.energy.load_flow import DEFAULT_TOLERANCE_KWH, assert_sums, separate
 from .ems.insight.accounting import NetReturn
 from .ems.insight.returns import (
@@ -263,6 +268,20 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     REASON_LEARNING_IN_PROGRESS: (
         "The system is still learning this value, so it is not available yet."
     ),
+    REASON_NO_CHALLENGER_FORECAST: (
+        "No weather-based comparison forecast has been issued yet (the weather "
+        "model or the load history is missing), so no day can be scored."
+    ),
+    REASON_NO_PV_FORECAST_ISSUED: (
+        "No PV forecast has been issued yet, so no day can be scored."
+    ),
+    REASON_NO_DAY_SCORED_YET: (
+        "Forecasts are being issued, but no closed day has been scored yet."
+    ),
+    REASON_TOO_FEW_SAMPLES: (
+        "Fewer than 96 scored quarter-hours are available, which is too few "
+        "to call a reliability."
+    ),
     REASON_PLAN_NOT_AVAILABLE: "There is no current plan to take this value from.",
     REASON_NOT_PLANNED: "Nothing is planned for this period.",
     REASON_BOILER_INVALID_OPTIONS: (
@@ -287,13 +306,17 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     ),
     REASON_SEALING_PENDING: (
         "Finalised days exist, but the net return has not sealed one yet; "
-        "it retries at the next refresh."
+        "the next day is sealed after the next day change."
     ),
     REASON_NO_INVESTMENT: (
         "No investment amount is configured, so there is no return to show."
     ),
     REASON_NO_REALISED_BENEFIT: (
         "No benefit has been realised yet, so there is no payback to show."
+    ),
+    REASON_INSUFFICIENT_HISTORY: (
+        "Fewer than 30 complete days of measured return are available, "
+        "so there is no payback to show yet."
     ),
 }
 
@@ -361,7 +384,7 @@ def price_unavailable_reason(coordinator: Any) -> str | None:
     supplier at all, then no stored prices. Never raises; reads only attributes of
     the coordinator and its config.
     """
-    if getattr(coordinator, "price_store", None) is None:
+    if getattr(coordinator, "price_service", None) is None:
         return REASON_OWN_PRICE_SOURCE_OFF
     cfg = getattr(coordinator, "config", None)
     supplier = getattr(cfg, "supplier_id", "") or ""
@@ -524,6 +547,50 @@ def _plan_sensor_reason(coordinator: Any, key: str) -> str:
     return REASON_NOT_PLANNED if present else REASON_NOT_CONFIGURED
 
 
+TREND_KEYS: dict[str, str] = {
+    "forecast_error_trend_cop": "cop",
+    "forecast_error_trend_load": "load",
+    "forecast_error_trend_pv": "pv",
+    "forecast_reliability": "load",
+}
+#: Same threshold as ``sensor.FORECAST_RELIABILITY_MIN_SAMPLES``; pinned by
+#: ``test_reliability_threshold_matches_the_sensor_constant``.
+_RELIABILITY_MIN_SAMPLES = 96
+
+
+def _trend_samples(coordinator: Any, quantity: str) -> int:
+    """Most scored intervals any trend window of ``quantity`` holds; 0 on error."""
+    try:
+        summary = coordinator.forecast_error_trend.summary(dt_util.now())
+        per = summary.get("quantities", {}).get(quantity) or {}
+        return max(
+            (
+                int((entry.get(name) or {}).get("n") or 0)
+                for entry in per.values()
+                for name in ("24h", "7d", "30d")
+            ),
+            default=0,
+        )
+    except Exception:
+        return 0
+
+
+def _trend_reason(coordinator: Any, key: str) -> str:
+    """Why a trend or reliability sensor has no value, from the stored state."""
+    quantity = TREND_KEYS[key]
+    samples = _trend_samples(coordinator, quantity)
+    if samples > 0:
+        if key == "forecast_reliability" and samples < _RELIABILITY_MIN_SAMPLES:
+            return REASON_TOO_FEW_SAMPLES
+        return REASON_LEARNING_IN_PROGRESS
+    issued = "_ems_issued_pv" if quantity == "pv" else "_ems_issued_challenger"
+    if not getattr(coordinator, issued, None):
+        if quantity == "pv":
+            return REASON_NO_PV_FORECAST_ISSUED
+        return REASON_NO_CHALLENGER_FORECAST
+    return REASON_NO_DAY_SCORED_YET
+
+
 def _keys(code: str, *keys: str) -> dict[str, str]:
     return dict.fromkeys(keys, code)
 
@@ -579,7 +646,6 @@ DEFAULT_REASONS: dict[str, str] = {
         "forecast_error_trend_pv",
         "forecast_reliability",
     ),
-    **_keys(REASON_NO_RESERVE_PROJECTION, "emergency_next_change"),
     **_keys(
         REASON_NOT_CONFIGURED,
         "outage_autonomy",
@@ -606,13 +672,6 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
         if report["learned_pct"] is not None and report["applied_source"] != "learned":
             return reason_payload(REASON_LEARNED_REJECTED)
         return reason_payload(REASON_NO_LEARNED_EFFICIENCY)
-    if key == "emergency_next_change":
-        status, _, _ = next_change_status(
-            getattr(coordinator, "emergency_reserve", None)
-        )
-        if status == NEXT_CHANGE_NONE_PLANNED:
-            return reason_payload(REASON_NO_CHANGE_PLANNED)
-        return reason_payload(REASON_NO_RESERVE_PROJECTION)
     if key == EXPECTED_ENERGY_COST_KEY:
         if price_unavailable_reason(coordinator) == REASON_SUPPLIER_UNCONFIRMED:
             return reason_payload(REASON_TARIFFS_UNCONFIRMED)
@@ -659,6 +718,8 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
         ):
             return reason_payload(REASON_NOT_REACHED_WITHIN_HORIZON)
         return reason_payload(DEFAULT_REASONS[key])
+    if key in TREND_KEYS:
+        return reason_payload(_trend_reason(coordinator, key))
     if key in DEFAULT_REASONS:
         return reason_payload(DEFAULT_REASONS[key])
     if key not in PRICE_KEYS:
@@ -787,22 +848,31 @@ def _device_returns(
         return {}, 0, REASON_NO_LEDGER_YET
     if not days:
         return {}, 0, _payback_empty_reason(coordinator)
-    net = _summed_net(days)
-    period = f"{days[0].date}/{days[-1].date}"
     investments = device_investments(coordinator)
     result: dict[str, DeviceReturn] = {}
     for device in MEASURED_RETURN_DEVICES:
         if not _known_investment(investments.get(device)):
             continue
+        invested_on = _investment_date(coordinator, device)
+        # The ledger counts from the investment date when one is configured.
+        counted = tuple(
+            d for d in days if invested_on is None or d.date >= invested_on.isoformat()
+        )
+        window = [d for d in counted if d.complete][-ROI_TRAILING_LONG_DAYS:]
+        mean = (
+            math.fsum(d.realized_eur for d in window) / len(window) if window else None
+        )
         result[device] = device_return(
             device,
-            net,
-            period_days=float(len(days)),
+            _summed_net(counted),
+            period_days=float(max(len(counted), 1)),
             investment_eur=investments[device],
-            invested_on=_investment_date(coordinator, device),
+            invested_on=invested_on,
             as_of=today,
             device_class=device,
-            period=period,
+            period=f"{counted[0].date}/{counted[-1].date}" if counted else None,
+            trailing_mean_eur_per_day=mean,
+            sample_days=len(window),
         )
     return result, len(days), None
 
@@ -1030,7 +1100,7 @@ def battery_efficiency(coordinator: Any) -> dict[str, Any]:
     rejected = None
     if isinstance(configured, (int, float)):
         try:
-            from .ems.forecast.efficiency_resolve import rejected_learned
+            from .ems.forecast.efficiency_resolve import rejected_estimate
             from .ems_bridge import resolve_coordinator_efficiency
 
             resolution = resolve_coordinator_efficiency(coordinator)
@@ -1039,8 +1109,8 @@ def battery_efficiency(coordinator: Any) -> dict[str, Any]:
             confidence = resolution.confidence
             lb = getattr(coordinator, "learned_battery", None)
             conf = getattr(lb, "confidence", None)
-            rejected = rejected_learned(
-                getattr(lb, "round_trip_raw", None),
+            rejected = rejected_estimate(
+                lb,
                 conf.get("round_trip") if isinstance(conf, dict) else None,
             )
         except Exception:

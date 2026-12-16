@@ -523,6 +523,7 @@ technische instellingen, die nu onder **Geavanceerd** staan.
 |---|---|---|
 | `supplier` | Leverancier en prijzen (menu-item: Leverancier en tarief) | `supplier_id`, `contract_id` |
 | `supplier_terms` | Bevestig je leveranciersvoorwaarden | `confirm_profile`, `confirmed_conditions`, `confirm_*` en `override_*` per component |
+| `supplier_terms_next` | Bevestig je volgende leveranciersvoorwaarden | Dezelfde velden (`confirm_profile`, `confirmed_conditions`, `confirm_*`, `override_*`) voor het aankomende profiel, zodat het vóór de ingangsdatum bevestigd is; elke inkoopopslag- en vast-bedrag-override heeft een incl. btw-schakelaar (ook op de leveranciersvoorwaarden-stap) |
 | `supplier_advanced` | Wettelijke waarden - alleen overschrijven (menu-item: Leverancier: wettelijke waarden) | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update` |
 | `economics` | Handel en accu-economie (menu-item: Leverancier: handel en economie) | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur` |
 | `advanced` | Geavanceerd: geleerde waarden (menu-item: Geavanceerd: geleerd en overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, plus de bron- en overschrijfvelden van de besturing en sensoren |
@@ -537,6 +538,8 @@ onder `advanced`.
 De pagina `economics` heeft zeven velden. **Drie beïnvloeden het plan** (`max_export_kw`,
 `allow_grid_charging`, `allow_battery_export`) en **vier alleen de rapportage**. `max_export_kw`
 is de exportlimiet van je aansluiting in kW.
+
+In de modus Actief plant het plan ook geen accu-export naar het net meer zolang een Live-export aantoonbaar om een blijvende reden wordt geweigerd (uitvoering uit, een ontbrekende entiteit, geen failsafe-automatisering of een conflicterende functie). Export van PV-overschot blijft gepland en `max_export_kw` verandert niet. Onbekende signalen sluiten deze poort nooit; Uit en Schaduw blijven ongewijzigd.
 
 | Instelling | Sleutel | Pagina | Beïnvloedt |
 |---|---|---|---|

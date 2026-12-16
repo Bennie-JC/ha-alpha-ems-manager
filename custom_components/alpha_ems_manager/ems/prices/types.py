@@ -17,6 +17,8 @@ class PriceDay:
 
     ``complete`` is True only when every quarter of the market day has a price
     and no entry was rejected. ``reason`` explains an incomplete result.
+    ``resolution`` is ``quarter`` (published quarter prices) or ``hour`` (an
+    hourly value spread over four equal quarters).
     """
 
     day: date
@@ -24,6 +26,7 @@ class PriceDay:
     prices: tuple[tuple[datetime, float], ...]
     complete: bool
     reason: str | None = None
+    resolution: str = "quarter"
 
 
 def build_price_day(

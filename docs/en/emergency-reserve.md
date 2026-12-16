@@ -111,7 +111,7 @@ Targets must not decrease from normal up to announced; otherwise the form shows 
 
 ## Sensors
 
-Nine optional sensors show the state of the feature. Entity ids below use the placeholder
+Eight optional sensors show the state of the feature. Entity ids below use the placeholder
 `sensor.<device>_<key>`; see [Finding your entity ids](dashboard.md#finding-your-entity-ids).
 
 | Key | What it shows |
@@ -119,10 +119,9 @@ Nine optional sensors show the state of the feature. Entity ids below use the pl
 | `emergency_reserve_percent` | Current reserve, % |
 | `emergency_reserve_kwh` | Current reserve, kWh |
 | `emergency_backup_hours` | How long the reserve can power the critical load |
-| `emergency_reserve_reason` | Risk level and reason (attributes: level, reason code, window) |
+| `emergency_reserve_reason` | Risk level and reason (attributes: level, reason code, window, next change time and reason) |
 | `emergency_weather_warnings` | Number of active warnings (attributes list them) |
 | `emergency_interruptions` | Number of known interruptions (attributes list them) |
-| `emergency_next_change` | When the reserve is expected to change next |
 | `emergency_reserve_cost` | Estimated cost of holding the reserve, euro |
 | `emergency_sources` | Number of healthy sources (attributes: status and age per source) |
 
@@ -135,7 +134,6 @@ type: entities
 title: Emergency reserve
 entities:
   - entity: sensor.<device>_emergency_reserve_reason
-  - entity: sensor.<device>_emergency_next_change
   - entity: sensor.<device>_emergency_sources
 ```
 
@@ -189,3 +187,15 @@ real consumption during an outage can differ.
 - The weather feeds are matched locally; no coordinates are sent.
 - The outage feed receives only the 4-digit postcode, nothing else.
 - The calendar is read locally from Home Assistant.
+
+## The floor hold and when it is released
+
+When no action is executed (control inhibited, nothing to command, a refused start), the
+reserve is carried by a volatile floor hold: a dispatch at 0 kW whose cutoff is the larger
+of the reserve floor and the inverter's own discharge cutoff. The hold only makes sense
+near the floor. While the battery is more than 5 percentage points above the floor, Alpha
+EMS releases its own hold (stop, then the resting values) so the inverter supplies the
+house itself. The hold is written again once the battery is at or below 2 points above
+the floor; in between nothing changes, so a state of charge that wobbles around a
+threshold does not cause repeated writes. The inverter's own cutoff setting is never
+written.

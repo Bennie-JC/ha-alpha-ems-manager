@@ -66,6 +66,7 @@ def marginal_export_prices(
         if not netting_flags[i]:
             carrying = False
             remaining = 0.0
+            # feed is None: no export information, so the import price is the cap.
             prices.append(imp if feed is None else min(feed, imp))
             continue
         if not carrying:

@@ -97,6 +97,91 @@ def test_comparison_detects_loss_and_change() -> None:
     assert missing_or_changed(seed, {})
 
 
+async def test_section_stored_before_window_keys_is_replaced_without_error() -> None:
+    from unittest.mock import patch
+
+    from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+    from custom_components.alpha_ems_manager.ems_runtime import learned as learned_mod
+    from tests.test_coordinator_battery_learn import FakeStore, _make, _weekly_samples
+
+    old = {"standby_w": 30.0, "round_trip": 0.88, "capacity_kwh": 9.0}
+    state = LearnedState(battery=dict(old))
+    store = FakeStore(state)
+    c = _make(store, state=state)
+    learned_mod.restore_learned_battery(c)
+    assert c.learned_battery.windows_valid is None
+    with (
+        patch.object(learned_mod, "all_days", return_value=[]),
+        patch.object(
+            learned_mod, "samples_from_records", return_value=_weekly_samples([0.9] * 6)
+        ),
+    ):
+        await learned_mod.learn_battery(c)
+    assert c.learned_battery.windows_valid == 6
+    assert store.saved[-1].battery["windows_valid"] == 6
+
+
+def test_stored_battery_section_without_loss_accounting_fields_restores() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+    from custom_components.alpha_ems_manager.ems_runtime import (
+        restore_learned_battery,
+    )
+
+    old = {
+        "standby_w": 30.0,
+        "round_trip": 0.88,
+        "capacity_kwh": 9.0,
+        "charge_eff": 0.94,
+        "discharge_eff": 0.93,
+        "confidence": {"round_trip": 0.7, "standby_w": 0.8},
+        "round_trip_raw": 0.88,
+    }
+    coord = SimpleNamespace(
+        ems_learned=LearnedState(battery=dict(old)), learned_battery=None
+    )
+    restore_learned_battery(coord)
+    est = coord.learned_battery
+    assert est.round_trip_visible is None and est.inverter_efficiency is None
+    for key, value in old.items():
+        assert getattr(est, key) == value
+    # A restart keeps stored values of the new fields.
+    coord = SimpleNamespace(
+        ems_learned=LearnedState(
+            battery={**old, "round_trip_visible": 0.9, "inverter_efficiency": 0.97}
+        ),
+        learned_battery=None,
+    )
+    restore_learned_battery(coord)
+    assert coord.learned_battery.round_trip_visible == 0.9
+    assert coord.learned_battery.inverter_efficiency == 0.97
+    assert coord.learned_battery.round_trip == 0.88
+
+
+def test_stored_battery_section_without_last_trusted_loads_as_before() -> None:
+    """AC-4: an old section has no ``last_trusted``; the planner keeps the default."""
+    from custom_components.alpha_ems_manager import ems_bridge
+    from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+    from custom_components.alpha_ems_manager.ems_runtime import (
+        restore_learned_battery,
+    )
+
+    old = {
+        "standby_w": 30.0,
+        "round_trip": 0.88,
+        "capacity_kwh": 9.0,
+        "confidence": {"round_trip": 0.3},
+    }
+    coord = SimpleNamespace(
+        ems_learned=LearnedState(battery=dict(old)),
+        learned_battery=None,
+        config=SimpleNamespace(battery_round_trip_efficiency_percent=90.0),
+    )
+    restore_learned_battery(coord)
+    assert coord.learned_battery.last_trusted is None
+    res = ems_bridge.resolve_coordinator_efficiency(coord)
+    assert (res.source, res.value_pct, res.age_days) == ("default", 90.0, None)
+
+
 def test_seed_covers_every_learned_store() -> None:
     keys = set(learned_seed.learned_documents("E"))
     for suffix in (
@@ -399,3 +484,22 @@ async def _assert_reserve_decision(
         assert max(floors) > min_soc_frac
     else:
         assert max(floors) <= min_soc_frac + 1e-9
+
+
+def test_day_payload_without_source_tag_loads_unchanged() -> None:
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    old = DayRecord(day=date(2026, 1, 1), tz_key="UTC")
+    old.measured[3] = 0.25
+    old.pv[4] = 0.5
+    payload = old.to_dict()
+    assert "st" not in payload
+    loaded = DayRecord.from_dict(date(2026, 1, 1), payload, "UTC")
+    assert loaded is not None
+    assert loaded.source_tag is None
+    assert loaded.measured == old.measured and loaded.pv == old.pv
+    assert loaded.to_dict() == payload
+    bad = DayRecord.from_dict(date(2026, 1, 1), {**payload, "st": "x"}, "UTC")
+    assert bad is not None and bad.source_tag is None

@@ -19,7 +19,6 @@ INSIGHT_ENTITIES = frozenset(
         "sensor.alpha_ems_net_return_today",
         "sensor.alpha_ems_net_return_this_month",
         "sensor.alpha_ems_equivalent_cycles_today",
-        "sensor.alpha_ems_tariffs_updated",
     }
 )
 # 19 -> 20 with the minimum-SoC forecast (#529), 20 -> 21 with the LP plan series
@@ -43,4 +42,5 @@ INSIGHT_ENTITIES = frozenset(
 # 41 -> 43 with the two realised savings sensors (#1811), 43 -> 45 with the net
 # return after wear and total payback sensors (#1814).
 # 45 -> 43 with the two EV plan sensors, created only while EV planning is on.
-LEGACY_ENTITY_COUNT = 43
+# 43 -> 42: the total payback sensor needs two devices with an amount.
+LEGACY_ENTITY_COUNT = 42

@@ -273,7 +273,7 @@ async def test_the_quarter_sequence_holds_the_lock_against_a_tick(
     seen: list[bool] = []
     original = module.async_execute
 
-    async def watched(hass_arg, steps, *, intent=None, context_registry=None):
+    async def watched(hass_arg, steps, *, intent=None, context_registry=None, **_kw):
         # Sampled at the moment of every send, in every sequence. ``intent`` is
         # accepted and forwarded because the send site carries it from beta.27 on --
         # a double that swallowed it would make the sign gate untestable here.
@@ -345,6 +345,10 @@ async def test_the_tick_writes_nothing_without_an_owned_run(
         hass, config_data, frank, live_surface, quarters=1
     )
     live_surface.calls.clear()
+    from .conftest import BATTERY_SOC, set_sensor
+
+    # Near the reserve: well above it no hold is written (#2417).
+    set_sensor(hass, BATTERY_SOC, 5, "%", "battery")
 
     await coordinator._async_physical_tick(local(NORMAL, 10, 1))
 

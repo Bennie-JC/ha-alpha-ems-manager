@@ -56,6 +56,15 @@ SLOTS_PER_DAY: Final = 96
 #: manufacture load.
 MAX_SAMPLE_GAP_SECONDS: Final = 300
 
+#: Largest relative difference between the integrated realised energy of a row and
+#: the SoC-delta figure (capacity x SoC delta) that still counts as agreement.
+#:
+#: Source: a project choice, not a vendor figure. It is the +/-5 % accuracy required
+#: of the integrated figure plus up to 5 % allowance for charge-conversion loss,
+#: because the SoC delta is on the DC side. Beyond it the row is flagged
+#: ``disagrees``; the integrated value is still the one published.
+QUARTER_SOC_CROSSCHECK_TOLERANCE_FRACTION: Final = 0.10
+
 #: Longest span the accumulator will walk forward in one step, in seconds.
 #:
 #: Not a measurement rule -- every quarter inside a gap this long has already
@@ -264,10 +273,19 @@ QUARTER_STORE_SAVE_DELAY: Final = 30
 RUNTIME_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.runtime"
 RUNTIME_STORAGE_VERSION: Final = 1
 RUNTIME_STORE_SAVE_DELAY: Final = 30
+# Evidence store: per-day sections of evaluation evidence, one partition per
+# month, own version. Holds no prices (PriceStore stays the only price store).
+EVIDENCE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev.{{month}}"
+EVIDENCE_STORAGE_VERSION: Final = 1
+EVIDENCE_STORE_SAVE_DELAY: Final = 30
 #: Retention of stored price days; 0 keeps everything. Never below 14 days.
 DEFAULT_PRICE_RETENTION_DAYS: Final = 400
 PRICE_STORE_SAVE_DELAY: Final = 30
 PRICE_STORE_MIN_KEEP_DAYS: Final = 14
+#: One-off startup backfill of past price days from the recorder (read only).
+BACKFILL_MAX_DAYS_PER_RUN: Final = 30
+BACKFILL_MAX_ATTEMPTS: Final = 2
+BACKFILL_RETRY_DELAY_S: Final = 30
 
 #: Config-entry schema version. v1 was the previous integration's source model,
 #: which shares no configuration keys with this one and cannot be mapped onto
@@ -846,6 +864,12 @@ CONF_GRID_IMPORT_ENERGY_ENTITY: Final = "grid_import_energy_entity"
 #: physically crossed the meter, and nothing else.
 CONF_GRID_EXPORT_ENERGY_ENTITY: Final = "grid_export_energy_entity"
 
+#: Optional cumulative battery **charge** / **discharge** energy counters (kWh),
+#: read-only. Only the diagnostics read them, to tell whether a counter counts
+#: on the DC or the AC side of the inverter. They never reach planning or control.
+CONF_BATTERY_CHARGE_ENERGY_ENTITY: Final = "battery_charge_energy_entity"
+CONF_BATTERY_DISCHARGE_ENERGY_ENTITY: Final = "battery_discharge_energy_entity"
+
 CONF_FRANK_ENTRY_ID: Final = "frank_entry_id"
 
 CONF_USE_PV_FORECAST: Final = "use_pv_forecast"
@@ -988,6 +1012,18 @@ MAX_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT: Final = 100.0
 #: A learned round-trip efficiency feeds the LP only from this confidence on
 #: (0..1, the learner's own scale); below it the configured value is used.
 MIN_LEARNED_EFFICIENCY_CONFIDENCE: Final = 0.5
+#: A learned round-trip efficiency replaces the configured anchor only when it
+#: rests on at least this many valid estimation windows. Source: equals
+#: ``battery_learn.MIN_VALID_WINDOWS`` (the windowed estimator's own floor).
+MIN_TRUSTED_WINDOWS: Final = 4
+#: A last-trusted round-trip efficiency stays the fallback for this many days
+#: after the day it was proven; after that the configured value applies.
+#: Source: engineering choice (a month spans seasonal PV/load changes that
+#: move the cycling pattern); the age is reported in the resolution.
+LAST_TRUSTED_MAX_AGE_DAYS: Final = 30
+#: A learned standby loss feeds the LP only from this confidence on (0..1, the
+#: learner's own scale); below it the configured (zero) standby is used.
+MIN_LEARNED_STANDBY_CONFIDENCE: Final = 0.5
 
 #: How far outside 0..100 a state-of-charge reading may sit and still be clamped
 #: back rather than refused. Sensor noise around either end is real; anything
@@ -1414,6 +1450,14 @@ CONTROL_HOLD_MONITOR_WINDOW_W: Final = 50.0
 #: the inverter's own behaviour already covers it.
 CONTROL_MIN_POWER_KW: Final = 2 * CONTROL_POWER_STEP_KW
 
+#: Consecutive refreshes with an in-limit would-be ``pv_only_charge`` row that the
+#: shadow solve must show before ``shadow_evidence_ok`` is true. It is not an owner
+#: value. Why 3: one solve can be a lucky fit, so several independent refreshes
+#: (each a real solve, with a changed PV forecast and SoC) must agree. Two could
+#: still be one forecast seen twice; more than three would keep the flag closed on
+#: days with little PV, and the flag is only permission to try, not proof.
+SHADOW_EVIDENCE_MIN_REFRESHES: Final = 3
+
 #: Resolution and accepted range of the duration helper, in minutes.
 CONTROL_DURATION_STEP_MINUTES: Final = 5
 CONTROL_MIN_DURATION_MINUTES: Final = 5
@@ -1440,6 +1484,7 @@ FLOOR_ENFORCE_NO_READBACK: Final = "no_cutoff_readback"
 FLOOR_ENFORCE_BUSY: Final = "run_in_progress"
 FLOOR_ENFORCE_NOT_OWNED: Final = "not_owned"
 FLOOR_ENFORCE_NOT_LIVE: Final = "not_live"
+FLOOR_ENFORCE_ABOVE_FLOOR: Final = "above_floor"
 FLOOR_ENFORCE_FAILED: Final = "send_failed"
 #: Not attempted: the backoff after a failed attempt has not passed yet.
 FLOOR_ENFORCE_BACKOFF: Final = "backoff"
@@ -4336,7 +4381,7 @@ EXECUTION_STOP_CONFLICTING_FAMILY: Final = "conflicting_family_active"
 #: Refusals added by beta.25.
 CONTROL_REFUSE_DISPATCH_MODE: Final = "dispatch_mode_not_executable"
 CONTROL_REFUSE_DISPATCH_SIGN: Final = "dispatch_sign_not_executable"
-#: A PV-switch-off step while the extended gate is closed, or after the activation.
+#: A PV-switch-off step while the PV-switch flag is closed, or after the activation.
 CONTROL_REFUSE_PV_SWITCH: Final = "pv_switch_off_not_executable"
 CONTROL_REFUSE_CONFLICTING_FAMILY: Final = "conflicting_family_active"
 
@@ -4346,7 +4391,7 @@ CONTROL_REFUSE_CONFLICTING_FAMILY: Final = "conflicting_family_active"
 CONTROL_EXECUTABLE_DISPATCH_MODES: Final = frozenset({2})
 
 #: Modes that may be sent **only** while the extended-dispatch gate is open
-#: (``alphaess_adapter.extended_dispatch_gate``). Deliberately a separate set: the
+#: (``alphaess_adapter.mode1_gate``). Deliberately a separate set: the
 #: static executable set above must not change with the gate.
 CONTROL_GATED_DISPATCH_MODES: Final = frozenset({1})
 
@@ -4408,6 +4453,8 @@ EXECUTION_VERIFY_DISPATCH_INACTIVE: Final = "dispatch_inactive"
 EXECUTION_VERIFY_DISPATCH_SETPOINT: Final = "dispatch_setpoint"
 #: The floor hold reads back enabled with the cutoff at the rounded active floor.
 EXECUTION_VERIFY_FLOOR_HOLD: Final = "floor_hold"
+#: The PV switch reads back on (a PV-off restore), from the snapshot read for it.
+EXECUTION_VERIFY_PV_SWITCH_ON: Final = "pv_switch_on"
 #: A dispatch write read back in all four volatile fields it carries: mode, power,
 #: cutoff and duration. Read from the snapshot already taken, never from a second
 #: read; power is compared as signed and cutoff and duration within the device's
@@ -5853,6 +5900,7 @@ SERVICE_TAKE_OVER: Final = "take_over"
 SERVICE_RELEASE: Final = "release"
 SERVICE_COMPARE_CONTRACTS: Final = "compare_contracts"
 SERVICE_OUTAGE_PRIORITY_OVERRIDE: Final = "outage_priority_override"
+SERVICE_RESET_LEARNED_BIAS: Final = "reset_learned_bias"
 ATTR_DURATION: Final = "duration"
 ATTR_ENTRY_ID: Final = "entry_id"
 
@@ -5938,6 +5986,5 @@ SENSOR_EMERGENCY_BACKUP_HOURS: Final = "emergency_backup_hours"
 SENSOR_EMERGENCY_RESERVE_REASON: Final = "emergency_reserve_reason"
 SENSOR_EMERGENCY_WEATHER_WARNINGS: Final = "emergency_weather_warnings"
 SENSOR_EMERGENCY_INTERRUPTIONS: Final = "emergency_interruptions"
-SENSOR_EMERGENCY_NEXT_CHANGE: Final = "emergency_next_change"
 SENSOR_EMERGENCY_RESERVE_COST: Final = "emergency_reserve_cost"
 SENSOR_EMERGENCY_SOURCES: Final = "emergency_sources"

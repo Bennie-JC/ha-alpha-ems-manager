@@ -18,7 +18,7 @@ never replaced by a guess or a zero.
 | `savings_vs_self_consumption` | net return after wear of the system minus that of plain self-consumption over the same flows | EUR | realised |
 | `net_return_after_wear` | import saving + export gain + wear (wear is stored negative) | EUR | realised |
 | `residual_value` | investment x max(0, 1 - age / life) | EUR | realised |
-| `payback_time` | (investment - residual value) / running net-return rate per day | days | realised |
+| `payback_time` | (investment - cumulative net return) / mean daily net return over the last 90 sealed complete days (at least 30; below that `insufficient_history`) | days | realised |
 
 Totals are the sum over devices. A total residual value or payback is
 unavailable (reason, no partial sum) when any device has no known investment.

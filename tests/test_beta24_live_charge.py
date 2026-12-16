@@ -1184,7 +1184,12 @@ class LiveSurface:
     def _apply(self, call, value: str) -> None:
         self.calls.append(call)
         entity_id = call.data["entity_id"]
-        self.hass.states.async_set(entity_id, value)
+        # A real helper keeps its attributes (the select's options) when its state
+        # changes; the send boundary resolves the mode labels from them.
+        previous = self.hass.states.get(entity_id)
+        self.hass.states.async_set(
+            entity_id, value, {} if previous is None else dict(previous.attributes)
+        )
         if entity_id == DISPATCH_DURATION and self.dispatch_seconds:
             # **Writing the duration while the dispatch is on re-arms the
             # dead-man**, which is the vendor behaviour the alternation exists to
@@ -2228,7 +2233,7 @@ async def test_a_failed_reset_keeps_its_evidence_and_retries(
 
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
 
-    async def failing(hass_arg, steps, *, intent=None, context_registry=None):
+    async def failing(hass_arg, steps, *, intent=None, context_registry=None, **_kw):
         # **The real signature, keyword-only ``intent`` included.** The double used
         # to take two positional arguments, which raised ``TypeError`` rather than
         # the ``RuntimeError`` this test is about on any path that names the intent

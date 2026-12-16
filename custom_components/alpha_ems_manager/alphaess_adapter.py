@@ -24,7 +24,7 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, callback
@@ -49,6 +49,7 @@ from .alphaess_device import (
     DISPATCH_PV_SWITCH,
     DISPATCH_TIMER,
     FAMILIES,
+    GATED_DISPATCH_MODE_LABELS,
     OWNERSHIP_PROVABLE,
     REQUIRED_ENTITIES,
     SENSOR_DISPATCH_ACTIVE_POWER,
@@ -59,6 +60,7 @@ from .alphaess_device import (
     SENSOR_MAX_FEED_TO_GRID,
     CommandStep,
     dispatch_refusal,
+    resolve_mode_labels,
 )
 from .const import (
     CONF_SCHEDULE_CHARGE_START,
@@ -93,6 +95,9 @@ from .execution import instant_of
 from .normalization import parse_numeric
 from .own_context import OwnContextRegistry
 from .write_targets import resolve_step
+
+if TYPE_CHECKING:
+    from .alphaess_recognition import RecognitionReport
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -436,6 +441,29 @@ def scheduled_conflicts_active(
 
 
 @callback
+def read_dispatch_mode_options(hass: HomeAssistant) -> tuple[str, ...] | None:
+    """Return the options the dispatch mode select offers, or ``None``.
+
+    ``None`` means unreadable (no entity, no ``options`` attribute, or a malformed
+    one); callers then resolve no labels, so no mode is sendable.
+    """
+    try:
+        state = hass.states.get(DISPATCH_MODE_SELECT)
+        raw = None if state is None else state.attributes.get("options")
+    except Exception:
+        return None
+    if isinstance(raw, list | tuple) and all(isinstance(o, str) for o in raw):
+        return tuple(raw)
+    return None
+
+
+@callback
+def read_dispatch_mode_labels(hass: HomeAssistant) -> Mapping[int, str]:
+    """Return the mode labels the select really offers (empty when unreadable)."""
+    return resolve_mode_labels(read_dispatch_mode_options(hass))
+
+
+@callback
 def dispatch_mode_of(label: str | None) -> int | None:
     """Return the mode number a package label names, or ``None``.
 
@@ -446,7 +474,7 @@ def dispatch_mode_of(label: str | None) -> int | None:
     """
     if label is None:
         return None
-    for mode, known in DISPATCH_MODE_LABELS.items():
+    for mode, known in {**GATED_DISPATCH_MODE_LABELS, **DISPATCH_MODE_LABELS}.items():
         if label == known:
             return mode
     return None
@@ -660,30 +688,21 @@ def parse_extended_allowlist(raw: str | None) -> frozenset[tuple[str, str]]:
     return frozenset(entries)
 
 
-def extended_dispatch_gate(
+def mode1_gate(
+    recognition: RecognitionReport | None,
     snapshot: DeviceSnapshot | None,
-    allowlist: frozenset[tuple[str, str]],
-    last_pv_command: bool | None,
+    shadow_evidence_ok: bool = False,
 ) -> GateResult:
-    """Decide whether mode 1, the PV switch and curtail may be used.
+    """Decide whether mode 1 (PV-only charge) may be used.
 
-    Pure and fail closed: unknown or unreadable means refuse. A refusal keeps
-    today's mode-2-only behaviour; this function writes nothing.
+    Pure and fail closed: ``None`` or unreadable input means refuse, and the only
+    ``open`` return is after every condition held, shadow evidence included. Reads
+    neither the allowlist option nor the last PV command; writes nothing.
     """
-    if not allowlist:
-        return GateResult(False, "allowlist_empty")
+    if recognition is None or not recognition.recognised:
+        return GateResult(False, "not_recognised")
     if snapshot is None:
         return GateResult(False, "snapshot_unavailable")
-    if not snapshot.inverter_model:
-        return GateResult(False, "model_unreadable")
-    if not snapshot.inverter_firmware:
-        return GateResult(False, "firmware_unreadable")
-    key = (
-        snapshot.inverter_model.strip().casefold(),
-        snapshot.inverter_firmware.strip().casefold(),
-    )
-    if key not in allowlist:
-        return GateResult(False, "model_firmware_not_allowlisted")
     if (
         snapshot.dispatch_enabled is None
         or snapshot.dispatch_selected_mode is None
@@ -691,9 +710,30 @@ def extended_dispatch_gate(
         or snapshot.owner_marker is None
     ):
         return GateResult(False, "helper_entity_missing")
-    if last_pv_command is None:
-        return GateResult(False, "pv_switch_no_command")
-    if snapshot.dispatch_pv_enabled != last_pv_command:
+    if not shadow_evidence_ok:
+        return GateResult(False, "shadow_evidence_missing")
+    return GateResult(True, "open")
+
+
+def pv_switch_gate(
+    mode1: GateResult,
+    snapshot: DeviceSnapshot | None,
+    last_pv_command: bool | None,
+) -> GateResult:
+    """Decide whether the PV switch (curtail, PV off) may be used.
+
+    Pure and fail closed. It is the mode-1 flag plus the PV read-back condition:
+    an unreadable read-back refuses, and so does a recorded ``last_pv_command``
+    that differs from the read-back. With no command history the flag does not
+    close on that account (requiring a recorded command before the first command
+    could be sent would be a deadlock); the first-use procedure is defined
+    elsewhere. Reads nothing and writes nothing.
+    """
+    if not mode1.open:
+        return GateResult(False, "mode1_closed")
+    if snapshot is None or snapshot.dispatch_pv_enabled is None:
+        return GateResult(False, "pv_switch_readback_unavailable")
+    if last_pv_command is not None and snapshot.dispatch_pv_enabled != last_pv_command:
         return GateResult(False, "pv_switch_readback_mismatch")
     return GateResult(True, "open")
 
@@ -731,11 +771,14 @@ async def async_execute(
     intent: str | None = None,
     context_registry: OwnContextRegistry | None = None,
     extended_open: bool = False,
+    pv_switch_open: bool = False,
 ) -> int:
     """Send a planned command, and return how many steps were sent.
 
-    ``extended_open`` is the result of :func:`extended_dispatch_gate`; it defaults
+    ``extended_open`` is the result of :func:`mode1_gate`; it defaults
     to closed, and only while it is true may mode 1 (PV-only charge) be sent.
+    ``pv_switch_open`` is the result of :func:`pv_switch_gate`; it defaults to
+    closed, and only while it is true may the PV switch be turned off.
 
     **Never reached in this release.** The pipeline refuses first, and this
     refuses again: the barrier is checked here so that the only way to command an
@@ -772,7 +815,13 @@ async def async_execute(
         raise ControlActionNotPermitted(CONTROL_REFUSE_ACTION_NOT_EXECUTABLE, outside)
     # The value half of the same boundary: a positive dispatch power or a mode
     # outside the executable set, refused here whatever built the list.
-    refusal = dispatch_refusal(intent, steps, extended_open=extended_open)
+    refusal = dispatch_refusal(
+        intent,
+        steps,
+        extended_open=extended_open,
+        pv_switch_open=pv_switch_open,
+        mode_labels=read_dispatch_mode_labels(hass),
+    )
     if refusal is not None:
         raise ControlActionNotPermitted(
             refusal, tuple(step.entity_id for step in steps)

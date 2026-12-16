@@ -171,6 +171,58 @@ def test_band_widens_the_heating_part_only() -> None:
     assert spread > 0.0
 
 
+def _night_case():
+    # Low night base profile (00:00-06:00), constant heating of 0.05 kWh/quarter.
+    base = np.where(np.arange(96) < 24, 0.05, 0.15)
+    temps = np.full(96, 5.0)
+    sigma = np.full(96, 1.0)
+    slope = 0.05 * 96 / 11.0
+    truth = base + 0.05
+    return base, temps, sigma, slope, truth
+
+
+def test_heating_runs_through_the_night_flat_weights() -> None:
+    from custom_components.alpha_ems_manager.ems.forecast.load_components import (
+        _Const,
+    )
+    from custom_components.alpha_ems_manager.ems.forecast.weather_load import (
+        weather_load_series,
+    )
+
+    base, temps, sigma, slope, truth = _night_case()
+    series, _ = compose_load(base, slope, None, temps, sigma, _START, _START, _TZ)
+    night = np.arange(24)
+    got = np.array(series.p50)
+    assert np.all(np.abs(got[night] - truth[night]) / truth[night] <= 0.10)
+
+    # The pre-change shape (heating spread with the base profile) fails.
+    heat, _ = weather_load_series(
+        _Const("ok", slope), base, temps, sigma, _START, _START, _TZ
+    )
+    old = base + np.array(heat.p50)
+    assert np.all(np.abs(old[night] - truth[night]) / truth[night] > 0.10)
+
+
+def test_heating_daily_total_is_slope_times_degrees_below_16() -> None:
+    base, temps, sigma, slope, _ = _night_case()
+    series, comps = compose_load(base, slope, None, temps, sigma, _START, _START, _TZ)
+    assert sum(c[1] for c in comps) == pytest.approx(slope * 11.0)
+    assert sum(c[0] for c in comps) == pytest.approx(base.sum())
+    assert sum(series.p50) == pytest.approx(sum(sum(c) for c in comps))
+    heat = [c[1] for c in comps]
+    assert heat == pytest.approx([heat[0]] * 96)
+    assert [c[0] for c in comps] == pytest.approx(list(base))
+
+
+def test_band_widening_is_heating_only_with_flat_weights() -> None:
+    base, temps, sigma, slope, _ = _night_case()
+    series, _ = compose_load(base, slope, None, temps, sigma, _START, _START, _TZ)
+    widen = np.array(series.p90) - np.array(series.p10)
+    assert np.all(widen > 0)
+    assert widen == pytest.approx([widen[0]] * 96)
+    assert np.all(np.array(series.p10) >= base - 1e-12)
+
+
 def test_boiler_profile_length_is_checked() -> None:
     with pytest.raises(ValueError, match="one value per quarter"):
         _compose(5.0, 0.5, [0.0] * 3)

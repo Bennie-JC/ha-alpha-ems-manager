@@ -24,6 +24,11 @@ from ...const import (
     DEFAULT_MINIMUM_TRADE_GAIN_EUR,
 )
 from ..provenance import SOURCE_DEFAULT_UNCONFIRMED, SOURCE_OVERRIDE, Sourced
+from .wear_model import (
+    SOURCE_INSUFFICIENT_EVIDENCE,
+    combined_factor,
+    wear_model,
+)
 
 PARAM_WEAR = "wear"
 PARAM_MIN_TRADE_GAIN = "minimum_trade_gain"
@@ -89,7 +94,29 @@ def resolve_parameters(options: Mapping[str, Any] | None) -> dict[str, Sourced]:
     return {name: resolve_parameter(options, name) for name in PARAMETERS}
 
 
-def provenance_report(options: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
+def resolve_wear_value(
+    options: Mapping[str, Any] | None,
+    base_value: float,
+    capacity_raise: float | None = None,
+) -> float:
+    """The one wear value (EUR per AC kWh) for planning and the missed value.
+
+    ``base_value`` is the configured value resolved at entry load. An override
+    option wins unchanged; otherwise the capacity-trend raise scales the base
+    through the bounded combined factor (1.0..2.0), never a second multiplier.
+    """
+    key = PARAMETERS[PARAM_WEAR][0]
+    if _usable((options or {}).get(key)):
+        return base_value
+    factor = combined_factor(None, capacity_raise)
+    return base_value if factor is None else base_value * factor
+
+
+def provenance_report(
+    options: Mapping[str, Any] | None,
+    capacity_raise: float | None = None,
+    capacity_evidence: str | None = None,
+) -> dict[str, dict[str, Any]]:
     """Diagnostics block: value, unit, source and confidence per parameter."""
     report: dict[str, dict[str, Any]] = {
         name: {
@@ -106,4 +133,10 @@ def provenance_report(options: Mapping[str, Any] | None) -> dict[str, dict[str, 
         "source": SOURCE_DEFAULT_UNCONFIRMED,
         "confidence": None,
     }
+    wear = wear_model(options, None, capacity_raise, capacity_evidence)
+    report[PARAM_WEAR].update(
+        bounds=wear["bounds"], stress_factor=wear["stress_factor"]
+    )
+    if wear["source"] == SOURCE_INSUFFICIENT_EVIDENCE:
+        report[PARAM_WEAR]["source"] = SOURCE_INSUFFICIENT_EVIDENCE
     return report

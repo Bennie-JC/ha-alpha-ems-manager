@@ -300,11 +300,44 @@ async def test_battery_efficiency_block(
         "learned_rejected",
         "rejected_reason",
         "resolved",
+        "days_used",
+        "days_skipped",
+        "mixed_meter_devices",
+        "source_match",
+        "legacy_days_used",
+        "windows_valid",
+        "windows_skipped",
+        "window_reject_reasons",
+        "counter_side",
+        "inverter_profile",
+    }
+    assert set(block["inverter_profile"]) == {
+        "key",
+        "eta_i",
+        "measuring_side",
+        "source",
+        "confidence",
+        "round_trip_visible",
+        "round_trip",
+    }
+    assert block["inverter_profile"]["source"] in {
+        "registry",
+        "voltage_class",
+        "default",
+    }
+    assert block["counter_side"] == {
+        "label": "not computed",
+        "reason": "no_counter",
+        "side": None,
+        "charge_counter_configured": False,
+        "discharge_counter_configured": False,
     }
     assert block["resolved"] == {
         "value": block["configured_pct"],
         "source": "default",
         "confidence": None,
+        "last_trusted_age_days": None,
+        "not_used_reason": "no_learned_value",
     }
     assert block["learned_pct"] is None
     assert block["learned_raw"] is None
@@ -312,6 +345,8 @@ async def test_battery_efficiency_block(
     assert block["rejected_reason"] is None
     assert block["gap_pct"] is None
     assert block["effective_pct"] == block["configured_pct"]
+    assert block["days_used"] is None
+    assert block["mixed_meter_devices"] is None
 
 
 async def test_diagnostics_forecast_error_trend_has_no_raw_series(
@@ -485,6 +520,96 @@ async def test_emergency_reserve_normal_block(
     assert block["source"] == "override" and block["value"] == 60.0
 
 
+LEARNER_KEYS = {
+    "battery_round_trip",
+    "battery_capacity",
+    "emergency_reserve_normal",
+    "heat_pump_cop",
+    "forecast_sigma",
+}
+
+
+async def test_learning_learners_block_contract(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-1/AC-4: every learner has exactly the three pinned fields."""
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "learning"
+    ]["learners"]
+    assert set(block) == LEARNER_KEYS
+    for entry in block.values():
+        assert set(entry) == {"source", "confidence", "last_trusted_age_days"}
+        assert entry["source"] in {"learned", "last_trusted", "default"}
+    for name in LEARNER_KEYS - {"battery_round_trip"}:
+        assert block[name]["last_trusted_age_days"] is None
+
+
+async def test_learning_learners_reuse_reserve_and_round_trip(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The reserve entry follows the learned suggestion; override reads default."""
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.learned import (
+        ReserveSuggestion,
+    )
+
+    coordinator = setup_integration.runtime_data
+    coordinator.learned_reserve = ReserveSuggestion(0.45, 4.5, "learned", 0.9)
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "learning"
+    ]["learners"]
+    assert block["emergency_reserve_normal"] == {
+        "source": "learned",
+        "confidence": 0.9,
+        "last_trusted_age_days": None,
+    }
+    coordinator.config = dataclasses.replace(
+        coordinator.config, emergency_reserve_override_percent=60.0
+    )
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "learning"
+    ]["learners"]
+    assert block["emergency_reserve_normal"]["source"] == "default"
+
+
+async def test_learning_learners_missing_state_gives_none(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-3: missing learner state gives None fields and never an error."""
+    coordinator = setup_integration.runtime_data
+    coordinator.learned_battery = None
+    coordinator.learned_reserve = None
+    coordinator.ems_learned = None
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "learning"
+    ]["learners"]
+    assert set(block) == LEARNER_KEYS
+    for entry in block.values():
+        assert entry["source"] == "default"
+        assert entry["confidence"] is None
+        assert entry["last_trusted_age_days"] is None
+
+
+def test_learner_entry_and_safe_wrapper_edge_cases() -> None:
+    """A broken reader or junk values give None fields, not an exception."""
+    from custom_components.alpha_ems_manager import diagnostics as diag
+
+    def boom() -> dict:
+        raise ValueError("synthetic")
+
+    assert diag._safe_learner(boom) == {
+        "source": "default",
+        "confidence": None,
+        "last_trusted_age_days": None,
+    }
+    entry = diag._learner_entry("last_trusted", float("nan"), 3)
+    assert entry == {
+        "source": "last_trusted",
+        "confidence": None,
+        "last_trusted_age_days": 3,
+    }
+    assert diag._learner_entry("override", True, True)["confidence"] is None
+
+
 def test_purchase_class_counts_and_reserve_source_are_published() -> None:
     runner = _ran_runner(1)
     block = runner.diagnostics()
@@ -622,3 +747,251 @@ async def test_battery_capacity_block_shows_source_and_reason(
     ]
     assert (block["value_kwh"], block["source"]) == (12.0, "configured")
     assert block["confidence"] == "certain"
+
+
+async def test_runtime_store_block_has_nested_evidence_counts_only(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.evidence_store.merge_section(
+        coordinator.evidence_store._now().date().isoformat(), "plan", {"x": 1}
+    )
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+    evidence = report["ems_runtime_store"]["evidence"]
+    assert set(evidence) == {
+        "partitions",
+        "read_only_partitions",
+        "sections",
+        "refused",
+        "sections_written",
+        "evaluation_days",
+        "regret_days",
+        "findings_quarter",
+        "findings_day",
+        "quarters_recorded",
+    }
+    assert evidence["sections"] == 1 and evidence["refused"] == 0
+    assert evidence["evaluation_days"] == 0
+    assert evidence["findings_quarter"] == 0 and evidence["findings_day"] == 0
+    coordinator.evidence_store.merge_section(
+        coordinator.evidence_store._now().date().isoformat(), "evaluation", {"x": 1}
+    )
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert report["ems_runtime_store"]["evidence"]["evaluation_days"] == 1
+    assert all(isinstance(v, int) for v in evidence.values())
+
+
+async def test_battery_efficiency_resolved_reports_source_confidence_and_age(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-5: ``resolved`` has stable keys; a held value shows its age."""
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.ems.forecast.battery_learn import (
+        BatteryEstimate,
+    )
+
+    day = dt_util.now().date() - timedelta(days=3)
+    coordinator = setup_integration.runtime_data
+    coordinator.learned_battery = BatteryEstimate(
+        30.0,
+        0.5,
+        9.0,
+        confidence={"round_trip": 0.9},
+        windows_valid=6,
+        last_trusted={"value_pct": 84.0, "confidence": 0.8, "day": day.isoformat()},
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    resolved = payload["battery_efficiency"]["resolved"]
+    assert set(resolved) == {
+        "value",
+        "source",
+        "confidence",
+        "last_trusted_age_days",
+        "not_used_reason",
+    }
+    assert resolved["source"] == "last_trusted"
+    assert resolved["last_trusted_age_days"] == 3
+    assert resolved["confidence"] == 0.8
+    assert resolved["not_used_reason"] == "out_of_range"
+    assert resolved["value"] == 84.0
+
+
+async def test_battery_efficiency_counter_side_block_keys_are_pinned(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Both counters set, no window yet: not computed with a reason; keys pinned."""
+    coordinator = setup_integration.runtime_data
+    coordinator.config = dataclasses.replace(
+        coordinator.config,
+        battery_charge_energy_entity="sensor.bat_charge",
+        battery_discharge_energy_entity="sensor.bat_discharge",
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["battery_efficiency"]["counter_side"]
+    assert set(block) == {
+        "label",
+        "reason",
+        "side",
+        "window_hours",
+        "charge_counter_configured",
+        "discharge_counter_configured",
+    }
+    assert block["label"] == "not computed"
+    assert block["reason"] == "window_too_short"
+    assert block["side"] == "undetermined"
+    assert block["charge_counter_configured"] is True
+
+
+async def test_battery_efficiency_counter_side_verdict_is_derived(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems.insight.counter_side import (
+        CounterSample,
+    )
+
+    coordinator = setup_integration.runtime_data
+    coordinator.config = dataclasses.replace(
+        coordinator.config,
+        battery_charge_energy_entity="sensor.bat_charge",
+        battery_discharge_energy_entity="sensor.bat_discharge",
+        battery_max_charge_kw=5.0,
+        battery_max_discharge_kw=5.0,
+    )
+    coordinator.battery_counter_window._samples = [
+        CounterSample(0.0, 100.0, 50.0, 4.0, 0.0, 0.0),
+        CounterSample(2.0, 104.0, 51.0, 7.0, 4.5, 0.8),
+        CounterSample(4.0, 108.0, 52.0, 10.0, 9.0, 1.5),
+    ]
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["battery_efficiency"]["counter_side"]
+    assert block["label"] == "derived"
+    assert block["side"] == "dc"
+    assert block["window_hours"] == 4.0
+
+
+def test_achievable_power_block_has_pinned_keys() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.achievable_power import (
+        AchievablePowerState,
+    )
+
+    block = AchievablePowerState().diagnostics()
+    assert set(block) == {"min_quarters", "bands", "applied_by"}
+    assert block["applied_by"] == {
+        "charge": {"source": "not computed", "reason": "no_plan_yet"},
+        "discharge": {"source": "not computed", "reason": "no_plan_yet"},
+        "bms_limit": "not applicable",
+    }
+    state = AchievablePowerState()
+    state.apply_limits(50.0, 5.0, 5.0)
+    applied = state.diagnostics()["applied_by"]
+    assert set(applied) == {"charge", "discharge", "bms_limit"}
+    assert applied["charge"] == {
+        "source": "configured",
+        "reason": "insufficient_evidence",
+        "auto_applied": False,
+        "capped_by_max_reduction": False,
+        "guard_reason": None,
+    }
+    assert applied["charge"]["auto_applied"] is False
+    assert applied["charge"]["capped_by_max_reduction"] is False
+    assert applied["charge"]["guard_reason"] is None
+    for band in block["bands"].values():
+        assert set(band) == {"limit_kw", "status", "reason", "confirmations"}
+    assert block["bands"]["charge_90_95"]["status"] == "not computed"
+    assert block["bands"]["charge_90_95"]["reason"] == "insufficient_evidence"
+
+
+def test_wear_exposure_block_has_pinned_keys() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
+        WearExposureState,
+    )
+
+    state = WearExposureState()
+    empty = state.summary(10.0)
+    assert set(empty) == {
+        "window_days",
+        "days",
+        "quarters_measured",
+        "quarters_missing",
+        "status",
+        "reason",
+        "temperature_c",
+    }
+    state.record_quarter("2026-01-01", 50.0, 1.0, 10.0)
+    block = state.summary(10.0)
+    assert set(block) == {
+        "window_days",
+        "days",
+        "quarters_measured",
+        "quarters_missing",
+        "status",
+        "equivalent_cycles",
+        "c_rate_mean",
+        "c_rate_p95",
+        "c_rate_label",
+        "high_soc_hours",
+        "low_soc_hours",
+        "high_soc_edge_percent",
+        "low_soc_edge_percent",
+        "temperature_c",
+    }
+    assert block["c_rate_label"] == "derived"
+
+
+def test_advice_block_has_pinned_keys() -> None:
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.insight.advice import AdviceState
+
+    block = AdviceState().diagnostics(datetime(2026, 1, 1, tzinfo=UTC))
+    assert set(block) == {"note", "min_days", "entries"}
+    entry = block["entries"]["reserve"]
+    assert set(entry) == {
+        "topic",
+        "value",
+        "evidence_days",
+        "confidence",
+        "reason",
+        "expires",
+    }
+    assert entry["value"].startswith("not computed")
+
+
+async def test_evidence_diagnostics_count_stored_findings(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    store = coordinator.evidence_store
+    from datetime import timedelta
+
+    today = store._now().date()
+    found = {
+        "day": {"regret_eur": 0.7, "label": "model", "reason": "dominant_forecast"},
+        "quarters": {
+            "00:00": {
+                "regret_eur": 0.2,
+                "label": "model",
+                "reason": "dominant_forecast",
+            },
+            "00:15": {
+                "regret_eur": -0.3,
+                "label": "model",
+                "reason": "dominant_model_threshold",
+            },
+        },
+    }
+    quiet = {"day": {"listed": False}, "quarters": {}}
+    unavailable = {
+        "day": {"label": "not computed", "reason": "x"},
+        "quarters": {"label": "not computed", "reason": "split_unavailable"},
+    }
+    for offset, payload in enumerate((found, quiet, unavailable)):
+        day = (today - timedelta(days=offset)).isoformat()
+        assert store.merge_section(day, "findings", payload)
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+    evidence = report["ems_runtime_store"]["evidence"]
+    assert evidence["findings_quarter"] == 2
+    assert evidence["findings_day"] == 1

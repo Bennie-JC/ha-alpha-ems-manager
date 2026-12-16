@@ -21,8 +21,10 @@ import logging
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
+
+from homeassistant.util import dt as dt_util
 
 from .alphaess_adapter import read_discharge_cutoff_percent
 from .const import (
@@ -36,6 +38,7 @@ from .const import (
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_STEERING,
     EXECUTION_INTENT_GRID_CHARGE,
+    MIN_LEARNED_STANDBY_CONFIDENCE,
 )
 from .ems.assets.airco import AircoLoad
 from .ems.assets.battery import BatterySpec, EfficiencyBand
@@ -50,12 +53,18 @@ from .ems.forecast.battery_learn import (
     CAPACITY_FRAC_RANGE,
     STANDBY_W_RANGE,
 )
-from .ems.forecast.efficiency_resolve import EfficiencyResolution, resolve_efficiency
+from .ems.forecast.efficiency_resolve import (
+    EfficiencyResolution,
+    LastTrusted,
+    last_trusted_from_mapping,
+    resolve_efficiency,
+)
 from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
+from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.optimizer.margins import effective_hurdle, wear_dc_from_ac_option
 from .ems.optimizer.model import Problem, clamp_exports
-from .ems.optimizer.params import season_margin_factor
+from .ems.optimizer.params import resolve_wear_value, season_margin_factor
 from .ems.optimizer.result import DeviceIntent, PlanResult, solve_plan
 from .ems.optimizer.scenarios import expected_load_surplus, generate_scenarios
 from .ems.optimizer.terminal import (
@@ -162,6 +171,8 @@ class BridgeSnapshot:
     # None: the sum of the battery limits is used as an AC bound.
     inverter_max_ac_kw: float | None = None
     max_export_kw: float | None = None
+    # True while a Live net_export is known refused for a persistent reason (#2416).
+    battery_export_blocked: bool = False
     # Final per-quarter prices (EUR/kWh), the first one starting at prices_start.
     # When both are given they replace ``market_prices`` + ``tariff``: the
     # integration already holds the finished import and export prices.
@@ -170,15 +181,24 @@ class BridgeSnapshot:
     # Learned battery model (None: use the configured value). Round trip is a
     # fraction; each value is used only inside the learner's range constants.
     battery_standby_w: float | None = None
+    # Confidence (0..1) of the learned standby loss; None counts as unproven.
+    battery_standby_confidence: float | None = None
     battery_round_trip_learned: float | None = None
     # Confidence (0..1) of the learned round trip, and the Advanced override in
     # percent (None = no override); see ``resolve_efficiency``.
     battery_round_trip_confidence: float | None = None
     battery_efficiency_override_percent: float | None = None
+    # Valid windows behind the learned value, the stored last-trusted value and
+    # the local day it is aged against.
+    battery_round_trip_windows_valid: int | None = None
+    battery_round_trip_last_trusted: LastTrusted | None = None
+    battery_efficiency_today: date | None = None
     battery_capacity_learned_kwh: float | None = None
     # Shadow-LP only: the PV-curtail option and the steering mode it depends on.
     # Off/legacy defaults keep every existing construction unchanged.
     pv_curtail_supported: bool = False
+    # The PV-switch flag: an executable curtail command exists (live steering).
+    pv_switch_open: bool = False
     # Emergency-reserve risk level and its source; None: no recovery mode.
     reserve_risk_level: RiskLevel | None = None
     reserve_source: str | None = None
@@ -203,6 +223,8 @@ class BridgeSnapshot:
     # when no quarter is netted; the weekly ledger caps netted exports with them.
     netting_quarters: tuple[bool, ...] = ()
     feed_in_prices: tuple[float | None, ...] = ()
+    # First quarter filled in by the price extension (None: no padded quarters).
+    padded_from_index: int | None = None
     # Year-to-date grid totals (recorder statistics, ledger fallback), or None.
     year_totals: YearTotals | None = None
     # Legacy settings the LP honours: grid-charge switch, per-run minimum gain
@@ -242,7 +264,7 @@ class BridgeSnapshot:
     # Control-path limits (``ActuatorCapability``). None (default) leaves the
     # LP feasible set unchanged; when given, the LP respects them.
     actuator_capability: Any = None
-    # Result of the extended-dispatch gate (``extended_dispatch_gate().open``).
+    # Result of the extended-dispatch gate (``mode1_gate().open``).
     # False (default) keeps the LP free of the PV-only charge restriction.
     extended_dispatch_open: bool = False
 
@@ -317,11 +339,24 @@ def effective_round_trip_percent(
     learned: Any,
     confidence: Any = None,
     override_pct: Any = None,
+    windows_valid: int | None = None,
+    last_trusted: LastTrusted | None = None,
+    today: date | None = None,
 ) -> float:
     """The round-trip efficiency in percent the LP uses (``resolve_efficiency``)."""
     return resolve_efficiency(
-        configured_pct, override_pct, learned, confidence
+        configured_pct,
+        override_pct,
+        learned,
+        confidence,
+        windows_valid=windows_valid,
+        last_trusted=last_trusted,
+        today=today,
     ).value_pct
+
+
+def _windows_valid(learned: Any) -> int | None:
+    return getattr(learned, "windows_valid", None)
 
 
 def resolve_coordinator_efficiency(coordinator: Any) -> EfficiencyResolution:
@@ -338,6 +373,9 @@ def resolve_coordinator_efficiency(coordinator: Any) -> EfficiencyResolution:
         getattr(cfg, "battery_efficiency_override_percent", None),
         getattr(learned, "round_trip", None),
         conf.get("round_trip") if isinstance(conf, Mapping) else None,
+        windows_valid=_windows_valid(learned),
+        last_trusted=last_trusted_from_mapping(getattr(learned, "last_trusted", None)),
+        today=dt_util.now().date(),
     )
 
 
@@ -351,13 +389,21 @@ def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
     if not 0 < rt <= 100:
         return None
     standby_kw = 0.0
-    if _in_range(snap.battery_standby_w, *STANDBY_W_RANGE):
+    sconf = snap.battery_standby_confidence
+    if (
+        _fin(sconf)
+        and sconf >= MIN_LEARNED_STANDBY_CONFIDENCE
+        and _in_range(snap.battery_standby_w, *STANDBY_W_RANGE)
+    ):
         standby_kw = snap.battery_standby_w / 1000.0
     rt = effective_round_trip_percent(
         rt,
         snap.battery_round_trip_learned,
         snap.battery_round_trip_confidence,
         snap.battery_efficiency_override_percent,
+        snap.battery_round_trip_windows_valid,
+        snap.battery_round_trip_last_trusted,
+        snap.battery_efficiency_today,
     )
     if cap > 0 and _in_range(
         snap.battery_capacity_learned_kwh,
@@ -532,10 +578,16 @@ def _netting_exports(
         totals.export_kwh,
         partial_year=totals.partial_year,
     )
-    return [
-        p - NETTING_EXPORT_HAIRCUT_EUR_KWH if p >= i else p
-        for p, i in zip(marginal.prices, imports, strict=True)
-    ]
+    pad = snap.padded_from_index
+    out: list[float] = []
+    for k, (p, i) in enumerate(zip(marginal.prices, imports, strict=True)):
+        if pad is not None and off + k >= pad and feed[k] is None:
+            # Padded quarter without feed-in: keep the extension's own export
+            # price (market + markup); never copy the import price.
+            out.append(exports[k])
+        else:
+            out.append(p - NETTING_EXPORT_HAIRCUT_EUR_KWH if p >= i else p)
+    return out
 
 
 def _legacy_netting_flags(
@@ -781,11 +833,21 @@ def _make_problem(
         block_arbitrage=block_all,
         block_arbitrage_steps=block_steps,
         max_export_kw=snap.max_export_kw,
+        battery_export_blocked=snap.battery_export_blocked,
         loads=tuple(d.load for d in devices),
         terminal=terminal,
         terminal_basis=terminal_basis,
         **cap_fields,
     )
+
+
+def shadow_pv_only_problem(problem: Problem) -> Problem:
+    """A copy of ``problem`` with ``pv_only_charge`` forced on for every step.
+
+    For the shadow solve only: it is solved for evidence and never executed or
+    shown as the plan. Curtail is not forced. The live problem is not touched.
+    """
+    return replace(problem, pv_only_charge=(True,) * problem.steps)
 
 
 def _arbitrage_block(
@@ -1006,14 +1068,15 @@ CURTAIL_EMS_LP_NO_COMMAND = "steering_ems_lp_no_executable_command"
 def curtail_decision(snap: BridgeSnapshot) -> tuple[bool, str]:
     """Whether the LP may plan curtailment, with the reason for the answer.
 
-    With ``ems_lp`` steering the plan is executed, and no executable curtail
-    command exists, so the LP must not plan one; the option is then ignored.
-    Reasons: ``allowed``, ``pv_curtail_not_supported`` (option off) and
+    With ``ems_lp`` steering the plan is executed, so the LP may plan a curtail
+    only while an executable command exists: the PV-switch flag is open. No profit
+    threshold applies; the decision belongs to the LP. Otherwise the option is
+    ignored. Reasons: ``allowed``, ``pv_curtail_not_supported`` (option off) and
     ``steering_ems_lp_no_executable_command``.
     """
     if snap.pv_curtail_supported is not True:
         return False, CURTAIL_NOT_SUPPORTED
-    if parse_steering(snap.steering) is Steering.EMS_LP:
+    if parse_steering(snap.steering) is Steering.EMS_LP and not snap.pv_switch_open:
         return False, CURTAIL_EMS_LP_NO_COMMAND
     return True, CURTAIL_ALLOWED
 
@@ -1040,6 +1103,22 @@ def entry_options(coordinator: Any) -> dict[str, Any]:
     return merged
 
 
+def resolved_wear_eur_per_kwh(coordinator: Any, today: date | None = None) -> float:
+    """The one wear value (EUR per AC kWh) for the planner and the missed value.
+
+    The configured value resolved at entry load, raised by the capacity trend
+    when it holds fresh evidence; an override option always wins unchanged.
+    """
+    cfg = getattr(coordinator, "config", None)
+    raw = getattr(cfg, "battery_throughput_cost_eur_per_kwh", 0.0)
+    base = _non_negative(raw)
+    trend = getattr(coordinator, "capacity_trend", None)
+    raise_factor = None
+    if isinstance(trend, CapacityTrendState):
+        raise_factor = trend.raise_factor(today or datetime.now(UTC).date())
+    return resolve_wear_value(entry_options(coordinator), base, raise_factor)
+
+
 # Attribute names read from the coordinator (all optional, read-only).
 def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot:
     """Read the coordinator into a snapshot; only ``getattr``, never writes."""
@@ -1052,14 +1131,23 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         return getattr(coordinator, name, default)
 
     learned = g("learned_battery")
+    conf_map = getattr(learned, "confidence", None)
     options = entry_options(coordinator)
     return BridgeSnapshot(
         now=now,
         battery_standby_w=getattr(learned, "standby_w", None),
+        battery_standby_confidence=(
+            conf_map.get("standby_w") if isinstance(conf_map, Mapping) else None
+        ),
         battery_round_trip_learned=getattr(learned, "round_trip", None),
-        battery_round_trip_confidence=resolve_coordinator_efficiency(
-            coordinator
-        ).confidence,
+        battery_round_trip_confidence=(
+            conf_map.get("round_trip") if isinstance(conf_map, Mapping) else None
+        ),
+        battery_round_trip_windows_valid=_windows_valid(learned),
+        battery_round_trip_last_trusted=last_trusted_from_mapping(
+            getattr(learned, "last_trusted", None)
+        ),
+        battery_efficiency_today=dt_util.now().date(),
         battery_efficiency_override_percent=c("battery_efficiency_override_percent"),
         battery_capacity_learned_kwh=getattr(learned, "capacity_kwh", None),
         soc_kwh=g("soc_kwh"),
@@ -1088,9 +1176,7 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         allow_grid_charging=bool(c("allow_grid_charging", DEFAULT_ALLOW_GRID_CHARGING)),
         minimum_trade_gain_eur=c("minimum_trade_gain_eur", 0.0),
         grid_charge_margin_eur_per_kwh=c("grid_charge_margin_eur_per_kwh", 0.0),
-        battery_throughput_cost_eur_per_kwh=c(
-            "battery_throughput_cost_eur_per_kwh", 0.0
-        ),
+        battery_throughput_cost_eur_per_kwh=resolved_wear_eur_per_kwh(coordinator),
     )
 
 

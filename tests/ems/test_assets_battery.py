@@ -128,3 +128,29 @@ def test_defaults_are_valid():
         ).usable_kwh
         > 0
     )
+
+
+@pytest.mark.parametrize("floor_frac", [0.1, 0.12, 0.2], ids=["off", "on", "raised"])
+def test_lp_plans_no_charge_quarter_above_the_margin_adjusted_ceiling(floor_frac):
+    """AC-3/5: a 10 kW configured ceiling, the planner bound carries the margin."""
+    from custom_components.alpha_ems_manager.ems.insight.achievable_power import (
+        CHARGE_POWER_MARGIN_FRACTION,
+    )
+
+    from .lp_scenario_helpers import DT, solve_lp
+
+    ceiling = 10.0 * (1.0 - CHARGE_POWER_MARGIN_FRACTION)
+    bat = spec(
+        capacity_kwh=40.0,
+        min_soc_frac=floor_frac,
+        max_charge_kw=ceiling,
+        max_discharge_kw=10.0,
+        bands=(EfficiencyBand(10.0, 0.97, 0.97),),
+    )
+    n = 24
+    imp = [0.01] * 8 + [0.6] * (n - 8)
+    sol = solve_lp(imp, [0.0] * n, [2.0] * n, [0.0] * n, bat, 12.0)
+    rates = [c / DT for c in sol.charge_ac_kwh]
+    assert max(rates) == pytest.approx(ceiling, abs=1e-4)  # it does charge at the cap
+    assert all(r <= ceiling + 1e-6 for r in rates)
+    assert min(sol.soc_kwh) >= floor_frac * 40.0 - 1e-6

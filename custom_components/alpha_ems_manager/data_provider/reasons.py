@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
-from ..const import PROJECTION_REASON_NOT_REACHED
+from ..const import PROJECTION_REASON_NOT_REACHED, ROI_MIN_SAMPLE_DAYS
 
 REASON_NO_FLOWS_YET = "no_flows_yet"
 REASON_NOT_CONFIGURED = "not_configured"
 REASON_NO_DEFERRABLE_DEVICE = "no_deferrable_device"
 REASON_LEARNING_IN_PROGRESS = "learning_in_progress"
+# Forecast-error trend and reliability sensors: why the trend holds no value.
+REASON_NO_CHALLENGER_FORECAST = "no_challenger_forecast"
+REASON_NO_PV_FORECAST_ISSUED = "no_pv_forecast_issued"
+REASON_NO_DAY_SCORED_YET = "no_day_scored_yet"
+REASON_TOO_FEW_SAMPLES = "too_few_samples"
 REASON_PLAN_NOT_AVAILABLE = "plan_not_available"
 REASON_NOT_PLANNED = "not_planned"
 REASON_LEARNED_REJECTED = "learned_rejected"
@@ -23,6 +28,11 @@ REASON_SEALING_PENDING = "sealing_pending"
 # import const.
 REASON_NO_INVESTMENT = "no_investment_configured"
 REASON_NO_REALISED_BENEFIT = "no_realised_benefit"
+# Same value as const.ROI_PAYBACK_UNAVAILABLE_INSUFFICIENT_HISTORY.
+REASON_INSUFFICIENT_HISTORY = "insufficient_history"
+# Re-exported so pure insight code reads the payback sample threshold through this
+# pure-allowed module instead of importing const.
+MIN_SAMPLE_DAYS = ROI_MIN_SAMPLE_DAYS
 
 REASON_OWN_PRICE_SOURCE_OFF = "own_price_source_off"
 REASON_NO_SUPPLIER = "no_supplier"
@@ -88,7 +98,12 @@ REASON_CODES = frozenset(
         REASON_PATTERN_UNRELIABLE,
         REASON_FIRST_DAY_IN_PROGRESS,
         REASON_SEALING_PENDING,
+        REASON_NO_CHALLENGER_FORECAST,
+        REASON_NO_PV_FORECAST_ISSUED,
+        REASON_NO_DAY_SCORED_YET,
+        REASON_TOO_FEW_SAMPLES,
         REASON_NO_INVESTMENT,
         REASON_NO_REALISED_BENEFIT,
+        REASON_INSUFFICIENT_HISTORY,
     }
 )

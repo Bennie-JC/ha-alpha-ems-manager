@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.70]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.70.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.70.md).
+
+Learning chain (#2425, #2424, #2428, #2429, #2430): efficiency resolved with the configured value as anchor, a last-trusted value, age and expiry; the daily battery job uses the 7-day window round trip; the last trusted round trip is persisted and used by the planner; a restart and upgrade regression suite covers every self-learning component; new diagnostics `learning.learners.*` and `battery_efficiency.resolved.last_trusted_age_days` / `not_used_reason`. Tests only: #2427.
+
+### Fixed
+
+- Fix (#2418): the planner no longer plans battery export while export is refused.
+- Fix (#2422): the own 0 kW floor hold is released while SoC is above the floor and the admitted action is not executed.
+- Fix (#2396): a charge that hits the load guard is reduced or paused instead of stopping the row.
+- Fix (#2373): the dead-man expected end.
+- Fix (#2413): the load and PV forecast-error trends now get samples.
+- Fix (#2333): `self_consume` battery discharge shows in upcoming actions.
+- Fix (#2408): padded price quarters no longer copy the import price as the export price.
+
+### Added
+
+- Charge headroom margin and ceiling flag (#2393); catch-up request capped at the inverter ceiling (#2379).
+- Persisted last execution stop and stop tick (#2407).
+- Bounded learning of power limits, forecast bias and reserve raise; inverter class detection and loss model (#2419, #2414, #2421).
+- Supplier terms step offers the next upcoming tariff profile (#2349).
+
 ## [1.0.0-beta.69.1]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.69.1.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.69.1.md).

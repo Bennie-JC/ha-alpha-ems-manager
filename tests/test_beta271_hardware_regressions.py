@@ -366,7 +366,16 @@ def test_carry_forward_is_called_with_both_executable_intents() -> None:
 
     source = inspect.getsource(module)
 
-    assert "executable_intents=CONTROL_LIVE_DISPATCH_INTENTS," in source
+    assert "executable_intents=self._executable_dispatch_intents()," in source
+    # Both live intents are always in that set, flag closed or open.
+    from custom_components.alpha_ems_manager.const import (
+        CONTROL_LIVE_DISPATCH_INTENTS,
+    )
+
+    bare = object.__new__(module.AlphaEmsCoordinator)
+    for flag in (False, True):
+        bare._mode1_open = flag
+        assert bare._executable_dispatch_intents() >= CONTROL_LIVE_DISPATCH_INTENTS
     # And the bare three-argument call must not have survived anywhere.
     assert "carry_forward(self._carried, self.execution_targets, now)" not in source
 

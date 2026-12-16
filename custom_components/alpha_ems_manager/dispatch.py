@@ -47,6 +47,7 @@ from .const import (
     CHARGE_LOAD_ABOVE_FORECAST_KW,
     CONTROL_EXECUTABLE_DISPATCH_MODES,
     CONTROL_EXECUTABLE_DISPATCH_SIGNS,
+    CONTROL_GATED_DISPATCH_SIGNS,
     CONTROL_MIN_POWER_KW,
     CONTROL_TICK_ENERGY_HORIZON_SECONDS,
     DISPATCH_LIMIT_COMPELLED_OBJECTIVE,
@@ -72,6 +73,7 @@ from .const import (
     DISPATCH_POWER_STEP_KW,
     EXECUTION_INTENT_GRID_CHARGE,
     EXECUTION_INTENT_NET_EXPORT,
+    EXECUTION_INTENT_PV_ONLY_CHARGE,
     TICK_APPLIED,
     TICK_SKIPPED_DEADBAND,
 )
@@ -221,8 +223,11 @@ class DispatchDecision:
     limited_by: str
     update_needed: bool
     update_reason: str
+    # The raw signed catch-up rate before the physical charge ceiling, set by
+    # ``decide_charge`` only. ``required_kw``/``calculated_kw`` are capped there.
+    uncapped_required_kw: float | None = None
 
-    def as_dict(self) -> dict[str, float | bool | str]:
+    def as_dict(self) -> dict[str, float | bool | str | None]:
         """Return the bounded diagnostics form."""
         return {
             "desired_grid_kw": round(self.desired_grid_kw, 3),
@@ -235,6 +240,12 @@ class DispatchDecision:
             "dispatch_limited_by": self.limited_by,
             "update_needed": self.update_needed,
             "update_reason": self.update_reason,
+            # ``None`` (not a dispatch path that reports it) stays ``None``.
+            "uncapped_required_dispatch_kw": (
+                None
+                if self.uncapped_required_kw is None
+                else round(self.uncapped_required_kw, 3)
+            ),
         }
 
 
@@ -484,9 +495,16 @@ def permitted_sign(intent: str | None) -> int | None:
 
     ``None`` for an unknown or missing intent, which every caller must treat as a
     refusal rather than as "no constraint".
+
+    The gated ``pv_only_charge`` intent has its sign here too (negative), so a
+    mode-1 run that was armed can still be proven ours and stopped after the flag
+    closes. Whether it may be *sent* is decided by the mode-1 flag at the send
+    site (:func:`alphaess_device.dispatch_refusal`), not here.
     """
     if intent is None:
         return None
+    if intent in CONTROL_GATED_DISPATCH_SIGNS:
+        return CONTROL_GATED_DISPATCH_SIGNS[intent]
     return CONTROL_EXECUTABLE_DISPATCH_SIGNS.get(intent)
 
 
@@ -770,6 +788,12 @@ def decide_charge(
     """
     pv_surplus_kw = max(0.0, pv_kw - house_load_kw)
     required_battery_kw = progress.battery_rate_kw
+    # Reported figure: the raw catch-up rate under the physical charge ceiling only
+    # (same clamp as ``applied_kw`` below, without the grid authorisation). The raw
+    # rate stays visible as ``uncapped_required_kw``.
+    reported_battery_kw, _ = clamp_charge_kw(
+        required_battery_kw, replace(limits, remaining_grid_kw=None)
+    )
 
     # **One grid domain, and both bounds live in it.** The row's own remaining
     # authorisation, and the run-level remainder carrying the downward revision,
@@ -934,8 +958,9 @@ def decide_charge(
                     desired_grid_kw=house_load_kw - pv_kw,
                     house_load_kw=house_load_kw,
                     pv_kw=pv_kw,
-                    required_kw=-required_battery_kw,
-                    calculated_kw=-required_battery_kw,
+                    required_kw=-reported_battery_kw,
+                    calculated_kw=-reported_battery_kw,
+                    uncapped_required_kw=-required_battery_kw,
                     applied_kw=0.0,
                     achievable_grid_kw=achievable_grid_kw(
                         house_load_kw=house_load_kw, pv_kw=pv_kw, applied_kw=0.0
@@ -951,8 +976,9 @@ def decide_charge(
         desired_grid_kw=house_load_kw - pv_kw + applied_kw,
         house_load_kw=house_load_kw,
         pv_kw=pv_kw,
-        required_kw=-required_battery_kw,
-        calculated_kw=-required_battery_kw,
+        required_kw=-reported_battery_kw,
+        calculated_kw=-reported_battery_kw,
+        uncapped_required_kw=-required_battery_kw,
         signed_kw=-applied_kw,
         reason=reason,
         last_applied_kw=last_applied_kw,
@@ -1081,6 +1107,7 @@ def _finish(
     reason: str,
     last_applied_kw: float | None,
     deadband_kw: float,
+    uncapped_required_kw: float | None = None,
 ) -> DispatchDecision:
     """Quantise, apply the deadband and hysteresis, and assemble the decision.
 
@@ -1117,6 +1144,7 @@ def _finish(
         limited_by=reason,
         update_needed=update_needed,
         update_reason=update_reason,
+        uncapped_required_kw=uncapped_required_kw,
     )
 
 
@@ -1139,7 +1167,9 @@ def decide_for_intent(
     which domain an intent's target lives in. ``None`` for anything this release
     does not execute -- a refusal, never a zero setpoint that looks like a decision.
     """
-    if intent == EXECUTION_INTENT_GRID_CHARGE:
+    # A PV-only charge (mode 1) uses the charge objective: the inverter cannot buy
+    # in mode 1, so the power is only the battery's charge rate from production.
+    if intent in (EXECUTION_INTENT_GRID_CHARGE, EXECUTION_INTENT_PV_ONLY_CHARGE):
         return decide_charge(
             progress=progress,
             house_load_kw=house_load_kw,

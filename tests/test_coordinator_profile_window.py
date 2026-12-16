@@ -128,7 +128,11 @@ def registry(monkeypatch):
 
 
 def _state() -> SimpleNamespace:
-    return SimpleNamespace(price_store=FakeStore(), config=_config())
+    state = SimpleNamespace(
+        price_store=FakeStore(), price_service=object(), config=_config()
+    )
+    state._own_prices_active = lambda: True
+    return state
 
 
 def _forecast() -> PriceForecast:

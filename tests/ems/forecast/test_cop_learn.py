@@ -13,6 +13,7 @@ from custom_components.alpha_ems_manager.ems.assets.airco import AircoLoad
 from custom_components.alpha_ems_manager.ems.forecast import cop_learn
 from custom_components.alpha_ems_manager.ems.forecast.cop_learn import (
     COOL_BASE_C,
+    COP_LAST_TRUSTED_MAX_AGE_DAYS,
     HEAT_BASE_C,
     MIN_ELECTRICITY_KWH,
     SHRINK_K,
@@ -216,8 +217,14 @@ def test_few_days_keeps_prior():
 
 
 def test_one_mode_passes_gives_partial():
-    res = gate_cop(_gate_rows(HEAT_TEMPS, 12), FITTED, PRIOR)
-    assert res["heating"] == {"status": "learned", "c0": 3.0, "c1": 0.1}
+    res = gate_cop(_gate_rows(HEAT_TEMPS, 12), FITTED, PRIOR, today=date(2026, 6, 1))
+    assert res["heating"] == {
+        "status": "learned",
+        "c0": 3.0,
+        "c1": 0.1,
+        "last_trusted_day": "2026-06-01",
+        "age_days": 0,
+    }
     assert res["cooling"]["status"] == "default"
     assert res["cooling"]["c0"] == DEFAULT_COP_COOLING.c0
     assert res["status"] == "partial"
@@ -234,3 +241,83 @@ def test_both_modes_pass_gives_learned():
     assert res["heating"]["status"] == res["cooling"]["status"] == "learned"
     assert res["cooling"]["c0"] == 5.0
     assert res["status"] == "learned"
+
+
+# --- last trusted COP survives a failing gate (synthetic numbers) -----------
+
+_T0 = date(2026, 6, 1)
+
+
+def test_cop_pass_fail_expired_sequence():
+    thin = _gate_rows(HEAT_TEMPS[:3], 12)
+    # pass: learned, stamped with the day
+    r1 = gate_cop(_gate_rows(HEAT_TEMPS, 12), FITTED, PRIOR, None, _T0)
+    assert r1["heating"]["status"] == "learned"
+    # fail 10 days later: the learned values stay, with their age
+    r2 = gate_cop(
+        thin, (CopParams(9.0, 0.5), FITTED[1]), PRIOR, r1, _T0 + timedelta(10)
+    )
+    assert r2["heating"] == {
+        "status": "last_trusted",
+        "c0": 3.0,
+        "c1": 0.1,
+        "last_trusted_day": "2026-06-01",
+        "age_days": 10,
+    }
+    assert r2["status"] == "default"
+    # fail again later: still the same day stamp, growing age
+    r3 = gate_cop(
+        thin, FITTED, PRIOR, r2, _T0 + timedelta(COP_LAST_TRUSTED_MAX_AGE_DAYS)
+    )
+    assert r3["heating"]["status"] == "last_trusted"
+    assert r3["heating"]["age_days"] == COP_LAST_TRUSTED_MAX_AGE_DAYS
+    # expired: back to the prior
+    r4 = gate_cop(
+        thin, FITTED, PRIOR, r3, _T0 + timedelta(COP_LAST_TRUSTED_MAX_AGE_DAYS + 1)
+    )
+    assert r4["heating"] == {
+        "status": "default",
+        "c0": DEFAULT_COP_HEATING.c0,
+        "c1": DEFAULT_COP_HEATING.c1,
+    }
+
+
+def test_cop_absent_or_default_previous_gives_prior():
+    thin = _gate_rows(HEAT_TEMPS[:3], 12)
+    for previous in (
+        None,
+        {},
+        "x",
+        {"heating": {"status": "default", "c0": 9, "c1": 9}},
+    ):
+        res = gate_cop(thin, FITTED, PRIOR, previous, _T0)
+        assert res["heating"]["status"] == "default"
+        assert res["heating"]["c0"] == DEFAULT_COP_HEATING.c0
+
+
+def test_cop_old_stored_dict_without_new_keys_is_kept_and_stamped():
+    thin = _gate_rows(HEAT_TEMPS[:3], 12)
+    old = {"heating": {"status": "learned", "c0": 3.5, "c1": 0.2}, "status": "partial"}
+    res = gate_cop(thin, FITTED, PRIOR, old, _T0)
+    assert res["heating"] == {
+        "status": "last_trusted",
+        "c0": 3.5,
+        "c1": 0.2,
+        "last_trusted_day": "2026-06-01",
+        "age_days": 0,
+    }
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"status": "learned", "c0": float("nan"), "c1": 0.1},
+        {"status": "learned", "c0": "3", "c1": 0.1},
+        {"status": "learned", "c0": 3.0, "c1": 0.1, "last_trusted_day": "garbage"},
+        {"status": "learned", "c0": 3.0, "c1": 0.1, "last_trusted_day": "2027-01-01"},
+    ],
+)
+def test_cop_malformed_previous_gives_prior(entry):
+    thin = _gate_rows(HEAT_TEMPS[:3], 12)
+    res = gate_cop(thin, FITTED, PRIOR, {"heating": entry}, _T0)
+    assert res["heating"]["status"] == "default"

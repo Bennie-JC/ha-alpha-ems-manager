@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -13,7 +15,11 @@ from custom_components.alpha_ems_manager.const import (
     DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     DOMAIN,
 )
-from custom_components.alpha_ems_manager.ems_runtime.missed import _wear
+from custom_components.alpha_ems_manager.ems.optimizer.params import (
+    PARAM_WEAR,
+    resolve_parameters,
+)
+from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_eur_per_kwh
 
 
 def _migrate(hass, options):
@@ -49,6 +55,16 @@ async def test_an_entry_without_the_key_is_left_alone(hass):
     assert entry.options["migration_backup"]["dropped"] == []
     assert set(entry.options) == {"other", "migration_backup"}
     assert entry.minor_version == 6
+
+
+def _wear(options):
+    """The missed-value wear exactly as the runtime resolves it (one resolver)."""
+    resolved = resolve_parameters(options)[PARAM_WEAR].value
+    coord = SimpleNamespace(
+        config=SimpleNamespace(battery_throughput_cost_eur_per_kwh=resolved),
+        entry=SimpleNamespace(data={}, options=options),
+    )
+    return resolved_wear_eur_per_kwh(coord)
 
 
 def test_missed_wear_falls_back_to_the_default_constant():

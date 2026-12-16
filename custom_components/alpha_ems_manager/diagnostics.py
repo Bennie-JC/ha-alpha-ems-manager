@@ -41,6 +41,7 @@ from .const import (
     FORECAST_RAW_RETENTION_DAYS,
     FORECAST_STORAGE_VERSION,
     FORECAST_SUMMARY_RETENTION_DAYS,
+    MAX_BATTERY_POWER_KW,
     MAX_DECISION_RECORDS_PUBLISHED,
     MAX_HISTORY_DAYS,
     MIN_DAY_COMPLETENESS,
@@ -64,7 +65,8 @@ from .ems.execution.decision import QuarterDecision
 from .ems.execution.decision import as_view as decision_view
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_demand_resolve import resolve_device_demand
-from .ems.forecast.efficiency_resolve import rejected_learned
+from .ems.forecast.efficiency_resolve import rejected_estimate
+from .ems.forecast.error_trend import BiasCorrectionState
 from .ems.forecast.load_components import (
     BOILER_NO_BOILER,
     BOILER_OK,
@@ -74,17 +76,26 @@ from .ems.forecast.load_components import (
     ComponentBias,
 )
 from .ems.forecast.state import LearnedState
+from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
+from .ems.insight.advice import AdviceState
+from .ems.insight.capacity_trend import CapacityTrendState
+from .ems.insight.counter_side import SIDE_UNDETERMINED, classify_counter_side
 from .ems.insight.efficiency import efficiency_consistency
+from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
+from .ems.insight.reserve_raise import ReserveRaiseState
+from .ems.insight.value_labels import LABEL_DERIVED, not_computed
 from .ems.optimizer.params import provenance_report
 from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import config_rule_statuses, options_from_config
 from .ems.tariffs.rule_status import OVERRIDE
 from .ems.tariffs.rules import CONFIRMED, netting_active_at
 from .ems_bridge import entry_options, resolve_coordinator_efficiency
+from .ems_plan_view import charge_ceiling_report
 from .ems_price_service import RefreshStatus
 from .ems_runner import (
+    _planner_power_limits,
     airco_planning_state,
     boiler_legionella_report,
     boiler_planning_state,
@@ -827,6 +838,28 @@ def _max_feed_percent(coordinator: AlphaEmsCoordinator) -> float | None:
     return value if isinstance(value, (int, float)) else None
 
 
+def _charge_ceiling_block(coordinator: Any) -> dict[str, Any] | None:
+    """Admitted LP charge quarters at or above the margin-adjusted ceiling."""
+    view_fn = getattr(coordinator, "lp_plan_view", None)
+    view = view_fn() if callable(view_fn) else None
+    if view is None:
+        return None
+    ceiling = None
+    try:
+        ceiling = _planner_power_limits(
+            coordinator,
+            coordinator.config,
+            view.soc0_kwh,
+            view.anchor,
+        )[0]
+    except Exception:  # diagnostics never raise
+        ceiling = None
+    return {
+        "margin_fraction": CHARGE_POWER_MARGIN_FRACTION,
+        **charge_ceiling_report(view, ceiling),
+    }
+
+
 def _round_kw(value: float | None) -> float | None:
     """Round a power for reporting, preserving ``None``."""
     return None if value is None else round(value, BATTERY_KW_PRECISION)
@@ -895,7 +928,8 @@ def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
     """Configured, learned and effective round-trip efficiency (percent).
 
     ``resolved`` nests the value the LP uses, where it came from
-    (``override|learned|default``) and the learned value's confidence.
+    (``override|learned|last_trusted|default``), the confidence and, for a
+    held value, ``last_trusted_age_days``.
     """
     configured = getattr(
         coordinator.config, "battery_round_trip_efficiency_percent", None
@@ -915,8 +949,9 @@ def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
     learned_conf = getattr(
         getattr(coordinator, "learned_battery", None), "confidence", None
     )
-    rejected = rejected_learned(
-        raw, learned_conf.get("round_trip") if isinstance(learned_conf, dict) else None
+    rejected = rejected_estimate(
+        getattr(coordinator, "learned_battery", None),
+        learned_conf.get("round_trip") if isinstance(learned_conf, dict) else None,
     )
     report["learned_rejected"] = rejected[0] if rejected else None
     report["rejected_reason"] = rejected[1] if rejected else None
@@ -924,8 +959,71 @@ def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
         "value": None if effective is None else round(effective, 2),
         "source": resolution.source,
         "confidence": resolution.confidence,
+        "last_trusted_age_days": resolution.age_days,
+        "not_used_reason": resolution.not_used_reason,
     }
+    learned_b = getattr(coordinator, "learned_battery", None)
+    report["days_used"] = getattr(learned_b, "days_used", None)
+    report["days_skipped"] = getattr(learned_b, "days_skipped", None)
+    report["mixed_meter_devices"] = getattr(learned_b, "mixed_meter_devices", None)
+    report["source_match"] = getattr(learned_b, "source_match", None)
+    report["legacy_days_used"] = getattr(learned_b, "legacy_days_used", None)
+    report["windows_valid"] = getattr(learned_b, "windows_valid", None)
+    report["windows_skipped"] = getattr(learned_b, "windows_skipped", None)
+    report["window_reject_reasons"] = getattr(learned_b, "window_reject_reasons", None)
+    report["counter_side"] = _counter_side_report(coordinator)
+    report["inverter_profile"] = _inverter_profile_report(coordinator)
     return report
+
+
+def _inverter_profile_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """The inverter class in use and where it came from (read-only)."""
+    profile = getattr(coordinator, "inverter_profile", None)
+    learned_b = getattr(coordinator, "learned_battery", None)
+    return {
+        "key": getattr(profile, "key", None),
+        "eta_i": getattr(profile, "eta_i", None),
+        "measuring_side": getattr(profile, "measuring_side", None),
+        "source": getattr(profile, "source", None),
+        "confidence": getattr(profile, "confidence", None),
+        "round_trip_visible": getattr(learned_b, "round_trip_visible", None),
+        "round_trip": getattr(learned_b, "round_trip", None),
+    }
+
+
+def _counter_side_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Whether the battery energy counters count on the DC or the AC side.
+
+    ``side`` is ``dc``, ``ac`` or ``undetermined``; a verdict is labelled
+    ``derived``, anything else ``not computed`` with a reason. Read-only.
+    """
+    cfg = coordinator.config
+    configured = {
+        "charge_counter_configured": bool(cfg.battery_charge_energy_entity),
+        "discharge_counter_configured": bool(cfg.battery_discharge_energy_entity),
+    }
+    if not (cfg.battery_charge_energy_entity and cfg.battery_discharge_energy_entity):
+        return {**not_computed("no_counter"), "side": None, **configured}
+    window = getattr(coordinator, "battery_counter_window", None)
+    verdict = classify_counter_side(
+        window.samples if window is not None else [],
+        cfg.battery_max_charge_kw,
+        cfg.battery_max_discharge_kw,
+        MAX_BATTERY_POWER_KW,
+    )
+    result: dict[str, Any] = (
+        not_computed(verdict.reason)
+        if verdict.side == SIDE_UNDETERMINED
+        else {"label": LABEL_DERIVED, "reason": verdict.reason}
+    )
+    return {
+        **result,
+        "side": verdict.side,
+        "window_hours": (
+            None if verdict.window_hours is None else round(verdict.window_hours, 2)
+        ),
+        **configured,
+    }
 
 
 def _battery_capacity_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -975,6 +1073,82 @@ def _learned_reserve_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         "value": round(resolved.frac * 100.0, 1),
         "source": resolved.source,
         "confidence": resolved.confidence,
+    }
+
+
+_LEARNER_SOURCES = ("learned", "last_trusted")
+
+
+def _learner_entry(
+    source: Any, confidence: Any = None, age_days: Any = None
+) -> dict[str, Any]:
+    """One learner as ``{source, confidence, last_trusted_age_days}``.
+
+    ``source`` is ``learned``, ``last_trusted`` or ``default``: any other
+    resolution (override, configured, unconfirmed) reads as ``default``, because
+    it is not a learned value. ``confidence`` and the age are ``None`` unless a
+    finite number / whole days are known.
+    """
+    conf = (
+        float(confidence)
+        if isinstance(confidence, (int, float))
+        and not isinstance(confidence, bool)
+        and math.isfinite(confidence)
+        else None
+    )
+    age = (
+        age_days
+        if isinstance(age_days, int) and not isinstance(age_days, bool)
+        else None
+    )
+    return {
+        "source": source if source in _LEARNER_SOURCES else "default",
+        "confidence": conf,
+        "last_trusted_age_days": age,
+    }
+
+
+def _safe_learner(build: Any) -> dict[str, Any]:
+    """Run one learner's reader; missing or broken state gives ``None`` fields."""
+    try:
+        return build()
+    except Exception:  # diagnostics must never fail on one learner
+        return _learner_entry(None)
+
+
+def _learners_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Source, confidence and last-trusted age per learner (read-only).
+
+    Reuses the values the battery round-trip, capacity and reserve blocks
+    already resolve. Learners without a last-trusted concept report
+    ``last_trusted_age_days`` as ``None``.
+    """
+
+    def round_trip() -> dict[str, Any]:
+        res = resolve_coordinator_efficiency(coordinator)
+        return _learner_entry(res.source, res.confidence, res.age_days)
+
+    def capacity() -> dict[str, Any]:
+        block = _battery_capacity_report(coordinator)
+        return _learner_entry(block["source"], block["confidence"])
+
+    def reserve() -> dict[str, Any]:
+        block = _learned_reserve_report(coordinator)
+        return _learner_entry(block["source"], block["confidence"])
+
+    def cop() -> dict[str, Any]:
+        status = _cop_status(coordinator)
+        return _learner_entry("learned" if status != "default" else "default")
+
+    def sigma() -> dict[str, Any]:
+        return _learner_entry(_sigma_source(coordinator))
+
+    return {
+        "battery_round_trip": _safe_learner(round_trip),
+        "battery_capacity": _safe_learner(capacity),
+        "emergency_reserve_normal": _safe_learner(reserve),
+        "heat_pump_cop": _safe_learner(cop),
+        "forecast_sigma": _safe_learner(sigma),
     }
 
 
@@ -1251,6 +1425,44 @@ def forecast_error_trend_diagnostics(coordinator: Any) -> dict[str, Any]:
     return {"active": dict(summary["active"]), "quantities": quantities}
 
 
+def evidence_store_diagnostics(coordinator: Any) -> dict[str, Any]:
+    """Counts of the evidence store: partitions, read-only partitions, sections.
+
+    Counts only; no stored values. Never raises.
+    """
+    store = getattr(coordinator, "evidence_store", None)
+    try:
+        counts = dict(store.counts())
+        runner = getattr(coordinator, "ems_shadow", None)
+        counts["sections_written"] = int(
+            getattr(runner, "evidence_sections_written", 0)
+        )
+        counts["evaluation_days"] = store.section_count("evaluation")
+        counts["regret_days"] = store.section_count("regret")
+        counts.update(findings_counts(store.section_payloads(SECTION_FINDINGS)))
+        counts["quarters_recorded"] = int(
+            getattr(runner, "evidence_quarters_recorded", 0)
+        )
+        return counts
+    except Exception:
+        reason = "evidence store not available"
+        return dict.fromkeys(
+            (
+                "partitions",
+                "read_only_partitions",
+                "sections",
+                "refused",
+                "sections_written",
+                "evaluation_days",
+                "regret_days",
+                "findings_quarter",
+                "findings_day",
+                "quarters_recorded",
+            ),
+            f"not computed: {reason}",
+        )
+
+
 def runtime_store_diagnostics(coordinator: Any) -> dict[str, Any]:
     """Whether the runtime store was loaded at setup, and the load-trend samples.
 
@@ -1270,6 +1482,7 @@ def runtime_store_diagnostics(coordinator: Any) -> dict[str, Any]:
         "loaded": getattr(store, "loaded", None),
         "read_only": getattr(store, "read_only", None),
         "load_error_trend_samples": samples,
+        "evidence": evidence_store_diagnostics(coordinator),
     }
 
 
@@ -1279,6 +1492,7 @@ def price_source_diagnostics(
     *,
     sources: tuple[str, ...] = (),
     retention_days: int | None = None,
+    backfill: Any = None,
 ) -> dict[str, Any]:
     """Return the own-price-source block, built from an explicit allow-list.
 
@@ -1315,6 +1529,15 @@ def price_source_diagnostics(
         "retention_days": retention_days,
         "last_plausibility": plausibility,
         "fetched_at": {day.isoformat(): _iso(store.fetched_at(day)) for day in days},
+        **_backfill_block(backfill),
+    }
+
+
+def _backfill_block(backfill: Any) -> dict[str, Any]:
+    return {
+        "backfilled_days": getattr(backfill, "backfilled_days", 0),
+        "backfill_last_run": _iso(getattr(backfill, "last_run", None)),
+        "backfill_reason": getattr(backfill, "reason", None),
     }
 
 
@@ -1322,8 +1545,12 @@ def _price_source_report(coordinator: Any) -> dict[str, Any]:
     """Read the optional service and store off the coordinator."""
     service = getattr(coordinator, "price_service", None)
     store = getattr(coordinator, "price_store", None)
-    if service is None or store is None:
+    if store is None:
         return {"enabled": False}
+    if service is None:
+        # The own source is off; the startup backfill still ran against the store.
+        backfill = getattr(coordinator, "price_backfill", None)
+        return {"enabled": False, **_backfill_block(backfill)}
     status = getattr(service, "last_status", None) or getattr(
         coordinator, "price_status", None
     )
@@ -1332,6 +1559,7 @@ def _price_source_report(coordinator: Any) -> dict[str, Any]:
         store,
         sources=tuple(getattr(service, "sources", ())),
         retention_days=getattr(store, "_retention_days", None),
+        backfill=getattr(coordinator, "price_backfill", None),
     )
     block["fallback"] = _price_fallback_report(service)
     return block
@@ -1595,6 +1823,7 @@ async def async_get_config_entry_diagnostics(
             # makes the two incapable of disagreeing.
             "learned_days": learned_days,
             "device_demand": _device_demand_report(coordinator),
+            "learners": _learners_report(coordinator),
             "measurement_source": _measurement_source_report(coordinator),
             "retained_days": len(days_by_date),
             # Real quarter-hours, so a fall-back day contributes 100 and a
@@ -1981,7 +2210,13 @@ async def async_get_config_entry_diagnostics(
         "block_reason": getattr(enforcement, "block_reason", None),
         "attempts": getattr(enforcement, "attempts", None),
     }
-    report["parameter_provenance"] = provenance_report(entry_options(coordinator))
+    trend = getattr(coordinator, "capacity_trend", None)
+    trend = trend if isinstance(trend, CapacityTrendState) else None
+    report["parameter_provenance"] = provenance_report(
+        entry_options(coordinator),
+        None if trend is None else trend.raise_factor(dt_util.utcnow().date()),
+        None if trend is None else trend.status,
+    )
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)
     report["outage"] = export_summary(getattr(outage_shadow, "summary", None))
@@ -2015,6 +2250,43 @@ async def async_get_config_entry_diagnostics(
         }
     report["ems_forecast_error_trend"] = forecast_error_trend_diagnostics(coordinator)
     report["ems_runtime_store"] = runtime_store_diagnostics(coordinator)
+    power_state = getattr(coordinator, "achievable_power", None)
+    report["achievable_power"] = (
+        None if power_state is None else power_state.diagnostics(dt_util.utcnow())
+    )
+    report["charge_ceiling"] = _charge_ceiling_block(coordinator)
+    wear_state = getattr(coordinator, "wear_exposure", None)
+    report["wear_exposure"] = (
+        None
+        if wear_state is None
+        else wear_state.summary(
+            getattr(coordinator.config, "battery_capacity_kwh", None)
+        )
+    )
+    trend_state = getattr(coordinator, "capacity_trend", None)
+    report["capacity_trend"] = (
+        trend_state.diagnostics(dt_util.utcnow().date())
+        if isinstance(trend_state, CapacityTrendState)
+        else None
+    )
+    advice_state = getattr(coordinator, "advice_state", None)
+    report["advice"] = (
+        advice_state.diagnostics(dt_util.utcnow())
+        if isinstance(advice_state, AdviceState)
+        else None
+    )
+    raise_state = getattr(coordinator, "reserve_raise", None)
+    report["reserve_raise"] = (
+        raise_state.diagnostics(dt_util.utcnow())
+        if isinstance(raise_state, ReserveRaiseState)
+        else None
+    )
+    bias_state = getattr(coordinator, "bias_correction", None)
+    report["bias_correction"] = (
+        bias_state.diagnostics(dt_util.utcnow().date())
+        if isinstance(bias_state, BiasCorrectionState)
+        else None
+    )
     ev_plan = getattr(ems_shadow, "ev_plan", None)
     if ev_plan is not None:
         report["ev_shadow"] = ev_plan.diagnostics()

@@ -17,8 +17,10 @@ ignored, not penalised). A mode passes with a contiguous run of at least
 The result is stored as ``thermal["cop"]``, one shape for writer and reader::
 
     {
-        "heating": {"status": "learned" | "default", "c0": float, "c1": float},
-        "cooling": {"status": "learned" | "default", "c0": float, "c1": float},
+        "heating": {"status": "learned" | "last_trusted" | "default",
+                    "c0": float, "c1": float,
+                    "last_trusted_day": "YYYY-MM-DD", "age_days": int},
+        "cooling": {... same ...},
         "status": "learned" | "partial" | "default",
     }
 
@@ -26,6 +28,11 @@ The result is stored as ``thermal["cop"]``, one shape for writer and reader::
 else the prior). ``status`` is ``learned`` when both modes passed, ``partial``
 when exactly one passed and ``default`` when neither did. Readers must use
 the per-mode ``status`` and treat anything else as ``default``.
+``last_trusted`` is a mode that failed the gate but keeps its earlier learned
+``c0``/``c1`` (same day stamp, growing ``age_days``) until the expiry; it does
+not count as passed in the overall ``status``. ``last_trusted_day`` and
+``age_days`` exist only on ``learned`` and ``last_trusted`` entries; stored
+entries without them still load.
 """
 
 from __future__ import annotations
@@ -53,6 +60,8 @@ MIN_BINS = 3
 SHRINK_K = 20.0  # days
 GATE_MIN_BIN_DAYS = 10
 GATE_MIN_RUN_BINS = 4  # contiguous covered bins, i.e. a span of 8 K
+# A kept (last trusted) COP is dropped for the prior after this many days.
+COP_LAST_TRUSTED_MAX_AGE_DAYS = 90
 
 CopResult = dict[str, Any]
 
@@ -152,16 +161,56 @@ def _passes(temps: Sequence[float]) -> bool:
     return best >= GATE_MIN_RUN_BINS
 
 
+def _previous_trusted(
+    previous: Any, key: str, today: date
+) -> tuple[float, float, date] | None:
+    """The mode's previously trusted ``(c0, c1, day)``, or ``None``.
+
+    Accepts ``learned`` and ``last_trusted`` entries. Old stored entries have
+    no ``last_trusted_day``: they count as trusted today, which starts their
+    expiry clock. A malformed, future-dated or expired entry gives ``None``.
+    """
+    entry = previous.get(key) if isinstance(previous, dict) else None
+    if not isinstance(entry, dict) or entry.get("status") not in (
+        "learned",
+        "last_trusted",
+    ):
+        return None
+    c0, c1 = entry.get("c0"), entry.get("c1")
+    for value in (c0, c1):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        if not math.isfinite(value):
+            return None
+    raw = entry.get("last_trusted_day")
+    if raw is None:
+        day = today
+    else:
+        try:
+            day = date.fromisoformat(str(raw))
+        except ValueError:
+            return None
+    if not 0 <= (today - day).days <= COP_LAST_TRUSTED_MAX_AGE_DAYS:
+        return None
+    return float(c0), float(c1), day
+
+
 def gate_cop(
     samples: Sequence[CopSample],
     fitted: tuple[CopParams, CopParams],
     prior: tuple[CopParams, CopParams],
+    previous: Any = None,
+    today: date | None = None,
 ) -> CopResult:
     """Gate the fitted ``(heating, cooling)`` COP on temperature coverage.
 
     One sample is one day, so a bin's day count is its sample count. A mode
-    that fails keeps its prior. See the module docstring for the result shape.
+    that fails keeps its previously trusted parameters (status
+    ``last_trusted``) until ``COP_LAST_TRUSTED_MAX_AGE_DAYS`` have passed;
+    without a usable previous value it gets its prior. See the module
+    docstring for the result shape.
     """
+    today = today or date.today()
     heat_days, cool_days = _split_days(samples)
     out: CopResult = {}
     passed = 0
@@ -170,12 +219,27 @@ def gate_cop(
         ("cooling", cool_days, fitted[1], prior[1]),
     ):
         ok = _passes([t for t, _ in days])
-        used = fit if ok else base
         passed += ok
-        out[key] = {
-            "status": "learned" if ok else "default",
-            "c0": float(used.c0),
-            "c1": float(used.c1),
-        }
+        if ok:
+            out[key] = {
+                "status": "learned",
+                "c0": float(fit.c0),
+                "c1": float(fit.c1),
+                "last_trusted_day": today.isoformat(),
+                "age_days": 0,
+            }
+            continue
+        kept = _previous_trusted(previous, key, today)
+        if kept is None:
+            out[key] = {"status": "default", "c0": float(base.c0), "c1": float(base.c1)}
+        else:
+            c0, c1, day = kept
+            out[key] = {
+                "status": "last_trusted",
+                "c0": c0,
+                "c1": c1,
+                "last_trusted_day": day.isoformat(),
+                "age_days": (today - day).days,
+            }
     out["status"] = ("default", "partial", "learned")[passed]
     return out

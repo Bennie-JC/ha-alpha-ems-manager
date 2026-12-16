@@ -1,5 +1,9 @@
 name: CI
 
+# Full CI on a programme branch (for example agent/ems-beta70): there is no push
+# trigger on agent/**, so start it by hand with workflow_dispatch, e.g.
+#   gh workflow run ci.yml --ref agent/ems-beta70
+# A dispatch is never skipped by the skip gate and runs every job.
 on:
   push:
     branches: [main]
