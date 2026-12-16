@@ -131,9 +131,12 @@ PROTECTED_PERCENT = 20.0
 
 
 def _protected_problem(floors) -> Problem:
-    # Reserve on, user minimum 20 %: the floor is max(minimum, cutoff, 4 %),
-    # taken from the real runtime helper.
-    percent = physical_floor_percent(20.0, {CONF_EMERGENCY_RESERVE_ENABLED: True})
+    # Reserve on, synthetic read-back cutoff 20 %: the floor is
+    # max(cutoff, 4 %), taken from the real runtime helper (the manual
+    # minimum is ignored).
+    percent = physical_floor_percent(
+        5.0, {CONF_EMERGENCY_RESERVE_ENABLED: True}, PROTECTED_PERCENT
+    )
     assert percent == pytest.approx(PROTECTED_PERCENT)
     return _problem(
         emergency_floor_frac=floors,
