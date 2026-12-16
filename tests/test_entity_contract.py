@@ -155,14 +155,6 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": None,
         "icon": "mdi:cash-check",
     },
-    "sensor.alpha_ems_payback_total": {
-        "unique_id_suffix": "payback_total",
-        "name": "Alpha EMS Payback total",
-        "unit": "y",
-        "device_class": None,
-        "state_class": None,
-        "icon": "mdi:timer-sand",
-    },
     "sensor.alpha_ems_savings_versus_self_consumption": {
         "unique_id_suffix": "savings_vs_self_consumption",
         "name": "Alpha EMS Savings versus self-consumption",
@@ -368,7 +360,8 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # net return after wear and total payback sensors (#1814).
     # 60 -> 59 with the start advice sensor, which needs a deferrable device (#2060).
     # 59 -> 57 with the two EV plan sensors, created only while EV planning is on.
-    assert len(created) == 57
+    # 57 -> 56: the total payback sensor needs two devices with an amount.
+    assert len(created) == 56
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
@@ -443,7 +436,6 @@ PHASE_EIGHT_ENTITIES = {
     "sensor.alpha_ems_savings_versus_self_consumption",
     # #1814: always-created return and total payback sensors.
     "sensor.alpha_ems_net_return_after_wear",
-    "sensor.alpha_ems_payback_total",
     *BETA_FORTY_TWO_ENTITIES,
     # beta.34, and it is one entity rather than a second attribute because the
     # two answer different questions. A single value publishing "current run or
