@@ -137,6 +137,23 @@ from .storage import (
 from .weather_select import learned_sigma_table
 
 
+def _execution_block(coordinator: Any) -> dict[str, Any]:
+    """Return the ``execution`` block plus the last stops, without a republish.
+
+    The physical tick never republishes ``control_report``, so the stop evidence
+    is added to a shallow copy at read time from the coordinator's read-only
+    properties. Nothing is written and ``coordinator.data`` is not touched.
+    """
+    base = (coordinator.control_report or {}).get("execution") or {
+        "available": False,
+        "reason": "no_control_report",
+    }
+    block = dict(base)
+    block["last_stop"] = getattr(coordinator, "last_stop", None)
+    block["recent_stops"] = list(getattr(coordinator, "recent_stops", None) or [])
+    return block
+
+
 def _tariff_rules_block(config: Any, today: date) -> dict[str, Any]:
     """Tariff rules only: the date and the per-field status, no installation data."""
     opts = options_from_config(config)
@@ -1914,11 +1931,7 @@ async def async_get_config_entry_diagnostics(
         # ``applied_kw`` is zero and ``executed`` is false on every path in this
         # release. A dict rather than another list entry, so the section ceiling is
         # untouched.
-        "execution": (coordinator.control_report or {}).get("execution")
-        or {
-            "available": False,
-            "reason": "no_control_report",
-        },
+        "execution": _execution_block(coordinator),
         "pv": {
             "enabled": config.use_pv_forecast,
             # Probed **now**, not read from the last refresh. The two are not the
