@@ -1553,11 +1553,14 @@ async def test_the_window_uses_local_time_not_utc(monkeypatch):
 
     from homeassistant.util import dt as dt_util
 
-    monkeypatch.setattr(dt_util, "DEFAULT_TIME_ZONE", ZoneInfo("Europe/Amsterdam"))
     late = datetime(2027, 11, 30, 23, 30, tzinfo=UTC)  # 1 December locally
-    decision, _ = await _window_floors(late, _WINTER_OPTIONS, False)(monkeypatch)
-    assert decision.risk.season_level is RiskLevel.WINTER
-    assert decision.floor_frac_per_step[0] == pytest.approx(0.4)
-    monkeypatch.setattr(dt_util, "DEFAULT_TIME_ZONE", UTC)
-    decision, _ = await _window_floors(late, _WINTER_OPTIONS, False)(monkeypatch)
-    assert decision.risk.season_level is RiskLevel.NORMAL
+    try:
+        dt_util.set_default_time_zone(ZoneInfo("Europe/Amsterdam"))
+        decision, _ = await _window_floors(late, _WINTER_OPTIONS, False)(monkeypatch)
+        assert decision.risk.season_level is RiskLevel.WINTER
+        assert decision.floor_frac_per_step[0] == pytest.approx(0.4)
+        dt_util.set_default_time_zone(UTC)
+        decision, _ = await _window_floors(late, _WINTER_OPTIONS, False)(monkeypatch)
+        assert decision.risk.season_level is RiskLevel.NORMAL
+    finally:
+        dt_util.set_default_time_zone(UTC)
