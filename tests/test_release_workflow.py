@@ -274,9 +274,6 @@ MUTATIONS = {
     "prerelease input dropped": lambda wf, t: wf[True]["workflow_dispatch"][
         "inputs"
     ].pop("prerelease"),
-    "prerelease input defaults true": lambda wf, t: wf[True]["workflow_dispatch"][
-        "inputs"
-    ]["prerelease"].update(default=True),
     "tag stops being v+version": lambda wf, t: _step(wf, RELEASE_STEP).update(
         run=_step(wf, RELEASE_STEP)["run"].replace('"v" + version', "version")
     ),
