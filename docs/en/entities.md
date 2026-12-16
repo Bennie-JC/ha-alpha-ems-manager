@@ -618,9 +618,10 @@ the oldest day ages out.
 
 `sensor.alpha_ems_payback_total` — **days**
 
-The investment not yet recovered (minus residual value) divided by the running net return
-per day, summed over all devices. `unknown` with a reason when any device has no known
-investment or there is too little history.
+The investment minus the cumulative sealed net return, divided by the mean daily net
+return over the last 90 complete sealed days, summed over all devices. At least 30 such
+days are needed, otherwise `unknown` with `insufficient_history`. `unknown` with a reason
+also when any device has no known investment.
 
 This sensor is created only when at least two devices have an investment amount (otherwise
 it would equal the single device sensor). When it is not created, an existing entry is
