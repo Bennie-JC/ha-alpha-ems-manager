@@ -1279,6 +1279,7 @@ def price_source_diagnostics(
     *,
     sources: tuple[str, ...] = (),
     retention_days: int | None = None,
+    backfill: Any = None,
 ) -> dict[str, Any]:
     """Return the own-price-source block, built from an explicit allow-list.
 
@@ -1315,6 +1316,9 @@ def price_source_diagnostics(
         "retention_days": retention_days,
         "last_plausibility": plausibility,
         "fetched_at": {day.isoformat(): _iso(store.fetched_at(day)) for day in days},
+        "backfilled_days": getattr(backfill, "backfilled_days", 0),
+        "backfill_last_run": _iso(getattr(backfill, "last_run", None)),
+        "backfill_reason": getattr(backfill, "reason", None),
     }
 
 
@@ -1332,6 +1336,7 @@ def _price_source_report(coordinator: Any) -> dict[str, Any]:
         store,
         sources=tuple(getattr(service, "sources", ())),
         retention_days=getattr(store, "_retention_days", None),
+        backfill=getattr(coordinator, "price_backfill", None),
     )
     block["fallback"] = _price_fallback_report(service)
     return block
