@@ -730,6 +730,43 @@ def test_achievable_power_block_has_pinned_keys() -> None:
     assert block["bands"]["charge_90_95"]["reason"] == "insufficient_evidence"
 
 
+def test_wear_exposure_block_has_pinned_keys() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
+        WearExposureState,
+    )
+
+    state = WearExposureState()
+    empty = state.summary(10.0)
+    assert set(empty) == {
+        "window_days",
+        "days",
+        "quarters_measured",
+        "quarters_missing",
+        "status",
+        "reason",
+        "temperature_c",
+    }
+    state.record_quarter("2026-01-01", 50.0, 1.0, 10.0)
+    block = state.summary(10.0)
+    assert set(block) == {
+        "window_days",
+        "days",
+        "quarters_measured",
+        "quarters_missing",
+        "status",
+        "equivalent_cycles",
+        "c_rate_mean",
+        "c_rate_p95",
+        "c_rate_label",
+        "high_soc_hours",
+        "low_soc_hours",
+        "high_soc_edge_percent",
+        "low_soc_edge_percent",
+        "temperature_c",
+    }
+    assert block["c_rate_label"] == "derived"
+
+
 async def test_evidence_diagnostics_count_stored_findings(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:

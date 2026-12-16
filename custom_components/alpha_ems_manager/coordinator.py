@@ -550,6 +550,7 @@ from .ems.forecast.state import LearnedState
 from .ems.insight.achievable_power import AchievablePowerState
 from .ems.insight.counter_side import CounterWindow
 from .ems.insight.snapshot import build_snapshot
+from .ems.insight.wear_exposure import WearExposureState
 from .ems.optimizer.params import (
     PARAM_GRID_CHARGE_MARGIN,
     PARAM_MIN_TRADE_GAIN,
@@ -2245,6 +2246,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.source_resolution: dict[str, SourceResolution] = {}
         self.forecast_error_trend = ErrorTrend()
         self.achievable_power = AchievablePowerState()
+        self.wear_exposure = WearExposureState()
         #: Migration marker document, loaded read-only at setup (None = none).
         self.storage_marker: dict[str, Any] | None = None
         # Legacy baseline P50 per quarter start (UTC) as issued; lets a closed
@@ -2913,6 +2915,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.runtime_store.async_load()
         self.achievable_power = AchievablePowerState.from_dict(
             self.runtime_store.get("achievable_power")
+        )
+        self.wear_exposure = WearExposureState.from_dict(
+            self.runtime_store.get("wear_exposure")
         )
         await self.evidence_store.async_load()
         error_trend(self)  # restore the stored trend before sensors read it

@@ -53,6 +53,9 @@ def _validate(raw: Any) -> dict[str, Any]:
     power = raw.get("achievable_power")
     if isinstance(power, dict):  # additive section: malformed resets, never blocks
         doc["achievable_power"] = power
+    wear = raw.get("wear_exposure")
+    if isinstance(wear, dict):  # additive section: malformed resets, never blocks
+        doc["wear_exposure"] = wear
     cursor = raw.get("cursor", {})
     if not isinstance(cursor, dict):
         raise ValueError("cursor is malformed")
