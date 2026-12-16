@@ -79,6 +79,18 @@ def clamp_exports(
 
 
 @dataclass(frozen=True)
+class StepFlowBounds:
+    """Range on the total battery AC flow of one step (kWh, sum over segments).
+
+    Each direction is ``(lb, ub)`` or ``None`` (unbounded); ``lb == ub`` fixes
+    the flow. Used to pin quarters to a known battery flow.
+    """
+
+    charge_ac_kwh: tuple[float, float] | None = None
+    discharge_ac_kwh: tuple[float, float] | None = None
+
+
+@dataclass(frozen=True)
 class ComfortRequirement:
     """Energy a load must (hard) or should (soft) take in steps ``[0, end_step)``.
 
@@ -565,6 +577,21 @@ def _applied_floors(
     return tuple(out), capped
 
 
+def _validate_step_bounds(n: int, step_bounds: Mapping[int, StepFlowBounds]) -> None:
+    for t, sb in step_bounds.items():
+        if isinstance(t, bool) or not isinstance(t, int) or not 0 <= t < n:
+            raise ValueError(f"step_bounds step {t!r} must be an int in [0, {n})")
+        for name in ("charge_ac_kwh", "discharge_ac_kwh"):
+            rng = getattr(sb, name)
+            if rng is None:
+                continue
+            lo, hi = rng
+            if not (math.isfinite(lo) and math.isfinite(hi) and 0.0 <= lo <= hi):
+                raise ValueError(
+                    f"step_bounds[{t}].{name} must be finite with 0 <= lb <= ub"
+                )
+
+
 def _validate(problem: Problem) -> None:
     n = problem.steps
     if n <= 0 or problem.step_h <= 0:
@@ -785,6 +812,7 @@ def build_and_solve(
     problem: Problem,
     *,
     time_limit_s: float | None = None,
+    step_bounds: Mapping[int, StepFlowBounds] = {},
     _zeroed: frozenset[tuple[str, int]] = frozenset(),
 ) -> RawSolution:
     """Solve the LP; ValueError on bad input, SolveError if not optimal.
@@ -796,8 +824,14 @@ def build_and_solve(
     so the lower-net-flow direction of every such quarter is fixed to 0 through
     column bounds and the LP is solved again (a few passes at most). No cycle
     cap or other rule is added; ``relaxed_*`` keep the first solve for diagnosis.
+
+    ``step_bounds`` fixes the total battery AC charge and/or discharge of given
+    steps to a (lb, ub) range through one row per step and direction. A bound
+    that conflicts with an exclusion or the recovery cut-off is infeasible and
+    raises ``SolveError``. Unset, the solution is unchanged.
     """
     _validate(problem)
+    _validate_step_bounds(problem.steps, step_bounds)
     import highspy
 
     n, dt, b = problem.steps, problem.step_h, problem.battery
@@ -972,6 +1006,14 @@ def build_and_solve(
             vals.append(-1.0)
         soc_rows.append(h.getNumRow())
         h.addRow(rhs, rhs, len(cols), cols, vals)
+        sb = step_bounds.get(t)
+        if sb is not None:
+            for rng, fcols in (
+                (sb.charge_ac_kwh, ccols),
+                (sb.discharge_ac_kwh, dcols),
+            ):
+                if rng is not None:
+                    h.addRow(rng[0], rng[1], len(fcols), fcols, [1.0] * len(fcols))
         # AC limit: pv_used + discharge - spill <= inv_cap (excess is spilled)
         h.addRow(
             -inf,
@@ -1078,7 +1120,12 @@ def build_and_solve(
             ("discharge_ac" if discharge[t] < charge[t] else "charge_ac", int(t))
             for t in np.flatnonzero(both)
         }
-        final = build_and_solve(problem, time_limit_s=time_limit_s, _zeroed=fixed)
+        final = build_and_solve(
+            problem,
+            time_limit_s=time_limit_s,
+            step_bounds=step_bounds,
+            _zeroed=fixed,
+        )
         if not _zeroed:
             return replace(
                 final,
