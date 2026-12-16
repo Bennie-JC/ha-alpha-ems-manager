@@ -1,0 +1,104 @@
+"""Tests for the generic PriceWatch module (synthetic data only)."""
+
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+from custom_components.alpha_ems_manager import price_watch as pw
+from custom_components.alpha_ems_manager.price_watch import PriceWatch, day_signature
+
+
+def _day(vals, avail=True):
+    return {
+        "blocks": [{"start": i, "price": v} for i, v in enumerate(vals)],
+        "available": avail,
+    }
+
+
+class _Adapter:
+    def __init__(self, ids):
+        self._ids = ids
+
+    def watched_entity_ids(self):
+        return list(self._ids)
+
+
+def _make(days, adapter=None):
+    on_change = AsyncMock()
+    hass = MagicMock()
+    watch = PriceWatch(hass, lambda: days, on_change, lambda: "t", adapter)
+    return watch, on_change, hass
+
+
+def test_signature_ignores_unrelated_and_float_noise():
+    a = day_signature(_day([0.1, 0.2]))
+    assert a == day_signature(_day([0.1 + 1e-12, 0.2]))
+    assert a != day_signature(_day([0.1, 0.25]))
+    assert a != day_signature(_day([0.1, 0.2], avail=False))
+
+
+async def test_identical_updates_ignored():
+    days = {"d1": _day([0.1, 0.2])}
+    watch, on_change, _ = _make(days)
+    await watch.async_start()
+    for _ in range(10):
+        await watch.async_handle_event()  # only last_attempt would differ
+    on_change.assert_not_awaited()
+    assert watch.events_ignored_identical == 10
+    assert watch.events_seen == 10
+    assert watch.last_update_seen == "t"
+
+
+async def test_new_day_and_changed_value_call_once_each():
+    days = {"d1": _day([0.1])}
+    watch, on_change, _ = _make(days)
+    await watch.async_start()
+    days["d2"] = _day([0.3])
+    await watch.async_handle_event()
+    assert on_change.await_count == 1
+    await watch.async_handle_event()
+    assert on_change.await_count == 1
+    days["d2"] = _day([0.4])
+    await watch.async_handle_event()
+    assert on_change.await_count == 2
+
+
+async def test_first_event_without_baseline_fires_for_new_day():
+    watch, on_change, _ = _make({"d1": _day([0.1])})
+    await watch.async_handle_event()
+    assert on_change.await_count == 1
+
+
+async def test_generic_and_frank_style_adapters_register_and_unsubscribe():
+    for ids in (["sensor.synthetic_price"], ["sensor.frank_a", "sensor.frank_b"]):
+        watch, _, _hass = _make({"d1": _day([0.1])}, _Adapter(ids))
+        unsub = MagicMock()
+        with patch.object(
+            pw, "async_track_state_change_event", return_value=unsub
+        ) as reg:
+            result = await watch.async_start()
+        reg.assert_called_once()
+        assert reg.call_args.args[1] == ids
+        assert result is unsub
+
+
+async def test_no_entities_returns_noop_unsubscribe():
+    watch, _, _ = _make({})
+    assert (await watch.async_start())() is None
+
+
+async def test_notify_store_changed_schedules_handling():
+    watch, _, hass = _make({"d1": _day([0.1])})
+    hass.async_create_task = MagicMock(side_effect=lambda c: c.close())
+    watch.notify_store_changed()
+    hass.async_create_task.assert_called_once()
+
+
+def test_module_has_no_write_or_notification_calls():
+    src = Path(pw.__file__).read_text()
+    for token in (
+        "async_save",
+        "async_delay_save",
+        "services.async_call",
+        "persistent_notification",
+    ):
+        assert token not in src
