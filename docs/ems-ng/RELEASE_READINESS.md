@@ -18,14 +18,6 @@ default steering from the legacy DP to the EMS LP.
 - The evidence comes from the weekly shadow ledger and the solve-time
   statistics in the diagnostics download. The figures stay with the director.
 
-## Release type and HACS
-
-The release workflow publishes a full release by default (`prerelease` input
-`false`, `make_latest` true). A pre-release is not offered as latest by HACS
-unless "show beta versions" is on. If the update entity shows an installed
-version newer than the latest one, the newest tag is a pre-release. Set
-`prerelease` to true only when HACS must not offer the release as latest.
-
 ## Programme health
 
 The programme branch has no CI. Before approving a merge into it, reviewers run
