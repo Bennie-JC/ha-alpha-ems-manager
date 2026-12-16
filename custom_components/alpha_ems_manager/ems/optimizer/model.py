@@ -143,6 +143,12 @@ class Problem:
     # Effective trade hurdle (EUR per AC kWh charged from the grid, see
     # ``margins.effective_hurdle``); PV-sourced charging carries none.
     hurdle_eur_kwh: float = 0.0
+    # Cost (EUR per AC kWh) on the part of export that the battery supplies,
+    # i.e. export beyond ``pv_used``; PV export is never charged. A scalar
+    # applies to every step, a sequence (length ``steps``) per quarter. Battery
+    # export must beat self-consumption by at least this much. Never added on
+    # top of wear (see ``margins.effective_export_margin``). 0.0 adds nothing.
+    export_margin_eur_kwh: float | Sequence[float] = 0.0
     # False: grid_charge is fixed at 0 and charge_ac <= pv_used, so the battery
     # charges from PV only.
     allow_grid_charging: bool = True
@@ -269,7 +275,19 @@ def _index(problem: Problem) -> dict[str, np.ndarray]:
     idx["recovery_slack"] = np.array([start])  # soft-floor slack, fixed 0 if unused
     start += 1
     idx["comfort_slack"] = start + np.arange(len(problem.comfort))
+    start += len(problem.comfort)
+    # Battery-sourced export excess; only present when a margin is set, so the
+    # default column layout is unchanged.
+    idx["export_batt"] = start + np.arange(n if _export_margins(problem).any() else 0)
     return idx
+
+
+def _export_margins(problem: Problem) -> np.ndarray:
+    """Per-step export margin (EUR/kWh) as a length-``steps`` array."""
+    m = problem.export_margin_eur_kwh
+    if isinstance(m, int | float):
+        return np.full(problem.steps, float(m))
+    return np.asarray(m, dtype=float)
 
 
 def _load_key(load: LoadModule) -> str:
@@ -576,6 +594,17 @@ def _validate(problem: Problem) -> None:
         raise ValueError(f"soc0_kwh must lie within [0, {hi}]")
     if not problem.hurdle_eur_kwh >= 0:
         raise ValueError("hurdle_eur_kwh must be >= 0")
+    em = problem.export_margin_eur_kwh
+    if isinstance(em, int | float) and not isinstance(em, bool):
+        em_values = [float(em)]
+    elif isinstance(em, bool | str | bytes):
+        raise ValueError("export_margin_eur_kwh must be a float or a sequence")
+    else:
+        em_values = [float(v) for v in em]
+        if len(em_values) != n:
+            raise ValueError(f"export_margin_eur_kwh must have length {n}")
+    if not all(math.isfinite(v) and v >= 0 for v in em_values):
+        raise ValueError("export_margin_eur_kwh must be finite and >= 0")
     if problem.emergency_floor_frac is not None and (
         len(problem.emergency_floor_frac) != n
     ):
@@ -667,6 +696,9 @@ def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.n
     terminal = np.zeros(total)
     if problem.terminal is not None:
         terminal[index["terminal"]] = -1.0
+    export_margin = np.zeros(total)
+    if index["export_batt"].size:
+        export_margin[index["export_batt"]] = _export_margins(problem)
     imp[index["import"]] = np.asarray(problem.import_price, dtype=float)
     exp[index["export"]] = -np.asarray(problem.export_price, dtype=float)
     segs = problem.battery.discharge_segments(problem.step_h)
@@ -680,6 +712,7 @@ def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.n
         "wear": wear,
         "spill": spill,
         "margin": margin,
+        "export_margin": export_margin,
         "terminal": terminal,
     }
 
@@ -907,6 +940,19 @@ def build_and_solve(
                 2,
                 [int(idx["export"][t]), int(idx["pv_used"][t])],
                 [1.0, -1.0],
+            )
+        if idx["export_batt"].size:
+            # export_batt >= export - pv_used: the export PV does not cover
+            h.addRow(
+                0.0,
+                inf,
+                3,
+                [
+                    int(idx["export_batt"][t]),
+                    int(idx["export"][t]),
+                    int(idx["pv_used"][t]),
+                ],
+                [1.0, -1.0, 1.0],
             )
         # pv_used + curtail = pv
         pair = [int(idx["pv_used"][t]), int(idx["curtail"][t])]
