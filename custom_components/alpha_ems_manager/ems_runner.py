@@ -1752,6 +1752,10 @@ def snapshot_from_refresh(
             view.tz,
         ),
         pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
+        pv_switch_open=getattr(
+            getattr(coordinator, "ems_shadow", None), "pv_switch_open", False
+        )
+        is True,
         steering=str(parse_steering(options.get(CONF_STEERING))),
         airco=airco,
         aircos=_airco_units(airco, options),
@@ -3882,6 +3886,10 @@ class LiveSelector:
         #: Charge rows of the last ``select`` left out of the steered target
         #: because their quarter is priced by the local forecast.
         self.skipped_modelled_quarters: int = 0
+        #: Curtail rows of the last selected plan: quarter start -> the export
+        #: value (EUR/kWh) and the PV surplus (kW) the LP curtails there. Empty
+        #: whenever the plan is not the LP's. Read by the PV-switch step only.
+        self.curtail_rows: dict[datetime, tuple[float, float]] = {}
         #: One frozen decision per quarter of the last selected plan.
         self.quarter_decisions: tuple[QuarterDecision, ...] = ()
         #: Grid-charge targets of the last ``select`` withheld as a tiny
@@ -4024,9 +4032,27 @@ class LiveSelector:
         self.commanded_battery_kw = None
         self.executed_step_kw = None
 
+    def _curtail_rows_of(
+        self, plan: PlanResult, rows: tuple[RowSpec, ...]
+    ) -> dict[datetime, tuple[float, float]]:
+        """The LP's own curtail rows with their export value and PV surplus."""
+        problem = self.problem
+        out: dict[datetime, tuple[float, float]] = {}
+        if problem is None:
+            return out
+        for step, row in zip(plan.steps, rows, strict=True):
+            if not row.pv_off or step.step >= len(problem.export_price):
+                continue
+            out[row.start] = (
+                float(problem.export_price[step.step]),
+                step.curtailed_kwh / STEP_H,
+            )
+        return out
+
     def _own_mode(self, reason: str) -> None:
         """Hand the battery to the native AlphaESS mode for this cycle."""
         self.own_mode_active = True
+        self.curtail_rows = {}
         self.source, self.reason = SOURCE_OWN, reason
         self.chosen = SOURCE_OWN
 
@@ -4350,6 +4376,7 @@ class LiveSelector:
                 (ACTION_CHARGE, ACTION_DISCHARGE, ACTION_EXPORT),
             )
             self.skipped_modelled_quarters = skipped
+            self.curtail_rows = self._curtail_rows_of(rounded, quarter_rows)
             self._measure_non_steerable(outcome.plan, rows, anchor)
             start_soc = _first_charge_start_soc(
                 outcome.plan, rows, anchor, measured_soc_kwh

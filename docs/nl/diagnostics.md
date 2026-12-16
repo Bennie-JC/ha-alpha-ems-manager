@@ -271,14 +271,17 @@ blijft de waarde de standaard; een override wint altijd en meldt `override`.
 
 Het `price`-blok bevat een `curtailment`-blok naast `tariff_gate`. Het toont of het laatste
 plan PV mocht afknijpen bij negatieve terugleverprijzen, en waarom. Onder `ems_lp`-sturing
-blijft curtailment uit, omdat er geen uitvoerbaar curtail-commando bestaat; het plan
+blijft curtailment uit zolang de PV-schakelaarvlag dicht is (pas dan bestaat er een
+uitvoerbaar curtail-commando); met de vlag open gaat PV alleen uit in een kwartier waarin
+het plan afknijpt bij een negatieve exportwaarde en de batterij de energie niet kan
+opnemen, en daarna, na een herstart en bij elke fout gaat PV weer aan. Het plan
 vermijdt export tegen een negatieve prijs door de batterij te laden en belasting te
 verschuiven. Voordat het eerste plan gedraaid heeft zijn beide waarden `null`.
 
 | Sleutel | Betekenis |
 |---|---|
 | `allowed` | `true` als het plan PV mag afknijpen, anders `false`. |
-| `reason` | `allowed`, `pv_curtail_not_supported` (de optie staat uit) of `steering_ems_lp_no_executable_command` (sturing is `ems_lp`). |
+| `reason` | `allowed`, `pv_curtail_not_supported` (de optie staat uit) of `steering_ems_lp_no_executable_command` (sturing is `ems_lp` en de PV-schakelaarvlag is dicht). |
 
 ---
 

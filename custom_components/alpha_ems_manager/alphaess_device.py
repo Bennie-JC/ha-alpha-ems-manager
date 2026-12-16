@@ -1488,8 +1488,12 @@ def plan_dispatch_floor_hold(
     floor_soc_percent: int,
     duration_minutes: int,
     mode_labels: Mapping[int, str] | None = None,
+    pv_enabled: bool = True,
 ) -> tuple[CommandStep, ...]:
     """Return the volatile dispatch writes that hold the battery at the floor.
+
+    ``pv_enabled`` False is the curtail command (PV switch off, battery idle at
+    the same floor); only the PV-switch flag lets it past :func:`dispatch_refusal`.
 
     Mode 2, power 0, cutoff at the (already rounded) reserve floor, PV on. Used at
     a row end with no next row and on a stop instead of :func:`plan_dispatch_cleanup`
@@ -1508,7 +1512,7 @@ def plan_dispatch_floor_hold(
         power_kw=0.0,
         cutoff_soc_percent=floor_soc_percent,
         duration_minutes=duration_minutes,
-        pv_enabled=True,
+        pv_enabled=pv_enabled,
     )
 
 

@@ -34,7 +34,7 @@ config_flow.py::AlphaEmsOptionsFlow.async_step_outage_priorities::async_save sto
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
 ems_runtime/dashboard_sync.py::LovelaceBackend.async_save::async_save storage saves the generated dashboard config into the integration's own "alpha-ems" Lovelace dashboard, only when the live config is empty or still hashes to the stored hash; never touches another dashboard; no actuator effect
 ems_runtime/dashboard_sync.py::async_sync_dashboard::async_save storage saves the hash and integration version of the dashboard config we last wrote in our own store; no actuator effect
-alphaess_adapter.py::async_execute::async_call service the only inverter write; capability check, executable-set check and dispatch value check refuse first; its coordinator callers (`_async_send_locked` and the refresh path `_async_dispatch`) skip it entirely while the option dry_run (default off) is on; a test-only, fail-closed redirect to `sim_inverter` targets exists at send time (`write_targets.resolve_step`)
+alphaess_adapter.py::async_execute::async_call service the only inverter write; capability check, executable-set check and dispatch value check refuse first; its coordinator callers (`_async_send_locked` and the refresh path `_async_dispatch`) skip it entirely while the option dry_run (default off) is on; the PV switch off (curtail) is the floor-hold list with PV off, sent only for the LP's own curtail row at a negative export value while the PV-switch flag is open, and always restored on (see Extended AlphaESS dispatch); a test-only, fail-closed redirect to `sim_inverter` targets exists at send time (`write_targets.resolve_step`)
 easee_write.py::async_write_ev_limit.call::async_call service legacy device-specific EV charger write (deprecated, superseded by the generic adapter below, used only when no generic charger entity is configured), one literal call, payload carries time_to_live (EV_WRITE_TIME_TO_LIVE_MINUTES); needs option ev_control_enabled (default off) and control mode active; refuses while the battery owner is not automatic; writes on change only; yields for 4 h when the limit was changed externally; fails closed when the limit cannot be read; runs through the shared actuation layer (permission, read-back, one retry on a mismatch, then fallback `verify_failed`); the same test-only, fail-closed `sim_inverter` redirect applies to its call
 ev_adapter.py::_call_service::async_call service generic EV charger write of the configured switch, number or select entity through a fixed service table (the service domain must match the entity domain, else refused before the call); same gates as the legacy path: option ev_control_enabled (default off), control mode active and battery owner automatic; skips on a reported conflict, honours min-on and min-off times, writes on change only, yields for 4 h after an external change, fails closed when the read-back is unavailable; runs through the shared actuation layer: one retry on a read-back mismatch, then fallback `verify_failed`, a failing call is never retried
 boiler_write.py::async_write_boiler_setpoint::async_call service the only boiler write, one literal call to the water heater set-temperature service; needs option boiler_control_enabled (default off) and control mode active; writes on change only
@@ -269,6 +269,22 @@ is no middle step.
   retry stops the dispatch and cleans up (`_async_stop_failed_mode1`, enable
   off first, cleanup only after the stop reads back). The cutoff setting
   entity is never written. Verified by `tests/test_mode1_live_action.py`.
+- **PV off (curtail).** Sent by `_async_pv_switch`, first in the physical tick,
+  through the same send site (no new write site). It needs the PV-switch flag,
+  the LP's own curtail row for the current quarter with a negative export value
+  (`LiveSelector.curtail_rows`), and a battery that cannot take the surplus:
+  the read-back SoC at or above the readable maximum SoC, or the read-back
+  charge limit at or below the PV surplus (`ems/execution/pv_curtail.py`;
+  unreadable means refuse, no constants). The command is the floor hold (mode 2,
+  power 0, cutoff `max(write floor, read-back cutoff)`) with PV off; the cutoff
+  setting entity is never written. First use: while no PV command is recorded
+  the PV-off counts only with a matching read-back, otherwise PV is switched on
+  again and no further PV-off is sent. The claim is persisted as `pv_off` in the
+  `execution` section of the learning store (additive key, no schema bump) and
+  read through `_holds_pv_off_claim`. A restart with the claim sends PV on before
+  any other write; the end of the window, a missing plan, a closed flag and every
+  cleanup (a PV-on step that reads back on) end in PV on. Verified by
+  `tests/test_pv_curtail_switch.py`.
 - **Modes.** Mode 2 stays the only always-executable mode; mode 1 and a mode-2
   arm with the PV switch off are gated. Neither may jump from or to discharge:
   the state passes through hold, and a change inside the dwell is reported.

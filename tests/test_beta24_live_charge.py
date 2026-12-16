@@ -575,6 +575,7 @@ def test_the_staleness_test_needs_a_previous_sustain_of_this_run(
     assert coordinator._deadman_is_stale(Snapshot(), "run-1") is False
     coordinator._sustained_run_id = "run-1"
     coordinator._sustained_deadline = NOW
+    coordinator._sustained_expected_end = NOW + timedelta(minutes=20)
     # Still no reading, so still no conclusion.
     assert coordinator._deadman_is_stale(Snapshot(), "run-1") is False
 

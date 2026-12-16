@@ -8,6 +8,7 @@ those a fact rather than an intention.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from enum import StrEnum
 from typing import Final
 
@@ -4120,6 +4121,12 @@ RETENTION_GATES: Final = frozenset(
     }
 )
 
+#: How far the dead-man timer end may fall short of the end the last duration
+#: write should have produced (write time plus written minutes) before the timer
+#: counts as not renewed. Far below the 20 and 25 minute durations; it absorbs
+#: vendor rounding and lag.
+DEADMAN_EXPECTED_END_TOLERANCE: Final = timedelta(seconds=60)
+
 #: Stop reasons beta.27 adds. The quarter is the entitlement; the dead-man lease is
 #: not, and these exist so a stop can say which of the two ended the run.
 EXECUTION_STOP_QUARTER_TARGET_REACHED: Final = "quarter_target_reached"
@@ -4345,7 +4352,7 @@ EXECUTION_STOP_CONFLICTING_FAMILY: Final = "conflicting_family_active"
 #: Refusals added by beta.25.
 CONTROL_REFUSE_DISPATCH_MODE: Final = "dispatch_mode_not_executable"
 CONTROL_REFUSE_DISPATCH_SIGN: Final = "dispatch_sign_not_executable"
-#: A PV-switch-off step while the extended gate is closed, or after the activation.
+#: A PV-switch-off step while the PV-switch flag is closed, or after the activation.
 CONTROL_REFUSE_PV_SWITCH: Final = "pv_switch_off_not_executable"
 CONTROL_REFUSE_CONFLICTING_FAMILY: Final = "conflicting_family_active"
 
@@ -4417,6 +4424,8 @@ EXECUTION_VERIFY_DISPATCH_INACTIVE: Final = "dispatch_inactive"
 EXECUTION_VERIFY_DISPATCH_SETPOINT: Final = "dispatch_setpoint"
 #: The floor hold reads back enabled with the cutoff at the rounded active floor.
 EXECUTION_VERIFY_FLOOR_HOLD: Final = "floor_hold"
+#: The PV switch reads back on (a PV-off restore), from the snapshot read for it.
+EXECUTION_VERIFY_PV_SWITCH_ON: Final = "pv_switch_on"
 #: A dispatch write read back in all four volatile fields it carries: mode, power,
 #: cutoff and duration. Read from the snapshot already taken, never from a second
 #: read; power is compared as signed and cutoff and duration within the device's
