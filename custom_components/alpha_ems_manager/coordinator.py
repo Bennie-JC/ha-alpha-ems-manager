@@ -4897,6 +4897,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return authorize_export(
             ExportRequest(
                 intent=None if quarter is None else quarter.intent,
+                allow_battery_export=bool(self.config.allow_battery_export),
                 quarter_admitted=quarter is not None,
                 quarter_open=quarter is not None and quarter.open_at(now),
                 dispatch_active=bool(context.dispatch_active),

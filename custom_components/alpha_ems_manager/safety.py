@@ -94,6 +94,7 @@ from .const import (
     EXPORT_REFUSE_NO_EXPORT_TARGET,
     EXPORT_REFUSE_NO_FAILSAFE,
     EXPORT_REFUSE_NO_QUARTER,
+    EXPORT_REFUSE_NOT_ALLOWED,
     EXPORT_REFUSE_NOT_EXPORT_INTENT,
     EXPORT_REFUSE_NOT_OWNED,
     EXPORT_REFUSE_QUARTER_NOT_OPEN,
@@ -149,6 +150,7 @@ from .const import (
     REFUSE_UNSAFE,
 )
 from .control import ControlIntent
+from .ems.execution.export_gate import option_block_reason
 from .ems.reserve_model.rounding import rounded_cutoff_percent
 
 
@@ -651,6 +653,9 @@ class ExportRequest:
     inverter_max_discharge_kw: float | None = None
     site_export_limit_kw: float | None = None
     tick_cap_kw: float | None = None
+    #: The user's ``allow_battery_export`` permission. **Defaults to False so a
+    #: caller that forgets it fails closed**: no sale without an explicit yes.
+    allow_battery_export: bool = False
 
 
 def authorize_export(request: ExportRequest) -> SafetyVerdict:
@@ -700,6 +705,13 @@ def authorize_export(request: ExportRequest) -> SafetyVerdict:
         EXPORT_REFUSE_NOT_EXPORT_INTENT, request.intent == EXECUTION_INTENT_NET_EXPORT
     ):
         return refuse(EXPORT_REFUSE_NOT_EXPORT_INTENT)
+    # The user's permission is asked through the same rule the planner uses, so
+    # the plan never holds a sale this refuses for the same reason.
+    if not check(
+        EXPORT_REFUSE_NOT_ALLOWED,
+        option_block_reason(request.allow_battery_export) is None,
+    ):
+        return refuse(EXPORT_REFUSE_NOT_ALLOWED)
     # ``serve_load`` lands on the check above: it has no published meter target, so
     # there is no quantity a quarter could measure it against. Blocked by having no
     # entry in the executable intents rather than by being named.
