@@ -2669,7 +2669,13 @@ _EMERGENCY_TARGET_DEFAULTS = (
     DEFAULT_EMERGENCY_TARGET_STORM,
     DEFAULT_EMERGENCY_TARGET_ANNOUNCED,
 )
-# Optional keys: an emptied field is absent from the input and must be cleared.
+# Marker the diagnostics redaction puts in place of a secret value. It is never
+# a real value, so the emergency step ignores it for every stored value.
+_REDACTION_MARKER = "**REDACTED**"
+# Field of the emergency step that lists the values to clear; never stored.
+CONF_EMERGENCY_CLEAR_FIELDS = "emergency_clear_fields"
+# Optional keys: absent from the input keeps the stored value, present and
+# empty clears it.
 _EMERGENCY_OPTIONAL_KEYS = (
     CONF_EMERGENCY_CRITICAL_LOAD_KW,
     CONF_EMERGENCY_POSTCODE,
@@ -2846,6 +2852,14 @@ def _emergency_schema(
         ),
         optional(CONF_EMERGENCY_CALENDAR_ENTITY): selector.EntitySelector(
             selector.EntitySelectorConfig(domain="calendar")
+        ),
+        vol.Optional(CONF_EMERGENCY_CLEAR_FIELDS): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[*_EMERGENCY_OPTIONAL_KEYS, *(k for k, _ in _OUTAGE_KINDS)],
+                multiple=True,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+                translation_key=CONF_EMERGENCY_CLEAR_FIELDS,
+            )
         ),
     }
     percent = selector.NumberSelector(
@@ -3454,9 +3468,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
 
         One page holds the emergency reserve settings (including the reserve
         override) and the outage selection. Off by default. Targets are stored
-        as fractions; an emptied optional field is dropped from the stored
-        options so it can be cleared. The outage selection lives in the outage
-        store, not in the entry options.
+        as fractions; an optional key absent from the input keeps its stored
+        value, a present empty one or one listed in the clear field is
+        dropped. The outage selection lives in the outage store, not in the
+        entry options.
         """
         entry = self.config_entry
 
@@ -3481,6 +3496,14 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         days_required = required_shadow_days(entry.options)
         errors: dict[str, str] = {}
         if user_input is not None:
+            # The redaction marker is ignored: as if the key were absent.
+            user_input = {
+                k: v
+                for k, v in user_input.items()
+                if v != _REDACTION_MARKER
+                and not (isinstance(v, list) and _REDACTION_MARKER in v)
+            }
+            clear_fields = set(user_input.pop(CONF_EMERGENCY_CLEAR_FIELDS, None) or [])
             postcode = str(user_input.get(CONF_EMERGENCY_POSTCODE) or "").strip()
             if postcode and not (
                 len(postcode) == 4 and postcode.isascii() and postcode.isdigit()
@@ -3495,7 +3518,13 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             existing = {(t.kind, t.target_id): t for t in policy.targets}
             outage_targets: list[TargetPolicy] = []
             for key, kind in _OUTAGE_KINDS:
-                for target_id in dict.fromkeys(user_input.get(key) or []):
+                if key in clear_fields:
+                    wanted: list[str] = []
+                elif key in user_input:
+                    wanted = list(user_input[key] or [])
+                else:
+                    wanted = selected[key]
+                for target_id in dict.fromkeys(wanted):
                     outage_targets.append(
                         existing.get((kind, target_id))
                         or TargetPolicy(target_id, kind, PRIORITY_P2)
@@ -3556,20 +3585,20 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 data = {
                     k: v
                     for k, v in entry.options.items()
-                    if k not in _EMERGENCY_OPTIONAL_KEYS
-                    and k not in _RETIRED_OPTION_KEYS_2_9
+                    if k not in _RETIRED_OPTION_KEYS_2_9
                 }
                 data.update(
                     {k: v for k, v in user_input.items() if k not in outage_keys}
                 )
-                if postcode:
-                    data[CONF_EMERGENCY_POSTCODE] = postcode
-                else:
-                    data.pop(CONF_EMERGENCY_POSTCODE, None)
+                if CONF_EMERGENCY_POSTCODE in user_input:
+                    if postcode:
+                        data[CONF_EMERGENCY_POSTCODE] = postcode
+                    else:
+                        data.pop(CONF_EMERGENCY_POSTCODE, None)
                 for key in _EMERGENCY_TARGET_KEYS:
                     data[key] = float(user_input[key]) / 100
                 for key in _EMERGENCY_OPTIONAL_KEYS:
-                    if data.get(key) in (None, ""):
+                    if key in clear_fields or data.get(key) in (None, ""):
                         data.pop(key, None)
                 if (
                     CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT not in user_input

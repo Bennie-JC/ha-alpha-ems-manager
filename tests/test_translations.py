@@ -63,6 +63,16 @@ TOP_MENU_HIDDEN = frozenset(
     {"supplier_advanced", "control", "energy", "advanced", "control_targets"}
 )
 
+EMERGENCY_CLEAR_OPTIONS = (
+    "emergency_knmi_api_key",
+    "emergency_postcode",
+    "emergency_critical_load_kw",
+    "emergency_calendar_entity",
+    "outage_areas",
+    "outage_devices",
+    "outage_entities",
+)
+
 EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     # The consent page: central mode, one permit per device, airco device list.
     "control_mode": [
@@ -120,6 +130,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "emergency_dso",
         "emergency_knmi_api_key",
         "emergency_calendar_entity",
+        "emergency_clear_fields",
         "emergency_target_normal",
         "emergency_target_winter",
         "emergency_target_elevated",
@@ -449,6 +460,7 @@ async def test_the_sign_convention_options_are_translated(
         ("battery_power_sign", BATTERY_SIGN_OPTIONS),
         ("grid_power_sign", GRID_SIGN_OPTIONS),
         ("steering", STEERING_OPTIONS),
+        ("emergency_clear_fields", EMERGENCY_CLEAR_OPTIONS),
     ):
         for option in options:
             key = f"component.{DOMAIN}.selector.{selector_key}.options.{option}"
