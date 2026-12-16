@@ -100,3 +100,15 @@ def charge_gain_per_ac_kwh(
         - charge_price
         - max(0.0, wear_eur_per_dc_kwh) * eta_charge
     )
+
+
+def effective_export_margin(
+    configured_eur_kwh: float, per_step_eur_kwh: float = 0.0
+) -> float:
+    """Export margin (EUR per AC kWh of battery export) for one step.
+
+    The single ``max`` of the configured margin and any per-step margin, never
+    a sum; no wear is added on top (the LP already charges wear per kWh).
+    """
+    _check(configured_eur_kwh, per_step_eur_kwh)
+    return max(configured_eur_kwh, per_step_eur_kwh)

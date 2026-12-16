@@ -79,3 +79,15 @@ def test_thin_spread_night_charge_admitted_by_default_blocked_at_margin_005() ->
 
     # Wear is counted once: the hurdle falls by exactly wear * eta_charge.
     assert hurdle(0.05, 0.0) - h_005 == pytest.approx(wear * eta)
+
+
+def test_effective_export_margin_is_max_not_sum() -> None:
+    from custom_components.alpha_ems_manager.ems.optimizer.margins import (
+        effective_export_margin,
+    )
+
+    assert effective_export_margin(0.01, 0.03) == pytest.approx(0.03)
+    assert effective_export_margin(0.04, 0.03) == pytest.approx(0.04)
+    assert effective_export_margin(0.02, 0.0) == pytest.approx(0.02)
+    with pytest.raises(ValueError, match="margins"):
+        effective_export_margin(-0.01, 0.0)
