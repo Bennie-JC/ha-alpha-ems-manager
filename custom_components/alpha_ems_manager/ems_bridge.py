@@ -788,6 +788,15 @@ def _make_problem(
     )
 
 
+def shadow_pv_only_problem(problem: Problem) -> Problem:
+    """A copy of ``problem`` with ``pv_only_charge`` forced on for every step.
+
+    For the shadow solve only: it is solved for evidence and never executed or
+    shown as the plan. Curtail is not forced. The live problem is not touched.
+    """
+    return replace(problem, pv_only_charge=(True,) * problem.steps)
+
+
 def _arbitrage_block(
     snap: BridgeSnapshot, steps: int
 ) -> tuple[bool, tuple[bool, ...] | None]:

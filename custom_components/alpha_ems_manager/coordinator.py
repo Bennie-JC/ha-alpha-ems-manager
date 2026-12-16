@@ -2261,6 +2261,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Outage detection state machine, built on the first configured update.
         self._outage_publisher: OutagePublisher | None = None
         self.ems_shadow.non_steerable_source = self.ems_live
+        self._shadow_evidence_restored = False
         self.ems_fallback_notices = FallbackNotices()
         self.weather: WeatherState = WeatherState()
         self.ems_weather_notice = WeatherNotice()
@@ -11323,14 +11324,56 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _mode1_gate(self, snapshot: Any) -> Any:
         """The mode-1 flag, from the caller's snapshot (no new device read).
 
-        Nothing supplies shadow evidence yet, so it is always False and the flag
-        stays closed. Any failure to build the recognition fails closed.
+        The shadow evidence is the counter of the shadow ``pv_only_charge`` solve
+        (``SHADOW_EVIDENCE_MIN_REFRESHES`` in-limit refreshes). Any failure to
+        build the recognition fails closed.
         """
         try:
             recognition = recognise(read_recognition_inputs(self.hass, snapshot))
         except Exception:  # pragma: no cover - read_recognition_inputs never raises
             recognition = None
-        return mode1_gate(recognition, snapshot, shadow_evidence_ok=False)
+        evidence = getattr(getattr(self, "ems_shadow", None), "shadow_evidence", None)
+        return mode1_gate(
+            recognition,
+            snapshot,
+            shadow_evidence_ok=getattr(evidence, "ok", False) is True,
+        )
+
+    @callback
+    def _sync_shadow_evidence(self, gate_reason: str | None) -> None:
+        """Hand recognition to the shadow runner and keep its counter in the store.
+
+        Read-only towards the device; the count is saved through the learning
+        store's debounced save (diagnostic memory, never a command).
+        """
+        runner = self.ems_shadow
+        runner.recognition_ok = gate_reason is not None and gate_reason != (
+            "not_recognised"
+        )
+        if not self._shadow_evidence_restored:
+            self._shadow_evidence_restored = True
+            runner.shadow_evidence.restore(
+                getattr(self.store, "shadow_evidence_refreshes", 0)
+            )
+        self.store.note_shadow_evidence(runner.shadow_evidence.refreshes)
+
+    @callback
+    def shadow_evidence_floor_percent(self) -> float | None:
+        """Floor, in percent, that a would-be shadow row must keep the SoC above.
+
+        The plan's ``rounded_write_floor_percent`` combined with the read-back
+        discharge cutoff (rounded up), whichever is higher; never the policy
+        ``effective_min_soc_percent``. ``None`` when the cutoff is unreadable or
+        there is no plan, which means no evidence.
+        """
+        cutoff = read_discharge_cutoff_percent(self.hass)
+        plan = (getattr(self, "data", None) or {}).get("battery_plan")
+        write_floor = getattr(
+            getattr(plan, "reserve", None), "rounded_write_floor_percent", None
+        )
+        if cutoff is None or write_floor is None:
+            return None
+        return max(float(write_floor), float(math.ceil(cutoff)))
 
     def _extended_dispatch_gate_report(self, snapshot: Any) -> dict[str, Any]:
         """The mode-1 flag as reported in the control block (diagnostics key kept).
@@ -16970,8 +17013,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         snapshot = read_snapshot(self.hass, options=self._schedule_options)
         # The mode-1 flag, built once from this snapshot and handed to every
         # consumer; closed while nothing supplies shadow evidence.
-        mode1_open = self._mode1_gate(snapshot).open
+        mode1_gate = self._mode1_gate(snapshot)
+        mode1_open = mode1_gate.open
         self.ems_shadow.extended_dispatch_open = mode1_open
+        self._sync_shadow_evidence(getattr(mode1_gate, "reason", None))
         # One snapshot for the whole evaluation, so the gate cannot see a
         # different world halfway through deciding.
         flows_now = self.read_flows()
