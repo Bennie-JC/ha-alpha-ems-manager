@@ -37,7 +37,7 @@ def _entry(hass, *, minor=8, options=None):
 async def test_minor_8_gains_empty_value_origin(hass: HomeAssistant) -> None:
     entry = _entry(hass)
     assert await async_migrate_entry(hass, entry) is True
-    assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION == 9
+    assert entry.minor_version == CONFIG_ENTRY_MINOR_VERSION == 10
     assert dict(entry.options) == {**OPTIONS, "value_origin": {}, **PERMITS_OFF}
     assert dict(entry.data) == {"name": "Home"}
 
