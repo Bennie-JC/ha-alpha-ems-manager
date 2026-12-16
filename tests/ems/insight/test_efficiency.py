@@ -182,8 +182,12 @@ def test_diagnostics_report_carries_the_rejected_value() -> None:
         _battery_efficiency_report,
     )
 
-    report = _battery_efficiency_report(_coordinator(raw=0.99, conf=0.0, learned=0.97))
-    assert report["learned_rejected"] == 99.0
+    coordinator = _coordinator(raw=0.998, conf=0.0, learned=0.97)
+    # The counter-side report reads these; the stub did not carry them.
+    coordinator.config.battery_charge_energy_entity = None
+    coordinator.config.battery_discharge_energy_entity = None
+    report = _battery_efficiency_report(coordinator)
+    assert report["learned_rejected"] == 99.8
     assert report["rejected_reason"] == "at_bound"
     assert report["resolved"]["value"] == 90.0
 
