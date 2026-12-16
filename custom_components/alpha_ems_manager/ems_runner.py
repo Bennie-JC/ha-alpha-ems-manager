@@ -298,6 +298,7 @@ from .shadow_evidence import (
     floor_kwh,
     judge_shadow_plan,
 )
+from .shadow_value import shadow_value_estimate
 from .storage import interval_start_utc
 from .storage_reader import learned_days
 from .weather_select import learned_sigma_table, select_inputs
@@ -2087,6 +2088,9 @@ class ShadowRunner:
     #: Would-be ``pv_only_charge`` evidence from the shadow solve (diagnostics and
     #: the mode-1 flag only; nothing it sees is executed).
     shadow_evidence: ShadowEvidence = field(default_factory=ShadowEvidence)
+    #: Estimated euro value of the shadow plan against the live plan at equal end
+    #: SoC (diagnostics only); ``None`` until a comparable pair was solved.
+    shadow_value: dict[str, Any] | None = None
     #: Result of the extended-dispatch gate, set by the owner of the gate. Closed
     #: by default; it only adds ``pv_only_charge`` to the capability.
     extended_dispatch_open: bool = False
@@ -2247,7 +2251,7 @@ class ShadowRunner:
             self.last_solve_status = outcome.status
         await self._emergency.async_finish(coordinator, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
-            await self._async_shadow_pv_only(coordinator, inputs.problem)
+            await self._async_shadow_pv_only(coordinator, inputs.problem, outcome.plan)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             self.last_plan_view = _plan_view_with_expectation(
                 outcome.plan,
@@ -3135,6 +3139,7 @@ class ShadowRunner:
             return None
         return {
             "shadow_evidence": self.shadow_evidence.as_dict(),
+            "shadow_value": self.shadow_value,
             "timings": self.timings.summary(),
             "last_status": outcome.status,
             "last_trigger": self.last_trigger,
@@ -3207,7 +3212,9 @@ class ShadowRunner:
         except Exception:
             return empty
 
-    async def _async_shadow_pv_only(self, coordinator: Any, problem: Any) -> None:
+    async def _async_shadow_pv_only(
+        self, coordinator: Any, problem: Any, live_plan: Any = None
+    ) -> None:
         """Second solve with ``pv_only_charge`` forced on; evidence only.
 
         Skipped while recognition fails (CPU) and while the flag is open (the live
@@ -3237,6 +3244,27 @@ class ShadowRunner:
             _LOGGER.debug("shadow pv_only_charge solve failed", exc_info=True)
             return
         self.shadow_evidence.observe(verdict)
+        self.shadow_value = self._shadow_value(problem, plan, live_plan)
+
+    @staticmethod
+    def _shadow_value(problem: Any, shadow_plan: Any, live_plan: Any) -> Any:
+        """Estimate block for a shadow/live pair of the same horizon; else ``None``.
+
+        Pure arithmetic on the two plans; never raises and calls no service.
+        """
+        try:
+            prices = tuple(problem.export_price)
+            if live_plan is None or len(live_plan.steps) != len(prices):
+                return None
+            return shadow_value_estimate(
+                shadow_objective_eur=shadow_plan.objective_eur,
+                live_objective_eur=live_plan.objective_eur,
+                shadow_end_soc_kwh=shadow_plan.end_soc_kwh,
+                live_end_soc_kwh=live_plan.end_soc_kwh,
+                export_prices=prices,
+            )
+        except Exception:  # an estimate must never stop the planning run
+            return None
 
     def _share_plan_limits(self, problem: Any) -> None:
         """Hand the limits of this run's problem to the shadow count; never raises."""
