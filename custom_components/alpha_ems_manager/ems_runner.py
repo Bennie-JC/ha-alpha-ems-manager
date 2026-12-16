@@ -2402,12 +2402,6 @@ class ShadowRunner:
         self.tariff_gate = getattr(snapshot, "tariff_gate", None)
         self.strategy_season = getattr(snapshot, "strategy_season", None)
         self.curtail_reason = curtail_decision(snapshot)[1]
-        from .ems_runtime.tariff_notice import sync_tariff_issue
-
-        try:
-            sync_tariff_issue(coordinator, self.tariff_assessment)
-        except Exception:  # a notice must never stop the planning run
-            _LOGGER.debug("tariff notice failed", exc_info=True)
         result = build_problem_inputs(snapshot)
         self.last_reason = result.reason
         self.netting = result.netting
