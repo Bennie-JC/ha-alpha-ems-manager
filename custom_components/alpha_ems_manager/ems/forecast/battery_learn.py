@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import statistics
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from itertools import pairwise
 
@@ -31,6 +31,11 @@ ROUND_TRIP_AC_RANGE = (0.70, 0.95)
 #: Reasons for a rejected learned value (``BatteryEstimate.rejected_reason``).
 REJECTED_AT_BOUND = "at_bound"
 REJECTED_AC_OUT_OF_RANGE = "ac_out_of_range"
+# Why one 7-day window did not count (``window_reject_reasons`` keys).
+WINDOW_REJECT_FEW_ACTIVE = "few_active_quarters"
+WINDOW_REJECT_SMALL_SWING = "small_soc_swing"
+WINDOW_REJECT_NO_SOLUTION = "no_solution"
+WINDOW_REJECT_OUT_OF_BOUNDS = "out_of_bounds"
 #: Without any inverter information (profile source ``default``) a visible value
 #: below this is taken as measured on the AC side: ``eta_i`` is then 1.0.
 AC_SIDE_VISIBLE_BELOW = 0.90
@@ -135,8 +140,11 @@ class BatteryEstimate:
     rejected_reason: str | None = None
     # Windowed estimate only (``estimate_windowed``): valid windows that fed the
     # median and windows skipped (too little evidence or outside the bounds).
-    windows_used: int | None = None
+    windows_valid: int | None = None
     windows_skipped: int | None = None
+    # How many windows were rejected per reason. Optional: absent in data
+    # stored earlier.
+    window_reject_reasons: Mapping[str, int] | None = None
 
 
 def _clamp(value: float, bounds: tuple[float, float]) -> float:
@@ -505,17 +513,25 @@ def estimate(
 
 def _window_raw(window: list[QuarterSample]) -> float | None:
     """Unclamped visible round trip of one window; None when evidence is thin."""
+    return _window_raw_checked(window)[0]
+
+
+def _window_raw_checked(
+    window: list[QuarterSample],
+) -> tuple[float | None, str | None]:
+    """The window's raw visible round trip, or None with the reason it has none."""
     active = sum(1 for s in window if not s.idle)
     if active < MIN_WINDOW_ACTIVE_QUARTERS:
-        return None
+        return None, WINDOW_REJECT_FEW_ACTIVE
     socs = [s.soc_kwh for s in window]
     if max(socs) - min(socs) < MIN_WINDOW_SWING_KWH:
-        return None
+        return None, WINDOW_REJECT_SMALL_SWING
     segs = _segments(window)
     standby = _standby(segs)
     if standby is not None:
         standby = _clamp(standby, STANDBY_W_RANGE)
-    return _round_trip_raw(segs, standby, 1.0, MIN_WINDOW_ACTIVE_QUARTERS, timedelta(0))
+    raw = _round_trip_raw(segs, standby, 1.0, MIN_WINDOW_ACTIVE_QUARTERS, timedelta(0))
+    return raw, None if raw is not None else WINDOW_REJECT_NO_SOLUTION
 
 
 def estimate_windowed(
@@ -546,22 +562,31 @@ def estimate_windowed(
     first = clean[0].start
     values: list[float] = []
     skipped = 0
+    reasons: dict[str, int] = {}
     for k in range(MAX_WINDOWS):
         hi = end - k * width
         lo = hi - width
         if lo < first:
             break
-        raw = _window_raw([s for s in clean if lo <= s.start < hi])
-        if (
-            raw is not None
-            and ROUND_TRIP_VISIBLE_RANGE[0] < raw < ROUND_TRIP_VISIBLE_RANGE[1]
+        raw, reason = _window_raw_checked([s for s in clean if lo <= s.start < hi])
+        if raw is not None and not (
+            ROUND_TRIP_VISIBLE_RANGE[0] < raw < ROUND_TRIP_VISIBLE_RANGE[1]
         ):
+            reason = WINDOW_REJECT_OUT_OF_BOUNDS
+        if raw is not None and reason is None:
             values.append(raw)
         else:
             skipped += 1
+            key = reason or WINDOW_REJECT_NO_SOLUTION
+            reasons[key] = reasons.get(key, 0) + 1
     if len(values) < MIN_VALID_WINDOWS:
         return BatteryEstimate(
-            None, None, None, windows_used=len(values), windows_skipped=skipped
+            None,
+            None,
+            None,
+            windows_skipped=skipped,
+            windows_valid=len(values),
+            window_reject_reasons=reasons,
         )
     visible = statistics.median(values)
     round_trip = eta_i * eta_i * visible
@@ -584,6 +609,47 @@ def estimate_windowed(
         round_trip_visible=visible,
         inverter_efficiency=eta_i,
         rejected_reason=rejected,
-        windows_used=len(values),
         windows_skipped=skipped,
+        windows_valid=len(values),
+        window_reject_reasons=reasons,
+    )
+
+
+def merge_windowed(full: BatteryEstimate, windowed: BatteryEstimate) -> BatteryEstimate:
+    """``full`` with only its round-trip fields taken from ``windowed``.
+
+    Standby, capacity and their confidences stay those of ``full``. A windowed
+    result without a round trip clears the round-trip fields (confidence 0); the
+    whole-history value is never used as a fallback. The charge/discharge split
+    is derived from the windowed round trip, with the unanchored confidence.
+    """
+    conf = {
+        k: v
+        for k, v in full.confidence.items()
+        if k not in ("round_trip", "charge_eff", "discharge_eff")
+    }
+    round_trip = windowed.round_trip
+    charge_eff = discharge_eff = None
+    rt_conf = 0.0
+    if round_trip is not None:
+        rt_conf = float(windowed.confidence.get("round_trip", 0.0))
+        root = math.sqrt(round_trip)
+        charge_eff = _clamp(root, CHARGE_EFF_RANGE)
+        discharge_eff = _clamp(root, DISCHARGE_EFF_RANGE)
+        split_conf = round(rt_conf * _SPLIT_CONFIDENCE_FACTOR, 4)
+        conf["charge_eff"] = conf["discharge_eff"] = split_conf
+    conf["round_trip"] = rt_conf
+    return replace(
+        full,
+        round_trip=round_trip,
+        round_trip_raw=windowed.round_trip_raw,
+        round_trip_visible=windowed.round_trip_visible,
+        inverter_efficiency=windowed.inverter_efficiency,
+        rejected_reason=windowed.rejected_reason,
+        charge_eff=charge_eff,
+        discharge_eff=discharge_eff,
+        confidence=conf,
+        windows_skipped=windowed.windows_skipped,
+        windows_valid=windowed.windows_valid,
+        window_reject_reasons=windowed.window_reject_reasons,
     )

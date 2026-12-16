@@ -438,7 +438,7 @@ def _weeks(rts, **kw):
 
 def test_windowed_stable_weeks_recover_round_trip():
     est = bl.estimate_windowed(_weeks([0.9] * 6), CONFIGURED)
-    assert est.windows_used == 6 and est.windows_skipped == 0
+    assert est.windows_valid == 6 and est.windows_skipped == 0
     assert est.round_trip_visible == pytest.approx(0.9, abs=0.03)
     assert est.round_trip == pytest.approx(0.95**2 * est.round_trip_visible)
     assert 0.0 < est.confidence["round_trip"] <= 1.0
@@ -454,7 +454,7 @@ def test_windowed_skips_and_counts_thin_windows():
         for s in samples
     ]
     est = bl.estimate_windowed(samples, CONFIGURED)
-    assert est.windows_skipped == 1 and est.windows_used == 5
+    assert est.windows_skipped == 1 and est.windows_valid == 5
 
 
 def test_windowed_skips_small_swing_window():
@@ -466,20 +466,65 @@ def test_windowed_skips_small_swing_window():
         for s in samples
     ]
     est = bl.estimate_windowed(flat, CONFIGURED)
-    assert est.windows_skipped == 1 and est.windows_used == 5
+    assert est.windows_skipped == 1 and est.windows_valid == 5
+
+
+def test_windowed_counts_reject_reasons_per_window():
+    est = bl.estimate_windowed(_weeks([0.5] + [0.9] * 5), CONFIGURED)
+    assert est.window_reject_reasons == {bl.WINDOW_REJECT_OUT_OF_BOUNDS: 1}
+    assert est.windows_valid == 5 and est.windows_skipped == 1
+    clean = bl.estimate_windowed(_weeks([0.9] * 6), CONFIGURED)
+    assert clean.window_reject_reasons == {}
+
+
+def test_windowed_too_few_windows_still_reports_reasons():
+    est = bl.estimate_windowed(_weeks([0.5] * 4 + [0.9] * 2), CONFIGURED)
+    assert est.round_trip is None
+    assert est.windows_valid == 2
+    assert est.window_reject_reasons == {bl.WINDOW_REJECT_OUT_OF_BOUNDS: 4}
+
+
+def test_merge_windowed_replaces_only_round_trip_fields():
+    full = bl.estimate(simulate(days=30), CONFIGURED)
+    win = bl.estimate_windowed(_weeks([0.9] * 6), CONFIGURED)
+    merged = bl.merge_windowed(full, win)
+    assert (merged.standby_w, merged.capacity_kwh) == (
+        full.standby_w,
+        full.capacity_kwh,
+    )
+    assert merged.confidence["standby_w"] == full.confidence["standby_w"]
+    assert merged.confidence["capacity_kwh"] == full.confidence["capacity_kwh"]
+    for name in ("round_trip", "round_trip_raw", "round_trip_visible"):
+        assert getattr(merged, name) == getattr(win, name)
+    assert merged.confidence["round_trip"] == win.confidence["round_trip"]
+    assert merged.rejected_reason == win.rejected_reason
+    assert merged.windows_valid == 6 and merged.windows_skipped == 0
+    assert merged.charge_eff == pytest.approx(math.sqrt(win.round_trip), abs=0.05)
+
+
+def test_merge_windowed_without_windowed_round_trip_never_falls_back():
+    full = bl.estimate(simulate(days=30), CONFIGURED)
+    assert full.round_trip is not None
+    win = bl.estimate_windowed(_weeks([0.9] * 2), CONFIGURED)
+    merged = bl.merge_windowed(full, win)
+    assert merged.round_trip is None and merged.round_trip_raw is None
+    assert merged.round_trip_visible is None and merged.rejected_reason is None
+    assert merged.charge_eff is None and merged.discharge_eff is None
+    assert merged.confidence["round_trip"] == 0.0
+    assert merged.standby_w == full.standby_w
 
 
 def test_windowed_out_of_bounds_window_skipped_rest_stay():
     # 0.5 round trip solves below the visible range.
     est = bl.estimate_windowed(_weeks([0.5] + [0.9] * 5), CONFIGURED)
-    assert est.windows_skipped == 1 and est.windows_used == 5
+    assert est.windows_skipped == 1 and est.windows_valid == 5
     assert est.round_trip_visible == pytest.approx(0.9, abs=0.03)
 
 
 def test_windowed_outlier_week_moves_median_less_than_outlier_shift():
     base = bl.estimate_windowed(_weeks([0.9] * 7), CONFIGURED)
     out = bl.estimate_windowed(_weeks([0.9] * 3 + [0.75] + [0.9] * 3), CONFIGURED)
-    assert out.windows_used == 7
+    assert out.windows_valid == 7
     shift = abs(0.9 - 0.75)
     assert abs(out.round_trip_visible - base.round_trip_visible) < shift / 3
     assert out.confidence["round_trip"] < base.confidence["round_trip"]
@@ -488,7 +533,7 @@ def test_windowed_outlier_week_moves_median_less_than_outlier_shift():
 def test_windowed_too_few_valid_windows_gives_none():
     est = bl.estimate_windowed(_weeks([0.9] * (bl.MIN_VALID_WINDOWS - 1)), CONFIGURED)
     assert est.round_trip is None and est.round_trip_visible is None
-    assert est.windows_used == bl.MIN_VALID_WINDOWS - 1
+    assert est.windows_valid == bl.MIN_VALID_WINDOWS - 1
     assert bl.estimate_windowed([], CONFIGURED).round_trip is None
     assert bl.estimate_windowed(_weeks([0.9] * 6), 0.0).round_trip is None
 
@@ -498,7 +543,7 @@ def test_windowed_median_within_range_of_valid_windows(seed):
     rng = random.Random(seed)
     rts = [rng.uniform(0.8, 0.95) for _ in range(10)]
     est = bl.estimate_windowed(_weeks(rts), CONFIGURED)
-    assert est.windows_used + est.windows_skipped == bl.MAX_WINDOWS
+    assert est.windows_valid + est.windows_skipped == bl.MAX_WINDOWS
     singles = [
         bl.estimate_windowed(_weeks([r] * bl.MIN_VALID_WINDOWS), CONFIGURED)
         for r in rts[-bl.MAX_WINDOWS :]

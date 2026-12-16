@@ -30,7 +30,13 @@ from ..ems.discovery.capacity import (
 from ..ems.emergency_reserve.learned import OutageProfile, suggest_reserve
 from ..ems.emergency_reserve.runtime import targets_from_options
 from ..ems.energy.source_select import Candidate, SourceChoice, select_source
-from ..ems.forecast.battery_learn import BatteryEstimate, estimate, learn_capacity
+from ..ems.forecast.battery_learn import (
+    BatteryEstimate,
+    estimate,
+    estimate_windowed,
+    learn_capacity,
+    merge_windowed,
+)
 from ..ems.forecast.cop_learn import fit_cop, gate_cop
 from ..ems.forecast.device_roles import resolve_device_roles
 from ..ems.forecast.error_trend import (
@@ -306,16 +312,21 @@ async def learn_battery(coord: Any) -> None:
         else:
 
             def _learn() -> BatteryEstimate:
-                return estimate(
-                    samples_from_records(records, capacity),
+                samples = samples_from_records(records, capacity)
+                eta_i = getattr(getattr(coord, "inverter_profile", None), "eta_i", None)
+                # Standby and capacity come from the whole history; the round
+                # trip comes from the 7-day windows.
+                full = estimate(
+                    samples,
                     capacity,
-                    getattr(getattr(coord, "inverter_profile", None), "eta_i", None),
+                    eta_i,
                     inverter_profile_source=getattr(
                         getattr(coord, "inverter_profile", None),
                         "source",
                         SOURCE_DEFAULT,
                     ),
                 )
+                return merge_windowed(full, estimate_windowed(samples, capacity, eta_i))
 
             result = await coord.hass.async_add_executor_job(_learn)
             result = _keep_capacity(result, coord.learned_battery)

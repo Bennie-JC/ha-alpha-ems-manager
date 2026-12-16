@@ -31,6 +31,30 @@ _PROVENANCE = {
 }
 
 
+def _windowed_like(est):
+    """A windowed result carrying the round trip of a stubbed ``estimate``."""
+    return BatteryEstimate(
+        None,
+        est.round_trip,
+        None,
+        confidence={"round_trip": est.confidence.get("round_trip", 0.5)},
+        round_trip_raw=est.round_trip,
+        round_trip_visible=est.round_trip,
+    )
+
+
+def _stub_estimate(est):
+    """Patch the whole-history and the windowed estimate to agree on ``est``."""
+    from contextlib import ExitStack
+
+    stack = ExitStack()
+    stack.enter_context(patch.object(learned_mod, "estimate", return_value=est))
+    stack.enter_context(
+        patch.object(learned_mod, "estimate_windowed", return_value=_windowed_like(est))
+    )
+    return stack
+
+
 class FakeStore:
     def __init__(self, state, fail=False):
         self.state, self.fail, self.saved = state, fail, []
@@ -70,12 +94,12 @@ async def test_hook_sets_estimate_and_keeps_other_sections():
     state = LearnedState(load={"a": 1}, pv={"b": 2}, thermal={"c": 3}, extra={"z": 4})
     store = FakeStore(state)
     me = _make(store, state=state)
-    with patch.object(learned_mod, "estimate", return_value=EST):
+    with _stub_estimate(EST):
         await Coordinator.async_learn_battery(me)
-    stamped = dataclasses.replace(EST, **_PROVENANCE)
-    assert me.learned_battery == stamped
+    got = me.learned_battery
+    assert (got.standby_w, got.round_trip, got.capacity_kwh) == (30.0, 0.9, 9.0)
     (saved,) = store.saved
-    assert saved == dataclasses.replace(state, battery=dataclasses.asdict(stamped))
+    assert saved == dataclasses.replace(state, battery=dataclasses.asdict(got))
     assert saved.load == {"a": 1} and saved.extra == {"z": 4}
 
 
@@ -237,10 +261,11 @@ async def test_none_standby_keeps_previous_value_and_confidence():
     state = LearnedState()
     store = FakeStore(state)
     me = _make(store, learned=prev, state=state)
-    with patch.object(learned_mod, "estimate", return_value=new):
+    with _stub_estimate(new):
         await Coordinator.async_learn_battery(me)
     assert me.learned_battery.standby_w == 30.0
-    assert me.learned_battery.confidence == {"round_trip": 0.6, "standby_w": 0.8}
+    conf = me.learned_battery.confidence
+    assert conf["round_trip"] == 0.6 and conf["standby_w"] == 0.8
     assert me.learned_battery.round_trip == 0.85
     (saved,) = store.saved
     assert saved.battery["standby_w"] == 30.0
@@ -266,9 +291,11 @@ async def test_none_standby_without_previous_stays_none():
     state = LearnedState()
     me = _make(FakeStore(state), state=state)
     new = BatteryEstimate(None, 0.9, 9.0)
-    with patch.object(learned_mod, "estimate", return_value=new):
+    with _stub_estimate(new):
         await Coordinator.async_learn_battery(me)
-    assert me.learned_battery == dataclasses.replace(new, **_PROVENANCE)
+    assert me.learned_battery.standby_w is None
+    assert me.learned_battery.round_trip == 0.9
+    assert me.learned_battery.capacity_kwh == 9.0
 
 
 def test_stored_section_without_standby_confidence_still_loads():
@@ -341,6 +368,77 @@ async def test_learn_battery_reports_legacy_fallback():
     assert c.learned_battery.source_match == "legacy_fallback"
     assert c.learned_battery.legacy_days_used == 3
     assert c.learned_battery.days_used == 5
+
+
+_PREVIOUS_KEYS = {
+    "standby_w",
+    "round_trip",
+    "capacity_kwh",
+    "charge_eff",
+    "discharge_eff",
+    "confidence",
+    "round_trip_raw",
+    "capacity_source",
+    "capacity_confidence",
+    "days_used",
+    "days_skipped",
+    "mixed_meter_devices",
+    "source_match",
+    "legacy_days_used",
+    "round_trip_visible",
+    "inverter_efficiency",
+    "rejected_reason",
+    "windows_skipped",
+}
+_NEW_KEYS = {"windows_valid", "window_reject_reasons"}
+
+
+def _weekly_samples(rts):
+    from tests.ems.forecast.test_battery_learn import _weeks
+
+    return _weeks(rts)
+
+
+async def _learn_with(samples):
+    state = LearnedState()
+    store = FakeStore(state)
+    c = _make(store, state=state)
+    with (
+        patch.object(learned_mod, "all_days", return_value=[]),
+        patch.object(learned_mod, "samples_from_records", return_value=samples),
+    ):
+        await learned_mod.learn_battery(c)
+    return c, store
+
+
+async def test_learn_battery_uses_window_round_trip_and_full_standby_capacity():
+    from custom_components.alpha_ems_manager.ems.forecast import battery_learn as bl
+
+    # Seven synthetic weeks, one of them an outlier.
+    samples = _weekly_samples([0.9, 0.9, 0.5, 0.9, 0.9, 0.9, 0.9])
+    c, store = await _learn_with(samples)
+    full = bl.estimate(samples, 10.0, None)
+    win = bl.estimate_windowed(samples, 10.0, None)
+    est = c.learned_battery
+    assert (est.standby_w, est.capacity_kwh) == (full.standby_w, full.capacity_kwh)
+    assert est.round_trip == win.round_trip is not None
+    assert est.round_trip_visible == win.round_trip_visible
+    assert est.round_trip_raw == win.round_trip_raw
+    assert est.confidence["round_trip"] == win.confidence["round_trip"]
+    assert est.rejected_reason == win.rejected_reason
+    assert est.windows_skipped >= 1 and est.windows_valid >= bl.MIN_VALID_WINDOWS
+    assert est.window_reject_reasons == win.window_reject_reasons
+    section = store.saved[-1].battery
+    assert set(section) == _PREVIOUS_KEYS | _NEW_KEYS
+    assert section["windows_valid"] == est.windows_valid
+
+
+async def test_learn_battery_too_few_windows_gives_none_with_zero_confidence():
+    c, store = await _learn_with(_weekly_samples([0.9] * 2))
+    est = c.learned_battery
+    assert est.round_trip is None and est.round_trip_visible is None
+    assert est.confidence["round_trip"] == 0.0
+    assert store.saved[-1].battery["round_trip"] is None
 
 
 async def test_stored_battery_without_source_fields_loads_and_is_re_estimated():
