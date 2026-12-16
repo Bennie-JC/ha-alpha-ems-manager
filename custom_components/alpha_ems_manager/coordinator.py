@@ -362,6 +362,7 @@ from .const import (
     LOG_THROTTLE_SECONDS,
     MAX_ABORTED_CAMPAIGNS_REMEMBERED,
     MAX_ARM_MEASUREMENTS_REPORTED,
+    MAX_CAMPAIGN_BOOKING_ROWS,
     MAX_CATCHUP_SECONDS,
     MAX_COMPLETED_QUARTERS_REPORTED,
     MAX_CONTROL_EVENTS_REPORTED,
@@ -571,6 +572,11 @@ from .ems.insight.achievable_power import AchievablePowerState
 from .ems.insight.advice import AdviceState
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import CounterWindow
+from .ems.insight.reconcile_campaign import (
+    campaign_measured_kwh,
+    check_campaign,
+    trace_samples,
+)
 from .ems.insight.reserve_raise import ReserveRaiseState
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.wear_exposure import WearExposureState
@@ -2663,6 +2669,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: One is a lost quarter, two is a double count, and beta.35 published
         #: ``quarters_admitted: 2`` against three completed rows, which is the first.
         self._campaign_accrued_row: datetime | None = None
+        # Diagnostics only, never persisted: one row per booking or skip.
+        self._campaign_booking_rows: list[dict[str, Any]] = []
+        self._campaign_booking_dropped = 0
+        self._last_campaign_booking: dict[str, Any] | None = None
         #: A finished row whose stop could not be verified: ``(row, measured,
         #: clamps, sampled_at)``. It is recorded only once the stop lands.
         self._unrecorded_end: (
@@ -7470,6 +7480,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         if quarter is None:
             self._note_booking_skip(BOOKING_SKIP_NO_OPEN_QUARTER, realised_kwh, False)
+            self._note_booking_row(None, 0.0, BOOKING_SKIP_NO_OPEN_QUARTER)
             return
         if quarter.campaign_id is None:
             return
@@ -7491,9 +7502,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._campaign_accrued_row = quarter.quarter_start
         self._campaign_realized_kwh += max(0.0, realised_kwh)
         self._campaign_quarters_admitted += 1
+        self._note_booking_row(quarter.quarter_start, max(0.0, realised_kwh), None)
         if self._quarter_progress_key()[0] is None:
             # Recorded only: the energy is booked exactly as before.
             self._note_booking_skip(BOOKING_SKIP_NO_OWNERSHIP, realised_kwh, True)
+            self._note_booking_row(
+                quarter.quarter_start, 0.0, BOOKING_SKIP_NO_OWNERSHIP
+            )
         if self._quarter_progress_unknown:
             # A restart lost a quarter of this campaign. The total is no longer a
             # measurement, and saying so is the honesty guard that outranks even a
@@ -7501,6 +7516,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._campaign_measurable = False
         if not self._campaign_measurable:
             self._note_booking_skip(BOOKING_SKIP_NOT_MEASURABLE, realised_kwh, True)
+            self._note_booking_row(
+                quarter.quarter_start, 0.0, BOOKING_SKIP_NOT_MEASURABLE
+            )
         self._refresh_lifecycle_evidence()
 
     @callback
@@ -7847,6 +7865,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._campaign_quarters_admitted = 0
             self._campaign_measurable = True
             self._campaign_accrued_row = None
+            self._campaign_booking_rows = []
+            self._campaign_booking_dropped = 0
             # **The one moment the codebase did not record. beta.42.** The campaign
             # is public from here, so this is where its public lifecycle opens --
             # after the opening target is captured, so ``planned_kwh`` is the figure
@@ -8352,6 +8372,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # ``_abandon_execution``, which kills the attempt and not the intention.
         if stop_reason in EXECUTION_COMPLETION_STOP_REASONS:
             self._remember_final_campaign(campaign_id)
+        if self._campaign_booking_rows:
+            self._last_campaign_booking = self._campaign_booking_report()
         self._campaign_id = None
         self._campaign_instance_id = None
         self._campaign_opened_at = None
@@ -8367,6 +8389,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._campaign_quarters_admitted = 0
         self._campaign_objective_rows = 0
         self._campaign_accrued_row = None
+        self._campaign_booking_rows = []
+        self._campaign_booking_dropped = 0
         self._campaign_measurable = True
 
     @callback
@@ -9563,6 +9587,87 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "booked_in_total": booked,
             }
         )
+
+    def _note_booking_row(
+        self, quarter_start: datetime | None, booked_kwh: float, skip_reason: str | None
+    ) -> None:
+        """Append one bounded booking row. Diagnostics only; never persisted."""
+        self._campaign_booking_rows.append(
+            {
+                "quarter_start": None
+                if quarter_start is None
+                else quarter_start.isoformat(),
+                "booked_kwh": round(booked_kwh, 4),
+                "skip_reason": skip_reason,
+            }
+        )
+        overflow = len(self._campaign_booking_rows) - MAX_CAMPAIGN_BOOKING_ROWS
+        if overflow > 0:
+            del self._campaign_booking_rows[:overflow]
+            self._campaign_booking_dropped += overflow
+
+    def _campaign_booking_report(self) -> dict[str, Any]:
+        """Reconcile the booked battery kWh with the kWh measured in those quarters.
+
+        Read-only. Booked kWh is the battery-boundary figure of
+        ``_accrue_campaign_progress``; the measured series is the AC battery
+        energy of the plan-execution traces, so a small systematic offset is
+        possible. Anything that cannot be reconciled is ``unknown`` with a reason.
+        """
+        rows = list(self._campaign_booking_rows)
+        result: dict[str, Any] = {
+            "campaign_id": self._campaign_id,
+            "booked_kwh": None,
+            "measured_kwh": None,
+            "deviation_pct": None,
+            "status": "unknown",
+            "reason": None,
+            "rows": rows,
+        }
+        if self._campaign_id is None:
+            return self._last_campaign_booking or {**result, "reason": "no_campaign"}
+        if self._campaign_boundary == CAMPAIGN_BOUNDARY_METER:
+            result["status"] = "not_applicable"
+            result["reason"] = "meter_boundary"
+            return result
+        booked_rows = [r for r in rows if r["skip_reason"] is None]
+        if self._quarter_progress_unknown:
+            result["reason"] = "restart"
+            return result
+        if not booked_rows:
+            result["reason"] = "no_booking"
+            return result
+        if self._campaign_booking_dropped:
+            result["reason"] = "rows_truncated"
+            return result
+        booked = sum(r["booked_kwh"] for r in booked_rows)
+        result["booked_kwh"] = round(booked, 4)
+        try:
+            starts = [datetime.fromisoformat(r["quarter_start"]) for r in booked_rows]
+            measured = campaign_measured_kwh(
+                trace_samples(self.ems_shadow.plan_execution.traces),
+                min(starts),
+                max(starts) + timedelta(minutes=15),
+            )
+        except ValueError:
+            result["reason"] = "invalid_window"
+            return result
+        if measured is None:
+            result["reason"] = "no_measurement"
+            return result
+        check = check_campaign(booked, measured)
+        result["measured_kwh"] = round(measured, 4)
+        result["deviation_pct"] = check.deviation_pct
+        result["status"] = "ok" if check.ok else "deviates"
+        return result
+
+    @property
+    def campaign_booking_report(self) -> dict[str, Any]:
+        """Return the per-quarter booking rows and their reconcile for diagnostics."""
+        try:
+            return self._campaign_booking_report()
+        except Exception:
+            return {"status": "unknown", "reason": "error", "rows": []}
 
     @property
     def dispatch_gap_report(self) -> list[dict[str, Any]]:
