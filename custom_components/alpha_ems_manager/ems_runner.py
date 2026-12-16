@@ -135,6 +135,7 @@ from .ems.execution.translate import (
     plan_to_quarter_rows,
     rows_for_intent,
     simultaneous_battery_reason,
+    step_has_no_battery_command,
 )
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_roles import resolve_device_roles
@@ -184,11 +185,17 @@ from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.insight.trading_gain import trading_gain_vs_self_consumption_eur
 from .ems.optimizer.hold_rounding import round_to_hold
-from .ems.optimizer.model import recovery_shortfall_kwh
+from .ems.optimizer.model import (
+    StepFlowBounds,
+    build_and_solve,
+    recovery_shortfall_kwh,
+)
+from .ems.optimizer.natural import natural_quarter
 from .ems.optimizer.result import (
     ObjectiveBreakdown,
     PlanResult,
     StepPlan,
+    to_plan,
 )
 from .ems.optimizer.season import resolve_season
 from .ems.outage import const as outage_const
@@ -3775,6 +3782,12 @@ def _has_reason(target: Mapping[str, Any]) -> bool:
     return target.get("reason") in RESERVE_REASONS
 
 
+#: Re-solves that pin no-command quarters to the natural self-consumption.
+_NATURAL_MAX_RESOLVES = 2
+_NATURAL_SOLVE_LIMIT_S = 10.0
+_NATURAL_TOL_KWH = 1e-5
+
+
 def _empty_purchase_counts() -> dict[str, int]:
     """Zeroed per-class counters (diagnostics only)."""
     return {str(c): 0 for c in PurchaseClass}
@@ -4140,6 +4153,9 @@ class LiveSelector:
         #: Quarter starts that grid-charged in the previous fresh plan (the
         #: hysteresis input of the charge-campaign minimum).
         self._prev_charge_starts: frozenset[datetime] = frozenset()
+        #: Re-solves of the last fresh plan that pinned no-command quarters to
+        #: the inverter's natural self-consumption (a count only).
+        self.natural_replans: int = 0
         #: Restart gate: pending until the four guards passed once after a
         #: start. ``gate`` is the diagnostics-visible result of the last
         #: evaluation. Not armed (False) outside production wiring.
@@ -4248,6 +4264,7 @@ class LiveSelector:
         """Forget the held plan so the next ``select`` starts from a fresh solve."""
         self._last_ok = None
         self._held = None
+        self.natural_replans = 0
         self._prev_charge_starts = frozenset()
         self.commanded_battery_kw = None
         self.executed_step_kw = None
@@ -4370,6 +4387,7 @@ class LiveSelector:
         plan: PlanResult,
         anchor: datetime | None = None,
         recovery_kwh: float = 0.0,
+        allow_grid_charging: bool = True,
     ) -> tuple[PlanResult, dict[int, str]]:
         """The plan with sub-minimum quarters rounded to hold, and the reasons.
 
@@ -4380,6 +4398,8 @@ class LiveSelector:
         (matched by quarter start, so it needs ``anchor``). ``recovery_kwh`` is
         the reserve shortfall: recovery charges are exempt from the minimums.
         The memo is keyed on the plan and the shortfall (to 0.01 kWh).
+        Quarters that carry no battery command are then planned as the
+        inverter's natural self-consumption (``_natural_plan``).
         """
         recovery_kwh = (
             round(max(0.0, recovery_kwh), 2) if math.isfinite(recovery_kwh) else 0.0
@@ -4415,6 +4435,9 @@ class LiveSelector:
             previous_charging=previous,
             recovery_kwh=recovery_kwh,
         )
+        rounded, reasons = self._natural_plan(
+            rounded, reasons, anchor, previous, recovery_kwh, allow_grid_charging
+        )
         if anchor is not None:
             self._prev_charge_starts = frozenset(
                 anchor + st.step * _STEP
@@ -4423,6 +4446,99 @@ class LiveSelector:
             )
         self._held = (plan, rounded, reasons, recovery_kwh)
         return rounded, reasons
+
+    def _natural_bounds(
+        self, plan: PlanResult, start: datetime, allow_grid_charging: bool
+    ) -> dict[int, StepFlowBounds]:
+        """Pins for no-command quarters whose flows differ from the natural ones."""
+        problem = self.problem
+        b = problem.battery
+        floor, ceiling = b.capacity_kwh * b.min_soc_frac, b.capacity_kwh * b.max_soc_frac
+        charge_seg = b.charge_segments(problem.step_h)
+        discharge_seg = b.discharge_segments(problem.step_h)
+        soc = float(problem.soc0_kwh)
+        out: dict[int, StepFlowBounds] = {}
+        for s in plan.steps:
+            if step_has_no_battery_command(s, start, allow_grid_charging):
+                nat = natural_quarter(
+                    load_kwh=float(problem.load_kwh[s.step]),
+                    pv_kwh=float(problem.pv_kwh[s.step]),
+                    soc_kwh=soc,
+                    floor_kwh=floor,
+                    ceiling_kwh=ceiling,
+                    standby_kw=b.standby_kw,
+                    step_h=problem.step_h,
+                    charge_segments=charge_seg,
+                    discharge_segments=discharge_seg,
+                )
+                if (
+                    abs(s.charge_ac_kwh - nat.charge_ac_kwh) > _NATURAL_TOL_KWH
+                    or abs(s.discharge_ac_kwh - nat.discharge_ac_kwh)
+                    > _NATURAL_TOL_KWH
+                ):
+                    out[s.step] = StepFlowBounds(
+                        charge_ac_kwh=(nat.charge_ac_kwh, nat.charge_ac_kwh),
+                        discharge_ac_kwh=(nat.discharge_ac_kwh, nat.discharge_ac_kwh),
+                    )
+            soc = s.soc_kwh
+        return out
+
+    def _natural_plan(
+        self,
+        rounded: PlanResult,
+        reasons: dict[int, str],
+        anchor: datetime | None,
+        previous: set[int],
+        recovery_kwh: float,
+        allow_grid_charging: bool,
+    ) -> tuple[PlanResult, dict[int, str]]:
+        """Re-solve with every no-command quarter pinned to its natural flows.
+
+        At most ``_NATURAL_MAX_RESOLVES`` re-solves; the last feasible plan is
+        kept when it does not settle. Any failure returns the plan unchanged.
+        """
+        start = anchor if anchor is not None else datetime(2000, 1, 1, tzinfo=UTC)
+        plan, plan_reasons = rounded, reasons
+        pinned: dict[int, StepFlowBounds] = {}
+        try:
+            for _ in range(_NATURAL_MAX_RESOLVES):
+                new = self._natural_bounds(plan, start, allow_grid_charging)
+                if not new:
+                    break
+                pinned.update(new)
+                raw = build_and_solve(
+                    self.problem,
+                    time_limit_s=_NATURAL_SOLVE_LIMIT_S,
+                    step_bounds=pinned,
+                )
+                solved = to_plan(self.problem, raw)
+                if solved.status != "ok":
+                    break
+                plan, plan_reasons = round_to_hold(
+                    solved,
+                    self.capability,
+                    self.problem,
+                    min_campaign_kwh=MIN_CHARGE_CAMPAIGN_KWH,
+                    hysteresis_kwh=CHARGE_CAMPAIGN_HYSTERESIS_KWH,
+                    previous_charging=previous,
+                    recovery_kwh=recovery_kwh,
+                    natural_steps=pinned,
+                )
+                self.natural_replans += 1
+        except Exception:  # noqa: BLE001 - the plan must never fail on this step
+            _LOGGER.debug("natural self-consumption re-solve failed", exc_info=True)
+            return rounded, reasons
+        if plan is rounded:
+            return rounded, reasons
+        steps = tuple(
+            replace(s, binding=(*s.binding, "natural_hold"))
+            if s.step in pinned
+            else s
+            for s in plan.steps
+        )
+        merged = {k: v for k, v in reasons.items() if k in pinned}
+        merged.update(plan_reasons)
+        return replace(plan, steps=steps), merged
 
     def _plan_source(
         self, outcome: PlannerOutcome | None, now: datetime
@@ -4583,7 +4699,9 @@ class LiveSelector:
                 and math.isfinite(reserve_floor_kwh)
                 else 0.0
             )
-            rounded, held = self._hold_rounded(outcome, outcome.plan, anchor, shortfall)
+            rounded, held = self._hold_rounded(
+                outcome, outcome.plan, anchor, shortfall, allow_grid_charging
+            )
             quarter_rows = plan_to_quarter_rows(rounded, anchor, allow_grid_charging)
             if held:
                 quarter_rows = tuple(
