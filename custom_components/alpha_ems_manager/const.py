@@ -1514,6 +1514,8 @@ MAX_CONTROL_EVENTS_REPORTED: Final = 16
 # Why a tick left a running dispatch alone, and why a booking skipped energy.
 TICK_RETURN_NO_OWNERSHIP: Final = "tick_no_ownership"
 TICK_RETURN_NO_OPEN_QUARTER: Final = "tick_no_open_quarter"
+#: Bound of the per-campaign booking row list kept for diagnostics.
+MAX_CAMPAIGN_BOOKING_ROWS: Final = 96
 BOOKING_SKIP_NO_OPEN_QUARTER: Final = "booking_no_open_quarter"
 BOOKING_SKIP_NO_OWNERSHIP: Final = "booking_no_ownership"
 BOOKING_SKIP_NOT_MEASURABLE: Final = "booking_not_measurable"

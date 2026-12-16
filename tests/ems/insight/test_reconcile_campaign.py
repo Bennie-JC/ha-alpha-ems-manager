@@ -110,3 +110,22 @@ def test_window_rejects_duplicate_quarter():
         campaign_measured_kwh(
             [_sample(0, 0.5), _sample(0, 0.5)], T0, T0 + timedelta(minutes=15)
         )
+
+
+def test_trace_samples_adapter_clamps_and_keeps_none() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        QuarterTrace,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.reconcile_campaign import (
+        trace_samples,
+    )
+
+    traces = [
+        QuarterTrace(T0 + timedelta(minutes=15 * i), 1.0, v, 5)
+        for i, v in enumerate((1.5, -0.3, None))
+    ]
+    samples = trace_samples(traces)
+    assert [s.measured_charge_kwh for s in samples] == [1.5, 0.0, None]
+    assert {s.source for s in samples} == {"plan_execution"}
+    assert campaign_measured_kwh(samples, T0, T0 + timedelta(minutes=30)) == 1.5
+    assert campaign_measured_kwh(samples, T0, T0 + timedelta(minutes=45)) is None
