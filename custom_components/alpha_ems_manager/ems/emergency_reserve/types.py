@@ -167,3 +167,5 @@ class ReserveDecision:
     percent_basis: str | None = None
     #: SoC against the step floor and the level target (``None``: not measured).
     shortfall: ReserveShortfall | None = None
+    #: Season level of the current (first) LP step; ``None`` when not known.
+    current_season: RiskLevel | None = None

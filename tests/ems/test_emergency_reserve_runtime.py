@@ -1405,3 +1405,20 @@ async def test_a_held_winter_level_no_longer_lifts_the_floors_of_mild_steps(
     assert decision.risk.level is RiskLevel.WINTER  # held by the dwell
     floors = decision.floor_frac_per_step
     assert floors == (pytest.approx(0.3),) * len(floors)
+
+
+@pytest.mark.parametrize("raised", [False, True])
+async def test_decision_publishes_the_season_of_the_current_step(monkeypatch, raised):
+    sources = (_Source(_planned(NOW)),) if raised else ()
+    _use(monkeypatch, *sources)
+    for temp, level in ((2.0, RiskLevel.WINTER), (12.0, RiskLevel.NORMAL)):
+        coord = _coord(ON)
+        coord.weather = _weather(temp)
+        await rt.EmergencyReserveRuntime().async_prepare(coord, ON, NOW, _inputs())
+        assert coord.emergency_reserve.current_season is level
+
+
+async def test_decision_has_no_season_while_the_reserve_is_off(monkeypatch):
+    options = {**ON, CONF_EMERGENCY_RESERVE_ENABLED: False}
+    decision, _ = await _decision(monkeypatch, options, _mild_then_cold())
+    assert decision is None
