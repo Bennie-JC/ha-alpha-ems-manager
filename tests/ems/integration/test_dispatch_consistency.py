@@ -314,21 +314,10 @@ def _snapshot(pv_enabled):
     return _gate_snapshot(dispatch_pv_enabled=pv_enabled)
 
 
-@pytest.mark.parametrize(("readback", "command"), [(True, True), (False, False)])
-def test_gate_is_open_when_pv_readback_matches_last_command(
-    monkeypatch, readback, command
-):
-    allow = adapter.parse_extended_allowlist("G3-T10|1.2.3")
-    assert adapter.extended_dispatch_gate(
-        _snapshot(readback), allow, command
+@pytest.mark.parametrize("readback", [True, False])
+def test_gate_does_not_depend_on_the_pv_readback(readback):
+    from tests.test_dispatch_surface import _recognised
+
+    assert adapter.mode1_gate(
+        _recognised(True), _snapshot(readback), True
     ) == adapter.GateResult(True, "open")
-
-
-@pytest.mark.parametrize(("readback", "command"), [(True, False), (False, True)])
-def test_gate_refuses_when_pv_readback_differs_from_last_command(
-    monkeypatch, readback, command
-):
-    allow = adapter.parse_extended_allowlist("G3-T10|1.2.3")
-    assert adapter.extended_dispatch_gate(
-        _snapshot(readback), allow, command
-    ) == adapter.GateResult(False, "pv_switch_readback_mismatch")

@@ -242,7 +242,7 @@ class BridgeSnapshot:
     # Control-path limits (``ActuatorCapability``). None (default) leaves the
     # LP feasible set unchanged; when given, the LP respects them.
     actuator_capability: Any = None
-    # Result of the extended-dispatch gate (``extended_dispatch_gate().open``).
+    # Result of the extended-dispatch gate (``mode1_gate().open``).
     # False (default) keeps the LP free of the PV-only charge restriction.
     extended_dispatch_open: bool = False
 

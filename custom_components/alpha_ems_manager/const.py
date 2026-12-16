@@ -4347,7 +4347,7 @@ CONTROL_REFUSE_CONFLICTING_FAMILY: Final = "conflicting_family_active"
 CONTROL_EXECUTABLE_DISPATCH_MODES: Final = frozenset({2})
 
 #: Modes that may be sent **only** while the extended-dispatch gate is open
-#: (``alphaess_adapter.extended_dispatch_gate``). Deliberately a separate set: the
+#: (``alphaess_adapter.mode1_gate``). Deliberately a separate set: the
 #: static executable set above must not change with the gate.
 CONTROL_GATED_DISPATCH_MODES: Final = frozenset({1})
 
