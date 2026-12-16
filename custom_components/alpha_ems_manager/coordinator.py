@@ -308,6 +308,7 @@ from .const import (
     EXECUTION_VERIFY_NO_FAMILY_ACTIVE,
     EXECUTION_VERIFY_PV_SWITCH_ON,
     EXECUTION_WITHDRAWAL_STOP_REASONS,
+    FLOOR_ENFORCE_ABOVE_FLOOR,
     FLOOR_ENFORCE_BACKOFF,
     FLOOR_ENFORCE_BUSY,
     FLOOR_ENFORCE_FAILED,
@@ -546,7 +547,7 @@ from .ems.emergency_reserve.types import ReserveDecision
 from .ems.execution.decision import decision_at
 from .ems.execution.export_gate import battery_export_plannable
 from .ems.execution.external_writes import ExternalWriteTracker
-from .ems.execution.lp_floor_hold import decide_lp_floor_hold
+from .ems.execution.lp_floor_hold import decide_lp_floor_hold, floor_hold_needed
 from .ems.execution.pv_curtail import battery_unable_to_take, pv_off_refusal
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.error_trend import ErrorTrend
@@ -9122,6 +9123,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         held_floor, written_at = hold
         due = (now - written_at).total_seconds() >= FLOOR_HOLD_RENEW_MINUTES * 60
         wanted = self._held_floor_percent()
+        if wanted is not None and not self._floor_hold_needed_now(wanted, True):
+            # Well above the floor a power-0 hold only blocks the battery while
+            # the house imports: release it, the inverter supplies the house.
+            await self._async_release_floor_hold(now, snapshot, active)
+            return
         # A moved floor (a level change, an outage confirmed, the grid back) is
         # re-sent at once; an unchanged one waits for the renewal. Both are
         # volatile dispatch registers, never the persistent cutoff.
@@ -9184,6 +9190,38 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._async_write_floor_hold(
             steps, wanted, now=now, verify=EXECUTION_VERIFY_DISPATCH_FIELDS
         )
+
+    @callback
+    def _floor_hold_needed_now(self, floor: int, holding: bool) -> bool:
+        """Return whether a power-0 hold may exist at the current SoC (hysteresis)."""
+        return floor_hold_needed(
+            soc_percent=self._read_soc_percent(), floor_percent=floor, holding=holding
+        )
+
+    async def _async_release_floor_hold(
+        self, now: datetime, snapshot: Any, active: bool
+    ) -> bool:
+        """Release our own hold: stop, then the resting cleanup, claim cleared.
+
+        The volatile dispatch is ended (never a discharge-capable dispatch) and
+        the resting values carry the read-back inverter cutoff, so no write is
+        below it; the persistent cutoff is not written. Returns whether the
+        claim was cleared; a stop that does not verify keeps the claim so the
+        next tick retries.
+        """
+        if active and not await self._async_send_locked(
+            plan_dispatch_stop(),
+            now=now,
+            verify=EXECUTION_VERIFY_DISPATCH_INACTIVE,
+        ):
+            return False
+        await self._async_send_locked(
+            plan_dispatch_cleanup(self._resting_cutoff(snapshot)),
+            now=now,
+            verify=None,
+        )
+        self._set_floor_hold(None)
+        return True
 
     def _planning_mode_labels(self) -> Any:
         """Return the labels to plan mode steps with: the select's own spelling.
@@ -9332,6 +9370,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             if not decision.write:
                 return decision.reason
+        if not self._floor_hold_needed_now(wanted, False):
+            # Above the re-arm margin no hold is written; an own dispatch left
+            # behind (a restart lost the in-memory claim) is released now.
+            if active:
+                await self._async_release_floor_hold(now, snapshot, True)
+            return FLOOR_ENFORCE_ABOVE_FLOOR
         if self.store.execution_record is not None:
             # A record with nothing running (a start that raised or did not read
             # back): the hold's claim replaces it, so the renewal and the
@@ -9790,6 +9834,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if scope == STOP_SCOPE_ABORT
                 else self._held_floor_percent(snapshot)
             )
+            if floor is not None and not self._floor_hold_needed_now(
+                floor, getattr(self, "_floor_hold", None) is not None
+            ):
+                # Well above the floor: release, no blocking power-0 hold.
+                floor = None
             if floor is not None and self._safe_dispatch_cutoff(floor) is None:
                 # Cutoff pending: nothing is written at an unverified floor.
                 self._note_no_readback(now, "floor_hold")

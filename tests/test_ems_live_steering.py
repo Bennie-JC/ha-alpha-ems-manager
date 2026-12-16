@@ -362,6 +362,9 @@ def test_coordinator_write_call_sites_are_unchanged():
         "_async_correct_setpoint",
         "_async_emergency_self_stop",
         "_async_renew_floor_hold",
+        # Releasing an own hold above the floor (stop, then the resting cleanup).
+        "_async_release_floor_hold",
+        "_async_restore_pv_on",
         # The floor hold writes (enforcement, renewal, row end) go through the
         # one claim-first helper (#2113).
         "_async_write_floor_hold",

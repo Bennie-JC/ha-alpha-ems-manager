@@ -283,3 +283,15 @@ def test_the_runner_advances_the_raise_once_per_day_and_saves_it() -> None:
         )
     assert coord.reserve_raise.raise_percent == 1
     assert saved["reserve_raise"]["raise_percent"] == 1
+
+
+@pytest.fixture(autouse=True)
+def _soc_unknown(monkeypatch):
+    """These tests pin the hold's floor and writes, not the release margins.
+
+    An unreadable SoC keeps the protection (the hold is never dropped blind);
+    the release and re-arm margins are pinned in test_floor_hold_release_above_floor.
+    """
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    monkeypatch.setattr(AlphaEmsCoordinator, "_read_soc_percent", lambda self: None)

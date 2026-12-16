@@ -77,6 +77,9 @@ def _coordinator(hass: HomeAssistant, reserve, *, mode=const.CONTROL_MODE_ACTIVE
     coord._quarter = None
     coord._floor_hold = None
     coord._floor_enforcement = None
+    # An unreadable SoC keeps the protection; the release margins have their own
+    # tests (test_floor_hold_release_above_floor.py).
+    coord._read_soc_percent = lambda: None
     coord.data = {"battery_plan": SimpleNamespace(reserve=reserve)}
     coord._ownership_now = lambda snapshot, now: const.OWNERSHIP_OWNED
     coord.sends = 0

@@ -183,3 +183,15 @@ async def test_verify_fails_when_the_readback_is_lost(hass: HomeAssistant) -> No
 
 def test_the_stop_plan_writes_only_the_enable_switch() -> None:
     assert [s.entity_id for s in plan_dispatch_stop()] == [DISPATCH_ENABLE]
+
+
+@pytest.fixture(autouse=True)
+def _soc_unknown(monkeypatch):
+    """These tests pin the hold's floor and writes, not the release margins.
+
+    An unreadable SoC keeps the protection (the hold is never dropped blind);
+    the release and re-arm margins are pinned in test_floor_hold_release_above_floor.
+    """
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    monkeypatch.setattr(AlphaEmsCoordinator, "_read_soc_percent", lambda self: None)

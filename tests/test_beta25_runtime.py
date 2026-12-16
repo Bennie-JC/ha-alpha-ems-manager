@@ -345,6 +345,10 @@ async def test_the_tick_writes_nothing_without_an_owned_run(
         hass, config_data, frank, live_surface, quarters=1
     )
     live_surface.calls.clear()
+    from .conftest import BATTERY_SOC, set_sensor
+
+    # Near the reserve: well above it no hold is written (#2417).
+    set_sensor(hass, BATTERY_SOC, 5, "%", "battery")
 
     await coordinator._async_physical_tick(local(NORMAL, 10, 1))
 
