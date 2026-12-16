@@ -1100,7 +1100,7 @@ def battery_efficiency(coordinator: Any) -> dict[str, Any]:
     rejected = None
     if isinstance(configured, (int, float)):
         try:
-            from .ems.forecast.efficiency_resolve import rejected_learned
+            from .ems.forecast.efficiency_resolve import rejected_estimate
             from .ems_bridge import resolve_coordinator_efficiency
 
             resolution = resolve_coordinator_efficiency(coordinator)
@@ -1109,8 +1109,8 @@ def battery_efficiency(coordinator: Any) -> dict[str, Any]:
             confidence = resolution.confidence
             lb = getattr(coordinator, "learned_battery", None)
             conf = getattr(lb, "confidence", None)
-            rejected = rejected_learned(
-                getattr(lb, "round_trip_raw", None),
+            rejected = rejected_estimate(
+                lb,
                 conf.get("round_trip") if isinstance(conf, dict) else None,
             )
         except Exception:

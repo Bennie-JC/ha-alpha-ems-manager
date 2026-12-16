@@ -310,6 +310,11 @@ async def learn_battery(coord: Any) -> None:
                     samples_from_records(records, capacity),
                     capacity,
                     getattr(getattr(coord, "inverter_profile", None), "eta_i", None),
+                    inverter_profile_source=getattr(
+                        getattr(coord, "inverter_profile", None),
+                        "source",
+                        SOURCE_DEFAULT,
+                    ),
                 )
 
             result = await coord.hass.async_add_executor_job(_learn)

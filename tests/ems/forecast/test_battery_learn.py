@@ -15,7 +15,7 @@ import pytest
 from custom_components.alpha_ems_manager.ems.forecast import battery_learn as bl
 from custom_components.alpha_ems_manager.ems.forecast.battery_learn import (
     CAPACITY_FRAC_RANGE,
-    ROUND_TRIP_RANGE,
+    ROUND_TRIP_AC_RANGE,
     STANDBY_W_RANGE,
     BatteryEstimate,
     QuarterSample,
@@ -85,7 +85,9 @@ def test_input_is_not_mutated_and_result_is_frozen():
 
 def test_range_constants_are_exported():
     assert STANDBY_W_RANGE == (0.0, 150.0)
-    assert ROUND_TRIP_RANGE == (0.75, 0.97)
+    assert ROUND_TRIP_AC_RANGE == (0.70, 0.95)
+    assert bl.CHARGE_EFF_RANGE == bl.DISCHARGE_EFF_RANGE == (0.83, 0.998)
+    assert not hasattr(bl, "ROUND_TRIP_RANGE")
     assert bl.ROUND_TRIP_VISIBLE_RANGE == (0.70, 0.995)
     assert CAPACITY_FRAC_RANGE == (0.7, 1.05)
 
@@ -307,6 +309,7 @@ def test_round_trip_above_visible_bound_is_not_learned():
     assert est.confidence["round_trip"] == 0.0
     assert est.round_trip_raw > bl.ROUND_TRIP_VISIBLE_RANGE[1]
     assert est.round_trip_visible == pytest.approx(bl.ROUND_TRIP_VISIBLE_RANGE[1])
+    assert est.rejected_reason == bl.REJECTED_AT_BOUND
 
 
 def test_round_trip_below_visible_bound_is_not_learned(monkeypatch):
@@ -315,7 +318,91 @@ def test_round_trip_below_visible_bound_is_not_learned(monkeypatch):
     est = estimate(simulate(), CONFIGURED, inverter_efficiency=1.0)
     assert est.confidence["round_trip"] == 0.0
     assert est.round_trip_visible == pytest.approx(bl.ROUND_TRIP_VISIBLE_RANGE[0])
-    assert est.round_trip == pytest.approx(bl.ROUND_TRIP_RANGE[0])
+    assert est.rejected_reason == bl.REJECTED_AT_BOUND
+
+
+def _visible_for(ac: float, eta_i: float) -> float:
+    """The visible value that composes to exactly ``ac`` with ``eta_i`` twice."""
+    v = ac / (eta_i * eta_i)
+    while eta_i * eta_i * v > ac:
+        v = math.nextafter(v, 0.0)
+    while eta_i * eta_i * v < ac:
+        v = math.nextafter(v, 2.0)
+    return v
+
+
+def _estimate_with_visible(monkeypatch, visible, eta_i, source):
+    monkeypatch.setattr(bl, "_round_trip_raw", lambda *_: visible)
+    return estimate(simulate(), CONFIGURED, eta_i, inverter_profile_source=source)
+
+
+@pytest.mark.parametrize(
+    ("ac", "eta_i", "accepted"),
+    [
+        (0.70, 0.9, False),
+        (0.7001, 0.9, True),
+        (0.9499, 0.98, True),
+        (0.95, 0.98, False),
+    ],
+)
+def test_composed_ac_range_is_an_open_interval(monkeypatch, ac, eta_i, accepted):
+    visible = _visible_for(ac, eta_i)
+    est = _estimate_with_visible(monkeypatch, visible, eta_i, "registry")
+    assert est.round_trip == ac
+    if accepted:
+        assert est.rejected_reason is None
+        assert est.confidence["round_trip"] > 0.0
+        assert est.confidence["charge_eff"] > 0.0
+        # The one-way split is never clamped for an accepted AC value.
+        assert est.charge_eff == pytest.approx(math.sqrt(ac))
+        assert est.discharge_eff == pytest.approx(math.sqrt(ac))
+    else:
+        assert est.rejected_reason == bl.REJECTED_AC_OUT_OF_RANGE
+        assert est.confidence["round_trip"] == 0.0
+        assert est.confidence["charge_eff"] == est.confidence["discharge_eff"] == 0.0
+
+
+def test_one_way_clamp_never_cuts_an_accepted_ac_value():
+    for ac in (0.7001, 0.9499):
+        root = math.sqrt(ac)
+        assert bl.CHARGE_EFF_RANGE[0] < root < bl.CHARGE_EFF_RANGE[1]
+        assert bl.DISCHARGE_EFF_RANGE[0] < root < bl.DISCHARGE_EFF_RANGE[1]
+
+
+@pytest.mark.parametrize("visible", [0.995, 0.69])
+def test_visible_outside_its_range_is_at_bound(monkeypatch, visible):
+    est = _estimate_with_visible(monkeypatch, visible, 0.968, "registry")
+    assert est.rejected_reason == bl.REJECTED_AT_BOUND
+    assert est.confidence["round_trip"] == 0.0
+
+
+def test_low_visible_is_reclassified_only_for_the_default_source(monkeypatch):
+    est = _estimate_with_visible(monkeypatch, 0.8999, 0.95, "default")
+    assert est.inverter_efficiency == 1.0
+    assert est.round_trip == pytest.approx(0.8999)
+    assert est.rejected_reason is None and est.confidence["round_trip"] > 0.0
+    # Known inverter: the real eta_i is used even below 0.90.
+    est = _estimate_with_visible(monkeypatch, 0.8999, 0.968, "voltage_class")
+    assert est.inverter_efficiency == 0.968
+    assert est.round_trip == pytest.approx(0.968**2 * 0.8999)
+    assert est.round_trip == pytest.approx(0.843, abs=0.001)
+    assert est.rejected_reason is None and est.confidence["round_trip"] > 0.0
+    # At 0.90 and above nothing is reclassified, also for the default source.
+    est = _estimate_with_visible(monkeypatch, 0.90, 0.95, "default")
+    assert est.inverter_efficiency == 0.95
+
+
+def test_visible_below_its_range_is_not_reclassified_to_hide_the_fault(monkeypatch):
+    est = _estimate_with_visible(monkeypatch, 0.69, 0.95, "default")
+    assert est.rejected_reason == bl.REJECTED_AT_BOUND  # not reclassified, not hidden
+    assert est.inverter_efficiency == 0.95
+
+
+def test_estimate_without_the_reason_field_loads_with_none():
+    est = BatteryEstimate(
+        **{"standby_w": 40.0, "round_trip": 0.88, "capacity_kwh": 9.0}
+    )
+    assert est.rejected_reason is None
 
 
 def test_bound_without_split_zeroes_one_way_confidence():

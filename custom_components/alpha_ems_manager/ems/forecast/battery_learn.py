@@ -15,14 +15,26 @@ from datetime import datetime, timedelta
 from itertools import pairwise
 
 STANDBY_W_RANGE = (0.0, 150.0)
-#: Accepted learned round trip (open interval). A raw solution at or beyond 97 %
-#: is implausible, not a measurement: confidence drops to 0 and it is rejected.
-ROUND_TRIP_RANGE = (0.75, 0.97)
-#: Accepted learned *visible* battery round trip (``eta_b``, open interval). The
-#: visible part never reaches 1.0 (cell and DC losses remain); the lower end
-#: leaves room for lead-acid and AC-measured setups. A raw solution at or beyond
-#: a bound gets confidence 0.
+#: Accepted *visible* battery round trip (``eta_b``, open interval). The visible
+#: part never reaches 1.0 (cell and DC losses remain); the lower end leaves room
+#: for lead-acid and AC-measured setups. A raw solution at or beyond either bound
+#: is a measurement fault: confidence 0, reason ``at_bound``.
+#: Source: public datasheets (LFP visible round trip 0.95-0.99, lead-acid
+#: 0.78-0.88) and one field analysis that found about 0.98 on the battery side.
 ROUND_TRIP_VISIBLE_RANGE = (0.70, 0.995)
+#: Accepted *composed* AC round trip ``eta_i**2 * eta_b`` (open interval); only
+#: this range decides acceptance of the composed value. The lower bound covers
+#: lead-acid on a known hybrid; the upper bound sits just above
+#: ``0.976**2 * 0.99 = 0.943`` (best public inverter datasheet, 97.6 % per
+#: conversion, with a 0.99 battery). Outside: confidence 0, ``ac_out_of_range``.
+ROUND_TRIP_AC_RANGE = (0.70, 0.95)
+#: Reasons for a rejected learned value (``BatteryEstimate.rejected_reason``).
+REJECTED_AT_BOUND = "at_bound"
+REJECTED_AC_OUT_OF_RANGE = "ac_out_of_range"
+#: Without any inverter information (profile source ``default``) a visible value
+#: below this is taken as measured on the AC side: ``eta_i`` is then 1.0.
+AC_SIDE_VISIBLE_BELOW = 0.90
+PROFILE_SOURCE_DEFAULT = "default"
 #: Conservative generic inverter efficiency per conversion when none is given.
 DEFAULT_INVERTER_EFFICIENCY = 0.95
 # Loss accounting (every loss is counted exactly once):
@@ -42,8 +54,10 @@ CAPACITY_MIN_COVERAGE_SOC_DELTA = 0.3
 #: A swing shorter than this SoC fraction is too noisy to give a capacity.
 _MIN_CAPACITY_SWING_FRAC = 0.1
 # One-way (charge or discharge) AC<->stored efficiency bounds.
-CHARGE_EFF_RANGE = (0.85, 0.99)
-DISCHARGE_EFF_RANGE = (0.85, 0.99)
+# One-way clamps: wide enough that sqrt of ``ROUND_TRIP_AC_RANGE`` (0.837 to
+# 0.975) is never clamped.
+CHARGE_EFF_RANGE = (0.83, 0.998)
+DISCHARGE_EFF_RANGE = (0.83, 0.998)
 
 MIN_IDLE_QUARTERS = 200
 MIN_ACTIVE_QUARTERS = 500
@@ -97,6 +111,10 @@ class BatteryEstimate:
     # Optional: absent in data stored earlier.
     round_trip_visible: float | None = None
     inverter_efficiency: float | None = None
+    # Why the learned round trip is not used: None, ``at_bound`` (visible value
+    # outside its range) or ``ac_out_of_range`` (composed value outside its range).
+    # Optional: absent in data stored earlier.
+    rejected_reason: str | None = None
 
 
 def _clamp(value: float, bounds: tuple[float, float]) -> float:
@@ -341,6 +359,7 @@ def estimate(
     samples: Iterable[QuarterSample],
     configured_capacity_kwh: float,
     inverter_efficiency: float | None = None,
+    inverter_profile_source: str = PROFILE_SOURCE_DEFAULT,
 ) -> BatteryEstimate:
     """Learn the battery model; a field is None when its evidence is too thin.
 
@@ -351,6 +370,9 @@ def estimate(
 
     ``inverter_efficiency`` (``eta_i``, per conversion) defaults to
     ``DEFAULT_INVERTER_EFFICIENCY``; 1.0 is allowed for AC-side learned flows.
+    ``inverter_profile_source`` is where ``eta_i`` came from: only ``default``
+    (nothing known about the inverter) lets a visible value below
+    ``AC_SIDE_VISIBLE_BELOW`` be reclassified as AC-side measured (``eta_i`` 1.0).
     """
     eta_i = (
         DEFAULT_INVERTER_EFFICIENCY
@@ -383,8 +405,27 @@ def estimate(
         if capacity is None:
             break
         scale = capacity / configured_capacity_kwh
-    round_trip = (
-        None if visible is None else _clamp(eta_i * eta_i * visible, ROUND_TRIP_RANGE)
+    at_bound = (
+        round_trip_raw is not None
+        and not ROUND_TRIP_VISIBLE_RANGE[0]
+        < round_trip_raw
+        < ROUND_TRIP_VISIBLE_RANGE[1]
+    )
+    if (
+        inverter_profile_source == PROFILE_SOURCE_DEFAULT
+        and visible is not None
+        and not at_bound
+        and visible < AC_SIDE_VISIBLE_BELOW
+    ):
+        eta_i = 1.0
+    round_trip = None if visible is None else eta_i * eta_i * visible
+    rejected_reason = (
+        REJECTED_AT_BOUND
+        if at_bound
+        else REJECTED_AC_OUT_OF_RANGE
+        if round_trip is not None
+        and not ROUND_TRIP_AC_RANGE[0] < round_trip < ROUND_TRIP_AC_RANGE[1]
+        else None
     )
     charge_eff = discharge_eff = None
     confidence: dict[str, float] = {}
@@ -395,14 +436,9 @@ def estimate(
         confidence["standby_w"] = _confidence(len(idle), MIN_IDLE_QUARTERS, _span(idle))
     if round_trip is not None:
         base = _confidence(len(active), MIN_ACTIVE_QUARTERS, _span(active))
-        # A solution at or beyond a bound is implausible, not a measurement.
-        at_bound = (
-            round_trip_raw is not None
-            and not ROUND_TRIP_VISIBLE_RANGE[0]
-            < round_trip_raw
-            < ROUND_TRIP_VISIBLE_RANGE[1]
-        )
-        confidence["round_trip"] = 0.0 if at_bound else base
+        # A rejected solution is implausible, not a measurement.
+        rejected = rejected_reason is not None
+        confidence["round_trip"] = 0.0 if rejected else base
         root = math.sqrt(round_trip)
         split = None
         anchored = (
@@ -415,11 +451,13 @@ def estimate(
         if split is not None and _finite(*split):
             charge_eff = _clamp(split[0] * eta_i, CHARGE_EFF_RANGE)
             discharge_eff = _clamp(split[1] * eta_i, DISCHARGE_EFF_RANGE)
-            conf = base
+            # An anchored split stays trusted at a visible bound, not outside
+            # the AC range.
+            conf = 0.0 if rejected_reason == REJECTED_AC_OUT_OF_RANGE else base
         else:
             charge_eff = _clamp(root, CHARGE_EFF_RANGE)
             discharge_eff = _clamp(root, DISCHARGE_EFF_RANGE)
-            conf = 0.0 if at_bound else base * _SPLIT_CONFIDENCE_FACTOR
+            conf = 0.0 if rejected else base * _SPLIT_CONFIDENCE_FACTOR
         confidence["charge_eff"] = confidence["discharge_eff"] = round(conf, 4)
     if capacity is not None:
         confidence["capacity_kwh"] = _confidence(
@@ -435,4 +473,5 @@ def estimate(
         round_trip_raw,
         round_trip_visible=visible,
         inverter_efficiency=None if visible is None else eta_i,
+        rejected_reason=rejected_reason,
     )

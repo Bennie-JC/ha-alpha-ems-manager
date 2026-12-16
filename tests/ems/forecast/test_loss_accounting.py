@@ -18,6 +18,7 @@ from custom_components.alpha_ems_manager.ems.forecast.battery_learn import (
     QuarterSample,
     estimate,
 )
+from tests.fixtures.installation_profiles import PROFILES, generate_samples
 
 T0 = datetime(2030, 1, 1)
 CAP = 10.0
@@ -77,7 +78,7 @@ def test_each_loss_is_counted_once_in_the_composed_round_trip():
     samples, *_ = generate()
     est = estimate(samples, CAP, inverter_efficiency=ETA_I)
     assert est.round_trip_visible == pytest.approx(ETA_B, abs=0.01)
-    assert est.round_trip_visible < bl.ROUND_TRIP_RANGE[1] + 0.02  # not forced
+    assert est.round_trip_visible < bl.ROUND_TRIP_VISIBLE_RANGE[1]  # not forced
     assert est.confidence["round_trip"] > 0.0
     assert est.standby_w == pytest.approx(STANDBY_W, abs=5.0)
     assert est.inverter_efficiency == ETA_I
@@ -142,6 +143,38 @@ def test_one_way_efficiencies_are_clamped(monkeypatch):
     # sqrt(0.918) = 0.958 lies below the charge floor and above the discharge cap.
     assert est.charge_eff == pytest.approx(0.97)
     assert est.discharge_eff == pytest.approx(0.94)
+
+
+@pytest.mark.parametrize("profile", PROFILES, ids=lambda p: p.name)
+@pytest.mark.parametrize("end", [0, 1], ids=["low", "high"])
+def test_installation_profile_composes_inside_its_expected_ac_range(profile, end):
+    eta_b = profile.eta_b_range[end]
+    est = estimate(
+        generate_samples(eta_b),
+        CAP,
+        profile.eta_i,
+        inverter_profile_source=profile.profile_source,
+    )
+    assert est.rejected_reason is None
+    assert est.confidence["round_trip"] > 0.0
+    assert est.inverter_efficiency == profile.eta_i_used
+    low, high = profile.expected_ac
+    assert low - 0.01 <= est.round_trip <= high + 0.01
+    assert bl.ROUND_TRIP_AC_RANGE[0] < est.round_trip < bl.ROUND_TRIP_AC_RANGE[1]
+    assert est.charge_eff == pytest.approx(math.sqrt(est.round_trip), abs=0.01)
+
+
+def test_lead_acid_on_a_known_hybrid_is_not_reclassified():
+    profile = next(p for p in PROFILES if p.name == "lead_acid_48v_hybrid")
+    est = estimate(
+        generate_samples(0.80),
+        CAP,
+        profile.eta_i,
+        inverter_profile_source="voltage_class",
+    )
+    assert est.round_trip_visible < bl.AC_SIDE_VISIBLE_BELOW
+    assert est.inverter_efficiency == profile.eta_i != 1.0
+    assert est.round_trip == pytest.approx(profile.eta_i**2 * 0.80, abs=0.01)
 
 
 def test_raw_visible_at_or_above_the_bound_is_rejected():
