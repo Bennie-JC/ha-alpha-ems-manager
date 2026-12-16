@@ -909,3 +909,44 @@ def test_required_checks_always_report():
     assert _smoke_wf()["jobs"]["gate"]["name"] == "HiGHS smoke gate"
     ng_names = {str(j.get("name", "")) for j in _load()["jobs"].values()}
     assert REQUIRED_CHECKS["agent/ems-*"] <= ng_names
+
+
+def _ci_wf() -> dict:
+    return yaml.safe_load(CI.read_text())
+
+
+def test_ci_has_dispatch_and_no_push_trigger_on_agent_branches():
+    on = _on_of(CI)
+    assert "workflow_dispatch" in on
+    branches = (on.get("push") or {}).get("branches") or []
+    assert branches == ["main"]
+    assert not any(_branch_matches(b, "agent/ems-beta70") for b in branches)
+    assert not any(_branch_matches(b, "agent/anything") for b in branches)
+
+
+def test_ci_explains_how_to_dispatch_on_a_programme_branch():
+    head = CI.read_text().split("\non:\n")[0]
+    assert "workflow_dispatch" in head
+    assert "gh workflow run ci.yml --ref agent/ems-beta70" in head
+
+
+def test_ci_every_job_has_a_timeout():
+    for name, job in _ci_wf()["jobs"].items():
+        assert isinstance(job.get("timeout-minutes"), int), name
+
+
+def test_ci_only_three_jobs_have_a_job_level_if_and_none_excludes_dispatch():
+    jobs = _ci_wf()["jobs"]
+    conds = {n: j["if"] for n, j in jobs.items() if "if" in j}
+    assert set(conds) == {"test", "coverage-report", "twin"}
+    for name, cond in conds.items():
+        assert "event_name" not in cond, name
+        assert "github.ref" not in cond, name
+    # The skip gate outputs already_passed=false for a dispatch (see
+    # tests/test_ci_skip.py), so these conditions are true.
+    skip = "needs.verify_sha.outputs.already_passed != 'true'"
+    assert conds["test"] == skip
+    assert conds["twin"] == skip
+    assert (
+        conds["coverage-report"] == "${{ always() && needs.test.result != 'skipped' }}"
+    )
