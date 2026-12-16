@@ -519,3 +519,58 @@ def test_euro_values_do_not_depend_on_the_throughput_fields():
         }
     )
     assert plain.total_eur == day.total_eur and plain.wear_eur == day.wear_eur
+
+
+# --- the wear counter books the shared resolver value on the DC discharge ----
+
+
+def _wear_run(wear):
+    """Day with 10 kWh DC charged and 8 kWh DC discharged, then the next day."""
+    acc = NetReturnAccumulator()
+    start = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
+    steps = [(40_000.0, 0.0), (0.0, 32_000.0), (0.0, 0.0)]
+    flows = [
+        PowerFlows(
+            house_load_w=0.0,
+            pv_w=0.0,
+            battery_charge_w=chg,
+            battery_discharge_w=dis,
+            grid_import_w=0.0,
+            grid_export_w=0.0,
+        )
+        for chg, dis in steps
+    ]
+    acc.add(start, flows[2], 5.0, (0.3, 0.1), TZ, wear)
+    totals = None
+    for i, f in enumerate(flows, start=1):
+        totals = acc.add(
+            start + timedelta(minutes=15 * i), f, 5.0, (0.3, 0.1), TZ, wear
+        )
+    return acc, totals
+
+
+def test_counter_books_the_resolver_value_on_the_dc_discharge_only():
+    from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
+        resolve_wear_dc,
+    )
+
+    options = {
+        "battery_investment_eur": 10000.0,
+        "battery_subsidy_eur": 0.0,
+        "battery_warranty_cycles": 3110,
+        "battery_residual_value_percent": 40,
+    }
+    resolved = resolve_wear_dc(options, 20.0, "system", 1.0, 1.0)
+    assert resolved.source == "derived"
+    value = resolved.eur_per_dc_kwh
+    assert value == pytest.approx(6000.0 / (3110 * 20.0))
+    _, zero = _wear_run(0.0)
+    _, booked = _wear_run(value)
+    discharge = 8.0
+    # the daily figure drops by exactly value x discharge (not x 18 kWh)
+    assert booked[0] - zero[0] == pytest.approx(-value * discharge)
+    acc, _ = _wear_run(value)
+    acc._seal_finished_days(
+        datetime(2027, 1, 6, 0, 5, tzinfo=TZ), TZ, value, (0.3, 0.1)
+    )
+    assert acc.sealed_days()[0].wear_eur == pytest.approx(-value * discharge)

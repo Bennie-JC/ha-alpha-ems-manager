@@ -1712,6 +1712,35 @@ def _entry_block(entry: AlphaEmsConfigEntry) -> dict[str, Any]:
     }
 
 
+_WEAR_FORMULA = (
+    "wear = (investment - subsidy) * (1 - residual_value_percent / 100)"
+    " / (warranty_cycles * capacity_kwh), in EUR per DC kWh discharged"
+)
+
+
+def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
+    """The one wear value the plan and the counters use, and where it came from."""
+    wear = resolved_wear_dc(coordinator)
+    inputs = wear.inputs
+    return {
+        "value": wear.eur_per_dc_kwh,
+        "source": wear.source,
+        "capacity_source": inputs.get("capacity_source"),
+        "warranty_basis": {
+            "warranty_cycles": inputs.get("warranty_cycles"),
+            "residual_value_percent": inputs.get("residual_value_percent"),
+        },
+        "inputs": {
+            "net_investment_eur": inputs.get("net_investment_eur"),
+            "capacity_kwh": inputs.get("capacity_kwh"),
+            "warranty_cycles": inputs.get("warranty_cycles"),
+            "residual_value_percent": inputs.get("residual_value_percent"),
+        },
+        "formula": _WEAR_FORMULA,
+        "basis": "dc_discharge",
+    }
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry
 ) -> dict[str, Any]:
@@ -2277,6 +2306,7 @@ async def async_get_config_entry_diagnostics(
         None if trend is None else trend.status,
         resolved_wear_dc(coordinator, apply_raise=False),
     )
+    report["wear_cost"] = _wear_cost_block(coordinator)
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)
     report["outage"] = export_summary(getattr(outage_shadow, "summary", None))

@@ -600,6 +600,8 @@ de veiligheid vallen hier allemaal **buiten**.
 
 **Wat is dit?** Wat een ontladen kWh je aan batterijslijtage kost. Standaard leidt het plan dit af: (investering - subsidie) x (1 - restwaarde) / (garantiecycli x capaciteit), in EUR per DC-kWh ontladen, één keer per cyclus gerekend op alleen het ontladen. De capaciteit is de geleerde als die aannemelijk is, anders de ingestelde. Is er geen batterij-investering bekend, dan geldt de vaste terugval `0,06` EUR per DC-kWh.
 
+Het diagnostics-blok `wear_cost` toont de waarde, de `source` (`derived`, `fallback` of `override`), de `capacity_source` (`system` of `option`), de garantiebasis en de invoer. De `basis` is `dc_discharge`: de slijtage per dag en per afgesloten dag in het nettorendement is precies deze waarde maal de gemeten DC-ontlading, nooit laden plus ontladen.
+
 **Dit veld is een optionele override.** Laat het leeg voor de afgeleide waarde. Een waarde hier vervangt die en telt per AC-kWh door de batterij, in beide richtingen.
 
 **Eenheid:** EUR/kWh AC. **Bereik:** 0,000 – 1,000, stap 0,001. **Standaard:** geen (afgeleid).

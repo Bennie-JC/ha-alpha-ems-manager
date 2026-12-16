@@ -99,6 +99,7 @@ def build_day_inputs(
                 grid_export_kwh=exp,
                 throughput_dc_kwh=throughput_from_soc_step(prev_kwh, soc_end),
                 soc_end_kwh=soc_end,
+                discharge_dc_kwh=max(prev_kwh - soc_end, 0.0),
             )
         )
         actuals.append(StepActual(start, load, pv, price[0], price[1]))

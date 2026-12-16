@@ -235,14 +235,14 @@ def test_ending_2027_equals_off_2027() -> None:
 def test_hand_checked_single_step_netting_on_and_off() -> None:
     """One export step, literal numbers: 1 kWh PV surplus exported at the price."""
     start = datetime(2026, 12, 31, 12, tzinfo=UTC)
-    flow = StepFlow(start, DT_H, 0.0, 1.0, 0.0, 1.0, 0.0, 2.0)
+    flow = StepFlow(start, DT_H, 0.0, 1.0, 0.0, 1.0, 0.0, 2.0, discharge_dc_kwh=0.0)
     on = net_return([flow], [(0.30, 0.2999)], 0.0, 2.0, 0.0)
     off = net_return([flow], [(0.30, 0.05)], 0.0, 2.0, 0.0)
     # no battery use: baseline equals actual, so nothing is saved or gained
     assert on.total_eur == pytest.approx(0.0)
     assert off.total_eur == pytest.approx(0.0)
     # battery absorbs 0.4 kWh that would have been exported: gain is negative
-    absorb = StepFlow(start, DT_H, 0.0, 1.0, 0.0, 0.6, 0.4, 2.4)
+    absorb = StepFlow(start, DT_H, 0.0, 1.0, 0.0, 0.6, 0.4, 2.4, discharge_dc_kwh=0.0)
     assert net_return([absorb], [(0.30, 0.2999)], 0.0, 2.0, 0.0).export_gain_eur == (
         pytest.approx(-0.4 * 0.2999)
     )

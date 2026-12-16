@@ -127,6 +127,7 @@ def replay_issued(
                 grid_export_kwh=max(0.0, -net),
                 throughput_dc_kwh=abs(soc_next - soc),
                 soc_end_kwh=soc_next,
+                discharge_dc_kwh=max(soc - soc_next, 0.0),
             )
         )
         soc = soc_next
