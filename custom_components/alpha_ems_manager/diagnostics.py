@@ -958,6 +958,12 @@ def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
         "source": resolution.source,
         "confidence": resolution.confidence,
     }
+    learned_b = getattr(coordinator, "learned_battery", None)
+    report["days_used"] = getattr(learned_b, "days_used", None)
+    report["days_skipped"] = getattr(learned_b, "days_skipped", None)
+    report["mixed_meter_devices"] = getattr(learned_b, "mixed_meter_devices", None)
+    report["source_match"] = getattr(learned_b, "source_match", None)
+    report["legacy_days_used"] = getattr(learned_b, "legacy_days_used", None)
     report["counter_side"] = _counter_side_report(coordinator)
     return report
 
