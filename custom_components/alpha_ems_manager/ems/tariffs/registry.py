@@ -309,7 +309,7 @@ def _component(raw: Any, field: str) -> Component:
             )
     date_raw = data.get("source_date")
     source_date = None if date_raw is None else _date(date_raw, f"{field}.source_date")
-    if status_raw is not None and status == "confirmed":
+    if confirmed or status == "confirmed":
         if source_url is None:
             raise ValueError(f"{field}.source_url is required for a confirmed status")
         if source_date is None:

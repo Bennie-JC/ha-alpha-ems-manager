@@ -147,7 +147,7 @@ def test_bundled_index_matches_file_and_version():
     data = Path(load_bundled.__globals__["BUNDLED_PATH"])
     index = json.loads((data.parent / "registry_index.json").read_text())
     assert index["sha256"] == hashlib.sha256(data.read_bytes()).hexdigest()
-    assert index["data_version"] == load_bundled().data_version == 12
+    assert index["data_version"] == load_bundled().data_version == 13
 
 
 def _update(block):

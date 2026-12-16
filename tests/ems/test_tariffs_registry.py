@@ -597,8 +597,54 @@ def test_bundled_over_confirmed_terms_are_assumed_with_unchanged_value(
     assert comp.note
 
 
-def test_bundled_data_version_is_twelve():
-    assert load_bundled().data_version == 12
+def test_bundled_data_version_is_thirteen():
+    assert load_bundled().data_version == 13
+
+
+@pytest.mark.parametrize("with_status", [False, True])
+@pytest.mark.parametrize("missing", ["source_url", "source_date"])
+def test_confirmed_component_requires_both_source_fields(missing, with_status):
+    fields = {"source_url": _URL, "source_date": "2026-11-01"}
+    fields[missing] = None
+    if with_status:
+        fields["status"] = "confirmed"
+    with pytest.raises(ValueError, match=f"{missing} is required"):
+        load_registry(_with_comps(_comp(**fields)))
+
+
+def test_bundled_frank_2027_floor_has_source_fields():
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import profile_at
+
+    profile = profile_at(load_bundled(), "frank-energie", "dynamic", date(2027, 1, 1))
+    floor = next(c for c in profile.components if c.kind == "feed_in_markup")
+    assert floor.confirmed
+    assert floor.source_url and floor.source_url.startswith("https://")
+    assert floor.source_date is not None
+
+
+def test_bundled_frank_2027_blocks_on_purchase_markup_only():
+    from custom_components.alpha_ems_manager.ems.tariffs import (
+        TariffOptions,
+        assess_tariffs,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import profile_at
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import Resolution
+
+    day = date(2027, 3, 1)
+    profile = profile_at(load_bundled(), "frank-energie", "dynamic", day)
+    opts = TariffOptions(rules_from=date(2027, 1, 1), energy_tax_eur_kwh=0.12)
+    reasons = assess_tariffs(opts, Resolution(profile, False, ()), day).reasons
+    assert "unconfirmed_supplier_profile:purchase_markup" in reasons
+    assert "unconfirmed_supplier_profile:fixed_monthly" not in reasons
+    fixed = next(c for c in profile.components if c.kind == "fixed_monthly")
+    assert "non-blocking" in fixed.note
+
+
+def test_bundled_2027_energy_tax_stays_announced_without_primary_vote_source():
+    reg = load_bundled()
+    rule = next(r for r in reg.statutory_rules if r.year == 2027)
+    assert rule.status == "announced"
+    assert "not yet confirmed in a primary source" in rule.note
 
 
 # --- optional contract type, price source and per-component status ---------
@@ -614,6 +660,8 @@ def _comp(**over) -> dict:
         "incl_vat": True,
         "condition": None,
         "confirmed": True,
+        "source_url": _URL,
+        "source_date": "2026-11-01",
         "note": None,
     }
     comp.update(over)
@@ -639,7 +687,7 @@ def test_schema_version_stays_one_and_legacy_document_gets_defaults():
     first = reg.profiles[0].components
     assert first[0].status == "confirmed"  # confirmed: true, no status key
     assert first[1].status == "assumed"  # confirmed: false, no status key
-    assert first[0].source_url is None and first[0].source_date is None
+    assert first[1].source_url is None and first[1].source_date is None
 
 
 def test_new_optional_keys_load_with_the_unchanged_version_check():
@@ -689,8 +737,8 @@ def test_fixed_contract_carries_supply_markup_and_fixed_monthly():
 @pytest.mark.parametrize(
     ("comp", "profile_over", "field"),
     [
-        (_comp(status="confirmed", source_date="2026-11-01"), {}, "source_url"),
-        (_comp(status="confirmed", source_url=_URL), {}, "source_date"),
+        (_comp(status="confirmed", source_url=None), {}, "source_url"),
+        (_comp(status="confirmed", source_date=None), {}, "source_date"),
         (_comp(status="confirmed", source_url="http://x.invalid/a"), {}, "source_url"),
         (_comp(status="bogus"), {}, "status"),
         (_comp(status="missing"), {}, "status"),  # contradicts confirmed: true

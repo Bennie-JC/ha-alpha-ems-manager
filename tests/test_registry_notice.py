@@ -43,6 +43,8 @@ def _markup_component() -> dict:
         "incl_vat": False,
         "condition": None,
         "confirmed": True,
+        "source_url": "https://example.invalid/proof",
+        "source_date": "2026-11-01",
     }
 
 
