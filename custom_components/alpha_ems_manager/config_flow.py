@@ -69,9 +69,11 @@ from .const import (
     CONF_BATTERY_MIN_SOC_PERCENT,
     CONF_BATTERY_POWER_ENTITY,
     CONF_BATTERY_POWER_SIGN,
+    CONF_BATTERY_RESIDUAL_VALUE_PERCENT,
     CONF_BATTERY_SOC_ENTITY,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    CONF_BATTERY_WARRANTY_CYCLES,
     CONF_BOILER_CONTROL_ENABLED,
     CONF_BOILER_DEVICE,
     CONF_BOILER_INVESTMENT_EUR,
@@ -244,8 +246,10 @@ from .const import (
     MAX_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     MAX_BATTERY_INVESTMENT_EUR,
     MAX_BATTERY_POWER_KW,
+    MAX_BATTERY_RESIDUAL_VALUE_PERCENT,
     MAX_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     MAX_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    MAX_BATTERY_WARRANTY_CYCLES,
     MAX_BOILER_POWER_MAX_KW,
     MAX_BOILER_TEMP_C,
     MAX_BOILER_VOLUME_L,
@@ -263,8 +267,10 @@ from .const import (
     MIN_BATTERY_CAPACITY_KWH,
     MIN_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     MIN_BATTERY_POWER_KW,
+    MIN_BATTERY_RESIDUAL_VALUE_PERCENT,
     MIN_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     MIN_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    MIN_BATTERY_WARRANTY_CYCLES,
     MIN_BOILER_POWER_MAX_KW,
     MIN_BOILER_TEMP_C,
     MIN_BOILER_VOLUME_L,
@@ -855,6 +861,19 @@ _TARIFF_PRICE_SELECTOR = selector.NumberSelector(
 )
 
 
+_WARRANTY_CYCLES_SELECTOR = _number_selector(
+    minimum=MIN_BATTERY_WARRANTY_CYCLES,
+    maximum=MAX_BATTERY_WARRANTY_CYCLES,
+    step=1,
+    unit="cycles",
+)
+_RESIDUAL_VALUE_SELECTOR = _number_selector(
+    minimum=MIN_BATTERY_RESIDUAL_VALUE_PERCENT,
+    maximum=MAX_BATTERY_RESIDUAL_VALUE_PERCENT,
+    step=1,
+    unit="%",
+)
+
 _INVESTMENT_SELECTOR = _number_selector(
     minimum=0.0,
     maximum=MAX_BATTERY_INVESTMENT_EUR,
@@ -1212,6 +1231,22 @@ def _economics_schema(
                     "suggested_value": current(CONF_BATTERY_SUBSIDY_EUR, None)
                 },
             ): _INVESTMENT_SELECTOR,
+            # Wear derivation inputs. Stored only when set (empty keeps the stored
+            # value); an absent key means the documented default applies.
+            vol.Optional(
+                CONF_BATTERY_WARRANTY_CYCLES,
+                description={
+                    "suggested_value": current(CONF_BATTERY_WARRANTY_CYCLES, None)
+                },
+            ): _WARRANTY_CYCLES_SELECTOR,
+            vol.Optional(
+                CONF_BATTERY_RESIDUAL_VALUE_PERCENT,
+                description={
+                    "suggested_value": current(
+                        CONF_BATTERY_RESIDUAL_VALUE_PERCENT, None
+                    )
+                },
+            ): _RESIDUAL_VALUE_SELECTOR,
             vol.Optional(
                 CONF_OTHER_ONE_TIME_CREDIT_EUR,
                 description={

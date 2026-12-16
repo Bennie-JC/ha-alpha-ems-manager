@@ -754,6 +754,85 @@ async def test_control_step_offers_the_schedule_fields_and_keeps_other_options(
             assert options[key] == old
 
 
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {},
+        {"battery_warranty_cycles": 4000, "battery_residual_value_percent": 25},
+        {"battery_warranty_cycles": None, "battery_residual_value_percent": None},
+    ],
+    ids=["nothing", "both", "none"],
+)
+async def test_wear_fields_serialise_and_accept_the_defaults(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The wear inputs serialise like the frontend does and submit cleanly."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    names = [f["name"] for f in fields]
+    assert names.index("battery_warranty_cycles") == (
+        names.index("battery_subsidy_eur") + 1
+    )
+    assert names.index("battery_residual_value_percent") == (
+        names.index("battery_warranty_cycles") + 1
+    )
+    by_name = {f["name"]: f for f in fields}
+    for key in ("battery_warranty_cycles", "battery_residual_value_percent"):
+        suggested = by_name[key]["description"]["suggested_value"]
+        assert suggested == stored.get(key)
+
+    payload: dict[str, Any] = {}
+    for field in fields:
+        value = field.get("default")
+        if value is None:
+            value = (field.get("description") or {}).get("suggested_value")
+        if value not in (None, ""):
+            payload[field["name"]] = value
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], payload
+    )
+    assert not result.get("errors")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_wear_fields_survive_saving_another_page(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Stored warranty cycles and residual value are kept when another page saves."""
+    from custom_components.alpha_ems_manager.const import CONF_SCHEDULE_ENABLED
+
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "battery_warranty_cycles": 4000,
+            "battery_residual_value_percent": 25,
+        },
+    )
+    result = await open_options(hass, setup_integration.entry_id, "control")
+    form_defaults = {
+        str(m): m.default()
+        for m in result["data_schema"].schema
+        if m.default is not vol.UNDEFINED
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**form_defaults, CONF_SCHEDULE_ENABLED: True}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["battery_warranty_cycles"] == 4000
+    assert setup_integration.options["battery_residual_value_percent"] == 25
+
+
 async def test_stored_export_margin_survives_saving_another_page(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
