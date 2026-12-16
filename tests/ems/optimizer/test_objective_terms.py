@@ -20,6 +20,7 @@ reserve floor, so the three emergency-reserve states do not apply.
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
 
 from custom_components.alpha_ems_manager.ems.assets.battery import (
@@ -122,6 +123,32 @@ def test_minimum_trade_gain_blocks_marginal_cycle(min_trade_gain_eur):
     assert _cycled_kwh(below) == pytest.approx(0.0, abs=1e-6)
     assert float(above.charge_ac_kwh[:HALF].sum()) > 1.0
     assert _cycled_kwh(above) > 1.0
+
+
+def test_wear_is_charged_once_on_the_discharge_leg_only():
+    from custom_components.alpha_ems_manager.ems.optimizer import model as m
+
+    eta, w = 0.9, 0.0965
+    problem = Problem(
+        steps=N,
+        step_h=0.25,
+        import_price=[0.1] * N,
+        export_price=[0.0] * N,
+        load_kwh=[0.0] * N,
+        pv_kwh=[0.0] * N,
+        battery=_battery(eta, w),
+        inverter=INV,
+        soc0_kwh=0.0,
+    )
+    idx = m._index(problem)
+    wear = m._objective(problem, idx)["wear"]
+    assert wear[idx["discharge_ac"]] == pytest.approx(w / eta)
+    mask = np.ones(wear.shape, dtype=bool)
+    mask[idx["discharge_ac"].ravel()] = False
+    assert not wear[mask].any()  # no charge column, no house leg, nothing else
+    assert not wear[idx["charge_ac"]].any()
+    # The hurdle takes off the share the later discharge carries, exactly once.
+    assert effective_hurdle(0.0, 8.0, 0.2, w, eta) == pytest.approx(0.2 - w * eta)
 
 
 # --- export margin on battery-sourced export --------------------------------

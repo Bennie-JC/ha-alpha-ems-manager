@@ -548,7 +548,7 @@ In de modus Actief plant het plan ook geen accu-export naar het net meer zolang 
 | Allow selling from the battery | `allow_battery_export` | `economics` | **het plan** |
 | Minimum gain per trade | `minimum_trade_gain_eur` | `advanced` | **het plan** |
 | Extra margin per grid-charged kWh | `grid_charge_margin_eur_per_kwh` | `advanced` | **het plan** |
-| Battery wear cost per kWh | `battery_throughput_cost_eur_per_kwh` | `advanced` | **het plan** |
+| Battery wear cost override (EUR per AC kWh, optional) | `battery_throughput_cost_eur_per_kwh` | `advanced` | **het plan** |
 | Battery investment (gross) | `battery_investment_eur` | `economics` | alleen rapportage |
 | Subsidy received | `battery_subsidy_eur` | `economics` | alleen rapportage |
 | Other one-time credit | `other_one_time_credit_eur` | `economics` | alleen rapportage |
@@ -592,13 +592,15 @@ verhandeld voor te weinig marge.
 Je eigen zon, het zonnedeel van een gemengd kwartier, ontladen naar je huis en kopen voor
 de veiligheid vallen hier allemaal **buiten**.
 
-### Battery wear cost per kWh
+### Battery wear cost override
 
-**Wat is dit?** Wat een verplaatste kWh je aan batterijslijtage kost.
+**Wat is dit?** Wat een ontladen kWh je aan batterijslijtage kost. Standaard leidt het plan dit af: (investering - subsidie) x (1 - restwaarde) / (garantiecycli x capaciteit), in EUR per DC-kWh ontladen, één keer per cyclus gerekend op alleen het ontladen. De capaciteit is de geleerde als die aannemelijk is, anders de ingestelde. Is er geen batterij-investering bekend, dan geldt de vaste terugval `0,06` EUR per DC-kWh.
 
-**Eenheid:** EUR/kWh. **Bereik:** 0,000 – 1,000, stap 0,001. **Standaard:** `0.0`.
+**Dit veld is een optionele override.** Laat het leeg voor de afgeleide waarde. Een waarde hier vervangt die en telt per AC-kWh door de batterij, in beide richtingen.
 
-**Normale keuze:** de standaard `0`, tenzij je een onderbouwd cijfer hebt.
+**Eenheid:** EUR/kWh AC. **Bereik:** 0,000 – 1,000, stap 0,001. **Standaard:** geen (afgeleid).
+
+**Normale keuze:** laat het leeg.
 
 ### Allow buying from the grid
 

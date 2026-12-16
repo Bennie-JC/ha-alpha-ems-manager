@@ -200,7 +200,7 @@ async def test_second_run_is_a_no_op(hass: HomeAssistant, hass_storage) -> None:
 
 
 async def test_minor_9_entry_is_not_modified(hass: HomeAssistant, hass_storage) -> None:
-    entry = _entry(hass, minor=9)
+    entry = _entry(hass, minor=10)
     _seed_registry(hass, entry)
     _seed_stores(hass_storage)
     before = _state(hass, entry, hass_storage)

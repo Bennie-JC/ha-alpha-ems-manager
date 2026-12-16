@@ -91,7 +91,11 @@ from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import config_rule_statuses, options_from_config
 from .ems.tariffs.rule_status import OVERRIDE
 from .ems.tariffs.rules import CONFIRMED, netting_active_at
-from .ems_bridge import entry_options, resolve_coordinator_efficiency
+from .ems_bridge import (
+    entry_options,
+    resolve_coordinator_efficiency,
+    resolved_wear_dc,
+)
 from .ems_plan_view import charge_ceiling_report
 from .ems_price_service import RefreshStatus
 from .ems_runner import (
@@ -2266,6 +2270,7 @@ async def async_get_config_entry_diagnostics(
         entry_options(coordinator),
         None if trend is None else trend.raise_factor(dt_util.utcnow().date()),
         None if trend is None else trend.status,
+        resolved_wear_dc(coordinator, apply_raise=False),
     )
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)

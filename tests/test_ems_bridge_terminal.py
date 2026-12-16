@@ -38,6 +38,8 @@ def _snap(n: int = 192, imp=None, exp=None, **kw) -> b.BridgeSnapshot:
         "market_prices": tuple([0.1] * n),
         "load_forecast": _fc(n, 0.2),
         "pv_forecast": _fc(n, 0.1),
+        # Wear is not under test here: a zero override keeps these numbers.
+        "wear_options": {"battery_throughput_cost_eur_per_kwh": 0.0},
     }
     base.update(kw)
     return b.BridgeSnapshot(**base)

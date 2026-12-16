@@ -182,7 +182,6 @@ from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.insight.trading_gain import trading_gain_vs_self_consumption_eur
 from .ems.optimizer.hold_rounding import round_to_hold
-from .ems.optimizer.margins import wear_dc_from_ac_option
 from .ems.optimizer.model import recovery_shortfall_kwh
 from .ems.optimizer.result import (
     ObjectiveBreakdown,
@@ -266,11 +265,12 @@ from .ems_bridge import (
     LaterOutlook,
     baseline_battery_spec,
     build_problem_inputs,
+    capacity_raise_for,
     curtail_decision,
     entry_options,
     ev_phase_indices,
     resolve_coordinator_efficiency,
-    resolved_wear_eur_per_kwh,
+    resolved_wear_dc,
     shadow_pv_only_problem,
     solve_joint,
 )
@@ -1874,7 +1874,8 @@ def snapshot_from_refresh(
         inverter_max_ac_kw=_plain_number(
             getattr(coordinator, "inverter_max_ac_kw", None)
         ),
-        battery_throughput_cost_eur_per_kwh=resolved_wear_eur_per_kwh(coordinator),
+        wear_options=options,
+        wear_capacity_raise=capacity_raise_for(coordinator),
     )
 
 
@@ -1963,19 +1964,8 @@ def _measured_soc_kwh(coordinator: Any) -> float | None:
 
 
 def _configured_wear_dc(coordinator: Any) -> float:
-    """Configured wear (EUR per AC kWh) as the DC-discharge rate; 0 if unknown."""
-    try:
-        config = coordinator.config
-        rt = float(config.battery_round_trip_efficiency_percent)
-        eta = math.sqrt(rt / 100.0)
-        wear = wear_dc_from_ac_option(
-            max(0.0, float(resolved_wear_eur_per_kwh(coordinator))),
-            eta,
-            eta,
-        )
-        return wear if math.isfinite(wear) else 0.0
-    except Exception:
-        return 0.0
+    """The resolved wear as the DC-discharge rate (EUR per DC kWh)."""
+    return resolved_wear_dc(coordinator).eur_per_dc_kwh
 
 
 def _apply_totals(
