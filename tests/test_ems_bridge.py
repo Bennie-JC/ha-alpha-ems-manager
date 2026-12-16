@@ -722,13 +722,41 @@ def test_curtail_write_path_is_true_only_while_the_gate_is_open():
     assert opened.executable_row_kinds == closed.executable_row_kinds
 
 
+def test_resolve_coordinator_efficiency_reads_windows_valid_of_a_real_estimate():
+    from custom_components.alpha_ems_manager.ems.forecast.battery_learn import (
+        BatteryEstimate,
+    )
+
+    cfg = SimpleNamespace(
+        battery_round_trip_efficiency_percent=90.0,
+        battery_efficiency_override_percent=None,
+    )
+
+    def resolve(windows):
+        est = BatteryEstimate(
+            None,
+            0.82,
+            None,
+            confidence={"round_trip": 0.8},
+            windows_valid=windows,
+        )
+        return b.resolve_coordinator_efficiency(
+            SimpleNamespace(config=cfg, learned_battery=est)
+        )
+
+    proven = resolve(6)
+    assert proven.source == "learned"
+    assert proven.value_pct == pytest.approx(82.0)
+    assert resolve(1).source != "learned"
+
+
 def test_resolve_coordinator_efficiency_sources():
     cfg = SimpleNamespace(
         battery_round_trip_efficiency_percent=90.0,
         battery_efficiency_override_percent=None,
     )
     est = SimpleNamespace(
-        round_trip=0.82, confidence={"round_trip": 0.8}, windows_used=6
+        round_trip=0.82, confidence={"round_trip": 0.8}, windows_valid=6
     )
     learned = b.resolve_coordinator_efficiency(
         SimpleNamespace(config=cfg, learned_battery=est)
@@ -736,7 +764,7 @@ def test_resolve_coordinator_efficiency_sources():
     assert (learned.source, learned.confidence) == ("learned", 0.8)
     assert learned.value_pct == pytest.approx(82.0)
     thin = SimpleNamespace(
-        round_trip=0.82, confidence={"round_trip": 0.1}, windows_used=6
+        round_trip=0.82, confidence={"round_trip": 0.1}, windows_valid=6
     )
     assert b.resolve_coordinator_efficiency(
         SimpleNamespace(config=cfg, learned_battery=thin)
@@ -782,7 +810,7 @@ def _held_coordinator(day, round_trip=0.5, conf=0.9):
     est = SimpleNamespace(
         round_trip=round_trip,
         confidence={"round_trip": conf},
-        windows_used=6,
+        windows_valid=6,
         last_trusted={"value_pct": 84.0, "confidence": 0.8, "day": day.isoformat()},
     )
     return SimpleNamespace(config=cfg, learned_battery=est)

@@ -127,9 +127,7 @@ def next_last_trusted(
     value = _pct(getattr(estimate, "round_trip", None))
     conf_map = getattr(estimate, "confidence", None)
     conf = _pct(conf_map.get("round_trip")) if isinstance(conf_map, Mapping) else None
-    windows = getattr(
-        estimate, "windows_valid", getattr(estimate, "windows_used", None)
-    )
+    windows = getattr(estimate, "windows_valid", None)
     if (
         value is not None
         and conf is not None

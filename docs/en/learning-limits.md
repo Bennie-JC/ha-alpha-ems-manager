@@ -45,12 +45,14 @@ constants are listed as `NAME`.
   sensor report it, with the rejected value (visible raw for `at_bound`, the composed value
   for `ac_out_of_range`); an estimate restored without the field falls back to the visible
   raw value.
-- `estimate_windowed` (not wired in yet) solves the round trip per closed 7-day window
+- `estimate_windowed` feeds the daily battery learning job: it solves the round trip per closed 7-day window
   (`WINDOW_DAYS`) and takes the median of the newest 8 (`MAX_WINDOWS`). A window with fewer
   than 100 active quarters (`MIN_WINDOW_ACTIVE_QUARTERS`), a stored-energy swing below 2 kWh
   (`MIN_WINDOW_SWING_KWH`) or a visible value outside the range above is skipped and counted
-  (`windows_skipped`). With fewer than 4 valid windows (`MIN_VALID_WINDOWS`) there is no round
-  trip. Confidence falls with fewer windows and a wider spread. It reacts more slowly to real
+  (`windows_skipped`, with the count per reason in `window_reject_reasons`; the valid count
+  is `windows_valid`). With fewer than 4 valid windows (`MIN_VALID_WINDOWS`) there is no round
+  trip: the stored round-trip fields are empty with confidence 0, never the whole-history
+  value. Standby and capacity still come from the whole-history `estimate`. Confidence falls with fewer windows and a wider spread. It reacts more slowly to real
   ageing than a single fit.
 - The configured efficiency (default 90 %) is the anchor. `resolve_efficiency` replaces it
   with a learned value only when the confidence is at least 0.5

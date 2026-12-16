@@ -305,6 +305,9 @@ async def test_battery_efficiency_block(
         "mixed_meter_devices",
         "source_match",
         "legacy_days_used",
+        "windows_valid",
+        "windows_skipped",
+        "window_reject_reasons",
         "counter_side",
         "inverter_profile",
     }
@@ -707,7 +710,7 @@ async def test_battery_efficiency_resolved_reports_source_confidence_and_age(
         0.5,
         9.0,
         confidence={"round_trip": 0.9},
-        windows_used=6,
+        windows_valid=6,
         last_trusted={"value_pct": 84.0, "confidence": 0.8, "day": day.isoformat()},
     )
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)

@@ -97,6 +97,30 @@ def test_comparison_detects_loss_and_change() -> None:
     assert missing_or_changed(seed, {})
 
 
+async def test_section_stored_before_window_keys_is_replaced_without_error() -> None:
+    from unittest.mock import patch
+
+    from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
+    from custom_components.alpha_ems_manager.ems_runtime import learned as learned_mod
+    from tests.test_coordinator_battery_learn import FakeStore, _make, _weekly_samples
+
+    old = {"standby_w": 30.0, "round_trip": 0.88, "capacity_kwh": 9.0}
+    state = LearnedState(battery=dict(old))
+    store = FakeStore(state)
+    c = _make(store, state=state)
+    learned_mod.restore_learned_battery(c)
+    assert c.learned_battery.windows_valid is None
+    with (
+        patch.object(learned_mod, "all_days", return_value=[]),
+        patch.object(
+            learned_mod, "samples_from_records", return_value=_weekly_samples([0.9] * 6)
+        ),
+    ):
+        await learned_mod.learn_battery(c)
+    assert c.learned_battery.windows_valid == 6
+    assert store.saved[-1].battery["windows_valid"] == 6
+
+
 def test_stored_battery_section_without_loss_accounting_fields_restores() -> None:
     from custom_components.alpha_ems_manager.ems.forecast.state import LearnedState
     from custom_components.alpha_ems_manager.ems_runtime import (

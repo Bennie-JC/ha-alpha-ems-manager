@@ -356,7 +356,7 @@ def effective_round_trip_percent(
 
 
 def _windows_valid(learned: Any) -> int | None:
-    return getattr(learned, "windows_valid", getattr(learned, "windows_used", None))
+    return getattr(learned, "windows_valid", None)
 
 
 def resolve_coordinator_efficiency(coordinator: Any) -> EfficiencyResolution:
