@@ -267,6 +267,8 @@ class BridgeSnapshot:
     # derived, never a stored default).
     wear_options: Mapping[str, Any] | None = None
     wear_capacity_raise: float | None = None
+    # EUR per exported AC battery kWh; reaches ``Problem.export_margin_eur_kwh``.
+    battery_export_margin_eur_per_kwh: float = 0.0
     # Longest horizon to plan (quarters); above MAX_STEPS a 192-step fallback
     # problem is built as well.
     horizon_steps: int = MAX_STEPS
@@ -879,6 +881,7 @@ def _make_problem(
         recovery_soc0_kwh=snap.soc_kwh,
         recovery_mode=None if mode is None else str(mode.mode),
         hurdle_eur_kwh=hurdle,
+        export_margin_eur_kwh=_non_negative(snap.battery_export_margin_eur_per_kwh),
         allow_grid_charging=snap.allow_grid_charging,
         block_arbitrage=block_all,
         block_arbitrage_steps=block_steps,
@@ -1249,6 +1252,7 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         grid_charge_margin_eur_per_kwh=c("grid_charge_margin_eur_per_kwh", 0.0),
         wear_options=options,
         wear_capacity_raise=capacity_raise_for(coordinator),
+        battery_export_margin_eur_per_kwh=c("battery_export_margin_eur_per_kwh", 0.0),
     )
 
 

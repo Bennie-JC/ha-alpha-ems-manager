@@ -38,6 +38,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "auto_dashboard",
         "battery_capacity_kwh",
         "battery_efficiency_override",
+        "battery_export_margin_eur_per_kwh",
         "battery_investment_date",
         "battery_investment_eur",
         "battery_max_charge_kw",

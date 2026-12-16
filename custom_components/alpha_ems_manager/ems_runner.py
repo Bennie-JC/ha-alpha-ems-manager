@@ -1876,6 +1876,9 @@ def snapshot_from_refresh(
         ),
         wear_options=options,
         wear_capacity_raise=capacity_raise_for(coordinator),
+        battery_export_margin_eur_per_kwh=getattr(
+            cfg, "battery_export_margin_eur_per_kwh", 0.0
+        ),
     )
 
 
