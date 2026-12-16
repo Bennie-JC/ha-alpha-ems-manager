@@ -63,7 +63,7 @@ from .ems.emergency_reserve.runtime import (
 )
 from .ems.execution.decision import QuarterDecision
 from .ems.execution.decision import as_view as decision_view
-from .ems.forecast.challenger import read_gate
+from .ems.forecast.challenger import MIN_SCORED_STEPS, read_gate
 from .ems.forecast.device_demand_resolve import resolve_device_demand
 from .ems.forecast.efficiency_resolve import rejected_estimate
 from .ems.forecast.error_trend import BiasCorrectionState
@@ -101,6 +101,8 @@ from .ems_runner import (
     boiler_planning_state,
 )
 from .ems_runtime.health_collect import summarize
+from .ems_runtime.learned import SCORE_KEY, TREND_DAY_KEY
+from .ems_runtime.load_challenge import LoadScoreDay
 from .ems_runtime.registry_notice import (
     async_load_registry,
     effective_rules,
@@ -1463,10 +1465,32 @@ def evidence_store_diagnostics(coordinator: Any) -> dict[str, Any]:
         )
 
 
+def _load_scored_quarters(coordinator: Any) -> tuple[int, str | None]:
+    """Scored quarters today and their day: the larger of the two accumulators.
+
+    ``SCORE_KEY`` and ``TREND_DAY_KEY`` hold disjoint quarters and each path
+    compares its own count with ``MIN_SCORED_STEPS``, so the larger one is
+    reported, not the sum. Read-only; (0, None) when absent or unparsable.
+    """
+    best, day = 0, None
+    extra = getattr(getattr(coordinator, "ems_learned", None), "extra", None)
+    for key in (SCORE_KEY, TREND_DAY_KEY):
+        try:
+            acc = LoadScoreDay.from_dict(extra[key])
+            scores = acc.scores()
+            n = int(scores[0].n) if scores is not None else 0
+        except Exception:
+            continue
+        if n > best:
+            best, day = n, acc.day.isoformat()
+    return best, day
+
+
 def runtime_store_diagnostics(coordinator: Any) -> dict[str, Any]:
     """Whether the runtime store was loaded at setup, and the load-trend samples.
 
-    Counts only; no stored values. Never raises.
+    Counts only; no stored values. Also the scored load quarters of the day
+    against the minimum a load trend sample needs. Never raises.
     """
     store = getattr(coordinator, "runtime_store", None)
     samples = 0
@@ -1478,10 +1502,14 @@ def runtime_store_diagnostics(coordinator: Any) -> dict[str, Any]:
         )
     except Exception:
         samples = 0
+    scored, scored_day = _load_scored_quarters(coordinator)
     return {
         "loaded": getattr(store, "loaded", None),
         "read_only": getattr(store, "read_only", None),
         "load_error_trend_samples": samples,
+        "load_scored_quarters_today": scored,
+        "load_scored_day": scored_day,
+        "load_min_scored_quarters": MIN_SCORED_STEPS,
         "evidence": evidence_store_diagnostics(coordinator),
     }
 

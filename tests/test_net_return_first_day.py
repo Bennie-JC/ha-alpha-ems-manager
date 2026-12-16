@@ -359,6 +359,9 @@ def test_runtime_store_diagnostics_report_loaded_and_trend_samples():
         "loaded": True,
         "read_only": False,
         "load_error_trend_samples": 7,
+        "load_scored_quarters_today": 0,
+        "load_scored_day": None,
+        "load_min_scored_quarters": 20,
         "evidence": dict.fromkeys(
             (
                 "partitions",
@@ -377,3 +380,55 @@ def test_runtime_store_diagnostics_report_loaded_and_trend_samples():
     }
     empty = diagnostics.runtime_store_diagnostics(SimpleNamespace())
     assert empty["loaded"] is None and empty["load_error_trend_samples"] == 0
+
+
+def _score_day(day: str, n: int) -> dict:
+    return {
+        "day": day,
+        "actual": [1.0] * n,
+        "champion": [1.0] * n,
+        "challenger": [1.0] * n,
+    }
+
+
+def test_runtime_store_diagnostics_scored_quarters_take_the_larger_accumulator():
+    from custom_components.alpha_ems_manager import diagnostics
+
+    coord = SimpleNamespace(
+        ems_learned=SimpleNamespace(
+            extra={
+                "load_score_day": _score_day("2027-01-05", 7),
+                "load_trend_day": _score_day("2027-01-06", 25),
+            }
+        )
+    )
+    out = diagnostics.runtime_store_diagnostics(coord)
+    assert out["load_scored_quarters_today"] == 25
+    assert out["load_scored_day"] == "2027-01-06"
+    assert out["load_min_scored_quarters"] == 20
+
+
+def test_runtime_store_diagnostics_scored_quarters_ignore_bad_input():
+    from custom_components.alpha_ems_manager import diagnostics
+
+    nan = float("nan")
+    for learned in (
+        None,
+        SimpleNamespace(),
+        SimpleNamespace(extra=None),
+        SimpleNamespace(extra={"load_score_day": "junk", "load_trend_day": {}}),
+        SimpleNamespace(
+            extra={
+                "load_score_day": {
+                    "day": "2027-01-05",
+                    "actual": [nan],
+                    "champion": [1.0],
+                    "challenger": [1.0],
+                }
+            }
+        ),
+    ):
+        coord = SimpleNamespace(ems_learned=learned)
+        out = diagnostics.runtime_store_diagnostics(coord)
+        assert out["load_scored_quarters_today"] == 0
+        assert out["load_scored_day"] is None
