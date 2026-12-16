@@ -254,6 +254,11 @@ async def test_learning_the_battery_survives_a_later_quarter_save(
         patch.object(learned_mod.dt_util, "now", return_value=now),
     ):
         await coordinator.async_learn_battery()
+    # The quarter save schedules the daily learning job when the date changed;
+    # that job would run unpatched after the ``with`` block and re-learn from
+    # the single ingested quarter. Mark today's learning as done (as the weather
+    # test does) so only the pinned learner result is saved.
+    coordinator._battery_learn_day = now.date()
     coordinator._ingest([_quarter(1.0)], [])
     assert await hass.config_entries.async_unload(setup_integration.entry_id)
     saved = hass_storage[_key(setup_integration)]["data"]
