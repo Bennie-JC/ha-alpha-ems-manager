@@ -81,6 +81,7 @@ EXPECTED_KEYS = (
     "entity.sensor.ng_next_action.state.discharge",
     "entity.sensor.ng_next_action.state.hold",
     "entity.sensor.ng_next_action.state.curtail",
+    "entity.sensor.ng_next_action.state.self_consume",
     "entity.sensor.ng_decision_explanation.name",
     "entity.sensor.ng_decision_explanation.state_attributes.recovery_mode.name",
     "entity.sensor.ng_decision_explanation.state_attributes.reserve_level.name",

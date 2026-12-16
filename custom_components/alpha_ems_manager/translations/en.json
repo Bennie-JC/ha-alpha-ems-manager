@@ -1589,7 +1589,8 @@
           "charge": "Charge",
           "discharge": "Discharge",
           "hold": "Hold",
-          "curtail": "Curtail"
+          "curtail": "Curtail",
+          "self_consume": "Self-consume"
         }
       },
       "ng_active_strategy": {

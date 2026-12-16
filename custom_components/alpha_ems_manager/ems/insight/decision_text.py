@@ -60,17 +60,15 @@ _ACTION_EN = {
     Action.DISCHARGE: "discharging the battery",
     Action.HOLD: "holding the battery",
     Action.CURTAIL: "curtailing solar power",
+    Action.SELF_CONSUME: "discharging the battery for own consumption",
 }
 _ACTION_NL = {
     Action.CHARGE: "de batterij laden",
     Action.DISCHARGE: "de batterij ontladen",
     Action.HOLD: "de batterij vasthouden",
     Action.CURTAIL: "zonnestroom begrenzen",
+    Action.SELF_CONSUME: "de batterij ontlaadt voor eigen verbruik",
 }
-#: Inverter-native discharge (``self_consume`` quarter): no command, the battery
-#: covers the house load. The action stays ``hold``; only the text differs.
-_SELF_CONSUME_EN = "discharging the battery for own consumption"
-_SELF_CONSUME_NL = "de batterij ontlaadt voor eigen verbruik"
 _ALT_EN = {HOLD_ALTERNATIVE: "leaving the battery idle"}
 _ALT_NL = {HOLD_ALTERNATIVE: "de batterij ongebruikt laten"}
 
@@ -116,12 +114,9 @@ def _text(
     assessment: TariffAssessment,
     lang: str,
     recovery: RecoveryStep | None = None,
-    self_consume: bool = False,
 ) -> str:
     nl = lang == "nl"
     now = (_ACTION_NL if nl else _ACTION_EN)[action]
-    if self_consume and action is Action.HOLD:
-        now = _SELF_CONSUME_NL if nl else _SELF_CONSUME_EN
     if recovery is not None and action is Action.CHARGE:
         return (
             f"Nu: {now}. Deze lading herstelt de reserve tot de ondergrens."
@@ -170,12 +165,11 @@ def explain_decision(
     export_price: float,
     wear_eur_per_ac_kwh: float,
     recovery: RecoveryStep | None = None,
-    self_consume: bool = False,
 ) -> DecisionExplanation:
     """Explain the plan's current step; texts never exceed the state limit.
 
-    ``self_consume`` marks a ``hold``-advice quarter that is really the
-    inverter's own discharge for the house load; it changes the wording only.
+    A ``self_consume`` action is the inverter's own discharge for the house
+    load: no command and no alternative to compare against.
     """
     chosen, idle = step_costs(
         step,
@@ -185,14 +179,12 @@ def explain_decision(
         wear_eur_per_ac_kwh=wear_eur_per_ac_kwh,
     )
     # Holding has no other alternative to compare against.
-    alternatives = [] if action is Action.HOLD else [idle]
+    alternatives = [] if action in (Action.HOLD, Action.SELF_CONSUME) else [idle]
     benefit = decision_benefit(chosen, alternatives, assessment)
     is_recovery = recovery is not None and action is Action.CHARGE
     show = benefit.benefit_eur is not None and not is_recovery
     texts = {
-        lang: _text(action, benefit, assessment, lang, recovery, self_consume)[
-            :MAX_STATE_CHARS
-        ]
+        lang: _text(action, benefit, assessment, lang, recovery)[:MAX_STATE_CHARS]
         for lang in ("en", "nl")
     }
     return DecisionExplanation(
