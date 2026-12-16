@@ -39,7 +39,7 @@ def _reset_profile():
 
 def _learned(round_trip: float | None, confidence: float | None) -> SimpleNamespace:
     conf = {} if confidence is None else {"round_trip": confidence}
-    return SimpleNamespace(round_trip=round_trip, confidence=conf, windows_used=6)
+    return SimpleNamespace(round_trip=round_trip, confidence=conf, windows_valid=6)
 
 
 async def test_advanced_page_has_only_optional_fields(
