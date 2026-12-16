@@ -11310,6 +11310,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             target_day=day,
             start_index=int(index),
             built_at=now,
+            max_charge_kw=plan.state.limits.max_charge_kw,
         )
 
     @callback
