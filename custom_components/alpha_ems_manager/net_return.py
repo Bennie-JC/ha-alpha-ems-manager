@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
+from .const import MIN_QUARTER_COVERAGE
 from .ems.assets.battery import BatterySpec
 from .ems.insight.accounting import (
     NetReturn,
@@ -24,6 +25,7 @@ from .ems.insight.accounting import (
     stored_value_eur_kwh,
 )
 from .ems.insight.baseline import self_consumption_realised_by_day
+from .ems.insight.battery_flow_meter import MeasuredQuarter
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -583,6 +585,7 @@ class NetReturnAccumulator:
         baseline_battery: Callable[[], BatterySpec | None] | None = None,
         round_trip_efficiency_percent: float | None = None,
         terminal_slope_eur_kwh: float | None = None,
+        measured_battery: Callable[[datetime], MeasuredQuarter | None] | None = None,
     ) -> tuple[float | None, float | None]:
         """Record one refresh and return ``(today_eur, month_eur)``.
 
@@ -591,6 +594,13 @@ class NetReturnAccumulator:
         else ``price`` (the price at this refresh). Without any of the three
         the interval counts as incomplete minutes instead of being dropped; the
         stored energy is then valued at the last price seen (else zero).
+
+        ``measured_battery`` looks up the measured battery flow of a closed
+        quarter by its UTC start. The closing segment of a quarter (the one
+        that ends on the quarter end) takes the remainder of the measured
+        throughput and discharge after the steps already stored for that
+        quarter, when the coverage is at least ``MIN_QUARTER_COVERAGE``; the
+        other segments keep the refresh snapshot values.
         """
         self._round_trip_pct = round_trip_efficiency_percent
         self._terminal_slope = terminal_slope_eur_kwh
@@ -645,6 +655,12 @@ class NetReturnAccumulator:
                         continue
                     seg_h = (seg_end - seg_start).total_seconds() / 3600.0
                     load, pv, imp, exp, chg, dis = (v / 1000.0 * seg_h for v in values)
+                    throughput = battery_throughput_dc_kwh(chg, dis)
+                    remainder = self._measured_remainder(
+                        measured_battery, seg_start, seg_end
+                    )
+                    if remainder is not None:
+                        throughput, dis = remainder
                     self._flows.append(
                         StepFlow(
                             seg_start,
@@ -653,7 +669,7 @@ class NetReturnAccumulator:
                             pv,
                             imp,
                             exp,
-                            battery_throughput_dc_kwh(chg, dis),
+                            throughput,
                             soc_kwh,
                             discharge_dc_kwh=dis,
                         )
@@ -671,6 +687,50 @@ class NetReturnAccumulator:
         }
         self._ledger_incomplete_days &= keep_days
         return self._totals(now, tz, wear_eur_per_dc_kwh, value_price)
+
+    def _measured_remainder(
+        self,
+        lookup: Callable[[datetime], MeasuredQuarter | None] | None,
+        seg_start: datetime,
+        seg_end: datetime,
+    ) -> tuple[float, float] | None:
+        """``(throughput, discharge)`` still to book for a closing segment.
+
+        ``None`` unless the segment closes its quarter and the measured quarter
+        has enough coverage. The stored steps of the same quarter are deducted,
+        each remainder clamped at zero.
+        """
+        if lookup is None:
+            return None
+        quarter = _quarter_floor(seg_start)
+        if seg_end != quarter + _STEP:
+            return None
+        try:
+            measured = lookup(quarter)
+        except Exception:
+            _LOGGER.debug("Measured battery lookup failed", exc_info=True)
+            return None
+        if measured is None or not (
+            _finite(measured.charge_kwh)
+            and _finite(measured.discharge_kwh)
+            and _finite(measured.coverage)
+            and measured.coverage >= MIN_QUARTER_COVERAGE
+        ):
+            return None
+        booked_tp = booked_dis = 0.0
+        for flow in reversed(self._flows):
+            if _quarter_floor(flow.start) != quarter:
+                break
+            booked_tp += flow.throughput_dc_kwh
+            booked_dis += (
+                flow.throughput_dc_kwh
+                if flow.discharge_dc_kwh is None
+                else flow.discharge_dc_kwh
+            )
+        total = measured.charge_kwh + measured.discharge_kwh
+        throughput = max(0.0, total - booked_tp)
+        discharge = min(max(0.0, measured.discharge_kwh - booked_dis), throughput)
+        return throughput, discharge
 
     def _drop_old_months(self, now: datetime, tz: tzinfo) -> None:
         month = now.astimezone(tz).strftime("%Y-%m")

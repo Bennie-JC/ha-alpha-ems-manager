@@ -2672,6 +2672,7 @@ class ShadowRunner:
                 _LOGGER.debug("Plan-execution sample failed", exc_info=True)
             quarter_prices = self._quarter_prices(coordinator)
             price = quarter_prices.get(_quarter_floor(now))
+            meter = getattr(coordinator, "battery_flow_meter", None)
             self.net_totals = self.net_return.add(
                 now,
                 flows,
@@ -2687,6 +2688,7 @@ class ShadowRunner:
                     "plan_terminal_slope_eur_kwh",
                     None,
                 ),
+                meter.closed_quarter if isinstance(meter, BatteryFlowMeter) else None,
             )
             if self.net_return.no_soc_source and not self.soc_source_warned:
                 self.soc_source_warned = True
