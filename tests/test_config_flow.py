@@ -1263,6 +1263,30 @@ async def test_emergency_step_keeps_stored_values_when_keys_are_absent(
     }
 
 
+async def test_emergency_step_keeps_winter_window_when_months_are_absent(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """An unrelated save without the month fields keeps a stored winter window."""
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "emergency_winter_start_month": 11,
+            "emergency_winter_end_month": 3,
+        },
+    )
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    form = {
+        k: v
+        for k, v in _NON_OPTIONAL_FORM.items()
+        if k not in ("emergency_winter_start_month", "emergency_winter_end_month")
+    }
+    result = await hass.config_entries.options.async_configure(result["flow_id"], form)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["emergency_winter_start_month"] == 11
+    assert result["data"]["emergency_winter_end_month"] == 3
+
+
 async def test_emergency_step_clears_present_empty_values(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
