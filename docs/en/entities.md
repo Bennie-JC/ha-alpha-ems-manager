@@ -619,6 +619,10 @@ The investment not yet recovered (minus residual value) divided by the running n
 per day, summed over all devices. `unknown` with a reason when any device has no known
 investment or there is too little history.
 
+This sensor is created only when at least two devices have an investment amount (otherwise
+it would equal the single device sensor). When it is not created, an existing entry is
+removed silently at setup; no repair notice is raised.
+
 ---
 
 ## Control

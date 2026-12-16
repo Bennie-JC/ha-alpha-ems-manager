@@ -600,7 +600,9 @@ de waarde kan dalen wanneer de oudste dag eruit schuift.
 
 De nog niet terugverdiende investering (min restwaarde) gedeeld door het lopende
 nettorendement per dag, opgeteld over alle apparaten. `unknown` met een reden als een
-apparaat geen bekende investering heeft of er te weinig historie is.
+apparaat geen bekende investering heeft of er te weinig historie is. Wordt alleen aangemaakt als minstens twee apparaten een
+investeringsbedrag hebben; anders wordt hij niet aangemaakt en een bestaande entiteit stil
+verwijderd.
 
 ---
 
