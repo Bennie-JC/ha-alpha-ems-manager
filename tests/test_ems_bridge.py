@@ -1098,3 +1098,24 @@ def test_planned_import_refills_the_headroom():
     base = _headroom_prices(planned_export=[3.0] * 24)
     refilled = _headroom_prices(planned_export=[3.0] * 24, planned_import=[3.0] * 24)
     assert refilled[-1] > base[-1]
+
+
+def test_export_margin_option_reaches_the_problem():
+    r = b.build_problem_inputs(_snap(battery_export_margin_eur_per_kwh=0.01))
+    assert r.inputs is not None
+    assert r.inputs.problem.export_margin_eur_kwh == 0.01
+
+
+@pytest.mark.parametrize("raw", [0.0, -1.0, float("nan"), None])
+def test_export_margin_zero_or_unusable_restores_no_margin(raw):
+    r = b.build_problem_inputs(_snap(battery_export_margin_eur_per_kwh=raw))
+    assert r.inputs is not None
+    assert r.inputs.problem.export_margin_eur_kwh == 0.0
+
+
+def test_export_margin_is_read_from_the_coordinator_config():
+    cfg = SimpleNamespace(battery_export_margin_eur_per_kwh=0.02)
+    coord = SimpleNamespace(config=cfg)
+    snap = b.snapshot_from_coordinator(coord, NOW)
+    assert snap.battery_export_margin_eur_per_kwh == 0.02
+    assert b.snapshot_from_coordinator(SimpleNamespace(), NOW) is not None

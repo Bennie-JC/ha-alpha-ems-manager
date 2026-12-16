@@ -2720,6 +2720,32 @@ DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: Final = 0.005
 MIN_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: Final = 0.0
 MAX_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: Final = 1.0
 
+#: The margin battery export must beat self-consumption by. beta.72.
+#:
+#: **Basis: EUR per AC kWh the battery exports to the grid**, so only energy
+#: exported beyond what PV supplies directly is charged; PV export is never
+#: charged. It reaches the planner as ``Problem.export_margin_eur_kwh``. It
+#: makes the planner keep the energy in the house when exporting it earns only
+#: about the same, which the owner prefers when results are nearly equal.
+#:
+#: **Why 0.01.** Observed plans showed battery export winning over
+#: self-consumption by about 0.0065 EUR per kWh; a default above that gap makes
+#: such a case choose self-consumption. 0.01 is a small, documented floor, not
+#: a price estimate. This default changes plans for every installation; set 0 to
+#: restore the previous behaviour (no export margin).
+#:
+#: **It is a fourth basis next to the three disjoint ones above and stays
+#: disjoint from them:** ``minimum_trade_gain`` is per run,
+#: ``grid_charge_margin`` is per grid-caused charge kWh, wear is per kWh of
+#: throughput; this is per exported battery kWh. The optimiser takes the larger
+#: of this and any per-step margin, never a sum, and adds no wear on top (the LP
+#: already charges wear per kWh). It never lowers the reserve, writes no
+#: inverter setting and leaves the inverter's own discharge cutoff untouched.
+CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: Final = "battery_export_margin_eur_per_kwh"
+DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: Final = 0.01
+MIN_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: Final = 0.0
+MAX_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: Final = 1.0
+
 #: What the battery cost, what came back, and when it was bought. beta.42.
 #:
 #: **All four optional, because they are genuinely absent rather than defaulted** --

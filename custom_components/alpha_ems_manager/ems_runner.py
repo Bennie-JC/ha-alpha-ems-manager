@@ -1874,6 +1874,9 @@ def snapshot_from_refresh(
             getattr(coordinator, "inverter_max_ac_kw", None)
         ),
         battery_throughput_cost_eur_per_kwh=resolved_wear_eur_per_kwh(coordinator),
+        battery_export_margin_eur_per_kwh=getattr(
+            cfg, "battery_export_margin_eur_per_kwh", 0.0
+        ),
     )
 
 

@@ -153,6 +153,7 @@ from .const import (
     CONF_BATTERY_CHARGE_ENERGY_ENTITY,
     CONF_BATTERY_DISCHARGE_ENERGY_ENTITY,
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
+    CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
     CONF_BATTERY_MAX_CHARGE_KW,
@@ -250,6 +251,7 @@ from .const import (
     DEFAULT_ALLOW_GRID_CHARGING,
     DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST,
     DEFAULT_AUTO_DASHBOARD,
+    DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
@@ -1172,6 +1174,9 @@ class SourceConfig:
     #: :data:`CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH` for why the honest default
     #: is zero rather than a plausible-looking couple of cents.
     battery_throughput_cost_eur_per_kwh: float
+    #: Margin battery export must beat self-consumption by (EUR per exported AC
+    #: kWh); see :data:`CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH`.
+    battery_export_margin_eur_per_kwh: float
     allow_grid_charging: bool
     allow_battery_export: bool
     #: What the battery cost, what came back, and when it was bought. beta.42.
@@ -1350,6 +1355,10 @@ class SourceConfig:
             minimum_trade_gain_eur=resolved[PARAM_MIN_TRADE_GAIN].value,
             grid_charge_margin_eur_per_kwh=resolved[PARAM_GRID_CHARGE_MARGIN].value,
             battery_throughput_cost_eur_per_kwh=resolved[PARAM_WEAR].value,
+            battery_export_margin_eur_per_kwh=_number(
+                value(CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH),
+                DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+            ),
             allow_grid_charging=bool(
                 value(CONF_ALLOW_GRID_CHARGING, DEFAULT_ALLOW_GRID_CHARGING)
             ),

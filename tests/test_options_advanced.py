@@ -61,6 +61,7 @@ async def test_advanced_page_has_only_optional_fields(
         "minimum_trade_gain_eur",
         "grid_charge_margin_eur_per_kwh",
         "battery_throughput_cost_eur_per_kwh",
+        "battery_export_margin_eur_per_kwh",
         "own_price_source_enabled",
         "own_price_source_order",
         "entsoe_token",
@@ -217,3 +218,21 @@ async def test_advanced_form_serialises_like_the_frontend(
         result["flow_id"], defaults
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_export_margin_field_defaults_and_saves(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.const import (
+        CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+    )
+
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    keys = {str(k): k for k in result["data_schema"].schema}
+    marker = keys[CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH]
+    assert marker.description["suggested_value"] == 0.01
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: 0.0}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH] == 0.0

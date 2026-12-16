@@ -109,6 +109,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "minimum_trade_gain_eur",
         "grid_charge_margin_eur_per_kwh",
         "battery_throughput_cost_eur_per_kwh",
+        "battery_export_margin_eur_per_kwh",
         "own_price_source_enabled",
         "own_price_source_order",
         "entsoe_token",
