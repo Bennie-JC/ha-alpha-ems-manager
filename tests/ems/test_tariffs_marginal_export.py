@@ -120,3 +120,26 @@ def test_year_change_large_headroom_is_not_carried_into_2027():
 
 def test_year_change_exhausted_headroom_prices_2026_at_feed_in():
     assert _year_change(0.0) == pytest.approx((FEED, FEED, FEED, FEED))
+
+
+def test_headroom_runs_out_inside_the_horizon_at_full_export_capacity():
+    """Each netting quarter spends its full export capacity of the headroom.
+
+    The price therefore falls to the feed-in price a few quarters in, even while
+    netting stays active, because the horizon's capacity exceeds the headroom.
+    """
+    capacity, headroom = 2.5, 12.3
+    p = marginal_export_prices(
+        [IMP] * 8,
+        [FEED] * 8,
+        [True] * 8,
+        [capacity] * 8,
+        headroom,
+        0.0,
+        None,
+        True,
+    ).prices
+    assert p[:4] == (IMP,) * 4
+    share = (headroom - 4 * capacity) / capacity
+    assert p[4] == pytest.approx(share * IMP + (1 - share) * FEED)
+    assert p[5:] == (FEED,) * 3

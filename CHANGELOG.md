@@ -24,6 +24,7 @@ Release: #2457 is resolved by publishing beta.71 as a full release (`release.yml
 - Describe `self_consume` quarters as discharge for own use in the decision explanation (#2464, issues #2450, #2455, #2456).
 - Recognise the real mode-1 dispatch label by number in `dispatch_mode_of` (#2470, issue #2459).
 - Loosen the AlphaESS recogniser to the documented dispatch modes and make version sensors informational (#2466, issue #2451).
+- Close the planner's battery-export bound whenever `allow_battery_export` is off, in every control mode, and report what closed it under `battery_export_plan_gate` in the control diagnostics (issue #2476).
 
 ### Added
 

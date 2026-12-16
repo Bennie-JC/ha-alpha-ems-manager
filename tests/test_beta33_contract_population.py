@@ -88,8 +88,8 @@ async def test_no_contract_field_is_null_across_every_published_target(
     # target, the only one that carries ``grid_target_kwh``. Open the gate so
     # the sweep keeps covering that builder.
     with patch(
-        "custom_components.alpha_ems_manager.coordinator.battery_export_plannable",
-        return_value=True,
+        "custom_components.alpha_ems_manager.coordinator.battery_export_block_reason",
+        return_value=None,
     ):
         coordinator = await planning_coordinator(hass, setup_integration, frank)
     targets = list(coordinator.execution_targets)

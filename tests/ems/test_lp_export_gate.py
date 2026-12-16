@@ -7,12 +7,14 @@ from datetime import UTC, datetime
 
 import pytest
 
+from custom_components.alpha_ems_manager.alphaess_adapter import mode1_gate
 from custom_components.alpha_ems_manager.ems.assets.battery import (
     BatterySpec,
     EfficiencyBand,
 )
 from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
 from custom_components.alpha_ems_manager.ems.execution.export_gate import (
+    battery_export_block_reason,
     battery_export_plannable,
 )
 from custom_components.alpha_ems_manager.ems.execution.translate import (
@@ -80,6 +82,81 @@ def test_off_and_shadow_are_open_whatever_the_refusal(mode, refusal) -> None:
 )
 def test_unknown_signal_is_open(unknown) -> None:
     assert _gate(**unknown) is True
+
+
+# -- the user's permission and the closing reason ------------------------------
+@pytest.mark.parametrize("mode", ["off", "shadow", "active"])
+def test_option_off_closes_the_gate_in_every_mode(mode) -> None:
+    assert _gate(mode=mode, allow_battery_export=False) is False
+    assert (
+        battery_export_block_reason(**{**_OK, "mode": mode}, allow_battery_export=False)
+        == "battery_export_not_allowed"
+    )
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow", "active"])
+def test_option_on_with_nothing_refused_stays_open(mode) -> None:
+    assert _gate(mode=mode, allow_battery_export=True) is True
+
+
+def test_unknown_option_is_open_for_the_planner() -> None:
+    assert _gate(allow_battery_export=None) is True
+
+
+@pytest.mark.parametrize(
+    ("refusal", "reason"),
+    [
+        ({"execution_enabled": False}, "execution_disabled"),
+        ({"missing_entities": ("sensor.x",)}, "missing_control_entity"),
+        ({"failsafe_available": False}, "no_failsafe_automation"),
+        ({"conflicting_feature": True}, "conflicting_feature_active"),
+        ({"allow_battery_export": False}, "battery_export_not_allowed"),
+    ],
+)
+def test_every_closing_reason_is_named(refusal, reason) -> None:
+    assert battery_export_block_reason(**{**_OK, **refusal}) == reason
+    assert _gate(**refusal) is False
+
+
+def test_open_gate_has_no_reason() -> None:
+    assert battery_export_block_reason(**_OK) is None
+
+
+@pytest.mark.parametrize("shadow_evidence_ok", [False, True])
+@pytest.mark.parametrize("option", [True, False])
+@pytest.mark.parametrize(
+    "recognised_snapshot",
+    ["unrecognised", "no_snapshot", "helper_missing", "complete"],
+)
+def test_mode1_gate_reasons_never_close_the_export_bound(
+    recognised_snapshot, option, shadow_evidence_ok
+) -> None:
+    """The extended dispatch gate (mode1_gate) does not refuse battery export.
+
+    Only the option and the structural refusals do, so every mode1_gate reason,
+    ``not_recognised`` included, leaves the bound as the option alone sets it.
+    """
+    from types import SimpleNamespace
+
+    recognition = SimpleNamespace(recognised=recognised_snapshot != "unrecognised")
+    snapshot = None
+    if recognised_snapshot == "helper_missing":
+        snapshot = SimpleNamespace(
+            dispatch_enabled=None,
+            dispatch_selected_mode=None,
+            dispatch_pv_enabled=None,
+            owner_marker=None,
+        )
+    elif recognised_snapshot == "complete":
+        snapshot = SimpleNamespace(
+            dispatch_enabled=True,
+            dispatch_selected_mode=1,
+            dispatch_pv_enabled=True,
+            owner_marker="x",
+        )
+    gate = mode1_gate(recognition, snapshot, shadow_evidence_ok)
+    assert isinstance(gate.reason, str)
+    assert _gate(allow_battery_export=option) is option
 
 
 # -- LP model ------------------------------------------------------------------

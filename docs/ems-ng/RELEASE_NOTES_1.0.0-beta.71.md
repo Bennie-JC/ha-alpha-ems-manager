@@ -23,6 +23,7 @@ beta.70 was published as a pre-release, so HACS and the Home Assistant update en
 - Ledger: the stored-energy valuation in the net-return ledger is capped at price x one-way efficiency and the plan's terminal value (#2442).
 - Prices: tomorrow availability and its reason are derived in the own-led price forecast (#2443); the export price sensor names the real export basis under netting (#2446).
 - Forecast: the reliability sensor exposes why it is unknown (#2444); the three 'today' house-load totals are traceable in `battery_plan.forecast.today` (#2445); the load forecast error trend has a restart round-trip test and scored-quarter diagnostics (#2467).
+- Export permission: the planner no longer plans battery sales while `allow_battery_export` is off, and the control diagnostics name what closed the export bound in `battery_export_plan_gate` (issue #2476).
 - Planner: a reason is recorded for planned grid-charge quarters that never opened (#2447); the floor-hold rearm margin scales with maximum discharge power and tick length (#2448); `self_consume` quarters are described as discharge for own use (#2464).
 - Repairs: the `fqp_no_longer_needed` repair is cleared once the user has dismissed it (#2463).
 - Payback: `payback_battery` shows `sample_days` and `needed_days` while history is insufficient (#2465).

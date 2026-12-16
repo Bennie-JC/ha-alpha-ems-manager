@@ -547,7 +547,10 @@ from .ems.emergency_reserve.runtime import (
 )
 from .ems.emergency_reserve.types import ReserveDecision
 from .ems.execution.decision import decision_at
-from .ems.execution.export_gate import battery_export_plannable
+from .ems.execution.export_gate import (
+    battery_export_block_reason,
+    option_block_reason,
+)
 from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.execution.lp_floor_hold import (
     decide_lp_floor_hold,
@@ -2436,6 +2439,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Last result of ``battery_export_plannable``; the planner reads it at
         #: each replan. True (open) until a control context says otherwise.
         self.battery_export_plannable: bool = True
+        #: Why that gate is closed (None while open); reported in diagnostics.
+        self.battery_export_block_reason: str | None = None
         #: Session-scoped comparison of measured state of charge against measured
         #: battery power. Instrumentation: it gates nothing.
         self.soc_coherence = SocCoherenceMonitor()
@@ -11873,6 +11878,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "mode": CONTROL_MODE_OFF,
             "state": CONTROL_STATE_OFF,
             "extended_dispatch_gate": self._extended_dispatch_gate_report(snapshot),
+            "battery_export_plan_gate": {
+                "plannable": self.battery_export_plannable,
+                "closed_by": self.battery_export_block_reason,
+            },
             "pv_switch_gate": self._pv_switch_gate_report(snapshot),
             "recognition": self._recognition_report(snapshot),
             "execution_available": CONTROL_EXECUTION_AVAILABLE,
@@ -17730,7 +17739,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # selecting Off means. So Off now looks for a dispatch of its own and
             # stops it; after that it is silent, and every later refresh returns
             # from here having written nothing.
-            self.battery_export_plannable = True
+            self.battery_export_block_reason = option_block_reason(
+                self.config.allow_battery_export
+            )
+            self.battery_export_plannable = self.battery_export_block_reason is None
             return self._off_report(now)
 
         capability = discover(self.hass)
@@ -17840,7 +17852,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         # Planner gate: same context fields ``_export_verdict`` feeds
         # ``authorize_export``; only persistent structural refusals close it.
-        self.battery_export_plannable = battery_export_plannable(
+        self.battery_export_block_reason = battery_export_block_reason(
             mode=mode,
             execution_enabled=self.config.control_execution_enabled,
             missing_entities=tuple(context.missing_entities)
@@ -17849,7 +17861,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             conflicting_feature=bool(
                 context.excess_export_active or context.peak_shaving_active
             ),
+            allow_battery_export=self.config.allow_battery_export,
         )
+        self.battery_export_plannable = self.battery_export_block_reason is None
         # **Our own floor hold is ours for the safety gate** (#2113). It carries
         # the marker but no run record, so it is not ``owned`` -- which stays strict for
         # every stop and sustain decision -- but it is a dispatch Alpha EMS wrote
@@ -18719,6 +18733,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "mode": mode,
             "state": state,
             "extended_dispatch_gate": self._extended_dispatch_gate_report(snapshot),
+            "battery_export_plan_gate": {
+                "plannable": self.battery_export_plannable,
+                "closed_by": self.battery_export_block_reason,
+            },
             "pv_switch_gate": self._pv_switch_gate_report(snapshot),
             "recognition": self._recognition_report(snapshot),
             "execution_available": CONTROL_EXECUTION_AVAILABLE,
