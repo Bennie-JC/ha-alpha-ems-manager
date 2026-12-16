@@ -14,6 +14,10 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Final
 
+from ...const import (
+    ROI_MIN_SAMPLE_DAYS,
+    ROI_PAYBACK_UNAVAILABLE_INSUFFICIENT_HISTORY,
+)
 from ...data_provider.reasons import (
     REASON_NO_INVESTMENT as ROI_UNAVAILABLE_NO_INVESTMENT,
 )
@@ -46,6 +50,10 @@ class DeviceReturn:
     net_return: Reading
     residual_value: Reading
     payback_days: Reading
+    #: Payback inputs, so the total can apply the same definition.
+    cumulative_net_eur: float | None = None
+    trailing_mean_eur_per_day: float | None = None
+    sample_days: int = 0
 
 
 @dataclass(frozen=True)
@@ -165,25 +173,33 @@ def residual_value(
 
 def payback_time(
     investment_eur: float | None,
-    residual: Reading,
-    rate_eur_per_day: float | None,
+    cumulative_net_return_eur: float | None,
+    trailing_mean_eur_per_day: float | None,
+    sample_days: int,
+    *,
+    min_sample_days: int = ROI_MIN_SAMPLE_DAYS,
 ) -> Reading:
-    """Days to recover ``investment - residual`` at the running net-return rate.
+    """Days to earn back the open investment at the trailing mean net return.
 
-    Unknown or non-positive investment: no-investment reason. No positive
-    rate: no-benefit reason. Already recovered (residual >= investment): 0.0
-    days with ``basis["recovered"]``.
+    ``open = investment - cumulative_net_return`` (the depreciated value is not
+    an input); ``payback = open / trailing_mean``, the mean being that of the
+    net return after wear over the last sealed complete days. Unknown or
+    non-positive investment: no-investment reason. Fewer than
+    ``min_sample_days`` complete days: insufficient-history reason. Already
+    recovered (open <= 0): 0.0 days with ``basis["recovered"]``. No positive
+    mean: no-benefit reason.
     """
     if not _known_amount(investment_eur):
         return _payback(None, ROI_UNAVAILABLE_NO_INVESTMENT)
-    if residual.value is None:
-        return _payback(None, residual.reason)
-    if rate_eur_per_day is None or not rate_eur_per_day > 0:
-        return _payback(None, ROI_PAYBACK_UNAVAILABLE_NO_BENEFIT)
-    open_amount = investment_eur - residual.value
+    if sample_days < min_sample_days or cumulative_net_return_eur is None:
+        return _payback(None, ROI_PAYBACK_UNAVAILABLE_INSUFFICIENT_HISTORY)
+    open_amount = investment_eur - cumulative_net_return_eur
     if open_amount <= 0:
         return _payback(0.0, None, {"recovered": True})
-    return _payback(open_amount / rate_eur_per_day, None, {"recovered": False})
+    mean = trailing_mean_eur_per_day
+    if mean is None or not math.isfinite(mean) or not mean > 0:
+        return _payback(None, ROI_PAYBACK_UNAVAILABLE_NO_BENEFIT)
+    return _payback(open_amount / mean, None, {"recovered": False})
 
 
 def _payback(value, reason, basis=None) -> Reading:
@@ -203,8 +219,14 @@ def device_return(
     device_class: str = "battery",
     life_years: float | None = None,
     period: str | None = None,
+    trailing_mean_eur_per_day: float | None = None,
+    sample_days: int | None = None,
 ) -> DeviceReturn:
-    """All four definitions for one device over a period of ``period_days``."""
+    """All four definitions for one device over a period of ``period_days``.
+
+    The payback uses the trailing mean and complete-day count of the caller;
+    without them the whole period (``period_days`` days) is the window.
+    """
     if not period_days > 0:
         raise ValueError("period_days must be positive")
     net_reading = net_return_after_wear(net, period=period)
@@ -215,13 +237,21 @@ def device_return(
         device_class=device_class,
         life_years=life_years,
     )
-    rate = net_reading.value / period_days
+    if trailing_mean_eur_per_day is None:
+        trailing_mean_eur_per_day = net_reading.value / period_days
+    if sample_days is None:
+        sample_days = int(period_days)
     return DeviceReturn(
         device,
         savings_vs_baseline(net, period=period),
         net_reading,
         residual,
-        payback_time(investment_eur, residual, rate),
+        payback_time(
+            investment_eur, net_reading.value, trailing_mean_eur_per_day, sample_days
+        ),
+        net_reading.value,
+        trailing_mean_eur_per_day,
+        sample_days,
     )
 
 
@@ -272,6 +302,14 @@ def summarize(
         _realised("savings_vs_no_battery", savings, basis="no_battery"),
         _realised("net_return_after_wear", net_total),
         residual,
-        payback_time(total_invest, residual, net_total / period_days),
+        payback_time(
+            total_invest,
+            math.fsum(d.cumulative_net_eur or 0.0 for d in devices),
+            math.fsum(d.trailing_mean_eur_per_day or 0.0 for d in devices),
+            min((d.sample_days for d in devices), default=0),
+        ),
+        net_total,
+        math.fsum(d.trailing_mean_eur_per_day or 0.0 for d in devices),
+        min((d.sample_days for d in devices), default=0),
     )
     return ReturnSummary(devices, total)
