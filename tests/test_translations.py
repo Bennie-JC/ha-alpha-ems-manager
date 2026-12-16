@@ -1047,3 +1047,27 @@ def test_reserve_enforcement_repair_text_exists_in_both_languages() -> None:
         assert issue["title"].strip()
         assert "{reason}" in issue["description"]
         assert "fix_flow" not in issue
+
+
+@pytest.mark.parametrize(
+    ("language", "default_text"), [("en", "default 0.02"), ("nl", "standaard 0,02")]
+)
+def test_export_margin_description_names_the_shipped_default(
+    language: str, default_text: str
+) -> None:
+    """The margin's description exists in en and nl and states the 0.02 default."""
+    from custom_components.alpha_ems_manager.const import (
+        DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+    )
+
+    assert DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH == 0.02
+    path = (
+        Path(__file__).parent.parent
+        / "custom_components"
+        / "alpha_ems_manager"
+        / "translations"
+        / f"{language}.json"
+    )
+    step = json.loads(path.read_text(encoding="utf-8"))["options"]["step"]["advanced"]
+    assert step["data"]["battery_export_margin_eur_per_kwh"]
+    assert default_text in step["data_description"]["battery_export_margin_eur_per_kwh"]
