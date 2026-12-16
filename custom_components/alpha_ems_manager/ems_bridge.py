@@ -62,6 +62,7 @@ from .ems.forecast.efficiency_resolve import (
 from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.capacity_trend import CapacityTrendState
+from .ems.insight.wear_exposure import usage_ratio
 from .ems.optimizer.margins import effective_export_margin, effective_hurdle
 from .ems.optimizer.model import Problem, clamp_exports
 from .ems.optimizer.params import season_margin_factor
@@ -81,7 +82,9 @@ from .ems.optimizer.wear_derivation import (
     CAPACITY_SOURCE_OPTION,
     CAPACITY_SOURCE_SYSTEM,
     WearResolution,
+    resolve_warranty_cycles,
     resolve_wear_dc,
+    warranty_terms,
 )
 from .ems.planner.loop import PlannerInputs
 from .ems.reserve_model.recovery_mode import resolve_recovery_mode
@@ -274,6 +277,8 @@ class BridgeSnapshot:
     # derived, never a stored default).
     wear_options: Mapping[str, Any] | None = None
     wear_capacity_raise: float | None = None
+    # Learned usage ratio (history over the warranty terms); None: plain average.
+    wear_usage_ratio: float | None = None
     # EUR per exported AC battery kWh; reaches ``Problem.export_margin_eur_kwh``.
     battery_export_margin_eur_per_kwh: float = 0.0
     # Cap of the forecast-uncertainty export margin (EUR per exported AC kWh);
@@ -512,6 +517,7 @@ def wear_for_battery(snap: BridgeSnapshot, battery: BatterySpec) -> WearResoluti
         band.eta_charge,
         band.eta_discharge,
         snap.wear_capacity_raise,
+        snap.wear_usage_ratio,
     )
 
 
@@ -1240,6 +1246,36 @@ def capacity_raise_for(coordinator: Any, today: date | None = None) -> float | N
     return None
 
 
+def usage_ratio_for(
+    coordinator: Any, options: Mapping[str, Any] | None = None
+) -> float | None:
+    """The learned usage ratio from ``coordinator.wear_exposure`` (never raises).
+
+    Uses the capacity the resolver uses (learned when in range) and the warranty
+    terms. ``None`` below 30 counted days, without a window or on garbage.
+    """
+    try:
+        days = getattr(getattr(coordinator, "wear_exposure", None), "days", None)
+        if not isinstance(days, dict):
+            return None
+        opts = entry_options(coordinator) if options is None else options
+        cfg = getattr(coordinator, "config", None)
+        learned = getattr(
+            getattr(coordinator, "learned_battery", None), "capacity_kwh", None
+        )
+        cap, _source = _system_first_capacity(
+            getattr(cfg, "battery_capacity_kwh", None), learned
+        )
+        return usage_ratio(
+            days,
+            cap if _fin(cap) else None,
+            resolve_warranty_cycles(opts),
+            warranty_terms(opts)["warranty_years"].value,
+        )
+    except Exception:
+        return None
+
+
 def resolved_wear_dc(
     coordinator: Any, today: date | None = None, *, apply_raise: bool = True
 ) -> WearResolution:
@@ -1267,6 +1303,7 @@ def resolved_wear_dc(
         eta,
         eta,
         capacity_raise_for(coordinator, today) if apply_raise else None,
+        usage_ratio_for(coordinator),
     )
 
 
@@ -1336,6 +1373,7 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         grid_charge_margin_eur_per_kwh=c("grid_charge_margin_eur_per_kwh", 0.0),
         wear_options=options,
         wear_capacity_raise=capacity_raise_for(coordinator),
+        wear_usage_ratio=usage_ratio_for(coordinator, options),
         battery_export_margin_eur_per_kwh=c("battery_export_margin_eur_per_kwh", 0.0),
         export_uncertainty_cap_eur_per_kwh=c("export_uncertainty_cap_eur_per_kwh", 0.0),
     )

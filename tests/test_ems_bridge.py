@@ -1263,6 +1263,81 @@ def test_uncertainty_cap_is_read_from_the_coordinator_config():
     assert snap.export_uncertainty_cap_eur_per_kwh == 0.01
 
 
+def _exposure(n_days: int, throughput_kwh: float) -> SimpleNamespace:
+    days = {
+        f"2026-01-{i + 1:02d}": {"step_quarters": 96, "throughput_kwh": throughput_kwh}
+        for i in range(n_days)
+    }
+    return SimpleNamespace(days=days)
+
+
+def _wear_coordinator(exposure, options=None):
+    coord = _coordinator_with_options(
+        {"battery_investment_eur": 5000.0, **(options or {})}
+    )
+    if exposure is not None:
+        coord.wear_exposure = exposure
+    return coord
+
+
+def test_wear_usage_ratio_is_filled_from_the_exposure_days():
+    snap = b.snapshot_from_coordinator(_wear_coordinator(_exposure(30, 10.0)), NOW)
+    expected = (10.0 / (2 * 10.0)) * 365 * 10 / 3110.0
+    assert snap.wear_usage_ratio == pytest.approx(expected)
+
+
+def test_wear_usage_ratio_is_none_below_thirty_counted_days():
+    snap = b.snapshot_from_coordinator(_wear_coordinator(_exposure(29, 10.0)), NOW)
+    assert snap.wear_usage_ratio is None
+
+
+@pytest.mark.parametrize(
+    "exposure",
+    [
+        None,
+        SimpleNamespace(days=None),
+        SimpleNamespace(days="x"),
+        object(),
+        5,
+        SimpleNamespace(days={"a": 1, "b": None}),
+    ],
+)
+def test_garbage_exposure_resolves_to_the_plain_average_and_never_raises(exposure):
+    coord = _wear_coordinator(exposure)
+    assert b.usage_ratio_for(coord) is None
+    snap = b.snapshot_from_coordinator(coord, NOW)
+    assert snap.wear_usage_ratio is None
+    plain = _wear_coordinator(None)
+    assert b.resolved_wear_dc(coord).eur_per_dc_kwh == pytest.approx(
+        b.resolved_wear_dc(plain).eur_per_dc_kwh
+    )
+    assert b.resolved_wear_dc(coord).inputs["marginal_factor"] == 1.0
+
+
+def test_every_reader_returns_the_same_wear_for_the_same_state():
+    coord = _wear_coordinator(_exposure(40, 12.0))
+    snap = b.snapshot_from_coordinator(coord, NOW)
+    battery = b._battery(snap)
+    planner = b.wear_for_battery(snap, battery)
+    outside = b.resolved_wear_dc(coord)
+    no_raise = b.resolved_wear_dc(coord, apply_raise=False)
+    assert planner.inputs["usage_ratio"] is not None
+    assert planner.eur_per_dc_kwh == pytest.approx(outside.eur_per_dc_kwh)
+    assert planner.eur_per_dc_kwh == pytest.approx(no_raise.eur_per_dc_kwh)
+    assert no_raise.inputs["usage_ratio"] == outside.inputs["usage_ratio"]
+
+
+def test_lp_wear_coefficient_grows_with_the_usage_history():
+    values = {}
+    for name, tp in {"low": 3.0, "mid": 12.0, "high": 25.0}.items():
+        snap = b.snapshot_from_coordinator(_wear_coordinator(_exposure(40, tp)), NOW)
+        battery = b._battery(snap)
+        values[name] = b.wear_for_battery(snap, battery).eur_per_dc_kwh
+        problem = b.build_problem_inputs(snap).inputs.problem
+        assert problem.battery.wear_eur_per_dc_kwh == pytest.approx(values[name])
+    assert values["low"] < values["mid"] < values["high"]
+
+
 # --- netting headroom from the resolver (#2669) ------------------------------
 
 
