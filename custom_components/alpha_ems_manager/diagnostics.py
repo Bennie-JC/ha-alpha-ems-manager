@@ -77,6 +77,7 @@ from .ems.forecast.load_components import (
 from .ems.forecast.state import LearnedState
 from .ems.insight.counter_side import SIDE_UNDETERMINED, classify_counter_side
 from .ems.insight.efficiency import efficiency_consistency
+from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
 from .ems.insight.value_labels import LABEL_DERIVED, not_computed
@@ -1287,6 +1288,7 @@ def evidence_store_diagnostics(coordinator: Any) -> dict[str, Any]:
         )
         counts["evaluation_days"] = store.section_count("evaluation")
         counts["regret_days"] = store.section_count("regret")
+        counts.update(findings_counts(store.section_payloads(SECTION_FINDINGS)))
         counts["quarters_recorded"] = int(
             getattr(runner, "evidence_quarters_recorded", 0)
         )
@@ -1302,6 +1304,8 @@ def evidence_store_diagnostics(coordinator: Any) -> dict[str, Any]:
                 "sections_written",
                 "evaluation_days",
                 "regret_days",
+                "findings_quarter",
+                "findings_day",
                 "quarters_recorded",
             ),
             f"not computed: {reason}",

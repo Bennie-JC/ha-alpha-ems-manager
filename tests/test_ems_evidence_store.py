@@ -219,3 +219,35 @@ async def test_regret_section_survives_a_restart(
         "not computed"
     )
     assert fresh.get_day("2026-06-12")[SECTION_REGRET]["failed_step"] == "realised"
+
+
+async def test_findings_section_survives_a_restart_and_version_load(
+    hass: HomeAssistant,
+) -> None:
+    from custom_components.alpha_ems_manager.ems.insight.findings import (
+        SECTION_FINDINGS,
+        build_findings,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.regret_ladder import (
+        STEPS,
+        LadderInput,
+        build_regret_record,
+    )
+
+    zero = [0.0, 0.0]
+    costs = dict.fromkeys(STEPS, zero) | {"realised": [0.7, 0.0]}
+    findings = build_findings(
+        build_regret_record(LadderInput(costs, ["00:00", "00:15"]))
+    )
+    store = _store(hass)
+    await store.async_load()
+    assert store.merge_section("2026-06-11", SECTION_FINDINGS, findings)
+    assert store.merge_section("2026-06-10", SECTION_FINDINGS, findings)
+    await store.async_flush()
+    fresh = _store(hass)
+    await fresh.async_load()
+    assert fresh.section_count(SECTION_FINDINGS) == 2
+    assert fresh.get_day("2026-06-11")[SECTION_FINDINGS] == json.loads(
+        json.dumps(findings)
+    )
+    assert len(fresh.section_payloads(SECTION_FINDINGS)) == 2

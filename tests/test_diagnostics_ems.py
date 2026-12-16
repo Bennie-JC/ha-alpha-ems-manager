@@ -649,10 +649,13 @@ async def test_runtime_store_block_has_nested_evidence_counts_only(
         "sections_written",
         "evaluation_days",
         "regret_days",
+        "findings_quarter",
+        "findings_day",
         "quarters_recorded",
     }
     assert evidence["sections"] == 1 and evidence["refused"] == 0
     assert evidence["evaluation_days"] == 0
+    assert evidence["findings_quarter"] == 0 and evidence["findings_day"] == 0
     coordinator.evidence_store.merge_section(
         coordinator.evidence_store._now().date().isoformat(), "evaluation", {"x": 1}
     )
