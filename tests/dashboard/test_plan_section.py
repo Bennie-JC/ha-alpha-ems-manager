@@ -59,15 +59,16 @@ def _all_text(obj):
     return json.dumps(obj)
 
 
-def test_plan_section_has_the_four_cards():
+def test_plan_section_has_the_five_cards():
     cards = _plan_section()
     assert [c["type"] for c in cards] == [
         "markdown",
         "markdown",
         "conditional",
+        "markdown",
         "entities",
     ]
-    assert cards[3]["entities"] == [
+    assert cards[4]["entities"] == [
         f"sensor.reg_{const.SENSOR_IMPORT_PRICE}",
         f"sensor.reg_{const.SENSOR_EXPORT_PRICE}",
         f"sensor.reg_{const.SENSOR_BATTERY_PLANNED_POWER}",
@@ -89,7 +90,7 @@ def test_explanation_absent_drops_its_card_and_every_reference():
 def test_plan_series_absent_drops_the_upcoming_card():
     cards = _plan_section(absent={const.SENSOR_LP_PLAN_SERIES})
     assert PLAN not in _all_text(cards)
-    assert len(cards) == 3
+    assert len(cards) == 4
 
 
 def test_nothing_resolved_gives_no_plan_view():
@@ -543,3 +544,81 @@ def test_upcoming_finds_the_natural_deficit_block_in_real_lp_series_rows():
         f"\u2248 {battery_kwh:.2f} kWh"
     )
     assert len(lines) == 2 and "Charge from solar" in lines[1]
+
+
+def _fallback():
+    return _plan_section()[3]
+
+
+def test_fallback_card_is_gated_on_unconfirmed_tariffs_and_names_the_fields():
+    card = _fallback()
+    content = card["content"]
+    explanation = f"sensor.reg_{const.SENSOR_NG_DECISION_EXPLANATION}"
+    assert content.startswith(
+        f"{{% if state_attr('{explanation}', 'tariffs_confirmed') == false %}}"
+    )
+    assert content.endswith("{% endif %}")
+    for attr in ("tariff_status", "gate_reasons", "safe_behaviour"):
+        assert f"state_attr('{explanation}', '{attr}')" in content
+    assert card["title"] == TITLES["en"]["card_fallback_active"]
+
+
+def test_fallback_card_texts_exist_in_en_and_nl():
+    for key in (
+        "card_fallback_active",
+        "fallback_active_text",
+        "fallback_label_status",
+        "fallback_label_reasons",
+        "fallback_label_behaviour",
+    ):
+        assert TITLES["en"][key] and TITLES["nl"][key]
+        assert TITLES["nl"][key] != TITLES["en"][key]
+
+
+def test_fallback_card_absent_without_the_explanation_sensor():
+    cards = _plan_section(absent={const.SENSOR_NG_DECISION_EXPLANATION})
+    assert "gate_reasons" not in json.dumps(cards)
+
+
+def _render_fallback(attrs):
+    template = Environment().from_string(_fallback()["content"])
+    return template.render(state_attr=lambda _entity, name: attrs.get(name)).strip()
+
+
+def test_fallback_card_renders_only_while_tariffs_are_unconfirmed():
+    shown = _render_fallback(
+        {
+            "tariffs_confirmed": False,
+            "tariff_status": "missing",
+            "gate_reasons": ["unconfirmed_supplier_profile", "x"],
+            "safe_behaviour": "block_arbitrage",
+        }
+    )
+    assert TITLES["en"]["fallback_active_text"] in shown
+    assert "unconfirmed_supplier_profile, x" in shown
+    assert "missing" in shown and "block_arbitrage" in shown
+    assert _render_fallback({"tariffs_confirmed": True}) == ""
+
+
+def test_decision_attributes_carry_the_gate_fields_json_serialisable():
+    from custom_components.alpha_ems_manager.ems.tariffs.gate import TariffGateState
+
+    gate = TariffGateState(
+        window_start=None,
+        window_end=None,
+        regime_start="netting_2026",
+        regime_end="netting_2026",
+        tariff_status="missing",
+        blocked_steps=4,
+        reasons=("b", "a"),
+        safe_behaviour="block_arbitrage",
+    )
+    coordinator = SimpleNamespace(ems_shadow=SimpleNamespace(tariff_gate=gate))
+    attrs = sensor._ng_decision_explanation_attributes(coordinator)
+    assert json.loads(json.dumps(attrs)) == {
+        "tariff_status": "missing",
+        "gate_reasons": ["a", "b"],
+        "safe_behaviour": "block_arbitrage",
+    }
+    empty = SimpleNamespace(ems_shadow=SimpleNamespace(tariff_gate=None))
+    assert "safe_behaviour" not in sensor._ng_decision_explanation_attributes(empty)

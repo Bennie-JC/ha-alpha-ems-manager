@@ -343,7 +343,7 @@ def _plan_cards(
         ],
         t("card_plan_prices"),
     )
-    return [decision, upcoming, blocked, prices]
+    return [decision, upcoming, blocked, _fallback_card(explanation, t), prices]
 
 
 #: Maps a sensor key to the registry entity id, or ``None`` when absent.
@@ -374,6 +374,27 @@ def registry_resolver(registry_entries: Iterable[Any], entry_id: str) -> Resolve
         return by_unique_id.get(f"{entry_id}_{key}")
 
     return resolve
+
+
+def _fallback_card(explanation: str | None, t: TitleLookup) -> dict[str, Any] | None:
+    """The safe-fallback indicator, rendered only while tariffs are unconfirmed."""
+    if explanation is None:
+        return None
+    content = _fill(
+        "{% if state_attr('@E@', 'tariffs_confirmed') == false %}"
+        "@TEXT@\n\n**@L_STATUS@:** {{ state_attr('@E@', 'tariff_status') }}\n\n"
+        "**@L_REASONS@:** {{ state_attr('@E@', 'gate_reasons') | join(', ') }}\n\n"
+        "**@L_BEHAVIOUR@:** {{ state_attr('@E@', 'safe_behaviour') }}"
+        "{% endif %}",
+        {
+            "E": explanation,
+            "TEXT": t("fallback_active_text"),
+            "L_STATUS": t("fallback_label_status"),
+            "L_REASONS": t("fallback_label_reasons"),
+            "L_BEHAVIOUR": t("fallback_label_behaviour"),
+        },
+    )
+    return {"type": "markdown", "title": t("card_fallback_active"), "content": content}
 
 
 def _price_source_card(
