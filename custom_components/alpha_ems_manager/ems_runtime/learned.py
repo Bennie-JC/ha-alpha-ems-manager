@@ -87,8 +87,14 @@ def apply_cop_gate(coord: Any) -> None:
     try:
         rows = tuple(getattr(coord, "ems_cop_samples", None) or ())
         prior = (DEFAULT_COP_HEATING, DEFAULT_COP_COOLING)
-        result = gate_cop(rows, fit_cop(rows, *prior), prior)
         state = coord.ems_learned
+        result = gate_cop(
+            rows,
+            fit_cop(rows, *prior),
+            prior,
+            state.thermal.get("cop"),
+            datetime.now(UTC).date(),
+        )
         coord.ems_learned = dataclasses.replace(
             state, thermal={**state.thermal, "cop": result}
         )

@@ -528,8 +528,11 @@ def observed_indoor_c(coordinator: Any, options: Mapping[str, Any]) -> float | N
 
 
 def _learned_entry(entry: Any) -> Mapping[str, Any] | None:
-    """The entry when it is a mapping with ``status == "learned"``, else ``None``."""
-    if isinstance(entry, Mapping) and entry.get("status") == "learned":
+    """The entry when a mapping with status learned or last_trusted, else None."""
+    if isinstance(entry, Mapping) and entry.get("status") in (
+        "learned",
+        "last_trusted",
+    ):
         return entry
     return None
 
