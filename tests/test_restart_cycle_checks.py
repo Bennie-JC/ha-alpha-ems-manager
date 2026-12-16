@@ -1,6 +1,7 @@
 """The six post-restart checks on canned states, flow answers and log text."""
 
 import argparse
+import json
 
 import pytest
 
@@ -315,18 +316,53 @@ def test_only_the_beta63_upgrade_may_leave_the_fqp_notice_open():
     assert not checks.check_repairs("upgrade-beta63", [other], seed.DOMAIN).ok
 
 
-def test_only_the_upgrade_scenarios_may_leave_a_dashboard_modified_notice_open():
-    """An older release's dashboard may read as edited: upgrades only, prefix only."""
+def test_a_dashboard_modified_notice_is_never_tolerated():
+    """The first boot's dashboard record is awaited: no scenario may hide the notice."""
     modified = _issue("dashboard_modified_DBD6581EB664400CA18DD9BAFD")
-    for name in ("upgrade-beta63", "upgrade-beta64"):
-        assert checks.check_repairs(name, [modified], seed.DOMAIN).ok, name
-        assert checks.check_repairs(name, [], seed.DOMAIN).ok, name
-        assert not checks.check_repairs(name, [_issue("other_issue")], seed.DOMAIN).ok
-        assert not checks.check_repairs(
-            name, [modified, _issue("other_issue")], seed.DOMAIN
-        ).ok
-        assert not checks.check_repairs(
-            name, [_issue("xdashboard_modified_1")], seed.DOMAIN
-        ).ok
-    for name in ("install", "core-update", "warm"):
+    for name in checks.EXPECTED_REPAIRS:
         assert not checks.check_repairs(name, [modified], seed.DOMAIN).ok, name
+    assert not hasattr(checks, "OPTIONAL_REPAIR_PREFIXES")
+
+
+def _write_entries(config, minor_version):
+    from custom_components.alpha_ems_manager.const import DOMAIN
+
+    storage = config / ".storage"
+    storage.mkdir(parents=True, exist_ok=True)
+    entry = {"domain": DOMAIN, "minor_version": minor_version}
+    (storage / "core.config_entries").write_text(
+        json.dumps({"data": {"entries": [entry]}})
+    )
+
+
+def test_entry_migration_saved_only_on_current_minor_version(tmp_path):
+    from custom_components.alpha_ems_manager.const import CONFIG_ENTRY_MINOR_VERSION
+
+    assert not scenarios._entry_migration_saved(tmp_path)
+    _write_entries(tmp_path, 1)
+    assert not scenarios._entry_migration_saved(tmp_path)
+    _write_entries(tmp_path, CONFIG_ENTRY_MINOR_VERSION)
+    assert scenarios._entry_migration_saved(tmp_path)
+
+
+def test_wait_for_entry_migration_gives_up_without_a_save(tmp_path):
+    _write_entries(tmp_path, 1)
+    assert scenarios._wait_entry_migration_saved(tmp_path, wait_s=0) is False
+
+
+def test_warm_waits_for_the_saved_migration_before_restarting(monkeypatch, tmp_path):
+    order = []
+    session = type("S", (), {"config": tmp_path, "stop": lambda self: True})()
+    monkeypatch.setattr(scenarios.harness, "prepare", lambda *a, **k: session)
+    monkeypatch.setattr(scenarios, "_boot", lambda *a, **k: None)
+    monkeypatch.setattr(scenarios, "_marker", lambda config: [tmp_path / "m"])
+    monkeypatch.setattr(
+        scenarios,
+        "wait_first_boot_saved",
+        lambda result, config: order.append("wait") or True,
+    )
+    monkeypatch.setattr(scenarios, "_restart", lambda *a, **k: order.append("restart"))
+    args = argparse.Namespace(workdir=None, ha_version="x", python="p", timeout=1)
+    monkeypatch.setattr(scenarios, "_reserve", lambda a: "off")
+    scenarios.warm(RestartResult("warm", "1", "1"), args)
+    assert order == ["wait", "restart"]
