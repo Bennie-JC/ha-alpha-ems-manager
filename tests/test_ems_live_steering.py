@@ -2125,25 +2125,68 @@ def test_cold_start_confirmed_outage_releases_the_reserve_so_nothing_starts():
 
 # --- #2542: an unknown command reaches the floor-hold decision -----------------
 
+# (policy floor, real write floor): reserve off, on-not-raised, on-raised. The
+# decision gets the write floor; the policy floor must never be the one used.
+_FLOOR_STATES = [
+    pytest.param(15, 16, id="reserve-off"),
+    pytest.param(15, 16, id="reserve-on-not-raised"),
+    pytest.param(15, 31, id="reserve-on-raised"),
+]
 
-def test_discard_plan_leaves_the_command_unknown_and_the_hold_decision_writes():
+
+def _unknown_decision(selector, write_floor, soc):
     from custom_components.alpha_ems_manager.ems.execution.lp_floor_hold import (
-        REASON_WRITE_UNKNOWN_COMMAND,
         decide_lp_floor_hold,
     )
 
-    selector, _ = _select(STEERING_EMS_LP, CHARGING)
-    assert selector.commanded_battery_kw is not None
-    selector.discard_plan()
-    assert selector.commanded_battery_kw is None
-    decision = decide_lp_floor_hold(
-        lp_steering=True,
+    return decide_lp_floor_hold(
+        lp_steering=selector.source == "lp",
         commanded_battery_kw=selector.commanded_battery_kw,
         executed_battery_kw=0.0,
-        soc_percent=21.0,
-        wanted_floor_percent=20,
+        soc_percent=soc,
+        wanted_floor_percent=write_floor,
         run_in_progress=False,
         dispatch_foreign=False,
         rearm_margin_percent=2.0,
     )
-    assert decision.write is True and decision.reason == REASON_WRITE_UNKNOWN_COMMAND
+
+
+def _hook(coord, outcome, now):
+    return asyncio.run(coord._async_live_targets(now, MagicMock()))
+
+
+@pytest.mark.parametrize(("policy", "floor"), _FLOOR_STATES)
+def test_discard_plan_leaves_the_command_unknown_and_the_hold_writes(policy, floor):
+    coord = _coord(STEERING_EMS_LP, CHARGING)
+    _hook(coord, CHARGING, NOW)
+    assert coord.ems_live.source == "lp"
+    assert coord.ems_live.commanded_battery_kw is not None
+    coord.ems_live.discard_plan()
+    assert coord.ems_live.commanded_battery_kw is None
+    within = _unknown_decision(coord.ems_live, floor, floor + 1.5)
+    assert within.write is True and within.reason == "write_hold_unknown_command"
+    # The policy floor would not have written at this SoC.
+    assert _unknown_decision(coord.ems_live, policy, floor + 1.5).write is False
+    above = _unknown_decision(coord.ems_live, floor, floor + 2.5)
+    assert above.write is False and above.reason == "above_floor"
+
+
+@pytest.mark.parametrize(("policy", "floor"), _FLOOR_STATES)
+def test_a_step_past_the_plan_horizon_leaves_the_command_unknown(policy, floor):
+    short = _outcome([_step(0)])
+    coord = _coord(STEERING_EMS_LP, short)
+    _hook(coord, short, NOW)
+    assert coord.ems_live.source == "lp"
+    assert coord.ems_live.commanded_battery_kw == pytest.approx(0.0)
+    # An idle outcome reuses the stored plan, 20 minutes on: step 1 does not
+    # exist, so the commanded power is unknown while the LP still steers.
+    idle = _outcome([], status="idle")
+    coord.ems_shadow = SimpleNamespace(async_run=AsyncMock(return_value=idle))
+    later = NOW + timedelta(minutes=20)
+    _hook(coord, idle, later)
+    assert coord.ems_live.source == "lp"
+    assert coord.ems_live.commanded_battery_kw is None
+    within = _unknown_decision(coord.ems_live, floor, floor + 1.5)
+    assert within.write is True and within.reason == "write_hold_unknown_command"
+    above = _unknown_decision(coord.ems_live, floor, floor + 2.5)
+    assert above.reason == "above_floor"
