@@ -1237,6 +1237,8 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
         "grid_charge_margin",
         "season",
     }
+    assert block["wear"]["stress_factor"]["label"] == "not computed"
+    assert block["wear"]["bounds"]["max"] == 2 * block["wear"]["bounds"]["min"]
     assert block["season"]["value"] == {"winter": 1.0, "summer": 1.0}
     assert block["season"]["unit"] == "factor on grid_charge_margin"
     assert {b["source"] for b in block.values()} == {"default_unconfirmed"}

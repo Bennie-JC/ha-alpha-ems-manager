@@ -263,6 +263,9 @@ Het blok `parameter_provenance` heeft de sleutels `wear`, `minimum_trade_gain`,
 `grid_charge_margin` en `season`. Elk bevat `value`, `unit`, `source` en `confidence`. Bij
 `season` is de waarde de factor per seizoen (`winter`, `summer`), de eenheid
 `factor on grid_charge_margin` en de bron `default_unconfirmed`.
+`wear` bevat ook `bounds` (het slijtagebereik bij een stressfactor van 1,0 tot 2,0) en
+`stress_factor`. Zonder blootstellingsdata staat de factor op `not computed` met een reden en
+blijft de waarde de standaard; een override wint altijd en meldt `override`.
 
 ## Wordt PV-curtailment gepland?
 
