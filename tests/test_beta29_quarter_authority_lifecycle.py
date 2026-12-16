@@ -487,11 +487,22 @@ async def test_target_reached_stops_the_quarter_with_no_carried_run(
     orphan_the_quarter(coordinator, quarter_at(10, 45, battery=1.0, authorised=1.0))
     coordinator._quarter_battery_kwh = 1.0
     live_surface.calls.clear()
+    battery_at_the_floor(hass)
 
     await coordinator._async_physical_tick(local(NORMAL, 10, 46))
 
     assert coordinator._last_tick_reason == TICK_STOPPED_TARGET_REACHED
     assert_resting_at_the_floor(hass, coordinator)
+
+
+def battery_at_the_floor(hass: HomeAssistant) -> None:
+    """Put the battery at the reserve: a floor hold applies only near the floor.
+
+    Well above it the stop releases instead (#2417), which has its own tests.
+    """
+    from .conftest import BATTERY_SOC, set_sensor
+
+    set_sensor(hass, BATTERY_SOC, 5, "%", "battery")
 
 
 def assert_resting_at_the_floor(hass: HomeAssistant, coordinator) -> None:
@@ -519,6 +530,7 @@ async def test_the_quarter_still_ends_at_its_own_end_with_no_run(
     """
     coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
     orphan_the_quarter(coordinator, quarter_at(10, 45, battery=2.0, authorised=2.0))
+    battery_at_the_floor(hass)
 
     await coordinator._async_physical_tick(local(NORMAL, 11, 0))
 

@@ -222,6 +222,8 @@ def test_a_change_inside_the_dwell_is_reported() -> None:
 def _coordinator(sent: list, intent: str, *, stop_lands: bool = True):
     coord = object.__new__(coord_mod.AlphaEmsCoordinator)
     coord._discharge_cutoff_readback = lambda: 4
+    # An unreadable SoC keeps the hold; the release margins have their own tests.
+    coord._read_soc_percent = lambda: None
     coord.store = SimpleNamespace(
         execution_record={"intent": intent, "action": None},
         floor_hold=None,

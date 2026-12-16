@@ -117,6 +117,10 @@ async def test_owned_dispatch_still_gets_stop_then_the_floor_hold(
     hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
 ) -> None:
     coordinator = await _expiring_row(hass, config_data, frank, live_surface)
+    from .conftest import BATTERY_SOC, set_sensor
+
+    # Near the reserve: well above it the stop releases instead (#2417).
+    set_sensor(hass, BATTERY_SOC, 5, "%", "battery")
 
     await coordinator._async_physical_tick(EXPIRY)
 

@@ -459,7 +459,10 @@ async def test_a_refused_start_gets_the_floor_hold_instead(
     from .forecast_helpers import NORMAL, local
 
     world = World(reserve, 20.4, soc=0.0)
-    world.soc = world.floor
+    # At the floor the coordinator holds (its plan floor, here the read-back
+    # cutoff rounded up, is below a raised write floor): the hold is written only
+    # near that floor (#2417).
+    world.soc = min(world.floor, math.ceil(20.4))
     mp = pytest.MonkeyPatch()
     try:
         _install(mp, world, flag_open=True)

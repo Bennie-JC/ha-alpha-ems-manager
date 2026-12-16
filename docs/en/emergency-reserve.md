@@ -187,3 +187,15 @@ real consumption during an outage can differ.
 - The weather feeds are matched locally; no coordinates are sent.
 - The outage feed receives only the 4-digit postcode, nothing else.
 - The calendar is read locally from Home Assistant.
+
+## The floor hold and when it is released
+
+When no action is executed (control inhibited, nothing to command, a refused start), the
+reserve is carried by a volatile floor hold: a dispatch at 0 kW whose cutoff is the larger
+of the reserve floor and the inverter's own discharge cutoff. The hold only makes sense
+near the floor. While the battery is more than 5 percentage points above the floor, Alpha
+EMS releases its own hold (stop, then the resting values) so the inverter supplies the
+house itself. The hold is written again once the battery is at or below 2 points above
+the floor; in between nothing changes, so a state of charge that wobbles around a
+threshold does not cause repeated writes. The inverter's own cutoff setting is never
+written.

@@ -8,23 +8,33 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 from ...const import (
+    LAST_TRUSTED_MAX_AGE_DAYS,
     MAX_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     MIN_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     MIN_LEARNED_EFFICIENCY_CONFIDENCE,
+    MIN_TRUSTED_WINDOWS,
 )
 from ..provenance import SOURCE_DEFAULT_UNCONFIRMED, Sourced
 from .battery_learn import (
     REJECTED_AC_OUT_OF_RANGE,
     REJECTED_AT_BOUND,
+    ROUND_TRIP_AC_RANGE,
     ROUND_TRIP_VISIBLE_RANGE,
 )
 
 SOURCE_OVERRIDE = "override"
 SOURCE_LEARNED = "learned"
+SOURCE_LAST_TRUSTED = "last_trusted"
 SOURCE_DEFAULT = "default"
+
+NOT_USED_NO_LEARNED = "no_learned_value"
+NOT_USED_LOW_CONFIDENCE = "low_confidence"
+NOT_USED_INSUFFICIENT_EVIDENCE = "insufficient_evidence"
+NOT_USED_OUT_OF_RANGE = "out_of_range"
 
 
 def _pct(value: Any) -> float | None:
@@ -40,12 +50,18 @@ class EfficiencyResolution:
     value_pct: float
     source: str
     confidence: float | None
+    #: Days since a ``last_trusted`` value was proven (only with that source).
+    age_days: int | None = None
+    #: Why the learned value was not applied (``None`` when it was or an override won).
+    not_used_reason: str | None = None
 
     def as_sourced(self) -> Sourced:
         """The same resolution as the shared provenance type."""
-        source = (
-            SOURCE_DEFAULT_UNCONFIRMED if self.source == SOURCE_DEFAULT else self.source
-        )
+        # A last-trusted value was learned and proven once: provenance "learned".
+        source = {
+            SOURCE_DEFAULT: SOURCE_DEFAULT_UNCONFIRMED,
+            SOURCE_LAST_TRUSTED: SOURCE_LEARNED,
+        }.get(self.source, self.source)
         return Sourced(self.value_pct, source, self.confidence)
 
 
@@ -56,34 +72,84 @@ def _clamp_pct(value: float) -> float:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class LastTrusted:
+    """A proven round-trip efficiency (percent), its confidence and the day."""
+
+    value_pct: float
+    confidence: float | None
+    day: date
+
+
+def _last_trusted_usable(
+    last_trusted: LastTrusted | None, today: date | None
+) -> tuple[LastTrusted, int] | None:
+    """The last-trusted value with its age, when in range and not expired."""
+    if last_trusted is None or today is None:
+        return None
+    value = _pct(last_trusted.value_pct)
+    if value is None:
+        return None
+    lo, hi = ROUND_TRIP_AC_RANGE
+    if not lo * 100.0 < value < hi * 100.0:
+        return None
+    age = (today - last_trusted.day).days
+    if age < 0 or age > LAST_TRUSTED_MAX_AGE_DAYS:
+        return None
+    return last_trusted, age
+
+
 def resolve_efficiency(
     configured_pct: float,
     override_pct: Any,
     learned: Any,
     confidence: Any,
+    *,
+    windows_valid: int | None = None,
+    last_trusted: LastTrusted | None = None,
+    today: date | None = None,
 ) -> EfficiencyResolution:
-    """Pick the LP round-trip efficiency: override, else learned, else configured.
+    """Pick the LP round-trip efficiency: override, learned, last trusted, configured.
+
+    The configured value is the anchor. A learned value replaces it only when it
+    is proven: ``confidence >= MIN_LEARNED_EFFICIENCY_CONFIDENCE``, at least
+    ``MIN_TRUSTED_WINDOWS`` valid windows (``windows_valid``; ``None`` counts as
+    none) and inside ``ROUND_TRIP_AC_RANGE``. Otherwise a ``last_trusted`` value
+    that is inside the range and at most ``LAST_TRUSTED_MAX_AGE_DAYS`` old (needs
+    ``today``) applies, and only after that the configured value.
+    ``not_used_reason`` names why the learned value was not applied.
 
     ``override_pct`` and ``configured_pct`` are percent; ``learned`` is the
-    learner's fraction. The override wins; the learned value counts only at
-    ``confidence >= MIN_LEARNED_EFFICIENCY_CONFIDENCE`` (a missing or non-finite
-    confidence counts as none). Override and learned value are clamped to the
-    accepted efficiency range; the configured value is returned as given.
+    learner's fraction. The override wins and is clamped to the accepted
+    efficiency range; the configured value is returned as given.
     """
     conf = _pct(confidence)
     override = _pct(override_pct)
     if override is not None:
         return EfficiencyResolution(_clamp_pct(override), SOURCE_OVERRIDE, conf)
     learned_frac = _pct(learned)
-    if (
-        learned_frac is not None
-        and conf is not None
-        and conf >= MIN_LEARNED_EFFICIENCY_CONFIDENCE
-    ):
+    reason: str | None
+    if learned_frac is None:
+        reason = NOT_USED_NO_LEARNED
+    elif conf is None or conf < MIN_LEARNED_EFFICIENCY_CONFIDENCE:
+        reason = NOT_USED_LOW_CONFIDENCE
+    elif windows_valid is None or windows_valid < MIN_TRUSTED_WINDOWS:
+        reason = NOT_USED_INSUFFICIENT_EVIDENCE
+    elif not ROUND_TRIP_AC_RANGE[0] < learned_frac < ROUND_TRIP_AC_RANGE[1]:
+        reason = NOT_USED_OUT_OF_RANGE
+    else:
+        return EfficiencyResolution(learned_frac * 100.0, SOURCE_LEARNED, conf)
+    usable = _last_trusted_usable(last_trusted, today)
+    if usable is not None:
+        trusted, age = usable
         return EfficiencyResolution(
-            _clamp_pct(learned_frac * 100.0), SOURCE_LEARNED, conf
+            float(trusted.value_pct),
+            SOURCE_LAST_TRUSTED,
+            _pct(trusted.confidence),
+            age,
+            reason,
         )
-    return EfficiencyResolution(configured_pct, SOURCE_DEFAULT, conf)
+    return EfficiencyResolution(configured_pct, SOURCE_DEFAULT, conf, None, reason)
 
 
 __all__ = ["REJECTED_AC_OUT_OF_RANGE", "REJECTED_AT_BOUND", "rejected_learned"]

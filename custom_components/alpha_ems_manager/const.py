@@ -1012,6 +1012,15 @@ MAX_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT: Final = 100.0
 #: A learned round-trip efficiency feeds the LP only from this confidence on
 #: (0..1, the learner's own scale); below it the configured value is used.
 MIN_LEARNED_EFFICIENCY_CONFIDENCE: Final = 0.5
+#: A learned round-trip efficiency replaces the configured anchor only when it
+#: rests on at least this many valid estimation windows. Source: equals
+#: ``battery_learn.MIN_VALID_WINDOWS`` (the windowed estimator's own floor).
+MIN_TRUSTED_WINDOWS: Final = 4
+#: A last-trusted round-trip efficiency stays the fallback for this many days
+#: after the day it was proven; after that the configured value applies.
+#: Source: engineering choice (a month spans seasonal PV/load changes that
+#: move the cycling pattern); the age is reported in the resolution.
+LAST_TRUSTED_MAX_AGE_DAYS: Final = 30
 #: A learned standby loss feeds the LP only from this confidence on (0..1, the
 #: learner's own scale); below it the configured (zero) standby is used.
 MIN_LEARNED_STANDBY_CONFIDENCE: Final = 0.5
@@ -1475,6 +1484,7 @@ FLOOR_ENFORCE_NO_READBACK: Final = "no_cutoff_readback"
 FLOOR_ENFORCE_BUSY: Final = "run_in_progress"
 FLOOR_ENFORCE_NOT_OWNED: Final = "not_owned"
 FLOOR_ENFORCE_NOT_LIVE: Final = "not_live"
+FLOOR_ENFORCE_ABOVE_FLOOR: Final = "above_floor"
 FLOOR_ENFORCE_FAILED: Final = "send_failed"
 #: Not attempted: the backoff after a failed attempt has not passed yet.
 FLOOR_ENFORCE_BACKOFF: Final = "backoff"
