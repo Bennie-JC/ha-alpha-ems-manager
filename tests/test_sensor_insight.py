@@ -701,6 +701,11 @@ def _runner_explanation(reserve, source):
 
 def _explained_action(step_args, insight_action, recovery=None):
     """The action ``_set_decision_explanation`` publishes for a head step."""
+    return _explained(step_args, insight_action, recovery).action
+
+
+def _explained(step_args, insight_action, recovery=None, confirmed=True):
+    """The explanation ``_set_decision_explanation`` publishes for a head step."""
     from custom_components.alpha_ems_manager import ems_runner
     from custom_components.alpha_ems_manager.ems.optimizer.result import StepPlan
     from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
@@ -722,7 +727,7 @@ def _explained_action(step_args, insight_action, recovery=None):
         config=SimpleNamespace(allow_grid_charging=True),
     )
     runner = SimpleNamespace(
-        tariff_assessment=TariffAssessment(True),
+        tariff_assessment=TariffAssessment(confirmed),
         _emergency=SimpleNamespace(reserve_source=None),
     )
     ems_runner.ShadowRunner._set_decision_explanation(
@@ -735,13 +740,38 @@ def _explained_action(step_args, insight_action, recovery=None):
         recovery,
         datetime(2030, 1, 10, 0, 0, tzinfo=UTC),
     )
-    return coordinator.decision_explanation.action
+    return coordinator.decision_explanation
 
 
 def test_decision_explanation_shows_hold_for_a_self_consume_head_row() -> None:
     # The raw step discharges without export: the plan row is self_consume.
     raw_discharge = (0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 4.0, 0.0)
     assert _explained_action(raw_discharge, Action.DISCHARGE) == "hold"
+
+
+def test_decision_explanation_describes_self_consume_as_own_use() -> None:
+    raw_discharge = (0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 4.0, 0.0)
+    found = _explained(raw_discharge, Action.DISCHARGE)
+    assert found.action == "hold"
+    assert "discharging the battery for own consumption" in found.text_en
+    assert "de batterij ontlaadt voor eigen verbruik" in found.text_nl
+    assert "holding" not in found.text_en
+    # No euro figure is claimed for it.
+    assert found.benefit_eur is None and "€" not in found.text_en
+
+
+def test_decision_explanation_self_consume_keeps_no_euro_when_unconfirmed() -> None:
+    raw_discharge = (0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 4.0, 0.0)
+    found = _explained(raw_discharge, Action.DISCHARGE, confirmed=False)
+    assert "own consumption" in found.text_en
+    assert "not confirmed" in found.text_en and found.benefit_eur is None
+
+
+def test_decision_explanation_genuine_hold_keeps_the_hold_text() -> None:
+    idle = (0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0, 0.0)
+    found = _explained(idle, Action.HOLD)
+    assert "holding the battery" in found.text_en
+    assert "own consumption" not in found.text_en
 
 
 def test_decision_explanation_shows_discharge_for_an_export_head_row() -> None:
