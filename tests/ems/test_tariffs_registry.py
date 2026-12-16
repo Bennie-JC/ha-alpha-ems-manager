@@ -657,6 +657,82 @@ def test_bundled_2027_energy_tax_stays_announced_without_primary_vote_source():
     assert "not yet confirmed in a primary source" in rule.note
 
 
+# --- quoted-value check for confirming a statutory year ---------------------
+
+
+def _stat_doc(**over) -> dict:
+    doc = _doc()
+    rule = {
+        "year": 2027,
+        "valid_from": "2027-01-01",
+        "energy_tax_eur_kwh": 0.088,
+        "tax_reduction_eur_year": 519.58,
+        "status": "confirmed",
+        "source_url": "https://example.invalid/staatsblad",
+        "source_date": "2026-12-20",
+        "source_quote": "De tarieven bedragen 0,088 euro per kWh.",
+    }
+    rule.update(over)
+    rule = {k: v for k, v in rule.items() if v is not _DROP}
+    doc["statutory_rules"] = [rule]
+    return doc
+
+
+_DROP = object()
+
+
+@pytest.mark.parametrize("field", ["source_url", "source_date", "source_quote"])
+def test_confirmed_statutory_rule_requires_source_fields(field):
+    with pytest.raises(ValueError, match=field):
+        load_registry(_stat_doc(**{field: _DROP}))
+
+
+def test_confirmed_statutory_rule_requires_https_source_url():
+    with pytest.raises(ValueError, match="source_url"):
+        load_registry(_stat_doc(source_url="http://example.invalid/x"))
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "De tarieven bedragen 0,088 euro per kWh.",
+        "Energy tax is 0.088 EUR/kWh excl. VAT.",
+    ],
+)
+def test_confirmed_statutory_rule_with_matching_quote_is_accepted(quote):
+    reg = load_registry(_stat_doc(source_quote=quote))
+    rule = reg.statutory_rules[0]
+    assert rule.status == "confirmed"
+    assert rule.source_quote == quote
+
+
+@pytest.mark.parametrize(
+    "quote",
+    ["De tarieven bedragen 0,089 euro per kWh.", "Rate 10,0880 and 1,088", "no rate"],
+)
+def test_confirmed_statutory_rule_with_mismatching_quote_is_rejected(quote):
+    with pytest.raises(ValueError, match="source_quote"):
+        load_registry(_stat_doc(source_quote=quote))
+
+
+def test_announced_statutory_rule_needs_no_quote():
+    reg = load_registry(_stat_doc(status="announced", source_quote=_DROP))
+    assert reg.statutory_rules[0].source_quote is None
+
+
+def test_bundled_confirmed_2026_rule_still_loads_without_quote():
+    rule = next(r for r in load_bundled().statutory_rules if r.year == 2026)
+    assert rule.status == "confirmed"
+    assert rule.source_quote is None
+
+
+def test_bundled_2027_energy_tax_is_announced_with_value_0_088():
+    rule = next(r for r in load_bundled().statutory_rules if r.year == 2027)
+    assert rule.status == "announced"
+    assert rule.energy_tax_eur_kwh == 0.088
+    assert rule.source_quote is None
+
+
 # --- optional contract type, price source and per-component status ---------
 
 _URL = "https://example.invalid/proof"
