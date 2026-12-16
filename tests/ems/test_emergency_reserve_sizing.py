@@ -16,7 +16,7 @@ from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
     RiskLevel,
 )
 
-T0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
+T0 = datetime(2027, 10, 5, 0, 0, tzinfo=UTC)
 STARTS = [T0 + timedelta(hours=i) for i in range(12)]
 TARGETS = ReserveTargets()
 

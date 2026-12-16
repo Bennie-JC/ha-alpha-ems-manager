@@ -54,7 +54,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
 
 from .integration.conftest import requires_solver
 
-T0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
+T0 = datetime(2027, 10, 5, 0, 0, tzinfo=UTC)
 NOW = T0 + timedelta(hours=10, minutes=7)
 NORMAL = 0.3
 MAX_AGE = timedelta(hours=6)
@@ -448,7 +448,7 @@ def _intent(floor_soc_percent: float) -> ControlIntent:
         floor_soc_percent=floor_soc_percent,
         energy_limit_bound=False,
         horizon_minutes=60,
-        target_day=date(2027, 1, 5),
+        target_day=date(2027, 10, 5),
         start_index=3,
         built_at=NOW,
         reason="safety_test",
@@ -606,7 +606,7 @@ async def test_feature_off_min_soc_recovery_budget_under_the_tariff_block(
 
 @pytest.mark.parametrize("temps", [None, [], ()])
 def test_a_missing_temperature_forecast_never_raises_and_says_why(temps):
-    now = datetime(2027, 1, 5, 12, 0, tzinfo=UTC)
+    now = datetime(2027, 10, 5, 12, 0, tzinfo=UTC)
     result = assess_risk(now, [], temps, None)
     assert result.reason_code == "no_temperature_forecast"
     assert result.level.name == "NORMAL"
