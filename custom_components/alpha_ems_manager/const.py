@@ -4039,6 +4039,7 @@ QUARTER_TARGET_TOLERANCE_KWH: Final = 0.01
 #: gate, which beta.27 does not touch, and reusing them would make a reader think
 #: that gate had been widened. It has not.
 EXPORT_REFUSE_NOT_EXPORT_INTENT: Final = "not_an_export_intent"
+EXPORT_REFUSE_NOT_ALLOWED: Final = "battery_export_not_allowed"
 EXPORT_REFUSE_NO_QUARTER: Final = "no_admitted_quarter"
 EXPORT_REFUSE_QUARTER_NOT_OPEN: Final = "quarter_not_open"
 EXPORT_REFUSE_NOT_OWNED: Final = "ownership_not_provable"
@@ -4066,6 +4067,7 @@ EXPORT_AUTHORISED: Final = "authorised"
 #: from the source.
 EXPORT_AUTHORISATION_ORDER: Final = (
     EXPORT_REFUSE_NOT_EXPORT_INTENT,
+    EXPORT_REFUSE_NOT_ALLOWED,
     EXPORT_REFUSE_NO_QUARTER,
     EXPORT_REFUSE_QUARTER_NOT_OPEN,
     EXPORT_REFUSE_MISSING_ENTITY,

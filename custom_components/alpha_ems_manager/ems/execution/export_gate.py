@@ -1,8 +1,9 @@
 """Pure predicate: may the planner plan battery-to-grid export?
 
-No Home Assistant import. Only a *persistent, structural* refusal of a Live
-``net_export`` closes the gate; per-quarter checks (quarter open, SoC, reserve
-headroom, remaining allowance, power bounds) stay execution-only. Unknown is
+No Home Assistant import. Only the user's selling permission or a *persistent,
+structural* refusal of a Live ``net_export`` closes the gate; per-quarter checks
+(quarter open, SoC, reserve headroom, remaining allowance, power bounds) stay
+execution-only. Unknown is
 open: a signal that is not readable (``None``) never closes the gate, because
 execution fails closed on its own and counting unknown as closed would suppress
 real exports whenever a read is momentarily unavailable.
@@ -16,6 +17,61 @@ from collections.abc import Sequence
 _MODE_ACTIVE = "active"
 
 
+#: Closing reasons. The strings equal the ``EXPORT_REFUSE_*`` values execution
+#: reports for the same refusal (a test pins the equality), so the planner and
+#: ``authorize_export`` speak one vocabulary.
+REASON_OPTION_OFF = "battery_export_not_allowed"
+REASON_EXECUTION_DISABLED = "execution_disabled"
+REASON_MISSING_ENTITY = "missing_control_entity"
+REASON_NO_FAILSAFE = "no_failsafe_automation"
+REASON_CONFLICTING_FEATURE = "conflicting_feature_active"
+
+
+def option_block_reason(allow_battery_export: bool | None) -> str | None:
+    """Return the refusal for the user's selling permission, or None.
+
+    Only a positive False refuses; unknown (``None``) stays open for the planner.
+    ``authorize_export`` passes the plain bool, which fails closed by default.
+    """
+    return REASON_OPTION_OFF if allow_battery_export is False else None
+
+
+def battery_export_block_reason(
+    *,
+    mode: str | None,
+    execution_enabled: bool | None,
+    missing_entities: Sequence[str] | None,
+    failsafe_available: bool | None,
+    conflicting_feature: bool | None,
+    allow_battery_export: bool | None = True,
+) -> str | None:
+    """Return why battery export is refused, or None when it is allowed.
+
+    **The one shared rule.** The planner bound calls this directly and
+    ``authorize_export`` calls :func:`option_block_reason` for the option, so the
+    plan never holds export that execution would refuse for the same reason.
+
+    ``allow_battery_export`` is a user permission, not a safety state, so when it
+    is False the gate closes in every mode (Off and Shadow plans are advisory but
+    must not show sales the user disallowed). The structural refusals close it in
+    Active only. The extended dispatch gate (``mode1_gate``) never closes it.
+    """
+    reason = option_block_reason(allow_battery_export)
+    if reason is not None:
+        return reason
+    if mode != _MODE_ACTIVE:
+        return None
+    if execution_enabled is False:
+        return REASON_EXECUTION_DISABLED
+    if missing_entities:
+        return REASON_MISSING_ENTITY
+    if failsafe_available is False:
+        return REASON_NO_FAILSAFE
+    if conflicting_feature is True:
+        return REASON_CONFLICTING_FEATURE
+    return None
+
+
 def battery_export_plannable(
     *,
     mode: str | None,
@@ -23,18 +79,20 @@ def battery_export_plannable(
     missing_entities: Sequence[str] | None,
     failsafe_available: bool | None,
     conflicting_feature: bool | None,
+    allow_battery_export: bool | None = True,
 ) -> bool:
-    """Return False only when an Active-mode export is positively known refused.
+    """Return False when battery export is positively known refused.
 
-    Off and Shadow are advisory, so they stay open. In Active the gate closes on
-    execution disabled, a missing entity, no failsafe, or a conflicting feature.
+    See :func:`battery_export_block_reason` for the rules.
     """
-    if mode != _MODE_ACTIVE:
-        return True
-    if execution_enabled is False:
-        return False
-    if missing_entities:
-        return False
-    if failsafe_available is False:
-        return False
-    return conflicting_feature is not True
+    return (
+        battery_export_block_reason(
+            mode=mode,
+            execution_enabled=execution_enabled,
+            missing_entities=missing_entities,
+            failsafe_available=failsafe_available,
+            conflicting_feature=conflicting_feature,
+            allow_battery_export=allow_battery_export,
+        )
+        is None
+    )

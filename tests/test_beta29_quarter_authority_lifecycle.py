@@ -185,6 +185,47 @@ async def test_the_1945_export_timeline_still_starts(
     assert powers and powers[0] > 0.0, powers
 
 
+async def test_an_export_is_not_sent_while_selling_is_not_allowed(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """Same open export quarter as above, with ``allow_battery_export`` off.
+
+    Active mode and every structural condition hold; only the user's permission
+    is missing, so authorisation refuses and nothing is written.
+    """
+    from dataclasses import replace
+
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    coordinator.config = replace(coordinator.config, allow_battery_export=False)
+    await after_dark(hass)
+    await at_rest(hass, coordinator)
+    orphan_the_quarter(
+        coordinator,
+        quarter_at(
+            10, 45, intent=EXECUTION_INTENT_NET_EXPORT, battery=0.25, export=0.04
+        ),
+    )
+    withdraw_publications(coordinator, monkeypatch)
+    live_surface.calls.clear()
+
+    report = await step_once(hass, coordinator, live_surface, hour=10, minute=46)
+
+    authorization = report.get("authorization") or {}
+    assert authorization.get("authorized") is False, authorization
+    assert hass.states.get(DISPATCH_ENABLE).state == "off"
+    powers = [
+        call.data["value"]
+        for call in live_surface.calls
+        if call.data["entity_id"] == DISPATCH_POWER
+    ]
+    assert not any(power > 0.0 for power in powers), powers
+
+
 async def test_the_same_timeline_for_a_grid_charge(
     hass: HomeAssistant,
     config_data: dict,
