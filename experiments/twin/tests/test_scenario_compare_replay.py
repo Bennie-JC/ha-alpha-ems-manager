@@ -33,12 +33,11 @@ def test_replay_loads_synthetic_temp_file(tmp_path):
 
 
 def test_inside_repo_path_is_rejected(tmp_path):
-    inside = _write(REPO_ROOT / "experiments" / "twin" / "_replay_probe.csv")
-    try:
-        with pytest.raises(ValueError, match="inside a git work tree"):
-            sc_mod.load_replay(inside)
-    finally:
-        inside.unlink()
+    # The guard fires before the file is touched, so nothing is written to the repo.
+    inside = REPO_ROOT / "experiments" / "twin" / "does_not_exist_replay.csv"
+    with pytest.raises(ValueError, match="inside a git work tree"):
+        sc_mod.load_replay(inside)
+    assert not inside.exists()
 
 
 def test_main_rejects_inside_repo_flag(capsys):
@@ -57,9 +56,10 @@ def test_env_variable_supplies_path(tmp_path, monkeypatch, capsys):
 
 def test_flag_runs_and_writes_nothing_under_repo(tmp_path, capsys):
     p = _write(tmp_path / "day.csv")
-    before = set(REPO_ROOT.rglob("*.csv"))
+    twin = REPO_ROOT / "experiments" / "twin"
+    before = {q for q in twin.rglob("*") if "/." not in str(q)}
     assert sc_mod.main(["--replay", str(p), "--format", "json"]) == 0
-    assert set(REPO_ROOT.rglob("*.csv")) == before
+    assert {q for q in twin.rglob("*") if "/." not in str(q)} == before
     assert str(p) not in capsys.readouterr().out
 
 
