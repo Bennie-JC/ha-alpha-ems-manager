@@ -61,3 +61,80 @@ Gaps, short windows and missing entities are never filled: they appear as
 `quality` flags (`statistics_gap:<name>:<n>`, `missing_entity:<name>`,
 `price_gap:<n>`, `baseline_from_balance`, `losses_unavailable`,
 `planned_unavailable`). Exit code 2 means unusable input (no statistics).
+
+## Hindsight optimum
+
+The repo's own LP (`ems/optimizer`, HiGHS through `highspy`) runs over the
+window with the measured house load, PV and the prices as a perfect forecast
+(`Problem` + `solve_plan`, imported through the stub bootstrap, so it also runs
+without Home Assistant). Flexible loads are not modelled: the measured load is
+fixed. Without `highspy` the tool still exits 0 with `optimum_status:
+unavailable` and `optimum_eur: null`. Export prices are clamped to the import
+price; in 2026 the netting credit cannot be expressed per quarter, so the
+optimum is an approximation (`optimum_netting_approximation`).
+
+### Where the LP inputs come from
+
+- Capacity: diagnostics `battery_capacity.value_kwh`, else
+  `--battery-capacity-kwh`; without either `optimum_status: no_capacity`.
+- Other missing inputs give `no_soc` (no start SoC), `incomplete_data` (a gap in
+  load, PV or prices) or `invalid_spec: <reason>`.
+- Start SoC: `--start-soc-percent`, else the `battery_soc` statistic at the
+  window start. End SoC: `--end-soc-percent`, else the statistic at the window
+  end. The end SoC is held at that value by a steep concave terminal value (so
+  it is reached when physically possible); `--terminal-value <EUR per DC kWh>`
+  replaces this with a constant terminal valuation.
+- Power limits, SoC fractions, standby loss and wear are not in the
+  diagnostics. `--battery-spec` is a JSON file with the `BatterySpec` field
+  names `max_charge_kw`, `max_discharge_kw`, `min_soc_frac`, `max_soc_frac`,
+  `standby_kw`, `wear_eur_per_dc_kwh`, plus an optional `inverter` object with
+  `max_ac_kw`, `curtail_supported`, `curtail_min_price_eur_kwh`. The flags
+  `--wear-eur-per-dc-kwh`, `--max-charge-kw` and `--max-discharge-kw` override
+  the file. Everything absent uses the `BatterySpec` defaults and is listed in
+  `spec_defaults_used`; `wear_default_zero` is set when wear was not supplied.
+- Inverter: without `inverter.max_ac_kw` the limit is `max_charge_kw +
+  max_discharge_kw` (an upper bound that does not bind); `curtail_supported`
+  defaults to `false`. Either case sets `inverter_assumed`.
+- Gates: `--no-export` (grid export fixed at 0) and `--no-grid-charge`
+  (battery charges from PV only). Default: both allowed.
+
+### Reserve floor
+
+`emergency_reserve.write_floor_percent` of the start diagnostics is applied as a
+constant floor for every quarter (`reserve_profile: constant`);
+`effective_min_soc_percent` is never read. The effective floor is
+`max(write_floor_percent, protection_floor_percent, min_soc_frac * 100)`, so it
+is never below the physical floor and the tool never changes the inverter
+cutoff. Without a write floor the physical floor applies and `reserve_unknown`
+is set. A different `write_floor_percent` in `--end-diagnostics` sets
+`reserve_changed_in_window` (the changing floor itself is not reproduced). The
+LP builder takes a per-step tuple, so a later source can feed a real profile.
+
+### Wear and comparison
+
+`extra_wear_eur = wear_eur_per_dc_kwh * max(0, optimum_dc_discharge_kwh -
+actual_dc_discharge_kwh)` and `optimum_eur = optimum_cash_eur + extra_wear_eur`
+(`wear_rule` in the output). Example with wear 0.05 and actual 2 kWh: optimum 2
+kWh gives 0, 4 kWh gives 0.10 EUR, 1 kWh gives 0.
+
+Output additions: `optimum_eur`, `actual_minus_optimum_eur`,
+`actual_gap_pct_of_saving` and `planned_gap_pct_of_saving` (gap divided by
+`baseline - optimum`; `null` with the flag `saving_below_threshold` when that
+saving is below 0.01 EUR), `top_missed_quarters`, `optimum_status`,
+`start_soc_kwh`, `optimum_end_soc_kwh`, `floor_percent`.
+
+### Top 3 missed quarters
+
+Per quarter: actual cash cost minus optimum cash cost (positive is missed). The
+three largest are listed in descending order, each with a cause label. The
+labels are heuristics, not proof; the first matching rule wins:
+
+1. `reserve_or_gate_constrained`: actual SoC at most 1 point above the floor
+   while the optimum discharges.
+2. `soc_headroom`: actual SoC within 1 point of the maximum while the optimum
+   charges.
+3. `price_forecast_miss`: the planned import price of the start diagnostics
+   differs from the actual price by more than 0.02 EUR/kWh.
+4. `load_or_pv_forecast_miss`: planned house load or PV differs from the
+   measured value by more than 0.5 kW.
+5. `other`.

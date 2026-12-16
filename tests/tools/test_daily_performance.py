@@ -54,8 +54,12 @@ def test_values_match_hand_computation_without_netting(tmp_path, capsys):
     assert rec["battery_throughput_kwh"] == pytest.approx(4.8 + 2.4, abs=1e-6)
     # losses = charge 2.4 - discharge 4.8 - (stored 2.0 - 5.0 = -3.0) = 0.6
     assert rec["battery_losses_kwh"] == pytest.approx(0.6, abs=1e-6)
-    assert rec["optimum_eur"] is None
-    assert rec["quality"] == []
+    assert rec["optimum_status"] == "ok"
+    assert rec["quality"] == [
+        "wear_default_zero",
+        "inverter_assumed",
+        "reserve_unknown",
+    ]
 
 
 # AC-3: 2026 nets the 2.4 kWh export against earlier import (credit 0.2 per kWh);
@@ -178,7 +182,7 @@ def test_history_keeps_existing_bytes_without_trailing_newline(tmp_path, capsys)
 
 # AC-6
 def test_markdown_table_rows_and_na_optimum(tmp_path, capsys):
-    paths = write_case(tmp_path, WIN_2027, flows=standard_flows(), soc=(50.0, 20.0))
+    paths = write_case(tmp_path, WIN_2027, flows=standard_flows())
     _, out = run_tool(paths, capsys)
     for label in (
         "Planned",
