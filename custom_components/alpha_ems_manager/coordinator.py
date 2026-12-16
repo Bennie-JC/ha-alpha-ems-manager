@@ -553,6 +553,7 @@ from .ems.execution.lp_floor_hold import (
     decide_lp_floor_hold,
     floor_hold_needed,
     floor_hold_rearm_margin,
+    released_cutoff_write_needed,
 )
 from .ems.execution.pv_curtail import battery_unable_to_take, pv_off_refusal
 from .ems.forecast.battery_learn import BatteryEstimate
@@ -3839,7 +3840,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Without a record no step below acts on the battery (every correction
         # and stop needs an owned dispatch, and ownership needs the record).
         if ended is None and not self._run_owns_battery(now, snapshot):
-            await self._async_enforce_floor_hold(now, snapshot)
+            enforced = await self._async_enforce_floor_hold(now, snapshot)
+            if enforced == FLOOR_ENFORCE_ABOVE_FLOOR:
+                await self._async_guard_released_floor(now, snapshot)
             if getattr(self, "_floor_hold", None) is not None:
                 # The hold is the authority for what is running; the orphan stop
                 # below must not turn it back into the 4 % cleanup.
@@ -9208,6 +9211,44 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         await self._async_write_floor_hold(
             steps, wanted, now=now, verify=EXECUTION_VERIFY_DISPATCH_FIELDS
+        )
+
+    async def _async_guard_released_floor(self, now: datetime, snapshot: Any) -> None:
+        """Keep the volatile dispatch cutoff at the reserve while no hold runs.
+
+        The power-0 hold is released well above the floor, so the inverter runs
+        natively; the dispatch cutoff register is then the one physical guard at
+        the reserve (SoC can pass it between ticks). The value is
+        ``_safe_dispatch_cutoff(wanted)``: ``wanted`` is the higher of the plan
+        floor, the emergency reserve (raised or not) and the read-back inverter
+        cutoff, so it is never below the inverter's own cutoff. Without a
+        read-back, or without a cutoff entity (``_floor_hold_percent`` is then
+        ``None``), nothing is written. Only this volatile register is written,
+        no dispatch is armed and the persistent cutoff is never touched. A
+        running dispatch (ours or foreign) is never touched.
+        """
+        if getattr(self, "_floor_hold", None) is not None:
+            return
+        if snapshot is not None and snapshot.dispatch_active:
+            return
+        wanted = self._floor_hold_percent()
+        if wanted is None:
+            if self._reserve_floor_percent() is not None or (
+                self._plan_floor_percent() is not None
+            ):
+                self._note_no_readback(now, "released_floor")
+            return
+        target = self._safe_dispatch_cutoff(wanted)
+        if target is None:
+            self._note_no_readback(now, "released_floor")
+            return
+        if not released_cutoff_write_needed(
+            register_percent=self._dispatch_cutoff_register(snapshot),
+            target_percent=target,
+        ):
+            return
+        await self._async_send_locked(
+            plan_dispatch_cutoff(target), now=now, verify=None
         )
 
     @callback
