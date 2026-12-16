@@ -135,7 +135,58 @@ def test_missing_reserve_uses_hard_floor_never_zero() -> None:
     assert projection["reserve_floor_reached_at"] == "2027-01-06T00:00:00+00:00"
 
 
-def test_actionable_target_above_write_floor_still_wins(monkeypatch) -> None:
+# --- #2505: one resolved floor, three reserve states, real LP output ---------
+
+
+def _plan_with(view, *, policy_pct, write_pct, hard_kwh=1.5):
+    """Fake coordinator whose policy floor, hard floor and write floor all differ."""
+    reserve = SimpleNamespace(
+        write_floor_percent=write_pct,
+        effective_min_soc_percent=policy_pct,
+        configured_min_soc_percent=policy_pct,
+    )
+    plan = SimpleNamespace(
+        state=SimpleNamespace(limits=_limits(), floor_energy_kwh=hard_kwh),
+        reserve=reserve,
+    )
+    return SimpleNamespace(
+        battery_plan=plan,
+        execution_targets=(),
+        lp_plan_view=lambda: view,
+    )
+
+
+@pytest.mark.parametrize(
+    ("state", "policy_pct", "write_pct"),
+    [
+        ("off", 20.0, 20.0),  # manual floor applies
+        ("on_not_raised", 20.0, 30.0),  # base reserve level
+        ("on_raised", 20.0, 40.0),  # raised: higher floor wins
+    ],
+)
+def test_projection_floor_is_the_write_floor_in_every_reserve_state(
+    state, policy_pct, write_pct, monkeypatch
+) -> None:
+    import custom_components.alpha_ems_manager.coordinator as module
+
+    seen = {}
+    real = module.lp_plan_projection
+
+    def spy(view, targets, limits, floor_energy_kwh, moment, **kw):
+        seen["floor"] = floor_energy_kwh
+        return real(view, targets, limits, floor_energy_kwh, moment, **kw)
+
+    monkeypatch.setattr(module, "lp_plan_projection", spy)
+    # Plan rests on the write floor from step 1 on.
+    rest = write_pct / 100.0 * CAPACITY
+    view = _view((6.0, rest, rest), soc0=7.0)
+    projection = _project(_plan_with(view, policy_pct=policy_pct, write_pct=write_pct))
+    # AC-1/AC-3/AC-4/AC-5: the floor is exactly the write floor (unrounded).
+    assert seen["floor"] == pytest.approx(rest)
+    assert projection["reserve_floor_reached_at"] == "2027-01-06T00:00:00+00:00"
+
+
+def test_a_competing_target_floor_no_longer_raises_the_floor(monkeypatch) -> None:
     import custom_components.alpha_ems_manager.coordinator as module
 
     monkeypatch.setattr(
@@ -143,6 +194,49 @@ def test_actionable_target_above_write_floor_still_wins(monkeypatch) -> None:
         "actionable_target",
         lambda targets, moment: SimpleNamespace(reserve_floor_kwh=4.0),
     )
-    view = _view((5.0, 4.0, 3.0), soc0=6.0)
-    projection = _project(_coordinator(view, write_floor=30.0))
+    view = _view((5.0, 3.0, 3.0), soc0=6.0)
+    projection = _project(_plan_with(view, policy_pct=15.0, write_pct=30.0))
     assert projection["reserve_floor_reached_at"] == "2027-01-06T00:00:00+00:00"
+
+
+@pytest.mark.parametrize("write_pct", [30.0, 40.0])
+def test_real_lp_series_touches_the_floor_where_the_projection_says(write_pct) -> None:
+    from custom_components.alpha_ems_manager.ems.assets.battery import (
+        BatterySpec,
+        EfficiencyBand,
+    )
+    from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
+    from custom_components.alpha_ems_manager.ems.optimizer import (
+        Problem,
+        solve_plan,
+    )
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        build_plan_view,
+        lp_series_rows,
+    )
+
+    problem = Problem(
+        steps=6,
+        step_h=1.0,
+        import_price=[0.9] * 6,
+        export_price=[0.0] * 6,
+        load_kwh=[1.0] * 6,
+        pv_kwh=[0.0] * 6,
+        battery=BatterySpec(
+            capacity_kwh=CAPACITY,
+            min_soc_frac=write_pct / 100.0,
+            max_soc_frac=1.0,
+            bands=(EfficiencyBand(5.0, 0.95, 0.95),),
+        ),
+        inverter=InverterSpec(max_ac_kw=10.0, curtail_supported=False),
+        soc0_kwh=6.0,
+        max_export_kw=8.0,
+    )
+    view = build_plan_view(solve_plan(problem), problem, HEAD)
+    rows = lp_series_rows(view, _limits())
+    floor_kwh = write_pct / 100.0 * CAPACITY
+    first = next(i for i, r in enumerate(rows) if r["soc_kwh"] <= floor_kwh + 1e-3)
+    projection = _project(_plan_with(view, policy_pct=15.0, write_pct=write_pct))
+    expected = datetime.fromisoformat(rows[first]["start"]).timestamp() + 3600
+    got = datetime.fromisoformat(projection["reserve_floor_reached_at"]).timestamp()
+    assert got == expected
