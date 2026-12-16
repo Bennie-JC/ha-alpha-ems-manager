@@ -14,9 +14,11 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Final
 
-from ...const import (
-    ROI_MIN_SAMPLE_DAYS,
-    ROI_PAYBACK_UNAVAILABLE_INSUFFICIENT_HISTORY,
+from ...data_provider.reasons import (
+    MIN_SAMPLE_DAYS as ROI_MIN_SAMPLE_DAYS,
+)
+from ...data_provider.reasons import (
+    REASON_INSUFFICIENT_HISTORY as ROI_PAYBACK_UNAVAILABLE_INSUFFICIENT_HISTORY,
 )
 from ...data_provider.reasons import (
     REASON_NO_INVESTMENT as ROI_UNAVAILABLE_NO_INVESTMENT,

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..const import PROJECTION_REASON_NOT_REACHED
+from ..const import PROJECTION_REASON_NOT_REACHED, ROI_MIN_SAMPLE_DAYS
 
 REASON_NO_FLOWS_YET = "no_flows_yet"
 REASON_NOT_CONFIGURED = "not_configured"
@@ -30,6 +30,9 @@ REASON_NO_INVESTMENT = "no_investment_configured"
 REASON_NO_REALISED_BENEFIT = "no_realised_benefit"
 # Same value as const.ROI_PAYBACK_UNAVAILABLE_INSUFFICIENT_HISTORY.
 REASON_INSUFFICIENT_HISTORY = "insufficient_history"
+# Re-exported so pure insight code reads the payback sample threshold through this
+# pure-allowed module instead of importing const.
+MIN_SAMPLE_DAYS = ROI_MIN_SAMPLE_DAYS
 
 REASON_OWN_PRICE_SOURCE_OFF = "own_price_source_off"
 REASON_NO_SUPPLIER = "no_supplier"
