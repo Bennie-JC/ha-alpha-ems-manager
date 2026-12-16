@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -697,6 +697,70 @@ def _runner_explanation(reserve, source):
         SimpleNamespace(plan=SimpleNamespace(steps=[step], simultaneous_steps=())),
     )
     return coordinator.decision_explanation
+
+
+def _explained_action(step_args, insight_action, recovery=None):
+    """The action ``_set_decision_explanation`` publishes for a head step."""
+    from custom_components.alpha_ems_manager import ems_runner
+    from custom_components.alpha_ems_manager.ems.optimizer.result import StepPlan
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        TariffAssessment,
+    )
+
+    battery = SimpleNamespace(wear_eur_per_dc_kwh=0.0, discharge_segments=lambda _h: [])
+    problem = SimpleNamespace(
+        battery=battery,
+        step_h=0.25,
+        soc0_kwh=5.0,
+        import_price=[0.3],
+        export_price=[0.1],
+    )
+    coordinator = SimpleNamespace(
+        insight=SimpleNamespace(next_action=insight_action),
+        emergency_reserve=None,
+        decision_explanation=None,
+        config=SimpleNamespace(allow_grid_charging=True),
+    )
+    runner = SimpleNamespace(
+        tariff_assessment=TariffAssessment(True),
+        _emergency=SimpleNamespace(reserve_source=None),
+    )
+    ems_runner.ShadowRunner._set_decision_explanation(
+        runner,
+        coordinator,
+        SimpleNamespace(problem=problem),
+        SimpleNamespace(
+            plan=SimpleNamespace(steps=[StepPlan(*step_args)], simultaneous_steps=())
+        ),
+        recovery,
+        datetime(2030, 1, 10, 0, 0, tzinfo=UTC),
+    )
+    return coordinator.decision_explanation.action
+
+
+def test_decision_explanation_shows_hold_for_a_self_consume_head_row() -> None:
+    # The raw step discharges without export: the plan row is self_consume.
+    raw_discharge = (0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 4.0, 0.0)
+    assert _explained_action(raw_discharge, Action.DISCHARGE) == "hold"
+
+
+def test_decision_explanation_shows_discharge_for_an_export_head_row() -> None:
+    export_step = (0, 0.0, 0.5, 0.0, 1.0, 0.0, 0.0, 0.0, 4.0, 0.0)
+    assert _explained_action(export_step, Action.HOLD) == "discharge"
+
+
+def test_decision_explanation_keeps_the_insight_action_with_a_recovery_step() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.recovery_label import (
+        RecoveryStep,
+    )
+
+    # Grid charge of 1 kWh: the recovery label keeps the insight's charge.
+    charge = (0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 4.0, 0.0)
+    recovery = RecoveryStep(budget_kwh=2.0, remaining_kwh=1.0)
+    assert _explained_action(charge, Action.CHARGE, recovery) == "charge"
+    # Even where the translated row alone would read hold.
+    raw_discharge = (0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 4.0, 0.0)
+    assert _explained_action(raw_discharge, Action.CHARGE, recovery) == "charge"
 
 
 @pytest.mark.parametrize(
