@@ -3021,7 +3021,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             elif len({d for d in devices if d}) > 1:
                 # Two known, different devices: the third cannot make it one.
                 single_device = False
-        except Exception:  # noqa: BLE001 - a registry problem must not block setup
+        except Exception:  # a registry problem must not block setup
             single_device = None
         return {"fingerprint": fingerprint, "single_device": single_device}
 
