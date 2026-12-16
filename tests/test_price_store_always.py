@@ -123,13 +123,17 @@ async def test_own_forecast_flags_missing_tomorrow(hass) -> None:
     f = _own_forecast_with(hass, [TODAY])
     assert f is not None and f.available
     assert f.tomorrow_available is False
-    assert f.tomorrow_reason == coord_mod.PRICE_TOMORROW_NOT_PUBLISHED
+    assert f.tomorrow_reason == coord_mod.PRICE_NEXT_DAY_NOT_PUBLISHED
+    assert f.next_day_available is False
+    assert f.next_day_reason == coord_mod.PRICE_NEXT_DAY_NOT_PUBLISHED
 
 
 async def test_own_forecast_flags_incomplete_tomorrow(hass) -> None:
     f = _own_forecast_with(hass, [TODAY, TODAY + timedelta(days=1)], complete=False)
     assert f is not None and f.tomorrow_available is False
-    assert f.tomorrow_reason == coord_mod.PRICE_TOMORROW_NOT_PUBLISHED
+    assert f.tomorrow_reason == coord_mod.PRICE_NEXT_DAY_NOT_PUBLISHED
+    assert f.next_day_available is False
+    assert f.next_day_reason == coord_mod.PRICE_NEXT_DAY_NOT_PUBLISHED
 
 
 async def test_own_forecast_with_tomorrow_complete_has_no_reason(hass) -> None:
@@ -137,9 +141,30 @@ async def test_own_forecast_with_tomorrow_complete_has_no_reason(hass) -> None:
     only = _own_forecast_with(hass, [TODAY])
     assert both is not None and only is not None
     assert both.tomorrow_available is True and both.tomorrow_reason is None
+    assert both.next_day_available is True and both.next_day_reason is None
     # Intervals and availability do not depend on tomorrow.
     assert both.intervals == only.intervals
     assert both.available == only.available
+
+
+async def test_tomorrow_target_agrees_with_the_tomorrow_block(hass) -> None:
+    """AC-1: the tomorrow forecast is priced, so the alias says so too."""
+    c = _coord(hass, option_on=True)
+    c.price_own_rejected = {}
+    tomorrow = TODAY + timedelta(days=1)
+    for d in (TODAY, tomorrow):
+        c.price_store.put_day(_own_day(d), NOW)
+    with patch.object(c, "_all_in_forecast", side_effect=lambda f, tz: f):
+        today_f = c._own_price_forecast(TODAY, MARKET_TZ, NOW)
+        tomorrow_f = c._own_price_forecast(tomorrow, MARKET_TZ, NOW)
+    assert today_f is not None and tomorrow_f is not None
+    assert tomorrow_f.available is True
+    # Deprecated alias: "the day after today is priced" is the same for both.
+    assert today_f.tomorrow_available is tomorrow_f.tomorrow_available is True
+    # Per target day: tomorrow's own next day (the day after tomorrow) is not held.
+    assert today_f.next_day_available is True
+    assert tomorrow_f.next_day_available is False
+    assert tomorrow_f.next_day_reason == coord_mod.PRICE_NEXT_DAY_NOT_PUBLISHED
 
 
 def test_fill_from_store_is_gated_on_option() -> None:
