@@ -229,6 +229,9 @@ def translate(
 _DECISION_CARRIES = {
     "charge": frozenset({"charge"}),
     "discharge": frozenset({"discharge", "export", "self_consume"}),
+    # A net-export row's decision carries the action ``export``; its intent is the
+    # same battery discharge, so it must survive alignment (#2518).
+    "export": frozenset({"discharge", "export"}),
 }
 
 

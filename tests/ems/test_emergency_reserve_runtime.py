@@ -1319,3 +1319,89 @@ async def test_winter_target_holds_outside_a_risk_window(monkeypatch, kind, stat
     assert max(cold) >= max(mild)
     # After the window the season floor returns, not the normal target.
     assert cold[-1] > mild[-1]
+
+
+def _mild_then_cold(hours: int = 72) -> WeatherState:
+    """Hourly points: mild for the first 24 h, cold afterwards."""
+    points = tuple(
+        WeatherPoint(
+            time=NOW + timedelta(hours=h),
+            temperature_c=12.0 if h < 24 else 0.0,
+            temperature_low_c=None,
+            humidity_pct=None,
+            cloud_pct=None,
+            precip_mm=None,
+        )
+        for h in range(hours)
+    )
+    fetch = WeatherFetch("weather.x", "hourly", NOW, points, None)
+    return WeatherState(primary=fetch)
+
+
+def test_forecast_temperature_points_keep_the_times_and_the_window():
+    weather = _mild_then_cold()
+    end = NOW + timedelta(hours=30)
+    points = rt.forecast_temperature_points(weather, NOW, end)
+    assert points[0] == (NOW, 12.0)
+    assert points[-1] == (NOW + timedelta(hours=29), 0.0)
+    assert len(points) == 30
+    assert rt.forecast_temperature_points(None, NOW, end) == []
+    assert rt.forecast_temperatures_c(weather, NOW) == [12.0] * 24
+
+
+async def _season_floors(monkeypatch, *, raised: bool, weather=None):
+    sources = (_Source(_planned()),) if raised else ()
+    decision, _ = await _decision(
+        monkeypatch, ON, weather or _mild_then_cold(), *sources
+    )
+    return decision.floor_frac_per_step
+
+
+@pytest.mark.parametrize("state", ["off", "on_not_raised", "on_raised"])
+async def test_season_follows_the_temperature_of_each_step(monkeypatch, state):
+    options = {**ON, CONF_EMERGENCY_RESERVE_ENABLED: state != "off"}
+    if state == "off":
+        decision, out = await _decision(monkeypatch, options, _mild_then_cold())
+        assert decision is None
+        assert out.problem.emergency_floor_frac is None
+        return
+    base = await _season_floors(monkeypatch, raised=False)
+    # Normal target at the start, winter target once the cold shifts in.
+    assert base[0] == pytest.approx(0.3)
+    assert base[-1] > base[0]
+    if state == "on_not_raised":
+        return
+    raised = await _season_floors(monkeypatch, raised=True)
+    # The planned interruption runs from 3 h to 7 h after NOW.
+    starts = rt._step_starts(NOW, len(base))
+    window = [
+        i
+        for i, st in enumerate(starts)
+        if st + timedelta(minutes=15) > NOW + timedelta(hours=3)
+        and st < NOW + timedelta(hours=7)
+    ]
+    assert window
+    assert all(raised[i] >= base[i] for i in range(len(base)))
+    assert any(raised[i] > base[i] for i in window)
+    # Outside the window each step keeps its own season floor.
+    outside = [i for i in range(len(base)) if i not in window]
+    assert [raised[i] for i in outside] == [base[i] for i in outside]
+
+
+async def test_a_held_winter_level_no_longer_lifts_the_floors_of_mild_steps(
+    monkeypatch,
+):
+    """The per-step season replaces the held assessed level (no dwell effect)."""
+    _use(monkeypatch)
+    coord = _coord(ON)
+    runtime = rt.EmergencyReserveRuntime()
+    coord.weather = _weather(2.0)
+    await runtime.async_prepare(coord, ON, NOW, _inputs())
+    assert coord.emergency_reserve.risk.level is RiskLevel.WINTER
+    later = NOW + timedelta(minutes=30)
+    coord.weather = _weather(12.0, start=later)
+    await runtime.async_prepare(coord, ON, later, _inputs())
+    decision = coord.emergency_reserve
+    assert decision.risk.level is RiskLevel.WINTER  # held by the dwell
+    floors = decision.floor_frac_per_step
+    assert floors == (pytest.approx(0.3),) * len(floors)

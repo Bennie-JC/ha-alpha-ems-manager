@@ -168,6 +168,32 @@ def _season(temps: Sequence[float] | None, config: RiskConfig) -> _Candidate:
     return _Candidate(RiskLevel.NORMAL, "normal", "no elevated risk", None)
 
 
+def season_levels_per_step(
+    step_starts: Sequence[datetime],
+    points: Sequence[tuple[datetime, float]],
+    config: RiskConfig | None = None,
+) -> tuple[tuple[RiskLevel, ...], str]:
+    """Return the season level (normal or winter) of every LP step.
+
+    Each step uses the mean of the forecast points in the 24 h from its own
+    start, with the threshold and boundary semantics of ``_season`` (strictly
+    below ``winter_threshold_c`` is winter). A step without a point in its
+    window falls back to the mean of all points; without any point every step
+    is normal and the reason is ``no_temperature_forecast``. The reason is
+    ``per_step_forecast`` otherwise.
+    """
+    config = config or RiskConfig()
+    if not points:
+        return (RiskLevel.NORMAL,) * len(step_starts), "no_temperature_forecast"
+    fallback = _season([t for _, t in points], config).level
+    levels = []
+    for start in step_starts:
+        end = start + timedelta(hours=24)
+        window = [t for when, t in points if start <= when < end]
+        levels.append(_season(window, config).level if window else fallback)
+    return tuple(levels), "per_step_forecast"
+
+
 def _source_state(report: SourceReport, now: datetime, config: RiskConfig) -> str:
     """Return ``ignore``, ``use`` or ``expired`` for one report."""
     if report.status is SourceStatus.NOT_CONFIGURED:
