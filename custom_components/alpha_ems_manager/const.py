@@ -8,6 +8,7 @@ those a fact rather than an intention.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from enum import StrEnum
 from typing import Final
 
@@ -4096,6 +4097,12 @@ RETENTION_GATES: Final = frozenset(
         RETENTION_GATE_NO_PV,
     }
 )
+
+#: How far the dead-man timer end may fall short of the end the last duration
+#: write should have produced (write time plus written minutes) before the timer
+#: counts as not renewed. Far below the 20 and 25 minute durations; it absorbs
+#: vendor rounding and lag.
+DEADMAN_EXPECTED_END_TOLERANCE: Final = timedelta(seconds=60)
 
 #: Stop reasons beta.27 adds. The quarter is the entitlement; the dead-man lease is
 #: not, and these exist so a stop can say which of the two ended the run.
