@@ -81,6 +81,8 @@ async def test_diagnostics_report_every_documented_section(
         "achievable_power",
         # Wear exposure counter: cycles, C-rate, SoC dwell hours, temperature.
         "wear_exposure",
+        # Capacity trend: band, expectation, status and the wear raise factor.
+        "capacity_trend",
         # Outage shadow validation export (#939): counts and categories only.
         "outage",
         # Why control is not steering (#1119): blocker codes, reason and step.
@@ -1262,7 +1264,11 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
     assert block["wear"]["bounds"]["max"] == 2 * block["wear"]["bounds"]["min"]
     assert block["season"]["value"] == {"winter": 1.0, "summer": 1.0}
     assert block["season"]["unit"] == "factor on grid_charge_margin"
-    assert {b["source"] for b in block.values()} == {"default_unconfirmed"}
+    # Wear carries the capacity-trend evidence state while there is too little.
+    assert block["wear"]["source"] == "insufficient_evidence"
+    assert {b["source"] for n, b in block.items() if n != "wear"} == {
+        "default_unconfirmed"
+    }
 
     # Stored values are overrides, and the planner's config reads the same numbers.
     hass.config_entries.async_update_entry(

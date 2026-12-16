@@ -15,11 +15,7 @@ from typing import Any
 
 from homeassistant.util import dt as dt_util
 
-from ..const import (
-    CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
-    CONF_PV_CURTAIL_SUPPORTED,
-    DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
-)
+from ..const import CONF_PV_CURTAIL_SUPPORTED
 from ..ems.assets.pv import InverterSpec
 from ..ems.insight.baseline import (
     self_consumption_net_return,
@@ -44,7 +40,12 @@ from ..ems.insight.regret_ladder import (
     unavailable_record,
 )
 from ..ems.optimizer.margins import wear_dc_from_ac_option
-from ..ems_bridge import _battery, entry_options, snapshot_from_coordinator
+from ..ems_bridge import (
+    _battery,
+    entry_options,
+    resolved_wear_eur_per_kwh,
+    snapshot_from_coordinator,
+)
 from ..ems_insight_inputs import (
     MISSED_STORED_VALUE_EUR_KWH,
     build_day_inputs,
@@ -52,16 +53,6 @@ from ..ems_insight_inputs import (
 )
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def _wear(options: Any) -> float:
-    value = options.get(
-        CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
-        DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
-    )
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        return DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH
-    return max(0.0, float(value))
 
 
 def on_day_close(coord: Any, day: date, tz: Any) -> None:
@@ -228,7 +219,7 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
             return
         band = battery.bands[0]
         wear = wear_dc_from_ac_option(
-            _wear(options), band.eta_charge, band.eta_discharge
+            resolved_wear_eur_per_kwh(coord), band.eta_charge, band.eta_discharge
         )
         battery = replace(battery, wear_eur_per_dc_kwh=wear)
         ac = snapshot.inverter_max_ac_kw

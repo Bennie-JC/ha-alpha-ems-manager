@@ -67,11 +67,36 @@ def stress_factor(exposure: Mapping[str, Any] | None) -> float | None:
     return min(STRESS_MAX, max(STRESS_MIN, product))
 
 
+SOURCE_INSUFFICIENT_EVIDENCE = "insufficient_evidence"
+
+
+def combined_factor(stress: float | None, capacity_raise: float | None) -> float | None:
+    """Stress and capacity raise as one factor clamped to 1.0..STRESS_MAX.
+
+    The raise is an input of the stress factor, not a second multiplier on the
+    wear value, so even maximum stress with maximum capacity evidence stays at
+    ``STRESS_MAX`` times the base. None when neither is known.
+    """
+    if stress is None and capacity_raise is None:
+        return None
+    return min(
+        STRESS_MAX,
+        max(STRESS_MIN, (1.0 if stress is None else stress) * (capacity_raise or 1.0)),
+    )
+
+
 def wear_model(
     options: Mapping[str, Any] | None,
     exposure: Mapping[str, Any] | None = None,
+    capacity_raise: float | None = None,
+    capacity_evidence: str | None = None,
 ) -> dict[str, Any]:
-    """Wear value with source, confidence, bounds and stress factor."""
+    """Wear value with source, confidence, bounds and stress factor.
+
+    ``capacity_raise`` is the capacity-trend factor in force (None: no raise
+    known); ``capacity_evidence`` is its status, and ``insufficient_evidence``
+    labels the base value when the capacity trend has too little evidence.
+    """
     base = float(DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH)
     bounds = {"min": base * STRESS_MIN, "max": base * STRESS_MAX}
     stored = (options or {}).get(CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH)
@@ -85,11 +110,16 @@ def wear_model(
                 "override in force; the model is not applied"
             ),
         }
-    factor = stress_factor(exposure)
+    factor = combined_factor(stress_factor(exposure), capacity_raise)
     if factor is None:
+        insufficient = capacity_evidence == SOURCE_INSUFFICIENT_EVIDENCE
         return {
             "value": base,
-            "source": SOURCE_DEFAULT_UNCONFIRMED,
+            "source": (
+                SOURCE_INSUFFICIENT_EVIDENCE
+                if insufficient
+                else SOURCE_DEFAULT_UNCONFIRMED
+            ),
             "confidence": None,
             "bounds": bounds,
             "stress_factor": not_computed(

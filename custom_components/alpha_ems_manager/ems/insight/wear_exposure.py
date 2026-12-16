@@ -50,7 +50,15 @@ def _new_day() -> dict[str, Any]:
         "c_rates": [],
         "temp_sum": 0.0,
         "temp_n": 0,
+        # Capacity evidence (additive): measured battery energy and the absolute
+        # SoC swing over the same step quarters.
+        "energy_kwh": 0.0,
+        "soc_step_pct": 0.0,
     }
+
+
+#: Bucket fields an older stored day may lack; they restore as zero.
+_OPTIONAL_DAY_FIELDS = ("energy_kwh", "soc_step_pct")
 
 
 def percentile(values: list[float], fraction: float) -> float | None:
@@ -95,6 +103,8 @@ class WearExposureState:
             return True
         if self.last_soc_percent is not None:
             bucket["step_quarters"] += 1
+            bucket["energy_kwh"] += abs(power) * QUARTER_HOURS
+            bucket["soc_step_pct"] += abs(soc - self.last_soc_percent)
             bucket["throughput_kwh"] += throughput_from_soc_step(
                 self.last_soc_percent / 100.0 * capacity, soc / 100.0 * capacity
             )
@@ -186,6 +196,8 @@ def _restore_day(value: Any) -> dict[str, Any] | None:
             continue
         got = _number(value.get(name))
         if got is None:
+            if name in _OPTIONAL_DAY_FIELDS and name not in value:
+                continue
             return None
         bucket[name] = type(default)(got)
     return bucket

@@ -316,3 +316,40 @@ def test_a_failing_findings_build_is_swallowed_and_keeps_regret() -> None:
         _run(coord)
     days = coord.evidence_store.days[DAY.isoformat()]
     assert "findings" not in days and "regret" in days and "evaluation" in days
+
+
+def _captured_wear(coord: Any) -> float:
+    seen: list[float] = []
+    real = missed_mod.wear_dc_from_ac_option
+
+    def spy(wear: float, eta_c: float, eta_d: float) -> float:
+        seen.append(wear)
+        return real(wear, eta_c, eta_d)
+
+    with patch.object(missed_mod, "wear_dc_from_ac_option", spy):
+        _run(coord)
+    assert seen
+    return seen[0]
+
+
+def test_day_close_uses_the_planner_wear_with_the_capacity_raise() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.capacity_trend import (
+        CapacityTrendState,
+    )
+    from custom_components.alpha_ems_manager.ems_bridge import (
+        resolved_wear_eur_per_kwh,
+    )
+
+    trend = CapacityTrendState()
+    trend.factor, trend.status = 1.5, "raising"
+    trend.evidence_day = date.today().isoformat()
+    coord = _coord(_record())
+    coord.config.battery_throughput_cost_eur_per_kwh = 0.02
+    coord.capacity_trend = trend
+    assert _captured_wear(coord) == pytest.approx(0.03)
+    assert _captured_wear(coord) == pytest.approx(resolved_wear_eur_per_kwh(coord))
+    # an override wins over the raise, on the same path
+    over = _coord(_record(), options={CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.04})
+    over.config.battery_throughput_cost_eur_per_kwh = 0.04
+    over.capacity_trend = trend
+    assert _captured_wear(over) == pytest.approx(0.04)
