@@ -114,20 +114,20 @@ async def test_a_saved_throughput_cost_reaches_the_solver(
         {
             CONF_MINIMUM_TRADE_GAIN_EUR: 0.10,
             CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH: 0.0,
-            CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.037,
+            CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.5,
         },
     )
     await hass.async_block_till_done()
 
-    assert setup_integration.options[CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH] == 0.037
+    assert setup_integration.options[CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH] == 0.5
     from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
 
     resolved = resolved_wear_dc(setup_integration.runtime_data)
-    # 0.037 AC is above the derived (fallback) value: the floor binds.
+    # 0.5 AC is above the derived default value: the floor binds.
     assert resolved.source == "floor"
     assert resolved.inputs["floor_binding"] is True
-    assert resolved.inputs["floor_eur_per_ac_kwh"] == pytest.approx(0.037)
-    assert resolved.inputs["override_eur_per_ac_kwh"] == pytest.approx(0.037)
+    assert resolved.inputs["floor_eur_per_ac_kwh"] == pytest.approx(0.5)
+    assert resolved.inputs["override_eur_per_ac_kwh"] == pytest.approx(0.5)
 
 
 # ===========================================================================
@@ -162,12 +162,14 @@ async def test_cfg_006_the_execution_default_comes_from_its_constant(
 
 
 def test_the_shipped_defaults_are_a_wear_fallback_and_control_off() -> None:
-    """Without an investment wear is the 0.06 fallback; control stays off."""
+    """Without a usable net investment wear is the 0.06 fallback; control stays off."""
     from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
         resolve_wear_dc,
     )
 
-    resolved = resolve_wear_dc({}, 20.0, "option", 0.95, 0.95)
+    resolved = resolve_wear_dc(
+        {"battery_investment_eur": 0.0}, 20.0, "option", 0.95, 0.95
+    )
     assert resolved.eur_per_dc_kwh == FALLBACK_WEAR_EUR_PER_DC_KWH == 0.06
     assert resolved.source == "fallback"
     assert DEFAULT_CONTROL_EXECUTION_ENABLED is False

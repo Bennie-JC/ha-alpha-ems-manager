@@ -347,13 +347,13 @@ def test_day_close_uses_the_planner_wear_with_the_capacity_raise() -> None:
     plain = _coord(_record(), options=options)
     raised = _coord(_record(), options=options)
     raised.capacity_trend = trend
-    derived = 6000.0 / (3110 * 2.0)
+    derived = 10000.0 / (10000 * 2.0)
     assert _captured_wear(plain) == pytest.approx(derived)
     assert _captured_wear(raised) == pytest.approx(derived * 1.5)
     assert _captured_wear(raised) == pytest.approx(
         resolved_wear_dc(raised).eur_per_dc_kwh
     )
     # an override wins over the raise, on the same path (efficiency 100 %: eta 1)
-    over = _coord(_record(), options={CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.04})
+    over = _coord(_record(), options={CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 1.0})
     over.capacity_trend = trend
-    assert _captured_wear(over) == pytest.approx(0.04 * 2.0)
+    assert _captured_wear(over) == pytest.approx(1.0 * 2.0)

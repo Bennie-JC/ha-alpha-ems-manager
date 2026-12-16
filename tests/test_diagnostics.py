@@ -1397,9 +1397,10 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
     block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "parameter_provenance"
     ]
-    assert block["wear"]["value"] == 0.06
-    assert block["wear"]["unit"] == "EUR/kWh DC discharged"
-    assert block["wear"]["source"] == "fallback"
+    capacity = block["wear"]["inputs"]["capacity_kwh"]
+    assert block["wear"]["value"] == pytest.approx(11000.0 / (10000 * capacity * 2))
+    assert block["wear"]["unit"] == "EUR/kWh throughput"
+    assert block["wear"]["source"] == "derived"
     assert block["minimum_trade_gain"]["value"] == 0.10
     assert block["minimum_trade_gain"]["unit"] == "EUR/run"
     assert block["grid_charge_margin"]["value"] == 0.0
@@ -1436,13 +1437,12 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
         "parameter_provenance"
     ]
     assert {k: b["source"] for k, b in block.items()} == {
-        "wear": "fallback",
+        "wear": "derived",
         "minimum_trade_gain": "override",
         "grid_charge_margin": "override",
         "season": "default_unconfirmed",
     }
     config = SourceConfig.from_entry(setup_integration)
-    assert block["wear"]["value"] == 0.06
     assert block["wear"]["inputs"]["floor_binding"] is False
     assert block["minimum_trade_gain"]["value"] == config.minimum_trade_gain_eur
     assert block["grid_charge_margin"]["value"] == (
@@ -1470,7 +1470,8 @@ async def test_parameter_provenance_reports_the_derived_wear(
     capacity = block["inputs"]["capacity_kwh"]
     assert block["source"] == "derived"
     assert block["inputs"]["capacity_source"] in ("system", "option")
-    assert block["value"] == pytest.approx(6000.0 / (3110 * capacity))
+    assert block["unit"] == "EUR/kWh throughput"
+    assert block["value"] == pytest.approx(10000.0 / (10000 * capacity * 2))
 
 
 async def test_wear_cost_block_shape_and_value(
@@ -1502,7 +1503,7 @@ async def test_wear_cost_block_shape_and_value(
     assert block["basis"] == "dc_discharge"
     assert block["source"] == "derived"
     assert block["capacity_source"] in ("system", "option")
-    assert block["warranty_basis"]["warranty_cycles"] == 3110
+    assert block["warranty_basis"]["warranty_cycles"] == 10000
     assert block["inputs"]["net_investment_eur"] == 10000.0
     assert block["value"] > 0
     assert "out_of_band" not in block
@@ -1554,15 +1555,16 @@ async def test_wear_cost_block_reports_the_floor(
         setup_integration,
         options={
             **setup_integration.options,
-            "battery_throughput_cost_eur_per_kwh": 0.05,
+            "battery_throughput_cost_eur_per_kwh": 0.5,
         },
     )
     diag = await async_get_config_entry_diagnostics(hass, setup_integration)
-    # 0.05 AC is about 0.10 DC, above the 0.06 fallback of this fixture (no investment).
+    # 0.5 AC is about 1.0 DC, above the derived default of this fixture.
     assert diag["wear_cost"]["source"] == "floor"
     assert diag["wear_cost"]["value"] > 0.06
+    # the block is per DC kWh discharged, the provenance per kWh throughput
     assert diag["wear_cost"]["value"] == pytest.approx(
-        diag["parameter_provenance"]["wear"]["value"]
+        2 * diag["parameter_provenance"]["wear"]["value"]
     )
     # the counter rate is the same number as the diagnostics value
     from custom_components.alpha_ems_manager.ems_runner import _configured_wear_dc

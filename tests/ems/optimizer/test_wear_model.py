@@ -109,7 +109,7 @@ def test_a_stored_value_never_reports_override() -> None:
 def test_diagnostics_block_carries_bounds_and_factor() -> None:
     wear = provenance_report(None)[PARAM_WEAR]
     assert wear["source"] == "fallback"
-    assert wear["value"] == BASE_VALUE
+    assert wear["value"] == BASE_VALUE / 2
     assert wear["bounds"]["max"] == 2 * wear["bounds"]["min"]
     assert wear["stress_factor"]["label"] == "not computed"
 

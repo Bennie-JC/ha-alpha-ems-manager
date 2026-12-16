@@ -131,8 +131,8 @@ async def test_the_option_keys_reach_the_resolved_configuration(
     assert config.other_one_time_credit_eur == 250.0
     assert config.battery_investment_date == "2026-05-01"
     # Absent wear inputs carry the documented defaults.
-    assert config.battery_warranty_cycles == 3110
-    assert config.battery_residual_value_percent == 40
+    assert config.battery_warranty_cycles == 10000
+    assert config.battery_residual_value_percent == 0
 
     hass.config_entries.async_update_entry(
         setup_integration,

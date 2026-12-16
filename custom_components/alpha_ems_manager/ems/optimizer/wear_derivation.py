@@ -1,8 +1,11 @@
 """Wear cost per DC kWh derived from what the battery cost (pure).
 
-``derived = (investment - subsidy) * (1 - residual) / (warranty_cycles *
-capacity_kwh)``, in EUR per kWh of DC discharge. There is no efficiency or depth
-factor. Wear is charged once per cycle, on the discharge leg only: the LP puts
+``derived = (investment - subsidy) * (1 - residual) / (cycles * capacity_kwh *
+2)``, in EUR per kWh of throughput (charge and discharge each counted); defaults
+11000 EUR, 10000 rated cycles, no residual. The resolution carries it on the
+discharge leg as ``eur_per_dc_kwh`` (= 2 x throughput), the one carrier. There is no
+efficiency or depth factor. Wear is charged once per cycle, on the discharge leg
+only: the LP puts
 it on the discharge columns and the grid-charge hurdle already subtracts the
 share the later discharge carries, so no charge-leg or house-leg term exists.
 
@@ -31,6 +34,7 @@ from ...const import (
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BATTERY_WARRANTY_CYCLES,
+    DEFAULT_BATTERY_INVESTMENT_EUR,
     DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
     DEFAULT_BATTERY_WARRANTY_CYCLES,
     FALLBACK_WEAR_EUR_PER_DC_KWH,
@@ -82,6 +86,36 @@ class WearResolution(NamedTuple):
     source: str
     inputs: dict[str, Any]
 
+    @property
+    def eur_per_kwh_throughput(self) -> float:
+        """The same wear per kWh of throughput (charge and discharge each count).
+
+        ``eur_per_dc_kwh`` is the discharge-leg carrier: one discharged kWh
+        carries the charge leg and the discharge leg of its cycle, so it is
+        exactly twice this value. Wear is charged once, on the discharge leg.
+        """
+        return self.eur_per_dc_kwh / 2.0
+
+
+def derive_wear_eur_per_kwh_throughput(
+    investment: float,
+    subsidy: float,
+    residual_percent: float,
+    rated_cycles: float,
+    capacity_kwh: float,
+) -> float:
+    """EUR per kWh of throughput (charge and discharge each counted).
+
+    ``net x (1 - residual) / (cycles x capacity x 2)``: one cycle moves the
+    capacity in and out, so the life holds ``2 x cycles x capacity`` kWh.
+    """
+    return (
+        derive_wear_eur_per_dc_kwh(
+            investment, subsidy, residual_percent, rated_cycles, capacity_kwh
+        )
+        / 2.0
+    )
+
 
 def derive_wear_eur_per_dc_kwh(
     investment: float,
@@ -90,7 +124,11 @@ def derive_wear_eur_per_dc_kwh(
     warranty_cycles: float,
     capacity_kwh: float,
 ) -> float:
-    """EUR per DC kWh discharged over the warranted life of the pack."""
+    """EUR per DC kWh discharged over the rated life of the pack.
+
+    This is the discharge-leg carrier, twice the per-throughput value: the one
+    discharged kWh carries the wear of its charge leg too.
+    """
     if not warranty_cycles > 0:
         raise ValueError("warranty_cycles must be > 0")
     if not capacity_kwh > 0:
@@ -172,6 +210,8 @@ def resolve_wear_dc(
     terms = warranty_terms(opts)
     marginal = marginal_wear_factor(usage_ratio)
     investment = _number(opts.get(CONF_BATTERY_INVESTMENT_EUR))
+    if investment is None:
+        investment = DEFAULT_BATTERY_INVESTMENT_EUR
     subsidy = _number(opts.get(CONF_BATTERY_SUBSIDY_EUR)) or 0.0
     capacity = _number(capacity_kwh) or 0.0
     net = None if investment is None else max(0.0, investment - subsidy)

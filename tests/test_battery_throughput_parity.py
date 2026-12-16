@@ -17,7 +17,6 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from custom_components.alpha_ems_manager import ems_runner
-from custom_components.alpha_ems_manager.const import FALLBACK_WEAR_EUR_PER_DC_KWH
 from custom_components.alpha_ems_manager.ems.insight.accounting import (
     equivalent_cycles,
 )
@@ -169,8 +168,9 @@ def test_cycles_and_wear_follow_throughput_and_discharge():
     rate = rig.wear_rate
     # The resolver reads the stored option from the entry options, which this
     # coordinator stub does not carry; the 0.05 on ``config`` is not a floor
-    # input, so the rate is the unknown-investment fallback.
-    assert rate == pytest.approx(FALLBACK_WEAR_EUR_PER_DC_KWH)
+    # input, so the rate is the derived default (11000 EUR, 10000 cycles), per
+    # DC kWh discharged (twice the per-throughput rate).
+    assert rate == pytest.approx(11000.0 / (10000 * CAPACITY_KWH))
     assert rate > 0
     assert abs(net.wear_eur) == pytest.approx(rate * discharge, abs=TOL)
 

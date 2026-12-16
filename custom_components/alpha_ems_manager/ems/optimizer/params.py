@@ -48,7 +48,7 @@ def season_margin_factor(season: str | None) -> float:
 
 
 #: Wear is resolved by ``resolve_wear_dc`` and has no entry here.
-WEAR_UNIT = "EUR/kWh DC discharged"
+WEAR_UNIT = "EUR/kWh throughput"
 
 #: name -> (option key, default, unit)
 PARAMETERS: dict[str, tuple[str, float, str]] = {
@@ -118,11 +118,11 @@ def provenance_report(
         None,
         capacity_raise,
         capacity_evidence,
-        base=base.eur_per_dc_kwh,
+        base=base.eur_per_kwh_throughput,
         base_source=base.source,
     )
     report[PARAM_WEAR] = {
-        "value": base.eur_per_dc_kwh,
+        "value": base.eur_per_kwh_throughput,
         "unit": WEAR_UNIT,
         "source": base.source,
         "confidence": None,

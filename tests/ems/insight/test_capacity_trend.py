@@ -174,7 +174,10 @@ def test_combined_factor_is_bounded_with_maximum_stress_and_evidence() -> None:
 
 
 def test_a_binding_floor_is_not_scaled_by_the_resolver_raise() -> None:
-    options = {CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.07}
+    options = {
+        CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.07,
+        "battery_investment_eur": 0.0,
+    }
     got = resolve_wear_dc(options, 10.0, "option", 1.0, 1.0, 2.0)
     assert got.source == "floor" and got.eur_per_dc_kwh == pytest.approx(0.14)
     model = wm.wear_model(
@@ -203,7 +206,7 @@ def test_one_resolver_for_planner_and_missed_paths() -> None:
     today = _today(40)
     options = {"battery_investment_eur": 10000.0}
     coord = _coord(options, trend)
-    expected = 6000.0 / (3110 * CAP) * (1.0 + ct.RAISE_STEP)
+    expected = 10000.0 / (10000 * CAP) * (1.0 + ct.RAISE_STEP)
     assert resolved_wear_dc(coord, today).eur_per_dc_kwh == pytest.approx(expected)
     snap = ems_bridge.snapshot_from_coordinator(coord, None)
     assert missed.wear_for_battery is ems_bridge.wear_for_battery
@@ -211,7 +214,10 @@ def test_one_resolver_for_planner_and_missed_paths() -> None:
     assert snap.wear_options == options
     assert snap.wear_capacity_raise == pytest.approx(1.0 + ct.RAISE_STEP)
     # a stored value is a floor: above the derived value it binds (eta 1: AC x 2)
-    over = _coord({CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.05}, trend)
+    over = _coord(
+        {CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.05, "battery_investment_eur": 0.0},
+        trend,
+    )
     assert resolved_wear_dc(over, today).eur_per_dc_kwh == pytest.approx(0.10)
     assert resolved_wear_dc(over, today).source == "floor"
 
