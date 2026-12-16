@@ -87,7 +87,7 @@ def test_the_dp_versus_lp_comparison_is_no_longer_published() -> None:
     assert "last_comparison_skip" not in report
 
 
-def test_plan_execution_block_has_exactly_seven_numeric_or_none_keys() -> None:
+def test_plan_execution_block_has_seven_numeric_keys_and_hold_divergence() -> None:
     block = _ran_runner(1).diagnostics()["plan_execution"]
     assert set(block) == {
         "quarters",
@@ -97,8 +97,14 @@ def test_plan_execution_block_has_exactly_seven_numeric_or_none_keys() -> None:
         "mean_abs_power_error_kw",
         "mean_grid_kw",
         "median_first_response_s",
+        "hold_divergence",
     }
+    hold = block.pop("hold_divergence")
     assert all(v is None or isinstance(v, (int, float)) for v in block.values())
+    assert set(hold) == {"days", "battery_threshold_kwh", "import_threshold_kwh"}
+    assert hold["days"] == {}
+    assert isinstance(hold["battery_threshold_kwh"], float)
+    assert isinstance(hold["import_threshold_kwh"], float)
 
 
 def test_strings_are_closed_enums_never_entity_ids() -> None:

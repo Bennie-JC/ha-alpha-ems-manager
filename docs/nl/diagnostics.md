@@ -307,6 +307,17 @@ Het blok `parameter_provenance` heeft de sleutels `wear`, `minimum_trade_gain`,
 `stress_factor`. Zonder blootstellingsdata staat de factor op `not computed` met een reden en
 blijft de waarde de standaard; een override wint altijd en meldt `override`.
 
+Het blok `wear_cost.time_bound` toont of de garantie tijdgebonden is. De garantie eindigt
+bij de doorvoerlimiet of na de garantiejaren (10), wat eerst komt. Het blok heeft
+`efc_per_year_rolling` (geannualiseerde volledige equivalente cycli: DC-doorvoer /
+(2 x nominale capaciteit), over dagen met minstens 72 gemeten kwartieren), `efc_definition`,
+`time_bound_efc_per_year` (`warranty_cycles / 10`), `ratio` (lopende waarde gedeeld door de
+limiet), `days_of_data` en `below_time_bound`. De vlag is alleen waar bij minstens 30
+getelde dagen en een lopende waarde onder de limiet; dan eindigt de tijd de garantie eerder
+en kan de slijtage per kWh te hoog zijn. Onbekende waarden zijn `null`. Dit is alleen
+weergave: de slijtagewaarde verandert nooit. De doorvoer komt uit SoC-stappen en is dus een
+benadering.
+
 ## Wordt PV-curtailment gepland?
 
 Het `price`-blok bevat een `curtailment`-blok naast `tariff_gate`. Het toont of het laatste

@@ -5663,6 +5663,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # visibly moving.
             "campaign_realized_kwh": round(self._campaign_realized_now(), 3),
             "campaign_committed_kwh": round(self._campaign_realized_kwh, 3),
+            # **Measured, not plan-bounded.** Every kWh the pack moved in the
+            # row's intent direction (charge for grid-charge rows, discharge for
+            # net-export rows), uncapped by the plan allowance: the same figure
+            # as ``battery_measured_total_kwh`` in the closing record. For a
+            # meter-boundary (export) campaign it is battery-side energy and is
+            # not comparable with the meter-judged ``campaign_realized_kwh``.
+            "campaign_battery_kwh": round(self._campaign_measured_now(), 3),
+            "campaign_battery_measurable": self._campaign_measurable,
             "quarters_admitted": self._campaign_quarters_admitted,
             **self._campaign_reachability(),
             "rule": (
@@ -7588,6 +7596,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # exists to read.
             return
         mark["realized_kwh"] = round(self._campaign_realized_now(), 3)
+        mark["battery_kwh"] = round(self._campaign_measured_now(), 3)
         mark["measurable"] = self._campaign_measurable
         frozen = self._campaign_frozen_target_kwh
         mark["frozen_target_kwh"] = frozen
@@ -14379,6 +14388,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "stopped_at": None,
             "stop_reason": None,
             "realized_kwh": 0.0,
+            "battery_kwh": 0.0,
             "measurable": True,
             "result": None,
         }
@@ -14457,6 +14467,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         mark["stopped_at"] = now.isoformat()
         mark["stop_reason"] = reason
         mark["realized_kwh"] = round(self._campaign_realized_now(), 3)
+        mark["battery_kwh"] = round(self._campaign_measured_now(), 3)
         mark["measurable"] = self._campaign_measurable
         # **The evidence, not merely the mark.** Without the frozen target and the
         # tolerance, a restart landing between this and the terminal -- which follows

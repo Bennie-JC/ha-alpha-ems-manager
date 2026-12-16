@@ -248,3 +248,84 @@ def test_runner_uses_the_flow_meter_when_covered() -> None:
     ShadowRunner._record_wear_exposure(coord, trace, UTC)
     # Second call has a previous SoC: measured charge + discharge, not net 0.
     assert coord.wear_exposure.days[DAY]["throughput_kwh"] == pytest.approx(1.0)
+
+
+def _tb_days(n, kwh=6.0, steps=96, start=0):
+    return {
+        f"d{start + i:03d}": {"step_quarters": steps, "throughput_kwh": kwh}
+        for i in range(n)
+    }
+
+
+def test_time_bound_annualises_counted_days() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
+        time_bound_report,
+    )
+
+    out = time_bound_report(_tb_days(30), 10.0, 3110)
+    assert out["efc_per_year_rolling"] == pytest.approx(109.5)
+    assert out["time_bound_efc_per_year"] == pytest.approx(311.0)
+    assert out["ratio"] == pytest.approx(109.5 / 311.0, abs=1e-4)
+    assert out["days_of_data"] == 30
+    assert out["below_time_bound"] is True
+    assert len(out) == 6
+
+
+def test_time_bound_uncounted_days_do_not_count() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
+        time_bound_report,
+    )
+
+    days = {**_tb_days(20), **_tb_days(10, steps=71, start=100)}
+    out = time_bound_report(days, 10.0, 3110)
+    assert out["days_of_data"] == 20
+    assert out["efc_per_year_rolling"] == pytest.approx(109.5)
+    assert out["below_time_bound"] is False
+    edge = time_bound_report(_tb_days(30, steps=72), 10.0, 3110)
+    assert edge["days_of_data"] == 30
+
+
+def test_time_bound_flag_above_limit_is_false() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
+        time_bound_report,
+    )
+
+    out = time_bound_report(_tb_days(30, kwh=20.0), 10.0, 3110)
+    assert out["efc_per_year_rolling"] == pytest.approx(365.0)
+    assert out["below_time_bound"] is False
+
+
+@pytest.mark.parametrize(
+    ("days", "cap", "cycles"),
+    [({}, 10.0, 3110), (_tb_days(30), None, 3110), (_tb_days(30), 0, 3110)],
+)
+def test_time_bound_missing_inputs_are_null(days, cap, cycles) -> None:
+    from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
+        time_bound_report,
+    )
+
+    out = time_bound_report(days, cap, cycles)
+    assert out["efc_per_year_rolling"] is None
+    assert out["ratio"] is None
+    assert out["below_time_bound"] is False
+
+
+@pytest.mark.parametrize("cycles", [0, None, -5])
+def test_time_bound_unusable_warranty_cycles(cycles) -> None:
+    from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
+        time_bound_report,
+    )
+
+    out = time_bound_report(_tb_days(30), 10.0, cycles)
+    assert out["time_bound_efc_per_year"] is None
+    assert out["ratio"] is None
+    assert out["below_time_bound"] is False
+    assert out["efc_per_year_rolling"] == pytest.approx(109.5)
+
+
+def test_time_bound_under_30_days_never_flags() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
+        time_bound_report,
+    )
+
+    assert time_bound_report(_tb_days(29), 10.0, 3110)["below_time_bound"] is False
