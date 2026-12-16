@@ -30,6 +30,7 @@ from custom_components.alpha_ems_manager.const import (
     DEFAULT_STEERING,
     DOMAIN,
     EMS_STORAGE_KEY,
+    SENSOR_NG_TARIFFS_UPDATED,
     STEERING_ALPHAESS_OWN,
     STEERING_EMS_LP,
     STORAGE_MINOR_VERSION,
@@ -179,7 +180,19 @@ async def test_full_setup_keeps_entities_and_learned_data(
     assert (beta_entry.version, beta_entry.minor_version) == (2, 9)
     assert beta_entry.options[CONF_STEERING] == STEERING_EMS_LP
 
+    # #2343 deliberately drops the tariffs-updated sensor once the selected
+    # contract can never get an auto-confirmed period; nothing else may go.
+    coordinator = beta_entry.runtime_data
+    dropped = {
+        unique_id
+        for unique_id in snapshot
+        if unique_id.endswith(f"_{SENSOR_NG_TARIFFS_UPDATED}")
+        and getattr(coordinator, "tariff_auto_confirm_possible", None) is False
+    }
     for unique_id, entity_id in snapshot.items():
+        if unique_id in dropped:
+            assert hass.states.get(entity_id) is None
+            continue
         assert any(
             registry.async_get_entity_id(platform, DOMAIN, unique_id) == entity_id
             for platform in ("sensor", "select", "binary_sensor", "switch")
@@ -190,7 +203,7 @@ async def test_full_setup_keeps_entities_and_learned_data(
         for e in registry.entities.values()
         if e.platform == DOMAIN and e.config_entry_id == beta_entry.entry_id
     }
-    assert ours == set(snapshot)
+    assert ours == set(snapshot) - dropped
 
     view = _learned_view(beta_entry)
     planted = beta6_learning_document(beta_entry.entry_id)["data"]

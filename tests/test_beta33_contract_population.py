@@ -20,6 +20,8 @@ be named here deliberately, with a reason, rather than discovered on hardware.
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import pytest
 from homeassistant.core import HomeAssistant
 
@@ -80,7 +82,16 @@ async def test_no_contract_field_is_null_across_every_published_target(
     beta.27 and `campaign_id` in beta.32, without either defect having to reach
     hardware first.
     """
-    coordinator = await planning_coordinator(hass, setup_integration, frank)
+    # #2418 stops the planner from planning battery export while Active mode
+    # positively knows export is refused. The fixture runs Active without a
+    # live export path, so without this the sweep would never see a net_export
+    # target, the only one that carries ``grid_target_kwh``. Open the gate so
+    # the sweep keeps covering that builder.
+    with patch(
+        "custom_components.alpha_ems_manager.coordinator.battery_export_plannable",
+        return_value=True,
+    ):
+        coordinator = await planning_coordinator(hass, setup_integration, frank)
     targets = list(coordinator.execution_targets)
     assert targets, "the fixture must publish targets for the sweep to mean anything"
 
