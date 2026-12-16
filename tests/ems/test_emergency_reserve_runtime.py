@@ -1258,3 +1258,50 @@ async def test_winter_target_holds_outside_a_risk_window(monkeypatch, kind, stat
     assert max(cold) >= max(mild)
     # After the window the season floor returns, not the normal target.
     assert cold[-1] > mild[-1]
+
+
+def _mild_then_cold(hours: int = 72) -> WeatherState:
+    """Hourly points: mild for the first 24 h, cold afterwards."""
+    points = tuple(
+        WeatherPoint(
+            time=NOW + timedelta(hours=h),
+            temperature_c=12.0 if h < 24 else 0.0,
+            temperature_low_c=None,
+            humidity_pct=None,
+            cloud_pct=None,
+            precip_mm=None,
+        )
+        for h in range(hours)
+    )
+    fetch = WeatherFetch("weather.x", "hourly", NOW, points, None)
+    return WeatherState(primary=fetch)
+
+
+def test_forecast_temperature_points_keep_the_times_and_the_window():
+    weather = _mild_then_cold()
+    end = NOW + timedelta(hours=30)
+    points = rt.forecast_temperature_points(weather, NOW, end)
+    assert points[0] == (NOW, 12.0)
+    assert points[-1] == (NOW + timedelta(hours=29), 0.0)
+    assert len(points) == 30
+    assert rt.forecast_temperature_points(None, NOW, end) == []
+    assert rt.forecast_temperatures_c(weather, NOW) == [12.0] * 24
+
+
+@pytest.mark.parametrize("state", ["off", "on_not_raised", "on_raised"])
+async def test_season_follows_the_temperature_of_each_step(monkeypatch, state):
+    options = {**ON, CONF_EMERGENCY_RESERVE_ENABLED: state != "off"}
+    sources = (_Source(_planned()),) if state == "on_raised" else ()
+    decision, out = await _decision(monkeypatch, options, _mild_then_cold(), *sources)
+    if state == "off":
+        assert decision is None
+        assert out.problem.emergency_floor_frac is None
+        return
+    floors = decision.floor_frac_per_step
+    # Normal target (0.3) at the start, winter target after the cold shifts in.
+    assert floors[-1] > floors[0]
+    if state == "on_not_raised":
+        assert floors[0] == pytest.approx(0.3)
+        assert floors[-1] > 0.3  # winter target, limited by the expected load
+    else:
+        assert all(f >= 0.3 for f in floors)

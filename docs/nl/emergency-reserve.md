@@ -76,7 +76,7 @@ keer zijn normale versheidsvenster meetellen. Daarna wordt hij genegeerd en de r
 bron (bijvoorbeeld `stale_source:<naam>`, of `source_unavailable:<naam>` als hij nooit gelukt is), zodat een falende feed nooit stilletjes als
 "geen risico" overkomt. Het seizoensniveau (normaal of winter) blijft altijd als ondergrens
 van het risico gelden: ook voor en na een risicovenster geldt het seizoensdoel (winter
-bij een gemiddelde voorspelling onder 5 °C), niet het normale doel.
+bij een gemiddelde voorspelling onder 5 °C), niet het normale doel. Het seizoen wordt per LP-stap bepaald: elk kwartier gebruikt de gemiddelde voorspelde temperatuur van de 24 uur vanaf het eigen begin, zodat een koude nacht na een zachte dag de wintertarget krijgt voor de stappen die erdoor geraakt worden. Een stap zonder temperatuurdata gebruikt het gemiddelde van de horizon; zonder voorspelling blijft het seizoen normaal. Binnen een risicovenster geldt de hoogste ondergrens van het risiconiveau en het stapseizoen.
 
 Een bron die niet beschikbaar, verouderd of verlopen is, staat in de redencode en in `unavailable_sources`. Dat is een gezondheidslabel. Het verhoogt het niveau nooit en het percentage ook niet; het percentage wordt verklaard door `percent_basis`.
 
