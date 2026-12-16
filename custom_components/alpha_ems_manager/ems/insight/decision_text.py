@@ -67,6 +67,10 @@ _ACTION_NL = {
     Action.HOLD: "de batterij vasthouden",
     Action.CURTAIL: "zonnestroom begrenzen",
 }
+#: Inverter-native discharge (``self_consume`` quarter): no command, the battery
+#: covers the house load. The action stays ``hold``; only the text differs.
+_SELF_CONSUME_EN = "discharging the battery for own consumption"
+_SELF_CONSUME_NL = "de batterij ontlaadt voor eigen verbruik"
 _ALT_EN = {HOLD_ALTERNATIVE: "leaving the battery idle"}
 _ALT_NL = {HOLD_ALTERNATIVE: "de batterij ongebruikt laten"}
 
@@ -112,9 +116,12 @@ def _text(
     assessment: TariffAssessment,
     lang: str,
     recovery: RecoveryStep | None = None,
+    self_consume: bool = False,
 ) -> str:
     nl = lang == "nl"
     now = (_ACTION_NL if nl else _ACTION_EN)[action]
+    if self_consume and action is Action.HOLD:
+        now = _SELF_CONSUME_NL if nl else _SELF_CONSUME_EN
     if recovery is not None and action is Action.CHARGE:
         return (
             f"Nu: {now}. Deze lading herstelt de reserve tot de ondergrens."
@@ -163,8 +170,13 @@ def explain_decision(
     export_price: float,
     wear_eur_per_ac_kwh: float,
     recovery: RecoveryStep | None = None,
+    self_consume: bool = False,
 ) -> DecisionExplanation:
-    """Explain the plan's current step; texts never exceed the state limit."""
+    """Explain the plan's current step; texts never exceed the state limit.
+
+    ``self_consume`` marks a ``hold``-advice quarter that is really the
+    inverter's own discharge for the house load; it changes the wording only.
+    """
     chosen, idle = step_costs(
         step,
         soc0_kwh=soc0_kwh,
@@ -178,7 +190,9 @@ def explain_decision(
     is_recovery = recovery is not None and action is Action.CHARGE
     show = benefit.benefit_eur is not None and not is_recovery
     texts = {
-        lang: _text(action, benefit, assessment, lang, recovery)[:MAX_STATE_CHARS]
+        lang: _text(action, benefit, assessment, lang, recovery, self_consume)[
+            :MAX_STATE_CHARS
+        ]
         for lang in ("en", "nl")
     }
     return DecisionExplanation(

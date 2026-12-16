@@ -68,7 +68,9 @@ def _clock(monkeypatch):
 
 
 def _coordinator(decision):
-    return SimpleNamespace(current_quarter_decision=lambda: decision)
+    return SimpleNamespace(
+        current_quarter_decision=lambda: decision, display_plan_view=lambda: None
+    )
 
 
 def test_below_floor_with_recovery_shows_charge_everywhere():
@@ -139,6 +141,7 @@ def _bare_coordinator(decisions, *, source="lp"):
     coord.ems_live = SimpleNamespace(
         source=source, blocked_reason=None, quarter_decisions=decisions
     )
+    coord.ems_shadow = SimpleNamespace(last_plan_view=None)
     return coord
 
 

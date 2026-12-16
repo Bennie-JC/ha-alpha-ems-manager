@@ -157,6 +157,11 @@ battery.**
 ⚠️ This is the plan's own convention and is unrelated to your configured *battery power
 sign convention*. It is also an *average*, not a setpoint.
 
+In a `self_consume` quarter (the inverter's own discharge for the house load, no
+command) the value shows the plan's expected discharge as a negative number instead of
+0.0, and `basis` names it as expected inverter-native discharge, not a command. This is
+display only; nothing executes it.
+
 **Attributes:** `requested_mode`, `requested_power_kw`, `allowed_energy_kwh`,
 `limiting_constraints`, `policy`, `policy_version`, `sign_convention`, `basis`.
 
@@ -254,6 +259,12 @@ sent: `execution_not_enabled`, `mode_not_active`, `battery_export_not_permitted`
 
 What is planned next, with full timestamps. This sensor exists precisely because
 *Economic Action* only describes the present.
+
+When the plan has no earlier command, the next `self_consume` stretch (the battery
+discharging for your own consumption, no command) is shown as `discharge` with
+`starts_at`, `ends_at` and `planned_kwh`; consecutive quarters are merged. No command or
+execution target is created for it. *Economic Action* keeps showing `idle` for such a
+quarter, because natural inverter self-consumption is not an economic execution.
 
 **About the next campaign:** `starts_at`, `ends_at`, `planned_kwh`, `power_kw`,
 `purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur`, `reason`.

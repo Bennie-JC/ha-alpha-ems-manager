@@ -142,6 +142,11 @@ batterij in.**
 ⚠️ Dit is de eigen conventie van het plan en staat los van je ingestelde
 *battery power sign convention*. Het is bovendien een *gemiddelde*, geen setpoint.
 
+In een `self_consume`-kwartier (de eigen ontlading van de omvormer voor het huisverbruik,
+zonder commando) toont de waarde de verwachte ontlading van het plan als negatief getal
+in plaats van 0,0; `basis` noemt het verwachte omvormer-eigen ontlading, geen commando.
+Dit is alleen weergave; er wordt niets door uitgevoerd.
+
 **Attributen:** `requested_mode`, `requested_power_kw`, `allowed_energy_kwh`,
 `limiting_constraints`, `policy`, `policy_version`, `sign_convention`, `basis`.
 
@@ -242,6 +247,12 @@ betekent "er kon niets worden uitgerekend".
 
 Wat er hierna gepland staat, mét volledige tijdstippen. Deze sensor bestaat juist omdat
 *Economic Action* alleen over het heden gaat.
+
+Heeft het plan geen eerdere commando-campagne, dan toont de sensor de eerstvolgende
+`self_consume`-reeks (de batterij ontlaadt voor eigen verbruik, geen commando) als
+`discharge` met `starts_at`, `ends_at` en `planned_kwh`; opeenvolgende kwartieren worden
+samengevoegd. Er wordt geen commando of uitvoerdoel voor aangemaakt. *Economic Action*
+blijft `idle` tonen voor zo'n kwartier.
 
 **Over de eerstvolgende campagne:** `starts_at`, `ends_at`, `planned_kwh`, `power_kw`,
 `purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur`, `reason`.
