@@ -405,10 +405,8 @@ async def test_diagnostics_publishes_exactly_what_the_entities_show(
         payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     published = payload["battery_plan"]["published"]
 
-    assert published["battery_recommendation"] == recommended_action(hass)
-    assert published["planned_battery_power_kw"] == (
-        _plan_of(hass).decision.published_power_kw
-    )
+    assert "battery_recommendation" not in published
+    assert "planned_battery_power_kw" not in published
     assert published["usable_battery_energy_kwh"] == float(
         hass.states.get(USABLE_ENERGY).state
     )

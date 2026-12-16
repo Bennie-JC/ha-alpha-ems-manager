@@ -319,10 +319,11 @@ configured.
 
 ## Which decision was executed? (`battery_plan` block)
 
-The `battery_plan` block is the legacy informational plan. Its action, requested power
-and published power sit under `legacy_decision` with `executed: false`: they are not what
-the battery did and can differ from it. `executed_decision_key` (`quarter_decision`) names
-the diagnostics key that holds the real decision of the current quarter. The `reserve_pct`
+The `battery_plan` block carries no battery advice: it has no action, requested power or
+published power. `quarter_decision` is the one decision of the current quarter, and
+`executed_decision_key` (`quarter_decision`) names that diagnostics key. The block keeps
+the reserve, the model, the state, the forecast and the usable energy under `published`.
+The `reserve_pct`
 attribute of the LP plan series sensor shows the floor the plan and the writer use
 (`write_floor_percent`), not the policy target.
 
