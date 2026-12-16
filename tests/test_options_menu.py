@@ -577,8 +577,19 @@ async def test_economics_clears_the_export_limit_and_keeps_supplier_keys(
             "entsoe_token": "token",
         },
     )
+    # An absent field keeps its stored value (#2593); only the explicit
+    # ``clear_max_export_kw`` flag clears it.
     result = await _submit(
         hass, setup_integration.entry_id, "economics", drop=("max_export_kw",)
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["max_export_kw"] == 5.0
+    result = await _submit(
+        hass,
+        setup_integration.entry_id,
+        "economics",
+        {"clear_max_export_kw": True},
+        drop=("max_export_kw",),
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     opts = setup_integration.options
