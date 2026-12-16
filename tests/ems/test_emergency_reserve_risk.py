@@ -476,3 +476,95 @@ def test_assess_risk_carries_basis_and_mean():
     assert (none.season_basis, none.season_mean_temp_c) == (None, None)
     winter = assess_risk(_d(1, 5), [], MILD, None)
     assert (winter.season_basis, winter.season_mean_temp_c) == ("date_window", 10.0)
+
+
+# -- transition table (issue #2619) --------------------------------------------
+
+
+def _reports_for(level):
+    return {
+        RiskLevel.ELEVATED: [report(warnings=[warn(WarningLevel.YELLOW)])],
+        RiskLevel.STORM: [report(warnings=[warn(WarningLevel.ORANGE)])],
+        RiskLevel.ANNOUNCED: [
+            report(interruptions=[interruption(NOW + 2 * H, NOW + 4 * H)])
+        ],
+    }[level]
+
+
+@pytest.mark.parametrize(
+    "target", [RiskLevel.ELEVATED, RiskLevel.STORM, RiskLevel.ANNOUNCED]
+)
+@pytest.mark.parametrize(
+    ("start_level", "temps"),
+    [(RiskLevel.NORMAL, MILD), (RiskLevel.WINTER, COLD)],
+)
+def test_raising_from_normal_or_winter_is_immediate(start_level, temps, target):
+    prev = assess_risk(NOW, [], temps, None)
+    assert prev.level is start_level
+    soon = NOW + timedelta(minutes=1)
+    out = assess_risk(soon, _reports_for(target), temps, prev)
+    assert out.level is target
+    assert out.since == soon
+
+
+@pytest.mark.parametrize(
+    ("low", "high"),
+    [
+        (RiskLevel.ELEVATED, RiskLevel.STORM),
+        (RiskLevel.ELEVATED, RiskLevel.ANNOUNCED),
+        (RiskLevel.STORM, RiskLevel.ANNOUNCED),
+    ],
+)
+def test_raising_between_event_levels_is_immediate(low, high):
+    prev = assess_risk(NOW, _reports_for(low), MILD, None)
+    assert prev.level is low
+    soon = NOW + timedelta(minutes=1)
+    assert assess_risk(soon, _reports_for(high), MILD, prev).level is high
+
+
+def test_announced_drops_only_after_window_end_plus_dwell():
+    short = [report(interruptions=[interruption(NOW, NOW + H)])]
+    prev = assess_risk(NOW, short, MILD, None)
+    assert prev.level is RiskLevel.ANNOUNCED
+    assert prev.window_end == NOW + H
+    # Window still open, then window over but the dwell (2 h) not met.
+    assert assess_risk(NOW + H // 2, [], MILD, prev).level is RiskLevel.ANNOUNCED
+    just_before = NOW + 2 * H - timedelta(seconds=1)
+    assert assess_risk(just_before, [], MILD, prev).level is RiskLevel.ANNOUNCED
+    assert assess_risk(NOW + 2 * H, [], MILD, prev).level is RiskLevel.NORMAL
+    # A long window keeps the level past the dwell until the window end.
+    long = _reports_for(RiskLevel.ANNOUNCED)
+    held = assess_risk(NOW, long, MILD, None)
+    assert assess_risk(NOW + 3 * H, [], MILD, held).level is RiskLevel.ANNOUNCED
+    assert assess_risk(NOW + 4 * H, [], MILD, held).level is RiskLevel.NORMAL
+
+
+def test_winter_to_normal_waits_for_the_dwell_exactly():
+    prev = assess_risk(NOW, [], COLD, None)
+    assert prev.level is RiskLevel.WINTER
+    just_before = NOW + timedelta(hours=2) - timedelta(seconds=1)
+    assert assess_risk(just_before, [], MILD, prev).level is RiskLevel.WINTER
+    assert assess_risk(NOW + 2 * H, [], MILD, prev).level is RiskLevel.NORMAL
+
+
+def test_announced_falls_back_to_winter_when_the_season_is_still_winter():
+    prev = assess_risk(NOW, _reports_for(RiskLevel.ANNOUNCED), COLD, None)
+    out = assess_risk(NOW + 8 * H, [], COLD, prev)
+    assert out.level is RiskLevel.WINTER
+
+
+@pytest.mark.parametrize(
+    ("temp", "day", "level"),
+    [
+        (4.9, _d(7, 1), RiskLevel.WINTER),  # cold day outside the window
+        (5.0, _d(7, 1), RiskLevel.NORMAL),  # exactly 5.0 C outside the window
+        (9.0, _d(1, 15), RiskLevel.WINTER),  # mild day inside the window
+        (5.0, _d(1, 15), RiskLevel.WINTER),  # 5.0 C inside the window
+        (9.0, _d(2, 28, 23), RiskLevel.WINTER),
+        (9.0, _d(3, 1, 0), RiskLevel.NORMAL),
+        (9.0, _d(11, 30, 23), RiskLevel.NORMAL),
+        (9.0, _d(12, 1, 0), RiskLevel.WINTER),
+    ],
+)
+def test_assess_risk_season_table(temp, day, level):
+    assert assess_risk(day, [], [temp] * 24, None).level is level
