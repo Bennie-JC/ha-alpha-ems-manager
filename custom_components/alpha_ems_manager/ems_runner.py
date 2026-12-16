@@ -155,6 +155,7 @@ from .ems.forecast.types import ForecastSeries
 from .ems.forecast.weather_fallback import select_weather
 from .ems.forecast.weather_load import SLOTS_PER_DAY
 from .ems.forecast.weather_sigma import sigma_k
+from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import floor_inputs, update_advice
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.decision_text import explain_decision
@@ -1542,17 +1543,29 @@ def _later_outlook(
     )
 
 
+def _margin_charge(charge: Any) -> Any:
+    """Charge bound with the planner headroom margin; non-numbers pass through."""
+    if isinstance(charge, bool) or not isinstance(charge, int | float):
+        return charge
+    if not math.isfinite(charge):
+        return charge
+    return charge * (1.0 - CHARGE_POWER_MARGIN_FRACTION)
+
+
 def _planner_power_limits(
     coordinator: Any, cfg: Any, soc_kwh: Any, now: datetime
 ) -> tuple[Any, Any]:
-    """Planner power bounds: ``min(configured, active learned limit)`` (reads only).
+    """Planner power bounds (reads only).
 
-    The band follows the current SoC. SoC floors are not touched here.
+    Charge: ``min(configured, active learned limit) * (1 - margin)``, the margin
+    being ``CHARGE_POWER_MARGIN_FRACTION``; it applies with or without a learned
+    limit. Discharge: exactly what ``apply_limits`` returns. The band follows the
+    current SoC. SoC floors are not touched here.
     """
     charge, discharge = cfg.battery_max_charge_kw, cfg.battery_max_discharge_kw
     state = getattr(coordinator, "achievable_power", None)
     if state is None or not hasattr(state, "apply_limits"):
-        return charge, discharge
+        return _margin_charge(charge), discharge
     try:
         capacity = float(cfg.battery_capacity_kwh)
         percent = (
@@ -1560,10 +1573,13 @@ def _planner_power_limits(
             if soc_kwh is not None and capacity > 0
             else None
         )
-        return state.apply_limits(percent, charge, discharge, now)
+        limited_charge, limited_discharge = state.apply_limits(
+            percent, charge, discharge, now
+        )
+        return _margin_charge(limited_charge), limited_discharge
     except Exception:
         _LOGGER.debug("Learned power limit not applied", exc_info=True)
-        return charge, discharge
+        return _margin_charge(charge), discharge
 
 
 def snapshot_from_refresh(

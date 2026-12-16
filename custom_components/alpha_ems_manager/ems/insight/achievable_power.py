@@ -39,6 +39,12 @@ AUTO_LIMIT_MAX_REDUCTION_REL = 0.5
 #: An automatic limit lapses after this long; it is then retested, never kept.
 AUTO_LIMIT_TTL = timedelta(days=5)
 
+#: Headroom the planner keeps below the charge ceiling (``min(configured,
+#: learned)``): conversion losses, ramps and catch-up need room. It lowers the
+#: planner's charge bound only; discharge, SoC floors and the inverter cutoff are
+#: untouched. Small on purpose: it costs plan value on very cheap nights.
+CHARGE_POWER_MARGIN_FRACTION = 0.05
+
 _NO_AUTO: dict[str, Any] = {
     "auto_applied": False,
     "capped_by_max_reduction": False,

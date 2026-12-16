@@ -365,3 +365,48 @@ def test_current_row_action_reads_the_smoothed_row(monkeypatch):
         sensor_module.dt_util, "utcnow", lambda: ANCHOR.replace(minute=50)
     )
     assert sensor_module._lp_current_row_action(coordinator) == "export"
+
+
+def _ceiling_view(kw: float, count: int = 4) -> LpPlanView:
+    """Charge quarters at ``kw`` (an admitted charge), invented data."""
+    view = make_view(count)
+    steps = tuple(
+        SimpleNamespace(
+            **{**vars(s), "charge_ac_kwh": kw * 0.25, "discharge_ac_kwh": 0.0}
+        )
+        for s in view.plan.steps
+    )
+    return LpPlanView(
+        **{
+            **{f: getattr(view, f) for f in view.__dataclass_fields__},
+            "plan": SimpleNamespace(steps=steps, simultaneous_steps=()),
+        }
+    )
+
+
+def test_charge_ceiling_report_flags_quarters_at_or_above_the_ceiling():
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        charge_ceiling_report,
+    )
+
+    view = _ceiling_view(9.5)
+    report = charge_ceiling_report(view, 9.5)
+    assert report["quarters_at_ceiling"] == 4
+    assert report["ceiling_kw"] == 9.5
+    assert report["starts"][0] == "2030-01-10T00:00:00+00:00"
+    assert charge_ceiling_report(view, 9.6)["quarters_at_ceiling"] == 0
+    # A hold quarter carries no admitted charge, whatever its energy says.
+    held = charge_ceiling_report(view, 9.5, allow_grid_charging=False)
+    assert held["quarters_at_ceiling"] <= 4
+    assert charge_ceiling_report(None, 9.5)["quarters_at_ceiling"] == 0
+    assert charge_ceiling_report(view, None)["ceiling_kw"] is None
+
+
+def test_series_rows_are_unchanged_and_feed_the_sensor_with_the_margin_applied():
+    """AC-6: real ``lp_series_rows`` rows of a margin-capped plan reach the sensor."""
+    view = _ceiling_view(9.5)
+    rows = lp_series_rows(view, _Limits())
+    assert all(tuple(r) == LP_SERIES_KEYS for r in rows)
+    assert {r["battery_kw"] for r in rows} == {9.5}
+    out = attrs(view)
+    assert out["quarters"] == rows

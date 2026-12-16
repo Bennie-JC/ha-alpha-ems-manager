@@ -858,3 +858,29 @@ def test_reserve_risk_level_sets_the_problem_recovery_mode(level, mode):
         _snap(reserve_risk_level=level, reserve_source="test")
     )
     assert result.inputs.problem.recovery_mode == mode
+
+
+@pytest.mark.parametrize("floor", [10.0, 12.0, 20.0], ids=["off", "on", "raised"])
+def test_lp_through_the_bridge_plans_no_charge_above_the_margin_ceiling(floor):
+    """AC-3/5: the snapshot's charge bound (margin applied) caps every quarter."""
+    from custom_components.alpha_ems_manager.ems.insight.achievable_power import (
+        CHARGE_POWER_MARGIN_FRACTION,
+    )
+
+    ceiling = 10.0 * (1.0 - CHARGE_POWER_MARGIN_FRACTION)
+    prices = tuple([0.6] * 44 + [0.01] * 12 + [0.6] * 344)
+    snap = _snap(
+        battery_capacity_kwh=40.0,
+        soc_kwh=12.0,
+        battery_min_soc_percent=floor,
+        battery_max_charge_kw=ceiling,
+        battery_max_discharge_kw=10.0,
+        market_prices=prices,
+    )
+    p = _problem(snap)
+    assert p.battery.max_charge_kw == pytest.approx(ceiling)
+    assert p.battery.min_soc_frac == pytest.approx(floor / 100.0)
+    plan = solve_plan(p)
+    rates = [s.charge_ac_kwh / p.step_h for s in plan.steps]
+    assert max(rates) > 0.0
+    assert all(r <= ceiling + 1e-6 for r in rates)
