@@ -36,7 +36,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
 from custom_components.alpha_ems_manager.ems_runtime.weather_refresh import WeatherState
 from custom_components.alpha_ems_manager.weather_source import WeatherFetch
 
-T0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
+T0 = datetime(2027, 10, 5, 0, 0, tzinfo=UTC)
 NOW = T0 + timedelta(hours=10, minutes=7)
 ON = {
     CONF_EMERGENCY_RESERVE_ENABLED: True,
