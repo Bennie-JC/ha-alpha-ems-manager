@@ -343,7 +343,13 @@
           "override_feed_in_bonus": "Eigen terugleverbonus (% of EUR/kWh)",
           "override_fixed_monthly": "Eigen vast maandbedrag (EUR/maand)",
           "override_purchase_markup_incl_vat": "Inkoopopslag incl. btw (EUR/kWh)",
-          "override_fixed_monthly_incl_vat": "Vast bedrag incl. btw (EUR/maand)"
+          "override_fixed_monthly_incl_vat": "Vast bedrag incl. btw (EUR/maand)",
+          "clear_override_purchase_markup": "Wissen: Eigen inkoopopslag",
+          "clear_override_feed_in_markup": "Wissen: Eigen terugleveropslag",
+          "clear_override_feed_in_fee_per_kwh": "Wissen: Eigen terugleverkosten",
+          "clear_override_feed_in_fee_fixed_month": "Wissen: Eigen terugleverkosten",
+          "clear_override_feed_in_bonus": "Wissen: Eigen terugleverbonus",
+          "clear_override_fixed_monthly": "Wissen: Eigen vast maandbedrag"
         },
         "data_description": {
           "confirm_profile": "Laat uit om het profiel onbevestigd te laten.",
@@ -361,7 +367,13 @@
           "override_feed_in_bonus": "Extra vergoeding voor teruglevering, alleen als de voorwaarden voor jou gelden. Leeg laten om de catalogus te houden.",
           "override_fixed_monthly": "Een kostenpost: het vaste bedrag per maand aan de leverancier. Leeg laten om de catalogus te houden.",
           "override_purchase_markup_incl_vat": "Aan als het ingevulde bedrag inclusief btw is, uit als het exclusief btw is.",
-          "override_fixed_monthly_incl_vat": "Aan als het ingevulde bedrag inclusief btw is, uit als het exclusief btw is."
+          "override_fixed_monthly_incl_vat": "Aan als het ingevulde bedrag inclusief btw is, uit als het exclusief btw is.",
+          "clear_override_purchase_markup": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde.",
+          "clear_override_feed_in_markup": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde.",
+          "clear_override_feed_in_fee_per_kwh": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde.",
+          "clear_override_feed_in_fee_fixed_month": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde.",
+          "clear_override_feed_in_bonus": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde.",
+          "clear_override_fixed_monthly": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde."
         }
       },
       "supplier_terms_next": {
@@ -383,7 +395,13 @@
           "override_feed_in_bonus": "Eigen terugleverbonus (% of EUR/kWh)",
           "override_fixed_monthly": "Eigen vast maandbedrag (EUR/maand)",
           "override_purchase_markup_incl_vat": "Inkoopopslag incl. btw (EUR/kWh)",
-          "override_fixed_monthly_incl_vat": "Vast bedrag incl. btw (EUR/maand)"
+          "override_fixed_monthly_incl_vat": "Vast bedrag incl. btw (EUR/maand)",
+          "clear_override_purchase_markup": "Wissen: Eigen inkoopopslag",
+          "clear_override_feed_in_markup": "Wissen: Eigen terugleveropslag",
+          "clear_override_feed_in_fee_per_kwh": "Wissen: Eigen terugleverkosten",
+          "clear_override_feed_in_fee_fixed_month": "Wissen: Eigen terugleverkosten",
+          "clear_override_feed_in_bonus": "Wissen: Eigen terugleverbonus",
+          "clear_override_fixed_monthly": "Wissen: Eigen vast maandbedrag"
         },
         "data_description": {
           "confirm_profile": "Laat uit om het profiel onbevestigd te laten.",
@@ -401,7 +419,13 @@
           "override_feed_in_bonus": "Extra vergoeding voor teruglevering, alleen als de voorwaarden voor jou gelden. Leeg laten om de catalogus te houden.",
           "override_fixed_monthly": "Een kostenpost: het vaste bedrag per maand aan de leverancier. Leeg laten om de catalogus te houden.",
           "override_purchase_markup_incl_vat": "Aan als het ingevulde bedrag inclusief btw is, uit als het exclusief btw is.",
-          "override_fixed_monthly_incl_vat": "Aan als het ingevulde bedrag inclusief btw is, uit als het exclusief btw is."
+          "override_fixed_monthly_incl_vat": "Aan als het ingevulde bedrag inclusief btw is, uit als het exclusief btw is.",
+          "clear_override_purchase_markup": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde.",
+          "clear_override_feed_in_markup": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde.",
+          "clear_override_feed_in_fee_per_kwh": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde.",
+          "clear_override_feed_in_fee_fixed_month": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde.",
+          "clear_override_feed_in_bonus": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde.",
+          "clear_override_fixed_monthly": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde."
         }
       },
       "ev": {

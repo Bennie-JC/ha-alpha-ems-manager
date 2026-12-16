@@ -343,7 +343,13 @@
           "override_feed_in_bonus": "Own feed-in bonus (% or EUR/kWh)",
           "override_fixed_monthly": "Own fixed monthly fee (EUR/month)",
           "override_purchase_markup_incl_vat": "Purchase markup incl. VAT (EUR/kWh)",
-          "override_fixed_monthly_incl_vat": "Fixed fee incl. VAT (EUR/month)"
+          "override_fixed_monthly_incl_vat": "Fixed fee incl. VAT (EUR/month)",
+          "clear_override_purchase_markup": "Clear: Own purchase markup",
+          "clear_override_feed_in_markup": "Clear: Own feed-in markup",
+          "clear_override_feed_in_fee_per_kwh": "Clear: Own feed-in fee",
+          "clear_override_feed_in_fee_fixed_month": "Clear: Own feed-in fee",
+          "clear_override_feed_in_bonus": "Clear: Own feed-in bonus",
+          "clear_override_fixed_monthly": "Clear: Own fixed monthly fee"
         },
         "data_description": {
           "confirm_profile": "Leave off to keep the profile unchecked.",
@@ -361,7 +367,13 @@
           "override_feed_in_bonus": "Extra feed-in pay, only when its conditions apply to you. Leave empty to keep the catalogue value.",
           "override_fixed_monthly": "A cost: the fixed amount you pay the supplier every month, regardless of usage. Leave empty to keep the catalogue value.",
           "override_purchase_markup_incl_vat": "Switch on when the amount you typed includes VAT, off when it excludes VAT.",
-          "override_fixed_monthly_incl_vat": "Switch on when the amount you typed includes VAT, off when it excludes VAT."
+          "override_fixed_monthly_incl_vat": "Switch on when the amount you typed includes VAT, off when it excludes VAT.",
+          "clear_override_purchase_markup": "Tick and save to remove your own value. Empty keeps the stored value.",
+          "clear_override_feed_in_markup": "Tick and save to remove your own value. Empty keeps the stored value.",
+          "clear_override_feed_in_fee_per_kwh": "Tick and save to remove your own value. Empty keeps the stored value.",
+          "clear_override_feed_in_fee_fixed_month": "Tick and save to remove your own value. Empty keeps the stored value.",
+          "clear_override_feed_in_bonus": "Tick and save to remove your own value. Empty keeps the stored value.",
+          "clear_override_fixed_monthly": "Tick and save to remove your own value. Empty keeps the stored value."
         }
       },
       "supplier_terms_next": {
@@ -383,7 +395,13 @@
           "override_feed_in_bonus": "Own feed-in bonus (% or EUR/kWh)",
           "override_fixed_monthly": "Own fixed monthly fee (EUR/month)",
           "override_purchase_markup_incl_vat": "Purchase markup incl. VAT (EUR/kWh)",
-          "override_fixed_monthly_incl_vat": "Fixed fee incl. VAT (EUR/month)"
+          "override_fixed_monthly_incl_vat": "Fixed fee incl. VAT (EUR/month)",
+          "clear_override_purchase_markup": "Clear: Own purchase markup",
+          "clear_override_feed_in_markup": "Clear: Own feed-in markup",
+          "clear_override_feed_in_fee_per_kwh": "Clear: Own feed-in fee",
+          "clear_override_feed_in_fee_fixed_month": "Clear: Own feed-in fee",
+          "clear_override_feed_in_bonus": "Clear: Own feed-in bonus",
+          "clear_override_fixed_monthly": "Clear: Own fixed monthly fee"
         },
         "data_description": {
           "confirm_profile": "Leave off to keep the profile unchecked.",
@@ -401,7 +419,13 @@
           "override_feed_in_bonus": "Extra feed-in pay, only when its conditions apply to you. Leave empty to keep the catalogue value.",
           "override_fixed_monthly": "A cost: the fixed amount you pay the supplier every month, regardless of usage. Leave empty to keep the catalogue value.",
           "override_purchase_markup_incl_vat": "Switch on when the amount you typed includes VAT, off when it excludes VAT.",
-          "override_fixed_monthly_incl_vat": "Switch on when the amount you typed includes VAT, off when it excludes VAT."
+          "override_fixed_monthly_incl_vat": "Switch on when the amount you typed includes VAT, off when it excludes VAT.",
+          "clear_override_purchase_markup": "Tick and save to remove your own value. Empty keeps the stored value.",
+          "clear_override_feed_in_markup": "Tick and save to remove your own value. Empty keeps the stored value.",
+          "clear_override_feed_in_fee_per_kwh": "Tick and save to remove your own value. Empty keeps the stored value.",
+          "clear_override_feed_in_fee_fixed_month": "Tick and save to remove your own value. Empty keeps the stored value.",
+          "clear_override_feed_in_bonus": "Tick and save to remove your own value. Empty keeps the stored value.",
+          "clear_override_fixed_monthly": "Tick and save to remove your own value. Empty keeps the stored value."
         }
       },
       "ev": {
