@@ -92,32 +92,37 @@ def test_residual_rejects_bad_life():
         returns.residual_value(100.0, D0, D0, life_years=0)
 
 
-def _res(inv=1000.0, asof=D0):
-    return returns.residual_value(inv, D0, asof)
+MIN = returns.ROI_MIN_SAMPLE_DAYS
 
 
 def test_payback_value():
-    res = _res(asof=date(2026, 1, 1))
-    p = returns.payback_time(1000.0, res, 2.0)
-    assert p.value == pytest.approx((1000.0 - res.value) / 2.0)
+    # (12,000 - 9) / 0.30 = 39,970 days, not the time to earn back depreciation.
+    p = returns.payback_time(12000.0, 9.0, 0.30, MIN)
+    assert p.value == pytest.approx(39970.0)
     assert p.unit == "d" and p.basis["recovered"] is False
 
 
 @pytest.mark.parametrize("inv", [None, 0.0])
 def test_payback_unknown_investment(inv):
-    p = returns.payback_time(inv, _res(), 2.0)
+    p = returns.payback_time(inv, 0.0, 2.0, MIN)
     assert p.value is None and p.reason == ROI_UNAVAILABLE_NO_INVESTMENT
+
+
+@pytest.mark.parametrize("days", [0, MIN - 1])
+def test_payback_insufficient_history(days):
+    p = returns.payback_time(1000.0, 10.0, 2.0, days)
+    assert p.value is None and p.reason == "insufficient_history"
 
 
 @pytest.mark.parametrize("rate", [0.0, -1.0, None, float("nan")])
 def test_payback_no_positive_rate(rate):
-    p = returns.payback_time(1000.0, _res(), rate)
+    p = returns.payback_time(1000.0, 10.0, rate, MIN)
     assert p.value is None and p.reason == ROI_PAYBACK_UNAVAILABLE_NO_BENEFIT
 
 
-def test_payback_fully_recovered_is_zero_flagged():
-    res = returns.residual_value(1000.0, D0, D0)  # residual == investment
-    full = returns.payback_time(1000.0, res, 1.0)
+@pytest.mark.parametrize("cumulative", [1000.0, 1500.0])
+def test_payback_fully_recovered_is_zero_flagged(cumulative):
+    full = returns.payback_time(1000.0, cumulative, 1.0, MIN)
     assert full.value == 0.0 and full.basis["recovered"] is True
 
 
@@ -146,7 +151,17 @@ def test_device_return_and_summary():
     assert s.total.payback_days.reason == ROI_UNAVAILABLE_NO_INVESTMENT
     s2 = returns.summarize([a, a], {"battery": 1000.0}, period_days=10)
     assert s2.total.residual_value.value == 2000.0
-    assert s2.total.payback_days.value == 0.0
+    # Period of 10 days is below the minimum sample: unknown, not a number.
+    assert s2.total.payback_days.reason == "insufficient_history"
+
+
+def test_summary_payback_uses_summed_cumulative_and_mean():
+    kw = {"investment_eur": 1000.0, "invested_on": D0, "as_of": D0, "period_days": MIN}
+    a = returns.device_return("battery", NET, **kw)
+    s = returns.summarize([a, a], {"battery": 1000.0}, period_days=MIN)
+    cumulative = 2 * 37.0
+    mean = 2 * 37.0 / MIN
+    assert s.total.payback_days.value == pytest.approx((2000.0 - cumulative) / mean)
 
 
 def test_reason_values_match_const_catalogue():

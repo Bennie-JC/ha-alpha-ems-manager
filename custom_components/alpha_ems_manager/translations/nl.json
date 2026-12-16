@@ -842,7 +842,8 @@
         "first_day_in_progress": "De eerste dag loopt nog, dus er is nog geen volledige waarde.",
         "sealing_pending": "Er zijn afgesloten dagen, maar het netto rendement heeft er nog geen verzegeld; bij de volgende verversing wordt het opnieuw geprobeerd.",
         "no_investment_configured": "Er is geen investeringsbedrag ingesteld, dus er is geen rendement om te tonen.",
-        "no_realised_benefit": "Er is nog geen voordeel gerealiseerd, dus er is geen terugverdientijd om te tonen."
+        "no_realised_benefit": "Er is nog geen voordeel gerealiseerd, dus er is geen terugverdientijd om te tonen.",
+        "insufficient_history": "Er zijn minder dan 30 volledige dagen gemeten rendement, dus er is nog geen terugverdientijd om te tonen."
       }
     },
     "value_origin": {

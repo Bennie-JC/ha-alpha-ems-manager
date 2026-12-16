@@ -601,9 +601,11 @@ de waarde kan dalen wanneer de oudste dag eruit schuift.
 
 `sensor.alpha_ems_payback_total` — **dagen**
 
-De nog niet terugverdiende investering (min restwaarde) gedeeld door het lopende
-nettorendement per dag, opgeteld over alle apparaten. `unknown` met een reden als een
-apparaat geen bekende investering heeft of er te weinig historie is.
+De investering min het cumulatieve afgesloten nettorendement, gedeeld door het gemiddelde
+dagelijkse nettorendement over de laatste 90 volledige afgesloten dagen, opgeteld over alle
+apparaten. Er zijn minstens 30 van zulke dagen nodig, anders `unknown` met
+`insufficient_history`. Ook `unknown` met een reden als een apparaat geen bekende
+investering heeft.
 
 Deze sensor wordt alleen aangemaakt als minstens twee apparaten een investeringsbedrag
 hebben; anders wordt hij niet aangemaakt en een bestaande entiteit stil verwijderd.

@@ -20,6 +20,7 @@ from homeassistant.util import dt as dt_util
 
 from . import storage_reader as _storage_reader
 from .const import (
+    ROI_TRAILING_LONG_DAYS,
     ROI_UNAVAILABLE_NO_HISTORY,
 )
 from .data_provider.reasons import (
@@ -27,6 +28,7 @@ from .data_provider.reasons import (
     REASON_BOILER_LEGIONELLA_UNREACHABLE,
     REASON_BOILER_NO_TEMPERATURE_SIGNAL,
     REASON_FIRST_DAY_IN_PROGRESS,
+    REASON_INSUFFICIENT_HISTORY,
     REASON_LEARNED_REJECTED,
     REASON_LEARNING_IN_PROGRESS,
     REASON_NO_CHANGE_PLANNED,
@@ -294,6 +296,10 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     ),
     REASON_NO_REALISED_BENEFIT: (
         "No benefit has been realised yet, so there is no payback to show."
+    ),
+    REASON_INSUFFICIENT_HISTORY: (
+        "Fewer than 30 complete days of measured return are available, "
+        "so there is no payback to show yet."
     ),
 }
 
@@ -787,22 +793,31 @@ def _device_returns(
         return {}, 0, REASON_NO_LEDGER_YET
     if not days:
         return {}, 0, _payback_empty_reason(coordinator)
-    net = _summed_net(days)
-    period = f"{days[0].date}/{days[-1].date}"
     investments = device_investments(coordinator)
     result: dict[str, DeviceReturn] = {}
     for device in MEASURED_RETURN_DEVICES:
         if not _known_investment(investments.get(device)):
             continue
+        invested_on = _investment_date(coordinator, device)
+        # The ledger counts from the investment date when one is configured.
+        counted = tuple(
+            d for d in days if invested_on is None or d.date >= invested_on.isoformat()
+        )
+        window = [d for d in counted if d.complete][-ROI_TRAILING_LONG_DAYS:]
+        mean = (
+            math.fsum(d.realized_eur for d in window) / len(window) if window else None
+        )
         result[device] = device_return(
             device,
-            net,
-            period_days=float(len(days)),
+            _summed_net(counted),
+            period_days=float(max(len(counted), 1)),
             investment_eur=investments[device],
-            invested_on=_investment_date(coordinator, device),
+            invested_on=invested_on,
             as_of=today,
             device_class=device,
-            period=period,
+            period=f"{counted[0].date}/{counted[-1].date}" if counted else None,
+            trailing_mean_eur_per_day=mean,
+            sample_days=len(window),
         )
     return result, len(days), None
 

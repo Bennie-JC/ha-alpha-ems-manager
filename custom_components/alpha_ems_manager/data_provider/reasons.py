@@ -23,6 +23,8 @@ REASON_SEALING_PENDING = "sealing_pending"
 # import const.
 REASON_NO_INVESTMENT = "no_investment_configured"
 REASON_NO_REALISED_BENEFIT = "no_realised_benefit"
+# Same value as const.ROI_PAYBACK_UNAVAILABLE_INSUFFICIENT_HISTORY.
+REASON_INSUFFICIENT_HISTORY = "insufficient_history"
 
 REASON_OWN_PRICE_SOURCE_OFF = "own_price_source_off"
 REASON_NO_SUPPLIER = "no_supplier"
@@ -90,5 +92,6 @@ REASON_CODES = frozenset(
         REASON_SEALING_PENDING,
         REASON_NO_INVESTMENT,
         REASON_NO_REALISED_BENEFIT,
+        REASON_INSUFFICIENT_HISTORY,
     }
 )

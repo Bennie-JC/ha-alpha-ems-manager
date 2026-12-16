@@ -842,7 +842,8 @@
         "first_day_in_progress": "The first day is still in progress, so there is no complete value yet.",
         "sealing_pending": "Finalised days exist, but the net return has not sealed one yet; it retries at the next refresh.",
         "no_investment_configured": "No investment amount is configured, so there is no return to show.",
-        "no_realised_benefit": "No benefit has been realised yet, so there is no payback to show."
+        "no_realised_benefit": "No benefit has been realised yet, so there is no payback to show.",
+        "insufficient_history": "Fewer than 30 complete days of measured return are available, so there is no payback to show yet."
       }
     },
     "value_origin": {
