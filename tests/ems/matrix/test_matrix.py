@@ -361,8 +361,13 @@ FULL_CASE = next(
 
 
 def _arms_in_active_mode(case: Case) -> bool:
-    """Whether the driven campaign writes in active mode: a battery with PV."""
-    return case.has("battery") and case.has("pv")
+    """Whether the driven campaign writes in active mode: any battery.
+
+    Since #2360 the charge load guard reduces the charge power when the house load
+    is above the plan instead of dropping the row, so a case without PV (house load
+    above the planned grid import) still arms, at the reduced power.
+    """
+    return case.has("battery")
 
 
 @pytest.mark.parametrize("matrix_case", select("full"), ids=case_id)
