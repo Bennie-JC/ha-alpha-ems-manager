@@ -48,7 +48,7 @@ async def test_advanced_page_has_only_optional_fields(
     result = await open_options(hass, setup_integration.entry_id, "advanced")
     assert result["type"] is FlowResultType.FORM
     schema = result["data_schema"].schema
-    assert {str(k) for k in schema} == {
+    assert {str(k) for k in schema if not str(k).startswith("clear_")} == {
         *_LEARNED_OVERRIDE_KEYS,
         "grid_source_override",
         "pv_source_override",
@@ -134,7 +134,11 @@ async def test_cleared_override_is_stored_as_none_and_learned_wins(
     await hass.async_block_till_done()
     result = await open_options(hass, setup_integration.entry_id, "advanced")
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_OWN_PRICE_SOURCE_ENABLED: False}
+        result["flow_id"],
+        {
+            CONF_OWN_PRICE_SOURCE_ENABLED: False,
+            **{f"clear_{key}": True for key in _LEARNED_OVERRIDE_KEYS},
+        },
     )
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -183,7 +187,7 @@ async def test_empty_advanced_submit_keeps_meters_and_overrides(
         assert setup_integration.options[key] == value
 
 
-async def test_only_set_meter_is_cleared_when_other_field_present(
+async def test_only_cleared_meter_is_cleared_when_other_field_present(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     hass.config_entries.async_update_entry(
@@ -196,7 +200,11 @@ async def test_only_set_meter_is_cleared_when_other_field_present(
     await hass.async_block_till_done()
     result = await open_options(hass, setup_integration.entry_id, "advanced")
     await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_OWN_PRICE_SOURCE_ENABLED: False}
+        result["flow_id"],
+        {
+            CONF_OWN_PRICE_SOURCE_ENABLED: False,
+            f"clear_{CONF_DAILY_HOUSE_LOAD_ENTITY}": True,
+        },
     )
     assert setup_integration.options[CONF_DAILY_HOUSE_LOAD_ENTITY] is None
 

@@ -3377,6 +3377,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             }
         )
         schema = vol.Schema({**schema.schema, **meters.schema})
+        clearable = (*_ADVANCED_METER_KEYS, *_LEARNED_OVERRIDE_KEYS)
+        schema = add_clear_fields(schema, clearable)
         errors: dict[str, str] = {}
         if user_input is not None:
             if CONF_OWN_PRICE_SOURCE_ORDER in user_input:
@@ -3387,35 +3389,18 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 if error:
                     errors[CONF_DAILY_HOUSE_LOAD_ENTITY] = error
             if not errors:
-                merged = {**entry.options, **user_input}
-                # The frontend omits a cleared optional field, so an absent
-                # meter/override key normally means "cleared". A submit that
-                # carries no key of the whole advanced schema is a partial
-                # submit instead and keeps every stored value. A real submit
-                # always carries the boolean own-price-source switch (the
-                # frontend sends booleans even when false) and every field
-                # that still holds a stored value (suggested value of the
-                # optional fields, moved keys via ``current``). Accepted
-                # residual case: a real submit with every field of the page
-                # empty is treated as partial and keeps the values; the user
-                # can clear through any other field being present.
-                # Keys with a schema default are ignored: voluptuous injects
-                # them into every submit, even an empty one.
-                partial = not any(
-                    str(key) in user_input
-                    for key in schema.schema
-                    if key.default is vol.UNDEFINED
-                )
-                if not partial:
-                    for key in (*_ADVANCED_METER_KEYS, *_LEARNED_OVERRIDE_KEYS):
-                        if key not in user_input:
-                            merged[key] = None
-                # Moved fields are never popped: an absent key keeps its
-                # stored value. Only normalise what was submitted.
-                if CONF_ENTSOE_TOKEN in user_input:
-                    merged[CONF_ENTSOE_TOKEN] = str(
-                        user_input[CONF_ENTSOE_TOKEN] or ""
+                submitted = dict(user_input)
+                if CONF_ENTSOE_TOKEN in submitted:
+                    # An empty token clears it; REDACTED never overwrites it.
+                    submitted[CONF_ENTSOE_TOKEN] = str(
+                        submitted[CONF_ENTSOE_TOKEN] or ""
                     ).strip()
+                # Absent keeps the stored value. An override or meter is
+                # cleared to an explicit None (shadowing the entry data) only
+                # through its clear checkbox.
+                merged = self._merge_page(
+                    submitted, schema, clearable, none_on_clear=clearable
+                )
                 if CONF_OWN_PRICE_SOURCE_ORDER in user_input:
                     merged[CONF_OWN_PRICE_SOURCE_ORDER] = list(
                         user_input[CONF_OWN_PRICE_SOURCE_ORDER]
@@ -3535,6 +3520,31 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             step_id="preferences",
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
             errors=errors,
+        )
+
+    def _merge_page(
+        self,
+        user_input: Mapping[str, Any],
+        schema: vol.Schema,
+        clearable: tuple[str, ...] = (),
+        none_on_clear: tuple[str, ...] = (),
+    ) -> dict[str, Any]:
+        """Return the stored options updated with one submitted page.
+
+        Absent keeps the stored value; a key is cleared only through its
+        ``clear_<key>`` checkbox (or an explicit empty string).
+        """
+        page_keys = {
+            k
+            for k in (*(str(key) for key in schema.schema), *user_input)
+            if not k.startswith(CLEAR_PREFIX)
+        }
+        return merge_options(
+            self.config_entry.options,
+            user_input,
+            page_keys=page_keys,
+            clearable=clearable,
+            none_on_clear=none_on_clear,
         )
 
     def _save_merged(
@@ -4062,23 +4072,9 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             ),
             exclude=True,
         )
+        schema = add_clear_fields(schema, _ECONOMICS_CLEARABLE)
         if user_input is not None:
-            data = {**entry.options, **user_input}
-            if CONF_MAX_EXPORT_KW not in user_input:
-                # Cleared field: no export limit.
-                data.pop(CONF_MAX_EXPORT_KW, None)
-            for key in (
-                CONF_BATTERY_INVESTMENT_EUR,
-                CONF_BATTERY_SUBSIDY_EUR,
-                CONF_OTHER_ONE_TIME_CREDIT_EUR,
-                CONF_BATTERY_INVESTMENT_DATE,
-                CONF_BOILER_INVESTMENT_EUR,
-                CONF_PV_INVESTMENT_EUR,
-                CONF_HEAT_PUMP_INVESTMENT_EUR,
-            ):
-                if key not in user_input:
-                    # Cleared field: unknown, never a stored 0.
-                    data.pop(key, None)
+            data = self._merge_page(user_input, schema, _ECONOMICS_CLEARABLE)
             return self.async_create_entry(title="", data=data)
         return self.async_show_form(
             step_id="economics",
@@ -4097,18 +4093,17 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         registry = await async_load_registry(self.hass)
         today = dt_util.now().date()
         schema = _page_schema(_economics_schema(current, registry), _SUPPLIER_PAGE_KEYS)
+        schema = add_clear_fields(schema, _SUPPLIER_CLEARABLE)
         errors: dict[str, str] = {}
         if user_input is not None:
             errors = _validate_supplier(registry, user_input, today)
             if not errors:
-                data = {**entry.options, **user_input}
-                for key in (CONF_SUPPLIER_ID, CONF_CONTRACT_ID):
-                    if not user_input.get(key):
-                        # Cleared field: no supplier, nothing stored.
-                        data.pop(key, None)
-                if CONF_SUPPLIER_ID not in data:
+                data = self._merge_page(user_input, schema, _SUPPLIER_CLEARABLE)
+                if user_input.get(clear_field_name(CONF_SUPPLIER_ID)) is True:
+                    # Explicit clear of the supplier: its dependent keys go too.
+                    data.pop(CONF_CONTRACT_ID, None)
                     data.pop(CONF_USER_TERMS, None)
-                if CONF_SUPPLIER_ID in data:
+                if user_input.get(CONF_SUPPLIER_ID):
                     self._pending_options = data
                     return await self.async_step_supplier_terms()
                 return self.async_create_entry(title="", data=data)
@@ -4130,20 +4125,16 @@ class AlphaEmsOptionsFlow(OptionsFlow):
 
         today = dt_util.now().date()
         schema = _page_schema(_economics_schema(current), _SUPPLIER_ADVANCED_KEYS)
+        schema = add_clear_fields(schema, _SUPPLIER_ADVANCED_CLEARABLE)
         errors: dict[str, str] = {}
         if user_input is not None:
             errors = _validate_statutory(user_input)
             if not errors:
-                data = {**entry.options, **user_input}
-                for key in (
-                    CONF_ENERGY_TAX_EUR_KWH,
-                    CONF_EXPORT_TAX_REFUND_EUR_KWH,
-                    CONF_FEED_IN_FEE_EUR_KWH,
-                ):
-                    if key not in user_input:
-                        # Cleared field: automatic value, no stored override.
-                        data.pop(key, None)
-                if CONF_EXPORT_FLOOR_EUR_KWH not in user_input:
+                data = self._merge_page(
+                    user_input, schema, _SUPPLIER_ADVANCED_CLEARABLE
+                )
+                if user_input.get(clear_field_name(CONF_EXPORT_FLOOR_EUR_KWH)) is True:
+                    # An empty floor is the default (off), stored explicitly.
                     data[CONF_EXPORT_FLOOR_EUR_KWH] = DEFAULT_EXPORT_FLOOR_EUR_KWH
                 # Not a form field: keep a stored override, never wipe it.
                 data[CONF_TARIFF_RULES_FROM] = str(
