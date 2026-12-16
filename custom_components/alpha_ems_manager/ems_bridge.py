@@ -62,7 +62,7 @@ from .ems.forecast.efficiency_resolve import (
 from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.capacity_trend import CapacityTrendState
-from .ems.insight.wear_exposure import usage_ratio, warranty_terms
+from .ems.insight.wear_exposure import usage_ratio
 from .ems.optimizer.margins import effective_export_margin, effective_hurdle
 from .ems.optimizer.model import Problem, clamp_exports
 from .ems.optimizer.params import season_margin_factor
@@ -84,6 +84,7 @@ from .ems.optimizer.wear_derivation import (
     WearResolution,
     resolve_warranty_cycles,
     resolve_wear_dc,
+    warranty_terms,
 )
 from .ems.planner.loop import PlannerInputs
 from .ems.reserve_model.recovery_mode import resolve_recovery_mode
