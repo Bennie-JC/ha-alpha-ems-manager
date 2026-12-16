@@ -19,6 +19,13 @@ from custom_components.alpha_ems_manager.ems_runtime import learned as learned_m
 
 Coordinator = coord.AlphaEmsCoordinator
 EST = BatteryEstimate(standby_w=30.0, round_trip=0.9, capacity_kwh=9.0)
+_PROVENANCE = {
+    "days_used": 0,
+    "days_skipped": 0,
+    "mixed_meter_devices": False,
+    "source_match": "no_fingerprint",
+    "legacy_days_used": 0,
+}
 
 
 class FakeStore:
@@ -62,9 +69,10 @@ async def test_hook_sets_estimate_and_keeps_other_sections():
     me = _make(store, state=state)
     with patch.object(learned_mod, "estimate", return_value=EST):
         await Coordinator.async_learn_battery(me)
-    assert me.learned_battery == EST
+    stamped = dataclasses.replace(EST, **_PROVENANCE)
+    assert me.learned_battery == stamped
     (saved,) = store.saved
-    assert saved == dataclasses.replace(state, battery=dataclasses.asdict(EST))
+    assert saved == dataclasses.replace(state, battery=dataclasses.asdict(stamped))
     assert saved.load == {"a": 1} and saved.extra == {"z": 4}
 
 
@@ -135,7 +143,7 @@ async def test_none_standby_without_previous_stays_none():
     new = BatteryEstimate(None, 0.9, 9.0)
     with patch.object(learned_mod, "estimate", return_value=new):
         await Coordinator.async_learn_battery(me)
-    assert me.learned_battery == new
+    assert me.learned_battery == dataclasses.replace(new, **_PROVENANCE)
 
 
 def test_stored_section_without_standby_confidence_still_loads():
@@ -159,6 +167,69 @@ def test_runs_at_most_once_per_local_day():
     me._battery_learn_day = None
     Coordinator._schedule_battery_learning(me)
     assert len(me.hass.tasks) == 2
+
+
+def _tagged_days(spec):
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    return [
+        DayRecord(
+            day=date(2027, 1, 1 + i),
+            tz_key="Europe/Amsterdam",
+            source_tag=None if fp is None else {"fingerprint": fp},
+        )
+        for i, fp in enumerate(spec)
+    ]
+
+
+async def test_learn_battery_feeds_only_the_current_source_set_and_reports_it():
+    state = LearnedState()
+    store = FakeStore(state)
+    c = _make(store, state=state)
+    c.source_tag = {"fingerprint": "a", "single_device": False}
+    days = _tagged_days(["a"] * 8 + ["b"] * 3)
+    with (
+        patch.object(learned_mod, "all_days", return_value=days),
+        patch.object(
+            learned_mod,
+            "samples_from_records",
+            wraps=learned_mod.samples_from_records,
+        ) as spy,
+    ):
+        await learned_mod.learn_battery(c)
+    assert [r.source_tag["fingerprint"] for r in spy.call_args.args[0]] == ["a"] * 8
+    est = c.learned_battery
+    assert (est.days_used, est.days_skipped) == (8, 3)
+    assert est.mixed_meter_devices is True
+    assert est.source_match == "matched"
+    assert store.saved[0].battery["days_used"] == 8
+
+
+async def test_learn_battery_reports_legacy_fallback():
+    state = LearnedState()
+    c = _make(FakeStore(state), state=state)
+    c.source_tag = {"fingerprint": "a", "single_device": True}
+    with patch.object(
+        learned_mod, "all_days", return_value=_tagged_days(["a"] * 2 + [None] * 3)
+    ):
+        await learned_mod.learn_battery(c)
+    assert c.learned_battery.source_match == "legacy_fallback"
+    assert c.learned_battery.legacy_days_used == 3
+    assert c.learned_battery.days_used == 5
+
+
+async def test_stored_battery_without_source_fields_loads_and_is_re_estimated():
+    old = {"standby_w": 30.0, "round_trip": 0.9, "capacity_kwh": 9.0}
+    state = LearnedState(battery=old)
+    store = FakeStore(state)
+    c = _make(store, state=state)
+    learned_mod.restore_learned_battery(c)
+    assert c.learned_battery.round_trip == 0.9
+    assert c.learned_battery.days_used is None
+    with patch.object(learned_mod, "all_days", return_value=[]):
+        await learned_mod.learn_battery(c)
+    assert c.learned_battery.days_used == 0
+    assert len(store.saved) == 1
 
 
 async def test_learn_battery_identical_on_old_and_new_store():

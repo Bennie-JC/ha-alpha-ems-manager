@@ -72,6 +72,12 @@ class BatteryEstimate:
     # Provenance of ``capacity_kwh`` when it was learned without a configured one.
     capacity_source: str | None = None
     capacity_confidence: str | None = None
+    # Which day set fed this estimate (optional: absent in data stored earlier).
+    days_used: int | None = None
+    days_skipped: int | None = None
+    mixed_meter_devices: bool | None = None
+    source_match: str | None = None
+    legacy_days_used: int | None = None
 
 
 def _clamp(value: float, bounds: tuple[float, float]) -> float:

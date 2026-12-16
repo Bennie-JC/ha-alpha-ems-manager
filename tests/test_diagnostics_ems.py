@@ -300,6 +300,11 @@ async def test_battery_efficiency_block(
         "learned_rejected",
         "rejected_reason",
         "resolved",
+        "days_used",
+        "days_skipped",
+        "mixed_meter_devices",
+        "source_match",
+        "legacy_days_used",
         "counter_side",
     }
     assert block["counter_side"] == {
@@ -320,6 +325,8 @@ async def test_battery_efficiency_block(
     assert block["rejected_reason"] is None
     assert block["gap_pct"] is None
     assert block["effective_pct"] == block["configured_pct"]
+    assert block["days_used"] is None
+    assert block["mixed_meter_devices"] is None
 
 
 async def test_diagnostics_forecast_error_trend_has_no_raw_series(

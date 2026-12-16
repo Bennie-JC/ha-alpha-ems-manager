@@ -12,7 +12,7 @@ from typing import Any
 
 from homeassistant.util import dt as dt_util
 
-from ..battery_history import samples_from_records
+from ..battery_history import samples_from_records, select_consistent_days
 from ..const import (
     CONF_EMERGENCY_CRITICAL_LOAD_KW,
     EMS_STORE_DATA_KEY,
@@ -201,7 +201,13 @@ async def learn_battery(coord: Any) -> None:
         capacity = getattr(coord.config, "battery_capacity_kwh", None)
         if store is None:
             return
-        records = all_days(coord)
+        tag = getattr(coord, "source_tag", None)
+        tag = tag if isinstance(tag, Mapping) else {}
+        records, info = select_consistent_days(
+            all_days(coord),
+            tag.get("fingerprint"),
+            single_device=tag.get("single_device"),
+        )
         if not capacity or capacity <= 0:
             # No configured capacity: propose one (``likely``, never confirmed).
             # It is shown with its source; the planner keeps getting ``None``.
@@ -227,6 +233,14 @@ async def learn_battery(coord: Any) -> None:
             result = await coord.hass.async_add_executor_job(_learn)
             result = _keep_capacity(result, coord.learned_battery)
 
+        result = dataclasses.replace(
+            result,
+            days_used=info["days_used"],
+            days_skipped=info["days_skipped"],
+            mixed_meter_devices=info["mixed_meter_devices"],
+            source_match=info["match"],
+            legacy_days_used=info["legacy_days_used"],
+        )
         result = _keep_previous_standby(result, getattr(coord, "learned_battery", None))
         # ``ems_learned`` is the single in-memory state shared with the
         # per-quarter save, so neither path can overwrite the other.

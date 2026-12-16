@@ -3011,6 +3011,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._restore_pv_off_claim()
         self._restore_diagnostics_counters()
 
+    @property
+    def source_tag(self) -> dict[str, Any] | None:
+        """The cached source tag (fingerprint, single_device); read-only view."""
+        return getattr(self, "_source_tag", None)
+
     def refresh_source_tag(self) -> None:
         """Recompute the cached source tag from the current configuration."""
         self._source_tag = self._compute_source_tag()
