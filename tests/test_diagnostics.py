@@ -76,6 +76,7 @@ async def test_diagnostics_report_every_documented_section(
         # Emergency backup reserve: level, reason, percent, kWh, hours, cost,
         # next change and per-source health; no postcode, key or coordinates.
         "emergency_reserve",
+        "reserve_gate",
         # Forecast error trend summary (#910): sample counts and MAE only.
         "ems_forecast_error_trend",
         "ems_runtime_store",
