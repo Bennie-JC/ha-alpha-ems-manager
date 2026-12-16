@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from itertools import pairwise
 from types import SimpleNamespace
 
@@ -15,6 +15,7 @@ from custom_components.alpha_ems_manager.ems.insight.accounting import (
 from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
     WINDOW_DAYS,
     WearExposureState,
+    _new_day,
     percentile,
 )
 from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
@@ -161,3 +162,42 @@ def test_runner_saves_section_to_store() -> None:
     )
     ShadowRunner._record_wear_exposure(coord, trace, UTC)
     assert saved["wear_exposure"]["days"][DAY]["quarters"] == 1
+
+
+def test_old_stored_day_without_capacity_fields_restores_with_zero() -> None:
+    state = WearExposureState()
+    for soc in (50.0, 60.0):
+        state.record_quarter(DAY, soc, 2.0, CAP)
+    raw = state.to_dict()
+    assert raw["days"][DAY]["energy_kwh"] == 0.5
+    assert raw["days"][DAY]["soc_step_pct"] == 10.0
+    del raw["days"][DAY]["energy_kwh"], raw["days"][DAY]["soc_step_pct"]
+    restored = WearExposureState.from_dict(raw)
+    assert restored.days[DAY]["energy_kwh"] == 0.0
+    assert restored.days[DAY]["quarters"] == 2
+
+
+def test_runner_updates_and_saves_capacity_trend_section() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.capacity_trend import (
+        CapacityTrendState,
+    )
+
+    saved = {}
+    coord, trace = _coord(None, "negative_is_charge", 1.0)
+    coord.capacity_trend = CapacityTrendState()
+    coord.runtime_store = SimpleNamespace(
+        set_section=lambda k, v: saved.__setitem__(k, v)
+    )
+    # 40 earlier days whose measured energy shows half the configured capacity
+    for i in range(40):
+        coord.wear_exposure.days[
+            (date(2029, 11, 22) + timedelta(days=i)).isoformat()
+        ] = dict(
+            _new_day(),
+            throughput_kwh=40.0,
+            energy_kwh=0.5 * CAP * 0.5,
+            soc_step_pct=50.0,
+        )
+    ShadowRunner._record_wear_exposure(coord, trace, UTC)
+    assert saved["capacity_trend"]["status"] == "raising"
+    assert coord.capacity_trend.factor > 1.0
