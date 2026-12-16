@@ -554,7 +554,8 @@ TREND_KEYS: dict[str, str] = {
     "forecast_error_trend_pv": "pv",
     "forecast_reliability": "load",
 }
-#: Same threshold as ``sensor.FORECAST_RELIABILITY_MIN_SAMPLES`` (pinned by a test).
+#: Same threshold as ``sensor.FORECAST_RELIABILITY_MIN_SAMPLES``; pinned by
+#: ``test_reliability_threshold_matches_the_sensor_constant``.
 _RELIABILITY_MIN_SAMPLES = 96
 
 
