@@ -89,6 +89,8 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "emergency_target_normal",
         "emergency_target_storm",
         "emergency_target_winter",
+        "emergency_winter_end_month",
+        "emergency_winter_start_month",
         "energy_prefill_sources",
         "energy_tax_eur_kwh",
         "energy_tax_table",

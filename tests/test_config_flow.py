@@ -1101,6 +1101,82 @@ async def test_emergency_step_saves_all_fields(
             assert saved[key] == value
 
 
+_WINTER_MONTH_KEYS = ("emergency_winter_start_month", "emergency_winter_end_month")
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        ({}, (12, 2)),
+        ({_WINTER_MONTH_KEYS[0]: 11, _WINTER_MONTH_KEYS[1]: 3}, (11, 3)),
+        # Stale or invalid stored values show the default, never an error.
+        ({_WINTER_MONTH_KEYS[0]: 0, _WINTER_MONTH_KEYS[1]: "x"}, (12, 2)),
+        ({_WINTER_MONTH_KEYS[0]: None, _WINTER_MONTH_KEYS[1]: 13}, (12, 2)),
+    ],
+)
+async def test_emergency_winter_months_serialise_and_keep_the_defaults(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    stored: dict[str, Any],
+    expected: tuple[int, int],
+) -> None:
+    """Both month fields serialise like the frontend and submit unchanged."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    by_name = {f["name"]: f for f in fields}
+    for key, value in zip(_WINTER_MONTH_KEYS, expected, strict=True):
+        assert by_name[key]["required"] is True
+        assert by_name[key]["default"] == value
+        number = by_name[key]["selector"]["number"]
+        assert (number["min"], number["max"], number["step"]) == (1, 12, 1)
+    submitted = {
+        k: v for k, v in _EMERGENCY_FORM.items() if not k.startswith("emergency_target")
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], submitted
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    saved = [result["data"][key] for key in _WINTER_MONTH_KEYS]
+    assert saved == list(expected)
+    assert all(type(v) is int for v in saved)
+
+
+async def test_emergency_step_stores_the_winter_months_as_integers(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {**_EMERGENCY_FORM, _WINTER_MONTH_KEYS[0]: 10.0, _WINTER_MONTH_KEYS[1]: 4.0},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert [result["data"][k] for k in _WINTER_MONTH_KEYS] == [10, 4]
+    assert all(type(result["data"][k]) is int for k in _WINTER_MONTH_KEYS)
+
+
+@pytest.mark.parametrize("value", [0, 13])
+async def test_emergency_step_rejects_an_out_of_range_winter_month(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, value: int
+) -> None:
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    with pytest.raises(vol.Invalid):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], {**_EMERGENCY_FORM, _WINTER_MONTH_KEYS[0]: value}
+        )
+    # Failed validation raises before the step runs; nothing was stored.
+    assert _WINTER_MONTH_KEYS[0] not in setup_integration.options
+
+
 async def test_emergency_step_drops_removed_backup_keys(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:

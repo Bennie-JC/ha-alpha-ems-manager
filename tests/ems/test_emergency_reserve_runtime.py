@@ -52,6 +52,7 @@ def _fc(v: float) -> ForecastSeries:
 
 
 def _inputs(min_soc: float = 0.0, soc_kwh: float = 5.0, **extra):
+    load = extra.pop("load_forecast", _fc(0.2))
     snap = b.BridgeSnapshot(
         now=NOW,
         soc_kwh=soc_kwh,
@@ -62,7 +63,7 @@ def _inputs(min_soc: float = 0.0, soc_kwh: float = 5.0, **extra):
         battery_round_trip_efficiency_percent=90.0,
         market_prices=tuple(0.1 for _ in range(400)),
         prices_start=T0,
-        load_forecast=_fc(0.2),
+        load_forecast=load,
         pv_forecast=_fc(0.1),
         tariff=TariffRules(
             energy_tax=0.1, purchase_margin=0.015, export_adjustment=0.0182
@@ -1426,3 +1427,140 @@ async def test_decision_has_no_season_while_the_reserve_is_off(monkeypatch):
     options = {**ON, CONF_EMERGENCY_RESERVE_ENABLED: False}
     decision, _ = await _decision(monkeypatch, options, _mild_then_cold())
     assert decision is None
+
+
+# --- The configurable winter window (months, local date) ---
+
+
+@pytest.mark.parametrize(
+    ("options", "start", "end"),
+    [
+        ({}, 12, 2),
+        ({"emergency_winter_start_month": 11, "emergency_winter_end_month": 3}, 11, 3),
+        (
+            {"emergency_winter_start_month": 11.0, "emergency_winter_end_month": 1},
+            11,
+            1,
+        ),
+        ({"emergency_winter_start_month": 0, "emergency_winter_end_month": 13}, 12, 2),
+        (
+            {"emergency_winter_start_month": "x", "emergency_winter_end_month": None},
+            12,
+            2,
+        ),
+        (
+            {"emergency_winter_start_month": True, "emergency_winter_end_month": 2.5},
+            12,
+            2,
+        ),
+        ({"emergency_winter_start_month": -1}, 12, 2),
+    ],
+)
+def test_risk_config_from_options(options, start, end):
+    config = rt.risk_config_from_options(options)
+    assert (config.winter_start_month, config.winter_end_month) == (start, end)
+
+
+DEC_15 = datetime(2027, 12, 15, 10, 7, tzinfo=UTC)
+_WINTER_OPTIONS = {
+    **ON,
+    "emergency_target_winter": 0.4,
+    "emergency_target_elevated": 0.6,
+    "emergency_target_storm": 0.8,
+    "emergency_target_announced": 1.0,
+}
+
+
+def _window_floors(now, options, raised):
+    """Run the runtime on a 9 C forecast; return (decision, prepared inputs)."""
+
+    async def run(monkeypatch):
+        _use(monkeypatch, *((_Source(_planned(now)),) if raised else ()))
+        coord = _coord(options)
+        coord.weather = _weather(9.0, start=now)
+        out = await rt.EmergencyReserveRuntime().async_prepare(
+            coord, options, now, _inputs(load_forecast=_fc(3.0))
+        )
+        return coord.emergency_reserve, out
+
+    return run
+
+
+def _real_floor_percent(decision, step):
+    """The floor the writer uses (write floor), apart from the policy floor."""
+    from custom_components.alpha_ems_manager.battery import BatteryReserve
+
+    reserve = BatteryReserve(
+        configured_min_soc_percent=10.0,
+        effective_min_soc_percent=15.0,
+        source="emergency",
+        discharge_floor_percent=rt.effective_discharge_floor_percent(
+            10.0, decision.floor_frac_per_step[step] * 100
+        ),
+    )
+    assert reserve.write_floor_percent != reserve.effective_min_soc_percent
+    return reserve.write_floor_percent, reserve.rounded_write_floor_percent
+
+
+@pytest.mark.parametrize("state", ["off", "on_not_raised", "on_raised"])
+async def test_a_mild_forecast_on_a_winter_date_uses_the_winter_target(
+    monkeypatch, state
+):
+    options = {**_WINTER_OPTIONS, CONF_EMERGENCY_RESERVE_ENABLED: state != "off"}
+    before = _inputs()
+    decision, out = await _window_floors(DEC_15, options, state == "on_raised")(
+        monkeypatch
+    )
+    if state == "off":
+        assert decision is None
+        assert out.problem.emergency_floor_frac is None
+        assert out.problem.battery == before.problem.battery
+        return
+    floors = decision.floor_frac_per_step
+    assert decision.risk.season_level is RiskLevel.WINTER
+    if state == "on_not_raised":
+        assert floors == (pytest.approx(0.4),) * len(floors)
+        write, rounded = _real_floor_percent(decision, 0)
+        assert write == pytest.approx(40.0)
+        assert rounded == 41
+        return
+    assert min(floors) == pytest.approx(0.4)
+    assert max(floors) == pytest.approx(1.0)  # the higher floor wins
+    write, rounded = _real_floor_percent(decision, floors.index(max(floors)))
+    assert (write, rounded) == (pytest.approx(100.0), 100)
+
+
+@pytest.mark.parametrize("state", ["on_not_raised", "on_raised"])
+async def test_a_mild_forecast_outside_the_window_gives_the_normal_level(
+    monkeypatch, state
+):
+    options = {
+        **_WINTER_OPTIONS,
+        "emergency_winter_start_month": 11,
+        "emergency_winter_end_month": 11,
+    }
+    decision, _ = await _window_floors(DEC_15, options, state == "on_raised")(
+        monkeypatch
+    )
+    assert decision.risk.season_level is RiskLevel.NORMAL
+    floors = decision.floor_frac_per_step
+    assert min(floors) == pytest.approx(0.3)
+    assert max(floors) == pytest.approx(0.3 if state == "on_not_raised" else 1.0)
+
+
+async def test_the_window_uses_local_time_not_utc(monkeypatch):
+    from zoneinfo import ZoneInfo
+
+    from homeassistant.util import dt as dt_util
+
+    late = datetime(2027, 11, 30, 23, 30, tzinfo=UTC)  # 1 December locally
+    try:
+        dt_util.set_default_time_zone(ZoneInfo("Europe/Amsterdam"))
+        decision, _ = await _window_floors(late, _WINTER_OPTIONS, False)(monkeypatch)
+        assert decision.risk.season_level is RiskLevel.WINTER
+        assert decision.floor_frac_per_step[0] == pytest.approx(0.4)
+        dt_util.set_default_time_zone(UTC)
+        decision, _ = await _window_floors(late, _WINTER_OPTIONS, False)(monkeypatch)
+        assert decision.risk.season_level is RiskLevel.NORMAL
+    finally:
+        dt_util.set_default_time_zone(UTC)
