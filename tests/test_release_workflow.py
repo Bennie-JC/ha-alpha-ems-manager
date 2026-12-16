@@ -87,6 +87,15 @@ def check(
     version = (on.get("workflow_dispatch") or {}).get("inputs", {}).get("version", {})
     if not (version.get("required") is True and version.get("type") == "string"):
         problems.append("version input")
+    pre_input = (
+        (on.get("workflow_dispatch") or {}).get("inputs", {}).get("prerelease", {})
+    )
+    if not (
+        pre_input.get("type") == "boolean"
+        and pre_input.get("default") is False
+        and pre_input.get("required") is False
+    ):
+        problems.append("prerelease input")
     if wf.get("permissions") != {"contents": "write"}:
         problems.append("permissions")
     job = _job(wf)
@@ -127,8 +136,9 @@ def check(
     rel = _step(wf, RELEASE_STEP)["run"]
     if (
         "/releases" not in rel
-        or '"prerelease": False' not in rel
-        or '"make_latest": "true"' not in rel
+        or '"prerelease": prerelease' not in rel
+        or '"make_latest": "false" if prerelease else "true"' not in rel
+        or 'prerelease = os.environ["RELEASE_PRERELEASE"]' not in rel
     ):
         problems.append("release payload")
     if '"tag_name"' not in rel or "!= 201" not in rel:
@@ -171,6 +181,12 @@ def test_inputs_and_token_go_through_env_only():
             assert "${{" not in step["run"], step.get("name")
     assert "github.token" in _step(wf, PREFLIGHT)["env"]["API_TOKEN"]
     assert _step(wf, TAG)["env"]["RELEASE_VERSION"] == "${{ inputs.version }}"
+
+
+def test_prerelease_flag_reaches_the_release_step_through_env():
+    wf, _ = _real()
+    env = _step(wf, RELEASE_STEP)["env"]
+    assert env["RELEASE_PRERELEASE"] == "${{ inputs.prerelease }}"
 
 
 def test_tag_is_annotated_and_pushed():
@@ -235,14 +251,23 @@ def _mutated(fn) -> tuple[dict, str]:
 
 MUTATIONS = {
     "pull_request added": lambda wf, t: wf[True].update(pull_request={}),
-    "prerelease restored": lambda wf, t: _step(wf, RELEASE_STEP).update(
+    "prerelease hardcoded": lambda wf, t: _step(wf, RELEASE_STEP).update(
         run=_step(wf, RELEASE_STEP)["run"].replace(
-            '"prerelease": False', '"prerelease": True'
+            '"prerelease": prerelease', '"prerelease": True'
         )
     ),
-    "make_latest dropped": lambda wf, t: _step(wf, RELEASE_STEP).update(
-        run=_step(wf, RELEASE_STEP)["run"].replace('"make_latest": "true"', '"x": 1')
+    "make_latest ignores prerelease": lambda wf, t: _step(wf, RELEASE_STEP).update(
+        run=_step(wf, RELEASE_STEP)["run"].replace(
+            '"make_latest": "false" if prerelease else "true"',
+            '"make_latest": "true"',
+        )
     ),
+    "prerelease input dropped": lambda wf, t: wf[True]["workflow_dispatch"][
+        "inputs"
+    ].pop("prerelease"),
+    "prerelease input defaults true": lambda wf, t: wf[True]["workflow_dispatch"][
+        "inputs"
+    ]["prerelease"].update(default=True),
     "tag stops being v+version": lambda wf, t: _step(wf, RELEASE_STEP).update(
         run=_step(wf, RELEASE_STEP)["run"].replace('"v" + version', "version")
     ),
