@@ -546,6 +546,7 @@ from .ems.forecast.load import (
 from .ems.forecast.load_components import ComponentBias
 from .ems.forecast.price_plausibility import price_plausibility
 from .ems.forecast.state import LearnedState
+from .ems.insight.achievable_power import AchievablePowerState
 from .ems.insight.counter_side import CounterWindow
 from .ems.insight.snapshot import build_snapshot
 from .ems.optimizer.params import (
@@ -2242,6 +2243,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.source_series: dict[str, SourceSeries] = {}
         self.source_resolution: dict[str, SourceResolution] = {}
         self.forecast_error_trend = ErrorTrend()
+        self.achievable_power = AchievablePowerState()
         #: Migration marker document, loaded read-only at setup (None = none).
         self.storage_marker: dict[str, Any] | None = None
         # Legacy baseline P50 per quarter start (UTC) as issued; lets a closed
@@ -2903,6 +2905,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.store.async_load(str(dt_util.get_default_time_zone()))
         await self.history.async_load()
         await self.runtime_store.async_load()
+        self.achievable_power = AchievablePowerState.from_dict(
+            self.runtime_store.get("achievable_power")
+        )
         await self.evidence_store.async_load()
         error_trend(self)  # restore the stored trend before sensors read it
         # The store always exists: realized and external-sensor price days are

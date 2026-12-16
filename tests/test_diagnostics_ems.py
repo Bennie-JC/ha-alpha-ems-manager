@@ -711,3 +711,16 @@ async def test_battery_efficiency_counter_side_verdict_is_derived(
     assert block["label"] == "derived"
     assert block["side"] == "dc"
     assert block["window_hours"] == 4.0
+
+
+def test_achievable_power_block_has_pinned_keys() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.achievable_power import (
+        AchievablePowerState,
+    )
+
+    block = AchievablePowerState().diagnostics()
+    assert set(block) == {"min_quarters", "bands"}
+    for band in block["bands"].values():
+        assert set(band) == {"limit_kw", "status", "reason", "confirmations"}
+    assert block["bands"]["charge_90_95"]["status"] == "not computed"
+    assert block["bands"]["charge_90_95"]["reason"] == "insufficient_evidence"

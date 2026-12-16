@@ -2502,6 +2502,7 @@ class ShadowRunner:
                 )
                 if closed is not None:
                     self._record_closed_quarter(coordinator, closed, view.tz)
+                    self._learn_achievable_power(coordinator, closed, now)
             except Exception:
                 _LOGGER.debug("Plan-execution sample failed", exc_info=True)
             quarter_prices = self._quarter_prices(coordinator)
@@ -2611,6 +2612,28 @@ class ShadowRunner:
             x for x in merged if newest - x.sample.slot_start <= _SAMPLE_RETENTION
         ]
         self._sequence += 1
+
+    @staticmethod
+    def _learn_achievable_power(coordinator: Any, trace: Any, now: datetime) -> None:
+        """Feed a closed quarter to the achievable-power learner (never raises)."""
+        try:
+            state = getattr(coordinator, "achievable_power", None)
+            if state is None:
+                return
+            config = coordinator.config
+            changed = state.record_quarter(
+                coordinator.read_soc_percent(),
+                trace.commanded_battery_kw,
+                trace.measured_battery_kw,
+                getattr(config, "battery_max_charge_kw", None),
+                getattr(config, "battery_max_discharge_kw", None),
+                now,
+            )
+            store = getattr(coordinator, "runtime_store", None)
+            if changed and store is not None:
+                store.set_section("achievable_power", state.to_dict())
+        except Exception:
+            _LOGGER.debug("Achievable-power learning failed", exc_info=True)
 
     def _record_closed_quarter(self, coordinator: Any, trace: Any, tz: Any) -> None:
         """Store the plan and execution of a closed quarter (never raises).

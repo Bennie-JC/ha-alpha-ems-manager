@@ -77,6 +77,8 @@ async def test_diagnostics_report_every_documented_section(
         # Forecast error trend summary (#910): sample counts and MAE only.
         "ems_forecast_error_trend",
         "ems_runtime_store",
+        # Learned achievable battery power per SoC band (limit, status, count).
+        "achievable_power",
         # Outage shadow validation export (#939): counts and categories only.
         "outage",
         # Why control is not steering (#1119): blocker codes, reason and step.
