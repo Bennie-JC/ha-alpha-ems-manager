@@ -10,6 +10,7 @@ REASON_NO_DEFERRABLE_DEVICE = "no_deferrable_device"
 REASON_LEARNING_IN_PROGRESS = "learning_in_progress"
 # Forecast-error trend and reliability sensors: why the trend holds no value.
 REASON_NO_CHALLENGER_FORECAST = "no_challenger_forecast"
+REASON_COMPARISON_DISABLED = "comparison_disabled"
 REASON_NO_PV_FORECAST_ISSUED = "no_pv_forecast_issued"
 REASON_NO_DAY_SCORED_YET = "no_day_scored_yet"
 REASON_TOO_FEW_SAMPLES = "too_few_samples"
@@ -103,6 +104,7 @@ REASON_CODES = frozenset(
         REASON_FIRST_DAY_IN_PROGRESS,
         REASON_SEALING_PENDING,
         REASON_NO_CHALLENGER_FORECAST,
+        REASON_COMPARISON_DISABLED,
         REASON_NO_PV_FORECAST_ISSUED,
         REASON_NO_DAY_SCORED_YET,
         REASON_TOO_FEW_SAMPLES,

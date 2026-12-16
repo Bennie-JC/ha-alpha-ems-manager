@@ -29,6 +29,7 @@ from .data_provider.reasons import (
     REASON_BOILER_INVALID_OPTIONS,
     REASON_BOILER_LEGIONELLA_UNREACHABLE,
     REASON_BOILER_NO_TEMPERATURE_SIGNAL,
+    REASON_COMPARISON_DISABLED,
     REASON_FIRST_DAY_IN_PROGRESS,
     REASON_INSUFFICIENT_HISTORY,
     REASON_LEARNED_REJECTED,
@@ -273,7 +274,12 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     ),
     REASON_NO_CHALLENGER_FORECAST: (
         "No weather-based comparison forecast has been issued yet (the weather "
-        "model or the load history is missing), so no day can be scored."
+        "model is not ready), so no day can be scored."
+    ),
+    REASON_COMPARISON_DISABLED: (
+        "The weather-based comparison forecast is switched off by design (the "
+        "airco is modelled as its own asset, or the weather option is off), so "
+        "it is not issued."
     ),
     REASON_NO_PV_FORECAST_ISSUED: (
         "No PV forecast has been issued yet, so no day can be scored."
@@ -626,6 +632,8 @@ def _trend_reason(coordinator: Any, key: str) -> str:
     if not getattr(coordinator, issued, None):
         if quantity == "pv":
             return REASON_NO_PV_FORECAST_ISSUED
+        if getattr(coordinator, "_ems_comparison_disabled", False) is True:
+            return REASON_COMPARISON_DISABLED
         return REASON_NO_CHALLENGER_FORECAST
     return REASON_NO_DAY_SCORED_YET
 
