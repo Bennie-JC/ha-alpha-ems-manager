@@ -965,7 +965,23 @@ def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
     report["source_match"] = getattr(learned_b, "source_match", None)
     report["legacy_days_used"] = getattr(learned_b, "legacy_days_used", None)
     report["counter_side"] = _counter_side_report(coordinator)
+    report["inverter_profile"] = _inverter_profile_report(coordinator)
     return report
+
+
+def _inverter_profile_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """The inverter class in use and where it came from (read-only)."""
+    profile = getattr(coordinator, "inverter_profile", None)
+    learned_b = getattr(coordinator, "learned_battery", None)
+    return {
+        "key": getattr(profile, "key", None),
+        "eta_i": getattr(profile, "eta_i", None),
+        "measuring_side": getattr(profile, "measuring_side", None),
+        "source": getattr(profile, "source", None),
+        "confidence": getattr(profile, "confidence", None),
+        "round_trip_visible": getattr(learned_b, "round_trip_visible", None),
+        "round_trip": getattr(learned_b, "round_trip", None),
+    }
 
 
 def _counter_side_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
