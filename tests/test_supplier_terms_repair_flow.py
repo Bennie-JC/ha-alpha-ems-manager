@@ -58,6 +58,7 @@ def _registry():
         )
     for comp in prof["components"]:
         comp["confirmed"] = False
+        comp.pop("status", None)  # derived from ``confirmed`` again
     doc["profiles"] = [prof]
     return load_registry(doc)
 
