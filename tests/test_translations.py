@@ -213,6 +213,10 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "airco_control_enabled",
         "ev_control_enabled",
         "boiler_control_enabled",
+        "clear_schedule_charge_start",
+        "clear_schedule_charge_stop",
+        "clear_schedule_discharge_start",
+        "clear_schedule_discharge_stop",
     ],
     # Phase 8. Three fields, all with defaults. The two opt-ins *are* offered,
     # unlike the execution enable, and the difference is that they change the
@@ -284,6 +288,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "boiler_temperature_entity",
         "boiler_t_min_c",
         "boiler_t_max_c",
+        "clear_boiler_temperature_entity",
     ],
     "airco": [
         "airco_planning_enabled",
@@ -295,6 +300,10 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "weather_load_enabled",
         "weather_entity",
         "weather_fallback_entity",
+        "clear_airco_outdoor_temperature_entity",
+        "clear_airco_indoor_temperature_entity",
+        "clear_weather_entity",
+        "clear_weather_fallback_entity",
     ],
     # Only the shared schema helper's savings choice; devices have their pages.
     "preferences": ["savings_vs_comfort"],

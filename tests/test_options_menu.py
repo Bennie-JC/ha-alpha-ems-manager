@@ -428,7 +428,7 @@ async def test_heating_page_is_hidden_without_heating(
     assert "boiler" in menu and "airco" in menu
 
 
-async def test_heating_saves_flat_keys_and_clears_an_entity(
+async def test_heating_saves_flat_keys_and_clears_an_entity_by_checkbox(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,
     full_profile: InstallationProfile,
@@ -446,13 +446,17 @@ async def test_heating_saves_flat_keys_and_clears_an_entity(
         hass,
         setup_integration.entry_id,
         "airco",
-        {"airco_heat_below_c": 8, "airco_cool_above_c": 24},
+        {
+            "airco_heat_below_c": 8,
+            "airco_cool_above_c": 24,
+            "clear_weather_entity": True,
+        },
         drop=("weather_entity",),
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     opts = setup_integration.options
     assert opts["airco_heat_below_c"] == 8
-    assert "weather_entity" not in opts  # cleared on this page
+    assert "weather_entity" not in opts  # cleared by its checkbox
     # Another page's values and unknown keys are untouched.
     assert opts["boiler_t_min_c"] == 41
     assert opts["future_option"] == "keep"

@@ -247,7 +247,11 @@
           "schedule_discharge_stop": "Entiteit einde ontlaadschema",
           "ev_control_enabled": "EV-lader aansturen toestaan",
           "airco_control_enabled": "Airco aansturen toestaan",
-          "boiler_control_enabled": "Boilerbesturing toestaan"
+          "boiler_control_enabled": "Boilerbesturing toestaan",
+          "clear_schedule_charge_start": "Wissen: Entiteit start laadschema",
+          "clear_schedule_charge_stop": "Wissen: Entiteit einde laadschema",
+          "clear_schedule_discharge_start": "Wissen: Entiteit start ontlaadschema",
+          "clear_schedule_discharge_stop": "Wissen: Entiteit einde ontlaadschema"
         },
         "data_description": {
           "control_export_margin_percent": "Percentage onder de huidige huisbelasting waar een ontlaadcommando onder moet blijven. Een commando dat dit overschrijdt wordt geweigerd, niet verkleind, zodat er niets ongewilds het net op gaat.",
@@ -265,7 +269,11 @@
           "schedule_discharge_stop": "Time- of input_datetime-entiteit met het einde van het ontlaadvenster van de omvormer.",
           "ev_control_enabled": "Standaard uit. Indien aan, en alleen in actieve regelmodus, gaat de geplande EV-limiet met één serviceaanroep per gewijzigde limiet naar de lader. In deze versie niet ingeschakeld.",
           "airco_control_enabled": "Standaard uit. Indien aan, en alleen in actieve regelmodus, gaat het geplande airco-setpoint per gewijzigde waarde naar de airco; zonder vers plan: basissetpoint. Niet ingeschakeld in deze versie.",
-          "boiler_control_enabled": "Standaard uit. Indien aan, en alleen in actieve regelmodus, zou een boilersetpoint verstuurd kunnen worden. Schrijven naar de boiler is in deze versie niet ingeschakeld; er wordt niets verstuurd."
+          "boiler_control_enabled": "Standaard uit. Indien aan, en alleen in actieve regelmodus, zou een boilersetpoint verstuurd kunnen worden. Schrijven naar de boiler is in deze versie niet ingeschakeld; er wordt niets verstuurd.",
+          "clear_schedule_charge_start": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_schedule_charge_stop": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_schedule_discharge_start": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_schedule_discharge_stop": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
         }
       },
       "economics": {
@@ -745,7 +753,8 @@
           "boiler_volume_l": "Boilerinhoud",
           "boiler_temperature_entity": "Boilertemperatuur-entiteit",
           "boiler_t_min_c": "Minimale boilertemperatuur",
-          "boiler_t_max_c": "Maximale boilertemperatuur"
+          "boiler_t_max_c": "Maximale boilertemperatuur",
+          "clear_boiler_temperature_entity": "Wissen: Boilertemperatuur-entiteit"
         },
         "data_description": {
           "boiler_planning_enabled": "Standaard uit. Bereidt de boilerinvoer voor het plan voor; er wordt niets gestuurd. Waarden zijn ruwe schattingen.",
@@ -753,7 +762,8 @@
           "boiler_volume_l": "Inhoud van het vat in liter (50 tot 1000, standaard 200; een ruwe schatting).",
           "boiler_temperature_entity": "Optionele lokale vattemperatuursensor. Nodig voor boilerplanning: zonder bruikbare meting wordt de boiler niet gepland.",
           "boiler_t_min_c": "Laagste acceptabele vattemperatuur in °C (30 tot 85, standaard 45; een ruwe schatting).",
-          "boiler_t_max_c": "Hoogste vattemperatuur in °C (30 tot 85, standaard 65; ruwe schatting). Minimaal 60 °C en niet onder het minimum."
+          "boiler_t_max_c": "Hoogste vattemperatuur in °C (30 tot 85, standaard 65; ruwe schatting). Minimaal 60 °C en niet onder het minimum.",
+          "clear_boiler_temperature_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
         }
       },
       "airco": {
@@ -768,7 +778,11 @@
           "airco_cool_above_c": "Koelen boven buitentemperatuur",
           "weather_load_enabled": "Weergestuurd huisverbruik (schaduw)",
           "weather_entity": "Weerentiteit (optioneel)",
-          "weather_fallback_entity": "Tweede weerentiteit (optioneel)"
+          "weather_fallback_entity": "Tweede weerentiteit (optioneel)",
+          "clear_airco_outdoor_temperature_entity": "Wissen: Buitentemperatuur-entiteit airco",
+          "clear_airco_indoor_temperature_entity": "Wissen: Binnentemperatuur-entiteit airco",
+          "clear_weather_entity": "Wissen: Weerentiteit (optioneel)",
+          "clear_weather_fallback_entity": "Wissen: Tweede weerentiteit (optioneel)"
         },
         "data_description": {
           "airco_planning_enabled": "Standaard uit. Voegt de airco toe aan het plan; er wordt niets gestuurd. Vereist een lokale buitentemperatuur-entiteit.",
@@ -779,7 +793,11 @@
           "airco_cool_above_c": "De airco koelt boven deze buitentemperatuur (standaard 18 °C). Niet onder de verwarmwaarde; daartussen staat hij uit.",
           "weather_load_enabled": "Standaard aan. Gebruikt weer en geleerde temperatuursignatuur voor huisverbruik. Zonder temperatuur: geleerd verbruik.",
           "weather_entity": "Primaire weerentiteit voor de temperatuur. Voorspellingen ouder dan 3 u (uurlijks) of 12 u (dagelijks) vervallen.",
-          "weather_fallback_entity": "Optionele tweede weerentiteit, gebruikt als de primaire geen bruikbare voorspelling heeft. Anders de laatst opgeslagen."
+          "weather_fallback_entity": "Optionele tweede weerentiteit, gebruikt als de primaire geen bruikbare voorspelling heeft. Anders de laatst opgeslagen.",
+          "clear_airco_outdoor_temperature_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_airco_indoor_temperature_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_weather_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_weather_fallback_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
         }
       }
     }
