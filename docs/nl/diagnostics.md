@@ -11,6 +11,10 @@ Bijna elke beslissing van Alpha EMS is te herleiden. De download bevat het hele 
 redenen, de tussenstappen en de gemeten uitkomst. Dit is geen lijst van alle velden — het
 is een lijst van vragen.
 
+## Lijkt de installatie op de standaard AlphaESS-opzet?
+
+`control.recognition` is een alleen-lezen rapport: `recognised` plus een lijst benoemde controles (dispatch-helpers aanwezig, de dispatch-modus-select biedt precies de acht genummerde modi, versiesensoren leesbaar en in het verwachte formaat, registeridentiteit alleen als informatie). Het schrijft niets en verandert geen poort; een onleesbare invoer is een gefaalde controle.
+
 ## De download maken
 
 **Instellingen → Apparaten en diensten → Alpha EMS Manager → Diagnostiek downloaden**

@@ -88,6 +88,7 @@ from .alphaess_device import (
     plan_marker_claim,
     plan_release_marker,
 )
+from .alphaess_recognition import read_recognition_inputs, recognise
 from .api import load_forecast_from
 from .battery import INTERVAL_HOURS, sanitize_soc_percent
 from .battery_owner import BatteryOwner
@@ -11193,6 +11194,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "mode": CONTROL_MODE_OFF,
             "state": CONTROL_STATE_OFF,
             "extended_dispatch_gate": self._extended_dispatch_gate_report(snapshot),
+            "recognition": self._recognition_report(snapshot),
             "execution_available": CONTROL_EXECUTION_AVAILABLE,
             "execution_enabled": self.config.control_execution_enabled,
             "authorization": decision.as_dict(),
@@ -11232,6 +11234,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             None,
         )
         return {"open": gate.open, "reason": gate.reason}
+
+    @callback
+    def _recognition_report(self, snapshot: Any) -> dict[str, Any]:
+        """Read-only AlphaESS setup recognition for the control block.
+
+        Reuses the caller's snapshot (no new device read) and never raises: an
+        unreadable input is a failed check, so the report fails closed.
+        """
+        try:
+            return recognise(read_recognition_inputs(self.hass, snapshot)).as_dict()
+        except Exception:  # pragma: no cover - read_recognition_inputs never raises
+            return {"recognised": False, "checks": []}
 
     @callback
     def _owned_run_action(self) -> str | None:
@@ -17726,6 +17740,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "mode": mode,
             "state": state,
             "extended_dispatch_gate": self._extended_dispatch_gate_report(snapshot),
+            "recognition": self._recognition_report(snapshot),
             "execution_available": CONTROL_EXECUTION_AVAILABLE,
             "execution_enabled": self.config.control_execution_enabled,
             "capability": capability.as_dict(),

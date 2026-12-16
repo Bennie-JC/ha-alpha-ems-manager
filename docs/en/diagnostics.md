@@ -146,6 +146,10 @@ one.
 
 ---
 
+## Does the installation look like the standard AlphaESS setup?
+
+`control.recognition` is a read-only report: `recognised` plus a list of named checks (dispatch helpers present, dispatch-mode select offers exactly the eight numbered modes, version sensors readable and in the expected format, registry identity as information only). It writes nothing and changes no gate; an unreadable input is a failed check.
+
 ## Is the energy balance healthy?
 
 **Look in:** `energy_balance`
