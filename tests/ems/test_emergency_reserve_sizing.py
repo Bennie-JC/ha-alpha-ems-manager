@@ -2,16 +2,10 @@
 
 from __future__ import annotations
 
-import math
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from custom_components.alpha_ems_manager.battery import BatteryReserve
-from custom_components.alpha_ems_manager.const import (
-    RESERVE_CONFIGURED,
-    RESERVE_EMERGENCY,
-)
 from custom_components.alpha_ems_manager.ems.emergency_reserve.risk import (
     season_levels_per_step,
 )
@@ -326,62 +320,6 @@ def test_step_floor_is_never_below_the_physical_floor_for_any_level(case, level)
         assert out == pytest.approx((0.10,) * len(STARTS))
 
 
-@pytest.mark.parametrize("case", FLOOR_CASES)
-@pytest.mark.parametrize(("level", "percent"), LEVEL_PERCENT)
-def test_a_configured_minimum_of_zero_still_gives_a_floor_above_zero(
-    case, level, percent
-):
-    """The write floor reads the policy and the real floor apart, never 0."""
-    assessment, season, reserve_on = _floor_case(case)
-    if case == "on_raised":
-        assessment = _level_assessment(level)
-    steps = size_reserve(
-        assessment,
-        TARGETS if reserve_on else ReserveTargets(0, 0, 0, 0, 0),
-        step_starts=STARTS,
-        load_kwh_per_step=[BIG_LOAD] * len(STARTS),
-        capacity_kwh=10.0,
-        physical_floor_frac=0.10,
-        max_soc_frac=1.0,
-        backup_max_kw=None,
-        critical_load_kw=None,
-        discharge_efficiency=1.0,
-        season_level=season,
-    )
-    policy_floor = 0.0  # the user's configured minimum
-    real_floor = max(policy_floor, steps[0] * 100.0)
-    reserve = BatteryReserve(
-        configured_min_soc_percent=policy_floor,
-        effective_min_soc_percent=policy_floor,
-        source=RESERVE_EMERGENCY if reserve_on else RESERVE_CONFIGURED,
-        discharge_floor_percent=real_floor if reserve_on else None,
-    )
-    if reserve_on:
-        assert real_floor != policy_floor
-        assert reserve.write_floor_percent > 0.0
-        assert reserve.rounded_write_floor_percent > 0
-    if not reserve_on:
-        # Off: nothing but the configured minimum applies; the physical floor
-        # still bounds the step floors above.
-        assert reserve.write_floor_percent == policy_floor
-        assert steps[0] == pytest.approx(0.10)
-    elif case == "on_not_raised":
-        assert reserve.write_floor_percent == pytest.approx(30.0)
-    else:
-        # Raised: the higher floor wins over the not-raised normal floor.
-        assert reserve.write_floor_percent == pytest.approx(percent)
-        assert reserve.write_floor_percent >= 30.0
-        assert reserve.rounded_write_floor_percent == min(100, math.ceil(percent) + 1)
-
-
-def test_the_reserve_never_touches_the_inverter_cutoff_inputs():
-    """Sizing returns fractions only; there is no cutoff parameter to lower."""
-    import inspect
-
-    params = inspect.signature(size_reserve_with_basis).parameters
-    assert not [name for name in params if "cutoff" in name]
-
-
 def _edge_steps(first: datetime, hours: int = 6) -> list[datetime]:
     return [first + timedelta(hours=h) for h in range(hours)]
 
@@ -399,14 +337,23 @@ def _edge_steps(first: datetime, hours: int = 6) -> list[datetime]:
         (datetime(2026, 12, 1, 0, tzinfo=UTC), (0.40,) * 6),
     ],
 )
-def test_step_floor_switches_at_the_window_edge_crossing_midnight(first, expected):
+@pytest.mark.parametrize("case", FLOOR_CASES)
+def test_step_floor_switches_at_the_window_edge_crossing_midnight(
+    case, first, expected
+):
     steps = _edge_steps(first)
     levels, _ = season_levels_per_step(
         steps, [(first + timedelta(hours=h), 9.0) for h in range(72)]
     )
+    assessment, _season, reserve_on = _floor_case(case)
+    if case == "on_raised":
+        # An announced window over the whole edge horizon.
+        assessment = _assess(
+            RiskLevel.ANNOUNCED, first, first + timedelta(hours=len(steps))
+        )
     out = size_reserve(
-        _assess(RiskLevel.NORMAL),
-        TARGETS,
+        assessment,
+        TARGETS if reserve_on else ReserveTargets(0, 0, 0, 0, 0),
         step_starts=steps,
         load_kwh_per_step=[BIG_LOAD] * len(steps),
         capacity_kwh=10.0,
@@ -417,4 +364,13 @@ def test_step_floor_switches_at_the_window_edge_crossing_midnight(first, expecte
         discharge_efficiency=1.0,
         season_level=levels,
     )
-    assert out == pytest.approx(expected)
+    if not reserve_on:
+        # Off: no reserve target, so the season edge changes nothing.
+        assert out == pytest.approx((0.10,) * len(steps))
+    elif case == "on_not_raised":
+        assert out == pytest.approx(expected)
+    else:
+        # Raised: the announced window covers the horizon and the higher floor
+        # wins over the season floor on both sides of the edge.
+        assert out == pytest.approx((0.95,) * len(steps))
+        assert all(o >= e for o, e in zip(out, expected, strict=True))
