@@ -262,6 +262,7 @@ def _target(
         "window_start": start.isoformat(),
         "window_end": (start + timedelta(minutes=15)).isoformat(),
         "expected_value_eur": 0.25,
+        "net_value_eur": 0.2 if intent == EXECUTION_INTENT_NET_EXPORT else None,
         "quarter_schedule": [
             {
                 "grid_export_target_kwh": export,
@@ -295,6 +296,19 @@ def test_the_upcoming_schedule_is_one_entry_per_campaign() -> None:
     assert upcoming[0]["skip_reason"] is None
     assert upcoming[0]["starts_at"] == START.isoformat()
     assert upcoming[0]["ends_at"] == (START + timedelta(minutes=30)).isoformat()
+
+
+def test_the_campaign_aggregate_sums_net_value_and_skips_none() -> None:
+    upcoming = _upcoming_campaigns(
+        _coordinator(
+            _target("aa", minute=0),
+            _target("aa", minute=15),
+            _target("bb", minute=45, intent="grid_charge"),
+        )
+    )
+    assert upcoming[0]["net_value_eur"] == pytest.approx(0.4)
+    assert upcoming[0]["expected_value_eur"] == pytest.approx(0.5)
+    assert upcoming[1]["net_value_eur"] == 0.0
 
 
 def test_the_upcoming_schedule_is_ordered_and_capped() -> None:
