@@ -58,7 +58,12 @@ Unknown means refuse, and the mode-2-only behaviour stays.
   checked on the plan; the cutoff rounds in the safe direction.
 - Restore: stop (enable off), then, after the readback, cleanup with the PV
   switch on. The same path serves window end, an error and communication loss.
-- **Not available:** battery temperature and charge/discharge current limits.
-  No register source was found, so they are neither read nor enforced here.
+- **Not available:** battery temperature is neither read nor enforced here.
+- **Current limits, not yet used:** the standard configuration provides read-only
+  BMS max charge current and max discharge current sensors (unit A; the unit is
+  not confirmed on every firmware). They are neither read nor enforced here.
+  Converting a current to a power needs a voltage source. Which source to use is
+  an open design choice, left to the charge-power learning work, which also
+  covers learning the feasible charge power.
 
 Covered by `tests/test_alphaess_extended_dispatch.py`.
