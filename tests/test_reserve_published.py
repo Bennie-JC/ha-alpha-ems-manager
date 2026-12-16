@@ -86,19 +86,21 @@ def _fingerprint(plan: BatteryPlan) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
-#: Re-pinned in #2243 when the diagnostics decision block became
-#: ``legacy_decision`` (the plan itself and the dispatch input are unchanged).
+#: Re-pinned in #2243 when the diagnostics decision block was moved out of the
+#: plan (the plan itself and the dispatch input are unchanged).
+#: Re-pinned in #2499: the published block lost battery_recommendation and
+#: planned_battery_power_kw, and legacy_decision was removed (plan unchanged).
 #: Re-pinned in #2404: the published forecast.today block gained the reporting
 #: keys baseline_total_kwh, total_source and adapted_total_kwh (without them the
 #: previous hashes are reproduced; the plan, reserve and decision are unchanged).
 #: Captured from the plan before the projection was removed. A change to any of
 #: these means the planner or the dispatch input moved.
 EXPECTED_FINGERPRINTS = {
-    "off": "bf12eeb3c7ed4ba436f713f9045963d064ab4d5e42072e3b9f52d710c6192f96",
+    "off": "86f6658b95af69eae91d3e535465018650e1271f8ce51aa39c7aa58832399f8f",
     "on_not_raised": (
-        "a3c67f16544563026f62815071dda5479d8aae193ea93e02267b89063551ce1d"
+        "73173b05146f72a1e32c3b3a82578700ee41c9c0c5e1164b012f1c345870c2a5"
     ),
-    "on_raised": "5a048239d1b82f1fb28759743eeed32102605a60747b5dbd4e792cd2236a210a",
+    "on_raised": "d34024f462edcdc646665435bbdbe02eaf1c571cc9f4aa6063755bd835181b6c",
 }
 
 

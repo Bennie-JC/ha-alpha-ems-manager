@@ -141,7 +141,6 @@ async def test_one_refresh_carries_a_measurement_all_the_way_to_a_recommendation
     with frozen(local(DAY_ONE, 12, 6)):
         payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     battery = payload["battery_plan"]["published"]
-    assert battery["battery_recommendation"] == recommended_action(hass)
     assert battery["usable_battery_energy_kwh"] == float(
         hass.states.get(USABLE_ENERGY).state
     )
