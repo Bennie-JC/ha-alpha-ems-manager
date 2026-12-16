@@ -353,6 +353,12 @@ from .option_provenance import (
     origins_text,
     record_user_origins,
 )
+from .options_merge import (
+    CLEAR_PREFIX,
+    add_clear_fields,
+    clear_field_name,
+    merge_options,
+)
 from .setup_profile import (
     CONFIDENCE_LABELS,
     ORIGIN_LABELS,
@@ -839,6 +845,16 @@ _EV_VEHICLE_KEYS = (
     CONF_EV_GRID_IMPORT_LIMIT_KW,
 )
 _EV_PERCENT_KEYS = (*_EV_SOC_KEYS, CONF_EV_CHARGE_EFFICIENCY)
+#: EV keys with a clear checkbox: the optional vehicle fields and the charger
+#: power entity. The other vehicle fields always carry a form default.
+_EV_CLEARABLE = (
+    CONF_EV_POWER_ENTITY,
+    *EV_DEPARTURE_DAY_KEYS,
+    CONF_EV_MANUAL_KWH,
+    CONF_EV_MANUAL_KM,
+    CONF_EV_KWH_PER_100KM,
+    CONF_EV_GRID_IMPORT_LIMIT_KW,
+)
 
 
 def _validate_ev_vehicle(fields: dict[str, Any]) -> dict[str, str]:
@@ -3866,19 +3882,47 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 for k, v in user_input.items()
                 if k in _EV_VEHICLE_KEYS and v not in (None, "")
             }
-            errors.update(_validate_ev_vehicle(vehicle))
+            checked = dict(vehicle)
+            if (
+                CONF_EV_KWH_PER_100KM not in checked
+                and CONF_EV_KWH_PER_100KM not in user_input
+                and not user_input.get(clear_field_name(CONF_EV_KWH_PER_100KM))
+                and entry.options.get(CONF_EV_KWH_PER_100KM)
+            ):
+                # An absent field keeps its stored value, so it still counts.
+                checked[CONF_EV_KWH_PER_100KM] = entry.options[CONF_EV_KWH_PER_100KM]
+            errors.update(_validate_ev_vehicle(checked))
             if not errors:
-                merged = {
-                    k: v for k, v in entry.options.items() if k not in _EV_VEHICLE_KEYS
+                submitted = {
+                    k: v
+                    for k, v in user_input.items()
+                    if k not in _EV_VEHICLE_KEYS and v is not None
                 }
-                merged.update(
-                    {k: v for k, v in user_input.items() if k not in _EV_VEHICLE_KEYS}
+                submitted.update(_ev_vehicle_storage(vehicle))
+                # An emptied optional vehicle field ("") is an explicit clear.
+                submitted.update(
+                    {
+                        k: ""
+                        for k in _EV_VEHICLE_KEYS
+                        if user_input.get(k) == "" and k not in vehicle
+                    }
                 )
-                merged.update(_ev_vehicle_storage(vehicle))
-                # A cleared optional field vanishes from user_input; record it
-                # as an explicit None so it shadows the original entry data.
-                if CONF_EV_POWER_ENTITY not in user_input:
-                    merged[CONF_EV_POWER_ENTITY] = None
+                submitted.update(
+                    {k: v for k, v in user_input.items() if k.startswith(CLEAR_PREFIX)}
+                )
+                # Absent keeps the stored value; only the clear checkbox clears.
+                # The charger power entity is cleared to an explicit None so it
+                # shadows the original entry data; vehicle fields are removed.
+                merged = merge_options(
+                    entry.options,
+                    submitted,
+                    page_keys=[
+                        *(k for k in submitted if not k.startswith(CLEAR_PREFIX)),
+                        *_EV_CLEARABLE,
+                    ],
+                    clearable=_EV_CLEARABLE,
+                    none_on_clear=(CONF_EV_POWER_ENTITY,),
+                )
                 return self.async_create_entry(title="", data=merged)
 
         # Discovery first; the legacy token match only fills what it left empty.
@@ -3905,6 +3949,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 **_ev_vehicle_schema(current).schema,
             }
         )
+        schema = add_clear_fields(schema, _EV_CLEARABLE)
         return self.async_show_form(
             step_id="ev",
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
@@ -4326,6 +4371,20 @@ class AlphaEmsOptionsFlow(OptionsFlow):
 
         frank_options = _entry_options(self.hass, DOMAIN_FRANK)
 
+        # Optional keys of this page that have a clear checkbox. Frank is only
+        # offered (and so only clearable) when a Frank entry exists; a stale id
+        # with no Frank entry installed is left as stored.
+        page_optional = (
+            CONF_DAILY_HOUSE_LOAD_ENTITY,
+            CONF_GRID_IMPORT_ENERGY_ENTITY,
+            CONF_GRID_EXPORT_ENERGY_ENTITY,
+            CONF_PV_POWER_ENTITY,
+            CONF_SOLCAST_ENTRY_ID,
+            *extra_cleared,
+            *((CONF_FRANK_ENTRY_ID,) if frank_options else ()),
+        )
+        clearable = tuple(k for k in page_optional if k in (*keys, *extra_cleared))
+
         if user_input is not None:
             errors = self._validate(user_input, keys, current)
             if extra_validate is not None:
@@ -4333,32 +4392,22 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             if not errors:
                 # Start from the existing options so a key that is not part of
                 # this form -- now or after a future release adds one -- is
-                # never dropped by an unrelated edit.
-                merged = {**entry.options, **user_input}
-                # An optional field that the user cleared vanishes from
-                # user_input entirely. Deleting the key would not clear it,
-                # because the effective configuration falls back to entry.data,
-                # which still holds the original selection -- so the cleared
-                # state is recorded as an explicit None that shadows it.
-                for optional in (
-                    CONF_DAILY_HOUSE_LOAD_ENTITY,
-                    CONF_GRID_IMPORT_ENERGY_ENTITY,
-                    CONF_GRID_EXPORT_ENERGY_ENTITY,
-                    CONF_PV_POWER_ENTITY,
-                    CONF_SOLCAST_ENTRY_ID,
-                    *extra_cleared,
-                ):
-                    if optional in keys + extra_cleared and optional not in user_input:
-                        merged[optional] = None
-                # Clearing the Frank field switches the fallback off, but only
-                # when the field was offered; a stale id with no Frank entry
-                # installed is left as stored.
-                if (
-                    CONF_FRANK_ENTRY_ID in keys
-                    and frank_options
-                    and CONF_FRANK_ENTRY_ID not in user_input
-                ):
-                    merged[CONF_FRANK_ENTRY_ID] = None
+                # never dropped by an unrelated edit. An absent optional field
+                # keeps its stored value (the frontend omits an emptied
+                # field); it is cleared only by its clear checkbox. A cleared
+                # entity key is recorded as an explicit None that shadows
+                # entry.data, which would otherwise bring the original
+                # selection back. REDACTED never overwrites.
+                merged = merge_options(
+                    entry.options,
+                    user_input,
+                    page_keys=[
+                        *(k for k in user_input if not k.startswith(CLEAR_PREFIX)),
+                        *clearable,
+                    ],
+                    clearable=clearable,
+                    none_on_clear=clearable,
+                )
                 return self.async_create_entry(title="", data=merged)
 
         solcast_options = _entry_options(self.hass, DOMAIN_SOLCAST)
@@ -4577,6 +4626,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 }
             )
 
+        schema = add_clear_fields(schema, clearable)
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
@@ -4594,6 +4644,18 @@ class AlphaEmsOptionsFlow(OptionsFlow):
     ) -> dict[str, str]:
         """Return per-field error keys for the fields of one page."""
         errors: dict[str, str] = {}
+
+        def effective(key: str) -> Any:
+            """Return what ``key`` will hold after the save.
+
+            An absent field keeps its stored value; only an empty string or the
+            clear checkbox empties it.
+            """
+            if key in user_input:
+                return user_input[key] or None
+            if user_input.get(clear_field_name(key)):
+                return None
+            return current(key)
 
         checks = (
             (CONF_HOUSE_LOAD_ENTITY, validate_power_entity, True),
@@ -4620,7 +4682,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         if (
             CONF_HAS_PV in keys
             and user_input.get(CONF_HAS_PV)
-            and not user_input.get(CONF_PV_POWER_ENTITY)
+            and not effective(CONF_PV_POWER_ENTITY)
         ):
             errors[CONF_PV_POWER_ENTITY] = "pv_entity_required"
 
@@ -4632,8 +4694,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         # house-load entity lives on the grid page, so the stored value is read
         # when only one of the two is on this page.
         if CONF_EV_POWER_ENTITY in keys or CONF_HOUSE_LOAD_ENTITY in keys:
-            ev_entity = user_input.get(CONF_EV_POWER_ENTITY) or (
-                None if CONF_EV_POWER_ENTITY in keys else current(CONF_EV_POWER_ENTITY)
+            ev_entity = (
+                effective(CONF_EV_POWER_ENTITY)
+                if CONF_EV_POWER_ENTITY in keys
+                else current(CONF_EV_POWER_ENTITY)
             )
             house = user_input.get(CONF_HOUSE_LOAD_ENTITY) or (
                 None
@@ -4651,7 +4715,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         if (
             CONF_USE_PV_FORECAST in keys
             and user_input.get(CONF_USE_PV_FORECAST)
-            and not user_input.get(CONF_SOLCAST_ENTRY_ID)
+            and not effective(CONF_SOLCAST_ENTRY_ID)
         ):
             errors[CONF_SOLCAST_ENTRY_ID] = "solcast_entry_required"
 

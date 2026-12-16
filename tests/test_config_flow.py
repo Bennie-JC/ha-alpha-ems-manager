@@ -473,7 +473,11 @@ async def test_the_options_form_renders(
         result = await open_options(hass, setup_integration.entry_id, page)
         assert result["type"] is FlowResultType.FORM
         assert result["step_id"] == page
-        found = {str(marker) for marker in result["data_schema"].schema}
+        found = {
+            str(marker)
+            for marker in result["data_schema"].schema
+            if not str(marker).startswith("clear_")
+        }
         if page == "advanced":
             found &= set(SOURCE_PAGES["advanced"])
         keys |= found
@@ -575,8 +579,14 @@ async def test_declaring_pv_without_a_pv_entity_is_rejected(
     """Consistency between the toggle and the entity is enforced."""
     payload = options_payload(frank_config_entry.entry_id, **{CONF_HAS_PV: True})
     payload.pop(CONF_PV_POWER_ENTITY)
+    # An absent field keeps its stored value; the clear checkbox empties it.
+    payload[f"clear_{CONF_PV_POWER_ENTITY}"] = True
+    keys = (*SOURCE_PAGES["solar"], f"clear_{CONF_PV_POWER_ENTITY}")
 
-    result = await submit_sources(hass, setup_integration.entry_id, payload)
+    result = await open_options(hass, setup_integration.entry_id, "solar")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {k: v for k, v in payload.items() if k in keys}
+    )
 
     assert result["errors"] == {CONF_PV_POWER_ENTITY: "pv_entity_required"}
 
@@ -859,6 +869,7 @@ async def test_options_with_a_stale_frank_id_still_save(
 
     payload = grid_page_payload(frank_config_entry.entry_id)
     payload.pop(CONF_FRANK_ENTRY_ID)
+    payload[f"clear_{CONF_FRANK_ENTRY_ID}"] = True
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], payload
     )
@@ -878,6 +889,7 @@ async def test_options_with_frank_offer_an_optional_field(
 
     payload = grid_page_payload(frank_config_entry.entry_id)
     payload.pop(CONF_FRANK_ENTRY_ID)
+    payload[f"clear_{CONF_FRANK_ENTRY_ID}"] = True
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], payload
     )

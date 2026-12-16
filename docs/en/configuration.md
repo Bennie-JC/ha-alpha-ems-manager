@@ -13,6 +13,9 @@ then the four options pages — in exactly the order the screen shows them.
 You can change anything later through **Settings → Devices & Services → Alpha EMS
 Manager → Configure**. The integration reloads briefly; your learned history is kept.
 
+A field you leave empty on the Battery, Grid, Solar or EV page keeps its stored value. To
+remove an optional value, tick its **Clear: …** checkbox and save.
+
 ---
 
 ## The four measurement points

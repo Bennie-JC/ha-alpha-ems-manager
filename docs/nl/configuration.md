@@ -15,6 +15,10 @@ Achteraf iets wijzigen kan altijd via **Instellingen → Apparaten en diensten �
 Manager → Configureren**. De integratie herstart dan even; je geleerde geschiedenis
 blijft behouden.
 
+Een veld dat je leeg laat op de pagina Batterij, Net, Zon of EV behoudt zijn opgeslagen
+waarde. Om een optionele waarde te verwijderen vink je het vakje **Wissen: …** aan en sla je
+op.
+
 ---
 
 ## De vier meetpunten

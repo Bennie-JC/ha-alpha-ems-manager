@@ -167,13 +167,15 @@
           "house_load_entity": "House load power",
           "grid_power_entity": "Grid power",
           "grid_power_sign": "Grid power sign convention",
-          "frank_entry_id": "Frank Quarter Prices instance"
+          "frank_entry_id": "Frank Quarter Prices instance",
+          "clear_frank_entry_id": "Clear: Frank Quarter Prices instance"
         },
         "data_description": {
           "house_load_entity": "Instantaneous household consumption in W or kW, independent of solar, battery and grid flows.",
           "grid_power_entity": "Instantaneous grid exchange in W or kW.",
           "grid_power_sign": "Most Dutch meters report a positive value while importing.",
-          "frank_entry_id": "Optional. Frank Quarter Prices is only a fallback price source; leave this empty to use the built-in price engine alone."
+          "frank_entry_id": "Optional. Frank Quarter Prices is only a fallback price source; leave this empty to use the built-in price engine alone.",
+          "clear_frank_entry_id": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       },
       "solar": {
@@ -184,14 +186,18 @@
           "pv_power_entity": "PV production power",
           "use_pv_forecast": "Use a PV forecast source",
           "solcast_entry_id": "Solcast PV Forecast instance",
-          "selected_solcast_site_ids": "Solcast sites that belong to this system"
+          "selected_solcast_site_ids": "Solcast sites that belong to this system",
+          "clear_pv_power_entity": "Clear: PV production power",
+          "clear_solcast_entry_id": "Clear: Solcast PV Forecast instance"
         },
         "data_description": {
           "has_pv": "Turn this on to record solar production, use it in the energy-balance check, and compare it against the PV forecast.",
           "pv_power_entity": "Required with solar panels. Recorded per quarter-hour and compared against the forecast.",
           "use_pv_forecast": "Needs the Solcast PV Forecast integration. Expected production is netted against predicted load.",
           "solcast_entry_id": "Required when the PV forecast is enabled.",
-          "selected_solcast_site_ids": "Select every Solcast rooftop site that feeds this system. Other sites are left out."
+          "selected_solcast_site_ids": "Select every Solcast rooftop site that feeds this system. Other sites are left out.",
+          "clear_pv_power_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_solcast_entry_id": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       },
       "battery": {
@@ -204,7 +210,10 @@
           "battery_capacity_kwh": "Usable battery capacity (DC)",
           "battery_min_soc_percent": "Minimum state of charge",
           "battery_max_charge_kw": "Maximum charge power (AC)",
-          "battery_max_discharge_kw": "Maximum discharge power (AC)"
+          "battery_max_discharge_kw": "Maximum discharge power (AC)",
+          "clear_battery_capacity_kwh": "Clear: Usable battery capacity (DC)",
+          "clear_battery_max_charge_kw": "Clear: Maximum charge power (AC)",
+          "clear_battery_max_discharge_kw": "Clear: Maximum discharge power (AC)"
         },
         "data_description": {
           "battery_soc_entity": "A percentage sensor, for example AlphaESS SoC Battery.",
@@ -213,7 +222,10 @@
           "battery_capacity_kwh": "Usable pack energy in kWh, from the data sheet. Empty keeps battery planning unavailable.",
           "battery_min_soc_percent": "Hard floor with the reserve off. Hidden with it on: the automatic reserve decides. Device protection always applies.",
           "battery_max_charge_kw": "Maximum charge power in kW (AC side), usually the inverter rating.",
-          "battery_max_discharge_kw": "The most the battery can be discharged at, measured on the AC side, in kW. Usually the inverter's rating."
+          "battery_max_discharge_kw": "The most the battery can be discharged at, measured on the AC side, in kW. Usually the inverter's rating.",
+          "clear_battery_capacity_kwh": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_battery_max_charge_kw": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_battery_max_discharge_kw": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       },
       "control": {
@@ -394,7 +406,19 @@
           "ev_manual_kwh": "Manual energy need",
           "ev_manual_km": "Manual distance need",
           "ev_kwh_per_100km": "Consumption",
-          "ev_grid_import_limit_kw": "Grid import limit"
+          "ev_grid_import_limit_kw": "Grid import limit",
+          "clear_ev_power_entity": "Clear: EV charger power (optional)",
+          "clear_ev_departure_mon": "Clear: Departure Monday",
+          "clear_ev_departure_tue": "Clear: Departure Tuesday",
+          "clear_ev_departure_wed": "Clear: Departure Wednesday",
+          "clear_ev_departure_thu": "Clear: Departure Thursday",
+          "clear_ev_departure_fri": "Clear: Departure Friday",
+          "clear_ev_departure_sat": "Clear: Departure Saturday",
+          "clear_ev_departure_sun": "Clear: Departure Sunday",
+          "clear_ev_manual_kwh": "Clear: Manual energy need",
+          "clear_ev_manual_km": "Clear: Manual distance need",
+          "clear_ev_kwh_per_100km": "Clear: Consumption",
+          "clear_ev_grid_import_limit_kw": "Clear: Grid import limit"
         },
         "data_description": {
           "ev_power_entity": "Optional flexible load. Learned demand excludes EV charging when this is set.",
@@ -423,7 +447,19 @@
           "ev_manual_kwh": "Optional. Energy the car needs, used only when no state-of-charge sensor is set.",
           "ev_manual_km": "Optional. Distance to be driven, used only when no state-of-charge sensor is set. Needs the consumption.",
           "ev_kwh_per_100km": "Optional. The car's consumption, needed with a distance.",
-          "ev_grid_import_limit_kw": "Optional. The maximum grid import in kW while charging."
+          "ev_grid_import_limit_kw": "Optional. The maximum grid import in kW while charging.",
+          "clear_ev_power_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_departure_mon": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_departure_tue": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_departure_wed": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_departure_thu": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_departure_fri": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_departure_sat": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_departure_sun": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_manual_kwh": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_manual_km": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_kwh_per_100km": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_grid_import_limit_kw": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       },
       "energy": {

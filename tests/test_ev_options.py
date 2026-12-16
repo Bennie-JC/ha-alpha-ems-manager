@@ -85,7 +85,7 @@ async def test_the_form_shows_defaults_with_planning_off(
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "ev"
     schema = result["data_schema"]
-    assert {str(k) for k in schema.schema} == EV_KEYS
+    assert {str(k) for k in schema.schema if not str(k).startswith("clear_")} == EV_KEYS
     defaults = {
         str(k): k.default() for k in schema.schema if k.default is not vol.UNDEFINED
     }
@@ -269,7 +269,7 @@ async def test_vehicle_step_clears_a_weekday_and_keeps_legacy_key(
     )
     result = await _open_vehicle(hass, setup_integration.entry_id)
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], dict(_VEHICLE)
+        result["flow_id"], {**_VEHICLE, "clear_ev_departure_mon": True}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert "ev_departure_mon" not in setup_integration.options

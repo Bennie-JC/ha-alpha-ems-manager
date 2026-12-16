@@ -167,13 +167,15 @@
           "house_load_entity": "Huisverbruik vermogen",
           "grid_power_entity": "Netvermogen",
           "grid_power_sign": "Tekenconventie netvermogen",
-          "frank_entry_id": "Frank Quarter Prices-instantie"
+          "frank_entry_id": "Frank Quarter Prices-instantie",
+          "clear_frank_entry_id": "Wissen: Frank Quarter Prices-instantie"
         },
         "data_description": {
           "house_load_entity": "Momentaan huishoudelijk verbruik in W of kW, los van zon, accu en net.",
           "grid_power_entity": "Momentane netuitwisseling in W of kW.",
           "grid_power_sign": "De meeste Nederlandse meters rapporteren tijdens afname een positieve waarde.",
-          "frank_entry_id": "Optioneel. Alleen een terugvalbron voor prijzen; leeg laten gebruikt de ingebouwde prijsmotor."
+          "frank_entry_id": "Optioneel. Alleen een terugvalbron voor prijzen; leeg laten gebruikt de ingebouwde prijsmotor.",
+          "clear_frank_entry_id": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan."
         }
       },
       "solar": {
@@ -184,14 +186,18 @@
           "pv_power_entity": "PV-productievermogen",
           "use_pv_forecast": "Gebruik een PV-voorspellingsbron",
           "solcast_entry_id": "Solcast PV Forecast-instantie",
-          "selected_solcast_site_ids": "Solcast-locaties van dit systeem"
+          "selected_solcast_site_ids": "Solcast-locaties van dit systeem",
+          "clear_pv_power_entity": "Wissen: PV-productievermogen",
+          "clear_solcast_entry_id": "Wissen: Solcast PV Forecast-instantie"
         },
         "data_description": {
           "has_pv": "Zet dit aan om zonneproductie vast te leggen en te vergelijken met de PV-voorspelling.",
           "pv_power_entity": "Vereist met zonnepanelen. Wordt per kwartier vastgelegd en vergeleken met de voorspelling.",
           "use_pv_forecast": "Vereist de Solcast PV Forecast-integratie. Verwachte productie wordt van de belasting afgetrokken.",
           "solcast_entry_id": "Vereist wanneer de PV-voorspelling is ingeschakeld.",
-          "selected_solcast_site_ids": "Selecteer elke Solcast-locatie die dit systeem voedt. Andere locaties blijven buiten de planning."
+          "selected_solcast_site_ids": "Selecteer elke Solcast-locatie die dit systeem voedt. Andere locaties blijven buiten de planning.",
+          "clear_pv_power_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_solcast_entry_id": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan."
         }
       },
       "battery": {
@@ -204,7 +210,10 @@
           "battery_capacity_kwh": "Bruikbare accucapaciteit (DC)",
           "battery_min_soc_percent": "Minimale laadtoestand",
           "battery_max_charge_kw": "Maximaal laadvermogen (AC)",
-          "battery_max_discharge_kw": "Maximaal ontlaadvermogen (AC)"
+          "battery_max_discharge_kw": "Maximaal ontlaadvermogen (AC)",
+          "clear_battery_capacity_kwh": "Wissen: Bruikbare accucapaciteit (DC)",
+          "clear_battery_max_charge_kw": "Wissen: Maximaal laadvermogen (AC)",
+          "clear_battery_max_discharge_kw": "Wissen: Maximaal ontlaadvermogen (AC)"
         },
         "data_description": {
           "battery_soc_entity": "Een percentagesensor, bijvoorbeeld AlphaESS SoC Battery.",
@@ -213,7 +222,10 @@
           "battery_capacity_kwh": "Bruikbare energie van de accu in kWh, uit het datablad. Leeg: accuplanning blijft onbeschikbaar.",
           "battery_min_soc_percent": "Harde ondergrens bij reserve uit; bij aan is het veld verborgen en beslist de reserve. Apparaatbeveiliging geldt altijd.",
           "battery_max_charge_kw": "Maximaal laadvermogen in kW (AC-zijde), meestal het vermogen van de omvormer.",
-          "battery_max_discharge_kw": "Het maximale ontlaadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer."
+          "battery_max_discharge_kw": "Het maximale ontlaadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer.",
+          "clear_battery_capacity_kwh": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_battery_max_charge_kw": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_battery_max_discharge_kw": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan."
         }
       },
       "control": {
@@ -394,7 +406,19 @@
           "ev_manual_kwh": "Handmatige energiebehoefte",
           "ev_manual_km": "Handmatige afstandsbehoefte",
           "ev_kwh_per_100km": "Verbruik",
-          "ev_grid_import_limit_kw": "Netafnamelimiet"
+          "ev_grid_import_limit_kw": "Netafnamelimiet",
+          "clear_ev_power_entity": "Wissen: Laadvermogen auto (optioneel)",
+          "clear_ev_departure_mon": "Wissen: Vertrek maandag",
+          "clear_ev_departure_tue": "Wissen: Vertrek dinsdag",
+          "clear_ev_departure_wed": "Wissen: Vertrek woensdag",
+          "clear_ev_departure_thu": "Wissen: Vertrek donderdag",
+          "clear_ev_departure_fri": "Wissen: Vertrek vrijdag",
+          "clear_ev_departure_sat": "Wissen: Vertrek zaterdag",
+          "clear_ev_departure_sun": "Wissen: Vertrek zondag",
+          "clear_ev_manual_kwh": "Wissen: Handmatige energiebehoefte",
+          "clear_ev_manual_km": "Wissen: Handmatige afstandsbehoefte",
+          "clear_ev_kwh_per_100km": "Wissen: Verbruik",
+          "clear_ev_grid_import_limit_kw": "Wissen: Netafnamelimiet"
         },
         "data_description": {
           "ev_power_entity": "Optionele flexibele belasting. Het geleerde verbruik sluit het laden van de auto uit wanneer dit is ingesteld.",
@@ -423,7 +447,19 @@
           "ev_manual_kwh": "Optioneel. Energie die de auto nodig heeft, alleen gebruikt zonder laadniveausensor.",
           "ev_manual_km": "Optioneel. Te rijden afstand, alleen gebruikt zonder laadniveausensor. Vereist het verbruik.",
           "ev_kwh_per_100km": "Optioneel. Het verbruik van de auto, nodig bij een afstand.",
-          "ev_grid_import_limit_kw": "Optioneel. De maximale netafname in kW tijdens het laden."
+          "ev_grid_import_limit_kw": "Optioneel. De maximale netafname in kW tijdens het laden.",
+          "clear_ev_power_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_departure_mon": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_departure_tue": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_departure_wed": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_departure_thu": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_departure_fri": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_departure_sat": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_departure_sun": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_manual_kwh": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_manual_km": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_kwh_per_100km": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_grid_import_limit_kw": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan."
         }
       },
       "energy": {
