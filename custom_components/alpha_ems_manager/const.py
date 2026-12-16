@@ -1487,6 +1487,9 @@ FLOOR_ENFORCE_NO_FLOOR: Final = "no_floor"
 #: hold is written (it could land below the inverter cutoff).
 FLOOR_ENFORCE_NO_READBACK: Final = "no_cutoff_readback"
 FLOOR_ENFORCE_BUSY: Final = "run_in_progress"
+#: A running run's recorded cutoff is below the raised wanted floor and SoC is
+#: within the re-arm margin of it: the run was stopped so the hold takes over.
+FLOOR_ENFORCE_RUN_STOPPED_FOR_RESERVE: Final = "run_stopped_for_reserve"
 FLOOR_ENFORCE_NOT_OWNED: Final = "not_owned"
 FLOOR_ENFORCE_NOT_LIVE: Final = "not_live"
 FLOOR_ENFORCE_ABOVE_FLOOR: Final = "above_floor"

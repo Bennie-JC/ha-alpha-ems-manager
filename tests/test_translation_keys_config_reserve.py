@@ -150,4 +150,6 @@ EXPECTED_KEYS = (
     "selector.value_origin.options.unconfirmed",
     "selector.value_origin.options.user",
     "options.error.auto_control_gate_closed",
+    "options.step.emergency.data.emergency_clear_fields",
+    "options.step.emergency.data_description.emergency_clear_fields",
 )
