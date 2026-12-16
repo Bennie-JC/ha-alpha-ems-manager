@@ -145,6 +145,8 @@ from .const import (
     CONF_MAX_EXPORT_KW,
     CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_NAME,
+    CONF_NETTING_PERIOD_START_DAY,
+    CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_YTD_BALANCE_KWH,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_OWN_PRICE_SOURCE_ENABLED,
@@ -353,6 +355,7 @@ from .ems.outage.validation_gate import (
 )
 from .ems.tariffs import parse_tax_table
 from .ems.tariffs.from_options import options_from_mapping
+from .ems.tariffs.netting_period import is_valid_period_start
 from .ems.tariffs.registry import Profile, Registry, next_profile_after, profile_at
 from .ems.tariffs.rule_status import OVERRIDE, tariff_rule_statuses
 from .ems.tariffs.rules import CONFIRMED
@@ -497,6 +500,10 @@ _EV_DEMAND_SELECTOR = _number_selector(
 _NETTING_YTD_SELECTOR = _number_selector(
     minimum=0, maximum=100000, step=0.01, unit="kWh"
 )
+
+#: Start of the netting settlement period: whole month and day.
+_NETTING_MONTH_SELECTOR = _number_selector(minimum=1, maximum=12, step=1, unit="")
+_NETTING_DAY_SELECTOR = _number_selector(minimum=1, maximum=31, step=1, unit="")
 
 #: The Phase-3 hardware facts that have no default, in form order.
 #:
@@ -1915,9 +1922,48 @@ _LEARNED_OVERRIDE_KEYS: tuple[str, ...] = (
     CONF_BOILER_KWH_DAY_OVERRIDE,
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_NETTING_YTD_BALANCE_KWH,
+    CONF_NETTING_PERIOD_START_MONTH,
+    CONF_NETTING_PERIOD_START_DAY,
     CONF_GRID_POWER_ALT_ENTITY,
     CONF_PV_POWER_ALT_ENTITY,
 )
+
+
+def _stored_period_start(
+    current: Callable[[str, Any], Any],
+) -> tuple[int | None, int | None]:
+    """Return the stored settlement start as form suggestions.
+
+    A cleared (None), partial, non-numeric or stale pair (such as 31 April)
+    is shown empty, so the frontend's own defaults submit without an error and
+    never carry ``vol.UNDEFINED``.
+    """
+    month = current(CONF_NETTING_PERIOD_START_MONTH, None)
+    day = current(CONF_NETTING_PERIOD_START_DAY, None)
+    if not is_valid_period_start(month, day):
+        return None, None
+    return int(month), int(day)
+
+
+def _validate_netting_period(
+    submitted: Mapping[str, Any], stored: Callable[[str, Any], Any]
+) -> dict[str, str]:
+    """Return the error of a netting period start that is not a real date.
+
+    Month and day are checked together (stored values fill in a field that is
+    absent from the submission); a partially filled pair is unset, not an error.
+    """
+    month = submitted.get(CONF_NETTING_PERIOD_START_MONTH)
+    day = submitted.get(CONF_NETTING_PERIOD_START_DAY)
+    if month is None and day is None:
+        return {}
+    if month is None:
+        month = stored(CONF_NETTING_PERIOD_START_MONTH, None)
+    if day is None:
+        day = stored(CONF_NETTING_PERIOD_START_DAY, None)
+    if month is None or day is None or is_valid_period_start(month, day):
+        return {}
+    return {CONF_NETTING_PERIOD_START_DAY: "netting_period_invalid_date"}
 
 
 def _learned_override_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
@@ -1952,6 +1998,14 @@ def _learned_override_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
                     "suggested_value": current(CONF_NETTING_YTD_BALANCE_KWH, None)
                 },
             ): _NETTING_YTD_SELECTOR,
+            vol.Optional(
+                CONF_NETTING_PERIOD_START_MONTH,
+                description={"suggested_value": _stored_period_start(current)[0]},
+            ): _NETTING_MONTH_SELECTOR,
+            vol.Optional(
+                CONF_NETTING_PERIOD_START_DAY,
+                description={"suggested_value": _stored_period_start(current)[1]},
+            ): _NETTING_DAY_SELECTOR,
             vol.Optional(
                 CONF_GRID_POWER_ALT_ENTITY,
                 description={
@@ -3463,6 +3517,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         if user_input is not None:
             if CONF_OWN_PRICE_SOURCE_ORDER in user_input:
                 errors = _validate_price_source_order(user_input)
+            if not errors:
+                errors = _validate_netting_period(user_input, current)
             daily = user_input.get(CONF_DAILY_HOUSE_LOAD_ENTITY)
             if daily and not errors:
                 error = validate_energy_entity(self.hass, daily)

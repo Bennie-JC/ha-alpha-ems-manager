@@ -188,6 +188,8 @@ ADVANCED_STORED: dict[str, Any] = {
     "boiler_kwh_day_override": 5.0,
     "ev_kwh_day_override": 7.0,
     "netting_ytd_balance_kwh": 250.0,
+    "netting_period_start_month": 7,
+    "netting_period_start_day": 1,
     "grid_power_alt_entity": "sensor.synthetic_grid_alt",
     "pv_power_alt_entity": "sensor.synthetic_pv_alt",
     CONF_ENTSOE_TOKEN: TOKEN,
