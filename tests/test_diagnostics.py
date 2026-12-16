@@ -58,6 +58,7 @@ async def test_diagnostics_report_every_documented_section(
         "contract_comparison",
         # Redacted installation profile; null until a workstream sets one.
         "installation_profile",
+        "dashboard",
         "control",
         "dispatch_gap_records",
         "campaign_booking",

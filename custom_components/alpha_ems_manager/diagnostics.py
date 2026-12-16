@@ -104,6 +104,7 @@ from .ems_runner import (
     boiler_legionella_report,
     boiler_planning_state,
 )
+from .ems_runtime.dashboard_sync import dashboard_state
 from .ems_runtime.health_collect import summarize
 from .ems_runtime.learned import SCORE_KEY, TREND_DAY_KEY
 from .ems_runtime.load_challenge import LoadScoreDay
@@ -1798,6 +1799,7 @@ async def async_get_config_entry_diagnostics(
             "slots_per_day": SLOTS_PER_DAY,
         },
         "installation_profile": _installation_profile(coordinator),
+        "dashboard": dashboard_state(coordinator),
         "sources": {
             "house_load": _source_report(hass, config.house_load_entity),
             "daily_house_load_validation": _source_report(

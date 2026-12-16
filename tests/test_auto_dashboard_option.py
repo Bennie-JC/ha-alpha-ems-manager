@@ -46,22 +46,36 @@ async def test_the_control_page_offers_the_option_default_on(
     assert defaults[CONF_AUTO_DASHBOARD] is True
 
 
-async def test_unload_clears_the_repair_issue(
+async def test_setup_clears_a_stale_dashboard_repair(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry, source_entities: None
+) -> None:
+    from unittest.mock import AsyncMock, patch
+
+    stale = f"dashboard_modified_{mock_config_entry.entry_id}"
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        stale,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="dashboard_modified",
+    )
+    mock_config_entry.add_to_hass(hass)
+    with patch.object(ds, "async_sync_dashboard", AsyncMock(return_value=None)):
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        await hass.async_block_till_done()
+    assert ir.async_get(hass).async_get_issue(DOMAIN, stale) is None
+
+
+async def test_diagnostics_report_the_dashboard_state(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    entry_id = setup_integration.entry_id
-    await ds.async_sync_dashboard(
-        hass,
-        entry_id,
-        enabled=True,
-        profile=ds.InstallationProfile(),
-        version="1.0",
-        backend=_Edited(),
+    from custom_components.alpha_ems_manager.diagnostics import (
+        async_get_config_entry_diagnostics,
     )
-    registry = ir.async_get(hass)
-    assert registry.async_get_issue(DOMAIN, ds.dashboard_issue_id(entry_id))
-    assert await hass.config_entries.async_unload(entry_id)
-    assert registry.async_get_issue(DOMAIN, ds.dashboard_issue_id(entry_id)) is None
+
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert report["dashboard"]["state"] in {"managed", "unavailable", "user_modified"}
 
 
 async def test_entry_removal_removes_the_store_and_keeps_the_dashboard(

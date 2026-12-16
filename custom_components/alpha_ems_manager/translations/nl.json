@@ -1901,10 +1901,6 @@
     }
   },
   "issues": {
-    "dashboard_modified": {
-      "title": "Alpha EMS-dashboard is aangepast",
-      "description": "Het dashboard {title} (/{url_path}) is aangepast, dus Alpha EMS werkt het niet meer bij en laat jouw versie staan. Voor het nieuwe dashboard: verwijder het dashboard {title} onder Instellingen > Dashboards en laad de integratie Alpha EMS Manager opnieuw, of zet \"Alpha EMS-dashboard aanmaken en bijwerken\" uit in de opties van de integratie om deze melding te stoppen."
-    },
     "outage_failsafe": {
       "title": "Automatische storingsbesturing is teruggevallen op schaduwmodus",
       "description": "De automatische storingsbesturing kreeg een fout (reden: {reason}) en is teruggezet naar schaduwmodus. Ze blijft uit tot u haar opnieuw inschakelt: open Alpha EMS Manager, kies Configureren, ga naar de storingspagina en bevestig de goedkeuring van de privésimulatie en de automatische besturing opnieuw."
