@@ -549,6 +549,7 @@ from .ems.execution.lp_floor_hold import decide_lp_floor_hold
 from .ems.execution.pv_curtail import battery_unable_to_take, pv_off_refusal
 from .ems.forecast.battery_learn import BatteryEstimate
 from .ems.forecast.error_trend import ErrorTrend
+from .ems.forecast.inverter_profiles import InverterProfile
 from .ems.forecast.load import (
     BiasCorrectedLoadForecaster,  # noqa: F401 (patched by tests)
 )
@@ -619,6 +620,8 @@ from .ems_runtime import (
     refresh_restart_marker,
     register_finalised_quarter,
     register_refresh,
+    resolve_inverter_profile,
+    retry_inverter_profile,
     run_outage_shadow,
     run_shadow,
     schedule_battery_learning,
@@ -2384,6 +2387,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Learned battery model (standby, round trip, capacity); ``None`` until
         #: enough evidence exists. Read by the planner bridge, bounds applied there.
         self.learned_battery: BatteryEstimate | None = None
+        #: Inverter class picked from the device registry or the pack voltage;
+        #: resolved at setup (an options update reloads the entry) and cached.
+        self.inverter_profile: InverterProfile | None = None
+        self._inverter_profile_checked: datetime | None = None
         #: Advisory learned normal emergency reserve (see ``learned_reserve``).
         self.learned_reserve: ReserveSuggestion | None = None
         #: Local day on which the learner last ran (once per local day).
@@ -3059,6 +3066,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         tz = dt_util.get_default_time_zone()
         self._tz_key = str(tz)
+        self._resolve_inverter_profile()
         self._accumulator = QuarterAccumulator(tz)
         self._ev_accumulator = (
             QuarterAccumulator(tz, sanitizer=sanitize_ev_w)
@@ -3737,6 +3745,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         Every refusal is recorded rather than silent: a controller that did
         nothing and said nothing is indistinguishable from one that is not running.
         """
+        retry_inverter_profile(self, now)
         if self.control_mode != CONTROL_MODE_ACTIVE:
             self._note_tick(now, TICK_SKIPPED_NOT_LIVE)
             return
@@ -10794,9 +10803,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Hand the learned state to its store (debounced); never raises."""
         persist_learned(self)
 
+    def _resolve_inverter_profile(self) -> InverterProfile:
+        """Look the inverter class up once and cache it; never raises."""
+        return resolve_inverter_profile(self)
+
     @callback
     def _schedule_battery_learning(self) -> None:
         """Start the daily battery learning job when the local date changed."""
+        retry_inverter_profile(self, dt_util.utcnow())
         schedule_battery_learning(self)
 
     @callback

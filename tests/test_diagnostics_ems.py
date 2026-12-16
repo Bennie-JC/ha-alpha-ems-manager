@@ -306,6 +306,21 @@ async def test_battery_efficiency_block(
         "source_match",
         "legacy_days_used",
         "counter_side",
+        "inverter_profile",
+    }
+    assert set(block["inverter_profile"]) == {
+        "key",
+        "eta_i",
+        "measuring_side",
+        "source",
+        "confidence",
+        "round_trip_visible",
+        "round_trip",
+    }
+    assert block["inverter_profile"]["source"] in {
+        "registry",
+        "voltage_class",
+        "default",
     }
     assert block["counter_side"] == {
         "label": "not computed",

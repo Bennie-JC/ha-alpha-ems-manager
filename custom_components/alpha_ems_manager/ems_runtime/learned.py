@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import math
 from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from ..battery_history import samples_from_records, select_consistent_days
@@ -38,6 +41,11 @@ from ..ems.forecast.error_trend import (
     forecast_day_eligible,
 )
 from ..ems.forecast.indoor_obs import IndoorBuffer
+from ..ems.forecast.inverter_profiles import (
+    SOURCE_DEFAULT,
+    InverterProfile,
+    select_inverter_profile,
+)
 from ..ems.forecast.load import BiasCorrectedLoadForecaster
 from ..ems.forecast.score import score
 from ..ems.forecast.thermal import DEFAULT_COP_COOLING, DEFAULT_COP_HEATING
@@ -199,6 +207,71 @@ def _keep_capacity(
     )
 
 
+#: A default profile whose voltage was unavailable is retried at most this often.
+INVERTER_PROFILE_RETRY = timedelta(hours=1)
+
+
+def _read_voltage(hass: Any, entity_ids: list[str]) -> float | None:
+    for entity_id in entity_ids:
+        state = hass.states.get(entity_id)
+        try:
+            value = float(state.state) if state is not None else None
+        except (TypeError, ValueError):
+            continue
+        if value is not None and math.isfinite(value):
+            return value
+    return None
+
+
+def _device_identity(coord: Any) -> tuple[str | None, str | None, list[str]]:
+    """Manufacturer, model and voltage entities of the battery source device."""
+    entity_id = getattr(coord.config, "battery_soc_entity", None) or getattr(
+        coord.config, "battery_power_entity", None
+    )
+    if not entity_id:
+        return None, None, []
+    ereg = er.async_get(coord.hass)
+    entry = ereg.async_get(entity_id)
+    if entry is None or not entry.device_id:
+        return None, None, []
+    device = dr.async_get(coord.hass).async_get(entry.device_id)
+    volts = [
+        e.entity_id
+        for e in er.async_entries_for_device(ereg, entry.device_id)
+        if (e.device_class or e.original_device_class) == "voltage"
+    ]
+    # A pack voltage is preferred over any other voltage on the same device.
+    volts.sort(key=lambda eid: "batt" not in eid.lower())
+    if device is None:
+        return None, None, volts
+    return device.manufacturer, device.model, volts
+
+
+def resolve_inverter_profile(coord: Any) -> InverterProfile:
+    """Pick and cache the inverter profile; never raises, no setting involved."""
+    try:
+        manufacturer, model, volts = _device_identity(coord)
+        voltage = _read_voltage(coord.hass, volts)
+    except Exception as err:
+        _LOGGER.debug("Inverter profile lookup failed: %s", err)
+        manufacturer = model = voltage = None
+    profile = select_inverter_profile(manufacturer, model, voltage)
+    coord.inverter_profile = profile
+    coord._inverter_profile_checked = dt_util.utcnow()
+    return profile
+
+
+def retry_inverter_profile(coord: Any, now: datetime) -> None:
+    """Re-resolve a ``default`` profile at most once per hour; no-op once resolved."""
+    profile = getattr(coord, "inverter_profile", None)
+    if profile is not None and profile.source != SOURCE_DEFAULT:
+        return
+    checked = getattr(coord, "_inverter_profile_checked", None)
+    if checked is not None and now - checked < INVERTER_PROFILE_RETRY:
+        return
+    resolve_inverter_profile(coord)
+
+
 async def learn_battery(coord: Any) -> None:
     """Estimate the battery model and persist it; never raises."""
     try:
@@ -233,7 +306,11 @@ async def learn_battery(coord: Any) -> None:
         else:
 
             def _learn() -> BatteryEstimate:
-                return estimate(samples_from_records(records, capacity), capacity)
+                return estimate(
+                    samples_from_records(records, capacity),
+                    capacity,
+                    getattr(getattr(coord, "inverter_profile", None), "eta_i", None),
+                )
 
             result = await coord.hass.async_add_executor_job(_learn)
             result = _keep_capacity(result, coord.learned_battery)
