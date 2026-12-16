@@ -68,7 +68,7 @@ def _coordinator(raw, conf, learned, override=None):
             round_trip=learned,
             round_trip_raw=raw,
             confidence={"round_trip": conf},
-            windows_used=6,
+            windows_valid=6,
         ),
     )
 

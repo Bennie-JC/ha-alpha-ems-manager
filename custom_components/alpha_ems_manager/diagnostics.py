@@ -965,6 +965,9 @@ def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
     report["mixed_meter_devices"] = getattr(learned_b, "mixed_meter_devices", None)
     report["source_match"] = getattr(learned_b, "source_match", None)
     report["legacy_days_used"] = getattr(learned_b, "legacy_days_used", None)
+    report["windows_valid"] = getattr(learned_b, "windows_valid", None)
+    report["windows_skipped"] = getattr(learned_b, "windows_skipped", None)
+    report["window_reject_reasons"] = getattr(learned_b, "window_reject_reasons", None)
     report["counter_side"] = _counter_side_report(coordinator)
     report["inverter_profile"] = _inverter_profile_report(coordinator)
     return report

@@ -305,6 +305,9 @@ async def test_battery_efficiency_block(
         "mixed_meter_devices",
         "source_match",
         "legacy_days_used",
+        "windows_valid",
+        "windows_skipped",
+        "window_reject_reasons",
         "counter_side",
         "inverter_profile",
     }
