@@ -219,7 +219,7 @@
           "condition": null,
           "confirmed": false,
           "status": "missing",
-          "note": "Zonneplan has not published a purchase markup for 2027 (checked 2026-12-16, no 2027 publication found). Never read as 0."
+          "note": "A 2027 purchase markup for Zonneplan is not present in the registry sources as of data_version 14 and has not been researched for 2027. Never read as 0."
         }
       ]
     },
@@ -399,7 +399,7 @@
           "condition": null,
           "confirmed": false,
           "status": "missing",
-          "note": "ANWB has not published a fixed monthly for 2027 (checked 2026-12-16, no 2027 publication found). Never read as 0."
+          "note": "A 2027 fixed monthly for ANWB is not present in the registry sources as of data_version 14 and has not been researched for 2027. Never read as 0."
         }
       ]
     },
@@ -485,7 +485,7 @@
           "condition": null,
           "confirmed": false,
           "status": "missing",
-          "note": "NextEnergy has not published a purchase markup for 2027 (checked 2026-12-16, no 2027 publication found). Never read as 0."
+          "note": "A 2027 purchase markup for NextEnergy is not present in the registry sources as of data_version 14 and has not been researched for 2027. Never read as 0."
         },
         {
           "kind": "fixed_monthly",
@@ -495,7 +495,7 @@
           "condition": null,
           "confirmed": false,
           "status": "missing",
-          "note": "NextEnergy has not published a fixed monthly for 2027 (checked 2026-12-16, no 2027 publication found). Never read as 0."
+          "note": "A 2027 fixed monthly for NextEnergy is not present in the registry sources as of data_version 14 and has not been researched for 2027. Never read as 0."
         }
       ]
     }
