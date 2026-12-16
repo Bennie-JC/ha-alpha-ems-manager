@@ -300,3 +300,31 @@ async def test_capacity_trend_round_trip_old_store_and_malformed(
     await reloaded.async_load()
     assert reloaded.get("capacity_trend") is None
     assert reloaded.set_section("capacity_trend", payload)  # not read-only
+
+
+async def test_advice_state_round_trip_old_store_and_malformed(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[KEY] = {  # an old store without the section still loads
+        "version": 1,
+        "key": KEY,
+        "data": {"capacity_trend": {"factor": 1.0}, "cursor": {}},
+    }
+    store = EmsRuntimeStore(hass, "entry1")
+    await store.async_load()
+    assert store.get("advice_state") is None
+    payload = {"topics": {"reserve": {"pending": None, "streak": 1}}}
+    assert store.set_section("advice_state", payload)
+    await store.async_flush()
+    again = EmsRuntimeStore(hass, "entry1")
+    await again.async_load()
+    assert again.get("advice_state") == payload
+    hass_storage[KEY] = {
+        "version": 1,
+        "key": KEY,
+        "data": {"advice_state": "corrupt", "cursor": {}},
+    }
+    reloaded = EmsRuntimeStore(hass, "entry1")
+    await reloaded.async_load()
+    assert reloaded.get("advice_state") is None
+    assert reloaded.set_section("advice_state", payload)  # not read-only

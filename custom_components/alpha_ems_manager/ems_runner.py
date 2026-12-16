@@ -154,6 +154,7 @@ from .ems.forecast.types import ForecastSeries
 from .ems.forecast.weather_fallback import select_weather
 from .ems.forecast.weather_load import SLOTS_PER_DAY
 from .ems.forecast.weather_sigma import sigma_k
+from .ems.insight.advice import floor_inputs, update_advice
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.decision_text import explain_decision
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
@@ -2536,6 +2537,7 @@ class ShadowRunner:
                     self._record_closed_quarter(coordinator, closed, view.tz)
                     self._learn_achievable_power(coordinator, closed, now)
                     self._record_wear_exposure(coordinator, closed, view.tz)
+                    self._update_advice(coordinator, closed, view.tz, now)
             except Exception:
                 _LOGGER.debug("Plan-execution sample failed", exc_info=True)
             quarter_prices = self._quarter_prices(coordinator)
@@ -2709,6 +2711,42 @@ class ShadowRunner:
                 store.set_section("capacity_trend", trend.to_dict())
         except Exception:
             _LOGGER.debug("Wear exposure record failed", exc_info=True)
+
+    @staticmethod
+    def _update_advice(coordinator: Any, trace: Any, tz: Any, now: datetime) -> None:
+        """Advance the advice hysteresis once per day (never raises).
+
+        Advice only: reads the regret split, the findings, the plan's write
+        floor and the learned limits; writes nothing but its own state.
+        """
+        try:
+            state = getattr(coordinator, "advice_state", None)
+            evidence = getattr(coordinator, "evidence_store", None)
+            if state is None or evidence is None:
+                return
+            options = entry_options(coordinator)
+            plan_reserve = getattr(
+                (coordinator.data or {}).get("battery_plan"), "reserve", None
+            )
+            cutoff = read_discharge_cutoff_percent(getattr(coordinator, "hass", None))
+            protection = physical_floor_percent(
+                coordinator.config.battery_min_soc_percent, options, cutoff
+            )
+            power = getattr(coordinator, "achievable_power", None)
+            changed = update_advice(
+                state,
+                regret_days=evidence.section_payloads("regret"),
+                finding_days=evidence.section_payloads("findings"),
+                inputs=floor_inputs(plan_reserve, options, cutoff, protection),
+                bands=None if power is None else power.diagnostics(now)["bands"],
+                day=trace.slot_start.astimezone(tz).date().isoformat(),
+                now=now,
+            )
+            store = getattr(coordinator, "runtime_store", None)
+            if changed and store is not None:
+                store.set_section("advice_state", state.to_dict())
+        except Exception:
+            _LOGGER.debug("Advice update failed", exc_info=True)
 
     def _record_closed_quarter(self, coordinator: Any, trace: Any, tz: Any) -> None:
         """Store the plan and execution of a closed quarter (never raises).

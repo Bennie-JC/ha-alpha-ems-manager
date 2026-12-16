@@ -75,6 +75,7 @@ from .ems.forecast.load_components import (
     ComponentBias,
 )
 from .ems.forecast.state import LearnedState
+from .ems.insight.advice import AdviceState
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import SIDE_UNDETERMINED, classify_counter_side
 from .ems.insight.efficiency import efficiency_consistency
@@ -2119,6 +2120,12 @@ async def async_get_config_entry_diagnostics(
     report["capacity_trend"] = (
         trend_state.diagnostics(dt_util.utcnow().date())
         if isinstance(trend_state, CapacityTrendState)
+        else None
+    )
+    advice_state = getattr(coordinator, "advice_state", None)
+    report["advice"] = (
+        advice_state.diagnostics(dt_util.utcnow())
+        if isinstance(advice_state, AdviceState)
         else None
     )
     ev_plan = getattr(ems_shadow, "ev_plan", None)

@@ -786,6 +786,25 @@ def test_wear_exposure_block_has_pinned_keys() -> None:
     assert block["c_rate_label"] == "derived"
 
 
+def test_advice_block_has_pinned_keys() -> None:
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.insight.advice import AdviceState
+
+    block = AdviceState().diagnostics(datetime(2026, 1, 1, tzinfo=UTC))
+    assert set(block) == {"note", "min_days", "entries"}
+    entry = block["entries"]["reserve"]
+    assert set(entry) == {
+        "topic",
+        "value",
+        "evidence_days",
+        "confidence",
+        "reason",
+        "expires",
+    }
+    assert entry["value"].startswith("not computed")
+
+
 async def test_evidence_diagnostics_count_stored_findings(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:

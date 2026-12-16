@@ -83,6 +83,8 @@ async def test_diagnostics_report_every_documented_section(
         "wear_exposure",
         # Capacity trend: band, expectation, status and the wear raise factor.
         "capacity_trend",
+        # Advice from learned behaviour (diagnostics only): reserve, derating.
+        "advice",
         # Outage shadow validation export (#939): counts and categories only.
         "outage",
         # Why control is not steering (#1119): blocker codes, reason and step.
