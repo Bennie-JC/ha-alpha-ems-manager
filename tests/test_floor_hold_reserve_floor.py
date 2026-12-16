@@ -23,9 +23,16 @@ from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_CUTOFF_SOC,
     DISPATCH_ENABLE,
+    DISPATCH_POWER,
 )
 
-from .test_floor_enforcement_own_mode import NOW, _coordinator, _fake, _reserve
+from .test_floor_enforcement_own_mode import (
+    _DISPATCH_ENTITIES,
+    NOW,
+    _coordinator,
+    _fake,
+    _reserve,
+)
 from .test_floor_enforcement_own_mode import _snapshot as _own_snapshot
 from .test_floor_hold_restart_plan_floor import _active, _cutoffs, _recording
 
@@ -546,3 +553,58 @@ async def test_counter_ignores_an_unknown_floor(hass: HomeAssistant) -> None:
     assert report["floor_percent"] is None
     assert report["threshold_percent"] is None
     assert report["soc_within_margin_without_hold"] == 0
+
+
+# --- unknown LP command within the re-arm margin (#2542) --------------------
+
+
+def _lp_unknown(hass, decision, soc, *, kw=None):
+    from custom_components.alpha_ems_manager.ems_runner import SOURCE_LP
+
+    fake = _fake_at_readback(hass)
+    coord = _coordinator(hass, _reserve(15, None))
+    coord.emergency_reserve = decision
+    coord._read_soc_percent = lambda: soc
+    coord.ems_live = SimpleNamespace(
+        own_mode_active=False,
+        source=SOURCE_LP,
+        commanded_battery_kw=kw,
+        executed_step_kw=0.0,
+    )
+    return fake, coord
+
+
+@pytest.mark.parametrize(("decision", "floor"), _REPORT_STATES)
+async def test_unknown_command_within_margin_writes_a_zero_hold(
+    hass: HomeAssistant, decision, floor
+) -> None:
+    fake, coord = _lp_unknown(hass, decision, 0.0)
+    coord._read_soc_percent = lambda: floor + coord._floor_hold_margin_percent() - 0.5
+    result = await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
+    assert result == const.FLOOR_ENFORCE_WRITTEN
+    registers = fake.read_back()
+    # A 0 kW dispatch: the battery neither discharges nor charges.
+    assert registers[DISPATCH_POWER] == 0.0
+    assert fake.inverter_mode() == "dispatch"
+    assert registers[DISPATCH_CUTOFF_SOC] == float(floor)
+    assert registers[DISPATCH_CUTOFF_SOC] >= coord._discharge_cutoff_readback()
+    # Only the volatile dispatch entities are written: the owner's persistent
+    # inverter cutoff is neither written nor changed (lesson 76723d24).
+    written = {entity for entity, _ in fake.write_log}
+    assert written
+    assert written <= _DISPATCH_ENTITIES
+    assert fake.inverter_cutoff == READBACK
+    assert coord._floor_hold[0] == floor
+
+
+@pytest.mark.parametrize(("decision", "floor"), _REPORT_STATES)
+async def test_unknown_command_above_the_margin_writes_nothing(
+    hass: HomeAssistant, decision, floor
+) -> None:
+    fake, coord = _lp_unknown(hass, decision, 0.0)
+    coord._read_soc_percent = lambda: floor + coord._floor_hold_margin_percent() + 0.5
+    writes = fake.total_writes
+    result = await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
+    assert result == "above_floor"
+    assert fake.total_writes == writes
+    assert coord._floor_hold is None
