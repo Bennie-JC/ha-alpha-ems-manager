@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from statistics import median
 from typing import Any
 
@@ -18,11 +18,27 @@ _PLAN_KEEP = 8
 #: A sample answers the command when the battery is within this share of it.
 _RESPONSE_TOLERANCE = 0.1
 _RESPONSE_FLOOR_KW = 0.01
+#: Days of hold-divergence counters kept (the oldest day is dropped).
+HOLD_DAYS_KEEP = 7
+#: A no-command quarter diverges when the battery energy differs by more than this.
+HOLD_BATTERY_THRESHOLD_KWH = 0.1
+#: A no-command quarter diverges when the grid import differs by more than this.
+HOLD_IMPORT_THRESHOLD_KWH = 0.1
 
 
 def _floor(moment: datetime) -> datetime:
     moment = moment.astimezone(UTC)
     return moment.replace(minute=moment.minute // 15 * 15, second=0, microsecond=0)
+
+
+@dataclass(frozen=True)
+class _PlanRecord:
+    """What was planned for one quarter."""
+
+    battery_kwh: float
+    no_command: bool = False
+    import_kwh: float = 0.0
+    day: date | None = None
 
 
 @dataclass(frozen=True)
@@ -56,7 +72,7 @@ class PlanExecutionTrace:
     """Collects plans and flow samples and keeps a bounded ring of traces."""
 
     traces: deque[QuarterTrace] = field(default_factory=lambda: deque(maxlen=RING_SIZE))
-    _planned: dict[datetime, float] = field(default_factory=dict)
+    _planned: dict[datetime, _PlanRecord] = field(default_factory=dict)
     _slot: datetime | None = None
     _samples: int = 0
     _kwh: float = 0.0
@@ -66,6 +82,8 @@ class PlanExecutionTrace:
     _grid_w_sum: float = 0.0
     _grid_n: int = 0
     _response_s: float | None = None
+    #: Per local day: counters of quarters without a battery command.
+    _hold_days: dict[date, dict[str, int]] = field(default_factory=dict)
     #: The last quarter closed without a plan; see ``take_unplanned``.
     last_unplanned: UnplannedQuarter | None = None
 
@@ -88,9 +106,29 @@ class PlanExecutionTrace:
         for old in sorted(self._commands)[:-_PLAN_KEEP]:
             del self._commands[old]
 
-    def plan(self, slot_start: datetime, kwh: float) -> None:
-        """Record (or replace) the planned net battery AC kWh of a quarter."""
-        self._planned[_floor(slot_start)] = float(kwh)
+    def plan(
+        self,
+        slot_start: datetime,
+        kwh: float,
+        *,
+        no_command: bool = False,
+        import_kwh: float = 0.0,
+        day: date | None = None,
+    ) -> None:
+        """Record (or replace) the plan of a quarter.
+
+        ``kwh`` is the planned net battery AC energy. ``no_command`` says the
+        plan carried no battery command; ``import_kwh`` is the planned grid
+        import and ``day`` the local date of the quarter start (UTC date when
+        not given).
+        """
+        slot = _floor(slot_start)
+        self._planned[slot] = _PlanRecord(
+            float(kwh),
+            bool(no_command),
+            float(import_kwh),
+            day if day is not None else slot.date(),
+        )
         for old in sorted(self._planned)[:-_PLAN_KEEP]:
             if old != self._slot:
                 del self._planned[old]
@@ -137,7 +175,8 @@ class PlanExecutionTrace:
         if self._slot is None or _floor(now) <= self._slot:
             return None
         slot = self._slot
-        planned = self._planned.pop(slot, None)
+        record = self._planned.pop(slot, None)
+        planned = None if record is None else record.battery_kwh
         trace = None
         self.last_unplanned = None
         if planned is None and self._samples >= 1:
@@ -166,6 +205,8 @@ class PlanExecutionTrace:
                 first_response_s=self._response_s if command else None,
             )
             self.traces.append(trace)
+            if record is not None and record.no_command:
+                self._count_hold(record, trace)
         self._commands.pop(slot, None)
         self._net_w_sum = 0.0
         self._grid_w_sum = 0.0
@@ -176,6 +217,40 @@ class PlanExecutionTrace:
         self._kwh = 0.0
         self._last = None
         return trace
+
+    def _count_hold(self, record: _PlanRecord, trace: QuarterTrace) -> None:
+        """Count one closed no-command quarter on its local day."""
+        day = record.day if record.day is not None else trace.slot_start.date()
+        counts = self._hold_days.setdefault(
+            day,
+            {
+                "quarters": 0,
+                "battery_divergent_quarters": 0,
+                "import_divergent_quarters": 0,
+                "unmeasured_quarters": 0,
+            },
+        )
+        counts["quarters"] += 1
+        if trace.measured_battery_kwh is None:
+            counts["unmeasured_quarters"] += 1
+        else:
+            gap = abs(trace.measured_battery_kwh - trace.planned_battery_kwh)
+            if gap > HOLD_BATTERY_THRESHOLD_KWH:
+                counts["battery_divergent_quarters"] += 1
+            if trace.measured_grid_kw is not None:
+                measured_import = max(0.0, trace.measured_grid_kw) * QUARTER.total_seconds() / 3600.0
+                if abs(measured_import - record.import_kwh) > HOLD_IMPORT_THRESHOLD_KWH:
+                    counts["import_divergent_quarters"] += 1
+        for old in sorted(self._hold_days)[:-HOLD_DAYS_KEEP]:
+            del self._hold_days[old]
+
+    def hold_divergence(self) -> dict[str, Any]:
+        """Per-day counters of no-command quarters; see QUARTER_WATCH_FIELDS."""
+        return {
+            "days": {d.isoformat(): dict(c) for d, c in sorted(self._hold_days.items())},
+            "battery_threshold_kwh": HOLD_BATTERY_THRESHOLD_KWH,
+            "import_threshold_kwh": HOLD_IMPORT_THRESHOLD_KWH,
+        }
 
     def summary(self) -> dict[str, Any]:
         """Aggregates over the ring; numbers only."""
@@ -204,4 +279,5 @@ class PlanExecutionTrace:
             "mean_abs_power_error_kw": sum(errors) / len(errors) if errors else None,
             "mean_grid_kw": sum(grid) / len(grid) if grid else None,
             "median_first_response_s": median(responses) if responses else None,
+            "hold_divergence": self.hold_divergence(),
         }

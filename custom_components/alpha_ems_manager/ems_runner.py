@@ -2444,8 +2444,19 @@ class ShadowRunner:
         if outcome.status == STATUS_OK and outcome.plan is not None:
             try:
                 step = outcome.plan.steps[0]
+                allow_grid = bool(
+                    getattr(
+                        getattr(coordinator, "config", None),
+                        "allow_grid_charging",
+                        True,
+                    )
+                )
                 self.plan_execution.plan(
-                    _quarter_floor(now), step.charge_ac_kwh - step.discharge_ac_kwh
+                    _quarter_floor(now),
+                    step.charge_ac_kwh - step.discharge_ac_kwh,
+                    no_command=step_has_no_battery_command(step, now, allow_grid),
+                    import_kwh=step.import_kwh,
+                    day=_quarter_floor(now).astimezone(view.tz).date(),
                 )
             except Exception:
                 _LOGGER.debug("Plan-execution plan failed", exc_info=True)
