@@ -359,3 +359,97 @@ def test_a_non_automatic_owner_refuses_a_pv_off_arm(owner: str) -> None:
     decision = authorize_start(safe, context, owner_state=owner, **kwargs)
     assert decision.authorized is False
     assert decision.refusal == REFUSE_OWNER_NOT_AUTOMATIC
+
+
+# --- floor guard (every send and renewal) ------------------------------------
+
+from custom_components.alpha_ems_manager.alphaess_device import (  # noqa: E402
+    MODE1_REFUSE_AT_FLOOR,
+    MODE1_REFUSE_CUTOFF_UNREADABLE,
+    MODE1_REFUSE_SOC_UNREADABLE,
+    mode1_floor_percent,
+    mode1_floor_refusal,
+)
+
+# Policy floor, write floor and cutoff are deliberately unequal. The reserve states
+# are the three of lessons 9f4c9193 / 7f243f0f: off (write floor = protection),
+# on-not-raised (same) and on-raised (higher write floor wins).
+RESERVE_STATES = {
+    "off": 12.0,
+    "on_not_raised": 12.0,
+    "on_raised": 33.0,
+}
+
+
+def _coordinator(write_floor: float, cutoff: float | None, monkeypatch):
+    coord = object.__new__(coord_mod.AlphaEmsCoordinator)
+    coord.hass = MagicMock()
+    reserve = types.SimpleNamespace(
+        rounded_write_floor_percent=write_floor,
+        effective_min_soc_percent=17.0,  # policy floor: never the guard's input
+    )
+    coord.data = {"battery_plan": types.SimpleNamespace(reserve=reserve)}
+    monkeypatch.setattr(coord_mod, "read_discharge_cutoff_percent", lambda hass: cutoff)
+    return coord
+
+
+@pytest.mark.parametrize("state", RESERVE_STATES)
+@pytest.mark.parametrize("cutoff", [8.2, 20.4, None])
+def test_floor_is_the_higher_of_write_floor_and_read_cutoff(
+    state, cutoff, monkeypatch
+) -> None:
+    write_floor = RESERVE_STATES[state]
+    coord = _coordinator(write_floor, cutoff, monkeypatch)
+    if cutoff is None:
+        assert coord.mode1_floor_refusal(99.0) == MODE1_REFUSE_CUTOFF_UNREADABLE
+        return
+    floor = max(write_floor, float(-(-cutoff // 1)))
+    assert mode1_floor_percent(write_floor, cutoff) == floor
+    assert coord.mode1_floor_refusal(floor) == MODE1_REFUSE_AT_FLOOR
+    assert coord.mode1_floor_refusal(floor - 0.5) == MODE1_REFUSE_AT_FLOOR
+    assert coord.mode1_floor_refusal(floor + 0.5) is None
+    # The policy floor (17) is not the guard's input.
+    assert coord.mode1_floor_refusal(17.5) == (
+        MODE1_REFUSE_AT_FLOOR if floor >= 17.5 else None
+    )
+
+
+def test_an_unreadable_soc_or_cutoff_refuses() -> None:
+    assert mode1_floor_refusal(None, 12.0, 8.0) == MODE1_REFUSE_SOC_UNREADABLE
+    assert mode1_floor_refusal(80.0, 12.0, None) == MODE1_REFUSE_CUTOFF_UNREADABLE
+    assert mode1_floor_refusal(80.0, None, 8.0) == MODE1_REFUSE_CUTOFF_UNREADABLE
+
+
+def test_the_floor_is_the_same_after_a_restart_or_a_dead_man_expiry(
+    monkeypatch,
+) -> None:
+    """The guard keeps no state: a fresh coordinator decides like a running one."""
+    first = _coordinator(33.0, 20.4, monkeypatch)
+    again = _coordinator(33.0, 20.4, monkeypatch)  # restart / expiry: rebuilt
+    for soc in (20.0, 33.0, 33.1, 60.0):
+        assert first.mode1_floor_refusal(soc) == again.mode1_floor_refusal(soc)
+    assert again.mode1_floor_refusal(33.0) == MODE1_REFUSE_AT_FLOOR
+
+
+# --- cleanup never undercuts the cutoff and never writes its entity -----------
+
+
+def test_cleanup_is_at_or_above_the_cutoff_and_never_writes_the_cutoff_entity() -> None:
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        DISPATCH_CUTOFF_SOC,
+        NUMBER_DISCHARGE_CUTOFF_SOC,
+        SENSOR_DISCHARGE_CUTOFF_SOC,
+        plan_dispatch_cleanup,
+    )
+
+    inverter_cutoff = {NUMBER_DISCHARGE_CUTOFF_SOC, SENSOR_DISCHARGE_CUTOFF_SOC}
+    for cutoff in (9, 21, 34):
+        steps = plan_dispatch_cleanup(cutoff)
+        written = [s for s in steps if s.entity_id == DISPATCH_CUTOFF_SOC]
+        assert written, "cleanup must rewrite the volatile dispatch cutoff"
+        assert all(s.value >= cutoff for s in written)
+        assert not inverter_cutoff & {s.entity_id for s in steps}
+    # Unreadable cutoff: no cutoff value of ours is written at all.
+    assert not [
+        s for s in plan_dispatch_cleanup(None) if s.entity_id == DISPATCH_CUTOFF_SOC
+    ]

@@ -1333,6 +1333,48 @@ def plan_dispatch_arm(
     )
 
 
+MODE1_REFUSE_CUTOFF_UNREADABLE = "mode1_cutoff_unreadable"
+MODE1_REFUSE_SOC_UNREADABLE = "mode1_soc_unreadable"
+MODE1_REFUSE_AT_FLOOR = "mode1_soc_at_or_below_floor"
+
+
+def mode1_floor_percent(
+    write_floor_percent: float | None, cutoff_percent: float | None
+) -> float | None:
+    """Return ``max(write floor, read-back cutoff)``, or ``None`` if either is unknown.
+
+    The write floor is the plan's ``rounded_write_floor_percent`` and the cutoff is
+    the inverter's own, read back and rounded up so an integer write is never below
+    it. Neither is a constant here, and the cutoff entity is only ever read.
+    """
+    if write_floor_percent is None or cutoff_percent is None:
+        return None
+    return max(float(write_floor_percent), float(math.ceil(cutoff_percent)))
+
+
+def mode1_floor_refusal(
+    soc_percent: float | None,
+    write_floor_percent: float | None,
+    cutoff_percent: float | None,
+) -> str | None:
+    """Return why mode 1 must not be sent or renewed now, or ``None`` if it may.
+
+    Checked before **every** send and renewal. An unreadable cutoff or SoC refuses,
+    and so does a SoC at or below the floor; the caller then uses the existing floor
+    hold (mode 2) instead of mode 1.
+    """
+    if cutoff_percent is None:
+        return MODE1_REFUSE_CUTOFF_UNREADABLE
+    floor = mode1_floor_percent(write_floor_percent, cutoff_percent)
+    if floor is None:
+        return MODE1_REFUSE_CUTOFF_UNREADABLE
+    if soc_percent is None:
+        return MODE1_REFUSE_SOC_UNREADABLE
+    if float(soc_percent) <= floor:
+        return MODE1_REFUSE_AT_FLOOR
+    return None
+
+
 def plan_dispatch_power(power_kw: float) -> tuple[CommandStep, ...]:
     """Return the one step a physical correction is allowed to be.
 

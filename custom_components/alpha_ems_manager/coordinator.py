@@ -69,8 +69,10 @@ from .alphaess_device import (
     DISPATCH_MODE_SELECT,
     DISPATCH_MODE_SOC_CONTROL,
     DISPATCH_POWER,
+    DISPATCH_PV_SWITCH,
     FAMILIES,
     SENSOR_DISPATCH_START,
+    SERVICE_TURN_ON,
     action_refusal,
     build_command,
     device_cutoff_percent,
@@ -78,6 +80,7 @@ from .alphaess_device import (
     dispatch_mode_step,
     dispatch_refusal,
     limit_command,
+    mode1_floor_refusal,
     plan_arm_parameters,
     plan_dispatch_arm,
     plan_dispatch_cleanup,
@@ -11360,6 +11363,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.store.note_shadow_evidence(runner.shadow_evidence.refreshes)
 
     @callback
+    def mode1_floor_refusal(self, soc_percent: float | None) -> str | None:
+        """Why mode 1 must not be sent or renewed now, or ``None`` if it may.
+
+        Asked before every send and every renewal. The floor is the plan's
+        ``rounded_write_floor_percent`` against the read-back inverter cutoff,
+        whichever is higher; neither is a constant, and the cutoff is only read.
+        A refusal means the caller uses the existing floor hold (mode 2).
+        """
+        plan = (getattr(self, "data", None) or {}).get("battery_plan")
+        write_floor = getattr(
+            getattr(plan, "reserve", None), "rounded_write_floor_percent", None
+        )
+        return mode1_floor_refusal(
+            soc_percent, write_floor, read_discharge_cutoff_percent(self.hass)
+        )
+
+    @callback
     def shadow_evidence_floor_percent(self) -> float | None:
         """Floor, in percent, that a would-be shadow row must keep the SoC above.
 
@@ -16434,6 +16454,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for step in steps:
             if step.option is not None and step.entity_id == DISPATCH_MODE_SELECT:
                 expected["mode"] = dispatch_mode_of(step.option)
+            elif step.entity_id == DISPATCH_PV_SWITCH:
+                # The PV field is read back for mode 1 only: it must read on.
+                if step.service == SERVICE_TURN_ON[1]:
+                    expected["pv"] = True
             elif step.value is None:
                 continue
             elif step.entity_id == DISPATCH_POWER:
@@ -16442,6 +16466,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 expected["cutoff"] = step.value
             elif step.entity_id == DISPATCH_DURATION:
                 expected["duration"] = step.value
+        if expected.get("mode") != 1:
+            expected.pop("pv", None)
         return expected
 
     def _staged_write_landed(self, verify: str, steps: tuple[Any, ...] = ()) -> bool:
@@ -16503,6 +16529,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "power": snapshot.dispatch_setpoint_kw,
                 "cutoff": snapshot.dispatch_cutoff_percent,
                 "duration": snapshot.dispatch_duration_minutes,
+                "pv": snapshot.dispatch_pv_enabled,
             }
             tolerance = {
                 "power": DISPATCH_POWER_STEP_KW,
@@ -16514,10 +16541,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 got = readings[name]
                 if got is None or want is None:
                     landed = False
-                elif name == "mode":
+                elif name in ("mode", "pv"):
                     landed = landed and got == want
                 else:
                     landed = landed and abs(got - want) < tolerance[name]
+            if landed and expected.get("mode") == 1:
+                # Mode 1 charges: the power read back must be negative (the sign
+                # the dispatch surface uses for charging), not merely close.
+                landed = readings["power"] is not None and readings["power"] < 0.0
             if not landed:
                 self._send_failure = (
                     BLOCK_ENTITY_UNAVAILABLE
