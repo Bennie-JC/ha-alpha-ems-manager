@@ -129,6 +129,8 @@ def _same_discharge(margin: float, wear: float, floor):
     )
     sol = build_and_solve(problem)
     assert sol.status == "Optimal"
+    # The higher (raised) floor wins: the plan never goes below it.
+    assert float(np.min(sol.soc_kwh)) >= CAP * frac - 1e-6
     return float(np.sum(sol.export_kwh))
 
 
@@ -167,6 +169,8 @@ def _extra_cycle_export(export_price: float, floor) -> float:
     )
     sol = build_and_solve(problem)
     assert sol.status == "Optimal"
+    # The higher (raised) floor wins: the plan never goes below it.
+    assert float(np.min(sol.soc_kwh)) >= CAP * frac - 1e-6
     return float(np.sum(sol.export_kwh))
 
 
