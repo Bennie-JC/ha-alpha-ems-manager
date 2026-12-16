@@ -1,7 +1,8 @@
-"""Throughput-cost default 0.005: migration 2.5 -> 2.6 and the missed-value fallback."""
+"""Throughput-cost override: migration 2.5 -> 2.6 and the missed-value wear resolver."""
 
 from __future__ import annotations
 
+import math
 from types import SimpleNamespace
 
 import pytest
@@ -12,14 +13,15 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH as KEY,
 )
 from custom_components.alpha_ems_manager.const import (
-    DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DOMAIN,
+    FALLBACK_WEAR_EUR_PER_DC_KWH,
+    LEGACY_UNTOUCHED_WEAR_DEFAULT,
 )
-from custom_components.alpha_ems_manager.ems.optimizer.params import (
-    PARAM_WEAR,
-    resolve_parameters,
+from custom_components.alpha_ems_manager.ems.optimizer.margins import (
+    wear_dc_from_ac_option,
 )
-from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_eur_per_kwh
+from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
 
 
 def _migrate(hass, options):
@@ -59,16 +61,20 @@ async def test_an_entry_without_the_key_is_left_alone(hass):
 
 def _wear(options):
     """The missed-value wear exactly as the runtime resolves it (one resolver)."""
-    resolved = resolve_parameters(options)[PARAM_WEAR].value
     coord = SimpleNamespace(
-        config=SimpleNamespace(battery_throughput_cost_eur_per_kwh=resolved),
+        config=SimpleNamespace(battery_capacity_kwh=None),
         entry=SimpleNamespace(data={}, options=options),
     )
-    return resolved_wear_eur_per_kwh(coord)
+    return resolved_wear_dc(coord).eur_per_dc_kwh
 
 
-def test_missed_wear_falls_back_to_the_default_constant():
-    assert _wear({}) == DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH == 0.005
-    assert _wear({KEY: "junk"}) == DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH
+def test_missed_wear_falls_back_to_the_resolver_constant():
+    assert _wear({}) == FALLBACK_WEAR_EUR_PER_DC_KWH == 0.06
+    assert _wear({KEY: "junk"}) == FALLBACK_WEAR_EUR_PER_DC_KWH
     assert _wear({KEY: 0.0}) == 0.0
-    assert _wear({KEY: 0.03}) == 0.03
+    eta = math.sqrt(DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT / 100.0)
+    assert _wear({KEY: 0.03}) == pytest.approx(wear_dc_from_ac_option(0.03, eta, eta))
+
+
+def test_the_legacy_untouched_default_is_only_a_migration_marker():
+    assert LEGACY_UNTOUCHED_WEAR_DEFAULT == 0.005

@@ -43,6 +43,8 @@ def _snap(season: str, margin: float = 0.04, **kw) -> b.BridgeSnapshot:
         "pv_forecast": _fc(0.0),
         "grid_charge_margin_eur_per_kwh": margin,
         "strategy_season": season,
+        # Wear is off here: these tests isolate the season margin.
+        "wear_options": {"battery_throughput_cost_eur_per_kwh": 0.0},
     }
     base.update(kw)
     return b.BridgeSnapshot(**base)

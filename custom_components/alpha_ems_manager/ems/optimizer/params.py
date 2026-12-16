@@ -124,12 +124,14 @@ def provenance_report(
     report[PARAM_WEAR] = {
         "value": base.eur_per_dc_kwh,
         "unit": WEAR_UNIT,
-        "source": (
-            SOURCE_INSUFFICIENT_EVIDENCE
-            if model["source"] == SOURCE_INSUFFICIENT_EVIDENCE
-            else base.source
-        ),
+        "source": base.source,
         "confidence": None,
+        # The capacity-trend evidence behind the raise, kept apart from the source.
+        "capacity_evidence": (
+            capacity_evidence
+            if model["source"] == SOURCE_INSUFFICIENT_EVIDENCE
+            else None
+        ),
         "inputs": base.inputs,
         "bounds": model["bounds"],
         "stress_factor": model["stress_factor"],
