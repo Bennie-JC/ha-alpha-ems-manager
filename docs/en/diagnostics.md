@@ -297,6 +297,16 @@ For `season` the value is the factor per season (`winter`, `summer`), the unit i
 `stress_factor`. Without exposure data the factor says `not computed` with a reason and the
 value stays the default; an override always wins and reports `override`.
 
+The `wear_cost.time_bound` block shows whether the warranty is time-bound. The warranty
+ends at the throughput limit or after the warranty years (10), whichever comes first. The
+block has `efc_per_year_rolling` (annualised equivalent full cycles: DC throughput /
+(2 x nominal capacity), over days with at least 72 measured quarters), `efc_definition`,
+`time_bound_efc_per_year` (`warranty_cycles / 10`), `ratio` (rolling over limit),
+`days_of_data` and `below_time_bound`. The flag is true only with at least 30 counted days
+and a rolling value below the limit; then time ends the warranty first and the wear per kWh
+may be overstated. Unknown values are `null`. This is display only: the wear value never
+changes. The throughput comes from SoC steps, so it is a proxy.
+
 ## Is PV curtailment planned?
 
 The `price` block holds a `curtailment` block next to `tariff_gate`. It says whether the
