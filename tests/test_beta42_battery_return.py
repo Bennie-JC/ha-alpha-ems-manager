@@ -130,6 +130,22 @@ async def test_the_option_keys_reach_the_resolved_configuration(
     assert config.battery_subsidy_eur == 1000.0
     assert config.other_one_time_credit_eur == 250.0
     assert config.battery_investment_date == "2026-05-01"
+    # Absent wear inputs carry the documented defaults.
+    assert config.battery_warranty_cycles == 3110
+    assert config.battery_residual_value_percent == 40
+
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "battery_warranty_cycles": 4000,
+            "battery_residual_value_percent": 25,
+        },
+    )
+    await hass.async_block_till_done()
+    config = SourceConfig.from_entry(setup_integration)
+    assert config.battery_warranty_cycles == 4000.0
+    assert config.battery_residual_value_percent == 25.0
 
 
 async def test_an_unset_investment_stays_none_rather_than_becoming_zero(
