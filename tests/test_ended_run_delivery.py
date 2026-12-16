@@ -228,3 +228,33 @@ async def test_sample_feeds_the_battery_flow_meter(
     assert unfed is not None
     assert unfed.charge_kwh == pytest.approx(CHARGE_W * 5 / 60 / 1000, abs=1e-6)
     assert unfed.coverage < 1.0
+
+
+async def test_a_run_change_keeps_the_meter_and_resets_the_run_accumulator(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """The meter is day-scoped: a new run clears only the run accumulator."""
+    coordinator = await _coordinator(hass, config_data, frank, monkeypatch)
+    meter = coordinator.battery_flow_meter
+    assert meter is not None
+    cursor = meter._charge._cursor
+    assert cursor is not None
+    start = cursor.replace(minute=cursor.minute // 15 * 15, second=0, microsecond=0)
+    start += timedelta(minutes=15)
+    set_sensor(hass, BATTERY_POWER, -CHARGE_W, "W", "power")
+    coordinator._execution_progress("run-a", None)
+    for minute in (0, 5, 10, 15, 20):
+        coordinator._sample(start + timedelta(minutes=minute))
+    closed = meter.closed_quarter(start)
+    assert closed is not None
+    assert coordinator._execution_closed_kwh > 0.0
+
+    coordinator._execution_progress("run-b", None)
+
+    assert coordinator._execution_closed_kwh == 0.0  # run accumulator reset
+    assert meter.closed_quarter(start) == closed  # meter untouched
