@@ -187,3 +187,35 @@ def test_day_skipped_at_the_first_refresh_after_midnight_is_sealed_later():
     _refresh(coord, datetime(2027, 1, 6, 0, 20, tzinfo=TZ))
     assert [d.date for d in acc.sealed_days()] == ["2027-01-05"]
     assert acc.last_seal()["outcome"] == "sealed"
+
+
+@pytest.mark.parametrize(("slope", "expected"), [(None, 2.85), (0.20, 2.00)])
+def test_accumulator_values_a_soc_gain_at_the_capped_figure(slope, expected):
+    from custom_components.alpha_ems_manager.net_return import NetReturnAccumulator
+
+    acc = NetReturnAccumulator()
+    t = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
+    flows = PowerFlows(
+        house_load_w=0.0,
+        pv_w=0.0,
+        battery_charge_w=0.0,
+        battery_discharge_w=0.0,
+        grid_import_w=0.0,
+        grid_export_w=0.0,
+    )
+    acc.add(t, flows, 5.0, (0.3, 0.3), TZ, 0.0, None, None, 90.25, slope)
+    acc.add(
+        t + timedelta(minutes=15),
+        flows,
+        15.0,
+        (0.3, 0.3),
+        TZ,
+        0.0,
+        None,
+        None,
+        90.25,
+        slope,
+    )
+    fields = acc.snapshot_fields()
+    assert fields["soc_revaluation_today_eur"] == pytest.approx(expected)
+    assert fields["soc_revaluation_month_eur"] == pytest.approx(expected)

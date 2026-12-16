@@ -21,6 +21,7 @@ from .ems.insight.accounting import (
     battery_throughput_dc_kwh,
     step_flow_from_dict,
     step_flow_to_dict,
+    stored_value_eur_kwh,
 )
 from .ems.insight.baseline import self_consumption_realised_by_day
 
@@ -207,6 +208,8 @@ class NetReturnAccumulator:
         self._known_prices: dict[datetime, tuple[float, float]] = {}
         #: Last valid price seen, to value stored energy through an unpriced refresh.
         self._last_price: tuple[float, float] | None = None
+        self._round_trip_pct: float | None = None
+        self._terminal_slope: float | None = None
         self._soc_start: float | None = None
         #: True while the last ``add`` had no SoC and no SoC start exists.
         self._no_soc_source = False
@@ -472,6 +475,12 @@ class NetReturnAccumulator:
             _LOGGER.debug("Self-consumption baseline failed", exc_info=True)
             return {}
 
+    def _stored_value(self, price: tuple[float, float]) -> float:
+        """The capped per-kWh value of stored energy at ``price``."""
+        return stored_value_eur_kwh(
+            price[1], self._round_trip_pct, self._terminal_slope
+        )
+
     def _seal_finished_days(
         self,
         now: datetime,
@@ -503,7 +512,7 @@ class NetReturnAccumulator:
             self._prices,
             wear,
             self._soc_start,
-            max(0.0, price[1]),
+            self._stored_value(price),
             tz,
             "day",
         )
@@ -572,6 +581,8 @@ class NetReturnAccumulator:
         wear_eur_per_dc_kwh: float,
         quarter_prices: Mapping[datetime, tuple[float, float]] | None = None,
         baseline_battery: Callable[[], BatterySpec | None] | None = None,
+        round_trip_efficiency_percent: float | None = None,
+        terminal_slope_eur_kwh: float | None = None,
     ) -> tuple[float | None, float | None]:
         """Record one refresh and return ``(today_eur, month_eur)``.
 
@@ -581,6 +592,8 @@ class NetReturnAccumulator:
         the interval counts as incomplete minutes instead of being dropped; the
         stored energy is then valued at the last price seen (else zero).
         """
+        self._round_trip_pct = round_trip_efficiency_percent
+        self._terminal_slope = terminal_slope_eur_kwh
         if price is not None and all(_finite(p) for p in price):
             self._last_price = (float(price[0]), float(price[1]))
         else:
@@ -693,8 +706,9 @@ class NetReturnAccumulator:
         self._net = (None, None)
         if self._soc_start is None:
             return None, None
-        # Stored energy is valued at the export price, never below zero.
-        args = (self._prices, wear, self._soc_start, max(0.0, price[1]), tz)
+        # Stored energy: export price x one-way efficiency, capped at the
+        # plan's terminal value, never below zero.
+        args = (self._prices, wear, self._soc_start, self._stored_value(price), tz)
         day = aggregate(self._flows, *args, "day").get(local.strftime("%Y-%m-%d"))
         month = aggregate(self._flows, *args, "month").get(local.strftime("%Y-%m"))
         self._soc_revaluation = (

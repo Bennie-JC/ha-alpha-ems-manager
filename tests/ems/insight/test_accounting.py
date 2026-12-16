@@ -12,6 +12,7 @@ from custom_components.alpha_ems_manager.ems.insight.accounting import (
     aggregate,
     baseline_step,
     net_return,
+    stored_value_eur_kwh,
 )
 
 AMS = ZoneInfo("Europe/Amsterdam")
@@ -263,3 +264,34 @@ def test_one_throughput_definition_for_realtime_and_history() -> None:
     assert throughput_from_soc_step(5.0, 5.0) == 0.0
     assert battery_throughput_dc_kwh(0.5, 0.5) == pytest.approx(1.0)
     assert throughput_from_soc_step(5.0, 5.0) <= battery_throughput_dc_kwh(0.5, 0.5)
+
+
+@pytest.mark.parametrize(
+    ("price", "rt", "slope", "expected"),
+    [
+        (0.30, 90.25, None, 0.285),  # price x one-way efficiency (0.95)
+        (0.30, 90.25, 0.20, 0.20),  # terminal slope caps it
+        (0.30, 90.25, 0.50, 0.285),  # a higher slope does not raise it
+        (-0.10, 90.25, None, 0.0),  # negative price is worth nothing
+        (0.30, 90.25, -0.05, 0.0),  # never below zero
+        (0.30, None, None, 0.30),  # unknown efficiency: no factor
+    ],
+)
+def test_stored_value_is_capped(price, rt, slope, expected):
+    assert stored_value_eur_kwh(price, rt, slope) == pytest.approx(expected)
+
+
+def _soc_flows(soc_end):
+    t = datetime(2027, 1, 5, 12, tzinfo=UTC)
+    return [StepFlow(t, 0.25, 0.0, 0.0, 0.0, 0.0, 0.0, soc_end)], [(0.0, 0.0)]
+
+
+@pytest.mark.parametrize(("slope", "gain"), [(None, 2.85), (0.20, 2.00)])
+def test_soc_gain_and_loss_use_the_same_capped_figure(slope, gain):
+    v = stored_value_eur_kwh(0.30, 90.25, slope)
+    up = net_return(*_soc_flows(12.0), 0.0, 2.0, v)
+    down = net_return(*_soc_flows(-8.0), 0.0, 2.0, v)
+    assert up.soc_adjust_eur == pytest.approx(gain)
+    assert down.soc_adjust_eur == pytest.approx(-gain)
+    _check(up)
+    _check(down)

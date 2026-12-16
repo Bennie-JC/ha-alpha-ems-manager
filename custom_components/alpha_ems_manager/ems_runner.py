@@ -267,6 +267,7 @@ from .ems_bridge import (
     curtail_decision,
     entry_options,
     ev_phase_indices,
+    resolve_coordinator_efficiency,
     resolved_wear_eur_per_kwh,
     shadow_pv_only_problem,
     solve_joint,
@@ -2617,6 +2618,12 @@ class ShadowRunner:
                 _configured_wear_dc(coordinator),
                 quarter_prices,
                 lambda: baseline_battery_spec(coordinator, now),
+                resolve_coordinator_efficiency(coordinator).value_pct,
+                getattr(
+                    getattr(coordinator, "insight", None),
+                    "plan_terminal_slope_eur_kwh",
+                    None,
+                ),
             )
             if self.net_return.no_soc_source and not self.soc_source_warned:
                 self.soc_source_warned = True
