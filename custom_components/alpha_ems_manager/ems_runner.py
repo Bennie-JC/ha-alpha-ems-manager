@@ -1197,11 +1197,14 @@ def _weather_load(
             options.get(CONF_WEATHER_LOAD_ENABLED, DEFAULT_WEATHER_LOAD_ENABLED) is True
         )
     if not enabled:
+        _set_comparison_disabled(coordinator, True)
         return None
     try:
         if "airco" in _modelled_roles(coordinator, options):
             _LOGGER.debug("Weather load skipped: the airco is modelled separately")
+            _set_comparison_disabled(coordinator, True)
             return None
+        _set_comparison_disabled(coordinator, False)
         weather = getattr(coordinator, "weather", None)
         base = coordinator.ems_learned.thermal.get("base")
         if weather is None or not isinstance(base, Mapping):
@@ -1263,6 +1266,14 @@ def _set_fallback(coordinator: Any, reason: str) -> None:
         coordinator._ems_load_fallback = reason
     except Exception as err:
         _LOGGER.debug("EMS load fallback reason not kept (%s)", err)
+
+
+def _set_comparison_disabled(coordinator: Any, disabled: bool) -> None:
+    """Keep whether the weather comparison is off by design (in memory only)."""
+    try:
+        coordinator._ems_comparison_disabled = disabled
+    except Exception as err:
+        _LOGGER.debug("EMS comparison flag not kept (%s)", err)
 
 
 def _remember_components(

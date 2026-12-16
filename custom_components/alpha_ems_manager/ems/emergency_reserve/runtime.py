@@ -723,6 +723,7 @@ class EmergencyReserveRuntime:
             backup_max_kw=backup_max,
             critical_load_kw=critical,
             discharge_efficiency=eta,
+            season_level=assessment.season_level,
         )
         self._floors, self._starts = floors, starts
         self._last_good = (tuple(floors), now)

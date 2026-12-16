@@ -419,3 +419,49 @@ def test_snapshot_builder_carries_the_netting_context(monkeypatch) -> None:
     assert seen["steps"] > 0
     assert snap.netting_quarters == (True,) * seen["steps"]
     assert snap.feed_in_prices == (0.04,) * seen["steps"]
+
+
+# --- exact UTC quarters around the 2027 switch and the 2026 DST changes ------
+
+
+def _ctx(first: datetime, count: int) -> tuple:
+    return ems_runner._netting_context(
+        _cfg(), _view_tz(), first, _by_start(first, count, 0.1), count
+    )
+
+
+def test_netting_context_switch_two_quarters_before_local_midnight() -> None:
+    first = datetime(2026, 12, 31, 22, 30, tzinfo=UTC)
+    flags, feed_in = _ctx(first, 6)
+    assert flags == (True, True, False, False, False, False)
+    assert all(p is not None for p in feed_in[:2])
+    assert feed_in[2:] == (None,) * 4
+
+
+def test_netting_context_switch_last_netted_quarter_is_2245z() -> None:
+    first = datetime(2026, 12, 31, 22, 45, tzinfo=UTC)
+    flags, feed_in = _ctx(first, 2)
+    assert flags == (True, False)
+    assert feed_in[0] is not None
+    assert feed_in[1] is None
+
+
+def test_netting_context_starting_at_local_midnight_is_empty() -> None:
+    first = datetime(2026, 12, 31, 23, 0, tzinfo=UTC)
+    assert _ctx(first, 4) == ((), ())
+
+
+def test_netting_context_across_dst_start_keeps_every_quarter() -> None:
+    first = datetime(2026, 3, 29, 0, 30, tzinfo=UTC)  # 01:30 local, jump at 01:00Z
+    flags, feed_in = _ctx(first, 8)
+    assert flags == (True,) * 8
+    assert len(feed_in) == 8
+    assert all(p is not None for p in feed_in)
+
+
+def test_netting_context_across_dst_end_keeps_every_quarter() -> None:
+    first = datetime(2026, 10, 25, 0, 30, tzinfo=UTC)  # 02:30 CEST, repeat at 01:00Z
+    flags, feed_in = _ctx(first, 8)
+    assert flags == (True,) * 8
+    assert len(feed_in) == 8
+    assert all(p is not None for p in feed_in)

@@ -261,3 +261,48 @@ def test_error_status_on_a_held_level_never_raises_it():
     )
     out = assess_risk(NOW, [failing], MILD, prev)
     assert out.level <= prev.level
+
+
+@pytest.mark.parametrize(
+    ("temp", "level", "reason"),
+    [
+        (4.9, RiskLevel.WINTER, None),
+        (5.0, RiskLevel.NORMAL, None),
+        (5.1, RiskLevel.NORMAL, None),
+        (None, RiskLevel.NORMAL, "no_temperature_forecast"),
+    ],
+)
+def test_season_level_boundary(temp, level, reason):
+    temps = None if temp is None else [temp] * 24
+    result = assess_risk(NOW, [], temps, None, RiskConfig())
+    assert result.season_level is level
+    assert result.level is level
+    if reason:
+        assert result.reason_code == reason
+
+
+@pytest.mark.parametrize(
+    "rep",
+    [
+        report(warnings=[warn(WarningLevel.YELLOW)]),
+        report(warnings=[warn(WarningLevel.RED, "ice")]),
+        report(interruptions=[interruption(NOW + H, NOW + 3 * H)]),
+    ],
+)
+def test_season_level_is_kept_apart_from_a_winning_window(rep):
+    result = assess_risk(NOW, [rep], COLD, None)
+    assert result.level > RiskLevel.WINTER
+    assert result.season_level is RiskLevel.WINTER
+    assert assess_risk(NOW, [rep], MILD, None).season_level is RiskLevel.NORMAL
+
+
+def test_season_level_follows_current_call_when_winter_ends_during_held_window():
+    held = report(warnings=[warn(WarningLevel.RED, "ice")])
+    prev = assess_risk(NOW, [held], COLD, None)
+    assert prev.level is RiskLevel.STORM
+    assert prev.season_level is RiskLevel.WINTER
+    later = NOW + H
+    result = assess_risk(later, [report(age=timedelta(minutes=5))], MILD, prev)
+    assert "holding" in result.reason
+    assert result.level is RiskLevel.STORM
+    assert result.season_level is RiskLevel.NORMAL

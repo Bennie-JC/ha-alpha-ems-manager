@@ -57,3 +57,21 @@ def test_matching_recorded_command_is_open(pv) -> None:
 @pytest.mark.parametrize("pv", [True, False])
 def test_no_history_does_not_close_the_flag(pv) -> None:
     assert pv_switch_gate(OPEN, _snap(pv), None) == GateResult(True, "open")
+
+
+@pytest.mark.parametrize("last", [True, False, None])
+def test_active_mode_open_mode1_keeps_the_readback_conditions(last) -> None:
+    """An active-mode mode-1 gate (no shadow evidence) opens the PV switch only
+    through the same read-back conditions."""
+    from custom_components.alpha_ems_manager.alphaess_adapter import mode1_gate
+    from tests.test_dispatch_surface import _gate_snapshot, _recognised
+
+    mode1 = mode1_gate(
+        _recognised(True), _gate_snapshot(), False, require_shadow_evidence=False
+    )
+    assert mode1 == OPEN
+    assert pv_switch_gate(mode1, None, last).open is False
+    assert pv_switch_gate(mode1, _snap(None), last).open is False
+    assert pv_switch_gate(mode1, _snap(True), False) == GateResult(
+        False, "pv_switch_readback_mismatch"
+    )

@@ -75,3 +75,13 @@ def test_default_netting_end_value_is_missing():
 def test_dutch_rules_netting_end_value_is_confirmed():
     assert rules.DUTCH_RULES.netting_end_value.status == "confirmed"
     assert rules.DUTCH_RULES.netting_end_value.source
+
+
+def test_2027_energy_tax_is_announced_not_confirmed_via_rule_statuses():
+    # Frank 2027 guard: the 0.0880 energy tax stays ANNOUNCED until re-checked.
+    for day in (date(2027, 1, 1), date(2027, 6, 1)):
+        tax = _by_name(day)["energy_tax_eur_kwh"]
+        assert tax.value == 0.0880
+        assert tax.status == "announced"
+        assert tax.status != "confirmed"
+    assert rules.RULES_2027.energy_tax_eur_kwh.status == rules.ANNOUNCED
