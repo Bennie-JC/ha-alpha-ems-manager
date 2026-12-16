@@ -3788,6 +3788,21 @@ _NATURAL_SOLVE_LIMIT_S = 10.0
 _NATURAL_TOL_KWH = 1e-5
 
 
+def _natural_floor_kwh(problem: Any, step: int) -> float:
+    """SoC floor (kWh) of a step: the LP/writer floor, or the emergency floor above it.
+
+    Never ``effective_min_soc_percent``: ``problem.battery.min_soc_frac`` is the
+    floor the bridge feeds from the write floor, and the per-step emergency floor
+    (capped at the ceiling) is the one the LP enforces on top of it.
+    """
+    b = problem.battery
+    lo, hi = b.capacity_kwh * b.min_soc_frac, b.capacity_kwh * b.max_soc_frac
+    frac = problem.emergency_floor_frac
+    if frac is None:
+        return lo
+    return max(lo, min(max(float(frac[step]), 0.0) * b.capacity_kwh, hi))
+
+
 def _empty_purchase_counts() -> dict[str, int]:
     """Zeroed per-class counters (diagnostics only)."""
     return {str(c): 0 for c in PurchaseClass}
@@ -4453,17 +4468,18 @@ class LiveSelector:
         """Pins for no-command quarters whose flows differ from the natural ones."""
         problem = self.problem
         b = problem.battery
-        floor, ceiling = (
-            b.capacity_kwh * b.min_soc_frac,
-            b.capacity_kwh * b.max_soc_frac,
-        )
+        ceiling = b.capacity_kwh * b.max_soc_frac
         charge_seg = b.charge_segments(problem.step_h)
         discharge_seg = b.discharge_segments(problem.step_h)
+        # The running SoC follows the inverter: natural flows in a no-command
+        # quarter, the plan's own DC change in a commanded one.
         soc = float(problem.soc0_kwh)
+        plan_soc = soc
         pins: dict[int, StepFlowBounds] = {}
         differs: list[int] = []
         for s in plan.steps:
             if step_has_no_battery_command(s, start, allow_grid_charging):
+                floor = _natural_floor_kwh(problem, s.step)
                 nat = natural_quarter(
                     load_kwh=float(problem.load_kwh[s.step]),
                     pv_kwh=float(problem.pv_kwh[s.step]),
@@ -4511,7 +4527,10 @@ class LiveSelector:
                         <= nat.discharge_ac_kwh + _NATURAL_TOL_KWH
                     ):
                         differs.append(s.step)
-            soc = s.soc_kwh
+                soc = nat.end_soc_kwh
+            else:
+                soc += s.soc_kwh - plan_soc
+            plan_soc = s.soc_kwh
         if not differs:
             return {}
         # Quarters before the first change keep their natural flows (their SoC
@@ -4533,6 +4552,9 @@ class LiveSelector:
         At most ``_NATURAL_MAX_RESOLVES`` re-solves; the last feasible plan is
         kept when it does not settle. Any failure returns the plan unchanged.
         """
+        capability = self.capability
+        if capability is None or self.problem is None:
+            return rounded, reasons
         start = anchor if anchor is not None else datetime(2000, 1, 1, tzinfo=UTC)
         plan, plan_reasons = rounded, reasons
         pinned: dict[int, StepFlowBounds] = {}
@@ -4550,7 +4572,7 @@ class LiveSelector:
                 solved = to_plan(self.problem, raw)
                 plan, plan_reasons = round_to_hold(
                     solved,
-                    self.capability,
+                    capability,
                     self.problem,
                     min_campaign_kwh=MIN_CHARGE_CAMPAIGN_KWH,
                     hysteresis_kwh=CHARGE_CAMPAIGN_HYSTERESIS_KWH,
@@ -4564,13 +4586,12 @@ class LiveSelector:
             return rounded, reasons
         # Standby loss never takes a no-command quarter below the floor (the
         # inverter keeps the SoC there): shift the path up where it would.
-        b = self.problem.battery
-        floor = b.capacity_kwh * b.min_soc_frac
         shift = 0.0
         out_steps = []
         for s in plan.steps:
             soc = s.soc_kwh + shift
             binding = (*s.binding, "natural_hold") if s.step in pinned else s.binding
+            floor = _natural_floor_kwh(self.problem, s.step)
             if soc < floor and step_has_no_battery_command(
                 s, start, allow_grid_charging
             ):

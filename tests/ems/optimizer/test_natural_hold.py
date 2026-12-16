@@ -227,3 +227,98 @@ def _bounds():
     from custom_components.alpha_ems_manager.ems.optimizer import StepFlowBounds
 
     return StepFlowBounds(charge_ac_kwh=(0.0, 0.0), discharge_ac_kwh=(0.0, 0.0))
+
+
+def test_ac4_natural_rows_publish_no_command_and_no_authorisation() -> None:
+    # Deficit quarters (self_consume) and PV-surplus quarters (charge row, not
+    # executable) only: the target builder publishes nothing, so no command and no
+    # grid authorisation reach the intent path.
+    from dataclasses import replace
+
+    problem = _problem([0.05, 0.4, 0.4, 0.4], [0.4, 0.0, 0.0, 0.0], soc0=5.0)
+    _selector, _plan, held, _ = _planned(problem)
+    rows = t.plan_to_quarter_rows(held, START, True)
+    assert rows[0].action == t.ACTION_CHARGE and rows[0].not_executable
+    assert rows[1].action == t.ACTION_SELF_CONSUME
+    assert all(r.grid_authorised_kwh == 0.0 for r in rows)
+    assert ems_runner.lp_target(rows, START, 0.0) is None
+    # Guard: the same surplus row made executable and authorised does publish.
+    live = (replace(rows[0], not_executable=None, grid_authorised_kwh=0.35), *rows[1:])
+    assert ems_runner.lp_target(live, START, 0.0) is not None
+
+
+def _reserve_problem(reserve, soc0_kwh):
+    """A problem from the real bridge, floors fed the way the runtime feeds them."""
+    import dataclasses
+
+    from custom_components.alpha_ems_manager import ems_bridge as bridge
+    from tests.test_ems_bridge import NOW as BRIDGE_NOW
+    from tests.test_ems_bridge import _coordinator_with_options
+
+    opts = {} if reserve["write"] is None else {"emergency_reserve_enabled": True}
+    snap = bridge.snapshot_from_coordinator(_coordinator_with_options(opts), BRIDGE_NOW)
+    problem = bridge.build_problem_inputs(snap).inputs.problem
+    problem = dataclasses.replace(problem, soc0_kwh=soc0_kwh)
+    if reserve["write"] is not None:
+        frac = (reserve["write"] / 100.0,) * problem.steps
+        problem = dataclasses.replace(problem, emergency_floor_frac=frac)
+    return problem
+
+
+# (write floor % enforced above the LP floor or None, policy floor %): the policy
+# field (effective_min_soc_percent) sits below the write floor when raised.
+_RESERVE_STATES = [
+    pytest.param({"write": None, "policy": 20.0}, id="reserve-off"),
+    pytest.param({"write": 30.0, "policy": 4.0}, id="reserve-on-not-raised"),
+    pytest.param({"write": 60.0, "policy": 4.0}, id="reserve-on-raised"),
+]
+
+
+@pytest.mark.parametrize("reserve", _RESERVE_STATES)
+def test_ac6_runner_plan_respects_the_write_floor_not_the_policy_floor(
+    reserve,
+) -> None:
+    problem = _reserve_problem(reserve, soc0_kwh=8.5)
+    cap = problem.battery.capacity_kwh
+    lp_floor = cap * problem.battery.min_soc_frac
+    write_floor = cap * (reserve["write"] or 100 * problem.battery.min_soc_frac) / 100
+    policy_floor = cap * reserve["policy"] / 100
+    if reserve["write"] is not None:
+        assert write_floor > policy_floor  # the two floors really differ
+    selector, _plan, held, _ = _planned(problem)
+    assert selector.problem is problem
+    # The re-solve itself succeeded (pins against the wrong floor are infeasible
+    # and would fall back to the unchanged plan).
+    assert selector.natural_replans >= 1
+    prev = problem.soc0_kwh
+    for s in held.steps:
+        # Never below the write floor, unless the start was already below it.
+        assert s.soc_kwh >= min(write_floor, prev) - 1e-6, s.step
+        assert s.soc_kwh >= lp_floor - 1e-6
+        prev = s.soc_kwh
+    assert _assert_natural_path_floors(problem, held) > 0
+
+
+def _assert_natural_path_floors(problem, plan) -> int:
+    """Every no-command quarter equals natural_quarter against the step's floor."""
+    soc, seen = problem.soc0_kwh, 0
+    b = problem.battery
+    for s in plan.steps:
+        if t.step_has_no_battery_command(s, START):
+            nat = natural_quarter(
+                load_kwh=problem.load_kwh[s.step],
+                pv_kwh=problem.pv_kwh[s.step],
+                soc_kwh=soc,
+                floor_kwh=ems_runner._natural_floor_kwh(problem, s.step),
+                ceiling_kwh=b.capacity_kwh * b.max_soc_frac,
+                standby_kw=b.standby_kw,
+                step_h=problem.step_h,
+                charge_segments=b.charge_segments(problem.step_h),
+                discharge_segments=b.discharge_segments(problem.step_h),
+            )
+            # Draining to the floor may fall short by the later standby loss.
+            assert s.discharge_ac_kwh <= nat.discharge_ac_kwh + 1e-4
+            assert s.discharge_ac_kwh >= nat.discharge_ac_kwh - 0.1
+            seen += 1
+        soc = s.soc_kwh
+    return seen
