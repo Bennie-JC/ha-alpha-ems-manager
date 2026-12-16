@@ -81,6 +81,13 @@ jobs:
       - name: Read the highspy pin from manifest.json
         run: >-
           echo "HIGHSPY_PIN=$(python3 -c "import json;print(next(r for r in json.load(open('custom_components/alpha_ems_manager/manifest.json'))['requirements'] if r.startswith('highspy==')))")" >> "$GITHUB_ENV"
+      - name: Pull the smoke image with retry
+        run: |
+          for i in 1 2 3; do
+            docker pull public.ecr.aws/docker/library/python:3.13-alpine && break
+            [ "$i" = 3 ] && exit 1
+            sleep $((i * 15))
+          done
       - name: Run the smoke script
         run: |
           docker run --rm -e HIGHSPY_PIN -v "$PWD":/w -w /w public.ecr.aws/docker/library/python:3.13-alpine sh -c '
@@ -106,6 +113,13 @@ jobs:
       - name: Read the highspy pin from manifest.json
         run: >-
           echo "HIGHSPY_PIN=$(python3 -c "import json;print(next(r for r in json.load(open('custom_components/alpha_ems_manager/manifest.json'))['requirements'] if r.startswith('highspy==')))")" >> "$GITHUB_ENV"
+      - name: Pull the smoke image with retry
+        run: |
+          for i in 1 2 3; do
+            docker pull public.ecr.aws/docker/library/python:3.14-alpine && break
+            [ "$i" = 3 ] && exit 1
+            sleep $((i * 15))
+          done
       - name: Run the smoke script
         run: |
           docker run --rm -e HIGHSPY_PIN -v "$PWD":/w -w /w public.ecr.aws/docker/library/python:3.14-alpine sh -c '
