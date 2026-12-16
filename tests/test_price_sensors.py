@@ -99,14 +99,18 @@ def make_coordinator(market=MARKET, config=None, own_source: bool = True) -> Mag
     """A coordinator whose ``priced_quarters`` is the real method.
 
     ``own_source=False`` is the state with ``own_price_source_enabled`` off: the
-    coordinator then has no price store at all.
+    price store still exists and holds days, but there is no price service and
+    the stored days are never read back.
     """
     state = SimpleNamespace(
-        price_store=make_store(market) if own_source else None,
+        price_store=make_store(market),
+        price_service=object() if own_source else None,
         config=config or make_config(),
     )
+    state._own_prices_active = lambda: AlphaEmsCoordinator._own_prices_active(state)
     coord = MagicMock(spec=AlphaEmsCoordinator)
     coord.price_store = state.price_store
+    coord.price_service = state.price_service
     coord.config = state.config
     coord.market_quarters.side_effect = lambda: AlphaEmsCoordinator.market_quarters(
         state
@@ -306,10 +310,12 @@ def make_real(market=MARKET, config=None):
     """A real-method state whose store counts its reads, plus a pricing spy."""
     state = SimpleNamespace(
         price_store=make_store(market),
+        price_service=object(),
         config=config or make_config(),
         priced_quarters_error=None,
         _priced_quarters_cache=None,
     )
+    state._own_prices_active = lambda: AlphaEmsCoordinator._own_prices_active(state)
     return state
 
 
@@ -418,7 +424,8 @@ def test_price_unavailable_reason_codes(monkeypatch, case, expected):
         unconfirmed=case == "unconfirmed",
     )
     coord = SimpleNamespace(
-        price_store=None if case == "source_off" else object(),
+        price_store=object(),
+        price_service=None if case == "source_off" else object(),
         config=SimpleNamespace(supplier_id=supplier, contract_id="c"),
         priced_quarters_error="boom" if case == "failed" else None,
         tariff_rules_missing=case == "rules",

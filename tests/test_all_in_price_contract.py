@@ -63,6 +63,8 @@ def make_config() -> SimpleNamespace:
 def make_state() -> SimpleNamespace:
     state = SimpleNamespace(
         price_store=FakeStore(),
+        price_service=object(),
+        _own_prices_active=lambda: True,
         config=make_config(),
         price_own_rejected={},
         _price_index_resolver=lambda day, tz: (

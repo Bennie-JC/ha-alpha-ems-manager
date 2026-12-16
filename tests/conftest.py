@@ -264,6 +264,7 @@ def control_surface(hass: HomeAssistant) -> None:
         DISPATCH_POWER,
         DISPATCH_PV_SWITCH,
         DISPATCH_TIMER,
+        GATED_DISPATCH_MODE_LABELS,
         NUMBER_DISCHARGE_CUTOFF_SOC,
     )
 
@@ -291,7 +292,14 @@ def control_surface(hass: HomeAssistant) -> None:
     # and a fixture that started it off would let a test pass while the real
     # installation curtailed production.
     hass.states.async_set(DISPATCH_ENABLE, "off")
-    hass.states.async_set(DISPATCH_MODE_SELECT, DISPATCH_MODE_LABELS[2])
+    # The select offers the standard eight numbered modes; the dispatch send path
+    # resolves its labels from these options and sends nothing without them.
+    known = {**GATED_DISPATCH_MODE_LABELS, **DISPATCH_MODE_LABELS}
+    hass.states.async_set(
+        DISPATCH_MODE_SELECT,
+        DISPATCH_MODE_LABELS[2],
+        {"options": [known.get(n, f"Mode {n} ({n})") for n in range(1, 9)]},
+    )
     hass.states.async_set(DISPATCH_POWER, "0.0")
     hass.states.async_set(DISPATCH_CUTOFF_SOC, "4")
     hass.states.async_set(DISPATCH_DURATION, "0")

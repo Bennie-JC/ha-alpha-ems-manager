@@ -75,6 +75,7 @@ from custom_components.alpha_ems_manager.ems.planner.fallback import (
     choose,
 )
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
+from tests.dispatch_labels import STANDARD_MODE_LABELS
 from tests.tariff_fixtures import confirmed_tariffs  # noqa: F401
 
 from .test_ems_live_steering import CHARGING
@@ -85,7 +86,11 @@ pytestmark = pytest.mark.usefixtures("confirmed_tariffs")
 def arm(power_kw: float = -2.3, mode: int = 2) -> tuple[CommandStep, ...]:
     """Return a healthy mode-2 charge arm."""
     return plan_dispatch_arm(
-        mode=mode, power_kw=power_kw, cutoff_soc_percent=95, duration_minutes=20
+        mode=mode,
+        power_kw=power_kw,
+        cutoff_soc_percent=95,
+        duration_minutes=20,
+        mode_labels=STANDARD_MODE_LABELS,
     )
 
 
@@ -127,7 +132,7 @@ def test_the_six_conflicting_families_are_all_declared() -> None:
 
 def test_selecting_a_mode_uses_the_exact_package_label() -> None:
     """The package parses the number out of the label, so near enough is wrong."""
-    step = dispatch_mode_step(2)
+    step = dispatch_mode_step(2, STANDARD_MODE_LABELS)
 
     assert (step.domain, step.service) == SERVICE_SELECT_OPTION
     assert step.entity_id == DISPATCH_MODE_SELECT
@@ -138,7 +143,7 @@ def test_selecting_a_mode_uses_the_exact_package_label() -> None:
 def test_an_unknown_mode_fails_loudly_rather_than_selecting_nothing() -> None:
     """A select that silently sends nothing is worse than one that raises."""
     with pytest.raises(KeyError):
-        dispatch_mode_step(19)
+        dispatch_mode_step(19, STANDARD_MODE_LABELS)
 
 
 def test_the_select_service_is_permitted_and_is_the_only_addition() -> None:
@@ -186,6 +191,7 @@ def test_the_arm_asserts_the_pv_switch_rather_than_assuming_it() -> None:
         cutoff_soc_percent=95,
         duration_minutes=20,
         pv_enabled=False,
+        mode_labels=STANDARD_MODE_LABELS,
     )
     pv_off = next(step for step in curtailing if step.entity_id == DISPATCH_PV_SWITCH)
     assert pv_off.service == "turn_off"
@@ -268,7 +274,12 @@ def test_a_healthy_mode_two_charge_is_permitted_at_both_boundaries() -> None:
     steps = arm()
 
     assert steps_outside_capability(steps) == ()
-    assert dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, steps) is None
+    assert (
+        dispatch_refusal(
+            EXECUTION_INTENT_GRID_CHARGE, steps, mode_labels=STANDARD_MODE_LABELS
+        )
+        is None
+    )
 
 
 @pytest.mark.parametrize("power_kw", [0.1, 1.0, 2.3, 20.0])
@@ -282,7 +293,9 @@ def test_a_positive_dispatch_power_is_refused(power_kw: float) -> None:
 
     assert steps_outside_capability(steps) == (), "the entity itself is permitted"
     assert (
-        dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, steps)
+        dispatch_refusal(
+            EXECUTION_INTENT_GRID_CHARGE, steps, mode_labels=STANDARD_MODE_LABELS
+        )
         == CONTROL_REFUSE_DISPATCH_SIGN
     )
 
@@ -297,7 +310,11 @@ def test_zero_and_negative_powers_are_permitted(power_kw: float) -> None:
     previous charge running into the reversal it was told to stop.
     """
     assert (
-        dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, plan_dispatch_power(power_kw))
+        dispatch_refusal(
+            EXECUTION_INTENT_GRID_CHARGE,
+            plan_dispatch_power(power_kw),
+            mode_labels=STANDARD_MODE_LABELS,
+        )
         is None
     )
 
@@ -313,7 +330,11 @@ def test_a_gated_mode_is_refused_even_though_it_is_modelled(mode: int) -> None:
     assert mode in DISPATCH_MODE_LABELS
     assert mode not in CONTROL_EXECUTABLE_DISPATCH_MODES
     assert (
-        dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, (dispatch_mode_step(mode),))
+        dispatch_refusal(
+            EXECUTION_INTENT_GRID_CHARGE,
+            (dispatch_mode_step(mode, STANDARD_MODE_LABELS),),
+            mode_labels=STANDARD_MODE_LABELS,
+        )
         == CONTROL_REFUSE_DISPATCH_MODE
     )
 
@@ -321,7 +342,9 @@ def test_a_gated_mode_is_refused_even_though_it_is_modelled(mode: int) -> None:
 def test_an_arm_in_a_gated_mode_is_refused_whole() -> None:
     """The refusal is on the list, so there are no partial writes."""
     assert (
-        dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, arm(mode=7))
+        dispatch_refusal(
+            EXECUTION_INTENT_GRID_CHARGE, arm(mode=7), mode_labels=STANDARD_MODE_LABELS
+        )
         == CONTROL_REFUSE_DISPATCH_MODE
     )
 
@@ -333,7 +356,9 @@ def test_an_unlabelled_mode_string_is_refused() -> None:
     )
 
     assert (
-        dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, (step,))
+        dispatch_refusal(
+            EXECUTION_INTENT_GRID_CHARGE, (step,), mode_labels=STANDARD_MODE_LABELS
+        )
         == CONTROL_REFUSE_DISPATCH_MODE
     )
 
@@ -383,7 +408,9 @@ async def test_the_send_site_refuses_a_gated_mode(hass: HomeAssistant) -> None:
     """Same boundary, other half of the value check."""
     with pytest.raises(ControlActionNotPermitted) as caught:
         await async_execute(
-            hass, (dispatch_mode_step(7),), intent=EXECUTION_INTENT_GRID_CHARGE
+            hass,
+            (dispatch_mode_step(7, STANDARD_MODE_LABELS),),
+            intent=EXECUTION_INTENT_GRID_CHARGE,
         )
 
     assert CONTROL_REFUSE_DISPATCH_MODE in str(caught.value)

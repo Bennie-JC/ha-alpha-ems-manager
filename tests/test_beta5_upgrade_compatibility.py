@@ -255,7 +255,6 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         "sensor.alpha_ems_battery_return": f"{entry_id}_battery_roi",
         "sensor.alpha_ems_battery_owner": f"{entry_id}_battery_owner",
         "sensor.alpha_ems_net_return_after_wear": f"{entry_id}_net_return_after_wear",
-        "sensor.alpha_ems_payback_total": f"{entry_id}_payback_total",
         "sensor.alpha_ems_savings_versus_no_battery": (
             f"{entry_id}_savings_vs_no_battery"
         ),

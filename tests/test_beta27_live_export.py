@@ -86,6 +86,7 @@ from custom_components.alpha_ems_manager.ems.execution.translate import (
 from custom_components.alpha_ems_manager.ems.optimizer import Problem, solve_plan
 from custom_components.alpha_ems_manager.execution import admit_plan, parse_target
 from custom_components.alpha_ems_manager.safety import ExportRequest, authorize_export
+from tests.dispatch_labels import STANDARD_MODE_LABELS
 
 QUARTER_SECONDS = 15 * 60
 
@@ -600,33 +601,48 @@ def test_a_negative_power_under_an_export_intent_is_refused() -> None:
     """The value gate, keyed on the intent. Wrong-way dispatch cannot be sent."""
     steps = plan_dispatch_power(-2.2)
 
-    assert dispatch_refusal(EXECUTION_INTENT_NET_EXPORT, steps) == (
-        CONTROL_REFUSE_DISPATCH_SIGN
+    assert dispatch_refusal(
+        EXECUTION_INTENT_NET_EXPORT, steps, mode_labels=STANDARD_MODE_LABELS
+    ) == (CONTROL_REFUSE_DISPATCH_SIGN)
+    assert (
+        dispatch_refusal(
+            EXECUTION_INTENT_GRID_CHARGE, steps, mode_labels=STANDARD_MODE_LABELS
+        )
+        is None
     )
-    assert dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, steps) is None
 
 
 def test_a_positive_power_under_a_charge_intent_is_refused() -> None:
     """And symmetrically, which a single scalar could not express."""
     steps = plan_dispatch_power(2.2)
 
-    assert dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, steps) == (
-        CONTROL_REFUSE_DISPATCH_SIGN
+    assert dispatch_refusal(
+        EXECUTION_INTENT_GRID_CHARGE, steps, mode_labels=STANDARD_MODE_LABELS
+    ) == (CONTROL_REFUSE_DISPATCH_SIGN)
+    assert (
+        dispatch_refusal(
+            EXECUTION_INTENT_NET_EXPORT, steps, mode_labels=STANDARD_MODE_LABELS
+        )
+        is None
     )
-    assert dispatch_refusal(EXECUTION_INTENT_NET_EXPORT, steps) is None
 
 
 def test_a_missing_or_unknown_intent_fails_closed() -> None:
     """No intent is not a licence to guess a direction."""
-    assert dispatch_refusal(None, plan_dispatch_power(2.2)) == (
-        CONTROL_REFUSE_DISPATCH_SIGN
-    )
-    assert dispatch_refusal("serve_load", plan_dispatch_power(2.2)) == (
-        CONTROL_REFUSE_DISPATCH_SIGN
-    )
+    assert dispatch_refusal(
+        None, plan_dispatch_power(2.2), mode_labels=STANDARD_MODE_LABELS
+    ) == (CONTROL_REFUSE_DISPATCH_SIGN)
+    assert dispatch_refusal(
+        "serve_load", plan_dispatch_power(2.2), mode_labels=STANDARD_MODE_LABELS
+    ) == (CONTROL_REFUSE_DISPATCH_SIGN)
     # Zero is permitted for either, and has to be: it is what the cleanup writes
     # and what the direction gate produces when it will not command a direction.
-    assert dispatch_refusal(None, plan_dispatch_power(0.0)) is None
+    assert (
+        dispatch_refusal(
+            None, plan_dispatch_power(0.0), mode_labels=STANDARD_MODE_LABELS
+        )
+        is None
+    )
 
 
 def test_zero_matches_every_intent() -> None:
@@ -640,7 +656,12 @@ def test_zero_matches_every_intent() -> None:
     assert not sign_matches_intent(None, 0.0)
     assert not sign_matches_intent(None, 1.0)
     assert not sign_matches_intent("serve_load", 1.0)
-    assert dispatch_refusal(None, plan_dispatch_power(0.0)) is None
+    assert (
+        dispatch_refusal(
+            None, plan_dispatch_power(0.0), mode_labels=STANDARD_MODE_LABELS
+        )
+        is None
+    )
 
 
 def test_a_live_export_arm_touches_only_the_dispatch_surface() -> None:
@@ -657,12 +678,18 @@ def test_a_live_export_arm_touches_only_the_dispatch_surface() -> None:
         cutoff_soc_percent=21,
         duration_minutes=20,
         pv_enabled=True,
+        mode_labels=STANDARD_MODE_LABELS,
     )
 
     entities = {step.entity_id for step in steps}
     assert not entities & set(DISCHARGE_FAMILY.entities), entities
     assert steps_outside_capability(steps) == ()
-    assert dispatch_refusal(EXECUTION_INTENT_NET_EXPORT, steps) is None
+    assert (
+        dispatch_refusal(
+            EXECUTION_INTENT_NET_EXPORT, steps, mode_labels=STANDARD_MODE_LABELS
+        )
+        is None
+    )
 
     power = [step for step in steps if step.entity_id == DISPATCH_POWER]
     assert len(power) == 1

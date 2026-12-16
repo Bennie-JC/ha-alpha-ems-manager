@@ -55,6 +55,7 @@ from .alphaess_adapter import (
     extended_dispatch_gate,
     parse_extended_allowlist,
     read_discharge_cutoff_percent,
+    read_dispatch_mode_labels,
     read_snapshot,
 )
 from .alphaess_device import (
@@ -87,6 +88,7 @@ from .alphaess_device import (
     plan_dispatch_stop,
     plan_marker_claim,
     plan_release_marker,
+    planning_mode_labels,
 )
 from .alphaess_recognition import read_recognition_inputs, recognise
 from .api import load_forecast_from
@@ -549,7 +551,8 @@ from .ems.optimizer.params import (
 from .ems.outage.publisher import OutagePublisher, outage_detection_configured
 from .ems.outage.state import OutageState
 from .ems.prices.blocks import price_day_to_blocks
-from .ems.prices.quarters import market_day_quarters
+from .ems.prices.quarters import market_day_of, market_day_quarters
+from .ems.prices.types import build_price_day
 from .ems.tariffs import priced_intervals
 from .ems.tariffs.all_in import AllInPriceService
 from .ems.tariffs.from_options import tariff_rules_missing
@@ -566,7 +569,7 @@ from .ems_plan_view import (
 )
 from .ems_price_client import PriceHttpClient
 from .ems_price_service import PriceService, next_attempt
-from .ems_price_store import PriceStore
+from .ems_price_store import PRICE_DAY_SOURCE_EXTERNAL, PriceStore
 from .ems_runner import (
     BLOCKED_UNCONFIRMED_TARIFFS,
     SOURCE_LP,
@@ -2886,11 +2889,14 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.runtime_store.async_load()
         await self.evidence_store.async_load()
         error_trend(self)  # restore the stored trend before sensors read it
+        # The store always exists: realized and external-sensor price days are
+        # persisted whatever the option says. Only the option decides whether
+        # stored days are read back into planning (see _own_prices_active).
+        self.price_store = PriceStore(
+            self.hass, self.entry.entry_id, self.config.price_retention_days
+        )
+        await self.price_store.async_load()
         if self.config.own_price_source_enabled:
-            self.price_store = PriceStore(
-                self.hass, self.entry.entry_id, self.config.price_retention_days
-            )
-            await self.price_store.async_load()
             self.price_service = PriceService(
                 self.price_store,
                 PriceHttpClient(async_get_clientsession(self.hass)),
@@ -5588,7 +5594,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         a store write or an options change makes the next call recompute.
         """
         store = self.price_store
-        if store is None:
+        if store is None or not self._own_prices_active():
             return []
         stored_days = tuple((day, store.get_day(day)) for day in store.days())
         tz = dt_util.get_default_time_zone()
@@ -5672,7 +5678,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         :meth:`priced_quarters`.
         """
         store = self.price_store
-        if store is None:
+        if store is None or not self._own_prices_active():
             return []
         return sorted(
             quarter
@@ -8742,15 +8748,30 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # cleared it, and an unmarked hold reads as somebody else's (#2113).
             steps = (
                 *plan_marker_claim(),
-                dispatch_mode_step(DISPATCH_MODE_SOC_CONTROL),
+                dispatch_mode_step(
+                    DISPATCH_MODE_SOC_CONTROL, self._planning_mode_labels()
+                ),
                 *plan_dispatch_power(0.0),
                 *plan_dispatch_cutoff(wanted),
                 *plan_dispatch_rearm(duration),
             )
         else:
-            steps = plan_dispatch_floor_hold(wanted, duration)
+            steps = plan_dispatch_floor_hold(
+                wanted, duration, self._planning_mode_labels()
+            )
         await self._async_write_floor_hold(
             steps, wanted, now=now, verify=EXECUTION_VERIFY_DISPATCH_FIELDS
+        )
+
+    def _planning_mode_labels(self) -> Any:
+        """Return the labels to plan mode steps with: the select's own spelling.
+
+        A mode the select does not offer keeps the package spelling for planning
+        only; the send boundary refuses every mode step then.
+        """
+        hass = getattr(self, "hass", None)
+        return planning_mode_labels(
+            None if hass is None else read_dispatch_mode_labels(hass)
         )
 
     async def _async_write_floor_hold(
@@ -8896,7 +8917,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             None if snapshot is None else snapshot.dispatch_duration_minutes
         )
         if not await self._async_write_floor_hold(
-            plan_dispatch_floor_hold(wanted, duration),
+            plan_dispatch_floor_hold(wanted, duration, self._planning_mode_labels()),
             wanted,
             now=now,
             verify=EXECUTION_VERIFY_FLOOR_HOLD,
@@ -9329,6 +9350,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             if snapshot is None
                             else snapshot.dispatch_duration_minutes
                         ),
+                        self._planning_mode_labels(),
                     ),
                     floor,
                     now=now,
@@ -10722,11 +10744,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # the decision layer entirely makes "prices change no decision" something
         # the structure guarantees rather than something a test checks.
         price_forecasts = self._price_forecasts_safely(now=now, today=today, tz=tz)
-        if self.price_store is not None:
+        if self._own_prices_active():
             price_forecasts = self._with_own_prices(price_forecasts, now, today, tz)
         self.price_forecasts = price_forecasts
         update_price_history(self.price_history, price_forecasts, now)
         capture_day_prices(self._day_prices, price_forecasts, tz)
+        self._persist_price_days(price_forecasts, now)
         # **The one measurement the unknown-price policy needs and nobody has
         # taken.** The publication *time* is deliberately not modelled anywhere --
         # day-ahead can publish early or late -- so the instant tomorrow first
@@ -15132,8 +15155,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         or VAT), so history is never re-priced under today's options and the basis
         label of the day is unchanged.
         """
-        if self.price_store is None or all(
-            b is not None and s is not None for b, s in zip(buy, sell, strict=True)
+        if (
+            self.price_store is None
+            or not self._own_prices_active()
+            or all(
+                b is not None and s is not None for b, s in zip(buy, sell, strict=True)
+            )
         ):
             return
         stored = self.price_store.get_day(day)
@@ -15864,7 +15891,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         A day that fails the plausibility check is rejected and the reason is
         kept for the diagnostics block.
         """
-        stored = self.price_store.get_day(day) if self.price_store else None
+        store = self.price_store if self._own_prices_active() else None
+        stored = store.get_day(day) if store is not None else None
         if stored is None or not stored.complete:
             return None
         verdict = price_plausibility(
@@ -15887,9 +15915,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             today_available=True,
             tomorrow_available=True,
             provenance=PriceProvenance(
-                source_updated_at=self.price_store.fetched_at(day)
-                if self.price_store
-                else None
+                source_updated_at=store.fetched_at(day) if store is not None else None
             ),
         )
         if not forecast.available:
@@ -15965,6 +15991,47 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
         return merged
 
+    def _own_prices_active(self) -> bool:
+        """Whether the own price source option is on (the service exists then).
+
+        The store exists whatever the option says, so consumers gate on this.
+        """
+        return self.price_service is not None
+
+    def _persist_price_days(self, forecasts: Mapping[Any, Any], now: datetime) -> None:
+        """Write realized and external-sensor market days to the price store.
+
+        A day is built from the market prices of the forecast intervals, grouped
+        by market day. A complete stored day is never replaced, a day equal to
+        the stored one is skipped, and an incomplete day never replaces a stored
+        day that holds at least as many quarters, so nothing saves needlessly.
+        """
+        store = self.price_store
+        if store is None or store.read_only:
+            return
+        try:
+            points: dict[date, dict[datetime, float]] = {}
+            for forecast in forecasts.values():
+                for interval in getattr(forecast, "intervals", ()) or ():
+                    price = getattr(interval, "market_price_eur_kwh", None)
+                    if price is None:
+                        continue
+                    start = interval.start_utc
+                    points.setdefault(market_day_of(start), {})[start] = float(price)
+            for day, quarters in points.items():
+                current = store.get_day(day)
+                if current is not None and current.complete:
+                    continue
+                new = build_price_day(day, PRICE_DAY_SOURCE_EXTERNAL, quarters, [])
+                if current is not None and (
+                    current.prices == new.prices
+                    or (not new.complete and len(current.prices) >= len(new.prices))
+                ):
+                    continue
+                store.put_day(new, now)
+        except Exception:
+            _LOGGER.debug("price day persistence failed", exc_info=True)
+
     def _seed_own_prices(self) -> None:
         """Seed the price history and day capture from the store at startup."""
         try:
@@ -15973,6 +16040,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             seeded = self._with_own_prices({}, now, now.date(), tz)
             update_price_history(self.price_history, seeded, now)
             capture_day_prices(self._day_prices, seeded, tz)
+            self._persist_price_days(seeded, now)
             if seeded:
                 self.price_forecasts = seeded
         except Exception:
@@ -16019,6 +16087,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.price_forecasts = merged
                 update_price_history(self.price_history, merged, local)
                 capture_day_prices(self._day_prices, merged, tz)
+                self._persist_price_days(merged, local)
             store.schedule_save()
             after = {
                 d
@@ -17283,7 +17352,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # volatile dispatch registers an external reset can change mid-run, so
             # the renewal rewrites them as the start does: mode, power, cutoff,
             # dead-man. One renewal per economic cadence, never a write storm.
-            stage_two = (dispatch_mode_step(DISPATCH_MODE_SOC_CONTROL),)
+            stage_two = (
+                dispatch_mode_step(
+                    DISPATCH_MODE_SOC_CONTROL, self._planning_mode_labels()
+                ),
+            )
             if setpoint is not None:
                 stage_two += plan_dispatch_power(setpoint.applied_kw)
             if safe_cutoff is None:
@@ -17348,6 +17421,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 verify_stage_two = EXECUTION_VERIFY_DISPATCH_FIELDS
                 stage_two = plan_dispatch_arm(
                     mode=DISPATCH_MODE_SOC_CONTROL,
+                    mode_labels=self._planning_mode_labels(),
                     power_kw=setpoint.applied_kw,
                     cutoff_soc_percent=safe_cutoff,
                     duration_minutes=deadman_minutes(None),
@@ -17380,7 +17454,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # answerable once you know what is being executed, and an unknown intent
         # fails closed rather than defaulting to a direction.
         if refusal is None and commands:
-            refusal = dispatch_refusal(live_intent, commands)
+            refusal = dispatch_refusal(
+                live_intent,
+                commands,
+                mode_labels=read_dispatch_mode_labels(self.hass),
+            )
         if refusal is not None:
             commands = ()
             stage_one = stage_two = ()
