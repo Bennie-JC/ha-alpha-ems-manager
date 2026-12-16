@@ -4087,6 +4087,14 @@ def _commanded_kw(plan: Any, anchor: datetime, now: datetime) -> float | None:
         return None
 
 
+def _row_at(rows: Iterable[RowSpec], now: datetime) -> tuple[str | None, Any]:
+    """Return ``(action, start)`` of the row covering ``now``, else ``(None, None)``."""
+    for row in rows:
+        if row.start <= now < row.end:
+            return row.action, row.start
+    return None, None
+
+
 def _executed_kw(rows: Iterable[RowSpec], now: datetime) -> float | None:
     """Battery power (kW, unsigned) the decision of the quarter at ``now`` executes.
 
@@ -4180,6 +4188,10 @@ class LiveSelector:
         #: (a hold, or a step below the minimum delivery); ``None`` when no
         #: decision covers ``now``. Read by the floor-hold decision.
         self.executed_step_kw: float | None = None
+        #: Action and start of the plan row covering ``now`` (``None`` when no
+        #: row covers it). Read by the explicit-hold execution.
+        self.current_row_action: str | None = None
+        self.current_row_start: datetime | None = None
         #: Last ``ok`` outcome with its solve time, reused on idle cycles.
         self._last_ok: tuple[PlannerOutcome, datetime] | None = None
         #: Shadow count of the non-steerable quarters of the last LP plan.
@@ -4310,6 +4322,8 @@ class LiveSelector:
         self._prev_charge_starts = frozenset()
         self.commanded_battery_kw = None
         self.executed_step_kw = None
+        self.current_row_action = None
+        self.current_row_start = None
 
     def _curtail_rows_of(
         self, plan: PlanResult, rows: tuple[RowSpec, ...]
@@ -4729,6 +4743,8 @@ class LiveSelector:
         self.purchase_class_counts = _empty_purchase_counts()
         self.commanded_battery_kw = None
         self.executed_step_kw = None
+        self.current_row_action = None
+        self.current_row_start = None
         try:
             mode = parse_steering(steering)
             if mode is Steering.EMS_LP:
@@ -4899,6 +4915,7 @@ class LiveSelector:
             self.source = SOURCE_LP
             self.commanded_battery_kw = _commanded_kw(outcome.plan, anchor, now)
             self.executed_step_kw = _executed_kw(rows, now)
+            self.current_row_action, self.current_row_start = _row_at(rows, now)
             if revision is not None:
                 for target in targets:
                     target["revision"] = revision(
