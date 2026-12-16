@@ -274,7 +274,7 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     ),
     REASON_NO_CHALLENGER_FORECAST: (
         "No weather-based comparison forecast has been issued yet (the weather "
-        "model or the load history is missing), so no day can be scored."
+        "model is not ready), so no day can be scored."
     ),
     REASON_COMPARISON_DISABLED: (
         "The weather-based comparison forecast is switched off by design (the "

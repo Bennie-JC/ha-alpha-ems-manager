@@ -61,6 +61,7 @@ from ..ems.forecast.weather_errors import learn_error_table
 from ..ems.forecast.weather_obs import ObsBuffer
 from ..ems_bridge import entry_options
 from ..ems_history import (
+    LOAD_TREND_DAY_KEY,
     FixedSeriesForecaster,
     base_quarter_kwh,
     ensure_load_basis,
@@ -402,7 +403,7 @@ async def learn_battery(coord: Any) -> None:
 
 
 SCORE_KEY = "load_score_day"
-TREND_DAY_KEY = "load_trend_day"
+TREND_DAY_KEY = LOAD_TREND_DAY_KEY
 TREND_KEY = "forecast_error_trend"
 
 
