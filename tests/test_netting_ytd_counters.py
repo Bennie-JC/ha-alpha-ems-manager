@@ -141,15 +141,15 @@ async def test_counters_reset_on_the_first_slot_of_a_new_local_year(
 ) -> None:
     store = _store(hass)
     # 23:30 UTC on 31 Dec is already 00:30 on 1 Jan in Amsterdam.
-    last_utc_year = datetime(2026, 12, 31, 22, 45, tzinfo=UTC)  # 23:45 local
-    first_local_year = datetime(2026, 12, 31, 23, 0, tzinfo=UTC)  # 00:00 local 2027
+    last_utc_year = datetime(2025, 12, 31, 22, 45, tzinfo=UTC)  # 23:45 local
+    first_local_year = datetime(2025, 12, 31, 23, 0, tzinfo=UTC)  # 00:00 local 2026
     store.merge([_sample("baseline", last_utc_year, imp=50.0)])
-    assert store.netting_ytd.year == 2026
+    assert store.netting_ytd.year == 2025
     store.merge([_sample("lp", first_local_year, exp=1.0)])
     # The reset came first, so there is no headroom left from 2026.
     assert _net(store, "lp") == pytest.approx(1.0 * FEED_IN)
     ytd = store.netting_ytd
-    assert (ytd.year, ytd.import_kwh, ytd.export_kwh) == (2027, 0.0, 0.0)
+    assert (ytd.year, ytd.import_kwh, ytd.export_kwh) == (2026, 0.0, 0.0)
     assert ytd.partial_year is False
 
 
@@ -157,10 +157,74 @@ async def test_a_late_sample_of_an_older_year_is_left_alone(
     hass: HomeAssistant,
 ) -> None:
     store = _store(hass)
-    store.merge([_sample("baseline", datetime(2027, 1, 5, tzinfo=UTC), imp=4.0)])
-    store.merge([_sample("lp", datetime(2026, 12, 20, tzinfo=UTC), exp=2.0)])
+    store.merge([_sample("baseline", datetime(2026, 1, 5, tzinfo=UTC), imp=4.0)])
+    store.merge([_sample("lp", datetime(2025, 12, 20, tzinfo=UTC), exp=2.0)])
     assert _net(store, "lp") == pytest.approx(2.0 * IMPORT_PRICE)
-    assert (store.netting_ytd.year, store.netting_ytd.import_kwh) == (2027, 4.0)
+    assert (store.netting_ytd.year, store.netting_ytd.import_kwh) == (2026, 4.0)
+
+
+def _ams(y: int, m: int, d: int) -> datetime:
+    return datetime(y, m, d, 12, 0, tzinfo=AMS).astimezone(UTC)
+
+
+async def test_default_start_resets_on_1_january_not_on_1_july(
+    hass: HomeAssistant,
+) -> None:
+    store = _store(hass)
+    assert store.period_start == (1, 1)
+    store.merge([_sample("baseline", _ams(2025, 6, 30), imp=10.0)])
+    store.merge([_sample("lp", _ams(2025, 7, 1), exp=4.0)])
+    assert _net(store, "lp") == pytest.approx(4.0 * IMPORT_PRICE)
+    store.merge([_sample("lp2", _ams(2026, 1, 1), exp=1.0)])
+    assert _net(store, "lp2") == pytest.approx(1.0 * FEED_IN)
+    assert store.netting_ytd.year == 2026
+
+
+async def test_start_1_july_resets_on_1_july_and_not_on_1_january(
+    hass: HomeAssistant,
+) -> None:
+    store = _store(hass)
+    store.period_start = (7, 1)
+    store.merge([_sample("baseline", _ams(2025, 6, 30), imp=10.0)])
+    assert store.netting_ytd.year == 2024
+    # 1 July opens the 2025 settlement year: the headroom is gone.
+    store.merge([_sample("lp", _ams(2025, 7, 1), exp=4.0)])
+    assert _net(store, "lp") == pytest.approx(4.0 * FEED_IN)
+    assert (store.netting_ytd.year, store.netting_ytd.import_kwh) == (2025, 0.0)
+
+
+async def test_a_billing_year_started_mid_year_keeps_headroom_over_1_january(
+    hass: HomeAssistant,
+) -> None:
+    store = _store(hass)
+    store.period_start = (7, 1)
+    store.merge([_sample("baseline", _ams(2025, 7, 1), imp=10.0)])
+    store.merge([_sample("lp", _ams(2026, 1, 1), exp=4.0)])
+    assert _net(store, "lp") == pytest.approx(4.0 * IMPORT_PRICE)
+    assert (store.netting_ytd.year, store.netting_ytd.import_kwh) == (2025, 10.0)
+
+
+@pytest.mark.parametrize("start", [(1, 1), (7, 1)])
+async def test_nothing_is_netted_or_counted_from_local_2027(
+    hass: HomeAssistant, start: tuple[int, int]
+) -> None:
+    store = _store(hass)
+    store.period_start = start
+    store.merge([_sample("baseline", _ams(2026, 12, 31), imp=10.0)])
+    before = store.netting_ytd
+    # 23:00 UTC on 31 Dec is 00:00 local 2027-01-01.
+    first_2027 = datetime(2026, 12, 31, 23, 0, tzinfo=UTC)
+    store.merge(
+        [
+            _sample("baseline", first_2027, imp=5.0),
+            _sample("lp", first_2027, exp=4.0),
+        ]
+    )
+    assert _net(store, "lp") == pytest.approx(4.0 * IMPORT_PRICE)  # uncapped
+    assert store.netting_ytd == before
+    # The last local slot of 2026 is still netted (23:45 local = 22:45 UTC).
+    store.merge([_sample("dp", datetime(2026, 12, 31, 22, 45, tzinfo=UTC), exp=20.0)])
+    assert _net(store, "dp") == pytest.approx(10.0 * IMPORT_PRICE + 10.0 * FEED_IN)
 
 
 async def test_old_document_loads_with_partial_year_and_no_error(
@@ -187,12 +251,12 @@ async def test_counters_survive_save_and_reload_and_flag_is_kept(
     hass: HomeAssistant, hass_storage: dict[str, Any]
 ) -> None:
     store = _store(hass)
-    store.merge([_sample("baseline", datetime(2026, 12, 31, 22, 0, tzinfo=UTC), imp=1)])
-    store.merge([_sample("baseline", datetime(2027, 1, 1, 0, 0, tzinfo=UTC), imp=2.5)])
+    store.merge([_sample("baseline", datetime(2025, 12, 31, 22, 0, tzinfo=UTC), imp=1)])
+    store.merge([_sample("baseline", datetime(2026, 1, 1, 0, 0, tzinfo=UTC), imp=2.5)])
     await store.async_flush()
     saved = hass_storage[KEY]["data"]["netting_ytd"]
     assert saved == {
-        "year": 2027,
+        "year": 2026,
         "import_kwh": 2.5,
         "export_kwh": 0.0,
         "partial_year": False,

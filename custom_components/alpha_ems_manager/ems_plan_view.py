@@ -21,6 +21,10 @@ from .const import (
     PROJECTION_UNAVAILABLE_NO_PLAN,
 )
 from .ems.energy.expectation import EnergyExpectation, build_expectation
+from .ems.execution.hold_execution import (
+    DECISION_MODEL_SELF_CONSUME,
+    HoldExecutionRecord,
+)
 
 #: ``plan_source`` attribute values: which planner the entity describes.
 PLAN_SOURCE_LP: Final = "lp"
@@ -323,8 +327,26 @@ def advice_action(row_action: str) -> str:
     return "discharge" if row_action == "export" else "hold"
 
 
+def _modelled_discharge_kw(
+    house_load_kw: float, pv_kw: float, max_discharge_kw: float | None
+) -> float | None:
+    """Native self_consume discharge (negative kW), or None without a usable cap."""
+    if (
+        max_discharge_kw is None
+        or not math.isfinite(max_discharge_kw)
+        or max_discharge_kw <= 0
+    ):
+        return None
+    return -min(max(house_load_kw - pv_kw, 0.0), float(max_discharge_kw))
+
+
 def lp_series_rows(
-    view: LpPlanView | None, limits: Any, allow_grid_charging: bool = True
+    view: LpPlanView | None,
+    limits: Any,
+    allow_grid_charging: bool = True,
+    *,
+    hold_execution: HoldExecutionRecord | None = None,
+    max_discharge_kw: float | None = None,
 ) -> list[dict[str, Any]]:
     """Return one compact dict per LP step, over the full solver horizon (#530).
 
@@ -333,6 +355,11 @@ def lp_series_rows(
     ``plan_to_quarter_rows``. ``soc`` is the DC state at the end of the step.
     Numbers are rounded to 3 decimals
     (prices 5). An absent view gives an empty list.
+
+    A hold row that is not executed (``hold_execution`` is a
+    ``model_self_consume`` record for exactly that quarter) is modelled as
+    ``self_consume`` with the native discharge, capped at ``max_discharge_kw``.
+    Without a usable cap the row stays ``hold`` at 0 kW.
     """
     steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
     if view is None or not steps or view.step_h <= 0:
@@ -345,15 +372,31 @@ def lp_series_rows(
     out: list[dict[str, Any]] = []
     for k, (step, row) in enumerate(zip(steps, rows, strict=True)):
         soc = float(step.soc_kwh)
+        start = iso_utc(view.anchor + timedelta(hours=h * k))
+        action = row.action
+        modelled_kw: float | None = None
+        if (
+            action == "hold"
+            and hold_execution is not None
+            and hold_execution.decision == DECISION_MODEL_SELF_CONSUME
+            and hold_execution.quarter_start == start
+        ):
+            modelled_kw = _modelled_discharge_kw(
+                view.load_kwh[k] / h, view.pv_kwh[k] / h, max_discharge_kw
+            )
+            if modelled_kw is not None:
+                action = "self_consume"
         out.append(
             {
-                "start": iso_utc(view.anchor + timedelta(hours=h * k)),
+                "start": start,
                 "soc_pct": (
                     None if limits is None else round(limits.soc_for_energy(soc), 3)
                 ),
                 "soc_kwh": round(soc, 3),
                 "battery_kw": (
-                    0.0
+                    round(modelled_kw, 3) + 0.0
+                    if modelled_kw is not None
+                    else 0.0
                     if row.action in _ZERO_POWER_ACTIONS
                     else round(
                         (float(step.charge_ac_kwh) - float(step.discharge_ac_kwh)) / h,
@@ -366,7 +409,7 @@ def lp_series_rows(
                 "export_kw": round(float(step.export_kwh) / h, 3),
                 "import_price": round(view.import_price[k], 5),
                 "export_price": round(view.export_price[k], 5),
-                "action": row.action,
+                "action": action,
             }
         )
     return out

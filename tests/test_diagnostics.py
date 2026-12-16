@@ -980,6 +980,16 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert section["sources"][0]["source"] == "calendar"
     assert section["sources"][0]["status"] == "ok"
     assert section["percent_basis"] is None  # decision built without the field
+    # Built without season detail: the block is there, with empty values.
+    assert section["season"] == {
+        "mean_temp_c": None,
+        "threshold_c": None,
+        "weather_source": None,
+        "basis": None,
+        "step_levels": [],
+        "window_start_month": None,
+        "window_end_month": None,
+    }
     assert section["reason_kind"] == "risk"
     assert section["unavailable_sources"] == []
     from custom_components.alpha_ems_manager.ems.emergency_reserve.enforcement_status import (  # noqa: E501

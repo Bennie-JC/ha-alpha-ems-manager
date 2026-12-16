@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import IntEnum, StrEnum
 from itertools import pairwise
-from typing import Protocol
+from typing import Any, Protocol
 
 
 class SourceStatus(StrEnum):
@@ -173,3 +174,6 @@ class ReserveDecision:
     shortfall: ReserveShortfall | None = None
     #: Season level of the current (first) LP step; ``None`` when not known.
     current_season: RiskLevel | None = None
+    #: Diagnostics detail of the season decision (weather source, threshold,
+    #: window months, per-step change points); ``None`` when not recorded.
+    season_detail: Mapping[str, Any] | None = None

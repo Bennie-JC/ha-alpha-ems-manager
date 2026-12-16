@@ -15,6 +15,20 @@ def year_key(start_utc: datetime, tz: tzinfo) -> int:
     return start_utc.astimezone(tz).year
 
 
+def settlement_year_key(
+    start_utc: datetime, tz: tzinfo, period_start: tuple[int, int] = (1, 1)
+) -> int:
+    """Return the local year in which the slot's settlement period started.
+
+    That is the year of the latest settlement start (month, day) at or before
+    the slot's local date. With ``(1, 1)`` it equals :func:`year_key`.
+    """
+    local = start_utc.astimezone(tz)
+    if (local.month, local.day) >= tuple(period_start):
+        return local.year
+    return local.year - 1
+
+
 def split_export(
     ytd_import_kwh: float,
     ytd_export_kwh: float,

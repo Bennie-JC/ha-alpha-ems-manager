@@ -24,6 +24,8 @@ def comp(kind, value, *, incl_vat=False, confirmed=True, condition=None):
         "incl_vat": incl_vat,
         "condition": condition,
         "confirmed": confirmed,
+        "source_url": "https://example.invalid/proof",
+        "source_date": "2026-11-01",
         "note": None,
     }
 

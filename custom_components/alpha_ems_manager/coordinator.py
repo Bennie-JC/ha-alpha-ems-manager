@@ -200,6 +200,8 @@ from .const import (
     CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_MAX_EXPORT_KW,
+    CONF_NETTING_PERIOD_START_DAY,
+    CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_YTD_BALANCE_KWH,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_OWN_PRICE_SOURCE_ENABLED,
@@ -422,6 +424,7 @@ from .const import (
     PRICE_FLAG_EXPORT_CROSS_CHECK_FAILED,
     PRICE_FLAG_IMPORT_CROSS_CHECK_FAILED,
     PRICE_LEG_ALL_IN_CASH,
+    PRICE_NEXT_DAY_NOT_PUBLISHED,
     PRICE_SOURCES,
     PRICE_TOMORROW_NOT_PUBLISHED,
     PRICE_UNAVAILABLE_NOT_CONFIGURED,
@@ -1239,6 +1242,9 @@ class SourceConfig:
     #: Optional year-to-date netting balance in kWh (import minus export); only a
     #: last-resort budget source when recorder statistics are missing.
     netting_ytd_balance_kwh: float | None = None
+    #: Netting settlement period start (month, day); ``None`` = 1 January.
+    netting_period_start_month: int | None = None
+    netting_period_start_day: int | None = None
     #: Advanced override of the normal emergency reserve in percent; ``None`` =
     #: the learned suggestion or the configured target.
     emergency_reserve_override_percent: float | None = None
@@ -1345,6 +1351,12 @@ class SourceConfig:
             netting_ytd_balance_kwh=_optional_number(
                 value(CONF_NETTING_YTD_BALANCE_KWH)
             ),
+            netting_period_start_month=_optional_whole(
+                value(CONF_NETTING_PERIOD_START_MONTH)
+            ),
+            netting_period_start_day=_optional_whole(
+                value(CONF_NETTING_PERIOD_START_DAY)
+            ),
             emergency_reserve_override_percent=_optional_number(
                 value(CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT)
             ),
@@ -1449,6 +1461,14 @@ class SourceConfig:
                 or ""
             ),
         )
+
+
+def _optional_whole(raw: Any) -> int | None:
+    """Return a stored whole number (month or day) as an int, or ``None``."""
+    number = _optional_number(raw)
+    if number is None or not number.is_integer():
+        return None
+    return int(number)
 
 
 def _optional_number(raw: Any) -> float | None:
@@ -3206,6 +3226,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             async_at_started(self.hass, self._handle_hass_started)
         )
         self._start_own_price_timer()
+        self.entry.async_on_unload(self.ems_shadow.cancel_retry)
 
         watched = [
             entity_id
@@ -17024,10 +17045,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.price_own_rejected[day] = verdict.reason or "rejected"
             return None
         self.price_own_rejected.pop(day, None)
-        # The forecast carries only the target day; the flag reports whether the
-        # store also holds the next day completely (diagnostic only).
-        next_day = store.get_day(day + timedelta(days=1)) if store else None
-        tomorrow_ready = next_day is not None and next_day.complete
+
+        # The forecast carries only the target day. ``next_day_available`` says
+        # whether the store also holds the day after the target day completely;
+        # the deprecated ``tomorrow_available`` alias says whether the day after
+        # *today* is priced, so it agrees with the ``price.tomorrow`` block.
+        def _priced(d: date) -> bool:
+            held = store.get_day(d) if store else None
+            return held is not None and held.complete
+
+        today = now.astimezone(tz).date()
+        next_ready = _priced(day + timedelta(days=1))
+        tomorrow_ready = _priced(today + timedelta(days=1))
         forecast = build_price_forecast(
             (("today", price_day_to_blocks(stored)),),
             tz_key=str(tz),
@@ -17038,7 +17067,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             apply_vat=False,
             today_available=True,
             tomorrow_available=tomorrow_ready,
-            tomorrow_reason=None if tomorrow_ready else PRICE_TOMORROW_NOT_PUBLISHED,
+            tomorrow_reason=None if tomorrow_ready else PRICE_NEXT_DAY_NOT_PUBLISHED,
+            next_day_available=next_ready,
+            next_day_reason=None if next_ready else PRICE_NEXT_DAY_NOT_PUBLISHED,
             provenance=PriceProvenance(
                 source_updated_at=store.fetched_at(day) if store is not None else None
             ),
@@ -17341,6 +17372,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 today_available=True,
                 tomorrow_available=tomorrow_read.available,
                 tomorrow_reason=tomorrow_read.reason,
+                # Same definition as the own path: the day after the target day.
+                # The source never publishes beyond tomorrow, so for the
+                # tomorrow target it is not published.
+                next_day_available=tomorrow_read.available if day == today else False,
+                next_day_reason=(
+                    tomorrow_read.reason
+                    if day == today
+                    else PRICE_TOMORROW_NOT_PUBLISHED
+                ),
                 provenance=provenance,
                 extra_flags=flags,
             )
