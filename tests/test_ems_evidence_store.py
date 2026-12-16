@@ -154,3 +154,68 @@ async def test_coordinator_wires_evidence_store_not_quarter_store(
     coordinator = setup_integration.runtime_data
     assert isinstance(coordinator.evidence_store, EmsEvidenceStore)
     assert coordinator.evidence_store is not getattr(coordinator, "quarter_store", None)
+
+
+async def test_regret_section_survives_a_restart(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    from datetime import timedelta
+
+    from custom_components.alpha_ems_manager.ems.assets.battery import BatterySpec
+    from custom_components.alpha_ems_manager.ems.insight.missed import StepActual
+    from custom_components.alpha_ems_manager.ems.insight.regret_ladder import (
+        SECTION_REGRET,
+        ladder_from_flows,
+        replay_issued,
+        unavailable_record,
+    )
+
+    battery = BatterySpec(capacity_kwh=4.0, min_soc_frac=0.1, max_soc_frac=1.0)
+    actuals = [
+        StepActual(NOW + timedelta(minutes=15 * i), 0.3, 0.1, 0.30, 0.05)
+        for i in range(4)
+    ]
+    flows = replay_issued([0.2, -0.2, 0.1, -0.1], actuals, battery, 2.0)
+    idle = replay_issued([0.0] * 4, actuals, battery, 2.0)
+    computed = ladder_from_flows(
+        idle,
+        actuals,
+        2.0,
+        0.02,
+        0.0,
+        UTC,
+        issued_flows=idle,
+        constrained_flows=flows,
+        unconstrained_flows=flows,
+    )
+    partial = ladder_from_flows(
+        idle,
+        actuals,
+        2.0,
+        0.02,
+        0.0,
+        UTC,
+        issued_flows=None,
+        constrained_flows=flows,
+        unconstrained_flows=flows,
+        failures={"issued": "no_issued_plan"},
+    )
+    assert computed["split"] == "computed" and computed["quarters"]
+    store = _store(hass)
+    await store.async_load()
+    assert store.merge_section("2026-06-10", SECTION_REGRET, computed)
+    assert store.merge_section("2026-06-11", SECTION_REGRET, partial)
+    assert store.merge_section("2026-06-12", SECTION_REGRET, unavailable_record("x"))
+    assert store.refused == 0
+    await store.async_flush()
+    fresh = _store(hass)
+    await fresh.async_load()
+    assert fresh.section_count(SECTION_REGRET) == 3
+    assert fresh.get_day("2026-06-10")[SECTION_REGRET] == json.loads(
+        json.dumps(computed)
+    )
+    assert fresh.get_day("2026-06-11")[SECTION_REGRET]["split"] == "unavailable"
+    assert fresh.get_day("2026-06-11")[SECTION_REGRET]["sum_eur"]["label"] == (
+        "not computed"
+    )
+    assert fresh.get_day("2026-06-12")[SECTION_REGRET]["failed_step"] == "realised"
