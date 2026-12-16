@@ -28,6 +28,7 @@ import pytest
 from custom_components.alpha_ems_manager.const import (
     EXECUTION_INTENT_NET_EXPORT,
     MAX_METER_AUDITS_REPORTED,
+    QUARTER_SOC_CROSSCHECK_TOLERANCE_FRACTION,
 )
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.execution import CarriedQuarter
@@ -95,6 +96,9 @@ class _Rig:
         self.c._quarter_import_counter_from = None
         self.c._quarter_import_counter_to = None
         self.c._quarter_import_counter_at_cursor = None
+        self.c._quarter_armed_at = None
+        self.soc: float | None = None
+        self.c._read_soc_percent = lambda: self.soc
         self.c._meter_audits = deque(maxlen=MAX_METER_AUDITS_REPORTED)
         # No cumulative counter by default: the audit must work honestly without
         # one, and saying so is the point of `not_configured`.
@@ -616,3 +620,155 @@ def test_import_counter_cursor_latches_and_first_sample_has_no_baseline() -> Non
     rig.tick(ROW_OPENS + TICK_OFFSET + 2 * TICK)
     assert rig.c._quarter_import_counter_from == 10.0
     assert rig.c._quarter_import_counter_to == 10.5
+
+
+# =====================================================================
+# Z -- counting from the arm, not from the first physical tick (#2399)
+# =====================================================================
+
+CHARGE_KW = 10.0
+
+
+def _kwh_for(seconds: float) -> float:
+    return CHARGE_KW * seconds / 3600.0
+
+
+def _charging_rig(*, armed_at: datetime | None) -> _Rig:
+    """Return a rig measuring a 10 kW charge row, armed at ``armed_at``."""
+    rig = _Rig()
+    rig.c._quarter = _charge_quarter()
+    rig.c._quarter_armed_at = armed_at
+    rig.c.config.battery_capacity_kwh = 10.0
+    rig.charging = True
+    rig.c.read_flows = lambda: SimpleNamespace(
+        grid_export_w=0.0,
+        grid_import_w=0.0,
+        battery_discharge_w=0.0,
+        battery_charge_w=CHARGE_KW * 1000.0 if rig.charging else 0.0,
+    )
+    return rig
+
+
+def _run_early_stopped_charge(rig: _Rig, soc_at) -> None:
+    """Ticks at :31, :91 ... then the stop accrual at 10.5 min (power still on)."""
+    moment = ROW_OPENS + timedelta(seconds=31)
+    while moment <= ROW_OPENS + timedelta(seconds=571):
+        rig.soc = soc_at(moment)
+        rig.tick(moment)
+        moment += TICK
+    stop = ROW_OPENS + timedelta(seconds=630)
+    rig.soc = soc_at(stop)
+    rig.tick(stop)
+    rig.charging = False
+
+
+def test_an_early_stopped_charge_counts_from_the_arm_not_the_first_tick() -> None:
+    """AC-1: 10 kW armed at row start, stopped after 10.5 min, first tick at :31."""
+    rig = _charging_rig(armed_at=ROW_OPENS)
+    _run_early_stopped_charge(rig, lambda _m: None)
+    assert rig.c._quarter_battery_kwh > 0.0
+    assert rig.c._quarter_battery_kwh == pytest.approx(_kwh_for(630.0), rel=0.05)
+    assert rig.c._quarter_battery_kwh == pytest.approx(1.75, rel=0.05)
+    assert rig.c._quarter_armed_at is None, "the arm seeds exactly one interval"
+
+
+def test_the_arm_to_first_tick_window_is_counted_and_unmeasured_shrinks() -> None:
+    """AC-3: the seeded window is energy and no longer part of the gap."""
+    seeded = _charging_rig(armed_at=ROW_OPENS)
+    plain = _charging_rig(armed_at=None)
+    for rig in (seeded, plain):
+        rig.tick(ROW_OPENS + timedelta(seconds=31))
+        rig.tick(ROW_OPENS + timedelta(seconds=91))
+    assert seeded.c._quarter_battery_kwh - plain.c._quarter_battery_kwh == (
+        pytest.approx(_kwh_for(31.0), abs=1e-9)
+    )
+    quarter = seeded.c._quarter
+    before = plain.c._measured_window(quarter)
+    after = seeded.c._measured_window(quarter)
+    assert after["sampled_from"] == ROW_OPENS.isoformat()
+    assert before["unmeasured_seconds"] - after["unmeasured_seconds"] == (
+        pytest.approx(31.0)
+    )
+
+
+@pytest.mark.parametrize(
+    ("armed_after", "first_tick"),
+    [(0, 301), (0, 400)],
+)
+def test_a_span_longer_than_the_gap_between_arm_and_first_tick_accrues_nothing(
+    armed_after: int, first_tick: int
+) -> None:
+    """AC-5, first half: no extrapolation across a silence after the arm."""
+    rig = _charging_rig(armed_at=ROW_OPENS + timedelta(seconds=armed_after))
+    rig.tick(ROW_OPENS + timedelta(seconds=first_tick))
+    assert rig.c._quarter_battery_kwh == 0.0
+    assert rig.c._quarter_sampled_from is None
+
+
+def test_a_span_longer_than_the_gap_between_ticks_accrues_nothing() -> None:
+    """AC-5, second half: the existing guard still holds after a seeded start."""
+    rig = _charging_rig(armed_at=ROW_OPENS)
+    rig.tick(ROW_OPENS + timedelta(seconds=31))
+    seeded = rig.c._quarter_battery_kwh
+    rig.tick(ROW_OPENS + timedelta(seconds=31 + 301))
+    assert rig.c._quarter_battery_kwh == seeded
+
+
+def test_an_arm_equal_to_the_first_tick_does_not_double_count() -> None:
+    """AC-8: a zero-length seed adds nothing; the next interval counts once."""
+    rig = _charging_rig(armed_at=ROW_OPENS + timedelta(seconds=31))
+    rig.tick(ROW_OPENS + timedelta(seconds=31))
+    assert rig.c._quarter_battery_kwh == 0.0
+    rig.tick(ROW_OPENS + timedelta(seconds=91))
+    assert rig.c._quarter_battery_kwh == pytest.approx(_kwh_for(60.0), abs=1e-9)
+
+
+def test_an_arm_before_the_row_opened_seeds_nothing() -> None:
+    """AC-8: an arm dated before ``quarter_start`` belongs to the previous row."""
+    rig = _charging_rig(armed_at=ROW_OPENS - timedelta(seconds=10))
+    rig.tick(ROW_OPENS + timedelta(seconds=31))
+    assert rig.c._quarter_battery_kwh == 0.0
+    rig.tick(ROW_OPENS + timedelta(seconds=91))
+    assert rig.c._quarter_battery_kwh == pytest.approx(_kwh_for(60.0), abs=1e-9)
+
+
+def _crosscheck_after(soc_at) -> dict:
+    rig = _charging_rig(armed_at=ROW_OPENS)
+    _run_early_stopped_charge(rig, soc_at)
+    published = rig.c._quarter_battery_kwh
+    result = rig.c._realised_crosscheck()
+    assert rig.c._quarter_battery_kwh == published, "the measurement is never replaced"
+    assert published == pytest.approx(1.75, rel=0.05)
+    return result
+
+
+def _soc_rising(per_second_percent: float):
+    return lambda moment: (
+        40.0 + per_second_percent * (moment - ROW_OPENS).total_seconds()
+    )
+
+
+def test_crosscheck_agrees_when_soc_matches_the_integral() -> None:
+    # 10 kWh pack: the 599 s after the first tick moved 1.664 kWh = 16.64 %.
+    result = _crosscheck_after(_soc_rising(16.64 / 599.0))
+    assert result["realised_crosscheck"] == "agrees"
+    assert result["realised_crosscheck_soc_kwh"] == pytest.approx(1.664, abs=0.01)
+
+
+def test_crosscheck_agrees_inside_the_tolerance_edge() -> None:
+    delta = 16.64 * (1.0 - 0.9 * QUARTER_SOC_CROSSCHECK_TOLERANCE_FRACTION)
+    assert _crosscheck_after(_soc_rising(delta / 599.0))["realised_crosscheck"] == (
+        "agrees"
+    )
+
+
+def test_crosscheck_disagrees_beyond_the_tolerance() -> None:
+    delta = 16.64 * (1.0 - 2.0 * QUARTER_SOC_CROSSCHECK_TOLERANCE_FRACTION)
+    result = _crosscheck_after(_soc_rising(delta / 599.0))
+    assert result["realised_crosscheck"] == "disagrees"
+
+
+def test_crosscheck_is_none_without_a_soc_pair() -> None:
+    result = _crosscheck_after(lambda _m: None)
+    assert result["realised_crosscheck"] is None
+    assert result["realised_crosscheck_soc_kwh"] is None

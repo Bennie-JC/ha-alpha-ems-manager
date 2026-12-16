@@ -41,6 +41,7 @@ from custom_components.alpha_ems_manager.const import (
     EXECUTION_ABORT_STOP_REASONS,
     EXECUTION_INTENT_NET_EXPORT,
     EXECUTION_STOP_CAMPAIGN_COMPLETE,
+    EXECUTION_STOP_EXECUTION_ERROR,
     EXECUTION_STOP_SAFETY,
     EXECUTION_STOP_STAGE_A_HOLD,
     EXECUTION_STOP_STALE_PLAN,
@@ -814,3 +815,33 @@ async def test_the_abort_clears_every_field_the_vocabulary_names(
 
     left = {name: read() for name, read in reads.items() if read()}
     assert left == {}, left
+
+
+async def test_campaign_close_uses_corrected_realised_energy(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """A 10 kWh campaign whose rows delivered about 9.6 kWh is not Failed (#2399).
+
+    With the realised energy counted from the arm, the 0.4 kWh shortfall sits
+    inside the 5 % completion tolerance, so even a stop reason from the failed set
+    does not outrank the Success verdict.
+    """
+    coordinator = await start_the_campaign(
+        hass, config_data, frank, live_surface, monkeypatch
+    )
+    coordinator._campaign_frozen_target_kwh = 10.0
+    coordinator._campaign_realized_kwh = 9.6
+    coordinator._campaign_quarters_admitted = 16
+    coordinator._quarter = None
+
+    coordinator._close_campaign(opens_at(2), EXECUTION_STOP_EXECUTION_ERROR)
+
+    terminal = coordinator._closed_campaign
+    assert terminal is not None
+    assert terminal["objective_realized_kwh"] == pytest.approx(9.6)
+    assert terminal["outcome"] == "success", terminal

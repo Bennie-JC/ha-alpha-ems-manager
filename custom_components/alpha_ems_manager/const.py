@@ -56,6 +56,15 @@ SLOTS_PER_DAY: Final = 96
 #: manufacture load.
 MAX_SAMPLE_GAP_SECONDS: Final = 300
 
+#: Largest relative difference between the integrated realised energy of a row and
+#: the SoC-delta figure (capacity x SoC delta) that still counts as agreement.
+#:
+#: Source: a project choice, not a vendor figure. It is the +/-5 % accuracy required
+#: of the integrated figure plus up to 5 % allowance for charge-conversion loss,
+#: because the SoC delta is on the DC side. Beyond it the row is flagged
+#: ``disagrees``; the integrated value is still the one published.
+QUARTER_SOC_CROSSCHECK_TOLERANCE_FRACTION: Final = 0.10
+
 #: Longest span the accumulator will walk forward in one step, in seconds.
 #:
 #: Not a measurement rule -- every quarter inside a gap this long has already

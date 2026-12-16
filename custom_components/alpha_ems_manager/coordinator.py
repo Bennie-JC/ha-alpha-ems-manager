@@ -446,6 +446,7 @@ from .const import (
     QUARTER_END_TARGET_REACHED,
     QUARTER_MINUTES,
     QUARTER_SECONDS,
+    QUARTER_SOC_CROSSCHECK_TOLERANCE_FRACTION,
     QUARTER_TARGET_TOLERANCE_KWH,
     REALIZED_BENEFIT_BASIS_VERSION,
     REASON_VOCABULARY_CAMPAIGN_END,
@@ -2575,6 +2576,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             maxlen=MAX_METER_AUDITS_REPORTED
         )
         self._quarter_sampled_at: datetime | None = None
+        #: When the open row was last armed (authorised arm sequence). Seeds the
+        #: first accrual interval so energy moved before the first physical tick is
+        #: counted. Row-scoped, consumed by the first accrual after a reset.
+        self._quarter_armed_at: datetime | None = None
+        #: SoC readings bounding the integrated window, and the energy already
+        #: integrated when that window opened. Used only by the realised-energy
+        #: cross-check; never replaces the measurement.
+        self._quarter_soc_at_cursor: float | None = None
+        self._quarter_soc_first: float | None = None
+        self._quarter_soc_last: float | None = None
+        self._quarter_soc_baseline_kwh: float = 0.0
+        #: Energy of the arm-seeded interval, so the meter audits (whose counter
+        #: window starts at the first tick) stay aligned. Not a second measurement.
+        self._quarter_seed_battery_kwh: float = 0.0
+        self._quarter_seed_export_kwh: float = 0.0
+        self._quarter_seed_import_kwh: float = 0.0
         self._quarter_peak_kw: float = 0.0
         self._quarter_power_sum: float = 0.0
         self._quarter_power_samples: int = 0
@@ -6065,6 +6082,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._quarter_sampled_at = None
         self._quarter_sampled_from = None
         self._quarter_sampled_to = None
+        self._quarter_soc_at_cursor = None
+        self._quarter_soc_first = None
+        self._quarter_soc_last = None
+        self._quarter_soc_baseline_kwh = 0.0
+        self._quarter_seed_battery_kwh = 0.0
+        self._quarter_seed_export_kwh = 0.0
+        self._quarter_seed_import_kwh = 0.0
         self._quarter_counter_from = None
         self._quarter_counter_to = None
         self._quarter_counter_at_cursor = None
@@ -6131,21 +6155,60 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._quarter_counter_at_cursor = self.read_grid_export_counter_kwh()
         prior_import_counter = self._quarter_import_counter_at_cursor
         self._quarter_import_counter_at_cursor = self.read_grid_import_counter_kwh()
+        prior_soc = getattr(self, "_quarter_soc_at_cursor", None)
+        soc_now = self._read_soc_percent()
+        self._quarter_soc_at_cursor = soc_now
+        seeded = False
         if previous is None:
-            return
+            # **Counted from the arm, not from the first physical tick.** The
+            # interval in which the key changed used to accrue nothing, so the
+            # energy between the arm and the first tick was lost. The arm time
+            # stands in for the missing cursor, clipped to the row, and the same
+            # silence guard below still applies.
+            armed_at = getattr(self, "_quarter_armed_at", None)
+            self._quarter_armed_at = None
+            # An arm is only authorised inside its own row, so one dated before this
+            # row opened belongs to the previous row and seeds nothing.
+            if (
+                armed_at is None
+                or armed_at < quarter.quarter_start
+                or armed_at >= quarter.quarter_end
+            ):
+                return
+            previous = armed_at
+            seeded = True
         seconds = (now - previous).total_seconds()
         if seconds <= 0.0 or seconds > MAX_SAMPLE_GAP_SECONDS:
             # Out of order, or a silence too long to integrate across.
             return
         hours = seconds / 3600.0
+        battery_before = self._quarter_battery_kwh
+        export_before = self._quarter_grid_export_kwh
+        import_before = self._quarter_grid_import_kwh
         # **The window that was really integrated. beta.48.** ``previous`` rather
         # than ``now``, because this interval covers ``[previous, now]`` -- and the
         # gap between the row opening and this first accepted interval is exactly
         # the energy the reset discarded.
         if self._quarter_sampled_from is None:
             self._quarter_sampled_from = previous
-            self._quarter_counter_from = prior_counter
-            self._quarter_import_counter_from = prior_import_counter
+            # A seeded window has no counter reading at its start; the counters
+            # open at this tick and the seed energy is netted out of the audits.
+            self._quarter_counter_from = (
+                self._quarter_counter_at_cursor if seeded else prior_counter
+            )
+            self._quarter_import_counter_from = (
+                self._quarter_import_counter_at_cursor
+                if seeded
+                else prior_import_counter
+            )
+        if self._quarter_soc_first is None:
+            if seeded:
+                self._quarter_soc_first = soc_now
+            else:
+                self._quarter_soc_first = prior_soc
+                self._quarter_soc_last = soc_now
+        elif soc_now is not None:
+            self._quarter_soc_last = soc_now
         self._quarter_sampled_to = now
         self._quarter_counter_to = self._quarter_counter_at_cursor
         self._quarter_import_counter_to = self._quarter_import_counter_at_cursor
@@ -6185,6 +6248,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._quarter_peak_kw = max(self._quarter_peak_kw, power_kw)
         self._quarter_power_sum += power_kw
         self._quarter_power_samples += 1
+        if seeded:
+            self._quarter_soc_baseline_kwh = self._quarter_battery_kwh
+            self._quarter_seed_battery_kwh = self._quarter_battery_kwh - battery_before
+            self._quarter_seed_export_kwh = (
+                self._quarter_grid_export_kwh - export_before
+            )
+            self._quarter_seed_import_kwh = (
+                self._quarter_grid_import_kwh - import_before
+            )
 
     @callback
     def _quarter_progress(self, now: datetime) -> QuarterProgress | None:
@@ -6808,7 +6880,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             record["write_count"] += 1
 
     @callback
-    def _note_quarter_arm_attempt(self) -> None:
+    def _note_quarter_arm_attempt(self, now: datetime | None = None) -> None:
         """Count one authorised arm sequence for this row.
 
         Authorised, not merely planned, so ``armed`` is exactly true. A refused arm
@@ -6817,6 +6889,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         record = self._open_row_provenance()
         if record is not None:
             record["arm_attempts"] += 1
+            if now is not None:
+                # Row-scoped, not cleared by the progress reset: the reset the arm
+                # triggers runs on the next tick and must still find this.
+                self._quarter_armed_at = now
 
     @callback
     def _note_quarter_refusal(self, reason: str | None) -> None:
@@ -6981,7 +7057,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         window = self._measured_window(quarter)
         started = self._quarter_counter_from
         ended = self._quarter_counter_to
-        attributed = round(self._quarter_grid_export_kwh, 4)
+        attributed = round(
+            self._quarter_grid_export_kwh
+            - getattr(self, "_quarter_seed_export_kwh", 0.0),
+            4,
+        )
 
         physical: float | None = None
         unexplained: float | None = None
@@ -7059,8 +7139,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         beta.48 measured is visible on a charge row for the first time.
         """
         window = self._measured_window(quarter)
-        battery = round(self._quarter_battery_kwh, 4)
-        grid = round(self._quarter_grid_import_kwh, 4)
+        battery = round(
+            self._quarter_battery_kwh - getattr(self, "_quarter_seed_battery_kwh", 0.0),
+            4,
+        )
+        grid = round(
+            self._quarter_grid_import_kwh
+            - getattr(self, "_quarter_seed_import_kwh", 0.0),
+            4,
+        )
         started = self._quarter_import_counter_from
         ended = self._quarter_import_counter_to
         physical: float | None = None
@@ -7114,6 +7201,36 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ),
             }
         )
+
+    def _realised_crosscheck(self) -> dict[str, Any]:
+        """Compare the integrated energy with the SoC delta over the same window.
+
+        Reporting only: the integrated figure is always the one published. The SoC
+        window opens at the first physical tick, so the energy of an arm-seeded
+        interval is left out of the comparison. ``None`` without a SoC pair or a
+        capacity.
+        """
+        first = getattr(self, "_quarter_soc_first", None)
+        last = getattr(self, "_quarter_soc_last", None)
+        capacity = self.config.battery_capacity_kwh
+        if first is None or last is None or not capacity or capacity <= 0:
+            return {
+                "realised_crosscheck": None,
+                "realised_crosscheck_soc_kwh": None,
+                "realised_crosscheck_efficiency_pct": None,
+            }
+        integrated = self._quarter_battery_kwh - self._quarter_soc_baseline_kwh
+        soc_kwh = capacity * abs(last - first) / 100.0
+        scale = max(integrated, soc_kwh)
+        tolerance = QUARTER_SOC_CROSSCHECK_TOLERANCE_FRACTION * scale
+        agrees = scale <= 0.0 or abs(integrated - soc_kwh) <= tolerance
+        return {
+            "realised_crosscheck": "agrees" if agrees else "disagrees",
+            "realised_crosscheck_soc_kwh": round(soc_kwh, 3),
+            "realised_crosscheck_efficiency_pct": resolve_coordinator_efficiency(
+                self
+            ).value_pct,
+        }
 
     def _record_completed_quarter(
         self, quarter: CarriedQuarter | None, reason: str, *, accrue: bool = True
@@ -7230,6 +7347,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # it. ``unmeasured_seconds`` is the difference, and it is a
                 # measurement of the accrual reset rather than an estimate of it.
                 **self._measured_window(quarter),
+                **self._realised_crosscheck(),
                 "shortfall_kwh": round(shortfall, 3),
                 # **Null below one actuator step, since beta.32.** The observed row
                 # published ``140 %`` against a 0.01 kWh objective -- arithmetically
@@ -18423,7 +18541,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._quarter is not None and self._quarter.open_at(now):
             if commands and self._refresh_outcome.wrote:
                 if arming:
-                    self._note_quarter_arm_attempt()
+                    self._note_quarter_arm_attempt(now)
             else:
                 self._note_quarter_refusal(outcome_reason)
         self._record_control_event(now, state, verdict, decision)
