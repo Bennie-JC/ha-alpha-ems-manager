@@ -195,6 +195,7 @@ def run_contract_lp(
             battery=battery,
             inverter=inverter,
             soc0_kwh=soc,
+            # Retrospective: the configured cap, never the live export gate.
             max_export_kw=max_export_kw,
             terminal=terminal,
             loads=tuple(f(lo, hi) for f in load_factories),
