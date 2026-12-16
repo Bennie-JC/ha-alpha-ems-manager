@@ -586,7 +586,8 @@ voordeel. Alleen gemeten geld; geen voorspelling.
 `trailing_30d_eur`, `trailing_90d_eur`.
 
 **Terugverdientijd:** `estimated_payback_date`, `estimated_payback_years`,
-`payback_unavailable_reason`.
+`payback_unavailable_reason`. Zolang een terugverdientijd-sensor per apparaat `unknown` is
+wegens `insufficient_history`, heeft die ook `sample_days` en `needed_days`.
 
 **Herkomst:** `investment_date`, `accounting_start_date`, `sealed_through`,
 `unsealed_past_days`, `unsealed_by_reason`, `lifetime_history_complete` en meer — die
@@ -621,6 +622,12 @@ dagelijkse nettorendement over de laatste 90 volledige afgesloten dagen, opgetel
 apparaten. Er zijn minstens 30 van zulke dagen nodig, anders `unknown` met
 `insufficient_history`. Ook `unknown` met een reden als een apparaat geen bekende
 investering heeft.
+
+De terugverdientijd-sensoren per apparaat (bijvoorbeeld `payback_battery`) blijven
+`unknown` met `insufficient_history` onder 30 volledige dagen en tonen dan `sample_days`
+(de volledige dagen in het meelopende venster, de teller die met het minimum wordt
+vergeleken) en `needed_days` (30) in hun attributen, zodat je de voortgang ziet. Er wordt
+geen vroege schatting getoond.
 
 Deze sensor wordt alleen aangemaakt als minstens twee apparaten een investeringsbedrag
 hebben; anders wordt hij niet aangemaakt en een bestaande entiteit stil verwijderd.

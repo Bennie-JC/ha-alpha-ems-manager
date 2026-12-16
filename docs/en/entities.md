@@ -606,7 +606,8 @@ cash only; no forecast reaches it.
 `trailing_30d_eur`, `trailing_90d_eur`.
 
 **Payback:** `estimated_payback_date`, `estimated_payback_years`,
-`payback_unavailable_reason`.
+`payback_unavailable_reason`. While a per-device payback sensor is `unknown` for
+`insufficient_history` it also carries `sample_days` and `needed_days`.
 
 **Provenance:** `investment_date`, `accounting_start_date`, `sealed_through`,
 `unsealed_past_days`, `unsealed_by_reason`, `lifetime_history_complete` and more — these
@@ -639,6 +640,11 @@ The investment minus the cumulative sealed net return, divided by the mean daily
 return over the last 90 complete sealed days, summed over all devices. At least 30 such
 days are needed, otherwise `unknown` with `insufficient_history`. `unknown` with a reason
 also when any device has no known investment.
+
+The per-device payback sensors (for example `payback_battery`) stay `unknown` with
+`insufficient_history` below 30 complete days and then show `sample_days` (the complete
+days in the trailing window, the count compared with the minimum) and `needed_days` (30)
+in their attributes, so you can see the progress. No early estimate is shown.
 
 This sensor is created only when at least two devices have an investment amount (otherwise
 it would equal the single device sensor). When it is not created, an existing entry is
