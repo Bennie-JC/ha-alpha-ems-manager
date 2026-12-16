@@ -63,6 +63,19 @@ def test_state_is_the_applied_value_whatever_its_source(
     assert attrs["unavailable_reason_text"] is None
 
 
+def test_ac_out_of_range_shows_the_learned_value_as_not_used(monkeypatch) -> None:
+    _patch(
+        monkeypatch,
+        _report(
+            learned_pct=96.04, learned_rejected=96.04, rejected_reason="ac_out_of_range"
+        ),
+    )
+    assert sensor_module._battery_efficiency_value(object()) == 90.0
+    attrs = sensor_module._battery_efficiency_attributes(object())
+    assert attrs["rejected_reason"] == "ac_out_of_range"
+    assert attrs["learned_rejected"] == 96.04
+
+
 def test_rejected_learned_value_stays_in_the_attribute(monkeypatch) -> None:
     _patch(monkeypatch, _report(learned_pct=98.16, learned_rejected=98.16))
     assert sensor_module._battery_efficiency_attributes(object())["learned"] == 98.16

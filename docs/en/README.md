@@ -23,6 +23,7 @@ Back to the [project page](../../README.md) (Dutch).
 | [Control and safety](control-and-safety.md) | Off, Shadow and Live |
 | [Solar](solar.md) | Solcast, forecasting and headroom |
 | [Diagnostics](diagnostics.md) | Why did Alpha EMS do that? |
+| [Learning limits](learning-limits.md) | The bounds and fallbacks of every learner |
 | [Troubleshooting](troubleshooting.md) | Common problems |
 
 ## Where do I start?

@@ -539,6 +539,8 @@ De pagina `economics` heeft zeven velden. **Drie beïnvloeden het plan** (`max_e
 `allow_grid_charging`, `allow_battery_export`) en **vier alleen de rapportage**. `max_export_kw`
 is de exportlimiet van je aansluiting in kW.
 
+In de modus Actief plant het plan ook geen accu-export naar het net meer zolang een Live-export aantoonbaar om een blijvende reden wordt geweigerd (uitvoering uit, een ontbrekende entiteit, geen failsafe-automatisering of een conflicterende functie). Export van PV-overschot blijft gepland en `max_export_kw` verandert niet. Onbekende signalen sluiten deze poort nooit; Uit en Schaduw blijven ongewijzigd.
+
 | Instelling | Sleutel | Pagina | Beïnvloedt |
 |---|---|---|---|
 | Site export limit (kW) | `max_export_kw` | `economics` | **het plan** |

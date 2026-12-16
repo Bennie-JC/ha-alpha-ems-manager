@@ -526,6 +526,8 @@ The `economics` page has seven fields. **Three affect the plan** (`max_export_kw
 `allow_grid_charging`, `allow_battery_export`) and **seven affect only reporting**. `max_export_kw`
 is your site export limit in kW.
 
+In Active mode the plan also stops planning battery-to-grid export while a Live export is known to be refused for a persistent reason (execution disabled, a missing entity, no failsafe automation or a conflicting feature). PV surplus export stays planned, and `max_export_kw` is not changed. Unknown signals never close this gate, and Off and Shadow are unaffected.
+
 | Setting | Key | Page | Affects |
 |---|---|---|---|
 | Site export limit (kW) | `max_export_kw` | `economics` | **the plan** |

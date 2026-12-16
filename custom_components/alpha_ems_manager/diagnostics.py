@@ -65,7 +65,7 @@ from .ems.execution.decision import QuarterDecision
 from .ems.execution.decision import as_view as decision_view
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_demand_resolve import resolve_device_demand
-from .ems.forecast.efficiency_resolve import rejected_learned
+from .ems.forecast.efficiency_resolve import rejected_estimate
 from .ems.forecast.error_trend import BiasCorrectionState
 from .ems.forecast.load_components import (
     BOILER_NO_BOILER,
@@ -948,8 +948,9 @@ def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
     learned_conf = getattr(
         getattr(coordinator, "learned_battery", None), "confidence", None
     )
-    rejected = rejected_learned(
-        raw, learned_conf.get("round_trip") if isinstance(learned_conf, dict) else None
+    rejected = rejected_estimate(
+        getattr(coordinator, "learned_battery", None),
+        learned_conf.get("round_trip") if isinstance(learned_conf, dict) else None,
     )
     report["learned_rejected"] = rejected[0] if rejected else None
     report["rejected_reason"] = rejected[1] if rejected else None
