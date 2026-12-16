@@ -247,7 +247,11 @@
           "schedule_discharge_stop": "Schedule discharge stop entity",
           "ev_control_enabled": "Allow EV charger control",
           "airco_control_enabled": "Allow airco control",
-          "boiler_control_enabled": "Allow boiler control"
+          "boiler_control_enabled": "Allow boiler control",
+          "clear_schedule_charge_start": "Clear: Schedule charge start entity",
+          "clear_schedule_charge_stop": "Clear: Schedule charge stop entity",
+          "clear_schedule_discharge_start": "Clear: Schedule discharge start entity",
+          "clear_schedule_discharge_stop": "Clear: Schedule discharge stop entity"
         },
         "data_description": {
           "control_export_margin_percent": "Percent below the current house load that a discharge command must stay. A command that would exceed it is refused, not shrunk, so nothing unintended flows to the grid.",
@@ -265,7 +269,11 @@
           "schedule_discharge_stop": "Time or input_datetime entity with the end of the inverter discharge window.",
           "ev_control_enabled": "Off by default. When on, and only in active control mode, the planned EV limit is sent to the charger with one service call per changed limit. Not enabled in this release.",
           "airco_control_enabled": "Off by default. When on, and only in active control mode, the planned airco setpoint is sent with one service call per changed value; with no fresh plan: base setpoint. Not enabled in this release.",
-          "boiler_control_enabled": "Off by default. When on, and only in active control mode, a boiler setpoint could be sent. Writing to the boiler is not enabled in this release; nothing is sent."
+          "boiler_control_enabled": "Off by default. When on, and only in active control mode, a boiler setpoint could be sent. Writing to the boiler is not enabled in this release; nothing is sent.",
+          "clear_schedule_charge_start": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_schedule_charge_stop": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_schedule_discharge_start": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_schedule_discharge_stop": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       },
       "economics": {
@@ -745,7 +753,8 @@
           "boiler_volume_l": "Boiler volume",
           "boiler_temperature_entity": "Boiler temperature entity",
           "boiler_t_min_c": "Boiler minimum temperature",
-          "boiler_t_max_c": "Boiler maximum temperature"
+          "boiler_t_max_c": "Boiler maximum temperature",
+          "clear_boiler_temperature_entity": "Clear: Boiler temperature entity"
         },
         "data_description": {
           "boiler_planning_enabled": "Off by default. Prepares the boiler input for the plan; nothing is sent to the boiler. Values below are rough estimates.",
@@ -753,7 +762,8 @@
           "boiler_volume_l": "Tank volume in litres (50 to 1000, default 200; a rough estimate).",
           "boiler_temperature_entity": "Optional local tank temperature sensor. Needed for boiler planning: without a usable reading the boiler is not planned.",
           "boiler_t_min_c": "Lowest acceptable tank temperature in °C (30 to 85, default 45; a rough estimate).",
-          "boiler_t_max_c": "Highest allowed tank temperature in °C (30 to 85, default 65). At least 60 °C and not below the minimum."
+          "boiler_t_max_c": "Highest allowed tank temperature in °C (30 to 85, default 65). At least 60 °C and not below the minimum.",
+          "clear_boiler_temperature_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       },
       "airco": {
@@ -768,7 +778,11 @@
           "airco_cool_above_c": "Cool above outdoor temperature",
           "weather_load_enabled": "Weather-driven house load (shadow)",
           "weather_entity": "Weather entity (optional)",
-          "weather_fallback_entity": "Second weather entity (optional)"
+          "weather_fallback_entity": "Second weather entity (optional)",
+          "clear_airco_outdoor_temperature_entity": "Clear: Airco outdoor temperature entity",
+          "clear_airco_indoor_temperature_entity": "Clear: Airco indoor temperature entity",
+          "clear_weather_entity": "Clear: Weather entity (optional)",
+          "clear_weather_fallback_entity": "Clear: Second weather entity (optional)"
         },
         "data_description": {
           "airco_planning_enabled": "Off by default. Adds the airco to the plan; nothing is sent to it. Needs a local outdoor temperature entity.",
@@ -779,7 +793,11 @@
           "airco_cool_above_c": "The airco cools above this outdoor temperature (default 18 °C). Not below the heating value; in between it is idle.",
           "weather_load_enabled": "On by default. Uses the weather forecast and learned temperature as house load. Learned load without temperature.",
           "weather_entity": "Primary weather entity for the temperature forecast. Forecasts older than 3 h (hourly) or 12 h (daily) are ignored.",
-          "weather_fallback_entity": "Optional second weather entity, used when the primary has no usable forecast. Else the last stored forecast is used."
+          "weather_fallback_entity": "Optional second weather entity, used when the primary has no usable forecast. Else the last stored forecast is used.",
+          "clear_airco_outdoor_temperature_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_airco_indoor_temperature_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_weather_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_weather_fallback_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       }
     }

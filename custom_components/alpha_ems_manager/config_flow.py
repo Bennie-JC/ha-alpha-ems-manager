@@ -750,6 +750,19 @@ _AIRCO_OPTIONAL_ENTITY_KEYS = (
     CONF_WEATHER_FALLBACK_ENTITY,
 )
 
+#: Optional keys cleared through a ``clear_<key>`` checkbox. The airco device
+#: list clears by an explicitly submitted empty list and gets no checkbox.
+_AIRCO_CLEAR_CHECKBOX_KEYS = tuple(
+    key for key in _AIRCO_OPTIONAL_ENTITY_KEYS if key != CONF_AIRCO_DEVICES
+)
+
+
+def _page_clearable(schema: vol.Schema) -> tuple[str, ...]:
+    """Return the keys of ``schema`` that are cleared through a checkbox."""
+    page_keys = {str(key) for key in schema.schema}
+    return tuple(k for k in _AIRCO_CLEAR_CHECKBOX_KEYS if k in page_keys)
+
+
 _TRADE_GAIN_SELECTOR = _number_selector(
     minimum=MIN_MINIMUM_TRADE_GAIN_EUR,
     maximum=MAX_MINIMUM_TRADE_GAIN_EUR,
@@ -3154,6 +3167,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             return entry.options.get(key, entry.data.get(key, default))
 
         schema = _control_mode_schema(current)
+        schema = add_clear_fields(schema, _page_clearable(schema))
         if user_input is not None:
             return self._save_merged(user_input, schema)
         return self.async_show_form(
@@ -3184,6 +3198,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 **_page_schema(_control_schema(current), (CONF_AIRCO_DEVICE,)).schema,
             }
         )
+        schema = add_clear_fields(schema, _page_clearable(schema))
         if user_input is not None:
             return self._save_merged(user_input, schema)
         suggested = await self._control_target_suggestions()
@@ -3278,6 +3293,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 ).schema,
             }
         )
+        schema = add_clear_fields(schema, _page_clearable(schema))
         if user_input is not None:
             return self._save_merged(user_input, schema)
         return self.async_show_form(
@@ -3415,6 +3431,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 **_preferences_schema({"heating"}, current).schema,
             }
         )
+        schema = add_clear_fields(schema, _page_clearable(schema))
         errors: dict[str, str] = {}
         if user_input is not None:
             errors = _validate_preferences({"heating"}, user_input)
@@ -3436,6 +3453,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             return entry.options.get(key, entry.data.get(key, default))
 
         schema = _page_schema(_control_schema(current), _AIRCO_PAGE_KEYS)
+        schema = add_clear_fields(schema, _page_clearable(schema))
         errors: dict[str, str] = {}
         if user_input is not None:
             heat = user_input.get(CONF_AIRCO_HEAT_BELOW_C, DEFAULT_AIRCO_HEAT_BELOW_C)
@@ -3480,16 +3498,33 @@ class AlphaEmsOptionsFlow(OptionsFlow):
     def _save_merged(
         self, user_input: dict[str, Any], schema: vol.Schema
     ) -> ConfigFlowResult:
-        """Merge a page into the options; a cleared optional entity is dropped."""
-        page_keys = {str(key) for key in schema.schema}
-        kept = {
+        """Merge a page into the options; absent keeps the stored value.
+
+        An optional entity is cleared only through its ``clear_<key>`` checkbox
+        and the airco device list only by a submitted empty list.
+        """
+        clearable = _page_clearable(schema)
+        # A list holding the redaction marker is ignored like a bare marker.
+        user_input = {
             k: v
-            for k, v in self.config_entry.options.items()
-            if k not in _AIRCO_OPTIONAL_ENTITY_KEYS
-            or k not in page_keys
-            or k in user_input
+            for k, v in user_input.items()
+            if not (isinstance(v, list) and _REDACTION_MARKER in v)
         }
-        return self.async_create_entry(title="", data={**kept, **user_input})
+        page_keys = {
+            k
+            for k in (
+                *(str(key) for key in schema.schema),
+                *user_input,
+            )
+            if not k.startswith(CLEAR_PREFIX)
+        }
+        merged = merge_options(
+            self.config_entry.options,
+            user_input,
+            page_keys=page_keys,
+            clearable=clearable,
+        )
+        return self.async_create_entry(title="", data=merged)
 
     def _is_usable_power(self, entity_id: str) -> bool:
         """Return whether ``entity_id`` is a real power sensor, not a kWh counter."""

@@ -98,7 +98,7 @@ async def test_equal_thresholds_are_accepted_and_other_keys_survive(
     )
 
 
-async def test_emptied_entity_selector_clears_the_stored_entity(
+async def test_clear_checkbox_clears_the_stored_entity(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     hass.config_entries.async_update_entry(
@@ -112,7 +112,11 @@ async def test_emptied_entity_selector_clears_the_stored_entity(
     result = await _control(hass, setup_integration.entry_id)
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        {**_base(), CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY: "sensor.in"},
+        {
+            **_base(),
+            CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY: "sensor.in",
+            f"clear_{CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY}": True,
+        },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY not in setup_integration.options
