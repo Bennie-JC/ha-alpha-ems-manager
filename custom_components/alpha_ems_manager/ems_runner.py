@@ -75,6 +75,7 @@ from .const import (
     MIN_BOILER_TEMP_C,
     MIN_BOILER_VOLUME_L,
     MIN_CHARGE_CAMPAIGN_KWH,
+    MIN_QUARTER_COVERAGE,
     NG_FALLBACK_REASON_OPTIONS,
     PLAN_CYCLE_MINUTES,
     RESERVE_REASONS,
@@ -159,6 +160,7 @@ from .ems.forecast.weather_load import SLOTS_PER_DAY
 from .ems.forecast.weather_sigma import sigma_k
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import floor_inputs, update_advice
+from .ems.insight.battery_flow_meter import BatteryFlowMeter
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.decision_text import explain_decision
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
@@ -171,7 +173,7 @@ from .ems.insight.evidence_sections import (
     quarter_key,
 )
 from .ems.insight.explain import Action
-from .ems.insight.plan_execution import PlanExecutionTrace
+from .ems.insight.plan_execution import PlanExecutionTrace, UnplannedQuarter
 from .ems.insight.recovery_label import (
     RecoveryContext,
     RecoveryStep,
@@ -2662,6 +2664,10 @@ class ShadowRunner:
                     self._record_wear_exposure(coordinator, closed, view.tz)
                     self._update_advice(coordinator, closed, view.tz, now)
                     self._update_reserve_raise(coordinator, closed, view.tz, now)
+                # A quarter without a plan only feeds the wear exposure counter.
+                unplanned = self.plan_execution.take_unplanned()
+                if isinstance(unplanned, UnplannedQuarter):
+                    self._record_wear_exposure(coordinator, unplanned, view.tz)
             except Exception:
                 _LOGGER.debug("Plan-execution sample failed", exc_info=True)
             quarter_prices = self._quarter_prices(coordinator)
@@ -2822,11 +2828,18 @@ class ShadowRunner:
                 if charge_w is not None and discharge_w is not None:
                     power_kw = (charge_w - discharge_w) / 1000.0
             day = trace.slot_start.astimezone(tz).date().isoformat()
+            throughput_kwh = None
+            meter = getattr(coordinator, "battery_flow_meter", None)
+            if isinstance(meter, BatteryFlowMeter):
+                measured = meter.closed_quarter(trace.slot_start)
+                if measured is not None and measured.coverage >= MIN_QUARTER_COVERAGE:
+                    throughput_kwh = measured.charge_kwh + measured.discharge_kwh
             state.record_quarter(
                 day,
                 coordinator.read_soc_percent(),
                 power_kw,
                 getattr(config, "battery_capacity_kwh", None),
+                measured_throughput_kwh=throughput_kwh,
             )
             store = getattr(coordinator, "runtime_store", None)
             if store is not None:

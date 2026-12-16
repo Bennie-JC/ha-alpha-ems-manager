@@ -41,6 +41,16 @@ class QuarterTrace:
     first_response_s: float | None = None
 
 
+@dataclass(frozen=True)
+class UnplannedQuarter:
+    """A closed quarter that had flow samples but no plan (wear exposure only)."""
+
+    slot_start: datetime
+    #: Mean net battery power over the samples, charge positive.
+    measured_battery_kw: float
+    samples: int
+
+
 @dataclass
 class PlanExecutionTrace:
     """Collects plans and flow samples and keeps a bounded ring of traces."""
@@ -56,6 +66,13 @@ class PlanExecutionTrace:
     _grid_w_sum: float = 0.0
     _grid_n: int = 0
     _response_s: float | None = None
+    #: The last quarter closed without a plan; see ``take_unplanned``.
+    last_unplanned: UnplannedQuarter | None = None
+
+    def take_unplanned(self) -> UnplannedQuarter | None:
+        """Return the last unplanned closed quarter once, then ``None``."""
+        unplanned, self.last_unplanned = self.last_unplanned, None
+        return unplanned
 
     def command(self, now: datetime, battery_kw: float | None) -> None:
         """Record the battery power (kW, charge positive) published for now."""
@@ -122,6 +139,11 @@ class PlanExecutionTrace:
         slot = self._slot
         planned = self._planned.pop(slot, None)
         trace = None
+        self.last_unplanned = None
+        if planned is None and self._samples >= 1:
+            self.last_unplanned = UnplannedQuarter(
+                slot, self._net_w_sum / self._samples / 1000.0, self._samples
+            )
         if planned is not None:
             measured = None
             if self._samples >= 1 and self._last is not None:
