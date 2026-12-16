@@ -240,7 +240,16 @@ async def test_learning_the_battery_survives_a_later_quarter_save(
     coordinator._ingest([_quarter(1.0)], [])
     assert await hass.config_entries.async_unload(setup_integration.entry_id)
     saved = hass_storage[_key(setup_integration)]["data"]
-    assert saved["battery"] == dataclasses.asdict(estimate)
+    # The learner stamps its source-set report (#2412) on top of the estimate.
+    stamped = dataclasses.replace(
+        estimate,
+        days_used=0,
+        days_skipped=0,
+        mixed_meter_devices=False,
+        source_match="matched",
+        legacy_days_used=0,
+    )
+    assert saved["battery"] == dataclasses.asdict(stamped)
     assert saved["wiring"] == {"k": 1}
 
 
