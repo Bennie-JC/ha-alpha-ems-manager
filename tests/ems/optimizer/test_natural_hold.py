@@ -49,7 +49,7 @@ def _problem(load, pv, soc0=5.0, export=None, imp=None, min_soc_frac=0.1) -> Pro
         steps=n,
         step_h=DT,
         import_price=imp or [0.20] * n,
-        export_price=export or [0.05] * n,
+        export_price=export or [0.0] * n,
         load_kwh=list(load),
         pv_kwh=list(pv),
         battery=_battery(min_soc_frac),
@@ -89,17 +89,22 @@ def _natural(problem, soc, t_idx):
     )
 
 
-def _assert_natural_path(problem, plan, selector):
+def _assert_natural_path(problem, plan, selector, tol=1e-4):
     """Every no-command quarter equals natural_quarter from the running SoC."""
     soc = problem.soc0_kwh
     seen = 0
     for s in plan.steps:
         if t.step_has_no_battery_command(s, START):
             nat = _natural(problem, soc, s.step)
-            assert s.discharge_ac_kwh == pytest.approx(nat.discharge_ac_kwh, abs=1e-4)
+            # Draining to the floor may fall short by the later standby loss.
+            assert s.discharge_ac_kwh == pytest.approx(nat.discharge_ac_kwh, abs=tol)
             assert s.charge_ac_kwh == pytest.approx(nat.charge_ac_kwh, abs=1e-4)
-            assert s.import_kwh == pytest.approx(nat.import_kwh, abs=1e-4)
-            assert s.soc_kwh == pytest.approx(nat.end_soc_kwh, abs=1e-4)
+            assert s.import_kwh == pytest.approx(nat.import_kwh, abs=tol)
+            floor = problem.battery.capacity_kwh * problem.battery.min_soc_frac
+            if nat.end_soc_kwh > floor + 1e-6:
+                assert s.soc_kwh == pytest.approx(nat.end_soc_kwh, abs=1e-4)
+            else:  # at the floor the LP/rounding books the standby loss (<= 0.01)
+                assert s.soc_kwh == pytest.approx(floor, abs=0.06)
             seen += 1
         soc = s.soc_kwh
     return seen
@@ -121,31 +126,54 @@ def test_ac1_no_command_quarters_equal_the_natural_flows(load, pv, soc0) -> None
     assert all(s.soc_kwh >= 1.0 - 1e-6 for s in held.steps)
 
 
+def _replay_min_soc(problem, plan) -> float:
+    """Lowest SoC when the inverter self-consumes in every no-command quarter."""
+    soc, lowest = problem.soc0_kwh, problem.soc0_kwh
+    for s in plan.steps:
+        if t.step_has_no_battery_command(s, START):
+            soc = _natural(problem, soc, s.step).end_soc_kwh
+        else:
+            soc += (
+                ETA * s.charge_ac_kwh
+                - s.discharge_ac_kwh / ETA
+                - problem.battery.standby_kw * DT
+            )
+        lowest = min(lowest, soc)
+    return lowest
+
+
 def test_ac2_export_quarter_after_hold_quarters_is_kept() -> None:
-    # Cheap hold quarters, then a high export price: the LP must plan the export
-    # from the SoC that is really left after the natural discharge.
+    # Cheap import in the hold quarters, a high export price at the end: the
+    # export is planned from the SoC the inverter really leaves behind.
     n = 8
-    export = [0.05] * 6 + [0.60, 0.60]
-    problem = _problem([0.4] * n, [0.0] * n, soc0=6.0, export=export)
-    selector, _plan, held, _ = _planned(problem)
-    exports = [s for s in held.steps if s.export_kwh > 1e-6]
-    assert exports, "the export quarter disappeared"
-    assert _assert_natural_path(problem, held, selector) >= 1
-    # The planned SoC is the real one: it never falls below the floor.
-    assert min(s.soc_kwh for s in held.steps) >= 1.0 - 1e-6
+    problem = _problem(
+        [0.1] * n,
+        [0.0] * n,
+        soc0=3.0,
+        export=[0.0] * 6 + [0.60, 0.60],
+        imp=[0.10] * 6 + [0.70, 0.70],
+    )
+    selector, plan, held, _ = _planned(problem)
+    assert selector.natural_replans >= 1
+    assert [s.step for s in held.steps if s.export_kwh > 1e-6] == [6, 7]
+    assert _assert_natural_path(problem, held, selector) >= 5
+    # Replayed with the inverter's own behaviour the new plan respects the floor;
+    # the unrounded plan (old model: hold keeps the SoC) falls through it.
+    assert _replay_min_soc(problem, held) >= 1.0 - 0.06
+    assert _replay_min_soc(problem, plan) < 1.0 - 0.2
 
 
 def test_ac3_quarters_rounded_to_hold_are_planned_natural() -> None:
     # A 0.04 kWh LP charge in a PV-surplus quarter is below the minimum.
     problem = _problem([0.05] * 4, [0.09, 0.4, 0.4, 0.4], soc0=5.0)
-    selector, plan, held, reasons = _planned(problem)
+    selector, plan, held, _reasons = _planned(problem)
     assert _assert_natural_path(problem, held, selector) == 4
     assert held is not plan
 
 
 def test_ac4_natural_rows_carry_no_command() -> None:
     problem = _problem([0.05, 0.4, 0.4, 0.4], [0.4, 0.0, 0.0, 0.0], soc0=5.0)
-    selector, _plan, held, _ = _planned(problem)
+    _selector, _plan, held, _ = _planned(problem)
     rows = t.plan_to_quarter_rows(held, START, True)
     surplus, deficit = rows[0], rows[1]
     assert surplus.action == t.ACTION_CHARGE and surplus.not_executable
@@ -161,7 +189,7 @@ def test_ac6_planned_soc_never_below_the_writer_floor(min_soc_frac) -> None:
     selector, _plan, held, _ = _planned(problem)
     floor = 10.0 * min_soc_frac
     assert min(s.soc_kwh for s in held.steps) >= floor - 1e-6
-    _assert_natural_path(problem, held, selector)
+    _assert_natural_path(problem, held, selector, tol=0.06)
 
 
 @pytest.mark.parametrize(
@@ -184,10 +212,11 @@ def test_ac7_iteration_cap_of_two() -> None:
     plan = solve_plan(problem)
     outcome = PlannerOutcome(plan=plan, status="ok", solve_ms=1.0, trigger="x")
     # A solver that never settles: every re-solve returns the same plan.
-    with patch.object(
-        ems_runner, "build_and_solve", return_value=plan.raw
-    ) as solve, patch.object(
-        ems_runner.LiveSelector, "_natural_bounds", return_value={0: _bounds()}
+    with (
+        patch.object(ems_runner, "build_and_solve", return_value=plan.raw) as solve,
+        patch.object(
+            ems_runner.LiveSelector, "_natural_bounds", return_value={0: _bounds()}
+        ),
     ):
         selector._hold_rounded(outcome, plan, START)
     assert solve.call_count == 2

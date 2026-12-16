@@ -4453,11 +4453,15 @@ class LiveSelector:
         """Pins for no-command quarters whose flows differ from the natural ones."""
         problem = self.problem
         b = problem.battery
-        floor, ceiling = b.capacity_kwh * b.min_soc_frac, b.capacity_kwh * b.max_soc_frac
+        floor, ceiling = (
+            b.capacity_kwh * b.min_soc_frac,
+            b.capacity_kwh * b.max_soc_frac,
+        )
         charge_seg = b.charge_segments(problem.step_h)
         discharge_seg = b.discharge_segments(problem.step_h)
         soc = float(problem.soc0_kwh)
-        out: dict[int, StepFlowBounds] = {}
+        pins: dict[int, StepFlowBounds] = {}
+        differs: list[int] = []
         for s in plan.steps:
             if step_has_no_battery_command(s, start, allow_grid_charging):
                 nat = natural_quarter(
@@ -4471,17 +4475,49 @@ class LiveSelector:
                     charge_segments=charge_seg,
                     discharge_segments=discharge_seg,
                 )
-                if (
-                    abs(s.charge_ac_kwh - nat.charge_ac_kwh) > _NATURAL_TOL_KWH
-                    or abs(s.discharge_ac_kwh - nat.discharge_ac_kwh)
-                    > _NATURAL_TOL_KWH
-                ):
-                    out[s.step] = StepFlowBounds(
-                        charge_ac_kwh=(nat.charge_ac_kwh, nat.charge_ac_kwh),
-                        discharge_ac_kwh=(nat.discharge_ac_kwh, nat.discharge_ac_kwh),
+                # At the floor the inverter keeps the SoC there, which the LP's
+                # standby loss cannot do with pinned zero flows: the quarter
+                # stays free (pinning it would be infeasible).
+                at_floor = (
+                    nat.charge_ac_kwh <= 0.0
+                    and nat.discharge_ac_kwh <= 0.0
+                    and nat.end_soc_kwh <= floor + _NATURAL_TOL_KWH
+                )
+                if not at_floor:
+                    # A quarter that drains the battery to the floor leaves the
+                    # LP no room for the standby loss of the later quarters
+                    # (the inverter just stays at the floor): the discharge may
+                    # fall short of the natural one by that loss at most.
+                    drain = nat.discharge_ac_kwh > 0.0 and (
+                        nat.end_soc_kwh <= floor + _NATURAL_TOL_KWH
                     )
+                    slack = (
+                        b.standby_kw * problem.step_h * (problem.steps - s.step)
+                        if drain
+                        else 0.0
+                    )
+                    pins[s.step] = StepFlowBounds(
+                        charge_ac_kwh=(nat.charge_ac_kwh, nat.charge_ac_kwh),
+                        discharge_ac_kwh=(
+                            max(0.0, nat.discharge_ac_kwh - slack),
+                            nat.discharge_ac_kwh,
+                        ),
+                    )
+                    if abs(
+                        s.charge_ac_kwh - nat.charge_ac_kwh
+                    ) > _NATURAL_TOL_KWH or not (
+                        nat.discharge_ac_kwh - slack - _NATURAL_TOL_KWH
+                        <= s.discharge_ac_kwh
+                        <= nat.discharge_ac_kwh + _NATURAL_TOL_KWH
+                    ):
+                        differs.append(s.step)
             soc = s.soc_kwh
-        return out
+        if not differs:
+            return {}
+        # Quarters before the first change keep their natural flows (their SoC
+        # does not move), so the re-solve cannot drift them.
+        first = differs[0]
+        return {k: v for k, v in pins.items() if k < first or k in differs}
 
     def _natural_plan(
         self,
@@ -4512,8 +4548,6 @@ class LiveSelector:
                     step_bounds=pinned,
                 )
                 solved = to_plan(self.problem, raw)
-                if solved.status != "ok":
-                    break
                 plan, plan_reasons = round_to_hold(
                     solved,
                     self.capability,
@@ -4525,20 +4559,33 @@ class LiveSelector:
                     natural_steps=pinned,
                 )
                 self.natural_replans += 1
-        except Exception:  # noqa: BLE001 - the plan must never fail on this step
+        except Exception:  # the plan must never fail on this step
             _LOGGER.debug("natural self-consumption re-solve failed", exc_info=True)
             return rounded, reasons
-        if plan is rounded:
+        # Standby loss never takes a no-command quarter below the floor (the
+        # inverter keeps the SoC there): shift the path up where it would.
+        b = self.problem.battery
+        floor = b.capacity_kwh * b.min_soc_frac
+        shift = 0.0
+        out_steps = []
+        for s in plan.steps:
+            soc = s.soc_kwh + shift
+            binding = (*s.binding, "natural_hold") if s.step in pinned else s.binding
+            if soc < floor and step_has_no_battery_command(
+                s, start, allow_grid_charging
+            ):
+                shift += floor - soc
+                soc = floor
+                if "soc_min" not in binding:
+                    binding = (*binding, "soc_min")
+            out_steps.append(replace(s, soc_kwh=soc, binding=binding))
+        if plan is rounded and shift == 0.0:
             return rounded, reasons
-        steps = tuple(
-            replace(s, binding=(*s.binding, "natural_hold"))
-            if s.step in pinned
-            else s
-            for s in plan.steps
-        )
+        steps = tuple(out_steps)
+        plan = replace(plan, steps=steps, end_soc_kwh=plan.end_soc_kwh + shift)
         merged = {k: v for k, v in reasons.items() if k in pinned}
         merged.update(plan_reasons)
-        return replace(plan, steps=steps), merged
+        return plan, merged
 
     def _plan_source(
         self, outcome: PlannerOutcome | None, now: datetime
