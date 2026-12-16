@@ -84,6 +84,7 @@ from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
+from .ems.insight.reserve_raise import ReserveRaiseState
 from .ems.insight.value_labels import LABEL_DERIVED, not_computed
 from .ems.optimizer.params import provenance_report
 from .ems.outage.report import export_summary
@@ -2153,6 +2154,12 @@ async def async_get_config_entry_diagnostics(
     report["advice"] = (
         advice_state.diagnostics(dt_util.utcnow())
         if isinstance(advice_state, AdviceState)
+        else None
+    )
+    raise_state = getattr(coordinator, "reserve_raise", None)
+    report["reserve_raise"] = (
+        raise_state.diagnostics(dt_util.utcnow())
+        if isinstance(raise_state, ReserveRaiseState)
         else None
     )
     bias_state = getattr(coordinator, "bias_correction", None)

@@ -175,6 +175,7 @@ from .ems.insight.recovery_label import (
     RecoveryStep,
     classify_recovery,
 )
+from .ems.insight.reserve_raise import evidence as reserve_raise_evidence
 from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.insight.trading_gain import trading_gain_vs_self_consumption_eur
@@ -529,8 +530,11 @@ def observed_indoor_c(coordinator: Any, options: Mapping[str, Any]) -> float | N
 
 
 def _learned_entry(entry: Any) -> Mapping[str, Any] | None:
-    """The entry when it is a mapping with ``status == "learned"``, else ``None``."""
-    if isinstance(entry, Mapping) and entry.get("status") == "learned":
+    """The entry when a mapping with status learned or last_trusted, else None."""
+    if isinstance(entry, Mapping) and entry.get("status") in (
+        "learned",
+        "last_trusted",
+    ):
         return entry
     return None
 
@@ -2593,6 +2597,7 @@ class ShadowRunner:
                     self._learn_achievable_power(coordinator, closed, now)
                     self._record_wear_exposure(coordinator, closed, view.tz)
                     self._update_advice(coordinator, closed, view.tz, now)
+                    self._update_reserve_raise(coordinator, closed, view.tz, now)
             except Exception:
                 _LOGGER.debug("Plan-execution sample failed", exc_info=True)
             quarter_prices = self._quarter_prices(coordinator)
@@ -2802,6 +2807,36 @@ class ShadowRunner:
                 store.set_section("advice_state", state.to_dict())
         except Exception:
             _LOGGER.debug("Advice update failed", exc_info=True)
+
+    @staticmethod
+    def _update_reserve_raise(
+        coordinator: Any, trace: Any, tz: Any, now: datetime
+    ) -> None:
+        """Advance the bounded reserve raise once per day (never raises).
+
+        Reads the regret split and the findings; writes only its own state,
+        which the volatile floor hold reads. The cutoff setting is not touched.
+        """
+        try:
+            state = getattr(coordinator, "reserve_raise", None)
+            evidence = getattr(coordinator, "evidence_store", None)
+            if state is None or evidence is None:
+                return
+            warranted, days = reserve_raise_evidence(
+                evidence.section_payloads("regret"),
+                evidence.section_payloads("findings"),
+            )
+            changed = state.update(
+                warranted,
+                days,
+                trace.slot_start.astimezone(tz).date().isoformat(),
+                now,
+            )
+            store = getattr(coordinator, "runtime_store", None)
+            if changed and store is not None:
+                store.set_section("reserve_raise", state.to_dict())
+        except Exception:
+            _LOGGER.debug("Reserve raise update failed", exc_info=True)
 
     def _record_closed_quarter(self, coordinator: Any, trace: Any, tz: Any) -> None:
         """Store the plan and execution of a closed quarter (never raises).

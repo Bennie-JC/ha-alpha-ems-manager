@@ -87,8 +87,14 @@ def apply_cop_gate(coord: Any) -> None:
     try:
         rows = tuple(getattr(coord, "ems_cop_samples", None) or ())
         prior = (DEFAULT_COP_HEATING, DEFAULT_COP_COOLING)
-        result = gate_cop(rows, fit_cop(rows, *prior), prior)
         state = coord.ems_learned
+        result = gate_cop(
+            rows,
+            fit_cop(rows, *prior),
+            prior,
+            state.thermal.get("cop"),
+            datetime.now(UTC).date(),
+        )
         coord.ems_learned = dataclasses.replace(
             state, thermal={**state.thermal, "cop": result}
         )
@@ -158,6 +164,36 @@ def restore_learned_battery(coord: Any) -> None:
         _LOGGER.debug("stored battery model not restored: %s", err)
 
 
+def _keep_previous_standby(
+    result: BatteryEstimate, previous: BatteryEstimate | None
+) -> BatteryEstimate:
+    """Carry the stored standby loss (and its confidence) over an empty result."""
+    prev_w = getattr(previous, "standby_w", None)
+    if result.standby_w is not None or prev_w is None:
+        return result
+    conf = dict(result.confidence)
+    prev_conf = getattr(previous, "confidence", None)
+    if isinstance(prev_conf, Mapping) and "standby_w" in prev_conf:
+        conf["standby_w"] = prev_conf["standby_w"]
+    return dataclasses.replace(result, standby_w=prev_w, confidence=conf)
+
+
+def _keep_capacity(
+    result: BatteryEstimate, previous: BatteryEstimate | None
+) -> BatteryEstimate:
+    """Carry the previous capacity over when the new result has none."""
+    if result.capacity_kwh is not None or previous is None:
+        return result
+    if previous.capacity_kwh is None:
+        return result
+    return dataclasses.replace(
+        result,
+        capacity_kwh=previous.capacity_kwh,
+        capacity_source=previous.capacity_source,
+        capacity_confidence=previous.capacity_confidence,
+    )
+
+
 async def learn_battery(coord: Any) -> None:
     """Estimate the battery model and persist it; never raises."""
     try:
@@ -182,13 +218,16 @@ async def learn_battery(coord: Any) -> None:
                 capacity_source=CAPACITY_SOURCE_LEARNED,
                 capacity_confidence=CAPACITY_CONFIDENCE_LEARNED,
             )
-            coord.learned_battery = proposal
-            return
+            result = proposal
+        else:
 
-        def _learn() -> BatteryEstimate:
-            return estimate(samples_from_records(records, capacity), capacity)
+            def _learn() -> BatteryEstimate:
+                return estimate(samples_from_records(records, capacity), capacity)
 
-        result = await coord.hass.async_add_executor_job(_learn)
+            result = await coord.hass.async_add_executor_job(_learn)
+            result = _keep_capacity(result, coord.learned_battery)
+
+        result = _keep_previous_standby(result, getattr(coord, "learned_battery", None))
         # ``ems_learned`` is the single in-memory state shared with the
         # per-quarter save, so neither path can overwrite the other.
         learned = dataclasses.replace(
@@ -525,6 +564,7 @@ def teach_weather_errors(coord: Any, tz: tzinfo) -> None:
             issues if isinstance(issues, list) else [],
             obs,
             dt_util.utcnow().timestamp(),
+            weather.get("error_table"),
         )
         coord.ems_learned = dataclasses.replace(
             coord.ems_learned, weather={**weather, "error_table": table}

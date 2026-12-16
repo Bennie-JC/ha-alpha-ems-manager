@@ -36,6 +36,7 @@ from .const import (
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_STEERING,
     EXECUTION_INTENT_GRID_CHARGE,
+    MIN_LEARNED_STANDBY_CONFIDENCE,
 )
 from .ems.assets.airco import AircoLoad
 from .ems.assets.battery import BatterySpec, EfficiencyBand
@@ -171,6 +172,8 @@ class BridgeSnapshot:
     # Learned battery model (None: use the configured value). Round trip is a
     # fraction; each value is used only inside the learner's range constants.
     battery_standby_w: float | None = None
+    # Confidence (0..1) of the learned standby loss; None counts as unproven.
+    battery_standby_confidence: float | None = None
     battery_round_trip_learned: float | None = None
     # Confidence (0..1) of the learned round trip, and the Advanced override in
     # percent (None = no override); see ``resolve_efficiency``.
@@ -354,7 +357,12 @@ def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
     if not 0 < rt <= 100:
         return None
     standby_kw = 0.0
-    if _in_range(snap.battery_standby_w, *STANDBY_W_RANGE):
+    sconf = snap.battery_standby_confidence
+    if (
+        _fin(sconf)
+        and sconf >= MIN_LEARNED_STANDBY_CONFIDENCE
+        and _in_range(snap.battery_standby_w, *STANDBY_W_RANGE)
+    ):
         standby_kw = snap.battery_standby_w / 1000.0
     rt = effective_round_trip_percent(
         rt,
@@ -1081,10 +1089,14 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         return getattr(coordinator, name, default)
 
     learned = g("learned_battery")
+    conf_map = getattr(learned, "confidence", None)
     options = entry_options(coordinator)
     return BridgeSnapshot(
         now=now,
         battery_standby_w=getattr(learned, "standby_w", None),
+        battery_standby_confidence=(
+            conf_map.get("standby_w") if isinstance(conf_map, Mapping) else None
+        ),
         battery_round_trip_learned=getattr(learned, "round_trip", None),
         battery_round_trip_confidence=resolve_coordinator_efficiency(
             coordinator
