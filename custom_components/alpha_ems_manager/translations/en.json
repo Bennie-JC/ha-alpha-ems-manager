@@ -2154,36 +2154,9 @@
       "description": "The configured supplier ({supplier}) cannot be resolved to a price profile, so the import and export price sensors stay unknown (reason: supplier_unresolved); market prices are never shown as all-in prices. Open Alpha EMS Manager, choose Configure, go to the economics page and check or re-select the supplier and contract. This notice clears once the supplier resolves.",
       "title": "Price supplier cannot be resolved"
     },
-    "tariffs_unconfirmed": {
-      "description": "Alpha EMS cannot confirm these tariff items: {missing}. Until they are confirmed, the battery stays in self-consumption mode and no grid charging or export is planned or executed. This also applies briefly after a restart, until the first planning run. Open Alpha EMS Manager, choose Configure, go to the economics page and complete the items. If an item names supplier terms, the supplier has not published them for that period yet: trading stays blocked for those quarters until they are published and confirmed, while self-consumption continues. This notice clears once the tariffs are confirmed.",
-      "title": "Tariffs are not confirmed: no grid trading"
-    },
-    "tariffs_unconfirmed_notice": {
-      "description": "Alpha EMS cannot confirm these supplier terms: {missing}. They do not affect trading, so the plan keeps running, but they are not included in any cost shown and are not counted as 0. Open Alpha EMS Manager, choose Configure, go to the economics page and confirm them. This notice clears once they are confirmed.",
-      "title": "Some supplier terms are not confirmed"
-    },
     "tariff_missing_future_period": {
       "title": "No confirmed tariff for a future period",
       "description": "The planning window reaches dates without any tariff profile of {supplier}, from {from} to {to}. The affected quarters are not planned for trading until a profile covers them. This notice clears once a profile covers these dates."
-    },
-    "tariffs_unconfirmed_supplier": {
-      "title": "Tariffs are not confirmed: no grid trading",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Confirm the supplier profile",
-            "description": "Alpha EMS cannot confirm these tariff items: {missing}. Until they are confirmed, the battery stays in self-consumption mode and no grid charging or export is planned or executed. Confirming the supplier terms below resolves this.\n\nProfile of {supplier}, version {version}.\n\nComponents (value, sign, VAT basis):\n{components}\n\nSource: {source_url} (dated {source_date}).\n\nConfirming stores your confirmation of these components for this profile version. A bonus that depends on a condition is not confirmed here; do that in the integration options.",
-            "data": {
-              "confirm_profile": "I have checked these terms against the source and confirm them"
-            }
-          }
-        },
-        "abort": {
-          "no_profile": "No supplier profile applies today, so there is nothing to confirm. Check the supplier in the integration options.",
-          "entry_not_found": "The integration entry of this notice no longer exists.",
-          "not_confirmed": "Nothing was confirmed. The notice stays until the profile is confirmed."
-        }
-      }
     }
   },
   "services": {
