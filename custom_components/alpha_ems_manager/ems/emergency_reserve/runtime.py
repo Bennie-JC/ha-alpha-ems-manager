@@ -514,6 +514,14 @@ class EmergencyReserveRuntime:
         self._shortfall = _ShortfallTracker()
         #: ``fresh | last_good | fallback``; None when no reserve is imposed.
         self.reserve_source: str | None = None
+        #: True once one ``async_prepare`` attempt has completed (resolved or
+        #: fallen back); the coordinator's reserve gate opens on it.
+        self._reserve_attempted: bool = False
+
+    @property
+    def reserve_attempted(self) -> bool:
+        """Whether one ``async_prepare`` attempt has completed since the start."""
+        return self._reserve_attempted
 
     def _sources_for(self, hass: Any, options: Mapping[str, Any]) -> SourceRefresher:
         key = (
@@ -543,6 +551,19 @@ class EmergencyReserveRuntime:
         Feature off: the inputs come back untouched and the coordinator's
         decision is cleared.
         """
+        try:
+            return await self._async_prepare_once(coordinator, options, now, inputs)
+        finally:
+            self._reserve_attempted = True
+
+    async def _async_prepare_once(
+        self,
+        coordinator: Any,
+        options: Mapping[str, Any],
+        now: datetime,
+        inputs: PlannerInputs,
+    ) -> PlannerInputs:
+        """One attempt of :meth:`async_prepare`; the caller marks it attempted."""
         if not emergency_enabled(options):
             self._floors = ()
             self._last_good = None
