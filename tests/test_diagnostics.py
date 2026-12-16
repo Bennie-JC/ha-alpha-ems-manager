@@ -1910,6 +1910,25 @@ async def test_diagnostics_price_block_carries_the_tariff_gate(
     assert tuple(payload["price"]["tariff_gate"]) == TARIFF_GATE_KEYS
 
 
+async def test_diagnostics_price_block_carries_the_price_watch(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    import json
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["price"]["watch"]
+    assert set(block) == {
+        "last_price_update_seen_at",
+        "last_signature",
+        "watched_entities",
+        "events_seen",
+        "events_ignored_identical",
+    }
+    assert block["events_seen"] == 0
+    assert block["events_ignored_identical"] == 0
+    json.dumps(block)
+
+
 async def test_diagnostics_price_block_carries_the_tariff_status_check(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:

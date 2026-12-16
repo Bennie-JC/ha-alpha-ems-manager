@@ -81,6 +81,42 @@ def test_p95_and_status_after_a_run() -> None:
     assert report["last_trigger"] == "quarter"
 
 
+def test_last_replan_is_null_before_any_replan_and_serialises() -> None:
+    import json
+
+    block = _ran_runner(1).diagnostics()["last_replan"]
+    assert block == {
+        "trigger": None,
+        "reason": None,
+        "at": None,
+        "price_event_to_replan_seconds": None,
+    }
+    json.dumps(block)
+
+
+def test_price_event_then_price_set_replan_records_latency() -> None:
+    import json
+    from datetime import UTC, datetime, timedelta
+
+    runner = _ran_runner(1)
+    t0 = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
+    runner.note_price_event(t0)
+    runner._record_replan(
+        PlannerOutcome(None, "ok", 5.0, "price_set"), t0 + timedelta(seconds=42)
+    )
+    block = runner.diagnostics()["last_replan"]
+    assert block["trigger"] == "price_set"
+    assert block["reason"] == "price_set"
+    assert block["price_event_to_replan_seconds"] == 42.0
+    assert block["at"] == (t0 + timedelta(seconds=42)).isoformat()
+    json.dumps(block)
+    # The event is consumed: a later quarter replan carries no latency.
+    runner._record_replan(
+        PlannerOutcome(None, "ok", 5.0, "quarter"), t0 + timedelta(minutes=15)
+    )
+    assert runner.diagnostics()["last_replan"]["price_event_to_replan_seconds"] is None
+
+
 def test_the_dp_versus_lp_comparison_is_no_longer_published() -> None:
     report = _ran_runner(100).diagnostics()
     assert "comparisons" not in report

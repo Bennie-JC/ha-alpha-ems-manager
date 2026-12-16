@@ -434,3 +434,18 @@ geen reparatiemelding of notificatie aan. Het blok bevat `checked_local_date`, `
 `missing_kinds`, `unconfirmed_kinds`, `statutory_status` (status per wettelijk veld) en
 `next_year_ready`. Het toont alleen namen, nooit bedragen. Voordat de eerste controle
 gedraaid heeft is het hele blok `null`.
+
+### Prijsbewaking en laatste herplanning
+
+Het `price`-blok bevat een `watch`-blok naast `tariff_gate`. Het toont of Alpha EMS een
+prijsupdate zag en wat het ermee deed: `last_price_update_seen_at` (tijdzonebewust moment
+van de laatste prijsgebeurtenis), `last_signature` (een controlegetal van de bewaakte
+prijsdagen, nooit een prijs), `watched_entities`, `events_seen` en
+`events_ignored_identical` (gebeurtenissen zonder prijswijziging). Vóór de eerste
+gebeurtenis zijn de tijden `null` en de tellers `0`.
+
+Het `ems_shadow`-blok bevat een `last_replan`-blok naast `last_trigger`: `trigger` en
+`reason` (de planneroorzaak, bijvoorbeeld `price_set`, `quarter`, `initial` of `season`),
+`at` (wanneer de herplanning liep) en `price_event_to_replan_seconds` (seconden van de
+prijsgebeurtenis tot de herplanning; alleen gezet bij een `price_set`-herplanning, anders
+`null`). Alleen diagnostiek: geen entiteit en geen notificatie.
