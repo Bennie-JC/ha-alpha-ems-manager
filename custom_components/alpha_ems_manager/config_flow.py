@@ -58,6 +58,8 @@ from .const import (
     CONF_ALPHAESS_EXTENDED_ALLOWLIST,
     CONF_AUTO_DASHBOARD,
     CONF_BATTERY_CAPACITY_KWH,
+    CONF_BATTERY_CHARGE_ENERGY_ENTITY,
+    CONF_BATTERY_DISCHARGE_ENERGY_ENTITY,
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
@@ -2861,6 +2863,8 @@ _ADVANCED_METER_KEYS: tuple[str, ...] = (
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_GRID_IMPORT_ENERGY_ENTITY,
     CONF_GRID_EXPORT_ENERGY_ENTITY,
+    CONF_BATTERY_CHARGE_ENERGY_ENTITY,
+    CONF_BATTERY_DISCHARGE_ENERGY_ENTITY,
 )
 _SOLAR_SOURCE_KEYS: tuple[str, ...] = (
     CONF_HAS_PV,
@@ -4371,6 +4375,18 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     description={
                         "suggested_value": current(CONF_GRID_EXPORT_ENERGY_ENTITY)
                         or hints.get(CONF_GRID_EXPORT_ENERGY_ENTITY)
+                    },
+                ): _ENERGY_SELECTOR,
+                vol.Optional(
+                    CONF_BATTERY_CHARGE_ENERGY_ENTITY,
+                    description={
+                        "suggested_value": current(CONF_BATTERY_CHARGE_ENERGY_ENTITY)
+                    },
+                ): _ENERGY_SELECTOR,
+                vol.Optional(
+                    CONF_BATTERY_DISCHARGE_ENERGY_ENTITY,
+                    description={
+                        "suggested_value": current(CONF_BATTERY_DISCHARGE_ENERGY_ENTITY)
                     },
                 ): _ENERGY_SELECTOR,
                 **frank_field,

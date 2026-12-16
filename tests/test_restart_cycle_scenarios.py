@@ -178,6 +178,11 @@ def test_core_update_restarts_on_a_different_version_and_records_both(
         return f"venv-{ver}"
 
     monkeypatch.setattr(scenarios.boot, "ensure_venv", ensure_venv)
+    monkeypatch.setattr(
+        scenarios,
+        "wait_first_boot_saved",
+        lambda result, config, **kw: log.append(("saved", None)) or True,
+    )
     args = argparse.Namespace(
         workdir=None,  # harness.prepare made the session's own temp dir
         python="python3",
@@ -189,6 +194,8 @@ def test_core_update_restarts_on_a_different_version_and_records_both(
     scenarios.core_update(result, args)
     starts = [exe for kind, exe in log if kind == "start"]
     assert starts == ["venv-a", "venv-2026.2.3"]
+    # The saved-state wait comes between the first start and the first stop.
+    assert [k for k, _ in log] == ["start", "saved", "stop", "start", "stop"]
     doc = result.as_dict()
     assert doc["ha_version"] == "2025.6.0"
     assert doc["ha_version_after"] == "2026.2.3"
@@ -349,4 +356,38 @@ def test_upgrade_stops_before_the_restart_when_the_state_is_not_saved(
     args = argparse.Namespace(workdir=tmp_path, python="p", timeout=1, ha_version="1")
     result = RestartResult("upgrade-beta63", "1", "1")
     scenarios.SCENARIOS["upgrade-beta63"].run(result, args)
+    assert [k for k, _ in log] == ["start", "stop"] and not result.ok
+
+
+def test_install_waits_for_the_saved_state_before_the_restart(tmp_path, monkeypatch):
+    log = []
+    session = FakeSession(log, tmp_path)
+    monkeypatch.setattr(scenarios.harness, "prepare", lambda *a: session)
+    monkeypatch.setattr(
+        scenarios,
+        "wait_first_boot_saved",
+        lambda result, config, **kw: log.append(("saved", None)) or True,
+    )
+    monkeypatch.setattr(scenarios, "_restart", lambda *a: log.append(("restart", None)))
+    args = argparse.Namespace(workdir=tmp_path, python="p", timeout=1, ha_version="1")
+    scenarios.SCENARIOS["install"].run(RestartResult("install", "1", "1"), args)
+    assert [k for k, _ in log] == ["start", "saved", "restart", "stop"]
+
+
+@pytest.mark.parametrize("name", ["install", "core-update"])
+def test_scenarios_do_not_stop_when_the_state_is_not_saved(tmp_path, monkeypatch, name):
+    log = []
+    session = FakeSession(log, tmp_path)
+    monkeypatch.setattr(scenarios.harness, "prepare", lambda *a: session)
+    monkeypatch.setattr(
+        scenarios,
+        "wait_first_boot_saved",
+        lambda r, c, **kw: r.add("x", False) and False,
+    )
+    args = argparse.Namespace(
+        workdir=tmp_path, python="p", timeout=1, ha_version="2", ha_from_version="1"
+    )
+    result = RestartResult(name, "1", "1")
+    scenarios.SCENARIOS[name].run(result, args)
+    # Only the final cleanup stop: no restart happened.
     assert [k for k, _ in log] == ["start", "stop"] and not result.ok
