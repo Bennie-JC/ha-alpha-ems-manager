@@ -545,7 +545,11 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
         "purchase_markup": None,
         "fixed_monthly": None,
     }
-    assert got["zonneplan"] == {"feed_in_markup": 0.02, "feed_in_bonus": 0.1}
+    assert got["zonneplan"] == {
+        "feed_in_markup": 0.02,
+        "feed_in_bonus": 0.1,
+        "purchase_markup": 0.02,
+    }
     assert got["tibber"] == {
         "purchase_markup": 0.018,
         "fixed_monthly": 6.99,
@@ -554,13 +558,19 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
     assert got["anwb-energie"] == {
         "purchase_markup": 0.017,
         "feed_in_fee_per_kwh": 0.0,
+        "fixed_monthly": None,
     }
-    assert got["nextenergy"] == {"feed_in_fee_per_kwh": 0.0, "feed_in_markup": 0.5}
+    assert got["nextenergy"] == {
+        "feed_in_fee_per_kwh": 0.0,
+        "feed_in_markup": 0.5,
+        "purchase_markup": None,
+        "fixed_monthly": None,
+    }
 
 
 _SOURCED_CONFIRMED = {
     ("frank-energie", 2027): {"feed_in_markup"},
-    ("zonneplan", 2027): {"feed_in_markup", "feed_in_bonus"},
+    ("zonneplan", 2027): {"feed_in_markup", "feed_in_bonus", "purchase_markup"},
     ("tibber", 2026): {"feed_in_fee_per_kwh"},
     ("tibber", 2027): {"feed_in_fee_per_kwh"},
     ("anwb-energie", 2026): set(),
@@ -597,8 +607,8 @@ def test_bundled_over_confirmed_terms_are_assumed_with_unchanged_value(
     assert comp.note
 
 
-def test_bundled_data_version_is_thirteen():
-    assert load_bundled().data_version == 13
+def test_bundled_data_version_is_fifteen():
+    assert load_bundled().data_version == 15
 
 
 @pytest.mark.parametrize("with_status", [False, True])
@@ -951,3 +961,67 @@ def test_shipped_registry_stays_schema_1_without_legal_rates():
     reg = load_bundled()
     assert reg.schema_version == 1
     assert reg.legal_rates == ()
+
+
+def test_registry_components_have_explicit_status_and_source_when_confirmed():
+    import json
+    from pathlib import Path
+
+    import custom_components.alpha_ems_manager.ems.tariffs as pkg
+
+    doc = json.loads((Path(pkg.__file__).parent / "data" / "registry.json").read_text())
+    for profile in doc["profiles"]:
+        if profile["valid_from"] != "2027-01-01":
+            continue
+        for comp in profile["components"]:
+            where = (profile["supplier_id"], profile["valid_from"], comp["kind"])
+            assert comp.get("status") in {"confirmed", "assumed", "missing"}, where
+            if comp["status"] == "confirmed":
+                assert comp["confirmed"] is True, where
+                assert str(comp.get("source_url", "")).startswith("https://"), where
+                assert comp.get("source_date"), where
+            else:
+                assert comp["confirmed"] is False, where
+            if comp["status"] == "missing":
+                assert comp["value"] is None, where
+
+
+def test_zonneplan_2027_purchase_markup_is_sourced_and_reconfirmed():
+    # The confirmed 2027 purchase fee changes the import price, so the
+    # profile carries a new version: a confirmation of version 1 no longer
+    # covers it and the user is asked again.
+    profile = profile_at(load_bundled(), "zonneplan", "dynamic", date(2027, 1, 1))
+    assert profile is not None and profile.version == 2
+    (comp,) = [c for c in profile.components if c.kind == "purchase_markup"]
+    assert (comp.value, comp.incl_vat, comp.status) == (0.02, True, "confirmed")
+    assert comp.source_url == "https://www.zonneplan.nl/energie/zonnepanelen"
+    assert comp.source_date is not None
+
+
+def test_2027_unpublished_components_carry_their_source_and_stay_unpriced():
+    reg = load_bundled()
+    for supplier, kind in (
+        ("anwb-energie", "fixed_monthly"),
+        ("nextenergy", "purchase_markup"),
+        ("nextenergy", "fixed_monthly"),
+    ):
+        profile = profile_at(reg, supplier, "dynamic", date(2027, 1, 1))
+        (comp,) = [c for c in profile.components if c.kind == kind]
+        assert comp.status == "missing" and comp.value is None, (supplier, kind)
+        assert not comp.confirmed, (supplier, kind)
+        assert comp.source_url.startswith("https://"), (supplier, kind)
+
+
+def test_zonneplan_2027_is_not_auto_confirmed_from_2026():
+    # data_version 15 adds a confirmed purchase fee to Zonneplan 2027; the
+    # auto-confirm path must not copy the 2026 confirmation onto it.
+    from custom_components.alpha_ems_manager.ems.tariffs.update_class import (
+        classify_update,
+    )
+
+    reg = load_bundled()
+    old = profile_at(reg, "zonneplan", "dynamic", date(2026, 6, 1))
+    new = profile_at(reg, "zonneplan", "dynamic", date(2027, 1, 1))
+    result = classify_update(old, new)
+    assert not result.same_terms
+    assert "kind_added:purchase_markup" in result.reasons

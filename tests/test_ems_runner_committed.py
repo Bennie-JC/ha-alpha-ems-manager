@@ -58,6 +58,7 @@ def _outcome_coord(status, plan):
         solve_ms=1.0,
         reason=None,
         horizon_fallback=False,
+        retry_after_s=None,
     )
     coord.ems_shadow.loop = SimpleNamespace(step=lambda now, inputs: outcome)
     return coord

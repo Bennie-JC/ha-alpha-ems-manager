@@ -25,6 +25,8 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     EVENT_CORE_CONFIG_UPDATE,
+    STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
     SUN_EVENT_SUNRISE,
     SUN_EVENT_SUNSET,
 )
@@ -615,6 +617,7 @@ from .ems.prices.types import build_price_day
 from .ems.tariffs import priced_intervals
 from .ems.tariffs.all_in import AllInPriceService
 from .ems.tariffs.from_options import tariff_rules_missing
+from .ems.tariffs.status_check import TariffStatusCheck, check_next_year
 from .ems_bridge import entry_options, resolve_coordinator_efficiency
 from .ems_evidence_store import EmsEvidenceStore
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
@@ -689,7 +692,7 @@ from .ems_runtime.load_models import teach_load_models
 from .ems_runtime.price_notice import PriceNotice, sync_price_issue
 from .ems_runtime.price_options import resolve_price_options
 from .ems_runtime.prices import update_price_history
-from .ems_runtime.registry_notice import effective_rules
+from .ems_runtime.registry_notice import effective_rules, resolve_timeline
 from .ems_runtime.reserve_enforcement_notice import sync_reserve_enforcement_issue
 from .ems_runtime.roles import (
     build_role_accumulators,
@@ -2252,6 +2255,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.battery_owner, self.own_contexts.contains
         )
         self.config = SourceConfig.from_entry(entry)
+        #: Daily local tariff status check (in memory only, ``None`` before the
+        #: first run); diagnostics read it as ``tariff_status_check``.
+        self.tariff_status_check: TariffStatusCheck | None = None
         #: Source tag handed to every new day record; recomputed only here and in
         #: ``refresh_source_tag`` (an options update reloads the entry), never
         #: per quarter.
@@ -2586,6 +2592,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # before the enable, and a correction landing between them would arm a
         # dispatch against half-written values.
         self._execution_lock = asyncio.Lock()
+        self._soc_evaluation_pending = False
         # --- beta.27: the per-quarter execution envelope ---------------------
         #: The quarter currently authorised for execution. Carried in its own
         #: right, because a run that ends at a boundary used to leave the quarter
@@ -3281,6 +3288,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
 
+        # The floor hold is armed on an SoC change inside the re-arm margin, not
+        # only on the 60 s tick: the SoC can cross the threshold between samples.
+        if self.config.battery_soc_entity:
+            self.entry.async_on_unload(
+                async_track_state_change_event(
+                    self.hass, [self.config.battery_soc_entity], self._handle_soc_change
+                )
+            )
+
         start_weather_refresh(self)
         self.entry.async_on_unload(
             async_track_time_interval(
@@ -3302,6 +3318,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 EVENT_CORE_CONFIG_UPDATE, self._handle_core_config_update
             )
         )
+        # Local-day tariff status check: once now, then every local midnight. It
+        # reads the bundled registry only, so it is independent of the remote
+        # registry update option.
+        self._run_tariff_status_check(dt_util.now())
+        self.entry.async_on_unload(
+            async_track_time_change(
+                self.hass,
+                self._run_tariff_status_check,
+                hour=0,
+                minute=0,
+                second=30,
+            )
+        )
 
         # **Before the seeding sample, and that ordering is the whole fix. beta.50.**
         # ``restore`` refuses an accumulator that has already started, so a snapshot
@@ -3317,6 +3346,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # no coverage: the gap is reported, never filled in.
         self._sample(dt_util.now())
         self._schedule_early_floor_hold()
+
+    @callback
+    def _run_tariff_status_check(self, now: datetime) -> None:
+        """Evaluate next year's tariff profile once per local date."""
+        today = dt_util.as_local(now).date()
+        done = self.tariff_status_check
+        if done is not None and done.checked_local_date == today:
+            return
+        self.tariff_status_check = check_next_year(
+            resolve_timeline(self.config, dt_util.get_default_time_zone()),
+            effective_rules(),
+            today,
+        )
 
     @callback
     def _schedule_early_floor_hold(self) -> None:
@@ -3824,6 +3866,56 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         self._start_price_watch()
         self.hass.async_create_task(self.async_refresh())
+
+    @callback
+    def _handle_soc_change(self, event: Event) -> None:
+        """Arm the floor hold on an SoC change inside the re-arm margin.
+
+        Writes nothing itself. It returns when control is not active, a hold is
+        already in memory, the new state is unknown, the SoC is above
+        ``floor + margin``, the execution lock is held or an evaluation is
+        already pending; otherwise it schedules one evaluation of the tick's
+        floor-hold path. The 60 s tick stays as the fallback.
+        """
+        if self.control_mode != CONTROL_MODE_ACTIVE:
+            return
+        if not self.config.control_execution_enabled:
+            return
+        if getattr(self, "_floor_hold", None) is not None:
+            return
+        if getattr(self, "_soc_evaluation_pending", False):
+            return
+        new_state = event.data.get("new_state")
+        if new_state is None or new_state.state in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+            return
+        soc = self._read_soc_percent()
+        wanted = self._floor_hold_percent()
+        if soc is None or wanted is None:
+            return
+        if soc > wanted + self._floor_hold_margin_percent():
+            return
+        if self._execution_lock.locked():
+            return
+        self._soc_evaluation_pending = True
+        self.hass.async_create_task(self._async_soc_evaluation(dt_util.utcnow()))
+
+    async def _async_soc_evaluation(self, now: datetime) -> None:
+        """Run the tick's floor-hold path once for an SoC event (lock, no queue)."""
+        try:
+            if self._execution_lock.locked():
+                return
+            async with self._execution_lock:
+                snapshot = read_snapshot(self.hass, options=self._schedule_options)
+                self._refresh_known_inverter_cutoff()
+                self._refresh_explicit_hold_row(now, snapshot)
+                await self._async_enforce_floor_hold(now, snapshot)
+        except Exception:
+            _LOGGER.exception(
+                "The SoC-triggered floor-hold evaluation failed; the next tick "
+                "will retry"
+            )
+        finally:
+            self._soc_evaluation_pending = False
 
     @callback
     def _handle_safety_sample(self, now: datetime) -> None:
