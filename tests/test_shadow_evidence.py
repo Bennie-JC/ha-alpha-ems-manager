@@ -14,7 +14,12 @@ from custom_components.alpha_ems_manager import coordinator as coord_mod
 from custom_components.alpha_ems_manager import ems_bridge as b
 from custom_components.alpha_ems_manager import ems_runner
 from custom_components.alpha_ems_manager import shadow_evidence as se
-from custom_components.alpha_ems_manager.const import SHADOW_EVIDENCE_MIN_REFRESHES
+from custom_components.alpha_ems_manager.const import (
+    CONTROL_MODE_ACTIVE,
+    CONTROL_MODE_SHADOW,
+    CONTROL_MODE_TRIAL,
+    SHADOW_EVIDENCE_MIN_REFRESHES,
+)
 from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
 from custom_components.alpha_ems_manager.storage import LearningStore
 from tests.test_dispatch_surface import _gate_snapshot, _recognised
@@ -302,10 +307,10 @@ def test_unreadable_cutoff_or_missing_plan_means_no_floor(state, policy, real):
 # --- the flag: true only at the minimum, with recognition --------------------
 
 
-def _gate(refreshes):
+def _gate(refreshes, mode=None):
     runner = ems_runner.ShadowRunner()
     runner.shadow_evidence.refreshes = refreshes
-    me = SimpleNamespace(hass=None, ems_shadow=runner)
+    me = SimpleNamespace(hass=None, ems_shadow=runner, control_mode=mode)
     with (
         patch.object(coord_mod, "read_recognition_inputs", return_value=None),
         patch.object(coord_mod, "recognise", return_value=_recognised(True)),
@@ -318,6 +323,46 @@ def test_shadow_evidence_ok_is_true_only_at_the_minimum():
         gate = _gate(k)
         assert (gate.open, gate.reason) == (False, "shadow_evidence_missing")
     assert _gate(N).open is True
+
+
+def test_active_mode_opens_the_flag_without_shadow_evidence():
+    gate = _gate(0, CONTROL_MODE_ACTIVE)
+    assert (gate.open, gate.reason) == (True, "open")
+
+
+@pytest.mark.parametrize("mode", [CONTROL_MODE_SHADOW, CONTROL_MODE_TRIAL, None])
+def test_non_active_modes_still_need_shadow_evidence(mode):
+    gate = _gate(0, mode)
+    assert (gate.open, gate.reason) == (False, "shadow_evidence_missing")
+    assert _gate(N, mode).open is True
+
+
+def test_active_mode_reports_agree_and_the_pv_switch_follows():
+    runner = ems_runner.ShadowRunner()
+    me = SimpleNamespace(
+        hass=None,
+        ems_shadow=runner,
+        control_mode=CONTROL_MODE_ACTIVE,
+        _last_pv_command=None,
+    )
+    me._mode1_gate = lambda snap: coord_mod.AlphaEmsCoordinator._mode1_gate(me, snap)
+    me._pv_switch_gate = lambda snap, m1: coord_mod.AlphaEmsCoordinator._pv_switch_gate(
+        me, snap, m1
+    )
+    with (
+        patch.object(coord_mod, "read_recognition_inputs", return_value=None),
+        patch.object(coord_mod, "recognise", return_value=_recognised(True)),
+    ):
+        gate = me._mode1_gate(_gate_snapshot())
+        report = coord_mod.AlphaEmsCoordinator._extended_dispatch_gate_report(
+            me, _gate_snapshot()
+        )
+        pv_report = coord_mod.AlphaEmsCoordinator._pv_switch_gate_report(
+            me, _gate_snapshot()
+        )
+    assert gate.open is True
+    assert report == {"open": True, "reason": "open"}
+    assert pv_report["reason"] != "mode1_closed"
 
 
 def test_sync_hands_recognition_to_the_runner_and_saves_the_count():

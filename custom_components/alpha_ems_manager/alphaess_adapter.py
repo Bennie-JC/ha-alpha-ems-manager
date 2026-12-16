@@ -699,11 +699,14 @@ def mode1_gate(
     recognition: RecognitionReport | None,
     snapshot: DeviceSnapshot | None,
     shadow_evidence_ok: bool = False,
+    *,
+    require_shadow_evidence: bool = True,
 ) -> GateResult:
     """Decide whether mode 1 (PV-only charge) may be used.
 
     Pure and fail closed: ``None`` or unreadable input means refuse, and the only
-    ``open`` return is after every condition held, shadow evidence included. Reads
+    ``open`` return is after every condition held, shadow evidence included unless
+    ``require_shadow_evidence`` is False (active control mode). Reads
     neither the allowlist option nor the last PV command; writes nothing.
     """
     if recognition is None or not recognition.recognised:
@@ -717,7 +720,7 @@ def mode1_gate(
         or snapshot.owner_marker is None
     ):
         return GateResult(False, "helper_entity_missing")
-    if not shadow_evidence_ok:
+    if require_shadow_evidence and not shadow_evidence_ok:
         return GateResult(False, "shadow_evidence_missing")
     return GateResult(True, "open")
 
