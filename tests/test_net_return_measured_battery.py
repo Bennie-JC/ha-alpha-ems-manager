@@ -181,3 +181,77 @@ def test_feed_net_return_ignores_a_non_meter_attribute():
     runner.feed_net_return(coord, T0 + timedelta(minutes=15), view)
     (step,) = runner.net_return._flows
     assert step.discharge_dc_kwh == pytest.approx(1.0)
+
+
+# --- AC-1, AC-2, AC-4, AC-5: quarter sums over any refresh pattern ----------
+
+_SERIES = {
+    T0 + timedelta(minutes=15 * i): MeasuredQuarter(chg, dis, 1.0)
+    for i, (chg, dis) in enumerate([(0.1, 0.4), (0.0, 0.6), (0.2, 0.5), (0.0, 0.7)])
+}
+_REGULAR = [0, 15, 30, 45, 60]
+_PATTERNS = {
+    "regular-15-min": _REGULAR,
+    "40-s-offset": [0, 40 / 60, 15 + 40 / 60, 30 + 40 / 60, 45 + 40 / 60, 60],
+    "7-min": [0, 7, 14, 21, 28, 35, 42, 49, 56, 63],
+    "13-min": [0, 13, 26, 39, 52, 65],
+    "interval-over-three-quarters": [0, 10, 40, 61],
+}
+
+
+def _run(minutes, measured):
+    acc = NetReturnAccumulator()
+    for m in minutes:
+        _add(acc, T0 + timedelta(minutes=m), _flows(0.0, 1000.0), measured, wear=0.1)
+    return acc
+
+
+def _in_hour(acc):
+    return [f for f in acc._flows if f.start < T0 + timedelta(hours=1)]
+
+
+def test_regular_refresh_equals_the_measured_series():
+    acc = _run(_REGULAR, _SERIES.get)
+    steps = _in_hour(acc)
+    assert sum(f.throughput_dc_kwh for f in steps) == pytest.approx(2.5)  # AC-1
+    assert sum(f.discharge_dc_kwh for f in steps) == pytest.approx(2.2)  # AC-2
+    net = acc.snapshot_fields()["net_today"]
+    assert net.wear_eur == pytest.approx(-0.1 * 2.2)  # AC-2
+
+
+@pytest.mark.parametrize("pattern", list(_PATTERNS), ids=list(_PATTERNS))
+def test_irregular_refresh_gives_the_regular_daily_throughput(pattern):
+    regular = _in_hour(_run(_REGULAR, _SERIES.get))
+    acc = _run(_PATTERNS[pattern], _SERIES.get)
+    steps = _in_hour(acc)
+    assert sum(f.throughput_dc_kwh for f in steps) == pytest.approx(
+        sum(f.throughput_dc_kwh for f in regular)
+    )
+    assert sum(f.discharge_dc_kwh for f in steps) == pytest.approx(
+        sum(f.discharge_dc_kwh for f in regular)
+    )
+
+
+def test_without_a_measured_quarter_results_are_identical_to_today():
+    for lookup in (None, lambda _start: None):
+        plain, looked = _run(_PATTERNS["7-min"], None), _run(_PATTERNS["7-min"], lookup)
+        assert looked._flows == plain._flows
+
+
+@pytest.mark.parametrize("pattern", list(_PATTERNS), ids=list(_PATTERNS))
+def test_euro_import_and_export_unchanged_by_measurement(pattern):
+    with_meter = _run(_PATTERNS[pattern], _SERIES.get)
+    without = _run(_PATTERNS[pattern], None)
+    a, b = (
+        with_meter.snapshot_fields()["net_today"],
+        without.snapshot_fields()["net_today"],
+    )
+    assert a.import_saving_eur == b.import_saving_eur
+    assert a.export_gain_eur == b.export_gain_eur
+    assert [
+        (f.load_kwh, f.pv_kwh, f.grid_import_kwh, f.grid_export_kwh)
+        for f in with_meter._flows
+    ] == [
+        (f.load_kwh, f.pv_kwh, f.grid_import_kwh, f.grid_export_kwh)
+        for f in without._flows
+    ]
