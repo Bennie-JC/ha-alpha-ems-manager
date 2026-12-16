@@ -229,6 +229,7 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
             build_missed_problem,
             battery=battery,
             inverter=InverterSpec(max_ac_kw=ac, curtail_supported=False),
+            # Retrospective: the configured cap, never the live export gate.
             max_export_kw=snapshot.max_export_kw,
         )
         report = await coord.hass.async_add_executor_job(

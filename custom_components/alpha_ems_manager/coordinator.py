@@ -544,6 +544,7 @@ from .ems.emergency_reserve.runtime import (
 )
 from .ems.emergency_reserve.types import ReserveDecision
 from .ems.execution.decision import decision_at
+from .ems.execution.export_gate import battery_export_plannable
 from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.execution.lp_floor_hold import decide_lp_floor_hold
 from .ems.execution.pv_curtail import battery_unable_to_take, pv_off_refusal
@@ -2418,6 +2419,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: pipeline and the thing the user sees cannot disagree about it. Starts
         #: off, and the entity restores the stored value once it is added.
         self.control_mode = CONTROL_MODE_OFF
+        #: Last result of ``battery_export_plannable``; the planner reads it at
+        #: each replan. True (open) until a control context says otherwise.
+        self.battery_export_plannable: bool = True
         #: Session-scoped comparison of measured state of charge against measured
         #: battery power. Instrumentation: it gates nothing.
         self.soc_coherence = SocCoherenceMonitor()
@@ -17630,6 +17634,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # selecting Off means. So Off now looks for a dispatch of its own and
             # stops it; after that it is silent, and every later refresh returns
             # from here having written nothing.
+            self.battery_export_plannable = True
             return self._off_report(now)
 
         capability = discover(self.hass)
@@ -17736,6 +17741,18 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             elapsed=elapsed,
             today_interval_count=today_interval_count,
             command=requested,
+        )
+        # Planner gate: same context fields ``_export_verdict`` feeds
+        # ``authorize_export``; only persistent structural refusals close it.
+        self.battery_export_plannable = battery_export_plannable(
+            mode=mode,
+            execution_enabled=self.config.control_execution_enabled,
+            missing_entities=tuple(context.missing_entities)
+            + tuple(context.unavailable_entities),
+            failsafe_available=context.failsafe_available,
+            conflicting_feature=bool(
+                context.excess_export_active or context.peak_shaving_active
+            ),
         )
         # **Our own floor hold is ours for the safety gate** (#2113). It carries
         # the marker but no run record, so it is not ``owned`` -- which stays strict for

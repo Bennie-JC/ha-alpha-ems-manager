@@ -164,6 +164,8 @@ class BridgeSnapshot:
     # None: the sum of the battery limits is used as an AC bound.
     inverter_max_ac_kw: float | None = None
     max_export_kw: float | None = None
+    # True while a Live net_export is known refused for a persistent reason (#2416).
+    battery_export_blocked: bool = False
     # Final per-quarter prices (EUR/kWh), the first one starting at prices_start.
     # When both are given they replace ``market_prices`` + ``tariff``: the
     # integration already holds the finished import and export prices.
@@ -800,6 +802,7 @@ def _make_problem(
         block_arbitrage=block_all,
         block_arbitrage_steps=block_steps,
         max_export_kw=snap.max_export_kw,
+        battery_export_blocked=snap.battery_export_blocked,
         loads=tuple(d.load for d in devices),
         terminal=terminal,
         terminal_basis=terminal_basis,

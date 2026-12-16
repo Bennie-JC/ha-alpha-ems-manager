@@ -1836,6 +1836,8 @@ def snapshot_from_refresh(
             cfg, "grid_charge_margin_eur_per_kwh", 0.0
         ),
         max_export_kw=getattr(cfg, "max_export_kw", None),
+        battery_export_blocked=getattr(coordinator, "battery_export_plannable", True)
+        is False,
         inverter_max_ac_kw=_plain_number(
             getattr(coordinator, "inverter_max_ac_kw", None)
         ),
