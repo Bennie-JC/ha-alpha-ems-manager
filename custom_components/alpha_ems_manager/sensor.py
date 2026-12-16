@@ -124,6 +124,7 @@ from .const import (
     EXECUTION_STATE_PREPARED,
     EXECUTION_STATE_RUNNING,
     EXPORT_BASIS_MARGINAL_NETTING_BLEND,
+    EXPORT_BASIS_NETTING_IMPORT_PRICE,
     EXPORT_BASIS_SUPPLIER_FEED_IN,
     FLOOR_HOLD_RENEW_MINUTES,
     LEDGER_BASIS_UNCLASSIFIED,
@@ -244,6 +245,7 @@ from .ems.outage.const import (
 )
 from .ems.outage.publisher import outage_detection_configured
 from .ems.outage.report import build_report, build_status
+from .ems.tariffs.rules import netting_active_at
 from .ems_bridge import MAX_STEPS, MAX_STEPS_EXTENDED, STEP_H, entry_options
 from .ems_history import FLEX_ROLES
 from .ems_plan_view import (
@@ -1865,11 +1867,41 @@ def _import_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]
     return _with_reason(coordinator, SENSOR_IMPORT_PRICE, attrs, _IMPORT_COL)
 
 
+def _shown_quarter_start(coordinator: AlphaEmsCoordinator) -> datetime:
+    """Start of the quarter the price sensors show (the current one)."""
+    rows = _price_rows(coordinator)
+    if rows:
+        return rows[0][0]
+    now = dt_util.utcnow().astimezone(UTC)
+    return now - (now - _EPOCH) % _PRICE_STEP
+
+
+def _supplier_feed_in_price(
+    coordinator: AlphaEmsCoordinator, quarter: datetime
+) -> float | None:
+    """Return the supplier's return price of ``quarter``; ``None`` if unknown."""
+    try:
+        value = coordinator.current_prices(quarter)[1]
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return _round_price(float(value))
+
+
 def _export_price_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     attrs = _price_attributes(coordinator, _EXPORT_COL)
-    # Name both export valuations: the sensor shows the supplier feed-in price,
-    # the planner uses the marginal netting blend when year totals are known.
-    attrs["export_basis"] = EXPORT_BASIS_SUPPLIER_FEED_IN
+    # Name both export valuations. Under netting the state is the import price,
+    # so the basis says so and the supplier return price is shown beside it. The
+    # planner uses the marginal netting blend when year totals are known.
+    quarter = _shown_quarter_start(coordinator)
+    local_date = quarter.astimezone(dt_util.get_default_time_zone()).date()
+    attrs["export_basis"] = (
+        EXPORT_BASIS_NETTING_IMPORT_PRICE
+        if netting_active_at(local_date)
+        else EXPORT_BASIS_SUPPLIER_FEED_IN
+    )
+    attrs["supplier_feed_in_eur_kwh"] = _supplier_feed_in_price(coordinator, quarter)
     attrs["plan_export_basis"] = EXPORT_BASIS_MARGINAL_NETTING_BLEND
     return _with_reason(coordinator, SENSOR_EXPORT_PRICE, attrs, _EXPORT_COL)
 
