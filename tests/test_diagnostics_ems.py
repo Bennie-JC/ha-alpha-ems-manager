@@ -622,3 +622,22 @@ async def test_battery_capacity_block_shows_source_and_reason(
     ]
     assert (block["value_kwh"], block["source"]) == (12.0, "configured")
     assert block["confidence"] == "certain"
+
+
+async def test_runtime_store_block_has_nested_evidence_counts_only(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.evidence_store.merge_section(
+        coordinator.evidence_store._now().date().isoformat(), "plan", {"x": 1}
+    )
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+    evidence = report["ems_runtime_store"]["evidence"]
+    assert set(evidence) == {
+        "partitions",
+        "read_only_partitions",
+        "sections",
+        "refused",
+    }
+    assert evidence["sections"] == 1 and evidence["refused"] == 0
+    assert all(isinstance(v, int) for v in evidence.values())

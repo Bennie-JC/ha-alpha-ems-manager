@@ -36,6 +36,7 @@ STORE_MODULES = {
     "ems_price_store.py",
     "registry_source.py",
     "store.py",
+    "ems_evidence_store.py",
     "ems_quarter_store.py",
     "ems_runtime_store.py",
     "ems_restart_marker_store.py",

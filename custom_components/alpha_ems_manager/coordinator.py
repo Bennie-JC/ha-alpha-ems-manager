@@ -551,6 +551,7 @@ from .ems.tariffs import priced_intervals
 from .ems.tariffs.all_in import AllInPriceService
 from .ems.tariffs.from_options import tariff_rules_missing
 from .ems_bridge import entry_options, resolve_coordinator_efficiency
+from .ems_evidence_store import EmsEvidenceStore
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
@@ -2142,6 +2143,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.store = LearningStore(hass, entry.entry_id)
         #: Holds the forecast error trend across restarts.
         self.runtime_store = EmsRuntimeStore(hass, entry.entry_id)
+        # Not quarter_store: new_layout_active reads that one.
+        self.evidence_store = EmsEvidenceStore(hass, entry.entry_id)
         #: Phase-2 forecast evidence. Deliberately a separate document set from
         #: the learning history: the two have different retention horizons, and
         #: a schema migration that discards one must not take the other with it.
@@ -2873,6 +2876,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.store.async_load(str(dt_util.get_default_time_zone()))
         await self.history.async_load()
         await self.runtime_store.async_load()
+        await self.evidence_store.async_load()
         error_trend(self)  # restore the stored trend before sensors read it
         if self.config.own_price_source_enabled:
             self.price_store = PriceStore(
@@ -3295,6 +3299,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.runtime_store.async_flush()
         except Exception:
             _LOGGER.exception("Runtime store could not be flushed to disk")
+        try:
+            await self.evidence_store.async_flush()
+        except Exception:
+            _LOGGER.exception("Evidence store could not be flushed to disk")
         try:
             await self.history.async_save_now()
         except Exception:
