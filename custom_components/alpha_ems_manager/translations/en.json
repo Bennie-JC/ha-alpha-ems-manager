@@ -490,6 +490,7 @@
           "emergency_dso": "Grid operator",
           "emergency_knmi_api_key": "KNMI API key",
           "emergency_calendar_entity": "Interruption calendar",
+          "emergency_clear_fields": "Clear stored values",
           "emergency_target_normal": "Target: normal",
           "emergency_target_winter": "Target: winter",
           "emergency_target_elevated": "Target: elevated risk",
@@ -511,6 +512,7 @@
           "emergency_dso": "Your grid operator, used for outage information.",
           "emergency_knmi_api_key": "Key for KNMI weather warnings. Optional; stored only in this installation.",
           "emergency_calendar_entity": "A calendar with interruptions announced by letter or SMS. Optional.",
+          "emergency_clear_fields": "Values to remove on save. An empty field keeps its stored value; select it here to clear it.",
           "emergency_target_normal": "Reserve in % when there is no elevated risk.",
           "emergency_target_winter": "Reserve in % in winter.",
           "emergency_target_elevated": "Reserve in % at elevated risk.",
@@ -771,6 +773,17 @@
         "ev": "EV charger",
         "deferrable": "Deferrable load",
         "ignore": "Ignore"
+      }
+    },
+    "emergency_clear_fields": {
+      "options": {
+        "emergency_knmi_api_key": "KNMI API key",
+        "emergency_postcode": "Postcode",
+        "emergency_critical_load_kw": "Critical load",
+        "emergency_calendar_entity": "Interruption calendar",
+        "outage_areas": "Outage areas",
+        "outage_devices": "Outage devices",
+        "outage_entities": "Outage entities"
       }
     },
     "emergency_dso": {

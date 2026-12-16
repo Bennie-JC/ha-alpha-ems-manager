@@ -229,6 +229,11 @@ class BridgeSnapshot:
     # when no quarter is netted; the weekly ledger caps netted exports with them.
     netting_quarters: tuple[bool, ...] = ()
     feed_in_prices: tuple[float | None, ...] = ()
+    # Planned grid export and import (kWh) per quarter, aligned with
+    # ``import_prices``; empty means unknown. They let the netting headroom be
+    # consumed by planned export instead of the full export capacity.
+    planned_export_kwh: tuple[float, ...] = ()
+    planned_import_kwh: tuple[float, ...] = ()
     # First quarter filled in by the price extension (None: no padded quarters).
     padded_from_index: int | None = None
     # Year-to-date grid totals (recorder statistics, ledger fallback), or None.
@@ -567,6 +572,18 @@ def build_problem_inputs(snapshot: BridgeSnapshot) -> BridgeResult:
         return BridgeResult(None, INVALID_CONFIG)
 
 
+def _planned_slice(series: tuple[float, ...], off: int, n: int) -> list[float] | None:
+    """``series[off:off+n]`` padded with 0.0, or None when it carries no data.
+
+    None for an empty series or one that does not reach past ``off``: a missing
+    quarter means no information, so the caller keeps the full-capacity use.
+    """
+    if len(series) <= off:
+        return None
+    out = [float(x) if _fin(x) else 0.0 for x in series[off : off + n]]
+    return out + [0.0] * (n - len(out))
+
+
 def _netting_exports(
     snap: BridgeSnapshot,
     imports: list[float],
@@ -607,7 +624,9 @@ def _netting_exports(
         [max(0.0, ac_kw) * STEP.total_seconds() / 3600.0] * n,
         totals.import_kwh,
         totals.export_kwh,
+        planned_import_kwh=_planned_slice(snap.planned_import_kwh, off, n),
         partial_year=totals.partial_year,
+        export_consumption_kwh=_planned_slice(snap.planned_export_kwh, off, n),
     )
     pad = snap.padded_from_index
     out: list[float] = []

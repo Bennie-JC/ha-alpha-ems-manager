@@ -284,7 +284,12 @@ from .ems_history import (
     role_quarter_means,
 )
 from .ems_ledger_store import NettingYtd
-from .ems_plan_view import LpPlanView, advice_action, build_plan_view
+from .ems_plan_view import (
+    LpPlanView,
+    advice_action,
+    build_plan_view,
+    planned_grid_flows,
+)
 from .ev_adapter import (
     EvAdapterState,
     async_write_ev,
@@ -1772,6 +1777,15 @@ def snapshot_from_refresh(
         rules,
     )
     power_limits = _planner_power_limits(coordinator, cfg, soc, now)
+    # First-pass estimate of the planned grid flows for the netting headroom:
+    # the previous solve, shifted onto the new quarter grid.
+    shadow = getattr(coordinator, "ems_shadow", None)
+    planned_export, planned_import = planned_grid_flows(
+        getattr(shadow, "last_plan_view", None),
+        getattr(shadow, "last_solve_status", None),
+        first,
+        len(imports),
+    )
     return BridgeSnapshot(
         now=now,
         # The mode-1 flag the coordinator set from its last gate evaluation;
@@ -1822,6 +1836,8 @@ def snapshot_from_refresh(
         export_prices=tuple(exports) if imports or not market else None,
         netting_quarters=netting_quarters,
         feed_in_prices=feed_in_prices,
+        planned_export_kwh=planned_export,
+        planned_import_kwh=planned_import,
         padded_from_index=supplier_steps if add_imp else None,
         year_totals=resolve_year_totals(
             year_points[0],

@@ -905,6 +905,16 @@ async def test_emergency_reserve_section_reports_the_live_decision(
         "next_change_status_reason": "reserve_disabled",
         "next_change_horizon_end": None,
         "enforcement": {"status": "ok", "block_reason": None, "attempts": 0},
+        "floor_hold": setup_integration.runtime_data.floor_hold_report(),
+    }
+    assert set(off["emergency_reserve"]["floor_hold"]) == {
+        "armed",
+        "threshold_percent",
+        "floor_percent",
+        "last_write_at",
+        "last_reason",
+        "soc_within_margin_without_hold",
+        "soc_within_margin_without_hold_active",
     }
 
     now = dt_util.utcnow()

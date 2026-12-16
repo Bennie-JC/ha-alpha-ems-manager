@@ -27,6 +27,26 @@ REASON_NO_FAILSAFE = "no_failsafe_automation"
 REASON_CONFLICTING_FEATURE = "conflicting_feature_active"
 
 
+#: The extended dispatch gate's reason while it is open (``Mode1Gate.reason``).
+GATE_OPEN_REASON = "open"
+
+
+def gate_block_reason(extended_gate_reason: str | None) -> str | None:
+    """Return the extended dispatch gate's refusal, or None when it lets export by.
+
+    Fails closed: any non-empty reason other than :data:`GATE_OPEN_REASON`,
+    including one this code has never seen, is returned unchanged. ``None`` or an
+    empty string means the caller has no gate verdict to apply (not active mode).
+    """
+    if (
+        isinstance(extended_gate_reason, str)
+        and extended_gate_reason
+        and extended_gate_reason != GATE_OPEN_REASON
+    ):
+        return extended_gate_reason
+    return None
+
+
 def option_block_reason(allow_battery_export: bool | None) -> str | None:
     """Return the refusal for the user's selling permission, or None.
 

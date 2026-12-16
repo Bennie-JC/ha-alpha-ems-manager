@@ -149,3 +149,82 @@ def test_wear_is_charged_once_on_the_discharge_leg_only():
     assert not wear[idx["charge_ac"]].any()
     # The hurdle takes off the share the later discharge carries, exactly once.
     assert effective_hurdle(0.0, 8.0, 0.2, w, eta) == pytest.approx(0.2 - w * eta)
+
+
+# --- export margin on battery-sourced export --------------------------------
+
+
+def _export_problem(margin, *, pv: float = 0.0, soc0: float = 2.0, late_load=True):
+    """Export now at 0.3515 vs self-consumption later worth 0.345 (gap 0.0065)."""
+    return Problem(
+        steps=N,
+        step_h=0.25,
+        import_price=[0.36] * HALF + [0.345] * HALF,
+        export_price=[0.3515] * HALF + [0.1] * HALF,
+        load_kwh=[0.0] * HALF + ([0.5] * HALF if late_load else [0.0] * HALF),
+        pv_kwh=[pv] * HALF + [0.0] * HALF,
+        battery=_battery(),
+        inverter=INV,
+        soc0_kwh=soc0,
+        export_margin_eur_kwh=margin,
+    )
+
+
+def _exported(problem: Problem) -> float:
+    sol = build_and_solve(problem)
+    assert sol.status == "Optimal"
+    return float(sol.export_kwh.sum())
+
+
+def test_export_margin_default_is_zero_and_exports():
+    assert Problem.__dataclass_fields__["export_margin_eur_kwh"].default == 0.0
+    assert _exported(_export_problem(0.0)) == pytest.approx(2.0, abs=1e-6)
+
+
+def test_export_margin_below_gap_exports_above_gap_self_consumes():
+    assert _exported(_export_problem(0.003)) == pytest.approx(2.0, abs=1e-6)
+    assert _exported(_export_problem(0.01)) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_export_margin_does_not_charge_pv_export():
+    # soc0 = 0: all export is PV surplus, so even a huge margin changes nothing.
+    base = _exported(_export_problem(0.0, pv=0.5, soc0=0.0, late_load=False))
+    assert base == pytest.approx(0.5 * HALF, abs=1e-6)
+    got = _exported(_export_problem(5.0, pv=0.5, soc0=0.0, late_load=False))
+    assert got == pytest.approx(base, abs=1e-6)
+
+
+def test_export_margin_charges_only_the_battery_share_beside_pv():
+    # PV 0.5 kWh per step is exported free of margin; battery energy is held.
+    got = _exported(_export_problem(0.01, pv=0.5, soc0=2.0))
+    assert got == pytest.approx(0.5 * HALF, abs=1e-6)
+
+
+def test_export_margin_per_step_holds_back_only_that_quarter():
+    margins = [0.01] + [0.0] * (N - 1)
+    sol = build_and_solve(_export_problem(margins, late_load=False))
+    assert sol.export_kwh[0] == pytest.approx(0.0, abs=1e-6)
+    assert float(sol.export_kwh.sum()) == pytest.approx(2.0, abs=1e-6)
+
+
+def test_export_margin_term_value_reported():
+    sol = build_and_solve(_export_problem(0.003))
+    assert sol.term_values["export_margin"] == pytest.approx(0.003 * 2.0, abs=1e-6)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        -0.01,
+        float("nan"),
+        float("inf"),
+        [0.0] * (N - 1),
+        [0.0] * (N + 1),
+        [*[0.0] * (N - 1), -1.0],
+        [float("nan"), *[0.0] * (N - 1)],
+        [float("inf"), *[0.0] * (N - 1)],
+    ],
+)
+def test_export_margin_rejects_bad_values(bad):
+    with pytest.raises(ValueError, match="export_margin_eur_kwh"):
+        build_and_solve(_export_problem(bad))

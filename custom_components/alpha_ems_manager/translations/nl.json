@@ -490,6 +490,7 @@
           "emergency_dso": "Netbeheerder",
           "emergency_knmi_api_key": "KNMI-API-sleutel",
           "emergency_calendar_entity": "Onderbrekingenkalender",
+          "emergency_clear_fields": "Opgeslagen waarden wissen",
           "emergency_target_normal": "Doel: normaal",
           "emergency_target_winter": "Doel: winter",
           "emergency_target_elevated": "Doel: verhoogd risico",
@@ -511,6 +512,7 @@
           "emergency_dso": "Je netbeheerder, gebruikt voor storingsinformatie.",
           "emergency_knmi_api_key": "Sleutel voor KNMI-weerwaarschuwingen. Optioneel; alleen in deze installatie bewaard.",
           "emergency_calendar_entity": "Een kalender met onderbrekingen die per brief of sms zijn aangekondigd. Optioneel.",
+          "emergency_clear_fields": "Waarden die bij opslaan verdwijnen. Een leeg veld behoudt de waarde; kies het hier om te wissen.",
           "emergency_target_normal": "Reserve in % zonder verhoogd risico.",
           "emergency_target_winter": "Reserve in % in de winter.",
           "emergency_target_elevated": "Reserve in % bij verhoogd risico.",
@@ -771,6 +773,17 @@
         "ev": "EV-lader",
         "deferrable": "Uitstelbare last",
         "ignore": "Negeren"
+      }
+    },
+    "emergency_clear_fields": {
+      "options": {
+        "emergency_knmi_api_key": "KNMI-API-sleutel",
+        "emergency_postcode": "Postcode",
+        "emergency_critical_load_kw": "Kritieke belasting",
+        "emergency_calendar_entity": "Onderbrekingenkalender",
+        "outage_areas": "Storingsgebieden",
+        "outage_devices": "Storingsapparaten",
+        "outage_entities": "Storingsentiteiten"
       }
     },
     "emergency_dso": {

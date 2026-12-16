@@ -94,7 +94,7 @@ def size_reserve_with_basis(
     critical_load_kw: float | None,
     discharge_efficiency: float,
     covered_hours: float = DEFAULT_COVERED_HOURS,
-    season_level: RiskLevel = RiskLevel.NORMAL,
+    season_level: RiskLevel | Sequence[RiskLevel] = RiskLevel.NORMAL,
 ) -> tuple[tuple[float, ...], str | None]:
     """Return the floor fraction per LP step and the basis of the first step.
 
@@ -102,8 +102,11 @@ def size_reserve_with_basis(
     over the risk window needs, never below ``physical_floor_frac`` and never
     above ``max_soc_frac``. Inside the window the assessed level applies;
     before and after it the season level (normal or winter) applies, so the LP
-    picks the cheapest moments to pre-charge. Load beyond the horizon is an
-    estimate (mean of the horizon).
+    picks the cheapest moments to pre-charge. ``season_level`` is one level for
+    the whole horizon or a sequence aligned with ``step_starts``; with a
+    sequence each step uses its own season, and inside the window the higher
+    floor of the assessed level and the step season applies. Load beyond the
+    horizon is an estimate (mean of the horizon).
 
     The basis (``target``, ``load``, ``floor`` or ``cap``) says why the first
     step has its value; the clamp decides first. It is ``None`` for no steps.
@@ -144,15 +147,30 @@ def size_reserve_with_basis(
             basis = "target" if target <= needed else "load"
         return clamp(raw), basis
 
-    season = (
+    per_step = not isinstance(season_level, RiskLevel)
+    if per_step:
+        seasons = list(season_level)
+        if len(seasons) != n:
+            raise ValueError("season_level must match step_starts")
+    else:
+        seasons = [season_level] * n
+    scalar_season = (
         assessment.level
         if assessment.level in (RiskLevel.NORMAL, RiskLevel.WINTER)
         else season_level
     )
-    season_frac, season_basis = fraction(season, horizon_start, covered_hours)
+    season_fracs: dict[RiskLevel, tuple[float, str]] = {}
+
+    def season_at(i: int) -> tuple[float, str]:
+        level = seasons[i] if per_step else scalar_season
+        if level not in season_fracs:
+            season_fracs[level] = fraction(level, horizon_start, covered_hours)
+        return season_fracs[level]
+
+    season_frac, season_basis = season_at(0)
 
     if assessment.level in (RiskLevel.NORMAL, RiskLevel.WINTER):
-        return (season_frac,) * n, season_basis
+        return tuple(season_at(i)[0] for i in range(n)), season_basis
 
     win_start = assessment.window_start or horizon_start
     win_end = assessment.window_end
@@ -164,16 +182,22 @@ def size_reserve_with_basis(
         else covered_hours
     )
     if hours <= 0:
-        return (season_frac,) * n, season_basis
+        return tuple(season_at(i)[0] for i in range(n)), season_basis
     window_frac, window_basis = fraction(assessment.level, win_start, hours)
 
     result = []
     in_window_flags = []
-    for s, e in zip(step_starts, ends, strict=True):
+    for i, (s, e) in enumerate(zip(step_starts, ends, strict=True)):
         in_window = e > win_start and (win_end is None or s < win_end)
         in_window_flags.append(in_window)
-        result.append(window_frac if in_window else season_frac)
+        step_frac = season_at(i)[0]
+        if in_window:
+            # A per-step season can lift the floor above the assessed level.
+            step_frac = max(window_frac, step_frac) if per_step else window_frac
+        result.append(step_frac)
     first_in_window = in_window_flags[0]
+    if first_in_window and per_step and season_frac > window_frac:
+        return tuple(result), season_basis
     return tuple(result), window_basis if first_in_window else season_basis
 
 
@@ -190,7 +214,7 @@ def size_reserve(
     critical_load_kw: float | None,
     discharge_efficiency: float,
     covered_hours: float = DEFAULT_COVERED_HOURS,
-    season_level: RiskLevel = RiskLevel.NORMAL,
+    season_level: RiskLevel | Sequence[RiskLevel] = RiskLevel.NORMAL,
 ) -> tuple[float, ...]:
     """Return the emergency floor fraction per LP step (see the basis variant)."""
     return size_reserve_with_basis(

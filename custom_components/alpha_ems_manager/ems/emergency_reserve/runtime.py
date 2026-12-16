@@ -46,7 +46,7 @@ from ..planner.loop import PlannerInputs, PlannerOutcome
 from ..reserve_model import EmergencyState, build_reserve_snapshot
 from .cost import reserve_cost
 from .duration import backup_hours, expected_backup_load_kw
-from .risk import assess_risk
+from .risk import assess_risk, season_levels_per_step
 from .sizing import _target_for, size_reserve_with_basis
 from .sources.calendar import CalendarSource
 from .sources.outages import GridOutageSource
@@ -443,6 +443,25 @@ def next_change_status(
     return NEXT_CHANGE_NONE_PLANNED, "level_constant_over_horizon", horizon_end
 
 
+def forecast_temperature_points(
+    weather: Any, now: datetime, horizon_end: datetime
+) -> list[tuple[datetime, float]]:
+    """Return (time, temperature) pairs within ``now..horizon_end``.
+
+    Uses the primary weather fetch, else the secondary one; an empty list when
+    neither has points in the window.
+    """
+    for slot in ("primary", "secondary"):
+        fetch = getattr(weather, slot, None)
+        points = getattr(fetch, "points", None) or ()
+        found = [
+            (p.time, p.temperature_c) for p in points if now <= p.time < horizon_end
+        ]
+        if found:
+            return found
+    return []
+
+
 def forecast_temperatures_c(weather: Any, now: datetime) -> list[float]:
     """Return the forecast outdoor temperatures of the next 24 h.
 
@@ -703,6 +722,15 @@ class EmergencyReserveRuntime:
             None if previous is None else previous.risk,
         )
         starts = _step_starts(now, problem.steps)
+        step_end = starts[-1] + timedelta(minutes=_STEP_MIN) if starts else now
+        step_seasons, _ = season_levels_per_step(
+            starts,
+            forecast_temperature_points(
+                getattr(coordinator, "weather", None),
+                now,
+                step_end + timedelta(hours=24),
+            ),
+        )
         eta = battery.bands[0].eta_discharge
         configured = targets_from_options(options)
         normal = resolve_normal_reserve(
@@ -723,7 +751,7 @@ class EmergencyReserveRuntime:
             backup_max_kw=backup_max,
             critical_load_kw=critical,
             discharge_efficiency=eta,
-            season_level=assessment.season_level,
+            season_level=step_seasons,
         )
         self._floors, self._starts = floors, starts
         self._last_good = (tuple(floors), now)

@@ -9,6 +9,7 @@ import pytest
 from custom_components.alpha_ems_manager.ems.emergency_reserve.risk import (
     RiskConfig,
     assess_risk,
+    season_levels_per_step,
 )
 from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
     Interruption,
@@ -306,3 +307,60 @@ def test_season_level_follows_current_call_when_winter_ends_during_held_window()
     assert "holding" in result.reason
     assert result.level is RiskLevel.STORM
     assert result.season_level is RiskLevel.NORMAL
+
+
+def _pts(temps, start=None):
+    start = start or datetime(2027, 1, 5, tzinfo=UTC)
+    return [(start + timedelta(hours=i), t) for i, t in enumerate(temps)]
+
+
+@pytest.mark.parametrize(
+    ("temp", "level"),
+    [(4.9, RiskLevel.WINTER), (5.0, RiskLevel.NORMAL), (5.1, RiskLevel.NORMAL)],
+)
+def test_per_step_season_boundary_matches_the_horizon_season(temp, level):
+    start = datetime(2027, 1, 5, tzinfo=UTC)
+    levels, reason = season_levels_per_step([start], _pts([temp] * 24), RiskConfig())
+    assert levels == (level,)
+    assert reason == "per_step_forecast"
+
+
+def test_per_step_season_mild_to_cold_and_cold_to_mild():
+    t0 = datetime(2027, 1, 5, tzinfo=UTC)
+    steps = [t0 + timedelta(hours=h) for h in (0, 24, 48)]
+    mild_cold = _pts([12.0] * 24 + [0.0] * 48)
+    assert season_levels_per_step(steps, mild_cold)[0] == (
+        RiskLevel.NORMAL,
+        RiskLevel.WINTER,
+        RiskLevel.WINTER,
+    )
+    cold_mild = _pts([0.0] * 24 + [12.0] * 48)
+    assert season_levels_per_step(steps, cold_mild)[0] == (
+        RiskLevel.WINTER,
+        RiskLevel.NORMAL,
+        RiskLevel.NORMAL,
+    )
+
+
+def test_per_step_season_window_is_the_24_h_from_each_step():
+    t0 = datetime(2027, 1, 5, tzinfo=UTC)
+    # Mean from step 0 is 5.0 (normal); 12 h later only the cold half is left.
+    pts = _pts([10.0] * 12 + [0.0] * 12 + [0.0] * 12)
+    levels, _ = season_levels_per_step([t0, t0 + timedelta(hours=12)], pts)
+    assert levels == (RiskLevel.NORMAL, RiskLevel.WINTER)
+
+
+def test_per_step_season_missing_tail_falls_back_to_the_horizon_mean():
+    t0 = datetime(2027, 1, 5, tzinfo=UTC)
+    steps = [t0, t0 + timedelta(hours=60)]
+    levels, _ = season_levels_per_step(steps, _pts([0.0] * 12))
+    assert levels == (RiskLevel.WINTER, RiskLevel.WINTER)
+    levels, _ = season_levels_per_step(steps, _pts([12.0] * 12))
+    assert levels == (RiskLevel.NORMAL, RiskLevel.NORMAL)
+
+
+def test_per_step_season_without_any_data_is_normal_with_reason():
+    t0 = datetime(2027, 1, 5, tzinfo=UTC)
+    levels, reason = season_levels_per_step([t0, t0], [])
+    assert levels == (RiskLevel.NORMAL, RiskLevel.NORMAL)
+    assert reason == "no_temperature_forecast"
