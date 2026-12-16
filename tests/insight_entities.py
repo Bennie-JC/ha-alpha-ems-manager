@@ -19,7 +19,6 @@ INSIGHT_ENTITIES = frozenset(
         "sensor.alpha_ems_net_return_today",
         "sensor.alpha_ems_net_return_this_month",
         "sensor.alpha_ems_equivalent_cycles_today",
-        "sensor.alpha_ems_tariffs_updated",
     }
 )
 # 19 -> 20 with the minimum-SoC forecast (#529), 20 -> 21 with the LP plan series

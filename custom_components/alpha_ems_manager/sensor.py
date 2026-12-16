@@ -4209,11 +4209,21 @@ async def async_setup_entry(
         descriptions = tuple(
             d for d in descriptions if d.key != SENSOR_NG_START_ADVICE_TIME
         )
+    # Only False drops it: unknown (not computed yet) keeps today's behaviour.
+    if getattr(coordinator, "tariff_auto_confirm_possible", None) is False:
+        descriptions = tuple(
+            d for d in descriptions if d.key != SENSOR_NG_TARIFFS_UPDATED
+        )
     created = {d.key for d in descriptions}
     remove_sensor_registry_entries(
         hass,
         entry,
-        (_option_gated_sensor_keys() | _PAYBACK_TOTAL_REMOVAL_KEYS) - created,
+        (
+            _option_gated_sensor_keys()
+            | _PAYBACK_TOTAL_REMOVAL_KEYS
+            | {SENSOR_NG_TARIFFS_UPDATED}
+        )
+        - created,
     )
     async_add_entities(
         (AlphaEmsUnrecordedSensor if description.unrecorded else AlphaEmsSensor)(

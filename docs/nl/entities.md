@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **53 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 56 (plus maximaal drie optionele verwachtingssensoren, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning)).
+**In één zin:** Alpha EMS maakt **52 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 55 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning)).
 
-<!-- entity-count: 56 -->
+<!-- entity-count: 55 -->
 
 ## Waarom dit belangrijk is
 
@@ -360,7 +360,7 @@ De verwachte basislast van morgen zonder EV-laden.
 
 `sensor.alpha_ems_tariffs_updated` — tijdstempel (diagnostisch)
 
-Wanneer de laatste leveranciersperiode automatisch is toegepast; leeg zolang er geen is. De attributen noemen de geldende periode en id's, nooit een bedrag.
+Wanneer de laatste leveranciersperiode automatisch is toegepast; leeg zolang er geen is. De attributen noemen de geldende periode en id's, nooit een bedrag. Alleen aangemaakt als je contract ooit een automatisch bevestigde periode kan krijgen (er is een bevestigde eerdere periode); de keuze wordt bij het opstarten gemaakt, dus een contractwijziging geldt na de volgende herlaadbeurt.
 
 `sensor.alpha_ems_expected_pv` — kWh
 
