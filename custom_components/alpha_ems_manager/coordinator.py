@@ -7288,7 +7288,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and quarter.intent == EXECUTION_INTENT_GRID_CHARGE
             and quarter.intent in self._executable_dispatch_intents()
         ):
-            refusals.append(self._admission_refusal or QUARTER_END_NEVER_OPENED)
+            refusals.append(
+                getattr(self, "_admission_refusal", None) or QUARTER_END_NEVER_OPENED
+            )
         export = quarter.intent == EXECUTION_INTENT_NET_EXPORT
         planned_grid = (
             quarter.grid_export_target_kwh if export else quarter.grid_authorised_kwh
