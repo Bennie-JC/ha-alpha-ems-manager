@@ -8700,7 +8700,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         A mode the select does not offer keeps the package spelling for planning
         only; the send boundary refuses every mode step then.
         """
-        return planning_mode_labels(read_dispatch_mode_labels(self.hass))
+        hass = getattr(self, "hass", None)
+        return planning_mode_labels(
+            None if hass is None else read_dispatch_mode_labels(hass)
+        )
 
     async def _async_write_floor_hold(
         self, steps: tuple[Any, ...], floor: int, *, now: datetime, verify: str | None
