@@ -1042,6 +1042,8 @@ BATTERY_POLICY_VERSION: Final = 1
 #: produces the first; Phase 7 adds the second.
 RESERVE_CONFIGURED: Final = "configured"
 RESERVE_DYNAMIC: Final = "dynamic"
+#: The emergency reserve is the binding floor (above the physical floor).
+RESERVE_EMERGENCY: Final = "reserve"
 
 # --- Phase 3: battery actions -------------------------------------------------
 
