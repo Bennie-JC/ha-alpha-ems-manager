@@ -262,6 +262,7 @@ from .ems_bridge import (
     curtail_decision,
     entry_options,
     ev_phase_indices,
+    shadow_pv_only_problem,
     solve_joint,
 )
 from .ems_history import (
@@ -290,6 +291,12 @@ from .net_return import (
     SealedDay,  # noqa: F401  (re-exported for callers and tests)
     _finite,
     _quarter_floor,
+)
+from .shadow_evidence import (
+    VERDICT_NOT_RECOGNISED,
+    ShadowEvidence,
+    floor_kwh,
+    judge_shadow_plan,
 )
 from .storage import interval_start_utc
 from .storage_reader import learned_days
@@ -2074,6 +2081,12 @@ class ShadowRunner:
     #: Where the shadow count of non-steerable quarters is read from (the live
     #: selector); ``None`` leaves it out of the diagnostics.
     non_steerable_source: Any = None
+    #: Set by the coordinator from its mode-1 gate evaluation: whether the device
+    #: was recognised. Closed (False) until it says otherwise.
+    recognition_ok: bool = False
+    #: Would-be ``pv_only_charge`` evidence from the shadow solve (diagnostics and
+    #: the mode-1 flag only; nothing it sees is executed).
+    shadow_evidence: ShadowEvidence = field(default_factory=ShadowEvidence)
     #: Result of the extended-dispatch gate, set by the owner of the gate. Closed
     #: by default; it only adds ``pv_only_charge`` to the capability.
     extended_dispatch_open: bool = False
@@ -2140,6 +2153,8 @@ class ShadowRunner:
         """Plan once in shadow; returns the outcome, ``None`` without inputs."""
         self.sync_suspension(coordinator)
         suspended = self.suspended
+        if not self.recognition_ok:
+            self.shadow_evidence.observe(VERDICT_NOT_RECOGNISED)
         sources: dict[str, str] = {}
         cfg = coordinator.config
         year_points = await async_read_year_points(
@@ -2230,6 +2245,8 @@ class ShadowRunner:
             self.last_solved_at = dt_util.utcnow()
             self.last_solve_status = outcome.status
         await self._emergency.async_finish(coordinator, inputs, outcome)
+        if outcome.status == STATUS_OK and outcome.plan is not None:
+            await self._async_shadow_pv_only(coordinator, inputs.problem)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             self.last_plan_view = _plan_view_with_expectation(
                 outcome.plan,
@@ -3093,6 +3110,7 @@ class ShadowRunner:
         if outcome is None:
             return None
         return {
+            "shadow_evidence": self.shadow_evidence.as_dict(),
             "timings": self.timings.summary(),
             "last_status": outcome.status,
             "last_trigger": self.last_trigger,
@@ -3164,6 +3182,37 @@ class ShadowRunner:
             }
         except Exception:
             return empty
+
+    async def _async_shadow_pv_only(self, coordinator: Any, problem: Any) -> None:
+        """Second solve with ``pv_only_charge`` forced on; evidence only.
+
+        Skipped while recognition fails (CPU) and while the flag is open (the live
+        problem then has the intent itself). The result goes to the counter and
+        nowhere else: no actuator, plan view, sensor or dispatch sees it. A failed
+        solve leaves the counter as it was.
+        """
+        if not self.recognition_ok or self.extended_dispatch_open:
+            return
+        try:
+            floor_pct = coordinator.shadow_evidence_floor_percent()
+            shadow = shadow_pv_only_problem(problem)
+            plan = await coordinator.hass.async_add_executor_job(
+                lambda: solve_joint(shadow, time_limit_s=10.0)
+            )
+            capability = ActuatorCapability.from_specs(
+                problem.battery, problem.inverter, problem.max_export_kw
+            )
+            verdict = judge_shadow_plan(
+                plan,
+                max_charge_kw=capability.max_charge_kw,
+                floor_kwh_value=floor_kwh(floor_pct, problem.battery.capacity_kwh),
+                min_command_kw=capability.min_command_kw,
+                max_power_kw=capability.max_power_kw,
+            )
+        except Exception:  # evidence must never stop the planning run
+            _LOGGER.debug("shadow pv_only_charge solve failed", exc_info=True)
+            return
+        self.shadow_evidence.observe(verdict)
 
     def _share_plan_limits(self, problem: Any) -> None:
         """Hand the limits of this run's problem to the shadow count; never raises."""

@@ -1428,6 +1428,14 @@ CONTROL_HOLD_MONITOR_WINDOW_W: Final = 50.0
 #: the inverter's own behaviour already covers it.
 CONTROL_MIN_POWER_KW: Final = 2 * CONTROL_POWER_STEP_KW
 
+#: Consecutive refreshes with an in-limit would-be ``pv_only_charge`` row that the
+#: shadow solve must show before ``shadow_evidence_ok`` is true. It is not an owner
+#: value. Why 3: one solve can be a lucky fit, so several independent refreshes
+#: (each a real solve, with a changed PV forecast and SoC) must agree. Two could
+#: still be one forecast seen twice; more than three would keep the flag closed on
+#: days with little PV, and the flag is only permission to try, not proof.
+SHADOW_EVIDENCE_MIN_REFRESHES: Final = 3
+
 #: Resolution and accepted range of the duration helper, in minutes.
 CONTROL_DURATION_STEP_MINUTES: Final = 5
 CONTROL_MIN_DURATION_MINUTES: Final = 5

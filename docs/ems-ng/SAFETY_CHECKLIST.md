@@ -135,8 +135,16 @@ only in `storage.py`, `history_store.py`, `ems_store.py`, `ems_ledger_store.py`,
 - The extended AlphaESS dispatch features (mode 1, PV switch, curtail) are behind
   the mode-1 flag from `alphaess_adapter.py::mode1_gate`. It opens only when the
   setup recogniser (`alphaess_recognition.py`) says recognised, the Hillview
-  helper entities are present, and shadow evidence holds. Nothing supplies
-  shadow evidence yet, so the flag ships closed. The option
+  helper entities are present, and shadow evidence holds. Shadow evidence is
+  a counter (`shadow_evidence.py`): a second LP solve with `pv_only_charge`
+  forced on, run only while the flag is closed and recognition holds, counts
+  refreshes whose would-be rows are inside the command limits and keep the SoC at
+  or above the floor (`rounded_write_floor_percent` combined with the read-back
+  cutoff; an unreadable cutoff is no evidence). It is true at
+  `SHADOW_EVIDENCE_MIN_REFRESHES`; an out-of-limit row or failed recognition
+  resets it. The shadow plan is diagnostics only and never reaches an actuator;
+  the count is saved through the existing learning-store save (no new write
+  site) and shown under `ems_shadow.shadow_evidence`. The option
   `alphaess_extended_allowlist` is kept but no gate reads it, and the gate does
   not read a last PV command. Until the separate PV-switch flag (P-1186) exists,
   the PV switch off and curtail follow the same closed flag. Unknown or
