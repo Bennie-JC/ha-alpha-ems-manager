@@ -79,6 +79,7 @@ class ActuatorCapability:
         inverter: InverterSpec,
         max_export_kw: float | None,
         extended_dispatch_open: bool = False,
+        pv_switch_open: bool = False,
     ) -> ActuatorCapability:
         limits = PlanLimits.from_specs(battery, inverter, max_export_kw)
         return cls(
@@ -95,11 +96,11 @@ class ActuatorCapability:
             horizon_seconds=CONTROL_TICK_ENERGY_HORIZON_SECONDS,
             executable_row_kinds=EXECUTABLE_ROW_KINDS
             + (GATED_ROW_KINDS if extended_dispatch_open else ()),
-            # Curtail (a PV-switch-off marker) is commandable only with the gate open.
+            # Curtail (a PV-switch-off marker) follows the PV-switch flag only.
             uncommandable_actions=tuple(
                 a
                 for a in UNCOMMANDABLE_ACTIONS
-                if not (extended_dispatch_open and a == "curtail")
+                if not (pv_switch_open and a == "curtail")
             ),
             max_charge_kw=limits.max_charge_kw,
             max_discharge_kw=limits.max_discharge_kw,

@@ -1080,6 +1080,7 @@ async def test_the_control_block_reports_the_extended_dispatch_gate(
         "open": False,
         "reason": "not_recognised",
     }
+    assert control["pv_switch_gate"] == {"open": False, "reason": "mode1_closed"}
 
 
 async def test_the_control_block_reports_the_recognition(
