@@ -164,6 +164,7 @@ from .ems.insight.evidence_sections import (
     plan_entry,
     quarter_key,
 )
+from .ems.insight.explain import Action
 from .ems.insight.plan_execution import PlanExecutionTrace
 from .ems.insight.recovery_label import (
     RecoveryContext,
@@ -274,7 +275,7 @@ from .ems_history import (
     role_quarter_means,
 )
 from .ems_ledger_store import NettingYtd
-from .ems_plan_view import LpPlanView, build_plan_view
+from .ems_plan_view import LpPlanView, advice_action, build_plan_view
 from .ev_adapter import (
     EvAdapterState,
     async_write_ev,
@@ -2401,6 +2402,7 @@ class ShadowRunner:
                 inputs,
                 outcome,
                 recovery_steps[0] if recovery_steps else None,
+                now,
             )
         except Exception:
             _LOGGER.debug("Insight snapshot failed", exc_info=True)
@@ -2411,6 +2413,7 @@ class ShadowRunner:
         inputs: Any,
         outcome: Any,
         recovery: RecoveryStep | None = None,
+        now: datetime | None = None,
     ) -> None:
         """Set ``coordinator.decision_explanation`` for ``ng_decision_explanation``.
 
@@ -2422,6 +2425,15 @@ class ShadowRunner:
         action = None if snapshot is None else snapshot.next_action
         if action is None or not outcome.plan.steps:
             return
+        if recovery is None:
+            # Same classification as ``ng_next_action``: the translated row.
+            config = getattr(coordinator, "config", None)
+            head = plan_to_quarter_rows(
+                outcome.plan,
+                dt_util.utcnow() if now is None else now,
+                bool(getattr(config, "allow_grid_charging", True)),
+            )[0]
+            action = Action(advice_action(head.action))
         assessment = self.tariff_assessment or TariffAssessment(False)
         segments = problem.battery.discharge_segments(problem.step_h)
         eta = segments[0].eta_discharge if segments else 1.0

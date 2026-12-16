@@ -372,6 +372,63 @@ def test_upcoming_splits_self_consume_runs_at_a_hold_quarter():
     )
 
 
+def test_upcoming_shows_self_consume_from_real_lp_series_rows():
+    """Real ``lp_series_rows`` output feeds the card: the two cannot drift apart."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        LpPlanView,
+        lp_series_rows,
+    )
+
+    anchor = datetime(2030, 1, 10, 0, 0, tzinfo=UTC)
+    # (charge, discharge, export) kWh: two self_consume quarters, then a hold.
+    pattern = [(0.0, 0.25, 0.0), (0.0, 0.5, 0.0), (0.0, 0.0, 0.0)]
+    steps = tuple(
+        SimpleNamespace(
+            step=i,
+            import_kwh=0.0,
+            export_kwh=e,
+            charge_ac_kwh=c,
+            discharge_ac_kwh=d,
+            pv_used_kwh=0.0,
+            grid_charge_kwh=0.0,
+            curtailed_kwh=0.0,
+            spill_kwh=0.0,
+            soc_kwh=3.0,
+            stored_energy_value_eur_kwh=0.1,
+        )
+        for i, (c, d, e) in enumerate(pattern)
+    )
+    view = LpPlanView(
+        anchor=anchor,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        load_kwh=[0.5] * 3,
+        pv_kwh=[0.0] * 3,
+        import_price=[0.25] * 3,
+        export_price=[0.05] * 3,
+        soc0_kwh=3.0,
+    )
+    rows = lp_series_rows(view, None)
+    assert [r["action"] for r in rows] == ["self_consume", "self_consume", "hold"]
+    assert [r["battery_kw"] for r in rows] == [-1.0, -2.0, 0.0]
+
+    env = Environment()
+    states = {PLAN: {"state": "3", "attrs": {"quarters": rows, "step_minutes": 15}}}
+    env.globals["states"] = lambda e: states[e]["state"]
+    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
+    env.globals["now"] = lambda: anchor.isoformat()
+    env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
+    out = env.from_string(_plan_section()[1]["content"]).render()
+    start = int(anchor.timestamp())
+    lines = [x for x in out.splitlines() if x.startswith("- ")]
+    assert lines == [
+        f"- t{start}\u2013t{start + 1800} Battery covers house load, \u2248 0.75 kWh"
+    ]
+
+
 @pytest.mark.parametrize("kw", [0.0, 0.5])
 def test_upcoming_ignores_self_consume_without_discharge(kw):
     out, lines = _upcoming_lines([_sc(900, kw), _sc(1800, 0.0)])

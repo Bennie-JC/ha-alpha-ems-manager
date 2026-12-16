@@ -191,7 +191,10 @@ Toelichting:
   positief als de batterij laadt en negatief als ze ontlaadt. Het is de AC-energie van de
   stap (laden min ontladen, kWh) gedeeld door de staplengte in uren. Dezelfde afspraak
   geldt voor `planned_power_kw` op `battery_planned_power`; die is van het plan zelf en
-  staat los van de ingestelde `battery_power_sign`.
+  staat los van de ingestelde `battery_power_sign`. Een kwartier met `action` `hold`
+  toont altijd `battery_kw` 0, ook als het plan een kleine beweging tot hold heeft
+  afgevlakt; een kwartier `self_consume` houdt zijn negatieve waarde (de batterij dekt
+  het huisverbruik).
 - **`quarters`** is een lijst met één item per LP-stap over de hele rekenhorizon, met
   `start`, `soc_pct`, `soc_kwh`, `battery_kw`, `house_load_kw`, `pv_kw`, `import_kw`,
   `export_kw`, `import_price`, `export_price` en `action`. De lijst wordt niet in de

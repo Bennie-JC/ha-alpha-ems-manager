@@ -204,7 +204,10 @@ Notes:
   when the battery charges and negative when it discharges. It is the AC energy of the
   step (charge minus discharge, kWh) divided by the step length in hours. The same
   convention applies to `planned_power_kw` on `battery_planned_power`; it is the plan's
-  own and is unrelated to the configured `battery_power_sign`.
+  own and is unrelated to the configured `battery_power_sign`. A quarter whose `action`
+  is `hold` always shows `battery_kw` 0, also when the plan smoothed a small move into a
+  hold; a `self_consume` quarter keeps its negative value (the battery covers the house
+  load).
 - **`quarters`** is a list with one entry per LP step over the full solver horizon, with
   `start`, `soc_pct`, `soc_kwh`, `battery_kw`, `house_load_kw`, `pv_kw`, `import_kw`,
   `export_kw`, `import_price`, `export_price` and `action`. It is not recorded in the
