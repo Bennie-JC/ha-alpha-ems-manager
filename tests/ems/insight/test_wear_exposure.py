@@ -246,5 +246,5 @@ def test_runner_uses_the_flow_meter_when_covered() -> None:
         meter.add_sample(t0 + timedelta(seconds=second), power)
     ShadowRunner._record_wear_exposure(coord, trace, UTC)
     ShadowRunner._record_wear_exposure(coord, trace, UTC)
-    # Second call has a previous SoC: measured charge + discharge, not the zero net step.
+    # Second call has a previous SoC: measured charge + discharge, not net 0.
     assert coord.wear_exposure.days[DAY]["throughput_kwh"] == pytest.approx(1.0)
