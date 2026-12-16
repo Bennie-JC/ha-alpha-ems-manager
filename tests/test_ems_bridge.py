@@ -306,7 +306,11 @@ def test_learned_round_trip_equals_configured_percent():
 
 
 def test_learned_standby_and_capacity_are_used_inside_bounds():
-    spec = _spec(battery_standby_w=40.0, battery_capacity_learned_kwh=9.0)
+    spec = _spec(
+        battery_standby_w=40.0,
+        battery_standby_confidence=0.9,
+        battery_capacity_learned_kwh=9.0,
+    )
     assert spec.standby_kw == pytest.approx(0.04)
     assert spec.capacity_kwh == 9.0
 
@@ -314,9 +318,9 @@ def test_learned_standby_and_capacity_are_used_inside_bounds():
 @pytest.mark.parametrize(
     "kw",
     [
-        {"battery_standby_w": float("nan")},
-        {"battery_standby_w": 500.0},
-        {"battery_standby_w": -1.0},
+        {"battery_standby_w": float("nan"), "battery_standby_confidence": 0.9},
+        {"battery_standby_w": 500.0, "battery_standby_confidence": 0.9},
+        {"battery_standby_w": -1.0, "battery_standby_confidence": 0.9},
         {"battery_round_trip_learned": float("nan")},
         {"battery_round_trip_learned": 0.80, "battery_round_trip_confidence": 0.1},
         {"battery_round_trip_learned": 0.80},
@@ -329,15 +333,32 @@ def test_out_of_range_learned_values_fall_back(kw):
     assert _spec(**kw) == _spec()
 
 
+@pytest.mark.parametrize("conf", [None, 0.0, 0.49, float("nan")])
+def test_standby_below_threshold_or_unproven_uses_configured(conf):
+    spec = _spec(battery_standby_w=40.0, battery_standby_confidence=conf)
+    assert spec.standby_kw == 0.0
+    assert spec == _spec()
+
+
+@pytest.mark.parametrize("conf", [0.5, 1.0])
+def test_standby_at_or_above_threshold_is_used(conf):
+    spec = _spec(battery_standby_w=40.0, battery_standby_confidence=conf)
+    assert spec.standby_kw == pytest.approx(0.04)
+
+
 def test_snapshot_reads_learned_battery_from_the_coordinator():
     est = SimpleNamespace(
-        standby_w=30.0, round_trip=0.9, capacity_kwh=9.5, confidence={"round_trip": 0.7}
+        standby_w=30.0,
+        round_trip=0.9,
+        capacity_kwh=9.5,
+        confidence={"round_trip": 0.7, "standby_w": 0.8},
     )
     cfg = SimpleNamespace(battery_efficiency_override_percent=84.0)
     snap = b.snapshot_from_coordinator(
         SimpleNamespace(learned_battery=est, config=cfg), NOW
     )
     assert snap.battery_round_trip_confidence == 0.7
+    assert snap.battery_standby_confidence == 0.8
     assert snap.battery_efficiency_override_percent == 84.0
     assert (
         snap.battery_standby_w,
