@@ -39,16 +39,29 @@ def test_discharge_is_negative() -> None:
     assert trace.traces[0].measured_battery_kwh == pytest.approx(-0.5, abs=0.01)
 
 
-def test_fewer_than_two_samples_is_unmeasured() -> None:
+def test_a_single_sample_plus_a_close_is_measured() -> None:
+    """AC-2: one sample is held to the quarter end, never reported as unmeasured."""
     trace = PlanExecutionTrace()
     trace.plan(T0, 0.5)
     trace.sample(T0 + timedelta(minutes=3), 2000.0, 0.0)
     trace.close(T0 + timedelta(minutes=15))
     (q,) = trace.traces
-    assert q.measured_battery_kwh is None
+    assert q.measured_battery_kwh == pytest.approx(2.0 * 12 / 60)
+    assert trace.summary()["unmeasured_quarters"] == 0
+
+
+def test_early_stopped_quarters_give_a_non_zero_deviation() -> None:
+    """AC-6: a day of single-sample quarters is no longer all unmeasured."""
+    trace = PlanExecutionTrace()
+    for i in range(4):
+        start = T0 + timedelta(minutes=15 * i)
+        trace.plan(start, 0.5)
+        trace.sample(start + timedelta(minutes=1), 1000.0, 0.0)
+    trace.close(T0 + timedelta(minutes=60))
     summary = trace.summary()
-    assert summary["unmeasured_quarters"] == 1
-    assert summary["mean_abs_deviation_kwh"] == 0.0
+    assert summary["quarters"] == 4
+    assert summary["unmeasured_quarters"] == 0
+    assert summary["mean_abs_deviation_kwh"] > 0.0
 
 
 def test_missing_flows_are_not_sampled() -> None:
