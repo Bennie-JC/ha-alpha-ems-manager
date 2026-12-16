@@ -18,6 +18,11 @@ N_BUCKETS = 48
 # must both have a mean beyond DRIFT_THRESHOLD, with the same sign.
 DRIFT_MIN_ERRORS = 96
 DRIFT_THRESHOLD = 0.25
+# Each measured actual / forecast ratio is bounded to this range before it
+# enters the EMA and the drift buffer, so one outlier quarter (a meter glitch,
+# a one-off spike) cannot push a bucket to its final clamp. The final bucket
+# clamp (``clamp``) still applies on top of this.
+RATIO_OUTLIER_CLAMP = (0.25, 4.0)
 
 
 def _bucket(ts: datetime, is_holiday: Callable[[date], bool] | None = None) -> int:
@@ -84,12 +89,14 @@ class BiasCorrectedLoadForecaster:
         b = _bucket(ts, self._is_holiday)
         corrected = self._correction(b) * forecast_kwh
         self._errors.append(actual_kwh / corrected - 1.0)
-        r = (1 - self._alpha) * self._ratio[b] + self._alpha * (
-            actual_kwh / forecast_kwh
+        measured = min(
+            max(actual_kwh / forecast_kwh, RATIO_OUTLIER_CLAMP[0]),
+            RATIO_OUTLIER_CLAMP[1],
         )
+        r = (1 - self._alpha) * self._ratio[b] + self._alpha * measured
         self._ratio[b] = min(max(r, self._clamp[0]), self._clamp[1])
         self._count[b] += 1
-        self._recent.append((b, actual_kwh / forecast_kwh))
+        self._recent.append((b, measured))
         self._check_drift()
 
     def _check_drift(self) -> None:
