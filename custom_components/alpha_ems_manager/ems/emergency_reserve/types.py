@@ -123,6 +123,10 @@ class RiskAssessment:
     last_supported: datetime | None = None
     #: Season floor of this call (normal or winter), apart from ``level``.
     season_level: RiskLevel = RiskLevel.NORMAL
+    #: Why the season is winter: ``temperature``, ``date_window`` or ``None``.
+    season_basis: str | None = None
+    #: Mean of the 24 h forecast used for the season (``None``: no forecast).
+    season_mean_temp_c: float | None = None
 
 
 @dataclass(frozen=True)

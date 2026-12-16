@@ -8,6 +8,7 @@ import pytest
 
 from custom_components.alpha_ems_manager.ems.emergency_reserve.risk import (
     RiskConfig,
+    _season,
     assess_risk,
     season_levels_per_step,
 )
@@ -20,7 +21,7 @@ from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
     WeatherWarning,
 )
 
-NOW = datetime(2027, 1, 5, 12, 0, tzinfo=UTC)
+NOW = datetime(2027, 10, 5, 12, 0, tzinfo=UTC)
 H = timedelta(hours=1)
 MILD = [10.0] * 24
 COLD = [1.0] * 24
@@ -310,7 +311,7 @@ def test_season_level_follows_current_call_when_winter_ends_during_held_window()
 
 
 def _pts(temps, start=None):
-    start = start or datetime(2027, 1, 5, tzinfo=UTC)
+    start = start or datetime(2027, 10, 5, tzinfo=UTC)
     return [(start + timedelta(hours=i), t) for i, t in enumerate(temps)]
 
 
@@ -319,14 +320,14 @@ def _pts(temps, start=None):
     [(4.9, RiskLevel.WINTER), (5.0, RiskLevel.NORMAL), (5.1, RiskLevel.NORMAL)],
 )
 def test_per_step_season_boundary_matches_the_horizon_season(temp, level):
-    start = datetime(2027, 1, 5, tzinfo=UTC)
+    start = datetime(2027, 10, 5, tzinfo=UTC)
     levels, reason = season_levels_per_step([start], _pts([temp] * 24), RiskConfig())
     assert levels == (level,)
     assert reason == "per_step_forecast"
 
 
 def test_per_step_season_mild_to_cold_and_cold_to_mild():
-    t0 = datetime(2027, 1, 5, tzinfo=UTC)
+    t0 = datetime(2027, 10, 5, tzinfo=UTC)
     steps = [t0 + timedelta(hours=h) for h in (0, 24, 48)]
     mild_cold = _pts([12.0] * 24 + [0.0] * 48)
     assert season_levels_per_step(steps, mild_cold)[0] == (
@@ -343,7 +344,7 @@ def test_per_step_season_mild_to_cold_and_cold_to_mild():
 
 
 def test_per_step_season_window_is_the_24_h_from_each_step():
-    t0 = datetime(2027, 1, 5, tzinfo=UTC)
+    t0 = datetime(2027, 10, 5, tzinfo=UTC)
     # Mean from step 0 is 5.0 (normal); 12 h later only the cold half is left.
     pts = _pts([10.0] * 12 + [0.0] * 12 + [0.0] * 12)
     levels, _ = season_levels_per_step([t0, t0 + timedelta(hours=12)], pts)
@@ -351,7 +352,7 @@ def test_per_step_season_window_is_the_24_h_from_each_step():
 
 
 def test_per_step_season_missing_tail_falls_back_to_the_horizon_mean():
-    t0 = datetime(2027, 1, 5, tzinfo=UTC)
+    t0 = datetime(2027, 10, 5, tzinfo=UTC)
     steps = [t0, t0 + timedelta(hours=60)]
     levels, _ = season_levels_per_step(steps, _pts([0.0] * 12))
     assert levels == (RiskLevel.WINTER, RiskLevel.WINTER)
@@ -360,7 +361,118 @@ def test_per_step_season_missing_tail_falls_back_to_the_horizon_mean():
 
 
 def test_per_step_season_without_any_data_is_normal_with_reason():
-    t0 = datetime(2027, 1, 5, tzinfo=UTC)
+    t0 = datetime(2027, 10, 5, tzinfo=UTC)
     levels, reason = season_levels_per_step([t0, t0], [])
     assert levels == (RiskLevel.NORMAL, RiskLevel.NORMAL)
     assert reason == "no_temperature_forecast"
+
+
+def _d(month, day, hour=12):
+    return datetime(2027 if month < 12 else 2026, month, day, hour, tzinfo=UTC)
+
+
+def _seasonal(day, temp, config=None):
+    temps = None if temp is None else [temp] * 24
+    return _season(temps, config or RiskConfig(), day)
+
+
+@pytest.mark.parametrize("day", [_d(12, 15), _d(12, 1, 0), _d(2, 28, 23)])
+def test_date_window_makes_a_mild_day_winter(day):
+    cand = _seasonal(day, 9.0)
+    assert cand.level is RiskLevel.WINTER
+    assert cand.basis == "date_window"
+    assert cand.mean_temp_c == 9.0
+    assert assess_risk(day, [], [9.0] * 24, None).level is RiskLevel.WINTER
+
+
+@pytest.mark.parametrize("day", [_d(11, 30, 23), _d(3, 1, 0)])
+def test_mild_day_outside_the_window_is_normal(day):
+    assert _seasonal(day, 9.0).level is RiskLevel.NORMAL
+
+
+@pytest.mark.parametrize("day", [_d(6, 15), _d(11, 30)])
+def test_cold_forecast_outside_the_window_is_winter_by_temperature(day):
+    cand = _seasonal(day, 4.9)
+    assert cand.level is RiskLevel.WINTER
+    assert cand.basis == "temperature"
+    assert _seasonal(day, 5.0).level is RiskLevel.NORMAL
+
+
+def test_cold_forecast_inside_the_window_reports_temperature_basis():
+    assert _seasonal(_d(12, 15), 1.0).basis == "temperature"
+
+
+def test_date_window_applies_without_a_forecast():
+    inside = _seasonal(_d(1, 10), None)
+    assert (inside.level, inside.basis) == (RiskLevel.WINTER, "date_window")
+    assert inside.mean_temp_c is None
+    outside = _seasonal(_d(7, 10), None)
+    assert outside.level is RiskLevel.NORMAL
+    assert outside.code == "no_temperature_forecast"
+
+
+def test_per_step_levels_cross_the_window_edges():
+    first = datetime(2026, 11, 30, 22, tzinfo=UTC)
+    steps = [first + timedelta(hours=h) for h in range(0, 6)]
+    levels, _ = season_levels_per_step(steps, _pts([9.0] * 72, first))
+    assert levels == (RiskLevel.NORMAL,) * 2 + (RiskLevel.WINTER,) * 4
+    first = datetime(2027, 2, 28, 22, tzinfo=UTC)
+    steps = [first + timedelta(hours=h) for h in range(0, 6)]
+    levels, _ = season_levels_per_step(steps, _pts([9.0] * 72, first))
+    assert levels == (RiskLevel.WINTER,) * 2 + (RiskLevel.NORMAL,) * 4
+
+
+def test_per_step_date_window_without_points():
+    steps = [datetime(2026, 11, 30, 23, tzinfo=UTC), datetime(2026, 12, 1, tzinfo=UTC)]
+    levels, reason = season_levels_per_step(steps, [])
+    assert levels == (RiskLevel.NORMAL, RiskLevel.WINTER)
+    assert reason == "no_temperature_forecast"
+
+
+@pytest.mark.parametrize(
+    ("config", "inside", "outside"),
+    [
+        (RiskConfig(winter_start_month=11, winter_end_month=3), (11, 3, 1), (10, 4)),
+        (RiskConfig(winter_start_month=3, winter_end_month=5), (3, 4, 5), (2, 6, 12)),
+    ],
+)
+def test_custom_window(config, inside, outside):
+    for month in inside:
+        assert _seasonal(_d(month, 10), 9.0, config).level is RiskLevel.WINTER
+    for month in outside:
+        assert _seasonal(_d(month, 10), 9.0, config).level is RiskLevel.NORMAL
+
+
+def test_date_window_winter_obeys_dwell_and_yields_to_higher_levels():
+    day = _d(2, 28, 22)
+    prev = assess_risk(day, [], MILD, None)
+    assert prev.level is RiskLevel.WINTER
+    one = day + H
+    assert assess_risk(one, [], MILD, prev).level is RiskLevel.WINTER
+    after = day + 3 * H  # 1 March, past the 2 h dwell
+    out = assess_risk(after, [], MILD, prev)
+    assert out.level is RiskLevel.NORMAL
+    assert out.season_basis is None
+    storm = SourceReport(
+        "dso",
+        SourceStatus.OK,
+        day - timedelta(minutes=5),
+        H,
+        (WeatherWarning("wind", WarningLevel.RED, day - H, day + 6 * H, None),),
+        (),
+    )
+    top = assess_risk(day, [storm], MILD, None)
+    assert top.level is RiskLevel.STORM
+    assert top.season_level is RiskLevel.WINTER
+    assert top.season_basis == "date_window"
+
+
+def test_assess_risk_carries_basis_and_mean():
+    cold = assess_risk(NOW, [], COLD, None)
+    assert (cold.season_basis, cold.season_mean_temp_c) == ("temperature", 1.0)
+    mild = assess_risk(NOW, [], MILD, None)
+    assert (mild.season_basis, mild.season_mean_temp_c) == (None, 10.0)
+    none = assess_risk(NOW, [], None, None)
+    assert (none.season_basis, none.season_mean_temp_c) == (None, None)
+    winter = assess_risk(_d(1, 5), [], MILD, None)
+    assert (winter.season_basis, winter.season_mean_temp_c) == ("date_window", 10.0)
