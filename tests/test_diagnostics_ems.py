@@ -518,6 +518,96 @@ async def test_emergency_reserve_normal_block(
     assert block["source"] == "override" and block["value"] == 60.0
 
 
+LEARNER_KEYS = {
+    "battery_round_trip",
+    "battery_capacity",
+    "emergency_reserve_normal",
+    "heat_pump_cop",
+    "forecast_sigma",
+}
+
+
+async def test_learning_learners_block_contract(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-1/AC-4: every learner has exactly the three pinned fields."""
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "learning"
+    ]["learners"]
+    assert set(block) == LEARNER_KEYS
+    for entry in block.values():
+        assert set(entry) == {"source", "confidence", "last_trusted_age_days"}
+        assert entry["source"] in {"learned", "last_trusted", "default"}
+    for name in LEARNER_KEYS - {"battery_round_trip"}:
+        assert block[name]["last_trusted_age_days"] is None
+
+
+async def test_learning_learners_reuse_reserve_and_round_trip(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The reserve entry follows the learned suggestion; override reads default."""
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.learned import (
+        ReserveSuggestion,
+    )
+
+    coordinator = setup_integration.runtime_data
+    coordinator.learned_reserve = ReserveSuggestion(0.45, 4.5, "learned", 0.9)
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "learning"
+    ]["learners"]
+    assert block["emergency_reserve_normal"] == {
+        "source": "learned",
+        "confidence": 0.9,
+        "last_trusted_age_days": None,
+    }
+    coordinator.config = dataclasses.replace(
+        coordinator.config, emergency_reserve_override_percent=60.0
+    )
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "learning"
+    ]["learners"]
+    assert block["emergency_reserve_normal"]["source"] == "default"
+
+
+async def test_learning_learners_missing_state_gives_none(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-3: missing learner state gives None fields and never an error."""
+    coordinator = setup_integration.runtime_data
+    coordinator.learned_battery = None
+    coordinator.learned_reserve = None
+    coordinator.ems_learned = None
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "learning"
+    ]["learners"]
+    assert set(block) == LEARNER_KEYS
+    for entry in block.values():
+        assert entry["source"] == "default"
+        assert entry["confidence"] is None
+        assert entry["last_trusted_age_days"] is None
+
+
+def test_learner_entry_and_safe_wrapper_edge_cases() -> None:
+    """A broken reader or junk values give None fields, not an exception."""
+    from custom_components.alpha_ems_manager import diagnostics as diag
+
+    def boom() -> dict:
+        raise ValueError("synthetic")
+
+    assert diag._safe_learner(boom) == {
+        "source": "default",
+        "confidence": None,
+        "last_trusted_age_days": None,
+    }
+    entry = diag._learner_entry("last_trusted", float("nan"), 3)
+    assert entry == {
+        "source": "last_trusted",
+        "confidence": None,
+        "last_trusted_age_days": 3,
+    }
+    assert diag._learner_entry("override", True, True)["confidence"] is None
+
+
 def test_purchase_class_counts_and_reserve_source_are_published() -> None:
     runner = _ran_runner(1)
     block = runner.diagnostics()

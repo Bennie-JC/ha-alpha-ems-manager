@@ -326,6 +326,23 @@ the diagnostics key that holds the real decision of the current quarter. The `re
 attribute of the LP plan series sensor shows the floor the plan and the writer use
 (`write_floor_percent`), not the policy target.
 
+## Which learners are in use? (`learning.learners` block)
+
+`learning.learners` lists every learner with the same three fields, so you can
+see at a glance whether a value is learned, a remembered last-trusted value or
+the default:
+
+| Field | Meaning |
+|---|---|
+| `source` | `learned`, `last_trusted` or `default`. An override or configured value counts as `default`: it is not learned. |
+| `confidence` | The learner's confidence (0 to 1), or `null` when unknown. |
+| `last_trusted_age_days` | Days since the last-trusted value was proven, or `null` when the learner has no last-trusted value in use. |
+
+Learners: `battery_round_trip`, `battery_capacity`, `emergency_reserve_normal`,
+`heat_pump_cop` and `forecast_sigma`. Only `battery_round_trip` has a
+last-trusted value today. Missing learner state gives `null`/`default`, never an
+error. The battery entry reuses the resolution behind `battery_efficiency.resolved`.
+
 ## What is not in diagnostics
 
 No credentials (redacted in the `entry` block), no full learning history, and no price series. The `price` block carries
