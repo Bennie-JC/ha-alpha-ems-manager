@@ -20,6 +20,7 @@ from homeassistant.util import dt as dt_util
 
 from . import storage_reader as _storage_reader
 from .const import (
+    ROI_MIN_SAMPLE_DAYS,
     ROI_TRAILING_LONG_DAYS,
     ROI_UNAVAILABLE_NO_HISTORY,
 )
@@ -997,13 +998,19 @@ def payback_attributes(
     one = returns.get(device)
     residual = one.residual_value if one is not None else None
     payback = one.payback_days if one is not None else None
-    return {
+    attributes: dict[str, Any] = {
         "investment_eur": investments.get(device),
         "residual_value_eur": None if residual is None else residual.value,
         **_provenance([one] if one is not None else []),
         "recovered": _recovered(payback),
         "sealed_days": sealed,
     }
+    if payback is not None and payback.reason == REASON_INSUFFICIENT_HISTORY:
+        # The count the threshold compares (complete days in the trailing
+        # window), not ``sealed_days``; progress towards the minimum.
+        attributes["sample_days"] = one.sample_days
+        attributes["needed_days"] = ROI_MIN_SAMPLE_DAYS
+    return attributes
 
 
 def _recovered(payback: Reading | None) -> bool | None:

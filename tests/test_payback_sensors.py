@@ -163,6 +163,27 @@ def test_incomplete_days_do_not_count_towards_the_minimum():
         assert (result.value, result.reason) == (None, "insufficient_history")
 
 
+@pytest.mark.parametrize("complete", [1, MIN_DAYS - 1])
+def test_insufficient_history_exposes_progress_attributes(complete):
+    days = [_day(i) for i in range(complete)]
+    days += [_day(complete + i, complete=False) for i in range(3)]
+    coord = _coordinator(days, config=BATTERY_CONFIG)
+    result = payback_reading(coord, "payback_battery", TODAY)
+    assert (result.value, result.reason) == (None, "insufficient_history")
+    attrs = payback_attributes(coord, "payback_battery", TODAY)
+    # The window count (complete days), not the sealed-day count.
+    assert attrs["sample_days"] == complete
+    assert attrs["sealed_days"] == complete + 3
+    assert attrs["needed_days"] == MIN_DAYS == 30
+
+
+def test_enough_history_has_a_value_and_no_progress_attributes():
+    coord = _coordinator([_day(i) for i in range(MIN_DAYS)], config=BATTERY_CONFIG)
+    assert payback_reading(coord, "payback_battery", TODAY).value is not None
+    attrs = payback_attributes(coord, "payback_battery", TODAY)
+    assert "sample_days" not in attrs and "needed_days" not in attrs
+
+
 def test_days_before_the_investment_date_are_left_out():
     config = {**BATTERY_CONFIG, "battery_investment_date": "2026-03-11"}
     days = [_day(i) for i in range(MIN_DAYS + 9)]  # 2026-03-01 .. 2026-04-08
