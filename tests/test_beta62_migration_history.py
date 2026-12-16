@@ -236,6 +236,7 @@ async def test_unconfirmed_supplier_is_explained_after_upgrade(
         entry=entry,
         config=_config_from(entry),
         price_store=object(),
+        price_service=object(),
         priced_quarters_error=None,
         tariff_rules_missing=False,
     )
