@@ -287,6 +287,21 @@ value except `regime_today` is `null`.
 
 ---
 
+## Which netting budget did the plan use?
+
+The `price` block holds a `netting` block next to `tariff_gate`. It shows the netting
+budget behind the export prices of the last plan. It is `null` until a plan has priced a
+netting window (and when no year totals or feed-in prices were available).
+
+| Key | Meaning |
+| --- | --- |
+| `source` | Where the year totals come from: `statistics`, `ledger` or `manual`. |
+| `headroom_kwh` | Own annual import volume left to net against at the start of the horizon. 0 with `partial_year`. |
+| `partial_year` | `true` when the totals cover only part of the year; the budget is then 0. |
+| `quarters_at_import` | Netting quarters valued at the import price. |
+| `quarters_at_feed_in` | Netting quarters valued below import level (feed-in price). |
+| `price_basis` | Per quarter: `import`, `feed_in`, or `null` for a quarter outside netting. |
+
 ## Which season does the EMS use?
 
 The `price` block holds a `strategy_season` key next to `tariff_gate`: `winter` or
