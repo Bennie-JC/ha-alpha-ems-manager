@@ -298,6 +298,9 @@ class BridgeResult:
     reason: str
     # Steps whose export price was lowered to the import price (mispriced input).
     export_clamped_steps: int = 0
+    # Netting budget the LP used (see ``_netting_exports``), or None when no
+    # marginal-export result applied (no netting window, flat haircut).
+    netting: dict[str, Any] | None = None
 
 
 # Row kind the control path must be able to execute before the LP may be told
@@ -629,8 +632,14 @@ def _netting_exports(
     exports: list[float],
     off: int,
     ac_kw: float,
+    report: dict[str, Any] | None = None,
 ) -> list[float]:
     """Export prices of a netting window.
+
+    ``report`` (optional) is filled with the budget behind the prices when the
+    marginal-export path applies: ``source``, ``headroom_kwh``, ``partial_year``,
+    ``quarters_at_import``, ``quarters_at_feed_in`` and ``price_basis`` (per
+    quarter ``"import"``, ``"feed_in"`` or ``None`` outside netting). Pure read.
 
     With year totals and a feed-in series the per-quarter marginal export
     price replaces the flat haircut; quarters still valued at the import price
@@ -667,6 +676,23 @@ def _netting_exports(
         partial_year=totals.partial_year,
         export_consumption_kwh=_planned_slice(snap.planned_export_kwh, off, n),
     )
+    if report is not None:
+        basis: list[str | None] = [
+            None if not fl else ("import" if p >= i - 1e-9 else "feed_in")
+            for fl, p, i in zip(flags, marginal.prices, imports, strict=True)
+        ]
+        report.update(
+            source=totals.source,
+            headroom_kwh=(
+                0.0
+                if totals.partial_year
+                else max(0.0, totals.import_kwh - totals.export_kwh)
+            ),
+            partial_year=totals.partial_year,
+            quarters_at_import=basis.count("import"),
+            quarters_at_feed_in=basis.count("feed_in"),
+            price_basis=basis,
+        )
     pad = snap.padded_from_index
     out: list[float] = []
     for k, (p, i) in enumerate(zip(marginal.prices, imports, strict=True)):
@@ -780,8 +806,9 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         netted = snap.tariff is not None and snap.tariff.netting
         if legacy_flags is not None:
             netted = any(legacy_flags)
+    netting_report: dict[str, Any] = {}
     if netted:
-        exports = _netting_exports(snap, imports, exports, off, ac)
+        exports = _netting_exports(snap, imports, exports, off, ac, netting_report)
     soc = min(
         max(snap.soc_kwh, 0.0),
         battery.capacity_kwh * battery.max_soc_frac,
@@ -841,6 +868,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         ),
         OK,
         export_clamped_steps=clamped,
+        netting=netting_report or None,
     )
 
 

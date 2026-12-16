@@ -123,7 +123,10 @@ async def test_a_saved_throughput_cost_reaches_the_solver(
     from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
 
     resolved = resolved_wear_dc(setup_integration.runtime_data)
-    assert resolved.source == "override"
+    # 0.037 AC is above the derived (fallback) value: the floor binds.
+    assert resolved.source == "floor"
+    assert resolved.inputs["floor_binding"] is True
+    assert resolved.inputs["floor_eur_per_ac_kwh"] == pytest.approx(0.037)
     assert resolved.inputs["override_eur_per_ac_kwh"] == pytest.approx(0.037)
 
 

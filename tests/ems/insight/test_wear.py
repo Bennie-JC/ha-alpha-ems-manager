@@ -60,7 +60,13 @@ def test_consumers_read_the_wear_from_one_resolver() -> None:
     override = resolve_wear_dc(
         {"battery_throughput_cost_eur_per_kwh": 0.005}, 10.0, "option", 0.9, 0.9
     )
-    assert override.eur_per_dc_kwh == pytest.approx(
+    # 0.005 is below the fallback, so it is only a floor that does not bind.
+    assert (override.eur_per_dc_kwh, override.source) == (0.06, "fallback")
+    assert override.inputs["floor_eur_per_dc_kwh"] == pytest.approx(
         wear_dc_from_ac_option(0.005, 0.9, 0.9)
     )
-    assert override.eur_per_dc_kwh == pytest.approx(0.005 * (0.9 + 1 / 0.9))
+    floor = resolve_wear_dc(
+        {"battery_throughput_cost_eur_per_kwh": 0.5}, 10.0, "option", 0.9, 0.9
+    )
+    assert floor.source == "floor"
+    assert floor.eur_per_dc_kwh == pytest.approx(0.5 * (0.9 + 1 / 0.9))

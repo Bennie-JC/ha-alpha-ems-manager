@@ -57,6 +57,7 @@ from .const import (
 )
 from .coordinator import AlphaEmsCoordinator, SourceConfig
 from .ems.planner.fallback import FallbackReason
+from .ems.tariffs.netting_period import resolve_period_start
 from .ems.tariffs.registry_source import async_setup_registry_update
 from .ems_flow_store import NetReturnStore
 from .ems_ledger_store import LedgerStore
@@ -573,6 +574,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     # starts an empty ledger.
     ledger = LedgerStore(hass, entry.entry_id)
     await ledger.async_load()
+    ledger.period_start = resolve_period_start(
+        coordinator.config.netting_period_start_month,
+        coordinator.config.netting_period_start_day,
+    )[:2]
     coordinator.ledger = ledger
     hass.data.setdefault(LEDGER_STORE_DATA_KEY, {})[entry.entry_id] = ledger
 

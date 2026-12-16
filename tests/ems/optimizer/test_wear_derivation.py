@@ -12,11 +12,15 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_WARRANTY_CYCLES,
     FALLBACK_WEAR_EUR_PER_DC_KWH,
 )
+from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
+    warranty_terms,
+)
 from custom_components.alpha_ems_manager.ems.optimizer.margins import (
     wear_dc_from_ac_option,
 )
 from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
     derive_wear_eur_per_dc_kwh,
+    marginal_wear_factor,
     resolve_wear_dc,
 )
 
@@ -104,15 +108,116 @@ def test_out_of_bounds_cycles_use_the_default(bad) -> None:
     assert got.eur_per_dc_kwh == pytest.approx(6000 / (3110 * 20))
 
 
-def test_override_keeps_the_legacy_ac_meaning_and_wins_over_the_derivation() -> None:
-    options = {**OPTS, CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.02}
-    got = resolve_wear_dc(options, 20.0, "option", 0.9, 0.95, capacity_raise=1.5)
-    assert got.source == "override"
-    assert got.eur_per_dc_kwh == pytest.approx(wear_dc_from_ac_option(0.02, 0.9, 0.95))
-    zero = resolve_wear_dc(
-        {CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.0}, None, "option", 0.9, 0.9
+AVERAGE = 6000 / (3110 * 20)
+
+
+def _resolve(options, ratio=None, eta=1.0, raise_=None, capacity=20.0):
+    return resolve_wear_dc(options, capacity, "option", eta, eta, raise_, ratio)
+
+
+def test_ratio_scales_the_average_by_the_marginal_factor() -> None:
+    values = []
+    for ratio in (0.3, 0.6, 0.95):
+        got = _resolve(OPTS, ratio)
+        assert got.source == "derived"
+        assert got.eur_per_dc_kwh == pytest.approx(
+            AVERAGE * marginal_wear_factor(ratio)
+        )
+        assert got.inputs["usage_ratio"] == ratio
+        assert got.inputs["marginal_factor"] == pytest.approx(
+            marginal_wear_factor(ratio)
+        )
+        assert got.inputs["average_eur_per_dc_kwh"] == pytest.approx(AVERAGE)
+        values.append(got.eur_per_dc_kwh)
+    assert values == sorted(set(values))
+
+
+def test_no_ratio_is_the_plain_average() -> None:
+    got = _resolve(OPTS, None)
+    assert got.eur_per_dc_kwh == pytest.approx(AVERAGE)
+    assert got.inputs["marginal_factor"] == 1.0
+    assert got.inputs["usage_ratio"] is None
+    assert resolve_wear_dc(OPTS, 20.0, "option", 1, 1).eur_per_dc_kwh == (
+        got.eur_per_dc_kwh
     )
-    assert (zero.eur_per_dc_kwh, zero.source) == (0.0, "override")
+
+
+def test_a_stored_value_above_the_derived_one_is_a_binding_floor() -> None:
+    options = {**OPTS, CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.2}
+    got = _resolve(options, eta=0.9, raise_=1.5)
+    floor_dc = wear_dc_from_ac_option(0.2, 0.9, 0.9)
+    assert floor_dc > AVERAGE * 1.5
+    assert got.source == "floor"
+    assert got.eur_per_dc_kwh == pytest.approx(floor_dc)
+    assert got.inputs["floor_binding"] is True
+    assert got.inputs["floor_eur_per_ac_kwh"] == 0.2
+    assert got.inputs["floor_eur_per_dc_kwh"] == pytest.approx(floor_dc)
+    # The alias carries the stored AC number for older readers.
+    assert got.inputs["override_eur_per_ac_kwh"] == 0.2
+
+
+def test_a_stored_value_below_the_derived_one_leaves_the_derived_one() -> None:
+    options = {**OPTS, CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.02}
+    got = _resolve(options, eta=0.95, raise_=1.5)
+    plain = _resolve(OPTS, eta=0.95, raise_=1.5)
+    assert got.source == "derived"
+    assert got.eur_per_dc_kwh == pytest.approx(plain.eur_per_dc_kwh)
+    assert got.inputs["floor_binding"] is False
+    assert got.inputs["floor_eur_per_ac_kwh"] == 0.02
+    assert got.inputs["floor_eur_per_dc_kwh"] == pytest.approx(
+        wear_dc_from_ac_option(0.02, 0.95, 0.95)
+    )
+
+
+@pytest.mark.parametrize("stored", [0.0, -0.05, "0.2", True, None, float("nan")])
+@pytest.mark.parametrize("opts", [OPTS, {}])
+def test_a_zero_or_unusable_stored_value_is_inert(stored, opts) -> None:
+    got = _resolve({**opts, CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: stored}, 0.6)
+    plain = _resolve(opts, 0.6)
+    assert (got.eur_per_dc_kwh, got.source) == (plain.eur_per_dc_kwh, plain.source)
+    assert got.inputs["floor_binding"] is False
+    assert got.inputs["floor_eur_per_ac_kwh"] is None
+    assert got.inputs["floor_eur_per_dc_kwh"] is None
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected", "source"),
+    [
+        (None, FALLBACK_WEAR_EUR_PER_DC_KWH, "fallback"),
+        (0.0, FALLBACK_WEAR_EUR_PER_DC_KWH, "fallback"),
+        (0.03, FALLBACK_WEAR_EUR_PER_DC_KWH, "fallback"),
+        (0.2, 0.4, "floor"),
+    ],
+)
+def test_unknown_investment_is_max_of_fallback_and_floor(
+    stored, expected, source
+) -> None:
+    options = {CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: stored}
+    got = resolve_wear_dc(options, None, "option", 1.0, 1.0)
+    assert (got.eur_per_dc_kwh, got.source) == (pytest.approx(expected), source)
+    assert got.inputs["floor_binding"] is (source == "floor")
+
+
+def test_the_inputs_carry_the_sourced_warranty_terms() -> None:
+    options = {**OPTS, CONF_BATTERY_WARRANTY_CYCLES: 2500}
+    got = _resolve(options)
+    table = warranty_terms(options)
+    terms = got.inputs["warranty_terms"]
+    assert set(terms) == {
+        "warranty_years",
+        "guaranteed_throughput_cycles",
+        "end_of_warranty_capacity_percent",
+        "residual_value_percent",
+        "product_family",
+    }
+    for name, term in table.items():
+        assert terms[name] == {
+            "value": term.value,
+            "source": term.source,
+            "status": term.status,
+        }
+    assert terms["guaranteed_throughput_cycles"]["value"] == 2500
+    assert got.inputs["warranty_years"] == terms["warranty_years"]["value"] == 10
 
 
 def test_capacity_raise_scales_the_derived_value_within_bounds() -> None:

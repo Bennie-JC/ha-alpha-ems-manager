@@ -112,6 +112,8 @@ async def test_the_unpublished_next_day_is_normal_and_named_as_such(
     assert forecast.today_available is True
     assert forecast.tomorrow_available is False
     assert forecast.tomorrow_reason == PRICE_TOMORROW_NOT_PUBLISHED
+    assert forecast.next_day_available is False
+    assert forecast.next_day_reason == PRICE_TOMORROW_NOT_PUBLISHED
     assert forecast.intervals_known == 96
     assert forecast.coverage == 1.0
 
@@ -377,6 +379,27 @@ async def test_an_unreadable_availability_signal_concludes_nothing(
 
 
 # --- state beats the clock, in both directions --------------------------------
+
+
+async def test_next_day_flag_per_target_day_when_both_days_are_published(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, frank: FakeFrank
+) -> None:
+    """Frank path, same data as the own-path test: today has a priced next day.
+
+    Matches ``test_tomorrow_target_agrees_with_the_tomorrow_block`` in
+    ``test_price_store_always.py`` (AC-2) and keeps the deprecated alias equal
+    on both blocks (AC-1, AC-4).
+    """
+    coordinator = setup_integration.runtime_data
+    frank.publish(today=synthetic_day(NORMAL), tomorrow=synthetic_day(TOMORROW))
+    await drive(coordinator)
+
+    today_f = today_price(coordinator)
+    tomorrow_f = coordinator.price_forecasts[TOMORROW]
+    assert today_f.next_day_available is True and today_f.next_day_reason is None
+    assert tomorrow_f.next_day_available is False
+    assert tomorrow_f.next_day_reason == PRICE_TOMORROW_NOT_PUBLISHED
+    assert today_f.tomorrow_available is tomorrow_f.tomorrow_available is True
 
 
 async def test_a_late_publication_is_still_unpublished_at_three_in_the_afternoon(

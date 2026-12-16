@@ -484,6 +484,11 @@ class PriceForecast:
     tomorrow_available: bool = False
     today_reason: str | None = None
     tomorrow_reason: str | None = None
+    #: Whether the day after the *target* day is priced, per target day. Both
+    #: price paths define it the same way. ``tomorrow_available`` is the
+    #: deprecated alias meaning "the day after today is priced".
+    next_day_available: bool = False
+    next_day_reason: str | None = None
 
     provenance: PriceProvenance = field(default_factory=PriceProvenance)
     mapping: PriceMappingReport = field(default_factory=PriceMappingReport)
@@ -649,6 +654,8 @@ class PriceForecast:
             "today_reason": self.today_reason,
             "tomorrow_available": self.tomorrow_available,
             "tomorrow_reason": self.tomorrow_reason,
+            "next_day_available": self.next_day_available,
+            "next_day_reason": self.next_day_reason,
             "target_day": None if day is None else day.isoformat(),
             "expected_intervals": self.expected_intervals,
             "interval_count": len(self.intervals),
@@ -798,6 +805,8 @@ def build_price_forecast(
     tomorrow_available: bool,
     today_reason: str | None = None,
     tomorrow_reason: str | None = None,
+    next_day_available: bool | None = None,
+    next_day_reason: str | None = None,
     provenance: PriceProvenance | None = None,
     extra_flags: Sequence[str] = (),
 ) -> PriceForecast:
@@ -903,6 +912,10 @@ def build_price_forecast(
             else PRICE_UNAVAILABLE_UNUSABLE_ROWS
         )
 
+    if next_day_available is None:
+        # Deprecated alias path: a caller that only knows ``tomorrow_*``.
+        next_day_available = tomorrow_available
+        next_day_reason = tomorrow_reason
     return PriceForecast(
         tz_key=tz_key,
         intervals=tuple(intervals),
@@ -912,6 +925,8 @@ def build_price_forecast(
         tomorrow_available=tomorrow_available,
         today_reason=resolved_reason,
         tomorrow_reason=tomorrow_reason,
+        next_day_available=next_day_available,
+        next_day_reason=next_day_reason,
         provenance=replace(
             base,
             feed_in_adjustment=adjustment,
@@ -950,6 +965,8 @@ def unavailable_price_forecast(
         tomorrow_available=False,
         today_reason=reason,
         tomorrow_reason=reason,
+        next_day_available=False,
+        next_day_reason=reason,
         provenance=provenance or PriceProvenance(),
     )
 
