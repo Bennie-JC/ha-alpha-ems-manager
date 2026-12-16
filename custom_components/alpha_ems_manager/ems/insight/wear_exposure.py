@@ -14,9 +14,16 @@ The SoC bands here are exposure bands for the stress factor
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NamedTuple
 
+from ...const import (
+    CONF_BATTERY_WARRANTY_CYCLES,
+    WARRANTY_SOURCE_USER_OPTION,
+    WARRANTY_STATUS_ASSUMPTION,
+    WARRANTY_TERMS,
+)
 from .accounting import equivalent_cycles, throughput_from_soc_step
 
 #: Hours at or above / at or below these SoC edges count as high / low dwell.
@@ -205,6 +212,88 @@ EFC_DEFINITION = (
 )
 
 
+class WarrantyTerm(NamedTuple):
+    """One warranty parameter with where it comes from and how sure it is."""
+
+    value: Any
+    source: str
+    status: str
+
+
+def _annualised_efc(
+    days: dict[str, dict[str, Any]], capacity_kwh: float | None
+) -> tuple[int, float | None]:
+    """Counted days and equivalent cycles per year over them (None if unknown)."""
+    counted = [
+        d
+        for d in days.values()
+        if isinstance(d, dict)
+        and (_number(d.get("step_quarters")) or 0) >= TIME_BOUND_MIN_STEP_QUARTERS
+    ]
+    n_days = len(counted)
+    if not n_days:
+        return 0, None
+    cycles = equivalent_cycles(
+        sum(_number(d.get("throughput_kwh")) or 0.0 for d in counted),
+        _number(capacity_kwh),
+    )
+    return n_days, None if cycles is None else cycles * 365 / n_days
+
+
+def _per_year_limit(
+    warranty_cycles: float | None, warranty_years: float | None
+) -> float | None:
+    cycles_limit = _number(warranty_cycles)
+    years = _number(warranty_years)
+    if cycles_limit is not None and cycles_limit > 0 and years and years > 0:
+        return cycles_limit / years
+    return None
+
+
+def usage_ratio(
+    days: dict[str, dict[str, Any]],
+    capacity_kwh: float | None,
+    warranty_cycles: float | None,
+    warranty_years: float = DEFAULT_WARRANTY_YEARS,
+) -> float | None:
+    """Expected cycles over the warranty years divided by the warranty cycles.
+
+    Learned from the history window with the same equivalent-cycle definition
+    as :func:`time_bound_report` (throughput / (2 x capacity), the same unit
+    as the warranty cycle count). ``None`` below ``TIME_BOUND_MIN_DAYS`` counted
+    days or with unusable capacity, cycles or years: the caller then uses the
+    plain average. Pure and total.
+    """
+    n_days, rolling = _annualised_efc(days, capacity_kwh)
+    cycles_limit = _number(warranty_cycles)
+    years = _number(warranty_years)
+    if (
+        n_days < TIME_BOUND_MIN_DAYS
+        or rolling is None
+        or cycles_limit is None
+        or cycles_limit <= 0
+        or years is None
+        or years <= 0
+    ):
+        return None
+    return rolling * years / cycles_limit
+
+
+def warranty_terms(options: Mapping[str, Any] | None = None) -> dict[str, WarrantyTerm]:
+    """The five sourced warranty parameters; a user cycle value is an assumption."""
+    terms = {
+        name: WarrantyTerm(e["value"], e["source"], e["status"])
+        for name, e in WARRANTY_TERMS.items()
+    }
+    raw = (options or {}).get(CONF_BATTERY_WARRANTY_CYCLES)
+    user = _number(raw)
+    if user is not None:
+        terms["guaranteed_throughput_cycles"] = WarrantyTerm(
+            user, WARRANTY_SOURCE_USER_OPTION, WARRANTY_STATUS_ASSUMPTION
+        )
+    return terms
+
+
 def time_bound_report(
     days: dict[str, dict[str, Any]],
     capacity_kwh: float | None,
@@ -215,27 +304,8 @@ def time_bound_report(
 
     Display only: nothing here feeds the wear value. Total, never raises.
     """
-    counted = [
-        d
-        for d in days.values()
-        if isinstance(d, dict)
-        and (_number(d.get("step_quarters")) or 0) >= TIME_BOUND_MIN_STEP_QUARTERS
-    ]
-    n_days = len(counted)
-    rolling = None
-    if n_days:
-        cycles = equivalent_cycles(
-            sum(_number(d.get("throughput_kwh")) or 0.0 for d in counted),
-            _number(capacity_kwh),
-        )
-        rolling = None if cycles is None else cycles * 365 / n_days
-    cycles_limit = _number(warranty_cycles)
-    years = _number(warranty_years)
-    limit = (
-        cycles_limit / years
-        if cycles_limit is not None and cycles_limit > 0 and years and years > 0
-        else None
-    )
+    n_days, rolling = _annualised_efc(days, capacity_kwh)
+    limit = _per_year_limit(warranty_cycles, warranty_years)
     ratio = None if rolling is None or limit is None else rolling / limit
     return {
         "efc_per_year_rolling": None if rolling is None else round(rolling, 2),

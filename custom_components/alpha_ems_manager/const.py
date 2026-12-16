@@ -2783,11 +2783,64 @@ CONF_HEAT_PUMP_INVESTMENT_EUR: Final = "heat_pump_investment_eur"
 MAX_BATTERY_INVESTMENT_EUR: Final = 1_000_000.0
 #: Wear derivation inputs (see :data:`CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH`).
 CONF_BATTERY_WARRANTY_CYCLES: Final = "battery_warranty_cycles"
-DEFAULT_BATTERY_WARRANTY_CYCLES: Final = 3110
+#: Sourced warranty terms (one definition; the default cycles below derive from it).
+#: Every entry has a value, a ``source`` and a ``status`` (``confirmed`` or
+#: ``assumption``). Residual value (economic, used in the euro average) and the
+#: end-of-warranty capacity (physical, informational only) are separate concepts:
+#: the capacity never feeds the euro formula. No code path here touches an
+#: inverter setting.
+WARRANTY_STATUS_CONFIRMED: Final = "confirmed"
+WARRANTY_STATUS_ASSUMPTION: Final = "assumption"
+WARRANTY_SOURCE_USER_OPTION: Final = "user option"
+WARRANTY_DOCUMENT: Final = (
+    "AlphaESS, Warranty Conditions for the AlphaESS Residential Product"
+    " SMILE-G3 Series (EU, systems installed from 2026-01-01),"
+    " https://www.alphaess.com//Public/Uploads/files/20260115/"
+    "20260115044658444_1083101_685473.pdf"
+)
+WARRANTY_TERMS: Final = {
+    "warranty_years": {
+        "value": 10,
+        "source": f"{WARRANTY_DOCUMENT}, s1.1",
+        "status": WARRANTY_STATUS_CONFIRMED,
+    },
+    # 3.11 MWh per kWh usable = 3110 equivalent cycles (2 x capacity each).
+    "guaranteed_throughput_cycles": {
+        "value": 3110,
+        "source": f"{WARRANTY_DOCUMENT}, s1.2, p3",
+        "status": WARRANTY_STATUS_CONFIRMED,
+    },
+    "end_of_warranty_capacity_percent": {
+        "value": 70,
+        "source": f"{WARRANTY_DOCUMENT}, s1.2, p3",
+        "status": WARRANTY_STATUS_CONFIRMED,
+    },
+    "residual_value_percent": {
+        "value": 40,
+        "source": (
+            "code default (const.py), economic assumption, not from the"
+            " warranty document"
+        ),
+        "status": WARRANTY_STATUS_ASSUMPTION,
+    },
+    "product_family": {
+        "value": "SMILE-G3",
+        "source": (
+            "document applies to the SMILE-G3 series; the installed product"
+            " family is not verified"
+        ),
+        "status": WARRANTY_STATUS_ASSUMPTION,
+    },
+}
+DEFAULT_BATTERY_WARRANTY_CYCLES: Final = WARRANTY_TERMS["guaranteed_throughput_cycles"][
+    "value"
+]
 MIN_BATTERY_WARRANTY_CYCLES: Final = 100
 MAX_BATTERY_WARRANTY_CYCLES: Final = 20000
 CONF_BATTERY_RESIDUAL_VALUE_PERCENT: Final = "battery_residual_value_percent"
-DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT: Final = 40
+DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT: Final = WARRANTY_TERMS[
+    "residual_value_percent"
+]["value"]
 MIN_BATTERY_RESIDUAL_VALUE_PERCENT: Final = 0
 MAX_BATTERY_RESIDUAL_VALUE_PERCENT: Final = 90
 #: Wear in EUR per DC kWh, used only when no net investment is known.
