@@ -21,6 +21,15 @@ from ..const import (
     DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
 )
 from ..ems.assets.pv import InverterSpec
+from ..ems.insight.baseline import (
+    self_consumption_net_return,
+    simulate_self_consumption_flows,
+)
+from ..ems.insight.daily_evaluation import (
+    SECTION_EVALUATION,
+    build_record,
+    not_computed_record,
+)
 from ..ems.insight.missed import curtailment_value, missed_value
 from ..ems.optimizer.margins import wear_dc_from_ac_option
 from ..ems_bridge import _battery, entry_options, snapshot_from_coordinator
@@ -53,6 +62,36 @@ def on_day_close(coord: Any, day: date, tz: Any) -> None:
         )
 
 
+def _day_prices(coord: Any, day: date, tz: Any) -> dict[Any, tuple[float, float]]:
+    """Quarter prices of ``day``: the in-memory capture, else the stored quarters.
+
+    The stored quarters are priced from the price options (feed-in fee per kWh,
+    netting regime of the day), as the price sensors are; never the fixed fee.
+    """
+    prices = dict(coord._day_prices.get(day, {}))
+    if prices:
+        return prices
+    try:
+        rows = coord.display_price_rows()
+    except Exception:
+        return {}
+    return {
+        start: (imp, exp)
+        for start, _market, imp, exp in rows
+        if imp is not None and exp is not None and start.astimezone(tz).date() == day
+    }
+
+
+def _store_evaluation(coord: Any, day: date, record: dict[str, Any]) -> None:
+    """Replace the ``evaluation`` section of ``day`` (never raises)."""
+    try:
+        store = getattr(coord, "evidence_store", None)
+        if store is not None:
+            store.merge_section(day.isoformat(), SECTION_EVALUATION, record)
+    except Exception:
+        _LOGGER.debug("Evaluation record for %s not stored", day, exc_info=True)
+
+
 async def async_close_day(coord: Any, day: date, tz: Any) -> None:
     """Compute and store the reports of one closed day; never raises."""
     try:
@@ -60,25 +99,35 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
         if record is None:
             return
         capacity = getattr(coord.config, "battery_capacity_kwh", None)
+        prices = _day_prices(coord, day, tz)
         previous = coord.store.days.get(day - timedelta(days=1))
         prev_soc = None
         if previous is not None and previous.interval_count > 0:
             prev_soc = previous.soc_at(previous.interval_count - 1)
         inputs = (
-            build_day_inputs(
-                record, coord._day_prices.get(day, {}), float(capacity), prev_soc, tz
-            )
+            build_day_inputs(record, prices, float(capacity), prev_soc, tz)
             if capacity
             else None
         )
         if inputs is None:
             _LOGGER.debug("Missed value for %s skipped: incomplete inputs", day)
+            reason = (
+                "no_battery_capacity"
+                if not capacity
+                else "no_prices"
+                if not prices
+                else "incomplete_inputs"
+            )
+            _store_evaluation(coord, day, not_computed_record(reason))
             return
         options = entry_options(coord)
         snapshot = snapshot_from_coordinator(coord, dt_util.utcnow())
         battery = _battery(snapshot)
         if battery is None:
             _LOGGER.debug("Missed value for %s skipped: no battery model", day)
+            _store_evaluation(
+                coord, day, not_computed_record("no_battery_model", len(inputs.actuals))
+            )
             return
         band = battery.bands[0]
         wear = wear_dc_from_ac_option(
@@ -104,6 +153,23 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
             False,
         )
         coord.insight_reports["missed"] = report
+        base_return = base_end_soc = None
+        try:
+            step_prices = [(a.import_price, a.export_price) for a in inputs.actuals]
+            soc0 = inputs.run.soc_start_kwh
+            base_return = self_consumption_net_return(
+                inputs.run.flows, step_prices, battery, soc0, wear
+            ).total_eur
+            base_end_soc = simulate_self_consumption_flows(
+                inputs.run.flows, battery, soc0
+            )[-1].soc_end_kwh
+        except Exception as err:
+            _LOGGER.debug("Baseline for %s not computed (%s)", day, err)
+        _store_evaluation(
+            coord,
+            day,
+            build_record(report, base_return, base_end_soc, len(inputs.actuals)),
+        )
         if options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True:
             try:
                 coord.insight_reports[

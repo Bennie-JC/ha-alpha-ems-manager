@@ -47,10 +47,12 @@ Open API.
 ## Extended dispatch (gated)
 
 Mode 1 (PV-only charge) and the PV switch off (curtail, a mode-2 arm with the
-switch off) are executable only while `extended_dispatch_gate` is open. The gate
-needs a non-empty model and firmware allowlist match, the
-helper entities, and a PV-switch readback equal to the last commanded value.
-Unknown means refuse, and the mode-2-only behaviour stays.
+switch off) are executable only while the mode-1 flag (`mode1_gate`) is open.
+The flag needs the setup recogniser to say recognised, the helper entities, and
+shadow evidence. Nothing supplies shadow evidence yet, so it ships closed. The
+`alphaess_extended_allowlist` option is kept but no gate reads it. The PV switch
+and curtail move to their own flag in P-1186; until then they follow this closed
+flag. Unknown means refuse, and the mode-2-only behaviour stays.
 
 - Transitions: PV-only charge and PV off never jump from or to discharge; they
   pass through hold, and the dwell applies.
@@ -58,7 +60,12 @@ Unknown means refuse, and the mode-2-only behaviour stays.
   checked on the plan; the cutoff rounds in the safe direction.
 - Restore: stop (enable off), then, after the readback, cleanup with the PV
   switch on. The same path serves window end, an error and communication loss.
-- **Not available:** battery temperature and charge/discharge current limits.
-  No register source was found, so they are neither read nor enforced here.
+- **Not available:** battery temperature is neither read nor enforced here.
+- **Current limits, not yet used:** the standard configuration provides read-only
+  BMS max charge current and max discharge current sensors (unit A; the unit is
+  not confirmed on every firmware). They are neither read nor enforced here.
+  Converting a current to a power needs a voltage source. Which source to use is
+  an open design choice, left to the charge-power learning work, which also
+  covers learning the feasible charge power.
 
 Covered by `tests/test_alphaess_extended_dispatch.py`.

@@ -146,6 +146,10 @@ one.
 
 ---
 
+## Does the installation look like the standard AlphaESS setup?
+
+`control.recognition` is a read-only report: `recognised` plus a list of named checks (dispatch helpers present, dispatch-mode select offers exactly the eight numbered modes, version sensors readable and in the expected format, registry identity as information only). It writes nothing and changes no gate; an unreadable input is a failed check.
+
 ## Is the energy balance healthy?
 
 **Look in:** `energy_balance`
@@ -257,6 +261,9 @@ The `parameter_provenance` block has the keys `wear`, `minimum_trade_gain`,
 `grid_charge_margin` and `season`. Each holds `value`, `unit`, `source` and `confidence`.
 For `season` the value is the factor per season (`winter`, `summer`), the unit is
 `factor on grid_charge_margin` and the source is `default_unconfirmed`.
+`wear` also holds `bounds` (the wear range for a stress factor of 1.0 to 2.0) and
+`stress_factor`. Without exposure data the factor says `not computed` with a reason and the
+value stays the default; an override always wins and reports `override`.
 
 ## Is PV curtailment planned?
 

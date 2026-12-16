@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **54 sensors, one binary sensor, one select and one switch** — 57 in total, plus up to three optional expectation sensors, the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning).
+**In one sentence:** Alpha EMS creates **52 sensors, one binary sensor, one select and one switch** — 55 in total, plus up to three optional expectation sensors, the tariffs updated sensor (only when your contract can ever get an automatically confirmed period), the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning).
 
-<!-- entity-count: 57 -->
+<!-- entity-count: 55 -->
 
 ## Why this matters
 
@@ -204,7 +204,10 @@ Notes:
   when the battery charges and negative when it discharges. It is the AC energy of the
   step (charge minus discharge, kWh) divided by the step length in hours. The same
   convention applies to `planned_power_kw` on `battery_planned_power`; it is the plan's
-  own and is unrelated to the configured `battery_power_sign`.
+  own and is unrelated to the configured `battery_power_sign`. A quarter whose `action`
+  is `hold` always shows `battery_kw` 0, also when the plan smoothed a small move into a
+  hold; a `self_consume` quarter keeps its negative value (the battery covers the house
+  load).
 - **`quarters`** is a list with one entry per LP step over the full solver horizon, with
   `start`, `soc_pct`, `soc_kwh`, `battery_kw`, `house_load_kw`, `pv_kw`, `import_kw`,
   `export_kw`, `import_price`, `export_price` and `action`. It is not recorded in the
@@ -368,7 +371,7 @@ The expected base load of tomorrow without EV charging.
 
 `sensor.alpha_ems_tariffs_updated` — timestamp (diagnostic)
 
-When the last supplier period was applied automatically; empty before any. Its attributes name the effective period and ids, never an amount.
+When the last supplier period was applied automatically; empty before any. Its attributes name the effective period and ids, never an amount. Created only when your contract can ever get an automatically confirmed period (a confirmed earlier period exists); the choice is made at setup, so a contract change takes effect at the next reload.
 
 `sensor.alpha_ems_expected_pv` — kWh
 
@@ -618,6 +621,10 @@ the oldest day ages out.
 The investment not yet recovered (minus residual value) divided by the running net return
 per day, summed over all devices. `unknown` with a reason when any device has no known
 investment or there is too little history.
+
+This sensor is created only when at least two devices have an investment amount (otherwise
+it would equal the single device sensor). When it is not created, an existing entry is
+removed silently at setup; no repair notice is raised.
 
 ---
 

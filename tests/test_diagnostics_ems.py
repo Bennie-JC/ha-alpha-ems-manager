@@ -300,6 +300,14 @@ async def test_battery_efficiency_block(
         "learned_rejected",
         "rejected_reason",
         "resolved",
+        "counter_side",
+    }
+    assert block["counter_side"] == {
+        "label": "not computed",
+        "reason": "no_counter",
+        "side": None,
+        "charge_counter_configured": False,
+        "discharge_counter_configured": False,
     }
     assert block["resolved"] == {
         "value": block["configured_pct"],
@@ -622,3 +630,84 @@ async def test_battery_capacity_block_shows_source_and_reason(
     ]
     assert (block["value_kwh"], block["source"]) == (12.0, "configured")
     assert block["confidence"] == "certain"
+
+
+async def test_runtime_store_block_has_nested_evidence_counts_only(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    coordinator = setup_integration.runtime_data
+    coordinator.evidence_store.merge_section(
+        coordinator.evidence_store._now().date().isoformat(), "plan", {"x": 1}
+    )
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+    evidence = report["ems_runtime_store"]["evidence"]
+    assert set(evidence) == {
+        "partitions",
+        "read_only_partitions",
+        "sections",
+        "refused",
+        "sections_written",
+        "evaluation_days",
+        "quarters_recorded",
+    }
+    assert evidence["sections"] == 1 and evidence["refused"] == 0
+    assert evidence["evaluation_days"] == 0
+    coordinator.evidence_store.merge_section(
+        coordinator.evidence_store._now().date().isoformat(), "evaluation", {"x": 1}
+    )
+    report = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert report["ems_runtime_store"]["evidence"]["evaluation_days"] == 1
+    assert all(isinstance(v, int) for v in evidence.values())
+
+
+async def test_battery_efficiency_counter_side_block_keys_are_pinned(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Both counters set, no window yet: not computed with a reason; keys pinned."""
+    coordinator = setup_integration.runtime_data
+    coordinator.config = dataclasses.replace(
+        coordinator.config,
+        battery_charge_energy_entity="sensor.bat_charge",
+        battery_discharge_energy_entity="sensor.bat_discharge",
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["battery_efficiency"]["counter_side"]
+    assert set(block) == {
+        "label",
+        "reason",
+        "side",
+        "window_hours",
+        "charge_counter_configured",
+        "discharge_counter_configured",
+    }
+    assert block["label"] == "not computed"
+    assert block["reason"] == "window_too_short"
+    assert block["side"] == "undetermined"
+    assert block["charge_counter_configured"] is True
+
+
+async def test_battery_efficiency_counter_side_verdict_is_derived(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.ems.insight.counter_side import (
+        CounterSample,
+    )
+
+    coordinator = setup_integration.runtime_data
+    coordinator.config = dataclasses.replace(
+        coordinator.config,
+        battery_charge_energy_entity="sensor.bat_charge",
+        battery_discharge_energy_entity="sensor.bat_discharge",
+        battery_max_charge_kw=5.0,
+        battery_max_discharge_kw=5.0,
+    )
+    coordinator.battery_counter_window._samples = [
+        CounterSample(0.0, 100.0, 50.0, 4.0, 0.0, 0.0),
+        CounterSample(2.0, 104.0, 51.0, 7.0, 4.5, 0.8),
+        CounterSample(4.0, 108.0, 52.0, 10.0, 9.0, 1.5),
+    ]
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["battery_efficiency"]["counter_side"]
+    assert block["label"] == "derived"
+    assert block["side"] == "dc"
+    assert block["window_hours"] == 4.0

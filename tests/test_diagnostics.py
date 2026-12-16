@@ -1078,14 +1078,27 @@ async def test_the_control_block_reports_the_extended_dispatch_gate(
 
     assert control["extended_dispatch_gate"] == {
         "open": False,
-        "reason": "allowlist_empty",
+        "reason": "not_recognised",
     }
 
 
-async def test_the_gate_report_names_the_refusal_when_the_allowlist_is_set(
+async def test_the_control_block_reports_the_recognition(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    """A configured allowlist still refuses when no snapshot can be read."""
+    """control.recognition is present, fails closed, and pins its key set."""
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    recognition = payload["control"]["recognition"]
+
+    assert set(recognition) == {"recognised", "checks"}
+    assert recognition["recognised"] is False
+    for check in recognition["checks"]:
+        assert set(check) == {"name", "ok", "detail"}
+
+
+async def test_the_gate_report_stays_closed_whatever_the_allowlist_says(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The allowlist option is no longer read: production wiring stays closed."""
     coordinator = setup_integration.runtime_data
     coordinator.config = replace(
         coordinator.config, alphaess_extended_allowlist="G3-T10|1.2.3"
@@ -1093,7 +1106,23 @@ async def test_the_gate_report_names_the_refusal_when_the_allowlist_is_set(
 
     report = coordinator._extended_dispatch_gate_report(None)
 
-    assert report == {"open": False, "reason": "snapshot_unavailable"}
+    assert report == {"open": False, "reason": "not_recognised"}
+
+
+async def test_production_wiring_has_no_shadow_evidence_so_the_flag_is_closed(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Even a recognised setup with every helper present stays closed."""
+    from unittest.mock import patch
+
+    from custom_components.alpha_ems_manager import coordinator as coord_mod
+    from tests.test_dispatch_surface import _gate_snapshot, _recognised
+
+    coordinator = setup_integration.runtime_data
+    with patch.object(coord_mod, "recognise", return_value=_recognised(True)):
+        gate = coordinator._mode1_gate(_gate_snapshot())
+
+    assert (gate.open, gate.reason) == (False, "shadow_evidence_missing")
 
 
 async def test_installation_profile_is_set_by_setup_and_has_no_entity_ids(
@@ -1224,6 +1253,8 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
         "grid_charge_margin",
         "season",
     }
+    assert block["wear"]["stress_factor"]["label"] == "not computed"
+    assert block["wear"]["bounds"]["max"] == 2 * block["wear"]["bounds"]["min"]
     assert block["season"]["value"] == {"winter": 1.0, "summer": 1.0}
     assert block["season"]["unit"] == "factor on grid_charge_margin"
     assert {b["source"] for b in block.values()} == {"default_unconfirmed"}

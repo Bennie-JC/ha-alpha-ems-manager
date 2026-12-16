@@ -26,6 +26,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.registry import (
     load_bundled,
     load_effective,
     load_registry,
+    next_profile_after,
     profile_at,
 )
 
@@ -120,6 +121,26 @@ def test_profile_at_none_for_gap_and_unknown():
     assert profile_at(reg, "example-energy", "dynamic-basic", date(2025, 1, 1)) is None
     assert profile_at(reg, "nobody", "dynamic-basic", date(2026, 5, 1)) is None
     assert profile_at(reg, "example-energy", "other", date(2026, 5, 1)) is None
+
+
+def test_next_profile_after_picks_the_smallest_later_valid_from():
+    reg = load_registry(_doc())
+    nxt = next_profile_after(reg, "example-energy", "dynamic-basic", date(2026, 5, 1))
+    assert nxt is not None and nxt.version == 2
+    # The day a profile starts is not "after" it.
+    assert (
+        next_profile_after(reg, "example-energy", "dynamic-basic", date(2027, 1, 1))
+        is None
+    )
+    assert next_profile_after(reg, "nobody", "dynamic-basic", date(2026, 5, 1)) is None
+    assert next_profile_after(reg, "example-energy", "other", date(2026, 5, 1)) is None
+
+
+def test_next_profile_after_on_the_bundled_registry():
+    reg = load_bundled()
+    nxt = next_profile_after(reg, "frank-energie", "dynamic", date(2026, 12, 31))
+    assert nxt is not None and nxt.valid_from == date(2027, 1, 1)
+    assert next_profile_after(reg, "frank-energie", "dynamic", date(2027, 1, 1)) is None
 
 
 def test_module_imports_nothing_from_homeassistant():
@@ -280,7 +301,7 @@ def test_frank_2026_purchase_markup_pins_value_vat_and_source():
     assert c.incl_vat is True
     assert c.confirmed is False
     assert c.source_url == "https://www.frankenergie.nl/nl/bang-voor-dynamisch5"
-    assert c.source_date == date(2026, 12, 13)
+    assert c.source_date == date(2026, 12, 16)
     assert "43.56" in c.note
 
 
@@ -297,12 +318,69 @@ def test_frank_2026_feed_in_markup_pins_value_vat_and_source():
 def test_frank_2026_fixed_monthly_is_unconfirmed_and_pinned():
     _, _, kinds = _frank_2026()
     c = kinds["fixed_monthly"]
-    assert (c.value, c.unit, c.incl_vat) == (7.0, "eur", False)
+    assert (c.value, c.unit, c.incl_vat) == (7.0, "eur", True)
     assert c.confirmed is False
     assert c.status == "assumed"
     assert c.source_url == "https://www.frankenergie.nl/nl/bang-voor-dynamisch5"
-    assert c.source_date == date(2026, 12, 13)
+    assert c.source_date == date(2026, 12, 16)
     assert "confirmed" in c.note
+
+
+def test_frank_2026_notes_state_vat_basis_and_both_sources():
+    _, _, kinds = _frank_2026()
+    for kind in ("purchase_markup", "fixed_monthly"):
+        note = kinds[kind].note
+        assert "incl. 21% VAT" in note
+        assert "Frank itself states no VAT basis" in note
+        assert "bang-voor-dynamisch5 (checked 2026-12-16)" in note
+        assert "jouweigenenergie.nl/en/energieprijzen/ (checked 2026-12-14" in note
+
+
+def test_frank_2027_purchase_and_fixed_stay_missing_with_recheck_note():
+    reg = load_bundled()
+    p = profile_at(reg, "frank-energie", "dynamic", date(2027, 6, 1))
+    for c in p.components:
+        if c.kind in ("purchase_markup", "fixed_monthly"):
+            assert c.value is None
+            assert c.confirmed is False
+            assert "2026-12-16" in c.note
+
+
+def test_frank_2026_confirmed_fixed_and_markup_vat_conversion():
+    reg, profile, _ = _frank_2026()
+    start = datetime(2026, 6, 1, 10, 0, tzinfo=UTC)
+
+    def tariff(fixed_incl_vat):
+        comps = tuple(
+            dataclasses.replace(
+                c,
+                confirmed=True,
+                incl_vat=fixed_incl_vat if c.kind == "fixed_monthly" else c.incl_vat,
+            )
+            if c.kind in ("fixed_monthly", "purchase_markup")
+            else c
+            for c in profile.components
+        )
+        new = dataclasses.replace(
+            reg, profiles=(dataclasses.replace(profile, components=comps),)
+        )
+        (t,) = supplier_quarter_tariffs(
+            [0.10],
+            [start],
+            new,
+            "frank-energie",
+            "dynamic",
+            UTC,
+            energy_tax_excl=0.1,
+            vat=0.21,
+        )
+        return t
+
+    t = tariff(True)
+    assert t.fixed_monthly_eur == pytest.approx(7.0)
+    assert tariff(False).fixed_monthly_eur == pytest.approx(7.0 * 1.21)
+    # incl-VAT markup is divided by 1.21 to excl. VAT, then VAT is added back.
+    assert t.import_price == pytest.approx((0.10 + 0.01815 / 1.21 + 0.1) * 1.21)
 
 
 def test_frank_2026_unconfirmed_fixed_monthly_stays_out_of_the_calculator():
@@ -519,8 +597,8 @@ def test_bundled_over_confirmed_terms_are_assumed_with_unchanged_value(
     assert comp.note
 
 
-def test_bundled_data_version_is_eleven():
-    assert load_bundled().data_version == 11
+def test_bundled_data_version_is_twelve():
+    assert load_bundled().data_version == 12
 
 
 # --- optional contract type, price source and per-component status ---------

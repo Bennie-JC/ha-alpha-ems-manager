@@ -225,7 +225,7 @@ from .ems.execution.translate import (
     ACTION_EXPORT,
     ACTION_HOLD,
     ACTION_SELF_CONSUME,
-    _row,
+    plan_to_quarter_rows,
 )
 from .ems.forecast.device_roles import resolve_device_roles
 from .ems.forecast.error_trend import MAX_WEEKS
@@ -251,6 +251,7 @@ from .ems_plan_view import (
     PLAN_BASIS_LP,
     PLAN_SOURCE_LP,
     LpPlanView,
+    advice_action,
     iso_utc,
     lp_series_rows,
 )
@@ -498,10 +499,18 @@ def _lp_not_steering(coordinator: AlphaEmsCoordinator) -> bool:
 
 
 def _ng_next_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
-    """The effective action: ``hold`` while the LP does not steer."""
+    """The effective action: ``hold`` while the LP does not steer.
+
+    Otherwise the leading plan's translated row of the current quarter, and
+    without an LP plan view the insight's action.
+    """
     if _lp_not_steering(coordinator):
         return "hold"
-    return _ng_enum("next_action", NG_ACTION_OPTIONS)(coordinator)
+    lp_view = getattr(coordinator, "lp_plan_view", None)
+    row = _lp_current_row(coordinator, lp_view() if callable(lp_view) else None)
+    if row is None:
+        return _ng_enum("next_action", NG_ACTION_OPTIONS)(coordinator)
+    return advice_action(row.action)
 
 
 def _ng_reason_value(coordinator: AlphaEmsCoordinator) -> str | None:
@@ -1329,16 +1338,29 @@ _LP_ROW_ACTION_TO_ECONOMIC = {
 }
 
 
-def _lp_current_row_action(coordinator: AlphaEmsCoordinator) -> str:
-    """Return the economic word for the LP step that contains now, or ``idle``."""
-    view = coordinator.lp_plan_view()
+def _lp_current_row(coordinator: AlphaEmsCoordinator, view: Any) -> Any:
+    """The translated, smoothed row of ``view`` for the quarter that contains now.
+
+    ``None`` without a view, steps or a positive step length. Before the anchor
+    the first row, past the horizon the last one.
+    """
     steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
     if view is None or not steps or view.step_h <= 0:
-        return ECONOMIC_ACTION_IDLE
+        return None
     elapsed_h = (dt_util.utcnow() - view.anchor).total_seconds() / 3600.0
     k = min(max(math.floor(elapsed_h / view.step_h), 0), len(steps) - 1)
-    start = view.anchor + timedelta(hours=view.step_h * k)
-    row = _row(steps[k], start)
+    config = getattr(coordinator, "config", None)
+    rows = plan_to_quarter_rows(
+        view.plan, view.anchor, bool(getattr(config, "allow_grid_charging", True))
+    )
+    return rows[k]
+
+
+def _lp_current_row_action(coordinator: AlphaEmsCoordinator) -> str:
+    """Return the economic word for the LP step that contains now, or ``idle``."""
+    row = _lp_current_row(coordinator, coordinator.lp_plan_view())
+    if row is None:
+        return ECONOMIC_ACTION_IDLE
     return _LP_ROW_ACTION_TO_ECONOMIC.get(row.action, ECONOMIC_ACTION_IDLE)
 
 
@@ -2777,6 +2799,15 @@ def _payback_descriptions(
     )
 
 
+#: The total payback equals the one device sensor when only one device has an
+#: amount, so it is created only when at least two device sensors exist.
+PAYBACK_TOTAL_SENSOR = _payback_description(
+    SENSOR_PAYBACK_TOTAL, "Payback total", "mdi:timer-sand"
+)
+#: Removed silently (no repair notice) when the total is not created.
+_PAYBACK_TOTAL_REMOVAL_KEYS: frozenset[str] = frozenset({SENSOR_PAYBACK_TOTAL})
+
+
 SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
     AlphaEmsSensorDescription(
         key=SENSOR_EXPECTED_LOAD_TODAY,
@@ -3066,7 +3097,6 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         value_fn=_net_return_after_wear_value,
         attributes_fn=_net_return_after_wear_attributes,
     ),
-    _payback_description(SENSOR_PAYBACK_TOTAL, "Payback total", "mdi:timer-sand"),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_NEXT_ACTION,
         name="Next action",
@@ -4190,7 +4220,10 @@ async def async_setup_entry(
         descriptions = descriptions + EV_PLAN_SENSORS
     await async_load_steering_texts(hass)
     descriptions = descriptions + _trend_descriptions(options)
-    descriptions = descriptions + _payback_descriptions(coordinator)
+    payback = _payback_descriptions(coordinator)
+    descriptions = descriptions + payback
+    if len(payback) >= 2:
+        descriptions = (*descriptions, PAYBACK_TOTAL_SENSOR)
     descriptions = descriptions + _expectation_descriptions(options, coordinator)
     if outage_detection_configured(options):
         descriptions = descriptions + OUTAGE_SENSORS
@@ -4198,8 +4231,22 @@ async def async_setup_entry(
         descriptions = tuple(
             d for d in descriptions if d.key != SENSOR_NG_START_ADVICE_TIME
         )
+    # Only False drops it: unknown (not computed yet) keeps today's behaviour.
+    if getattr(coordinator, "tariff_auto_confirm_possible", None) is False:
+        descriptions = tuple(
+            d for d in descriptions if d.key != SENSOR_NG_TARIFFS_UPDATED
+        )
     created = {d.key for d in descriptions}
-    remove_sensor_registry_entries(hass, entry, _option_gated_sensor_keys() - created)
+    remove_sensor_registry_entries(
+        hass,
+        entry,
+        (
+            _option_gated_sensor_keys()
+            | _PAYBACK_TOTAL_REMOVAL_KEYS
+            | {SENSOR_NG_TARIFFS_UPDATED}
+        )
+        - created,
+    )
     async_add_entities(
         (AlphaEmsUnrecordedSensor if description.unrecorded else AlphaEmsSensor)(
             coordinator, description

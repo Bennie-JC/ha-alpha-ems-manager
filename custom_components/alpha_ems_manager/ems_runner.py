@@ -156,6 +156,15 @@ from .ems.forecast.weather_load import SLOTS_PER_DAY
 from .ems.forecast.weather_sigma import sigma_k
 from .ems.insight.decision_text import explain_decision
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
+from .ems.insight.evidence_sections import (
+    SECTION_EXECUTION,
+    SECTION_PLANS,
+    execution_entry,
+    merge_quarter,
+    plan_entry,
+    quarter_key,
+)
+from .ems.insight.explain import Action
 from .ems.insight.plan_execution import PlanExecutionTrace
 from .ems.insight.recovery_label import (
     RecoveryContext,
@@ -253,6 +262,7 @@ from .ems_bridge import (
     curtail_decision,
     entry_options,
     ev_phase_indices,
+    shadow_pv_only_problem,
     solve_joint,
 )
 from .ems_history import (
@@ -266,7 +276,7 @@ from .ems_history import (
     role_quarter_means,
 )
 from .ems_ledger_store import NettingYtd
-from .ems_plan_view import LpPlanView, build_plan_view
+from .ems_plan_view import LpPlanView, advice_action, build_plan_view
 from .ev_adapter import (
     EvAdapterState,
     async_write_ev,
@@ -281,6 +291,12 @@ from .net_return import (
     SealedDay,  # noqa: F401  (re-exported for callers and tests)
     _finite,
     _quarter_floor,
+)
+from .shadow_evidence import (
+    VERDICT_NOT_RECOGNISED,
+    ShadowEvidence,
+    floor_kwh,
+    judge_shadow_plan,
 )
 from .storage import interval_start_utc
 from .storage_reader import learned_days
@@ -1653,6 +1669,16 @@ def snapshot_from_refresh(
     )
     return BridgeSnapshot(
         now=now,
+        # The mode-1 flag the coordinator set from its last gate evaluation;
+        # closed unless it is exactly True.
+        extended_dispatch_open=(
+            getattr(
+                getattr(coordinator, "ems_shadow", None),
+                "extended_dispatch_open",
+                False,
+            )
+            is True
+        ),
         tariffs_confirmed=tariffs_confirmed,
         tariff_reasons=tariff_reasons,
         tariff_blocked_steps=by_step.blocked,
@@ -2023,6 +2049,9 @@ class ShadowRunner:
     would_write: dict[str, dict[str, Any]] = field(default_factory=dict)
     #: Committed-step samples (dp, lp, baseline) of the last 3 days; in memory.
     committed_samples: list[SequencedSample] = field(default_factory=list)
+    #: Counts only, for diagnostics: evidence sections kept and quarters seen.
+    evidence_sections_written: int = 0
+    evidence_quarters_recorded: int = 0
     #: ``"learned"`` or ``"legacy"``: where the last LP load series came from.
     load_source: str | None = None
     #: ``"corrected"`` or ``"legacy"``: where the last LP PV series came from.
@@ -2052,6 +2081,12 @@ class ShadowRunner:
     #: Where the shadow count of non-steerable quarters is read from (the live
     #: selector); ``None`` leaves it out of the diagnostics.
     non_steerable_source: Any = None
+    #: Set by the coordinator from its mode-1 gate evaluation: whether the device
+    #: was recognised. Closed (False) until it says otherwise.
+    recognition_ok: bool = False
+    #: Would-be ``pv_only_charge`` evidence from the shadow solve (diagnostics and
+    #: the mode-1 flag only; nothing it sees is executed).
+    shadow_evidence: ShadowEvidence = field(default_factory=ShadowEvidence)
     #: Result of the extended-dispatch gate, set by the owner of the gate. Closed
     #: by default; it only adds ``pv_only_charge`` to the capability.
     extended_dispatch_open: bool = False
@@ -2118,6 +2153,8 @@ class ShadowRunner:
         """Plan once in shadow; returns the outcome, ``None`` without inputs."""
         self.sync_suspension(coordinator)
         suspended = self.suspended
+        if not self.recognition_ok:
+            self.shadow_evidence.observe(VERDICT_NOT_RECOGNISED)
         sources: dict[str, str] = {}
         cfg = coordinator.config
         year_points = await async_read_year_points(
@@ -2208,6 +2245,8 @@ class ShadowRunner:
             self.last_solved_at = dt_util.utcnow()
             self.last_solve_status = outcome.status
         await self._emergency.async_finish(coordinator, inputs, outcome)
+        if outcome.status == STATUS_OK and outcome.plan is not None:
+            await self._async_shadow_pv_only(coordinator, inputs.problem)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             self.last_plan_view = _plan_view_with_expectation(
                 outcome.plan,
@@ -2380,6 +2419,7 @@ class ShadowRunner:
                 inputs,
                 outcome,
                 recovery_steps[0] if recovery_steps else None,
+                now,
             )
         except Exception:
             _LOGGER.debug("Insight snapshot failed", exc_info=True)
@@ -2390,6 +2430,7 @@ class ShadowRunner:
         inputs: Any,
         outcome: Any,
         recovery: RecoveryStep | None = None,
+        now: datetime | None = None,
     ) -> None:
         """Set ``coordinator.decision_explanation`` for ``ng_decision_explanation``.
 
@@ -2401,6 +2442,15 @@ class ShadowRunner:
         action = None if snapshot is None else snapshot.next_action
         if action is None or not outcome.plan.steps:
             return
+        if recovery is None:
+            # Same classification as ``ng_next_action``: the translated row.
+            config = getattr(coordinator, "config", None)
+            head = plan_to_quarter_rows(
+                outcome.plan,
+                dt_util.utcnow() if now is None else now,
+                bool(getattr(config, "allow_grid_charging", True)),
+            )[0]
+            action = Action(advice_action(head.action))
         assessment = self.tariff_assessment or TariffAssessment(False)
         segments = problem.battery.discharge_segments(problem.step_h)
         eta = segments[0].eta_discharge if segments else 1.0
@@ -2442,13 +2492,15 @@ class ShadowRunner:
                 self.net_return.restore(getattr(store, "loaded", None), now, view.tz)
             flows = coordinator.read_flows()
             try:
-                self.plan_execution.sample(
+                closed = self.plan_execution.sample(
                     now,
                     getattr(flows, "battery_charge_w", None),
                     getattr(flows, "battery_discharge_w", None),
                     getattr(flows, "grid_import_w", None),
                     getattr(flows, "grid_export_w", None),
                 )
+                if closed is not None:
+                    self._record_closed_quarter(coordinator, closed, view.tz)
             except Exception:
                 _LOGGER.debug("Plan-execution sample failed", exc_info=True)
             quarter_prices = self._quarter_prices(coordinator)
@@ -2558,6 +2610,30 @@ class ShadowRunner:
             x for x in merged if newest - x.sample.slot_start <= _SAMPLE_RETENTION
         ]
         self._sequence += 1
+
+    def _record_closed_quarter(self, coordinator: Any, trace: Any, tz: Any) -> None:
+        """Store the plan and execution of a closed quarter (never raises).
+
+        In-memory merge with a delayed save; a read-only partition refuses the
+        write quietly.
+        """
+        try:
+            store = getattr(coordinator, "evidence_store", None)
+            if store is None:
+                return
+            day, key = quarter_key(trace, tz)
+            entries = (
+                (SECTION_PLANS, plan_entry(trace, self.committed_samples)),
+                (SECTION_EXECUTION, execution_entry(trace)),
+            )
+            for section, entry in entries:
+                current = (store.get_day(day) or {}).get(section)
+                merged = merge_quarter(current, key, entry)
+                if store.merge_section(day, section, merged):
+                    self.evidence_sections_written += 1
+            self.evidence_quarters_recorded += 1
+        except Exception:
+            _LOGGER.debug("Evidence quarter record failed", exc_info=True)
 
     def _note_would_write(self, coordinator: Any, device: str, planned: bool) -> None:
         """Publish whether the cycle's plan holds a command for ``device``."""
@@ -3034,6 +3110,7 @@ class ShadowRunner:
         if outcome is None:
             return None
         return {
+            "shadow_evidence": self.shadow_evidence.as_dict(),
             "timings": self.timings.summary(),
             "last_status": outcome.status,
             "last_trigger": self.last_trigger,
@@ -3105,6 +3182,37 @@ class ShadowRunner:
             }
         except Exception:
             return empty
+
+    async def _async_shadow_pv_only(self, coordinator: Any, problem: Any) -> None:
+        """Second solve with ``pv_only_charge`` forced on; evidence only.
+
+        Skipped while recognition fails (CPU) and while the flag is open (the live
+        problem then has the intent itself). The result goes to the counter and
+        nowhere else: no actuator, plan view, sensor or dispatch sees it. A failed
+        solve leaves the counter as it was.
+        """
+        if not self.recognition_ok or self.extended_dispatch_open:
+            return
+        try:
+            floor_pct = coordinator.shadow_evidence_floor_percent()
+            shadow = shadow_pv_only_problem(problem)
+            plan = await coordinator.hass.async_add_executor_job(
+                lambda: solve_joint(shadow, time_limit_s=10.0)
+            )
+            capability = ActuatorCapability.from_specs(
+                problem.battery, problem.inverter, problem.max_export_kw
+            )
+            verdict = judge_shadow_plan(
+                plan,
+                max_charge_kw=capability.max_charge_kw,
+                floor_kwh_value=floor_kwh(floor_pct, problem.battery.capacity_kwh),
+                min_command_kw=capability.min_command_kw,
+                max_power_kw=capability.max_power_kw,
+            )
+        except Exception:  # evidence must never stop the planning run
+            _LOGGER.debug("shadow pv_only_charge solve failed", exc_info=True)
+            return
+        self.shadow_evidence.observe(verdict)
 
     def _share_plan_limits(self, problem: Any) -> None:
         """Hand the limits of this run's problem to the shadow count; never raises."""

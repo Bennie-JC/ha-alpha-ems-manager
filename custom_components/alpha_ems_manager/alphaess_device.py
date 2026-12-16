@@ -35,6 +35,8 @@ ones used here by a single word.
 from __future__ import annotations
 
 import math
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -211,6 +213,23 @@ DISPATCH_PV_SWITCH = "input_boolean.alphaess_helper_dispatch_pv_switch"
 #: re-arm is measured rather than assumed.
 DISPATCH_TIMER = "timer.alphaess_helper_dispatch_timer"
 
+#: Version sensors the read-only recogniser (``alphaess_recognition``) expects, with
+#: the regular expression their state must match. Named after the entity list of the
+#: public Home Assistant AlphaESS Modbus integration documentation (its README entity
+#: list); never taken from data of a real installation. NOTE: the builder sandbox is
+#: offline, so these names could not be re-checked against that document; a mismatch
+#: fails closed (the check fails) and costs only recognition, never safety.
+RECOGNITION_VERSION_SENSORS: tuple[tuple[str, str], ...] = (
+    ("sensor.alphaess_ems_version", r"^v?\d+(\.\d+)+"),
+    ("sensor.alphaess_inverter_version", r"^v?\d+(\.\d+)+"),
+)
+
+#: Pattern of a dispatch-mode select label: ``<name> (<number>)``.
+RECOGNITION_MODE_LABEL_PATTERN = r"^.+ \((\d+)\)$"
+
+#: The numbered dispatch modes the standard setup offers.
+RECOGNITION_MODE_NUMBERS: tuple[int, ...] = (1, 2, 3, 4, 5, 6, 7, 8)
+
 #: Every writable Dispatch entity, for the send-site subset test.
 DISPATCH_ENTITIES: tuple[str, ...] = (
     DISPATCH_ENABLE,
@@ -239,6 +258,32 @@ DISPATCH_MODE_LABELS: dict[int, str] = {
 GATED_DISPATCH_MODE_LABELS: dict[int, str] = {
     1: "Charge from PV only (1)",
 }
+
+
+def resolve_mode_labels(options: Sequence[str] | None) -> Mapping[int, str]:
+    """Map each mode number to the exact option string the select offers.
+
+    The number is parsed with :data:`RECOGNITION_MODE_LABEL_PATTERN`. An unreadable
+    select (``None``) gives an empty mapping, and a number offered by two options
+    is left out: sending either could select the wrong mode. A label that does not
+    follow the pattern is skipped.
+    """
+    if options is None:
+        return {}
+    found: dict[int, str] = {}
+    ambiguous: set[int] = set()
+    for option in options:
+        if not isinstance(option, str):
+            continue
+        match = re.match(RECOGNITION_MODE_LABEL_PATTERN, option)
+        if match is None:
+            continue
+        number = int(match.group(1))
+        if number in found:
+            ambiguous.add(number)
+        found[number] = option
+    return {n: label for n, label in found.items() if n not in ambiguous}
+
 
 #: Confirmation status of a dispatch-map entry. Nothing here is verified against
 #: the official PDF or the Open API.
@@ -978,6 +1023,7 @@ def dispatch_refusal(
     steps: tuple[CommandStep, ...],
     *,
     extended_open: bool = False,
+    mode_labels: Mapping[int, str] | None = None,
 ) -> str | None:
     """Return why a Dispatch step list must not be sent, or ``None`` if it may be.
 
@@ -1016,25 +1062,27 @@ def dispatch_refusal(
     (``pv_only_charge``, negative power only) known. With the gate closed that
     intent is refused outright, whatever mode its steps select.
 
+    **Labels come from the select.** ``mode_labels`` is
+    :func:`resolve_mode_labels` of the options the select really offers. A mode
+    step is allowed only when its option equals the resolved label of an executable
+    mode. The default is empty, so no mode step passes: fail closed.
+
     Trusts no caller, for the same reason :func:`action_refusal` does:
     "impossible" is a property of today's code.
     """
+    labels = mode_labels or {}
     if intent in CONTROL_GATED_DISPATCH_SIGNS and not extended_open:
         return CONTROL_REFUSE_DISPATCH_MODE
     sign = CONTROL_EXECUTABLE_DISPATCH_SIGNS.get(intent) if intent else None
     if extended_open and intent in CONTROL_GATED_DISPATCH_SIGNS:
         sign = CONTROL_GATED_DISPATCH_SIGNS[intent]
     executable = {
-        DISPATCH_MODE_LABELS[mode]
-        for mode in CONTROL_EXECUTABLE_DISPATCH_MODES
-        if mode in DISPATCH_MODE_LABELS
+        labels[mode] for mode in CONTROL_EXECUTABLE_DISPATCH_MODES if mode in labels
     }
     if extended_open and intent in CONTROL_GATED_DISPATCH_SIGNS:
         # Mode 1 is only for the gated intent; mode 2 stays refused for it.
         executable = {
-            GATED_DISPATCH_MODE_LABELS[mode]
-            for mode in CONTROL_GATED_DISPATCH_MODES
-            if mode in GATED_DISPATCH_MODE_LABELS
+            labels[mode] for mode in CONTROL_GATED_DISPATCH_MODES if mode in labels
         }
     # **PV switch off is curtailment, and only the open gate may send it.** It must
     # also come before the activation boolean, which is what makes it take effect.
@@ -1218,23 +1266,39 @@ def plan_reset_cleanup(action: str | None) -> tuple[CommandStep, ...]:
 # are kept from ever meeting in one expression.
 
 
-def dispatch_mode_step(mode: int) -> CommandStep:
-    """Return the step that selects a dispatch mode by its exact package label.
+def dispatch_mode_step(mode: int, mode_labels: Mapping[int, str]) -> CommandStep:
+    """Return the step that selects a dispatch mode by the select's own label.
 
-    Raises for a mode this integration has no label for, because a select that
-    silently sends nothing is worse than one that fails loudly: the package parses
-    the number out of the label, so a near-miss string chooses a different mode or
-    none at all.
+    ``mode_labels`` is :func:`resolve_mode_labels` of the select's options. Raises
+    ``KeyError`` for a mode the select does not (unambiguously) offer, because a
+    select that silently sends nothing is worse than one that fails loudly: the
+    package parses the number out of the label, so a near-miss string chooses a
+    different mode or none at all.
     """
-    label = DISPATCH_MODE_LABELS.get(mode) or GATED_DISPATCH_MODE_LABELS.get(mode)
+    label = mode_labels.get(mode)
     if label is None:
-        raise KeyError(f"no package label is known for dispatch mode {mode}")
+        raise KeyError(f"the dispatch select offers no label for mode {mode}")
     return CommandStep(*SERVICE_SELECT_OPTION, DISPATCH_MODE_SELECT, option=label)
+
+
+def planning_mode_labels(
+    mode_labels: Mapping[int, str] | None = None,
+) -> Mapping[int, str]:
+    """Return the labels a planner builds with: the select's own over the package's.
+
+    A label the select offers wins; a mode it does not offer falls back to the
+    package spelling so a pure planner never raises mid-tick. That fallback never
+    reaches the inverter: :func:`dispatch_refusal` checks every mode step against
+    the labels the select really offers, and refuses all of them when none were
+    read.
+    """
+    return {**GATED_DISPATCH_MODE_LABELS, **DISPATCH_MODE_LABELS, **(mode_labels or {})}
 
 
 def plan_dispatch_arm(
     *,
     mode: int,
+    mode_labels: Mapping[int, str] | None = None,
     power_kw: float,
     cutoff_soc_percent: int,
     duration_minutes: int,
@@ -1255,7 +1319,7 @@ def plan_dispatch_arm(
     cheaper than reasoning about who set it last.
     """
     return (
-        dispatch_mode_step(mode),
+        dispatch_mode_step(mode, planning_mode_labels(mode_labels)),
         CommandStep(*SERVICE_SET_VALUE, DISPATCH_POWER, power_kw),
         CommandStep(*SERVICE_SET_VALUE, DISPATCH_CUTOFF_SOC, float(cutoff_soc_percent)),
         CommandStep(*SERVICE_SET_VALUE, DISPATCH_DURATION, float(duration_minutes)),
@@ -1348,7 +1412,9 @@ def plan_dispatch_cleanup(
 
 
 def plan_dispatch_floor_hold(
-    floor_soc_percent: int, duration_minutes: int
+    floor_soc_percent: int,
+    duration_minutes: int,
+    mode_labels: Mapping[int, str] | None = None,
 ) -> tuple[CommandStep, ...]:
     """Return the volatile dispatch writes that hold the battery at the floor.
 
@@ -1365,6 +1431,7 @@ def plan_dispatch_floor_hold(
     """
     return plan_marker_claim() + plan_dispatch_arm(
         mode=DISPATCH_MODE_SOC_CONTROL,
+        mode_labels=mode_labels,
         power_kw=0.0,
         cutoff_soc_percent=floor_soc_percent,
         duration_minutes=duration_minutes,

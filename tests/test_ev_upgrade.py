@@ -144,8 +144,10 @@ async def test_entity_and_unique_ids_are_stable_across_a_reload(
     await hass.async_block_till_done()
 
     assert _ours(hass, stored) == first
-    assert len(first) == LEGACY_ENTITY_COUNT + len(INSIGHT_ENTITIES)
+    # This entry names no supplier, so the tariffs updated sensor stays (unknown).
+    assert len(first) == LEGACY_ENTITY_COUNT + len(INSIGHT_ENTITIES) + 1
     assert set(first) >= INSIGHT_ENTITIES
+    assert "sensor.alpha_ems_tariffs_updated" in first
     assert not any("_2" in entity_id for entity_id in first)
 
 

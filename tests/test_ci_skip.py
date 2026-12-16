@@ -356,3 +356,18 @@ def test_merge_main_action_shape():
     assert "merge --no-edit origin/main" in step["run"]
     assert "programme branch conflicts with main" in step["run"]
     assert "git merge --abort" in step["run"]
+
+
+def test_cli_workflow_dispatch_on_programme_branch_runs_everything(tmp_path):
+    # No API data at all: the gate must not need it to decide to run.
+    class NoApi:
+        def __getattr__(self, name):
+            raise AssertionError(f"api used: {name}")
+
+    out = _push(
+        NoApi(),
+        tmp_path,
+        event="workflow_dispatch",
+        extra={"REF": "refs/heads/agent/ems-beta70"},
+    )
+    assert out == "already_passed=false"

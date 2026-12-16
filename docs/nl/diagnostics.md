@@ -146,6 +146,10 @@ feit.
 
 ---
 
+## Lijkt de installatie op de standaard AlphaESS-opzet?
+
+`control.recognition` is een alleen-lezen rapport: `recognised` plus een lijst benoemde controles (dispatch-helpers aanwezig, de dispatch-modus-select biedt precies de acht genummerde modi, versiesensoren leesbaar en in het verwachte formaat, registeridentiteit alleen als informatie). Het schrijft niets en verandert geen poort; een onleesbare invoer is een gefaalde controle.
+
 ## Is de energiebalans gezond?
 
 **Kijk in:** `energy_balance`
@@ -259,6 +263,9 @@ Het blok `parameter_provenance` heeft de sleutels `wear`, `minimum_trade_gain`,
 `grid_charge_margin` en `season`. Elk bevat `value`, `unit`, `source` en `confidence`. Bij
 `season` is de waarde de factor per seizoen (`winter`, `summer`), de eenheid
 `factor on grid_charge_margin` en de bron `default_unconfirmed`.
+`wear` bevat ook `bounds` (het slijtagebereik bij een stressfactor van 1,0 tot 2,0) en
+`stress_factor`. Zonder blootstellingsdata staat de factor op `not computed` met een reden en
+blijft de waarde de standaard; een override wint altijd en meldt `override`.
 
 ## Wordt PV-curtailment gepland?
 

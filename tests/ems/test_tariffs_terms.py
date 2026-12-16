@@ -168,6 +168,109 @@ def test_override_counts_as_confirmed_and_replaces_value():
     assert comp.confirmed
 
 
+def test_override_vat_basis_replaces_the_catalogue_flag():
+    v = _profile(1, "2026-01-01", None, [_comp("purchase_markup", 0.02)])
+    for flag in (True, False):
+        terms = UserTerms(
+            profile_overrides=(
+                ProfileOverrides(
+                    1,
+                    date(2026, 1, 1),
+                    (("purchase_markup", 0.005),),
+                    (("purchase_markup", flag),),
+                ),
+            ),
+            confirmations=(ProfileConfirmation(1, date(2026, 1, 1)),),
+        )
+        res = resolve(_registry(v), terms, "s", "c", D26)
+        assert res.profile.components[0].incl_vat is flag
+
+
+def test_override_without_a_vat_choice_keeps_the_catalogue_flag():
+    comp = _comp("purchase_markup", 0.02)
+    comp["incl_vat"] = False
+    v = _profile(1, "2026-01-01", None, [comp])
+    terms = _terms(overrides=(("purchase_markup", 0.005),))
+    res = resolve(_registry(v), terms, "s", "c", D26)
+    assert res.profile.components[0].incl_vat is False
+
+
+def test_vat_basis_round_trips_and_stays_off_the_dict_when_unset():
+    plain = ProfileOverrides(1, date(2026, 1, 1), (("fixed_monthly", 5.0),))
+    assert "incl_vat" not in plain.to_dict()
+    chosen = ProfileOverrides(
+        1, date(2026, 1, 1), (("fixed_monthly", 5.0),), (("fixed_monthly", False),)
+    )
+    assert ProfileOverrides.from_dict(chosen.to_dict()) == chosen
+    assert ProfileOverrides.from_dict(plain.to_dict()) == plain
+    with pytest.raises(ValueError, match="unknown kind"):
+        ProfileOverrides.from_dict({**chosen.to_dict(), "incl_vat": {"x": True}})
+    with pytest.raises(ValueError, match="true or false"):
+        ProfileOverrides.from_dict(
+            {**chosen.to_dict(), "incl_vat": {"fixed_monthly": "yes"}}
+        )
+
+
+def test_with_overrides_drops_vat_flags_of_kinds_without_a_value():
+    v = _profile(1, "2026-01-01", None, [_comp("purchase_markup", 0.02)])
+    prof = _registry(v).profiles[0]
+    terms = UserTerms().with_overrides(
+        prof,
+        (("purchase_markup", 0.01),),
+        (("purchase_markup", True), ("fixed_monthly", False)),
+    )
+    assert dict(terms.incl_vat_for(prof)) == {"purchase_markup": True}
+
+
+def test_next_profile_terms_are_confirmed_only_from_its_valid_from():
+    reg = _registry(V1, V2)
+    both = UserTerms(
+        profile_overrides=(ProfileOverrides(2, START27, (("purchase_markup", 0.03),)),),
+        confirmations=(
+            ProfileConfirmation(1, START26, frozenset(), frozenset()),
+            ProfileConfirmation(2, START27, frozenset(), frozenset()),
+        ),
+    )
+    last_2026 = resolve(reg, both, "s", "c", date(2026, 12, 31))
+    assert last_2026.profile.version == 1
+    first_2027 = resolve(reg, both, "s", "c", START27)
+    assert not first_2027.needs_confirmation
+    assert first_2027.profile.version == 2
+    assert first_2027.profile.components[0].value == 0.03
+    # A 2026 confirmation does not cover the 2027 profile.
+    only_2026 = resolve(reg, _terms(), "s", "c", START27)
+    assert only_2026.needs_confirmation
+
+
+def test_vat_basis_applies_only_to_its_own_profile():
+    reg = _registry(V1, V2)
+    terms = UserTerms(
+        profile_overrides=(
+            ProfileOverrides(
+                2,
+                START27,
+                (("purchase_markup", 0.03),),
+                (("purchase_markup", False),),
+            ),
+            ProfileOverrides(
+                1,
+                START26,
+                (("purchase_markup", 0.03),),
+            ),
+        ),
+        confirmations=(
+            ProfileConfirmation(1, START26),
+            ProfileConfirmation(2, START27),
+        ),
+    )
+    assert dict(terms.incl_vat_for(reg.profiles[0])) == {}
+    assert dict(terms.incl_vat_for(reg.profiles[1])) == {"purchase_markup": False}
+    v1 = resolve(reg, terms, "s", "c", D26).profile.components[0]
+    v2 = resolve(reg, terms, "s", "c", D27).profile.components[0]
+    assert v1.incl_vat is True  # catalogue flag of V1 kept
+    assert v2.incl_vat is False
+
+
 def test_round_trip():
     terms = UserTerms(
         profile_overrides=(

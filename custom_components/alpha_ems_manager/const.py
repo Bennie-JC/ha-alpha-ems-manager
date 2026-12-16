@@ -263,10 +263,19 @@ QUARTER_STORE_SAVE_DELAY: Final = 30
 RUNTIME_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.runtime"
 RUNTIME_STORAGE_VERSION: Final = 1
 RUNTIME_STORE_SAVE_DELAY: Final = 30
+# Evidence store: per-day sections of evaluation evidence, one partition per
+# month, own version. Holds no prices (PriceStore stays the only price store).
+EVIDENCE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev.{{month}}"
+EVIDENCE_STORAGE_VERSION: Final = 1
+EVIDENCE_STORE_SAVE_DELAY: Final = 30
 #: Retention of stored price days; 0 keeps everything. Never below 14 days.
 DEFAULT_PRICE_RETENTION_DAYS: Final = 400
 PRICE_STORE_SAVE_DELAY: Final = 30
 PRICE_STORE_MIN_KEEP_DAYS: Final = 14
+#: One-off startup backfill of past price days from the recorder (read only).
+BACKFILL_MAX_DAYS_PER_RUN: Final = 30
+BACKFILL_MAX_ATTEMPTS: Final = 2
+BACKFILL_RETRY_DELAY_S: Final = 30
 
 #: Config-entry schema version. v1 was the previous integration's source model,
 #: which shares no configuration keys with this one and cannot be mapped onto
@@ -845,6 +854,12 @@ CONF_GRID_IMPORT_ENERGY_ENTITY: Final = "grid_import_energy_entity"
 #: physically crossed the meter, and nothing else.
 CONF_GRID_EXPORT_ENERGY_ENTITY: Final = "grid_export_energy_entity"
 
+#: Optional cumulative battery **charge** / **discharge** energy counters (kWh),
+#: read-only. Only the diagnostics read them, to tell whether a counter counts
+#: on the DC or the AC side of the inverter. They never reach planning or control.
+CONF_BATTERY_CHARGE_ENERGY_ENTITY: Final = "battery_charge_energy_entity"
+CONF_BATTERY_DISCHARGE_ENERGY_ENTITY: Final = "battery_discharge_energy_entity"
+
 CONF_FRANK_ENTRY_ID: Final = "frank_entry_id"
 
 CONF_USE_PV_FORECAST: Final = "use_pv_forecast"
@@ -1412,6 +1427,14 @@ CONTROL_HOLD_MONITOR_WINDOW_W: Final = 50.0
 #: rounded up: the undelivered energy is at most one step over one interval, and
 #: the inverter's own behaviour already covers it.
 CONTROL_MIN_POWER_KW: Final = 2 * CONTROL_POWER_STEP_KW
+
+#: Consecutive refreshes with an in-limit would-be ``pv_only_charge`` row that the
+#: shadow solve must show before ``shadow_evidence_ok`` is true. It is not an owner
+#: value. Why 3: one solve can be a lucky fit, so several independent refreshes
+#: (each a real solve, with a changed PV forecast and SoC) must agree. Two could
+#: still be one forecast seen twice; more than three would keep the flag closed on
+#: days with little PV, and the flag is only permission to try, not proof.
+SHADOW_EVIDENCE_MIN_REFRESHES: Final = 3
 
 #: Resolution and accepted range of the duration helper, in minutes.
 CONTROL_DURATION_STEP_MINUTES: Final = 5
@@ -4332,7 +4355,7 @@ CONTROL_REFUSE_CONFLICTING_FAMILY: Final = "conflicting_family_active"
 CONTROL_EXECUTABLE_DISPATCH_MODES: Final = frozenset({2})
 
 #: Modes that may be sent **only** while the extended-dispatch gate is open
-#: (``alphaess_adapter.extended_dispatch_gate``). Deliberately a separate set: the
+#: (``alphaess_adapter.mode1_gate``). Deliberately a separate set: the
 #: static executable set above must not change with the gate.
 CONTROL_GATED_DISPATCH_MODES: Final = frozenset({1})
 

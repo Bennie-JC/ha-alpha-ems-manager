@@ -674,7 +674,8 @@ def test_unconfirmed_skip_leaves_confirmed_values_numerically_unchanged():
 
 def _price_coord(cfg, store=True):
     coord = _coord(cfg)
-    coord.price_store = object() if store else None
+    coord.price_store = object()
+    coord.price_service = object() if store else None
     coord.priced_quarters_error = None
     coord.tariff_rules_missing = False
     return coord

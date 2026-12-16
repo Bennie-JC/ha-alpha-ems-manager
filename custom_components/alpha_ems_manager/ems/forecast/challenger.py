@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date
 from typing import Any
 
 from .state import LearnedState
@@ -22,6 +22,8 @@ from .state import LearnedState
 GATE_KEY = "challenger"
 REQUIRED_STREAK = 28
 MIN_SCORED_STEPS = 20
+# Days without a valid score that may pass before the streak is lost.
+MAX_PAUSE_DAYS = 3
 
 
 @dataclass(frozen=True)
@@ -83,16 +85,25 @@ def _parse(prev: Any) -> dict[str, Any]:
 def update(
     prev: Mapping[str, Any] | None, day_input: DailyInput | None, day: date
 ) -> dict[str, Any]:
-    """Return the gate after ``day``; pure, ``prev`` is never mutated."""
+    """Return the gate after ``day``; pure, ``prev`` is never mutated.
+
+    A day without a valid score (no input, a mismatching day or an invalid
+    score) is a pause: streak and ``last_day`` stay, so a sensor outage does
+    not restart the gate. Only a valid day that is not better, or a gap of
+    more than ``MAX_PAUSE_DAYS`` missing days, resets the streak.
+    """
     gate = _parse(prev)
     last = gate["last_day"]
-    contiguous = last is None or date.fromisoformat(last) + timedelta(days=1) == day
-    better = (
-        contiguous
-        and day_input is not None
-        and day_input.day == day
-        and _valid(day_input)
-        and float(day_input.challenger_mae_kwh) < float(day_input.champion_mae_kwh)
+    gap = None if last is None else (day - date.fromisoformat(last)).days
+    in_range = gap is None or 1 <= gap <= MAX_PAUSE_DAYS + 1
+    scored = day_input is not None and day_input.day == day and _valid(day_input)
+    if not scored:
+        if gap is None or gap <= MAX_PAUSE_DAYS:
+            return {**gate, "last_day": last}
+        # Paused for too long: the streak is no longer contiguous.
+        return {"streak": 0, "last_day": day.isoformat(), "switched": gate["switched"]}
+    better = in_range and float(day_input.challenger_mae_kwh) < float(
+        day_input.champion_mae_kwh
     )
     streak = gate["streak"] + 1 if better else 0
     return {

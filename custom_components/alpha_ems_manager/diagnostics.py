@@ -41,6 +41,7 @@ from .const import (
     FORECAST_RAW_RETENTION_DAYS,
     FORECAST_STORAGE_VERSION,
     FORECAST_SUMMARY_RETENTION_DAYS,
+    MAX_BATTERY_POWER_KW,
     MAX_DECISION_RECORDS_PUBLISHED,
     MAX_HISTORY_DAYS,
     MIN_DAY_COMPLETENESS,
@@ -74,9 +75,11 @@ from .ems.forecast.load_components import (
     ComponentBias,
 )
 from .ems.forecast.state import LearnedState
+from .ems.insight.counter_side import SIDE_UNDETERMINED, classify_counter_side
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
+from .ems.insight.value_labels import LABEL_DERIVED, not_computed
 from .ems.optimizer.params import provenance_report
 from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import config_rule_statuses, options_from_config
@@ -908,7 +911,43 @@ def _battery_efficiency_report(coordinator: AlphaEmsCoordinator) -> dict[str, An
         "source": resolution.source,
         "confidence": resolution.confidence,
     }
+    report["counter_side"] = _counter_side_report(coordinator)
     return report
+
+
+def _counter_side_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Whether the battery energy counters count on the DC or the AC side.
+
+    ``side`` is ``dc``, ``ac`` or ``undetermined``; a verdict is labelled
+    ``derived``, anything else ``not computed`` with a reason. Read-only.
+    """
+    cfg = coordinator.config
+    configured = {
+        "charge_counter_configured": bool(cfg.battery_charge_energy_entity),
+        "discharge_counter_configured": bool(cfg.battery_discharge_energy_entity),
+    }
+    if not (cfg.battery_charge_energy_entity and cfg.battery_discharge_energy_entity):
+        return {**not_computed("no_counter"), "side": None, **configured}
+    window = getattr(coordinator, "battery_counter_window", None)
+    verdict = classify_counter_side(
+        window.samples if window is not None else [],
+        cfg.battery_max_charge_kw,
+        cfg.battery_max_discharge_kw,
+        MAX_BATTERY_POWER_KW,
+    )
+    result: dict[str, Any] = (
+        not_computed(verdict.reason)
+        if verdict.side == SIDE_UNDETERMINED
+        else {"label": LABEL_DERIVED, "reason": verdict.reason}
+    )
+    return {
+        **result,
+        "side": verdict.side,
+        "window_hours": (
+            None if verdict.window_hours is None else round(verdict.window_hours, 2)
+        ),
+        **configured,
+    }
 
 
 def _battery_capacity_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -1234,6 +1273,39 @@ def forecast_error_trend_diagnostics(coordinator: Any) -> dict[str, Any]:
     return {"active": dict(summary["active"]), "quantities": quantities}
 
 
+def evidence_store_diagnostics(coordinator: Any) -> dict[str, Any]:
+    """Counts of the evidence store: partitions, read-only partitions, sections.
+
+    Counts only; no stored values. Never raises.
+    """
+    store = getattr(coordinator, "evidence_store", None)
+    try:
+        counts = dict(store.counts())
+        runner = getattr(coordinator, "ems_shadow", None)
+        counts["sections_written"] = int(
+            getattr(runner, "evidence_sections_written", 0)
+        )
+        counts["evaluation_days"] = store.section_count("evaluation")
+        counts["quarters_recorded"] = int(
+            getattr(runner, "evidence_quarters_recorded", 0)
+        )
+        return counts
+    except Exception:
+        reason = "evidence store not available"
+        return dict.fromkeys(
+            (
+                "partitions",
+                "read_only_partitions",
+                "sections",
+                "refused",
+                "sections_written",
+                "evaluation_days",
+                "quarters_recorded",
+            ),
+            f"not computed: {reason}",
+        )
+
+
 def runtime_store_diagnostics(coordinator: Any) -> dict[str, Any]:
     """Whether the runtime store was loaded at setup, and the load-trend samples.
 
@@ -1253,6 +1325,7 @@ def runtime_store_diagnostics(coordinator: Any) -> dict[str, Any]:
         "loaded": getattr(store, "loaded", None),
         "read_only": getattr(store, "read_only", None),
         "load_error_trend_samples": samples,
+        "evidence": evidence_store_diagnostics(coordinator),
     }
 
 
@@ -1262,6 +1335,7 @@ def price_source_diagnostics(
     *,
     sources: tuple[str, ...] = (),
     retention_days: int | None = None,
+    backfill: Any = None,
 ) -> dict[str, Any]:
     """Return the own-price-source block, built from an explicit allow-list.
 
@@ -1298,6 +1372,15 @@ def price_source_diagnostics(
         "retention_days": retention_days,
         "last_plausibility": plausibility,
         "fetched_at": {day.isoformat(): _iso(store.fetched_at(day)) for day in days},
+        **_backfill_block(backfill),
+    }
+
+
+def _backfill_block(backfill: Any) -> dict[str, Any]:
+    return {
+        "backfilled_days": getattr(backfill, "backfilled_days", 0),
+        "backfill_last_run": _iso(getattr(backfill, "last_run", None)),
+        "backfill_reason": getattr(backfill, "reason", None),
     }
 
 
@@ -1305,8 +1388,12 @@ def _price_source_report(coordinator: Any) -> dict[str, Any]:
     """Read the optional service and store off the coordinator."""
     service = getattr(coordinator, "price_service", None)
     store = getattr(coordinator, "price_store", None)
-    if service is None or store is None:
+    if store is None:
         return {"enabled": False}
+    if service is None:
+        # The own source is off; the startup backfill still ran against the store.
+        backfill = getattr(coordinator, "price_backfill", None)
+        return {"enabled": False, **_backfill_block(backfill)}
     status = getattr(service, "last_status", None) or getattr(
         coordinator, "price_status", None
     )
@@ -1315,6 +1402,7 @@ def _price_source_report(coordinator: Any) -> dict[str, Any]:
         store,
         sources=tuple(getattr(service, "sources", ())),
         retention_days=getattr(store, "_retention_days", None),
+        backfill=getattr(coordinator, "price_backfill", None),
     )
     block["fallback"] = _price_fallback_report(service)
     return block

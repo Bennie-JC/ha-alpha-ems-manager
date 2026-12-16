@@ -1059,6 +1059,8 @@ class LearningStore:
         # Last successfully read inverter discharge cutoff (percent). Read-only
         # memory; nothing ever writes it to the inverter.
         self.last_inverter_cutoff_percent: float | None = None
+        #: Shadow-evidence refresh count (diagnostic memory, never executed).
+        self.shadow_evidence_refreshes: int = 0
         #: One compact record per Stage-A refresh, oldest first, bounded.
         #:
         #: **Without this nothing this optimiser decides is auditable.** The
@@ -1240,6 +1242,13 @@ class LearningStore:
                 and 0.0 <= cutoff <= 100.0
                 else None
             )
+            # Absent or unusable reads as zero evidence.
+            count = execution.get("shadow_evidence_refreshes")
+            self.shadow_evidence_refreshes = (
+                count
+                if isinstance(count, int) and not isinstance(count, bool) and count > 0
+                else 0
+            )
             # Absent on every document written before beta.42, and absence means no
             # campaign was open -- never an assertion that one was. A malformed entry
             # reads the same way: the recovery then finds nothing to close, which
@@ -1336,6 +1345,8 @@ class LearningStore:
             execution["last_inverter_cutoff_percent"] = (
                 self.last_inverter_cutoff_percent
             )
+        if self.shadow_evidence_refreshes:
+            execution["shadow_evidence_refreshes"] = self.shadow_evidence_refreshes
         if self.campaign_lifecycle is not None:
             execution["lifecycle"] = dict(self.campaign_lifecycle)
         if self.campaign_announcement is not None:
@@ -1380,6 +1391,14 @@ class LearningStore:
         if value is None or self.last_inverter_cutoff_percent == value:
             return False
         self.last_inverter_cutoff_percent = float(value)
+        self.schedule_save()
+        return True
+
+    def note_shadow_evidence(self, refreshes: int) -> bool:
+        """Remember the shadow-evidence count; save only when it changed."""
+        if self.shadow_evidence_refreshes == refreshes:
+            return False
+        self.shadow_evidence_refreshes = int(refreshes)
         self.schedule_save()
         return True
 

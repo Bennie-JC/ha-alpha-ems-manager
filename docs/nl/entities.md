@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **54 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 57 (plus maximaal drie optionele verwachtingssensoren, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning)).
+**In één zin:** Alpha EMS maakt **52 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 55 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning)).
 
-<!-- entity-count: 57 -->
+<!-- entity-count: 55 -->
 
 ## Waarom dit belangrijk is
 
@@ -191,7 +191,10 @@ Toelichting:
   positief als de batterij laadt en negatief als ze ontlaadt. Het is de AC-energie van de
   stap (laden min ontladen, kWh) gedeeld door de staplengte in uren. Dezelfde afspraak
   geldt voor `planned_power_kw` op `battery_planned_power`; die is van het plan zelf en
-  staat los van de ingestelde `battery_power_sign`.
+  staat los van de ingestelde `battery_power_sign`. Een kwartier met `action` `hold`
+  toont altijd `battery_kw` 0, ook als het plan een kleine beweging tot hold heeft
+  afgevlakt; een kwartier `self_consume` houdt zijn negatieve waarde (de batterij dekt
+  het huisverbruik).
 - **`quarters`** is een lijst met één item per LP-stap over de hele rekenhorizon, met
   `start`, `soc_pct`, `soc_kwh`, `battery_kw`, `house_load_kw`, `pv_kw`, `import_kw`,
   `export_kw`, `import_price`, `export_price` en `action`. De lijst wordt niet in de
@@ -360,7 +363,7 @@ De verwachte basislast van morgen zonder EV-laden.
 
 `sensor.alpha_ems_tariffs_updated` — tijdstempel (diagnostisch)
 
-Wanneer de laatste leveranciersperiode automatisch is toegepast; leeg zolang er geen is. De attributen noemen de geldende periode en id's, nooit een bedrag.
+Wanneer de laatste leveranciersperiode automatisch is toegepast; leeg zolang er geen is. De attributen noemen de geldende periode en id's, nooit een bedrag. Alleen aangemaakt als je contract ooit een automatisch bevestigde periode kan krijgen (er is een bevestigde eerdere periode); de keuze wordt bij het opstarten gemaakt, dus een contractwijziging geldt na de volgende herlaadbeurt.
 
 `sensor.alpha_ems_expected_pv` — kWh
 
@@ -601,6 +604,9 @@ de waarde kan dalen wanneer de oudste dag eruit schuift.
 De nog niet terugverdiende investering (min restwaarde) gedeeld door het lopende
 nettorendement per dag, opgeteld over alle apparaten. `unknown` met een reden als een
 apparaat geen bekende investering heeft of er te weinig historie is.
+
+Deze sensor wordt alleen aangemaakt als minstens twee apparaten een investeringsbedrag
+hebben; anders wordt hij niet aangemaakt en een bestaande entiteit stil verwijderd.
 
 ---
 

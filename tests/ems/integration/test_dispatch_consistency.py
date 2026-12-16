@@ -34,6 +34,7 @@ from custom_components.alpha_ems_manager.ems.execution.capability import (
     UNCOMMANDABLE_ACTIONS,
 )
 from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
+from tests.dispatch_labels import STANDARD_MODE_LABELS
 from tests.ems.lp_scenario_helpers import INV, battery, make_problem
 
 from .conftest import QUARTERS, requires_solver
@@ -106,6 +107,7 @@ def _steps_for(row):
         power_kw=decision.applied_kw,
         cutoff_soc_percent=CUTOFF,
         duration_minutes=DURATION_MIN,
+        mode_labels=STANDARD_MODE_LABELS,
     ) + plan_dispatch_power(decision.applied_kw)
     return decision, choice, steps
 
@@ -142,7 +144,9 @@ def test_every_row_is_dispatched_or_refused_with_a_named_reason(solve, name):
             continue
         if row.action == t.ACTION_CHARGE:
             assert choice.mode is not None and steps
-            refusal = dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, steps)
+            refusal = dispatch_refusal(
+                EXECUTION_INTENT_GRID_CHARGE, steps, mode_labels=STANDARD_MODE_LABELS
+            )
             if choice.executable:
                 dispatched += 1
                 assert refusal is None
@@ -265,15 +269,28 @@ def test_no_pair_d_charge_sign_on_an_uncommandable_action(solve):
         assert not [s for s in steps if isinstance(s, CommandStep) and s.value < 0]
     # The sign gate itself refuses a charge sign for any non-charge intent.
     for intent in (EXECUTION_INTENT_NET_EXPORT, EXECUTION_INTENT_HOLD, None):
-        assert dispatch_refusal(intent, charge_steps) == CONTROL_REFUSE_DISPATCH_SIGN
+        assert (
+            dispatch_refusal(intent, charge_steps, mode_labels=STANDARD_MODE_LABELS)
+            == CONTROL_REFUSE_DISPATCH_SIGN
+        )
     # Positive control: the same steps are fine for the charge intent.
-    assert dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, charge_steps) is None
+    assert (
+        dispatch_refusal(
+            EXECUTION_INTENT_GRID_CHARGE, charge_steps, mode_labels=STANDARD_MODE_LABELS
+        )
+        is None
+    )
     # Charge rows do carry the negative sign.
     produced = _charge_rows_with_steps(_rows(solve("grid_day")))
     assert produced
     for _, decision, _, steps in produced:
         assert decision.applied_kw < 0
-        assert dispatch_refusal(EXECUTION_INTENT_GRID_CHARGE, steps) is None
+        assert (
+            dispatch_refusal(
+                EXECUTION_INTENT_GRID_CHARGE, steps, mode_labels=STANDARD_MODE_LABELS
+            )
+            is None
+        )
 
 
 @pytest.mark.parametrize("name", list(SCENARIOS))
@@ -297,21 +314,10 @@ def _snapshot(pv_enabled):
     return _gate_snapshot(dispatch_pv_enabled=pv_enabled)
 
 
-@pytest.mark.parametrize(("readback", "command"), [(True, True), (False, False)])
-def test_gate_is_open_when_pv_readback_matches_last_command(
-    monkeypatch, readback, command
-):
-    allow = adapter.parse_extended_allowlist("G3-T10|1.2.3")
-    assert adapter.extended_dispatch_gate(
-        _snapshot(readback), allow, command
+@pytest.mark.parametrize("readback", [True, False])
+def test_gate_does_not_depend_on_the_pv_readback(readback):
+    from tests.test_dispatch_surface import _recognised
+
+    assert adapter.mode1_gate(
+        _recognised(True), _snapshot(readback), True
     ) == adapter.GateResult(True, "open")
-
-
-@pytest.mark.parametrize(("readback", "command"), [(True, False), (False, True)])
-def test_gate_refuses_when_pv_readback_differs_from_last_command(
-    monkeypatch, readback, command
-):
-    allow = adapter.parse_extended_allowlist("G3-T10|1.2.3")
-    assert adapter.extended_dispatch_gate(
-        _snapshot(readback), allow, command
-    ) == adapter.GateResult(False, "pv_switch_readback_mismatch")

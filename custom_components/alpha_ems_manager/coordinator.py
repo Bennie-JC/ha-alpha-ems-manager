@@ -52,9 +52,9 @@ from .alphaess_adapter import (
     discover,
     dispatch_mode_of,
     dispatch_readback_compatible,
-    extended_dispatch_gate,
-    parse_extended_allowlist,
+    mode1_gate,
     read_discharge_cutoff_percent,
+    read_dispatch_mode_labels,
     read_snapshot,
 )
 from .alphaess_device import (
@@ -87,7 +87,9 @@ from .alphaess_device import (
     plan_dispatch_stop,
     plan_marker_claim,
     plan_release_marker,
+    planning_mode_labels,
 )
+from .alphaess_recognition import read_recognition_inputs, recognise
 from .api import load_forecast_from
 from .battery import INTERVAL_HOURS, sanitize_soc_percent
 from .battery_owner import BatteryOwner
@@ -140,6 +142,8 @@ from .const import (
     CONF_ALPHAESS_EXTENDED_ALLOWLIST,
     CONF_AUTO_DASHBOARD,
     CONF_BATTERY_CAPACITY_KWH,
+    CONF_BATTERY_CHARGE_ENERGY_ENTITY,
+    CONF_BATTERY_DISCHARGE_ENERGY_ENTITY,
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
@@ -535,6 +539,7 @@ from .ems.forecast.load import (
 from .ems.forecast.load_components import ComponentBias
 from .ems.forecast.price_plausibility import price_plausibility
 from .ems.forecast.state import LearnedState
+from .ems.insight.counter_side import CounterWindow
 from .ems.insight.snapshot import build_snapshot
 from .ems.optimizer.params import (
     PARAM_GRID_CHARGE_MARGIN,
@@ -545,11 +550,13 @@ from .ems.optimizer.params import (
 from .ems.outage.publisher import OutagePublisher, outage_detection_configured
 from .ems.outage.state import OutageState
 from .ems.prices.blocks import price_day_to_blocks
-from .ems.prices.quarters import market_day_quarters
+from .ems.prices.quarters import market_day_of, market_day_quarters
+from .ems.prices.types import build_price_day
 from .ems.tariffs import priced_intervals
 from .ems.tariffs.all_in import AllInPriceService
 from .ems.tariffs.from_options import tariff_rules_missing
 from .ems_bridge import entry_options, resolve_coordinator_efficiency
+from .ems_evidence_store import EmsEvidenceStore
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
 from .ems_ledger_store import LedgerStore
@@ -559,9 +566,10 @@ from .ems_plan_view import (
     iso_utc,
     lp_plan_projection,
 )
+from .ems_price_backfill import PriceBackfill
 from .ems_price_client import PriceHttpClient
 from .ems_price_service import PriceService, next_attempt
-from .ems_price_store import PriceStore
+from .ems_price_store import PRICE_DAY_SOURCE_EXTERNAL, PriceStore
 from .ems_runner import (
     BLOCKED_UNCONFIRMED_TARIFFS,
     SOURCE_LP,
@@ -1069,6 +1077,8 @@ class SourceConfig:
     #: Optional cumulative export counter, read only by the beta.48 audit.
     grid_export_energy_entity: str | None
     grid_import_energy_entity: str | None
+    battery_charge_energy_entity: str | None
+    battery_discharge_energy_entity: str | None
     grid_power_sign: str
     frank_entry_id: str | None
     use_pv_forecast: bool
@@ -1237,6 +1247,8 @@ class SourceConfig:
             grid_power_entity=value(CONF_GRID_POWER_ENTITY),
             grid_export_energy_entity=value(CONF_GRID_EXPORT_ENERGY_ENTITY),
             grid_import_energy_entity=value(CONF_GRID_IMPORT_ENERGY_ENTITY),
+            battery_charge_energy_entity=value(CONF_BATTERY_CHARGE_ENERGY_ENTITY),
+            battery_discharge_energy_entity=value(CONF_BATTERY_DISCHARGE_ENERGY_ENTITY),
             grid_power_sign=value(CONF_GRID_POWER_SIGN, DEFAULT_GRID_POWER_SIGN),
             frank_entry_id=value(CONF_FRANK_ENTRY_ID),
             use_pv_forecast=bool(value(CONF_USE_PV_FORECAST, False)),
@@ -2067,6 +2079,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     #: The discovery installation profile, set once by ``async_setup_entry``.
     #: Diagnostics export a redacted view; nothing computes it here.
     installation_profile: InstallationProfile | None = None
+    #: Whether tariff auto-confirm can ever apply a period (``None``: unknown).
+    tariff_auto_confirm_possible: bool | None = None
 
     #: Display function per statistic id (memory only), read through
     #: ``device_function_results``.
@@ -2132,6 +2146,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.config = SourceConfig.from_entry(entry)
         #: Own price source; stay ``None`` unless the option is on.
         self.price_store: PriceStore | None = None
+        self.price_backfill: PriceBackfill | None = None
         #: True while the statutory tariff table has no confirmed rule for today.
         self.tariff_rules_missing = False
         #: Why the last ``priced_quarters`` pricing failed, else ``None``.
@@ -2141,6 +2156,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.store = LearningStore(hass, entry.entry_id)
         #: Holds the forecast error trend across restarts.
         self.runtime_store = EmsRuntimeStore(hass, entry.entry_id)
+        # Not quarter_store: new_layout_active reads that one.
+        self.evidence_store = EmsEvidenceStore(hass, entry.entry_id)
         #: Phase-2 forecast evidence. Deliberately a separate document set from
         #: the learning history: the two have different retention horizons, and
         #: a schema migration that discards one must not take the other with it.
@@ -2244,6 +2261,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Outage detection state machine, built on the first configured update.
         self._outage_publisher: OutagePublisher | None = None
         self.ems_shadow.non_steerable_source = self.ems_live
+        self._shadow_evidence_restored = False
         self.ems_fallback_notices = FallbackNotices()
         self.weather: WeatherState = WeatherState()
         self.ems_weather_notice = WeatherNotice()
@@ -2517,6 +2535,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._quarter_import_counter_from: float | None = None
         self._quarter_import_counter_to: float | None = None
         self._quarter_import_counter_at_cursor: float | None = None
+        self.battery_counter_window = CounterWindow()
         #: Finished meter reconciliations, bounded. Diagnostics only. beta.48.
         self._meter_audits: deque[dict[str, Any]] = deque(
             maxlen=MAX_METER_AUDITS_REPORTED
@@ -2872,12 +2891,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.store.async_load(str(dt_util.get_default_time_zone()))
         await self.history.async_load()
         await self.runtime_store.async_load()
+        await self.evidence_store.async_load()
         error_trend(self)  # restore the stored trend before sensors read it
+        # The store always exists: realized and external-sensor price days are
+        # persisted whatever the option says. Only the option decides whether
+        # stored days are read back into planning (see _own_prices_active).
+        self.price_store = PriceStore(
+            self.hass, self.entry.entry_id, self.config.price_retention_days
+        )
+        await self.price_store.async_load()
+        self.price_backfill = PriceBackfill(
+            self.hass, self.price_store, self._backfill_entity_id
+        )
+        # Background, bounded and read only: it never blocks or fails setup.
+        self.entry.async_create_background_task(
+            self.hass, self.price_backfill.async_run(), "alpha_ems_price_backfill"
+        )
         if self.config.own_price_source_enabled:
-            self.price_store = PriceStore(
-                self.hass, self.entry.entry_id, self.config.price_retention_days
-            )
-            await self.price_store.async_load()
             self.price_service = PriceService(
                 self.price_store,
                 PriceHttpClient(async_get_clientsession(self.hass)),
@@ -3295,6 +3325,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception:
             _LOGGER.exception("Runtime store could not be flushed to disk")
         try:
+            await self.evidence_store.async_flush()
+        except Exception:
+            _LOGGER.exception("Evidence store could not be flushed to disk")
+        try:
             await self.history.async_save_now()
         except Exception:
             _LOGGER.exception(
@@ -3430,6 +3464,54 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None
         return normalize_energy_kwh(
             state.state, state.attributes.get("unit_of_measurement")
+        )
+
+    def _read_energy_counter_kwh(self, entity_id: str | None) -> float | None:
+        """Read a cumulative energy counter in kWh; ``None`` is never a zero."""
+        if not entity_id:
+            return None
+        state = self.hass.states.get(entity_id)
+        if state is None:
+            return None
+        return normalize_energy_kwh(
+            state.state, state.attributes.get("unit_of_measurement")
+        )
+
+    def read_battery_charge_counter_kwh(self) -> float | None:
+        """Cumulative battery charge counter in kWh, or ``None`` (read-only)."""
+        return self._read_energy_counter_kwh(self.config.battery_charge_energy_entity)
+
+    def read_battery_discharge_counter_kwh(self) -> float | None:
+        """Cumulative battery discharge counter in kWh, or ``None`` (read-only)."""
+        return self._read_energy_counter_kwh(
+            self.config.battery_discharge_energy_entity
+        )
+
+    @callback
+    def _record_battery_counter_sample(self, now: datetime) -> None:
+        """Feed the diagnostics-only counter-side window (no effect elsewhere)."""
+        cfg = self.config
+        if not (
+            cfg.battery_charge_energy_entity and cfg.battery_discharge_energy_entity
+        ):
+            return
+        soc = self.read_soc_percent()
+        capacity = cfg.battery_capacity_kwh
+        soc_kwh = (
+            soc / 100.0 * capacity
+            if soc is not None and capacity and capacity > 0
+            else None
+        )
+        charge_w, discharge_w = split_battery_power(
+            self._read_power(cfg.battery_power_entity), cfg.battery_power_sign
+        )
+        self.battery_counter_window.record(
+            now.timestamp() / 3600.0,
+            self.read_battery_charge_counter_kwh(),
+            self.read_battery_discharge_counter_kwh(),
+            soc_kwh,
+            None if charge_w is None else charge_w / 1000.0,
+            None if discharge_w is None else discharge_w / 1000.0,
         )
 
     def read_daily_house_load_kwh(self) -> float | None:
@@ -5523,7 +5605,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         a store write or an options change makes the next call recompute.
         """
         store = self.price_store
-        if store is None:
+        if store is None or not self._own_prices_active():
             return []
         stored_days = tuple((day, store.get_day(day)) for day in store.days())
         tz = dt_util.get_default_time_zone()
@@ -5607,7 +5689,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         :meth:`priced_quarters`.
         """
         store = self.price_store
-        if store is None:
+        if store is None or not self._own_prices_active():
             return []
         return sorted(
             quarter
@@ -5907,6 +5989,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         longer than :data:`MAX_SAMPLE_GAP_SECONDS` accrues nothing rather than
         extrapolating across a silence, and reset keyed on ``quarter_start`` alone.
         """
+        self._record_battery_counter_sample(now)
         quarter = self._quarter
         if quarter is None:
             self._quarter_sampled_at = None
@@ -8676,15 +8759,30 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # cleared it, and an unmarked hold reads as somebody else's (#2113).
             steps = (
                 *plan_marker_claim(),
-                dispatch_mode_step(DISPATCH_MODE_SOC_CONTROL),
+                dispatch_mode_step(
+                    DISPATCH_MODE_SOC_CONTROL, self._planning_mode_labels()
+                ),
                 *plan_dispatch_power(0.0),
                 *plan_dispatch_cutoff(wanted),
                 *plan_dispatch_rearm(duration),
             )
         else:
-            steps = plan_dispatch_floor_hold(wanted, duration)
+            steps = plan_dispatch_floor_hold(
+                wanted, duration, self._planning_mode_labels()
+            )
         await self._async_write_floor_hold(
             steps, wanted, now=now, verify=EXECUTION_VERIFY_DISPATCH_FIELDS
+        )
+
+    def _planning_mode_labels(self) -> Any:
+        """Return the labels to plan mode steps with: the select's own spelling.
+
+        A mode the select does not offer keeps the package spelling for planning
+        only; the send boundary refuses every mode step then.
+        """
+        hass = getattr(self, "hass", None)
+        return planning_mode_labels(
+            None if hass is None else read_dispatch_mode_labels(hass)
         )
 
     async def _async_write_floor_hold(
@@ -8830,7 +8928,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             None if snapshot is None else snapshot.dispatch_duration_minutes
         )
         if not await self._async_write_floor_hold(
-            plan_dispatch_floor_hold(wanted, duration),
+            plan_dispatch_floor_hold(wanted, duration, self._planning_mode_labels()),
             wanted,
             now=now,
             verify=EXECUTION_VERIFY_FLOOR_HOLD,
@@ -9263,6 +9361,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             if snapshot is None
                             else snapshot.dispatch_duration_minutes
                         ),
+                        self._planning_mode_labels(),
                     ),
                     floor,
                     now=now,
@@ -10656,11 +10755,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # the decision layer entirely makes "prices change no decision" something
         # the structure guarantees rather than something a test checks.
         price_forecasts = self._price_forecasts_safely(now=now, today=today, tz=tz)
-        if self.price_store is not None:
+        if self._own_prices_active():
             price_forecasts = self._with_own_prices(price_forecasts, now, today, tz)
         self.price_forecasts = price_forecasts
         update_price_history(self.price_history, price_forecasts, now)
         capture_day_prices(self._day_prices, price_forecasts, tz)
+        self._persist_price_days(price_forecasts, now)
         # **The one measurement the unknown-price policy needs and nobody has
         # taken.** The publication *time* is deliberately not modelled anywhere --
         # day-ahead can publish early or late -- so the instant tomorrow first
@@ -11193,6 +11293,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "mode": CONTROL_MODE_OFF,
             "state": CONTROL_STATE_OFF,
             "extended_dispatch_gate": self._extended_dispatch_gate_report(snapshot),
+            "recognition": self._recognition_report(snapshot),
             "execution_available": CONTROL_EXECUTION_AVAILABLE,
             "execution_enabled": self.config.control_execution_enabled,
             "authorization": decision.as_dict(),
@@ -11220,18 +11321,79 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "execution_scope": _EXECUTION_SCOPE,
         }
 
-    def _extended_dispatch_gate_report(self, snapshot: Any) -> dict[str, Any]:
-        """The extended dispatch gate as reported in the control block.
+    def _mode1_gate(self, snapshot: Any) -> Any:
+        """The mode-1 flag, from the caller's snapshot (no new device read).
 
-        Nothing commands the PV switch yet, so no last command is known and the
-        PV-switch feature refuses. The gate is reported, never acted on here.
+        The shadow evidence is the counter of the shadow ``pv_only_charge`` solve
+        (``SHADOW_EVIDENCE_MIN_REFRESHES`` in-limit refreshes). Any failure to
+        build the recognition fails closed.
         """
-        gate = extended_dispatch_gate(
+        try:
+            recognition = recognise(read_recognition_inputs(self.hass, snapshot))
+        except Exception:  # pragma: no cover - read_recognition_inputs never raises
+            recognition = None
+        evidence = getattr(getattr(self, "ems_shadow", None), "shadow_evidence", None)
+        return mode1_gate(
+            recognition,
             snapshot,
-            parse_extended_allowlist(self.config.alphaess_extended_allowlist),
-            None,
+            shadow_evidence_ok=getattr(evidence, "ok", False) is True,
         )
+
+    @callback
+    def _sync_shadow_evidence(self, gate_reason: str | None) -> None:
+        """Hand recognition to the shadow runner and keep its counter in the store.
+
+        Read-only towards the device; the count is saved through the learning
+        store's debounced save (diagnostic memory, never a command).
+        """
+        runner = self.ems_shadow
+        runner.recognition_ok = gate_reason is not None and gate_reason != (
+            "not_recognised"
+        )
+        if not self._shadow_evidence_restored:
+            self._shadow_evidence_restored = True
+            runner.shadow_evidence.restore(
+                getattr(self.store, "shadow_evidence_refreshes", 0)
+            )
+        self.store.note_shadow_evidence(runner.shadow_evidence.refreshes)
+
+    @callback
+    def shadow_evidence_floor_percent(self) -> float | None:
+        """Floor, in percent, that a would-be shadow row must keep the SoC above.
+
+        The plan's ``rounded_write_floor_percent`` combined with the read-back
+        discharge cutoff (rounded up), whichever is higher; never the policy
+        ``effective_min_soc_percent``. ``None`` when the cutoff is unreadable or
+        there is no plan, which means no evidence.
+        """
+        cutoff = read_discharge_cutoff_percent(self.hass)
+        plan = (getattr(self, "data", None) or {}).get("battery_plan")
+        write_floor = getattr(
+            getattr(plan, "reserve", None), "rounded_write_floor_percent", None
+        )
+        if cutoff is None or write_floor is None:
+            return None
+        return max(float(write_floor), float(math.ceil(cutoff)))
+
+    def _extended_dispatch_gate_report(self, snapshot: Any) -> dict[str, Any]:
+        """The mode-1 flag as reported in the control block (diagnostics key kept).
+
+        Reported, never acted on here.
+        """
+        gate = self._mode1_gate(snapshot)
         return {"open": gate.open, "reason": gate.reason}
+
+    @callback
+    def _recognition_report(self, snapshot: Any) -> dict[str, Any]:
+        """Read-only AlphaESS setup recognition for the control block.
+
+        Reuses the caller's snapshot (no new device read) and never raises: an
+        unreadable input is a failed check, so the report fails closed.
+        """
+        try:
+            return recognise(read_recognition_inputs(self.hass, snapshot)).as_dict()
+        except Exception:  # pragma: no cover - read_recognition_inputs never raises
+            return {"recognised": False, "checks": []}
 
     @callback
     def _owned_run_action(self) -> str | None:
@@ -15053,8 +15215,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         or VAT), so history is never re-priced under today's options and the basis
         label of the day is unchanged.
         """
-        if self.price_store is None or all(
-            b is not None and s is not None for b, s in zip(buy, sell, strict=True)
+        if (
+            self.price_store is None
+            or not self._own_prices_active()
+            or all(
+                b is not None and s is not None for b, s in zip(buy, sell, strict=True)
+            )
         ):
             return
         stored = self.price_store.get_day(day)
@@ -15785,7 +15951,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         A day that fails the plausibility check is rejected and the reason is
         kept for the diagnostics block.
         """
-        stored = self.price_store.get_day(day) if self.price_store else None
+        store = self.price_store if self._own_prices_active() else None
+        stored = store.get_day(day) if store is not None else None
         if stored is None or not stored.complete:
             return None
         verdict = price_plausibility(
@@ -15808,9 +15975,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             today_available=True,
             tomorrow_available=True,
             provenance=PriceProvenance(
-                source_updated_at=self.price_store.fetched_at(day)
-                if self.price_store
-                else None
+                source_updated_at=store.fetched_at(day) if store is not None else None
             ),
         )
         if not forecast.available:
@@ -15886,6 +16051,54 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
         return merged
 
+    def _own_prices_active(self) -> bool:
+        """Whether the own price source option is on (the service exists then).
+
+        The store exists whatever the option says, so consumers gate on this.
+        """
+        return self.price_service is not None
+
+    def _persist_price_days(self, forecasts: Mapping[Any, Any], now: datetime) -> None:
+        """Write realized and external-sensor market days to the price store.
+
+        A day is built from the market prices of the forecast intervals, grouped
+        by market day. A complete stored day is never replaced, a day equal to
+        the stored one is skipped, and an incomplete day never replaces a stored
+        day that holds at least as many quarters, so nothing saves needlessly.
+        """
+        store = self.price_store
+        if store is None or store.read_only:
+            return
+        try:
+            points: dict[date, dict[datetime, float]] = {}
+            for forecast in forecasts.values():
+                for interval in getattr(forecast, "intervals", ()) or ():
+                    price = getattr(interval, "market_price_eur_kwh", None)
+                    if price is None:
+                        continue
+                    start = interval.start_utc
+                    points.setdefault(market_day_of(start), {})[start] = float(price)
+            for day, quarters in points.items():
+                current = store.get_day(day)
+                if current is not None and current.complete:
+                    continue
+                new = build_price_day(day, PRICE_DAY_SOURCE_EXTERNAL, quarters, [])
+                if current is not None and (
+                    current.prices == new.prices
+                    or (not new.complete and len(current.prices) >= len(new.prices))
+                ):
+                    continue
+                store.put_day(new, now)
+        except Exception:
+            _LOGGER.debug("price day persistence failed", exc_info=True)
+
+    def _backfill_entity_id(self) -> str | None:
+        """Return the Frank current-price sensor whose statistics feed the backfill."""
+        entry_id = self.config.frank_entry_id
+        if not entry_id:
+            return None
+        return discover_frank(self.hass, entry_id).current_price_entity_id
+
     def _seed_own_prices(self) -> None:
         """Seed the price history and day capture from the store at startup."""
         try:
@@ -15894,6 +16107,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             seeded = self._with_own_prices({}, now, now.date(), tz)
             update_price_history(self.price_history, seeded, now)
             capture_day_prices(self._day_prices, seeded, tz)
+            self._persist_price_days(seeded, now)
             if seeded:
                 self.price_forecasts = seeded
         except Exception:
@@ -15940,6 +16154,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.price_forecasts = merged
                 update_price_history(self.price_history, merged, local)
                 capture_day_prices(self._day_prices, merged, tz)
+                self._persist_price_days(merged, local)
             store.schedule_save()
             after = {
                 d
@@ -16796,6 +17011,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         capability = discover(self.hass)
         snapshot = read_snapshot(self.hass, options=self._schedule_options)
+        # The mode-1 flag, built once from this snapshot and handed to every
+        # consumer; closed while nothing supplies shadow evidence.
+        mode1_gate = self._mode1_gate(snapshot)
+        mode1_open = mode1_gate.open
+        self.ems_shadow.extended_dispatch_open = mode1_open
+        self._sync_shadow_evidence(getattr(mode1_gate, "reason", None))
         # One snapshot for the whole evaluation, so the gate cannot see a
         # different world halfway through deciding.
         flows_now = self.read_flows()
@@ -17204,7 +17425,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # volatile dispatch registers an external reset can change mid-run, so
             # the renewal rewrites them as the start does: mode, power, cutoff,
             # dead-man. One renewal per economic cadence, never a write storm.
-            stage_two = (dispatch_mode_step(DISPATCH_MODE_SOC_CONTROL),)
+            stage_two = (
+                dispatch_mode_step(
+                    DISPATCH_MODE_SOC_CONTROL, self._planning_mode_labels()
+                ),
+            )
             if setpoint is not None:
                 stage_two += plan_dispatch_power(setpoint.applied_kw)
             if safe_cutoff is None:
@@ -17269,6 +17494,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 verify_stage_two = EXECUTION_VERIFY_DISPATCH_FIELDS
                 stage_two = plan_dispatch_arm(
                     mode=DISPATCH_MODE_SOC_CONTROL,
+                    mode_labels=self._planning_mode_labels(),
                     power_kw=setpoint.applied_kw,
                     cutoff_soc_percent=safe_cutoff,
                     duration_minutes=deadman_minutes(None),
@@ -17301,7 +17527,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # answerable once you know what is being executed, and an unknown intent
         # fails closed rather than defaulting to a direction.
         if refusal is None and commands:
-            refusal = dispatch_refusal(live_intent, commands)
+            refusal = dispatch_refusal(
+                live_intent,
+                commands,
+                extended_open=mode1_open,
+                mode_labels=read_dispatch_mode_labels(self.hass),
+            )
         if refusal is not None:
             commands = ()
             stage_one = stage_two = ()
@@ -17726,6 +17957,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "mode": mode,
             "state": state,
             "extended_dispatch_gate": self._extended_dispatch_gate_report(snapshot),
+            "recognition": self._recognition_report(snapshot),
             "execution_available": CONTROL_EXECUTION_AVAILABLE,
             "execution_enabled": self.config.control_execution_enabled,
             "capability": capability.as_dict(),

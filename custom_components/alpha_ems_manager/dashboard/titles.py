@@ -50,6 +50,7 @@ TITLES: dict[str, dict[str, str]] = {
         "plan_action_charge_pv": "Laden met zonnestroom",
         "plan_action_discharge": "Ontladen naar het huis",
         "plan_action_export": "Terugleveren",
+        "plan_action_self_consume": "Batterij dekt huisverbruik",
         "plan_no_actions": "Geen acties gepland.",
         "plan_blocked_warning": (
             "**Geen handel:** de tarieven zijn niet bevestigd. De batterij "
@@ -157,6 +158,7 @@ TITLES: dict[str, dict[str, str]] = {
         "plan_action_charge_pv": "Charge from solar",
         "plan_action_discharge": "Discharge to the house",
         "plan_action_export": "Export",
+        "plan_action_self_consume": "Battery covers house load",
         "plan_no_actions": "No actions planned.",
         "plan_blocked_warning": (
             "**Not trading:** the tariffs are not confirmed. The battery will "

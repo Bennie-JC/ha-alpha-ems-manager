@@ -326,3 +326,142 @@ def test_decision_card_shows_the_decision_reason():
     )
     assert TITLES["en"]["plan_label_decision_reason"] in out
     assert "tariff_ok" in out
+
+
+def _sc(start, kw, action="self_consume", soc=None):
+    return {
+        "start": start,
+        "action": action,
+        "battery_kw": kw,
+        "import_kw": 2.0 if action == "charge" else 0.0,
+        "import_price": 0.25,
+        "export_price": 0.1,
+        "soc_pct": soc,
+    }
+
+
+def _upcoming_lines(quarters, step=15):
+    states = {
+        PLAN: {"state": "1", "attrs": {"quarters": quarters, "step_minutes": step}}
+    }
+    out = _render(_plan_section()[1]["content"], states)
+    return out, [x for x in out.splitlines() if x.startswith("- ")]
+
+
+def test_upcoming_merges_self_consume_discharge_into_one_block():
+    out, lines = _upcoming_lines(
+        [_sc(900, -0.41, soc=50.0), _sc(1800, -1.35, soc=40.0)]
+    )
+    assert lines == [
+        "- t900\u2013t2700 Battery covers house load, \u2248 0.44 kWh, "
+        "expected SoC 40 %"
+    ]
+    assert "No actions planned." not in out
+
+
+def test_upcoming_splits_self_consume_runs_at_a_hold_quarter():
+    _, lines = _upcoming_lines(
+        [_sc(900, -1.0), _sc(1800, 0.0, action="hold"), _sc(2700, -2.0)]
+    )
+    assert len(lines) == 2
+    assert lines[0].startswith(
+        "- t900\u2013t1800 Battery covers house load, \u2248 0.25"
+    )
+    assert lines[1].startswith(
+        "- t2700\u2013t3600 Battery covers house load, \u2248 0.50"
+    )
+
+
+def test_upcoming_shows_self_consume_from_real_lp_series_rows():
+    """Real ``lp_series_rows`` output feeds the card: the two cannot drift apart."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        LpPlanView,
+        lp_series_rows,
+    )
+
+    anchor = datetime(2030, 1, 10, 0, 0, tzinfo=UTC)
+    # (charge, discharge, export) kWh: two self_consume quarters, then a hold.
+    pattern = [(0.0, 0.25, 0.0), (0.0, 0.5, 0.0), (0.0, 0.0, 0.0)]
+    steps = tuple(
+        SimpleNamespace(
+            step=i,
+            import_kwh=0.0,
+            export_kwh=e,
+            charge_ac_kwh=c,
+            discharge_ac_kwh=d,
+            pv_used_kwh=0.0,
+            grid_charge_kwh=0.0,
+            curtailed_kwh=0.0,
+            spill_kwh=0.0,
+            soc_kwh=3.0,
+            stored_energy_value_eur_kwh=0.1,
+        )
+        for i, (c, d, e) in enumerate(pattern)
+    )
+    view = LpPlanView(
+        anchor=anchor,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        load_kwh=[0.5] * 3,
+        pv_kwh=[0.0] * 3,
+        import_price=[0.25] * 3,
+        export_price=[0.05] * 3,
+        soc0_kwh=3.0,
+    )
+    rows = lp_series_rows(view, None)
+    assert [r["action"] for r in rows] == ["self_consume", "self_consume", "hold"]
+    assert [r["battery_kw"] for r in rows] == [-1.0, -2.0, 0.0]
+
+    env = Environment()
+    states = {PLAN: {"state": "3", "attrs": {"quarters": rows, "step_minutes": 15}}}
+    env.globals["states"] = lambda e: states[e]["state"]
+    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
+    env.globals["now"] = lambda: anchor.isoformat()
+    env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
+    out = env.from_string(_plan_section()[1]["content"]).render()
+    start = int(anchor.timestamp())
+    lines = [x for x in out.splitlines() if x.startswith("- ")]
+    assert lines == [
+        f"- t{start}\u2013t{start + 1800} Battery covers house load, \u2248 0.75 kWh"
+    ]
+
+
+@pytest.mark.parametrize("kw", [0.0, 0.5])
+def test_upcoming_ignores_self_consume_without_discharge(kw):
+    out, lines = _upcoming_lines([_sc(900, kw), _sc(1800, 0.0)])
+    assert lines == []
+    assert "No actions planned." in out
+
+
+def test_upcoming_self_consume_run_ends_before_a_grid_charge_in_time_order():
+    _, lines = _upcoming_lines(
+        [_sc(900, -1.0), _sc(1800, -1.0), _sc(2700, 2.0, action="charge")]
+    )
+    assert len(lines) == 2
+    assert "Battery covers house load, \u2248 0.50" in lines[0]
+    assert lines[1].startswith("- t2700 Charge from grid")
+
+
+def test_upcoming_self_consume_run_at_series_end_is_flushed():
+    _, lines = _upcoming_lines([_sc(900, 0.0, action="hold"), _sc(1800, -1.0)])
+    assert lines == ["- t1800\u2013t2700 Battery covers house load, \u2248 0.25 kWh"]
+
+
+def test_upcoming_skips_a_past_self_consume_quarter_without_starting_a_run():
+    # now() is 0 and the step is 15 min, so a start before -900 is in the past.
+    _, lines = _upcoming_lines([_sc(-1800, -4.0), _sc(-900, -1.0), _sc(0, -2.0)])
+    assert lines == ["- t-900\u2013t900 Battery covers house load, \u2248 0.75 kWh"]
+    _, lines = _upcoming_lines([_sc(-1800, -4.0), _sc(900, -2.0)])
+    assert lines == ["- t900\u2013t1800 Battery covers house load, \u2248 0.50 kWh"]
+
+
+def test_upcoming_counts_a_self_consume_run_as_one_entry():
+    quarters = [_sc(900 * i, -1.0) for i in range(8)]
+    quarters.append(_sc(900 * 8, 0.0, action="hold"))
+    quarters += [_sc(10_000 + i, 1.0, action="charge") for i in range(10)]
+    _, lines = _upcoming_lines(quarters)
+    assert len(lines) == generator.UPCOMING_ACTIONS
+    assert "Battery covers house load, \u2248 2.00 kWh" in lines[0]

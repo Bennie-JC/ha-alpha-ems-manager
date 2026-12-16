@@ -57,7 +57,6 @@ ALL_ENTITY_IDS = (
     # as an extra one -- a length check alone passes on a swap.
     "sensor.alpha_ems_battery_return",
     "sensor.alpha_ems_net_return_after_wear",
-    "sensor.alpha_ems_payback_total",
     "sensor.alpha_ems_savings_versus_no_battery",
     "sensor.alpha_ems_savings_versus_self_consumption",
     # The ten insight sensors (EMS next generation).
@@ -82,7 +81,6 @@ ALL_ENTITY_IDS = (
     "sensor.alpha_ems_pv_forecast_error_trend",  # #910
     "select.alpha_ems_control_mode",
     "sensor.alpha_ems_steering_status",  # #1119
-    "sensor.alpha_ems_tariffs_updated",  # #1540
     *sorted(EXPECTATION_ENTITIES),  # #1017
 )
 

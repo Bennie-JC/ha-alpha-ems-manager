@@ -51,7 +51,6 @@ KNOWN_OPTIONAL_SENSOR_KEYS: frozenset[str] = frozenset(
         "savings_vs_no_battery",
         "savings_vs_self_consumption",
         "net_return_after_wear",
-        "payback_total",
         # No price data and no confirmed tariff on a synthetic install.
         "import_price",
         "export_price",

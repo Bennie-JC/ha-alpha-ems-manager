@@ -1183,7 +1183,12 @@ class LiveSurface:
     def _apply(self, call, value: str) -> None:
         self.calls.append(call)
         entity_id = call.data["entity_id"]
-        self.hass.states.async_set(entity_id, value)
+        # A real helper keeps its attributes (the select's options) when its state
+        # changes; the send boundary resolves the mode labels from them.
+        previous = self.hass.states.get(entity_id)
+        self.hass.states.async_set(
+            entity_id, value, {} if previous is None else dict(previous.attributes)
+        )
         if entity_id == DISPATCH_DURATION and self.dispatch_seconds:
             # **Writing the duration while the dispatch is on re-arms the
             # dead-man**, which is the vendor behaviour the alternation exists to
