@@ -1123,3 +1123,62 @@ def test_export_margin_is_read_from_the_coordinator_config():
     snap = b.snapshot_from_coordinator(coord, NOW)
     assert snap.battery_export_margin_eur_per_kwh == 0.02
     assert b.snapshot_from_coordinator(SimpleNamespace(), NOW) is not None
+
+
+def _wide(n: int, v: float) -> ForecastSeries:
+    return ForecastSeries(T0, T0, 15, (v * 0.0,) * n, (v,) * n, (v * 2.0,) * n)
+
+
+def _margins(**kw):
+    r = b.build_problem_inputs(
+        _snap(load_forecast=_wide(400, 0.2), pv_forecast=_wide(400, 0.1), **kw)
+    )
+    assert r.inputs is not None
+    return r.inputs.problem
+
+
+def test_uncertainty_margin_is_max_of_flat_and_uncertainty_per_step():
+    p = _margins(
+        battery_export_margin_eur_per_kwh=0.0001,
+        export_uncertainty_cap_eur_per_kwh=0.01,
+    )
+    m = p.export_margin_eur_kwh
+    m = (m,) * p.steps if isinstance(m, float) else m
+    assert all(0.0001 <= v <= 0.01 for v in m)
+    assert max(m) > 0.0001
+    # Large flat margin wins everywhere; the sum never appears.
+    p = _margins(
+        battery_export_margin_eur_per_kwh=0.05,
+        export_uncertainty_cap_eur_per_kwh=0.01,
+    )
+    assert p.export_margin_eur_kwh == 0.05
+
+
+def test_uncertainty_cap_zero_or_missing_bands_keep_the_flat_margin():
+    p = _margins(
+        battery_export_margin_eur_per_kwh=0.02, export_uncertainty_cap_eur_per_kwh=0.0
+    )
+    assert p.export_margin_eur_kwh == 0.02
+    r = b.build_problem_inputs(
+        _snap(
+            battery_export_margin_eur_per_kwh=0.02,
+            export_uncertainty_cap_eur_per_kwh=0.01,
+        )
+    )
+    assert r.inputs.problem.export_margin_eur_kwh == 0.02  # flat bands: no spread
+
+
+def test_uncertainty_margin_leaves_buy_side_and_hurdle_unchanged():
+    base = _margins(battery_export_margin_eur_per_kwh=0.02)
+    with_unc = _margins(
+        battery_export_margin_eur_per_kwh=0.02, export_uncertainty_cap_eur_per_kwh=0.01
+    )
+    for f in ("import_price", "export_price", "hurdle_eur_kwh", "soc0_kwh"):
+        assert getattr(with_unc, f) == getattr(base, f)
+    assert with_unc.battery == base.battery
+
+
+def test_uncertainty_cap_is_read_from_the_coordinator_config():
+    cfg = SimpleNamespace(export_uncertainty_cap_eur_per_kwh=0.01)
+    snap = b.snapshot_from_coordinator(SimpleNamespace(config=cfg), NOW)
+    assert snap.export_uncertainty_cap_eur_per_kwh == 0.01
