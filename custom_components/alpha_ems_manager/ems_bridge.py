@@ -1234,6 +1234,17 @@ def resolved_wear_dc(
     )
 
 
+def efficiency_evidence_fields(learned: Any) -> dict[str, Any]:
+    """The three evidence fields ``resolve_efficiency`` needs, for both builders."""
+    return {
+        "battery_round_trip_windows_valid": _windows_valid(learned),
+        "battery_round_trip_last_trusted": last_trusted_from_mapping(
+            getattr(learned, "last_trusted", None)
+        ),
+        "battery_efficiency_today": dt_util.now().date(),
+    }
+
+
 # Attribute names read from the coordinator (all optional, read-only).
 def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot:
     """Read the coordinator into a snapshot; only ``getattr``, never writes."""
@@ -1258,11 +1269,7 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         battery_round_trip_confidence=(
             conf_map.get("round_trip") if isinstance(conf_map, Mapping) else None
         ),
-        battery_round_trip_windows_valid=_windows_valid(learned),
-        battery_round_trip_last_trusted=last_trusted_from_mapping(
-            getattr(learned, "last_trusted", None)
-        ),
-        battery_efficiency_today=dt_util.now().date(),
+        **efficiency_evidence_fields(learned),
         battery_efficiency_override_percent=c("battery_efficiency_override_percent"),
         battery_capacity_learned_kwh=getattr(learned, "capacity_kwh", None),
         soc_kwh=g("soc_kwh"),
