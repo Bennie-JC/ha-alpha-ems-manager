@@ -161,9 +161,11 @@ from .const import (
     CONF_BATTERY_MIN_SOC_PERCENT,
     CONF_BATTERY_POWER_ENTITY,
     CONF_BATTERY_POWER_SIGN,
+    CONF_BATTERY_RESIDUAL_VALUE_PERCENT,
     CONF_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     CONF_BATTERY_SOC_ENTITY,
     CONF_BATTERY_SUBSIDY_EUR,
+    CONF_BATTERY_WARRANTY_CYCLES,
     CONF_BOILER_DEVICE,
     CONF_BOILER_FORECAST_ENABLED,
     CONF_BOILER_INVESTMENT_EUR,
@@ -255,7 +257,9 @@ from .const import (
     DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
+    DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
+    DEFAULT_BATTERY_WARRANTY_CYCLES,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     DEFAULT_DRY_RUN,
@@ -1196,6 +1200,9 @@ class SourceConfig:
     battery_subsidy_eur: float | None
     other_one_time_credit_eur: float | None
     battery_investment_date: str | None
+    #: Wear derivation inputs (stored value, else the documented default).
+    battery_warranty_cycles: float = DEFAULT_BATTERY_WARRANTY_CYCLES
+    battery_residual_value_percent: float = DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT
     #: Optional per-device amounts (None = unknown, never 0).
     boiler_investment_eur: float | None = None
     pv_investment_eur: float | None = None
@@ -1374,6 +1381,13 @@ class SourceConfig:
             # a lie about a figure that had already been turned into a zero.
             battery_investment_eur=_optional_number(value(CONF_BATTERY_INVESTMENT_EUR)),
             battery_subsidy_eur=_optional_number(value(CONF_BATTERY_SUBSIDY_EUR)),
+            battery_warranty_cycles=_number(
+                value(CONF_BATTERY_WARRANTY_CYCLES), DEFAULT_BATTERY_WARRANTY_CYCLES
+            ),
+            battery_residual_value_percent=_number(
+                value(CONF_BATTERY_RESIDUAL_VALUE_PERCENT),
+                DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
+            ),
             other_one_time_credit_eur=_optional_number(
                 value(CONF_OTHER_ONE_TIME_CREDIT_EUR)
             ),
