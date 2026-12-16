@@ -110,6 +110,7 @@ def test_updating_tariffs_docs_in_both_languages() -> None:
 _OPTION_STEPS = (
     "supplier",
     "supplier_terms",
+    "supplier_terms_next",
     "supplier_advanced",
     "economics",
     "advanced",
@@ -156,5 +157,5 @@ def test_configuration_docs_match_the_translations() -> None:
                 if field.endswith("_") or field in ("confirm", "override"):
                     continue
                 assert field in fields, (lang, step, field)
-            if step not in ("supplier_terms", "advanced"):
+            if step not in ("supplier_terms", "supplier_terms_next", "advanced"):
                 assert fields <= documented[step], (lang, step, fields)
