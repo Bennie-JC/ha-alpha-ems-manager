@@ -10,6 +10,8 @@ from scripts.restart_cycle.result import RestartResult
 from scripts.restart_cycle.versions import Completed, RestartCycleError
 
 V = "1.0.0-beta.63"
+#: How the released const.py spells it (beta.63 and beta.64 both say 8).
+OLD_CONST = "CONFIG_ENTRY_VERSION: Final = 2\nCONFIG_ENTRY_MINOR_VERSION: Final = 8\n"
 
 
 @pytest.fixture(autouse=True)
@@ -216,6 +218,7 @@ def test_upgrade_overlays_working_tree_between_the_two_boots(tmp_path, monkeypat
     old = tmp_path / "tmp" / "custom_components" / "alpha_ems_manager"
     old.mkdir(parents=True)
     (old / "manifest.json").write_text("{}")
+    (old / "const.py").write_text(OLD_CONST)
     log = []
     session = FakeSession(log, tmp_path / "cfg")
     monkeypatch.setattr(versions, "extract_release", lambda v: old)
@@ -231,6 +234,7 @@ def test_upgrade_overlays_working_tree_between_the_two_boots(tmp_path, monkeypat
     args = argparse.Namespace(workdir=tmp_path, python="p", timeout=1, ha_version="1")
     result = RestartResult("upgrade-beta64", "1", "1")
     scenarios.SCENARIOS["upgrade-beta64"].run(result, args)
+    assert log[1] == ("saved", 8)  # the old release's minor, not the tree's
     order = [k for k, _ in log]
     assert order == ["start", "saved", "stop", "overlay", "start", "stop"]
     assert [c.name for c in result.checks][-1] == "integration_loaded"
@@ -338,11 +342,132 @@ def test_release_minor_version_is_read_from_the_extracted_const(tmp_path):
     assert scenarios._release_minor_version(tmp_path) == 2
 
 
+@pytest.mark.parametrize(
+    ("text", "minor"),
+    [
+        (OLD_CONST, 8),
+        ("CONFIG_ENTRY_MINOR_VERSION:Final=7  # comment\n", 7),
+        ("CONFIG_ENTRY_MINOR_VERSION: Final[int] = 11\n", 11),
+        ("CONFIG_ENTRY_MINOR_VERSION_OLD: Final = 3\n", None),
+        ("CONFIG_ENTRY_MINOR_VERSION: Final = OTHER\n", None),
+    ],
+)
+def test_release_minor_version_reads_the_annotated_constant(tmp_path, text, minor):
+    """Regression: the released const.py annotates the constant with ``Final``.
+
+    The old pattern only matched ``NAME = 8``, so it returned None and the
+    upgrade wait looked for the working tree's minor, which an old release
+    never writes: ``first_boot_state_saved`` timed out on every upgrade run.
+    """
+    (tmp_path / "const.py").write_text(text)
+    assert scenarios._release_minor_version(tmp_path) == minor
+
+
+def test_release_minor_version_reads_the_real_const_of_this_tree():
+    from custom_components.alpha_ems_manager import const
+
+    integration = scenarios.versions.REPO_ROOT / scenarios.versions.INTEGRATION_PATH
+    found = scenarios._release_minor_version(integration)
+    assert found == const.CONFIG_ENTRY_MINOR_VERSION
+
+
+def _old_release(tmp_path, const_text=OLD_CONST):
+    old = tmp_path / "tmp" / "custom_components" / "alpha_ems_manager"
+    old.mkdir(parents=True)
+    if const_text is not None:
+        (old / "const.py").write_text(const_text)
+    return old
+
+
+class OldBootSession(FakeSession):
+    """The old release's first boot: ``writes`` stands for what it saves."""
+
+    def __init__(self, log, config, writes):
+        super().__init__(log, config)
+        self.writes = writes
+        self.boots = 0
+
+    def start(self):
+        super().start()
+        self.boots += 1
+        if self.boots == 1:
+            self.writes(self.config)
+
+
+def _run_upgrade(tmp_path, monkeypatch, writes, const_text=OLD_CONST):
+    old = _old_release(tmp_path, const_text)
+    log = []
+    session = OldBootSession(log, tmp_path / "cfg", writes)
+    # The seed: the entry on minor 1, no dashboard record yet.
+    _write_entry(session.config, 1)
+    monkeypatch.setattr(versions, "extract_release", lambda v: old)
+    monkeypatch.setattr(scenarios.harness, "prepare", lambda *a: session)
+    monkeypatch.setattr(scenarios.seed, "copy_integration", lambda cfg: None)
+    # A bounded wait on a fake clock: every look costs one second, sleeps are free.
+    clock = {"now": 0.0}
+    monkeypatch.setattr(
+        scenarios.time,
+        "monotonic",
+        lambda: clock.__setitem__("now", clock["now"] + 1) or clock["now"],
+    )
+    monkeypatch.setattr(scenarios.time, "sleep", lambda s: None)
+    args = argparse.Namespace(workdir=tmp_path, python="p", timeout=1, ha_version="1")
+    result = RestartResult("upgrade-beta63", "1", "1")
+    scenarios.SCENARIOS["upgrade-beta63"].run(result, args)
+    saved = [c for c in result.checks if c.name == "first_boot_state_saved"]
+    return log, result, saved
+
+
+def _old_release_saves(config):
+    _write_entry(config, 8)
+    _write_dashboard(config, "abc")
+
+
+def test_upgrade_passes_the_real_wait_once_the_old_release_saved(tmp_path, monkeypatch):
+    """The old release saves the entry on its own minor 8 (the tree is on 9)."""
+    log, result, saved = _run_upgrade(tmp_path, monkeypatch, _old_release_saves)
+    assert len(saved) == 1 and saved[0].ok, saved
+    assert [k for k, _ in log] == ["start", "stop", "start", "stop"]
+    assert result.ok
+
+
+@pytest.mark.parametrize(
+    "writes",
+    [
+        pytest.param(lambda config: None, id="nothing-saved"),
+        pytest.param(
+            lambda config: _write_dashboard(config, "abc"), id="entry-still-seed"
+        ),
+        pytest.param(lambda config: _write_entry(config, 8), id="no-dashboard"),
+        pytest.param(lambda config: _write_entry(config, 7), id="entry-half-way"),
+    ],
+)
+def test_upgrade_fails_the_real_wait_when_the_old_boot_did_not_save(
+    tmp_path, monkeypatch, writes
+):
+    """Unsaved state must still fail the check, and hass is never restarted."""
+    log, result, saved = _run_upgrade(tmp_path, monkeypatch, writes)
+    assert len(saved) == 1 and not saved[0].ok
+    assert "not saved within" in saved[0].detail
+    assert [k for k, _ in log] == ["start", "stop"] and not result.ok
+
+
+def test_upgrade_with_an_unreadable_release_minor_fails_before_booting(
+    tmp_path, monkeypatch
+):
+    """No silent fallback to the tree's minor: the check fails and names it."""
+    log, result, saved = _run_upgrade(
+        tmp_path, monkeypatch, _old_release_saves, const_text="X = 1\n"
+    )
+    assert len(saved) == 1 and not saved[0].ok
+    assert "CONFIG_ENTRY_MINOR_VERSION not found" in saved[0].detail
+    assert [k for k, _ in log] == ["stop"] and not result.ok
+
+
 def test_upgrade_stops_before_the_restart_when_the_state_is_not_saved(
     tmp_path, monkeypatch
 ):
-    old = tmp_path / "tmp" / "custom_components" / "alpha_ems_manager"
-    old.mkdir(parents=True)
+    old = _old_release(tmp_path)
     log = []
     session = FakeSession(log, tmp_path / "cfg")
     monkeypatch.setattr(versions, "extract_release", lambda v: old)
