@@ -1484,6 +1484,7 @@ FLOOR_ENFORCE_NO_READBACK: Final = "no_cutoff_readback"
 FLOOR_ENFORCE_BUSY: Final = "run_in_progress"
 FLOOR_ENFORCE_NOT_OWNED: Final = "not_owned"
 FLOOR_ENFORCE_NOT_LIVE: Final = "not_live"
+FLOOR_ENFORCE_ABOVE_FLOOR: Final = "above_floor"
 FLOOR_ENFORCE_FAILED: Final = "send_failed"
 #: Not attempted: the backoff after a failed attempt has not passed yet.
 FLOOR_ENFORCE_BACKOFF: Final = "backoff"

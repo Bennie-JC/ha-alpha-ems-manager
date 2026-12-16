@@ -73,3 +73,29 @@ def decide_lp_floor_hold(
     if soc_percent > wanted_floor_percent:
         return LpHoldDecision(False, REASON_ABOVE_FLOOR)
     return LpHoldDecision(True, REASON_WRITE)
+
+
+# Hysteresis of the own power-0 floor hold (percent points above the wanted
+# floor). Above ``floor + RELEASE`` nothing of ours may block the battery: the
+# hold is released and the inverter runs natively. At or below ``floor + REARM``
+# the hold is written again. REARM < RELEASE, so SoC jitter around one threshold
+# cannot flap the dispatch; in between the current state is kept.
+FLOOR_HOLD_REARM_MARGIN_PERCENT = 2.0
+FLOOR_HOLD_RELEASE_MARGIN_PERCENT = 5.0
+
+
+def floor_hold_needed(
+    *, soc_percent: float | None, floor_percent: int, holding: bool
+) -> bool:
+    """Return whether a power-0 floor hold may be in place at this SoC.
+
+    ``holding`` says whether our hold exists now. An unknown SoC keeps the
+    protection (``True``): a hold is never dropped blind.
+    """
+    if soc_percent is None:
+        return True
+    if soc_percent <= floor_percent + FLOOR_HOLD_REARM_MARGIN_PERCENT:
+        return True
+    if soc_percent > floor_percent + FLOOR_HOLD_RELEASE_MARGIN_PERCENT:
+        return False
+    return holding

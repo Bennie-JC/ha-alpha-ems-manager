@@ -973,6 +973,7 @@ def test_own_mode_writes_the_floor_hold_when_control_is_active(issues, floor):
     )
     coord = _own_mode_coord(CONTROL_MODE_ACTIVE, SimpleNamespace(reserve=reserve))
     coord._discharge_cutoff_readback = lambda: 4
+    coord._read_soc_percent = lambda: float(floor)  # at the floor: the hold applies
     sent = []
 
     async def send(steps, *, now, verify):
