@@ -5,7 +5,9 @@ Developer reference for the Alpha EMS Manager integration. The
 document describes how it is put together and, where it matters, why.
 
 The design rules for EMS Next Generation are in
-[EMS_NG_ARCHITECTURE.md](EMS_NG_ARCHITECTURE.md).
+[EMS_NG_ARCHITECTURE.md](EMS_NG_ARCHITECTURE.md). The field names of the daily
+quarter watch in the diagnostics are in
+[ems-ng/QUARTER_WATCH_FIELDS.md](ems-ng/QUARTER_WATCH_FIELDS.md).
 
 Read this before changing the learning, persistence or energy-balance layers —
 several sections record decisions that a reasonable-looking change would silently

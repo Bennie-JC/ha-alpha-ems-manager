@@ -24,6 +24,7 @@ planned 15:00Z on the same capture.
 
 from __future__ import annotations
 
+from collections import deque
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -227,6 +228,15 @@ async def test_a_restart_mid_campaign_recovers_the_realised_figure(
     assert events[-1]["shortfall_kwh"] == pytest.approx(8.787, abs=1e-3)
 
 
+#: Completed rows of the live campaign plus a neighbour's; 7.5 kWh measured in all
+#: for the live one, above the 6.323 kWh the plan-bounded objective booked.
+_BATTERY_ROWS = [
+    {"quarter_start": "q0", "campaign_id": LIVE_CAMPAIGN, "realized_battery_kwh": 4.0},
+    {"quarter_start": "q1", "campaign_id": LIVE_CAMPAIGN, "realized_battery_kwh": 3.5},
+    {"quarter_start": "q2", "campaign_id": "other", "realized_battery_kwh": 9.9},
+]
+
+
 def _evidence_rig(**overrides: Any):
     """Return a coordinator carrying an open campaign and its mark."""
     coordinator = object.__new__(AlphaEmsCoordinator)
@@ -237,6 +247,8 @@ def _evidence_rig(**overrides: Any):
     coordinator._campaign_frozen_target_kwh = LIVE_TARGET
     coordinator._campaign_accrued_row = None
     coordinator._quarter = None
+    coordinator._campaign_id = LIVE_CAMPAIGN
+    coordinator._completed_quarters = deque(_BATTERY_ROWS)
     # The tolerance is a fraction of the pack as well as of the promise, so the
     # rig carries the reference installation's capacity rather than a stub number.
     coordinator.config = SimpleNamespace(battery_capacity_kwh=21.6)
@@ -299,6 +311,8 @@ def test_accrual_refreshes_the_evidence() -> None:
         _campaign_realized_kwh=0.0,
         _campaign_quarters_admitted=0,
         _dispatch_gap_records=[],  # an unowned booking is also noted as a gap
+        _campaign_booking_rows=[],
+        _campaign_booking_dropped=0,
     )
     coordinator._campaign_id = LIVE_CAMPAIGN
     coordinator._quarter_progress_unknown = False
@@ -371,8 +385,58 @@ def test_the_open_campaign_block_publishes_both_ends() -> None:
     coordinator._campaign_run_id = "c8297d1335c2a178"
     coordinator._campaign_objective_rows = 33
     coordinator._quarter = None
+    coordinator._completed_quarters = deque(_BATTERY_ROWS)
 
     block = coordinator._open_campaign_block()
 
     assert block["campaign_end"] == OBSERVED_END.isoformat()
     assert block["planned_end"] == PLANNED_END.isoformat()
+
+
+def test_the_mark_carries_the_uncapped_battery_total_beside_the_objective() -> None:
+    coordinator, mark = _evidence_rig()
+    coordinator._refresh_lifecycle_evidence()
+
+    assert mark["realized_kwh"] == pytest.approx(6.323)
+    assert mark["battery_kwh"] == pytest.approx(7.5)  # not the neighbour's 9.9
+
+
+def test_the_mark_battery_total_includes_the_open_quarter() -> None:
+    coordinator, mark = _evidence_rig()
+    coordinator._quarter = SimpleNamespace(
+        campaign_id=LIVE_CAMPAIGN,
+        quarter_start=datetime(2030, 1, 1, tzinfo=UTC),
+        intent="grid_charge",
+    )
+    coordinator._quarter_battery_kwh = 0.4
+    coordinator._quarter_grid_export_kwh = 0.0
+    coordinator._open_quarter_objective_kwh = lambda: 0.0
+    coordinator._refresh_lifecycle_evidence()
+
+    assert mark["battery_kwh"] == pytest.approx(7.9)
+
+
+def test_the_open_campaign_block_publishes_the_battery_total_and_flag() -> None:
+    coordinator = object.__new__(AlphaEmsCoordinator)
+    coordinator._campaign_id = LIVE_CAMPAIGN
+    coordinator._campaign_instance_id = LIVE_INSTANCE
+    coordinator._campaign_end_utc = OBSERVED_END
+    coordinator._campaign_planned_end_utc = PLANNED_END
+    coordinator._campaign_boundary = CAMPAIGN_BOUNDARY_BATTERY
+    coordinator._campaign_started_at = NOW
+    coordinator._campaign_frozen_target_kwh = LIVE_TARGET
+    coordinator._campaign_opening_target_kwh = LIVE_TARGET
+    coordinator._campaign_realized_kwh = 6.323
+    coordinator._campaign_quarters_admitted = 13
+    coordinator._campaign_accrued_row = None
+    coordinator._campaign_run_id = "c8297d1335c2a178"
+    coordinator._campaign_objective_rows = 33
+    coordinator._quarter = None
+    coordinator._completed_quarters = deque(_BATTERY_ROWS)
+
+    for measurable in (True, False):
+        coordinator._campaign_measurable = measurable
+        block = coordinator._open_campaign_block()
+        assert block["campaign_battery_kwh"] == pytest.approx(7.5)
+        assert block["campaign_battery_measurable"] is measurable
+        assert block["campaign_committed_kwh"] == pytest.approx(6.323)

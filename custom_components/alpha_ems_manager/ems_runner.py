@@ -1855,6 +1855,12 @@ def snapshot_from_refresh(
             getattr(getattr(coordinator, "ledger", None), "netting_ytd", NettingYtd()),
             now,
             view.tz,
+            import_configured=bool(
+                getattr(coordinator.config, "grid_import_energy_entity", None)
+            ),
+            export_configured=bool(
+                getattr(coordinator.config, "grid_export_energy_entity", None)
+            ),
         ),
         pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
         pv_switch_open=getattr(
@@ -2444,8 +2450,25 @@ class ShadowRunner:
         if outcome.status == STATUS_OK and outcome.plan is not None:
             try:
                 step = outcome.plan.steps[0]
+                allow_grid = bool(
+                    getattr(
+                        getattr(coordinator, "config", None),
+                        "allow_grid_charging",
+                        True,
+                    )
+                )
+                try:
+                    no_command = step_has_no_battery_command(step, now, allow_grid)
+                except Exception:
+                    # The plan record itself must survive a classification error.
+                    no_command = False
+                    _LOGGER.debug("No-battery-command check failed", exc_info=True)
                 self.plan_execution.plan(
-                    _quarter_floor(now), step.charge_ac_kwh - step.discharge_ac_kwh
+                    _quarter_floor(now),
+                    step.charge_ac_kwh - step.discharge_ac_kwh,
+                    no_command=no_command,
+                    import_kwh=step.import_kwh,
+                    day=_quarter_floor(now).astimezone(view.tz).date(),
                 )
             except Exception:
                 _LOGGER.debug("Plan-execution plan failed", exc_info=True)

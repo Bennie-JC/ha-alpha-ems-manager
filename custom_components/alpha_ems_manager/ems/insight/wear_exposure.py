@@ -194,6 +194,64 @@ class WearExposureState:
         return state
 
 
+#: A day counts for the time-bound report with at least 75 % of its 96 quarters
+#: carrying a measured SoC step.
+TIME_BOUND_MIN_STEP_QUARTERS = 72
+TIME_BOUND_MIN_DAYS = 30
+DEFAULT_WARRANTY_YEARS = 10
+EFC_DEFINITION = (
+    "DC throughput (proxy from SoC steps) / (2 x nominal capacity), annualised"
+    " over days with at least 72 measured quarters"
+)
+
+
+def time_bound_report(
+    days: dict[str, dict[str, Any]],
+    capacity_kwh: float | None,
+    warranty_cycles: float | None,
+    warranty_years: float = DEFAULT_WARRANTY_YEARS,
+) -> dict[str, Any]:
+    """Annualised equivalent cycles against the time-bound warranty limit.
+
+    Display only: nothing here feeds the wear value. Total, never raises.
+    """
+    counted = [
+        d
+        for d in days.values()
+        if isinstance(d, dict)
+        and (_number(d.get("step_quarters")) or 0) >= TIME_BOUND_MIN_STEP_QUARTERS
+    ]
+    n_days = len(counted)
+    rolling = None
+    if n_days:
+        cycles = equivalent_cycles(
+            sum(_number(d.get("throughput_kwh")) or 0.0 for d in counted),
+            _number(capacity_kwh),
+        )
+        rolling = None if cycles is None else cycles * 365 / n_days
+    cycles_limit = _number(warranty_cycles)
+    years = _number(warranty_years)
+    limit = (
+        cycles_limit / years
+        if cycles_limit is not None and cycles_limit > 0 and years and years > 0
+        else None
+    )
+    ratio = None if rolling is None or limit is None else rolling / limit
+    return {
+        "efc_per_year_rolling": None if rolling is None else round(rolling, 2),
+        "efc_definition": EFC_DEFINITION,
+        "time_bound_efc_per_year": None if limit is None else round(limit, 2),
+        "ratio": None if ratio is None else round(ratio, 4),
+        "days_of_data": n_days,
+        "below_time_bound": bool(
+            n_days >= TIME_BOUND_MIN_DAYS
+            and rolling is not None
+            and limit is not None
+            and rolling < limit
+        ),
+    }
+
+
 def _restore_day(value: Any) -> dict[str, Any] | None:
     if not isinstance(value, dict):
         return None

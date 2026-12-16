@@ -103,3 +103,34 @@ def test_async_run_with_a_failing_recorder_uses_the_ledger() -> None:
         asyncio.run(coord.ems_shadow.async_run(coord, NOW, _view()))
     totals = coord.ems_shadow.year_totals
     assert totals is not None and totals.source == "ledger"
+
+
+def test_flags_are_wired_from_the_config_entities() -> None:
+    snap = ems_runner.snapshot_from_refresh(_coord(), NOW, _view(), None, ([], []))
+    totals = snap.year_totals
+    assert totals is not None
+    assert (totals.import_reason, totals.export_reason) == (
+        "not_configured",
+        "not_configured",
+    )
+
+
+def test_only_the_configured_meter_gets_a_statistics_reason() -> None:
+    coord = _coord(grid_import_energy_entity=IMP)
+    snap = ems_runner.snapshot_from_refresh(coord, NOW, _view(), None, ([], []))
+    totals = snap.year_totals
+    assert totals is not None
+    assert (totals.import_reason, totals.export_reason) == (
+        "no_statistics",
+        "not_configured",
+    )
+
+
+def test_configured_meters_with_rows_report_ok() -> None:
+    coord = _coord(grid_import_energy_entity=IMP, grid_export_energy_entity=EXP)
+    snap = ems_runner.snapshot_from_refresh(
+        coord, NOW, _view(), None, (_points(100.0, 104.0), _points(50.0, 51.0))
+    )
+    totals = snap.year_totals
+    assert totals is not None
+    assert (totals.import_reason, totals.export_reason) == ("ok", "ok")

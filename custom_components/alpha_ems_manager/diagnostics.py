@@ -86,7 +86,9 @@ from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
 from .ems.insight.reserve_raise import ReserveRaiseState
 from .ems.insight.value_labels import LABEL_DERIVED, not_computed
+from .ems.insight.wear_exposure import time_bound_report
 from .ems.optimizer.params import provenance_report
+from .ems.optimizer.wear_derivation import resolve_warranty_cycles
 from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import config_rule_statuses, options_from_config
 from .ems.tariffs.rule_status import OVERRIDE
@@ -824,6 +826,8 @@ def _year_totals(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
         "partial_year": totals.partial_year,
         "import_kwh": totals.import_kwh,
         "export_kwh": totals.export_kwh,
+        "import_reason": totals.import_reason,
+        "export_reason": totals.export_reason,
     }
 
 
@@ -1738,7 +1742,26 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
         },
         "formula": _WEAR_FORMULA,
         "basis": "dc_discharge",
+        "time_bound": _time_bound_block(coordinator),
     }
+
+
+def _time_bound_block(coordinator: Any) -> dict[str, Any]:
+    """Annualised cycles against the warranty years; reads defensively."""
+    state = getattr(coordinator, "wear_exposure", None)
+    days = getattr(state, "days", None)
+    config = getattr(coordinator, "config", None)
+    capacity = getattr(config, "battery_capacity_kwh", None)
+    if not (isinstance(capacity, int | float) and capacity > 0):
+        plan_inputs = getattr(
+            getattr(coordinator, "battery_plan", None), "inputs", None
+        )
+        capacity = getattr(plan_inputs, "capacity_kwh", None)
+    try:
+        cycles = resolve_warranty_cycles(entry_options(coordinator))
+    except Exception:
+        cycles = None
+    return time_bound_report(days if isinstance(days, dict) else {}, capacity, cycles)
 
 
 async def async_get_config_entry_diagnostics(

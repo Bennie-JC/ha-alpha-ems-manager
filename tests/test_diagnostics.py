@@ -709,7 +709,16 @@ async def test_insight_year_totals_show_source_and_flag(
         "partial_year": True,
         "import_kwh": 4.0,
         "export_kwh": 1.5,
+        "import_reason": "ok",
+        "export_reason": "ok",
     }
+    coordinator.ems_shadow.year_totals = YearTotals(
+        0.0, 0.0, "ledger", True, "not_configured", "no_row_at_year_start"
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["insight"]["year_totals"]
+    assert block["import_reason"] == "not_configured"
+    assert block["export_reason"] == "no_row_at_year_start"
 
 
 async def test_unloaded_entry_reports_the_price_source_disabled(
@@ -1469,6 +1478,7 @@ async def test_wear_cost_block_shape_and_value(
         "inputs",
         "formula",
         "basis",
+        "time_bound",
     }
     assert block["basis"] == "dc_discharge"
     assert block["source"] == "derived"
@@ -1477,6 +1487,44 @@ async def test_wear_cost_block_shape_and_value(
     assert block["inputs"]["net_investment_eur"] == 10000.0
     assert block["value"] > 0
     assert "out_of_band" not in block
+
+
+async def test_wear_cost_time_bound_block(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """time_bound has six fields, follows the warranty option and serialises."""
+    import json
+
+    options = dict(setup_integration.options)
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**options, "battery_warranty_cycles": 5000}
+    )
+    diag = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = diag["wear_cost"]["time_bound"]
+    assert set(block) == {
+        "efc_per_year_rolling",
+        "efc_definition",
+        "time_bound_efc_per_year",
+        "ratio",
+        "days_of_data",
+        "below_time_bound",
+    }
+    assert block["time_bound_efc_per_year"] == 500.0
+    json.dumps(diag, default=str)
+    json.dumps(block)
+
+
+def test_time_bound_block_without_wear_exposure() -> None:
+    """A coordinator without wear_exposure gives null values, no exception."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _time_bound_block
+
+    block = _time_bound_block(SimpleNamespace())
+    assert block["efc_per_year_rolling"] is None
+    assert block["ratio"] is None
+    assert block["days_of_data"] == 0
+    assert block["below_time_bound"] is False
 
 
 async def test_wear_cost_block_reports_the_override(

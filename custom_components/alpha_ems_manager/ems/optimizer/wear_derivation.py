@@ -82,6 +82,16 @@ def _bounded(value: Any, default: float, low: float, high: float) -> float:
     return default if number is None or not low <= number <= high else number
 
 
+def resolve_warranty_cycles(opts: Mapping[str, Any]) -> float:
+    """The warranty cycles option, bounded, default when absent or out of range."""
+    return _bounded(
+        opts.get(CONF_BATTERY_WARRANTY_CYCLES),
+        DEFAULT_BATTERY_WARRANTY_CYCLES,
+        MIN_BATTERY_WARRANTY_CYCLES,
+        MAX_BATTERY_WARRANTY_CYCLES,
+    )
+
+
 def resolve_wear_dc(
     options: Mapping[str, Any] | None,
     capacity_kwh: float | None,
@@ -118,12 +128,7 @@ def resolve_wear_dc(
         return WearResolution(
             FALLBACK_WEAR_EUR_PER_DC_KWH, WEAR_SOURCE_FALLBACK, inputs
         )
-    cycles = _bounded(
-        opts.get(CONF_BATTERY_WARRANTY_CYCLES),
-        DEFAULT_BATTERY_WARRANTY_CYCLES,
-        MIN_BATTERY_WARRANTY_CYCLES,
-        MAX_BATTERY_WARRANTY_CYCLES,
-    )
+    cycles = resolve_warranty_cycles(opts)
     residual = _bounded(
         opts.get(CONF_BATTERY_RESIDUAL_VALUE_PERCENT),
         DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
