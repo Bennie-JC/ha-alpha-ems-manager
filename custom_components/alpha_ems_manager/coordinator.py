@@ -411,6 +411,7 @@ from .const import (
     PRICE_FLAG_IMPORT_CROSS_CHECK_FAILED,
     PRICE_LEG_ALL_IN_CASH,
     PRICE_SOURCES,
+    PRICE_TOMORROW_NOT_PUBLISHED,
     PRICE_UNAVAILABLE_NOT_CONFIGURED,
     PRICE_UNAVAILABLE_OPTIONS_UNREADABLE,
     PRICE_UNAVAILABLE_SOURCE_UNAVAILABLE,
@@ -16620,6 +16621,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.price_own_rejected[day] = verdict.reason or "rejected"
             return None
         self.price_own_rejected.pop(day, None)
+        # The forecast carries only the target day; the flag reports whether the
+        # store also holds the next day completely (diagnostic only).
+        next_day = store.get_day(day + timedelta(days=1)) if store else None
+        tomorrow_ready = next_day is not None and next_day.complete
         forecast = build_price_forecast(
             (("today", price_day_to_blocks(stored)),),
             tz_key=str(tz),
@@ -16629,7 +16634,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             adjustment=0.0,
             apply_vat=False,
             today_available=True,
-            tomorrow_available=True,
+            tomorrow_available=tomorrow_ready,
+            tomorrow_reason=None if tomorrow_ready else PRICE_TOMORROW_NOT_PUBLISHED,
             provenance=PriceProvenance(
                 source_updated_at=store.fetched_at(day) if store is not None else None
             ),
