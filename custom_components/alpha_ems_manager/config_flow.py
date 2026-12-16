@@ -767,6 +767,29 @@ def _page_clearable(schema: vol.Schema) -> tuple[str, ...]:
     return tuple(k for k in _AIRCO_CLEAR_CHECKBOX_KEYS if k in page_keys)
 
 
+#: Optional keys of the economics page cleared through a ``clear_<key>`` checkbox.
+_ECONOMICS_CLEARABLE: tuple[str, ...] = (
+    CONF_MAX_EXPORT_KW,
+    CONF_BATTERY_INVESTMENT_EUR,
+    CONF_BATTERY_SUBSIDY_EUR,
+    CONF_OTHER_ONE_TIME_CREDIT_EUR,
+    CONF_BATTERY_INVESTMENT_DATE,
+    CONF_BOILER_INVESTMENT_EUR,
+    CONF_PV_INVESTMENT_EUR,
+    CONF_HEAT_PUMP_INVESTMENT_EUR,
+)
+#: Optional keys of the supplier page cleared through a checkbox.
+_SUPPLIER_CLEARABLE: tuple[str, ...] = (CONF_SUPPLIER_ID, CONF_CONTRACT_ID)
+#: Statutory overrides of the advanced supplier page cleared through a checkbox
+#: (empty means automatic). The export floor clears back to its default.
+_SUPPLIER_ADVANCED_CLEARABLE: tuple[str, ...] = (
+    CONF_ENERGY_TAX_EUR_KWH,
+    CONF_EXPORT_TAX_REFUND_EUR_KWH,
+    CONF_FEED_IN_FEE_EUR_KWH,
+    CONF_EXPORT_FLOOR_EUR_KWH,
+)
+
+
 _TRADE_GAIN_SELECTOR = _number_selector(
     minimum=MIN_MINIMUM_TRADE_GAIN_EUR,
     maximum=MAX_MINIMUM_TRADE_GAIN_EUR,
