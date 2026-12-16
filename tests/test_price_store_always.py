@@ -173,3 +173,112 @@ def test_diagnostics_and_notice_ignore_a_populated_store_with_option_off() -> No
     price_notice.sync_price_issue(coord, NOW)
     coord.ems_price_notice.update.assert_not_called()
     store.get_day.assert_not_called()
+
+
+# --- through the real refresh (option off, real Home Assistant setup) ---------
+
+
+async def _setup_option_off(hass, mock_config_entry):
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from custom_components.alpha_ems_manager.const import (
+        CONF_OWN_PRICE_SOURCE_ENABLED,
+    )
+
+    entry = MockConfigEntry(
+        domain=mock_config_entry.domain,
+        title=mock_config_entry.title,
+        data=mock_config_entry.data,
+        options={CONF_OWN_PRICE_SOURCE_ENABLED: False},
+        version=mock_config_entry.version,
+        entry_id="always-store-entry",
+    )
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry.runtime_data
+
+
+def _external_forecasts(coord, price: float):
+    """Real ``PriceForecast`` objects, built the way an external source would."""
+    from homeassistant.util import dt as dt_util
+
+    now = dt_util.now()
+    tz = dt_util.get_default_time_zone()
+    scratch = PriceStore(coord.hass, "scratch", 400)
+    out = {}
+    saved = coord.price_store, coord.price_service
+    coord.price_service = object()  # only while the helper builds forecasts
+    coord.price_store = scratch
+    try:
+        for d in (now.date(), now.date() + timedelta(days=1)):
+            quarters = market_day_quarters(d)
+            scratch.put_day(
+                build_price_day(d, "scratch", dict.fromkeys(quarters, price), []), now
+            )
+            out[d] = coord._own_price_forecast(d, tz, now)
+    finally:
+        coord.price_store, coord.price_service = saved
+    assert all(f is not None and f.available for f in out.values())
+    return out
+
+
+def _observable(coord):
+    return (
+        coord.price_forecasts,
+        coord.priced_quarters(),
+        coord.market_quarters(),
+    )
+
+
+async def test_refresh_persists_external_days_with_option_off(
+    hass, mock_config_entry, source_entities
+) -> None:
+    coord = await _setup_option_off(hass, mock_config_entry)
+    assert coord.price_service is None and coord.price_store is not None
+    forecasts = _external_forecasts(coord, 0.1)
+    with patch.object(coord, "_price_forecasts_safely", return_value=forecasts):
+        await coord._async_update_data()
+    for day in forecasts:
+        stored = coord.price_store.get_day(day)
+        assert stored is not None and stored.complete
+        assert stored.source == "external"
+
+
+async def test_refresh_option_off_equals_store_none(
+    hass, mock_config_entry, source_entities
+) -> None:
+    """AC-5: a populated store changes nothing the option-off refresh produces."""
+    from homeassistant.util import dt as dt_util
+
+    coord = await _setup_option_off(hass, mock_config_entry)
+    today = dt_util.now().date()
+    forecasts = _external_forecasts(coord, 0.1)
+
+    # Before the change: no store at all.
+    coord.price_store = None
+    with patch.object(coord, "_price_forecasts_safely", return_value=forecasts):
+        await coord._async_update_data()
+    before = _observable(coord)
+
+    # After: a store that holds a complete own day with other prices.
+    store = PriceStore(hass, "e-eq", 400)
+    own = _own_day(today)
+    store.put_day(own, NOW)
+    coord.price_store = store
+    coord.price_forecasts = {}
+    with (
+        patch.object(coord, "_price_forecasts_safely", return_value=forecasts),
+        patch.object(
+            AlphaEmsCoordinator, "_with_own_prices", side_effect=AssertionError
+        ) as with_own,
+    ):
+        await coord._async_update_data()
+    after = _observable(coord)
+
+    assert not with_own.called
+    assert after == before
+    assert after[0] == forecasts
+    # the own day was neither read into planning nor overwritten
+    assert store.get_day(today) is own

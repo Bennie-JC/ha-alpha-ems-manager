@@ -432,3 +432,59 @@ async def test_two_timer_runs_collapse_in_the_coordinators_own_debouncer(
         async_fire_time_changed(hass, start + timedelta(seconds=30))
         await hass.async_block_till_done()
     assert update.await_count == 1
+
+
+# --- persistence call sites and the hole-fill gate (through the real methods) --
+
+
+def test_seed_hands_the_seeded_forecasts_to_persistence() -> None:
+    store = _FakeStore(_price_day(TODAY), _price_day(TOMORROW))
+    c = _coordinator(store, _FakeService(store))
+    now = datetime(2026, 6, 10, 9, 0, tzinfo=MARKET_TZ)
+    with (
+        patch.object(coord_mod.dt_util, "now", return_value=now),
+        patch.object(
+            coord_mod.dt_util, "get_default_time_zone", return_value=MARKET_TZ
+        ),
+        patch.object(c, "_persist_price_days") as persist,
+    ):
+        c._seed_own_prices()
+    persist.assert_called_once()
+    assert persist.call_args.args[0] == c.price_forecasts
+    assert set(persist.call_args.args[0]) == {TODAY, TOMORROW}
+
+
+@pytest.mark.asyncio
+async def test_timer_hands_the_merged_forecasts_to_persistence() -> None:
+    c, _store, _service = _new_day_case()
+    with patch.object(c, "_persist_price_days") as persist:
+        await _run_timer(c)
+    persist.assert_called_once()
+    assert persist.call_args.args[0] == c.price_forecasts
+    assert persist.call_args.args[0][TOMORROW].available
+
+
+def _hole_case(option_on: bool):
+    store = _FakeStore(_price_day(TODAY))
+    c = _coordinator(store, _FakeService(store) if option_on else None)
+    c._price_index_resolver = lambda day, tz: (
+        lambda at: int((at - market_day_quarters(day)[0]) / timedelta(minutes=15))
+    )
+    return c, store
+
+
+def test_hole_fill_reads_the_store_only_with_the_option_on() -> None:
+    with patch.object(
+        coord_mod.dt_util, "get_default_time_zone", return_value=MARKET_TZ
+    ):
+        on, _ = _hole_case(True)
+        buy, sell = [None] * 96, [None] * 96
+        on._fill_price_holes_from_store(TODAY, buy, sell)
+        assert all(v is not None for v in buy)  # arming: the store does fill
+
+        off, store = _hole_case(False)
+        store.get_day = MagicMock(side_effect=AssertionError("store read"))
+        buy, sell = [None] * 96, [None] * 96
+        off._fill_price_holes_from_store(TODAY, buy, sell)
+        assert buy == [None] * 96 and sell == [None] * 96
+        store.get_day.assert_not_called()
