@@ -1,9 +1,8 @@
 name: Release
 
 # Manual release, keeping the beta version name, of a version that is already in manifest.json on main.
-# By default (prerelease = false) it is published as a full GitHub release and marked the latest
-# release, so HACS shows the installed version as latest. Set prerelease to true for a
-# pre-release, which is not the latest and which HACS hides unless beta versions are shown.
+# By default (prerelease = true) it is published as a GitHub pre-release and not as the latest
+# release; set prerelease to false for a full release.
 #
 # No zip asset is attached: hacs.json has no zip_release, so HACS installs
 # from the tagged source tree. The generated dashboard (YAML and JSON) is
@@ -22,10 +21,10 @@ on:
         required: true
         type: string
       prerelease:
-        description: Set to true only for a pre-release that HACS must not offer as latest
+        description: Publish as a GitHub pre-release (not the latest release). Set to false for a full release.
         required: false
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: write
