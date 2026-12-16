@@ -51,14 +51,19 @@ def _provider_from_forecast(monkeypatch):
     )
 
 
-def _step(i: int, imp: float = 0.0, exp: float = 0.0):
-    return _sc_step(i, imp=imp, exp=exp)
+def _step(i: int, imp: float = 0.0, exp: float = 0.0, grid: float = 0.0):
+    return _sc_step(i, imp=imp, exp=exp, grid_charge=grid)
 
 
 def make_view(anchor: datetime = ANCHOR) -> LpPlanView:
     """An LP plan that charges in steps 8-9 (02:00-02:30) and exports in 12."""
     steps = tuple(
-        _step(i, imp=1.5 if i in (8, 9) else 0.0, exp=2.0 if i == 12 else 0.0)
+        _step(
+            i,
+            imp=1.5 if i in (8, 9) else 0.0,
+            exp=2.0 if i == 12 else 0.0,
+            grid=1.5 if i in (8, 9) else 0.0,
+        )
         for i in range(STEPS)
     )
     return LpPlanView(
@@ -174,6 +179,110 @@ def test_lp_export_uses_the_export_price_and_value():
     assert attrs["price_eur_kwh"] == EXPORT[12]
     assert attrs["expected_value_eur"] == round(
         EXPORT[12] * 2.0, ECONOMIC_EUR_PRECISION
+    )
+
+
+def _export_target(index: int, quarters: int = 1) -> dict:
+    start = ANCHOR + timedelta(hours=0.25 * index)
+    return {
+        "intent": "net_export",
+        "plan_source": "lp",
+        "window_start": start.isoformat(),
+        "window_end": (start + timedelta(minutes=15 * quarters)).isoformat(),
+        "battery_target_kwh": 2.0,
+    }
+
+
+def _custom_view(steps) -> LpPlanView:
+    n = len(steps)
+    return LpPlanView(
+        anchor=ANCHOR,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=tuple(steps), simultaneous_steps=()),
+        import_price=IMPORT[:n],
+        export_price=EXPORT[:n],
+        load_kwh=(0.2,) * n,
+        pv_kwh=(0.0,) * n,
+        soc0_kwh=3.0,
+    )
+
+
+def _attrs(view, target):
+    coord = fake_coordinator(source="lp", view=view, targets=[target])
+    return sensor_module._next_planned_action_attributes(coord)
+
+
+def test_net_value_subtracts_the_import_cost_newest_purchase_first():
+    attrs = _attrs(make_view(), _export_target(12))
+    cost = 1.5 * IMPORT[9] + 0.5 * IMPORT[8]
+    assert attrs["net_value_eur"] == round(
+        attrs["expected_value_eur"] - cost, ECONOMIC_EUR_PRECISION
+    )
+    assert attrs["net_value_eur"] < attrs["expected_value_eur"]
+    assert "estimate" in attrs["net_value_basis"]
+
+
+def test_net_value_equals_gross_after_pv_only_charge():
+    steps = [_sc_step(i) for i in range(16)]
+    steps[9] = _sc_step(9, charge=1.5, grid_charge=0.0)
+    steps[12] = _sc_step(12, exp=2.0)
+    attrs = _attrs(_custom_view(steps), _export_target(12))
+    assert attrs["net_value_eur"] == attrs["expected_value_eur"]
+
+
+def test_net_value_walk_stops_at_an_earlier_export_step():
+    steps = [_sc_step(i) for i in range(16)]
+    steps[6] = _sc_step(6, grid_charge=5.0)
+    steps[8] = _sc_step(8, exp=1.0)
+    steps[10] = _sc_step(10, grid_charge=0.5)
+    steps[12] = _sc_step(12, exp=2.0)
+    attrs = _attrs(_custom_view(steps), _export_target(12))
+    assert attrs["net_value_eur"] == round(
+        attrs["expected_value_eur"] - 0.5 * IMPORT[10], ECONOMIC_EUR_PRECISION
+    )
+
+
+def test_net_value_of_charge_is_the_gross_value_and_idle_is_none():
+    view = make_view()
+    attrs = _attrs(
+        view,
+        lp_charge_target(
+            ANCHOR + timedelta(hours=2), ANCHOR + timedelta(hours=2, minutes=15)
+        ),
+    )
+    assert attrs["net_value_eur"] == attrs["expected_value_eur"]
+    coord = fake_coordinator(source="lp", view=view, targets=[], reason="lp_rests")
+    idle = sensor_module._next_planned_action_attributes(coord)
+    assert idle["net_value_eur"] is None and idle["expected_value_eur"] is None
+    stretch = _sc_coord(_sc_view([0.1, 0, 0]))
+    attrs = sensor_module._next_planned_action_attributes(stretch)
+    assert attrs["net_value_eur"] is None and attrs["expected_value_eur"] is None
+
+
+def test_net_value_with_real_lp_series_rows():
+    from custom_components.alpha_ems_manager.ems_plan_view import lp_series_rows
+
+    # Hand-made case first: the make_view plan.
+    hand = _attrs(make_view(), _export_target(12))
+    assert hand["net_value_eur"] < hand["expected_value_eur"]
+    steps = [_sc_step(i) for i in range(16)]
+    steps[8] = _sc_step(8, charge=1.5, imp=1.5, grid_charge=1.5)
+    steps[9] = _sc_step(9, charge=1.0, imp=1.0, grid_charge=1.0)
+    steps[12] = _sc_step(12, discharge=2.0, exp=2.0)
+    view = _custom_view(steps)
+    rows = lp_series_rows(view, None)
+    assert rows[12]["action"] == "export" and rows[12]["export_kw"] == 8.0
+    assert rows[8]["action"] == "charge" and rows[9]["action"] == "charge"
+    window_kwh = rows[12]["export_kw"] * 0.25
+    bought = {k: rows[k]["import_kw"] * 0.25 for k in (8, 9)}
+    cost, left = 0.0, window_kwh
+    for k in (9, 8):
+        take = min(bought[k], left)
+        cost += take * rows[k]["import_price"]
+        left -= take
+    attrs = _attrs(view, _export_target(12))
+    assert attrs["net_value_eur"] == pytest.approx(
+        attrs["expected_value_eur"] - cost, abs=1e-3
     )
 
 
@@ -1273,6 +1382,7 @@ def _sc_step(
     charge: float = 0.0,
     imp: float = 0.0,
     exp: float = 0.0,
+    grid_charge: float = 0.0,
 ):
     """A full step; ``discharge`` without export is a self_consume quarter."""
     return SimpleNamespace(
@@ -1282,7 +1392,7 @@ def _sc_step(
         charge_ac_kwh=charge,
         discharge_ac_kwh=discharge,
         pv_used_kwh=0.0,
-        grid_charge_kwh=0.0,
+        grid_charge_kwh=grid_charge,
         curtailed_kwh=0.0,
         spill_kwh=0.0,
         soc_kwh=3.0,

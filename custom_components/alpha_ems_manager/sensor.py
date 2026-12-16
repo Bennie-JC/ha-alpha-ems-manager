@@ -1584,8 +1584,36 @@ def _lp_next_self_consume(
         "planned_kwh": _round(kwh, BATTERY_KWH_PRECISION),
         "price_eur_kwh": None,
         "expected_value_eur": None,
+        "net_value_eur": None,
         "reason": coordinator.ems_live.reason,
     }
+
+
+_NET_VALUE_BASIS = (
+    "net_value_eur is expected_value_eur (gross value of the action window) minus, "
+    "for an export window, the grid-import cost of the energy bought before the "
+    "window and exported in it, attributed newest purchase first; PV charge is "
+    "free, an earlier export window ends the attribution, round-trip loss is "
+    "ignored; an estimate"
+)
+
+
+def _export_import_cost(view: LpPlanView, first: int, last: int) -> float:
+    """Return the estimated import cost of the energy an export window sells."""
+    steps = view.plan.steps
+    limit = min(len(steps), len(view.import_price))
+    window_kwh = sum(
+        float(steps[i].export_kwh) for i in range(max(first, 0), min(last, limit))
+    )
+    cost = 0.0
+    covered = 0.0
+    for i in range(min(first, limit) - 1, -1, -1):
+        if covered >= window_kwh or float(steps[i].export_kwh) > 0:
+            break
+        take = min(float(steps[i].grid_charge_kwh), window_kwh - covered)
+        cost += take * view.import_price[i]
+        covered += take
+    return cost
 
 
 def _lp_next_action(
@@ -1610,6 +1638,7 @@ def _lp_next_action(
             "planned_kwh": None,
             "price_eur_kwh": None,
             "expected_value_eur": None,
+            "net_value_eur": None,
             "reason": coordinator.ems_live.reason,
         }
     action = _LP_INTENT_ACTION[target["intent"]]
@@ -1631,12 +1660,17 @@ def _lp_next_action(
             view.export_price[index] * row.export_kwh
             - view.import_price[index] * row.import_kwh
         )
+    net = value
+    if action == ECONOMIC_ACTION_EXPORT:
+        net = value - _export_import_cost(view, first, last)
     return action, {
         "starts_at": iso_utc(start),
         "ends_at": iso_utc(end),
         "planned_kwh": _round(target.get("battery_target_kwh"), BATTERY_KWH_PRECISION),
         "price_eur_kwh": price,
         "expected_value_eur": _round(value, ECONOMIC_EUR_PRECISION),
+        "net_value_eur": _round(net, ECONOMIC_EUR_PRECISION),
+        "net_value_basis": _NET_VALUE_BASIS,
         "reason": coordinator.ems_live.reason,
     }
 
@@ -2087,6 +2121,7 @@ def _upcoming_campaigns(
                     else CAMPAIGN_BOUNDARY_BATTERY
                 ),
                 "expected_value_eur": 0.0,
+                "net_value_eur": 0.0,
                 "will_execute": False,
                 "skip_reason": None,
                 # **What the campaign buys, beside what it moves. beta.55.**
@@ -2121,6 +2156,9 @@ def _upcoming_campaigns(
         value = target.get("expected_value_eur")
         if isinstance(value, (int, float)):
             entry["expected_value_eur"] += float(value)
+        net_value = target.get("net_value_eur")
+        if isinstance(net_value, (int, float)):
+            entry["net_value_eur"] += float(net_value)
         export = intent == EXECUTION_INTENT_NET_EXPORT
         if not export:
             # The grid share is already frozen on every row, as the import the charge
@@ -2182,6 +2220,7 @@ def _upcoming_campaigns(
         entry["expected_value_eur"] = _round(
             entry["expected_value_eur"], ECONOMIC_EUR_PRECISION
         )
+        entry["net_value_eur"] = _round(entry["net_value_eur"], ECONOMIC_EUR_PRECISION)
         upcoming.append(entry)
     upcoming.sort(key=lambda item: item["starts_at"] or "")
     return upcoming[:MAX_UPCOMING_CAMPAIGNS_PUBLISHED]
