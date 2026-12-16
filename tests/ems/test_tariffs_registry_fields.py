@@ -33,7 +33,8 @@ EXPECTED: dict[ROW, dict[CompKey, tuple[float | None, str, bool, bool]]] = {
     ("frank-energie", D("2026-01-01")): {
         ("purchase_markup", None): (0.01815, "supplier_cost", True, False),
         ("feed_in_markup", None): (0.0182, "compensation", False, False),
-        ("fixed_monthly", None): (7.0, "fixed_cost", False, False),
+        # VAT basis corrected to incl. 21% by #2338; still unconfirmed (Frank states no basis).
+        ("fixed_monthly", None): (7.0, "fixed_cost", True, False),
         ("feed_in_bonus", "frank_panel_control_daytime"): (
             0.15,
             "conditional_bonus",
