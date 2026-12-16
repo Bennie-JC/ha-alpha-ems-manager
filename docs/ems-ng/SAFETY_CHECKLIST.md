@@ -256,7 +256,19 @@ is no middle step.
   while the mode-1 flag (`mode1_gate`) is open. A setup that is not
   recognised, an unreadable snapshot, a missing helper entity or missing
   shadow evidence refuses, and a lost snapshot (communication loss) closes an
-  open gate. Nothing supplies shadow evidence yet, so the gate ships closed.
+  open gate. Shadow evidence comes from the counter in `shadow_evidence.py`.
+- **The first real action (mode 1).** With the flag open, a `pv_only_charge`
+  row is armed and renewed in mode 1 with a negative power and the PV switch
+  on. The send sites (`_async_send_locked`, `_async_dispatch`) pass the flag to
+  `async_execute`, so closed, every mode-1 step is refused there too. Before
+  every send and renewal (arm, sustain, tick) the floor guard
+  (`mode1_floor_refusal`) reads `max(rounded_write_floor_percent, read-back
+  cutoff)`; unreadable means refuse. At or below it a start arms nothing (the
+  existing floor hold takes over) and a running run is stopped and cleaned up.
+  A read-back mismatch of the mode, the PV field or the power sign after one
+  retry stops the dispatch and cleans up (`_async_stop_failed_mode1`, enable
+  off first, cleanup only after the stop reads back). The cutoff setting
+  entity is never written. Verified by `tests/test_mode1_live_action.py`.
 - **Modes.** Mode 2 stays the only always-executable mode; mode 1 and a mode-2
   arm with the PV switch off are gated. Neither may jump from or to discharge:
   the state passes through hold, and a change inside the dwell is reported.

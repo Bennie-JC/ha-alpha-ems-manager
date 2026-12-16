@@ -159,6 +159,7 @@ def _send_rig(dry_run: bool, hass: MagicMock | None = None) -> MagicMock:
         coord_mod.AlphaEmsCoordinator._async_send_locked, me
     )
     me._executing_intent = MagicMock(return_value=PV)
+    me._mode1_open = False
     me._staged_write_landed = MagicMock(return_value=True)
     me.config.dry_run = dry_run
     me._dry_run_commands = 0
@@ -195,11 +196,24 @@ async def test_dry_run_makes_no_service_call_on_the_real_adapter() -> None:
 
 
 async def test_the_real_send_site_cannot_open_the_gate() -> None:
-    """The coordinator send site passes no gate result, so mode 1 is refused."""
+    """With the coordinator's mode-1 flag closed, the send site refuses mode 1."""
     hass = fake_hass()
     live = _send_rig(False, hass)
+    assert live._mode1_open is False
     assert not await live._async_send_locked(arm1(), now=_NOW, verify=None)
     hass.services.async_call.assert_not_called()
+
+
+async def test_the_send_site_passes_the_open_flag_and_sends_mode_one() -> None:
+    """The flag is the only switch: open, the same send site sends mode 1."""
+    hass = fake_hass()
+    live = _send_rig(False, hass)
+    live._mode1_open = True
+    assert await live._async_send_locked(arm1(), now=_NOW, verify=None)
+    options = [
+        c.args[2].get("option") for c in hass.services.async_call.await_args_list
+    ]
+    assert GATED_DISPATCH_MODE_LABELS[1] in options
 
 
 @pytest.mark.parametrize("owner", ["manual", "external", "returning", "bogus"])
@@ -359,3 +373,145 @@ def test_a_non_automatic_owner_refuses_a_pv_off_arm(owner: str) -> None:
     decision = authorize_start(safe, context, owner_state=owner, **kwargs)
     assert decision.authorized is False
     assert decision.refusal == REFUSE_OWNER_NOT_AUTOMATIC
+
+
+# --- floor guard (every send and renewal) ------------------------------------
+
+from custom_components.alpha_ems_manager.alphaess_device import (  # noqa: E402
+    MODE1_REFUSE_AT_FLOOR,
+    MODE1_REFUSE_CUTOFF_UNREADABLE,
+    MODE1_REFUSE_FLOOR_UNKNOWN,
+    MODE1_REFUSE_SOC_UNREADABLE,
+    mode1_floor_percent,
+    mode1_floor_refusal,
+)
+
+# Policy floor, write floor and cutoff are deliberately unequal. The reserve states
+# are the three of lessons 9f4c9193 / 7f243f0f: off (write floor = protection),
+# on-not-raised (same) and on-raised (higher write floor wins).
+RESERVE_STATES = {
+    "off": 12.0,
+    "on_not_raised": 12.0,
+    "on_raised": 33.0,
+}
+
+
+def _coordinator(write_floor: float, cutoff: float | None, monkeypatch):
+    coord = object.__new__(coord_mod.AlphaEmsCoordinator)
+    coord.hass = MagicMock()
+    reserve = types.SimpleNamespace(
+        rounded_write_floor_percent=write_floor,
+        effective_min_soc_percent=17.0,  # policy floor: never the guard's input
+    )
+    coord.data = {"battery_plan": types.SimpleNamespace(reserve=reserve)}
+    monkeypatch.setattr(coord_mod, "read_discharge_cutoff_percent", lambda hass: cutoff)
+    return coord
+
+
+@pytest.mark.parametrize("state", RESERVE_STATES)
+@pytest.mark.parametrize("cutoff", [8.2, 20.4, None])
+def test_floor_is_the_higher_of_write_floor_and_read_cutoff(
+    state, cutoff, monkeypatch
+) -> None:
+    write_floor = RESERVE_STATES[state]
+    coord = _coordinator(write_floor, cutoff, monkeypatch)
+    if cutoff is None:
+        assert coord.mode1_floor_refusal(99.0) == MODE1_REFUSE_CUTOFF_UNREADABLE
+        return
+    floor = max(write_floor, float(-(-cutoff // 1)))
+    assert mode1_floor_percent(write_floor, cutoff) == floor
+    assert coord.mode1_floor_refusal(floor) == MODE1_REFUSE_AT_FLOOR
+    assert coord.mode1_floor_refusal(floor - 0.5) == MODE1_REFUSE_AT_FLOOR
+    assert coord.mode1_floor_refusal(floor + 0.5) is None
+    # The policy floor (17) is not the guard's input.
+    assert coord.mode1_floor_refusal(17.5) == (
+        MODE1_REFUSE_AT_FLOOR if floor >= 17.5 else None
+    )
+
+
+def test_an_unreadable_soc_or_cutoff_refuses() -> None:
+    assert mode1_floor_refusal(None, 12.0, 8.0) == MODE1_REFUSE_SOC_UNREADABLE
+    assert mode1_floor_refusal(80.0, 12.0, None) == MODE1_REFUSE_CUTOFF_UNREADABLE
+    assert mode1_floor_refusal(80.0, None, 8.0) == MODE1_REFUSE_FLOOR_UNKNOWN
+
+
+def test_the_floor_is_the_same_after_a_restart_or_a_dead_man_expiry(
+    monkeypatch,
+) -> None:
+    """The guard keeps no state: a fresh coordinator decides like a running one."""
+    first = _coordinator(33.0, 20.4, monkeypatch)
+    again = _coordinator(33.0, 20.4, monkeypatch)  # restart / expiry: rebuilt
+    for soc in (20.0, 33.0, 33.1, 60.0):
+        assert first.mode1_floor_refusal(soc) == again.mode1_floor_refusal(soc)
+    assert again.mode1_floor_refusal(33.0) == MODE1_REFUSE_AT_FLOOR
+
+
+# --- cleanup never undercuts the cutoff and never writes its entity -----------
+
+
+def test_cleanup_is_at_or_above_the_cutoff_and_never_writes_the_cutoff_entity() -> None:
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        DISPATCH_CUTOFF_SOC,
+        NUMBER_DISCHARGE_CUTOFF_SOC,
+        SENSOR_DISCHARGE_CUTOFF_SOC,
+        plan_dispatch_cleanup,
+    )
+
+    inverter_cutoff = {NUMBER_DISCHARGE_CUTOFF_SOC, SENSOR_DISCHARGE_CUTOFF_SOC}
+    for cutoff in (9, 21, 34):
+        steps = plan_dispatch_cleanup(cutoff)
+        written = [s for s in steps if s.entity_id == DISPATCH_CUTOFF_SOC]
+        assert written, "cleanup must rewrite the volatile dispatch cutoff"
+        assert all(s.value >= cutoff for s in written)
+        assert not inverter_cutoff & {s.entity_id for s in steps}
+    # Unreadable cutoff: no cutoff value of ours is written at all.
+    assert not [
+        s for s in plan_dispatch_cleanup(None) if s.entity_id == DISPATCH_CUTOFF_SOC
+    ]
+
+
+# --- a stop, cleanup or floor hold never depends on the flag ----------------
+
+
+@pytest.mark.parametrize("extended_open", [False, True])
+def test_a_stop_cleanup_or_floor_hold_is_sendable_under_the_gated_intent(
+    extended_open: bool,
+) -> None:
+    from custom_components.alpha_ems_manager.alphaess_device import (
+        plan_dispatch_cleanup,
+        plan_dispatch_floor_hold,
+        plan_dispatch_stop,
+    )
+
+    for steps in (
+        plan_dispatch_stop(),
+        plan_dispatch_cleanup(21),
+        plan_dispatch_floor_hold(34, 20, STANDARD_MODE_LABELS),
+    ):
+        assert (
+            dispatch_refusal(
+                PV,
+                steps,
+                extended_open=extended_open,
+                mode_labels=STANDARD_MODE_LABELS,
+            )
+            is None
+        )
+
+
+def test_a_zero_power_mode_one_list_is_still_refused_with_the_flag_closed() -> None:
+    assert (
+        dispatch_refusal(PV, arm1(power_kw=0.0), mode_labels=STANDARD_MODE_LABELS)
+        == CONTROL_REFUSE_DISPATCH_MODE
+    )
+    # And a mode-2 list with a power is no hold: refused, flag open or closed.
+    for extended_open in (False, True):
+        assert (
+            dispatch_refusal(
+                PV,
+                arm1(mode=2),
+                extended_open=extended_open,
+                mode_labels=STANDARD_MODE_LABELS,
+            )
+            == CONTROL_REFUSE_DISPATCH_MODE
+        )

@@ -48,8 +48,23 @@ Open API.
 
 Mode 1 (PV-only charge) is executable only while the mode-1 flag (`mode1_gate`)
 is open. The flag needs the setup recogniser to say recognised, the helper
-entities, and shadow evidence. Nothing supplies shadow evidence yet, so it ships
-closed. The `alphaess_extended_allowlist` option is kept but no gate reads it.
+entities, and shadow evidence (the counter in `shadow_evidence.py`). The flag is
+the only switch: there is no extra option. The `alphaess_extended_allowlist`
+option is kept but no gate reads it.
+
+With the flag open, a `pv_only_charge` row is armed and renewed in mode 1 with a
+negative power, the mode label the select itself offers and the PV switch on
+(never off on this path). Before every send and renewal (the refresh arm and
+sustain, and the sixty-second tick) the floor guard reads
+`max(rounded_write_floor_percent, read-back discharge cutoff)`; an unreadable
+cutoff, SoC or write floor refuses. At or below that floor mode 1 is not sent:
+a start arms nothing and the existing floor hold (mode 2 at zero) takes the
+battery, and a running mode-1 run is stopped and cleaned up. After a mode-1
+send the read-back also checks the PV field (on) and the power sign
+(negative); a mismatch after the one retry stops the dispatch and cleans up.
+The inverter's own discharge cutoff entity is only read, never written. A stop,
+a cleanup and the floor hold (no non-zero power) stay sendable under the
+PV-only intent whatever the flag says.
 The PV switch off and curtail follow their own flag (`pv_switch_gate`): the
 mode-1 flag plus the PV read-back. An unreadable read-back closes it, and so
 does a recorded last PV command that differs from the read-back; with no

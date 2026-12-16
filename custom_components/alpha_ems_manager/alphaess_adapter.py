@@ -49,6 +49,7 @@ from .alphaess_device import (
     DISPATCH_PV_SWITCH,
     DISPATCH_TIMER,
     FAMILIES,
+    GATED_DISPATCH_MODE_LABELS,
     OWNERSHIP_PROVABLE,
     REQUIRED_ENTITIES,
     SENSOR_DISPATCH_ACTIVE_POWER,
@@ -473,7 +474,7 @@ def dispatch_mode_of(label: str | None) -> int | None:
     """
     if label is None:
         return None
-    for mode, known in DISPATCH_MODE_LABELS.items():
+    for mode, known in {**GATED_DISPATCH_MODE_LABELS, **DISPATCH_MODE_LABELS}.items():
         if label == known:
             return mode
     return None

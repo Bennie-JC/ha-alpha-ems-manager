@@ -366,6 +366,22 @@ DISPATCH_MODE_MAP: dict[int, DispatchModeInfo] = {
 #: signed power and a live cutoff.
 DISPATCH_MODE_SOC_CONTROL: int = 2
 
+#: Charge from PV only. Sent only for the gated ``pv_only_charge`` intent, and only
+#: while the mode-1 flag is open (:func:`dispatch_refusal`).
+DISPATCH_MODE_PV_ONLY_CHARGE: int = 1
+
+
+def dispatch_mode_for_intent(intent: str | None) -> int:
+    """Return the dispatch mode an intent runs in: mode 1 for the gated intent.
+
+    Every other intent (and ``None``) stays on mode 2. This only names the mode;
+    whether it may be sent is :func:`dispatch_refusal`'s question.
+    """
+    if intent in CONTROL_GATED_DISPATCH_SIGNS:
+        return DISPATCH_MODE_PV_ONLY_CHARGE
+    return DISPATCH_MODE_SOC_CONTROL
+
+
 #: The dead-man, and the alternation that makes it re-armable.
 #:
 #: **The alternation is a workaround for a state-change trigger, not a policy.**
@@ -1062,7 +1078,9 @@ def dispatch_refusal(
     extended-dispatch gate and defaults to closed. Only while it is true is mode 1
     (:data:`CONTROL_GATED_DISPATCH_MODES`) accepted and the gated intent
     (``pv_only_charge``, negative power only) known. With the gate closed that
-    intent is refused outright, whatever mode its steps select.
+    intent is refused whatever mode its steps select, except for a list that
+    commands no power (a stop, a cleanup or the mode-2 floor hold): ending a
+    mode-1 run and falling back to the hold must never depend on the flag.
 
     **Labels come from the select.** ``mode_labels`` is
     :func:`resolve_mode_labels` of the options the select really offers. A mode
@@ -1073,19 +1091,28 @@ def dispatch_refusal(
     "impossible" is a property of today's code.
     """
     labels = mode_labels or {}
-    if intent in CONTROL_GATED_DISPATCH_SIGNS and not extended_open:
+    gated = intent in CONTROL_GATED_DISPATCH_SIGNS
+    # A list that commands no power at all is a stop, a cleanup or the floor hold
+    # (mode 2 at zero). Those must stay sendable under the gated intent whatever
+    # the flag says, or a mode-1 run could not be stopped once the flag closed.
+    hold_only = all(
+        (step.value or 0.0) == 0.0 for step in steps if step.entity_id == DISPATCH_POWER
+    )
+    if gated and not extended_open and not hold_only:
         return CONTROL_REFUSE_DISPATCH_MODE
     sign = CONTROL_EXECUTABLE_DISPATCH_SIGNS.get(intent) if intent else None
-    if extended_open and intent in CONTROL_GATED_DISPATCH_SIGNS:
+    if extended_open and gated:
         sign = CONTROL_GATED_DISPATCH_SIGNS[intent]
     executable = {
         labels[mode] for mode in CONTROL_EXECUTABLE_DISPATCH_MODES if mode in labels
     }
-    if extended_open and intent in CONTROL_GATED_DISPATCH_SIGNS:
-        # Mode 1 is only for the gated intent; mode 2 stays refused for it.
-        executable = {
+    if extended_open and gated:
+        # Mode 1 is only for the gated intent. Mode 2 stays refused for it,
+        # except as the zero-power floor hold the guard falls back to.
+        gated_labels = {
             labels[mode] for mode in CONTROL_GATED_DISPATCH_MODES if mode in labels
         }
+        executable = gated_labels | executable if hold_only else gated_labels
     # **PV switch off is curtailment, and only the open PV-switch flag may send
     # it.** It must also come before the activation boolean, which is what makes it
     # take effect.
@@ -1331,6 +1358,49 @@ def plan_dispatch_arm(
         ),
         CommandStep(*SERVICE_TURN_ON, DISPATCH_ENABLE),
     )
+
+
+MODE1_REFUSE_CUTOFF_UNREADABLE = "mode1_cutoff_unreadable"
+MODE1_REFUSE_SOC_UNREADABLE = "mode1_soc_unreadable"
+MODE1_REFUSE_FLOOR_UNKNOWN = "mode1_write_floor_unknown"
+MODE1_REFUSE_AT_FLOOR = "mode1_soc_at_or_below_floor"
+
+
+def mode1_floor_percent(
+    write_floor_percent: float | None, cutoff_percent: float | None
+) -> float | None:
+    """Return ``max(write floor, read-back cutoff)``, or ``None`` if either is unknown.
+
+    The write floor is the plan's ``rounded_write_floor_percent`` and the cutoff is
+    the inverter's own, read back and rounded up so an integer write is never below
+    it. Neither is a constant here, and the cutoff entity is only ever read.
+    """
+    if write_floor_percent is None or cutoff_percent is None:
+        return None
+    return max(float(write_floor_percent), float(math.ceil(cutoff_percent)))
+
+
+def mode1_floor_refusal(
+    soc_percent: float | None,
+    write_floor_percent: float | None,
+    cutoff_percent: float | None,
+) -> str | None:
+    """Return why mode 1 must not be sent or renewed now, or ``None`` if it may.
+
+    Checked before **every** send and renewal. An unreadable cutoff or SoC refuses,
+    and so does a SoC at or below the floor; the caller then uses the existing floor
+    hold (mode 2) instead of mode 1.
+    """
+    if cutoff_percent is None:
+        return MODE1_REFUSE_CUTOFF_UNREADABLE
+    floor = mode1_floor_percent(write_floor_percent, cutoff_percent)
+    if floor is None:
+        return MODE1_REFUSE_FLOOR_UNKNOWN
+    if soc_percent is None:
+        return MODE1_REFUSE_SOC_UNREADABLE
+    if float(soc_percent) <= floor:
+        return MODE1_REFUSE_AT_FLOOR
+    return None
 
 
 def plan_dispatch_power(power_kw: float) -> tuple[CommandStep, ...]:
