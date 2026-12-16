@@ -37,5 +37,6 @@ Puzzled by a decision it made? See [Diagnostics](diagnostics.md).
 
 ## Developer documentation
 
+- [Netting budget source for the last days of 2026](netting-budget-source.md) — research note
 - [Architecture](../ARCHITECTURE.md) — how the integration is built internally
 - [Trading Log](../TRADING_LOG.md) — a worked example of a logbook view
