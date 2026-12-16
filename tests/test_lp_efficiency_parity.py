@@ -27,6 +27,8 @@ def _coord(round_trip, confidence, windows, last_trusted=None, override=None):
     coord = _coordinator(_lp_solver)
     coord.config.battery_round_trip_efficiency_percent = 90.0
     coord.config.battery_efficiency_override_percent = override
+    coord.config.battery_charge_energy_entity = None
+    coord.config.battery_discharge_energy_entity = None
     coord.learned_battery = SimpleNamespace(
         round_trip=round_trip,
         confidence={"round_trip": confidence},
@@ -52,7 +54,9 @@ CASES = [
 ]
 
 
-@pytest.mark.parametrize(("name", "coord", "expected"), CASES, ids=[c[0] for c in CASES])
+@pytest.mark.parametrize(
+    ("name", "coord", "expected"), CASES, ids=[c[0] for c in CASES]
+)
 def test_lp_uses_the_resolved_efficiency(name, coord, expected):
     lp = _lp_pct(coord)
     resolved = ems_bridge.resolve_coordinator_efficiency(coord).value_pct
