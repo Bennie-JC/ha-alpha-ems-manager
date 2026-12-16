@@ -658,6 +658,7 @@ def test_price_supplier_issue_text_exists_in_en_and_nl():
         assert options["no_supplier"] and options["supplier_unresolved"]
         assert options["supplier_unconfirmed"]
         assert options["tariffs_unconfirmed"]
+        assert options["comparison_disabled"]
         unconfirmed = data["issues"]["supplier_profile_unconfirmed"]
         text = unconfirmed["fix_flow"]["step"]["confirm"]["description"]
         assert unconfirmed["title"] and "{supplier}" in text

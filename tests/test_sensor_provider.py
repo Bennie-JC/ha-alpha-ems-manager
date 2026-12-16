@@ -219,6 +219,19 @@ def test_no_samples_and_no_forecast_issued_names_the_missing_forecast(key, expec
     assert _code(coord, key) == expected
 
 
+def test_comparison_disabled_by_design_gets_its_own_reason():
+    coord = _trend_coord({"active": {}, "quantities": {}})
+    coord._ems_comparison_disabled = True
+    assert _code(coord, "forecast_reliability") == "comparison_disabled"
+    assert _code(coord, "forecast_error_trend_load") == "comparison_disabled"
+    assert _code(coord, "forecast_error_trend_pv") == "no_pv_forecast_issued"
+    coord._ems_comparison_disabled = False
+    assert _code(coord, "forecast_reliability") == "no_challenger_forecast"
+    coord._ems_comparison_disabled = True
+    coord._ems_issued_challenger = {1: 1.0}
+    assert _code(coord, "forecast_reliability") == "no_day_scored_yet"
+
+
 def test_no_samples_but_forecasts_issued_says_no_day_scored_yet():
     coord = _trend_coord(
         {"active": {}, "quantities": {}}, challenger={1: 1.0}, pv={1: 1.0}
