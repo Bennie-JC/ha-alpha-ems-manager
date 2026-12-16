@@ -102,17 +102,17 @@ class PhysicalFloor:
     confirmed: bool
 
 
-def _reserve_on_protection(
-    configured_min_soc_percent: float | None, device_limit_percent: float | None
-) -> float:
-    """Reserve ON protection floor: max(configured minimum, cutoff, 4).
+def _reserve_on_protection(device_limit_percent: float | None) -> float:
+    """Reserve ON protection floor: max(read-back cutoff, protection default).
 
-    The cutoff is only read, never written.
+    The manual minimum SoC does not feed it. The cutoff is only read, never
+    written.
     """
     values = [float(CONTROL_CUTOFF_MIN_PERCENT)]
-    for value in (configured_min_soc_percent, device_limit_percent):
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            values.append(float(value))
+    if isinstance(device_limit_percent, (int, float)) and not isinstance(
+        device_limit_percent, bool
+    ):
+        values.append(float(device_limit_percent))
     return max(values)
 
 
@@ -126,21 +126,20 @@ def physical_floor(
     One rule. Reserve OFF: the manual minimum, raised to the inverter's own
     discharge cutoff when that is readable (never below
     ``CONTROL_CUTOFF_MIN_PERCENT``). Reserve ON: the same lower bound,
-    max(manual minimum, read-back inverter cutoff, protection floor); the
-    automatic level floors sit above it and the higher floor wins. An
+    max(read-back inverter cutoff, protection floor); the manual minimum
+    is ignored. The automatic level floors sit above it and the higher floor
+    wins. An
     unreadable device limit (``None``) gives source ``default``, unconfirmed.
     The cutoff is only read, never written.
     """
     if emergency_enabled(options):
-        # Reserve ON: max(configured minimum, read-back cutoff, protection).
+        # Reserve ON: max(read-back cutoff, protection); manual min ignored.
         # The read-back is the inverter's own cutoff entity; the enforced
         # level floor is written to the dispatch helper, never to it.
         snapshot = build_reserve_snapshot(
             manual_min_percent=None,
             emergency_state=EmergencyState.ON_NOT_RAISED,
-            protection_floor_percent=_reserve_on_protection(
-                configured_min_soc_percent, device_limit_percent
-            ),
+            protection_floor_percent=_reserve_on_protection(device_limit_percent),
         )
         if device_limit_percent is None:
             return PhysicalFloor(
@@ -731,12 +730,7 @@ class EmergencyReserveRuntime:
             critical_load_kw=critical,
             backup_max_kw=backup_max,
             protection_floor_percent=_reserve_on_protection(
-                getattr(
-                    getattr(coordinator, "config", None),
-                    "battery_min_soc_percent",
-                    None,
-                ),
-                read_discharge_cutoff_percent(coordinator.hass),
+                read_discharge_cutoff_percent(coordinator.hass)
             ),
         )
         change_at, change_frac = _next_change(starts, floors)
