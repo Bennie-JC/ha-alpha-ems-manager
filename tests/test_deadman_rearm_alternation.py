@@ -237,3 +237,31 @@ async def test_the_attribute_resets_on_a_dispatch_scoped_stop(
     assert coordinator._sustained_expected_end is None
     assert coordinator._sustained_deadline is None
     assert coordinator._sustained_run_id is None
+
+
+# Duration transitions ------------------------------------------------------
+
+
+def test_a_healthy_20_to_25_write_is_not_stale(coordinator) -> None:
+    """The timer moves from 20 to 25 minutes ahead: later than before, never stale."""
+    record_write(coordinator, before=at(20), written_at=at(15, 5), minutes=25)
+    assert coordinator._deadman_is_stale(timer(at(40, 5)), RUN) is False
+
+
+def test_a_healthy_25_to_20_write_ends_earlier_and_is_not_stale(coordinator) -> None:
+    """The new end is earlier than the reading before the write, by design."""
+    previous = at(40, 5)
+    record_write(coordinator, before=previous, written_at=at(30, 5), minutes=20)
+    observed = at(50, 5)
+    assert observed > previous
+    assert coordinator._deadman_is_stale(timer(observed), RUN) is False
+
+
+def test_a_frozen_timer_after_a_20_minute_write_is_stale(coordinator) -> None:
+    """A write that moved nothing is flagged on a rise of the expected end."""
+    record_write(coordinator, before=at(10), written_at=at(15, 5), minutes=20)
+    assert coordinator._deadman_is_stale(timer(at(10)), RUN) is True
+    assert (
+        stop_reason_at(coordinator, at(10), at(30))
+        == EXECUTION_STOP_TIMER_NOT_REFRESHED
+    )

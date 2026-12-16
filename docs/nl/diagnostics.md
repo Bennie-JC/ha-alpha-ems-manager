@@ -140,6 +140,26 @@ betekent dat de markering aan staat maar het verslag niet klopt. Zie
 afgelopen opdracht met reden, doel, geleverde energie en wat er overbleef — zodat je het
 uren later nog kunt nakijken.
 
+**Waarom stopte de laatste uitvoering?** `execution.last_stop` bevat de laatste geverifieerde
+stop van een dispatch die van ons is (`null` vóór een stop) en `execution.recent_stops` de
+laatste tien, oudste eerst (`[]` vóór een stop). Er wordt niets vastgelegd als de dispatch niet
+van ons was of de stop niet te verifiëren was.
+
+| Veld | Betekenis |
+|---|---|
+| `at` | ISO-tijd van de stop |
+| `reason` | De stopreden (`null` als er geen was) |
+| `scope` | `row`, `campaign` of `abort` |
+| `authority` | Hoe ver we mochten schrijven (`full` of `stop_only`) |
+| `cadence` | `physical_tick` of `quarter_refresh` |
+| `quarter_start` | Start van het open kwartier, of `null` |
+| `applied_kw` | Het setpoint vóór de stop, of `null` |
+| `house_load_kw`, `pv_kw` | Live metingen bij de stop, of `null` als onleesbaar |
+| `limited_by` | Gesorteerde begrenzingen van het kwartier, `[]` zonder |
+
+De stop-tick staat ook in `stage_b.physical_decisions` met `stop_reason` gelijk aan dezelfde
+reden; andere regels houden `stop_reason: null`.
+
 ⚠️ Dit is **per sessie**. Een herstart wist het, met opzet: een bewaarde bewering over een
 sessie die niet meer draait, zou een verouderd feit zijn dat zich voordoet als een actueel
 feit.
