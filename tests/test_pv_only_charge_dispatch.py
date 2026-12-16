@@ -12,7 +12,6 @@ from custom_components.alpha_ems_manager import coordinator as coord_mod
 from custom_components.alpha_ems_manager.alphaess_adapter import (
     ControlActionNotPermitted,
     async_execute,
-    extended_dispatch_gate,
 )
 from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_ENABLE,
@@ -299,21 +298,6 @@ def test_a_pv_off_after_the_enable_is_refused_even_with_the_gate_open() -> None:
             mode_labels=STANDARD_MODE_LABELS,
         )
         == CONTROL_REFUSE_PV_SWITCH
-    )
-
-
-def test_pv_off_is_read_back_by_the_gate() -> None:
-    snap = MagicMock()
-    snap.inverter_model, snap.inverter_firmware = "m", "f"
-    snap.dispatch_enabled = snap.owner_marker = True
-    snap.dispatch_selected_mode = "x"
-    allow = frozenset({("m", "f")})
-    snap.dispatch_pv_enabled = False
-    assert extended_dispatch_gate(snap, allow, False).open
-    snap.dispatch_pv_enabled = True  # the switch did not go off
-    assert (
-        extended_dispatch_gate(snap, allow, False).reason
-        == "pv_switch_readback_mismatch"
     )
 
 

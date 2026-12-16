@@ -24,7 +24,7 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, callback
@@ -94,6 +94,9 @@ from .execution import instant_of
 from .normalization import parse_numeric
 from .own_context import OwnContextRegistry
 from .write_targets import resolve_step
+
+if TYPE_CHECKING:
+    from .alphaess_recognition import RecognitionReport
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -684,30 +687,21 @@ def parse_extended_allowlist(raw: str | None) -> frozenset[tuple[str, str]]:
     return frozenset(entries)
 
 
-def extended_dispatch_gate(
+def mode1_gate(
+    recognition: RecognitionReport | None,
     snapshot: DeviceSnapshot | None,
-    allowlist: frozenset[tuple[str, str]],
-    last_pv_command: bool | None,
+    shadow_evidence_ok: bool = False,
 ) -> GateResult:
-    """Decide whether mode 1, the PV switch and curtail may be used.
+    """Decide whether mode 1 (PV-only charge) may be used.
 
-    Pure and fail closed: unknown or unreadable means refuse. A refusal keeps
-    today's mode-2-only behaviour; this function writes nothing.
+    Pure and fail closed: ``None`` or unreadable input means refuse, and the only
+    ``open`` return is after every condition held, shadow evidence included. Reads
+    neither the allowlist option nor the last PV command; writes nothing.
     """
-    if not allowlist:
-        return GateResult(False, "allowlist_empty")
+    if recognition is None or not recognition.recognised:
+        return GateResult(False, "not_recognised")
     if snapshot is None:
         return GateResult(False, "snapshot_unavailable")
-    if not snapshot.inverter_model:
-        return GateResult(False, "model_unreadable")
-    if not snapshot.inverter_firmware:
-        return GateResult(False, "firmware_unreadable")
-    key = (
-        snapshot.inverter_model.strip().casefold(),
-        snapshot.inverter_firmware.strip().casefold(),
-    )
-    if key not in allowlist:
-        return GateResult(False, "model_firmware_not_allowlisted")
     if (
         snapshot.dispatch_enabled is None
         or snapshot.dispatch_selected_mode is None
@@ -715,10 +709,8 @@ def extended_dispatch_gate(
         or snapshot.owner_marker is None
     ):
         return GateResult(False, "helper_entity_missing")
-    if last_pv_command is None:
-        return GateResult(False, "pv_switch_no_command")
-    if snapshot.dispatch_pv_enabled != last_pv_command:
-        return GateResult(False, "pv_switch_readback_mismatch")
+    if not shadow_evidence_ok:
+        return GateResult(False, "shadow_evidence_missing")
     return GateResult(True, "open")
 
 
@@ -758,7 +750,7 @@ async def async_execute(
 ) -> int:
     """Send a planned command, and return how many steps were sent.
 
-    ``extended_open`` is the result of :func:`extended_dispatch_gate`; it defaults
+    ``extended_open`` is the result of :func:`mode1_gate`; it defaults
     to closed, and only while it is true may mode 1 (PV-only charge) be sent.
 
     **Never reached in this release.** The pipeline refuses first, and this

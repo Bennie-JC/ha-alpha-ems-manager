@@ -52,8 +52,7 @@ from .alphaess_adapter import (
     discover,
     dispatch_mode_of,
     dispatch_readback_compatible,
-    extended_dispatch_gate,
-    parse_extended_allowlist,
+    mode1_gate,
     read_discharge_cutoff_percent,
     read_dispatch_mode_labels,
     read_snapshot,
@@ -11321,17 +11320,24 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "execution_scope": _EXECUTION_SCOPE,
         }
 
-    def _extended_dispatch_gate_report(self, snapshot: Any) -> dict[str, Any]:
-        """The extended dispatch gate as reported in the control block.
+    def _mode1_gate(self, snapshot: Any) -> Any:
+        """The mode-1 flag, from the caller's snapshot (no new device read).
 
-        Nothing commands the PV switch yet, so no last command is known and the
-        PV-switch feature refuses. The gate is reported, never acted on here.
+        Nothing supplies shadow evidence yet, so it is always False and the flag
+        stays closed. Any failure to build the recognition fails closed.
         """
-        gate = extended_dispatch_gate(
-            snapshot,
-            parse_extended_allowlist(self.config.alphaess_extended_allowlist),
-            None,
-        )
+        try:
+            recognition = recognise(read_recognition_inputs(self.hass, snapshot))
+        except Exception:  # pragma: no cover - read_recognition_inputs never raises
+            recognition = None
+        return mode1_gate(recognition, snapshot, shadow_evidence_ok=False)
+
+    def _extended_dispatch_gate_report(self, snapshot: Any) -> dict[str, Any]:
+        """The mode-1 flag as reported in the control block (diagnostics key kept).
+
+        Reported, never acted on here.
+        """
+        gate = self._mode1_gate(snapshot)
         return {"open": gate.open, "reason": gate.reason}
 
     @callback
@@ -16962,6 +16968,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         capability = discover(self.hass)
         snapshot = read_snapshot(self.hass, options=self._schedule_options)
+        # The mode-1 flag, built once from this snapshot and handed to every
+        # consumer; closed while nothing supplies shadow evidence.
+        mode1_open = self._mode1_gate(snapshot).open
+        self.ems_shadow.extended_dispatch_open = mode1_open
         # One snapshot for the whole evaluation, so the gate cannot see a
         # different world halfway through deciding.
         flows_now = self.read_flows()
@@ -17475,6 +17485,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             refusal = dispatch_refusal(
                 live_intent,
                 commands,
+                extended_open=mode1_open,
                 mode_labels=read_dispatch_mode_labels(self.hass),
             )
         if refusal is not None:

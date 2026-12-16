@@ -1661,6 +1661,16 @@ def snapshot_from_refresh(
     )
     return BridgeSnapshot(
         now=now,
+        # The mode-1 flag the coordinator set from its last gate evaluation;
+        # closed unless it is exactly True.
+        extended_dispatch_open=(
+            getattr(
+                getattr(coordinator, "ems_shadow", None),
+                "extended_dispatch_open",
+                False,
+            )
+            is True
+        ),
         tariffs_confirmed=tariffs_confirmed,
         tariff_reasons=tariff_reasons,
         tariff_blocked_steps=by_step.blocked,
