@@ -96,3 +96,27 @@ def test_partial_year_headroom_ignores_ledger_export(
     imp_kwh, exp_kwh, partial_year, expected
 ):
     assert _netting3(imp_kwh, exp_kwh, partial_year) == pytest.approx(expected)
+
+
+def _year_change(headroom):
+    """Three 2026 netting quarters, then one 2027 quarter; 1 kWh per quarter."""
+    return marginal_export_prices(
+        [IMP] * 4,
+        [FEED] * 4,
+        [True, True, True, False],
+        [1.0] * 4,
+        headroom,
+        0.0,
+    ).prices
+
+
+def test_year_change_partial_headroom_is_used_in_2026_only():
+    assert _year_change(2.0) == pytest.approx((IMP, IMP, FEED, FEED))
+
+
+def test_year_change_large_headroom_is_not_carried_into_2027():
+    assert _year_change(100.0) == pytest.approx((IMP, IMP, IMP, FEED))
+
+
+def test_year_change_exhausted_headroom_prices_2026_at_feed_in():
+    assert _year_change(0.0) == pytest.approx((FEED, FEED, FEED, FEED))

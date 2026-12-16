@@ -127,7 +127,10 @@ Wie de batterij op dit moment bestuurt: de integratie, jij of een andere schrijv
 
 Hoeveel laadcampagnes er vandaag (lokale dag) zijn gestart, zodat pulseren zichtbaar
 wordt. Opeenvolgende laadkwartieren tellen als één start; de teller springt om
-middernacht terug naar nul.
+middernacht terug naar nul. De stand van de huidige dag blijft behouden na een
+herstart van Home Assistant; een herstart zet hem niet terug. De diagnosetellers (deze
+stand, de recente regelgebeurtenissen en dispatch-gap-records, en een levenslange
+herstarttelling) worden in de opslag van de integratie bewaard.
 
 ### Planned Battery Power
 
@@ -178,7 +181,7 @@ De vroegere waarden `dp`, `dp_plan` en `dp_ledger` zijn in beta.60 vervallen.
 | `economic_value` | `plan_source`, `basis` (`lp` / `lp_ledger`), `realised_export_value_eur`, `realised_self_consumption_value_eur`, `realised_energy_value_eur` | LP-grootboek |
 | `battery_roi` (entiteit `battery_return`) | `plan_source`, `basis` (`lp` / `lp_ledger`), `lp_sealed_days`, `lp_incomplete_days`, `daily_delta_eur` | LP-grootboek, alleen afgesloten dagen |
 | `minimum_soc_forecast` | `plan_source`, `basis` (`lp` / `lp_plan`), `reason`, `minutes_until` | LP-plan; `reason` is de reden voor de reservegrens van het plan |
-| `lp_plan_series` | `plan_source`, `basis` (`lp` / `lp_plan`), `quarters`, `step_minutes`, `battery_kw_sign` | LP-plan, hele horizon |
+| `lp_plan_series` | `plan_source`, `basis` (`lp` / `lp_plan`), `quarters`, `step_minutes`, `reserve_pct` (reservevloer van het plan, `null` zonder plan), `battery_kw_sign` | LP-plan, hele horizon |
 | `expected_house_load_today` | `plan_source`, `basis` (`lp` / `lp_plan`), `lp_house_load_kw`, `lp_house_load_total_kwh` | LP-plan, verbruiksreeks |
 | `expected_house_load_tomorrow` | `plan_source`, `basis` (`lp` / `lp_plan`), `lp_house_load_kw`, `lp_house_load_total_kwh` | LP-plan, verbruiksreeks |
 

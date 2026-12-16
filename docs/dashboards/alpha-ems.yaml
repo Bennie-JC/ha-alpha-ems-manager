@@ -71,19 +71,25 @@ views:
         {% if r[''action''] == ''charge'' and r[''import_kw''] > 0 %}{% set ns.n =
         ns.n + 1 %}- {{ as_timestamp(r[''start'']) | timestamp_custom(''%H:%M'') }}
         Charge from grid, {{ ''%.2f'' | format(kwh) }} kWh, {{ ''%.3f'' | format(r[''import_price''])
-        }} EUR/kWh
+        }} EUR/kWh{% if r[''soc_pct''] is number %}, expected SoC {{ r[''soc_pct'']
+        | round(0) | int }} %{% endif %}
 
         {% elif r[''action''] == ''charge'' %}{% set ns.n = ns.n + 1 %}- {{ as_timestamp(r[''start''])
         | timestamp_custom(''%H:%M'') }} Charge from solar, {{ ''%.2f'' | format(kwh)
-        }} kWh, {{ ''%.3f'' | format(r[''import_price'']) }} EUR/kWh
+        }} kWh, {{ ''%.3f'' | format(r[''import_price'']) }} EUR/kWh{% if r[''soc_pct'']
+        is number %}, expected SoC {{ r[''soc_pct''] | round(0) | int }} %{% endif
+        %}
 
         {% elif r[''action''] == ''discharge'' %}{% set ns.n = ns.n + 1 %}- {{ as_timestamp(r[''start''])
         | timestamp_custom(''%H:%M'') }} Discharge to the house, {{ ''%.2f'' | format(kwh)
-        }} kWh, {{ ''%.3f'' | format(r[''export_price'']) }} EUR/kWh
+        }} kWh, {{ ''%.3f'' | format(r[''export_price'']) }} EUR/kWh{% if r[''soc_pct'']
+        is number %}, expected SoC {{ r[''soc_pct''] | round(0) | int }} %{% endif
+        %}
 
         {% elif r[''action''] == ''export'' %}{% set ns.n = ns.n + 1 %}- {{ as_timestamp(r[''start''])
         | timestamp_custom(''%H:%M'') }} Export, {{ ''%.2f'' | format(kwh) }} kWh,
-        {{ ''%.3f'' | format(r[''export_price'']) }} EUR/kWh
+        {{ ''%.3f'' | format(r[''export_price'']) }} EUR/kWh{% if r[''soc_pct''] is
+        number %}, expected SoC {{ r[''soc_pct''] | round(0) | int }} %{% endif %}
 
         {% endif %}
 
@@ -91,7 +97,13 @@ views:
 
         {% endfor %}
 
-        {% if ns.n == 0 %}No actions planned.{% endif %}'
+        {% if ns.n == 0 %}No actions planned.{% endif %}
+
+        {% set reserve = state_attr(''sensor.alpha_ems_lp_plan_series'', ''reserve_pct'')
+        %}{% if reserve is number %}
+
+
+        **Reserve:** {{ reserve | round(0) | int }} %{% endif %}'
   - type: grid
     cards:
     - type: conditional

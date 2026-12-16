@@ -18,7 +18,7 @@ class SimSelect(SimBase, SelectEntity):
         return self._store.read(self._spec.entity_id)
 
     async def async_select_option(self, option: str) -> None:
-        self._write(option)
+        await self._write(option)
 
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:

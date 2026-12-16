@@ -72,6 +72,7 @@ BLOCKED_UNCONFIRMED_TARIFFS = "blocked_unconfirmed_tariffs"
 #: reads; the tests check them against the sensor implementation.
 PLAN_QUARTERS_ATTR = "quarters"
 PLAN_STEP_MINUTES_ATTR = "step_minutes"
+PLAN_RESERVE_ATTR = "reserve_pct"
 #: Decision explanation sensor attributes read by the decision card.
 EXPLANATION_ATTRS = (
     "action",
@@ -170,7 +171,12 @@ _RESERVE_STATUS_TEMPLATE = """\
 {% if due %}{{ as_timestamp(due) | timestamp_custom('%H:%M') }}\
 {% else %}@NO_HOLD@{% endif %}"""
 
-_ROW = "- {{ as_timestamp(r['start']) | timestamp_custom('%H:%M') }} @TEXT@"
+_SOC = (
+    "{% if r['soc_pct'] is number %}"
+    ", @SOC@ {{ r['soc_pct'] | round(0) | int }} %"
+    "{% endif %}"
+)
+_ROW = "- {{ as_timestamp(r['start']) | timestamp_custom('%H:%M') }} @TEXT@" + _SOC
 _UPCOMING_TEMPLATE = (
     "{% set h = (state_attr('@E@', '@STEP@') | float(15)) / 60 %}\n"
     "{% set ns = namespace(n=0) %}\n"
@@ -215,7 +221,10 @@ _UPCOMING_TEMPLATE = (
     )
     + "\n"
     "{% endif %}\n{% endif %}\n{% endfor %}\n"
-    "{% if ns.n == 0 %}@NONE@{% endif %}"
+    "{% if ns.n == 0 %}@NONE@{% endif %}\n"
+    "{% set reserve = state_attr('@E@', '@RESERVE@') %}"
+    "{% if reserve is number %}\n\n**@LABEL_RESERVE@:** "
+    "{{ reserve | round(0) | int }} %{% endif %}"
 )
 
 
@@ -273,6 +282,9 @@ def _plan_cards(
                     "DISCHARGE": t("plan_action_discharge"),
                     "EXPORT": t("plan_action_export"),
                     "NONE": t("plan_no_actions"),
+                    "SOC": t("plan_label_soc_expected"),
+                    "RESERVE": PLAN_RESERVE_ATTR,
+                    "LABEL_RESERVE": t("plan_label_reserve_floor"),
                 },
             ),
         }

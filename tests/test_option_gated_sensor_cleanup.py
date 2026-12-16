@@ -2,20 +2,32 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.const import (
     CONF_AIRCO_PLANNING_ENABLED,
+    CONF_BOILER_PLANNING_ENABLED,
     CONF_DEVICE_ROLES,
     CONF_EMERGENCY_RESERVE_ENABLED,
+    CONF_EV_CHARGER_ENTITY,
+    CONF_EV_PLANNING_ENABLED,
     DOMAIN,
 )
 from custom_components.alpha_ems_manager.entity_cleanup import (
     remove_sensor_registry_entries,
 )
-from custom_components.alpha_ems_manager.sensor import EMERGENCY_RESERVE_SENSORS
+from custom_components.alpha_ems_manager.sensor import (
+    EMERGENCY_RESERVE_SENSORS,
+    EXPECTATION_BOILER_SENSOR,
+    EXPECTATION_HEATING_COOLING_SENSOR,
+    _expectation_descriptions,
+    _option_gated_sensor_keys,
+)
 
 from . import upgrade_fixtures as uf
 
@@ -123,3 +135,49 @@ async def test_cleanup_ignores_other_platforms_and_domains(
     )
     remove_sensor_registry_entries(hass, entry, ("short",))
     assert len(er.async_entries_for_config_entry(registry, entry.entry_id)) == 2
+
+
+_EXPECTATION_CASES = [
+    (CONF_BOILER_PLANNING_ENABLED, EXPECTATION_BOILER_SENSOR),
+    (CONF_AIRCO_PLANNING_ENABLED, EXPECTATION_HEATING_COOLING_SENSOR),
+]
+
+
+@pytest.mark.parametrize("enabled", [False, True], ids=["option_off", "option_on"])
+@pytest.mark.parametrize(
+    ("option", "description"), _EXPECTATION_CASES, ids=["boiler", "airco"]
+)
+async def test_expectation_sensor_entries_follow_the_option(
+    hass, mock_config_entry, source_entities, option, description, enabled
+) -> None:
+    entry = _entry(hass, mock_config_entry, **{option: enabled})
+    uf.register_sensor(hass, entry, description.key)
+    await _setup(hass, entry)
+    assert (f"{entry.entry_id}_{description.key}" in _unique_ids(hass, entry)) is (
+        enabled
+    )
+    # No notice is raised for the cleanup itself (other issues may exist).
+    assert not [
+        issue_id
+        for _, issue_id in ir.async_get(hass).issues
+        if description.key in issue_id
+    ]
+
+
+def test_gated_set_covers_every_conditional_expectation_sensor() -> None:
+    """A sensor `_expectation_descriptions` adds only conditionally must be gated."""
+    options = {
+        CONF_BOILER_PLANNING_ENABLED: True,
+        CONF_AIRCO_PLANNING_ENABLED: True,
+        CONF_EV_PLANNING_ENABLED: True,
+        CONF_EV_CHARGER_ENTITY: "sensor.charger",
+    }
+    always = {d.key for d in _expectation_descriptions({}, SimpleNamespace())}
+    everything = _expectation_descriptions(options, SimpleNamespace(ev_configured=True))
+    conditional = {d.key for d in everything} - always
+    assert {
+        EXPECTATION_BOILER_SENSOR.key,
+        EXPECTATION_HEATING_COOLING_SENSOR.key,
+    } <= conditional
+    assert conditional <= _option_gated_sensor_keys()
+    assert always.isdisjoint(_option_gated_sensor_keys())

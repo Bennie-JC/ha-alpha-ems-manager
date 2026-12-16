@@ -28,7 +28,14 @@ from .learned import (
 from .ledger import feed_weekly_ledger
 from .outage_shadow import run_outage_shadow
 from .owner_notices import clear_owner_issues, sync_owner_issue
-from .shadow import live_targets, run_shadow, sync_fallback_issues
+from .shadow import (
+    _refresh_marker as refresh_restart_marker,
+)
+from .shadow import (
+    live_targets,
+    run_shadow,
+    sync_fallback_issues,
+)
 
 __all__ = [
     "EmsHooks",
@@ -43,6 +50,7 @@ __all__ = [
     "record_indoor",
     "record_issued_champion",
     "record_outdoor",
+    "refresh_restart_marker",
     "register_finalised_quarter",
     "register_refresh",
     "remove_retired_sensor_entries",

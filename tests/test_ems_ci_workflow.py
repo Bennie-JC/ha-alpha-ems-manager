@@ -15,6 +15,7 @@ WORKFLOW = (
     Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ems-ng-ci.yml"
 )
 BASE = "agent/ems-next-generation"
+PROGRAMME_GLOB = "agent/ems-*"
 
 NIGHTLY = "agent/ems-ng-nightly"
 BASE_CHECK = "agent/ems-ng-base-check"
@@ -29,14 +30,16 @@ def _load() -> dict:
     return yaml.safe_load(WORKFLOW.read_text())
 
 
-def test_trigger_only_pull_request_for_dev_branch():
+def test_trigger_pull_request_for_programme_branches_and_nightly_push():
     wf = _load()
     on = wf.get("on", wf.get(True))
     assert set(on) == {"pull_request", "push"}
     pr = on["pull_request"]
-    assert pr["types"] == ["opened", "synchronize", "reopened", "labeled"]
-    assert pr["branches"] == [BASE]
+    assert pr["types"] == ["opened", "synchronize", "reopened"]
+    assert pr["branches"] == [PROGRAMME_GLOB]
     assert "main" not in pr["branches"]
+    assert "paths" not in pr
+    assert "paths-ignore" not in pr
     assert on["push"] == {"branches": [NIGHTLY, BASE_CHECK]}
     assert "workflow_dispatch" not in on
 
@@ -45,8 +48,12 @@ def test_permissions_read_only():
     assert _load()["permissions"] == {"contents": "read"}
 
 
-def test_no_workflow_level_concurrency():
-    assert "concurrency" not in _load()
+def test_workflow_level_concurrency_cancels_only_pull_requests():
+    conc = _load()["concurrency"]
+    assert conc["group"] == (
+        "ems-ng-ci-${{ github.event.pull_request.number || github.ref_name }}"
+    )
+    assert conc["cancel-in-progress"] == CANCEL
 
 
 def test_every_job_has_timeout_and_concurrency():
@@ -85,16 +92,15 @@ def test_only_heavy_is_sharded():
 
 def test_job_conditions():
     jobs = _load()["jobs"]
-    not_labeled = "github.event.action != 'labeled' && "
-    assert jobs["hassfest"]["if"] == not_labeled + "needs.impact.outputs.code == 'true'"
-    assert jobs["hacs"]["if"] == not_labeled + "needs.impact.outputs.code == 'true'"
-    assert (
-        jobs["guard-checks"]["if"]
-        == not_labeled + "needs.impact.outputs.code == 'true'"
-    )
-    assert jobs["twin"]["if"] == not_labeled + "needs.impact.outputs.twin == 'true'"
-    assert jobs["targeted"]["if"] == not_labeled + "needs.impact.outputs.tests != ''"
+    not_pr = "github.event_name != 'pull_request' && "
+    assert jobs["impact"]["if"] == "github.event_name != 'pull_request'"
+    assert jobs["hassfest"]["if"] == not_pr + "needs.impact.outputs.code == 'true'"
+    assert jobs["hacs"]["if"] == not_pr + "needs.impact.outputs.code == 'true'"
+    assert jobs["guard-checks"]["if"] == not_pr + "needs.impact.outputs.code == 'true'"
+    assert jobs["twin"]["if"] == not_pr + "needs.impact.outputs.twin == 'true'"
+    assert jobs["targeted"]["if"] == not_pr + "needs.impact.outputs.tests != ''"
     assert set(jobs["targeted"]["needs"]) == {"impact", "lint"}
+    assert "if" not in jobs["lint"]
 
 
 def test_twin_job_installs_twin_requirements_and_runs_tests():
@@ -142,17 +148,12 @@ def _ci_test_job() -> dict:
     return yaml.safe_load(CI.read_text())["jobs"]["test"]
 
 
-def test_heavy_condition_requires_code_and_label():
+def test_heavy_condition_is_the_nightly_pushes_only():
     cond = " ".join(_heavy()["if"].split())
     assert cond == (
-        "(github.event_name == 'push' && "
+        "github.event_name == 'push' && "
         "(github.ref == 'refs/heads/agent/ems-ng-nightly' || "
-        "github.ref == 'refs/heads/agent/ems-ng-base-check')) || "
-        "(needs.impact.outputs.code == 'true' && "
-        "((github.event.action == 'labeled' && "
-        "github.event.label.name == 'ci:heavy') || "
-        "(github.event.action != 'labeled' && "
-        "contains(github.event.pull_request.labels.*.name, 'ci:heavy'))))"
+        "github.ref == 'refs/heads/agent/ems-ng-base-check')"
     )
 
 
@@ -167,7 +168,7 @@ def test_impact_short_circuits_on_push_without_calling_the_script():
     assert "ems_impact.py" in rest
 
 
-def test_install_job_is_label_gated_and_bounded():
+def test_install_job_runs_like_heavy_and_is_bounded():
     job = _load()["jobs"]["install"]
     assert " ".join(job["if"].split()) == " ".join(_heavy()["if"].split())
     assert job["timeout-minutes"] == 20
@@ -281,9 +282,11 @@ def test_smoke_triggers_and_permissions():
     assert set(on) == {"pull_request", "push", "workflow_dispatch"}
     assert on["push"] == {"branches": [NIGHTLY]}
     pr = on["pull_request"]
-    assert pr["types"] == ["opened", "synchronize", "reopened", "labeled"]
-    assert pr["branches"] == [BASE]
-    assert "main" not in SMOKE.read_text().split("jobs:")[0].replace(BASE, "")
+    assert pr["types"] == ["opened", "synchronize", "reopened"]
+    assert pr["branches"] == ["main"]
+    assert "paths" not in pr
+    assert "paths-ignore" not in pr
+    assert BASE not in SMOKE.read_text().split("jobs:")[0]
     assert wf["permissions"] == {"contents": "read"}
 
 
@@ -297,11 +300,7 @@ POOL_RUNS_ON = (
     "'ubuntu-latest' || "
     'fromJSON(\'["self-hosted","linux","alpha-ems-ci"]\') }}'
 )
-LEG_CONDITION = (
-    "(github.event.action != 'labeled' && "
-    "needs.impact.outputs.relevant == 'true') || "
-    "contains(github.event.pull_request.labels.*.name, 'ci:heavy')"
-)
+LEG_CONDITION = "needs.impact.outputs.relevant == 'true'"
 HA_IMAGE_RE = r"ghcr\.io/home-assistant/home-assistant:2026\.11\.\d+"
 
 
@@ -335,13 +334,12 @@ def test_no_job_has_a_matrix_and_every_job_has_a_timeout():
         assert "timeout-minutes" in job, name
 
 
-def test_smoke_legs_skip_label_events_unless_heavy_label():
+def test_smoke_legs_depend_on_impact_only():
     jobs = _smoke_wf()["jobs"]
     for leg in ALL_LEGS:
         cond = jobs[leg]["if"]
         assert cond == LEG_CONDITION
-        # A `labeled` event runs the legs only through the ci:heavy PR label.
-        assert "github.event.label" not in cond
+        assert "label" not in cond
 
 
 def test_smoke_impact_is_relevant_on_push():
@@ -421,24 +419,11 @@ def test_smoke_gate_job():
     assert '[ "$IMPACT" = "success" ] ||' in run
     assert '[ "$RELEVANT" = "true" ] && [ "$r" != "success" ]' in run
     assert '"$r" = "cancelled"' in run
-    assert env["EVENT_ACTION"] == "${{ github.event.action }}"
-    assert env["HEAVY"] == (
-        "${{ contains(github.event.pull_request.labels.*.name, 'ci:heavy') }}"
-    )
-    assert "github.event.label" not in str(step)
-    assert (
-        '[ "$r" = "skipped" ] && [ "$EVENT_ACTION" = "labeled" ] '
-        '&& [ "$HEAVY" != "true" ]'
-    ) in run
+    assert '[ "$RELEVANT" != "true" ] && [ "$r" != "skipped" ]' in run
+    assert "label" not in str(step).lower()
 
 
-def _gate_passes(
-    impact: str,
-    relevant: str,
-    legs: list[str],
-    action: str = "synchronize",
-    heavy: str = "false",
-) -> bool:
+def _gate_passes(impact: str, relevant: str, legs: list[str], event: str) -> bool:
     run = _smoke_wf()["jobs"]["gate"]["steps"][0]["run"]
     # The cases below list the three solver legs; the integration legs mirror the
     # last of them unless the case names all of them.
@@ -447,92 +432,40 @@ def _gate_passes(
         "IMPACT": impact,
         "RELEVANT": relevant,
         "LEGS": " ".join(legs),
-        "EVENT_ACTION": action,
-        "HEAVY": heavy,
+        "GITHUB_EVENT_NAME": event,
         "PATH": os.environ["PATH"],
     }
     return subprocess.run(["bash", "-c", run], env=env).returncode == 0
 
 
 @pytest.mark.parametrize(
-    ("impact", "relevant", "legs", "ok", "action", "heavy"),
+    ("event", "impact", "relevant", "legs", "ok"),
     [
-        ("success", "false", ["skipped"] * 3, True, "synchronize", "false"),
-        ("success", "true", ["success"] * 3, True, "synchronize", "false"),
-        (
-            "success",
-            "true",
-            ["success", "skipped", "success"],
-            False,
-            "synchronize",
-            "false",
-        ),
-        ("success", "true", ["skipped"] * 3, False, "synchronize", "false"),
-        (
-            "success",
-            "true",
-            ["success", "success", "failure"],
-            False,
-            "synchronize",
-            "false",
-        ),
-        (
-            "success",
-            "true",
-            ["cancelled", "success", "success"],
-            False,
-            "synchronize",
-            "false",
-        ),
-        (
-            "success",
-            "false",
-            ["success", "failure", "skipped"],
-            False,
-            "synchronize",
-            "false",
-        ),
-        ("failure", "false", ["skipped"] * 3, False, "synchronize", "false"),
-        ("cancelled", "", ["skipped"] * 3, False, "synchronize", "false"),
-        ("success", "true", ["skipped"] * 3, True, "labeled", "false"),
-        (
-            "success",
-            "true",
-            ["success", "skipped", "success"],
-            True,
-            "labeled",
-            "false",
-        ),
-        (
-            "success",
-            "true",
-            ["skipped", "success", "success"],
-            False,
-            "labeled",
-            "true",
-        ),
-        ("success", "true", ["skipped"] * 3, False, "opened", "false"),
-        ("success", "true", ["skipped"] * 3, False, "reopened", "true"),
-        (
-            "success",
-            "true",
-            ["skipped", "failure", "skipped"],
-            False,
-            "labeled",
-            "false",
-        ),
-        (
-            "success",
-            "true",
-            ["cancelled", "skipped", "skipped"],
-            False,
-            "labeled",
-            "false",
-        ),
+        # PR to main, change not relevant: every leg skipped.
+        ("pull_request", "success", "false", ["skipped"] * 3, True),
+        # PR to main, change not relevant, but a leg ran or failed.
+        ("pull_request", "success", "false", ["success"] * 3, False),
+        ("pull_request", "success", "false", ["success", "failure", "skipped"], False),
+        # PR to main, relevant: every leg must succeed.
+        ("pull_request", "success", "true", ["success"] * 3, True),
+        ("pull_request", "success", "true", ["success", "skipped", "success"], False),
+        ("pull_request", "success", "true", ["skipped"] * 3, False),
+        ("pull_request", "success", "true", ["success", "success", "failure"], False),
+        ("pull_request", "success", "true", ["cancelled", "success", "success"], False),
+        # impact itself did not succeed.
+        ("pull_request", "failure", "false", ["skipped"] * 3, False),
+        ("pull_request", "cancelled", "", ["skipped"] * 3, False),
+        # push (nightly) and dispatch: impact reports relevant=true.
+        ("push", "success", "true", ["success"] * 3, True),
+        ("workflow_dispatch", "success", "true", ["success"] * 3, True),
+        ("push", "success", "true", ["success", "skipped", "success"], False),
+        ("workflow_dispatch", "success", "true", ["skipped"] * 3, False),
+        ("push", "success", "true", ["success", "failure", "success"], False),
+        ("workflow_dispatch", "success", "true", ["cancelled", "success"], False),
     ],
 )
-def test_smoke_gate_pass_rule(impact, relevant, legs, ok, action, heavy):
-    assert _gate_passes(impact, relevant, legs, action, heavy) is ok
+def test_smoke_gate_pass_rule(event, impact, relevant, legs, ok):
+    assert _gate_passes(impact, relevant, legs, event) is ok
 
 
 def test_smoke_gate_uses_the_w14_runs_on_guard():
@@ -873,3 +806,73 @@ def test_async_call_site_scan_accepts_the_seam_but_not_a_bare_variable(tmp_path)
         "    await hass.services.async_call(domain, service, data)\n"
     )
     assert _async_call_sites(nonlit) == (set(), 1)
+
+
+ALL_WORKFLOWS = sorted(WORKFLOW.parent.glob("*.yml"))
+#: Required checks per base branch (branch protection and the merge guard).
+REQUIRED_CHECKS = {
+    "agent/ems-*": {"Lint"},
+    "main": {
+        "Lint",
+        "Hassfest",
+        "HACS validation",
+        "Twin tests",
+        "Clean install",
+        "HiGHS smoke gate",
+    },
+}
+
+
+def _on_of(path: Path) -> dict:
+    wf = yaml.safe_load(path.read_text())
+    on = wf.get("on", wf.get(True))
+    return on if isinstance(on, dict) else {}
+
+
+def _branch_matches(pattern: str, branch: str) -> bool:
+    regex = re.escape(pattern).replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
+    return re.fullmatch(regex, branch) is not None
+
+
+def test_no_workflow_has_a_label_trigger_or_heavy_label():
+    for path in ALL_WORKFLOWS:
+        text = path.read_text()
+        assert "ci:heavy" not in text, path.name
+        assert "'labeled'" not in text, path.name
+        pr = _on_of(path).get("pull_request") or {}
+        assert "labeled" not in (pr.get("types") or []), path.name
+
+
+def test_only_ems_ng_ci_triggers_on_programme_prs():
+    matching = []
+    for path in ALL_WORKFLOWS:
+        pr = _on_of(path).get("pull_request") or {}
+        branches = pr.get("branches") or []
+        if any(_branch_matches(b, "agent/ems-beta68") for b in branches):
+            matching.append(path.name)
+    assert matching == ["ems-ng-ci.yml"]
+    for name, job in _load()["jobs"].items():
+        cond = " ".join(str(job.get("if", "")).split())
+        if name == "lint":
+            assert cond == ""
+        else:
+            # Every other job is skipped on pull_request events.
+            assert "github.event_name != 'pull_request'" in cond or (
+                "github.event_name == 'push'" in cond
+            ), name
+
+
+def test_required_checks_always_report():
+    for path in (WORKFLOW, SMOKE, CI):
+        pr = _on_of(path).get("pull_request") or {}
+        assert "paths" not in pr, path.name
+        assert "paths-ignore" not in pr, path.name
+    assert "if" not in _load()["jobs"]["lint"]
+    assert _smoke_wf()["jobs"]["gate"]["if"] == "always()"
+    ci_jobs = yaml.safe_load(CI.read_text())["jobs"]
+    ci_names = {str(j.get("name", "")) for j in ci_jobs.values()}
+    for check in REQUIRED_CHECKS["main"] - {"HiGHS smoke gate"}:
+        assert check in ci_names, check
+    assert _smoke_wf()["jobs"]["gate"]["name"] == "HiGHS smoke gate"
+    ng_names = {str(j.get("name", "")) for j in _load()["jobs"].values()}
+    assert REQUIRED_CHECKS["agent/ems-*"] <= ng_names

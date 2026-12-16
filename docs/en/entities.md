@@ -140,7 +140,10 @@ Who currently controls the battery: the integration, you, or another writer. See
 `sensor.alpha_ems_campaign_starts_today` — count
 
 How many charge campaigns started today (local day), so pulsing is visible.
-Consecutive charging quarters count as one start; the counter resets at midnight.
+Consecutive charging quarters count as one start; the counter resets at midnight. The count of the current day survives a Home
+Assistant restart; a restart does not reset it. The diagnostics counters (this count,
+the recent control events and dispatch-gap records, and a lifetime restart count) are
+kept in the integration's store.
 
 ### Planned Battery Power
 
@@ -191,7 +194,7 @@ The former `dp`, `dp_plan` and `dp_ledger` values are retired in beta.60.
 | `economic_value` | `plan_source`, `basis` (`lp` / `lp_ledger`), `realised_export_value_eur`, `realised_self_consumption_value_eur`, `realised_energy_value_eur` | LP ledger |
 | `battery_roi` (entity `battery_return`) | `plan_source`, `basis` (`lp` / `lp_ledger`), `lp_sealed_days`, `lp_incomplete_days`, `daily_delta_eur` | LP ledger, sealed days only |
 | `minimum_soc_forecast` | `plan_source`, `basis` (`lp` / `lp_plan`), `reason`, `minutes_until` | LP plan; `reason` is the plan's reserve-floor reason |
-| `lp_plan_series` | `plan_source`, `basis` (`lp` / `lp_plan`), `quarters`, `step_minutes`, `battery_kw_sign` | LP plan, whole horizon |
+| `lp_plan_series` | `plan_source`, `basis` (`lp` / `lp_plan`), `quarters`, `step_minutes`, `reserve_pct` (plan reserve floor, `null` without a plan), `battery_kw_sign` | LP plan, whole horizon |
 | `expected_house_load_today` | `plan_source`, `basis` (`lp` / `lp_plan`), `lp_house_load_kw`, `lp_house_load_total_kwh` | LP plan load series |
 | `expected_house_load_tomorrow` | `plan_source`, `basis` (`lp` / `lp_plan`), `lp_house_load_kw`, `lp_house_load_total_kwh` | LP plan load series |
 

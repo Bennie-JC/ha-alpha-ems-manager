@@ -88,6 +88,7 @@ VOLATILE = {
     DISPATCH_MODE_SELECT,
     DISPATCH_ENABLE,
 }
+RECOVERY = "reserve_recovery_buy"
 FLOOR_KWH = MIN_SOC * CAP
 
 
@@ -466,15 +467,13 @@ async def test_ha_restart_mid_charge_resumes_from_the_measured_soc(
     # The new coordinator's own first refresh armed the gate: a cold start.
     assert coord.ems_live.gate_pending
     assert coord.ems_live.restart_source == "cold"
-    # The integration's own gate holds the first actions of the new start: no
-    # target for the first rounds, so nothing is written to the inverter.
-    writes_before = fake.total_writes
+    # Below the reserve the recovery charge never waits for the plan recovery
+    # (#2227): the first cycle already publishes the reserve-recovery rows.
     targets = await _live_rounds(coord, state, 4)
     steered = [bool(t) for t in targets]
-    assert not steered[0] and steered[-1], steered
-    assert steered == sorted(steered)  # held first, then steering, never back
-    assert not coord.ems_live.gate_pending  # satisfied at the third round
-    assert fake.total_writes == writes_before  # held rounds wrote nothing
+    assert all(steered), steered
+    assert all(t["purchase_class"] == RECOVERY for first in targets[:1] for t in first)
+    assert not coord.ems_live.gate_pending
     # Once the gate is satisfied the recovery resumes from the measured SoC:
     # only what was left, nothing twice.
     await driver.run(["outage_imminent"] * 4)

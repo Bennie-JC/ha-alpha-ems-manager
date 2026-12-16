@@ -74,6 +74,21 @@ for twice its normal freshness window. After that it is dropped and the reason n
 source (for example `stale_source:<name>`, or `source_unavailable:<name>` when it never succeeded), so a failing feed never silently looks like
 "no risk". The season-based level (normal or winter) always remains as a floor of the risk.
 
+A source that is unavailable, stale or expired is shown in the reason code and in `unavailable_sources`. It is a health label. It never raises the level and never raises the percentage; the percentage is explained by `percent_basis`.
+
+The `emergency_reserve` diagnostics section has three keys for this:
+
+| Key | Meaning |
+|---|---|
+| `percent_basis` | Why `percent` (the floor of the first planning step) has its value: `target` (the level target), `load` (the expected load over the risk window needs less than the target), `floor` (the physical floor) or `cap` (your maximum SoC). `null` for a decision that predates the field. |
+| `reason_kind` | `source_status` when the reason code is `source_unavailable:*` or `stale_source:*`, otherwise `risk`. |
+| `unavailable_sources` | Sorted names of the sources that are stale, unavailable or in error (names only). |
+| `soc_below_step_floor` | `true` when the SoC is below the current step floor (the floor of the first planning step, `percent`), `false` when at or above it. `null` when no measurement exists (reserve off, or a decision without one). |
+| `soc_below_level_target` | The same against the level target of the current risk level. The step floor can be lower than the level target, so below the target is not below the floor. |
+| `minutes_below` | Minutes the SoC has been below the step floor. Taken from the differences between consecutive tick times; reset to 0 when the SoC is at or above the floor. `null` without a measurement. |
+| `minutes_below_level_target` | The same counter against the level target. |
+| `last_at_or_above_step_floor` | Tick time (ISO) of the last tick at or above the step floor; `null` when none was seen or without a measurement. |
+
 ## Configuration fields
 
 All fields are on the **Emergency backup reserve** options page (menu entry *Emergency power: reserve*); see also

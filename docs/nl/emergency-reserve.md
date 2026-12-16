@@ -77,6 +77,21 @@ bron (bijvoorbeeld `stale_source:<naam>`, of `source_unavailable:<naam>` als hij
 "geen risico" overkomt. Het seizoensniveau (normaal of winter) blijft altijd als ondergrens
 van het risico gelden.
 
+Een bron die niet beschikbaar, verouderd of verlopen is, staat in de redencode en in `unavailable_sources`. Dat is een gezondheidslabel. Het verhoogt het niveau nooit en het percentage ook niet; het percentage wordt verklaard door `percent_basis`.
+
+De diagnostieksectie `emergency_reserve` heeft hiervoor drie sleutels:
+
+| Sleutel | Betekenis |
+|---|---|
+| `percent_basis` | Waarom `percent` (de ondergrens van de eerste planningsstap) die waarde heeft: `target` (het doel van het niveau), `load` (de verwachte belasting in het risicovenster vraagt minder dan het doel), `floor` (de fysieke ondergrens) of `cap` (je maximale SoC). `null` voor een besluit van voor dit veld. |
+| `reason_kind` | `source_status` als de redencode `source_unavailable:*` of `stale_source:*` is, anders `risk`. |
+| `unavailable_sources` | Gesorteerde namen van de bronnen die verouderd, niet beschikbaar of in fout zijn (alleen namen). |
+| `soc_below_step_floor` | `true` als de SoC onder de huidige stapondergrens zit (de ondergrens van de eerste planningsstap, `percent`), `false` als hij er op of boven zit. `null` zonder meting (reserve uit, of een besluit zonder meting). |
+| `soc_below_level_target` | Hetzelfde ten opzichte van het doel van het huidige risiconiveau. De stapondergrens kan lager zijn dan het doel, dus onder het doel is niet onder de ondergrens. |
+| `minutes_below` | Minuten dat de SoC onder de stapondergrens zit. Afgeleid uit de verschillen tussen opeenvolgende tickmomenten; teruggezet op 0 zodra de SoC op of boven de ondergrens zit. `null` zonder meting. |
+| `minutes_below_level_target` | Dezelfde teller ten opzichte van het doel van het niveau. |
+| `last_at_or_above_step_floor` | Tickmoment (ISO) van de laatste tick op of boven de stapondergrens; `null` als die er niet was of zonder meting. |
+
 ## Configuratievelden
 
 Alle velden staan op de optiepagina **Noodreserve voor back-up** (menu-item *Noodstroom: reserve*); zie ook

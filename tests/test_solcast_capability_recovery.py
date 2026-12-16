@@ -58,7 +58,7 @@ from custom_components.alpha_ems_manager.diagnostics import (
 from custom_components.alpha_ems_manager.solcast_source import discover
 
 from .conftest import ACHTERKANT, VOORKANT, FakeSolcast
-from .forecast_helpers import NORMAL, local
+from .forecast_helpers import NORMAL, frozen, local
 from .live_capability import assert_charge_only_capability
 from .test_pv_site_selection import drive, enable_forecast
 
@@ -634,7 +634,10 @@ async def test_the_fix_did_not_open_control_execution(
     await set_mode(hass, CONTROL_MODE_ACTIVE)
     coordinator = setup_integration.runtime_data
     await drive(coordinator)
-    await hass.async_block_till_done()
+    # Settle what the driven refresh queued under the same pinned clock, so a
+    # refresh it scheduled cannot run on the real clock and swap the day.
+    with frozen(local(NORMAL, 12, 5)):
+        await hass.async_block_till_done()
 
     assert_charge_only_capability()
     assert coordinator.pv_forecasts[NORMAL].available is True

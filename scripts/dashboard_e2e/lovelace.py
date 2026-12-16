@@ -47,8 +47,10 @@ class WebSocket:
         return data
 
     def send(self, message: dict) -> None:
-        payload = json.dumps(message).encode()
-        header = bytes([0x81])
+        self._send_frame(0x81, json.dumps(message).encode())
+
+    def _send_frame(self, first_byte: int, payload: bytes) -> None:
+        header = bytes([first_byte])
         if len(payload) < 126:
             header += bytes([0x80 | len(payload)])
         elif len(payload) < 65536:
@@ -70,6 +72,8 @@ class WebSocket:
             payload = self._read(size)
             if first & 0x0F == 0x1:
                 return json.loads(payload)
+            if first & 0x0F == 0x9:  # ping: answer, or HA drops the idle client
+                self._send_frame(0x8A, payload)
             if first & 0x0F == 0x8:
                 raise ConnectionError("websocket closed by server")
 

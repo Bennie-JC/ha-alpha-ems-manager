@@ -177,6 +177,34 @@ def check_log(text: str, allow: Iterable[str] = ()) -> Check:
     )
 
 
+#: Issue ids a scenario may leave open but need not (domain issues only).
+#: The beta.63 options carry a Frank (FQP) entry id and the seeded Frank entry
+#: stays installed, so the 2.3 -> 2.4 migration raises the informational notice
+#: (``__init__.py:_migrate_2_3_to_2_4``, ``async_create_issue`` at line 236) and
+#: setup keeps it while a Frank config entry exists (``_clear_fqp_notice``, line
+#: 248). The issue is not persistent, so whether it is open after the restart
+#: depends on which boot ran the migration: the old release on the first boot
+#: (the notice then lapses on restart) or the new code (a first boot that did not
+#: flush its storage before stopping). Intended either way; beta.64 is past that
+#: migration and raises nothing.
+OPTIONAL_REPAIRS: dict[str, frozenset[str]] = {
+    "upgrade-beta63": frozenset({"fqp_no_longer_needed"}),
+}
+
+#: Issue id prefixes an upgrade scenario may leave open but need not. A dashboard
+#: written by an older release can differ from the record it stored (or the record
+#: may not have been flushed before that release stopped), so the new code sees an
+#: owner-modified dashboard (``ems_runtime/dashboard_sync.py``:
+#: ``decide_dashboard_action`` line 221, ``_raise_modified_issue`` line 258). It
+#: never overwrites it and only informs the user (non-fixable warning), so it is
+#: harmless. Install, core-update and warm boots write their own dashboard and
+#: must not raise it.
+OPTIONAL_REPAIR_PREFIXES: dict[str, tuple[str, ...]] = {
+    "upgrade-beta63": ("dashboard_modified_",),
+    "upgrade-beta64": ("dashboard_modified_",),
+}
+
+
 def check_repairs(scenario: str, issues: Iterable[Mapping], domain: str) -> Check:
     """Open repair issues of the integration equal the scenario's expectation."""
     if scenario not in EXPECTED_REPAIRS:
@@ -185,7 +213,14 @@ def check_repairs(scenario: str, issues: Iterable[Mapping], domain: str) -> Chec
         str(issue.get("issue_id")) for issue in issues if issue.get("domain") == domain
     }
     expected = set(EXPECTED_REPAIRS[scenario])
-    missing, extra = sorted(expected - found), sorted(found - expected)
+    allowed = expected | set(OPTIONAL_REPAIRS.get(scenario, ()))
+    prefixes = OPTIONAL_REPAIR_PREFIXES.get(scenario, ())
+    missing = sorted(expected - found)
+    extra = sorted(
+        issue
+        for issue in found - allowed
+        if not any(issue.startswith(prefix) for prefix in prefixes)
+    )
     problems = []
     if missing:
         problems.append(f"missing: {', '.join(missing)}")

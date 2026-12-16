@@ -145,3 +145,67 @@ def test_fake_services_are_registered_for_the_simulated_domain() -> None:
     for name in ("set_value", "select_option", "turn_on", "turn_off"):
         assert f'"{name}"' in source
     assert "ENTITY_IDS" in source  # every call is checked against the stub's ids
+
+
+# --- read-back mirror and register sensors ----------------------------------
+
+
+def test_every_dispatch_write_has_a_mirror_on_its_helper() -> None:
+    from custom_components.alpha_ems_manager import alphaess_device as dev
+
+    assert set(core.MIRRORS.values()) == set(dev.DISPATCH_ENTITIES)
+    assert core.mirror_call("switch.sim_inverter_dispatch_enable", True) == (
+        "input_boolean",
+        "turn_on",
+        {"entity_id": dev.DISPATCH_ENABLE},
+    )
+    assert core.mirror_call("switch.sim_inverter_dispatch_enable", False)[1] == (
+        "turn_off"
+    )
+    assert core.mirror_call("number.sim_inverter_dispatch_power", -4.5) == (
+        "input_number",
+        "set_value",
+        {"entity_id": dev.DISPATCH_POWER, "value": -4.5},
+    )
+    assert core.mirror_call(
+        "select.sim_inverter_dispatch_mode", "Optimise Consumption (6)"
+    )[1:] == (
+        "select_option",
+        {
+            "entity_id": dev.DISPATCH_MODE_SELECT,
+            "option": "Optimise Consumption (6)",
+        },
+    )
+    assert core.mirror_call(NUMBER, 1.0) is None
+
+
+def test_register_sensors_read_back_what_was_written() -> None:
+    from custom_components.alpha_ems_manager import alphaess_device as dev
+
+    store = core.SimStore()
+    idle = core.readback_states(store)
+    assert idle[dev.SENSOR_DISPATCH_START][0] == "0"
+    store.write("select.sim_inverter_dispatch_mode", dev.DISPATCH_MODE_LABELS[2])
+    store.write("number.sim_inverter_dispatch_power", -4.5)
+    store.write("number.sim_inverter_dispatch_cutoff_soc", 80.0)
+    store.write("number.sim_inverter_dispatch_duration", 20.0)
+    store.write("switch.sim_inverter_dispatch_enable", True)
+    states = core.readback_states(store)
+    assert states[dev.SENSOR_DISPATCH_START][0] == "1"
+    assert states[dev.SENSOR_DISPATCH_MODE][0] == "2"
+    assert states[dev.SENSOR_DISPATCH_ACTIVE_POWER][0] == "-4500"
+    assert states[dev.SENSOR_DISPATCH_SOC][0] == "80.0"
+    assert states[dev.SENSOR_DISPATCH_TIME][0] == "1200"
+
+
+def test_inverter_cutoff_is_published_but_never_written() -> None:
+    from custom_components.alpha_ems_manager import alphaess_device as dev
+
+    assert core.CUTOFF_SENSOR == dev.SENSOR_DISCHARGE_CUTOFF_SOC
+    assert core.INVERTER_CUTOFF_PERCENT == 10
+    assert all("cutoff" in e.key for e in core.ENTITIES if "cutoff" in e.key)
+    states = core.readback_states(core.SimStore())
+    assert states[core.CUTOFF_SENSOR][0] == "10"
+    # Nothing in the sim can be written to the inverter's own cutoff register.
+    assert core.CUTOFF_SENSOR not in core.ENTITY_IDS
+    assert not any(t == core.CUTOFF_SENSOR for t in core.MIRRORS.values())

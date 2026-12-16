@@ -14,10 +14,10 @@ class SimSwitch(SimBase, SwitchEntity):
         return self._store.read(self._spec.entity_id)
 
     async def async_turn_on(self, **kwargs) -> None:
-        self._write(True)
+        await self._write(True)
 
     async def async_turn_off(self, **kwargs) -> None:
-        self._write(False)
+        await self._write(False)
 
 
 async def async_setup_entry(hass, entry, async_add_entities) -> None:

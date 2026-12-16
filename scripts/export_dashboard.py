@@ -28,6 +28,9 @@ from custom_components.alpha_ems_manager import sensor as sensor_module  # noqa:
 from custom_components.alpha_ems_manager.binary_sensor import (  # noqa: E402
     BINARY_SENSOR_PROBLEM,
 )
+from custom_components.alpha_ems_manager.const import (  # noqa: E402
+    DEFAULT_INSTANCE_NAME,
+)
 from custom_components.alpha_ems_manager.dashboard import (  # noqa: E402
     InstallationProfile,
     build_dashboard,
@@ -35,6 +38,9 @@ from custom_components.alpha_ems_manager.dashboard import (  # noqa: E402
 from custom_components.alpha_ems_manager.dashboard.profile_stub import (  # noqa: E402
     DeviceView,
 )
+
+# Default entity id prefix: device name slug (entry title) + "_".
+ID_PREFIX = slugify(DEFAULT_INSTANCE_NAME) + "_"
 
 EN_TRANSLATIONS = (
     ROOT / "custom_components" / "alpha_ems_manager" / "translations" / "en.json"
@@ -109,8 +115,8 @@ def default_entity_ids() -> dict[str, str]:
             if not isinstance(label, str):
                 label = translated.get(description.translation_key, {}).get("name")
             if label:
-                ids[description.key] = f"sensor.alpha_ems_{slugify(label)}"
-    ids[BINARY_SENSOR_PROBLEM] = f"binary_sensor.alpha_ems_{BINARY_SENSOR_PROBLEM}"
+                ids[description.key] = f"sensor.{ID_PREFIX}{slugify(label)}"
+    ids[BINARY_SENSOR_PROBLEM] = f"binary_sensor.{ID_PREFIX}{BINARY_SENSOR_PROBLEM}"
     return ids
 
 

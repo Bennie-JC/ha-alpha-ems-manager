@@ -40,6 +40,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_GRID_POWER_SIGN,
     CONF_HAS_PV,
     CONF_HOUSE_LOAD_ENTITY,
+    CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_PV_POWER_ENTITY,
     CONF_SOLCAST_ENTRY_ID,
     CONF_USE_PV_FORECAST,
@@ -602,9 +603,16 @@ async def test_clearing_the_optional_validation_sensor_removes_it(
 ) -> None:
     """An optional field left blank is cleared, not silently retained."""
     payload = options_payload(frank_config_entry.entry_id)
-    payload.pop(CONF_DAILY_HOUSE_LOAD_ENTITY)
-
     await submit_sources(hass, setup_integration.entry_id, payload)
+    await hass.async_block_till_done()
+    assert setup_integration.options[CONF_DAILY_HOUSE_LOAD_ENTITY] == DAILY_HOUSE_LOAD
+
+    # A real advanced submit carries its other fields (here the own-price
+    # switch) and omits the cleared meter.
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_OWN_PRICE_SOURCE_ENABLED: True}
+    )
     await hass.async_block_till_done()
 
     # Recorded as an explicit None rather than removed: the effective config

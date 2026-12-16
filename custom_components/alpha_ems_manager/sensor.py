@@ -1672,6 +1672,22 @@ def _lp_plan_series_value(coordinator: AlphaEmsCoordinator) -> int | None:
     return len(_lp_series(coordinator)) or None
 
 
+def _plan_reserve_pct(coordinator: AlphaEmsCoordinator) -> float | None:
+    """Return the SoC floor the LP planned against, or None without a plan (#2236).
+
+    Display only: reads ``write_floor_percent``, the discharge floor of the plan
+    (the larger of the protection floor and the emergency reserve) that the LP and
+    the writer use. It is the nominal floor, not the level the device stops at
+    (``rounded_write_floor_percent``), and not the policy field
+    ``effective_min_soc_percent``, which can sit below it. Never computes or
+    writes a floor.
+    """
+    reserve = getattr(getattr(coordinator, "battery_plan", None), "reserve", None)
+    if reserve is None:
+        return None
+    return _round(reserve.write_floor_percent, BATTERY_SOC_PRECISION)
+
+
 def _lp_plan_series_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the quarter series and what it means (#530)."""
     view = coordinator.display_plan_view()
@@ -1679,6 +1695,7 @@ def _lp_plan_series_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
         "quarters": _lp_series(coordinator),
         "battery_kw_sign": "positive = charging, negative = discharging",
         "step_minutes": None if view is None else round(view.step_h * 60.0),
+        "reserve_pct": _plan_reserve_pct(coordinator),
         **_plan_meta(coordinator),
         **_display_only_meta(coordinator),
     }
@@ -4144,6 +4161,8 @@ def _option_gated_sensor_keys() -> frozenset[str]:
             *EMERGENCY_RESERVE_SENSORS,
             *OUTAGE_SENSORS,
             *EV_PLAN_SENSORS,
+            EXPECTATION_HEATING_COOLING_SENSOR,
+            EXPECTATION_BOILER_SENSOR,
             EXPECTATION_EV_SENSOR,
             *EXPECTATION_EV_DAY_SENSORS,
             *(d for d in FORECAST_ERROR_TREND_SENSORS if d.key.endswith("_cop")),

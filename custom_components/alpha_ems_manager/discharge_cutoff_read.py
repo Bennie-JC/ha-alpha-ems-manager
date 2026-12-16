@@ -53,3 +53,23 @@ def read_discharge_cutoff_percent(hass: HomeAssistant | None) -> float | None:
         if v is not None
     ]
     return max(readings) if readings else None
+
+
+def discharge_cutoff_entity_pending(hass: HomeAssistant | None) -> bool:
+    """Whether a cutoff entity exists but has no reading yet. Read only.
+
+    True when at least one of the two cutoff entities is in the state machine
+    with the state ``unavailable`` or ``unknown`` (the restart window). An entity
+    that is absent, or present with a wrong unit or an out-of-range value, is
+    not pending. Never raises.
+    """
+    if hass is None:
+        return False
+    for entity_id in (NUMBER_DISCHARGE_CUTOFF_SOC, SENSOR_DISCHARGE_CUTOFF_SOC):
+        try:
+            state = hass.states.get(entity_id)
+        except Exception:
+            continue
+        if state is not None and state.state in ("unavailable", "unknown"):
+            return True
+    return False

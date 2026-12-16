@@ -65,9 +65,11 @@ def test_seed_content_is_synthetic_only(tmp_path) -> None:
     assert all(i.startswith("sensor.test_") for i in seed.SOURCE_ENTITY_IDS)
     yaml = seed.configuration_yaml(8123)
     assert "server_port: 8123" in yaml
-    template = json.loads(yaml.split("template: ", 1)[1])
-    unique = {s["unique_id"] for s in template[0]["sensor"]}
-    assert unique == {i.split(".", 1)[1] for i in seed.SOURCE_ENTITY_IDS}
+    sensors = json.loads(yaml.split("sensor: ", 1)[1].split("\n", 1)[0])
+    assert sensors[0]["platform"] == seed.SIM_SOURCES_DOMAIN
+    assert {r["entity_id"] for r in sensors[0]["sensors"]} == set(
+        seed.SOURCE_ENTITY_IDS
+    )
 
 
 def test_seed_copies_the_working_tree_integration(tmp_path) -> None:
@@ -315,7 +317,7 @@ def test_drive_stops_at_once_when_the_state_is_there(monkeypatch) -> None:
     assert fake.posts == [
         (
             "/api/services/select/select_option",
-            {"entity_id": drive.CONTROL_MODE_ENTITY, "option": "shadow"},
+            {"entity_id": drive.CONTROL_MODE_ENTITY, "option": "trial"},
         )
     ]
 
@@ -354,16 +356,24 @@ def test_drive_gives_up_after_the_timeout(monkeypatch) -> None:
     assert result["seconds"] == 200.0
 
 
-def test_drive_without_an_explanation_sensor_raises(monkeypatch) -> None:
+def test_refresh_entity_falls_back_to_an_own_sensor_before_the_first_plan() -> None:
+    found = [
+        {"entity_id": "sensor.other", "state": "1", "attributes": {}},
+        {"entity_id": "sensor.test_ems_import_price", "state": "1", "attributes": {}},
+    ]
+    assert drive.refresh_entity(found) == "sensor.test_ems_import_price"
+
+
+def test_drive_without_any_own_entity_raises(monkeypatch) -> None:
     fake = _FakeHA([[{"entity_id": "sensor.other", "state": "1", "attributes": {}}]])
-    with pytest.raises(RuntimeError, match="explanation"):
+    with pytest.raises(RuntimeError, match="no entity of the integration"):
         _drive(monkeypatch, fake, "blocked")
 
 
 def test_drive_only_touches_synthetic_entities() -> None:
     assert drive.SOC_ENTITY.startswith("sensor.test_")
     assert drive.CONTROL_MODE_ENTITY.startswith("select.test_ems_")
-    assert drive.CONTROL_MODE == "shadow"
+    assert drive.CONTROL_MODE == "trial"
     assert fixture.BETA58_OPTIONS_FIXTURE["battery_soc_entity"] == drive.SOC_ENTITY
 
 
@@ -665,8 +675,8 @@ def test_write_scenario_seeds_the_simulated_entry(tmp_path) -> None:
 
 def test_drive_selects_active_only_for_the_write_scenario() -> None:
     assert drive.control_mode(seed.WRITE_SCENARIO) == "active"
-    assert drive.control_mode("confirmed") == drive.control_mode("blocked") == "shadow"
-    assert drive.CONTROL_MODE == "shadow"
+    assert drive.control_mode("confirmed") == drive.control_mode("blocked") == "trial"
+    assert drive.CONTROL_MODE == "trial"
 
 
 def test_write_scenario_drive_sets_active_and_stops_on_the_write(monkeypatch) -> None:
@@ -699,3 +709,266 @@ def test_write_problems_flags_a_missing_or_wrong_write(states, needle) -> None:
     assert any(needle in p for p in expect.write_problems(states))
     if needle == "no write recorded":
         assert not expect.plan_reached(seed.WRITE_SCENARIO, states)
+
+
+def _http_error(code: int):
+    import urllib.error
+
+    return urllib.error.HTTPError("http://x", code, "msg", {}, None)
+
+
+@pytest.mark.parametrize(("code", "answers"), [(404, True), (500, False)])
+def test_wait_ready_counts_a_404_as_up_but_not_a_500(
+    monkeypatch, code: int, answers: bool
+) -> None:
+    """A restarted, fully onboarded HA has no onboarding views and answers 404."""
+
+    def fake_request(url, **kwargs):
+        raise _http_error(code)
+
+    class Alive:
+        returncode = None
+
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(token, "_request", fake_request)
+    monkeypatch.setattr(boot.time, "sleep", lambda s: None)
+    ticks = iter(range(100))
+    monkeypatch.setattr(boot.time, "monotonic", lambda: next(ticks))
+    if answers:
+        boot.wait_ready("http://x", Alive(), 50)
+    else:
+        with pytest.raises(TimeoutError):
+            boot.wait_ready("http://x", Alive(), 50)
+
+
+def test_every_control_mode_the_harness_selects_is_a_real_select_option() -> None:
+    """The select entity rejects a mode that is not an option with a 500 (beta.65)."""
+    from custom_components.alpha_ems_manager.const import CONTROL_MODE_OPTIONS
+
+    assert drive.CONTROL_MODE in CONTROL_MODE_OPTIONS
+    assert drive.WRITE_CONTROL_MODE in CONTROL_MODE_OPTIONS
+
+
+def test_save_ha_logs_copies_the_log_and_prints_the_last_traceback(
+    tmp_path, capsys
+) -> None:
+    from scripts.dashboard_e2e import run as run_module
+
+    work, art = tmp_path / "w", tmp_path / "a"
+    (work / "config").mkdir(parents=True)
+    (work / "hass.out").write_text(
+        "ok\nTraceback (most recent call last):\n  boom\nValueError: first\n"
+        "Traceback (most recent call last):\n  bang\nKeyError: last\n"
+    )
+    (work / "config" / "home-assistant.log").write_text("log")
+    run_module.save_ha_logs(work, art, "blocked")
+    assert (art / "blocked-hass.out").is_file()
+    assert (art / "blocked-home-assistant.log").read_text() == "log"
+    err = capsys.readouterr().err
+    assert "KeyError: last" in err and "ValueError: first" not in err
+
+
+def test_save_ha_logs_never_raises_without_a_log(tmp_path) -> None:
+    from scripts.dashboard_e2e import run as run_module
+
+    run_module.save_ha_logs(tmp_path / "none", tmp_path / "a", "blocked")
+
+
+def test_reanchor_learning_moves_the_planted_days_next_to_today() -> None:
+
+    document = fixture.beta58_learning_document("E")
+    today = date(2026, 12, 15)
+    moved = seed.reanchor_learning(document, today)
+    days = moved["data"]["days"]
+    assert list(days) == [f"2026-12-{d:02d}" for d in (14, 13, 12, 11, 10, 9)]
+    old = list(document["data"]["days"].values())
+    assert list(days.values()) == old  # only the keys moved
+    assert moved["data"]["last_finalized"].startswith("2026-12-14T21:45")
+    assert max(days) < today.isoformat()  # never the in-progress day
+    assert document["data"]["days"].keys() != days.keys()  # input not mutated
+
+
+def test_the_seeded_learning_days_fall_inside_the_forecast_lookback() -> None:
+    from datetime import datetime
+
+    from custom_components.alpha_ems_manager.const import FORECAST_WINDOWS
+
+    entry = "E"
+    documents = seed._recent_plant_documents(entry)
+    today = datetime.now(seed.MARKET_TZ).date()
+    for day in documents[f"alpha_ems_manager.{entry}.learning"]["data"]["days"]:
+        age = (today - date.fromisoformat(day)).days
+        assert 0 < age <= max(FORECAST_WINDOWS)
+
+
+@pytest.mark.parametrize("hour", [0, 6, 12, 19, 23])
+def test_the_price_shape_puts_now_before_the_cheap_quarters(hour: int) -> None:
+    """Whatever the hour, the first quarters are cheaper than the later peak."""
+    from datetime import datetime
+
+    instant = datetime(2026, 12, 15, hour, 7, tzinfo=seed.MARKET_TZ)
+    document = seed.price_store_document("E1", instant)
+    rows = sorted(
+        (datetime.fromisoformat(k), v)
+        for day in document["data"]["days"].values()
+        for k, v in day["prices"].items()
+    )
+    ahead = [v for start, v in rows if start >= instant][:96]
+    assert ahead[0] < max(ahead) - 0.1
+    assert min(ahead[:16]) < max(ahead[16:]) - 0.1  # a peak follows within the day
+
+
+def test_helper_surface_covers_every_required_entity() -> None:
+    from custom_components.alpha_ems_manager import alphaess_device as dev
+    from scripts.dashboard_e2e import helper_surface
+
+    sim_sensors = {
+        dev.SENSOR_DISPATCH_START,
+        dev.SENSOR_DISPATCH_MODE,
+        dev.SENSOR_DISPATCH_ACTIVE_POWER,
+        dev.SENSOR_DISPATCH_SOC,
+        dev.SENSOR_DISPATCH_TIME,
+    }
+    # The helpers and the stub automation come from the surface, the dispatch
+    # register sensors from the sim: together they are everything the gate walks.
+    missing = set(dev.REQUIRED_ENTITIES) - helper_surface.entity_ids() - sim_sensors
+    assert not missing
+    assert dev.AUTOMATION_DISPATCH_RESET_FULL in helper_surface.entity_ids()
+
+
+def test_helper_surface_is_in_the_configuration_and_synthetic() -> None:
+    from scripts.dashboard_e2e import helper_surface
+
+    text = seed.configuration_yaml(8123)
+    for domain in ("input_boolean", "input_number", "input_select", "timer"):
+        assert f"\n{domain}: " in text
+    assert "\nautomation: " in text
+    # The surface holds no owner data: only generic helper names.
+    blocks = helper_surface.yaml_blocks()
+    assert "easee" not in blocks.lower()
+    assert (
+        tuple(
+            json.loads(
+                json.dumps(
+                    helper_surface.helpers()["input_select"][
+                        "alphaess_helper_dispatch_mode"
+                    ]["options"]
+                )
+            )
+        )
+        == helper_surface.DISPATCH_MODE_OPTIONS
+    )
+
+
+def test_dispatch_mode_options_equal_the_sims() -> None:
+    import importlib.util
+
+    from scripts.dashboard_e2e import helper_surface
+
+    path = seed.SIM_INVERTER_STUB_SOURCE / "core.py"
+    spec = importlib.util.spec_from_file_location("e2e_sim_core_pin", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    assert helper_surface.DISPATCH_MODE_OPTIONS == module.DISPATCH_MODE_OPTIONS
+
+
+def test_source_sensors_are_a_stub_with_a_value_from_the_start() -> None:
+    assert (seed.SIM_SOURCES_STUB_SOURCE / "sensor.py").is_file()
+    row = seed._source_row(fixture.SOURCE_STATES[0])
+    assert row["state"] == fixture.SOURCE_STATES[0][1]
+
+
+def test_write_scenario_waits_for_a_charge_not_for_any_write() -> None:
+    hold = [
+        {
+            "entity_id": expect.SIM_POWER_ENTITY,
+            "state": "0.0",
+            "attributes": {"writes": [0.0]},
+        }
+    ]
+    assert expect.plan_reached(seed.WRITE_SCENARIO, hold) is False
+    charge = [
+        {
+            "entity_id": expect.SIM_POWER_ENTITY,
+            "state": "-4.5",
+            "attributes": {"writes": [0.0, -4.5]},
+        },
+        {
+            "entity_id": expect.SIM_ENABLE_ENTITY,
+            "state": "on",
+            "attributes": {"writes": [True]},
+        },
+    ]
+    assert expect.plan_reached(seed.WRITE_SCENARIO, charge) is True
+
+
+def test_a_floor_hold_zero_may_precede_the_charge_but_never_replace_it() -> None:
+    assert expect.write_problems(_write_states([0.0, -4.5])) == []
+    assert any("not a charge" in p for p in expect.write_problems(_write_states([0.0])))
+    assert any(
+        "not a charge" in p for p in expect.write_problems(_write_states([0.0, 3.0]))
+    )
+
+
+def test_entity_prefix_follows_the_seeded_entry_name() -> None:
+    name = seed.entry_options(seed.WRITE_SCENARIO)["name"]
+    assert f"{name.lower().replace(' ', '_')}_" == seed.ENTITY_PREFIX
+
+
+def _components(tmp_path, onboarding: str):
+    comp = tmp_path / "components"
+    for name, requirements, deps in (
+        ("google_translate", ["gtts==1"], []),
+        ("tts", ["mutagen==2"], []),
+        ("met", ["pymet==3"], []),
+        ("unrelated", ["nope==9"], []),
+    ):
+        (comp / name).mkdir(parents=True)
+        (comp / name / "manifest.json").write_text(
+            json.dumps({"requirements": requirements, "dependencies": deps})
+        )
+    (comp / "google_translate" / "config_flow.py").write_text(
+        "from homeassistant.components.tts import CONF_LANG\n"
+    )
+    (comp / "onboarding").mkdir()
+    (comp / "onboarding" / "views.py").write_text(onboarding)
+    return comp
+
+
+def test_onboarding_requirements_include_imported_components_of_the_defaults(
+    tmp_path,
+) -> None:
+    """The 500 of the core-update run: ``tts`` needs ``mutagen`` before the flow."""
+    comp = _components(
+        tmp_path,
+        'onboard_integrations = [\n    "google_translate",\n    "met",\n]\n',
+    )
+    assert boot.onboarding_component_requirements(comp) == [
+        "gtts==1",
+        "mutagen==2",
+        "pymet==3",
+    ]
+
+
+def test_onboarding_requirements_are_empty_without_the_list(tmp_path) -> None:
+    comp = _components(tmp_path, "nothing here")
+    assert boot.onboarding_component_requirements(comp) == []
+
+
+@pytest.mark.parametrize(
+    ("version", "pin"),
+    [
+        ("3.4.0", "pycares<5"),
+        ("3.2.0", "pycares<5"),
+        ("3.5.0", None),
+        ("3.6.1", None),
+        (None, None),
+        ("weird", None),
+    ],
+)
+def test_old_aiodns_gets_the_pycares_pin(version, pin) -> None:
+    """aiodns before 3.5 breaks with pycares 5, so a fresh 2025 venv needs the pin."""
+    assert boot.pycares_constraint(version) == pin

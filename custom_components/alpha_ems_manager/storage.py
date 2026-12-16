@@ -53,7 +53,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from typing import Any
+from typing import Any, Final
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from homeassistant.core import HomeAssistant
@@ -921,6 +921,56 @@ class _LearningStoreBackend(Store[dict[str, Any]]):
         return old_data
 
 
+#: Bound of each persisted tail in the diagnostics counters block.
+MAX_PERSISTED_DIAGNOSTIC_RECORDS: Final = 16
+
+
+def _sanitise_record_tail(value: Any) -> list[dict[str, Any]]:
+    """Return a bounded list of flat records holding only plain scalars."""
+    if not isinstance(value, list):
+        return []
+    kept: list[dict[str, Any]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        kept.append(
+            {
+                str(key): val
+                for key, val in item.items()
+                if isinstance(val, (str, int, float, bool)) or val is None
+            }
+        )
+        if len(kept) >= MAX_PERSISTED_DIAGNOSTIC_RECORDS:
+            break
+    return kept
+
+
+def sanitise_diagnostics_counters(value: Any) -> dict[str, Any] | None:
+    """Validate a stored diagnostics counters block; corrupt or missing is ``None``."""
+    if not isinstance(value, dict):
+        return None
+    restarts = value.get("restart_count")
+    starts = value.get("campaign_starts")
+    day = value.get("day")
+    return {
+        "day": day if isinstance(day, str) else None,
+        "campaign_starts": (
+            starts
+            if isinstance(starts, int) and not isinstance(starts, bool) and starts >= 0
+            else 0
+        ),
+        "restart_count": (
+            restarts
+            if isinstance(restarts, int)
+            and not isinstance(restarts, bool)
+            and restarts >= 0
+            else 0
+        ),
+        "events": _sanitise_record_tail(value.get("events")),
+        "gaps": _sanitise_record_tail(value.get("gaps")),
+    }
+
+
 class LearningStore:
     """Loads, prunes and persists the learning history for one config entry."""
 
@@ -1000,6 +1050,15 @@ class LearningStore:
         self.execution_record: dict[str, Any] | None = None
         #: The EMS's own floor hold, ``{floor_percent, written_at}`` and nothing else.
         self.floor_hold: dict[str, Any] | None = None
+        #: Compact diagnostics counters that must survive a restart: the local day
+        #: they belong to, the campaign starts of that day, a bounded tail of the
+        #: control events and dispatch-gap records, and the lifetime
+        #: ``restart_count``. Counters only, no entity names. ``None`` until the
+        #: coordinator has set it up once.
+        self.diagnostics_counters: dict[str, Any] | None = None
+        # Last successfully read inverter discharge cutoff (percent). Read-only
+        # memory; nothing ever writes it to the inverter.
+        self.last_inverter_cutoff_percent: float | None = None
         #: One compact record per Stage-A refresh, oldest first, bounded.
         #:
         #: **Without this nothing this optimiser decides is auditable.** The
@@ -1152,6 +1211,11 @@ class LearningStore:
         last = raw.get("last_finalized")
         self.last_finalized = last if isinstance(last, str) else None
 
+        # Absent or corrupt reads as no counters, never as an error.
+        self.diagnostics_counters = sanitise_diagnostics_counters(
+            raw.get("diagnostics_counters")
+        )
+
         # Absent on every document written before beta.19, and absence means
         # nothing was running -- never an assertion that something was.
         execution = raw.get("execution")
@@ -1166,6 +1230,16 @@ class LearningStore:
             # Absent or malformed reads as no hold, never as an assertion of one.
             hold = execution.get("floor_hold")
             self.floor_hold = dict(hold) if isinstance(hold, dict) else None
+            # Absent or invalid (non-numeric, bool, NaN, outside 0..100) reads as
+            # unknown, never as a value.
+            cutoff = execution.get("last_inverter_cutoff_percent")
+            self.last_inverter_cutoff_percent = (
+                float(cutoff)
+                if isinstance(cutoff, (int, float))
+                and not isinstance(cutoff, bool)
+                and 0.0 <= cutoff <= 100.0
+                else None
+            )
             # Absent on every document written before beta.42, and absence means no
             # campaign was open -- never an assertion that one was. A malformed entry
             # reads the same way: the recovery then finds nothing to close, which
@@ -1258,6 +1332,10 @@ class LearningStore:
             execution["record"] = self.execution_record
         if self.floor_hold is not None:
             execution["floor_hold"] = dict(self.floor_hold)
+        if self.last_inverter_cutoff_percent is not None:
+            execution["last_inverter_cutoff_percent"] = (
+                self.last_inverter_cutoff_percent
+            )
         if self.campaign_lifecycle is not None:
             execution["lifecycle"] = dict(self.campaign_lifecycle)
         if self.campaign_announcement is not None:
@@ -1277,6 +1355,8 @@ class LearningStore:
             # from an installation that has never armed anything is byte-identical
             # to a beta.18 one.
             payload["execution"] = execution
+        if self.diagnostics_counters is not None:
+            payload["diagnostics_counters"] = dict(self.diagnostics_counters)
         if self.open_integration is not None:
             # Omitted unless a graceful stop is actually in progress, exactly as
             # ``execution`` is omitted while nothing has been armed. So the ninety-odd
@@ -1290,6 +1370,18 @@ class LearningStore:
                 "days": self.sealed_day_count,
             }
         return payload
+
+    def note_inverter_cutoff(self, value: float | None) -> bool:
+        """Remember a readable inverter cutoff; save only when it changed.
+
+        ``None`` (unreadable) never overwrites the last-known value. Returns
+        whether the value changed.
+        """
+        if value is None or self.last_inverter_cutoff_percent == value:
+            return False
+        self.last_inverter_cutoff_percent = float(value)
+        self.schedule_save()
+        return True
 
     def schedule_save(self) -> None:
         """Queue a debounced write.

@@ -249,12 +249,18 @@ async def test_the_diagnostics_hold_all_four_phases_at_once(
 
     assert payload["learning"] is not None
     assert payload["forecast"] is not None
-    assert payload["battery_plan"]["decision"]["action"] == ACTION_DISCHARGE
+    assert payload["battery_plan"]["legacy_decision"]["action"] == ACTION_DISCHARGE
+    assert payload["battery_plan"]["legacy_decision"]["executed"] is False
+    assert payload["battery_plan"]["executed_decision_key"] == "quarter_decision"
+    assert "decision" not in payload["battery_plan"]
+    # This harness freezes no quarter decision; the existence of the pointed-at
+    # section is pinned in tests/test_diagnostics.py.
+    assert "not the executed" in payload["battery_plan"]["published"]["gate"]
     assert payload["control"]["intent"]["action"] == ACTION_DISCHARGE
     # The two blocks describe the same decision, so they cannot disagree.
     assert (
         payload["control"]["intent"]["reason"]
-        == (payload["battery_plan"]["decision"]["reason"])
+        == (payload["battery_plan"]["legacy_decision"]["reason"])
     )
 
 

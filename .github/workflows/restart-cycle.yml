@@ -1,18 +1,20 @@
 name: Restart cycle
 
 # Runs every restart-cycle scenario against a real Home Assistant and uploads the
-# result JSON. Slow, so it is opt-in: a PR runs it only with the ci:heavy label;
-# workflow_dispatch always runs it. The nightly runs it by calling this workflow
-# from nightly.yml after its gate (no schedule trigger of its own, so the nightly
-# stays skipped when nothing changed). In a called workflow github.event_name is
-# the event of the caller, so the nightly arrives here as "schedule". Not a
-# required check: a job skipped by its condition never blocks a merge.
+# result JSON. Slow, so it is not part of the PR gate.
+# Off the PR gate until 3 consecutive green nightly runs (harness repair tracked for beta.70).
+# Triggers: workflow_dispatch, and the nightly through workflow_call from
+# nightly.yml after its gate (no schedule trigger of its own, so the nightly
+# stays skipped when nothing changed and does not run twice). In a called
+# workflow github.event_name is the event of the caller, so the nightly arrives
+# here as "schedule". Not a required check.
 on:
   workflow_dispatch:
   workflow_call:
-  pull_request:
-    types: [opened, synchronize, reopened, labeled]
-    branches: ["agent/ems-beta*", "release/**"]
+
+concurrency:
+  group: restart-cycle-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -20,11 +22,7 @@ permissions:
 jobs:
   restart-cycle:
     name: Restart cycle (real HA, all scenarios)
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      github.event_name == 'schedule' ||
-      (github.event.action == 'labeled' && github.event.label.name == 'ci:heavy') ||
-      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:heavy'))
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     # The full Python image has gcc and headers (lru-dict has no 3.13 wheel); the
     # pool runners have neither. Same image as the EMS-NG CI jobs.

@@ -249,6 +249,7 @@ RESTART_MARKER_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.restart_marker"
 RESTART_MARKER_STORAGE_VERSION: Final = 1
 LEDGER_KEEP_WEEKS: Final = 30
 LEDGER_STORE_DATA_KEY: Final = f"{DOMAIN}_ledger_store"
+RELOAD_TOKEN_DATA_KEY: Final = f"{DOMAIN}_reload_token"
 
 #: Own file for the published day-ahead price days (one document per entry).
 PRICE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.prices"
@@ -1464,6 +1465,29 @@ CONTROL_POWER_DECIMALS: Final = 1
 #: Recent control events described individually in diagnostics, newest first.
 #: Held to the same sixteen-entry ceiling as every other diagnostics list.
 MAX_CONTROL_EVENTS_REPORTED: Final = 16
+# Why a tick left a running dispatch alone, and why a booking skipped energy.
+TICK_RETURN_NO_OWNERSHIP: Final = "tick_no_ownership"
+TICK_RETURN_NO_OPEN_QUARTER: Final = "tick_no_open_quarter"
+BOOKING_SKIP_NO_OPEN_QUARTER: Final = "booking_no_open_quarter"
+BOOKING_SKIP_NO_OWNERSHIP: Final = "booking_no_ownership"
+BOOKING_SKIP_NOT_MEASURABLE: Final = "booking_not_measurable"
+
+# Why the start branch of the execution step armed nothing. A pending cutoff
+# read-back is covered by ``no_readback`` (its own trail entry, with the branch
+# name), also for the holding and sustaining skips; this tuple does not add a
+# second record for them.
+START_REFUSAL_CUTOFF_BELOW_INVERTER: Final = "cutoff_below_inverter"
+START_REFUSAL_NO_READBACK: Final = "no_readback"
+START_REFUSAL_SIGN_MISMATCH: Final = "sign_mismatch"
+START_REFUSAL_ZERO_SETPOINT: Final = "zero_setpoint"
+START_REFUSAL_NO_SETPOINT: Final = "no_setpoint"
+START_REFUSAL_REASONS: Final = (
+    START_REFUSAL_CUTOFF_BELOW_INVERTER,
+    START_REFUSAL_NO_READBACK,
+    START_REFUSAL_SIGN_MISMATCH,
+    START_REFUSAL_ZERO_SETPOINT,
+    START_REFUSAL_NO_SETPOINT,
+)
 
 #: Minimum gap between two commands that start or increase battery movement.
 #:

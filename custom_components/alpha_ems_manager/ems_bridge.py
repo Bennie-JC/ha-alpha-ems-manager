@@ -55,6 +55,7 @@ from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
 from .ems.optimizer.margins import effective_hurdle, wear_dc_from_ac_option
 from .ems.optimizer.model import Problem, clamp_exports
+from .ems.optimizer.params import season_margin_factor
 from .ems.optimizer.result import DeviceIntent, PlanResult, solve_plan
 from .ems.optimizer.scenarios import expected_load_surplus, generate_scenarios
 from .ems.optimizer.terminal import (
@@ -65,6 +66,7 @@ from .ems.optimizer.terminal import (
 )
 from .ems.planner.loop import PlannerInputs
 from .ems.reserve_model.recovery_mode import resolve_recovery_mode
+from .ems.tariffs.gate import TariffGateState
 from .ems.tariffs.marginal_export import marginal_export_prices
 from .ems.tariffs.model import TariffRules, quarter_prices
 from .ems.tariffs.year_totals import YearTotals
@@ -221,6 +223,11 @@ class BridgeSnapshot:
     # Number of leading steps whose tariff is confirmed; the plan is built over
     # that prefix only, so no blocked step is priced or traded. ``None``: no cap.
     tariff_confirmed_steps: int | None = None
+    # Derived gate state (regime, status, safe behaviour); data only, no effect on
+    # the plan. `None` when the builder did not derive it.
+    tariff_gate: TariffGateState | None = None
+    # Season by date and PV outlook; scales the grid-charge margin (params.py).
+    strategy_season: str = "winter"
     minimum_trade_gain_eur: float = 0.0
     grid_charge_margin_eur_per_kwh: float = 0.0
     battery_throughput_cost_eur_per_kwh: float = 0.0
@@ -390,7 +397,8 @@ def _hurdle_and_wear(
     hurdle = effective_hurdle(
         _non_negative(snap.minimum_trade_gain_eur),
         battery.usable_kwh,
-        _non_negative(snap.grid_charge_margin_eur_per_kwh),
+        _non_negative(snap.grid_charge_margin_eur_per_kwh)
+        * season_margin_factor(snap.strategy_season),
         wear,
         band.eta_charge,
     )
@@ -990,16 +998,29 @@ def solve_joint(problem: Problem, *, time_limit_s: float | None = None) -> PlanR
     return replace(plan, intents=intents)
 
 
-def _curtail_allowed(snap: BridgeSnapshot) -> bool:
-    """Curtailment is planned only when the option is on and the LP is not live.
+CURTAIL_ALLOWED = "allowed"
+CURTAIL_NOT_SUPPORTED = "pv_curtail_not_supported"
+CURTAIL_EMS_LP_NO_COMMAND = "steering_ems_lp_no_executable_command"
+
+
+def curtail_decision(snap: BridgeSnapshot) -> tuple[bool, str]:
+    """Whether the LP may plan curtailment, with the reason for the answer.
 
     With ``ems_lp`` steering the plan is executed, and no executable curtail
     command exists, so the LP must not plan one; the option is then ignored.
+    Reasons: ``allowed``, ``pv_curtail_not_supported`` (option off) and
+    ``steering_ems_lp_no_executable_command``.
     """
-    return (
-        snap.pv_curtail_supported is True
-        and parse_steering(snap.steering) is not Steering.EMS_LP
-    )
+    if snap.pv_curtail_supported is not True:
+        return False, CURTAIL_NOT_SUPPORTED
+    if parse_steering(snap.steering) is Steering.EMS_LP:
+        return False, CURTAIL_EMS_LP_NO_COMMAND
+    return True, CURTAIL_ALLOWED
+
+
+def _curtail_allowed(snap: BridgeSnapshot) -> bool:
+    """Curtailment is planned only when the option is on and the LP is not live."""
+    return curtail_decision(snap)[0]
 
 
 def _off(series: ForecastSeries, start: datetime) -> int:

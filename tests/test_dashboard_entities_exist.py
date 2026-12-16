@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import slugify
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -20,6 +21,8 @@ sys.path.insert(0, str(ROOT))
 from custom_components.alpha_ems_manager import async_migrate_entry  # noqa: E402
 from custom_components.alpha_ems_manager.const import (  # noqa: E402
     CONFIG_ENTRY_MINOR_VERSION,
+    DEFAULT_INSTANCE_NAME,
+    PLATFORMS,
 )
 from custom_components.alpha_ems_manager.ems_runtime.deprecation_notices import (  # noqa: E402
     RETIRED_SENSORS,
@@ -28,7 +31,11 @@ from scripts.dashboard_registry_check import collect_entities  # noqa: E402
 from scripts.export_dashboard import default_entity_ids  # noqa: E402
 from tests import upgrade_fixtures as uf  # noqa: E402
 from tests.entity_ids import EXPORT_SAMPLE_DEVICE_ENTITY_IDS  # noqa: E402
-from tests.test_dashboard_yaml import DASHBOARD, ENTITY_ID  # noqa: E402
+from tests.test_dashboard_yaml import (  # noqa: E402
+    DASHBOARD,
+    ENTITY_ID,
+    ENTITY_ID_DOMAINS,
+)
 
 # Ids the shipped dashboard may still reference although the integration no
 # longer creates them. Empty means the dashboard is clean.
@@ -96,6 +103,36 @@ def test_made_up_id_is_reported():
     message = _fail_message(DASHBOARD, {"sensor.x"})
     assert "alpha-ems.yaml" in message
     assert "sensor.x" in message
+
+
+def test_entity_id_regex_domains_equal_platforms():
+    assert set(ENTITY_ID_DOMAINS) == set(PLATFORMS)
+    assert len(ENTITY_ID_DOMAINS) == len(PLATFORMS)
+    for domain in PLATFORMS:
+        assert ENTITY_ID.findall(f"x {domain}.alpha_ems_abc y") == [
+            f"{domain}.alpha_ems_abc"
+        ]
+
+
+def test_switch_id_not_created_is_reported():
+    text = _card_text("switch.alpha_ems_nonexistent")
+    assert missing_ids(text) == {"switch.alpha_ems_nonexistent"}
+
+
+def test_default_id_prefix_is_slug_of_default_instance_name():
+    prefix = slugify(DEFAULT_INSTANCE_NAME) + "_"
+    ids = created_ids()
+    assert any(i.startswith("sensor.") for i in ids)
+    assert any(i.startswith("binary_sensor.") for i in ids)
+    for entity_id in ids:
+        assert entity_id.split(".", 1)[1].startswith(prefix), entity_id
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_docs_keep_renamed_device_prefix_note(lang):
+    text = (ROOT / "docs" / lang / "dashboard.md").read_text(encoding="utf-8")
+    assert "Alpha EMS Manager" in text
+    assert "alpha_ems_manager_" in text
 
 
 # --- upgraded installs (synthetic beta.63 / beta.64 fixtures, #1884) --------

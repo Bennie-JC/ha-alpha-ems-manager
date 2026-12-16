@@ -81,7 +81,7 @@ from .ems.optimizer.params import provenance_report
 from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import config_rule_statuses, options_from_config
 from .ems.tariffs.rule_status import OVERRIDE
-from .ems.tariffs.rules import CONFIRMED
+from .ems.tariffs.rules import CONFIRMED, netting_active_at
 from .ems_bridge import entry_options, resolve_coordinator_efficiency
 from .ems_price_service import RefreshStatus
 from .ems_runner import (
@@ -150,6 +150,39 @@ def _tariff_rules_block(config: Any, today: date) -> dict[str, Any]:
             else None
         ),
         "confirmed": all(f.status in (CONFIRMED, OVERRIDE) for f in fields),
+    }
+
+
+def _tariff_gate_block(coordinator: Any, today: date) -> dict[str, Any]:
+    """The tariff gate of the last plan: ids, statuses, counts and reasons only.
+
+    Every plan-derived value is None before a plan has run; ``regime_today`` is
+    always set.
+    """
+    gate = getattr(getattr(coordinator, "ems_shadow", None), "tariff_gate", None)
+    config = getattr(coordinator, "config", None)
+    return {
+        "regime_today": (
+            "netting_2026" if netting_active_at(today) else "post_netting_2027"
+        ),
+        "regime_window_start": None if gate is None else gate.regime_start,
+        "regime_window_end": None if gate is None else gate.regime_end,
+        "supplier_id": getattr(config, "supplier_id", None) or None,
+        "contract_id": getattr(config, "contract_id", None) or None,
+        "tariff_status": None if gate is None else gate.tariff_status,
+        "blocked_steps": None if gate is None else gate.blocked_steps,
+        "reasons": None if gate is None else sorted(gate.reasons),
+        "safe_behaviour": None if gate is None else gate.safe_behaviour,
+    }
+
+
+def _curtailment_block(coordinator: Any) -> dict[str, Any]:
+    """Why PV curtailment is on or off in the last plan (``None`` before a plan)."""
+    shadow = getattr(coordinator, "ems_shadow", None)
+    reason = getattr(shadow, "curtail_reason", None)
+    return {
+        "allowed": None if reason is None else reason == "allowed",
+        "reason": reason,
     }
 
 
@@ -1746,6 +1779,9 @@ async def async_get_config_entry_diagnostics(
         # shadow and active, which is what makes shadow worth reading: the
         # verdict and the command list below are the real ones. Nothing is sent.
         "control": coordinator.control_report,
+        # Why a tick left a running dispatch alone and why a booking skipped
+        # energy (#2232). Bounded, newest first; diagnostics only.
+        "dispatch_gap_records": coordinator.dispatch_gap_report,
         # Stage B, since beta.19. What the physical controller made of the
         # Stage-A target: what it measured, what it would ask the inverter for,
         # and why it is not asking for more. Every Stage-A expectation sits beside
@@ -1846,6 +1882,11 @@ async def async_get_config_entry_diagnostics(
                 **_tariff_rules_block(config, dt_util.now().date()),
             },
             "tariff_registry": registry_health(config, dt_util.now().date()),
+            "tariff_gate": _tariff_gate_block(coordinator, dt_util.now().date()),
+            "strategy_season": getattr(
+                getattr(coordinator, "ems_shadow", None), "strategy_season", None
+            ),
+            "curtailment": _curtailment_block(coordinator),
             "leading_source": {
                 day.isoformat(): source
                 for day, source in sorted(coordinator.price_leading_source.items())

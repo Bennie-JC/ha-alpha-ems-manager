@@ -31,6 +31,7 @@ from homeassistant.const import (
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir  # noqa: F401  (patched by tests)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.event import (
     async_call_later,
     async_track_point_in_utc_time,
@@ -112,6 +113,9 @@ from .const import (
     BATTERY_OWNER_EXTERNAL,
     BATTERY_OWNER_MANUAL,
     BATTERY_OWNER_RETURNING,
+    BOOKING_SKIP_NO_OPEN_QUARTER,
+    BOOKING_SKIP_NO_OWNERSHIP,
+    BOOKING_SKIP_NOT_MEASURABLE,
     CADENCE_PHYSICAL_TICK,
     CADENCE_QUARTER_REFRESH,
     CALCULATION_BASIS_IMPORT_CASH_EXPORT_CASH,
@@ -457,6 +461,10 @@ from .const import (
     SHORTFALL_TARGET_REACHED,
     SOURCE_OVERRIDE_AUTO,
     SOURCE_OVERRIDES,
+    START_REFUSAL_CUTOFF_BELOW_INVERTER,
+    START_REFUSAL_NO_SETPOINT,
+    START_REFUSAL_SIGN_MISMATCH,
+    START_REFUSAL_ZERO_SETPOINT,
     STEERING_ALPHAESS_OWN,
     STEERING_EMS_LP,
     STOP_SCOPE_ABORT,
@@ -468,6 +476,8 @@ from .const import (
     TICK_HELD_QUARTER_SATISFIED,
     TICK_HELD_RATE_BELOW_RESOLUTION,
     TICK_HOLD_WRITE_FAILED,
+    TICK_RETURN_NO_OPEN_QUARTER,
+    TICK_RETURN_NO_OWNERSHIP,
     TICK_SKIPPED_DISPATCH_INACTIVE,
     TICK_SKIPPED_INCOHERENT,
     TICK_SKIPPED_LOCK_HELD,
@@ -481,6 +491,7 @@ from .const import (
     TICK_STOPPED_TARGET_REACHED,
 )
 from .control import align_with_decision, decision_intent
+from .discharge_cutoff_read import discharge_cutoff_entity_pending
 from .dispatch import (
     ChargeLimits,
     QuarterProgress,
@@ -576,6 +587,7 @@ from .ems_runtime import (
     record_indoor,
     record_issued_champion,
     record_outdoor,
+    refresh_restart_marker,
     register_finalised_quarter,
     register_refresh,
     run_outage_shadow,
@@ -762,6 +774,7 @@ from .storage import (
     LearningStore,
     expected_quarters_for,
     index_for_start_utc,
+    sanitise_diagnostics_counters,
     utc_midnight,
 )
 from .storage_dual_write import _RUNTIME_KEYS, dual_write_sealed_day
@@ -846,6 +859,8 @@ def _rounded_price(value: float | None) -> float | None:
 #: Seconds after each quarter boundary at which the bucket is closed. The small
 #: delay lets sources that publish exactly on the boundary land first.
 _QUARTER_TRIGGER_SECOND = 5
+#: Cooldown of the debounced plan refresh requested by a new own price day.
+_PRICE_REFRESH_COOLDOWN_S = 10.0
 
 #: Shape version of the persisted open-quarter snapshot. beta.50.
 #:
@@ -1806,6 +1821,20 @@ def _instant_or_none(value: Any) -> datetime | None:
         return None
 
 
+def _plan_floor_energy_kwh(plan: Any, limits: Any) -> float | None:
+    """Return the DC energy at the plan's write floor, unrounded, or ``None``.
+
+    Reads ``plan.reserve.write_floor_percent``: the floor the plan really holds
+    (protection floor, raised by the emergency reserve when enabled). Display
+    only. It leaves out the read-back inverter cutoff, which only the volatile
+    floor hold adds. ``None`` when the plan has no reserve yet.
+    """
+    reserve = getattr(plan, "reserve", None)
+    if reserve is None or limits is None:
+        return None
+    return limits.energy_for_soc(reserve.write_floor_percent)
+
+
 def plan_projection(
     *,
     intervals: tuple[Any, ...],
@@ -2048,6 +2077,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     reserve_enforcement: ReserveEnforcementStatus = ReserveEnforcementStatus()
     _reserve_enforcement_tried: datetime | None = None
     _send_failure: str | None = None
+    _restored_campaign_starts: int = 0
+    _restored_starts_day: date | None = None
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         """Initialise the coordinator for ``entry``."""
@@ -2061,6 +2092,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_interval=None,
         )
         self.entry = entry
+        #: Collapses plan refreshes requested by the own price timer. Trailing
+        #: only (not immediate), so timer runs close together give one update.
+        self._price_refresh_debouncer: Debouncer[None] = Debouncer(
+            hass,
+            _LOGGER,
+            cooldown=_PRICE_REFRESH_COOLDOWN_S,
+            immediate=False,
+            function=self.async_refresh,
+        )
         #: Emergency reserve decision; set by the wiring, ``None`` while off.
         self.emergency_reserve: ReserveDecision | None = None
         #: Retry state, block reason and repair notice of the reserve floor
@@ -2333,6 +2373,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.soc_coherence = SocCoherenceMonitor()
         #: Recent control outcomes, newest first, bounded for diagnostics.
         self._control_events: list[dict[str, Any]] = []
+        # Bounded trail of why a tick left a running dispatch alone and why a
+        # campaign booking skipped energy. Diagnostics only (#2232).
+        self._dispatch_gap_records: list[dict[str, Any]] = []
+        #: Diagnostics counters that survive a restart (#2234). The campaign starts
+        #: restored for ``_restored_starts_day`` are added to those derived from
+        #: this session's quarters; ``restart_count`` is a lifetime counter.
+        self._restart_count = 0
+        self._restored_campaign_starts = 0
+        self._restored_starts_day: date | None = None
+        self._last_saved_counters: dict[str, Any] | None = None
         #: When a command was last sent, and at what power. Both stay ``None``
         #: while the execution barrier is closed, because nothing is ever sent --
         #: but they are now *assigned* on the one path that would send something,
@@ -2462,6 +2512,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: The counter reading taken at the cursor, so the first accepted interval
         #: can be priced against a reading at its **start** rather than its end.
         self._quarter_counter_at_cursor: float | None = None
+        #: The same three fields for the cumulative grid *import* counter, read the
+        #: same way. Used only by the charge audit; never mixed with the export ones.
+        self._quarter_import_counter_from: float | None = None
+        self._quarter_import_counter_to: float | None = None
+        self._quarter_import_counter_at_cursor: float | None = None
         #: Finished meter reconciliations, bounded. Diagnostics only. beta.48.
         self._meter_audits: deque[dict[str, Any]] = deque(
             maxlen=MAX_METER_AUDITS_REPORTED
@@ -2836,6 +2891,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # from a snapshot taken before the lights went out.
         self._execution_revisions = dict(self.store.execution_revisions)
         self._restore_floor_hold(dt_util.utcnow())
+        self._restore_diagnostics_counters()
 
     @callback
     def async_start(self) -> None:
@@ -2982,6 +3038,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # value is deliberately not restored, so those seconds accrue no energy and
         # no coverage: the gap is reported, never filled in.
         self._sample(dt_util.now())
+        self._schedule_early_floor_hold()
+
+    @callback
+    def _schedule_early_floor_hold(self) -> None:
+        """Run one physical tick right after load, so the floor hold is re-asserted.
+
+        **The own floor hold does not wait for the first sixty-second tick.**
+        The hold is renewed and enforced only inside the physical tick
+        (``_async_correct_setpoint``), whose first run is a full
+        ``SAFETY_SAMPLE_SECONDS`` after load. After an HA restart a reset that
+        turned the dispatch off left the volatile hold missing for that long.
+        One tick now runs the same path: the same snapshot, locked send site and
+        gates (live controller, own mode or LP hold step, no run owning the
+        battery, a floor applies, a running dispatch is ours), so a hold already
+        active in read-back writes nothing and no new snapshot read is added.
+        """
+        self.hass.async_create_task(
+            self._async_physical_tick(dt_util.as_local(dt_util.now()))
+        )
 
     @callback
     def _capture_open_integration(self, moment: datetime) -> None:
@@ -3340,6 +3415,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             state.state, state.attributes.get("unit_of_measurement")
         )
 
+    def read_grid_import_counter_kwh(self) -> float | None:
+        """Return the cumulative grid import counter in kWh, or ``None``.
+
+        Same refusals as :meth:`read_grid_export_counter_kwh`: not configured,
+        entity gone, non-numeric or a non-energy unit all return ``None``, never
+        a zero.
+        """
+        entity_id = self.config.grid_import_energy_entity
+        if not entity_id:
+            return None
+        state = self.hass.states.get(entity_id)
+        if state is None:
+            return None
+        return normalize_energy_kwh(
+            state.state, state.attributes.get("unit_of_measurement")
+        )
+
     def read_daily_house_load_kwh(self) -> float | None:
         """Return the optional cumulative daily validation reading."""
         entity_id = self.config.daily_house_load_entity
@@ -3421,6 +3513,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._sample_balance()
         record_source_samples(self, moment.timestamp())
         self.hass.async_create_task(self._async_physical_tick(moment))
+        # Keep the restart marker fresh between quarter boundaries.
+        self.hass.async_create_task(refresh_restart_marker(self, moment))
 
     async def _async_physical_tick(self, now: datetime) -> None:
         """Correct the commanded power against live measurements. Never plans.
@@ -3506,6 +3600,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._record_dispatch_start_sample(snapshot, now, cadence=CADENCE_PHYSICAL_TICK)
         self._observe_arm(snapshot, now)
 
+        self._refresh_known_inverter_cutoff()
+        self._schedule_counters_save()
         await self._async_renew_floor_hold(now, snapshot)
         # A run that has not armed commands nothing -- its window still closed,
         # or open with nothing commanded -- so neither it nor its open quarter
@@ -3619,9 +3715,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._flush_unrecorded_end()
                 self._note_tick(now, TICK_STOPPED_ORPHAN_DISPATCH, wrote=True)
                 return
+            self._note_tick_return(now, snapshot, TICK_RETURN_NO_OPEN_QUARTER)
             self._note_tick(now, TICK_SKIPPED_NO_QUARTER)
             return
         if not owned_now:
+            self._note_tick_return(now, snapshot, TICK_RETURN_NO_OWNERSHIP)
             self._note_tick(now, TICK_SKIPPED_OWNERSHIP)
             return
 
@@ -4250,9 +4348,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         The open quarter is not counted until it is recorded.
         """
         today = dt_util.now().date()
-        starts = 0
+        starts = (
+            self._restored_campaign_starts if self._restored_starts_day == today else 0
+        )
         previous: dict[str, Any] | None = None
-        for row in self._completed_quarters:
+        for row in getattr(self, "_completed_quarters", ()):
             charging = row.get("intent") == EXECUTION_INTENT_GRID_CHARGE
             if charging:
                 continues = (
@@ -4270,6 +4370,56 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     starts += 1
             previous = row
         return starts
+
+    @callback
+    def _diagnostics_counters_block(self) -> dict[str, Any]:
+        """Return the compact block that is persisted across a restart (#2234)."""
+        return {
+            "day": dt_util.now().date().isoformat(),
+            "campaign_starts": self.campaign_starts_today(),
+            "restart_count": self._restart_count,
+            "events": [
+                dict(e) for e in self._control_events[:MAX_CONTROL_EVENTS_REPORTED]
+            ],
+            "gaps": [
+                dict(g)
+                for g in self._dispatch_gap_records[:MAX_CONTROL_EVENTS_REPORTED]
+            ],
+        }
+
+    @callback
+    def _restore_diagnostics_counters(self) -> None:
+        """Restore the persisted counters and count this setup as one restart.
+
+        The daily counter is only taken over when it was stored on the current
+        local day; ``restart_count`` is a lifetime counter the day never resets.
+        """
+        stored = sanitise_diagnostics_counters(self.store.diagnostics_counters)
+        today = dt_util.now().date()
+        self._restart_count = 1
+        if stored is not None:
+            self._restart_count = stored["restart_count"] + 1
+            self._control_events = stored["events"][:MAX_CONTROL_EVENTS_REPORTED]
+            self._dispatch_gap_records = stored["gaps"][:MAX_CONTROL_EVENTS_REPORTED]
+            if stored["day"] == today.isoformat():
+                self._restored_campaign_starts = stored["campaign_starts"]
+                self._restored_starts_day = today
+        self._last_saved_counters = None
+        self._schedule_counters_save()
+
+    @callback
+    def _schedule_counters_save(self) -> None:
+        """Queue one debounced save, only when the block changed since the last."""
+        # Diagnostics storage must never break the physical tick or a setup.
+        try:
+            block = self._diagnostics_counters_block()
+            if block == getattr(self, "_last_saved_counters", None):
+                return
+            self._last_saved_counters = block
+            self.store.diagnostics_counters = block
+            self.store.schedule_save()
+        except Exception:
+            _LOGGER.debug("Diagnostics counters were not saved", exc_info=True)
 
     @callback
     def _battery_delivered_since(self, moment: datetime) -> float:
@@ -5534,6 +5684,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             lp_state = None if plan is None else plan.state
             moment = dt_util.now() if now is None else now
             floor_energy_kwh = 0.0 if lp_state is None else lp_state.floor_energy_kwh
+            write_floor_kwh = _plan_floor_energy_kwh(
+                plan, None if lp_state is None else lp_state.limits
+            )
+            if write_floor_kwh is not None:
+                floor_energy_kwh = max(floor_energy_kwh, write_floor_kwh)
             # The plan never goes below its emergency-reserve floor, so the
             # time "the plan reaches the floor" is read against the larger of
             # the hard minimum and the actionable target's reserve floor (same
@@ -5712,6 +5867,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._quarter_counter_from = None
         self._quarter_counter_to = None
         self._quarter_counter_at_cursor = None
+        self._quarter_import_counter_from = None
+        self._quarter_import_counter_to = None
+        self._quarter_import_counter_at_cursor = None
         self._quarter_peak_kw = 0.0
         self._quarter_power_sum = 0.0
         self._quarter_power_samples = 0
@@ -5769,6 +5927,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # itself and report a zero delta for real exported energy.
         prior_counter = self._quarter_counter_at_cursor
         self._quarter_counter_at_cursor = self.read_grid_export_counter_kwh()
+        prior_import_counter = self._quarter_import_counter_at_cursor
+        self._quarter_import_counter_at_cursor = self.read_grid_import_counter_kwh()
         if previous is None:
             return
         seconds = (now - previous).total_seconds()
@@ -5783,8 +5943,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._quarter_sampled_from is None:
             self._quarter_sampled_from = previous
             self._quarter_counter_from = prior_counter
+            self._quarter_import_counter_from = prior_import_counter
         self._quarter_sampled_to = now
         self._quarter_counter_to = self._quarter_counter_at_cursor
+        self._quarter_import_counter_to = self._quarter_import_counter_at_cursor
 
         flows = self.read_flows()
         if quarter.intent == EXECUTION_INTENT_NET_EXPORT:
@@ -6656,6 +6818,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             }
         )
 
+    @staticmethod
+    def _counter_state(entity_id: str | None, reading: float | None) -> str:
+        """Return the live state of one optional cumulative counter."""
+        if not entity_id:
+            return METER_COUNTER_NOT_CONFIGURED
+        if reading is None:
+            return METER_COUNTER_UNAVAILABLE
+        return METER_COUNTER_OK
+
     @callback
     def _file_charge_audit(self, quarter: CarriedQuarter) -> None:
         """File the charge boundary's own audit row. beta.54.
@@ -6668,12 +6839,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         The three published energies are one measurement and its stated split, so
         their identity is true by construction and proves nothing about the plant.
-        This audit therefore reports ``not_configured`` and a verdict of
-        ``uncertain`` rather than inventing an ``unexplained_kwh`` out of a
-        tautology: **there is no cumulative grid-*import* counter in this
-        integration**, and the export counter cannot audit an import. Publishing
-        ``exact`` here would be the one result worth nothing, which is the argument
-        beta.48 already made against auditing our own arithmetic against itself.
+        The audit therefore compares only against the optional cumulative grid
+        *import* counter (``grid_import_energy_entity``), read as a per-quarter
+        delta exactly like the export audit. Without a usable import counter the
+        status is ``not_configured``, ``unavailable`` or ``reset_detected``, the
+        physical and unexplained figures stay ``None`` and the verdict is
+        ``uncertain``: nothing is invented out of the tautology, and the export
+        counter is never used for an import row.
 
         What it is genuinely for is the window. Every figure is stated over exactly
         the interval the accrual measured -- ``sampled_from`` to ``sampled_to``, with
@@ -6684,6 +6856,27 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         window = self._measured_window(quarter)
         battery = round(self._quarter_battery_kwh, 4)
         grid = round(self._quarter_grid_import_kwh, 4)
+        started = self._quarter_import_counter_from
+        ended = self._quarter_import_counter_to
+        physical: float | None = None
+        unexplained: float | None = None
+        if not self.config.grid_import_energy_entity:
+            status = METER_COUNTER_NOT_CONFIGURED
+        elif started is None or ended is None:
+            status = METER_COUNTER_UNAVAILABLE
+        elif ended < started:
+            # Reset or rollover: rejected rather than wrapped.
+            status = METER_COUNTER_RESET
+        else:
+            status = METER_COUNTER_OK
+            physical = round(ended - started, 4)
+            unexplained = round(physical - grid, 4)
+        if unexplained is None:
+            verdict = METER_AUDIT_UNCERTAIN
+        elif abs(unexplained) <= METER_AUDIT_TOLERANCE_KWH:
+            verdict = METER_AUDIT_EXACT
+        else:
+            verdict = METER_AUDIT_EXPLAINED
         self._meter_audits.append(
             {
                 "scope": "quarter",
@@ -6693,24 +6886,26 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "campaign_id": quarter.campaign_id,
                 "objective_boundary": CAMPAIGN_BOUNDARY_BATTERY,
                 **window,
-                # No import counter exists to compare against, and saying so is the
-                # honest answer rather than a degraded one.
-                "counter_status": METER_COUNTER_NOT_CONFIGURED,
+                "counter_status": status,
+                "meter_counter_start_kwh": started,
+                "meter_counter_end_kwh": ended,
                 "attributed_charge_kwh": battery,
                 "grid_import_attributed_kwh": grid,
                 # The remainder, which is production having paid for the charge.
                 "pv_attributed_kwh": round(max(0.0, battery - grid), 4),
-                "physical_charge_kwh": None,
-                "unexplained_kwh": None,
-                "status": METER_AUDIT_UNCERTAIN,
+                "physical_charge_kwh": physical,
+                "unexplained_kwh": unexplained,
+                "status": verdict,
                 "rule": (
                     "the charge objective is measured at the battery, and the grid "
                     "and production shares are an attribution over the same "
                     "measured window that spends production first. the three sum by "
-                    "construction, so this row states the split and its window and "
-                    "withholds a verdict: no cumulative grid-import counter exists "
-                    "to audit it against, and an export counter cannot audit an "
-                    "import"
+                    "construction, so only the grid share is audited: "
+                    "physical_charge_kwh is the cumulative grid-import counter "
+                    "delta over that window and unexplained_kwh is that delta minus "
+                    "grid_import_attributed_kwh. without a usable import counter "
+                    "the verdict is uncertain; the export counter is never used "
+                    "for an import row"
                 ),
             }
         )
@@ -6907,7 +7102,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         which is what stops a replan from crediting one campaign with another's
         energy.
         """
-        if quarter is None or quarter.campaign_id is None:
+        if quarter is None:
+            self._note_booking_skip(BOOKING_SKIP_NO_OPEN_QUARTER, realised_kwh, False)
+            return
+        if quarter.campaign_id is None:
             return
         if quarter.campaign_id != self._campaign_id:
             return
@@ -6927,11 +7125,16 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._campaign_accrued_row = quarter.quarter_start
         self._campaign_realized_kwh += max(0.0, realised_kwh)
         self._campaign_quarters_admitted += 1
+        if self._quarter_progress_key()[0] is None:
+            # Recorded only: the energy is booked exactly as before.
+            self._note_booking_skip(BOOKING_SKIP_NO_OWNERSHIP, realised_kwh, True)
         if self._quarter_progress_unknown:
             # A restart lost a quarter of this campaign. The total is no longer a
             # measurement, and saying so is the honesty guard that outranks even a
             # met objective in the outcome precedence.
             self._campaign_measurable = False
+        if not self._campaign_measurable:
+            self._note_booking_skip(BOOKING_SKIP_NOT_MEASURABLE, realised_kwh, True)
         self._refresh_lifecycle_evidence()
 
     @callback
@@ -8431,6 +8634,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         moved = wanted is not None and wanted != held_floor
         if active and not due and not moved:
             return
+        if self._inverter_cutoff_pending():
+            # The restart window: no known inverter cutoff, so no write at the
+            # held (possibly low) floor and the hold record stays as it is.
+            self._note_no_readback(now, "restored_hold")
+            return
         if wanted is None:
             # No floor applies any more: the stop and the resting values.
             if active and not await self._async_send_locked(
@@ -8450,6 +8658,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             self._set_floor_hold(None)
             return
+        safe_floor = self._safe_dispatch_cutoff(wanted)
+        if safe_floor is None:
+            self._note_no_readback(now, "floor_hold")
+            return
+        wanted = safe_floor
         if self.store.execution_record is not None:
             # A record with nothing running (a start that raised or did not read
             # back): the hold's claim replaces it, as in the enforcement path.
@@ -8608,6 +8821,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # back): the hold's claim replaces it, so the renewal and the
             # ownership rule see the hold, not a run that never armed.
             self._clear_execution_record()
+        safe_floor = self._safe_dispatch_cutoff(wanted)
+        if safe_floor is None:
+            self._note_no_readback(now, "floor_hold")
+            return FLOOR_ENFORCE_NO_READBACK
+        wanted = safe_floor
         duration = deadman_minutes(
             None if snapshot is None else snapshot.dispatch_duration_minutes
         )
@@ -8663,6 +8881,142 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         value = read_discharge_cutoff_percent(self.hass)
         return None if value is None else math.ceil(value)
+
+    @callback
+    def _refresh_known_inverter_cutoff(self) -> None:
+        """Remember the readable inverter cutoff so a restart keeps it.
+
+        Read only: it reads entity states and saves (debounced) only on change.
+        """
+        self.store.note_inverter_cutoff(read_discharge_cutoff_percent(self.hass))
+
+    @callback
+    def _known_inverter_cutoff(self) -> tuple[float | None, str]:
+        """Return ``(percent, source)``: live read-back, persisted value or none.
+
+        ``source`` is ``live``, ``persisted`` or ``none``. Read only.
+        """
+        live = read_discharge_cutoff_percent(self.hass)
+        if live is not None:
+            return live, "live"
+        persisted = getattr(self.store, "last_inverter_cutoff_percent", None)
+        if persisted is not None:
+            return persisted, "persisted"
+        return None, "none"
+
+    @callback
+    def _inverter_cutoff_pending(self) -> bool:
+        """Return whether the inverter cutoff is expected but not read yet.
+
+        No known value (live or persisted) and a cutoff entity that exists with
+        the state ``unavailable`` or ``unknown``: the restart window. An install
+        without a cutoff entity, or with an unusable one, is not pending.
+        """
+        hass = getattr(self, "hass", None)
+        if hass is None:
+            return False
+        percent, _source = self._known_inverter_cutoff()
+        return percent is None and discharge_cutoff_entity_pending(hass)
+
+    @callback
+    def _safe_dispatch_cutoff(self, wanted: int) -> int | None:
+        """Return the dispatch cutoff to write: ``max(wanted, known cutoff)``.
+
+        The inverter's own cutoff (live, else persisted) is the lower bound of
+        every volatile dispatch cutoff. ``None`` means do not write: the cutoff
+        is pending (:meth:`_inverter_cutoff_pending`). Without any cutoff entity
+        the wanted value is returned unchanged. Read only.
+        """
+        if getattr(self, "hass", None) is None:
+            return wanted
+        percent, _source = self._known_inverter_cutoff()
+        if percent is not None:
+            return max(wanted, math.ceil(percent))
+        if self._inverter_cutoff_pending():
+            return None
+        return wanted
+
+    @callback
+    def _note_dispatch_gap(self, record: dict[str, Any]) -> None:
+        """Add one record to the bounded dispatch-gap trail, newest first."""
+        self._dispatch_gap_records.insert(0, record)
+        del self._dispatch_gap_records[MAX_CONTROL_EVENTS_REPORTED:]
+
+    @callback
+    def _note_tick_return(self, now: datetime, snapshot: Any, reason: str) -> None:
+        """Record why a tick returned without a stop while a dispatch runs."""
+        finishes = getattr(snapshot, "dispatch_timer_finishes_at", None)
+        remaining = (
+            None if finishes is None else round((finishes - now).total_seconds(), 1)
+        )
+        self._note_dispatch_gap(
+            {
+                "kind": "tick_return",
+                "at": now.isoformat(),
+                "reason": reason,
+                "deadman_remaining_seconds": remaining,
+            }
+        )
+
+    @callback
+    def _note_booking_skip(self, reason: str, energy_kwh: float, booked: bool) -> None:
+        """Record why a campaign booking skipped or doubted a quarter's energy."""
+        self._note_dispatch_gap(
+            {
+                "kind": "booking_skip",
+                "at": dt_util.utcnow().isoformat(),
+                "reason": reason,
+                "energy_kwh": round(max(0.0, energy_kwh), 4),
+                "booked_in_total": booked,
+            }
+        )
+
+    @property
+    def dispatch_gap_report(self) -> list[dict[str, Any]]:
+        """Return the bounded dispatch-gap trail for diagnostics."""
+        return list(self._dispatch_gap_records)
+
+    @callback
+    def _note_no_readback(self, now: datetime, branch: str) -> None:
+        """Record in the control event trail that a cutoff write was withheld."""
+        self._control_events.insert(
+            0,
+            {
+                "at": now.isoformat(),
+                "state": "no_readback",
+                "inhibit_reason": None,
+                "refusal": "no_readback",
+                "branch": branch,
+            },
+        )
+        del self._control_events[MAX_CONTROL_EVENTS_REPORTED:]
+
+    @callback
+    def _note_start_refusal(self, now: datetime, reason: str) -> None:
+        """Record in the control event trail why the start branch armed nothing."""
+        self._control_events.insert(
+            0,
+            {
+                "at": now.isoformat(),
+                "state": reason,
+                "inhibit_reason": None,
+                "refusal": reason,
+                "branch": "start",
+            },
+        )
+        del self._control_events[MAX_CONTROL_EVENTS_REPORTED:]
+
+    def _start_refusal_reason(
+        self, live_intent: Any, setpoint: Any, command: Any
+    ) -> str:
+        """Name why a start did not arm, in the order the guards are applied."""
+        if setpoint is None:
+            return START_REFUSAL_NO_SETPOINT
+        if setpoint.applied_kw == 0.0:
+            return START_REFUSAL_ZERO_SETPOINT
+        if not sign_matches_intent(live_intent, setpoint.applied_kw):
+            return START_REFUSAL_SIGN_MISMATCH
+        return START_REFUSAL_CUTOFF_BELOW_INVERTER
 
     @callback
     def _start_cutoff_below_inverter(self, command: Any) -> bool:
@@ -8893,7 +9247,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if scope == STOP_SCOPE_ABORT
                 else self._held_floor_percent(snapshot)
             )
-            if floor is not None:
+            if floor is not None and self._safe_dispatch_cutoff(floor) is None:
+                # Cutoff pending: nothing is written at an unverified floor.
+                self._note_no_readback(now, "floor_hold")
+            elif floor is not None:
+                floor = self._safe_dispatch_cutoff(floor)
                 # **A floor hold, not the 4 % cleanup.** Resting values would let
                 # AlphaESS fall back to self-consumption and drain below the
                 # reserve once the dispatch expires.
@@ -15545,6 +15903,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Arm the own-price refresh, only when the own source is enabled."""
         if self.price_service is not None:
             self.entry.async_on_unload(self._cancel_own_price_timer)
+            self.entry.async_on_unload(self._price_refresh_debouncer.async_shutdown)
             self._arm_own_price_timer(dt_util.utcnow())
 
     def _cancel_own_price_timer(self) -> None:
@@ -15565,17 +15924,33 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if service is None or store is None:
             return
         try:
+            before = {
+                d
+                for d in store.days()
+                if (s := store.get_day(d)) is not None and s.complete
+            }
             await service.async_refresh(now)
             tz = dt_util.get_default_time_zone()
             local = now.astimezone(tz)
             merged = self._with_own_prices(
                 self.price_forecasts, local, local.date(), tz
             )
-            if merged != self.price_forecasts:
+            plan_input_changed = merged != self.price_forecasts
+            if plan_input_changed:
                 self.price_forecasts = merged
                 update_price_history(self.price_history, merged, local)
                 capture_day_prices(self._day_prices, merged, tz)
             store.schedule_save()
+            after = {
+                d
+                for d in store.days()
+                if (s := store.get_day(d)) is not None and s.complete
+            }
+            if plan_input_changed and after - before:
+                # A new complete price day (typically tomorrow): plan on it now
+                # instead of waiting for the next quarter tick. Debounced, so
+                # timer runs close together collapse into one refresh.
+                await self._price_refresh_debouncer.async_call()
         except Exception:
             _LOGGER.debug("own price refresh failed", exc_info=True)
         try:
@@ -16346,6 +16721,45 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("Control report build failed", exc_info=True)
             return None
 
+    def _meter_reconciliation_block(self) -> dict[str, Any]:
+        """Return the ``meter_reconciliation`` diagnostics block. beta.48."""
+        return {
+            "source": {
+                "instantaneous_power_entity": self.config.grid_power_entity,
+                "cumulative_export_entity": (self.config.grid_export_energy_entity),
+                "cumulative_import_entity": (self.config.grid_import_energy_entity),
+            },
+            "counters": {
+                "export": self._counter_state(
+                    self.config.grid_export_energy_entity,
+                    self.read_grid_export_counter_kwh(),
+                ),
+                "import": self._counter_state(
+                    self.config.grid_import_energy_entity,
+                    self.read_grid_import_counter_kwh(),
+                ),
+            },
+            "audits": list(self._meter_audits),
+            "basis": (
+                "physical_export_kwh is a cumulative counter delta and is the only "
+                "figure here independent of the instantaneous grid sensor; "
+                "attributed_export_kwh is what the campaign accounting accrued over "
+                "exactly the same measured window, so the two compare like with "
+                "like. charge rows do the same against the cumulative import "
+                "counter (physical_charge_kwh); counters states whether each of "
+                "the two counters is ok, unavailable or not_configured. "
+                "unmeasured_seconds is the part of the nominal row nobody "
+                "integrated -- the accrual discards the sample interval in which "
+                "the claim or row identity changes -- and it is reported beside the "
+                "comparison rather than folded into it, because converting a "
+                "duration nobody sampled into an energy would be a guess. Ambient "
+                "production is subtracted from neither side: the realised export "
+                "figure deliberately includes it. Without a configured counter the "
+                "status is not_configured and the verdict can never be exact. null "
+                "is never zero"
+            ),
+        }
+
     def _build_control_report(
         self,
         *,
@@ -16723,6 +17137,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         live_intent = self._executing_intent()
         setpoint = self._dispatch_setpoint(now)
         conflicts = self._blocking_conflicts(snapshot)
+        safe_cutoff = (
+            None
+            if command is None
+            else self._safe_dispatch_cutoff(command.cutoff_soc_percent)
+        )
         if degraded:
             # The emergency authority: one write, and the cleanup withheld until
             # inactivity is verified on a later refresh.
@@ -16758,7 +17177,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # steps.
             if self._applied_setpoint_kw != 0.0:
                 stage_two += plan_dispatch_power(0.0)
-            stage_two += plan_dispatch_cutoff(command.cutoff_soc_percent)
+            if safe_cutoff is None:
+                self._note_no_readback(now, "holding")
+            else:
+                stage_two += plan_dispatch_cutoff(safe_cutoff)
             stage_two += plan_dispatch_rearm(
                 deadman_minutes(
                     None if snapshot is None else snapshot.dispatch_duration_minutes
@@ -16785,7 +17207,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             stage_two = (dispatch_mode_step(DISPATCH_MODE_SOC_CONTROL),)
             if setpoint is not None:
                 stage_two += plan_dispatch_power(setpoint.applied_kw)
-            stage_two += plan_dispatch_cutoff(command.cutoff_soc_percent)
+            if safe_cutoff is None:
+                self._note_no_readback(now, "sustaining")
+            else:
+                stage_two += plan_dispatch_cutoff(safe_cutoff)
             # **The dead-man cadence, and only here.** A sixty-second correction
             # never re-arms: that would extend a run on a cadence the economics
             # never chose. The alternation is what makes the vendor automation
@@ -16818,32 +17243,42 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             stage_two = plan_arm_parameters(command)
             stage_one = plan_marker_claim() if stage_two else ()
             verify = EXECUTION_VERIFY_MARKER_ON if stage_one else None
-        elif (
+        elif not (
             setpoint is not None
             and setpoint.applied_kw != 0.0
             and sign_matches_intent(live_intent, setpoint.applied_kw)
             and not self._start_cutoff_below_inverter(command)
         ):
+            # **A start that arms nothing always says why.** Recording only: no
+            # write is planned here, exactly as before.
+            self._note_start_refusal(
+                now, self._start_refusal_reason(live_intent, setpoint, command)
+            )
+        else:
             # **The sign is checked against the intent**, not asserted to be
             # negative. Two directions are executable in beta.27 and a hardcoded
             # comparison would either block the new one or admit the wrong one.
             # Zero is excluded here for the reason stated below -- it is not an arm
             # -- and a sign that does not match the admitted intent falls through
             # to no writes at all rather than being corrected into one.
-            arming = True
-            verify_stage_two = EXECUTION_VERIFY_DISPATCH_FIELDS
-            stage_two = plan_dispatch_arm(
-                mode=DISPATCH_MODE_SOC_CONTROL,
-                power_kw=setpoint.applied_kw,
-                cutoff_soc_percent=command.cutoff_soc_percent,
-                duration_minutes=deadman_minutes(None),
-                pv_enabled=True,
-            )
-            # **No claim without something to arm.** A command that moves no
-            # battery is not an arm, and a lone marker write would claim
-            # ownership of nothing and then have to be cleaned up as stale.
-            stage_one = plan_marker_claim()
-            verify = EXECUTION_VERIFY_MARKER_ON
+            if safe_cutoff is None:
+                # Cutoff pending: nothing is armed and nothing is written.
+                self._note_no_readback(now, "start")
+            else:
+                arming = True
+                verify_stage_two = EXECUTION_VERIFY_DISPATCH_FIELDS
+                stage_two = plan_dispatch_arm(
+                    mode=DISPATCH_MODE_SOC_CONTROL,
+                    power_kw=setpoint.applied_kw,
+                    cutoff_soc_percent=safe_cutoff,
+                    duration_minutes=deadman_minutes(None),
+                    pv_enabled=True,
+                )
+                # **No claim without something to arm.** A command that moves no
+                # battery is not an arm, and a lone marker write would claim
+                # ownership of nothing and then have to be cleaned up as stale.
+                stage_one = plan_marker_claim()
+                verify = EXECUTION_VERIFY_MARKER_ON
         commands = stage_one + stage_two
 
         # Layer 3 of the direction interlock, and it now guards the reset list too:
@@ -16902,28 +17337,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # **beta.48 reconciliation, read by nothing.** One entry per finished export
         # row: what physically crossed the meter, what the accounting attributed,
         # and what neither of them covered. See ``_file_meter_audit``.
-        stage_b["meter_reconciliation"] = {
-            "source": {
-                "instantaneous_power_entity": self.config.grid_power_entity,
-                "cumulative_export_entity": (self.config.grid_export_energy_entity),
-            },
-            "audits": list(self._meter_audits),
-            "basis": (
-                "physical_export_kwh is a cumulative counter delta and is the only "
-                "figure here independent of the instantaneous grid sensor; "
-                "attributed_export_kwh is what the campaign accounting accrued over "
-                "exactly the same measured window, so the two compare like with "
-                "like. unmeasured_seconds is the part of the nominal row nobody "
-                "integrated -- the accrual discards the sample interval in which "
-                "the claim or row identity changes -- and it is reported beside the "
-                "comparison rather than folded into it, because converting a "
-                "duration nobody sampled into an energy would be a guess. Ambient "
-                "production is subtracted from neither side: the realised export "
-                "figure deliberately includes it. Without a configured counter the "
-                "status is not_configured and the verdict can never be exact. null "
-                "is never zero"
-            ),
-        }
+        stage_b["meter_reconciliation"] = self._meter_reconciliation_block()
         stage_b["dispatch_start_active_probe"] = {
             "samples": list(self._dispatch_start_active),
             "count": len(self._dispatch_start_active),

@@ -124,7 +124,9 @@ async def test_async_run_writes_only_when_not_suspended(state, writes) -> None:
     )
     coord = _coord(state)
     coord.hass = SimpleNamespace(async_add_executor_job=AsyncMock(return_value=outcome))
-    snapshot = SimpleNamespace(price_low_confidence=(), year_totals=None)
+    snapshot = SimpleNamespace(
+        price_low_confidence=(), year_totals=None, pv_curtail_supported=False
+    )
     built = SimpleNamespace(reason=ems_runner.OK, inputs=SimpleNamespace(problem=None))
     base = "custom_components.alpha_ems_manager.ems_runtime."
     with (

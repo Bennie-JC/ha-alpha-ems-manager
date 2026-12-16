@@ -10,13 +10,6 @@ import yaml
 WORKFLOW = (
     Path(__file__).resolve().parents[1] / ".github" / "workflows" / "dashboard-e2e.yml"
 )
-HEAVY_LABELED = (
-    "(github.event.action == 'labeled' && github.event.label.name == 'ci:heavy')"
-)
-HEAVY_OTHER = (
-    "(github.event.action != 'labeled' && "
-    "contains(github.event.pull_request.labels.*.name, 'ci:heavy'))"
-)
 
 
 def _wf() -> dict:
@@ -49,26 +42,37 @@ def test_job_has_a_timeout():
     assert isinstance(_job()["timeout-minutes"], int)
 
 
-def test_job_runs_for_dispatch_or_the_heavy_label_only():
+def test_job_runs_for_dispatch_or_pull_requests_to_main():
     cond = " ".join(str(_job()["if"]).split())
-    assert "github.event_name == 'workflow_dispatch'" in cond
-    assert HEAVY_LABELED in cond
-    assert HEAVY_OTHER in cond
+    assert cond == "github.event_name != 'pull_request' || github.base_ref == 'main'"
 
 
 def test_triggers():
     on = _on()
     assert set(on) == {"workflow_dispatch", "pull_request"}
-    assert on["pull_request"]["types"] == [
-        "opened",
-        "synchronize",
-        "reopened",
-        "labeled",
-    ]
+    assert on["pull_request"]["types"] == ["opened", "synchronize", "reopened"]
     assert on["pull_request"]["branches"] == ["main"]
     assert not any(
         b.startswith("agent/ems-beta") for b in on["pull_request"]["branches"]
     )
+
+
+def test_workflow_concurrency_cancels_only_pull_requests():
+    conc = _wf()["concurrency"]
+    assert "github.event.pull_request.number" in conc["group"]
+    assert "github.run_id" in conc["group"]
+    assert conc["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+
+
+def test_paths_filter_and_no_label_gate():
+    pr = _on()["pull_request"]
+    assert pr["types"] == ["opened", "synchronize", "reopened"]
+    assert pr["branches"] == ["main"]
+    assert "custom_components/**" in pr["paths"]
+    assert "scripts/**" in pr["paths"]
+    assert "requirements*.txt" in pr["paths"]
+    assert "ci:heavy" not in WORKFLOW.read_text()
+    assert "labeled" not in WORKFLOW.read_text()
 
 
 def test_ha_version_input_defaults_to_empty():

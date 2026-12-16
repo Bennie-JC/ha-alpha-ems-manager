@@ -11,7 +11,7 @@ import hashlib
 import logging
 import math
 from collections import deque
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
@@ -126,6 +126,7 @@ from .ems.execution.steerability import NonSteerableStats, count_non_steerable
 from .ems.execution.steering import Steering, parse_steering
 from .ems.execution.translate import (
     ACTION_CHARGE,
+    ACTION_DISCHARGE,
     ACTION_EXPORT,
     RowSpec,
     plan_to_quarter_rows,
@@ -172,6 +173,7 @@ from .ems.optimizer.result import (
     PlanResult,
     StepPlan,
 )
+from .ems.optimizer.season import resolve_season
 from .ems.outage import const as outage_const
 from .ems.outage.const import CONF_OUTAGE_AUTOMATIC_CONTROL
 from .ems.outage.lp_suspend import lp_suspended
@@ -226,6 +228,7 @@ from .ems.tariffs.from_options import (
     priced_intervals,
     priced_intervals_checked,
 )
+from .ems.tariffs.gate import TariffGateState, build_tariff_gate
 from .ems.tariffs.model import TariffRules
 from .ems.tariffs.rules import DUTCH_RULES, netting_active_at
 from .ems.tariffs.year_totals import (
@@ -247,6 +250,7 @@ from .ems_bridge import (
     LaterOutlook,
     baseline_battery_spec,
     build_problem_inputs,
+    curtail_decision,
     entry_options,
     ev_phase_indices,
     solve_joint,
@@ -850,6 +854,21 @@ def _day_values(forecast: Any) -> list[float | None] | None:
         return None
     values = list(getattr(forecast, "intervals", ()) or ())
     return values or None
+
+
+def _pv_share(view: RefreshView) -> float | None:
+    """Tomorrow's PV total relative to the best daily total held (``None``: unknown)."""
+    totals: dict[date, float] = {}
+    for day, forecast in view.pv_forecasts.items():
+        values = _day_values(forecast)
+        if values is None or any(v is None for v in values):
+            continue
+        totals[day] = float(sum(values))
+    tomorrow = totals.get(view.today + timedelta(days=1))
+    best = max(totals.values(), default=0.0)
+    if tomorrow is None or best <= 0:
+        return None
+    return tomorrow / best
 
 
 def _tariff_options(
@@ -1616,13 +1635,31 @@ def snapshot_from_refresh(
     )
     prefix = confirmed_prefix_steps(by_step.blocked)
     prefix_ok = not window_wide and prefix >= MIN_CONFIRMED_STEPS
+    tariff_reasons = tuple(sorted({*assessment.reasons, *by_step.reasons}))
+    tariffs_confirmed = (assessment.confirmed and by_step.confirmed) or prefix_ok
+    global_block = not assessment.confirmed and not prefix_ok
+    rules = effective_rules()
+    local_dates = {s.astimezone(view.tz).date() for s in plan_starts}
+    tariff_gate = build_tariff_gate(
+        plan_starts,
+        view.tz,
+        {d: config_rule_statuses(cfg, d, rules) for d in local_dates},
+        tariff_reasons,
+        by_step.blocked,
+        global_block,
+        prefix if prefix_ok else None,
+        tariffs_confirmed,
+        rules,
+    )
     return BridgeSnapshot(
         now=now,
-        tariffs_confirmed=(assessment.confirmed and by_step.confirmed) or prefix_ok,
-        tariff_reasons=tuple(sorted({*assessment.reasons, *by_step.reasons})),
+        tariffs_confirmed=tariffs_confirmed,
+        tariff_reasons=tariff_reasons,
         tariff_blocked_steps=by_step.blocked,
-        tariff_global_block=not assessment.confirmed and not prefix_ok,
+        tariff_global_block=global_block,
         tariff_confirmed_steps=prefix if prefix_ok else None,
+        tariff_gate=tariff_gate,
+        strategy_season=resolve_season(view.today, _pv_share(view)),
         soc_kwh=soc,
         battery_capacity_kwh=cfg.battery_capacity_kwh,
         battery_min_soc_percent=physical_floor_percent(
@@ -2000,6 +2037,12 @@ class ShadowRunner:
     #: Tariff assessment of the last run (read from the snapshot, never
     #: recomputed); ``None`` until a run happened, which the selector refuses.
     tariff_assessment: TariffAssessment | None = None
+    tariff_gate: TariffGateState | None = None
+    #: Season of the last run (diagnostics only; the plan ignores it); ``None``
+    #: until a run happened.
+    strategy_season: str | None = None
+    #: Why curtailment is on or off in the last plan (diagnostics only).
+    curtail_reason: str | None = None
     #: Start SoC before the LP clamp of the last run (recovery bookkeeping only).
     measured_soc_kwh: float | None = None
     #: Reserve-recovery status of the last run (diagnostics only).
@@ -2127,6 +2170,9 @@ class ShadowRunner:
             getattr(snapshot, "tariffs_confirmed", False),
             tuple(getattr(snapshot, "tariff_reasons", ())),
         )
+        self.tariff_gate = getattr(snapshot, "tariff_gate", None)
+        self.strategy_season = getattr(snapshot, "strategy_season", None)
+        self.curtail_reason = curtail_decision(snapshot)[1]
         from .ems_runtime.tariff_notice import sync_tariff_issue
 
         try:
@@ -3255,9 +3301,9 @@ def stale_input_reason(guard: InputGuard | None, now: datetime) -> str | None:
 def mark_modelled_rows(
     rows: Iterable[RowSpec],
     modelled_starts: frozenset[datetime],
-    action: str = ACTION_CHARGE,
+    actions: Collection[str] = (ACTION_CHARGE,),
 ) -> tuple[tuple[RowSpec, ...], int]:
-    """Mark executable ``action`` rows in modelled-price quarters as not executable.
+    """Mark executable rows of ``actions`` in modelled-price quarters as not executable.
 
     Returns the rows and how many were marked. The plan itself is untouched: the
     rows stay in the schedule, they only never become commands.
@@ -3265,7 +3311,7 @@ def mark_modelled_rows(
     out: list[RowSpec] = []
     skipped = 0
     for r in rows:
-        if r.action == action and not r.not_executable and r.start in modelled_starts:
+        if r.action in actions and not r.not_executable and r.start in modelled_starts:
             r = replace(r, not_executable="modelled_price")
             skipped += 1
         out.append(r)
@@ -3409,7 +3455,7 @@ def lp_export_target(
     calls it in every planning cycle next to ``lp_target``; an LP export quarter
     with an actual price becomes a published ``net_export`` target.
     """
-    rows, _ = mark_modelled_rows(rows, modelled_starts, ACTION_EXPORT)
+    rows, _ = mark_modelled_rows(rows, modelled_starts, (ACTION_EXPORT,))
     executable = [r for r in rows if r.action == ACTION_EXPORT and not r.not_executable]
     if not executable:
         return None
@@ -4013,7 +4059,20 @@ class LiveSelector:
                 # The chain's LP hysteresis is untouched outside ``ems_lp``.
                 choice = choose(mode, None, RECOVERY_CYCLES)
             self.chosen = choice.source
-            if choice.source != SOURCE_LP:
+            # A cold-restart recovery (``lp_recovering``) with the battery
+            # below the reserve floor must refill in the first cycle: the LP
+            # pipeline below runs and only reserve-recovery targets are
+            # published. ``chosen`` stays own mode (the chain's verdict).
+            recovery_only = (
+                choice.source != SOURCE_LP
+                and choice.reason == FallbackReason.LP_RECOVERING
+                and measured_soc_kwh is not None
+                and math.isfinite(measured_soc_kwh)
+                and math.isfinite(reserve_floor_kwh)
+                and reserve_floor_kwh > 0.0
+                and measured_soc_kwh < reserve_floor_kwh
+            )
+            if choice.source != SOURCE_LP and not recovery_only:
                 # Own mode: nothing new is admitted. A run in progress ends
                 # through the existing executor and ownership logic.
                 self._own_mode(str(choice.reason))
@@ -4067,6 +4126,7 @@ class LiveSelector:
             rows, skipped = mark_modelled_rows(
                 _rows_from(now, quarter_rows),
                 guard.modelled_starts if guard is not None else frozenset(),
+                (ACTION_CHARGE, ACTION_DISCHARGE, ACTION_EXPORT),
             )
             self.skipped_modelled_quarters = skipped
             self._measure_non_steerable(outcome.plan, rows, anchor)
@@ -4118,7 +4178,7 @@ class LiveSelector:
                     return ()
                 if self.gate.passed:
                     self.gate_pending = False
-            if blocked:
+            if blocked or recovery_only:
                 # The class comes from SoC and floor only, never from the
                 # target's ``purpose`` or ``compelled_kwh``. Export is not built.
                 targets = [
@@ -4127,7 +4187,11 @@ class LiveSelector:
                     if t is not None and c is PurchaseClass.RESERVE_RECOVERY
                 ]
                 if not targets:
-                    self._own_mode(BLOCKED_UNCONFIRMED_TARIFFS)
+                    self._own_mode(
+                        BLOCKED_UNCONFIRMED_TARIFFS
+                        if blocked
+                        else str(FallbackReason.LP_RECOVERING)
+                    )
                     return ()
             else:
                 export_target = lp_export_target(
@@ -4138,9 +4202,15 @@ class LiveSelector:
                 )
                 targets = [t for t in (*charge_targets, export_target) if t is not None]
             targets = [t for t in targets if _has_reason(t)]
-            if not targets and skipped:
-                # Only modelled-price charge rows: no LP target, the native
-                # AlphaESS mode takes over.
+            blocked_targetable = any(
+                r.not_executable == "modelled_price"
+                and r.action in (ACTION_CHARGE, ACTION_EXPORT)
+                for r in rows
+            )
+            if not targets and blocked_targetable:
+                # Blocked modelled-price charge or export rows (a plan with only
+                # blocked discharge rows stays on the LP without a target): no
+                # LP target, the native AlphaESS mode takes over.
                 self._own_mode("modelled_prices_only")
                 return ()
             # The LP chose itself: a rest (no executable charge or export row)

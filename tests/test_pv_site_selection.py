@@ -71,6 +71,11 @@ async def drive(
     call count taken across the whole helper would describe two refreshes on two
     different days rather than the one under test.
     """
+    # Work the setup or a mode change queued on the real clock (a debounced
+    # refresh, a price refresh) must finish before the clock is pinned: left
+    # pending it can run inside the pinned window or after it and replace the
+    # driven day's forecasts with the real day's.
+    await coordinator.hass.async_block_till_done()
     seed(coordinator, history_before(NORMAL))
     if solcast is not None:
         solcast.forecast_calls.clear()

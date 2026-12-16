@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager import const
@@ -57,6 +58,7 @@ async def test_diagnostics_report_every_documented_section(
         # Redacted installation profile; null until a workstream sets one.
         "installation_profile",
         "control",
+        "dispatch_gap_records",
         # Stage B, new in beta.19. What the physical controller measured, what it
         # would ask the inverter for, and why not more. Zero on every path in this
         # release: the execution barrier is closed.
@@ -928,6 +930,9 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert section["next_change_horizon_end"] == (now + timedelta(hours=24)).isoformat()
     assert section["sources"][0]["source"] == "calendar"
     assert section["sources"][0]["status"] == "ok"
+    assert section["percent_basis"] is None  # decision built without the field
+    assert section["reason_kind"] == "risk"
+    assert section["unavailable_sources"] == []
     from custom_components.alpha_ems_manager.ems.emergency_reserve.enforcement_status import (  # noqa: E501
         ReserveEnforcementStatus,
     )
@@ -946,6 +951,41 @@ async def test_emergency_reserve_section_reports_the_live_decision(
         "block_reason": "readback_mismatch",
         "attempts": 3,
     }
+    # A source-health reason code is a label: kind and unavailable names only.
+    health = replace(
+        setup_integration.runtime_data.emergency_reserve,
+        risk=RiskAssessment(
+            level=RiskLevel.NORMAL,
+            reason_code="source_unavailable:weather_warnings",
+            reason="weather_warnings unavailable",
+            window_start=None,
+            window_end=None,
+            expected_duration=None,
+            since=now,
+        ),
+        percent_basis="load",
+        sources=(
+            SourceReport(
+                source_id="weather_warnings",
+                status=SourceStatus.ERROR,
+                fetched_at=None,
+                max_age=timedelta(hours=1),
+                detail="secret detail",
+            ),
+            SourceReport(
+                source_id="calendar",
+                status=SourceStatus.OK,
+                fetched_at=now,
+                max_age=timedelta(hours=6),
+            ),
+        ),
+    )
+    setup_integration.runtime_data.emergency_reserve = health
+    unhealthy = await async_get_config_entry_diagnostics(hass, setup_integration)
+    section = unhealthy["emergency_reserve"]
+    assert section["reason_kind"] == "source_status"
+    assert section["percent_basis"] == "load"
+    assert section["unavailable_sources"] == ["weather_warnings"]
     from types import SimpleNamespace
 
     from custom_components.alpha_ems_manager import diagnostics as diagnostics_module
@@ -1178,6 +1218,14 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
     assert block["minimum_trade_gain"]["unit"] == "EUR/run"
     assert block["grid_charge_margin"]["value"] == 0.0
     assert block["grid_charge_margin"]["unit"] == "EUR/kWh grid"
+    assert set(block) == {
+        "wear",
+        "minimum_trade_gain",
+        "grid_charge_margin",
+        "season",
+    }
+    assert block["season"]["value"] == {"winter": 1.0, "summer": 1.0}
+    assert block["season"]["unit"] == "factor on grid_charge_margin"
     assert {b["source"] for b in block.values()} == {"default_unconfirmed"}
 
     # Stored values are overrides, and the planner's config reads the same numbers.
@@ -1193,7 +1241,12 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
     block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "parameter_provenance"
     ]
-    assert {b["source"] for b in block.values()} == {"override"}
+    assert {k: b["source"] for k, b in block.items()} == {
+        "wear": "override",
+        "minimum_trade_gain": "override",
+        "grid_charge_margin": "override",
+        "season": "default_unconfirmed",
+    }
     config = SourceConfig.from_entry(setup_integration)
     assert block["wear"]["value"] == config.battery_throughput_cost_eur_per_kwh == 0.0
     assert block["minimum_trade_gain"]["value"] == config.minimum_trade_gain_eur
@@ -1423,3 +1476,403 @@ async def test_unloaded_entry_reports_the_entry_block(
     assert payload["entry"]["version"] == setup_integration.version
     assert payload["entry"]["minor_version"] == setup_integration.minor_version
     assert payload["entry"]["data"]["house_load_entity"] == HOUSE_LOAD
+
+
+# --- tariff_gate block (#2198) ---
+
+TARIFF_GATE_KEYS = (
+    "regime_today",
+    "regime_window_start",
+    "regime_window_end",
+    "supplier_id",
+    "contract_id",
+    "tariff_status",
+    "blocked_steps",
+    "reasons",
+    "safe_behaviour",
+)
+
+
+def _gate_for(start, confirmed_steps, status="announced"):
+    from datetime import timedelta
+    from types import SimpleNamespace
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.ems.tariffs.gate import (
+        build_tariff_gate,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.rule_status import (
+        FieldStatus,
+    )
+
+    tz = ZoneInfo("Europe/Amsterdam")
+    starts = [start + timedelta(minutes=15 * i) for i in range(288)]
+    fields = [FieldStatus("energy_tax_eur_kwh", status, None, "test")]
+    by_date = {s.astimezone(tz).date(): fields for s in starts}
+    blocked = [s.astimezone(tz).year >= 2027 for s in starts]
+    gate = build_tariff_gate(
+        starts,
+        tz,
+        by_date,
+        ["missing_energy_tax"],
+        blocked,
+        confirmed_steps is None,
+        confirmed_steps,
+        False,
+    )
+    return SimpleNamespace(
+        ems_shadow=SimpleNamespace(tariff_gate=gate),
+        config=SimpleNamespace(supplier_id="s", contract_id="c"),
+    )
+
+
+def test_tariff_gate_block_has_exactly_the_documented_keys() -> None:
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
+
+    start = datetime(2026, 12, 30, 0, 0, tzinfo=ZoneInfo("Europe/Amsterdam"))
+    block = _tariff_gate_block(_gate_for(start, 96), date(2026, 12, 30))
+    assert tuple(block) == TARIFF_GATE_KEYS
+    assert block["supplier_id"] == "s" and block["contract_id"] == "c"
+    assert block["regime_today"] == "netting_2026"
+    json.dumps(block)
+
+
+def test_tariff_gate_block_truncates_with_96_confirmed_quarters() -> None:
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
+
+    start = datetime(2026, 12, 30, 0, 0, tzinfo=ZoneInfo("Europe/Amsterdam"))
+    block = _tariff_gate_block(_gate_for(start, 96), date(2026, 12, 30))
+    assert block["safe_behaviour"] == "truncate_horizon"
+    assert block["tariff_status"] == "announced"
+    assert "missing_energy_tax" in block["reasons"]
+    assert block["regime_window_start"] == "netting_2026"
+    assert block["regime_window_end"] == "post_netting_2027"
+
+
+def test_tariff_gate_block_blocks_arbitrage_with_48_confirmed_quarters() -> None:
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+
+    from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
+
+    start = datetime(2026, 12, 31, 12, 0, tzinfo=ZoneInfo("Europe/Amsterdam"))
+    block = _tariff_gate_block(_gate_for(start, None), date(2026, 12, 31))
+    assert block["safe_behaviour"] == "block_arbitrage"
+    assert block["regime_window_start"] == "netting_2026"
+    assert block["regime_window_end"] == "post_netting_2027"
+    assert block["tariff_status"] == "announced"
+    assert "missing_energy_tax" in block["reasons"]
+
+
+def test_tariff_gate_block_before_any_plan_is_none_but_has_the_regime() -> None:
+    from datetime import date
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
+
+    coord = SimpleNamespace(
+        ems_shadow=SimpleNamespace(tariff_gate=None),
+        config=SimpleNamespace(supplier_id="", contract_id=""),
+    )
+    block = _tariff_gate_block(coord, date(2027, 1, 5))
+    assert tuple(block) == TARIFF_GATE_KEYS
+    assert block["regime_today"] == "post_netting_2027"
+    plan_keys = [k for k in TARIFF_GATE_KEYS if k != "regime_today"]
+    assert all(block[k] is None for k in plan_keys)
+
+
+async def test_diagnostics_price_block_carries_the_tariff_gate(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert tuple(payload["price"]["tariff_gate"]) == TARIFF_GATE_KEYS
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_every_tariff_gate_key_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    missing = [k for k in TARIFF_GATE_KEYS if f"`{k}`" not in text]
+    assert not missing
+
+
+# --- strategy_season (#2200) ---
+
+
+async def test_diagnostics_price_block_carries_the_strategy_season(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    # The fixture already ran a plan, so a resolved season shows (date-dependent).
+    assert payload["price"]["strategy_season"] in ("winter", "summer")
+
+
+def test_fresh_shadow_runner_has_no_strategy_season() -> None:
+    from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
+
+    assert ShadowRunner.__new__(ShadowRunner).strategy_season is None
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_strategy_season_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    assert "`strategy_season`" in text
+
+
+# --- curtailment block (#2195) ---
+
+CURTAILMENT_KEYS = ("allowed", "reason")
+
+
+@pytest.mark.parametrize(
+    ("reason", "allowed"),
+    [
+        (None, None),
+        ("allowed", True),
+        ("pv_curtail_not_supported", False),
+        ("steering_ems_lp_no_executable_command", False),
+    ],
+)
+def test_curtailment_block_has_exactly_the_documented_keys(reason, allowed) -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _curtailment_block
+
+    coord = SimpleNamespace(ems_shadow=SimpleNamespace(curtail_reason=reason))
+    block = _curtailment_block(coord)
+    assert tuple(block) == CURTAILMENT_KEYS
+    assert block == {"allowed": allowed, "reason": reason}
+
+
+async def test_diagnostics_price_block_carries_the_curtailment(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert tuple(payload["price"]["curtailment"]) == CURTAILMENT_KEYS
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_every_curtailment_key_and_reason_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    reasons = (
+        "allowed",
+        "pv_curtail_not_supported",
+        "steering_ems_lp_no_executable_command",
+    )
+    missing = [k for k in (*CURTAILMENT_KEYS, *reasons) if f"`{k}`" not in text]
+    assert not missing
+
+
+async def test_battery_plan_block_marks_the_legacy_decision_as_not_executed(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The legacy plan says discharge-like things; the real decision holds (#2243)."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.execution.decision import (
+        QuarterDecision,
+    )
+
+    from .test_reserve_published import _plan_for
+
+    coordinator = setup_integration.runtime_data
+    plan = _plan_for(None)
+    coordinator.data = {**(coordinator.data or {}), "battery_plan": plan}
+    held = QuarterDecision(
+        datetime(2027, 1, 6, 12, 0, tzinfo=UTC),
+        "hold",
+        0.0,
+        "below_reserve",
+        None,
+        0.0,
+        None,
+    )
+    coordinator.current_quarter_decision = lambda: held
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["battery_plan"]
+
+    # The legacy decision moved; the old key is gone and nothing was copied.
+    assert "decision" not in block
+    legacy = block["legacy_decision"]
+    assert legacy["executed"] is False
+    assert {"action", "requested_power_kw", "published_power_kw", "reason"} <= set(
+        legacy
+    )
+    assert legacy["action"] == plan.decision.action
+    # The pointer names a section of the same report: the real decision.
+    assert block["executed_decision_key"] == "quarter_decision"
+    assert payload[block["executed_decision_key"]]["action"] == "hold"
+    assert "not the executed" in block["published"]["gate"]
+    assert "exactly what the entities show" not in block["published"]["gate"]
+    # Bounded: nothing per-interval was added by the move.
+    assert not any(
+        isinstance(v, list) and len(v) > 16 for v in (*block.values(), *legacy.values())
+    )
+
+
+# -- persisted diagnostics counters (#2234) -----------------------------------
+
+
+def _counters_coordinator(store: Any) -> Any:
+    """A coordinator shell with just what the counters restore and save touch."""
+    from collections import deque
+
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    coordinator = object.__new__(AlphaEmsCoordinator)
+    coordinator.store = store
+    coordinator._completed_quarters = deque()
+    coordinator._control_events = []
+    coordinator._dispatch_gap_records = []
+    coordinator._restart_count = 0
+    coordinator._last_saved_counters = None
+    return coordinator
+
+
+class _FakeStore:
+    def __init__(self) -> None:
+        self.diagnostics_counters: dict[str, Any] | None = None
+        self.saves = 0
+
+    def schedule_save(self) -> None:
+        self.saves += 1
+
+
+def _restart(store: _FakeStore) -> Any:
+    coordinator = _counters_coordinator(store)
+    coordinator._restore_diagnostics_counters()
+    return coordinator
+
+
+def test_campaign_starts_of_the_same_day_survive_a_restart() -> None:
+    store = _FakeStore()
+    first = _restart(store)
+    first._restored_campaign_starts = 3
+    first._restored_starts_day = dt_util.now().date()
+    first._schedule_counters_save()
+    assert store.diagnostics_counters["campaign_starts"] == 3
+
+    second = _restart(store)
+    assert second.campaign_starts_today() == 3
+
+
+def test_daily_counters_reset_on_a_new_day_but_restart_count_is_kept() -> None:
+    store = _FakeStore()
+    store.diagnostics_counters = {
+        "day": "2020-01-01",
+        "campaign_starts": 5,
+        "restart_count": 7,
+        "events": [],
+        "gaps": [],
+    }
+    coordinator = _restart(store)
+    assert coordinator.campaign_starts_today() == 0
+    assert coordinator._restart_count == 8
+
+
+def test_restart_count_rises_by_exactly_one_per_restart() -> None:
+    store = _FakeStore()
+    counts = [_restart(store)._restart_count for _ in range(4)]
+    assert counts == [1, 2, 3, 4]
+
+
+def test_the_event_tail_is_bounded_and_round_trips() -> None:
+    store = _FakeStore()
+    first = _restart(store)
+    first._control_events = [
+        {"at": str(i), "state": "x", "refusal": None}
+        for i in range(const.MAX_CONTROL_EVENTS_REPORTED + 10)
+    ]
+    first._schedule_counters_save()
+    persisted = json.loads(json.dumps(store.diagnostics_counters))
+    store.diagnostics_counters = persisted
+    assert len(persisted["events"]) <= 16
+
+    second = _restart(store)
+    assert len(second._control_events) == const.MAX_CONTROL_EVENTS_REPORTED
+    assert second._control_events[0]["at"] == "0"
+
+
+@pytest.mark.parametrize(
+    "raw", [None, "junk", 5, [], {"restart_count": "x", "events": "bad"}]
+)
+def test_a_corrupt_or_missing_block_loads_as_empty(raw: Any) -> None:
+    from custom_components.alpha_ems_manager.storage import (
+        sanitise_diagnostics_counters,
+    )
+
+    block = sanitise_diagnostics_counters(raw)
+    if block is not None:
+        assert block["restart_count"] == 0
+        assert block["campaign_starts"] == 0
+        assert block["events"] == [] and block["gaps"] == []
+    store = _FakeStore()
+    store.diagnostics_counters = raw
+    assert _restart(store)._restart_count >= 1
+
+
+def test_save_is_scheduled_once_per_changed_block_only() -> None:
+    store = _FakeStore()
+    coordinator = _restart(store)
+    baseline = store.saves
+    for _ in range(5):
+        coordinator._schedule_counters_save()
+    assert store.saves == baseline
+    coordinator._control_events.insert(0, {"at": "t", "state": "s"})
+    coordinator._schedule_counters_save()
+    coordinator._schedule_counters_save()
+    assert store.saves == baseline + 1
+
+
+async def test_the_store_round_trips_the_block(
+    hass: HomeAssistant, hass_storage: dict
+) -> None:
+    from custom_components.alpha_ems_manager.storage import LearningStore
+
+    block = {
+        "day": "2026-12-15",
+        "campaign_starts": 2,
+        "restart_count": 4,
+        "events": [{"at": "t", "state": "s"}],
+        "gaps": [],
+    }
+    store = LearningStore(hass, "entry-counters")
+    store.diagnostics_counters = dict(block)
+    await store.async_save_now()
+
+    reloaded = LearningStore(hass, "entry-counters")
+    await reloaded.async_load("Europe/Amsterdam")
+    assert reloaded.diagnostics_counters == block
+
+
+def test_the_physical_tick_requests_one_counters_save_and_no_event_save() -> None:
+    """The save is wired once per tick; no per-event or direct save call (#2234)."""
+    import inspect
+
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    tick = inspect.getsource(AlphaEmsCoordinator._async_correct_setpoint)
+    assert tick.count("self._schedule_counters_save()") == 1
+    source = inspect.getsource(AlphaEmsCoordinator)
+    assert source.count("self._schedule_counters_save()") == 2  # tick + restore
+    helper = inspect.getsource(AlphaEmsCoordinator._schedule_counters_save)
+    assert helper.count("schedule_save()") == 1
+    assert "async_save" not in helper and "async_delay_save" not in helper

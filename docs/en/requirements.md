@@ -25,7 +25,7 @@ cannot even add the integration.
 | [`input_boolean.alpha_ems_dispatch_owner`](#2-the-ownership-helper) | **Required** | Recognising its own dispatches |
 | [Frank Quarter Prices](#3-frank-quarter-prices) | Optional | Fallback for the quarter-hour prices |
 | [Smart meter / P1](#4-smart-meter--p1-metering) | **Required** | What really happens at the grid connection |
-| [Home Assistant 2025.1.0+](#5-home-assistant) | **Required** | The APIs it uses |
+| [Home Assistant 2025.6.0+](#5-home-assistant) | **Required** | The APIs it uses |
 | [Solcast PV Forecast](#6-solcast-optional) | Optional | Expected solar production |
 | [PV power sensor](#7-pv-power-sensor) | Required with solar | Measured solar production |
 | [EV charger sensor](#8-ev-charger-optional) | Optional | Keeping car charging out of the model |
@@ -161,11 +161,12 @@ measure what was really sold.
 
 ## 5. Home Assistant
 
-Minimum Home Assistant version: 2025.1.0
+Minimum Home Assistant version: 2025.6.0
 
 Alpha EMS uses `entry.runtime_data`, generic `ConfigEntry` typing and coordinator
-`config_entry` support. None of the three exists in older releases, so an older core
-would crash immediately. HACS blocks installation below it.
+`config_entry` support, and its admin services answer with data (`supports_response`
+on `async_register_admin_service`, available from 2025.6.0). None of these exist in
+older releases, so an older core would fail to set the integration up. HACS blocks installation below it.
 
 ---
 

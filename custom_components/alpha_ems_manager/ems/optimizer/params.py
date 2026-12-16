@@ -28,6 +28,23 @@ from ..provenance import SOURCE_DEFAULT_UNCONFIRMED, SOURCE_OVERRIDE, Sourced
 PARAM_WEAR = "wear"
 PARAM_MIN_TRADE_GAIN = "minimum_trade_gain"
 PARAM_GRID_CHARGE_MARGIN = "grid_charge_margin"
+PARAM_SEASON = "season"
+
+#: Season factor on the grid-charge margin, applied before the single LP solve.
+#: Both factors are 1.0 (no public source for any other value yet), so plans do
+#: not change; the source is ``default_unconfirmed``. The factor never touches a
+#: floor.
+SEASON_MARGIN_FACTOR: dict[str, float] = {"winter": 1.0, "summer": 1.0}
+SEASON_FACTOR_UNIT = "factor on grid_charge_margin"
+
+
+def season_margin_factor(season: str | None) -> float:
+    """The margin factor for ``season``; 1.0 for an unknown or missing season."""
+    value = SEASON_MARGIN_FACTOR.get(season) if isinstance(season, str) else None
+    if isinstance(value, int | float) and math.isfinite(value) and value >= 0:
+        return float(value)
+    return 1.0
+
 
 #: name -> (option key, default, unit)
 PARAMETERS: dict[str, tuple[str, float, str]] = {
@@ -74,7 +91,7 @@ def resolve_parameters(options: Mapping[str, Any] | None) -> dict[str, Sourced]:
 
 def provenance_report(options: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
     """Diagnostics block: value, unit, source and confidence per parameter."""
-    return {
+    report: dict[str, dict[str, Any]] = {
         name: {
             "value": item.value,
             "unit": PARAMETERS[name][2],
@@ -83,3 +100,10 @@ def provenance_report(options: Mapping[str, Any] | None) -> dict[str, dict[str, 
         }
         for name, item in resolve_parameters(options).items()
     }
+    report[PARAM_SEASON] = {
+        "value": {k: season_margin_factor(k) for k in SEASON_MARGIN_FACTOR},
+        "unit": SEASON_FACTOR_UNIT,
+        "source": SOURCE_DEFAULT_UNCONFIRMED,
+        "confidence": None,
+    }
+    return report

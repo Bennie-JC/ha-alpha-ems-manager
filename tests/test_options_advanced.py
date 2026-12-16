@@ -6,15 +6,22 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import voluptuous as vol
+import voluptuous_serialize
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.json import json_dumps
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.config_flow import _LEARNED_OVERRIDE_KEYS
 from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BOILER_KWH_DAY_OVERRIDE,
+    CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_EV_KWH_DAY_OVERRIDE,
+    CONF_GRID_IMPORT_ENERGY_ENTITY,
+    CONF_OWN_PRICE_SOURCE_ENABLED,
 )
 from custom_components.alpha_ems_manager.ems_bridge import (
     resolve_coordinator_efficiency,
@@ -122,7 +129,9 @@ async def test_cleared_override_is_stored_as_none_and_learned_wins(
     )
     await hass.async_block_till_done()
     result = await open_options(hass, setup_integration.entry_id, "advanced")
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_OWN_PRICE_SOURCE_ENABLED: False}
+    )
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
     for key in _LEARNED_OVERRIDE_KEYS:
@@ -146,3 +155,63 @@ async def test_saving_advanced_keeps_unrelated_options(
     )
     assert setup_integration.options["unrelated_key"] == "keep"
     assert setup_integration.options[CONF_EV_KWH_DAY_OVERRIDE] == 6.0
+
+
+async def test_empty_advanced_submit_keeps_meters_and_overrides(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    stored = {
+        CONF_BATTERY_EFFICIENCY_OVERRIDE: 80.0,
+        CONF_EV_KWH_DAY_OVERRIDE: 7.0,
+        CONF_DAILY_HOUSE_LOAD_ENTITY: "sensor.daily_load",
+        CONF_GRID_IMPORT_ENERGY_ENTITY: "sensor.import",
+        "unrelated_key": "keep",
+    }
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    await hass.async_block_till_done()
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    for key, value in stored.items():
+        assert setup_integration.options[key] == value
+
+
+async def test_only_set_meter_is_cleared_when_other_field_present(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            CONF_DAILY_HOUSE_LOAD_ENTITY: "sensor.daily_load",
+        },
+    )
+    await hass.async_block_till_done()
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_OWN_PRICE_SOURCE_ENABLED: False}
+    )
+    assert setup_integration.options[CONF_DAILY_HOUSE_LOAD_ENTITY] is None
+
+
+async def test_advanced_form_serialises_like_the_frontend(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    json_dumps(
+        voluptuous_serialize.convert(
+            result["data_schema"], custom_serializer=cv.custom_serializer
+        )
+    )
+    defaults = {
+        str(k): k.default()
+        for k in result["data_schema"].schema
+        if k.default is not vol.UNDEFINED
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], defaults
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY

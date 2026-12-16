@@ -1,9 +1,9 @@
 name: Dashboard e2e
 
 # Boots a real Home Assistant with the integration and checks the dashboard in a
-# browser (NL and EN). Slow, so it is opt-in: a PR runs it only with the
-# ci:heavy label; workflow_dispatch always runs it. Not a required check: a job
-# skipped by its condition never blocks a merge.
+# browser (NL and EN). Slow, so a PR to main runs it only when its
+# paths filter matches; workflow_dispatch always runs it. Not a required check,
+# so the paths filter cannot strand a required status.
 on:
   workflow_dispatch:
     inputs:
@@ -12,8 +12,17 @@ on:
         required: false
         default: ""
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened]
     branches: [main]
+    paths:
+      - custom_components/**
+      - scripts/**
+      - requirements*.txt
+      - .github/workflows/dashboard-e2e.yml
+
+concurrency:
+  group: dashboard-e2e-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -21,10 +30,7 @@ permissions:
 jobs:
   dashboard-e2e:
     name: Dashboard e2e (real HA, browser)
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.action == 'labeled' && github.event.label.name == 'ci:heavy') ||
-      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'ci:heavy'))
+    if: github.event_name != 'pull_request' || github.base_ref == 'main'
     runs-on: ${{ github.event.pull_request && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || fromJSON('["self-hosted","linux","alpha-ems-ci"]') }}
     # The full Python image has gcc and headers (lru-dict has no 3.13 wheel); the
     # pool runners have neither. Same image as the EMS-NG CI jobs.

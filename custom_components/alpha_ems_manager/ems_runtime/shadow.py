@@ -14,6 +14,7 @@ from ..const import (
     DEFAULT_STEERING,
     DOMAIN,
     PLAN_CYCLE_MINUTES,
+    RELOAD_TOKEN_DATA_KEY,
     STEERING_EMS_LP,
 )
 from ..economic_snapshot import execution_revision
@@ -57,6 +58,20 @@ def _marker_keys(coord: Any) -> tuple[str, str, int | None]:
     )
 
 
+def _consume_reload_token(coord: Any, now: datetime, max_age: timedelta) -> bool:
+    """Pop the in-process unload token; True when it is younger than max_age."""
+    try:
+        tokens = coord.hass.data.get(RELOAD_TOKEN_DATA_KEY)
+        if not isinstance(tokens, dict):
+            return False
+        stamp = tokens.pop(coord.entry.entry_id, None)
+        if not isinstance(stamp, datetime) or stamp.tzinfo is None:
+            return False
+        return timedelta(0) <= now - stamp <= max_age
+    except Exception:
+        return False
+
+
 async def _arm_restart(coord: Any, now: datetime) -> None:
     """Load the marker once per start and arm the first-action gate; never raises."""
     live = coord.ems_live
@@ -75,8 +90,15 @@ async def _arm_restart(coord: Any, now: datetime) -> None:
         coord._restart_marker_store = store
         raw = await store.async_load()
         release, opts, profile = _marker_keys(coord)
+        cycle = timedelta(minutes=PLAN_CYCLE_MINUTES)
         valid = marker_valid(
-            raw, now, release, opts, profile, timedelta(minutes=PLAN_CYCLE_MINUTES)
+            raw,
+            now,
+            release,
+            opts,
+            profile,
+            cycle,
+            ignore_options_hash=_consume_reload_token(coord, now, cycle),
         )
         if valid and plan_snapshot_valid(
             raw, now, release, opts, profile, timedelta(minutes=LP_STALE_MINUTES)
@@ -152,6 +174,33 @@ async def _save_marker(coord: Any, now: datetime) -> None:
         coord._restart_marker_saved_at = now
     except Exception:
         _LOGGER.debug("restart marker not written", exc_info=True)
+
+
+async def _refresh_marker(coord: Any, now: datetime) -> None:
+    """Re-stamp the marker on the 60 s safety tick; never raises.
+
+    A refresh runs only at a quarter boundary, so without this the marker can
+    be older than one plan cycle when a restart crosses the next boundary. This
+    writes no plan snapshot (it keeps the stored one) and only while the LP
+    steers, so a stale plan never gets a fresh stamp.
+    """
+    live = coord.ems_live
+    store = getattr(coord, "_restart_marker_store", None)
+    if store is None or live.source != SOURCE_LP or live.gate_pending:
+        return
+    last = getattr(coord, "_restart_marker_saved_at", None)
+    if last is not None and now - last < _MARKER_SAVE_EVERY:
+        return
+    try:
+        marker = build_marker(now, *_marker_keys(coord))
+        kept = getattr(coord, "_restart_plan_snapshot", None)
+        if kept:
+            await store.async_save_plan({**kept, **marker})
+        else:
+            await store.async_save_marker(marker)
+        coord._restart_marker_saved_at = now
+    except Exception:
+        _LOGGER.debug("restart marker not refreshed", exc_info=True)
 
 
 async def _save_recovery(coord: Any, now: datetime) -> None:
@@ -284,6 +333,7 @@ async def live_targets(
             _LOGGER.debug("plan-execution command failed", exc_info=True)
         fill = getattr(coord.ems_shadow, "price_fill", None)
         if isinstance(fill, dict):
+            # Counts blocked charge, discharge and export rows.
             fill["skipped_modelled_price_quarters"] = (
                 coord.ems_live.skipped_modelled_quarters
             )

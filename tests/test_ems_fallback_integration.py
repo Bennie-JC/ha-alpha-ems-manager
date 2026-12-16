@@ -766,7 +766,9 @@ def test_every_own_mode_reason_is_published_not_unknown_fallback():
             "LP_GATE_PENDING",
             "stale",
             "simultaneous",
-            "BLOCKED_UNCONFIRMED_TARIFFS",
+            # Blocked tariffs, or the recovery-only path (#2252) when not blocked.
+            "BLOCKED_UNCONFIRMED_TARIFFS if blocked "
+            "else str(FallbackReason.LP_RECOVERING)",
             "'modelled_prices_only'",
             "'selector_error'",
         ]

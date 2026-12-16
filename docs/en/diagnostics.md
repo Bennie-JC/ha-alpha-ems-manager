@@ -221,6 +221,58 @@ change) and every full hour. It holds no entity ids and no error text.
 
 ---
 
+## Which tariff regime is active?
+
+The `price` block holds a `tariff_gate` block next to `tariff_rules` and `tariff_registry`.
+It shows which tariff regime applies and what the last plan did about unconfirmed tariffs.
+It carries only ids, statuses, counts and reasons. Before the first plan has run, every
+value except `regime_today` is `null`.
+
+| Key | Meaning |
+|---|---|
+| `regime_today` | Regime on today's local date: `netting_2026` or `post_netting_2027`. |
+| `regime_window_start` | Regime of the first quarter of the last plan window (same two values). |
+| `regime_window_end` | Regime of the last quarter of the last plan window (same two values). |
+| `supplier_id` | The configured supplier id, or `null`. |
+| `contract_id` | The configured contract id, or `null`. |
+| `tariff_status` | Worst status over the window: `confirmed`, `assumed`, `announced` or `missing`. An owner override counts as `confirmed`. |
+| `blocked_steps` | Number of quarters of the window that cannot be trusted for trading. |
+| `reasons` | Sorted list of reason codes, for example `missing_energy_tax`. |
+| `safe_behaviour` | `none`, `truncate_horizon` (plan only the confirmed quarters) or `block_arbitrage`. |
+
+---
+
+## Which season does the EMS use?
+
+The `price` block holds a `strategy_season` key next to `tariff_gate`: `winter` or
+`summer`, as resolved in the last run. Winter runs from 1 October to 31 March. In the
+shoulder months (March, April, September, October) a day whose next-day PV forecast total
+is below 0.4 of the best daily total in the forecast days held also counts as winter. When
+that forecast is unavailable, only the date decides. The season scales the grid-charge
+margin in the single LP through a winter and a summer factor; both factors are 1.0 for now,
+so plans do not change. The season never lowers any floor. Before the first run it is
+`null`.
+
+The `parameter_provenance` block has the keys `wear`, `minimum_trade_gain`,
+`grid_charge_margin` and `season`. Each holds `value`, `unit`, `source` and `confidence`.
+For `season` the value is the factor per season (`winter`, `summer`), the unit is
+`factor on grid_charge_margin` and the source is `default_unconfirmed`.
+
+## Is PV curtailment planned?
+
+The `price` block holds a `curtailment` block next to `tariff_gate`. It says whether the
+last plan was allowed to curtail PV at negative feed-in prices, and why. Under `ems_lp`
+steering curtailment stays off, because no executable curtail command exists; the plan
+avoids negative-price export by charging the battery and shifting load instead. Before
+the first plan has run, both values are `null`.
+
+| Key | Meaning |
+|---|---|
+| `allowed` | `true` when the plan may curtail PV, otherwise `false`. |
+| `reason` | `allowed`, `pv_curtail_not_supported` (the option is off) or `steering_ems_lp_no_executable_command` (steering is `ems_lp`). |
+
+---
+
 ## What is the entry block?
 
 The `entry` block lists the config entry `version` and `minor_version` and its current
@@ -232,6 +284,15 @@ addresses and coordinates are redacted: such a key keeps its name, but its value
 configured.
 
 ---
+
+## Which decision was executed? (`battery_plan` block)
+
+The `battery_plan` block is the legacy informational plan. Its action, requested power
+and published power sit under `legacy_decision` with `executed: false`: they are not what
+the battery did and can differ from it. `executed_decision_key` (`quarter_decision`) names
+the diagnostics key that holds the real decision of the current quarter. The `reserve_pct`
+attribute of the LP plan series sensor shows the floor the plan and the writer use
+(`write_floor_percent`), not the policy target.
 
 ## What is not in diagnostics
 

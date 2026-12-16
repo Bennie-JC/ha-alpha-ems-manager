@@ -9,13 +9,6 @@ import yaml
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
 WORKFLOW = WORKFLOWS / "restart-cycle.yml"
 USES_LINE = "uses: ./.github/workflows/restart-cycle.yml"
-HEAVY_LABELED = (
-    "(github.event.action == 'labeled' && github.event.label.name == 'ci:heavy')"
-)
-HEAVY_OTHER = (
-    "(github.event.action != 'labeled' && "
-    "contains(github.event.pull_request.labels.*.name, 'ci:heavy'))"
-)
 
 
 def _wf() -> dict:
@@ -40,20 +33,28 @@ def test_job_has_a_timeout():
     assert isinstance(_job()["timeout-minutes"], int)
 
 
-def test_job_runs_for_dispatch_nightly_or_the_heavy_label_only():
+def test_job_runs_for_dispatch_nightly_or_pull_requests_to_main():
+    # The nightly arrives as event "schedule" through workflow_call, so the
+    # condition must only exclude pull requests to other bases.
     cond = " ".join(str(_job()["if"]).split())
-    assert "github.event_name == 'workflow_dispatch'" in cond
-    assert "github.event_name == 'schedule'" in cond
-    assert HEAVY_LABELED in cond
-    assert HEAVY_OTHER in cond
+    assert cond == "github.event_name != 'pull_request' || github.base_ref == 'main'"
 
 
-def test_triggers_have_no_schedule_of_their_own():
-    on = _on()
-    assert set(on) == {"workflow_dispatch", "workflow_call", "pull_request"}
-    assert on["pull_request"]["branches"] == ["agent/ems-beta*", "release/**"]
-    assert "ci:heavy" not in on["pull_request"]["types"]
-    assert "labeled" in on["pull_request"]["types"]
+def test_triggers_are_dispatch_and_nightly_call_only():
+    # Off the PR gate: no pull_request, push or schedule of its own.
+    assert set(_on()) == {"workflow_dispatch", "workflow_call"}
+
+
+def test_workflow_concurrency_cancels_only_pull_requests():
+    conc = _wf()["concurrency"]
+    assert "github.event.pull_request.number" in conc["group"]
+    assert "github.run_id" in conc["group"]
+    assert conc["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+
+
+def test_no_label_gate():
+    assert "ci:heavy" not in WORKFLOW.read_text()
+    assert "labeled" not in WORKFLOW.read_text()
 
 
 def test_runner_has_the_fork_fallback():

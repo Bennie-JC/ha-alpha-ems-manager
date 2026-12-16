@@ -581,7 +581,14 @@ def plan_as_dict(plan: BatteryPlan, tz: Any = None) -> dict[str, Any]:
                 "target, equal to it in this phase"
             ),
         },
-        "decision": {
+        "executed_decision_key": "quarter_decision",
+        "legacy_decision": {
+            "executed": False,
+            "executed_note": (
+                "the legacy informational plan decision; it is not executed and "
+                "can differ from the real quarter decision, which is published "
+                "under quarter_decision"
+            ),
             "action": decision.action,
             "reason": decision.reason,
             "requested_mode": decision.request.mode,
@@ -654,8 +661,9 @@ def plan_as_dict(plan: BatteryPlan, tz: Any = None) -> dict[str, Any]:
             plan.usable_energy_kwh, BATTERY_KWH_PRECISION
         ),
         "gate": (
-            "a recommendation of no_decision is published as unknown; the "
-            "three figures here are exactly what the entities show"
+            "a recommendation of no_decision is published as unknown; these "
+            "figures come from the legacy informational plan and are not the "
+            "executed quarter decision (see quarter_decision)"
         ),
     }
 

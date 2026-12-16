@@ -144,3 +144,44 @@ async def test_the_floor_written_after_a_restart(
     assert min(cutoffs) >= expected, (cutoffs, expected)
     assert fake.read_back()[DISPATCH_CUTOFF_SOC] >= expected
     assert coord._floor_hold is not None and coord._floor_hold[0] >= expected
+
+
+# The three emergency-reserve states: (reserve decision present, reserve fraction).
+_RELOAD_STATES = [
+    pytest.param(False, None, id="off"),
+    pytest.param(True, CONFIGURED_MIN / 100.0, id="on-not-raised"),
+    pytest.param(True, RESERVE_FRAC, id="on-raised"),
+]
+
+
+@pytest.mark.parametrize(("reserve_read", "frac"), _RELOAD_STATES)
+async def test_the_hold_is_unchanged_across_an_options_reload(
+    hass: HomeAssistant, reserve_read, frac
+) -> None:
+    """A warm reload (#2249) only reclassifies the restart; the hold is as before.
+
+    The restart is classified through the real ``_arm_restart`` with the unload
+    token. The policy floor (configured minimum) differs from the plan's write
+    floor; the written cutoff stays at or above the read-back and the known hold.
+    """
+    from .test_restart_reload_warm import T0, _arm, _coord, _marker, _token
+
+    _fake_inverter, coord = await _restart(hass, "known-floor", True, reserve_read)
+    if reserve_read:
+        coord.emergency_reserve = SimpleNamespace(
+            enabled=True, current_reserve_frac=frac
+        )
+    arm_coord, store = _coord(_token())
+    live = await _arm(arm_coord, store, _marker(), T0)
+    assert live.restart_source == "marker"
+    cold_coord, cold_store = _coord()
+    assert (await _arm(cold_coord, cold_store, _marker(), T0)).restart_source == "cold"
+
+    written = _recording(coord)
+    snapshot = _own_snapshot(hass)
+    await coord._async_renew_floor_hold(NOW + timedelta(minutes=1), snapshot)
+    cutoffs = _cutoffs(written)
+    assert CONFIGURED_MIN != PLAN_FLOOR
+    assert cutoffs and all(c >= READBACK for c in cutoffs), cutoffs
+    assert all(c >= coord._discharge_cutoff_readback() for c in cutoffs)
+    assert min(cutoffs) >= PLAN_CUTOFF

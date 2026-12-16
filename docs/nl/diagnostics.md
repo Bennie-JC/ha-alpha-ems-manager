@@ -223,6 +223,58 @@ foutteksten.
 
 ---
 
+## Welk tariefregime is actief?
+
+Het `price`-blok bevat een `tariff_gate`-blok naast `tariff_rules` en `tariff_registry`.
+Het toont welk tariefregime geldt en wat het laatste plan deed met onbevestigde tarieven.
+Het bevat alleen id's, statussen, aantallen en redenen. Zolang er nog geen plan is gedraaid,
+is elke waarde behalve `regime_today` `null`.
+
+| Sleutel | Betekenis |
+|---|---|
+| `regime_today` | Regime op de lokale datum van vandaag: `netting_2026` of `post_netting_2027`. |
+| `regime_window_start` | Regime van het eerste kwartier van het laatste planvenster (dezelfde twee waarden). |
+| `regime_window_end` | Regime van het laatste kwartier van het laatste planvenster (dezelfde twee waarden). |
+| `supplier_id` | Het ingestelde leverancier-id, of `null`. |
+| `contract_id` | Het ingestelde contract-id, of `null`. |
+| `tariff_status` | Slechtste status over het venster: `confirmed`, `assumed`, `announced` of `missing`. Een eigen override telt als `confirmed`. |
+| `blocked_steps` | Aantal kwartieren van het venster dat niet betrouwbaar is om op te handelen. |
+| `reasons` | Gesorteerde lijst met redencodes, bijvoorbeeld `missing_energy_tax`. |
+| `safe_behaviour` | `none`, `truncate_horizon` (alleen de bevestigde kwartieren plannen) of `block_arbitrage`. |
+
+---
+
+## Welke seizoen gebruikt de EMS?
+
+Het `price`-blok bevat een `strategy_season`-sleutel naast `tariff_gate`: `winter` of
+`summer`, zoals bepaald in de laatste run. Winter loopt van 1 oktober tot 31 maart. In de
+overgangsmaanden (maart, april, september, oktober) telt een dag ook als winter wanneer het
+PV-totaal van de volgende dag onder 0,4 van het beste dagtotaal in de bekende
+voorspellingsdagen ligt. Is die voorspelling er niet, dan beslist alleen de datum. Verder
+schaalt het seizoen de netlaadmarge in de ene LP met een winter- en een zomerfactor; beide
+factoren zijn voorlopig 1,0, dus plannen veranderen niet. Het seizoen verlaagt nooit een
+ondergrens. Voor de eerste run is de sleutel `null`.
+
+Het blok `parameter_provenance` heeft de sleutels `wear`, `minimum_trade_gain`,
+`grid_charge_margin` en `season`. Elk bevat `value`, `unit`, `source` en `confidence`. Bij
+`season` is de waarde de factor per seizoen (`winter`, `summer`), de eenheid
+`factor on grid_charge_margin` en de bron `default_unconfirmed`.
+
+## Wordt PV-curtailment gepland?
+
+Het `price`-blok bevat een `curtailment`-blok naast `tariff_gate`. Het toont of het laatste
+plan PV mocht afknijpen bij negatieve terugleverprijzen, en waarom. Onder `ems_lp`-sturing
+blijft curtailment uit, omdat er geen uitvoerbaar curtail-commando bestaat; het plan
+vermijdt export tegen een negatieve prijs door de batterij te laden en belasting te
+verschuiven. Voordat het eerste plan gedraaid heeft zijn beide waarden `null`.
+
+| Sleutel | Betekenis |
+|---|---|
+| `allowed` | `true` als het plan PV mag afknijpen, anders `false`. |
+| `reason` | `allowed`, `pv_curtail_not_supported` (de optie staat uit) of `steering_ems_lp_no_executable_command` (sturing is `ems_lp`). |
+
+---
+
 ## Wat is het entry-blok?
 
 Het `entry`-blok toont de `version` en `minor_version` van de config entry en de huidige
@@ -234,6 +286,15 @@ naam, maar de waarde staat op `**REDACTED**`. De migratieback-up zit er nooit in
 Entiteit-id's staan er zoals ingesteld.
 
 ---
+
+## Welke beslissing is uitgevoerd? (blok `battery_plan`)
+
+Het blok `battery_plan` is het oude informatieve plan. De actie, het gevraagde vermogen en
+het gepubliceerde vermogen staan onder `legacy_decision` met `executed: false`: ze zijn niet
+wat de batterij deed en kunnen daarvan afwijken. `executed_decision_key` (`quarter_decision`)
+noemt de diagnostiek-sleutel met de echte beslissing van het huidige kwartier. Het attribuut
+`reserve_pct` van de LP-plansensor toont de ondergrens die plan en schrijver gebruiken
+(`write_floor_percent`), niet het beleidsdoel.
 
 ## Wat er níet in de diagnostiek staat
 
