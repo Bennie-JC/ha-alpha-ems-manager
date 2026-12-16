@@ -1082,6 +1082,19 @@ async def test_the_control_block_reports_the_extended_dispatch_gate(
     }
 
 
+async def test_the_control_block_reports_the_recognition(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """control.recognition is present, fails closed, and pins its key set."""
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    recognition = payload["control"]["recognition"]
+
+    assert set(recognition) == {"recognised", "checks"}
+    assert recognition["recognised"] is False
+    for check in recognition["checks"]:
+        assert set(check) == {"name", "ok", "detail"}
+
+
 async def test_the_gate_report_names_the_refusal_when_the_allowlist_is_set(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:

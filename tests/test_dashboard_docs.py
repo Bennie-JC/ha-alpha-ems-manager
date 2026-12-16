@@ -70,3 +70,29 @@ def test_page_explains_how_to_find_the_entity_id(page):
     text = page.read_text(encoding="utf-8")
     assert "<device>" in text
     assert re.search(r"Devices & services|Apparaten en diensten", text)
+
+
+SERIES_NAMES = {
+    "en": "Own consumption from battery",
+    "nl": "Eigen verbruik uit batterij",
+}
+
+
+@pytest.mark.parametrize("page", PAGES, ids=lambda p: p.parent.name)
+def test_battery_outlook_chart_counts_self_consume_discharge(page):
+    charts = [
+        yaml.safe_load(body)
+        for optional, body in _blocks(page)
+        if optional and "sensor.<device>_lp_plan_series" in body
+    ]
+    assert len(charts) == 1
+    chart = charts[0]
+    assert chart["type"] == "custom:apexcharts-card"
+    (series,) = chart["series"]
+    assert series["entity"] == "sensor.<device>_lp_plan_series"
+    assert series["name"] == SERIES_NAMES[page.parent.name]
+    generator = series["data_generator"]
+    assert "self_consume" in generator
+    assert "battery_kw < 0" in generator
+    assert "-q.battery_kw" in generator
+    assert "* 0.25" in chart["apex_config"]["tooltip"]["y"]["formatter"]

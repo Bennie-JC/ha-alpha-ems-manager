@@ -1,0 +1,269 @@
+"""Evidence store with one ``.storage`` partition per month.
+
+Each month lives under its own key ``<domain>.<entry>.ev.<YYYY-MM>`` and holds
+``{"days": {day: {section: payload}}}``. The only write API is
+:meth:`EmsEvidenceStore.merge_section`, which replaces one section of one day
+and leaves every other section alone. A partition that cannot be read, or that
+was written by a newer version, loads empty and read-only: nothing is written,
+pruned or removed there, so the file on disk stays byte-identical. No prices
+are stored here; ``PriceStore`` stays the only price store.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
+
+from .const import (
+    DEFAULT_QUARTER_RETENTION_DAYS,
+    EVIDENCE_STORAGE_KEY,
+    EVIDENCE_STORAGE_VERSION,
+    EVIDENCE_STORE_SAVE_DELAY,
+)
+from .storage_layout import month_of
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _month_before(month: str) -> str:
+    year, mon = int(month[:4]), int(month[5:7])
+    return f"{year - 1:04d}-12" if mon == 1 else f"{year:04d}-{mon - 1:02d}"
+
+
+def migrate_evidence(old_version: int, old_data: dict[str, Any]) -> dict[str, Any]:
+    """Map a document of an older version onto the current layout.
+
+    There is no earlier version yet; this is the hook a future version fills.
+    Raise to refuse a document: the partition then loads read-only.
+    """
+    return old_data
+
+
+class _EvidenceStoreBackend(Store[dict[str, Any]]):
+    """Store whose migration hook refuses newer versions and records a migration."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.migrated = False
+
+    async def _async_migrate_func(
+        self,
+        old_major_version: int,
+        old_minor_version: int,
+        old_data: dict[str, Any],
+    ) -> dict[str, Any]:
+        if old_major_version > EVIDENCE_STORAGE_VERSION:
+            raise ValueError(f"partition version {old_major_version} is newer")
+        self.migrated = True
+        return migrate_evidence(old_major_version, old_data)
+
+
+def _valid_section(section: Any, payload: Any) -> bool:
+    if not isinstance(section, str) or not section or not isinstance(payload, dict):
+        return False
+    try:
+        json.dumps(payload, allow_nan=False)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+class EmsEvidenceStore:
+    """Monthly partitions of per-day evidence sections."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry_id: str,
+        retention_days: int = DEFAULT_QUARTER_RETENTION_DAYS,
+        now: Callable[[], datetime] = _utc_now,
+    ) -> None:
+        self._hass = hass
+        self._entry_id = entry_id
+        self._retention_days = max(1, int(retention_days))
+        self._now = now
+        self._stores: dict[str, _EvidenceStoreBackend] = {}
+        self._months: dict[str, dict[str, Any]] = {}
+        self._dirty: set[str] = set()
+        self._read_only: set[str] = set()
+        self._refused = 0
+
+    @property
+    def read_only(self) -> bool:
+        """Whether any partition failed to load and is write-protected."""
+        return bool(self._read_only)
+
+    def read_only_months(self) -> list[str]:
+        """Return the write-protected months, oldest first."""
+        return sorted(self._read_only)
+
+    @property
+    def refused(self) -> int:
+        """Number of sections refused by validation since this instance started."""
+        return self._refused
+
+    def counts(self) -> dict[str, int]:
+        """Return counts only: partitions, read-only partitions, sections, refused."""
+        return {
+            "partitions": len(self._months),
+            "read_only_partitions": len(self._read_only),
+            "sections": sum(
+                len(sections)
+                for part in self._months.values()
+                for sections in part["days"].values()
+            ),
+            "refused": self._refused,
+        }
+
+    def _store(self, month: str) -> _EvidenceStoreBackend:
+        store = self._stores.get(month)
+        if store is None:
+            store = _EvidenceStoreBackend(
+                self._hass,
+                EVIDENCE_STORAGE_VERSION,
+                EVIDENCE_STORAGE_KEY.format(entry_id=self._entry_id, month=month),
+                atomic_writes=True,
+            )
+            self._stores[month] = store
+        return store
+
+    def _cutoff(self) -> str:
+        return (self._now().date() - timedelta(days=self._retention_days)).isoformat()
+
+    def _window_months(self) -> list[str]:
+        """Return the months that can hold a retained day, oldest first."""
+        current = month_of(self._now().date().isoformat())
+        first = month_of(self._cutoff())
+        months = [current]
+        while months[-1] > first:
+            months.append(_month_before(months[-1]))
+        return sorted(months)
+
+    async def async_load(self) -> None:
+        """Load every partition inside the retention window."""
+        self._months = {}
+        self._dirty = set()
+        self._read_only = set()
+        for month in self._window_months():
+            store = self._store(month)
+            store.migrated = False
+            try:
+                raw = await store.async_load()
+                if raw is None:
+                    continue
+                days = raw["days"]
+                if not isinstance(days, dict) or any(
+                    not isinstance(k, str)
+                    or month_of(k) != month
+                    or not isinstance(v, dict)
+                    or any(not _valid_section(s, p) for s, p in v.items())
+                    for k, v in days.items()
+                ):
+                    raise ValueError("malformed partition")
+            except Exception as err:
+                self._read_only.add(month)
+                self._months[month] = {"days": {}}
+                _LOGGER.warning(
+                    "Evidence partition %s could not be read (%s: %s); starting "
+                    "empty and leaving the stored file untouched",
+                    month,
+                    type(err).__name__,
+                    err,
+                )
+                continue
+            self._months[month] = {"days": {d: dict(v) for d, v in days.items()}}
+            if store.migrated:
+                self._dirty.add(month)
+        if self._dirty:
+            self.schedule_save()
+
+    def months(self) -> list[str]:
+        """Return the loaded months, oldest first."""
+        return sorted(self._months)
+
+    def get_day(self, day: str) -> dict[str, Any] | None:
+        """Return a copy of the sections stored for ISO ``day``, or None."""
+        part = self._months.get(month_of(day))
+        record = None if part is None else part["days"].get(day)
+        return None if record is None else dict(record)
+
+    def days(self) -> list[str]:
+        """Return every stored day, oldest first."""
+        return sorted(d for part in self._months.values() for d in part["days"])
+
+    def merge_section(self, day: str, section: str, payload: dict[str, Any]) -> bool:
+        """Replace ``section`` of ISO ``day`` with ``payload``; return if kept.
+
+        Other sections of the day are untouched. An invalid section is refused
+        and counted; a day past the retention or in a read-only month is
+        refused without being counted.
+        """
+        date.fromisoformat(day)
+        if not _valid_section(section, payload):
+            self._refused += 1
+            return False
+        month = month_of(day)
+        if day < self._cutoff() or month in self._read_only:
+            return False
+        part = self._months.setdefault(month, {"days": {}})
+        record = part["days"].setdefault(day, {})
+        if record.get(section) == payload:
+            return True
+        record[section] = json.loads(json.dumps(payload))
+        self._dirty.add(month)
+        self._prune()
+        self.schedule_save()
+        return True
+
+    def _prune(self) -> None:
+        """Drop days older than the retention (marks a touched month dirty)."""
+        cutoff = self._cutoff()
+        for month, part in self._months.items():
+            old = [d for d in part["days"] if d < cutoff]
+            if old and month not in self._read_only:
+                for day in old:
+                    del part["days"][day]
+                self._dirty.add(month)
+
+    def schedule_save(self) -> None:
+        """Schedule delayed saves for the dirty months only."""
+        for month in sorted(self._dirty - self._read_only):
+            self._store(month).async_delay_save(
+                lambda m=month: self._months[m], EVIDENCE_STORE_SAVE_DELAY
+            )
+
+    async def async_flush(self) -> None:
+        """Write the dirty months immediately (used on unload)."""
+        for month in sorted(self._dirty - self._read_only):
+            if self._months[month]["days"]:
+                await self._store(month).async_save(self._months[month])
+            self._dirty.discard(month)
+
+    async def async_prune(self) -> None:
+        """Prune old days and delete partitions that became empty."""
+        self._prune()
+        for month in sorted(self._months):
+            if month in self._read_only or self._months[month]["days"]:
+                continue
+            del self._months[month]
+            self._dirty.discard(month)
+            await self._store(month).async_remove()
+        await self.async_flush()
+
+    async def async_remove(self) -> None:
+        """Delete every writable partition of this entry; read-only ones stay."""
+        months = (set(self._months) | set(self._window_months())) - self._read_only
+        for month in sorted(months):
+            self._months.pop(month, None)
+            self._dirty.discard(month)
+            await self._store(month).async_remove()

@@ -38,24 +38,12 @@ def test_27_not_switched_28_switched():
     assert g["streak"] == 28 and g["switched"]
 
 
-def test_invalid_days_reset():
-    for bad in (
-        {"cn": 19},
-        {"chn": 19},
-        {"chall": math.nan},
-        {"champ": math.inf},
-    ):
-        g = run([day(i) for i in range(5)])
-        g = update(g, day(5, **bad)[1], day(5)[0])
-        assert g["streak"] == 0
-
-
-def test_missing_day_resets():
+def test_missing_day_keeps_streak():
     g = run([day(i) for i in range(5)])
-    g = update(g, None, day(5)[0])
-    assert g["streak"] == 0
-    g = update(g, day(6)[1], day(6)[0])
-    assert g["streak"] == 1
+    paused = update(g, None, day(5)[0])
+    assert paused == g
+    g = update(paused, day(6)[1], day(6)[0])
+    assert g["streak"] == 5 + 1 and g["last_day"] == day(6)[0].isoformat()
 
 
 def test_not_better_resets_strictly():
@@ -64,10 +52,60 @@ def test_not_better_resets_strictly():
     assert g["streak"] == 0
 
 
-def test_gap_resets():
+def test_invalid_day_is_pause_not_reset():
+    for bad in (
+        {"cn": 19},
+        {"chn": 19},
+        {"chall": math.nan},
+        {"champ": math.inf},
+    ):
+        g = run([day(i) for i in range(5)])
+        assert update(g, day(5, **bad)[1], day(5)[0]) == g
+
+
+def test_mismatching_input_day_is_pause():
     g = run([day(i) for i in range(5)])
-    g = update(g, day(7)[1], day(7)[0])
+    assert update(g, day(4)[1], day(5)[0]) == g
+
+
+def test_valid_worse_day_after_pause_resets():
+    g = run([day(i) for i in range(5)])
+    g = update(g, None, day(5)[0])
+    g = update(g, day(6, champ=1.0, chall=2.0)[1], day(6)[0])
+    assert g["streak"] == 0 and g["last_day"] == day(6)[0].isoformat()
+
+
+def test_gap_sequences():
+    m = ch.MAX_PAUSE_DAYS
+    # (days missing between day 4 and the next valid day, expected streak)
+    for missing, expected in ((0, 6), (1, 6), (m, 6), (m + 1, 0)):
+        g = run([day(i) for i in range(5)])
+        nxt = 5 + missing
+        g = update(g, day(nxt)[1], day(nxt)[0])
+        assert g["streak"] == expected, missing
+
+
+def test_pause_longer_than_maximum_resets():
+    g = run([day(i) for i in range(5)])
+    for i in range(5, 5 + ch.MAX_PAUSE_DAYS):
+        g = update(g, None, day(i)[0])
+        assert g["streak"] == 5
+    g = update(g, None, day(5 + ch.MAX_PAUSE_DAYS)[0])
     assert g["streak"] == 0
+
+
+def test_pause_can_complete_gate_after_outage():
+    g = run([day(i) for i in range(27)])
+    g = update(g, None, day(27)[0])
+    assert not g["switched"]
+    g = update(g, day(28)[1], day(28)[0])
+    assert g["streak"] == 28 and g["switched"]
+
+
+def test_stored_gate_loads_unchanged():
+    stored = {"streak": 7, "last_day": "2026-01-07", "switched": False}
+    assert ch._parse(stored) == stored
+    assert update(stored, None, date(2026, 1, 8)) == stored
 
 
 def test_switched_is_sticky():

@@ -843,6 +843,39 @@ def test_no_workflow_has_a_label_trigger_or_heavy_label():
         assert "labeled" not in (pr.get("types") or []), path.name
 
 
+ARM_RUNNER = "ubuntu-24.04-arm"
+ARM_JOBS = {
+    "ci.yml": {"ha_smoke_arm", "highspy_smoke_314"},
+    "ems-ng-highspy-smoke.yml": {
+        "smoke-py313",
+        "smoke-py314",
+        "smoke-ha-core",
+        "smoke-ha-integration-arm",
+    },
+}
+
+
+def test_w14_arm_jobs_run_on_arm_runner_and_amd64_leg_does_not():
+    wf_dir = WORKFLOW.parent
+    for name, ids in ARM_JOBS.items():
+        jobs = yaml.safe_load((wf_dir / name).read_text())["jobs"]
+        for job_id in ids:
+            assert jobs[job_id]["runs-on"] == ARM_RUNNER, (name, job_id)
+    smoke = yaml.safe_load((wf_dir / "ems-ng-highspy-smoke.yml").read_text())["jobs"]
+    amd = smoke["smoke-ha-integration"]["runs-on"]
+    assert ARM_RUNNER not in amd
+    assert "alpha-ems-ci" in amd
+
+
+def test_w4_pr_workflows_have_no_paths_filter():
+    for name in ("ems-ng-ci.yml", "ems-ng-highspy-smoke.yml"):
+        on = _on_of(WORKFLOW.parent / name)
+        for event in ("pull_request", "push"):
+            cfg = on.get(event) or {}
+            assert "paths" not in cfg, (name, event)
+            assert "paths-ignore" not in cfg, (name, event)
+
+
 def test_only_ems_ng_ci_triggers_on_programme_prs():
     matching = []
     for path in ALL_WORKFLOWS:
