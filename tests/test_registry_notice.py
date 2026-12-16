@@ -55,15 +55,19 @@ def _registry(v2: bool = False, confirmed: bool = True, with_markup: bool = True
         if p["supplier_id"] == "zonneplan" and p["valid_to"] is None
     )
     first = copy.deepcopy(base)
+    first["version"] = 1
     first["valid_from"] = "2027-01-01"
     first["valid_to"] = "2027-06-01" if v2 else None
-    if with_markup and not any(
-        c["kind"] == "purchase_markup" for c in first["components"]
-    ):
-        # The mandatory import margin; 0.0 keeps the expected prices below.
+    # The bundled purchase fee is replaced by a test margin of 0.0 (or none),
+    # which keeps the expected prices below independent of registry data.
+    first["components"] = [
+        c for c in first["components"] if c["kind"] != "purchase_markup"
+    ]
+    if with_markup:
         first["components"].append(_markup_component())
     for comp in first["components"]:
         comp["confirmed"] = confirmed
+        comp.pop("status", None)  # derived from ``confirmed`` again
     profiles = [first]
     if v2:
         second = copy.deepcopy(first)
@@ -853,7 +857,10 @@ def _zonneplan_profile_on(day: date, confirmed_conditions=frozenset()):
     user = terms_mod.UserTerms(
         confirmations=(
             terms_mod.ProfileConfirmation(
-                1, prof.valid_from, frozenset(), frozenset(confirmed_conditions)
+                prof.version,
+                prof.valid_from,
+                frozenset(),
+                frozenset(confirmed_conditions),
             ),
         )
     )
