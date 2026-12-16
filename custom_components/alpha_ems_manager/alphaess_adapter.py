@@ -21,6 +21,7 @@ list naming anything outside what this release may write, whatever built it.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, time
@@ -51,6 +52,7 @@ from .alphaess_device import (
     FAMILIES,
     GATED_DISPATCH_MODE_LABELS,
     OWNERSHIP_PROVABLE,
+    RECOGNITION_MODE_LABEL_PATTERN,
     REQUIRED_ENTITIES,
     SENSOR_DISPATCH_ACTIVE_POWER,
     SENSOR_DISPATCH_MODE,
@@ -467,16 +469,21 @@ def read_dispatch_mode_labels(hass: HomeAssistant) -> Mapping[int, str]:
 def dispatch_mode_of(label: str | None) -> int | None:
     """Return the mode number a package label names, or ``None``.
 
-    Matched against the labels this integration knows rather than parsed out of
-    the string. A label we have no name for is a mode we cannot claim to own, and
-    pulling a number out of arbitrary text is how a readback comes to agree with
-    something it never understood.
+    The labels this integration knows match exactly. Otherwise the trailing
+    ``(n)`` is accepted, but only when ``n`` belongs to a known mode (the keys of
+    the gated and the executable label tables), so the select's own spelling of a
+    known mode is recognised. A number outside those modes is never accepted: a
+    label we have no mode for is one we cannot claim to own.
     """
     if label is None:
         return None
-    for mode, known in {**GATED_DISPATCH_MODE_LABELS, **DISPATCH_MODE_LABELS}.items():
+    known_labels = {**GATED_DISPATCH_MODE_LABELS, **DISPATCH_MODE_LABELS}
+    for mode, known in known_labels.items():
         if label == known:
             return mode
+    match = re.match(RECOGNITION_MODE_LABEL_PATTERN, label)
+    if match is not None and int(match.group(1)) in known_labels:
+        return int(match.group(1))
     return None
 
 
