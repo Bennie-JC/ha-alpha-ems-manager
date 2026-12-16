@@ -150,7 +150,7 @@ from .const import (
     REFUSE_UNSAFE,
 )
 from .control import ControlIntent
-from .ems.execution.export_gate import option_block_reason
+from .ems.execution.export_gate import gate_block_reason, option_block_reason
 from .ems.reserve_model.rounding import rounded_cutoff_percent
 
 
@@ -656,6 +656,10 @@ class ExportRequest:
     #: The user's ``allow_battery_export`` permission. **Defaults to False so a
     #: caller that forgets it fails closed**: no sale without an explicit yes.
     allow_battery_export: bool = False
+    #: The extended dispatch gate's reason for this refresh, filled in active mode
+    #: only (``None`` elsewhere). Any reason but ``open`` refuses the export with
+    #: that same string.
+    extended_gate_reason: str | None = None
 
 
 def authorize_export(request: ExportRequest) -> SafetyVerdict:
@@ -712,6 +716,12 @@ def authorize_export(request: ExportRequest) -> SafetyVerdict:
         option_block_reason(request.allow_battery_export) is None,
     ):
         return refuse(EXPORT_REFUSE_NOT_ALLOWED)
+    # A closed extended dispatch gate refuses with its own reason string. Recorded
+    # only when it refuses, so the published order of the standing checks is kept.
+    gate_reason = gate_block_reason(request.extended_gate_reason)
+    if gate_reason is not None:
+        check(gate_reason, False)
+        return refuse(gate_reason)
     # ``serve_load`` lands on the check above: it has no published meter target, so
     # there is no quantity a quarter could measure it against. Blocked by having no
     # entry in the executable intents rather than by being named.
