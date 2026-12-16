@@ -16,6 +16,7 @@ from custom_components.alpha_ems_manager.alphaess_adapter import (
     battery_permission,
 )
 from custom_components.alpha_ems_manager.alphaess_device import (
+    DISPATCH_MODE_SELECT,
     PERMITTED_SERVICES,
     plan_dispatch_arm,
 )
@@ -28,6 +29,7 @@ from custom_components.alpha_ems_manager.ems.execution.actuator import run_actua
 from custom_components.alpha_ems_manager.ems.execution.permission import (
     PermissionSafety,
 )
+from tests.dispatch_labels import STANDARD_MODE_LABELS, STANDARD_OPTIONS
 
 ENTITY = "number.dispatch_power"
 
@@ -141,6 +143,9 @@ def test_permit_battery_overrides_old_flag(data, options, expected):
 
 
 def _record_services(hass):
+    hass.states.async_set(
+        DISPATCH_MODE_SELECT, STANDARD_OPTIONS[1], {"options": list(STANDARD_OPTIONS)}
+    )
     calls: list = []
 
     async def record(call) -> None:
@@ -153,7 +158,11 @@ def _record_services(hass):
 
 def _arm(power_kw):
     return plan_dispatch_arm(
-        mode=2, power_kw=power_kw, cutoff_soc_percent=95, duration_minutes=20
+        mode=2,
+        mode_labels=STANDARD_MODE_LABELS,
+        power_kw=power_kw,
+        cutoff_soc_percent=95,
+        duration_minutes=20,
     )
 
 

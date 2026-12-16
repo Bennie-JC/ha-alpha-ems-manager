@@ -55,6 +55,7 @@ from .alphaess_adapter import (
     extended_dispatch_gate,
     parse_extended_allowlist,
     read_discharge_cutoff_percent,
+    read_dispatch_mode_labels,
     read_snapshot,
 )
 from .alphaess_device import (
@@ -87,6 +88,7 @@ from .alphaess_device import (
     plan_dispatch_stop,
     plan_marker_claim,
     plan_release_marker,
+    planning_mode_labels,
 )
 from .alphaess_recognition import read_recognition_inputs, recognise
 from .api import load_forecast_from
@@ -8689,15 +8691,30 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # cleared it, and an unmarked hold reads as somebody else's (#2113).
             steps = (
                 *plan_marker_claim(),
-                dispatch_mode_step(DISPATCH_MODE_SOC_CONTROL),
+                dispatch_mode_step(
+                    DISPATCH_MODE_SOC_CONTROL, self._planning_mode_labels()
+                ),
                 *plan_dispatch_power(0.0),
                 *plan_dispatch_cutoff(wanted),
                 *plan_dispatch_rearm(duration),
             )
         else:
-            steps = plan_dispatch_floor_hold(wanted, duration)
+            steps = plan_dispatch_floor_hold(
+                wanted, duration, self._planning_mode_labels()
+            )
         await self._async_write_floor_hold(
             steps, wanted, now=now, verify=EXECUTION_VERIFY_DISPATCH_FIELDS
+        )
+
+    def _planning_mode_labels(self) -> Any:
+        """Return the labels to plan mode steps with: the select's own spelling.
+
+        A mode the select does not offer keeps the package spelling for planning
+        only; the send boundary refuses every mode step then.
+        """
+        hass = getattr(self, "hass", None)
+        return planning_mode_labels(
+            None if hass is None else read_dispatch_mode_labels(hass)
         )
 
     async def _async_write_floor_hold(
@@ -8843,7 +8860,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             None if snapshot is None else snapshot.dispatch_duration_minutes
         )
         if not await self._async_write_floor_hold(
-            plan_dispatch_floor_hold(wanted, duration),
+            plan_dispatch_floor_hold(wanted, duration, self._planning_mode_labels()),
             wanted,
             now=now,
             verify=EXECUTION_VERIFY_FLOOR_HOLD,
@@ -9276,6 +9293,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             if snapshot is None
                             else snapshot.dispatch_duration_minutes
                         ),
+                        self._planning_mode_labels(),
                     ),
                     floor,
                     now=now,
@@ -17277,7 +17295,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # volatile dispatch registers an external reset can change mid-run, so
             # the renewal rewrites them as the start does: mode, power, cutoff,
             # dead-man. One renewal per economic cadence, never a write storm.
-            stage_two = (dispatch_mode_step(DISPATCH_MODE_SOC_CONTROL),)
+            stage_two = (
+                dispatch_mode_step(
+                    DISPATCH_MODE_SOC_CONTROL, self._planning_mode_labels()
+                ),
+            )
             if setpoint is not None:
                 stage_two += plan_dispatch_power(setpoint.applied_kw)
             if safe_cutoff is None:
@@ -17342,6 +17364,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 verify_stage_two = EXECUTION_VERIFY_DISPATCH_FIELDS
                 stage_two = plan_dispatch_arm(
                     mode=DISPATCH_MODE_SOC_CONTROL,
+                    mode_labels=self._planning_mode_labels(),
                     power_kw=setpoint.applied_kw,
                     cutoff_soc_percent=safe_cutoff,
                     duration_minutes=deadman_minutes(None),
@@ -17374,7 +17397,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # answerable once you know what is being executed, and an unknown intent
         # fails closed rather than defaulting to a direction.
         if refusal is None and commands:
-            refusal = dispatch_refusal(live_intent, commands)
+            refusal = dispatch_refusal(
+                live_intent,
+                commands,
+                mode_labels=read_dispatch_mode_labels(self.hass),
+            )
         if refusal is not None:
             commands = ()
             stage_one = stage_two = ()
