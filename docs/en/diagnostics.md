@@ -269,14 +269,18 @@ value stays the default; an override always wins and reports `override`.
 
 The `price` block holds a `curtailment` block next to `tariff_gate`. It says whether the
 last plan was allowed to curtail PV at negative feed-in prices, and why. Under `ems_lp`
-steering curtailment stays off, because no executable curtail command exists; the plan
-avoids negative-price export by charging the battery and shifting load instead. Before
+steering curtailment stays off unless the PV-switch flag is open (only then does an
+executable curtail command exist), with the reason `steering_ems_lp_no_executable_command`;
+the plan avoids negative-price export by charging the battery and shifting load instead.
+With the flag open, PV is switched off only for a quarter in which the plan curtails at a
+negative export value and the battery cannot take the energy, and it is switched on again
+afterwards, after a restart and on any failure. Before
 the first plan has run, both values are `null`.
 
 | Key | Meaning |
 |---|---|
 | `allowed` | `true` when the plan may curtail PV, otherwise `false`. |
-| `reason` | `allowed`, `pv_curtail_not_supported` (the option is off) or `steering_ems_lp_no_executable_command` (steering is `ems_lp`). |
+| `reason` | `allowed`, `pv_curtail_not_supported` (the option is off) or `steering_ems_lp_no_executable_command` (steering is `ems_lp` and the PV-switch flag is closed). |
 
 ---
 
