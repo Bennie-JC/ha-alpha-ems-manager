@@ -99,6 +99,7 @@ from .const import (
     REASON_MISSING_CAPACITY,
     REASON_MISSING_POWER_LIMITS,
     RESERVE_CONFIGURED,
+    RESERVE_EMERGENCY,
     SOC_NOISE_BAND_PERCENT,
 )
 from .ems.reserve_model.rounding import rounded_cutoff_percent
@@ -283,7 +284,8 @@ class BatteryReserve:
     configured_min_soc_percent: float
     #: What the policy aims at. Equal to the configured value in Phase 3.
     effective_min_soc_percent: float
-    #: ``RESERVE_CONFIGURED`` or ``RESERVE_DYNAMIC``.
+    #: ``RESERVE_CONFIGURED``, ``RESERVE_DYNAMIC`` or ``RESERVE_EMERGENCY`` (the
+    #: emergency reserve is the binding floor).
     source: str
     #: The floor written as the discharge floor: max(protection, emergency
     #: reserve) when grid-connected. ``None`` means the protection floor.
@@ -311,19 +313,25 @@ class BatteryReserve:
         return self.effective_min_soc_percent > self.configured_min_soc_percent
 
 
-def static_reserve(configured_min_soc_percent: float) -> BatteryReserve:
+def static_reserve(
+    configured_min_soc_percent: float, *, reserve_binds: bool = False
+) -> BatteryReserve:
     """Return the Phase-3 reserve: the user's setting, and nothing else.
 
     Phase 7 will add a ``dynamic_reserve`` beside this one. It must return
     ``max(configured, dynamic)`` and must compute that maximum *here*, not in its
     caller, so that a dynamic reserve is structurally incapable of lowering the
     floor the user chose.
+
+    ``configured_min_soc_percent`` is the resolved floor (max of the physical
+    floor and the current emergency reserve). ``reserve_binds`` marks that the
+    reserve is the binding part of it, which reports the source as "reserve".
     """
     floor = max(0.0, min(BATTERY_MAX_SOC_PERCENT, configured_min_soc_percent))
     return BatteryReserve(
         configured_min_soc_percent=floor,
         effective_min_soc_percent=floor,
-        source=RESERVE_CONFIGURED,
+        source=RESERVE_EMERGENCY if reserve_binds else RESERVE_CONFIGURED,
     )
 
 
