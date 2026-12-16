@@ -31,6 +31,7 @@ from datetime import timedelta
 import pytest
 from homeassistant.core import HomeAssistant
 
+from custom_components.alpha_ems_manager import coordinator as coordinator_module
 from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_DEADMAN_MINUTES,
     DISPATCH_DURATION,
@@ -903,3 +904,35 @@ async def test_campaign_close_uses_corrected_realised_energy(
     assert terminal is not None
     assert terminal["objective_realized_kwh"] == pytest.approx(9.6, rel=0.01)
     assert terminal["outcome"] == "success", terminal
+
+
+async def test_close_survives_a_failing_booking_reconcile_and_never_keeps_an_old_report(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """#2486: the diagnostics reconcile cannot break a close or outlive its campaign."""
+    coordinator = await start_the_campaign(
+        hass, config_data, frank, live_surface, monkeypatch
+    )
+    assert coordinator._campaign_booking_rows
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("reconcile failed")
+
+    coordinator._campaign_boundary = "battery"
+    monkeypatch.setattr(coordinator_module, "campaign_measured_kwh", boom)
+    coordinator._quarter = None
+    coordinator._close_campaign(opens_at(2), EXECUTION_STOP_EXECUTION_ERROR)
+    assert coordinator._campaign_id is None
+    assert coordinator._campaign_booking_rows == []
+    assert coordinator._last_campaign_booking["reason"] == "error"
+
+    # A later campaign that closes without any booking row drops the old report.
+    coordinator._campaign_id = "other"
+    coordinator._campaign_started_at = opens_at(2)
+    coordinator._close_campaign(opens_at(3), EXECUTION_STOP_EXECUTION_ERROR)
+    assert coordinator._last_campaign_booking is None

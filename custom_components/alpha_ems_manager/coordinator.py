@@ -8372,8 +8372,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # ``_abandon_execution``, which kills the attempt and not the intention.
         if stop_reason in EXECUTION_COMPLETION_STOP_REASONS:
             self._remember_final_campaign(campaign_id)
-        if self._campaign_booking_rows:
-            self._last_campaign_booking = self._campaign_booking_report()
+        # Diagnostics only: the guarded property cannot raise into the close, and
+        # the cache is overwritten unconditionally so it never names an older
+        # campaign.
+        self._last_campaign_booking = (
+            self.campaign_booking_report if self._campaign_booking_rows else None
+        )
         self._campaign_id = None
         self._campaign_instance_id = None
         self._campaign_opened_at = None
