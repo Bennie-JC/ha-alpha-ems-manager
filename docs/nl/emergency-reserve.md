@@ -123,10 +123,9 @@ de plaatsaanduiding `sensor.<device>_<key>`; zie
 | `emergency_reserve_percent` | Huidige reserve, % |
 | `emergency_reserve_kwh` | Huidige reserve, kWh |
 | `emergency_backup_hours` | Hoe lang de reserve de kritieke belasting kan voeden |
-| `emergency_reserve_reason` | Risiconiveau en reden (attributen: niveau, redencode, venster) |
+| `emergency_reserve_reason` | Risiconiveau en reden (attributen: niveau, redencode, venster, tijd en reden van de volgende wijziging) |
 | `emergency_weather_warnings` | Aantal actieve waarschuwingen (attributen noemen ze) |
 | `emergency_interruptions` | Aantal bekende onderbrekingen (attributen noemen ze) |
-| `emergency_next_change` | Wanneer de reserve naar verwachting weer verandert |
 | `emergency_reserve_cost` | Geschatte kosten van het vasthouden van de reserve, euro |
 | `emergency_sources` | Aantal gezonde bronnen (attributen: status en leeftijd per bron) |
 
@@ -139,7 +138,6 @@ type: entities
 title: Noodreserve
 entities:
   - entity: sensor.<device>_emergency_reserve_reason
-  - entity: sensor.<device>_emergency_next_change
   - entity: sensor.<device>_emergency_sources
 ```
 

@@ -67,7 +67,6 @@ from .data_provider.reasons import (
     REASON_TOO_FEW_SAMPLES,
 )
 from .data_provider.types import Kind, Reading, reading
-from .ems.emergency_reserve.runtime import NEXT_CHANGE_NONE_PLANNED, next_change_status
 from .ems.energy.load_flow import DEFAULT_TOLERANCE_KWH, assert_sums, separate
 from .ems.insight.accounting import NetReturn
 from .ems.insight.returns import (
@@ -647,7 +646,6 @@ DEFAULT_REASONS: dict[str, str] = {
         "forecast_error_trend_pv",
         "forecast_reliability",
     ),
-    **_keys(REASON_NO_RESERVE_PROJECTION, "emergency_next_change"),
     **_keys(
         REASON_NOT_CONFIGURED,
         "outage_autonomy",
@@ -674,13 +672,6 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
         if report["learned_pct"] is not None and report["applied_source"] != "learned":
             return reason_payload(REASON_LEARNED_REJECTED)
         return reason_payload(REASON_NO_LEARNED_EFFICIENCY)
-    if key == "emergency_next_change":
-        status, _, _ = next_change_status(
-            getattr(coordinator, "emergency_reserve", None)
-        )
-        if status == NEXT_CHANGE_NONE_PLANNED:
-            return reason_payload(REASON_NO_CHANGE_PLANNED)
-        return reason_payload(REASON_NO_RESERVE_PROJECTION)
     if key == EXPECTED_ENERGY_COST_KEY:
         if price_unavailable_reason(coordinator) == REASON_SUPPLIER_UNCONFIRMED:
             return reason_payload(REASON_TARIFFS_UNCONFIRMED)

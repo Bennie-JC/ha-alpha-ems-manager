@@ -119,10 +119,9 @@ Nine optional sensors show the state of the feature. Entity ids below use the pl
 | `emergency_reserve_percent` | Current reserve, % |
 | `emergency_reserve_kwh` | Current reserve, kWh |
 | `emergency_backup_hours` | How long the reserve can power the critical load |
-| `emergency_reserve_reason` | Risk level and reason (attributes: level, reason code, window) |
+| `emergency_reserve_reason` | Risk level and reason (attributes: level, reason code, window, next change time and reason) |
 | `emergency_weather_warnings` | Number of active warnings (attributes list them) |
 | `emergency_interruptions` | Number of known interruptions (attributes list them) |
-| `emergency_next_change` | When the reserve is expected to change next |
 | `emergency_reserve_cost` | Estimated cost of holding the reserve, euro |
 | `emergency_sources` | Number of healthy sources (attributes: status and age per source) |
 
@@ -135,7 +134,6 @@ type: entities
 title: Emergency reserve
 entities:
   - entity: sensor.<device>_emergency_reserve_reason
-  - entity: sensor.<device>_emergency_next_change
   - entity: sensor.<device>_emergency_sources
 ```
 
