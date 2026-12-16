@@ -235,14 +235,28 @@ async def test_learning_the_battery_survives_a_later_quarter_save(
         coordinator.config, battery_capacity_kwh=10.0
     )
     estimate = BatteryEstimate(standby_w=30.0, round_trip=0.9, capacity_kwh=9.0)
-    with patch.object(learned_mod, "estimate", return_value=estimate):
+    # #2298: standby and capacity come from the full estimate, the round trip
+    # only from the 7-day window estimate (no fallback to the full value).
+    windowed = BatteryEstimate(
+        None,
+        0.9,
+        None,
+        confidence={"round_trip": 0.8},
+        round_trip_raw=0.9,
+        round_trip_visible=0.9,
+        windows_valid=6,
+    )
+    with (
+        patch.object(learned_mod, "estimate", return_value=estimate),
+        patch.object(learned_mod, "estimate_windowed", return_value=windowed),
+    ):
         await coordinator.async_learn_battery()
     coordinator._ingest([_quarter(1.0)], [])
     assert await hass.config_entries.async_unload(setup_integration.entry_id)
     saved = hass_storage[_key(setup_integration)]["data"]
-    # The learner stamps its source-set report (#2412) on top of the estimate.
+    # The learner stamps its source-set report (#2412) on top of the merge.
     stamped = dataclasses.replace(
-        estimate,
+        learned_mod.merge_windowed(estimate, windowed),
         days_used=0,
         days_skipped=0,
         mixed_meter_devices=False,
@@ -250,6 +264,10 @@ async def test_learning_the_battery_survives_a_later_quarter_save(
         legacy_days_used=0,
     )
     assert saved["battery"] == dataclasses.asdict(stamped)
+    assert saved["battery"]["round_trip"] == 0.9
+    assert saved["battery"]["standby_w"] == 30.0
+    assert saved["battery"]["capacity_kwh"] == 9.0
+    assert saved["battery"]["windows_valid"] == 6
     assert saved["wiring"] == {"k": 1}
 
 
