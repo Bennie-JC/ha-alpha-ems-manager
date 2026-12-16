@@ -18,7 +18,7 @@ PACKAGE_LOGGER = __package__ or "custom_components.alpha_ems_manager"
 MAX_MESSAGES = 5
 MAX_MESSAGE_CHARS = 200
 
-_URL = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]*://\S+")
+_URL = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]*:/{2}\S+")
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _ENTITY_ID = re.compile(r"\b[a-z][a-z0-9_]*\.[a-z0-9][a-z0-9_]*\b")
 _TOKEN = re.compile(r"\w{24,}")
