@@ -30,6 +30,17 @@ Learning chain (#2425, #2424, #2428, #2429, #2430): efficiency resolved with the
 - Bounded learning of power limits, forecast bias and reserve raise; inverter class detection and loss model (#2419, #2414, #2421).
 - Supplier terms step offers the next upcoming tariff profile (#2349).
 
+## [1.0.0-beta.69.1]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.69.1.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.69.1.md).
+
+Patch release on top of 1.0.0-beta.69.
+
+### Fixed
+
+- Fix (#2360, PR #2365): the charge load guard reduces the charge power, or pauses the charge for one tick, instead of stopping the whole row. A paused row keeps its ownership and resumes when the load drops.
+- Fix (#2366, PR #2370): the dead-man check judges the timer against the expected end of the last duration write (write time plus written minutes), within a 60 second tolerance.
+
 ## [1.0.0-beta.69]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.69.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.69.md).

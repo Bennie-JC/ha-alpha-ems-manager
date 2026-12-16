@@ -179,6 +179,12 @@ def test_inputs_and_token_go_through_env_only():
     assert _step(wf, TAG)["env"]["RELEASE_VERSION"] == "${{ inputs.version }}"
 
 
+def test_prerelease_flag_reaches_the_release_step_through_env():
+    wf, _ = _real()
+    env = _step(wf, RELEASE_STEP)["env"]
+    assert env["RELEASE_PRERELEASE"] == "${{ inputs.prerelease }}"
+
+
 def test_tag_is_annotated_and_pushed():
     run = _step(_real()[0], TAG)["run"]
     assert "git tag -a" in run and "git push origin" in run
@@ -241,7 +247,7 @@ def _mutated(fn) -> tuple[dict, str]:
 
 MUTATIONS = {
     "pull_request added": lambda wf, t: wf[True].update(pull_request={}),
-    "prerelease restored": lambda wf, t: _step(wf, RELEASE_STEP).update(
+    "prerelease hardcoded": lambda wf, t: _step(wf, RELEASE_STEP).update(
         run=_step(wf, RELEASE_STEP)["run"].replace(
             '"prerelease": is_pre', '"prerelease": True'
         )
@@ -265,6 +271,9 @@ MUTATIONS = {
     "make_latest dropped": lambda wf, t: _step(wf, RELEASE_STEP).update(
         run=_step(wf, RELEASE_STEP)["run"].replace('"make_latest":', '"x":')
     ),
+    "prerelease input dropped": lambda wf, t: wf[True]["workflow_dispatch"][
+        "inputs"
+    ].pop("prerelease"),
     "tag stops being v+version": lambda wf, t: _step(wf, RELEASE_STEP).update(
         run=_step(wf, RELEASE_STEP)["run"].replace('"v" + version', "version")
     ),
