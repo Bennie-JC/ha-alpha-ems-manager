@@ -86,9 +86,19 @@ def emergency_enabled(options: Mapping[str, Any] | None) -> bool:
     )
 
 
-#: Floor sources: the inverter's own register, or the safe default.
+#: Floor sources. ``inverter_register`` only when the read inverter cutoff is
+#: the binding value; ``configured_minimum`` when the EMS option binds;
+#: ``hard_minimum`` when the protection default binds; ``default`` when the
+#: cutoff could not be read.
 FLOOR_SOURCE_INVERTER_REGISTER = "inverter_register"
+FLOOR_SOURCE_CONFIGURED_MINIMUM = "configured_minimum"
+FLOOR_SOURCE_HARD_MINIMUM = "hard_minimum"
 FLOOR_SOURCE_DEFAULT = "default"
+
+#: Which value is the binding one.
+BINDING_CONFIGURED_MIN = "configured_min"
+BINDING_INVERTER_CUTOFF = "inverter_cutoff"
+BINDING_HARD_MINIMUM = "hard_minimum"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -96,10 +106,13 @@ class PhysicalFloor:
     """The physical floor with where it came from."""
 
     percent: float
-    #: ``inverter_register`` or ``default``.
+    #: ``inverter_register``, ``configured_minimum``, ``hard_minimum`` or
+    #: ``default``.
     source: str
     #: False when the device limit could not be read (source ``default``).
     confirmed: bool
+    #: ``configured_min``, ``inverter_cutoff`` or ``hard_minimum``.
+    binding: str = BINDING_CONFIGURED_MIN
 
 
 def _reserve_on_protection(device_limit_percent: float | None) -> float:
@@ -116,6 +129,15 @@ def _reserve_on_protection(device_limit_percent: float | None) -> float:
     return max(values)
 
 
+def _cutoff_floor(percent: float, cutoff: float) -> PhysicalFloor:
+    """A confirmed floor whose value is the max of the cutoff and the hard minimum."""
+    if cutoff >= float(CONTROL_CUTOFF_MIN_PERCENT):
+        return PhysicalFloor(
+            percent, FLOOR_SOURCE_INVERTER_REGISTER, True, BINDING_INVERTER_CUTOFF
+        )
+    return PhysicalFloor(percent, FLOOR_SOURCE_HARD_MINIMUM, True, BINDING_HARD_MINIMUM)
+
+
 def physical_floor(
     configured_min_soc_percent: float,
     options: Mapping[str, Any] | None,
@@ -128,9 +150,10 @@ def physical_floor(
     ``CONTROL_CUTOFF_MIN_PERCENT``). Reserve ON: the same lower bound,
     max(read-back inverter cutoff, protection floor); the manual minimum
     is ignored. The automatic level floors sit above it and the higher floor
-    wins. An
-    unreadable device limit (``None``) gives source ``default``, unconfirmed.
-    The cutoff is only read, never written.
+    wins. An unreadable device limit (``None``) gives source ``default``,
+    unconfirmed. ``source`` and ``binding`` say which value is the binding
+    one; ties go to the configured minimum. The cutoff is only read, never
+    written.
     """
     if emergency_enabled(options):
         # Reserve ON: max(read-back cutoff, protection); manual min ignored.
@@ -141,20 +164,24 @@ def physical_floor(
             emergency_state=EmergencyState.ON_NOT_RAISED,
             protection_floor_percent=_reserve_on_protection(device_limit_percent),
         )
+        percent = float(snapshot.physical.floor_percent)
         if device_limit_percent is None:
             return PhysicalFloor(
-                float(snapshot.physical.floor_percent), FLOOR_SOURCE_DEFAULT, False
+                percent, FLOOR_SOURCE_DEFAULT, False, BINDING_HARD_MINIMUM
             )
-        return PhysicalFloor(
-            float(snapshot.physical.floor_percent),
-            FLOOR_SOURCE_INVERTER_REGISTER,
-            True,
-        )
+        return _cutoff_floor(percent, float(device_limit_percent))
     configured = configured_min_soc_percent
     if device_limit_percent is None:
-        return PhysicalFloor(configured, FLOOR_SOURCE_DEFAULT, False)
-    device = max(float(device_limit_percent), float(CONTROL_CUTOFF_MIN_PERCENT))
-    return PhysicalFloor(max(configured, device), FLOOR_SOURCE_INVERTER_REGISTER, True)
+        return PhysicalFloor(
+            configured, FLOOR_SOURCE_DEFAULT, False, BINDING_CONFIGURED_MIN
+        )
+    cutoff = float(device_limit_percent)
+    device = max(cutoff, float(CONTROL_CUTOFF_MIN_PERCENT))
+    if device <= configured:
+        return PhysicalFloor(
+            configured, FLOOR_SOURCE_CONFIGURED_MINIMUM, True, BINDING_CONFIGURED_MIN
+        )
+    return _cutoff_floor(device, cutoff)
 
 
 def physical_floor_percent(
@@ -838,6 +865,10 @@ def emergency_reserve_diagnostics(
     write_floor_percent: float | None = None,
     floor_source: str | None = None,
     floor_confirmed: bool | None = None,
+    configured_min_soc_percent: float | None = None,
+    inverter_cutoff_percent: float | None = None,
+    inverter_cutoff_entity_class: str | None = None,
+    binding: str | None = None,
 ) -> dict[str, Any]:
     """The diagnostics section: no postcode, key, coordinates or entity ids."""
     status, status_reason, horizon_end = next_change_status(decision)
@@ -919,4 +950,8 @@ def emergency_reserve_diagnostics(
         "write_floor_percent": write_floor_percent,
         "floor_source": floor_source,
         "floor_confirmed": floor_confirmed,
+        "configured_min_soc_percent": configured_min_soc_percent,
+        "inverter_cutoff_percent": inverter_cutoff_percent,
+        "inverter_cutoff_entity_class": inverter_cutoff_entity_class,
+        "binding": binding,
     }
