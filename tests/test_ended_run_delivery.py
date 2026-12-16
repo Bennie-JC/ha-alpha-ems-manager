@@ -15,6 +15,7 @@ Driven end to end: the real coordinator ends the run on its window end
 from __future__ import annotations
 
 import dataclasses
+from datetime import timedelta
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -190,3 +191,40 @@ async def test_another_runs_accumulators_are_neither_read_nor_rebased(
     assert coordinator._ended_run_record()["figures_source"] == (
         "pending_completed_quarters_row"
     )
+
+
+async def test_sample_feeds_the_battery_flow_meter(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface: LiveSurface,
+    monkeypatch,
+) -> None:
+    """``_sample`` reaches the meter; a missing power sensor leaves it unfed."""
+    coordinator = await _coordinator(hass, config_data, frank, monkeypatch)
+    meter = coordinator.battery_flow_meter
+    assert meter is not None
+    # Setup already sampled at wall-clock time; start on the next quarter after it.
+    cursor = meter._charge._cursor
+    assert cursor is not None
+    start = cursor.replace(minute=cursor.minute // 15 * 15, second=0, microsecond=0)
+    start += timedelta(minutes=15)
+    set_sensor(hass, BATTERY_POWER, -CHARGE_W, "W", "power")
+    coordinator._sample(start + timedelta(minutes=0))
+    coordinator._sample(start + timedelta(minutes=5))
+    coordinator._sample(start + timedelta(minutes=10))
+    coordinator._sample(start + timedelta(minutes=15))
+    closed = meter.closed_quarter(start)
+    assert closed is not None
+    assert closed.charge_kwh == pytest.approx(CHARGE_W * 15 / 60 / 1000, abs=1e-6)
+    assert closed.discharge_kwh == 0.0
+
+    hass.states.async_remove(BATTERY_POWER)
+    assert coordinator._canonical_battery_power_w() is None
+    coordinator._sample(start + timedelta(minutes=20))  # must not raise
+    coordinator._sample(start + timedelta(minutes=30))
+    unfed = meter.closed_quarter(start + timedelta(minutes=15))
+    assert unfed is not None
+    assert unfed.charge_kwh == pytest.approx(CHARGE_W * 5 / 60 / 1000, abs=1e-6)
+    assert unfed.coverage < 1.0
