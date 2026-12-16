@@ -26,8 +26,8 @@ def _setup(assessment):
         import_price=[0.3],
         export_price=[0.1],
     )
-    step = StepPlan(0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 4.0, 0.0)
-    outcome = SimpleNamespace(plan=SimpleNamespace(steps=[step]))
+    step = StepPlan(0, 0.0, 2e-6, 0.0, 1.0, 0.0, 0.0, 0.0, 4.0, 0.0)
+    outcome = SimpleNamespace(plan=SimpleNamespace(steps=[step], simultaneous_steps=()))
     coordinator = SimpleNamespace(insight=SimpleNamespace(next_action=Action.DISCHARGE))
     return runner, coordinator, SimpleNamespace(problem=problem), outcome
 

@@ -95,7 +95,8 @@ def test_a_192_step_plan_gives_192_rows_with_exactly_the_eleven_keys():
 def test_battery_kw_is_signed_and_action_is_a_rowspec_word():
     rows = lp_series_rows(make_view(8), _Limits())
     assert rows[0]["battery_kw"] == 4.0  # charging 1.0 kWh in 15 minutes
-    assert rows[2]["battery_kw"] == -3.2  # discharging 0.8 kWh
+    assert rows[2]["action"] == "self_consume"
+    assert rows[2]["battery_kw"] == 0.0  # discharge into the house, no export
     assert rows[1]["battery_kw"] == 0.0
     assert rows[0]["soc_pct"] == 20.0 and rows[0]["soc_kwh"] == 2.0
     assert {r["action"] for r in rows} <= ACTIONS
@@ -248,3 +249,98 @@ def test_plan_reserve_attr_matches_the_emitted_key():
 
     assert generator.PLAN_RESERVE_ATTR == "reserve_pct"
     assert generator.PLAN_RESERVE_ATTR in attrs(make_view(4))
+
+
+def _plan_view(pattern: list[tuple[float, float, float]]) -> LpPlanView:
+    """Steps from (charge, discharge, export) kWh triples."""
+    steps = tuple(
+        SimpleNamespace(
+            step=i,
+            import_kwh=c,
+            export_kwh=e,
+            charge_ac_kwh=c,
+            discharge_ac_kwh=d,
+            pv_used_kwh=0.0,
+            grid_charge_kwh=c,
+            curtailed_kwh=0.0,
+            spill_kwh=0.0,
+            soc_kwh=3.0,
+            stored_energy_value_eur_kwh=0.1,
+        )
+        for i, (c, d, e) in enumerate(pattern)
+    )
+    return LpPlanView(
+        anchor=ANCHOR,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        load_kwh=[0.5] * len(steps),
+        pv_kwh=[0.0] * len(steps),
+        import_price=[0.25] * len(steps),
+        export_price=[0.05] * len(steps),
+        soc0_kwh=3.0,
+    )
+
+
+def test_a_smoothed_hold_quarter_carries_zero_battery_power():
+    # Charge / export / charge / export: dwell smoothing turns the middle two into
+    # hold rows although the raw steps still move energy.
+    rows = lp_series_rows(
+        _plan_view([(1, 0, 0), (0, 1, 1), (1, 0, 0), (0, 1, 1)]), None
+    )
+    assert [r["action"] for r in rows] == ["charge", "hold", "hold", "export"]
+    assert [r["battery_kw"] for r in rows] == [4.0, 0.0, 0.0, -4.0]
+
+
+def test_self_consume_is_zero_while_export_keep_the_export_power():
+    rows = lp_series_rows(_plan_view([(0, 0.8, 0), (0, 0, 0), (0, 0.8, 0.5)]), None)
+    assert [r["action"] for r in rows] == ["self_consume", "hold", "export"]
+    assert [r["battery_kw"] for r in rows] == [0.0, 0.0, -3.2]
+    assert tuple(rows[0]) == LP_SERIES_KEYS
+    assert rows[0]["soc_kwh"] == 3.0
+
+
+def _advice_coordinator(view, *, own_mode=False, insight_action="discharge"):
+    return SimpleNamespace(
+        lp_plan_view=lambda: view,
+        ems_live=SimpleNamespace(own_mode_active=own_mode),
+        config=SimpleNamespace(allow_grid_charging=True),
+        insight=SimpleNamespace(next_action=insight_action),
+    )
+
+
+@pytest.mark.parametrize(
+    ("head", "expected"),
+    [
+        ((0, 0.8, 0), "hold"),  # self_consume
+        ((0, 0.8, 0.5), "discharge"),  # export row
+        ((1, 0, 0), "charge"),
+    ],
+)
+def test_next_action_follows_the_translated_head_row(head, expected):
+    coordinator = _advice_coordinator(_plan_view([head, (0, 0, 0)]))
+    assert sensor_module._ng_next_action_value(coordinator) == expected
+
+
+def test_next_action_keeps_the_own_mode_guard_first():
+    coordinator = _advice_coordinator(_plan_view([(1, 0, 0)]), own_mode=True)
+    assert sensor_module._ng_next_action_value(coordinator) == "hold"
+
+
+def test_next_action_falls_back_to_the_insight_without_a_plan_view():
+    coordinator = _advice_coordinator(None, insight_action="charge")
+    coordinator.insight = SimpleNamespace(next_action="charge")
+    assert sensor_module._ng_next_action_value(coordinator) == "charge"
+
+
+def test_current_row_action_reads_the_smoothed_row(monkeypatch):
+    view = _plan_view([(1, 0, 0), (0, 1, 1), (1, 0, 0), (0, 1, 1)])
+    coordinator = _advice_coordinator(view)
+    monkeypatch.setattr(
+        sensor_module.dt_util, "utcnow", lambda: ANCHOR.replace(minute=20)
+    )
+    # Step 1 is a discharge in the raw plan but a smoothed hold row.
+    assert sensor_module._lp_current_row_action(coordinator) == "idle"
+    monkeypatch.setattr(
+        sensor_module.dt_util, "utcnow", lambda: ANCHOR.replace(minute=50)
+    )
+    assert sensor_module._lp_current_row_action(coordinator) == "export"

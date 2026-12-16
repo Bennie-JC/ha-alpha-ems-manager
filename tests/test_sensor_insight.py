@@ -626,7 +626,7 @@ def _explanation(confirmed: bool):
         TariffAssessment,
     )
 
-    step = StepPlan(0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 4.0, 0.0)
+    step = StepPlan(0, 0.0, 2e-6, 0.0, 1.0, 0.0, 0.0, 0.0, 4.0, 0.0)
     return explain_decision(
         Action.DISCHARGE,
         step,
@@ -680,7 +680,7 @@ def _runner_explanation(reserve, source):
         import_price=[0.3],
         export_price=[0.1],
     )
-    step = StepPlan(0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 4.0, 0.0)
+    step = StepPlan(0, 0.0, 2e-6, 0.0, 1.0, 0.0, 0.0, 0.0, 4.0, 0.0)
     coordinator = SimpleNamespace(
         insight=SimpleNamespace(next_action=Action.DISCHARGE),
         emergency_reserve=reserve,
@@ -694,7 +694,7 @@ def _runner_explanation(reserve, source):
         runner,
         coordinator,
         SimpleNamespace(problem=problem),
-        SimpleNamespace(plan=SimpleNamespace(steps=[step])),
+        SimpleNamespace(plan=SimpleNamespace(steps=[step], simultaneous_steps=())),
     )
     return coordinator.decision_explanation
 
