@@ -178,6 +178,11 @@ def test_core_update_restarts_on_a_different_version_and_records_both(
         return f"venv-{ver}"
 
     monkeypatch.setattr(scenarios.boot, "ensure_venv", ensure_venv)
+    monkeypatch.setattr(
+        scenarios,
+        "wait_first_boot_saved",
+        lambda result, config, **kw: log.append(("saved", None)) or True,
+    )
     args = argparse.Namespace(
         workdir=None,  # harness.prepare made the session's own temp dir
         python="python3",
@@ -189,6 +194,8 @@ def test_core_update_restarts_on_a_different_version_and_records_both(
     scenarios.core_update(result, args)
     starts = [exe for kind, exe in log if kind == "start"]
     assert starts == ["venv-a", "venv-2026.2.3"]
+    # The saved-state wait comes between the first start and the first stop.
+    assert [k for k, _ in log] == ["start", "saved", "stop", "start", "stop"]
     doc = result.as_dict()
     assert doc["ha_version"] == "2025.6.0"
     assert doc["ha_version_after"] == "2026.2.3"
@@ -214,12 +221,173 @@ def test_upgrade_overlays_working_tree_between_the_two_boots(tmp_path, monkeypat
     monkeypatch.setattr(versions, "extract_release", lambda v: old)
     monkeypatch.setattr(scenarios.harness, "prepare", lambda *a: session)
     monkeypatch.setattr(
+        scenarios,
+        "wait_first_boot_saved",
+        lambda result, config, **kw: log.append(("saved", kw.get("minor"))) or True,
+    )
+    monkeypatch.setattr(
         scenarios.seed, "copy_integration", lambda cfg: log.append(("overlay", 0))
     )
     args = argparse.Namespace(workdir=tmp_path, python="p", timeout=1, ha_version="1")
     result = RestartResult("upgrade-beta64", "1", "1")
     scenarios.SCENARIOS["upgrade-beta64"].run(result, args)
     order = [k for k, _ in log]
-    assert order == ["start", "stop", "overlay", "start", "stop"]
+    assert order == ["start", "saved", "stop", "overlay", "start", "stop"]
     assert [c.name for c in result.checks][-1] == "integration_loaded"
     assert result.checks[0].name == "old_version_available" and result.ok
+
+
+def _write_dashboard(config, hash_value):
+    storage = config / ".storage"
+    storage.mkdir(parents=True, exist_ok=True)
+    (storage / "alpha_ems_manager.dashboard.ABC").write_text(
+        json.dumps({"data": {"hash": hash_value, "version": "x"}})
+    )
+
+
+def _write_entry(config, minor):
+    storage = config / ".storage"
+    storage.mkdir(parents=True, exist_ok=True)
+    entry = {"domain": "alpha_ems_manager", "minor_version": minor}
+    (storage / "core.config_entries").write_text(
+        json.dumps({"data": {"entries": [entry]}})
+    )
+
+
+def test_dashboard_record_saved_needs_a_file_with_a_non_empty_hash(tmp_path):
+    assert not scenarios._dashboard_record_saved(tmp_path)
+    (tmp_path / ".storage").mkdir()
+    (tmp_path / ".storage" / "alpha_ems_manager.dashboard.ABC").write_text("{bad")
+    assert not scenarios._dashboard_record_saved(tmp_path)
+    _write_dashboard(tmp_path, "")
+    assert not scenarios._dashboard_record_saved(tmp_path)
+    _write_dashboard(tmp_path, "abc123")
+    assert scenarios._dashboard_record_saved(tmp_path)
+
+
+def test_entry_wait_honours_an_explicit_minor_version(tmp_path):
+    _write_entry(tmp_path, 3)
+    assert scenarios._wait_entry_migration_saved(tmp_path, wait_s=0, minor=3)
+    assert not scenarios._wait_entry_migration_saved(tmp_path, wait_s=0, minor=4)
+
+
+def test_dashboard_wait_succeeds_and_times_out(tmp_path):
+    assert scenarios._wait_dashboard_record_saved(tmp_path, wait_s=0) is False
+    _write_dashboard(tmp_path, "abc")
+    assert scenarios._wait_dashboard_record_saved(tmp_path, wait_s=0) is True
+
+
+def test_waits_poll_until_the_file_appears_and_stop_at_the_bound(tmp_path, monkeypatch):
+    clock = {"now": 0.0}
+    sleeps = []
+
+    def fake_sleep(seconds):
+        sleeps.append(seconds)
+        clock["now"] += seconds
+        if clock["now"] >= 3:
+            _write_dashboard(tmp_path, "abc")
+
+    monkeypatch.setattr(scenarios.time, "monotonic", lambda: clock["now"])
+    monkeypatch.setattr(scenarios.time, "sleep", fake_sleep)
+    assert scenarios._wait_dashboard_record_saved(tmp_path, wait_s=30) is True
+    assert len(sleeps) == 3
+    clock["now"], sleeps[:] = 0.0, []
+    for path in (tmp_path / ".storage").iterdir():
+        path.unlink()
+    monkeypatch.setattr(scenarios.time, "sleep", lambda s: sleeps.append(s))
+    monkeypatch.setattr(
+        scenarios.time,
+        "monotonic",
+        lambda: clock.__setitem__("now", clock["now"] + 1) or clock["now"],
+    )
+    assert scenarios._wait_dashboard_record_saved(tmp_path, wait_s=5) is False
+    assert 1 <= len(sleeps) <= 6
+
+
+def test_first_boot_saved_records_success_with_the_wait_time(tmp_path):
+    from custom_components.alpha_ems_manager.const import CONFIG_ENTRY_MINOR_VERSION
+
+    _write_entry(tmp_path, CONFIG_ENTRY_MINOR_VERSION)
+    _write_dashboard(tmp_path, "abc")
+    result = RestartResult("warm", "1", "1")
+    assert scenarios.wait_first_boot_saved(result, tmp_path, wait_s=0) is True
+    check = result.checks[-1]
+    assert check.name == "first_boot_state_saved" and check.ok
+    assert "saved after" in check.detail
+
+
+@pytest.mark.parametrize("missing", ["entry", "dashboard"])
+def test_first_boot_saved_fails_clearly_on_timeout(tmp_path, missing):
+    from custom_components.alpha_ems_manager.const import CONFIG_ENTRY_MINOR_VERSION
+
+    if missing != "entry":
+        _write_entry(tmp_path, CONFIG_ENTRY_MINOR_VERSION)
+    if missing != "dashboard":
+        _write_dashboard(tmp_path, "abc")
+    result = RestartResult("warm", "1", "1")
+    assert scenarios.wait_first_boot_saved(result, tmp_path, wait_s=0) is False
+    check = result.checks[-1]
+    assert not check.ok and "not saved within" in check.detail
+    expected = "core.config_entries" if missing == "entry" else "dashboard record"
+    assert expected in check.detail
+
+
+def test_release_minor_version_is_read_from_the_extracted_const(tmp_path):
+    assert scenarios._release_minor_version(tmp_path) is None
+    (tmp_path / "const.py").write_text("X = 1\nCONFIG_ENTRY_MINOR_VERSION = 2\n")
+    assert scenarios._release_minor_version(tmp_path) == 2
+
+
+def test_upgrade_stops_before_the_restart_when_the_state_is_not_saved(
+    tmp_path, monkeypatch
+):
+    old = tmp_path / "tmp" / "custom_components" / "alpha_ems_manager"
+    old.mkdir(parents=True)
+    log = []
+    session = FakeSession(log, tmp_path / "cfg")
+    monkeypatch.setattr(versions, "extract_release", lambda v: old)
+    monkeypatch.setattr(scenarios.harness, "prepare", lambda *a: session)
+    monkeypatch.setattr(scenarios, "SAVE_WAIT_S", 0)
+    monkeypatch.setattr(
+        scenarios,
+        "wait_first_boot_saved",
+        lambda r, c, **kw: r.add("x", False) and False,
+    )
+    args = argparse.Namespace(workdir=tmp_path, python="p", timeout=1, ha_version="1")
+    result = RestartResult("upgrade-beta63", "1", "1")
+    scenarios.SCENARIOS["upgrade-beta63"].run(result, args)
+    assert [k for k, _ in log] == ["start", "stop"] and not result.ok
+
+
+def test_install_waits_for_the_saved_state_before_the_restart(tmp_path, monkeypatch):
+    log = []
+    session = FakeSession(log, tmp_path)
+    monkeypatch.setattr(scenarios.harness, "prepare", lambda *a: session)
+    monkeypatch.setattr(
+        scenarios,
+        "wait_first_boot_saved",
+        lambda result, config, **kw: log.append(("saved", None)) or True,
+    )
+    monkeypatch.setattr(scenarios, "_restart", lambda *a: log.append(("restart", None)))
+    args = argparse.Namespace(workdir=tmp_path, python="p", timeout=1, ha_version="1")
+    scenarios.SCENARIOS["install"].run(RestartResult("install", "1", "1"), args)
+    assert [k for k, _ in log] == ["start", "saved", "restart", "stop"]
+
+
+@pytest.mark.parametrize("name", ["install", "core-update"])
+def test_scenarios_do_not_stop_when_the_state_is_not_saved(tmp_path, monkeypatch, name):
+    log = []
+    session = FakeSession(log, tmp_path)
+    monkeypatch.setattr(scenarios.harness, "prepare", lambda *a: session)
+    monkeypatch.setattr(
+        scenarios,
+        "wait_first_boot_saved",
+        lambda r, c, **kw: r.add("x", False) and False,
+    )
+    args = argparse.Namespace(
+        workdir=tmp_path, python="p", timeout=1, ha_version="2", ha_from_version="1"
+    )
+    result = RestartResult(name, "1", "1")
+    scenarios.SCENARIOS[name].run(result, args)
+    # Only the final cleanup stop: no restart happened.
+    assert [k for k, _ in log] == ["start", "stop"] and not result.ok
