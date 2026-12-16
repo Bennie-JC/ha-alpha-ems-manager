@@ -75,19 +75,19 @@ def test_stored_trend_is_visible_to_sensor_and_diagnostics_after_setup():
     assert "load_champion" in diag["quantities"]["load"]
 
 
-def test_empty_store_stays_learning_in_progress():
+def test_empty_store_names_the_missing_challenger_forecast():
     coord = _setup({})
     value, attrs = _reliability(coord)
     assert value is None
-    assert attrs["unavailable_reason"] == "learning_in_progress"
+    assert attrs["unavailable_reason"] == "no_challenger_forecast"
     assert forecast_error_trend_diagnostics(coord) == {"active": {}, "quantities": {}}
 
 
-def test_stored_trend_below_the_threshold_stays_learning_in_progress():
+def test_stored_trend_below_the_threshold_reports_too_few_samples():
     coord = _setup({"forecast_error_trend": _stored(95)})
     value, attrs = _reliability(coord)
     assert value is None
-    assert attrs["unavailable_reason"] == "learning_in_progress"
+    assert attrs["unavailable_reason"] == "too_few_samples"
 
 
 def test_coordinator_owns_a_runtime_store_that_is_flushed_on_shutdown():
