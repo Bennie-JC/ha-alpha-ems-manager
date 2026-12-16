@@ -143,3 +143,68 @@ def test_headroom_runs_out_inside_the_horizon_at_full_export_capacity():
     share = (headroom - 4 * capacity) / capacity
     assert p[4] == pytest.approx(share * IMP + (1 - share) * FEED)
     assert p[5:] == (FEED,) * 3
+
+
+def _consumption_run(consumption, headroom, n=6, **kw):
+    return marginal_export_prices(
+        [IMP] * n,
+        [FEED] * n,
+        [True] * n,
+        [4.0] * n,
+        headroom,
+        0.0,
+        export_consumption_kwh=consumption,
+        **kw,
+    )
+
+
+def test_consumption_omitted_equals_none():
+    assert _run().prices == _consumption_run(None, 10.0).prices
+
+
+def test_zero_planned_export_keeps_import_price():
+    assert _consumption_run([0.0] * 6, 10.0).prices == (IMP,) * 6
+
+
+def test_planned_export_consumes_headroom_not_capacity():
+    p = _consumption_run([1.0] * 6, 6.0).prices
+    assert p == pytest.approx((IMP, IMP, IMP, 0.2375, 0.175, 0.1125))
+
+
+def test_remaining_headroom_after_each_quarter():
+    # The price of quarter i+1 reveals the headroom left after quarter i.
+    for k in range(1, 6):
+        prices = _consumption_run([1.0] * 6, 6.0).prices
+        left = 6.0 - k
+        expected = (min(left, 4.0) * IMP + (4.0 - min(left, 4.0)) * FEED) / 4.0
+        assert prices[k] == pytest.approx(expected)
+
+
+def test_consumption_is_capped_by_remaining_headroom():
+    p = _consumption_run([2.0, 0.0], 0.5, n=2).prices
+    assert p[0] == pytest.approx((0.5 * IMP + 3.5 * FEED) / 4)
+    assert p[1] == FEED
+
+
+def test_partial_year_still_ignores_year_export():
+    kw = {"export_consumption_kwh": [1.0, 1.0]}
+    args = ([IMP] * 2, [FEED] * 2, [True] * 2, [4.0] * 2)
+    a = marginal_export_prices(*args, 2.0, 100.0, partial_year=True, **kw)
+    b = marginal_export_prices(*args, 2.0, 0.0, partial_year=True, **kw)
+    assert a.prices == b.prices
+    assert a.prices[0] == pytest.approx((2 * IMP + 2 * FEED) / 4)
+
+
+def test_non_netting_quarter_resets_headroom_with_consumption():
+    p = _consumption_run([0.0] * 3, 100.0, n=3).prices
+    assert p == (IMP,) * 3
+    q = marginal_export_prices(
+        [IMP] * 3,
+        [FEED] * 3,
+        [True, False, True],
+        [4.0] * 3,
+        100.0,
+        0.0,
+        export_consumption_kwh=[0.0] * 3,
+    )
+    assert q.prices == (IMP, FEED, FEED)
