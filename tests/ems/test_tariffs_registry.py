@@ -26,6 +26,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.registry import (
     load_bundled,
     load_effective,
     load_registry,
+    next_profile_after,
     profile_at,
 )
 
@@ -120,6 +121,26 @@ def test_profile_at_none_for_gap_and_unknown():
     assert profile_at(reg, "example-energy", "dynamic-basic", date(2025, 1, 1)) is None
     assert profile_at(reg, "nobody", "dynamic-basic", date(2026, 5, 1)) is None
     assert profile_at(reg, "example-energy", "other", date(2026, 5, 1)) is None
+
+
+def test_next_profile_after_picks_the_smallest_later_valid_from():
+    reg = load_registry(_doc())
+    nxt = next_profile_after(reg, "example-energy", "dynamic-basic", date(2026, 5, 1))
+    assert nxt is not None and nxt.version == 2
+    # The day a profile starts is not "after" it.
+    assert (
+        next_profile_after(reg, "example-energy", "dynamic-basic", date(2027, 1, 1))
+        is None
+    )
+    assert next_profile_after(reg, "nobody", "dynamic-basic", date(2026, 5, 1)) is None
+    assert next_profile_after(reg, "example-energy", "other", date(2026, 5, 1)) is None
+
+
+def test_next_profile_after_on_the_bundled_registry():
+    reg = load_bundled()
+    nxt = next_profile_after(reg, "frank-energie", "dynamic", date(2026, 12, 31))
+    assert nxt is not None and nxt.valid_from == date(2027, 1, 1)
+    assert next_profile_after(reg, "frank-energie", "dynamic", date(2027, 1, 1)) is None
 
 
 def test_module_imports_nothing_from_homeassistant():

@@ -42,6 +42,7 @@ STEPS = (
     "supplier",
     "supplier_advanced",
     "supplier_terms",
+    "supplier_terms_next",
     "economics",
     "emergency",
     "outage_priorities",
@@ -64,6 +65,7 @@ REDIRECTS = {
     "heating": ("boiler",),
     "ev_vehicle": ("ev",),
     "supplier_terms": ("supplier_terms", "supplier"),
+    "supplier_terms_next": ("supplier_terms_next", "supplier"),
 }
 
 SHAPES = ("frank_none", "two_frank_unstored", "no_solcast")
