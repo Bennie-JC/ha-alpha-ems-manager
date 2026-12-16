@@ -1523,6 +1523,12 @@
           },
           "window_end": {
             "name": "Einde venster"
+          },
+          "next_change_at": {
+            "name": "Volgende wijziging"
+          },
+          "next_change_reason": {
+            "name": "Reden volgende wijziging"
           }
         }
       },
@@ -1539,23 +1545,6 @@
         "state_attributes": {
           "interruptions": {
             "name": "Onderbrekingen"
-          }
-        }
-      },
-      "emergency_next_change": {
-        "name": "Volgende wijziging noodreserve",
-        "state_attributes": {
-          "next_percent": {
-            "name": "Volgende reserve"
-          },
-          "status": {
-            "name": "Status"
-          },
-          "reason": {
-            "name": "Reden"
-          },
-          "horizon_end": {
-            "name": "Einde horizon"
           }
         }
       },

@@ -33,6 +33,7 @@ from . import upgrade_fixtures as uf
 
 START_ADVICE = "ng_start_advice_time"
 COP_TREND = "forecast_error_trend_cop"
+RETIRED_NEXT_CHANGE = "emergency_next_change"
 
 
 def _entry(hass, mock_config_entry, **options) -> MockConfigEntry:
@@ -120,6 +121,18 @@ async def test_reserve_sensor_entries_follow_the_option(
     ids = _unique_ids(hass, entry)
     for description in EMERGENCY_RESERVE_SENSORS:
         assert (f"{entry.entry_id}_{description.key}" in ids) is enabled
+
+
+@pytest.mark.parametrize("enabled", [False, True], ids=["reserve_off", "reserve_on"])
+async def test_retired_next_change_entry_is_removed_silently(
+    hass, mock_config_entry, source_entities, enabled
+) -> None:
+    """The merged next-change sensor goes at setup, whatever the reserve option."""
+    entry = _entry(hass, mock_config_entry, **{CONF_EMERGENCY_RESERVE_ENABLED: enabled})
+    uf.register_sensor(hass, entry, RETIRED_NEXT_CHANGE)
+    await _setup(hass, entry)
+    assert f"{entry.entry_id}_{RETIRED_NEXT_CHANGE}" not in _unique_ids(hass, entry)
+    assert not [i for (_, i) in ir.async_get(hass).issues if "next_change" in i]
 
 
 async def test_cleanup_ignores_other_platforms_and_domains(

@@ -1,4 +1,4 @@
-"""The nine optional emergency reserve sensors."""
+"""The eight optional emergency reserve sensors."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ from custom_components.alpha_ems_manager.const import (
     CONF_EMERGENCY_RESERVE_ENABLED,
     SENSOR_EMERGENCY_BACKUP_HOURS,
     SENSOR_EMERGENCY_INTERRUPTIONS,
-    SENSOR_EMERGENCY_NEXT_CHANGE,
     SENSOR_EMERGENCY_RESERVE_COST,
     SENSOR_EMERGENCY_RESERVE_KWH,
     SENSOR_EMERGENCY_RESERVE_PERCENT,
@@ -103,8 +102,9 @@ def _sensor(key: str, decision, enforcement=None) -> AlphaEmsSensor:
     return sensor
 
 
-def test_nine_sensors_with_unique_keys() -> None:
-    assert len(BY_KEY) == 9
+def test_eight_sensors_with_unique_keys() -> None:
+    assert len(BY_KEY) == 8
+    assert "emergency_next_change" not in BY_KEY
     assert not {d.key for d in SENSORS} & set(BY_KEY)
     assert not {d.name for d in SENSORS} & {d.name for d in BY_KEY.values()}
 
@@ -123,12 +123,6 @@ def test_nine_sensors_with_unique_keys() -> None:
         (SENSOR_EMERGENCY_RESERVE_REASON, "Orange wind warning", None, None),
         (SENSOR_EMERGENCY_WEATHER_WARNINGS, 1, "warnings", None),
         (SENSOR_EMERGENCY_INTERRUPTIONS, 1, "interruptions", None),
-        (
-            SENSOR_EMERGENCY_NEXT_CHANGE,
-            NOW + timedelta(hours=6),
-            None,
-            SensorDeviceClass.TIMESTAMP,
-        ),
         (
             SENSOR_EMERGENCY_RESERVE_COST,
             1.23,
@@ -151,15 +145,7 @@ def test_no_decision_is_unavailable_never_zero(key) -> None:
     sensor = _sensor(key, None)
     assert not sensor.available
     assert sensor.native_value is None
-    if key == SENSOR_EMERGENCY_NEXT_CHANGE:
-        # Never an empty set: the status says why there is no change.
-        assert sensor.extra_state_attributes == {
-            "status": "reserve_unavailable",
-            "reason": "reserve_disabled",
-            "horizon_end": None,
-        }
-    else:
-        assert sensor.extra_state_attributes == {}
+    assert sensor.extra_state_attributes == {}
 
 
 def test_attributes() -> None:
@@ -169,6 +155,8 @@ def test_attributes() -> None:
         "reason_code": "storm_warning",
         "window_start": NOW.isoformat(),
         "window_end": (NOW + timedelta(hours=6)).isoformat(),
+        "next_change_at": (NOW + timedelta(hours=6)).isoformat(),
+        "next_change_reason": None,
         "enforcement_status": None,
         "enforcement_block_reason": None,
         "dispatch_mode": None,
@@ -194,13 +182,6 @@ def test_attributes() -> None:
             "source": "dso",
         }
     ]
-    nxt = _sensor(SENSOR_EMERGENCY_NEXT_CHANGE, _decision())
-    assert nxt.extra_state_attributes == {
-        "status": "scheduled",
-        "reason": None,
-        "horizon_end": None,
-        "next_percent": 30.0,
-    }
     src = _sensor(SENSOR_EMERGENCY_SOURCES, _decision()).extra_state_attributes
     assert src["sources"]["knmi"]["status"] == "ok"
     assert src["sources"]["knmi"]["detail"] == "fine"
@@ -271,7 +252,7 @@ def test_entities_exist_only_when_enabled() -> None:
     assert {d.key for d in always} - {"ng_start_advice_time"} <= off_keys
     assert not off_keys & set(BY_KEY)
     assert len(off) == len(off_explicit)
-    assert len(on) == len(off) + 9
+    assert len(on) == len(off) + 8
     assert {e.entity_description.key for e in on} - {
         e.entity_description.key for e in off
     } == set(BY_KEY)
@@ -386,33 +367,32 @@ def _case(kind: str) -> ReserveDecision | None:
 
 
 @pytest.mark.parametrize(
-    ("kind", "status", "reason", "percent"),
+    ("kind", "at", "reason"),
     [
-        ("off", "reserve_unavailable", "reserve_disabled", None),
-        ("not_raised", "no_change_planned", "level_constant_over_horizon", None),
-        ("raised", "scheduled", None, 30.0),
+        ("not_raised", None, "level_constant_over_horizon"),
+        ("raised", (NOW + timedelta(hours=6)).isoformat(), None),
     ],
 )
-def test_next_change_always_carries_status_reason_and_horizon_end(
-    kind, status, reason, percent
-):
-    attrs = _sensor(SENSOR_EMERGENCY_NEXT_CHANGE, _case(kind)).extra_state_attributes
-    assert attrs["status"] == status
-    assert attrs["reason"] == reason
-    assert attrs.get("next_percent") == percent
-    assert attrs["horizon_end"] == (None if kind == "off" else HORIZON_END.isoformat())
+def test_reason_sensor_carries_the_next_change(kind, at, reason):
+    sensor = _sensor(SENSOR_EMERGENCY_RESERVE_REASON, _case(kind))
+    attrs = sensor.extra_state_attributes
+    assert attrs["next_change_at"] == at
+    assert attrs["next_change_reason"] == reason
+    # The state stays the risk reason, never the next change.
+    assert sensor.native_value == "Orange wind warning"
 
 
-def test_constant_floor_has_an_empty_state_and_a_reason():
-    sensor = _sensor(SENSOR_EMERGENCY_NEXT_CHANGE, _case("not_raised"))
-    assert sensor.native_value is None
+def test_reserve_off_has_no_reason_sensor():
+    sensor = _sensor(SENSOR_EMERGENCY_RESERVE_REASON, _case("off"))
+    assert not sensor.available
+    assert sensor.extra_state_attributes == {}
 
 
-def test_all_sources_failing_without_a_change_is_reserve_unavailable():
+def test_all_sources_failing_without_a_change_says_sources_unavailable():
     decision = dataclasses.replace(
         _case("not_raised"),
         sources=(SourceReport("x", SourceStatus.ERROR, None, timedelta(hours=1)),),
     )
-    attrs = _sensor(SENSOR_EMERGENCY_NEXT_CHANGE, decision).extra_state_attributes
-    assert attrs["status"] == "reserve_unavailable"
-    assert attrs["reason"] == "sources_unavailable"
+    attrs = _sensor(SENSOR_EMERGENCY_RESERVE_REASON, decision).extra_state_attributes
+    assert attrs["next_change_at"] is None
+    assert attrs["next_change_reason"] == "sources_unavailable"

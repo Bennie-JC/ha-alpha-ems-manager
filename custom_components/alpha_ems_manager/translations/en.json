@@ -1523,6 +1523,12 @@
           },
           "window_end": {
             "name": "Window end"
+          },
+          "next_change_at": {
+            "name": "Next change"
+          },
+          "next_change_reason": {
+            "name": "Next change reason"
           }
         }
       },
@@ -1539,23 +1545,6 @@
         "state_attributes": {
           "interruptions": {
             "name": "Interruptions"
-          }
-        }
-      },
-      "emergency_next_change": {
-        "name": "Emergency reserve next change",
-        "state_attributes": {
-          "next_percent": {
-            "name": "Next reserve"
-          },
-          "status": {
-            "name": "Status"
-          },
-          "reason": {
-            "name": "Reason"
-          },
-          "horizon_end": {
-            "name": "Horizon end"
           }
         }
       },

@@ -205,7 +205,6 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
             "economic_value": ("EUR", "monetary", None),
             "emergency_backup_hours": ("h", "duration", None),
             "emergency_interruptions": ("interruptions", None, None),
-            "emergency_next_change": (None, "timestamp", None),
             "emergency_reserve_cost": ("EUR", "monetary", None),
             "emergency_reserve_kwh": ("kWh", "energy_storage", None),
             "emergency_reserve_percent": ("%", None, None),

@@ -150,7 +150,6 @@ from .const import (
     SENSOR_ECONOMIC_VALUE,
     SENSOR_EMERGENCY_BACKUP_HOURS,
     SENSOR_EMERGENCY_INTERRUPTIONS,
-    SENSOR_EMERGENCY_NEXT_CHANGE,
     SENSOR_EMERGENCY_RESERVE_COST,
     SENSOR_EMERGENCY_RESERVE_KWH,
     SENSOR_EMERGENCY_RESERVE_PERCENT,
@@ -3973,11 +3972,15 @@ def _reserve_reason_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, An
         return {}
     risk = decision.risk
     enforcement = getattr(coordinator, "reserve_enforcement", None)
+    # Read only: the same decision fields the retired next-change sensor read.
+    _, next_change_reason, _ = next_change_status(decision)
     return {
         "level": risk.level.name.lower(),
         "reason_code": risk.reason_code,
         "window_start": _iso(risk.window_start),
         "window_end": _iso(risk.window_end),
+        "next_change_at": _iso(decision.next_change_at),
+        "next_change_reason": next_change_reason,
         "enforcement_status": getattr(enforcement, "state", None),
         "enforcement_block_reason": getattr(enforcement, "block_reason", None),
         **_floor_hold_attributes(coordinator),
@@ -4026,26 +4029,6 @@ def _reserve_interruption_attributes(
             for i in _reserve_interruptions(decision)
         ]
     }
-
-
-def _reserve_next_change_attributes(
-    coordinator: AlphaEmsCoordinator,
-) -> dict[str, Any]:
-    """Always carry ``status``, ``reason`` and ``horizon_end``.
-
-    The state is the timestamp of the next change; ``next_percent`` is added only
-    when a floor change is scheduled.
-    """
-    decision = _reserve(coordinator)
-    status, reason, horizon_end = next_change_status(decision)
-    attrs: dict[str, Any] = {
-        "status": status,
-        "reason": reason,
-        "horizon_end": _iso(horizon_end),
-    }
-    if decision is not None and decision.next_change_frac is not None:
-        attrs["next_percent"] = round(decision.next_change_frac * 100.0, 1)
-    return attrs
 
 
 def _reserve_sources_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
@@ -4134,16 +4117,6 @@ EMERGENCY_RESERVE_SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         available_fn=_reserve_available,
     ),
     AlphaEmsSensorDescription(
-        key=SENSOR_EMERGENCY_NEXT_CHANGE,
-        translation_key=SENSOR_EMERGENCY_NEXT_CHANGE,
-        name="Emergency reserve next change",
-        icon="mdi:calendar-clock",
-        device_class=SensorDeviceClass.TIMESTAMP,
-        value_fn=_reserve_field("next_change_at"),
-        attributes_fn=_reserve_next_change_attributes,
-        available_fn=_reserve_available,
-    ),
-    AlphaEmsSensorDescription(
         key=SENSOR_EMERGENCY_RESERVE_COST,
         name="Emergency reserve cost",
         icon="mdi:cash-lock",
@@ -4175,6 +4148,11 @@ def _has_deferrable_device(options: dict[str, Any]) -> bool:
     except Exception:
         return False
     return "deferrable" in roles.values()
+
+
+#: Sensors that no longer exist. Their registry entries are removed silently at
+#: every setup, with the reserve enabled or disabled (no repair issue).
+_RETIRED_SENSOR_KEYS: frozenset[str] = frozenset({"emergency_next_change"})
 
 
 def _option_gated_sensor_keys() -> frozenset[str]:
@@ -4243,6 +4221,7 @@ async def async_setup_entry(
         (
             _option_gated_sensor_keys()
             | _PAYBACK_TOTAL_REMOVAL_KEYS
+            | _RETIRED_SENSOR_KEYS
             | {SENSOR_NG_TARIFFS_UPDATED}
         )
         - created,
