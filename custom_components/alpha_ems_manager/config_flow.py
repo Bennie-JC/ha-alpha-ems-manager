@@ -27,6 +27,7 @@ from itertools import pairwise
 from typing import Any, ClassVar
 
 import voluptuous as vol
+from homeassistant.components.diagnostics import REDACTED
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
@@ -1514,7 +1515,9 @@ def _supplier_terms_schema(
                     default=vat_basis.get(comp.kind, comp.incl_vat),
                 )
             ] = selector.BooleanSelector()
-    return vol.Schema(fields)
+    return add_clear_fields(
+        vol.Schema(fields), [_override_key(comp.kind) for comp in profile.components]
+    )
 
 
 _COMPONENT_TEXT: dict[str, dict[str, Any]] = {
@@ -4237,30 +4240,50 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         except ValueError:
             terms = UserTerms()
         if user_input is not None:
-            overrides = tuple(
-                sorted(
-                    (comp.kind, float(user_input[_override_key(comp.kind)]))
-                    for comp in profile.components
-                    if user_input.get(_override_key(comp.kind)) is not None
-                )
-            )
-            vat_basis = tuple(
-                (kind, bool(user_input[_incl_vat_key(kind)]))
+            # Keep-on-absent: an override missing from the input keeps its
+            # stored value (and VAT flag); only ``clear_override_<kind>`` removes
+            # one. REDACTED never overwrites.
+            stored = dict(terms.overrides_for(profile))
+            stored_vat = dict(terms.incl_vat_for(profile))
+            merged = dict(stored)
+            merged_vat = dict(stored_vat)
+            submitted_vat = {
+                kind: bool(user_input[_incl_vat_key(kind)])
                 for kind in _VAT_CHOICE_KINDS
                 if user_input.get(_incl_vat_key(kind)) is not None
-            )
+            }
+            for comp in profile.components:
+                raw = user_input.get(_override_key(comp.kind))
+                if user_input.get(clear_field_name(_override_key(comp.kind))) is True:
+                    merged.pop(comp.kind, None)
+                    merged_vat.pop(comp.kind, None)
+                elif raw is not None and raw != REDACTED:
+                    merged[comp.kind] = float(raw)
+                    if comp.kind in submitted_vat:
+                        merged_vat[comp.kind] = submitted_vat[comp.kind]
+                elif comp.kind in merged and comp.kind in submitted_vat:
+                    merged_vat[comp.kind] = submitted_vat[comp.kind]
+            overrides = tuple(sorted(merged.items()))
+            vat_basis = tuple(sorted(merged_vat.items()))
             # The confirmation is stored against this profile only (version and
-            # valid_from); other profiles keep theirs, and unticking removes it.
+            # valid_from); other profiles keep theirs. An absent confirm field
+            # keeps the stored state; only an explicit untick removes it.
             terms = terms.with_overrides(profile, overrides, vat_basis)
-            if user_input["confirm_profile"]:
+            confirm = user_input.get("confirm_profile")
+            if confirm is None:
+                pass
+            elif confirm:
+                stored_components = terms.components_for(profile)
+                stored_conditions = terms.conditions_for(profile)
+                conditions = user_input.get("confirmed_conditions")
                 terms = terms.confirm_profile(
                     profile,
                     (
                         kind
                         for kind in unconfirmed_kinds(profile)
-                        if user_input.get(_confirm_key(kind))
+                        if user_input.get(_confirm_key(kind), kind in stored_components)
                     ),
-                    user_input.get("confirmed_conditions") or (),
+                    stored_conditions if conditions is None else conditions,
                 )
             else:
                 terms = terms.with_confirmation(profile, None)
