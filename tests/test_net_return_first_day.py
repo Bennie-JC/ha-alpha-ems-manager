@@ -116,10 +116,10 @@ def test_learned_history_exists_is_false_when_the_store_read_raises():
 # --- restore keeps every valid sealed day and reports its outcome -----------
 
 from datetime import datetime, timedelta  # noqa: E402
-
-import pytest  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 from zoneinfo import ZoneInfo  # noqa: E402
+
+import pytest  # noqa: E402
 
 from custom_components.alpha_ems_manager import ems_runner  # noqa: E402
 from custom_components.alpha_ems_manager.net_return import SealedDay  # noqa: E402
@@ -483,10 +483,16 @@ def test_legacy_sealed_document_without_the_fields_keeps_none():
     assert day.to_dict() == legacy
 
 
-def test_invalid_throughput_fields_are_rejected():
-    for bad in ({"throughput_dc_kwh": -1.0}, {"estimated_quarters": -1}):
-        with pytest.raises(ValueError):
-            SealedDay.from_dict({**_sealed("2027-01-18"), **bad})
+@pytest.mark.parametrize(
+    ("bad", "text"),
+    [
+        ({"throughput_dc_kwh": -1.0}, "throughput"),
+        ({"estimated_quarters": -1}, "estimated quarters"),
+    ],
+)
+def test_invalid_throughput_fields_are_rejected(bad, text):
+    with pytest.raises(ValueError, match=text):
+        SealedDay.from_dict({**_sealed("2027-01-18"), **bad})
 
 
 def test_sealed_day_is_not_modified_when_sealing_runs_again():
