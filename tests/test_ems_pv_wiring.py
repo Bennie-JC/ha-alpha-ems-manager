@@ -346,7 +346,11 @@ def test_low_pv_day2_gives_first_slope_at_least_that_of_high_pv():
 def test_missing_day2_pv_gives_no_outlook_and_unchanged_snapshot():
     snap = _outlook_snapshot()
     assert snap.later_outlook is None
-    assert snap == _snapshot(_coordinator(), _view())
+    # ``wear_options`` carries the entry options verbatim, and the helper above
+    # sets the extended-horizon switch (off), so the plain snapshot must too.
+    plain = _coordinator()
+    plain.entry = SimpleNamespace(data={}, options={"horizon_extended_enabled": False})
+    assert snap == _snapshot(plain, _view())
 
 
 def test_day2_pv_with_none_value_gives_no_outlook():
