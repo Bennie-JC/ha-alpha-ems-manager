@@ -316,9 +316,30 @@ def _advice_coordinator(view, *, own_mode=False, insight_action="discharge"):
         ((1, 0, 0), "charge"),
     ],
 )
-def test_next_action_follows_the_translated_head_row(head, expected):
+def test_next_action_follows_the_translated_head_row(head, expected, monkeypatch):
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
     coordinator = _advice_coordinator(_plan_view([head, (0, 0, 0)]))
     assert sensor_module._ng_next_action_value(coordinator) == expected
+
+
+def test_next_action_reads_the_row_of_the_current_quarter(monkeypatch):
+    # Head charges, quarter 1 is a smoothed hold (raw discharge), quarter 2
+    # charges again and quarter 3 exports.
+    view = _plan_view([(1, 0, 0), (0, 1, 1), (1, 0, 0), (0, 1, 1)])
+    coordinator = _advice_coordinator(view, insight_action="charge")
+    expected = {0: "charge", 20: "hold", 35: "hold", 50: "discharge"}
+    for minute, action in expected.items():
+        monkeypatch.setattr(
+            sensor_module.dt_util, "utcnow", lambda m=minute: ANCHOR.replace(minute=m)
+        )
+        assert sensor_module._ng_next_action_value(coordinator) == action, minute
+    # Past the horizon the last row holds; before the anchor the first row.
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR.replace(hour=5))
+    assert sensor_module._ng_next_action_value(coordinator) == "discharge"
+    monkeypatch.setattr(
+        sensor_module.dt_util, "utcnow", lambda: ANCHOR.replace(year=2029)
+    )
+    assert sensor_module._ng_next_action_value(coordinator) == "charge"
 
 
 def test_next_action_keeps_the_own_mode_guard_first():
