@@ -569,7 +569,9 @@
           "price_retention_days": "Keep price history (days)",
           "daily_house_load_entity": "Daily house load (validation, optional)",
           "grid_import_energy_entity": "Cumulative grid import counter",
-          "grid_export_energy_entity": "Cumulative grid export counter"
+          "grid_export_energy_entity": "Cumulative grid export counter",
+          "battery_charge_energy_entity": "Cumulative battery charge counter",
+          "battery_discharge_energy_entity": "Cumulative battery discharge counter"
         },
         "data_description": {
           "battery_efficiency_override": "Optional. Forces the round-trip efficiency the planner uses, in percent (50 to 100). Empty uses the learned value once it is reliable, otherwise the figure above.",
@@ -588,7 +590,9 @@
           "price_retention_days": "How many days of price history to keep. 0 keeps everything. Default 400.",
           "daily_house_load_entity": "Optional cumulative daily total in kWh, used only as an end-of-day cross-check.",
           "grid_import_energy_entity": "A total imported energy counter from the meter itself, in kWh. Optional and read-only; it is used only for the annual netting position. It never influences planning, trading or control.",
-          "grid_export_energy_entity": "A total exported energy counter from the meter, in kWh. Optional; only used to audit reported export. It never influences planning, trading or control."
+          "grid_export_energy_entity": "A total exported energy counter from the meter, in kWh. Optional; only used to audit reported export. It never influences planning, trading or control.",
+          "battery_charge_energy_entity": "Optional, read-only battery charge counter in kWh. Diagnostics only: tells whether it counts DC or AC side. Never affects control.",
+          "battery_discharge_energy_entity": "Optional, read-only battery discharge counter in kWh. Diagnostics only: tells whether it counts DC or AC side. Never affects control."
         }
       },
       "advanced_menu": {
