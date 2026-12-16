@@ -88,14 +88,17 @@ def _fingerprint(plan: BatteryPlan) -> str:
 
 #: Re-pinned in #2243 when the diagnostics decision block became
 #: ``legacy_decision`` (the plan itself and the dispatch input are unchanged).
+#: Re-pinned in #2404: the published forecast.today block gained the reporting
+#: keys baseline_total_kwh, total_source and adapted_total_kwh (without them the
+#: previous hashes are reproduced; the plan, reserve and decision are unchanged).
 #: Captured from the plan before the projection was removed. A change to any of
 #: these means the planner or the dispatch input moved.
 EXPECTED_FINGERPRINTS = {
-    "off": "6396b676a52bffb574cb8926e00069d87863ca701741b79c2396c3617faf767f",
+    "off": "bf12eeb3c7ed4ba436f713f9045963d064ab4d5e42072e3b9f52d710c6192f96",
     "on_not_raised": (
-        "862bb966c45f67f5a6cf5ba55feba44c34c3cfdc28a865e48a47589afb39bda7"
+        "a3c67f16544563026f62815071dda5479d8aae193ea93e02267b89063551ce1d"
     ),
-    "on_raised": "f840c485f75aaafcae09574ade8ae129e2ede6610c6969e17f3318643480e9bb",
+    "on_raised": "5a048239d1b82f1fb28759743eeed32102605a60747b5dbd4e792cd2236a210a",
 }
 
 
