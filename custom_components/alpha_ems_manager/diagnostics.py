@@ -2090,6 +2090,10 @@ async def async_get_config_entry_diagnostics(
         }
     report["ems_forecast_error_trend"] = forecast_error_trend_diagnostics(coordinator)
     report["ems_runtime_store"] = runtime_store_diagnostics(coordinator)
+    power_state = getattr(coordinator, "achievable_power", None)
+    report["achievable_power"] = (
+        None if power_state is None else power_state.diagnostics(dt_util.utcnow())
+    )
     ev_plan = getattr(ems_shadow, "ev_plan", None)
     if ev_plan is not None:
         report["ev_shadow"] = ev_plan.diagnostics()

@@ -32,6 +32,7 @@ RUNTIME_LEARNING_KEYS = (
     "last_finalized",
     "execution",
     "forecast_error_trend",
+    "achievable_power",
 )
 
 
