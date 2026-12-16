@@ -18,6 +18,21 @@ STANDBY_W_RANGE = (0.0, 150.0)
 #: Accepted learned round trip (open interval). A raw solution at or beyond 97 %
 #: is implausible, not a measurement: confidence drops to 0 and it is rejected.
 ROUND_TRIP_RANGE = (0.75, 0.97)
+#: Accepted learned *visible* battery round trip (``eta_b``, open interval). The
+#: visible part never reaches 1.0 (cell and DC losses remain); the lower end
+#: leaves room for lead-acid and AC-measured setups. A raw solution at or beyond
+#: a bound gets confidence 0.
+ROUND_TRIP_VISIBLE_RANGE = (0.70, 0.995)
+#: Conservative generic inverter efficiency per conversion when none is given.
+DEFAULT_INVERTER_EFFICIENCY = 0.95
+# Loss accounting (every loss is counted exactly once):
+#   eta_b    learned visible battery part, standby excluded (the raw solve);
+#   eta_i    inverter efficiency per conversion, applied twice (charge, discharge);
+#   standby  the separate -P_sb*dt term of the SoC equation, never folded in;
+#   round_trip = eta_i**2 * eta_b   (AC to AC);  per direction eta_i*sqrt(eta_b)
+#   == sqrt(round_trip), which is what the planner bridge builds.
+# The inverter's own idle consumption stays in the learned house load (the
+# residual), so nothing adds it again.
 CAPACITY_FRAC_RANGE = (0.7, 1.05)
 #: Provisional limits for learning a capacity when none is configured: the
 #: relative spread (max - min over median) of the per-swing estimates, and the
@@ -78,6 +93,10 @@ class BatteryEstimate:
     mixed_meter_devices: bool | None = None
     source_match: str | None = None
     legacy_days_used: int | None = None
+    # Loss accounting: round_trip = inverter_efficiency**2 * round_trip_visible.
+    # Optional: absent in data stored earlier.
+    round_trip_visible: float | None = None
+    inverter_efficiency: float | None = None
 
 
 def _clamp(value: float, bounds: tuple[float, float]) -> float:
@@ -176,7 +195,7 @@ def _round_trip(
     segs: list[list[QuarterSample]], standby_w: float | None, scale: float
 ) -> float | None:
     raw = _round_trip_raw(segs, standby_w, scale)
-    return None if raw is None else _clamp(raw, ROUND_TRIP_RANGE)
+    return None if raw is None else _clamp(raw, ROUND_TRIP_VISIBLE_RANGE)
 
 
 def _capacity(
@@ -319,7 +338,9 @@ def _confidence(count: int, minimum: int, spans: timedelta) -> float:
 
 
 def estimate(
-    samples: Iterable[QuarterSample], configured_capacity_kwh: float
+    samples: Iterable[QuarterSample],
+    configured_capacity_kwh: float,
+    inverter_efficiency: float | None = None,
 ) -> BatteryEstimate:
     """Learn the battery model; a field is None when its evidence is too thin.
 
@@ -327,13 +348,21 @@ def estimate(
     from SoC differences are scaled by capacity / configured (``scale``). The
     three estimates depend on each other through that scale, so refine it a
     few times starting from 1.
+
+    ``inverter_efficiency`` (``eta_i``, per conversion) defaults to
+    ``DEFAULT_INVERTER_EFFICIENCY``; 1.0 is allowed for AC-side learned flows.
     """
+    eta_i = (
+        DEFAULT_INVERTER_EFFICIENCY
+        if inverter_efficiency is None or not _finite(inverter_efficiency)
+        else _clamp(inverter_efficiency, (0.5, 1.0))
+    )
     segs = _segments(_clean(samples))
     raw_standby = _standby(segs)
     usable = _finite(configured_capacity_kwh) and configured_capacity_kwh > 0
     scale = 1.0
     standby: float | None = None
-    round_trip: float | None = None
+    visible: float | None = None
     round_trip_raw: float | None = None
     capacity: float | None = None
     for _ in range(3):
@@ -343,15 +372,20 @@ def estimate(
             else _clamp(raw_standby * scale, STANDBY_W_RANGE)
         )
         round_trip_raw = _round_trip_raw(segs, standby, scale)
-        round_trip = (
-            None if round_trip_raw is None else _clamp(round_trip_raw, ROUND_TRIP_RANGE)
+        visible = (
+            None
+            if round_trip_raw is None
+            else _clamp(round_trip_raw, ROUND_TRIP_VISIBLE_RANGE)
         )
         if not usable:
             break
-        capacity = _capacity(segs, configured_capacity_kwh, round_trip, standby)
+        capacity = _capacity(segs, configured_capacity_kwh, visible, standby)
         if capacity is None:
             break
         scale = capacity / configured_capacity_kwh
+    round_trip = (
+        None if visible is None else _clamp(eta_i * eta_i * visible, ROUND_TRIP_RANGE)
+    )
     charge_eff = discharge_eff = None
     confidence: dict[str, float] = {}
     clean = [s for seg in segs for s in seg]
@@ -364,7 +398,9 @@ def estimate(
         # A solution at or beyond a bound is implausible, not a measurement.
         at_bound = (
             round_trip_raw is not None
-            and not ROUND_TRIP_RANGE[0] < round_trip_raw < ROUND_TRIP_RANGE[1]
+            and not ROUND_TRIP_VISIBLE_RANGE[0]
+            < round_trip_raw
+            < ROUND_TRIP_VISIBLE_RANGE[1]
         )
         confidence["round_trip"] = 0.0 if at_bound else base
         root = math.sqrt(round_trip)
@@ -377,8 +413,8 @@ def estimate(
         if anchored:
             split = _split_eff(segs, standby, configured_capacity_kwh)
         if split is not None and _finite(*split):
-            charge_eff = _clamp(split[0], CHARGE_EFF_RANGE)
-            discharge_eff = _clamp(split[1], DISCHARGE_EFF_RANGE)
+            charge_eff = _clamp(split[0] * eta_i, CHARGE_EFF_RANGE)
+            discharge_eff = _clamp(split[1] * eta_i, DISCHARGE_EFF_RANGE)
             conf = base
         else:
             charge_eff = _clamp(root, CHARGE_EFF_RANGE)
@@ -397,4 +433,6 @@ def estimate(
         discharge_eff,
         confidence,
         round_trip_raw,
+        round_trip_visible=visible,
+        inverter_efficiency=None if visible is None else eta_i,
     )

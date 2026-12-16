@@ -59,9 +59,22 @@ def test_learned_at_bound_resolves_default_via_estimate():
     )
     from tests.ems.forecast.test_battery_learn import CONFIGURED, simulate
 
-    est = estimate(simulate(rt=0.995, discharge_ac=0.7), CONFIGURED)
+    est = estimate(simulate(rt=1.3, discharge_ac=0.7), CONFIGURED)
     res = resolve_efficiency(
         90.0, None, est.round_trip, est.confidence.get("round_trip")
     )
     assert res.source == "default"
     assert res.value_pct == 90.0
+
+
+def test_rejected_learned_uses_the_visible_range():
+    from custom_components.alpha_ems_manager.ems.forecast.efficiency_resolve import (
+        REJECTED_AT_BOUND,
+        rejected_learned,
+    )
+
+    assert rejected_learned(0.98, 0.0) is None
+    assert rejected_learned(0.995, 0.0) == (99.5, REJECTED_AT_BOUND)
+    assert rejected_learned(0.70, 0.0) == (70.0, REJECTED_AT_BOUND)
+    assert rejected_learned(0.975, 0.0) is None
+    assert rejected_learned(0.98, 0.8) is None
