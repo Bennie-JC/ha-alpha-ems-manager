@@ -85,15 +85,13 @@ def _decision(reserve: float) -> ReserveDecision:
     )
 
 
-@pytest.mark.parametrize("state", STATES)
-async def test_rendered_reserve_block_pins_the_reserve_floor(
-    hass: HomeAssistant,
-    setup_integration: MockConfigEntry,
-    monkeypatch,
-    state,
-) -> None:
-    reserve, policy, write_floor = STATES[state]
-    coordinator = setup_integration.runtime_data
+async def _render(hass, entry, monkeypatch, reserve, split_floor=None):
+    """Render the diagnostics for a plan built through the real coordinator.
+
+    ``split_floor`` replaces the plan's discharge floor after the build, so the
+    policy floor and the real write floor differ in the rendered block.
+    """
+    coordinator = entry.runtime_data
     options = {
         const.CONF_EMERGENCY_RESERVE_ENABLED: reserve is not None,
     }
@@ -145,9 +143,26 @@ async def test_rendered_reserve_block_pins_the_reserve_floor(
         tomorrow=None,
         tz_key="Europe/Amsterdam",
     )
+    if split_floor is not None:
+        plan = dataclasses.replace(
+            plan,
+            reserve=dataclasses.replace(
+                plan.reserve, discharge_floor_percent=split_floor
+            ),
+        )
     coordinator.data = {**(coordinator.data or {}), "battery_plan": plan}
+    return await async_get_config_entry_diagnostics(hass, entry)
 
-    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+
+@pytest.mark.parametrize("state", STATES)
+async def test_rendered_reserve_block_pins_the_reserve_floor(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch,
+    state,
+) -> None:
+    reserve, policy, write_floor = STATES[state]
+    payload = await _render(hass, setup_integration, monkeypatch, reserve)
     block = payload["battery_plan"]["reserve"]
 
     # AC-1 / AC-2 / AC-3: the rendered policy and configured floors.
@@ -163,3 +178,24 @@ async def test_rendered_reserve_block_pins_the_reserve_floor(
         assert payload["emergency_reserve"]["configured_min_soc_percent"] == MANUAL
     # The inverter cutoff is read back only, never changed.
     assert hass.states.get("number.alphaess_discharge_cutoff_soc").state == "10"
+
+
+@pytest.mark.parametrize("state", STATES)
+async def test_rendered_write_floor_is_told_apart_from_the_policy_floor(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch,
+    state,
+) -> None:
+    """AC-4: a write floor above the policy floor is rendered as its own value."""
+    reserve, policy, _ = STATES[state]
+    split = policy + 3.4
+    payload = await _render(
+        hass, setup_integration, monkeypatch, reserve, split_floor=split
+    )
+    block = payload["battery_plan"]["reserve"]
+    assert block["configured_min_soc_percent"] == pytest.approx(policy)
+    assert block["effective_min_soc_percent"] == pytest.approx(policy)
+    assert block["discharge_floor_percent"] == pytest.approx(split)
+    assert block["rounded_write_floor_percent"] == math.ceil(split) + 1
+    assert block["discharge_floor_percent"] != block["effective_min_soc_percent"]
