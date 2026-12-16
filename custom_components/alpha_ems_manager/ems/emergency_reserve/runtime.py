@@ -62,6 +62,7 @@ from .types import (
     ReserveDecision,
     ReserveShortfall,
     ReserveTargets,
+    RiskLevel,
     SourceReport,
     SourceStatus,
 )
@@ -520,11 +521,13 @@ def forecast_temperature_points(
     return []
 
 
-def forecast_temperatures_c(weather: Any, now: datetime) -> list[float]:
-    """Return the forecast outdoor temperatures of the next 24 h.
+def forecast_temperatures_with_source(
+    weather: Any, now: datetime
+) -> tuple[list[float], str | None]:
+    """Return the 24 h forecast temperatures and the slot they came from.
 
-    Uses the primary weather fetch the coordinator already holds, else the
-    secondary one; an empty list when neither has points in the window.
+    The slot is ``primary`` or ``secondary``; ``([], None)`` when neither has
+    points in the window.
     """
     end = now + timedelta(hours=24)
     for slot in ("primary", "secondary"):
@@ -532,8 +535,30 @@ def forecast_temperatures_c(weather: Any, now: datetime) -> list[float]:
         points = getattr(fetch, "points", None) or ()
         temps = [p.temperature_c for p in points if now <= p.time < end]
         if temps:
-            return temps
-    return []
+            return temps, slot
+    return [], None
+
+
+def forecast_temperatures_c(weather: Any, now: datetime) -> list[float]:
+    """Return the forecast outdoor temperatures of the next 24 h.
+
+    Uses the primary weather fetch the coordinator already holds, else the
+    secondary one; an empty list when neither has points in the window.
+    """
+    return forecast_temperatures_with_source(weather, now)[0]
+
+
+def season_step_change_points(
+    starts: Sequence[datetime], levels: Sequence[RiskLevel]
+) -> list[dict[str, str]]:
+    """Compress per-step season levels to ``{from, level}`` change points."""
+    points: list[dict[str, str]] = []
+    previous: RiskLevel | None = None
+    for start, level in zip(starts, levels, strict=False):
+        if level != previous:
+            points.append({"from": start.isoformat(), "level": level.name.lower()})
+            previous = level
+    return points
 
 
 class _ShortfallTracker:
@@ -775,10 +800,13 @@ class EmergencyReserveRuntime:
         previous = getattr(coordinator, "emergency_reserve", None)
         risk_config = risk_config_from_options(options)
         # The winter window is a local-date rule: season calls get local time.
+        temps, weather_source = forecast_temperatures_with_source(
+            getattr(coordinator, "weather", None), now
+        )
         assessment = assess_risk(
             dt_util.as_local(now),
             reports,
-            forecast_temperatures_c(getattr(coordinator, "weather", None), now),
+            temps,
             None if previous is None else previous.risk,
             config=risk_config,
         )
@@ -877,6 +905,13 @@ class EmergencyReserveRuntime:
             percent_basis=percent_basis,
             shortfall=shortfall,
             current_season=step_seasons[0] if step_seasons else None,
+            season_detail={
+                "weather_source": weather_source,
+                "threshold_c": risk_config.winter_threshold_c,
+                "window_start_month": risk_config.winter_start_month,
+                "window_end_month": risk_config.winter_end_month,
+                "step_levels": season_step_change_points(local_starts, step_seasons),
+            },
         )
         if not raised:
             return self._with_min_soc_recovery(inputs)
@@ -967,6 +1002,7 @@ def emergency_reserve_diagnostics(
             }
         )
     short = decision.shortfall
+    detail = decision.season_detail or {}
     return {
         "enabled": decision.enabled,
         "soc_below_step_floor": None if short is None else short.below_step_floor,
@@ -1014,6 +1050,19 @@ def emergency_reserve_diagnostics(
         "next_change_horizon_end": (
             None if horizon_end is None else horizon_end.isoformat()
         ),
+        "season": {
+            "mean_temp_c": (
+                None
+                if risk.season_mean_temp_c is None
+                else round(risk.season_mean_temp_c, 1)
+            ),
+            "threshold_c": detail.get("threshold_c"),
+            "weather_source": detail.get("weather_source"),
+            "basis": risk.season_basis,
+            "step_levels": list(detail.get("step_levels") or ()),
+            "window_start_month": detail.get("window_start_month"),
+            "window_end_month": detail.get("window_end_month"),
+        },
         "sources": sources,
         # Reserve versus protection: the reserve floor is ``percent``; the
         # protection floor is the user's minimum; the write floor is what the
