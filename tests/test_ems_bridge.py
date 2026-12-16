@@ -369,6 +369,40 @@ def test_snapshot_reads_learned_battery_from_the_coordinator():
     assert none.battery_standby_w is None
 
 
+def test_planner_eta_is_sqrt_of_the_composed_round_trip_and_adds_no_idle():
+    from custom_components.alpha_ems_manager.ems.forecast.battery_learn import (
+        BatteryEstimate,
+    )
+
+    est = BatteryEstimate(
+        standby_w=30.0,
+        round_trip=0.968**2 * 0.98,
+        capacity_kwh=10.0,
+        confidence={"round_trip": 0.9, "standby_w": 0.9},
+        round_trip_visible=0.98,
+        inverter_efficiency=0.968,
+    )
+    cfg = SimpleNamespace(battery_efficiency_override_percent=None)
+    snap = b.snapshot_from_coordinator(
+        SimpleNamespace(learned_battery=est, config=cfg), NOW
+    )
+    spec = b._battery(
+        _snap(
+            battery_standby_w=snap.battery_standby_w,
+            battery_standby_confidence=snap.battery_standby_confidence,
+            battery_round_trip_learned=snap.battery_round_trip_learned,
+            battery_round_trip_confidence=snap.battery_round_trip_confidence,
+        )
+    )
+    expected = math.sqrt(est.round_trip)
+    assert expected == pytest.approx(0.968 * math.sqrt(0.98))
+    assert spec.bands[0].eta_charge == pytest.approx(expected)
+    assert spec.bands[0].eta_discharge == pytest.approx(expected)
+    assert spec.standby_kw == pytest.approx(0.03)  # battery standby, unchanged
+    # The planner load is the snapshot's own forecast: no idle power is added.
+    assert snap.load_forecast is None
+
+
 @pytest.mark.parametrize(
     ("option", "steering", "expected"),
     [
