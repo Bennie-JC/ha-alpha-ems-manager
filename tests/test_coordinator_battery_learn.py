@@ -257,3 +257,57 @@ def test_update_data_reads_learning_days_through_the_adapter() -> None:
     source = inspect.getsource(module.AlphaEmsCoordinator._async_update_data)
     assert "_storage_reader.learned_days(self, before=today)" in source
     assert "self.store.learned_days(" not in source
+
+
+# --- issue #2305: keep the previous capacity, persist the proposal -------------
+
+
+def _capacity_prior(source="learned", confidence="likely"):
+    return BatteryEstimate(
+        None,
+        None,
+        8.0,
+        capacity_source=source,
+        capacity_confidence=confidence,
+    )
+
+
+async def test_empty_capacity_result_keeps_previous_capacity():
+    store = FakeStore(LearnedState())
+    me = _make(store, learned=_capacity_prior())
+    empty = BatteryEstimate(standby_w=25.0, round_trip=0.9, capacity_kwh=None)
+    with patch.object(learned_mod, "estimate", return_value=empty):
+        await Coordinator.async_learn_battery(me)
+    assert me.learned_battery.capacity_kwh == 8.0
+    assert me.learned_battery.capacity_source == "learned"
+    assert me.learned_battery.capacity_confidence == "likely"
+    assert me.learned_battery.standby_w == 25.0
+    (saved,) = store.saved
+    assert saved.battery["capacity_kwh"] == 8.0
+
+
+async def test_new_capacity_replaces_previous_one():
+    store = FakeStore(LearnedState())
+    me = _make(store, learned=_capacity_prior())
+    with patch.object(learned_mod, "estimate", return_value=EST):
+        await Coordinator.async_learn_battery(me)
+    assert me.learned_battery.capacity_kwh == 9.0
+
+
+async def test_proposal_is_stored_and_restored_as_likely():
+    state = LearnedState()
+    store = FakeStore(state)
+    me = _make(store, state=state)
+    me.config = SimpleNamespace(battery_capacity_kwh=None)
+    found = SimpleNamespace(capacity_kwh=7.5, spread_frac=0.1)
+    with patch.object(learned_mod, "learn_capacity", return_value=found):
+        await Coordinator.async_learn_battery(me)
+    (saved,) = store.saved
+    assert saved.battery["capacity_kwh"] == 7.5
+    restarted = SimpleNamespace(ems_learned=saved, learned_battery=None)
+    learned_mod.restore_learned_battery(restarted)
+    assert restarted.learned_battery.capacity_kwh == 7.5
+    assert restarted.learned_battery.capacity_confidence == "likely"
+    assert (
+        restarted.learned_battery.capacity_source == me.learned_battery.capacity_source
+    )
