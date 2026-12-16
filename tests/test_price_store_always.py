@@ -110,6 +110,38 @@ def test_option_off_never_reads_stored_days() -> None:
     store.fetched_at.assert_not_called()
 
 
+def _own_forecast_with(hass, days: list[date], complete: bool = True):
+    c = _coord(hass, option_on=True)
+    c.price_own_rejected = {}
+    for d in days:
+        c.price_store.put_day(_own_day(d, complete=complete or d == TODAY), NOW)
+    with patch.object(c, "_all_in_forecast", side_effect=lambda f, tz: f):
+        return c._own_price_forecast(TODAY, MARKET_TZ, NOW)
+
+
+async def test_own_forecast_flags_missing_tomorrow(hass) -> None:
+    f = _own_forecast_with(hass, [TODAY])
+    assert f is not None and f.available
+    assert f.tomorrow_available is False
+    assert f.tomorrow_reason == coord_mod.PRICE_TOMORROW_NOT_PUBLISHED
+
+
+async def test_own_forecast_flags_incomplete_tomorrow(hass) -> None:
+    f = _own_forecast_with(hass, [TODAY, TODAY + timedelta(days=1)], complete=False)
+    assert f is not None and f.tomorrow_available is False
+    assert f.tomorrow_reason == coord_mod.PRICE_TOMORROW_NOT_PUBLISHED
+
+
+async def test_own_forecast_with_tomorrow_complete_has_no_reason(hass) -> None:
+    both = _own_forecast_with(hass, [TODAY, TODAY + timedelta(days=1)])
+    only = _own_forecast_with(hass, [TODAY])
+    assert both is not None and only is not None
+    assert both.tomorrow_available is True and both.tomorrow_reason is None
+    # Intervals and availability do not depend on tomorrow.
+    assert both.intervals == only.intervals
+    assert both.available == only.available
+
+
 def test_fill_from_store_is_gated_on_option() -> None:
     c = object.__new__(AlphaEmsCoordinator)
     store = MagicMock()
