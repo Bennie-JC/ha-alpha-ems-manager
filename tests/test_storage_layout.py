@@ -142,3 +142,19 @@ def test_convert_runtime_keeps_cursor_and_sections() -> None:
         "execution": {"record": {"a": 1}},
         "cursor": {"lp": "2026-01-01T00:00:00+00:00"},
     }
+
+
+def test_source_tag_round_trips_and_is_kept_in_the_partition() -> None:
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.storage import DayRecord
+
+    tag = {"fingerprint": "abc123", "single_device": None}
+    record = DayRecord(day=date(2026, 1, 1), tz_key="UTC", source_tag=tag)
+    payload = record.to_dict()
+    assert payload["st"] == tag
+    again = DayRecord.from_dict(date(2026, 1, 1), payload, "UTC")
+    assert again is not None and again.source_tag == tag
+    assert sl._s1_day(payload)["st"] == tag
+    untagged = DayRecord(day=date(2026, 1, 1), tz_key="UTC").to_dict()
+    assert "st" not in untagged

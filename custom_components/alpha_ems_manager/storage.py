@@ -170,6 +170,19 @@ def index_for_start_utc(day: date, start: datetime, tz: Any) -> int:
     return round(delta.total_seconds() / (QUARTER_MINUTES * 60))
 
 
+def _source_tag(raw: Any) -> dict[str, Any] | None:
+    """Validate a stored source tag; anything malformed reads as no tag."""
+    if not isinstance(raw, dict):
+        return None
+    fingerprint = raw.get("fingerprint")
+    single = raw.get("single_device")
+    if not isinstance(fingerprint, str) or not fingerprint:
+        return None
+    if single is not None and not isinstance(single, bool):
+        single = None
+    return {"fingerprint": fingerprint, "single_device": single}
+
+
 @dataclass(slots=True)
 class DayRecord:
     """One calendar day of learned household load, in chronological intervals."""
@@ -303,6 +316,10 @@ class DayRecord:
     #: on any day that never became finalisable -- which is a defined state that
     #: withholds the lifetime total's completeness claim, never a zero.
     final_benefit: dict[str, Any] | None = None
+    #: Which configured sensors fed this day's series: ``{"fingerprint": str,
+    #: "single_device": bool | None}``. Set once when the record is created and
+    #: never rewritten; ``None`` on a day stored before the tag existed.
+    source_tag: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         """Size the parallel lists to the day's real interval count."""
@@ -645,6 +662,9 @@ class DayRecord:
                 # Omitted entirely without a usable reading, like the arrays
                 # above: a record without roles serialises as before.
                 payload[key] = series
+        if self.source_tag is not None:
+            # Omitted while absent: an untagged record serialises as before.
+            payload["st"] = dict(self.source_tag)
         if self.open_value is not None:
             # Omitted while absent, exactly as the five arrays above are, so a
             # document from a day that never had a usable opening reading is
@@ -714,6 +734,7 @@ class DayRecord:
         # dataset a later phase will price.
         record.grid_import = _numeric_list(raw.get("gi"), count)
         record.grid_export = _numeric_list(raw.get("gx"), count)
+        record.source_tag = _source_tag(raw.get("st"))
         # Absent on every document written before the per-role series existed.
         for role, key in ROLE_KEYS.items():
             if key in raw:
@@ -1455,14 +1476,21 @@ class LearningStore:
         self.open_integration = None
         await self._store.async_remove()
 
-    def get_or_create(self, day: date, tz: Any) -> DayRecord:
-        """Return the record for ``day``, creating and pruning as needed."""
+    def get_or_create(
+        self, day: date, tz: Any, *, source_tag: dict[str, Any] | None = None
+    ) -> DayRecord:
+        """Return the record for ``day``, creating and pruning as needed.
+
+        ``source_tag`` is applied only when the record is created; an existing
+        record is never re-tagged.
+        """
         record = self.days.get(day)
         if record is None:
             record = DayRecord(
                 day=day,
                 tz_key=str(tz),
                 interval_count=expected_quarters_for(day, tz),
+                source_tag=dict(source_tag) if source_tag is not None else None,
             )
             # Pruned *before* the new day joins the history, not after. Inserting
             # first put the new day inside the set ``prune`` clamps against, so

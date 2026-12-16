@@ -29,6 +29,7 @@ from homeassistant.const import (
     SUN_EVENT_SUNSET,
 )
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir  # noqa: F401  (patched by tests)
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.debounce import Debouncer
@@ -2164,6 +2165,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.battery_owner, self.own_contexts.contains
         )
         self.config = SourceConfig.from_entry(entry)
+        #: Source tag handed to every new day record; recomputed only here and in
+        #: ``refresh_source_tag`` (an options update reloads the entry), never
+        #: per quarter.
+        self._source_tag: dict[str, Any] | None = None
+        self.refresh_source_tag()
         #: Own price source; stay ``None`` unless the option is on.
         self.price_store: PriceStore | None = None
         self.price_backfill: PriceBackfill | None = None
@@ -2984,6 +2990,40 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._restore_floor_hold(dt_util.utcnow())
         self._restore_pv_off_claim()
         self._restore_diagnostics_counters()
+
+    def refresh_source_tag(self) -> None:
+        """Recompute the cached source tag from the current configuration."""
+        self._source_tag = self._compute_source_tag()
+
+    def _compute_source_tag(self) -> dict[str, Any] | None:
+        """Fingerprint of the grid, PV and load entities, and device sharing.
+
+        ``None`` unless all three are configured. ``single_device`` is ``None``
+        when a device link cannot be determined; it is never guessed.
+        """
+        ids = (
+            self.config.grid_power_entity,
+            self.config.pv_power_entity,
+            self.config.house_load_entity,
+        )
+        if not all(ids):
+            return None
+        fingerprint = hashlib.sha256("\n".join(ids).encode()).hexdigest()[:12]
+        single_device: bool | None = None
+        try:
+            registry = er.async_get(self.hass)
+            devices: list[str | None] = []
+            for entity_id in ids:
+                entry = registry.async_get(entity_id)
+                devices.append(entry.device_id if entry is not None else None)
+            if all(devices):
+                single_device = len(set(devices)) == 1
+            elif len({d for d in devices if d}) > 1:
+                # Two known, different devices: the third cannot make it one.
+                single_device = False
+        except Exception:  # noqa: BLE001 - a registry problem must not block setup
+            single_device = None
+        return {"fingerprint": fingerprint, "single_device": single_device}
 
     @callback
     def async_start(self) -> None:
@@ -10469,7 +10509,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._record_rejected_quarter(result)
                 continue
 
-            record = self.store.get_or_create(result.day, tz)
+            record = self.store.get_or_create(
+                result.day, tz, source_tag=self._source_tag
+            )
             # Indexed in the zone the *record* was written in, not the zone that
             # happens to be current. The two differ only after Home Assistant's
             # timezone is changed, and then they differ by hours: an existing
