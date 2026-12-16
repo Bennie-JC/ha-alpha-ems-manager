@@ -98,7 +98,7 @@ from .ems_bridge import (
     resolve_coordinator_efficiency,
     resolved_wear_dc,
 )
-from .ems_plan_view import charge_ceiling_report
+from .ems_plan_view import advice_action, charge_ceiling_report
 from .ems_price_service import RefreshStatus
 from .ems_runner import (
     _planner_power_limits,
@@ -135,7 +135,11 @@ from .plan import plan_as_dict
 from .policy import DEFAULT_POLICY, SHIPPED_POLICIES
 from .price_forecast import PriceForecast
 from .pv_forecast import PvForecast, pv_error_metrics
-from .sensor import last_campaign_trade_fields
+from .sensor import (
+    _lp_current_row,
+    _ng_next_action_value,
+    last_campaign_trade_fields,
+)
 from .solcast_source import SolcastFacts
 from .solcast_source import discover as discover_solcast
 from .steering_status import STEERING_TEXTS_KEY, status_report
@@ -885,6 +889,28 @@ def _round_kw(value: float | None) -> float | None:
     return None if value is None else round(value, BATTERY_KW_PRECISION)
 
 
+LP_INTENT_BASIS_LP = "lp"
+LP_INTENT_BASIS_FORECAST = "forecast_not_lp"
+
+
+def _lp_intent(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Say whether the advice follows the LP row or is only the phase-3 forecast.
+
+    Informational: a basis marker and action labels, never a floor or reserve
+    value. ``ng_next_action`` is what the sensor publishes (the LP row of the
+    current quarter, else the insight fallback, which is not LP intent).
+    """
+    lp_view = getattr(coordinator, "lp_plan_view", None)
+    row = _lp_current_row(coordinator, lp_view() if callable(lp_view) else None)
+    row_action = None if row is None else row.action
+    return {
+        "basis": LP_INTENT_BASIS_FORECAST if row is None else LP_INTENT_BASIS_LP,
+        "row_action": row_action,
+        "advice_action": None if row is None else advice_action(row_action),
+        "ng_next_action": _ng_next_action_value(coordinator),
+    }
+
+
 def _battery_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any]:
     """Summarise the Phase-3 decision layer.
 
@@ -915,6 +941,7 @@ def _battery_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any]
                 "the two power limits under Options to enable it"
             ),
             "hardware_configured": configured,
+            "lp_intent": _lp_intent(coordinator),
             "controls_nothing": (
                 "this plan is informational; execution is decided by the LP path and "
                 "reserve_guard (which can hold), see the ems_shadow diagnostics section"
@@ -923,6 +950,7 @@ def _battery_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any]
 
     payload = plan_as_dict(plan, tz)
     payload["hardware_configured"] = configured
+    payload["lp_intent"] = _lp_intent(coordinator)
     payload["policy_catalogue"] = {
         "shipped": [policy.identity for policy in SHIPPED_POLICIES],
         "default": DEFAULT_POLICY.identity,

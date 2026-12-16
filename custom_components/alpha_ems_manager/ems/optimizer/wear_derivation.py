@@ -38,11 +38,13 @@ from ...const import (
     MAX_BATTERY_WARRANTY_CYCLES,
     MIN_BATTERY_RESIDUAL_VALUE_PERCENT,
     MIN_BATTERY_WARRANTY_CYCLES,
+    WARRANTY_SOURCE_USER_OPTION,
+    WARRANTY_STATUS_ASSUMPTION,
+    WARRANTY_TERMS,
     WEAR_SOURCE_DERIVED,
     WEAR_SOURCE_FALLBACK,
     WEAR_SOURCE_FLOOR,
 )
-from ..insight.wear_exposure import warranty_terms
 from .margins import wear_dc_from_ac_option
 from .wear_model import combined_factor
 
@@ -97,6 +99,29 @@ def derive_wear_eur_per_dc_kwh(
         raise ValueError("residual_percent must lie in 0..100")
     net = max(0.0, investment - subsidy)
     return net * (1.0 - residual_percent / 100.0) / (warranty_cycles * capacity_kwh)
+
+
+class WarrantyTerm(NamedTuple):
+    """One warranty parameter with where it comes from and how sure it is."""
+
+    value: Any
+    source: str
+    status: str
+
+
+def warranty_terms(options: Mapping[str, Any] | None = None) -> dict[str, WarrantyTerm]:
+    """The five sourced warranty parameters; a user cycle value is an assumption."""
+    terms = {
+        name: WarrantyTerm(e["value"], e["source"], e["status"])
+        for name, e in WARRANTY_TERMS.items()
+    }
+    raw = (options or {}).get(CONF_BATTERY_WARRANTY_CYCLES)
+    user = _number(raw)
+    if user is not None:
+        terms["guaranteed_throughput_cycles"] = WarrantyTerm(
+            user, WARRANTY_SOURCE_USER_OPTION, WARRANTY_STATUS_ASSUMPTION
+        )
+    return terms
 
 
 def _number(value: Any) -> float | None:

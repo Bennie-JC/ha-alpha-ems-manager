@@ -169,6 +169,13 @@ def test_runtime_sets_the_recovery_value_where_floors_are_applied(block) -> None
 MIN_SOC = 0.15
 STATES = ["off", "on_not_raised", "on_raised"]
 # Reserve target per state: at or below the min SoC is not raised.
+# The tests plan on 2027-01-05, inside the default winter window (December to
+# February, target 0.40). The three states pin the "normal" level, so the window
+# is moved to June-August; the winter case is pinned in its own test.
+_OUTSIDE_WINTER = {
+    rt.CONF_EMERGENCY_WINTER_START_MONTH: 6,
+    rt.CONF_EMERGENCY_WINTER_END_MONTH: 8,
+}
 _NORMAL = {"off": None, "on_not_raised": MIN_SOC, "on_raised": 0.4}
 
 
@@ -184,6 +191,7 @@ def _options(state: str) -> dict:
     return {
         rt.CONF_EMERGENCY_RESERVE_ENABLED: True,
         rt.CONF_EMERGENCY_TARGET_NORMAL: _NORMAL[state],
+        **_OUTSIDE_WINTER,
     }
 
 
@@ -198,13 +206,17 @@ def _runtime() -> rt.EmergencyReserveRuntime:
     return runtime
 
 
-def _prepare_state(state: str, inputs: PlannerInputs) -> PlannerInputs:
+def _prepare_state(
+    state: str, inputs: PlannerInputs, options: dict | None = None
+) -> PlannerInputs:
     import asyncio
     from datetime import UTC, datetime
 
     coord = type("C", (), {"hass": None, "emergency_reserve": None})()
     now = datetime(2027, 1, 5, 10, 7, tzinfo=UTC)
-    return asyncio.run(_runtime().async_prepare(coord, _options(state), now, inputs))
+    return asyncio.run(
+        _runtime().async_prepare(coord, options or _options(state), now, inputs)
+    )
 
 
 def _low_inputs(**kw) -> PlannerInputs:

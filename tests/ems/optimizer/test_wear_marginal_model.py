@@ -14,13 +14,13 @@ from custom_components.alpha_ems_manager.const import (
 from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
     TIME_BOUND_MIN_DAYS,
     usage_ratio,
-    warranty_terms,
 )
 from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
     MARGINAL_FACTOR_CAP,
     MARGINAL_FACTOR_FLOOR,
     derive_wear_eur_per_dc_kwh,
     marginal_wear_factor,
+    warranty_terms,
 )
 
 CAP = 10.0
