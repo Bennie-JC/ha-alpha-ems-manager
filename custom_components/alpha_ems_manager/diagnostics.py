@@ -1280,11 +1280,26 @@ def evidence_store_diagnostics(coordinator: Any) -> dict[str, Any]:
     """
     store = getattr(coordinator, "evidence_store", None)
     try:
-        return dict(store.counts())
+        counts = dict(store.counts())
+        runner = getattr(coordinator, "ems_shadow", None)
+        counts["sections_written"] = int(
+            getattr(runner, "evidence_sections_written", 0)
+        )
+        counts["quarters_recorded"] = int(
+            getattr(runner, "evidence_quarters_recorded", 0)
+        )
+        return counts
     except Exception:
         reason = "evidence store not available"
         return dict.fromkeys(
-            ("partitions", "read_only_partitions", "sections", "refused"),
+            (
+                "partitions",
+                "read_only_partitions",
+                "sections",
+                "refused",
+                "sections_written",
+                "quarters_recorded",
+            ),
             f"not computed: {reason}",
         )
 

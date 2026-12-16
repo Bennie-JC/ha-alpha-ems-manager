@@ -360,7 +360,14 @@ def test_runtime_store_diagnostics_report_loaded_and_trend_samples():
         "read_only": False,
         "load_error_trend_samples": 7,
         "evidence": dict.fromkeys(
-            ("partitions", "read_only_partitions", "sections", "refused"),
+            (
+                "partitions",
+                "read_only_partitions",
+                "sections",
+                "refused",
+                "sections_written",
+                "quarters_recorded",
+            ),
             "not computed: evidence store not available",
         ),
     }
