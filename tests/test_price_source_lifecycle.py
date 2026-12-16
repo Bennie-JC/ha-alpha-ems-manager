@@ -64,7 +64,8 @@ async def test_option_off_builds_nothing(
     entry = _with_option(mock_config_entry, False)
     await _setup(hass, entry)
     coordinator = entry.runtime_data
-    assert coordinator.price_store is None
+    # the store always exists (realized days persist), the service does not
+    assert coordinator.price_store is not None
     assert coordinator.price_service is None
     # async_start ran with the option off: no refresh timer was armed
     assert coordinator._own_price_unsub is None

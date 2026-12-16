@@ -361,7 +361,7 @@ def price_unavailable_reason(coordinator: Any) -> str | None:
     supplier at all, then no stored prices. Never raises; reads only attributes of
     the coordinator and its config.
     """
-    if getattr(coordinator, "price_store", None) is None:
+    if getattr(coordinator, "price_service", None) is None:
         return REASON_OWN_PRICE_SOURCE_OFF
     cfg = getattr(coordinator, "config", None)
     supplier = getattr(cfg, "supplier_id", "") or ""

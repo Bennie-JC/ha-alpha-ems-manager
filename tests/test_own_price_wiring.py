@@ -42,6 +42,7 @@ class _FakeStore:
         self._days = {d.day: d for d in days}
         self.fetched = datetime(2026, 6, 9, 20, 0, tzinfo=UTC)
         self.saves = 0
+        self.read_only = True  # persistence of realized days has its own tests
 
     def fetched_at(self, day):
         return self.fetched if day in self._days else None
