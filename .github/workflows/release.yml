@@ -1,6 +1,6 @@
 name: Release
 
-# Manual full (non-pre) release, keeping the beta version name, of a version that is already in manifest.json on main.
+# Manual release (full by default, pre-release with the prerelease input), keeping the beta version name, of a version that is already in manifest.json on main.
 #
 # No zip asset is attached: hacs.json has no zip_release, so HACS installs
 # from the tagged source tree. The generated dashboard (YAML and JSON) is
@@ -18,6 +18,11 @@ on:
         description: Version to release, exactly as in manifest.json (for example 1.0.0-beta.59)
         required: true
         type: string
+      prerelease:
+        description: Publish as a GitHub pre-release (not marked as the latest release)
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -170,6 +175,7 @@ jobs:
         shell: python
         env:
           RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_PRERELEASE: ${{ inputs.prerelease }}
           API_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
@@ -181,6 +187,7 @@ jobs:
           from pathlib import Path
 
           version = os.environ["RELEASE_VERSION"].strip()
+          prerelease = os.environ["RELEASE_PRERELEASE"].strip().lower() == "true"
           body = Path("docs/ems-ng/RELEASE_NOTES_%s.md" % version).read_text(
               encoding="utf-8"
           )
@@ -188,8 +195,8 @@ jobs:
               "tag_name": "v" + version,
               "name": version,
               "body": body,
-              "prerelease": False,
-              "make_latest": "true",
+              "prerelease": prerelease,
+              "make_latest": "false" if prerelease else "true",
               "draft": False,
           }
           request = urllib.request.Request(
