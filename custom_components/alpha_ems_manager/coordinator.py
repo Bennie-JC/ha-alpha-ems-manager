@@ -12049,6 +12049,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             recognition,
             snapshot,
             shadow_evidence_ok=getattr(evidence, "ok", False) is True,
+            # Active mode needs no shadow period (D-0340); recognition and the
+            # helper checks stay. A missing control_mode fails closed.
+            require_shadow_evidence=(
+                getattr(self, "control_mode", None) != CONTROL_MODE_ACTIVE
+            ),
         )
 
     @callback
