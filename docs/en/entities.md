@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **54 sensors, one binary sensor, one select and one switch** — 57 in total, plus up to three optional expectation sensors, the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning).
+**In one sentence:** Alpha EMS creates **53 sensors, one binary sensor, one select and one switch** — 56 in total, plus up to three optional expectation sensors, the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning).
 
-<!-- entity-count: 57 -->
+<!-- entity-count: 56 -->
 
 ## Why this matters
 
