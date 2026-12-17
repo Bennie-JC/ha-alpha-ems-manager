@@ -310,6 +310,16 @@ Proof level: synthetic test only, not yet proven on a live installation.
 
 - Fixture change in tests/upgrade_fixtures.py (KNOWN_OPTIONAL_SENSOR_KEYS); no test added.
 
+## Proof on historical data
+
+**Proof on historical data (7 days, installed version 1.0.0-beta.72.3, evaluated with the beta.73 code)**
+
+- Wear: over 7 days (167.7 h measured) the battery moved 235 kWh DC throughput, i.e. 5.16 equivalent full cycles (269 per year). At a net investment of EUR 9,750 and 10,000 technical-life cycles the wear cost is EUR 0.0430 per kWh discharged (EUR 0.0215 per kWh of throughput), about EUR 5.3 for the week, EUR 0.76 per day. The installed version already resolved the same value, because the stored gross investment and subsidy net to EUR 9,750. At this pace the technical life is about 37 years, so the 10-year warranty time limit binds (the warranty throughput of 3,110 cycles equals 311 cycles per year). Planner, monitoring and the daily settlement all resolve wear through one function and one unit (EUR per DC kWh discharged).
+- Throughput counter: the state-of-charge based counter and the measured throughput agree within 2.2 %.
+- Plan versus execution: over 593 quarters the planned and read-back battery power differ by 219 kWh in total. In 225 hold quarters before the hold fixes, the battery moved more than 0.1 kW in 136 (60 %), 0.79 kW on average, 40.6 kWh in total. No full hold quarter occurred after the installation of the fixes, so hold behaviour at 0 kW is verified live after installation.
+- Emergency reserve: the state of charge never fell below the inverter cutoff (minimum 10.4 %). It was below the then-published reserve for 520 minutes on a single morning, when that reserve was 12–21 % instead of 30 %. It has not fallen below the published 40 % winter reserve since that level applied. The reserve-floor tolerance (0.05 kWh) counts a plan within tolerance of the floor as reached, where the previous strict comparison did not; verified on real floor and start values with a reconstructed plan trajectory. The real plan trajectory is verified live after installation.
+- Verified live after installation (not claimed here): hold at about 0 kW over several hold quarters, the reserve-floor time on real plan trajectories, the same wear value in planner and monitoring in one diagnostics snapshot, and the expected-life display (needs 30 days of data).
+
 ## Upgrade notes
 
 - New options: `battery_expected_life_cycles` (technical expected life, separate from the warranty terms), the netting baseline options on the Advanced page, and the configurable inverter work-mode BAD list in the emergency step. All have defaults; nothing must be changed.
