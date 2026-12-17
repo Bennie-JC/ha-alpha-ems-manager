@@ -15,6 +15,10 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.74.md`](docs/ems-ng/R
 
 - Self-adjusting marginal wear cost: the marginal wear value is scaled by a factor from the observed cycles per year, limited by the calendar life. New options `calendar_life_years` (default 15) and `marginal_wear_floor` (default 0.25), and new fields in the wear_cost diagnostics block. The dispatch hurdle stays max(margin, wear), not a sum. (#2871)
 
+### Dispatch
+
+- The hold is mode 1 only for a PV-storing hold behind the mode-1 gate, above the floor refusal and outside an outage; every other hold stays mode 2. Documented per situation; mode-1 behaviour for a 0 W hold is unconfirmed on the device.
+
 ### Monitoring
 
 - Quarter battery power and energy come from the battery flow meter, with coverage and a reason and no carried-forward value; the SoC cross-check sets soc_mismatch. (#2855, #2856)

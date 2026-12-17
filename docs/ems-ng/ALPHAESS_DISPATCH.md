@@ -21,12 +21,42 @@ pages (a community AlphaESS write-up, partly an evcc issue) and is
 | Mode | Meaning | Power / cutoff honoured | Status |
 |---|---|---|---|
 | 2 | State of charge control: hold, charge, discharge, export | yes / yes | partly confirmed |
-| 1 | Charge from PV only | unknown | partly confirmed |
+| 1 | Charge from PV only; used for the hold-and-store-PV hold at power 0 only behind the mode-1 gate (see "Hold situations") | unknown for a 0 W hold | partly confirmed |
 | 3 | Not used | unknown | partly confirmed |
 | 4, 5, 6, 7, 19 | Not used | unknown | unconfirmed |
 
-The PV switch is not a mode: it combines with any mode. Only mode 2 is
-executable (`CONTROL_EXECUTABLE_DISPATCH_MODES = {2}`).
+The PV switch is not a mode: it combines with any mode. Mode 2 is the only
+statically executable mode (`CONTROL_EXECUTABLE_DISPATCH_MODES = {2}`). Mode 1
+is sendable only while the mode-1 gate is open and the SoC is above the mode-1
+floor refusal; in every other case the hold is written in mode 2.
+
+Sources: the community dispatch page
+<https://projects.hillviewlodge.ie/alphaess/#dispatch> is **NOT official
+AlphaESS documentation**. The official AlphaESS dispatch document V1.2 is not in
+this repository, so only the community page is cited. The mode-1 semantics for
+a 0 W hold are unconfirmed on the device.
+
+## Hold situations
+
+`dispatch.py:mode_for_situation` picks the mode per situation and never reads a
+price. The coordinator (`_floor_hold_mode`) applies the gate and the fallback.
+
+| Situation | Mode | Power | Cutoff |
+|---|---|---|---|
+| Full hold (SoC at the ceiling, discharge does not pay) | 2 | 0 | floor |
+| Hold and store PV (PV-storing hold row) | 1 behind the gate, else 2 | 0 | floor |
+| Normal self-consumption | none: no dispatch, the inverter's normal mode | n/a | n/a |
+| Emergency reserve (the hold situation at the effective write floor) | 2 | 0 | effective write floor |
+
+Fallback rules: the hold is mode 2 whenever the mode-1 gate is closed, the floor
+is unknown, the SoC is unreadable or at or below the mode-1 floor refusal, the
+hold row does not store PV, or an outage is active. Arm and renewal use the same
+helper, so a gate that closes after the arm makes the next renewal mode 2.
+Full holds and emergency-reserve holds are always mode 2.
+
+Outage rule: in an outage no write limits discharge and a hold stops at once;
+an outage never selects mode 1, and the only floor is the inverter's own
+cutoff.
 
 ## SoC scale
 

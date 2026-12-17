@@ -93,6 +93,35 @@ Tests:
 - tests/ems/test_plan_execution_runner_wiring.py `test_closed_trace_without_a_flow_meter_has_no_value_and_a_reason`
 - tests/ems/test_plan_execution_runner_wiring.py `test_unplanned_quarter_reaches_wear_exposure_only_once_resolved`
 
+## Point d: Dispatch mode per situation
+
+Proof level: synthetic test only, not yet proven on a live installation.
+
+The hold is no longer always mode 2. The situations are full hold, hold and
+store PV, normal self-consumption and emergency reserve (the hold at the
+effective write floor). A PV-storing hold is written in mode 1 (power 0, cutoff
+at the floor) only while the mode-1 gate is open, no outage is active and the
+SoC is above the mode-1 floor refusal; otherwise it is the mode-2 hold. Full and
+reserve holds stay mode 2, and an outage never selects mode 1. Arm, renewal,
+enforcement and diagnostics follow the chosen mode. The mode-1 behaviour for a
+0 W hold is unconfirmed on the device. The community dispatch page
+(https://projects.hillviewlodge.ie/alphaess/#dispatch) is not official AlphaESS
+documentation, and the official V1.2 document is not in the repository. See
+[`ALPHAESS_DISPATCH.md`](ALPHAESS_DISPATCH.md).
+
+PV exported during holds, last 30 days: <kWh> kWh / <EUR> EUR (measured separately from Home Assistant history)
+
+Tests:
+
+- tests/test_dispatch_mode_situations.py `test_hold_store_pv_is_mode_1_not_executable`
+- tests/test_dispatch_mode_situations.py `test_hold_at_reserve_floor_differs_from_store_pv`
+- tests/test_dispatch_mode_situations.py `test_synthetic_model_mode_2_stores_nothing_mode_1_stores_to_headroom`
+- tests/test_floor_hold_renewal_mode1.py `test_mode_choice_follows_gate_and_floor_refusal`
+- tests/test_floor_hold_renewal_mode1.py `test_full_and_reserve_holds_stay_mode_two`
+- tests/test_floor_hold_renewal_mode1.py `test_an_outage_never_selects_mode_one`
+- tests/test_floor_hold_renewal_mode1.py `test_renewal_of_a_mode_one_hold_writes_mode_one`
+- tests/test_floor_hold_renewal_mode1.py `test_a_gate_closed_after_the_arm_makes_the_renewal_mode_two`
+
 ## Safety (release gate conditions)
 
 Proof level: synthetic test only. These conditions are unchanged by this release.
