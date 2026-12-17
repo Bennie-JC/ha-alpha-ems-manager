@@ -670,6 +670,44 @@ async def test_insight_block_has_all_keys_and_none_without_data(
     json.dumps(insight)
 
 
+async def test_insight_missed_reads_stored_evaluation_when_memory_is_empty(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Empty in-memory reports fall back to the newest stored day evaluation."""
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    coordinator = setup_integration.runtime_data
+    coordinator.insight_reports.pop("missed", None)
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["insight"]["missed"]["reason"] == "no_closed_day"
+    assert payload["insight"]["missed"]["lost_eur"] is None
+
+    yesterday = (dt_util.now().date() - timedelta(days=1)).isoformat()
+    coordinator.evidence_store.merge_section(
+        yesterday,
+        "evaluation",
+        {"regret_eur": {"value": 0.8, "label": "model"}, "bound_label": "upper_bound"},
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    missed = payload["insight"]["missed"]
+    assert missed["lost_eur"] == 0.8
+    assert missed["regret_eur"] == 0.8
+    assert missed["source"] == "stored"
+    assert missed["day"] == yesterday
+    assert missed["bound_label"] == "upper-bound"
+
+    coordinator.evidence_store.merge_section(
+        yesterday,
+        "evaluation",
+        {"regret_eur": {"label": "not computed", "reason": "no_prices"}},
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["insight"]["missed"]["lost_eur"] is None
+    assert payload["insight"]["missed"]["reason"] == "no_prices"
+
+
 async def test_insight_reconciliation_with_data(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:

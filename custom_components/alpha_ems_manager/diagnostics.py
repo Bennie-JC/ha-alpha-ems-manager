@@ -81,6 +81,7 @@ from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import AdviceState
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import SIDE_UNDETERMINED, classify_counter_side
+from .ems.insight.daily_evaluation import read_record
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.reconcile_summary import reconciliation_as_dict
@@ -836,11 +837,36 @@ async def _forecast_history_report(
     }
 
 
+_STORED_EVALUATION_LOOKBACK_DAYS = 7
+
+
+def _stored_evaluation(
+    coordinator: AlphaEmsCoordinator,
+) -> tuple[str | None, dict[str, Any] | None]:
+    """The newest stored day evaluation of the last days, or ``(None, None)``."""
+    store = getattr(coordinator, "evidence_store", None)
+    if store is None:
+        return None, None
+    today = dt_util.now().date()
+    for back in range(_STORED_EVALUATION_LOOKBACK_DAYS):
+        day = (today - timedelta(days=back)).isoformat()
+        try:
+            record = read_record(store.get_day(day))
+        except Exception:  # diagnostics must never raise
+            return None, None
+        if record is not None:
+            return day, record
+    return None, None
+
+
 def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the insight block; every source may be absent (then ``None``)."""
     comparison = None  # the DP-versus-LP comparison is gone with the DP
     reports = getattr(coordinator, "insight_reports", None)
     get = reports.get if isinstance(reports, dict) else (lambda _key: None)
+    stored_day, stored_record = (
+        (None, None) if get("missed") is not None else _stored_evaluation(coordinator)
+    )
     block = insight_report(
         getattr(coordinator, "insight", None),
         comparison,
@@ -852,6 +878,8 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         curtail=get("curtailment"),
         weather_quality=get("weather_quality"),
         trading_gain=get("trading_gain"),
+        stored_day=stored_day,
+        stored_record=stored_record,
     )
     block["weekly_ledger"] = _weekly_ledger(coordinator)
     block["year_totals"] = _year_totals(coordinator)

@@ -46,6 +46,23 @@ FALLBACK_REASONS = frozenset(
 )
 BOUND_LABELS = frozenset({"upper-bound", "near-upper-bound"})
 PRICE_SOURCES = frozenset({"supplier", "local_forecast"})
+#: Why no missed-value figure exists: ``no_closed_day`` (nothing stored yet),
+#: ``not_computed`` (stored without a usable reason) or the stored reason.
+MISSED_REASONS = frozenset(
+    {
+        "no_closed_day",
+        "not_computed",
+        "no_prices",
+        "no_battery_model",
+        "no_battery_capacity",
+        "incomplete_inputs",
+        "no_hindsight",
+        "no_realised",
+        "no_baseline",
+        "no_soc",
+    }
+)
+MISSED_SOURCES = frozenset({"memory", "stored"})
 
 
 def _num(value: Any) -> float | None:
@@ -56,6 +73,49 @@ def _num(value: Any) -> float | None:
 
 def _enum(value: Any, allowed: frozenset[str]) -> str | None:
     return value if isinstance(value, str) and value in allowed else None
+
+
+def _missed(missed: Any, stored_day: Any, stored_record: Any) -> dict[str, Any]:
+    """The hindsight missed-value block (never an achievable gain).
+
+    The in-memory report wins; else the newest stored day evaluation; else a
+    ``reason``. ``lost_eur`` is numeric or ``None``.
+    """
+    bound = _enum(getattr(missed, "bound_label", None), BOUND_LABELS)
+    out: dict[str, Any] = {
+        "lost_eur": None,
+        "bound_label": bound,
+        "day": None,
+        "regret_eur": None,
+        "source": None,
+        "reason": None,
+    }
+    if missed is not None:
+        out["lost_eur"] = _num(getattr(missed, "lost_eur", None))
+        out["source"] = "memory"
+        if out["lost_eur"] is None:
+            out["reason"] = "not_computed"
+        return out
+    if not isinstance(stored_record, dict):
+        out["reason"] = "no_closed_day"
+        return out
+    out["day"] = stored_day if isinstance(stored_day, str) else None
+    out["source"] = "stored"
+    regret = stored_record.get("regret_eur")
+    regret = regret if isinstance(regret, dict) else {}
+    out["regret_eur"] = out["lost_eur"] = _num(regret.get("value"))
+    if out["lost_eur"] is None:
+        out["reason"] = _enum(regret.get("reason"), MISSED_REASONS) or "not_computed"
+    stored_bound = stored_record.get("bound_label")
+    out["bound_label"] = (
+        {
+            "upper_bound": "upper-bound",
+            "near_upper_bound": "near-upper-bound",
+        }.get(stored_bound)
+        if isinstance(stored_bound, str)
+        else None
+    )
+    return out
 
 
 def _comparison(comparison: Any) -> dict[str, float | None]:
@@ -154,6 +214,8 @@ def insight_report(
     curtail: Any = None,
     weather_quality: Any = None,
     trading_gain: Any = None,
+    stored_day: Any = None,
+    stored_record: Any = None,
 ) -> dict[str, Any]:
     """Return the JSON-serialisable insight block."""
 
@@ -180,10 +242,7 @@ def insight_report(
             "n": n if isinstance(n, int) and not isinstance(n, bool) else None,
             "calibrated": calibrated if isinstance(calibrated, bool) else None,
         },
-        "missed": {
-            "lost_eur": _num(getattr(missed, "lost_eur", None)),
-            "bound_label": _enum(getattr(missed, "bound_label", None), BOUND_LABELS),
-        },
+        "missed": _missed(missed, stored_day, stored_record),
         "price_fill": _price_fill(price_fill),
         "curtailment": _curtailment(curtail),
         "weather_quality": _weather_quality(weather_quality),

@@ -28,7 +28,14 @@ def test_all_none_when_nothing_is_known() -> None:
         "lp_end_soc_kwh": None,
     }
     assert out["forecast_quality"]["n"] is None
-    assert out["missed"] == {"lost_eur": None, "bound_label": None}
+    assert out["missed"] == {
+        "lost_eur": None,
+        "bound_label": None,
+        "day": None,
+        "regret_eur": None,
+        "source": None,
+        "reason": "no_closed_day",
+    }
     assert out["active_strategy"] is None
     json.dumps(out)
 
@@ -64,7 +71,14 @@ def test_values_are_passed_through() -> None:
         "n": 100,
         "calibrated": True,
     }
-    assert out["missed"] == {"lost_eur": 0.7, "bound_label": "upper-bound"}
+    assert out["missed"] == {
+        "lost_eur": 0.7,
+        "bound_label": "upper-bound",
+        "day": None,
+        "regret_eur": None,
+        "source": "memory",
+        "reason": None,
+    }
     json.dumps(out)
 
 
@@ -78,7 +92,9 @@ def test_strings_outside_the_closed_enums_are_dropped() -> None:
     assert out["fallback_reason"] is None
     assert out["plan_terminal_basis"] is None
     assert out["plan_terminal_slope_eur_kwh"] is None
-    assert out["missed"] == {"lost_eur": None, "bound_label": None}
+    assert out["missed"]["lost_eur"] is None
+    assert out["missed"]["bound_label"] is None
+    assert out["missed"]["reason"] == "not_computed"
     assert not any(_ENTITY_ID.match(s) for s in _strings(out))
 
 
@@ -158,3 +174,48 @@ def test_every_published_fallback_reason_survives_the_report():
     assert set(NG_FALLBACK_REASON_OPTIONS) - {"none"} == report.FALLBACK_REASONS
     for reason in report.FALLBACK_REASONS:
         assert report._enum(reason, report.FALLBACK_REASONS) == reason
+
+
+_STORED = {
+    "regret_eur": {"value": 1.25, "label": "model"},
+    "bound_label": "near_upper_bound",
+}
+
+
+def test_missed_falls_back_to_the_stored_evaluation() -> None:
+    out = insight_report(
+        None, None, None, None, stored_day="2026-12-16", stored_record=_STORED
+    )
+    assert out["missed"] == {
+        "lost_eur": 1.25,
+        "bound_label": "near-upper-bound",
+        "day": "2026-12-16",
+        "regret_eur": 1.25,
+        "source": "stored",
+        "reason": None,
+    }
+
+
+def test_missed_memory_report_wins_over_the_stored_record() -> None:
+    from types import SimpleNamespace
+
+    m = SimpleNamespace(lost_eur=0.7, bound_label="upper-bound")
+    out = insight_report(
+        None, None, None, m, stored_day="2026-12-16", stored_record=_STORED
+    )
+    assert out["missed"]["source"] == "memory"
+    assert out["missed"]["lost_eur"] == 0.7
+    assert out["missed"]["day"] is None
+
+
+def test_missed_stored_not_computed_gives_its_reason() -> None:
+    record = {"regret_eur": {"label": "not computed", "reason": "no_prices"}}
+    out = insight_report(
+        None, None, None, None, stored_day="2026-12-16", stored_record=record
+    )
+    assert out["missed"]["lost_eur"] is None
+    assert out["missed"]["reason"] == "no_prices"
+    assert out["missed"]["source"] == "stored"
+    unknown = {"regret_eur": {"label": "not computed", "reason": "weird"}}
+    out = insight_report(None, None, None, None, stored_day="d", stored_record=unknown)
+    assert out["missed"]["reason"] == "not_computed"
