@@ -2822,7 +2822,9 @@ WARRANTY_TERMS: Final = {
         "status": WARRANTY_STATUS_CONFIRMED,
     },
     "residual_value_percent": {
-        "value": 40,
+        # Static default; ``DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT`` is defined
+        # further down, so warranty_terms() overlays the wear calculation's value.
+        "value": 0,
         "source": (
             "code default (const.py), economic assumption, not from the"
             " warranty document"
