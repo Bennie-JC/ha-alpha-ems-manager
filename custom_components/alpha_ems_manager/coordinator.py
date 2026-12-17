@@ -12100,6 +12100,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             pv_forecasts=pv_forecasts,
             price_forecasts=price_forecasts,
             price_history=dict(self.price_history),
+            market_quarters=tuple(self.market_quarters()),
         )
         # Measured, never planned: one feed per refresh, whatever the LP does.
         self.ems_shadow.feed_net_return(self, now, shadow_view)

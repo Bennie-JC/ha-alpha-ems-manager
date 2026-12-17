@@ -280,3 +280,24 @@ def test_comparison_names_the_reason_for_a_missing_figure() -> None:
     assert cmp["saving_vs_baseline_eur"] is None
     assert cmp["realised_cost_eur"] == 2.0
     assert cmp["reason"] == "no_baseline"
+
+
+def test_price_fill_detail_is_whitelisted() -> None:
+    fill = {
+        "filled_quarters": 4,
+        "total_quarters": 10,
+        "source": "local_forecast",
+        "forecast_first_start": "2027-01-05T10:00:00+00:00",
+        "forecast_last_start": "free text",
+        "supplier_series_end": "2027-01-05T10:00:00+00:00",
+        "filled_with_published_market": 3,
+        "supplier_today_state": "available",
+        "supplier_tomorrow_state": "sensor.secret_entity",
+    }
+    out = insight_report(None, None, None, price_fill=fill)["price_fill"]
+    assert out["forecast_first_start"] == "2027-01-05T10:00:00+00:00"
+    assert out["forecast_last_start"] is None
+    assert out["supplier_series_end"] == "2027-01-05T10:00:00+00:00"
+    assert out["filled_with_published_market"] == 3
+    assert out["supplier_today_state"] == "available"
+    assert out["supplier_tomorrow_state"] is None
