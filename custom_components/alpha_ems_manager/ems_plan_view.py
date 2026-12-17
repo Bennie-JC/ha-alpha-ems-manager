@@ -16,6 +16,7 @@ from .const import (
     EXECUTION_INTENT_GRID_CHARGE,
     EXECUTION_INTENT_NET_EXPORT,
     PROJECTION_BASIS,
+    PROJECTION_FLOOR_REACHED_TOLERANCE_KWH,
     PROJECTION_REASON_NOT_REACHED,
     PROJECTION_UNAVAILABLE_NO_BATTERY_STATE,
     PROJECTION_UNAVAILABLE_NO_PLAN,
@@ -223,10 +224,13 @@ def lp_plan_projection(
     and ``basis``. ``StepPlan.soc_kwh`` is the DC SoC at the *end* of a step, so
     the energy before step ``k`` is ``soc0_kwh`` for ``k == 0`` and
     ``steps[k - 1].soc_kwh`` otherwise. The reserve floor is reached at the
-    anchor when ``soc0_kwh`` is at the floor (a start below it is reached at the end
-    of the first step at or above the floor), else at the end of the first step
-    at or below it (never by crossing); otherwise ``reserve_floor_reason`` is
-    ``not_reached_within_horizon``. ``purchase_blocks`` is the already computed
+    anchor when ``soc0_kwh`` is at the floor or within
+    ``PROJECTION_FLOOR_REACHED_TOLERANCE_KWH`` above it (a start below it is reached
+    at the end of the first step at or above the floor), else at the end of the
+    first step at or below the floor plus that tolerance (never by crossing; the
+    LP floor may sit a little above the write floor); otherwise
+    ``reserve_floor_reason`` is ``not_reached_within_horizon``.
+    ``purchase_blocks`` is the already computed
     ``(opens, closes)`` list.
     """
     payload: dict[str, Any] = dict.fromkeys(_LP_PROJECTION_KEYS)
@@ -276,11 +280,14 @@ def lp_plan_projection(
             if float(step.soc_kwh) >= floor_energy_kwh - 1e-6:
                 reached_at = view.anchor + timedelta(seconds=(k + 1) * step_s)
                 break
-    elif view.soc0_kwh <= floor_energy_kwh:
+    elif view.soc0_kwh <= floor_energy_kwh + PROJECTION_FLOOR_REACHED_TOLERANCE_KWH:
         reached_at = view.anchor
     else:
         for k, step in enumerate(steps):
-            if float(step.soc_kwh) <= floor_energy_kwh + 1e-6:
+            if (
+                float(step.soc_kwh)
+                <= floor_energy_kwh + PROJECTION_FLOOR_REACHED_TOLERANCE_KWH
+            ):
                 reached_at = view.anchor + timedelta(seconds=(k + 1) * step_s)
                 break
     if reached_at is None:
