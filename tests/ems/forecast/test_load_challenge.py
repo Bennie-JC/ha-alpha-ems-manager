@@ -298,3 +298,120 @@ def test_champion_only_days_never_move_the_planning_bias_correction(monkeypatch)
     assert learned.restore_bias_correction(coord).effective(
         "load", date(2026, 6, days)
     ) == (1.0, BIAS_INSUFFICIENT, "below_minimum_evidence")
+
+
+# --- trend-only split days (flexible loads) ----------------------------------
+
+NAN = math.nan
+
+
+def split_day(rows, split=True):
+    acc = LoadScoreDay(D0, split=split)
+    for a, c, h in rows:
+        acc.add(a, c, h)
+    return acc
+
+
+def test_split_marker_defaults_off_and_is_written_only_when_true():
+    acc = make_day(0, n=3)
+    assert acc.split is False
+    assert "split" not in acc.to_dict()
+    assert LoadScoreDay.from_dict(acc.to_dict()).split is False
+    marked = split_day([(1.0, 1.0, NAN)])
+    assert marked.to_dict()["split"] is True
+    assert LoadScoreDay.from_dict(marked.to_dict()).split is True
+
+
+def test_non_flex_stored_bytes_are_unchanged():
+    import json
+
+    acc = make_day(0, n=2)
+    assert list(acc.to_dict()) == ["day", "actual", "champion", "challenger"]
+    assert json.loads(json.dumps(acc.to_dict())) == acc.to_dict()
+
+
+def test_scores_and_daily_input_unchanged_by_the_split_work():
+    acc = make_day(0, n=30)
+    s_champ, s_chall = acc.scores()
+    assert s_champ.n == s_chall.n == 30
+    assert acc.to_daily_input().champion_n == 30
+    # A NaN challenger row is still dropped from scores() as before.
+    acc.add(0.5, 0.6, NAN)
+    assert acc.scores()[0].n == 30
+    assert acc.to_daily_input().challenger_n == 30
+
+
+def test_scores_split_scores_each_side_on_its_own_finite_rows():
+    acc = split_day([(1.0, 1.5, NAN)] * 5 + [(1.0, 1.5, 0.5)] * 3)
+    s_champ, s_chall = acc.scores_split()
+    assert (s_champ.n, s_chall.n) == (8, 3)
+    assert s_chall.mae_kwh == pytest.approx(0.5)
+
+
+def test_scores_split_gives_none_for_a_side_without_finite_rows():
+    assert split_day([(1.0, 1.5, NAN)]).scores_split()[1] is None
+    champ, chall = split_day([(1.0, NAN, 0.5)]).scores_split()
+    assert champ is None and chall.n == 1
+    assert LoadScoreDay(D0, split=True).scores_split() == (None, None)
+
+
+def test_scores_split_ignores_the_challenger_of_an_unmarked_day():
+    champ, chall = split_day([(1.0, 1.5, 1.5)] * 30, split=False).scores_split()
+    assert champ.n == 30 and chall is None
+
+
+def test_record_trend_split_mixed_day_records_each_side_with_its_own_n():
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        ErrorTrend,
+    )
+
+    acc = split_day([(1.0, 1.5, NAN)] * 60 + [(1.0, 1.5, 0.5)] * MIN_SCORED_STEPS)
+    trend = ErrorTrend()
+    assert lc.record_trend_split(trend, acc) is True
+    q = trend.summary(D0 + timedelta(days=1))["quantities"]["load"]
+    assert q["load_champion"]["24h"]["n"] == 60 + MIN_SCORED_STEPS
+    assert q["load_challenger"]["24h"]["n"] == MIN_SCORED_STEPS
+
+
+def test_record_trend_split_skips_a_side_below_the_minimum():
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        ErrorTrend,
+    )
+
+    acc = split_day([(1.0, 1.5, NAN)] * 60 + [(1.0, 1.5, 0.5)] * (MIN_SCORED_STEPS - 1))
+    trend = ErrorTrend()
+    assert lc.record_trend_split(trend, acc) is True
+    q = trend.summary(D0 + timedelta(days=1))["quantities"]["load"]
+    assert "load_challenger" not in q
+    short = split_day([(1.0, 1.5, 0.5)] * (MIN_SCORED_STEPS - 1))
+    assert lc.record_trend_split(ErrorTrend(), short) is False
+
+
+def test_old_unmarked_day_records_the_champion_only():
+    from custom_components.alpha_ems_manager.ems.forecast.error_trend import (
+        ErrorTrend,
+    )
+
+    old = LoadScoreDay.from_dict(
+        make_day(0, n=40, champ_err=0.2, chall_err=-0.2).to_dict()
+    )
+    old.challenger = list(old.champion)  # duplicated champion, no marker
+    trend = ErrorTrend()
+    assert lc.record_trend_split(trend, old) is True
+    q = trend.summary(D0 + timedelta(days=1))["quantities"]["load"]
+    assert "load_challenger" not in q and q["load_champion"]["24h"]["n"] == 40
+
+
+def test_nan_and_marker_round_trip_through_json_and_null():
+    import json
+
+    acc = split_day([(1.0, 1.5, NAN), (1.0, 1.5, 0.5)])
+    back = LoadScoreDay.from_dict(json.loads(json.dumps(acc.to_dict())))
+    assert back.split is True and math.isnan(back.challenger[0])
+    assert back.challenger[1] == 0.5
+    # A JSON writer that turns NaN into null must restore the same day.
+    raw = acc.to_dict()
+    raw["challenger"] = [None if math.isnan(v) else v for v in raw["challenger"]]
+    nulled = LoadScoreDay.from_dict(raw)
+    assert math.isnan(nulled.challenger[0]) and nulled.split is True
+    assert [s.n for s in nulled.scores_split()] == [2, 1]

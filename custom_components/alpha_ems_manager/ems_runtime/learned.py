@@ -84,6 +84,7 @@ from .load_challenge import (
     advance_gate,
     record_champion_trend,
     record_trend,
+    record_trend_split,
 )
 from .quality import store_weather_quality
 
@@ -597,25 +598,66 @@ def record_issued_champion(coord: Any, issued: Mapping[Any, float], tz: tzinfo) 
         )
 
 
-def _score_champion_only(coord: Any, day: date, actual: float, champion: float):
+def _score_champion_only(
+    coord: Any, day: date, actual: float, champion: float, *, flex: bool = False
+):
     """Trend-only scoring of quarters that had no challenger; never touches the gate.
+
+    With ``flex`` the quarter is stored as ``(actual, champion, NaN)`` in a
+    ``split`` day (see ``_score_trend_only``); without it the champion is
+    duplicated as before.
 
     Kept in its own accumulator (``TREND_DAY_KEY``), disjoint from the gate's
     ``SCORE_KEY`` quarters, so a quarter is never counted twice and
     ``advance_gate`` still only sees quarters with both forecasters.
     """
+    if flex:
+        _score_trend_only(coord, day, actual, champion, math.nan)
+        return
+    _add_trend_quarter(coord, day, actual, champion, champion, split=False)
+
+
+def _score_trend_only(
+    coord: Any, day: date, actual: float, champion: float, challenger: float
+) -> None:
+    """Flex-load quarter into the trend accumulator only (no gate, no bias).
+
+    New days are ``split`` days that keep a NaN challenger for quarters without
+    one. A day of today's date found without the marker (written before the
+    upgrade, challenger column copied from the champion) is finished as
+    champion-only, so no day ever mixes marked and unmarked quarters.
+    """
+    _add_trend_quarter(coord, day, actual, champion, challenger, split=True)
+
+
+def _add_trend_quarter(
+    coord: Any,
+    day: date,
+    actual: float,
+    champion: float,
+    challenger: float,
+    *,
+    split: bool,
+) -> None:
     learned = coord.ems_learned
     raw = learned.extra.get(TREND_DAY_KEY)
     try:
         acc = LoadScoreDay.from_dict(raw) if raw else None
     except (KeyError, TypeError, ValueError):
         acc = None
+    if split and acc is not None and acc.day == day and not acc.split:
+        challenger = champion
+        split = False
     completed = False
     if acc is None or acc.day != day:
         if acc is not None and acc.day < day:
             completed = True
             try:
-                if record_champion_trend(error_trend(coord), acc):
+                if acc.split or split:
+                    recorded = record_trend_split(error_trend(coord), acc)
+                else:
+                    recorded = record_champion_trend(error_trend(coord), acc)
+                if recorded:
                     coord.forecast_error_trend.set_active("load", LOAD_CHAMPION_ID)
                     persist_error_trend(coord)
                 # No ``_advance_bias`` here: the bias correction scales the
@@ -624,8 +666,8 @@ def _score_champion_only(coord: Any, day: date, actual: float, champion: float):
                 _LOGGER.warning(
                     "EMS load error trend failed (%s: %s)", type(err).__name__, err
                 )
-        acc = LoadScoreDay(day)
-    acc.add(actual, champion, champion)
+        acc = LoadScoreDay(day, split=split)
+    acc.add(actual, champion, challenger)
     coord.ems_learned = dataclasses.replace(
         learned, extra={**learned.extra, TREND_DAY_KEY: acc.to_dict()}
     )
@@ -726,10 +768,15 @@ def teach_load(
     try:
         if flex:
             # Base-load champion into the trend only: no gate, no bias.
-            champion = getattr(coord, "_ems_issued_champion", {}).get(result.start_utc)
+            start = result.start_utc
+            champion = getattr(coord, "_ems_issued_champion", {}).get(start)
             if champion is not None:
-                day = result.start_utc.astimezone(tz).date()
-                _score_champion_only(coord, day, actual, champion)
+                chall = getattr(coord, "_ems_issued_challenger", {}).get(start)
+                day = start.astimezone(tz).date()
+                if chall is None:
+                    _score_champion_only(coord, day, actual, champion, flex=True)
+                else:
+                    _score_trend_only(coord, day, actual, champion, chall)
             return
         _score_quarter(coord, result, actual, tz)
     except Exception as err:

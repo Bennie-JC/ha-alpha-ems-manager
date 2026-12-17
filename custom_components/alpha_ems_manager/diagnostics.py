@@ -1674,8 +1674,8 @@ def _load_scored_quarters(coordinator: Any) -> tuple[int, str | None]:
     for key in (SCORE_KEY, TREND_DAY_KEY):
         try:
             acc = LoadScoreDay.from_dict(extra[key])
-            scores = acc.scores()
-            n = int(scores[0].n) if scores is not None else 0
+            champion = acc.scores_split()[0]
+            n = int(champion.n) if champion is not None else 0
         except Exception:
             continue
         if n > best:

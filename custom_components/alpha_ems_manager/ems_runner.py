@@ -1384,8 +1384,7 @@ def _weather_load(
         return None
     _set_fallback(coordinator, reason)
     _remember_components(coordinator, series, components)
-    if not flex:
-        _remember_challenger(coordinator, series, start)
+    _remember_challenger(coordinator, series, start)
     return series
 
 
