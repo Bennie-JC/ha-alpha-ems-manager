@@ -39,9 +39,7 @@ from .const import (
     STEERING_EMS_LP,
 )
 from .coordinator import AlphaEmsCoordinator
-from .ems.outage.publisher import GRID_LOST_STATES, outage_detection_configured
-from .ems.outage.state import OutageState
-from .ems_bridge import entry_options
+from .ems.outage.grid_outage_view import GridOutageView, grid_outage_view
 
 BINARY_SENSOR_PROBLEM: Final = "problem"
 BINARY_SENSOR_GRID_OUTAGE: Final = "grid_outage"
@@ -71,8 +69,7 @@ async def async_setup_entry(
     """Set up the Alpha EMS problem binary sensor."""
     coordinator: AlphaEmsCoordinator = entry.runtime_data
     entities: list[BinarySensorEntity] = [AlphaEmsProblemBinarySensor(coordinator)]
-    if outage_detection_configured(entry_options(coordinator)):
-        entities.append(AlphaEmsGridOutageBinarySensor(coordinator))
+    entities.append(AlphaEmsGridOutageBinarySensor(coordinator))
     async_add_entities(entities)
 
 
@@ -134,10 +131,15 @@ class AlphaEmsProblemBinarySensor(
 class AlphaEmsGridOutageBinarySensor(
     CoordinatorEntity[AlphaEmsCoordinator], BinarySensorEntity
 ):
-    """On while the outage state is confirmed or partial (diagnostic)."""
+    """On while the outage state is confirmed or partial (diagnostic).
+
+    Always present. Unknown (no source found, or none readable) is a state, not
+    unavailability; the ``reason`` attribute says why.
+    """
 
     _attr_has_entity_name = True
     _attr_name = "Grid outage"
+    _attr_translation_key = BINARY_SENSOR_GRID_OUTAGE
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
@@ -154,20 +156,30 @@ class AlphaEmsGridOutageBinarySensor(
             entry_type=DeviceEntryType.SERVICE,
         )
 
-    def _outage(self) -> dict[str, Any] | None:
+    @property
+    def suggested_object_id(self) -> str | None:
+        """Keep ``binary_sensor.alpha_ems_grid_outage`` in every language."""
+        return self._attr_name
+
+    def _view(self) -> GridOutageView:
         data = self.coordinator.data
         outage = data.get("outage") if isinstance(data, dict) else None
-        return outage if isinstance(outage, dict) else None
-
-    @property
-    def available(self) -> bool:
-        """Unavailable while no outage state is published."""
-        return super().available and self._outage() is not None
+        return grid_outage_view(outage)
 
     @property
     def is_on(self) -> bool | None:
-        """Return whether the grid is confirmed or partly lost."""
-        outage = self._outage()
-        if outage is None:
-            return None
-        return OutageState(outage["state"]) in GRID_LOST_STATES
+        """Return whether the grid is confirmed or partly lost; None = unknown."""
+        return self._view().is_on
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the source, the detection state, since and, if unknown, why."""
+        view = self._view()
+        attrs: dict[str, Any] = {
+            "source": view.source,
+            "detection_state": view.detection_state,
+            "since": None if view.since is None else view.since.isoformat(),
+        }
+        if view.reason is not None:
+            attrs["reason"] = view.reason
+        return attrs

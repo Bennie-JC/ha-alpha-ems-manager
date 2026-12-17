@@ -283,6 +283,7 @@ def test_discovered_phases_are_the_default_source(monkeypatch) -> None:
         "status": "good",
         "unknown": False,
     }
+    assert outage["source"] == "phase_voltage"
     assert coordinator.outage_status is outage
 
 
@@ -443,6 +444,7 @@ def test_work_mode_options_reach_the_publisher(monkeypatch) -> None:
     assert flag_false._publish_outage(T0)["sources"] == {"work_mode": "good"}
     on = _coordinator({**base, CONF_OUTAGE_NUMERIC_UPS_ENABLED: True}, states)
     assert on._publish_outage(T0)["sources"] == {"work_mode": "bad"}
+    assert on._publish_outage(T0)["source"] == "work_mode"
     assert on._publish_outage(T0)["grid"] == {
         "source": "work_mode",
         "status": "bad",

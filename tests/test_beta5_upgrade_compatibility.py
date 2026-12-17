@@ -307,6 +307,7 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
             f"{entry_id}_forecast_error_trend_pv"
         ),
         "binary_sensor.alpha_ems_problem": f"{entry_id}_problem",
+        "binary_sensor.alpha_ems_grid_outage": f"{entry_id}_grid_outage",
         "select.alpha_ems_control_mode": f"{entry_id}_control_mode",
     }
 

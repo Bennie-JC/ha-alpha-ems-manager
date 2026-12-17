@@ -142,7 +142,9 @@ OUTAGE_ASSUMPTION_RANGES: Final[MappingProxyType[str, tuple[float, float]]] = (
 
 # --- Detection source defaults (tunable, unconfirmed starting values) -------
 DEFAULT_DETECTION_MAX_AGE_S: Final = 120.0
-DEFAULT_OUTAGE_WORK_MODES: Final = ("backup", "off_grid", "ups", "eps")
+#: ``ups`` is not a default: that work mode is unconfirmed until the physical
+#: test. A user can still add it to the BAD list.
+DEFAULT_OUTAGE_WORK_MODES: Final = ("backup", "off_grid", "eps")
 #: Numeric UPS work-mode code (non-official source, unconfirmed): matched as BAD
 #: only when the user enables it.
 NUMERIC_UPS_CODE: Final = "2"

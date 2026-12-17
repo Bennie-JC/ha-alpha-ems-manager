@@ -2013,6 +2013,25 @@
       "outage_shadow_decision": {
         "name": "Outage shadow decision"
       }
+    },
+    "binary_sensor": {
+      "grid_outage": {
+        "name": "Grid outage",
+        "state_attributes": {
+          "source": {
+            "name": "Source"
+          },
+          "detection_state": {
+            "name": "Detection state"
+          },
+          "since": {
+            "name": "Since"
+          },
+          "reason": {
+            "name": "Reason"
+          }
+        }
+      }
     }
   },
   "issues": {

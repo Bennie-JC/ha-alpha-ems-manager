@@ -301,6 +301,16 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": None,
         "icon": None,
     },
+    # #2806: always present, unknown while no outage source is found.
+    "binary_sensor.alpha_ems_grid_outage": {
+        "unique_id_suffix": "grid_outage",
+        "entity_category": "diagnostic",
+        "name": "Alpha EMS Grid outage",
+        "unit": None,
+        "device_class": "problem",
+        "state_class": None,
+        "icon": None,
+    },
     # #1009: the manual EV charge-now switch (a new platform).
     "switch.alpha_ems_ev_charge_now": {
         "unique_id_suffix": "ev_charge_now",
@@ -459,6 +469,7 @@ PHASE_EIGHT_ENTITIES = {
     "sensor.alpha_ems_battery_throughput",  # #556
     # #554: the problem binary sensor.
     "binary_sensor.alpha_ems_problem",
+    "binary_sensor.alpha_ems_grid_outage",  # #2806
     # The battery owner (who controls the battery) is one enum sensor.
     "sensor.alpha_ems_battery_owner",
     "sensor.alpha_ems_campaign_starts_today",  # #780
