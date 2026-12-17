@@ -126,7 +126,8 @@ Proof level: synthetic test only, not yet proven on a live installation.
 ### #2814: Price fill diagnostics: name which horizon quarters are forecast and whether a published source had them
 
 - tests/ems/insight/test_report.py: `test_price_fill_detail_is_whitelisted`
-- tests/test_ems_price_fill.py: `test_filled_with_published_market_counts_stored_quarters_k_plus_one`, `test_filled_with_published_market_is_bounded_by_the_horizon`, `test_market_quarters_outside_the_filled_range_are_not_counted`, `test_empty_market_quarters_give_zero`, `test_forecast_first_and_last_start_are_the_filled_range`, `test_no_fill_has_no_forecast_starts`, `test_supplier_tomorrow_state_follows_the_supplier_flag`
+- tests/test_ems_price_fill.py: `test_empty_market_quarters_give_zero`, `test_forecast_first_and_last_start_are_the_filled_range`, `test_no_fill_has_no_forecast_starts`, `test_supplier_tomorrow_state_follows_the_supplier_flag`
+- The published-market quarter counting tests this PR added were renamed by #2834 and are covered by the tests listed under #2834.
 
 
 ## Point d: Hold equals execution, reserve floor tolerance, restart burst resume and netting
