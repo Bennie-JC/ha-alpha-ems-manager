@@ -27,13 +27,15 @@ CONTROL_MODE = "trial"
 #: redirected to the simulated inverter (``seed.e2e_environment``).
 WRITE_CONTROL_MODE = "active"
 #: The synthetic SOC source of the seed and the two values it alternates between.
-#: Both sit low enough that the stored energy does not cover the night load: the
-#: seed allows no battery export, so the LP buys from the grid only to serve load
-#: it cannot cover from the battery. At 55 and 70 percent the battery covers the
-#: whole night, the plan holds and no charge is ever written. 10 points are
+#: Both sit low enough, just above the planner's reserve floor, that the stored
+#: energy does not cover the load until the next PV charge: the seed allows no
+#: battery export, so the LP buys from the grid only to serve load it cannot cover
+#: from the battery. At 30 to 40 percent (and above) the battery still covers it,
+#: the plan holds ("hold_no_spread") and the next grid charge lies a day ahead,
+#: so no charge is written. 10 points are
 #: 1.25 kWh of 12.5 kWh, well above the 0.5 kWh trigger.
 SOC_ENTITY = "sensor.test_battery_soc"
-SOC_VALUES = ("30", "40")
+SOC_VALUES = ("15", "25")
 #: The planner debounces non-quarter triggers to one per 60 s.
 NUDGE_INTERVAL_S = 65.0
 DRIVE_TIMEOUT_S = 600.0
