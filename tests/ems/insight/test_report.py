@@ -282,6 +282,77 @@ def test_comparison_names_the_reason_for_a_missing_figure() -> None:
     assert cmp["reason"] == "no_baseline"
 
 
+_SET = {
+    "round_trip_percent": 88.0,
+    "round_trip_source": "learned",
+    "wear_eur_per_dc_kwh": 0.03,
+    "wear_source": "derived",
+}
+
+
+def _settle(record, **kw):
+    return insight_report(None, None, None, stored_day="d", stored_record=record, **kw)[
+        "comparison"
+    ]
+
+
+def test_settlement_assumptions_block() -> None:
+    cmp = _settle(_SETTLED, assumptions=_SET)
+    assert cmp["assumptions"] == _SET
+    assert set(cmp["sections"]) == {"realised", "baseline", "hindsight", "issued_plan"}
+    assert all(
+        s["assumptions_ref"] == "comparison.assumptions"
+        for s in cmp["sections"].values()
+    )
+    assert cmp["assumptions_mismatch"] is False
+    assert cmp["assumptions_mismatch_fields"] == []
+    assert cmp["flags"] == []
+    json.dumps(cmp)
+
+
+def test_settlement_old_record_loads() -> None:
+    cmp = _settle(_SETTLED)
+    assert cmp["assumptions"] is None
+    assert "assumptions_unrecorded" in cmp["flags"]
+    assert cmp["realised_cost_eur"] == 2.0
+    # A record that carries the set itself is read without the keyword.
+    assert _settle({**_SETTLED, "assumptions": _SET})["assumptions"] == _SET
+    assert _settle({**_SETTLED, "assumptions": "junk"})["assumptions"] is None
+
+
+def test_settlement_assumption_mismatch_flagged() -> None:
+    record = {
+        **_SETTLED,
+        "baseline_cost_eur": {
+            "value": 3.5,
+            "label": "model",
+            "round_trip_percent": 90.0,
+            "wear_eur_per_dc_kwh": 0.03,
+        },
+    }
+    regret = {
+        "steps": {
+            "issued": {"value": 2.0, "label": "model", "wear_eur_per_dc_kwh": 0.05}
+        }
+    }
+    cmp = _settle(record, stored_regret=regret, assumptions=_SET)
+    assert cmp["assumptions_mismatch"] is True
+    assert cmp["assumptions_mismatch_fields"] == [
+        "round_trip_percent",
+        "wear_eur_per_dc_kwh",
+    ]
+    assert cmp["sections"]["baseline"]["assumptions_mismatch_fields"] == [
+        "round_trip_percent"
+    ]
+    assert cmp["sections"]["issued_plan"]["assumptions_mismatch_fields"] == [
+        "wear_eur_per_dc_kwh"
+    ]
+    assert cmp["sections"]["realised"]["assumptions_mismatch"] is False
+    same = {**_SETTLED, "realised_cost_eur": {"value": 2.0, "round_trip_percent": 88.0}}
+    cmp = _settle(same, assumptions=_SET)
+    assert cmp["assumptions_mismatch"] is False
+
+
 def test_price_fill_detail_is_whitelisted() -> None:
     fill = {
         "filled_quarters": 4,

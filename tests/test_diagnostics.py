@@ -747,6 +747,21 @@ async def test_insight_comparison_settles_the_stored_day(
     assert cmp["issued_plan_cost_eur"] == 2.25
     assert cmp["saving_vs_baseline_eur"] == 1.5
     assert cmp["reason"] is None
+    assert cmp["assumptions"] is None
+    assert cmp["flags"] == ["assumptions_unrecorded"]
+    one = {
+        "round_trip_percent": 88.0,
+        "round_trip_source": "learned",
+        "wear_eur_per_dc_kwh": 0.03,
+        "wear_source": "derived",
+    }
+    coordinator.evidence_store.merge_section(
+        yesterday, "evaluation", {"assumptions": one}
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    cmp = payload["insight"]["comparison"]
+    assert cmp["assumptions"] == one
+    assert cmp["flags"] == []
 
 
 async def test_insight_reconciliation_with_data(

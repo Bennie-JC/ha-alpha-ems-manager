@@ -144,8 +144,37 @@ def _stored_figure(
     return value, label if value is not None else None, reason
 
 
+ASSUMPTIONS_REF = "comparison.assumptions"
+#: Section -> the stored figure that carries that section's own input values.
+_ASSUMPTION_SECTIONS = {
+    "realised": "realised_cost_eur",
+    "baseline": "baseline_cost_eur",
+    "hindsight": "hindsight_cost_eur",
+    "issued_plan": "issued_plan_cost_eur",
+}
+_ASSUMPTION_FIELDS = ("round_trip_percent", "wear_eur_per_dc_kwh")
+_ASSUMPTION_SOURCES = ("round_trip_source", "wear_source")
+
+
+def _assumption_set(raw: Any) -> dict[str, Any] | None:
+    """The one resolved set (numbers and short source names only), or ``None``."""
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, Any] = {}
+    for key in _ASSUMPTION_FIELDS:
+        out[key] = _num(raw.get(key))
+    for key in _ASSUMPTION_SOURCES:
+        value = raw.get(key)
+        out[key] = value if isinstance(value, str) and len(value) <= 64 else None
+    return out if any(v is not None for v in out.values()) else None
+
+
 def _comparison(
-    stored_day: Any, stored_record: Any, stored_regret: Any = None
+    stored_day: Any,
+    stored_record: Any,
+    stored_regret: Any = None,
+    *,
+    assumptions: Any = None,
 ) -> dict[str, Any]:
     """The settlement of the last closed day, in EUR, from the stored records.
 
@@ -164,6 +193,11 @@ def _comparison(
         "realised_end_soc_kwh": None,
         "baseline_end_soc_kwh": None,
         "labels": {},
+        "assumptions": None,
+        "sections": {},
+        "assumptions_mismatch": False,
+        "assumptions_mismatch_fields": [],
+        "flags": [],
         "reason": None,
     }
     if not isinstance(stored_record, dict):
@@ -197,7 +231,50 @@ def _comparison(
         )
     out["labels"] = labels
     out["reason"] = reasons[0] if reasons else None
+    block = _assumption_set(
+        assumptions if assumptions is not None else stored_record.get("assumptions")
+    )
+    out["assumptions"] = block
+    if block is None:
+        out["flags"].append("assumptions_unrecorded")
+    fig_sources = {
+        "realised": stored_record,
+        "baseline": stored_record,
+        "hindsight": stored_record,
+        "issued_plan": steps,
+    }
+    differing: list[str] = []
+    for name, key in _ASSUMPTION_SECTIONS.items():
+        container = fig_sources[name]
+        item = (
+            container.get("issued")
+            if name == "issued_plan" and isinstance(container, dict)
+            else container.get(key)
+            if isinstance(container, dict)
+            else None
+        )
+        fields = _section_mismatch(block, item)
+        out["sections"][name] = {
+            "assumptions_ref": ASSUMPTIONS_REF,
+            "assumptions_mismatch": bool(fields),
+            "assumptions_mismatch_fields": fields,
+        }
+        differing += [f for f in fields if f not in differing]
+    out["assumptions_mismatch"] = bool(differing)
+    out["assumptions_mismatch_fields"] = differing
     return out
+
+
+def _section_mismatch(block: dict[str, Any] | None, item: Any) -> list[str]:
+    """Fields where a stored figure recorded another value than the block's set."""
+    if block is None or not isinstance(item, dict):
+        return []
+    fields = []
+    for key in _ASSUMPTION_FIELDS:
+        own, ref = _num(item.get(key)), block.get(key)
+        if own is not None and ref is not None and abs(own - ref) > 1e-9:
+            fields.append(key)
+    return fields
 
 
 def _count(value: Any) -> int | None:
@@ -293,6 +370,7 @@ def insight_report(
     stored_day: Any = None,
     stored_record: Any = None,
     stored_regret: Any = None,
+    assumptions: Any = None,
 ) -> dict[str, Any]:
     """Return the JSON-serialisable insight block."""
 
@@ -312,7 +390,9 @@ def insight_report(
         "plan_terminal_basis": _enum(snap("plan_terminal_basis"), TERMINAL_BASES),
         "net_today_eur": _num(snap("net_today_eur")),
         "net_month_eur": _num(snap("net_month_eur")),
-        "comparison": _comparison(stored_day, stored_record, stored_regret),
+        "comparison": _comparison(
+            stored_day, stored_record, stored_regret, assumptions=assumptions
+        ),
         "forecast_quality": {
             "coverage": _num(getattr(quality, "coverage", None)),
             "bias": _num(getattr(quality, "bias", None)),
