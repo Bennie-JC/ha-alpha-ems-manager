@@ -360,7 +360,7 @@ hele installatie, dus de afgeleide slijtage is een bovengrens voor alleen de acc
 
 `wear_cost` benoemt zijn eenheden: `unit` (`EUR/kWh discharged (DC)`, de eenheid van `value`),
 `eur_per_dc_kwh_discharged` (gelijk aan `value`), `eur_per_kwh_throughput` (dezelfde slijtage
-per kWh doorvoer, zoals in `parameter_provenance.wear`), `throughput_unit` en
+per kWh doorvoer, zoals in `parameter_provenance.wear`), `eur_per_equivalent_full_cycle` (`value` x `inputs.used_capacity_kwh`: de kosten van één volle cyclus van de gebruikte capaciteit, `null` als de slijtagewaarde of de gebruikte capaciteit onbekend is; gelijk aan netto investering / garantiecycli alleen bij marginale factor 1 en restwaarde 0; alleen ter weergave), `throughput_unit` en
 `throughput_factor` (2: doorvoerwaarde = ontlaadwaarde / 2). `wear_cost.inputs` toont
 `nominal_capacity_kwh` (de optie), `learned_capacity_kwh` (`null` zonder geleerde waarde),
 `used_capacity_kwh` (de capaciteit die de slijtage gebruikt) en `capacity_range_frac`

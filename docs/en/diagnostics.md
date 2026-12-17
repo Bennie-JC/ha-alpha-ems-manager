@@ -359,7 +359,7 @@ so the derived wear is an upper bound for the battery modules.
 
 `wear_cost` names its units: `unit` (`EUR/kWh discharged (DC)`, the unit of `value`),
 `eur_per_dc_kwh_discharged` (equal to `value`), `eur_per_kwh_throughput` (the same wear per
-kWh of throughput, as in `parameter_provenance.wear`), `throughput_unit` and
+kWh of throughput, as in `parameter_provenance.wear`), `eur_per_equivalent_full_cycle` (`value` x `inputs.used_capacity_kwh`: the cost of one full cycle of the used capacity, `null` when the wear value or the used capacity is unknown; it equals net investment / warranty cycles only with marginal factor 1 and residual 0; display only), `throughput_unit` and
 `throughput_factor` (2: throughput value = discharge value / 2). `wear_cost.inputs` shows
 `nominal_capacity_kwh` (the option), `learned_capacity_kwh` (`null` when not learned),
 `used_capacity_kwh` (the one the wear uses) and `capacity_range_frac` (`[0.7, 1.05]`: the

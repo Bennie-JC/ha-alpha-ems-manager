@@ -1990,6 +1990,19 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
     # ``unit`` names ``value``; the two explicit fields state both unit values
     # (throughput = discharge value / ``throughput_factor``, charge and
     # discharge each count). ``trade_hurdle``: hurdle and binding margin.
+    # ``eur_per_equivalent_full_cycle`` is value x used capacity (display only).
+    wear_value = wear.eur_per_dc_kwh
+    used_kwh = inputs.get("used_capacity_kwh")
+    cycle_cost = None
+    if (
+        isinstance(wear_value, (int, float))
+        and not isinstance(wear_value, bool)
+        and wear_value > 0
+        and isinstance(used_kwh, (int, float))
+        and not isinstance(used_kwh, bool)
+        and used_kwh > 0
+    ):
+        cycle_cost = wear_value * used_kwh
     return {
         "value": wear.eur_per_dc_kwh,
         "unit": _WEAR_VALUE_UNIT,
@@ -1997,6 +2010,7 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
         "eur_per_kwh_throughput": wear.eur_per_kwh_throughput,
         "throughput_unit": WEAR_UNIT,
         "throughput_factor": 2,
+        "eur_per_equivalent_full_cycle": cycle_cost,
         "source": wear.source,
         "capacity_source": inputs.get("capacity_source"),
         "warranty_basis": {
