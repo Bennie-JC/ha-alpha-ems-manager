@@ -616,7 +616,7 @@ from .ems.insight.achievable_power import AchievablePowerState
 from .ems.insight.advice import AdviceState
 from .ems.insight.battery_flow_meter import BatteryFlowMeter
 from .ems.insight.capacity_trend import CapacityTrendState
-from .ems.insight.counter_side import CounterWindow
+from .ems.insight.counter_side import CounterWindow, QuarterCounterDelta
 from .ems.insight.daily_evaluation import read_record as read_evaluation_record
 from .ems.insight.day_history import build_day_row, encode_row
 from .ems.insight.reconcile_campaign import (
@@ -2772,6 +2772,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._quarter_import_counter_to: float | None = None
         self._quarter_import_counter_at_cursor: float | None = None
         self.battery_counter_window = CounterWindow()
+        self.battery_quarter_counters = QuarterCounterDelta()
         #: Finished meter reconciliations, bounded. Diagnostics only. beta.48.
         self._meter_audits: deque[dict[str, Any]] = deque(
             maxlen=MAX_METER_AUDITS_REPORTED
@@ -3910,10 +3911,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         charge_w, discharge_w = split_battery_power(
             self._read_power(cfg.battery_power_entity), cfg.battery_power_sign
         )
+        charge_kwh = self.read_battery_charge_counter_kwh()
+        discharge_kwh = self.read_battery_discharge_counter_kwh()
+        self.battery_quarter_counters.record(now, charge_kwh, discharge_kwh)
         self.battery_counter_window.record(
             now.timestamp() / 3600.0,
-            self.read_battery_charge_counter_kwh(),
-            self.read_battery_discharge_counter_kwh(),
+            charge_kwh,
+            discharge_kwh,
             soc_kwh,
             None if charge_w is None else charge_w / 1000.0,
             None if discharge_w is None else discharge_w / 1000.0,

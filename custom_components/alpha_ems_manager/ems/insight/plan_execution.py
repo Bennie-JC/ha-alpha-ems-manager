@@ -90,6 +90,9 @@ class QuarterTrace:
     measured_reason: str | None = None
     #: Coverage (0..1) of the meter quarter the values come from, when held.
     measured_coverage: float | None = None
+    #: Why a configured counter delta was not used (``counter_reset`` or
+    #: ``counter_missing``); None otherwise.
+    counter_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -276,6 +279,7 @@ class PlanExecutionTrace:
         reason: str | None,
         coverage: float | None,
         abs_kw: float | None = None,
+        counter_reason: str | None = None,
     ) -> QuarterTrace | None:
         """Fill in the resolved battery values of a closed quarter.
 
@@ -297,6 +301,7 @@ class PlanExecutionTrace:
                     measured_source=source,
                     measured_reason=reason,
                     measured_coverage=coverage,
+                    counter_reason=counter_reason,
                 )
                 self.traces[i] = corrected
                 break

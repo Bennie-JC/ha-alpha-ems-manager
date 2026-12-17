@@ -3120,7 +3120,11 @@ class ShadowRunner:
                 if held is None and now < deadline:
                     keep.append(entry)
                     continue
-                measured = resolve_quarter_measurement(held, MIN_QUARTER_COVERAGE)
+                measured = resolve_quarter_measurement(
+                    held,
+                    MIN_QUARTER_COVERAGE,
+                    self._counter_delta(coordinator, entry.slot_start),
+                )
             if isinstance(entry, UnplannedQuarter):
                 resolved_unplanned = replace(
                     entry,
@@ -3137,6 +3141,7 @@ class ShadowRunner:
                 measured.reason,
                 measured.coverage,
                 measured.abs_kw,
+                measured.counter_reason,
             )
             if trace is None:
                 continue
@@ -3146,6 +3151,18 @@ class ShadowRunner:
             self._update_advice(coordinator, trace, tz, now)
             self._update_reserve_raise(coordinator, trace, tz, now)
         self.pending_quarters = keep[-_PENDING_KEEP:]
+
+    @staticmethod
+    def _counter_delta(coordinator: Any, slot_start: Any) -> Any:
+        """Counter delta of a quarter; None unless both counters are configured."""
+        config = getattr(coordinator, "config", None)
+        counters = getattr(coordinator, "battery_quarter_counters", None)
+        if counters is None or not (
+            getattr(config, "battery_charge_energy_entity", None)
+            and getattr(config, "battery_discharge_energy_entity", None)
+        ):
+            return None
+        return counters.delta(slot_start)
 
     @staticmethod
     def _record_wear_exposure(coordinator: Any, trace: Any, tz: Any) -> None:

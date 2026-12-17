@@ -136,6 +136,7 @@ def history_entry(
         "measured_battery_kwh": trace.measured_battery_kwh,
         "measured_source": trace.measured_source,
         "measured_reason": trace.measured_reason,
+        "counter_reason": trace.counter_reason,
         "measured_coverage": trace.measured_coverage,
         "soc_start_pct": trace.soc_start_pct,
         "soc_end_pct": trace.soc_end_pct,

@@ -176,6 +176,7 @@ HISTORY_FIELDS = {
     "measured_battery_kwh",
     "measured_source",
     "measured_reason",
+    "counter_reason",
     "measured_coverage",
     "soc_start_pct",
     "soc_end_pct",
