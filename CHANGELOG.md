@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+_Work in progress on the beta.73 programme line._
+
 ## [1.0.0-beta.72]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.md). Evidence per gate point: [`docs/ems-ng/RELEASE_GATE_BETA72.md`](docs/ems-ng/RELEASE_GATE_BETA72.md).
