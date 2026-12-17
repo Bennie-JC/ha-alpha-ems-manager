@@ -281,3 +281,34 @@ def mod_path():
     from custom_components.alpha_ems_manager import coordinator as mod
 
     return mod.__file__
+
+
+def test_frank_2027_is_not_ready_while_markup_and_monthly_fee_are_unpublished():
+    timeline = _timeline(BUNDLED, "frank-energie", "dynamic")
+    result = check_next_year(timeline, DUTCH_RULES, date(2026, 12, 31))
+    prof = timeline.at_local_date(date(2027, 1, 1))
+    comps = {c.kind: c for c in (prof.pending or prof.profile).components}
+    primary_ok = all(
+        comps[k].confirmed and comps[k].value is not None
+        for k in ("purchase_markup", "fixed_monthly")
+    )
+    if primary_ok:
+        assert "purchase_markup" not in result.missing_kinds
+        return
+    # Unpublished: never read as 0, listed as missing, not ready.
+    for kind in ("purchase_markup", "fixed_monthly"):
+        assert comps[kind].value is None and not comps[kind].confirmed
+        assert kind in result.missing_kinds
+    assert result.next_year_ready is False
+
+
+def test_frank_2027_values_never_copy_2026_unless_confirmed_from_source():
+    profiles = {
+        p.valid_from.year: {c.kind: c for c in p.components}
+        for p in BUNDLED.profiles
+        if p.supplier_id == "frank-energie" and p.contract_id == "dynamic"
+    }
+    for kind in ("purchase_markup", "fixed_monthly"):
+        new, old = profiles[2027][kind], profiles[2026][kind]
+        if new.value is not None and new.value == old.value:
+            assert new.confirmed and new.source_url and new.source_date

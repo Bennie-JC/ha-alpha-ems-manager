@@ -119,7 +119,7 @@
           "condition": null,
           "confirmed": false,
           "status": "missing",
-          "note": "Frank has not published a purchase mark-up for 2027 (checked 2026-12-12; re-checked 2026-12-16, still no 2027 publication found). Never read as 0; trading stays blocked until it is published and confirmed."
+          "note": "Frank has not published a purchase mark-up for 2027 (checked 2026-12-12; re-checked 2026-12-16 and 2026-12-17 on the Frank supplier pages, still no 2027 publication found). Never read as 0; trading stays blocked until it is published and confirmed."
         },
         {
           "kind": "fixed_monthly",
@@ -129,7 +129,7 @@
           "condition": null,
           "confirmed": false,
           "status": "missing",
-          "note": "Frank has not published a fixed monthly fee for 2027 (checked 2026-12-12; re-checked 2026-12-16, still no 2027 publication found). Never read as 0. This does not block trading by itself (fixed_monthly is a non-blocking kind); only the missing purchase_markup blocks trading."
+          "note": "Frank has not published a fixed monthly fee for 2027 (checked 2026-12-12; re-checked 2026-12-16 and 2026-12-17 on the Frank supplier pages, still no 2027 publication found). Never read as 0. This does not block trading by itself (fixed_monthly is a non-blocking kind); only the missing purchase_markup blocks trading."
         }
       ]
     },
