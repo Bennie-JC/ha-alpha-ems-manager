@@ -9669,6 +9669,11 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             floor_percent=floor,
             holding=holding,
             rearm_margin_percent=self._floor_hold_margin_percent(),
+            commanded_battery_kw=getattr(
+                getattr(self, "ems_live", None), "commanded_battery_kw", None
+            ),
+            capacity_kwh=getattr(self.config, "battery_capacity_kwh", None),
+            horizon_hours=QUARTER_MINUTES / 60.0,
         )
 
     def _floor_hold_margin_percent(self) -> float:

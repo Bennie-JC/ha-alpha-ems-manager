@@ -260,3 +260,82 @@ async def test_a_stop_near_the_floor_still_holds_it() -> None:
     )
     assert written[1] == plan_dispatch_floor_hold(31, 25)
     assert coord._floor_hold is not None and coord._floor_hold[0] == 31
+
+
+_BAND_FLOORS = [
+    pytest.param(11, id="off"),
+    pytest.param(11, id="on-not-raised"),
+    pytest.param(31, id="on-raised"),
+]
+
+
+@pytest.mark.parametrize(
+    ("soc_offset", "kw", "holding", "expected"),
+    [
+        (1.0, -0.4, True, False),  # discharge (1 pt), end SoC above the floor
+        (1.0, -2.0, False, True),  # not holding: rearm band unchanged
+        (4.0, -0.4, True, False),  # inside the release band, still released
+        (1.0, -0.01, True, True),  # a hold step keeps the hysteresis
+        (1.0, None, True, True),  # unknown command keeps the hold
+        (1.0, 2.0, True, True),  # a known charge keeps the hold
+        (1.0, -3.0, True, True),  # +1 pt, 3 kW over 10 kWh = -7.5 pt: below floor
+    ],
+)
+@pytest.mark.parametrize("floor", [11, 31])
+def test_floor_hold_needed_known_discharge_step(
+    floor, soc_offset, kw, holding, expected
+) -> None:
+    """AC-1, AC-2, AC-3: the commanded step decides inside the hysteresis band."""
+    assert (
+        floor_hold_needed(
+            soc_percent=floor + soc_offset,
+            floor_percent=floor,
+            holding=holding,
+            commanded_battery_kw=kw,
+            capacity_kwh=10.0,
+        )
+        is expected
+    )
+
+
+def test_floor_hold_needed_end_soc_boundary_and_unknown_capacity() -> None:
+    kw = {"commanded_battery_kw": -0.4, "horizon_hours": 0.25}
+    # 0.4 kW * 0.25 h / 10 kWh = 1 pt: end SoC exactly at the floor releases.
+    base = {"floor_percent": 31, "holding": True, "capacity_kwh": 10.0, **kw}
+    assert floor_hold_needed(soc_percent=32.0, **base) is False
+    assert floor_hold_needed(soc_percent=31.9, **base) is True
+    for cap in (None, 0.0):
+        assert (
+            floor_hold_needed(soc_percent=32.0, **{**base, "capacity_kwh": cap}) is True
+        )
+
+
+@pytest.mark.parametrize("floor", _BAND_FLOORS)
+async def test_hold_written_on_unknown_command_is_released_on_known_discharge(
+    hass: HomeAssistant, floor
+) -> None:
+    """AC-4..AC-7: unknown command -> hold at floor+margin; known discharge frees it."""
+    reserve = _reserve(10, None if floor == 11 else 30)
+    fake = _fake(hass)
+    soc = float(floor) + 1.0
+    coord = _branch(hass, reserve, soc, "own_mode")
+    coord.config = SimpleNamespace(
+        control_execution_enabled=True, dry_run=False, battery_capacity_kwh=10.0
+    )
+    coord.ems_live = SimpleNamespace(own_mode_active=True, commanded_battery_kw=None)
+    assert (
+        await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
+        == const.FLOOR_ENFORCE_WRITTEN
+    )
+    assert coord._floor_hold is not None
+    # Still unknown: the renewal keeps the hold.
+    await coord._async_renew_floor_hold(NOW + timedelta(seconds=10), _snapshot(hass))
+    assert coord._floor_hold is not None
+    # The step becomes a known self-consume discharge that stays above the floor.
+    coord.ems_live.commanded_battery_kw = -0.4
+    written = _recording(coord)
+    await coord._async_renew_floor_hold(NOW + timedelta(seconds=20), _snapshot(hass))
+    assert coord._floor_hold is None
+    assert fake.inverter_mode() != "dispatch"
+    assert min(_cutoff_writes(written)) >= coord._discharge_cutoff_readback()
+    assert not _touches_inverter_cutoff(written)
