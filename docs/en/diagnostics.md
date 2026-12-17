@@ -342,6 +342,14 @@ and a rolling value below the limit; then time ends the warranty first and the w
 may be overstated. Unknown values are `null`. This is display only: the wear value never
 changes. The throughput comes from SoC steps, so it is a proxy.
 
+The `wear_cost.calendar_ageing` block models ageing that does not depend on cycles. Its keys
+are `expected_remaining_years` (the smaller of the warranty years and the warranty cycles over
+the rolling cycles per year; `null` under 30 counted days), `binding_limit` (`time` or
+`throughput`), `calendar_eur_per_day` (net investment x (1 - residual value) x calendar share
+/ (warranty years x 365)), `calendar_share`, `source` and `status` (`confirmed` or `aanname`;
+the share is an assumption, so `aanname`). This is display only: the calendar cost never
+enters the wear value per kWh or the LP.
+
 ## Is PV curtailment planned?
 
 The `price` block holds a `curtailment` block next to `tariff_gate`. It says whether the

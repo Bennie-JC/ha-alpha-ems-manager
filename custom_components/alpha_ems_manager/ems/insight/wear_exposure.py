@@ -292,6 +292,58 @@ def time_bound_report(
     }
 
 
+def calendar_ageing_report(
+    days: dict[str, dict[str, Any]],
+    capacity_kwh: float | None,
+    warranty_cycles: float | None,
+    warranty_years: float | None,
+    net_investment_eur: float | None,
+    residual_percent: float | None,
+    calendar_share: float | None,
+) -> dict[str, Any]:
+    """Calendar ageing per day and the expected remaining life.
+
+    ``expected_remaining_years`` is the smaller of the warranty years (time
+    limit) and the warranty cycles over the observed annualised cycles
+    (throughput limit); ``binding_limit`` names which one. Both are ``None``
+    below ``TIME_BOUND_MIN_DAYS`` counted days (same day filter as
+    :func:`_annualised_efc`). ``calendar_eur_per_day`` is a calendar constant
+    and does not depend on the day filter. Display only: it never feeds the
+    wear value. Total, never raises.
+    """
+    n_days, rolling = _annualised_efc(days, capacity_kwh)
+    years = _number(warranty_years)
+    years = years if years is not None and years > 0 else None
+    cycles_limit = _number(warranty_cycles)
+    net = _number(net_investment_eur)
+    residual = _number(residual_percent)
+    share = _number(calendar_share)
+    per_day = None
+    if (
+        years is not None
+        and net is not None
+        and net > 0
+        and residual is not None
+        and 0 <= residual <= 100
+        and share is not None
+        and 0 <= share <= 1
+    ):
+        per_day = net * (1 - residual / 100) * share / (years * 365)
+    remaining = binding = None
+    if n_days >= TIME_BOUND_MIN_DAYS and years is not None:
+        remaining, binding = years, "time"
+        if rolling is not None and rolling > 0 and cycles_limit and cycles_limit > 0:
+            throughput_years = cycles_limit / rolling
+            if throughput_years < years:
+                remaining, binding = throughput_years, "throughput"
+    return {
+        "expected_remaining_years": None if remaining is None else round(remaining, 2),
+        "binding_limit": binding,
+        "calendar_eur_per_day": None if per_day is None else round(per_day, 4),
+        "days_of_data": n_days,
+    }
+
+
 def _restore_day(value: Any) -> dict[str, Any] | None:
     if not isinstance(value, dict):
         return None
