@@ -1490,6 +1490,23 @@ def plan_dispatch_cleanup(
     )
 
 
+def is_stop_or_cleanup_steps(steps: tuple[CommandStep, ...]) -> bool:
+    """Return whether ``steps`` is the stop set or only touches cleanup entities.
+
+    The outage gate lets exactly these through: the stop set equals
+    :func:`plan_dispatch_stop`, and a cleanup set names only entities that
+    :func:`plan_dispatch_cleanup` writes (resting values and the owner marker).
+    Shape-based on purpose: intents are free strings. An empty list is not a
+    stop or a cleanup.
+    """
+    if not steps:
+        return False
+    if tuple(steps) == plan_dispatch_stop():
+        return True
+    cleanup_entities = {step.entity_id for step in plan_dispatch_cleanup(0.0)}
+    return all(step.entity_id in cleanup_entities for step in steps)
+
+
 def plan_dispatch_floor_hold(
     floor_soc_percent: int,
     duration_minutes: int,

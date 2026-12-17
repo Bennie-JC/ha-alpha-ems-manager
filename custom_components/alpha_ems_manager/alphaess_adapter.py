@@ -62,6 +62,7 @@ from .alphaess_device import (
     SENSOR_MAX_FEED_TO_GRID,
     CommandStep,
     dispatch_refusal,
+    is_stop_or_cleanup_steps,
     resolve_mode_labels,
 )
 from .const import (
@@ -74,6 +75,7 @@ from .const import (
     CONTROL_EXECUTABLE_DISPATCH_MODES,
     CONTROL_EXECUTION_AVAILABLE,
     CONTROL_REFUSE_ACTION_NOT_EXECUTABLE,
+    CONTROL_REFUSE_OUTAGE_ACTIVE,
     MARKER_ABSENT,
     MARKER_OFF,
     MARKER_ON,
@@ -782,8 +784,13 @@ async def async_execute(
     context_registry: OwnContextRegistry | None = None,
     extended_open: bool = False,
     pv_switch_open: bool = False,
+    outage_active: bool = False,
 ) -> int:
     """Send a planned command, and return how many steps were sent.
+
+    ``outage_active`` is the outage gate: while true every step set except the
+    stop set and the cleanup set is refused before any service call. It does not
+    depend on the executor wiring constant.
 
     ``extended_open`` is the result of :func:`mode1_gate`; it defaults
     to closed, and only while it is true may mode 1 (PV-only charge) be sent.
@@ -819,6 +826,10 @@ async def async_execute(
             "control execution is not available in this release; the whole "
             "pipeline is built and validated, but no command may reach the "
             "inverter until ownership and continuation are resolved"
+        )
+    if outage_active and not is_stop_or_cleanup_steps(steps):
+        raise ControlActionNotPermitted(
+            CONTROL_REFUSE_OUTAGE_ACTIVE, tuple(step.entity_id for step in steps)
         )
     outside = steps_outside_capability(steps)
     if outside:

@@ -334,6 +334,7 @@ from .const import (
     FLOOR_ENFORCE_NOT_LIVE,
     FLOOR_ENFORCE_NOT_OWN_MODE,
     FLOOR_ENFORCE_NOT_OWNED,
+    FLOOR_ENFORCE_OUTAGE,
     FLOOR_ENFORCE_RUN_STOPPED_FOR_RESERVE,
     FLOOR_ENFORCE_WRITTEN,
     FLOOR_HOLD_RENEW_MINUTES,
@@ -870,6 +871,17 @@ from .storage import (
 from .storage_dual_write import _RUNTIME_KEYS, dual_write_sealed_day
 
 _LOGGER = logging.getLogger(__name__)
+
+# The outage gate is open for these published states (NORMAL and no status: closed).
+_OUTAGE_ACTIVE_STATES: frozenset[str] = frozenset(
+    state.value
+    for state in (
+        OutageState.SUSPECTED,
+        OutageState.PARTIAL,
+        OutageState.CONFIRMED,
+        OutageState.RECOVERING,
+    )
+)
 
 #: Quarter-progress keys every stop entry carries (#2731); ``None`` when unknown.
 _STOP_PROGRESS_KEYS = (
@@ -4076,6 +4088,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._refresh_explicit_hold_row(now, snapshot)
         self._schedule_counters_save()
         await self._async_pv_switch(now, snapshot)
+        await self._async_outage_stop(now, snapshot)
         await self._async_renew_floor_hold(now, snapshot)
         # A run that has not armed commands nothing -- its window still closed,
         # or open with nothing commanded -- so neither it nor its open quarter
@@ -9132,6 +9145,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     # default) the adapter refuses every mode-1 step.
                     extended_open=getattr(self, "_mode1_open", False),
                     pv_switch_open=getattr(self, "_pv_switch_open", False) is True,
+                    outage_active=getattr(self, "_outage_active", False),
                 )
             except (ControlExecutionUnavailable, ControlActionNotPermitted):
                 _LOGGER.warning("A Dispatch write was refused at the send site")
@@ -9436,6 +9450,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         else:
             self._floor_hold = hold
 
+    async def _async_outage_stop(self, now: datetime, snapshot: Any) -> bool:
+        """Stop a running hold or run once the outage gate is open.
+
+        Returns whether something was stopped or released. A no-op when the gate
+        is closed or nothing of ours runs, so a signal that stays active stops it
+        exactly once. The stop and cleanup sets are the only writes the gate
+        lets through, and the cleanup carries the read-back cutoff only.
+        """
+        if not getattr(self, "_outage_active", False):
+            return False
+        active = bool(snapshot is not None and snapshot.dispatch_active)
+        if self._run_owns_battery(now, snapshot):
+            return await self._async_stop_dispatch(
+                now, snapshot, EXECUTION_STOP_SAFETY, scope=STOP_SCOPE_ABORT
+            )
+        if getattr(self, "_floor_hold", None) is not None:
+            return await self._async_release_floor_hold(now, snapshot, active)
+        return False
+
     async def _async_renew_floor_hold(self, now: datetime, snapshot: Any) -> None:
         """Renew the floor hold before its dead-man expires, with the lock held.
 
@@ -9455,7 +9488,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         (#2113).
         """
         hold = getattr(self, "_floor_hold", None)
-        if hold is None:
+        if hold is None or getattr(self, "_outage_active", False):
+            # While the outage gate is open nothing is renewed: the stop path
+            # (``_async_outage_stop``) owns the hold and retries a failed stop.
             return
         if self._run_owns_battery(now, snapshot):
             # A run commanding the battery is never overwritten. A record whose
@@ -9740,6 +9775,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return FLOOR_ENFORCE_NOT_LIVE
         if not self.config.control_execution_enabled:
             return FLOOR_ENFORCE_NOT_LIVE
+        if getattr(self, "_outage_active", False):
+            # The outage gate: no hold is written, a running one is stopped.
+            await self._async_outage_stop(now, snapshot)
+            return FLOOR_ENFORCE_OUTAGE
         live = getattr(self, "ems_live", None)
         own_mode = bool(getattr(live, "own_mode_active", False))
         lp_steering = getattr(live, "source", None) == SOURCE_LP
@@ -9868,6 +9907,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 active and self._ownership_now(snapshot, now) != OWNERSHIP_OWNED
             ),
             "floor_percent": wanted,
+            "outage_active": getattr(self, "_outage_active", False),
         }
 
     @callback
@@ -10425,7 +10465,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         dispatch cutoff register: the higher of the register and the read-back.
         """
         readback = self._discharge_cutoff_readback()
-        if readback is None or self._plan_known():
+        if (
+            readback is None
+            or self._plan_known()
+            or getattr(self, "_outage_active", False)
+        ):
+            # During an outage only the read-back is written (nothing when it is
+            # unreadable), never the register maximum.
             return readback
         current = self._dispatch_cutoff_register(snapshot)
         return readback if current is None else max(current, readback)
@@ -11922,6 +11968,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # configured or failing) keep the reserve floor.
         confirmed = (outage or {}).get("state") == OutageState.CONFIRMED.value
         self._outage_confirmed = confirmed
+        # The outage gate: one signal for "active or suspected". NORMAL and None
+        # (no status) are False, so behaviour without a grid status is unchanged.
+        self._outage_active = (outage or {}).get("state") in _OUTAGE_ACTIVE_STATES
         return outage
 
     def _detect_outage(self, now: datetime) -> dict[str, Any] | None:
@@ -18170,6 +18219,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         intent=intent,
                         context_registry=self.own_contexts,
                         extended_open=getattr(self, "_mode1_open", False),
+                        outage_active=getattr(self, "_outage_active", False),
                     )
                     landed = verify is None or self._staged_write_landed(verify)
                 if landed and stage_two:
@@ -18183,6 +18233,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             intent=intent,
                             context_registry=self.own_contexts,
                             extended_open=getattr(self, "_mode1_open", False),
+                            outage_active=getattr(self, "_outage_active", False),
                         )
                         sent = tuple(stage_two)
                         if stage_two_verify is None or self._staged_write_landed(
