@@ -59,6 +59,8 @@ class LpPlanView:
     soc0_kwh: float
     #: Central energy expectation of the plan, ``None`` until built.
     expectation: EnergyExpectation | None = None
+    #: When the plan was solved (the build ``now``), ``None`` when unknown.
+    generated_at: datetime | None = None
 
 
 def build_plan_view(
@@ -95,6 +97,7 @@ def build_plan_view(
         pv_kwh=tuple(float(x) for x in problem.pv_kwh),
         soc0_kwh=float(problem.soc0_kwh),
         expectation=expectation,
+        generated_at=now,
     )
 
 

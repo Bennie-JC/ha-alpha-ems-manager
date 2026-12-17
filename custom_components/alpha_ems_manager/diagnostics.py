@@ -1923,6 +1923,28 @@ _WEAR_FORMULA = (
 _WEAR_VALUE_UNIT = "EUR/kWh discharged (DC)"
 
 
+def _plan_meta_block(coordinator: Any) -> dict[str, Any]:
+    """When the current LP plan was computed, so a report can refuse a newer one."""
+    view_fn = getattr(coordinator, "lp_plan_view", None)
+    view = view_fn() if callable(view_fn) else None
+    if view is None:
+        return {
+            "generated_at": None,
+            "anchor": None,
+            "step_h": None,
+            "reason": "no LP plan view yet",
+        }
+    generated = getattr(view, "generated_at", None)
+    block: dict[str, Any] = {
+        "generated_at": None if generated is None else generated.isoformat(),
+        "anchor": view.anchor.isoformat(),
+        "step_h": view.step_h,
+    }
+    if generated is None:
+        block["reason"] = "plan view carries no generation time"
+    return block
+
+
 def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
     """The one wear value the plan and the counters use, and where it came from."""
     wear = resolved_wear_dc(coordinator)
@@ -2603,6 +2625,7 @@ async def async_get_config_entry_diagnostics(
         resolved_wear_dc(coordinator, apply_raise=False),
     )
     report["wear_cost"] = _wear_cost_block(coordinator)
+    report["plan_meta"] = _plan_meta_block(coordinator)
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)
     report["outage"] = export_summary(getattr(outage_shadow, "summary", None))
