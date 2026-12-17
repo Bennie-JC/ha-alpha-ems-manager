@@ -27,3 +27,21 @@ The thresholds are constants in `ems/insight/plan_execution.py`.
 The other keys of `plan_execution` (`quarters`, `mean_abs_deviation_kwh`,
 `mean_signed_bias_kwh`, `unmeasured_quarters`, `mean_abs_power_error_kw`,
 `mean_grid_kw`, `median_first_response_s`) are unchanged.
+
+## `hold_execution`
+
+Top-level diagnostics block: one entry per executed explicit hold quarter
+(mode 2 with power 0 written), so a snapshot can show whether the battery was
+really held. In memory only; at most 96 entries, oldest first, the oldest drops.
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `quarters` | list | The entries below. |
+| `quarters[].quarter_start` | ISO UTC | Start of the plan quarter. |
+| `quarters[].written_mode` | number | Dispatch mode written (2). |
+| `quarters[].written_power_w` | W | Dispatch power written (0). |
+| `quarters[].written_cutoff_pct` | % | Discharge cutoff written with the hold. |
+| `quarters[].readback_battery_power_w` | W | Mean read-back battery power over the quarter (charge positive); null when it was never read. |
+| `quarters[].soc_start_pct` | % | First SoC read-back of the quarter. |
+| `quarters[].soc_end_pct` | % | Last SoC read-back of the quarter. |
+| `quarters[].held` | bool | `abs(readback_battery_power_w) <= HOLD_HELD_MAX_ABS_W` (300 W, `ems/execution/hold_execution.py`); null when the read-back is null. |

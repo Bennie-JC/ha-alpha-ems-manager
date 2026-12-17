@@ -572,6 +572,7 @@ from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.execution.hold_execution import (
     DECISION_WRITE_HOLD,
     HoldExecutionRecord,
+    HoldQuarterLog,
     decide_hold_execution,
 )
 from .ems.execution.lp_floor_hold import (
@@ -3034,6 +3035,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: The hold-execution decision for the current plan quarter; ``None``
         #: when the current row is not a hold. Not persisted.
         self._hold_execution_record: HoldExecutionRecord | None = None
+        #: Executed explicit hold quarters, at most 96, diagnostics only.
+        self.hold_quarter_log: HoldQuarterLog = HoldQuarterLog()
         #: The dispatch mode register as the physical tick last read it (shown
         #: read-only on the reserve status card; never used to decide anything).
         self.dispatch_register_mode: float | None = None
@@ -9873,6 +9876,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._hold_snapshot = snapshot
         if not is_hold:
             self._hold_execution_record = None
+            self._observe_hold_execution(None)
             return
         decision = decide_hold_execution(
             row_is_hold=True, **self._hold_preconditions(now, snapshot)
@@ -9882,6 +9886,33 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             decision=decision.decision,
             reason=decision.reason,
         )
+        self._observe_hold_execution(self._hold_execution_record)
+
+    @callback
+    def _observe_hold_execution(self, record: HoldExecutionRecord | None) -> None:
+        """Feed the executed-hold log with this tick's read-back (diagnostics only).
+
+        A quarter counts as executed once the hold decision is to write and the
+        own hold is claimed (written); the cutoff is the one written.
+        """
+        try:
+            held = getattr(self, "_floor_hold", None)
+            if record is None or record.decision != DECISION_WRITE_HOLD or not held:
+                self.hold_quarter_log.observe(None)
+                return
+            charge_w, discharge_w = split_battery_power(
+                self._read_power(self.config.battery_power_entity),
+                self.config.battery_power_sign,
+            )
+            power = None if charge_w is None else charge_w - (discharge_w or 0.0)
+            self.hold_quarter_log.observe(
+                record.quarter_start,
+                written_cutoff_pct=held[0],
+                power_w=power,
+                soc_pct=self._read_soc_percent(),
+            )
+        except Exception:
+            _LOGGER.debug("hold execution log failed", exc_info=True)
 
     @callback
     def _run_owns_battery(self, now: datetime, snapshot: Any) -> bool:

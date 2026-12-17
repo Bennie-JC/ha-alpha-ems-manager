@@ -173,6 +173,12 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+def _hold_execution_block(coordinator: Any) -> dict[str, Any]:
+    """Return the executed explicit hold quarters (read only)."""
+    log = getattr(coordinator, "hold_quarter_log", None)
+    return {"quarters": log.as_list() if log is not None else []}
+
+
 def _tariff_rules_block(config: Any, today: date) -> dict[str, Any]:
     """Tariff rules only: the date and the per-field status, no installation data."""
     opts = options_from_config(config)
@@ -2283,6 +2289,9 @@ async def async_get_config_entry_diagnostics(
         # release. A dict rather than another list entry, so the section ceiling is
         # untouched.
         "execution": _execution_block(coordinator),
+        # Executed explicit hold quarters: written command against the read-back
+        # (#2718). In memory, at most 96, oldest first.
+        "hold_execution": _hold_execution_block(coordinator),
         "pv": {
             "enabled": config.use_pv_forecast,
             # Probed **now**, not read from the last refresh. The two are not the

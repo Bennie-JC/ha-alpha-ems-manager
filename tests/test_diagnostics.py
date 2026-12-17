@@ -66,6 +66,7 @@ async def test_diagnostics_report_every_documented_section(
         # would ask the inverter for, and why not more. Zero on every path in this
         # release: the execution barrier is closed.
         "execution",
+        "hold_execution",
         # Phase 5. Sixteen sections to seventeen: a dict key rather than a list
         # entry, so the sixteen-item list ceiling every payload is held to is
         # untouched.
