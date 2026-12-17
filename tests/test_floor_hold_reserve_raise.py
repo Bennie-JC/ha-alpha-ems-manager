@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from freezegun import freeze_time
 from homeassistant.core import HomeAssistant
 
 from custom_components.alpha_ems_manager import const
@@ -34,6 +35,15 @@ from .test_floor_hold_reserve_floor import RESERVE_FLOOR, _decision, _fake_at_re
 from .test_floor_hold_restart_plan_floor import _cutoffs, _recording
 
 T0 = datetime(2026, 6, 1, 6, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _frozen_clock():
+    # The coordinator judges the raise's expiry against the real clock
+    # (dt_util.utcnow), while the states below expire NOW + 3 days. Without a
+    # frozen clock every raise lapsed once the wall clock passed that date.
+    with freeze_time(NOW):
+        yield
 
 
 def _state(raise_percent=2, evidence_days=MIN_DAYS, expires=None) -> ReserveRaiseState:

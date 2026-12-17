@@ -106,6 +106,9 @@ PLAN_OPTIONS = {"own_price_source_enabled": True, "use_pv_forecast": True}
 #: Synthetic stand-in for the Solcast integration (two read-only actions).
 SOLCAST_STUB_SOURCE = Path(__file__).resolve().parent / "stub_solcast"
 SOLCAST_DOMAIN = "solcast_solar"
+#: Entry data key of the Solcast stub: hours added to the local hour of its PV
+#: curve (the stub reads it under the same name).
+SOLCAST_HOUR_SHIFT = "hour_shift"
 #: Simulated inverter and charger (number, select, switch). Copied only; no
 #: option points at it until a scenario wires it in.
 SIM_INVERTER_STUB_SOURCE = Path(__file__).resolve().parent / "sim_inverter"
@@ -202,6 +205,22 @@ def market_quarters(day) -> list[datetime]:
 PRICE_SHAPE_HOUR_AT_NOW = 13.25
 
 
+#: The local hour of the Solcast stub's PV curve that "now" is mapped to (the
+#: curve is a half sine from 08:30 to 16:30, peaking at 12:30). Mid-afternoon,
+#: so only a little PV is still to come before the evening price peak and the LP
+#: buys the charge now. The curve used to follow the wall clock: around solar
+#: noon the LP expected enough PV to fill the battery for free, planned no grid
+#: charge (``nothing_to_command``) and the write scenario wrote nothing; from
+#: about 13:05 local it charged. Pinning "now" removes that hour dependence.
+PV_SHAPE_HOUR_AT_NOW = 14.5
+
+
+def shape_shift_hours(now: datetime, hour_at_now: float) -> float:
+    """Hours added to a local hour so that ``now`` reads as ``hour_at_now``."""
+    local_now = now.astimezone(MARKET_TZ)
+    return hour_at_now - (local_now.hour + local_now.minute / 60)
+
+
 def price_store_document(entry_id: str, now: datetime) -> dict[str, Any]:
     """The own price store with complete synthetic days for today and tomorrow.
 
@@ -211,7 +230,7 @@ def price_store_document(entry_id: str, now: datetime) -> dict[str, Any]:
     write the harness asserts on must not depend on the hour the check runs.
     """
     local_now = now.astimezone(MARKET_TZ)
-    shift_h = PRICE_SHAPE_HOUR_AT_NOW - (local_now.hour + local_now.minute / 60)
+    shift_h = shape_shift_hours(now, PRICE_SHAPE_HOUR_AT_NOW)
     today = local_now.date()
     days = {}
     for day in (today, today + timedelta(days=1)):
@@ -321,8 +340,15 @@ def config_entries_store(
     frank_id: str,
     scenario: str = "blocked",
     emergency_reserve: str = "off",
+    now: datetime | None = None,
 ) -> dict:
-    """The ``core.config_entries`` document with the synthetic EMS entry."""
+    """The ``core.config_entries`` document with the synthetic EMS entry.
+
+    ``now`` is the instant the price store was built for: the Solcast stub entry
+    then carries the hour shift that puts ``now`` at ``PV_SHAPE_HOUR_AT_NOW`` on
+    its PV curve, as the prices put it at ``PRICE_SHAPE_HOUR_AT_NOW``. Without it
+    the curve follows the wall clock.
+    """
     merged = {
         **entry_options(scenario, emergency_reserve),
         "frank_entry_id": frank_id,
@@ -348,6 +374,11 @@ def config_entries_store(
             merged["solcast_entry_id"],
             SOLCAST_DOMAIN,
             "Solcast stub (synthetic)",
+            data=(
+                {}
+                if now is None
+                else {SOLCAST_HOUR_SHIFT: shape_shift_hours(now, PV_SHAPE_HOUR_AT_NOW)}
+            ),
         ),
     ]
     if scenario == WRITE_SCENARIO:
@@ -442,14 +473,14 @@ def seed_config_dir(
     frank_id = uuid.uuid4().hex.upper()[:26]
     storage = config_dir / ".storage"
     storage.mkdir(parents=True, exist_ok=True)
+    # One instant for the prices and the PV curve, so neither drifts from the other.
+    now = datetime.now(UTC)
     documents = {
         "core.config_entries": config_entries_store(
-            entry_id, frank_id, scenario, emergency_reserve
+            entry_id, frank_id, scenario, emergency_reserve, now=now
         ),
         **_recent_plant_documents(entry_id),
-        f"{DOMAIN}.{entry_id}.prices": price_store_document(
-            entry_id, datetime.now(UTC)
-        ),
+        f"{DOMAIN}.{entry_id}.prices": price_store_document(entry_id, now),
     }
     for key, document in documents.items():
         (storage / key).write_text(json.dumps(document))

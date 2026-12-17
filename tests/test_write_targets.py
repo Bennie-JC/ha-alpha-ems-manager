@@ -20,9 +20,11 @@ from custom_components.alpha_ems_manager.alphaess_adapter import (
     async_execute,
 )
 from custom_components.alpha_ems_manager.alphaess_device import (
+    DISPATCH_ENABLE,
     DISPATCH_POWER,
     CommandStep,
     plan_dispatch_arm,
+    plan_dispatch_stop,
 )
 from custom_components.alpha_ems_manager.const import EXECUTION_INTENT_GRID_CHARGE
 from custom_components.alpha_ems_manager.easee_write import (
@@ -92,6 +94,52 @@ def test_override_with_both_markers(monkeypatch) -> None:
         "sim_inverter",
         "set_value",
         SIM_POWER,
+    )
+
+
+SIM_ENABLE = "switch.sim_inverter_dispatch_enable"
+
+
+@pytest.mark.parametrize("mapped", ["turn_on", "turn_off"])
+@pytest.mark.parametrize("sent", ["turn_on", "turn_off"])
+def test_switch_write_keeps_its_direction(monkeypatch, sent, mapped) -> None:
+    # The mapping names one service per entity; the EMS switches the enable both
+    # ways, so a stop must stay a stop on the simulated switch.
+    _mark(
+        monkeypatch,
+        {
+            DISPATCH_ENABLE: {
+                "domain": "sim_inverter",
+                "service": mapped,
+                "entity_id": SIM_ENABLE,
+            }
+        },
+    )
+    assert resolve_step("input_boolean", sent, DISPATCH_ENABLE) == (
+        "sim_inverter",
+        sent,
+        SIM_ENABLE,
+    )
+
+
+@pytest.mark.parametrize(
+    ("sent", "mapped"), [("set_value", "turn_on"), ("turn_off", "set_value")]
+)
+def test_only_switch_directions_are_kept(monkeypatch, sent, mapped) -> None:
+    _mark(
+        monkeypatch,
+        {
+            DISPATCH_ENABLE: {
+                "domain": "sim_inverter",
+                "service": mapped,
+                "entity_id": SIM_ENABLE,
+            }
+        },
+    )
+    assert resolve_step("input_boolean", sent, DISPATCH_ENABLE) == (
+        "sim_inverter",
+        mapped,
+        SIM_ENABLE,
     )
 
 
@@ -288,6 +336,28 @@ def test_battery_override_redirects_only_the_mapped_step(monkeypatch) -> None:
         else:
             assert (domain, service) == (step.domain, step.service)
             assert data["entity_id"] == step.entity_id
+
+
+def test_harness_mapping_sends_a_stop_as_a_stop(monkeypatch) -> None:
+    # Through the send site with the restart-cycle/e2e harness's own mapping:
+    # the Dispatch stop (enable off) reached the simulated inverter as turn_on,
+    # so the enable read back on and every stop logged a read-back warning.
+    from scripts.dashboard_e2e import seed
+
+    _mark(monkeypatch, seed.write_targets())
+    stop = plan_dispatch_stop()
+    hass = _hass()
+    asyncio.run(async_execute(hass, stop, intent=EXECUTION_INTENT_GRID_CHARGE))
+    assert _sent(hass) == [
+        ("sim_inverter", "turn_off", {"entity_id": SIM_ENABLE}),
+    ]
+    arm = _arm()
+    hass = _hass()
+    asyncio.run(async_execute(hass, arm, intent=EXECUTION_INTENT_GRID_CHARGE))
+    enable = [sent for sent in _sent(hass) if sent[2]["entity_id"] == SIM_ENABLE]
+    assert [(domain, service) for domain, service, _ in enable] == [
+        ("sim_inverter", "turn_on")
+    ]
 
 
 def test_refusal_still_sees_the_original_constants(monkeypatch) -> None:
