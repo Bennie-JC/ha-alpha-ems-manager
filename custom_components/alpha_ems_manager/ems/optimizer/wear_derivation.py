@@ -159,6 +159,16 @@ def warranty_terms(options: Mapping[str, Any] | None = None) -> dict[str, Warran
         terms["guaranteed_throughput_cycles"] = WarrantyTerm(
             user, WARRANTY_SOURCE_USER_OPTION, WARRANTY_STATUS_ASSUMPTION
         )
+    residual = residual_option_percent(options or {})
+    if residual is not None:
+        terms["residual_value_percent"] = WarrantyTerm(
+            residual, WARRANTY_SOURCE_USER_OPTION, WARRANTY_STATUS_ASSUMPTION
+        )
+    else:
+        # The calculation's own default, not the static table value.
+        terms["residual_value_percent"] = terms["residual_value_percent"]._replace(
+            value=DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT
+        )
     return terms
 
 
@@ -171,6 +181,21 @@ def _number(value: Any) -> float | None:
 def _bounded(value: Any, default: float, low: float, high: float) -> float:
     number = _number(value)
     return default if number is None or not low <= number <= high else number
+
+
+def residual_option_percent(opts: Mapping[str, Any]) -> float | None:
+    """The residual option when set and in range, else None (the default)."""
+    number = _number(opts.get(CONF_BATTERY_RESIDUAL_VALUE_PERCENT))
+    if number is None:
+        return None
+    # Same bounds as the calculation: _bounded returns the default outside them.
+    if (
+        not MIN_BATTERY_RESIDUAL_VALUE_PERCENT
+        <= number
+        <= MAX_BATTERY_RESIDUAL_VALUE_PERCENT
+    ):
+        return None
+    return number
 
 
 def resolve_warranty_cycles(opts: Mapping[str, Any]) -> float:

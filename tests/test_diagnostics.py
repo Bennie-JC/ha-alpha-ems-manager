@@ -1804,7 +1804,7 @@ async def test_wear_cost_warranty_terms_are_sourced(
     ):
         assert terms[name]["status"] == "confirmed"
         assert "SMILE-G3" in terms[name]["source"]
-    assert terms["residual_value_percent"]["value"] == 40
+    assert terms["residual_value_percent"]["value"] == 0
     assert terms["residual_value_percent"]["status"] == "assumption"
     assert terms["product_family"]["status"] == "assumption"
 
