@@ -1,10 +1,11 @@
 """Netting headroom resolver: statistics, lower bound, manual, ledger."""
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from custom_components.alpha_ems_manager.ems.tariffs.netting_headroom import (
+    NettingBaseline,
     netting_period_bounds,
     resolve_netting_headroom,
 )
@@ -51,8 +52,12 @@ def exp_step(dt):
     return 3.0 if dt.hour == 12 else 0.0
 
 
-def resolve(imp, exp, now, period_start=CAL, manual=None, ledger=NO_LEDGER):
-    return resolve_netting_headroom(imp, exp, now, AMS, period_start, manual, ledger)
+def resolve(
+    imp, exp, now, period_start=CAL, manual=None, ledger=NO_LEDGER, baseline=None
+):
+    return resolve_netting_headroom(
+        imp, exp, now, AMS, period_start, manual, ledger, baseline
+    )
 
 
 def test_ac1_full_history_is_import_minus_export():
@@ -307,3 +312,82 @@ def test_restart_at_midnight_is_stateless():
     ):
         imp, exp = _new_year_basis(now)
         assert resolve(imp, exp, now) == resolve(imp, exp, now)
+
+
+def _from_date(first_day, now):
+    """Series starting at local midnight of ``first_day`` (no basis row at 1 Jan)."""
+    first = local(first_day.year, first_day.month, first_day.day)
+    hours = int((now - first).total_seconds() // 3600)
+    return series(first, hours, imp_step), series(first, hours, exp_step)
+
+
+def test_baseline_plus_delta():
+    now = local(2026, 4, 5, 13)
+    imp, exp = _from_date(date(2026, 4, 1), now)
+    b = NettingBaseline(500.0, date(2026, 4, 1))
+    r = resolve(imp, exp, now, manual=99.0, baseline=b)
+    # 1 Apr..5 Apr noon deltas: 5 * (10 - 3)
+    assert r.headroom_kwh == 500.0 + 5 * 7.0
+    assert (r.source, r.reliability) == ("baseline", "complete")
+    # clamped at zero when exports exceed the baseline
+    big = _from_date(date(2026, 4, 1), now)
+    exp_big = [(t, v * 10) for t, v in big[1]]
+    low = resolve(big[0], exp_big, now, baseline=NettingBaseline(0.0, date(2026, 4, 1)))
+    assert low.headroom_kwh == 0.0 and low.source == "baseline"
+
+
+def test_baseline_outside_period_ignored():
+    now = local(2026, 4, 5, 13)
+    imp, exp = _from_date(date(2026, 4, 1), now)
+    for bad in (
+        NettingBaseline(500.0, date(2025, 12, 31)),
+        NettingBaseline(500.0, date(2026, 4, 6)),
+        NettingBaseline(-1.0, date(2026, 4, 1)),
+        NettingBaseline(float("nan"), date(2026, 4, 1)),
+    ):
+        r = resolve(imp, exp, now, manual=42.0, baseline=bad)
+        assert (r.source, r.headroom_kwh) == ("manual", 42.0)
+    # same rows, no baseline: unchanged manual path
+    assert resolve(imp, exp, now, manual=42.0).source == "manual"
+    # July period: a baseline from the previous period is ignored
+    r = resolve(
+        imp,
+        exp,
+        local(2026, 8, 1, 13),
+        period_start=(7, 1),
+        baseline=NettingBaseline(5.0, date(2026, 6, 30)),
+    )
+    assert r.source != "baseline"
+
+
+def test_statistics_basis_row_beats_baseline():
+    now = local(2026, 2, 1, 13)
+    imp, exp = _full(now)
+    stat = resolve(imp, exp, now).headroom_kwh
+    r = resolve(imp, exp, now, baseline=NettingBaseline(9999.0, date(2026, 1, 15)))
+    assert (r.source, r.headroom_kwh) == ("statistics", stat)
+
+
+def test_baseline_partial_coverage_is_reliability_partial():
+    now = local(2026, 4, 5, 13)
+    b = NettingBaseline(500.0, date(2026, 4, 1))
+    # rows start two days after the baseline date
+    imp, exp = _from_date(date(2026, 4, 3), now)
+    late = resolve(imp, exp, now, baseline=b)
+    assert (late.source, late.reliability) == ("baseline", "partial_lower_bound")
+    assert late.headroom_kwh == 500.0 + 3 * 7.0
+    # stale last row
+    imp, exp = _from_date(date(2026, 4, 1), now - timedelta(hours=10))
+    stale = resolve(imp, exp, now, baseline=b)
+    assert stale.reliability == "partial_lower_bound"
+    # a multi-day gap in the rows
+    imp, exp = _from_date(date(2026, 4, 1), now)
+
+    def cut(rows):
+        return [p for p in rows if not local(2026, 4, 2) <= p[0] < local(2026, 4, 4)]
+
+    gap = resolve(cut(imp), cut(exp), now, baseline=b)
+    assert gap.reliability == "partial_lower_bound" and gap.gap_days > 0
+    # no rows at all: baseline alone, partial
+    none = resolve([], [], now, baseline=b)
+    assert (none.headroom_kwh, none.reliability) == (500.0, "partial_lower_bound")
