@@ -469,3 +469,151 @@ def test_legacy_tariff_without_netting_is_priced_as_before(
     p = _problem(plain)
     assert list(p.import_price) == pytest.approx(imp[: len(p.import_price)])
     assert list(p.export_price) == pytest.approx(exp[: len(p.export_price)])
+
+
+# ---- Group 4: unconfirmed 2027 supplier profile, bridge mask -------------------
+
+_SOURCE = {
+    "url": "https://example.invalid/terms",
+    "retrieved_at": "2026-06-01",
+    "doc_date": None,
+}
+
+
+def _comp(kind: str, value: float | None, confirmed: bool, unit: str) -> dict:
+    comp = {
+        "kind": kind,
+        "value": value,
+        "unit": unit,
+        "incl_vat": False,
+        "condition": None,
+        "confirmed": confirmed,
+        "status": "confirmed" if confirmed else "missing",
+    }
+    if confirmed:
+        comp["source_url"] = _SOURCE["url"]
+        comp["source_date"] = _SOURCE["retrieved_at"]
+    return comp
+
+
+def _synthetic_registry():
+    """2026 profile fully confirmed; 2027 profile with empty markup and fee."""
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import load_registry
+
+    def profile(valid_from, valid_to, version, comps):
+        return {
+            "supplier_id": "synthetic_supplier",
+            "contract_id": "synthetic_contract",
+            "valid_from": valid_from,
+            "valid_to": valid_to,
+            "version": version,
+            "source": _SOURCE,
+            "resolution": "quarter",
+            "battery_double_tax": "unknown",
+            "components": comps,
+        }
+
+    return load_registry(
+        {
+            "schema_version": 1,
+            "data_version": 1,
+            "generated_at": "2026-06-01T00:00:00+00:00",
+            "profiles": [
+                profile(
+                    "2026-01-01",
+                    "2027-01-01",
+                    1,
+                    [
+                        _comp("purchase_markup", 0.02, True, "eur_per_kwh"),
+                        _comp("fixed_monthly", 5.0, True, "eur_per_month"),
+                    ],
+                ),
+                profile(
+                    "2027-01-01",
+                    None,
+                    2,
+                    [
+                        _comp("purchase_markup", None, False, "eur_per_kwh"),
+                        _comp("fixed_monthly", None, False, "eur_per_month"),
+                    ],
+                ),
+            ],
+        }
+    )
+
+
+def _unconfirmed_2027_snapshot(starts: list[datetime]) -> b.BridgeSnapshot:
+    """Runner-style snapshot: per-step assessment from the synthetic registry."""
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        assess_tariffs_by_step,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import profile_at
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import Resolution
+
+    registry = _synthetic_registry()
+    resolutions = []
+    for t in starts:
+        day = t.astimezone(AMS).date()
+        prof = profile_at(registry, "synthetic_supplier", "synthetic_contract", day)
+        resolutions.append(Resolution(prof, day >= END, ()))
+    _, imp, exp = _priced(starts)
+    by_step = assess_tariffs_by_step(
+        TERMS,
+        resolutions,
+        starts,
+        AMS,
+        import_prices=imp,
+        export_prices=exp,
+        supplier_configured=True,
+    )
+    return _snapshot(
+        starts,
+        import_prices=tuple(imp),
+        export_prices=tuple(exp),
+        tariffs_confirmed=not any(by_step.blocked),
+        tariff_reasons=by_step.reasons,
+        tariff_blocked_steps=by_step.blocked,
+        netting_quarters=tuple(_is_netting(t) for t in starts),
+    )
+
+
+def _mask_by_start(starts: list[datetime], first: int = 0) -> dict[datetime, bool]:
+    snap = _unconfirmed_2027_snapshot(starts[first:])
+    assert snap.tariffs_confirmed is False
+    steps = starts[first:]
+    p = _problem(snap)
+    assert p.block_arbitrage is False and p.block_arbitrage_steps is not None
+    return dict(zip(steps, p.block_arbitrage_steps, strict=True))
+
+
+def test_unconfirmed_2027_masks_only_2027_quarters_in_bridge() -> None:
+    starts = _starts()
+    # Window from 4 quarters before local midnight 1-1-2027.
+    window = starts[STEPS_PER_DAY - 4 : STEPS_PER_DAY + 8]
+    snap = _unconfirmed_2027_snapshot(window)
+    assert snap.tariffs_confirmed is False
+    p = _problem(snap)
+    assert p.block_arbitrage is False
+    mask = p.block_arbitrage_steps
+    assert mask is not None and len(mask) == len(window)
+    for t, blocked in zip(window, mask, strict=True):
+        assert blocked is (t.astimezone(AMS).year == 2027)
+    assert mask[:4] == (False,) * 4 and mask[4:] == (True,) * 12
+
+    # A 2027 quarter is blocked rather than valued as 0.5 x the supply price.
+    k = 6
+    supply = _market(len(starts))[STEPS_PER_DAY + 2]
+    assert mask[k] is True
+    assert p.export_price[k] != pytest.approx(0.5 * supply)
+
+
+def test_unconfirmed_2027_block_does_not_depend_on_the_window_start() -> None:
+    starts = _starts()
+    base = STEPS_PER_DAY - 4
+    full = _mask_by_start(starts[base : base + 12])
+    for shift in (0, 1, 3):
+        shifted = _mask_by_start(starts[base : base + 12], first=shift)
+        assert all(shifted[t] == full[t] for t in shifted)
+        assert all(
+            full[t] is (t.astimezone(AMS).year == 2027) for t in shifted
+        )

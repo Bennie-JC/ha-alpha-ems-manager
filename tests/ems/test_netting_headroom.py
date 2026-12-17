@@ -249,3 +249,37 @@ def test_ac9_module_is_pure():
         elif isinstance(n, ast.ImportFrom) and n.level == 0:
             mods.add((n.module or "").split(".")[0])
     assert not mods & {"homeassistant", "aiohttp", "os", "pathlib", "requests"}
+
+
+def _new_year_basis(now):
+    first = local(2026, 1, 1) - timedelta(hours=1)
+    hours = int((now - first).total_seconds() // 3600)
+    return series(first, hours, imp_step), series(first, hours, exp_step)
+
+
+def test_headroom_one_minute_before_new_year():
+    now = local(2026, 12, 31, 23) + timedelta(minutes=59)
+    imp, exp = _new_year_basis(now)
+    r = resolve(imp, exp, now)
+    assert r.source == "statistics"
+    assert r.headroom_kwh == 364 * (10.0 - 3.0)  # noon deltas 2 Jan .. 31 Dec
+    assert r.fallback_reason is None
+    assert r.period_end == local(2027, 1, 1)
+
+
+def test_headroom_zero_at_new_year():
+    now = local(2027, 1, 1)
+    imp, exp = _new_year_basis(now)
+    r = resolve(imp, exp, now)
+    assert r.headroom_kwh == 0.0
+    assert r.source == "none"
+    assert r.fallback_reason == "period_ended"
+
+
+def test_restart_at_midnight_is_stateless():
+    for now in (
+        local(2026, 12, 31, 23) + timedelta(minutes=59),
+        local(2027, 1, 1),
+    ):
+        imp, exp = _new_year_basis(now)
+        assert resolve(imp, exp, now) == resolve(imp, exp, now)
