@@ -383,13 +383,22 @@ def _missing(kind):
 
 def _frank_pair():
     p26 = profile(
-        [comp("purchase_markup", 0.02), comp("fixed_monthly", 7.0)],
+        [
+            comp("purchase_markup", 0.02),
+            comp("feed_in_markup", 0.0182),
+            comp("fixed_monthly", 7.0),
+        ],
         "2026-01-01",
         "2027-01-01",
         1,
     )
     p27 = profile(
-        [_floor(0.5), _missing("purchase_markup"), _missing("fixed_monthly")],
+        [
+            _floor(0.5),
+            comp("feed_in_fee_per_kwh", 0.06),
+            _missing("purchase_markup"),
+            _missing("fixed_monthly"),
+        ],
         "2027-01-01",
         None,
         2,
@@ -409,11 +418,13 @@ def test_frank_boundary_2027_keeps_safe_fallback():
     # last 2026 quarter: confirmed markup and fixed fee of the 2026 profile
     assert old.import_price == pytest.approx((0.1 + 0.02 + 0.1) * 1.21)
     assert old.fixed_monthly_eur == pytest.approx(7.0 * 1.21)
+    assert old.net_feed_in == pytest.approx(0.1 + 0.0182)  # EUR markup added
     assert old.unconfirmed_kinds == ()
-    # first 2027 quarter: no markup priced, no fixed fee, floor is 0.5 * market
+    # first 2027 quarter: no markup priced, no fixed fee
     assert new.import_price == pytest.approx((0.1 + 0.1) * 1.21)
     assert new.import_price < old.import_price
-    assert new.net_feed_in == pytest.approx(0.1)
+    # 0.10 - 0.06 fee = 0.04 is below the floor 0.5 * 0.10: the floor lifts it
+    assert new.net_feed_in == pytest.approx(0.05)
     assert new.fixed_monthly_eur == 0.0
 
 
@@ -427,8 +438,8 @@ def test_frank_boundary_2027_missing_terms_are_flagged_not_zero_filled():
         assert by_kind[kind].value is None
         assert by_kind[kind].confirmed is False
     # the confirmed fraction feed-in floor of 2027 stays in force
-    [low] = calc(reg, [0.04], _boundary_starts()[1:], tax=0.0)
-    assert low.net_feed_in == pytest.approx(0.04)
+    # (market 0.10 - fee 0.06 = 0.04 would be below the floor of 0.05)
+    assert new.net_feed_in == pytest.approx(0.5 * 0.1)
 
 
 def test_feed_in_markup_is_added_not_deducted():
