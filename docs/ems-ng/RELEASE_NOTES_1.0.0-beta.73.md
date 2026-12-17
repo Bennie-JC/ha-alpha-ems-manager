@@ -4,6 +4,18 @@ Every point below is proven by synthetic tests only. None of it is yet proven on
 
 Points: (a) emergency reserve at a grid outage, (b) battery wear and life, (c) supplier and tariffs, (d) hold equals execution, reserve floor tolerance, restart burst resume and netting, (e) learning, (f) monitoring and financial validation.
 
+## Release gates 7-11
+
+These lines are checked by the release workflow
+(see [`RELEASE_READINESS.md`](RELEASE_READINESS.md)). A pass below means the
+gate's repository tests are green; it is synthetic proof, not live proof.
+
+- Gate 7: evidence FINANCIAL_RELEASE_VALIDATION.md (pass or fail is set by the release step only; the daily settlement and finance tests are under "Point f" above)
+- Gate 8: pass (reserve protection, evidence: tests/ems/test_emergency_reserve_*.py; the outage reserve fixes are under "Grid outage: emergency reserve fixes")
+- Gate 9: pass (sensor values, evidence: scripts/dashboard_e2e/expect.py and tests/test_expectation_sensors.py)
+- Gate 10: pass (practice regression, evidence: tests/test_release_regressions.py)
+- Gate 11: evidence scripts/restart_cycle/ and POST_RESTART_CHECKLIST.md (restart cycle result JSON; pass or fail is set by the release step only; the restart burst resume is under "Point d" above)
+
 ## Point a: Emergency reserve at a grid outage
 
 Proof level: synthetic test only, not yet proven on a live installation.
