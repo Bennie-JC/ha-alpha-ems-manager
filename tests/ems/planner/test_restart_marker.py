@@ -305,7 +305,14 @@ async def test_save_recovery_opens_throttles_and_clears() -> None:
     chain.recovery_started_at = NOW
     await shadow._save_recovery(coord, NOW)
     await shadow._save_recovery(coord, NOW)
-    assert saved == [{"started_at": NOW.isoformat(), "reloads": 0}]
+    assert saved == [
+        {
+            "started_at": NOW.isoformat(),
+            "reloads": 0,
+            "ok_streak": RECOVERY_CYCLES,
+            "streak_at": NOW.isoformat(),
+        }
+    ]
     chain.reloads = 1
     await shadow._save_recovery(coord, NOW + timedelta(seconds=10))  # throttled
     assert len(saved) == 1

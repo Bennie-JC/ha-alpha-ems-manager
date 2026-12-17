@@ -4599,6 +4599,7 @@ class LiveSelector:
         marker_valid: bool,
         recovery: tuple[datetime, int] | None = None,
         marker_present: bool = False,
+        restored_streak: int = 0,
     ) -> None:
         """Arm the first-action gate; no valid marker means a cold start.
 
@@ -4611,6 +4612,7 @@ class LiveSelector:
             cycle_minutes=PLAN_CYCLE_MINUTES,
             recovery_started_at=started,
             reloads=0 if started is None else reloads + 1,
+            restored_streak=restored_streak,
         )
         self.marker_honoured = marker_valid
         self.restart_source = "marker" if marker_valid else "cold"
