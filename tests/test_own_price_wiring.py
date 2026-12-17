@@ -681,6 +681,74 @@ async def test_listeners_are_removed_on_stop_and_unload_registers_it(hass) -> No
 
 
 @pytest.mark.asyncio
+async def test_start_price_watch_fills_the_list_the_diagnostics_aggregate(
+    hass,
+) -> None:
+    import json
+
+    from custom_components.alpha_ems_manager.diagnostics import _price_watch_block
+
+    store = PriceStore(hass, "entry_w")
+    _publish_today(hass)
+    c, _planned = _wired(hass, store, _FakeService(store))
+    assert _price_watch_block(c) == {
+        "last_price_update_seen_at": None,
+        "last_signature": None,
+        "watched_entities": [],
+        "events_seen": 0,
+        "events_ignored_identical": 0,
+    }
+    with patch.object(coord_mod, "discover_frank", return_value=_CAP):
+        c._start_price_watch()
+    assert len(c.price_watches) == 2
+    # One real change on the own store (an identical re-fetch fires no event).
+    store.put_day(_flat_day(TOMORROW, 0.1), datetime(2026, 6, 10, tzinfo=UTC))
+    await _settle(hass)
+    store.put_day(_flat_day(TOMORROW, 0.1), datetime(2026, 6, 10, tzinfo=UTC))
+    await _settle(hass)
+    # One identical (unrelated-state) event on the Frank source.
+    hass.states.async_set("sensor.t_today", "9", {"prices": _blocks(0.2)})
+    await _settle(hass)
+    block = _price_watch_block(c)
+    assert block["events_seen"] == 2
+    assert block["events_ignored_identical"] == 1
+    assert set(block["watched_entities"]) >= {"sensor.t_today", "sensor.t_tomorrow"}
+    assert block["last_price_update_seen_at"] is not None
+    assert block["last_signature"].count(":") == 1  # one digest per watch
+    json.dumps(block)
+    c._stop_price_watch()
+
+
+def test_price_watch_block_aggregates_two_watches() -> None:
+    from custom_components.alpha_ems_manager.diagnostics import _price_watch_block
+
+    def watch(ids, at, sig, seen, ignored):
+        return SimpleNamespace(
+            diagnostics=lambda: {
+                "last_price_update_seen_at": at,
+                "last_signature": sig,
+                "watched_entities": ids,
+                "events_seen": seen,
+                "events_ignored_identical": ignored,
+            }
+        )
+
+    c = SimpleNamespace(
+        price_watches=[
+            watch(["sensor.a"], "2027-01-01T10:00:00+00:00", "aaa", 3, 1),
+            watch(["sensor.b"], "2027-01-01T11:00:00+00:00", "bbb", 2, 2),
+        ]
+    )
+    assert _price_watch_block(c) == {
+        "last_price_update_seen_at": "2027-01-01T11:00:00+00:00",
+        "last_signature": "aaa:bbb",
+        "watched_entities": ["sensor.a", "sensor.b"],
+        "events_seen": 5,
+        "events_ignored_identical": 3,
+    }
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("reserve", ["off", "on_not_raised", "on_raised"])
 async def test_price_event_leaves_floor_and_season_dwell_alone(hass, reserve) -> None:
     _publish_today(hass)

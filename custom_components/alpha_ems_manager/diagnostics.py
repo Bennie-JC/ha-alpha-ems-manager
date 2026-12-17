@@ -1706,6 +1706,22 @@ def _price_source_report(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+def _price_watch_block(coordinator: Any) -> dict[str, Any]:
+    """Aggregate the price watches: counters and timestamps, no price values."""
+    watches = getattr(coordinator, "price_watches", None) or []
+    parts = [w.diagnostics() for w in watches]
+    seen = [p["last_price_update_seen_at"] for p in parts]
+    seen = [x for x in seen if x]
+    sigs = [p["last_signature"] for p in parts if p["last_signature"]]
+    return {
+        "last_price_update_seen_at": max(seen) if seen else None,
+        "last_signature": ":".join(sigs) if sigs else None,
+        "watched_entities": [e for p in parts for e in p["watched_entities"]],
+        "events_seen": sum(p["events_seen"] for p in parts),
+        "events_ignored_identical": sum(p["events_ignored_identical"] for p in parts),
+    }
+
+
 def _price_fallback_report(service: Any) -> dict[str, Any]:
     """Active source, per-source health and the bounded fallback history.
 
@@ -2339,6 +2355,7 @@ async def async_get_config_entry_diagnostics(
                     "copy here would drift away from it"
                 ),
             },
+            "watch": _price_watch_block(coordinator),
             "tariff_rules": {
                 **_tariff_rules_block(config, dt_util.now().date()),
             },

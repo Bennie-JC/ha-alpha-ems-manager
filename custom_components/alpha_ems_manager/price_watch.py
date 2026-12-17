@@ -77,6 +77,31 @@ class PriceWatch:
         """Return a copy of the current per-day signatures."""
         return dict(self._signatures)
 
+    @property
+    def last_signature(self) -> str | None:
+        """Short digest over every per-day signature; None before the baseline.
+
+        Twelve hex characters: enough to see a change, short enough that the
+        diagnostics privacy scan does not read it as a token.
+        """
+        if not self._signatures:
+            return None
+        joined = ",".join(f"{d}:{s}" for d, s in sorted(self._signatures.items()))
+        return hashlib.sha256(joined.encode()).hexdigest()[:12]
+
+    def diagnostics(self) -> dict[str, Any]:
+        """Counters and timestamps only; never a price value."""
+        seen = self.last_update_seen
+        return {
+            "last_price_update_seen_at": seen.isoformat() if seen else None,
+            "last_signature": self.last_signature,
+            "watched_entities": (
+                list(self._adapter.watched_entity_ids()) if self._adapter else []
+            ),
+            "events_seen": self.events_seen,
+            "events_ignored_identical": self.events_ignored_identical,
+        }
+
     def _compute(self) -> dict[str, str]:
         return {
             str(day): day_signature(content)

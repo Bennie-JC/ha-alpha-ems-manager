@@ -481,3 +481,17 @@ update option off, and creates no repair issue or notification. The block holds
 `no_profile` or `no_supplier`), `missing_kinds`, `unconfirmed_kinds`, `statutory_status`
 (state per statutory field) and `next_year_ready`. It shows names only, never amounts.
 Before the first run the whole block is `null`.
+
+### Price watch and last replan
+
+The `price` block holds a `watch` block next to `tariff_gate`. It shows whether Alpha EMS
+saw a price update and what it did with it: `last_price_update_seen_at` (timezone-aware
+time of the last price event), `last_signature` (a digest of the watched price days, never
+a price), `watched_entities`, `events_seen` and `events_ignored_identical` (events that
+carried no price change). Before any event the times are `null` and the counters `0`.
+
+The `ems_shadow` block holds a `last_replan` block next to `last_trigger`: `trigger` and
+`reason` (the planner cause, for example `price_set`, `quarter`, `initial` or `season`),
+`at` (when the replan ran) and `price_event_to_replan_seconds` (seconds from the price event
+to the replan; only set for a `price_set` replan, otherwise `null`). Diagnostics only: no
+entity and no notification.

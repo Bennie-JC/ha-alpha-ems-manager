@@ -37,6 +37,37 @@ def test_signature_ignores_unrelated_and_float_noise():
     assert a != day_signature(_day([0.1, 0.2], avail=False))
 
 
+async def test_diagnostics_counters_and_json_before_and_after_events():
+    import json
+    from datetime import UTC, datetime
+
+    days = {"d1": _day([0.1])}
+    on_change = AsyncMock()
+    watch = PriceWatch(
+        MagicMock(),
+        lambda: days,
+        on_change,
+        lambda: datetime(2027, 1, 1, tzinfo=UTC),
+        _Adapter(["sensor.a"]),
+    )
+    before = watch.diagnostics()
+    assert before["last_price_update_seen_at"] is None
+    assert before["last_signature"] is None
+    assert before["events_seen"] == before["events_ignored_identical"] == 0
+    with patch.object(pw, "async_track_state_change_event"):
+        watch.start()
+    await watch.async_handle_event()
+    days["d1"] = _day([0.5])
+    await watch.async_handle_event()
+    after = watch.diagnostics()
+    assert after["watched_entities"] == ["sensor.a"]
+    assert after["events_seen"] == 2
+    assert after["events_ignored_identical"] == 1
+    assert after["last_price_update_seen_at"].startswith("2027-01-01")
+    assert after["last_signature"] != before["last_signature"]
+    json.dumps(after)
+
+
 async def test_identical_updates_ignored():
     days = {"d1": _day([0.1, 0.2])}
     watch, on_change, _ = _make(days)
