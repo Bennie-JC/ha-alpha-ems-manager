@@ -344,6 +344,14 @@ en kan de slijtage per kWh te hoog zijn. Onbekende waarden zijn `null`. Dit is a
 weergave: de slijtagewaarde verandert nooit. De doorvoer komt uit SoC-stappen en is dus een
 benadering.
 
+Het blok `wear_cost.calendar_ageing` modelleert veroudering die niet van cycli afhangt. De
+sleutels zijn `expected_remaining_years` (het kleinste van de garantiejaren en de
+garantiecycli gedeeld door de lopende cycli per jaar; `null` onder 30 getelde dagen),
+`binding_limit` (`time` of `throughput`), `calendar_eur_per_day` (netto investering x
+(1 - restwaarde) x kalenderaandeel / (garantiejaren x 365)), `calendar_share`, `source` en
+`status` (`confirmed` of `aanname`; het aandeel is een aanname, dus `aanname`). Dit is alleen
+weergave: de kalenderkosten komen nooit in de slijtagewaarde per kWh of in de LP.
+
 ## Wordt PV-curtailment gepland?
 
 Het `price`-blok bevat een `curtailment`-blok naast `tariff_gate`. Het toont of het laatste

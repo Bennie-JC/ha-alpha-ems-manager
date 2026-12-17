@@ -282,3 +282,22 @@ def test_every_reader_gets_the_derived_value_and_capacity_source() -> None:
         resolved_wear_dc(system).eur_per_dc_kwh
     )
     assert planned.source == "derived"
+
+
+def test_calendar_term_never_changes_the_marginal_wear_value() -> None:
+    """AC-3: the calendar report is display only; the LP value is the same."""
+    from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
+        calendar_ageing_report,
+    )
+
+    options = {"battery_investment_eur": 8000.0, "battery_warranty_cycles": 4000}
+    before = resolve_wear_dc(options, 10.0, "system", 0.95, 0.95).eur_per_dc_kwh
+    report = calendar_ageing_report({}, 10.0, 4000, 10, 8000.0, 40, 0.3)
+    after = resolve_wear_dc(options, 10.0, "system", 0.95, 0.95).eur_per_dc_kwh
+    assert report["calendar_eur_per_day"] > 0
+    assert before == after
+    import inspect
+
+    assert not any(
+        "calendar" in name for name in inspect.signature(resolve_wear_dc).parameters
+    )

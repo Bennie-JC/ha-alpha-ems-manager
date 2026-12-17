@@ -1629,6 +1629,7 @@ async def test_wear_cost_block_shape_and_value(
         "formula",
         "basis",
         "time_bound",
+        "calendar_ageing",
     }
     assert block["basis"] == "dc_discharge"
     assert block["source"] == "derived"
@@ -1662,6 +1663,61 @@ async def test_wear_cost_time_bound_block(
     assert block["time_bound_efc_per_year"] == 500.0
     json.dumps(diag, default=str)
     json.dumps(block)
+
+
+async def test_wear_cost_calendar_ageing_block(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-2/AC-4: the block pins its key set and labels the share an aanname."""
+    import json
+
+    options = dict(setup_integration.options)
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**options, "battery_investment_eur": 10000.0}
+    )
+    diag = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = diag["wear_cost"]["calendar_ageing"]
+    assert set(block) == {
+        "expected_remaining_years",
+        "binding_limit",
+        "calendar_eur_per_day",
+        "calendar_share",
+        "source",
+        "status",
+    }
+    assert block["status"] == "aanname"
+    assert block["calendar_eur_per_day"] > 0
+    assert block["expected_remaining_years"] is None  # no counted days yet
+    json.dumps(block)
+
+
+def test_calendar_ageing_block_through_the_diagnostics_helper() -> None:
+    """AC-4: synthetic exposure and inputs reach the block."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _calendar_ageing_block,
+    )
+
+    days = {f"d{i}": {"step_quarters": 96, "throughput_kwh": 20.0} for i in range(40)}
+    inputs = {
+        "capacity_kwh": 10.0,
+        "warranty_cycles": 5000,
+        "warranty_years": 10,
+        "net_investment_eur": 5000.0,
+        "residual_value_percent": 20,
+    }
+    block = _calendar_ageing_block(
+        SimpleNamespace(wear_exposure=SimpleNamespace(days=days)), inputs
+    )
+    assert block["binding_limit"] == "time"
+    assert block["expected_remaining_years"] == 10
+    assert block["calendar_eur_per_day"] == round(
+        5000 * 0.8 * block["calendar_share"] / 3650, 4
+    )
+    empty = _calendar_ageing_block(SimpleNamespace(), {})
+    assert empty["expected_remaining_years"] is None
+    assert empty["calendar_eur_per_day"] is None
 
 
 def test_time_bound_block_without_wear_exposure() -> None:
