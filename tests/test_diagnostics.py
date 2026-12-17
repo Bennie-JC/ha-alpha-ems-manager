@@ -656,6 +656,7 @@ async def test_insight_block_has_all_keys_and_none_without_data(
         "curtailment",
         "weekly_ledger",
         "year_totals",
+        "netting_headroom",
         "reconciliation",
         "weather_quality",
         "trading_gain_vs_self_consumption_eur",
@@ -719,6 +720,136 @@ async def test_insight_year_totals_show_source_and_flag(
     block = payload["insight"]["year_totals"]
     assert block["import_reason"] == "not_configured"
     assert block["export_reason"] == "no_row_at_year_start"
+
+
+_NETTING_HEADROOM_KEYS = {
+    "headroom_source",
+    "period_start",
+    "period_end",
+    "period_start_source",
+    "headroom_kwh",
+    "lower_bound_kwh",
+    "reliability",
+    "covered_from",
+    "uncovered_days",
+    "gap_days",
+    "reset_events",
+    "last_row_age_h",
+    "fallback_active",
+    "fallback_reason",
+}
+
+
+def _headroom(**kw):
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.tariffs.netting_headroom import (
+        NettingHeadroom,
+    )
+
+    base = {
+        "headroom_kwh": 120.0,
+        "lower_bound_kwh": 0.0,
+        "reliability": "complete",
+        "source": "statistics",
+        "period_start": datetime(2026, 12, 31, 23, tzinfo=UTC),
+        "period_end": datetime(2027, 12, 31, 23, tzinfo=UTC),
+        "covered_from": datetime(2026, 12, 31, 23, tzinfo=UTC),
+        "uncovered_days": 0,
+        "gap_days": 0,
+        "reset_events": 0,
+        "last_row_age_h": 0.5,
+        "fallback_reason": None,
+    }
+    return NettingHeadroom(**{**base, **kw})
+
+
+async def test_insight_netting_headroom_missing_is_all_none(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """No runner result: the 14 keys are present, all None, JSON-safe."""
+    import json
+
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow.netting_headroom = None
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["insight"]["netting_headroom"]
+    assert set(block) == _NETTING_HEADROOM_KEYS
+    assert all(v is None for v in block.values())
+    json.dumps(payload["insight"])
+
+
+async def test_insight_netting_headroom_complete_has_no_fallback(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Complete statistics: fallback inactive, reason None, exactly 14 keys."""
+    import json
+
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow.netting_headroom = _headroom()
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["insight"]["netting_headroom"]
+    assert set(block) == _NETTING_HEADROOM_KEYS
+    assert block["fallback_active"] is False
+    assert block["fallback_reason"] is None
+    assert block["headroom_source"] == "statistics"
+    assert block["headroom_kwh"] == 120.0
+    assert block["period_start"] == "2026-12-31T23:00:00+00:00"
+    json.dumps(payload["insight"])
+
+
+async def test_insight_netting_headroom_fallback_shows_reason(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A lower-bound fallback is flagged active with its reason."""
+    import json
+
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow.netting_headroom = _headroom(
+        headroom_kwh=40.0,
+        lower_bound_kwh=40.0,
+        reliability="partial_lower_bound",
+        source="statistics_lower_bound",
+        uncovered_days=30,
+        fallback_reason="no_row_at_period_start",
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["insight"]["netting_headroom"]
+    assert block["fallback_active"] is True
+    assert block["fallback_reason"] == "no_row_at_period_start"
+    assert block["reliability"] == "partial_lower_bound"
+    assert block["uncovered_days"] == 30
+    json.dumps(payload["insight"])
+
+
+async def test_insight_netting_headroom_non_statistics_source_is_fallback(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A manual source without a reason still counts as fallback."""
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow.netting_headroom = _headroom(source="manual")
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["insight"]["netting_headroom"]
+    assert block["fallback_active"] is True
+    assert block["fallback_reason"] is None
+
+
+async def test_insight_netting_headroom_period_start_source(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Default calendar year without option, ``option`` with a stored date."""
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow.netting_headroom = _headroom()
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert (
+        payload["insight"]["netting_headroom"]["period_start_source"]
+        == "default_calendar_year"
+    )
+    coordinator.config = replace(
+        coordinator.config, netting_period_start_month=7, netting_period_start_day=1
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["insight"]["netting_headroom"]["period_start_source"] == "option"
 
 
 async def test_unloaded_entry_reports_the_price_source_disabled(
@@ -1570,6 +1701,27 @@ async def test_wear_cost_block_reports_the_floor(
     assert diag["wear_cost"]["value"] == pytest.approx(
         _configured_wear_dc(setup_integration.runtime_data)
     )
+
+
+async def test_wear_cost_floor_origin_for_a_stored_option(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A stored 0.05 binds as a floor; clearing it returns to a non-floor source."""
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    options = dict(setup_integration.options)
+    options["battery_throughput_cost_eur_per_kwh"] = 0.05
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    diag = await async_get_config_entry_diagnostics(hass, setup_integration)
+    inputs = resolved_wear_dc(setup_integration.runtime_data).inputs
+    assert diag["wear_cost"]["source"] == "floor"
+    assert inputs["floor_binding"] is True
+    assert inputs["floor_eur_per_ac_kwh"] == pytest.approx(0.05)
+
+    options.pop("battery_throughput_cost_eur_per_kwh")
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    diag = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert diag["wear_cost"]["source"] != "floor"
 
 
 async def test_installation_profile_evidence_shape_is_pinned(

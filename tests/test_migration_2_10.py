@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -66,3 +68,35 @@ async def test_the_step_is_idempotent(hass: HomeAssistant) -> None:
     assert dict(entry.options) == first
     assert await async_migrate_entry(hass, entry) is True
     assert dict(entry.options) == first
+
+
+def _resolution(options):
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    coord = SimpleNamespace(
+        config=SimpleNamespace(battery_capacity_kwh=22.8),
+        entry=SimpleNamespace(data={}, options=options),
+    )
+    return resolved_wear_dc(coord)
+
+
+async def test_a_stored_legacy_default_resolves_to_derived_after_migration(
+    hass: HomeAssistant,
+) -> None:
+    """The dropped 0.005 leaves no floor: the source is the derived value."""
+    from custom_components.alpha_ems_manager.const import WEAR_SOURCE_DERIVED
+
+    entry = _entry(
+        hass,
+        {
+            KEY: LEGACY_UNTOUCHED_WEAR_DEFAULT,
+            "battery_investment_eur": 11000,
+            "battery_warranty_cycles": 10000,
+        },
+    )
+    assert await async_migrate_entry(hass, entry) is True
+    assert KEY not in entry.options
+    resolution = _resolution(dict(entry.options))
+    assert resolution.source == WEAR_SOURCE_DERIVED
+    assert resolution.inputs["floor_eur_per_ac_kwh"] is None
+    assert resolution.inputs["floor_binding"] is False

@@ -231,6 +231,17 @@ statistics were or were not used: `ok`, `not_configured` (no energy entity set),
 told apart) or `no_row_at_year_start` (rows exist but none at or before the local 1 January
 start). The block is `null` until the first plan run.
 
+The nested block `insight.netting_headroom` shows where the netting headroom comes from.
+It always has these keys: `headroom_source` (`statistics`, `manual`,
+`statistics_lower_bound`, `ledger` or `none`), `period_start`, `period_end` (ISO UTC),
+`period_start_source` (`default_calendar_year` or `option`), `headroom_kwh`,
+`lower_bound_kwh`, `reliability` (`complete`, `partial_lower_bound` or `unreliable`),
+`covered_from`, `uncovered_days`, `gap_days`, `reset_events`, `last_row_age_h`,
+`fallback_active` (true when `fallback_reason` is set or the source is not complete
+statistics) and `fallback_reason` (for example `no_row_at_period_start`, `too_short`,
+`stale`, `negative`, `manual_differs`, `period_ended`). All values are `null` until the
+runner has resolved a headroom. The per-quarter basis stays in `price.netting`.
+
 
 ---
 

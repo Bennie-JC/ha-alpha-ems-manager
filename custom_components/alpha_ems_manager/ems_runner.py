@@ -288,6 +288,7 @@ from .ems_bridge import (
     resolved_wear_dc,
     shadow_pv_only_problem,
     solve_joint,
+    usage_ratio_for,
 )
 from .ems_history import (
     add_back_flexible,
@@ -1919,6 +1920,7 @@ def snapshot_from_refresh(
         ),
         wear_options=options,
         wear_capacity_raise=capacity_raise_for(coordinator),
+        wear_usage_ratio=usage_ratio_for(coordinator, options),
         battery_export_margin_eur_per_kwh=getattr(
             cfg, "battery_export_margin_eur_per_kwh", 0.0
         ),

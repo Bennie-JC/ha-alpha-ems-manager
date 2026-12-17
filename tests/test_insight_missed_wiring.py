@@ -357,3 +357,19 @@ def test_day_close_uses_the_planner_wear_with_the_capacity_raise() -> None:
     over = _coord(_record(), options={CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.04})
     over.capacity_trend = trend
     assert _captured_wear(over) == pytest.approx(0.04 * 2.0)
+
+
+def test_day_close_uses_the_learned_usage_ratio_like_the_other_readers() -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    days = {
+        f"2026-01-{i + 1:02d}": {"step_quarters": 96, "throughput_kwh": 3.0}
+        for i in range(40)
+    }
+    options = {"battery_investment_eur": 10000.0}
+    plain = _coord(_record(), options=options)
+    used = _coord(_record(), options=options)
+    used.wear_exposure = SimpleNamespace(days=days)
+    assert resolved_wear_dc(used).inputs["usage_ratio"] is not None
+    assert _captured_wear(used) == pytest.approx(resolved_wear_dc(used).eur_per_dc_kwh)
+    assert _captured_wear(used) < _captured_wear(plain)

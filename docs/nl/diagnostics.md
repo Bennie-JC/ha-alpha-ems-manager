@@ -231,6 +231,17 @@ ingesteld), `no_statistics` (helemaal geen rijen; dit omvat ook geen recorder en
 die niet te onderscheiden zijn) of `no_row_at_year_start` (er zijn rijen, maar geen op of voor
 de lokale start van 1 januari). Het blok is `null` tot de eerste planrun.
 
+Het geneste blok `insight.netting_headroom` toont waar de saldeerruimte vandaan komt.
+Het heeft altijd deze sleutels: `headroom_source` (`statistics`, `manual`,
+`statistics_lower_bound`, `ledger` of `none`), `period_start`, `period_end` (ISO UTC),
+`period_start_source` (`default_calendar_year` of `option`), `headroom_kwh`,
+`lower_bound_kwh`, `reliability` (`complete`, `partial_lower_bound` of `unreliable`),
+`covered_from`, `uncovered_days`, `gap_days`, `reset_events`, `last_row_age_h`,
+`fallback_active` (waar als `fallback_reason` gezet is of de bron geen volledige
+statistieken is) en `fallback_reason` (bijvoorbeeld `no_row_at_period_start`, `too_short`,
+`stale`, `negative`, `manual_differs`, `period_ended`). Alle waarden zijn `null` tot de
+runner een saldeerruimte heeft bepaald. De basis per kwartier blijft in `price.netting`.
+
 ---
 
 ## Wat zegt het dashboard-blok?
