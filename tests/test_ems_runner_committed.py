@@ -303,9 +303,15 @@ def test_runner_self_consume_row_ignores_sustained_power_but_not_energy_gap(
     record = runner.plan_execution._planned[slot]
     assert record.action == "self_consume"
     assert record.no_command is True
-    for m in range(15):
-        runner.plan_execution.sample(slot + timedelta(minutes=m), 0.0, discharge_w)
+    meter = BatteryFlowMeter(slot.tzinfo)
+    for m in range(16):
+        moment = slot + timedelta(minutes=m)
+        meter.add_sample(moment, -discharge_w)
+        runner.plan_execution.sample(moment, 0.0, discharge_w)
     runner.plan_execution.close(slot + timedelta(minutes=15))
+    runner.plan_execution.resolve(
+        slot, *resolve_quarter_measurement(meter.closed_quarter(slot), 0.8)
+    )
     days = runner.diagnostics()["plan_execution"]["hold_divergence"]["days"]
     day = days[record.day.isoformat()]
     assert day["quarters"] == 1
