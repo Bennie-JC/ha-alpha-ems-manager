@@ -121,6 +121,8 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "netting_period_start_day",
         "netting_period_start_month",
         "netting_ytd_balance_kwh",
+        "netting_baseline_kwh",
+        "netting_baseline_date",
         "grid_power_alt_entity",
         "grid_power_entity",
         "grid_power_sign",

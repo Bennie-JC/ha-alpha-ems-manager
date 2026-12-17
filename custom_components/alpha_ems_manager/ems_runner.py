@@ -261,6 +261,7 @@ from .ems.tariffs.from_options import (
 from .ems.tariffs.gate import TariffGateState, build_tariff_gate
 from .ems.tariffs.model import TariffRules
 from .ems.tariffs.netting_headroom import (
+    NettingBaseline,
     NettingHeadroom,
     netting_period_bounds,
     resolve_netting_headroom,
@@ -1633,6 +1634,17 @@ def _planner_power_limits(
         return _margin_charge(charge), discharge
 
 
+def _netting_baseline(cfg: Any) -> NettingBaseline | None:
+    """A dated baseline only when both options are set and valid, else ``None``."""
+    kwh = getattr(cfg, "netting_baseline_kwh", None)
+    on = getattr(cfg, "netting_baseline_date", None)
+    if isinstance(kwh, bool) or not isinstance(kwh, int | float):
+        return None
+    if not math.isfinite(kwh) or not isinstance(on, date) or isinstance(on, datetime):
+        return None
+    return NettingBaseline(float(kwh), on)
+
+
 def _period_start(cfg: Any) -> tuple[int, int]:
     """Settlement period start ``(month, day)`` of the config (default 1-1)."""
     month, day, _ = resolve_period_start(
@@ -1903,6 +1915,7 @@ def snapshot_from_refresh(
             _period_start(coordinator.config),
             getattr(coordinator.config, "netting_ytd_balance_kwh", None),
             getattr(getattr(coordinator, "ledger", None), "netting_ytd", NettingYtd()),
+            _netting_baseline(coordinator.config),
         ),
         pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
         pv_switch_open=getattr(

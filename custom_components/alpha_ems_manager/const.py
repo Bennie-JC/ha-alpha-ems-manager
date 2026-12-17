@@ -910,6 +910,8 @@ CONF_BATTERY_EFFICIENCY_OVERRIDE: Final = "battery_efficiency_override"
 #: Optional year-to-date netting balance (import minus export, kWh, 0 or more).
 #: Used only when recorder statistics cannot resolve the year totals.
 CONF_NETTING_YTD_BALANCE_KWH: Final = "netting_ytd_balance_kwh"
+CONF_NETTING_BASELINE_KWH: Final = "netting_baseline_kwh"
+CONF_NETTING_BASELINE_DATE: Final = "netting_baseline_date"
 #: Optional start (month and day) of the netting settlement period; both unset
 #: means 1 January. A partially filled pair counts as unset.
 CONF_NETTING_PERIOD_START_MONTH: Final = "netting_period_start_month"

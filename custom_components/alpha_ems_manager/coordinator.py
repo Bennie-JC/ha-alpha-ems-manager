@@ -202,6 +202,8 @@ from .const import (
     CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_MAX_EXPORT_KW,
+    CONF_NETTING_BASELINE_DATE,
+    CONF_NETTING_BASELINE_KWH,
     CONF_NETTING_PERIOD_START_DAY,
     CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_YTD_BALANCE_KWH,
@@ -1266,6 +1268,10 @@ class SourceConfig:
     #: Optional year-to-date netting balance in kWh (import minus export); only a
     #: last-resort budget source when recorder statistics are missing.
     netting_ytd_balance_kwh: float | None = None
+    #: Dated meter read (import minus export in kWh, read on the local date
+    #: ``netting_baseline_date``); both must be set for the baseline to count.
+    netting_baseline_kwh: float | None = None
+    netting_baseline_date: date | None = None
     #: Netting settlement period start (month, day); ``None`` = 1 January.
     netting_period_start_month: int | None = None
     netting_period_start_day: int | None = None
@@ -1374,6 +1380,10 @@ class SourceConfig:
             ),
             netting_ytd_balance_kwh=_optional_number(
                 value(CONF_NETTING_YTD_BALANCE_KWH)
+            ),
+            netting_baseline_kwh=_optional_number(value(CONF_NETTING_BASELINE_KWH)),
+            netting_baseline_date=_optional_local_date(
+                value(CONF_NETTING_BASELINE_DATE)
             ),
             netting_period_start_month=_optional_whole(
                 value(CONF_NETTING_PERIOD_START_MONTH)
@@ -1512,6 +1522,12 @@ def _optional_number(raw: Any) -> float | None:
     if value != value or abs(value) == float("inf"):
         return None
     return value
+
+
+def _optional_local_date(raw: Any) -> date | None:
+    """Return a stored ISO date option as a ``date``, or ``None`` when unusable."""
+    text = _optional_date(raw)
+    return date.fromisoformat(text) if text else None
 
 
 def _optional_date(raw: Any) -> str | None:
