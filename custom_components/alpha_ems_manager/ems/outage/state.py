@@ -5,6 +5,12 @@ Pure code with an injected clock: callers pass ``now`` (seconds, monotonic) to
 are BAD continuously for ``confirm_s``. UNKNOWN never counts as BAD, so a
 missing sensor or an internet outage never becomes an outage. Recovery is
 declared only after a stable-grid window, longer after a flicker.
+
+Why ``DEFAULT_CONFIRM_S`` is 30 s: a dip shorter than the window (a brief
+sag or a reading glitch) resets ``_bad_since`` and falls back to NORMAL, so it
+is never an outage; 30 s is also the default of the ``outage_confirm_seconds``
+option, the single tunable value. A single fed source (phase voltage alone)
+confirms on its own, after the same window.
 """
 
 from __future__ import annotations
@@ -82,8 +88,11 @@ class OutageStateMachine:
 
         bad = sorted(n for n, s in sources.items() if s is SourceState.BAD)
         good = sum(1 for s in sources.values() if s is SourceState.GOOD)
-        confirmable = len(bad) >= MIN_KNOWN_SOURCES
-        looks_good = not bad and good >= MIN_KNOWN_SOURCES
+        # Two agreeing sources are needed, but a single fed source (for example
+        # phase voltage alone) can stand on its own: it cannot be corroborated.
+        needed = min(MIN_KNOWN_SOURCES, max(1, len(sources)))
+        confirmable = len(bad) >= needed
+        looks_good = not bad and good >= needed
 
         if confirmable:
             if self._bad_since is None:

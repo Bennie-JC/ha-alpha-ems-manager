@@ -107,7 +107,43 @@ async def test_diagnostics_report_every_documented_section(
         "parameter_provenance",
         # The one wear value (EUR per DC kWh) and its basis.
         "wear_cost",
+        # When the current LP plan was computed (#2823).
+        "plan_meta",
+        # Stored finance day rows and their aggregates (#2824).
+        "finance_days",
     }
+
+
+async def test_outage_block_always_carries_the_grid_entry(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-2/AC-7: grid is always present; no status stays unknown."""
+    coordinator = setup_integration.runtime_data
+    coordinator.outage_status = None
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert set(payload["outage"]["grid"]) == {"source", "status", "unknown"}
+    assert payload["outage"]["grid"] == {
+        "source": "none",
+        "status": "unknown",
+        "unknown": True,
+    }
+    coordinator.outage_status = {
+        "state": "normal",
+        "grid": {"source": "phase_voltage", "status": "good", "unknown": False},
+    }
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["outage"]["grid"] == {
+        "source": "phase_voltage",
+        "status": "good",
+        "unknown": False,
+    }
+    # No usable source reading: unknown; an explicit false is kept.
+    assert payload["outage"]["source_unknown"] is True
+    coordinator.outage_status["source_unknown"] = False
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["outage"]["source_unknown"] is False
+    # The existing shadow export keys are kept next to it.
+    assert {"cycles", "modes_visited", "safety_hit_total"} <= set(payload["outage"])
 
 
 async def test_source_availability_and_units_are_reported(
@@ -706,6 +742,62 @@ async def test_insight_missed_reads_stored_evaluation_when_memory_is_empty(
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert payload["insight"]["missed"]["lost_eur"] is None
     assert payload["insight"]["missed"]["reason"] == "no_prices"
+
+
+async def test_insight_comparison_settles_the_stored_day(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The comparison shows the stored day's costs in EUR, or says why not."""
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    coordinator = setup_integration.runtime_data
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    empty = payload["insight"]["comparison"]
+    assert empty["realised_cost_eur"] is None
+    assert empty["saving_vs_baseline_eur"] is None
+    assert empty["reason"] == "no_closed_day"
+
+    yesterday = (dt_util.now().date() - timedelta(days=1)).isoformat()
+    coordinator.evidence_store.merge_section(
+        yesterday,
+        "evaluation",
+        {
+            "realised_cost_eur": {"value": 2.0, "label": "derived"},
+            "baseline_cost_eur": {"value": 3.5, "label": "derived"},
+            "hindsight_cost_eur": {"value": 1.5, "label": "model"},
+            "regret_eur": {"value": 0.5, "label": "model"},
+        },
+    )
+    coordinator.evidence_store.merge_section(
+        yesterday, "regret", {"steps": {"issued": {"value": 2.25, "label": "model"}}}
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    cmp = payload["insight"]["comparison"]
+    assert cmp["day"] == yesterday
+    assert cmp["realised_cost_eur"] == 2.0
+    assert cmp["baseline_cost_eur"] == 3.5
+    assert cmp["hindsight_cost_eur"] == 1.5
+    assert cmp["regret_eur"] == 0.5
+    assert cmp["issued_plan_cost_eur"] == 2.25
+    assert cmp["saving_vs_baseline_eur"] == 1.5
+    assert cmp["reason"] is None
+    assert cmp["assumptions"] is None
+    assert cmp["flags"] == ["assumptions_unrecorded"]
+    one = {
+        "round_trip_percent": 88.0,
+        "round_trip_source": "learned",
+        "wear_eur_per_dc_kwh": 0.03,
+        "wear_source": "derived",
+    }
+    coordinator.evidence_store.merge_section(
+        yesterday, "evaluation", {"assumptions": one}
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    cmp = payload["insight"]["comparison"]
+    assert cmp["assumptions"] == one
+    assert cmp["flags"] == []
 
 
 async def test_insight_reconciliation_with_data(
@@ -1569,7 +1661,7 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
         "parameter_provenance"
     ]
     capacity = block["wear"]["inputs"]["capacity_kwh"]
-    assert block["wear"]["value"] == pytest.approx(11000.0 / (10000 * capacity * 2))
+    assert block["wear"]["value"] == pytest.approx(9750.0 / (10000 * capacity * 2))
     assert block["wear"]["unit"] == "EUR/kWh throughput"
     assert block["wear"]["source"] == "derived"
     assert block["minimum_trade_gain"]["value"] == 0.10
@@ -1633,7 +1725,11 @@ async def test_parameter_provenance_reports_the_derived_wear(
     }
     hass.config_entries.async_update_entry(
         setup_integration,
-        options={**options, "battery_investment_eur": 10000.0},
+        options={
+            **options,
+            "battery_investment_eur": 10000.0,
+            "battery_subsidy_eur": 0.0,
+        },
     )
     block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "parameter_provenance"
@@ -1656,13 +1752,23 @@ async def test_wear_cost_block_shape_and_value(
     }
     hass.config_entries.async_update_entry(
         setup_integration,
-        options={**options, "battery_investment_eur": 10000.0},
+        options={
+            **options,
+            "battery_investment_eur": 10000.0,
+            "battery_subsidy_eur": 0.0,
+        },
     )
     block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "wear_cost"
     ]
     assert set(block) == {
         "value",
+        "unit",
+        "eur_per_dc_kwh_discharged",
+        "eur_per_kwh_throughput",
+        "throughput_unit",
+        "throughput_factor",
+        "trade_hurdle",
         "source",
         "capacity_source",
         "warranty_basis",
@@ -1674,6 +1780,9 @@ async def test_wear_cost_block_shape_and_value(
         "floor_eur_per_ac_kwh",
         "floor_eur_per_dc_kwh",
         "floor_binding",
+        "soh_percent",
+        "wear_eur_per_dc_kwh_at_nominal_capacity",
+        "nominal_floor_binding",
         "warranty_terms",
         "formula",
         "basis",
@@ -1684,15 +1793,133 @@ async def test_wear_cost_block_shape_and_value(
     assert block["source"] == "derived"
     assert block["capacity_source"] in ("system", "option")
     assert block["warranty_basis"]["warranty_cycles"] == 10000
+    assert block["warranty_basis"]["residual_applied_in_wear"] is True
     assert block["inputs"]["net_investment_eur"] == 10000.0
     assert block["value"] > 0
+    assert block["unit"] == "EUR/kWh discharged (DC)"
+    assert block["eur_per_dc_kwh_discharged"] == block["value"]
+    assert block["throughput_factor"] == 2
+    assert block["eur_per_kwh_throughput"] == pytest.approx(block["value"] / 2)
+    assert block["throughput_unit"] == "EUR/kWh throughput"
+    cap = block["inputs"]
+    assert cap["used_capacity_kwh"] == cap["capacity_kwh"]
+    assert cap["nominal_capacity_kwh"] > 0
+    assert cap["learned_capacity_kwh"] is None or cap["learned_capacity_kwh"] > 0
+    assert cap["capacity_range_frac"] == [0.7, 1.05]
+    hurdle = block["trade_hurdle"]
+    assert hurdle["binding_margin"] in {
+        "none",
+        "wear",
+        "trade_gain",
+        "grid_charge_margin",
+    }
+    assert hurdle["effective_hurdle_eur_per_kwh"] >= 0
+    assert set(hurdle["inputs"]) == {
+        "minimum_trade_gain_eur",
+        "usable_kwh",
+        "grid_charge_margin_eur_per_kwh",
+        "wear_eur_per_dc_kwh",
+        "eta_charge",
+    }
     assert "out_of_band" not in block
+
+
+async def _wear_options(hass, entry, investment=9750.0):
+    options = {
+        k: v
+        for k, v in entry.options.items()
+        if k != "battery_throughput_cost_eur_per_kwh"
+    }
+    hass.config_entries.async_update_entry(
+        entry,
+        options={
+            **options,
+            "battery_investment_eur": investment,
+            "battery_subsidy_eur": 0.0,
+            "battery_warranty_cycles": 10000,
+        },
+    )
+
+
+async def test_wear_cost_publishes_both_units_consistently(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Both unit values agree with each other, the resolver and provenance."""
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    await _wear_options(hass, setup_integration)
+    diag = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = diag["wear_cost"]
+    resolved = resolved_wear_dc(setup_integration.runtime_data)
+    assert block["eur_per_kwh_throughput"] == block["eur_per_dc_kwh_discharged"] / 2
+    assert block["eur_per_kwh_throughput"] == resolved.eur_per_kwh_throughput
+    assert block["value"] == resolved.eur_per_dc_kwh
+    # No capacity-trend raise (factor 1.0): provenance shows the same value.
+    assert block["eur_per_kwh_throughput"] == pytest.approx(
+        diag["parameter_provenance"]["wear"]["value"]
+    )
+
+
+async def test_wear_cost_units_match_parameter_provenance(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With a raise above 1.0 the block follows the resolver, not provenance."""
+    from custom_components.alpha_ems_manager import ems_bridge
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    await _wear_options(hass, setup_integration)
+    base = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "wear_cost"
+    ]
+    monkeypatch.setattr(ems_bridge, "capacity_raise_for", lambda *a, **k: 1.3)
+    diag = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = diag["wear_cost"]
+    resolved = resolved_wear_dc(setup_integration.runtime_data)
+    assert block["value"] == resolved.eur_per_dc_kwh
+    assert block["value"] == pytest.approx(base["value"] * 1.3)
+    assert block["eur_per_kwh_throughput"] == resolved.eur_per_kwh_throughput
+    # Provenance reports the pre-raise base, so only the no-raise case is equal.
+    prov = diag["parameter_provenance"]["wear"]["value"]
+    assert prov == pytest.approx(base["eur_per_kwh_throughput"])
+    assert block["eur_per_kwh_throughput"] != pytest.approx(prov)
+
+
+async def test_wear_cost_inputs_show_nominal_learned_used_capacity(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    await _wear_options(hass, setup_integration)
+    inputs = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "wear_cost"
+    ]["inputs"]
+    assert inputs["nominal_capacity_kwh"] == setup_integration.options.get(
+        "battery_capacity_kwh", inputs["nominal_capacity_kwh"]
+    )
+    assert inputs["nominal_capacity_kwh"] > 0
+    assert "learned_capacity_kwh" in inputs
+    assert inputs["used_capacity_kwh"] == inputs["capacity_kwh"]
+    assert inputs["capacity_range_frac"] == [0.7, 1.05]
+
+
+async def test_wear_cost_publishes_soh_and_nominal_wear(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    await _wear_options(hass, setup_integration)
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "wear_cost"
+    ]
+    assert "soh_percent" in block
+    assert "wear_eur_per_dc_kwh_at_nominal_capacity" in block
+    assert isinstance(block["nominal_floor_binding"], bool)
+    nominal = block["wear_eur_per_dc_kwh_at_nominal_capacity"]
+    assert nominal is not None and nominal > 0
 
 
 async def test_wear_cost_time_bound_block(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    """time_bound has six fields, follows the warranty option and serialises."""
+    """time_bound has six fields, uses the warranty terms (not the life option)."""
     import json
 
     options = dict(setup_integration.options)
@@ -1701,6 +1928,10 @@ async def test_wear_cost_time_bound_block(
     )
     diag = await async_get_config_entry_diagnostics(hass, setup_integration)
     block = diag["wear_cost"]["time_bound"]
+    wear = diag["wear_cost"]
+    assert wear["inputs"]["warranty_cycles"] == 5000  # technical life
+    terms = wear["warranty_terms"]["guaranteed_throughput_cycles"]
+    assert (terms["value"], terms["status"]) == (3110, "confirmed")
     assert set(block) == {
         "efc_per_year_rolling",
         "efc_definition",
@@ -1708,10 +1939,53 @@ async def test_wear_cost_time_bound_block(
         "ratio",
         "days_of_data",
         "below_time_bound",
+        "lifetime_throughput_kwh",
+        "lifetime_days_observed",
+        "expected_life_years",
+        "expected_life_binding_limit",
+        "expected_life_status",
     }
-    assert block["time_bound_efc_per_year"] == 500.0
+    assert block["time_bound_efc_per_year"] == pytest.approx(311.0)
     json.dumps(diag, default=str)
     json.dumps(block)
+
+
+def test_wear_cost_time_bound_publishes_expected_life() -> None:
+    """Lifetime totals and expected life come through the diagnostics block."""
+    from datetime import date, timedelta
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _time_bound_block
+    from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
+        WearExposureState,
+        _new_day,
+    )
+
+    state = WearExposureState()
+    for i in range(120):
+        day = (date(2026, 1, 1) + timedelta(days=i)).isoformat()
+        state.days[day] = {
+            **_new_day(),
+            "step_quarters": 96,
+            "throughput_kwh": 6.0,
+        }
+        state._prune()
+    coordinator = SimpleNamespace(
+        wear_exposure=state,
+        config=SimpleNamespace(battery_capacity_kwh=10.0),
+        entry=SimpleNamespace(data={}, options={"battery_expected_life_cycles": 10000}),
+    )
+    block = _time_bound_block(coordinator)
+    assert block["lifetime_days_observed"] == 120
+    assert block["lifetime_throughput_kwh"] == pytest.approx(720.0)
+    # 6 kWh/day over 2 x 10 kWh = 0.3 cycles/day = 109.5 per year: 10 years bind.
+    assert block["expected_life_status"] == "ok"
+    assert block["expected_life_binding_limit"] == "time"
+    assert block["expected_life_years"] == pytest.approx(10.0)
+    coordinator.entry.options = {"battery_expected_life_cycles": 500}
+    block = _time_bound_block(coordinator)
+    assert block["expected_life_binding_limit"] == "throughput"
+    assert block["expected_life_years"] == pytest.approx(500 / 109.5, abs=0.01)
 
 
 async def test_wear_cost_calendar_ageing_block(
@@ -1759,14 +2033,54 @@ def test_calendar_ageing_block_through_the_diagnostics_helper() -> None:
     block = _calendar_ageing_block(
         SimpleNamespace(wear_exposure=SimpleNamespace(days=days)), inputs
     )
-    assert block["binding_limit"] == "time"
-    assert block["expected_remaining_years"] == 10
+    # The warranty cycles come from the sourced terms (3110), not from inputs.
+    assert block["binding_limit"] == "throughput"
+    assert block["expected_remaining_years"] == 8.52
     assert block["calendar_eur_per_day"] == round(
         5000 * 0.8 * block["calendar_share"] / 3650, 4
     )
     empty = _calendar_ageing_block(SimpleNamespace(), {})
     assert empty["expected_remaining_years"] is None
     assert empty["calendar_eur_per_day"] is None
+
+
+def test_time_bound_uses_warranty_terms_not_life_option() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _time_bound_block
+
+    coordinator = SimpleNamespace(
+        wear_exposure=SimpleNamespace(days={}),
+        config=SimpleNamespace(battery_capacity_kwh=10.0),
+        entry=SimpleNamespace(options={"battery_expected_life_cycles": 5000}),
+    )
+    block = _time_bound_block(coordinator)
+    assert block["time_bound_efc_per_year"] == pytest.approx(311.0)
+
+
+def test_calendar_ageing_uses_warranty_terms_cycles() -> None:
+    """A tiny life option must not shorten the calendar report: 3110 cycles."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _calendar_ageing_block,
+    )
+
+    days = {f"d{i}": {"step_quarters": 96, "throughput_kwh": 20.0} for i in range(40)}
+    inputs = {
+        "capacity_kwh": 10.0,
+        "warranty_cycles": 200,  # the technical life, must be ignored here
+        "warranty_years": 10,
+        "net_investment_eur": 5000.0,
+        "residual_value_percent": 20,
+    }
+    block = _calendar_ageing_block(
+        SimpleNamespace(wear_exposure=SimpleNamespace(days=days)), inputs
+    )
+    # 20 kWh/day throughput on 10 kWh = 365 EFC/year: 3110 cycles last 8.52
+    # years; the life value of 200 would give 0.55 years.
+    assert block["binding_limit"] == "throughput"
+    assert block["expected_remaining_years"] == 8.52
 
 
 def test_time_bound_block_without_wear_exposure() -> None:
@@ -1807,6 +2121,51 @@ async def test_wear_cost_block_reports_the_floor(
     assert diag["wear_cost"]["value"] == pytest.approx(
         _configured_wear_dc(setup_integration.runtime_data)
     )
+
+
+def test_plan_meta_generated_at() -> None:
+    """AC-1/3/4/5: generated_at is the build time with its offset."""
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _plan_meta_block
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        LpPlanView,
+        build_plan_view,
+    )
+
+    now = datetime(2026, 12, 17, 10, 7, 30, tzinfo=timezone(timedelta(hours=1)))
+    problem = SimpleNamespace(
+        step_h=0.25,
+        import_price=[0.2],
+        export_price=[0.1],
+        load_kwh=[0.1],
+        pv_kwh=[0.0],
+        soc0_kwh=1.0,
+    )
+    view = build_plan_view(SimpleNamespace(steps=[]), problem, now)
+    block = _plan_meta_block(SimpleNamespace(lp_plan_view=lambda: view))
+    assert set(block) == {"generated_at", "anchor", "step_h"}
+    assert block["generated_at"] == "2026-12-17T10:07:30+01:00"
+    assert block["step_h"] == 0.25
+    json.dumps(block)
+    # A view built without the field still works and says why it is unknown.
+    bare = LpPlanView(now, 0.25, None, (), (), (), (), 0.0)
+    assert bare.generated_at is None
+    unknown = _plan_meta_block(SimpleNamespace(lp_plan_view=lambda: bare))
+    assert unknown["generated_at"] is None and unknown["reason"]
+
+
+def test_plan_meta_without_plan() -> None:
+    """AC-2: no plan view gives None and a reason."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _plan_meta_block
+
+    block = _plan_meta_block(SimpleNamespace(lp_plan_view=lambda: None))
+    assert block["generated_at"] is None
+    assert block["reason"]
+    json.dumps(block)
 
 
 async def _wear_block(hass, entry, **extra):
@@ -1852,7 +2211,7 @@ async def test_wear_cost_warranty_terms_are_sourced(
 async def test_wear_cost_user_warranty_cycles_is_an_assumption(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    """AC-4: a user cycle value, even the documented 3110, is not confirmed."""
+    """The life option never turns the sourced warranty cycles into an assumption."""
     block = await _wear_block(
         hass,
         setup_integration,
@@ -1860,8 +2219,9 @@ async def test_wear_cost_user_warranty_cycles_is_an_assumption(
         battery_warranty_cycles=3110,
     )
     term = block["warranty_terms"]["guaranteed_throughput_cycles"]
-    assert term["source"] == "user option"
-    assert term["status"] == "assumption"
+    assert term["value"] == 3110
+    assert term["source"] != "user option"
+    assert term["status"] == "confirmed"
 
 
 async def test_wear_cost_without_stored_option_is_derived(
@@ -2753,3 +3113,94 @@ def test_quarter_history_block_shape_with_and_without_a_store() -> None:
 
     broken = SimpleNamespace(recent_quarter_history=boom)
     assert _quarter_history_block(SimpleNamespace(evidence_store=broken)) == empty
+
+
+def _finance_row(day: str, version: str, cost: float) -> dict:
+    return {
+        "schema": 1,
+        "date": day,
+        "version": version,
+        "actual_net_cost_eur": cost,
+        "cost_without_battery_eur": cost + 1,
+        "plain_self_consumption_cost_eur": cost + 0.5,
+        "planned_net_cost_eur": cost,
+        "wear_eur": 0.1,
+        "cycles": 0.5,
+        "missed_eur": 0.0,
+        "efficiency_source": "measured",
+        "reasons": {},
+    }
+
+
+class _FakeFinanceStore:
+    def __init__(self, rows: list[dict]) -> None:
+        self._rows = rows
+
+    def rows(self) -> list[dict]:
+        return list(self._rows)
+
+
+_FINANCE_ROWS = [
+    _finance_row("2026-12-01", "v1", 1.0),
+    _finance_row("2026-12-02", "v1", 2.0),
+    _finance_row("2027-01-05", "v2", 4.0),
+]
+
+
+def test_diagnostics_finance_days_rows() -> None:
+    """All stored rows are listed, JSON serialisable."""
+    import json
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    coord = SimpleNamespace(finance_day_store=_FakeFinanceStore(_FINANCE_ROWS))
+    block = _finance_days_block(coord)
+    assert [r["date"] for r in block["rows"]] == [
+        "2026-12-01",
+        "2026-12-02",
+        "2027-01-05",
+    ]
+    assert block["reason"] is None
+    assert block["retention_days"] == 400
+    assert set(block) == {"schema", "retention_days", "rows", "aggregates", "reason"}
+    json.dumps(block)
+
+
+def test_diagnostics_finance_days_aggregates() -> None:
+    """Four aggregate groups; the version group separates two versions."""
+    import json
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    coord = SimpleNamespace(finance_day_store=_FakeFinanceStore(_FINANCE_ROWS))
+    agg = _finance_days_block(coord)["aggregates"]
+    assert set(agg) == {"week", "month", "year", "version"}
+    assert set(agg["version"]) == {"v1", "v2"}
+    assert agg["version"]["v1"]["days"] == 2
+    assert agg["version"]["v1"]["actual_net_cost_eur"] == 3.0
+    assert agg["version"]["v2"]["actual_net_cost_eur"] == 4.0
+    assert set(agg["year"]) == {"2026", "2027"}
+    assert len(agg["month"]) == 2
+    json.dumps(agg)
+
+
+def test_diagnostics_finance_days_empty_reason() -> None:
+    """An absent or empty store gives no rows and a reason."""
+    import json
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    for coord in (
+        SimpleNamespace(),
+        SimpleNamespace(finance_day_store=_FakeFinanceStore([])),
+    ):
+        block = _finance_days_block(coord)
+        assert block["rows"] == []
+        assert block["reason"]
+        assert block["aggregates"] == {
+            k: {} for k in ("week", "month", "year", "version")
+        }
+        json.dumps(block)

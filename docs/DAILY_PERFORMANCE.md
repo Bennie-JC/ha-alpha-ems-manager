@@ -21,6 +21,52 @@ Options: `--end-diagnostics`, `--later-diagnostics` (repeatable),
 an ISO time (naive means local). A DST window has 92 or 100 quarters; this is
 reported as the quality flag `dst_window:<n>`.
 
+## Snapshot mode
+
+Without `--start-diagnostics` the tool reads the finance history that the
+diagnostics publish (`finance_days`) and a plan snapshot, and writes a report
+table and chart data. No hand calculation is needed. Example (synthetic names):
+
+```
+python tools/daily_performance.py \
+  --snapshot-dir snapshots/ --snapshot-time 2027-03-10T17:30:00+01:00 \
+  --report-out report.md --chart-out chart.json
+```
+
+Arguments (`--help` lists them):
+
+- `--snapshot-dir`: files `plan_<ISO>.json` and `current_<ISO>.json`
+  (diagnostics; the newest of each), or both `--plan-snapshot` and
+  `--current-snapshot` instead. The two forms cannot be mixed.
+- `--snapshot-time` (required): when the snapshot was taken. ISO with offset; a
+  naive value means Europe/Amsterdam.
+- `--plan-snapshot-time` (optional): default 17:30 local on the day of
+  `plan_meta.generated_at`.
+- `--report-out`, `--chart-out` (required): markdown table and chart JSON. The
+  chart holds `dates` and `series` with `actual`, `baseline`, `plain`,
+  `planned`, `optimum`, `missed` per day (`null` when unknown).
+- `--statistics`, `--entity-map`, `--prices`: all three or none. None means no
+  hindsight optimum (quality flag `optimum_skipped_no_inputs`). `--window-start`
+  defaults to 17:00 local on the day of the plan snapshot.
+- `--history`: optional finance day rows (JSON or JSON lines); default is
+  `finance_days` of the current snapshot. Snapshot mode never appends to it.
+
+Invalid combinations exit 2 with a message: `--start-diagnostics` together with
+any snapshot argument (including `--report-out`/`--chart-out`);
+`--snapshot-dir` with `--plan-snapshot`/`--current-snapshot`; only one of
+`--plan-snapshot`/`--current-snapshot`; a partial statistics group; a missing
+`--snapshot-time`, `--report-out` or `--chart-out`. Legacy mode keeps all its
+required arguments.
+
+Time handling: every time is printed as local time with zone name and UTC
+offset (for example `2027-03-10 17:30 CET (UTC+01:00)`), together with the
+snapshot time; internally all instants are UTC (`zoneinfo`), so 17:30 local is
+16:30 UTC in winter and 15:30 UTC in summer. A plan whose
+`plan_meta.generated_at` is later than `--snapshot-time` is refused (exit 2,
+`plan_after_snapshot`). A plan snapshot without `plan_meta.generated_at` is
+flagged `plan_time_unknown`. The table shows the assumptions (round trip,
+wear) and per day the efficiency source.
+
 ## Inputs
 
 - Diagnostics JSON: `insight.plan_net_cost_eur` (PLANNED, import + export +
@@ -89,14 +135,47 @@ optimum is an approximation (`optimum_netting_approximation`).
   names `max_charge_kw`, `max_discharge_kw`, `min_soc_frac`, `max_soc_frac`,
   `standby_kw`, `wear_eur_per_dc_kwh`, plus an optional `inverter` object with
   `max_ac_kw`, `curtail_supported`, `curtail_min_price_eur_kwh`. The flags
-  `--wear-eur-per-dc-kwh`, `--max-charge-kw` and `--max-discharge-kw` override
-  the file. Everything absent uses the `BatterySpec` defaults and is listed in
-  `spec_defaults_used`; `wear_default_zero` is set when wear was not supplied.
+  `--max-charge-kw` and `--max-discharge-kw` override
+  the file (`--wear-eur-per-dc-kwh` as well). Everything absent uses the `BatterySpec` defaults and is listed in
+  `spec_defaults_used`. Wear and efficiency come from the diagnostics first (see
+  below); `wear_default_zero` is set when no source supplied wear.
 - Inverter: without `inverter.max_ac_kw` the limit is `max_charge_kw +
   max_discharge_kw` (an upper bound that does not bind); `curtail_supported`
   defaults to `false`. Either case sets `inverter_assumed`.
 - Gates: `--no-export` (grid export fixed at 0) and `--no-grid-charge`
   (battery charges from PV only). Default: both allowed.
+
+### One set of assumptions
+
+Planned, actual, the no-battery baseline and the optimum are reported under the
+same round-trip efficiency and wear, read from the start diagnostics (the
+planner's resolved values; the integration resolvers are not imported):
+
+| Assumption | Diagnostics key | CLI override |
+| --- | --- | --- |
+| Round trip (percent) | `battery_efficiency.resolved.value` | `--round-trip-percent` |
+| Wear (EUR per DC kWh discharged) | `wear_cost.value` | `--wear-eur-per-dc-kwh` |
+
+Wear precedence: CLI, diagnostics, `--battery-spec` file, zero
+(`wear_default_zero`). The output holds `round_trip_source` and `wear_source`
+(`diagnostics`, `cli_override`, `spec_default`, `spec_file`, `default_zero`), an
+`assumptions` block and `result_assumptions` (the echo per result) and the
+markdown prints an "Assumptions" line.
+
+- A round trip RT becomes `eta = sqrt(RT / 100)` for charge and discharge of
+  every efficiency band, so charge x discharge equals RT in each band; the band
+  `upper_kw` boundaries of the spec are kept. A `bands` key in a spec file is
+  replaced and sets `spec_bands_overridden`.
+- Without a round trip in the diagnostics the flag `efficiency_unknown` is set
+  and the optimum uses the `BatterySpec` default bands (`spec_default`).
+- If the efficiency or wear of the results differ the run is refused (exit 2);
+  with `--allow-mismatch` it continues and sets `assumption_mismatch`.
+- `--sensitivity-round-trip-percent <pct>` (for example a meter-derived value)
+  adds a separate `sensitivity` object (labelled, `round_trip_source`
+  `cli_sensitivity`) with its own optimum; the four main results do not change.
+- When the integration package cannot be imported, planned, actual and baseline
+  are still produced, the optimum is skipped (`optimum_status`
+  `package_unavailable`, flag `optimum_unavailable`) and the exit code is 0.
 
 ### Reserve floor
 

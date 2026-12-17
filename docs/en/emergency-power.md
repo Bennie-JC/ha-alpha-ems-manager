@@ -28,6 +28,50 @@ The balance profile sets how early the planner moves to a more frugal mode:
 - **Intelligent** (default) balances comfort and the expected outage length.
 - **Maximum autonomy** saves energy early to last as long as possible.
 
+## Automatic phase-voltage source
+
+Without any setting, Alpha EMS looks for the phase voltages of your inverter. It takes the
+enabled, visible voltage sensors (device class voltage, unit V) of the recognised inverter
+device and its child devices, sorted by entity id, at most three. A meter or any other device
+is never used. The search runs again after a change in the entity or device registry, and every
+five minutes while nothing was found.
+
+- **Confirmation time.** An outage is confirmed only after all phases stay bad for the
+  confirmation time: the option `outage_confirm_seconds`, default 30 seconds. A shorter dip
+  returns to normal and is never an outage.
+- **Manual setting wins.** When you fill in `outage_detect_phase_voltages`, those entities are
+  used and the automatic ones are ignored.
+- **Unknown is never an outage.** An unreadable, unavailable or stale source gives unknown. The
+  state stays normal, the reserve floor stays as it is, and the diagnostics entry
+  `outage.source_unknown` is true.
+
+Alpha EMS only reads these sensors. It never changes the inverter's own discharge cutoff.
+
+## Grid outage binary sensor
+
+`binary_sensor.alpha_ems_grid_outage` (diagnostic, device class problem) exists on every
+install, also when no outage source is configured or found. It is on while the outage state is
+confirmed or partial, and off while the grid is good, suspected, flickering or recovering.
+
+When no source is found, or no source can be read, the state is **unknown**, not off: do not
+treat unknown as "the grid is fine". The `reason` attribute says why ("no outage source found"
+or "source unreadable"). An unreadable source is never shown as an outage.
+
+| Attribute | Values |
+| --- | --- |
+| `source` | `phase_voltage`, `work_mode` or `none` |
+| `detection_state` | `good`, `suspect`, `partial`, `confirmed`, `recovering` or `unknown` |
+| `since` | ISO time the current outage state began, or empty |
+| `reason` | Only while the state is unknown |
+
+The entity creates no notification and no repair issue; it only shows the detection result.
+
+### The `ups` work mode is unconfirmed
+
+The inverter work mode `ups` is a second source and is **off by default**: it is not in the
+default list of BAD work modes (`backup`, `off_grid`, `eps`). It stays unconfirmed until it has
+been tested on a real inverter. You can add `ups` to the BAD work-mode list yourself.
+
 ## Shadow by default
 
 Shadow mode is on by default. In shadow mode Alpha EMS detects an outage, computes the

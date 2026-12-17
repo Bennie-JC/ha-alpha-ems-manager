@@ -39,6 +39,13 @@ from .base import FakeDevice
 
 DISPATCH_ACTIVE = "dispatch"
 SELF_CONSUMPTION = "self_consumption"
+
+# UNCONFIRMED ASSUMPTION until the physical grid-off test: which inverter modes
+# serve the house from the battery when the grid is down. Nothing here is
+# measured. The default only trusts self-consumption; whether a running dispatch
+# (e.g. a floor hold at the cutoff) also serves the house, or holds the battery
+# at rest and blocks the discharge, is not known.
+OFF_GRID_SERVING_MODES_DEFAULT: frozenset[str] = frozenset({SELF_CONSUMPTION})
 REGISTERS = (
     DISPATCH_POWER,
     DISPATCH_DURATION,
@@ -69,8 +76,11 @@ class FakeAlphaEss(FakeDevice):
         self.battery_capacity_kwh = 10.0
         self.cutoff_enforced = False
         # Opt-in outage model: with the grid down the inverter serves the house
-        # load from the battery in every mode, never above ``max_discharge_kw``.
+        # load from the battery, never above ``max_discharge_kw``, but only in
+        # the modes of ``off_grid_serving_modes`` (UNCONFIRMED, see the module
+        # constant ``OFF_GRID_SERVING_MODES_DEFAULT``).
         self.off_grid = False
+        self.off_grid_serving_modes: frozenset[str] = OFF_GRID_SERVING_MODES_DEFAULT
         self.max_discharge_kw: float | None = None
         self.elapsed_minutes = 0.0
         self._armed = False
@@ -186,7 +196,8 @@ class FakeAlphaEss(FakeDevice):
         power = float(self.registers[DISPATCH_POWER])
         load = self.house_load_kw
         if self.off_grid:
-            power = max(power, load)
+            if DISPATCH_ACTIVE in self.off_grid_serving_modes:
+                power = max(power, load)
             if self.max_discharge_kw is not None:
                 power = min(power, self.max_discharge_kw)
                 load = min(load, self.max_discharge_kw)

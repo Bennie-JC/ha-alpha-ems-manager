@@ -7,6 +7,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.73]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.73.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.73.md), with the named synthetic tests per change. All proof is synthetic; nothing is yet proven on a live installation.
+
+### Emergency reserve at a grid outage
+
+- Outage detection: phase voltage default source, configurable work-mode BAD list, grid-outage diagnostics entry. (PR #2833)
+- Outage: zero-config phase-voltage source auto-detection with confirmation time. (PR #2845)
+- Outage: always-present grid outage binary sensor with source and detection attributes. (PR #2850)
+- Outage gate: one 'outage active or suspected' signal that stops all dispatch writes. (PR #2809)
+- Replan at once on grid restoration and restore the reserve. (PR #2815)
+- Confirmed outage: floor value is the protection floor only (no learned raise). (PR #2821)
+- Tag outage quarters and exclude them from settlement and learning. (PR #2831)
+- Mark backup behaviour as unconfirmed in the emergency dispatch test fake. (PR #2812)
+
+### Battery wear and life
+
+- Publish the wear cost unit and both unit values in the wear_cost diagnostics block. (PR #2792)
+- Split technical expected life from warranty terms: new battery_expected_life_cycles option; warranty terms stay 3110 cycles / 10 years. (PR #2839)
+- Diagnostics: flag when the fallback wear value does not use the residual value. (PR #2840)
+- Lifetime throughput counter in wear_exposure and an expected life derived from measured cycles per year (display only). (PR #2846)
+- Publish battery state of health separately and the wear cost per kWh at nominal capacity (display only). (PR #2848)
+- Battery payback and wear default use the net investment of 9,750 EUR (11,000 minus 1,250 subsidy) when the options are unset. (PR #2829)
+
+### Supplier and tariffs
+
+- tariffs_updated must reflect user-confirmed tariffs instead of staying unknown. (PR #2816)
+- tariffs_updated must reflect user-confirmed tariffs instead of staying unknown. (PR #2844)
+- Plan on published market prices when the supplier series ends early: published quarters replace forecast fills. (PR #2834)
+- Replan when published prices replace forecast-filled quarters. (PR #2838)
+- Price fill diagnostics: name which horizon quarters are forecast and whether a published source had them. (PR #2814)
+
+### Hold equals execution, reserve floor tolerance, restart burst resume and netting
+
+- Count the reserve floor as reached when the LP plan SoC is within a small tolerance of the write floor. (PR #2813)
+- economic_action fallback must not show export when the battery discharge exceeds the grid export. (PR #2807)
+- Resume steering within two quarters after the last restart in a restart burst. (PR #2836)
+- Add restart_gate.steering_gap diagnostics (gap duration and cause). (PR #2827)
+- Netting baseline options: constants, coordinator, runner wiring and keymap. (PR #2793)
+- Netting baseline options form fields and translations on the Advanced page. (PR #2808)
+
+### Learning
+
+- Use AC-side battery counters to learn the inverter factor of the efficiency learner and expose source and confidence. (PR #2837)
+- Learned battery data from before the counter-based change survive an upgrade. (PR #2849)
+
+### Monitoring and financial validation
+
+- Replace the dead DP-versus-LP comparison block with a daily plan-versus-reality settlement in euros. (PR #2811)
+- Settlement (insight.comparison) carries one assumptions block (efficiency, wear, sources) and flags a mismatch. (PR #2832)
+- daily_performance: one set of assumptions (efficiency and wear from diagnostics) for planned, actual, baseline and optimum. (PR #2830)
+- Pure daily financial row builder and week/month/year/per-version aggregates. (PR #2828)
+- Persistent day-history store, sealed at the local day close, 400+ days, survives restart and upgrade. (PR #2835)
+- Source cost_without_battery_eur of the finance day row from the measured no-battery counterfactual of the realised window. (PR #2842)
+- Diagnostics publish the generation time of the current plan (plan_meta.generated_at). (PR #2847)
+- Diagnostics expose the finance day rows and week, month, year and per-version aggregates. (PR #2851)
+- daily_performance: run from history plus snapshot directory, report table and chart data, refuse a plan newer than the snapshot. (PR #2852)
+
+### Test drift repairs
+
+- test(upgrade): allow payback_battery unknown without realised benefit. (PR #2843)
+
 ## [1.0.0-beta.72.3]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.3.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.3.md).

@@ -21,6 +21,7 @@ from ...const import (
     FLOOR_ENFORCE_NO_READBACK,
     FLOOR_ENFORCE_NOT_LIVE,
     FLOOR_ENFORCE_NOT_OWNED,
+    FLOOR_ENFORCE_OUTAGE,
     FLOOR_ENFORCE_WRITTEN,
 )
 
@@ -81,11 +82,14 @@ def decide_hold_execution(
     run_in_progress: bool,
     dispatch_foreign: bool,
     floor_percent: float | None,
+    outage_active: bool = False,
 ) -> HoldExecutionDecision:
-    """Evaluation order: not a hold, not live, no read-back, cutoff unknown
-    (or pending), foreign dispatch, run in progress, no floor."""
+    """Evaluation order: not a hold, outage active, not live, no read-back,
+    cutoff unknown (or pending), foreign dispatch, run in progress, no floor."""
     if not row_is_hold:
         return HoldExecutionDecision(DECISION_NOT_APPLICABLE, REASON_NOT_A_HOLD)
+    if outage_active:
+        return _model(FLOOR_ENFORCE_OUTAGE)
     if not control_mode_active:
         return _model(FLOOR_ENFORCE_NOT_LIVE)
     if not readback_fresh:

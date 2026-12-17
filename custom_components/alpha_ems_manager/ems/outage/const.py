@@ -17,6 +17,8 @@ CONF_OUTAGE_AUTOMATIC_CONTROL: Final = "outage_automatic_control"
 CONF_OUTAGE_BALANCE_PROFILE: Final = "outage_balance_profile"
 CONF_OUTAGE_DETECT_PHASE_VOLTAGES: Final = "outage_detect_phase_voltages"
 CONF_OUTAGE_DETECT_INVERTER_WORK_MODE: Final = "outage_detect_inverter_work_mode"
+CONF_OUTAGE_WORK_MODE_BAD_VALUES: Final = "outage_work_mode_bad_values"
+CONF_OUTAGE_NUMERIC_UPS_ENABLED: Final = "outage_numeric_ups_code_enabled"
 CONF_OUTAGE_VOLTAGE_THRESHOLD_V: Final = "outage_voltage_threshold_v"
 CONF_OUTAGE_CONFIRM_SECONDS: Final = "outage_confirm_seconds"
 CONF_OUTAGE_PHASE_LIMIT_KW: Final = "outage_phase_limit_kw"
@@ -140,7 +142,12 @@ OUTAGE_ASSUMPTION_RANGES: Final[MappingProxyType[str, tuple[float, float]]] = (
 
 # --- Detection source defaults (tunable, unconfirmed starting values) -------
 DEFAULT_DETECTION_MAX_AGE_S: Final = 120.0
-DEFAULT_OUTAGE_WORK_MODES: Final = ("backup", "off_grid", "ups", "eps")
+#: ``ups`` is not a default: that work mode is unconfirmed until the physical
+#: test. A user can still add it to the BAD list.
+DEFAULT_OUTAGE_WORK_MODES: Final = ("backup", "off_grid", "eps")
+#: Numeric UPS work-mode code (non-official source, unconfirmed): matched as BAD
+#: only when the user enables it.
+NUMERIC_UPS_CODE: Final = "2"
 
 # --- Physical safety limits (synthetic, unconfirmed starting values) --------
 # Not household data: placeholders until confirmed against the real devices.

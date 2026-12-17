@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from custom_components.alpha_ems_manager.const import (
+    CONF_BATTERY_EXPECTED_LIFE_CYCLES,
     CONF_BATTERY_INVESTMENT_EUR,
     CONF_BATTERY_RESIDUAL_VALUE_PERCENT,
     CONF_BATTERY_SUBSIDY_EUR,
@@ -23,11 +24,12 @@ from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
     derive_wear_eur_per_dc_kwh,
     derive_wear_eur_per_kwh_throughput,
     marginal_wear_factor,
+    resolve_expected_life_cycles,
     resolve_wear_dc,
     warranty_terms,
 )
 
-OPTS = {CONF_BATTERY_INVESTMENT_EUR: 10000.0}
+OPTS = {CONF_BATTERY_INVESTMENT_EUR: 10000.0, CONF_BATTERY_SUBSIDY_EUR: 0.0}
 
 
 def test_formula_matches_the_worked_example() -> None:
@@ -61,6 +63,26 @@ def test_derived_value_is_independent_of_efficiencies(eta_c, eta_d) -> None:
     assert got.inputs["capacity_source"] == "option"
     assert got.inputs["warranty_cycles"] == 10000
     assert got.inputs["residual_value_percent"] == 0
+
+
+def test_residual_applied_flag_in_derived_branch() -> None:
+    options = {**OPTS, CONF_BATTERY_RESIDUAL_VALUE_PERCENT: 25}
+    got = resolve_wear_dc(options, 20.0, "option", 1.0, 1.0)
+    assert got.source == "derived"
+    assert got.inputs["residual_applied_in_wear"] is True
+    assert got.inputs["residual_value_percent"] == 25
+
+
+@pytest.mark.parametrize(
+    ("options", "capacity"),
+    [({**OPTS, CONF_BATTERY_INVESTMENT_EUR: 0.0}, 20.0), (OPTS, 0.0)],
+)
+def test_residual_applied_flag_in_fallback_branch(options, capacity) -> None:
+    got = resolve_wear_dc(options, capacity, "option", 1.0, 1.0)
+    assert got.source == "fallback"
+    assert got.inputs["residual_applied_in_wear"] is False
+    assert got.inputs.get("residual_value_percent") is None
+    assert "residual_value_percent" in got.inputs["warranty_terms"]
 
 
 def test_system_capacity_is_reported_and_used() -> None:
@@ -198,6 +220,52 @@ def test_unknown_investment_is_max_of_fallback_and_floor(
     assert got.inputs["floor_binding"] is (source == "floor")
 
 
+def test_existing_warranty_cycles_option_migrates_to_expected_life() -> None:
+    legacy = resolve_wear_dc(
+        {**OPTS, CONF_BATTERY_WARRANTY_CYCLES: 6000}, 10.0, "option", 1.0, 1.0
+    )
+    assert resolve_expected_life_cycles({CONF_BATTERY_WARRANTY_CYCLES: 6000}) == 6000
+    assert legacy.eur_per_dc_kwh == pytest.approx(10000 / (6000 * 10))
+    assert legacy.inputs["warranty_cycles"] == 6000
+
+
+def test_wear_value_unchanged_after_migration() -> None:
+    old = resolve_wear_dc(
+        {**OPTS, CONF_BATTERY_WARRANTY_CYCLES: 4000}, 10.0, "option", 1.0, 1.0
+    )
+    new = resolve_wear_dc(
+        {**OPTS, CONF_BATTERY_EXPECTED_LIFE_CYCLES: 4000}, 10.0, "option", 1.0, 1.0
+    )
+    assert old.eur_per_dc_kwh == new.eur_per_dc_kwh
+
+
+def test_new_key_wins_when_both_set() -> None:
+    opts = {CONF_BATTERY_EXPECTED_LIFE_CYCLES: 5000, CONF_BATTERY_WARRANTY_CYCLES: 7000}
+    assert resolve_expected_life_cycles(opts) == 5000
+
+
+@pytest.mark.parametrize("bad", [0, 99, 20001, "x", True, None])
+def test_out_of_range_new_key_falls_back(bad) -> None:
+    with_legacy = {
+        CONF_BATTERY_EXPECTED_LIFE_CYCLES: bad,
+        CONF_BATTERY_WARRANTY_CYCLES: 7000,
+    }
+    assert resolve_expected_life_cycles(with_legacy) == 7000
+    assert (
+        resolve_expected_life_cycles({CONF_BATTERY_EXPECTED_LIFE_CYCLES: bad}) == 10000
+    )
+    both_bad = {**with_legacy, CONF_BATTERY_WARRANTY_CYCLES: 5}
+    assert resolve_expected_life_cycles(both_bad) == 10000
+
+
+@pytest.mark.parametrize(
+    "key", [CONF_BATTERY_EXPECTED_LIFE_CYCLES, CONF_BATTERY_WARRANTY_CYCLES]
+)
+def test_warranty_terms_keep_3110_when_life_option_set(key) -> None:
+    t = warranty_terms({key: 2500})["guaranteed_throughput_cycles"]
+    assert (t.value, t.status) == (3110, "confirmed")
+
+
 def test_the_inputs_carry_the_sourced_warranty_terms() -> None:
     options = {**OPTS, CONF_BATTERY_WARRANTY_CYCLES: 2500}
     got = _resolve(options)
@@ -216,7 +284,10 @@ def test_the_inputs_carry_the_sourced_warranty_terms() -> None:
             "source": term.source,
             "status": term.status,
         }
-    assert terms["guaranteed_throughput_cycles"]["value"] == 2500
+    # The life option never overrides the sourced warranty throughput.
+    assert terms["guaranteed_throughput_cycles"]["value"] == 3110
+    assert terms["guaranteed_throughput_cycles"]["status"] == "confirmed"
+    assert got.inputs["warranty_cycles"] == 2500
     assert got.inputs["warranty_years"] == terms["warranty_years"]["value"] == 10
 
 
@@ -289,14 +360,14 @@ def test_every_reader_gets_the_derived_value_and_capacity_source() -> None:
 # --- one unit (EUR per kWh throughput) and a single count ------------------------
 
 
-def test_defaults_give_0_0241_eur_per_kwh_throughput() -> None:
+def test_defaults_give_0_0214_eur_per_kwh_throughput() -> None:
     got = resolve_wear_dc({}, 22.8, "system", 1.0, 1.0)
     assert got.source == "derived"
-    assert got.eur_per_kwh_throughput == pytest.approx(11000 / (10000 * 22.8 * 2))
-    assert got.eur_per_kwh_throughput == pytest.approx(0.0241, abs=5e-5)
+    assert got.eur_per_kwh_throughput == pytest.approx(9750 / (10000 * 22.8 * 2))
+    assert got.eur_per_kwh_throughput == pytest.approx(0.0214, abs=5e-5)
     # The discharge-leg carrier holds the charge leg too: exactly twice.
     assert got.eur_per_dc_kwh == pytest.approx(2 * got.eur_per_kwh_throughput)
-    assert derive_wear_eur_per_kwh_throughput(11000, 0, 0, 10000, 22.8) == (
+    assert derive_wear_eur_per_kwh_throughput(9750, 0, 0, 10000, 22.8) == (
         pytest.approx(got.eur_per_kwh_throughput)
     )
 
@@ -348,7 +419,7 @@ def test_provenance_key_and_unit_string_are_stable() -> None:
     assert PARAM_WEAR == "wear"
     assert wear["unit"] == "EUR/kWh throughput"
     assert wear["source"] == "derived"
-    assert wear["value"] == pytest.approx(11000 / (10000 * 22.8 * 2))
+    assert wear["value"] == pytest.approx(9750 / (10000 * 22.8 * 2))
     floored = resolve_wear_dc(
         {CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.5}, 22.8, "system", 1.0, 1.0
     )
@@ -406,3 +477,105 @@ def test_warranty_terms_residual_matches_the_calculation(
     assert got.eur_per_dc_kwh == pytest.approx(
         10000 * (1 - expected / 100) / (DEFAULT_BATTERY_WARRANTY_CYCLES * 10)
     )
+
+
+def test_capacity_used_is_learned_inside_range() -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    got = resolved_wear_dc(_coordinator(OPTS, 18.0)).inputs
+    assert got["nominal_capacity_kwh"] == 20.0
+    assert got["learned_capacity_kwh"] == 18.0
+    assert got["used_capacity_kwh"] == 18.0 == got["capacity_kwh"]
+    assert got["capacity_range_frac"] == [0.7, 1.05]
+
+
+def test_capacity_falls_back_to_configured_outside_range() -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    for learned in (10.0, 22.0):  # below 0.7 and above 1.05 of 20.0
+        got = resolved_wear_dc(_coordinator(OPTS, learned)).inputs
+        assert got["learned_capacity_kwh"] == learned
+        assert got["used_capacity_kwh"] == got["nominal_capacity_kwh"] == 20.0
+
+
+def test_capacity_diagnostics_with_missing_learned() -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    got = resolved_wear_dc(_coordinator(OPTS, None)).inputs
+    assert got["learned_capacity_kwh"] is None
+    assert got["used_capacity_kwh"] == got["nominal_capacity_kwh"] == 20.0
+
+
+def test_soh_reported_separately() -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    got = resolved_wear_dc(_coordinator(OPTS, 18.0))
+    assert got.inputs["soh_percent"] == pytest.approx(90.0)
+    full = resolved_wear_dc(_coordinator(OPTS, 20.0))
+    assert full.inputs["soh_percent"] == pytest.approx(100.0)
+    assert full.inputs["wear_eur_per_dc_kwh_at_nominal_capacity"] == pytest.approx(
+        full.eur_per_dc_kwh
+    )
+
+
+def test_wear_at_nominal_capacity_independent_of_fade() -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    faded = resolved_wear_dc(_coordinator(OPTS, 18.0))
+    fresh = resolved_wear_dc(_coordinator(OPTS, 20.0))
+    nominal = "wear_eur_per_dc_kwh_at_nominal_capacity"
+    assert faded.inputs[nominal] == pytest.approx(fresh.inputs[nominal])
+    assert faded.inputs[nominal] == pytest.approx(faded.eur_per_dc_kwh * 0.9)
+    assert faded.inputs["nominal_floor_binding"] is False
+    # value is unchanged by the new inputs
+    assert faded.eur_per_dc_kwh == pytest.approx(10000 / (10000 * 18.0))
+
+
+def test_nominal_wear_respects_floor() -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    # 0.0500 AC floor lies above the nominal wear (0.05 / 20 kWh ... 0.0500)
+    opts = {**OPTS, "battery_throughput_cost_eur_per_kwh": 0.5}
+    got = resolved_wear_dc(_coordinator(opts, 18.0))
+    assert got.inputs["nominal_floor_binding"] is True
+    assert got.inputs["wear_eur_per_dc_kwh_at_nominal_capacity"] == pytest.approx(
+        got.inputs["floor_eur_per_dc_kwh"]
+    )
+
+
+def test_soh_null_without_learned_capacity() -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    got = resolved_wear_dc(_coordinator(OPTS, None)).inputs
+    assert got["soh_percent"] is None
+    assert got["wear_eur_per_dc_kwh_at_nominal_capacity"] is not None
+    bare = resolve_wear_dc(OPTS, None, "option", 1.0, 1.0).inputs
+    assert bare["soh_percent"] is None
+    assert bare["wear_eur_per_dc_kwh_at_nominal_capacity"] is None
+    assert bare["nominal_floor_binding"] is False
+
+
+def test_wear_value_unchanged_by_capacity_inputs() -> None:
+    plain = resolve_wear_dc(OPTS, 18.0, "system", 0.95, 0.95, 1.2, 1.1)
+    with_inputs = resolve_wear_dc(
+        OPTS,
+        18.0,
+        "system",
+        0.95,
+        0.95,
+        1.2,
+        1.1,
+        nominal_capacity_kwh=20.0,
+        learned_capacity_kwh=18.0,
+    )
+    assert with_inputs.eur_per_dc_kwh == plain.eur_per_dc_kwh
+    assert with_inputs.source == plain.source
+    # The provenance call (params.py) passes no capacity inputs: both null.
+    bare = resolve_wear_dc(OPTS, None, "option", 1.0, 1.0)
+    assert bare.inputs["nominal_capacity_kwh"] is None
+    assert bare.inputs["learned_capacity_kwh"] is None
+    from custom_components.alpha_ems_manager.ems.optimizer.params import (
+        provenance_report,
+    )
+
+    assert provenance_report(OPTS)["wear"]["inputs"]["learned_capacity_kwh"] is None

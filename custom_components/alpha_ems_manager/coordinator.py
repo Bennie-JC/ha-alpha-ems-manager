@@ -99,7 +99,11 @@ from .alphaess_device import (
     plan_release_marker,
     planning_mode_labels,
 )
-from .alphaess_recognition import read_recognition_inputs, recognise
+from .alphaess_recognition import (
+    discover_phase_voltages,
+    read_recognition_inputs,
+    recognise,
+)
 from .api import load_forecast_from
 from .battery import INTERVAL_HOURS, sanitize_soc_percent
 from .battery_owner import BatteryOwner
@@ -155,6 +159,7 @@ from .const import (
     CONF_BATTERY_CHARGE_ENERGY_ENTITY,
     CONF_BATTERY_DISCHARGE_ENERGY_ENTITY,
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
+    CONF_BATTERY_EXPECTED_LIFE_CYCLES,
     CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
@@ -202,6 +207,8 @@ from .const import (
     CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HOUSE_LOAD_ENTITY,
     CONF_MAX_EXPORT_KW,
+    CONF_NETTING_BASELINE_DATE,
+    CONF_NETTING_BASELINE_KWH,
     CONF_NETTING_PERIOD_START_DAY,
     CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_YTD_BALANCE_KWH,
@@ -259,6 +266,7 @@ from .const import (
     DEFAULT_ALLOW_GRID_CHARGING,
     DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST,
     DEFAULT_AUTO_DASHBOARD,
+    DEFAULT_BATTERY_EXPECTED_LIFE_CYCLES,
     DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
@@ -332,6 +340,7 @@ from .const import (
     FLOOR_ENFORCE_NOT_LIVE,
     FLOOR_ENFORCE_NOT_OWN_MODE,
     FLOOR_ENFORCE_NOT_OWNED,
+    FLOOR_ENFORCE_OUTAGE,
     FLOOR_ENFORCE_RUN_STOPPED_FOR_RESERVE,
     FLOOR_ENFORCE_WRITTEN,
     FLOOR_HOLD_RENEW_MINUTES,
@@ -482,7 +491,6 @@ from .const import (
     ROI_TRAILING_SHORT_DAYS,
     ROI_UNAVAILABLE_BEFORE_INVESTMENT,
     ROI_UNAVAILABLE_NO_HISTORY,
-    ROI_UNAVAILABLE_NO_INVESTMENT,
     SAFETY_SAMPLE_SECONDS,
     SEAL_PASS_BLOCKED_NO_PLAN,
     SEAL_REFUSED_NO_DAY_RECORD,
@@ -528,6 +536,7 @@ from .const import (
     TICK_STOPPED_ORPHAN_DISPATCH,
     TICK_STOPPED_QUARTER_EXPIRED,
     TICK_STOPPED_TARGET_REACHED,
+    resolve_battery_investment,
 )
 from .control import align_with_decision, decision_intent
 from .discharge_cutoff_read import discharge_cutoff_entity_pending
@@ -592,11 +601,14 @@ from .ems.forecast.load import (
 from .ems.forecast.load_components import ComponentBias
 from .ems.forecast.price_plausibility import price_plausibility
 from .ems.forecast.state import LearnedState
+from .ems.insight.accounting import equivalent_cycles
 from .ems.insight.achievable_power import AchievablePowerState
 from .ems.insight.advice import AdviceState
 from .ems.insight.battery_flow_meter import BatteryFlowMeter
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import CounterWindow
+from .ems.insight.daily_evaluation import read_record as read_evaluation_record
+from .ems.insight.day_history import build_day_row, encode_row
 from .ems.insight.reconcile_campaign import (
     campaign_measured_kwh,
     check_campaign,
@@ -610,7 +622,11 @@ from .ems.optimizer.params import (
     PARAM_MIN_TRADE_GAIN,
     resolve_parameters,
 )
-from .ems.outage.publisher import OutagePublisher, outage_detection_configured
+from .ems.outage.publisher import (
+    OutagePublisher,
+    effective_phases,
+    outage_detection_configured,
+)
 from .ems.outage.state import OutageState
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import MARKET_TZ, market_day_of, market_day_quarters
@@ -624,7 +640,11 @@ from .ems.tariffs.status_check import (
     check_all_suppliers,
     check_next_year,
 )
-from .ems_bridge import entry_options, resolve_coordinator_efficiency
+from .ems_bridge import (
+    entry_options,
+    resolve_coordinator_efficiency,
+    settlement_assumptions,
+)
 from .ems_evidence_store import EmsEvidenceStore
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
@@ -695,6 +715,7 @@ from .ems_runtime.learned import (
     restore_bias_correction,
 )
 from .ems_runtime.load_models import teach_load_models
+from .ems_runtime.outage_autodetect import OutageAutodetectCache
 from .ems_runtime.price_notice import PriceNotice, sync_price_issue
 from .ems_runtime.price_options import resolve_price_options
 from .ems_runtime.prices import update_price_history
@@ -868,6 +889,17 @@ from .storage import (
 from .storage_dual_write import _RUNTIME_KEYS, dual_write_sealed_day
 
 _LOGGER = logging.getLogger(__name__)
+
+# The outage gate is open for these published states (NORMAL and no status: closed).
+_OUTAGE_ACTIVE_STATES: frozenset[str] = frozenset(
+    state.value
+    for state in (
+        OutageState.SUSPECTED,
+        OutageState.PARTIAL,
+        OutageState.CONFIRMED,
+        OutageState.RECOVERING,
+    )
+)
 
 #: Quarter-progress keys every stop entry carries (#2731); ``None`` when unknown.
 _STOP_PROGRESS_KEYS = (
@@ -1239,6 +1271,7 @@ class SourceConfig:
     battery_investment_date: str | None
     #: Wear derivation inputs (stored value, else the documented default).
     battery_warranty_cycles: float = DEFAULT_BATTERY_WARRANTY_CYCLES
+    battery_expected_life_cycles: float = DEFAULT_BATTERY_EXPECTED_LIFE_CYCLES
     battery_residual_value_percent: float = DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT
     #: Optional per-device amounts (None = unknown, never 0).
     boiler_investment_eur: float | None = None
@@ -1266,6 +1299,10 @@ class SourceConfig:
     #: Optional year-to-date netting balance in kWh (import minus export); only a
     #: last-resort budget source when recorder statistics are missing.
     netting_ytd_balance_kwh: float | None = None
+    #: Dated meter read (import minus export in kWh, read on the local date
+    #: ``netting_baseline_date``); both must be set for the baseline to count.
+    netting_baseline_kwh: float | None = None
+    netting_baseline_date: date | None = None
     #: Netting settlement period start (month, day); ``None`` = 1 January.
     netting_period_start_month: int | None = None
     netting_period_start_day: int | None = None
@@ -1375,6 +1412,10 @@ class SourceConfig:
             netting_ytd_balance_kwh=_optional_number(
                 value(CONF_NETTING_YTD_BALANCE_KWH)
             ),
+            netting_baseline_kwh=_optional_number(value(CONF_NETTING_BASELINE_KWH)),
+            netting_baseline_date=_optional_local_date(
+                value(CONF_NETTING_BASELINE_DATE)
+            ),
             netting_period_start_month=_optional_whole(
                 value(CONF_NETTING_PERIOD_START_MONTH)
             ),
@@ -1435,6 +1476,10 @@ class SourceConfig:
             battery_subsidy_eur=_optional_number(value(CONF_BATTERY_SUBSIDY_EUR)),
             battery_warranty_cycles=_number(
                 value(CONF_BATTERY_WARRANTY_CYCLES), DEFAULT_BATTERY_WARRANTY_CYCLES
+            ),
+            battery_expected_life_cycles=_number(
+                value(CONF_BATTERY_EXPECTED_LIFE_CYCLES),
+                DEFAULT_BATTERY_EXPECTED_LIFE_CYCLES,
             ),
             battery_residual_value_percent=_number(
                 value(CONF_BATTERY_RESIDUAL_VALUE_PERCENT),
@@ -1512,6 +1557,12 @@ def _optional_number(raw: Any) -> float | None:
     if value != value or abs(value) == float("inf"):
         return None
     return value
+
+
+def _optional_local_date(raw: Any) -> date | None:
+    """Return a stored ISO date option as a ``date``, or ``None`` when unusable."""
+    text = _optional_date(raw)
+    return date.fromisoformat(text) if text else None
 
 
 def _optional_date(raw: Any) -> str | None:
@@ -2405,6 +2456,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.ems_live = LiveSelector()
         #: Outage detection state machine, built on the first configured update.
         self._outage_publisher: OutagePublisher | None = None
+        #: Auto-detected phase voltages of the inverter device (read-only cache).
+        self._outage_autodetect = OutageAutodetectCache(self.hass)
+        #: Last published outage dict (``None`` when detection is off or failing).
+        self.outage_status: dict[str, Any] | None = None
         self.ems_shadow.non_steerable_source = self.ems_live
         self._shadow_evidence_restored = False
         self.ems_fallback_notices = FallbackNotices()
@@ -3262,6 +3317,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._start_own_price_timer()
         self._start_price_watch()
+        self.entry.async_on_unload(self._outage_autodetect.listen())
         self.entry.async_on_unload(self._stop_price_watch)
         self.entry.async_on_unload(self._price_refresh_debouncer.async_shutdown)
         self.entry.async_on_unload(self.ems_shadow.cancel_retry)
@@ -3647,6 +3703,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.evidence_store.async_flush()
         except Exception:
             _LOGGER.exception("Evidence store could not be flushed to disk")
+        finance_store = getattr(self, "finance_day_store", None)
+        if finance_store is not None:
+            try:
+                await finance_store.async_flush()
+            except Exception:
+                _LOGGER.exception("Finance day store could not be flushed to disk")
         try:
             await self.history.async_save_now()
         except Exception:
@@ -4060,6 +4122,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._refresh_explicit_hold_row(now, snapshot)
         self._schedule_counters_save()
         await self._async_pv_switch(now, snapshot)
+        await self._async_outage_stop(now, snapshot)
         await self._async_renew_floor_hold(now, snapshot)
         # A run that has not armed commands nothing -- its window still closed,
         # or open with nothing commanded -- so neither it nor its open quarter
@@ -9116,6 +9179,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     # default) the adapter refuses every mode-1 step.
                     extended_open=getattr(self, "_mode1_open", False),
                     pv_switch_open=getattr(self, "_pv_switch_open", False) is True,
+                    outage_active=getattr(self, "_outage_active", False),
                 )
             except (ControlExecutionUnavailable, ControlActionNotPermitted):
                 _LOGGER.warning("A Dispatch write was refused at the send site")
@@ -9420,6 +9484,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         else:
             self._floor_hold = hold
 
+    async def _async_outage_stop(self, now: datetime, snapshot: Any) -> bool:
+        """Stop a running hold or run once the outage gate is open.
+
+        Returns whether something was stopped or released. A no-op when the gate
+        is closed or nothing of ours runs, so a signal that stays active stops it
+        exactly once. The stop and cleanup sets are the only writes the gate
+        lets through, and the cleanup carries the read-back cutoff only.
+        """
+        if not getattr(self, "_outage_active", False):
+            return False
+        active = bool(snapshot is not None and snapshot.dispatch_active)
+        if self._run_owns_battery(now, snapshot):
+            return await self._async_stop_dispatch(
+                now, snapshot, EXECUTION_STOP_SAFETY, scope=STOP_SCOPE_ABORT
+            )
+        if getattr(self, "_floor_hold", None) is not None:
+            return await self._async_release_floor_hold(now, snapshot, active)
+        return False
+
     async def _async_renew_floor_hold(self, now: datetime, snapshot: Any) -> None:
         """Renew the floor hold before its dead-man expires, with the lock held.
 
@@ -9439,7 +9522,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         (#2113).
         """
         hold = getattr(self, "_floor_hold", None)
-        if hold is None:
+        if hold is None or getattr(self, "_outage_active", False):
+            # While the outage gate is open nothing is renewed: the stop path
+            # (``_async_outage_stop``) owns the hold and retries a failed stop.
             return
         if self._run_owns_battery(now, snapshot):
             # A run commanding the battery is never overwritten. A record whose
@@ -9724,6 +9809,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return FLOOR_ENFORCE_NOT_LIVE
         if not self.config.control_execution_enabled:
             return FLOOR_ENFORCE_NOT_LIVE
+        if getattr(self, "_outage_active", False):
+            # The outage gate: no hold is written, a running one is stopped.
+            await self._async_outage_stop(now, snapshot)
+            return FLOOR_ENFORCE_OUTAGE
         live = getattr(self, "ems_live", None)
         own_mode = bool(getattr(live, "own_mode_active", False))
         lp_steering = getattr(live, "source", None) == SOURCE_LP
@@ -9852,6 +9941,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 active and self._ownership_now(snapshot, now) != OWNERSHIP_OWNED
             ),
             "floor_percent": wanted,
+            "outage_active": getattr(self, "_outage_active", False),
         }
 
     @callback
@@ -10271,7 +10361,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return the rounded floor a stop must hold, or ``None``.
 
         The value is ``max(plan floor + learned raise, emergency reserve, read-back
-        inverter discharge cutoff)``: the inverter cutoff is a permanent floor and the
+        inverter discharge cutoff)``, without the learned raise while an outage is
+        confirmed: the inverter cutoff is a permanent floor and the
         reserve only adds above it. The emergency reserve is taken from the
         current decision as well as from the plan, because after an HA restart
         the plan is built before the first reserve decision exists, so its floor
@@ -10280,7 +10371,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         cutoff value) is written at all.
         """
         floor = self._plan_floor_percent()
-        if floor is not None:
+        # A confirmed outage releases the reserve to the house: the floor is the
+        # protection floor only, never raised by learned evidence.
+        if floor is not None and not getattr(self, "_outage_confirmed", False):
             floor = min(100, floor + self._learned_reserve_raise())
         reserve = self._reserve_floor_percent()
         if reserve is not None:
@@ -10409,7 +10502,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         dispatch cutoff register: the higher of the register and the read-back.
         """
         readback = self._discharge_cutoff_readback()
-        if readback is None or self._plan_known():
+        if (
+            readback is None
+            or self._plan_known()
+            or getattr(self, "_outage_active", False)
+        ):
+            # During an outage only the read-back is written (nothing when it is
+            # unreadable), never the register maximum.
             return readback
         current = self._dispatch_cutoff_register(snapshot)
         return readback if current is None else max(current, readback)
@@ -10870,19 +10969,26 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._sample(dt_util.as_local(now))
         self._step_battery_owner(reading=False)
         options = entry_options(self)
-        record_outdoor(self, now, observed_outdoor_c(self, options))
+        closing = (now - timedelta(minutes=15)).astimezone(UTC)
+        closing = closing.replace(
+            minute=closing.minute - closing.minute % 15, second=0, microsecond=0
+        )
+        learn_obs = closing not in getattr(self, "_outage_quarters", ())
+        if learn_obs:
+            record_outdoor(self, now, observed_outdoor_c(self, options))
         role_entities_now = getattr(self, "_role_entities", {})
         airco_w = (
             read_role_w(self.hass, role_entities_now["airco"])
             if "airco" in role_entities_now
             else None
         )
-        record_indoor(
-            self,
-            now,
-            observed_indoor_c(self, options),
-            None if airco_w is None else airco_w / 1000,
-        )
+        if learn_obs:
+            record_indoor(
+                self,
+                now,
+                observed_indoor_c(self, options),
+                None if airco_w is None else airco_w / 1000,
+            )
         if dt_util.as_local(now).minute == 0:
             run_health(self)  # hourly; never raises
         self.hass.async_create_task(self.async_request_refresh())
@@ -11443,6 +11549,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
 
         changed = False
+        all_outage = True
         stored_quarters: list[tuple[str, int]] = []
         for result in house_results:
             if not result.accepted:
@@ -11506,16 +11613,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if result.start_utc == latest_start and soc_percent is not None:
                 self._observe_soc_coherence(record, index, soc_percent)
 
-            self._ems_teach_load(
-                result,
-                ev_kwh,
-                ev_expected,
-                tz,
-                pair_role_quarter(role_results, result.start_utc),
-            )
-            teach_pv(
-                self, result, None if pv_result is None else pv_result.energy_kwh, tz
-            )
+            # An outage quarter is stored as measured data but never taught.
+            if self.is_outage_quarter(result.start_utc):
+                outage_only = True
+            else:
+                outage_only = False
+                self._ems_teach_load(
+                    result,
+                    ev_kwh,
+                    ev_expected,
+                    tz,
+                    pair_role_quarter(role_results, result.start_utc),
+                )
+                teach_pv(
+                    self,
+                    result,
+                    None if pv_result is None else pv_result.energy_kwh,
+                    tz,
+                )
+            all_outage = all_outage and outage_only
 
             self.last_finalized_quarter = result.start_utc
             self.store.last_finalized = result.start_utc.isoformat()
@@ -11537,7 +11653,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 insight_missed.on_day_close(self, closed_day, tz)
             self.store.schedule_save()
             self._ems_persist()
-            self._schedule_battery_learning()
+            if not all_outage:
+                self._schedule_battery_learning()
             self._schedule_weather_learning()
             fire_finalised_quarter(
                 getattr(self, "ems_hooks", None), self, tuple(stored_quarters)
@@ -11902,11 +12019,48 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _publish_outage(self, now: datetime) -> dict[str, Any] | None:
         """Publish the outage state and remember whether it is confirmed."""
         outage = self._detect_outage(now)
+        self.outage_status = outage
         # Only CONFIRMED releases the reserve; SUSPECTED, NORMAL and None (not
         # configured or failing) keep the reserve floor.
         confirmed = (outage or {}).get("state") == OutageState.CONFIRMED.value
         self._outage_confirmed = confirmed
+        # The outage gate: one signal for "active or suspected". NORMAL and None
+        # (no status) are False, so behaviour without a grid status is unchanged.
+        state = (outage or {}).get("state")
+        was_active = getattr(self, "_outage_active", False)
+        self._outage_active = state in _OUTAGE_ACTIVE_STATES
+        self._latch_outage_quarter(now)
+        # Restoration is active -> NORMAL only: request one replan now, so the
+        # reserve and floor hold come back in this refresh (the flags above are
+        # already cleared) and not on the next periodic cycle. Active -> None
+        # (detection off or failing) is NOT restoration: no replan and no
+        # 'restored' claim; the gate just falls back to its unknown behaviour
+        # and a later None -> active starts a new episode.
+        if was_active and state == OutageState.NORMAL.value:
+            self.hass.async_create_task(self.async_request_refresh())
         return outage
+
+    def _latch_outage_quarter(self, now: datetime) -> None:
+        """Flag the quarter of ``now`` when the outage signal is active.
+
+        In memory only: a restart inside an outage loses the flag of the open
+        quarter. Entries well behind the last finalised quarter are pruned.
+        """
+        latch = self.__dict__.setdefault("_outage_quarters", set())
+        final = getattr(self, "last_finalized_quarter", None)
+        if final is not None:
+            for old in [q for q in latch if q < final - timedelta(hours=1)]:
+                latch.discard(old)
+        if not getattr(self, "_outage_active", False):
+            return
+        utc = now.astimezone(UTC)
+        latch.add(
+            utc.replace(minute=utc.minute - utc.minute % 15, second=0, microsecond=0)
+        )
+
+    def is_outage_quarter(self, start: datetime) -> bool:
+        """Whether the quarter starting at ``start`` saw an active outage."""
+        return start.astimezone(UTC) in getattr(self, "_outage_quarters", ())
 
     def _detect_outage(self, now: datetime) -> dict[str, Any] | None:
         """Run outage detection on HA states; ``None`` when off or failing.
@@ -11916,12 +12070,27 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         try:
             options = entry_options(self)
-            if not outage_detection_configured(options):
+            discovered: dict[str, str] = {}
+            if not effective_phases(options):
+                # No phase voltage is configured: use the voltage sensors of
+                # the recognised inverter device (cached, re-read on registry
+                # events), else the ones assigned on the battery's device.
+                cache = getattr(self, "_outage_autodetect", None)
+                if cache is None:
+                    cache = self._outage_autodetect = OutageAutodetectCache(self.hass)
+                discovered = cache.phases(now.timestamp()) or discover_phase_voltages(
+                    self.hass,
+                    getattr(getattr(self, "config", None), "battery_soc_entity", None),
+                )
+            if not outage_detection_configured(options, discovered):
                 self._outage_publisher = None
                 return None
             publisher = getattr(self, "_outage_publisher", None)
             if publisher is None:
-                publisher = self._outage_publisher = OutagePublisher(options)
+                publisher = self._outage_publisher = OutagePublisher(
+                    options, discovered
+                )
+            publisher.discovered_phases = discovered
             return publisher.update(self.hass.states, now)
         except Exception as err:
             _LOGGER.warning("Outage detection failed (%s: %s)", type(err).__name__, err)
@@ -12084,6 +12253,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             pv_forecasts=pv_forecasts,
             price_forecasts=price_forecasts,
             price_history=dict(self.price_history),
+            market_quarters=tuple(self.market_quarters()),
         )
         # Measured, never planned: one feed per refresh, whatever the LP does.
         self.ems_shadow.feed_net_return(self, now, shadow_view)
@@ -15477,13 +15647,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         without a day having passed.
         """
         config = self.config
-        gross = config.battery_investment_eur
-        if gross is None:
-            return {
-                "available": False,
-                "unavailable_reason": ROI_UNAVAILABLE_NO_INVESTMENT,
-            }
-        subsidy = config.battery_subsidy_eur or 0.0
+        gross, subsidy = resolve_battery_investment(
+            config.battery_investment_eur, config.battery_subsidy_eur
+        )
         credit = config.other_one_time_credit_eur or 0.0
         net = round(gross - subsidy - credit, 2)
 
@@ -16093,10 +16259,85 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ):
                 sealed += 1
                 await self._dual_write_sealed(day, record)
+                self._seal_finance_row(day, record, limits)
         if sealed:
             self.store.schedule_save()
         self._last_seal_count = sealed
         return sealed
+
+    def _seal_finance_row(self, day: date, record: Any, limits: Any) -> None:
+        """Seal the finance row of one just-sealed day. Never raises.
+
+        Skipped when the finance store is not attached. Each input comes from its
+        stored source; a missing source stays ``None`` (the row carries the
+        reason), never 0. Wear and throughput are the sealed LP day's, the same
+        wear basis as ``wear_cost``.
+        """
+        store = getattr(self, "finance_day_store", None)
+        if store is None:
+            return
+        try:
+            iso = day.isoformat()
+            sections = None
+            evidence = getattr(self, "evidence_store", None)
+            if evidence is not None:
+                sections = evidence.get_day(iso)
+            evaluation = read_evaluation_record(sections)
+            regret = (sections or {}).get("regret")
+            steps = regret.get("steps") if isinstance(regret, dict) else None
+            issued = steps.get("issued") if isinstance(steps, dict) else None
+            plan_cost = issued.get("value") if isinstance(issued, dict) else None
+            no_battery_cost, no_battery_reason = self._no_battery_cost(
+                record, day, limits
+            )
+            wear = throughput = None
+            for sealed in self.ems_shadow.net_return.sealed_days():
+                if sealed.date == iso:
+                    # ``SealedDay.wear_eur`` is a negative return component; the
+                    # finance row carries wear as a positive cost.
+                    wear = None if sealed.wear_eur is None else -sealed.wear_eur
+                    throughput = sealed.throughput_dc_kwh
+                    break
+            row = build_day_row(
+                day,
+                getattr(self, "integration_version", None),
+                evaluation,
+                no_battery_cost,
+                no_battery_reason,
+                plan_cost if isinstance(plan_cost, (int, float)) else None,
+                wear,
+                equivalent_cycles(
+                    throughput, getattr(self.config, "battery_capacity_kwh", None)
+                ),
+                settlement_assumptions(self),
+            )
+            store.put_row(iso, encode_row(row))
+        except Exception as err:
+            _LOGGER.warning("Finance row of sealed day %s failed: %s", day, err)
+
+    def _no_battery_cost(
+        self, record: Any, day: date, limits: Any
+    ) -> tuple[float | None, str]:
+        """Measured no-battery counterfactual net cost of one day, with a reason.
+
+        Taken from the same window and prices as ``_day_benefit_eur``. ``None``
+        (never 0) when prices, coverage or the counterfactual are missing.
+        """
+        window = self._day_realized_window(record, day, limits)
+        if window is None:
+            return None, "no_prices"
+        reason = window.decomposition_unavailable_reason
+        if reason is not None:
+            return None, str(reason)
+        if (
+            window.intervals_priced < record.interval_count
+            or window.counterfactual_intervals_priced != window.intervals_priced
+        ):
+            return None, "incomplete_quarters"
+        value = window.realized_no_battery_net_cash_eur
+        if value is None:
+            return None, "no_counterfactual"
+        return value, ""
 
     async def _dual_write_sealed(self, day: date, record: Any) -> None:
         """Mirror one just-sealed day into the new layout while that is on.
@@ -16136,14 +16377,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         figure does not move when a forecast does -- which is the property that lets
         it be summed into a lifetime total at all.
         """
+        window = self._day_realized_window(record, day, limits)
+        return None if window is None else window.realized_battery_benefit_eur
+
+    @callback
+    def _day_realized_window(self, record: Any, day: date, limits: Any) -> Any:
+        """Return one day's realised window, or ``None`` without resolvable prices."""
         resolved = self._prices_for_day(day, record.interval_count)
         if resolved is None:
             return None
         buy, sell, _basis = resolved
-        window = self._realized_window_for(
+        return self._realized_window_for(
             self._realized_series(record, (buy, sell), limits), limits
         )
-        return window.realized_battery_benefit_eur
 
     @callback
     def lifetime_benefit(
@@ -18154,6 +18400,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         intent=intent,
                         context_registry=self.own_contexts,
                         extended_open=getattr(self, "_mode1_open", False),
+                        outage_active=getattr(self, "_outage_active", False),
                     )
                     landed = verify is None or self._staged_write_landed(verify)
                 if landed and stage_two:
@@ -18167,6 +18414,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             intent=intent,
                             context_registry=self.own_contexts,
                             extended_open=getattr(self, "_mode1_open", False),
+                            outage_active=getattr(self, "_outage_active", False),
                         )
                         sent = tuple(stage_two)
                         if stage_two_verify is None or self._staged_write_landed(

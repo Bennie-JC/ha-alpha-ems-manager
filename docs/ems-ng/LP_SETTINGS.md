@@ -14,9 +14,9 @@ The LP reads the same settings as the legacy planner:
   source and the stored option is only a floor, `value = max(derived, floor)`.
   The unit everywhere is EUR per kWh throughput (charge and discharge each
   counted, wear once per cycle). The default basis is an installation
-  investment of 11000 EUR (inverter and installation included, so an upper
+  investment of 11000 EUR minus a 1250 EUR subsidy, net 9750 EUR (inverter and installation included, so an upper
   bound for the module cost; a hybrid boiler excluded) and a rated life of
-  10000 cycles at 22.8 kWh, about 11000 / (10000 x 22.8 x 2) = 0.0241 EUR per
+  10000 cycles at 22.8 kWh, about 9750 / (10000 x 22.8 x 2) = 0.0214 EUR per
   kWh. These are defaults the user can change. In general terms:
   `derived = (investment - subsidy) x (1 - residual) / (cycles x capacity_kwh)`
   from `battery_investment_eur`, `battery_subsidy_eur`,

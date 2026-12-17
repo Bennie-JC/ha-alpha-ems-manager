@@ -62,6 +62,7 @@ from .const import (
     CONF_BATTERY_CHARGE_ENERGY_ENTITY,
     CONF_BATTERY_DISCHARGE_ENERGY_ENTITY,
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
+    CONF_BATTERY_EXPECTED_LIFE_CYCLES,
     CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
@@ -146,6 +147,8 @@ from .const import (
     CONF_MAX_EXPORT_KW,
     CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_NAME,
+    CONF_NETTING_BASELINE_DATE,
+    CONF_NETTING_BASELINE_KWH,
     CONF_NETTING_PERIOD_START_DAY,
     CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_YTD_BALANCE_KWH,
@@ -253,6 +256,7 @@ from .const import (
     GRID_SIGN_OPTIONS,
     MAX_AIRCO_POWER_MAX_KW,
     MAX_BATTERY_CAPACITY_KWH,
+    MAX_BATTERY_EXPECTED_LIFE_CYCLES,
     MAX_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     MAX_BATTERY_INVESTMENT_EUR,
     MAX_BATTERY_POWER_KW,
@@ -275,6 +279,7 @@ from .const import (
     MAX_PRICE_RETENTION_DAYS,
     MIN_AIRCO_POWER_MAX_KW,
     MIN_BATTERY_CAPACITY_KWH,
+    MIN_BATTERY_EXPECTED_LIFE_CYCLES,
     MIN_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     MIN_BATTERY_POWER_KW,
     MIN_BATTERY_RESIDUAL_VALUE_PERCENT,
@@ -329,7 +334,9 @@ from .ems.outage.const import (
     CONF_OUTAGE_DURATION_P50_HOURS,
     CONF_OUTAGE_DURATION_P90_HOURS,
     CONF_OUTAGE_ENTITIES,
+    CONF_OUTAGE_NUMERIC_UPS_ENABLED,
     CONF_OUTAGE_PROTECTED_EXTRA,
+    CONF_OUTAGE_WORK_MODE_BAD_VALUES,
     OUTAGE_ASSUMPTION_RANGES,
     OUTAGE_BALANCE_PROFILES,
     OUTAGE_PROTECTED_BASE,
@@ -357,7 +364,7 @@ from .ems.outage.validation_gate import (
 )
 from .ems.tariffs import parse_tax_table
 from .ems.tariffs.from_options import options_from_mapping
-from .ems.tariffs.netting_period import is_valid_period_start
+from .ems.tariffs.netting_period import is_valid_period_start, resolve_period_start
 from .ems.tariffs.registry import Profile, Registry, next_profile_after, profile_at
 from .ems.tariffs.rule_status import OVERRIDE, tariff_rule_statuses
 from .ems.tariffs.rules import CONFIRMED
@@ -366,6 +373,10 @@ from .ems_runtime.device_functions import with_confirmed
 from .ems_runtime.outage_failsafe import async_clear_failsafe
 from .ems_runtime.outage_shadow import shadow_export_present
 from .ems_runtime.registry_notice import async_load_registry, effective_rules
+from .ems_runtime.tariff_auto_confirm import (
+    async_record_user_confirmation,
+    has_confirmation,
+)
 from .ems_store import OutageApprovalStore
 from .energy_adapter import async_read_energy_prefs
 from .option_provenance import (
@@ -887,6 +898,12 @@ _WARRANTY_CYCLES_SELECTOR = _number_selector(
     step=1,
     unit="cycles",
 )
+_EXPECTED_LIFE_CYCLES_SELECTOR = _number_selector(
+    minimum=MIN_BATTERY_EXPECTED_LIFE_CYCLES,
+    maximum=MAX_BATTERY_EXPECTED_LIFE_CYCLES,
+    step=1,
+    unit="cycles",
+)
 _RESIDUAL_VALUE_SELECTOR = _number_selector(
     minimum=MIN_BATTERY_RESIDUAL_VALUE_PERCENT,
     maximum=MAX_BATTERY_RESIDUAL_VALUE_PERCENT,
@@ -1253,6 +1270,12 @@ def _economics_schema(
             ): _INVESTMENT_SELECTOR,
             # Wear derivation inputs. Stored only when set (empty keeps the stored
             # value); an absent key means the documented default applies.
+            vol.Optional(
+                CONF_BATTERY_EXPECTED_LIFE_CYCLES,
+                description={
+                    "suggested_value": current(CONF_BATTERY_EXPECTED_LIFE_CYCLES, None)
+                },
+            ): _EXPECTED_LIFE_CYCLES_SELECTOR,
             vol.Optional(
                 CONF_BATTERY_WARRANTY_CYCLES,
                 description={
@@ -1924,6 +1947,8 @@ _LEARNED_OVERRIDE_KEYS: tuple[str, ...] = (
     CONF_BOILER_KWH_DAY_OVERRIDE,
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_NETTING_YTD_BALANCE_KWH,
+    CONF_NETTING_BASELINE_KWH,
+    CONF_NETTING_BASELINE_DATE,
     CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_PERIOD_START_DAY,
     CONF_GRID_POWER_ALT_ENTITY,
@@ -1968,6 +1993,53 @@ def _validate_netting_period(
     return {CONF_NETTING_PERIOD_START_DAY: "netting_period_invalid_date"}
 
 
+def _validate_netting_baseline(
+    submitted: Mapping[str, Any],
+    stored: Callable[[str, Any], Any],
+    today: date,
+) -> dict[str, str]:
+    """Return the errors of a netting baseline (kWh and date set together).
+
+    A field absent from the submission falls back to the stored value, so only
+    the resulting pair is judged. Both or neither must be set; the date must be
+    a real past-or-today date on or after the start of the current period.
+    """
+
+    keys = (CONF_NETTING_BASELINE_KWH, CONF_NETTING_BASELINE_DATE)
+    touched = any(k in submitted or submitted.get(f"clear_{k}") for k in keys)
+    if not touched:
+        return {}
+
+    def _resolve(key: str) -> Any:
+        if submitted.get(f"clear_{key}"):
+            return None
+        value = submitted[key] if key in submitted else stored(key, None)
+        return None if value == "" else value
+
+    kwh = _resolve(CONF_NETTING_BASELINE_KWH)
+    raw_date = _resolve(CONF_NETTING_BASELINE_DATE)
+    if (kwh is None) != (raw_date is None):
+        return {CONF_NETTING_BASELINE_KWH: "netting_baseline_incomplete"}
+    if raw_date is None or CONF_NETTING_BASELINE_DATE not in submitted:
+        return {}
+    try:
+        baseline = date.fromisoformat(str(raw_date))
+    except ValueError:
+        return {CONF_NETTING_BASELINE_DATE: "netting_baseline_invalid_date"}
+    if baseline > today:
+        return {CONF_NETTING_BASELINE_DATE: "netting_baseline_future_date"}
+    month, day, _source = resolve_period_start(
+        _resolve(CONF_NETTING_PERIOD_START_MONTH),
+        _resolve(CONF_NETTING_PERIOD_START_DAY),
+    )
+    start = date(today.year, month, day)
+    if start > today:
+        start = date(today.year - 1, month, day)
+    if baseline < start:
+        return {CONF_NETTING_BASELINE_DATE: "netting_baseline_before_period"}
+    return {}
+
+
 def _learned_override_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
     """Return the Advanced overrides of learned values; every field is optional.
 
@@ -2000,6 +2072,18 @@ def _learned_override_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
                     "suggested_value": current(CONF_NETTING_YTD_BALANCE_KWH, None)
                 },
             ): _NETTING_YTD_SELECTOR,
+            vol.Optional(
+                CONF_NETTING_BASELINE_KWH,
+                description={
+                    "suggested_value": current(CONF_NETTING_BASELINE_KWH, None)
+                },
+            ): _NETTING_YTD_SELECTOR,
+            vol.Optional(
+                CONF_NETTING_BASELINE_DATE,
+                description={
+                    "suggested_value": current(CONF_NETTING_BASELINE_DATE, None)
+                },
+            ): selector.DateSelector(),
             vol.Optional(
                 CONF_NETTING_PERIOD_START_MONTH,
                 description={"suggested_value": _stored_period_start(current)[0]},
@@ -2907,6 +2991,8 @@ def _outage_schema(
     selected: Mapping[str, list[str]],
     auto_control: bool = False,
     approved: bool = False,
+    work_mode_bad_values: Any = None,
+    numeric_ups_enabled: bool = False,
 ) -> vol.Schema:
     """Return the outage selection form; nothing is selected by default.
 
@@ -2918,6 +3004,20 @@ def _outage_schema(
         if selected.get(key):
             return vol.Optional(key, description={"suggested_value": selected[key]})
         return vol.Optional(key)
+
+    def optional_text() -> vol.Optional:
+        # Text and numeric codes are both stored as text; never a default.
+        codes = (
+            [str(v) for v in work_mode_bad_values if v is not None and str(v).strip()]
+            if isinstance(work_mode_bad_values, (list, tuple))
+            else []
+        )
+        if codes:
+            return vol.Optional(
+                CONF_OUTAGE_WORK_MODE_BAD_VALUES,
+                description={"suggested_value": codes},
+            )
+        return vol.Optional(CONF_OUTAGE_WORK_MODE_BAD_VALUES)
 
     return vol.Schema(
         {
@@ -2935,6 +3035,12 @@ def _outage_schema(
             ): selector.BooleanSelector(),
             vol.Optional(
                 CONF_OUTAGE_PRIVATE_SIMULATION_APPROVED, default=approved
+            ): selector.BooleanSelector(),
+            optional_text(): selector.TextSelector(
+                selector.TextSelectorConfig(multiple=True)
+            ),
+            vol.Optional(
+                CONF_OUTAGE_NUMERIC_UPS_ENABLED, default=numeric_ups_enabled
             ): selector.BooleanSelector(),
         }
     )
@@ -3309,7 +3415,27 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             kwargs["data"] = record_user_origins(
                 self.config_entry.options, data, self._shown_defaults
             )
+            self._record_confirmation_change(kwargs["data"])
         return super().async_create_entry(**kwargs)
+
+    def _record_confirmation_change(self, data: Mapping[str, Any]) -> None:
+        """Stamp ``last_applied`` when the saved options changed a confirmation.
+
+        Runs only when the flow finishes, so a cancelled draft writes nothing.
+        """
+        new = data.get(CONF_USER_TERMS)
+        if new == self.config_entry.options.get(CONF_USER_TERMS):
+            return
+        if not has_confirmation(new):
+            return
+        self.hass.async_create_task(
+            async_record_user_confirmation(
+                self.hass,
+                self.config_entry.entry_id,
+                data.get(CONF_SUPPLIER_ID) or "",
+                data.get(CONF_CONTRACT_ID) or "",
+            )
+        )
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -3530,6 +3656,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 errors = _validate_price_source_order(user_input)
             if not errors:
                 errors = _validate_netting_period(user_input, current)
+            if not errors:
+                errors = _validate_netting_baseline(
+                    user_input, current, dt_util.now().date()
+                )
             daily = user_input.get(CONF_DAILY_HOUSE_LOAD_ENTITY)
             if daily and not errors:
                 error = validate_energy_entity(self.hass, daily)
@@ -3860,6 +3990,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 data.update(
                     {k: v for k, v in user_input.items() if k not in outage_keys}
                 )
+                if CONF_OUTAGE_WORK_MODE_BAD_VALUES in user_input:
+                    data[CONF_OUTAGE_WORK_MODE_BAD_VALUES] = [
+                        str(v).strip()
+                        for v in user_input[CONF_OUTAGE_WORK_MODE_BAD_VALUES] or []
+                        if str(v).strip()
+                    ]
+                else:
+                    # An empty multi-select is left out of the submit: cleared.
+                    data.pop(CONF_OUTAGE_WORK_MODE_BAD_VALUES, None)
                 if CONF_EMERGENCY_POSTCODE in user_input:
                     if postcode:
                         data[CONF_EMERGENCY_POSTCODE] = postcode
@@ -3890,6 +4029,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     selected,
                     bool(entry.options.get(CONF_OUTAGE_AUTOMATIC_CONTROL, False)),
                     approved,
+                    entry.options.get(CONF_OUTAGE_WORK_MODE_BAD_VALUES),
+                    entry.options.get(CONF_OUTAGE_NUMERIC_UPS_ENABLED) is True,
                 ).schema,
             }
         )

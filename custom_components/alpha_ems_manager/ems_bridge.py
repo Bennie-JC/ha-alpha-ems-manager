@@ -63,7 +63,11 @@ from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.wear_exposure import usage_ratio
-from .ems.optimizer.margins import effective_export_margin, effective_hurdle
+from .ems.optimizer.margins import (
+    effective_export_margin,
+    effective_hurdle,
+    explain,
+)
 from .ems.optimizer.model import Problem, clamp_exports
 from .ems.optimizer.params import season_margin_factor
 from .ems.optimizer.result import DeviceIntent, PlanResult, solve_plan
@@ -82,7 +86,7 @@ from .ems.optimizer.wear_derivation import (
     CAPACITY_SOURCE_OPTION,
     CAPACITY_SOURCE_SYSTEM,
     WearResolution,
-    resolve_warranty_cycles,
+    resolve_expected_life_cycles,
     resolve_wear_dc,
     warranty_terms,
 )
@@ -231,6 +235,16 @@ class BridgeSnapshot:
     # Aligned with ``import_prices``: True for a quarter filled from the local
     # price forecast, False for a supplier quarter. Empty without prices.
     price_low_confidence: tuple[bool, ...] = ()
+    # Price fill detail (diagnostics only): first and last forecast-filled
+    # quarter start, first quarter without an all-in supplier price, how many
+    # filled quarters the own store held a market price for, and the supplier
+    # sensor availability for today and tomorrow.
+    forecast_first_start: datetime | None = None
+    forecast_last_start: datetime | None = None
+    supplier_series_end: datetime | None = None
+    filled_with_published_market: int = 0
+    supplier_today_state: str | None = None
+    supplier_tomorrow_state: str | None = None
     # Aligned with ``import_prices`` (supplier quarters only, may be shorter):
     # True when the quarter is priced under net metering, and the feed-in price
     # the same quarter would earn outside it (None when unknown). Both are empty
@@ -518,6 +532,8 @@ def wear_for_battery(snap: BridgeSnapshot, battery: BatterySpec) -> WearResoluti
         band.eta_discharge,
         snap.wear_capacity_raise,
         snap.wear_usage_ratio,
+        nominal_capacity_kwh=snap.battery_capacity_kwh,
+        learned_capacity_kwh=snap.battery_capacity_learned_kwh,
     )
 
 
@@ -525,17 +541,63 @@ def _hurdle_and_wear(
     snap: BridgeSnapshot, battery: BatterySpec
 ) -> tuple[float, BatterySpec]:
     """The effective hurdle and the battery with the resolved wear."""
-    band = battery.bands[0]
     wear = wear_for_battery(snap, battery).eur_per_dc_kwh
-    hurdle = effective_hurdle(
+    hurdle = effective_hurdle(*_hurdle_args(snap, battery, wear))
+    return hurdle, replace(battery, wear_eur_per_dc_kwh=wear)
+
+
+def _hurdle_args(
+    snap: BridgeSnapshot, battery: BatterySpec, wear: float
+) -> tuple[float, float, float, float, float]:
+    """The one argument tuple of ``effective_hurdle`` and ``explain``."""
+    return (
         _non_negative(snap.minimum_trade_gain_eur),
         battery.usable_kwh,
         _non_negative(snap.grid_charge_margin_eur_per_kwh)
         * season_margin_factor(snap.strategy_season),
         wear,
-        band.eta_charge,
+        battery.bands[0].eta_charge,
     )
-    return hurdle, replace(battery, wear_eur_per_dc_kwh=wear)
+
+
+def hurdle_report(coordinator: Any, now: datetime) -> dict[str, Any]:
+    """The trade hurdle the planner uses and the margin that binds it.
+
+    Reads the same snapshot, battery and wear as the planner. When the battery
+    spec is unavailable (or anything fails) the fields are null; never raises.
+    """
+    empty: dict[str, Any] = {
+        "effective_hurdle_eur_per_kwh": None,
+        "binding_margin": None,
+        "inputs": {
+            "minimum_trade_gain_eur": None,
+            "usable_kwh": None,
+            "grid_charge_margin_eur_per_kwh": None,
+            "wear_eur_per_dc_kwh": None,
+            "eta_charge": None,
+        },
+    }
+    try:
+        snap = snapshot_from_coordinator(coordinator, now)
+        battery = _battery(snap)
+        if battery is None:
+            return empty
+        wear = wear_for_battery(snap, battery).eur_per_dc_kwh
+        args = _hurdle_args(snap, battery, wear)
+        gain, usable, margin, _wear, eta_c = args
+        return {
+            "effective_hurdle_eur_per_kwh": effective_hurdle(*args),
+            "binding_margin": explain(*args),
+            "inputs": {
+                "minimum_trade_gain_eur": gain,
+                "usable_kwh": usable,
+                "grid_charge_margin_eur_per_kwh": margin,
+                "wear_eur_per_dc_kwh": wear,
+                "eta_charge": eta_c,
+            },
+        }
+    except Exception:
+        return empty
 
 
 def terminal_for_horizon(
@@ -1269,7 +1331,7 @@ def usage_ratio_for(
         return usage_ratio(
             days,
             cap if _fin(cap) else None,
-            resolve_warranty_cycles(opts),
+            resolve_expected_life_cycles(opts),
             warranty_terms(opts)["warranty_years"].value,
         )
     except Exception:
@@ -1304,7 +1366,36 @@ def resolved_wear_dc(
         eta,
         capacity_raise_for(coordinator, today) if apply_raise else None,
         usage_ratio_for(coordinator),
+        nominal_capacity_kwh=getattr(cfg, "battery_capacity_kwh", None),
+        learned_capacity_kwh=learned,
     )
+
+
+def settlement_assumptions(coordinator: Any) -> dict[str, Any]:
+    """The efficiency and wear (with sources) a settlement is computed with.
+
+    Read from the planner's own resolvers; the wear without the capacity raise.
+    Total: a failing resolver leaves its two fields ``None``.
+    """
+    out: dict[str, Any] = {
+        "round_trip_percent": None,
+        "round_trip_source": None,
+        "wear_eur_per_dc_kwh": None,
+        "wear_source": None,
+    }
+    try:
+        eff = resolve_coordinator_efficiency(coordinator)
+        out["round_trip_percent"] = float(eff.value_pct)
+        out["round_trip_source"] = str(eff.source)
+    except Exception:
+        pass
+    try:
+        wear = resolved_wear_dc(coordinator, apply_raise=False)
+        out["wear_eur_per_dc_kwh"] = float(wear.eur_per_dc_kwh)
+        out["wear_source"] = str(wear.source)
+    except Exception:
+        pass
+    return out
 
 
 def efficiency_evidence_fields(learned: Any) -> dict[str, Any]:

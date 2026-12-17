@@ -218,8 +218,15 @@ Een dag telt pas mee als hij is afgesloten. Zijn dat er nog geen, dan staat de s
 
 `insight` vat het plan en de resultaten samen: `active_strategy`, `fallback_reason`,
 `solve_time_ms`, `plan_horizon_h`, `plan_net_cost_eur`, `plan_terminal_value_eur`,
-`net_today_eur`, `net_month_eur`, een `comparison` (DP tegenover LP: `delta_eur`,
-`soc_adjusted_delta_eur`, `dp_end_soc_kwh`, `lp_end_soc_kwh`), `forecast_quality`
+`net_today_eur`, `net_month_eur`, een `comparison` (afrekening van de laatste gesloten dag in EUR: `day`,
+`realised_cost_eur`, `baseline_cost_eur`, `hindsight_cost_eur`, `regret_eur`,
+`issued_plan_cost_eur`, `saving_vs_baseline_eur`, de eind-SoC van gerealiseerd en baseline,
+`labels`, één `assumptions`-blok (het rendement en de slijtage met hun bronnen waarmee de bedragen
+zijn berekend: `round_trip_percent`, `round_trip_source`, `wear_eur_per_dc_kwh`, `wear_source`;
+`null` als de opgeslagen dag er geen heeft), `sections` (per bedrag een `assumptions_ref` naar dat
+blok en een eigen mismatch-vlag), `assumptions_mismatch` met `assumptions_mismatch_fields` (een
+bedrag legde een ander rendement of een andere slijtage vast dan het blok), `flags`
+(`assumptions_unrecorded` bij een oud record) en een `reason` als er niets is opgeslagen), `forecast_quality`
 (`coverage`, `bias`, `n`, `calibrated`) en `missed` (`lost_eur`, `bound_label`).
 Onbekende waarden zijn `null`. Alleen getallen en vaste labels: geen entiteits-id's en geen reeksen.
 
@@ -333,13 +340,17 @@ Het blok `parameter_provenance` heeft de sleutels `wear`, `minimum_trade_gain`,
 `stress_factor`. Zonder blootstellingsdata staat de factor op `not computed` met een reden en
 blijft de waarde de standaard; een override wint altijd en meldt `override`.
 
+Het blok `plan_meta` zegt wanneer het huidige LP-plan is berekend: `generated_at` (ISO-tijd met UTC-offset, het moment van de solve), `anchor` (start van het eerste planinterval) en `step_h`. Zonder plan is `generated_at` `null` en zegt `reason` waarom.
+
+Het blok `finance_days` toont de opgeslagen financiële dagrijen (maximaal `retention_days`, 400) en hun sommen. `rows` heeft één item per afgesloten dag: `date`, `version`, de geldvelden, `cycles`, `efficiency_source` en `reasons` (waarom een veld `null` is). `aggregates` heeft vier groepen, `week` (ISO), `month`, `year` en `version`, elk per periode of versie met opgetelde velden plus `days` en `complete_days`. Rijen bevatten geen entiteits-id's of adressen. Zonder store of zonder afgesloten dagen is `rows` leeg en zegt `reason` waarom.
+
 Het blok `wear_cost` onderbouwt zijn waarde. Naast `value`, `source` (`derived`, `floor` of
 `fallback`), `inputs`, `warranty_basis`, `formula` en `time_bound` bevat het:
 `usage_ratio` (geleerd gebruik ten opzichte van het garantietempo, `null` bij minder dan
 30 dagen data), `marginal_factor`, `average_eur_per_dc_kwh` (`null` zonder afgeleide
 waarde), `floor_from_option` (`true` als een opgeslagen doorvoerkost boven 0 bestaat),
 `floor_eur_per_ac_kwh`, `floor_eur_per_dc_kwh` en `floor_binding` (`true` als de
-ondergrens de waarde is) en `warranty_terms`. `warranty_terms` heeft
+ondergrens de waarde is), `soh_percent` (schatting: geleerde capaciteit, een mediaan van geleerde swings, gedeeld door de nominale capaciteit; `null` zonder geleerde waarde), `wear_eur_per_dc_kwh_at_nominal_capacity` (dezelfde slijtage op nominale capaciteit, alleen weergave; `null` bij onbekende nominale capaciteit of de terugvalwaarde), `nominal_floor_binding` en `warranty_terms`. `warranty_terms` heeft
 `warranty_years`, `guaranteed_throughput_cycles`, `end_of_warranty_capacity_percent`,
 `residual_value_percent` en `product_family`, elk met `value`, `source` en `status`
 (`confirmed` of `assumption`). Een in de opties ingesteld aantal cycli toont bron
@@ -347,20 +358,42 @@ ondergrens de waarde is) en `warranty_terms`. `warranty_terms` heeft
 `investment_basis` (`full_installation_upper_bound`): de standaardinvestering dekt de
 hele installatie, dus de afgeleide slijtage is een bovengrens voor alleen de accumodules.
 
+`wear_cost` benoemt zijn eenheden: `unit` (`EUR/kWh discharged (DC)`, de eenheid van `value`),
+`eur_per_dc_kwh_discharged` (gelijk aan `value`), `eur_per_kwh_throughput` (dezelfde slijtage
+per kWh doorvoer, zoals in `parameter_provenance.wear`), `throughput_unit` en
+`throughput_factor` (2: doorvoerwaarde = ontlaadwaarde / 2). `wear_cost.inputs` toont
+`nominal_capacity_kwh` (de optie), `learned_capacity_kwh` (`null` zonder geleerde waarde),
+`used_capacity_kwh` (de capaciteit die de slijtage gebruikt) en `capacity_range_frac`
+(`[0.7, 1.05]`: de geleerde capaciteit geldt alleen binnen deze fractie van de nominale).
+`wear_cost.trade_hurdle` heeft `effective_hurdle_eur_per_kwh`, `binding_margin` (`none`,
+`wear`, `trade_gain` of `grid_charge_margin`) en `inputs` (minimale handelswinst, bruikbare
+kWh, netlaadmarge, slijtage, laadrendement); de velden zijn `null` als de accuspecificatie
+niet te bouwen is.
+
 Het blok `wear_cost.time_bound` toont of de garantie tijdgebonden is. De garantie eindigt
 bij de doorvoerlimiet of na de garantiejaren (10), wat eerst komt. Het blok heeft
 `efc_per_year_rolling` (geannualiseerde volledige equivalente cycli: DC-doorvoer /
 (2 x nominale capaciteit), over dagen met minstens 72 gemeten kwartieren), `efc_definition`,
-`time_bound_efc_per_year` (`warranty_cycles / 10`), `ratio` (lopende waarde gedeeld door de
+`time_bound_efc_per_year` (de gebronde garantiecycli, 3110, over de 10 garantiejaren,
+ongeveer 311; niet de optie voor verwachte levensduur), `ratio` (lopende waarde gedeeld door de
 limiet), `days_of_data` en `below_time_bound`. De vlag is alleen waar bij minstens 30
 getelde dagen en een lopende waarde onder de limiet; dan eindigt de tijd de garantie eerder
 en kan de slijtage per kWh te hoog zijn. Onbekende waarden zijn `null`. Dit is alleen
 weergave: de slijtagewaarde verandert nooit. De doorvoer komt uit SoC-stappen en is dus een
 benadering.
 
+Hetzelfde blok bevat ook `lifetime_throughput_kwh` en `lifetime_days_observed` (totalen sinds
+de eerste start; dagen die uit het venster van 90 dagen vallen worden eenmalig in een
+bewaarde teller opgenomen, zodat het totaal niet daalt) en de verwachte levensduur:
+`expected_life_years` (het kleinste van de garantiejaren en de cycli van de verwachte
+levensduur, de optie voor technische levensduur, gedeeld door de lopende cycli per jaar),
+`expected_life_binding_limit` (`time` of `throughput`) en `expected_life_status` (`ok`,
+`insufficient_data` onder 30 getelde dagen, of `no_limit`). De jaren zijn `null` tenzij de
+status `ok` is. Dit is alleen weergave.
+
 Het blok `wear_cost.calendar_ageing` modelleert veroudering die niet van cycli afhangt. De
 sleutels zijn `expected_remaining_years` (het kleinste van de garantiejaren en de
-garantiecycli gedeeld door de lopende cycli per jaar; `null` onder 30 getelde dagen),
+garantiecycli gedeeld door de lopende cycli per jaar, waarbij de garantiecycli de gebronde 3110 zijn en niet de optie voor verwachte levensduur; `null` onder 30 getelde dagen),
 `binding_limit` (`time` of `throughput`), `calendar_eur_per_day` (netto investering x
 (1 - restwaarde) x kalenderaandeel / (garantiejaren x 365)), `calendar_share`, `source` en
 `status` (`confirmed` of `aanname`; het aandeel is een aanname, dus `aanname`). Dit is alleen

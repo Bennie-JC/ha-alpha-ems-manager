@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -389,3 +389,66 @@ def test_a_negative_sum_delta_leaves_headroom_and_prices_unchanged():
         clean.netting_headroom.headroom_kwh
     )
     assert _prices(reset)[0] == pytest.approx(_prices(clean)[0])
+
+
+def _seen_baseline(**cfg):
+    seen: dict[str, Any] = {}
+    real = ems_runner.resolve_netting_headroom
+
+    def spy(*args, **kwargs):
+        seen["args"] = args
+        seen["kwargs"] = kwargs
+        return real(*args, **kwargs)
+
+    with patch.object(ems_runner, "resolve_netting_headroom", spy):
+        _snap_for(([], []), NOW_COMPLETE, **cfg)
+    return seen["args"][7] if len(seen["args"]) > 7 else seen["kwargs"].get("baseline")
+
+
+def test_runner_passes_baseline_when_both_set():
+    baseline = _seen_baseline(
+        netting_baseline_kwh=120.5, netting_baseline_date=date(2026, 1, 1)
+    )
+    assert baseline == ems_runner.NettingBaseline(120.5, date(2026, 1, 1))
+
+
+@pytest.mark.parametrize(
+    "cfg",
+    [
+        {},
+        {"netting_baseline_kwh": 120.5},
+        {"netting_baseline_date": date(2026, 1, 1)},
+        {"netting_baseline_kwh": None, "netting_baseline_date": date(2026, 1, 1)},
+        {"netting_baseline_kwh": 1.0, "netting_baseline_date": "2026-01-01"},
+        {
+            "netting_baseline_kwh": float("nan"),
+            "netting_baseline_date": date(2026, 1, 1),
+        },
+        {"netting_baseline_kwh": True, "netting_baseline_date": date(2026, 1, 1)},
+    ],
+)
+def test_runner_ignores_half_set_baseline(cfg):
+    assert _seen_baseline(**cfg) is None
+
+
+@pytest.mark.parametrize(
+    ("raw_kwh", "raw_date", "kwh", "on"),
+    [
+        (120.5, "2026-01-01", 120.5, date(2026, 1, 1)),
+        (None, None, None, None),
+        ("abc", "not-a-date", None, None),
+        (True, 20260101, None, None),
+    ],
+)
+def test_source_config_reads_baseline_options(raw_kwh, raw_date, kwh, on):
+    from custom_components.alpha_ems_manager.coordinator import SourceConfig
+
+    entry = SimpleNamespace(
+        data={},
+        options={
+            "netting_baseline_kwh": raw_kwh,
+            "netting_baseline_date": raw_date,
+        },
+    )
+    cfg = SourceConfig.from_entry(entry)
+    assert (cfg.netting_baseline_kwh, cfg.netting_baseline_date) == (kwh, on)

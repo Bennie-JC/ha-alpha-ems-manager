@@ -404,6 +404,7 @@ async def test_battery_efficiency_block(
         "confidence",
         "round_trip_visible",
         "round_trip",
+        "inverter_source",
     }
     assert block["inverter_profile"]["source"] in {
         "registry",
@@ -472,6 +473,8 @@ OUTAGE_KEYS = {
     "mode_seconds",
     "safety_hits",
     "safety_hit_total",
+    "grid",
+    "source_unknown",
 }
 
 
@@ -490,6 +493,8 @@ async def test_outage_block_has_only_the_documented_keys_and_no_ids(
     empty = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert set(empty["outage"]) == OUTAGE_KEYS
     assert empty["outage"]["cycles"] == 0
+    # No outage source on a synthetic install: the source is unknown, never "ok".
+    assert empty["outage"]["source_unknown"] is True
 
     summary = ShadowSummary()
     plan = Plan(
@@ -925,9 +930,19 @@ async def test_battery_efficiency_counter_side_block_keys_are_pinned(
         "reason",
         "side",
         "window_hours",
+        "round_trip",
         "charge_counter_configured",
         "discharge_counter_configured",
     }
+    assert set(block["round_trip"]) == {
+        "value",
+        "source",
+        "confidence",
+        "eta_i",
+        "reason",
+    }
+    assert block["round_trip"]["source"] is None
+    assert block["round_trip"]["reason"] == "side_undetermined"
     assert block["label"] == "not computed"
     assert block["reason"] == "window_too_short"
     assert block["side"] == "undetermined"

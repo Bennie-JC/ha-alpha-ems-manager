@@ -218,8 +218,15 @@ A day only counts once it is closed. If there are none yet, the sensor reads `un
 
 `insight` summarises the plan and its results: `active_strategy`, `fallback_reason`,
 `solve_time_ms`, `plan_horizon_h`, `plan_net_cost_eur`, `plan_terminal_value_eur`,
-`net_today_eur`, `net_month_eur`, a `comparison` (DP against LP: `delta_eur`,
-`soc_adjusted_delta_eur`, `dp_end_soc_kwh`, `lp_end_soc_kwh`), `forecast_quality`
+`net_today_eur`, `net_month_eur`, a `comparison` (settlement of the last closed day in EUR: `day`,
+`realised_cost_eur`, `baseline_cost_eur`, `hindsight_cost_eur`, `regret_eur`,
+`issued_plan_cost_eur`, `saving_vs_baseline_eur`, the end SoC of realised and baseline,
+`labels`, one `assumptions` block (the efficiency and wear with their sources the figures were
+computed with: `round_trip_percent`, `round_trip_source`, `wear_eur_per_dc_kwh`, `wear_source`;
+`null` when the stored day has none), `sections` (per figure an `assumptions_ref` to that block
+and its own mismatch flag), `assumptions_mismatch` with `assumptions_mismatch_fields` (a figure
+recorded another efficiency or wear than the block), `flags` (`assumptions_unrecorded` for an old
+record) and a `reason` when nothing is stored), `forecast_quality`
 (`coverage`, `bias`, `n`, `calibrated`) and `missed` (`lost_eur`, `bound_label`).
 Unknown values are `null`. Only numbers and fixed labels appear: no entity ids and no series.
 
@@ -332,13 +339,17 @@ For `season` the value is the factor per season (`winter`, `summer`), the unit i
 `stress_factor`. Without exposure data the factor says `not computed` with a reason and the
 value stays the default; an override always wins and reports `override`.
 
+The `plan_meta` block says when the current LP plan was computed: `generated_at` (ISO time with UTC offset, the time of the solve), `anchor` (start of the first plan interval) and `step_h`. Without a plan, `generated_at` is `null` and `reason` says why.
+
+The `finance_days` block lists the stored daily finance rows (at most `retention_days`, 400) and their sums. `rows` holds one entry per sealed day: `date`, `version`, the money fields, `cycles`, `efficiency_source` and `reasons` (why a field is `null`). `aggregates` has four groups, `week` (ISO), `month`, `year` and `version`, each keyed by period or version with summed fields plus `days` and `complete_days`. Rows contain no entity ids or addresses. Without a store or without sealed days, `rows` is empty and `reason` says why.
+
 The `wear_cost` block explains its value. Besides `value`, `source` (`derived`, `floor` or
 `fallback`), `inputs`, `warranty_basis`, `formula` and `time_bound` it has:
 `usage_ratio` (learned usage against the warranty pace, `null` with fewer than 30 days of
 data), `marginal_factor`, `average_eur_per_dc_kwh` (`null` without a derived value),
 `floor_from_option` (`true` when a stored throughput cost above 0 exists),
 `floor_eur_per_ac_kwh`, `floor_eur_per_dc_kwh` and `floor_binding` (`true` when the floor
-is the value), and `warranty_terms`. `warranty_terms` has `warranty_years`,
+is the value), `soh_percent` (estimate: learned capacity, a median of learned swings, over nominal capacity; `null` without a learned value), `wear_eur_per_dc_kwh_at_nominal_capacity` (the same wear at nominal capacity, display only; `null` when nominal capacity is unknown or the wear is the fallback), `nominal_floor_binding`, and `warranty_terms`. `warranty_terms` has `warranty_years`,
 `guaranteed_throughput_cycles`, `end_of_warranty_capacity_percent`, `residual_value_percent`
 and `product_family`, each with `value`, `source` and `status` (`confirmed` or
 `assumption`). A cycle count set in the options shows source `user option` and status
@@ -346,19 +357,40 @@ and `product_family`, each with `value`, `source` and `status` (`confirmed` or
 (`full_installation_upper_bound`): the default investment covers the whole installation,
 so the derived wear is an upper bound for the battery modules.
 
+`wear_cost` names its units: `unit` (`EUR/kWh discharged (DC)`, the unit of `value`),
+`eur_per_dc_kwh_discharged` (equal to `value`), `eur_per_kwh_throughput` (the same wear per
+kWh of throughput, as in `parameter_provenance.wear`), `throughput_unit` and
+`throughput_factor` (2: throughput value = discharge value / 2). `wear_cost.inputs` shows
+`nominal_capacity_kwh` (the option), `learned_capacity_kwh` (`null` when not learned),
+`used_capacity_kwh` (the one the wear uses) and `capacity_range_frac` (`[0.7, 1.05]`: the
+learned capacity is used only inside this fraction of the nominal one). `wear_cost.trade_hurdle`
+has `effective_hurdle_eur_per_kwh`, `binding_margin` (`none`, `wear`, `trade_gain` or
+`grid_charge_margin`) and its `inputs` (minimum trade gain, usable kWh, grid charge margin,
+wear, charge efficiency); its fields are `null` when the battery spec cannot be built.
+
 The `wear_cost.time_bound` block shows whether the warranty is time-bound. The warranty
 ends at the throughput limit or after the warranty years (10), whichever comes first. The
 block has `efc_per_year_rolling` (annualised equivalent full cycles: DC throughput /
 (2 x nominal capacity), over days with at least 72 measured quarters), `efc_definition`,
-`time_bound_efc_per_year` (`warranty_cycles / 10`), `ratio` (rolling over limit),
+`time_bound_efc_per_year` (the sourced warranty cycles, 3110, over the 10 warranty years,
+about 311; not the expected-life option), `ratio` (rolling over limit),
 `days_of_data` and `below_time_bound`. The flag is true only with at least 30 counted days
 and a rolling value below the limit; then time ends the warranty first and the wear per kWh
 may be overstated. Unknown values are `null`. This is display only: the wear value never
 changes. The throughput comes from SoC steps, so it is a proxy.
 
+The same block also carries `lifetime_throughput_kwh` and `lifetime_days_observed` (totals
+since the first start; days that roll out of the 90-day window are folded into a persisted
+counter once, so the total does not drop), and the expected life: `expected_life_years` (the
+smaller of the warranty years and the expected-life cycles, the technical life option, over
+the rolling cycles per year), `expected_life_binding_limit` (`time` or `throughput`) and
+`expected_life_status` (`ok`, `insufficient_data` under 30 counted days, or `no_limit`). The
+years are `null` unless the status is `ok`. This is display only.
+
 The `wear_cost.calendar_ageing` block models ageing that does not depend on cycles. Its keys
 are `expected_remaining_years` (the smaller of the warranty years and the warranty cycles over
-the rolling cycles per year; `null` under 30 counted days), `binding_limit` (`time` or
+the rolling cycles per year, where the warranty cycles are the sourced 3110, not the
+expected-life option; `null` under 30 counted days), `binding_limit` (`time` or
 `throughput`), `calendar_eur_per_day` (net investment x (1 - residual value) x calendar share
 / (warranty years x 365)), `calendar_share`, `source` and `status` (`confirmed` or `aanname`;
 the share is an assumption, so `aanname`). This is display only: the calendar cost never

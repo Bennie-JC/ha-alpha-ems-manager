@@ -89,6 +89,9 @@ BATTERY_CONFIG = {
     "other_one_time_credit_eur": 0.0,
     "battery_investment_date": BOUGHT,
 }
+#: An unset battery investment now defaults to a net 9,750 EUR (#2829), so "no
+#: battery amount" needs an explicit zero net investment.
+NO_BATTERY_AMOUNT = {"battery_investment_eur": 0.0, "battery_subsidy_eur": 0.0}
 
 
 def test_net_return_after_wear_is_savings_minus_wear_without_a_plan():
@@ -207,13 +210,17 @@ def test_battery_investment_is_net_of_subsidy_and_credit():
 
 
 @pytest.mark.parametrize("sealed", [0, 1, MIN_DAYS])
-@pytest.mark.parametrize("with_amount", [False, True])
-def test_payback_over_zero_one_and_n_sealed_days(sealed, with_amount):
-    config = BATTERY_CONFIG if with_amount else {}
+@pytest.mark.parametrize("amount", ["zero", "configured", "unset_default"])
+def test_payback_over_zero_one_and_n_sealed_days(sealed, amount):
+    config = {
+        "zero": NO_BATTERY_AMOUNT,
+        "configured": BATTERY_CONFIG,
+        "unset_default": {},
+    }[amount]
     coord = _coordinator([_day(i) for i in range(sealed)], config=config)
     for key in ("payback_battery", PAYBACK_TOTAL_KEY):
         result = payback_reading(coord, key, TODAY)
-        if not with_amount:
+        if amount == "zero":
             assert (result.value, result.reason) == (None, REASON_NO_INVESTMENT)
         elif sealed == 0:
             assert (result.value, result.reason) == (None, REASON_NO_DAY_DATA)
@@ -335,7 +342,9 @@ def test_devices_without_a_measured_return_say_so_and_stay_out_of_the_total():
 
 
 def test_total_without_any_known_amount_has_the_no_investment_reason():
-    coord = _coordinator([_day(0)], config={"boiler_investment_eur": 800.0})
+    coord = _coordinator(
+        [_day(0)], config={**NO_BATTERY_AMOUNT, "boiler_investment_eur": 800.0}
+    )
     result = payback_reading(coord, PAYBACK_TOTAL_KEY, TODAY)
     assert (result.value, result.reason) == (None, REASON_NO_INVESTMENT)
 
@@ -361,11 +370,18 @@ def _device_description(key):
 
 
 def test_payback_descriptions_exist_only_for_devices_with_an_amount():
-    none = _payback_descriptions(_coordinator(config={}))
+    none = _payback_descriptions(_coordinator(config=NO_BATTERY_AMOUNT))
     assert none == ()
+    # Unset options: only the battery, from its default net investment.
+    default = _payback_descriptions(_coordinator(config={}))
+    assert [d.key for d in default] == ["payback_battery"]
     some = _payback_descriptions(
         _coordinator(
-            config={"boiler_investment_eur": 800.0, "heat_pump_investment_eur": 0.0}
+            config={
+                **NO_BATTERY_AMOUNT,
+                "boiler_investment_eur": 800.0,
+                "heat_pump_investment_eur": 0.0,
+            }
         )
     )
     assert [d.key for d in some] == ["payback_boiler"]
@@ -412,12 +428,13 @@ async def test_per_device_sensors_are_created_only_for_configured_amounts(
             e.unique_id for e in er.async_entries_for_config_entry(registry, entry_id)
         }
 
+    # A fresh install has only the battery sensor, from the default net
+    # investment; one device sensor creates no total.
     assert f"{entry_id}_payback_total" not in unique_ids()
     assert f"{entry_id}_net_return_after_wear" in unique_ids()
-    assert not any(
-        u.startswith(f"{entry_id}_payback_") and u != f"{entry_id}_payback_total"
-        for u in unique_ids()
-    )
+    assert {u for u in unique_ids() if u.startswith(f"{entry_id}_payback_")} == {
+        f"{entry_id}_payback_battery"
+    }
 
     hass.config_entries.async_update_entry(
         setup_integration,

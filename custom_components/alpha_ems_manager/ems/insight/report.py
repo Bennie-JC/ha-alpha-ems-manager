@@ -7,9 +7,11 @@ stray entity id or free text can never leave through a shared download.
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Any
 
 from .decision_text import TRADING_GAIN_TEXT_EN, TRADING_GAIN_TEXT_NL
+from .value_labels import VALUE_LABELS
 
 STRATEGIES = frozenset({"lp", "dp", "native", "off"})
 TERMINAL_BASES = frozenset(
@@ -46,6 +48,7 @@ FALLBACK_REASONS = frozenset(
 )
 BOUND_LABELS = frozenset({"upper-bound", "near-upper-bound"})
 PRICE_SOURCES = frozenset({"supplier", "local_forecast"})
+SUPPLIER_STATES = frozenset({"available", "unavailable"})
 #: Why no missed-value figure exists: ``no_closed_day`` (nothing stored yet),
 #: ``not_computed`` (stored without a usable reason) or the stored reason.
 MISSED_REASONS = frozenset(
@@ -118,33 +121,176 @@ def _missed(missed: Any, stored_day: Any, stored_record: Any) -> dict[str, Any]:
     return out
 
 
-def _comparison(comparison: Any) -> dict[str, float | None]:
-    """``comparison`` is the a=DP, b=LP record; its net values are SoC-adjusted."""
-    if comparison is None:
-        return {
-            "delta_eur": None,
-            "soc_adjusted_delta_eur": None,
-            "dp_end_soc_kwh": None,
-            "lp_end_soc_kwh": None,
-        }
-    adjusted = _num(getattr(comparison, "delta_eur", None))
-    dp_end = _num(getattr(comparison, "a_end_soc_kwh", None))
-    lp_end = _num(getattr(comparison, "b_end_soc_kwh", None))
-    price = _num(getattr(comparison, "soc_price_eur_kwh", None))
-    raw = None
-    if adjusted is not None and dp_end is not None and lp_end is not None:
-        raw = adjusted - (dp_end - lp_end) * (price or 0.0)
-    return {
-        "delta_eur": raw,
-        "soc_adjusted_delta_eur": adjusted,
-        "dp_end_soc_kwh": dp_end,
-        "lp_end_soc_kwh": lp_end,
+COMPARISON_NUMBERS = (
+    "realised_cost_eur",
+    "baseline_cost_eur",
+    "hindsight_cost_eur",
+    "regret_eur",
+)
+
+
+def _stored_figure(
+    section: Any, key: str
+) -> tuple[float | None, str | None, str | None]:
+    """``(value, label, reason)`` of one stored ``{value, label}`` figure."""
+    item = section.get(key) if isinstance(section, dict) else None
+    if not isinstance(item, dict):
+        return None, None, None
+    value = _num(item.get("value"))
+    label = item.get("label")
+    label = label if isinstance(label, str) and label in VALUE_LABELS else None
+    reason = item.get("reason")
+    reason = reason if isinstance(reason, str) and reason in MISSED_REASONS else None
+    return value, label if value is not None else None, reason
+
+
+ASSUMPTIONS_REF = "comparison.assumptions"
+#: Section -> the stored figure that carries that section's own input values.
+_ASSUMPTION_SECTIONS = {
+    "realised": "realised_cost_eur",
+    "baseline": "baseline_cost_eur",
+    "hindsight": "hindsight_cost_eur",
+    "issued_plan": "issued_plan_cost_eur",
+}
+_ASSUMPTION_FIELDS = ("round_trip_percent", "wear_eur_per_dc_kwh")
+_ASSUMPTION_SOURCES = ("round_trip_source", "wear_source")
+
+
+def _assumption_set(raw: Any) -> dict[str, Any] | None:
+    """The one resolved set (numbers and short source names only), or ``None``."""
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, Any] = {}
+    for key in _ASSUMPTION_FIELDS:
+        out[key] = _num(raw.get(key))
+    for key in _ASSUMPTION_SOURCES:
+        value = raw.get(key)
+        out[key] = value if isinstance(value, str) and len(value) <= 64 else None
+    return out if any(v is not None for v in out.values()) else None
+
+
+def _comparison(
+    stored_day: Any,
+    stored_record: Any,
+    stored_regret: Any = None,
+    *,
+    assumptions: Any = None,
+) -> dict[str, Any]:
+    """The settlement of the last closed day, in EUR, from the stored records.
+
+    Realised cost, plan-free baseline (self-consumption), hindsight optimum and
+    regret come from the stored evaluation; the issued-plan cost from the regret
+    ladder when it has it. Each figure keeps the label of its stored record.
+    ``saving_vs_baseline_eur`` is baseline minus realised. The end SoC of the
+    realised and the baseline run is reported so the cost difference is not
+    read without the SoC difference.
+    """
+    out: dict[str, Any] = {
+        "day": None,
+        **dict.fromkeys(COMPARISON_NUMBERS),
+        "issued_plan_cost_eur": None,
+        "saving_vs_baseline_eur": None,
+        "realised_end_soc_kwh": None,
+        "baseline_end_soc_kwh": None,
+        "labels": {},
+        "assumptions": None,
+        "sections": {},
+        "assumptions_mismatch": False,
+        "assumptions_mismatch_fields": [],
+        "flags": [],
+        "reason": None,
     }
+    if not isinstance(stored_record, dict):
+        out["reason"] = "no_closed_day"
+        return out
+    out["day"] = stored_day if isinstance(stored_day, str) else None
+    labels: dict[str, str | None] = {}
+    reasons: list[str] = []
+    for key in COMPARISON_NUMBERS:
+        value, label, reason = _stored_figure(stored_record, key)
+        out[key] = value
+        labels[key] = label
+        if value is None:
+            reasons.append(reason or "not_computed")
+    steps = stored_regret.get("steps") if isinstance(stored_regret, dict) else None
+    issued, issued_label, _ = _stored_figure(steps, "issued")
+    out["issued_plan_cost_eur"] = issued
+    labels["issued_plan_cost_eur"] = issued_label
+    soc = stored_record.get("end_soc_kwh")
+    for name in ("realised", "baseline"):
+        value, label, _ = _stored_figure(soc, name)
+        out[f"{name}_end_soc_kwh"] = value
+        labels[f"{name}_end_soc_kwh"] = label
+    realised, baseline = out["realised_cost_eur"], out["baseline_cost_eur"]
+    if realised is not None and baseline is not None:
+        out["saving_vs_baseline_eur"] = round(baseline - realised, 6)
+        labels["saving_vs_baseline_eur"] = (
+            "derived"
+            if labels["realised_cost_eur"] == labels["baseline_cost_eur"] == "derived"
+            else "model"
+        )
+    out["labels"] = labels
+    out["reason"] = reasons[0] if reasons else None
+    block = _assumption_set(
+        assumptions if assumptions is not None else stored_record.get("assumptions")
+    )
+    out["assumptions"] = block
+    if block is None:
+        out["flags"].append("assumptions_unrecorded")
+    fig_sources = {
+        "realised": stored_record,
+        "baseline": stored_record,
+        "hindsight": stored_record,
+        "issued_plan": steps,
+    }
+    differing: list[str] = []
+    for name, key in _ASSUMPTION_SECTIONS.items():
+        container = fig_sources[name]
+        item = (
+            container.get("issued")
+            if name == "issued_plan" and isinstance(container, dict)
+            else container.get(key)
+            if isinstance(container, dict)
+            else None
+        )
+        fields = _section_mismatch(block, item)
+        out["sections"][name] = {
+            "assumptions_ref": ASSUMPTIONS_REF,
+            "assumptions_mismatch": bool(fields),
+            "assumptions_mismatch_fields": fields,
+        }
+        differing += [f for f in fields if f not in differing]
+    out["assumptions_mismatch"] = bool(differing)
+    out["assumptions_mismatch_fields"] = differing
+    return out
+
+
+def _section_mismatch(block: dict[str, Any] | None, item: Any) -> list[str]:
+    """Fields where a stored figure recorded another value than the block's set."""
+    if block is None or not isinstance(item, dict):
+        return []
+    fields = []
+    for key in _ASSUMPTION_FIELDS:
+        own, ref = _num(item.get(key)), block.get(key)
+        if own is not None and ref is not None and abs(own - ref) > 1e-9:
+            fields.append(key)
+    return fields
 
 
 def _count(value: Any) -> int | None:
     ok = isinstance(value, int) and not isinstance(value, bool) and value >= 0
     return value if ok else None
+
+
+def _iso(value: Any) -> str | None:
+    """An ISO timestamp string as is; anything else (free text) becomes None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return value
 
 
 def _price_fill(fill: Any) -> dict[str, Any]:
@@ -154,6 +300,14 @@ def _price_fill(fill: Any) -> dict[str, Any]:
         "filled_quarters": _count(get("filled_quarters")),
         "total_quarters": _count(get("total_quarters")),
         "source": _enum(get("source"), PRICE_SOURCES),
+        "forecast_first_start": _iso(get("forecast_first_start")),
+        "forecast_last_start": _iso(get("forecast_last_start")),
+        "supplier_series_end": _iso(get("supplier_series_end")),
+        "filled_with_published_market": _count(get("filled_with_published_market")),
+        "supplier_today_state": _enum(get("supplier_today_state"), SUPPLIER_STATES),
+        "supplier_tomorrow_state": _enum(
+            get("supplier_tomorrow_state"), SUPPLIER_STATES
+        ),
     }
 
 
@@ -207,7 +361,6 @@ def _weather_quality(block: Any) -> dict[str, Any] | None:
 
 def insight_report(
     snapshot: Any,
-    comparison: Any,
     quality: Any,
     missed: Any,
     price_fill: Any = None,
@@ -216,6 +369,8 @@ def insight_report(
     trading_gain: Any = None,
     stored_day: Any = None,
     stored_record: Any = None,
+    stored_regret: Any = None,
+    assumptions: Any = None,
 ) -> dict[str, Any]:
     """Return the JSON-serialisable insight block."""
 
@@ -235,7 +390,9 @@ def insight_report(
         "plan_terminal_basis": _enum(snap("plan_terminal_basis"), TERMINAL_BASES),
         "net_today_eur": _num(snap("net_today_eur")),
         "net_month_eur": _num(snap("net_month_eur")),
-        "comparison": _comparison(comparison),
+        "comparison": _comparison(
+            stored_day, stored_record, stored_regret, assumptions=assumptions
+        ),
         "forecast_quality": {
             "coverage": _num(getattr(quality, "coverage", None)),
             "bias": _num(getattr(quality, "bias", None)),

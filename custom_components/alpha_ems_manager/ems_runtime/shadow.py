@@ -28,6 +28,7 @@ from ..ems.planner.restart_marker import (
     options_hash,
     plan_snapshot_valid,
     recovery_record_valid,
+    recovery_streak_valid,
 )
 from ..ems_restart_marker_store import RestartMarkerStore
 from ..ems_runner import (
@@ -79,8 +80,10 @@ async def _arm_restart(coord: Any, now: datetime) -> None:
         return
     coord._restart_armed = True
     valid = False
+    present = False
     restored: tuple[Any, tuple[Any, Any, Any]] | None = None
     recovery: tuple[datetime, int] | None = None
+    extra_recovery: dict[str, int] = {}
     try:
         from homeassistant.loader import async_get_integration
 
@@ -90,6 +93,7 @@ async def _arm_restart(coord: Any, now: datetime) -> None:
         coord._restart_marker_store = store
         raw = await store.async_load()
         release, opts, profile = _marker_keys(coord)
+        present = bool(raw)
         cycle = timedelta(minutes=PLAN_CYCLE_MINUTES)
         valid = marker_valid(
             raw,
@@ -105,21 +109,32 @@ async def _arm_restart(coord: Any, now: datetime) -> None:
         ):
             restored = (raw, (release, opts, profile))
             coord._restart_plan_snapshot = dict(raw)
+        raw_recovery = await store.async_load_recovery()
         recovery = recovery_record_valid(
-            await store.async_load_recovery(),
+            raw_recovery,
             now,
             RECOVERY_STALE_FACTOR
             * RECOVERY_MAX_CYCLES
             * timedelta(minutes=PLAN_CYCLE_MINUTES),
         )
         coord._restart_recovery_saved = recovery
+        if recovery is not None:
+            # A fresh streak stamp restores the ok streak (never past
+            # RECOVERY_CYCLES - 1; the gate guards are still checked live).
+            streak = recovery_streak_valid(
+                raw_recovery, now, timedelta(minutes=LP_STALE_MINUTES)
+            )
+            extra_recovery = {"restored_streak": streak} if streak else {}
+            coord._restart_recovery_saved = (*recovery, streak)
     except Exception:
         _LOGGER.debug("restart marker check failed; cold start", exc_info=True)
     try:
+        # Extra keyword only when a marker existed but was not valid.
+        extra = {"marker_present": True} if present and not valid else {}
         if recovery is None:
-            live.arm_restart(valid)
+            live.arm_restart(valid, **extra)
         else:
-            live.arm_restart(valid, recovery)
+            live.arm_restart(valid, recovery, **extra, **extra_recovery)
     except Exception:
         _LOGGER.debug("arming the restart gate failed", exc_info=True)
     if restored is not None:
@@ -222,14 +237,23 @@ async def _save_recovery(coord: Any, now: datetime) -> None:
             await store.async_save_recovery(None)
             coord._restart_recovery_saved = None
             return
-        current = (started, int(chain.reloads))
+        streak = int(chain.ok_streak)
+        current = (started, int(chain.reloads), streak)
         if saved == current:
             return
         last = getattr(coord, "_restart_recovery_saved_at", None)
-        if last is not None and now - last < _MARKER_SAVE_EVERY:
+        # A lower streak (a failed solve) is written at once: a stale higher
+        # stamp must never be restored by a restart inside the throttle window.
+        lowered = isinstance(saved, tuple) and len(saved) > 2 and streak < saved[2]
+        if not lowered and last is not None and now - last < _MARKER_SAVE_EVERY:
             return
         await store.async_save_recovery(
-            {"started_at": started.isoformat(), "reloads": current[1]}
+            {
+                "started_at": started.isoformat(),
+                "reloads": current[1],
+                "ok_streak": streak,
+                "streak_at": now.isoformat(),
+            }
         )
         coord._restart_recovery_saved = current
         coord._restart_recovery_saved_at = now

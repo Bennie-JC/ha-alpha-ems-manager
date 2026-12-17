@@ -20,11 +20,14 @@ from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_CUTOFF_SOC,
     DISPATCH_POWER,
-    device_cutoff_percent,
 )
-from custom_components.alpha_ems_manager.battery import BatteryReserve
 from custom_components.alpha_ems_manager.const import FLOOR_HOLD_RENEW_MINUTES
 
+from .fakes.alphaess import (
+    DISPATCH_ACTIVE,
+    OFF_GRID_SERVING_MODES_DEFAULT,
+    SELF_CONSUMPTION,
+)
 from .test_floor_enforcement_own_mode import (
     _DISPATCH_ENTITIES,
     _STATES,
@@ -35,6 +38,16 @@ from .test_floor_enforcement_own_mode import (
 )
 
 MAX_DISCHARGE_KW = 5.0  # synthetic installation limit
+
+# UNCONFIRMED until the physical grid-off test: the fake's backup behaviour per
+# dispatch mode. Both assumptions are run; the safe expectation must hold under
+# each. The cutoff values below are synthetic, never the owner's real setting.
+_BACKUP_ASSUMPTIONS = [
+    pytest.param(OFF_GRID_SERVING_MODES_DEFAULT, id="only-self-consumption-serves"),
+    pytest.param(
+        frozenset({SELF_CONSUMPTION, DISPATCH_ACTIVE}), id="every-mode-serves"
+    ),
+]
 
 
 @pytest.mark.parametrize(("reserve", "floor"), _STATES)
@@ -118,60 +131,68 @@ async def test_no_plan_row_and_fallback_hold_at_the_floor(
     assert fake.read_back()[DISPATCH_POWER] == 0.0
 
 
+@pytest.mark.parametrize("serving_modes", _BACKUP_ASSUMPTIONS)
 @pytest.mark.parametrize(("reserve", "floor"), _STATES)
 async def test_a_real_outage_uses_the_reserve_within_max_discharge(
-    hass: HomeAssistant, reserve, floor
+    hass: HomeAssistant, reserve, floor, serving_modes
 ) -> None:
-    """The hold does not block the emergency path.
+    """The EMS does not write during an outage and stops a running hold.
 
     Model (fake, opt-in): with the grid down the inverter serves the house load
-    from the battery in every mode, never above ``max_discharge_kw``, and a
-    dispatch cutoff stops it. The hold only lowers the cutoff to the protection
-    floor on a confirmed outage; it never writes a discharge power itself.
-    The house load here exceeds ``max_discharge_kw`` to prove the cap.
+    from the battery, never above ``max_discharge_kw``, and a dispatch cutoff
+    stops it. **Which modes serve the house at grid-off is UNCONFIRMED until the
+    physical grid-off test**: the scenario runs under both assumptions (only
+    self-consumption, or every mode). A hold at the cutoff may hold the battery
+    at rest (constant mode without discharge), so on an active outage the hold
+    is stopped once and nothing is written afterwards, whatever the assumption;
+    the inverter's own cutoff stays in force.
     """
     fake = _fake(hass)
     fake.soc = 60.0
     fake.house_load_kw = 4.0
     fake.max_discharge_kw = MAX_DISCHARGE_KW
     fake.cutoff_enforced = True
+    fake.off_grid_serving_modes = serving_modes
     coord = _coordinator(hass, reserve)
     await coord._async_enforce_floor_hold(NOW, _snapshot(hass))
-    protection = device_cutoff_percent(reserve.configured_min_soc_percent)
-    outage = BatteryReserve(
-        configured_min_soc_percent=reserve.configured_min_soc_percent,
-        effective_min_soc_percent=reserve.configured_min_soc_percent,
-        source=const.RESERVE_CONFIGURED,
-        discharge_floor_percent=None,
-    )
+    assert fake.inverter_mode() == "dispatch"
     # The grid is up: the hold keeps the battery at the cutoff, nothing drains.
     fake.advance(10)
     assert fake.soc == 60.0
-    # The outage is confirmed: the protection floor replaces the level floor.
+    # The outage is confirmed: the running hold is stopped at once.
     fake.off_grid = True
-    coord.data = {"battery_plan": SimpleNamespace(reserve=outage)}
-    minute, step = 1, 10
-    max_step_percent = MAX_DISCHARGE_KW * step / 60 / fake.battery_capacity_kwh * 100
-    await coord._async_renew_floor_hold(
-        NOW + timedelta(minutes=minute), _snapshot(hass)
-    )
-    assert fake.read_back()[DISPATCH_CUTOFF_SOC] == float(protection)
-    lowest = fake.soc
-    for _ in range(30):
+    coord._outage_active = True
+    await coord._async_outage_stop(NOW + timedelta(minutes=1), _snapshot(hass))
+    assert fake.inverter_mode() == "self_consumption"
+    assert coord._floor_hold is None
+    writes_after_stop = len(fake.write_log)
+    max_step_percent = MAX_DISCHARGE_KW * 10 / 60 / fake.battery_capacity_kwh * 100
+    for minute in range(11, 311, 10):
         before = fake.soc
-        fake.advance(step)
-        minute += step
+        fake.advance(10)
         assert before - fake.soc <= max_step_percent + 1e-9
-        assert fake.soc >= protection
-        lowest = min(lowest, fake.soc)
-        await coord._async_renew_floor_hold(
-            NOW + timedelta(minutes=minute), _snapshot(hass)
-        )
-    # The reserve was used: down to the protection floor, below the level floor.
-    assert lowest == pytest.approx(float(protection))
-    assert lowest <= floor
-    assert fake.inverter_mode() == "dispatch"
+        now = NOW + timedelta(minutes=minute)
+        await coord._async_outage_stop(now, _snapshot(hass))
+        await coord._async_renew_floor_hold(now, _snapshot(hass))
+        result = await coord._async_enforce_floor_hold(now, _snapshot(hass))
+        assert result == const.FLOOR_ENFORCE_OUTAGE
+    # Nothing was written after the single stop, and it never wrote a power.
+    assert len(fake.write_log) == writes_after_stop
+    assert fake.inverter_mode() == "self_consumption"
     assert all(
         value == 0.0 for entity, value in fake.write_log if entity == DISPATCH_POWER
     )
     assert {entity for entity, _ in fake.write_log} <= _DISPATCH_ENTITIES
+    # Nothing was written below the read-back cutoff, under either assumption.
+    cutoff = float(fake.read_back()[DISPATCH_CUTOFF_SOC])
+    assert all(
+        value >= cutoff
+        for entity, value in fake.write_log
+        if entity == DISPATCH_CUTOFF_SOC
+    )
+    assert fake.soc >= min(cutoff, 60.0) - 1e-9
+
+
+def test_the_backup_assumption_is_explicit_and_defaults_to_self_consumption() -> None:
+    assert frozenset({SELF_CONSUMPTION}) == OFF_GRID_SERVING_MODES_DEFAULT
+    assert DISPATCH_ACTIVE not in OFF_GRID_SERVING_MODES_DEFAULT

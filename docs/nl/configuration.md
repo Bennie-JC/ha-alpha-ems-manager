@@ -541,7 +541,7 @@ technische instellingen, die nu onder **Geavanceerd** staan.
 | `supplier_terms` | Bevestig je leveranciersvoorwaarden | `confirm_profile`, `confirmed_conditions`, `confirm_*` en `override_*` per component |
 | `supplier_terms_next` | Bevestig je volgende leveranciersvoorwaarden | Dezelfde velden (`confirm_profile`, `confirmed_conditions`, `confirm_*`, `override_*`) voor het aankomende profiel, zodat het vóór de ingangsdatum bevestigd is; elke inkoopopslag- en vast-bedrag-override heeft een incl. btw-schakelaar (ook op de leveranciersvoorwaarden-stap) |
 | `supplier_advanced` | Wettelijke waarden - alleen overschrijven (menu-item: Leverancier: wettelijke waarden) | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update`, `clear_energy_tax_eur_kwh`, `clear_export_tax_refund_eur_kwh`, `clear_export_floor_eur_kwh`, `clear_feed_in_fee_eur_kwh` (aanvinken en opslaan wist de opgeslagen waarde; een leeg veld laat de waarde staan) |
-| `economics` | Handel en accu-economie (menu-item: Leverancier: handel en economie) | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur`, `battery_residual_value_percent`, `battery_warranty_cycles`, `clear_max_export_kw`, `clear_battery_investment_eur`, `clear_battery_subsidy_eur`, `clear_other_one_time_credit_eur`, `clear_battery_investment_date`, `clear_boiler_investment_eur`, `clear_pv_investment_eur`, `clear_heat_pump_investment_eur` (aanvinken en opslaan wist de opgeslagen waarde; een leeg veld laat de waarde staan) |
+| `economics` | Handel en accu-economie (menu-item: Leverancier: handel en economie) | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur`, `battery_residual_value_percent`, `battery_expected_life_cycles` (technische levensduur, slijtagedeler, standaard 10000; wint van de oude `battery_warranty_cycles`), `battery_warranty_cycles`, `clear_max_export_kw`, `clear_battery_investment_eur`, `clear_battery_subsidy_eur`, `clear_other_one_time_credit_eur`, `clear_battery_investment_date`, `clear_boiler_investment_eur`, `clear_pv_investment_eur`, `clear_heat_pump_investment_eur` (aanvinken en opslaan wist de opgeslagen waarde; een leeg veld laat de waarde staan) |
 | `advanced` | Geavanceerd: geleerde waarden (menu-item: Geavanceerd: geleerd en overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, `netting_ytd_balance_kwh`, plus de bron- en overschrijfvelden van de besturing en sensoren |
 
 **Jij bevestigt** je contractgegevens op `supplier` en `supplier_terms`. **Automatisch** zijn de
@@ -565,9 +565,9 @@ In de modus Actief plant het plan ook geen accu-export naar het net meer zolang 
 | Minimum gain per trade | `minimum_trade_gain_eur` | `advanced` | **het plan** |
 | Extra margin per grid-charged kWh | `grid_charge_margin_eur_per_kwh` | `advanced` | **het plan** |
 | Battery wear cost floor (EUR per AC kWh, optional) | `battery_throughput_cost_eur_per_kwh` | `advanced` | **het plan** |
-| Battery investment (gross) | `battery_investment_eur` | `economics` | alleen rapportage |
-| Subsidy received | `battery_subsidy_eur` | `economics` | alleen rapportage |
-| Other one-time credit | `other_one_time_credit_eur` | `economics` | alleen rapportage |
+| Battery investment (gross) | `battery_investment_eur` | `economics` | Battery Return en de slijtagekosten (leeg: 11.000 EUR) |
+| Subsidy received | `battery_subsidy_eur` | `economics` | Battery Return en de slijtagekosten (leeg: 1.250 EUR) |
+| Other one-time credit | `other_one_time_credit_eur` | `economics` | Battery Return |
 | Purchase date | `battery_investment_date` | `economics` | alleen rapportage |
 | Solar panels investment | `pv_investment_eur` | `economics` | alleen rapportage |
 | Heat pump or air conditioner investment | `heat_pump_investment_eur` | `economics` | alleen rapportage |
@@ -612,7 +612,7 @@ de veiligheid vallen hier allemaal **buiten**.
 
 **Wat is dit?** Wat een kWh door de batterij je aan slijtage kost. Het plan leidt dit zelf af en gebruikt de afgeleide, gebruiksafhankelijke marginale waarde als bron. Dit veld is alleen een **ondergrens** daaronder: het plan gebruikt de hoogste van de afgeleide waarde en de ondergrens.
 
-**Afgeleide waarde en invoer.** De standaard is een investering in de installatie van 11000 EUR (inclusief omvormer en installatie, dus een bovengrens voor de modulekosten; een hybride boiler zit er niet in) en een nominale levensduur van 10000 cycli bij 22,8 kWh. Dat geeft 11000 / (10000 x 22,8 x 2), ongeveer 0,0241 EUR per kWh doorvoer, waarbij laden en ontladen elk worden geteld en de slijtage één keer per cyclus. Dit zijn standaardwaarden: pas investering, subsidie, restwaarde en garantiecycli aan in de economiestap zodat ze bij jouw installatie passen. De marginale waarde volgt daarna hoeveel de batterij wordt gebruikt (de geleerde gebruikshistorie tegen de garantievoorwaarden) en de capaciteitstrend. Is er geen batterij-investering bekend, dan geldt de vaste terugval `0,06` EUR per DC-kWh. De eenheid is overal EUR per kWh doorvoer.
+**Afgeleide waarde en invoer.** De standaard is een investering in de installatie van 11000 EUR min 1250 EUR subsidie, netto 9750 EUR (inclusief omvormer en installatie, dus een bovengrens voor de modulekosten; een hybride boiler zit er niet in) en een nominale levensduur van 10000 cycli bij 22,8 kWh. Dat geeft 9750 / (10000 x 22,8 x 2), ongeveer 0,0214 EUR per kWh doorvoer, waarbij laden en ontladen elk worden geteld en de slijtage één keer per cyclus. Dit zijn standaardwaarden: pas investering, subsidie, restwaarde en verwachte levensduur (`battery_expected_life_cycles`, de slijtagedeler; de oudere `battery_warranty_cycles` is een verouderde alias en de nieuwe sleutel wint als beide zijn ingevuld) aan in de economiestap zodat ze bij jouw installatie passen. De marginale waarde volgt daarna hoeveel de batterij wordt gebruikt (de geleerde gebruikshistorie tegen de garantievoorwaarden) en de capaciteitstrend. Is er geen batterij-investering bekend, dan geldt de vaste terugval `0,06` EUR per DC-kWh. De eenheid is overal EUR per kWh doorvoer.
 
 **Garantievoorwaarden en hun status** (AlphaESS, Warranty Conditions for the AlphaESS Residential Product SMILE-G3 Series, EU, systemen geïnstalleerd vanaf 2026-01-01; PDF 20260115044658444_1083101_685473):
 
@@ -666,16 +666,16 @@ niet voor nodig.
 
 **Eenheid:** EUR. **Bereik:** 0 – 1.000.000, stap 1. **Verplicht:** nee.
 
-**Waarvoor?** Alleen voor de sensor *Battery Return*, die bijhoudt hoeveel je hebt
-terugverdiend.
+**Waarvoor?** Voor de sensor *Battery Return*, die bijhoudt hoeveel je hebt
+terugverdiend, en voor de afgeleide slijtagekosten van de batterij.
 
-**Leeg laten?** Dan is *Battery Return* niet beschikbaar, met de reden
-`no_investment_configured`. Dat is iets anders dan een investering van nul.
+**Leeg laten?** Dan geldt de standaard van 11.000 EUR bruto, samen met de standaardsubsidie
+van 1.250 EUR (netto 9.750 EUR, zonder boiler). Een bedrag dat je invult gaat altijd voor,
+en een expliciete subsidie van 0 blijft 0.
 
 ### Subsidy received · Other one-time credit
 
-Bedragen die van je bruto-investering af gaan. Zelfde eenheid en bereik, ook alleen voor
-de rapportage.
+Bedragen die van je bruto-investering af gaan. Zelfde eenheid en bereik. Ze voeden *Battery Return* en de slijtagekosten. Een lege subsidie betekent de standaard van 1.250 EUR; vul 0 in voor geen subsidie. Een leeg overig tegoed betekent 0.
 
 ### Purchase date
 

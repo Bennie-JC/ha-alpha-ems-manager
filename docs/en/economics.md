@@ -280,7 +280,7 @@ your battery trades. See [Configuration](configuration.md#economics).
 
 | Reason | Meaning |
 |---|---|
-| `no_investment_configured` | You entered no amount. Different from an investment of zero. |
+| `no_investment_configured` | The net investment is zero or negative, or there is no purchase date. An empty investment is not this case: the default of 9,750 EUR net applies. |
 | `no_finalised_days` | No day has closed yet. |
 | `sealing_pending` | Finalised days exist, but the net return has not sealed one yet; the next day is sealed after the next day change. The last attempt is in the diagnostics as `net_return_last_seal`. |
 | `no_finalised_days_in_accounting_period` | Closed days exist, but none inside the period since your purchase date. |
@@ -431,8 +431,9 @@ A missing override file is normal and is not an error.
 
 ## Battery warranty source
 
-The warranty terms behind the default warranty cycles come from the AlphaESS
-document "Warranty Conditions for the AlphaESS Residential Product SMILE-G3 Series
+The default expected life (10,000 cycles, `battery_expected_life_cycles`) is a technical
+figure used as the wear divisor, not a warranty. The warranty terms (3,110 cycles, 10 years,
+70% end-of-warranty capacity) come from the AlphaESS document "Warranty Conditions for the AlphaESS Residential Product SMILE-G3 Series
 (EU, systems installed from 2026-01-01)":
 <https://www.alphaess.com//Public/Uploads/files/20260115/20260115044658444_1083101_685473.pdf>
 

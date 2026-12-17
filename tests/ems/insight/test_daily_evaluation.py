@@ -124,6 +124,28 @@ def test_closed_day_writes_all_fields_with_labels_and_second_close_replaces() ->
     assert list(coord.evidence_store.days) == [DAY.isoformat()]
 
 
+def test_settlement_assumptions_stored_once() -> None:
+    coord = _coord(DAY, 96)
+    rec = _close(coord, DAY)
+    assert rec is not None
+    one = rec["assumptions"]
+    assert set(one) == {
+        "round_trip_percent",
+        "round_trip_source",
+        "wear_eur_per_dc_kwh",
+        "wear_source",
+    }
+    # One set per record: no figure repeats it.
+    for name in ("realised_cost_eur", "hindsight_cost_eur", "baseline_cost_eur"):
+        assert "assumptions" not in rec[name]
+    given = {"round_trip_percent": 88.0, "wear_eur_per_dc_kwh": 0.02}
+    report = MissedReport(1.0, 2.0, 1.0, 1.0, 1.0, 1.0, "near-upper-bound")
+    built = de.build_record(report, 0.5, 1.0, 96, assumptions=given)
+    assert built["assumptions"] == given
+    assert "assumptions" not in de.build_record(report, 0.5, 1.0, 96)
+    assert "assumptions" not in de.not_computed_record("x")
+
+
 @pytest.mark.parametrize(
     ("day", "n"),
     [(date(2026, 3, 29), 92), (date(2026, 6, 1), 96), (date(2026, 10, 25), 100)],

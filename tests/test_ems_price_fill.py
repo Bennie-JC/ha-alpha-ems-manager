@@ -188,17 +188,25 @@ def test_runner_reports_price_fill_counts_and_enum(monkeypatch):
     monkeypatch.setattr(ems_runner, "async_call_later", lambda *a, **k: lambda: None)
     runner = coord.ems_shadow
     asyncio.run(runner.async_run(coord, NOW, _view_with_supplier(20)))
-    assert runner.price_fill == {
-        "filled_quarters": MAX_STEPS - 20,
-        "total_quarters": MAX_STEPS,
-        "source": "local_forecast",
-    }
+    fill = runner.price_fill
+    assert fill["filled_quarters"] == MAX_STEPS - 20
+    assert fill["total_quarters"] == MAX_STEPS
+    assert fill["source"] == "local_forecast"
+    assert fill["forecast_first_start"] == (FIRST + STEP * 20).isoformat()
+    assert fill["forecast_last_start"] == (FIRST + STEP * (MAX_STEPS - 1)).isoformat()
+    assert fill["supplier_series_end"] == (FIRST + STEP * 20).isoformat()
+    assert fill["filled_with_published_market"] == 0
+    assert fill["supplier_today_state"] in {"available", "unavailable"}
     asyncio.run(runner.async_run(coord, NOW, _view_with_supplier(20, history={})))
-    assert runner.price_fill == {
+    assert {k: runner.price_fill[k] for k in ("filled_quarters", "total_quarters")} == {
         "filled_quarters": 0,
         "total_quarters": 20,
-        "source": "supplier",
     }
+    assert runner.price_fill["source"] == "supplier"
+    assert runner.price_fill["forecast_first_start"] is None
+    assert runner.price_fill["forecast_last_start"] is None
+    assert runner.price_fill["filled_with_published_market"] == 0
+    assert runner.price_fill["supplier_series_end"] == (FIRST + STEP * 20).isoformat()
 
 
 def test_extend_prices_respects_the_horizon():
@@ -418,3 +426,139 @@ def test_padded_from_index_marks_the_first_padded_quarter():
 def test_padded_from_index_is_none_without_padding():
     snap = _snap(_view_with_supplier(20, history={}))
     assert snap.padded_from_index is None
+
+
+def _with_market(view, n_from: int, count: int):
+    quarters = tuple((FIRST + STEP * i, 0.12) for i in range(n_from, n_from + count))
+    return dataclasses.replace(view, market_quarters=quarters)
+
+
+def test_filled_with_published_market_counts_non_contiguous_stored_quarters():
+    # A stored quarter after a gap in the store is still forecast-filled.
+    n = 20
+    view = _view_with_supplier(n)
+    quarters = tuple((FIRST + STEP * i, 0.12) for i in (n + 3, n + 4))
+    snap = _snap(dataclasses.replace(view, market_quarters=quarters))
+    assert snap.filled_with_published_market == 2
+    assert snap.supplier_series_end == FIRST + STEP * n
+
+
+def test_published_quarters_are_priced_not_filled():
+    n, k = 20, 9
+    snap = _snap(_with_market(_view_with_supplier(n), n, k))
+    assert snap.supplier_series_end == FIRST + STEP * (n + k)
+    assert snap.filled_with_published_market == 0
+    assert snap.padded_from_index == n + k
+    assert snap.price_low_confidence == (False,) * (n + k) + (True,) * (
+        MAX_STEPS - n - k
+    )
+
+
+def test_published_quarters_are_bounded_by_the_horizon():
+    n = 20
+    snap = _snap(_with_market(_view_with_supplier(n), n, 500))
+    assert len(snap.import_prices) == MAX_STEPS
+    assert not any(snap.price_low_confidence)
+    assert snap.padded_from_index is None
+
+
+def test_market_quarters_before_the_series_end_are_not_counted():
+    n = 20
+    snap = _snap(_with_market(_view_with_supplier(n), 0, n))
+    assert snap.filled_with_published_market == 0
+    assert snap.padded_from_index == n
+
+
+def test_empty_market_quarters_give_zero():
+    snap = _snap(_view_with_supplier(20))
+    assert snap.filled_with_published_market == 0
+
+
+def test_forecast_first_and_last_start_are_the_filled_range():
+    n = 20
+    snap = _snap(_view_with_supplier(n))
+    assert snap.forecast_first_start == FIRST + STEP * n
+    assert snap.forecast_last_start == FIRST + STEP * (MAX_STEPS - 1)
+
+
+def test_no_fill_has_no_forecast_starts():
+    snap = _snap(dataclasses.replace(_view_with_supplier(20), price_history={}))
+    assert snap.forecast_first_start is None
+    assert snap.forecast_last_start is None
+
+
+def test_supplier_tomorrow_state_follows_the_supplier_flag():
+    view = _view_with_supplier(20)
+    today = view.price_forecasts[TODAY]
+    down = dataclasses.replace(today, today_available=True, tomorrow_available=False)
+    up = dataclasses.replace(today, today_available=True, tomorrow_available=True)
+    snap = _snap(
+        dataclasses.replace(view, price_forecasts={**view.price_forecasts, TODAY: down})
+    )
+    assert snap.supplier_tomorrow_state == "unavailable"
+    assert snap.supplier_today_state == "available"
+    snap = _snap(
+        dataclasses.replace(view, price_forecasts={**view.price_forecasts, TODAY: up})
+    )
+    assert snap.supplier_tomorrow_state == "available"
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_published_day_replaces_the_forecast_when_the_supplier_ends(confirmed):
+    n, k = 20, 96
+    opts = {} if confirmed else {"supplier_id": "s", "contract_id": "c"}
+    view = _with_market(_view_with_supplier(n), n, k)
+    snap = _snap(view, **opts)
+    forecast_only = _snap(_view_with_supplier(n), **opts)
+    starts = [FIRST + STEP * i for i in range(n, n + k)]
+    imp, exp = prices_for_quarters([0.12] * k, starts, options_from_mapping(TARIFF), TZ)
+    assert not any(snap.price_low_confidence[: n + k])
+    assert all(snap.price_low_confidence[n + k :])
+    assert snap.filled_with_published_market == 0
+    if confirmed:
+        assert list(snap.import_prices[n : n + k]) == imp
+        assert list(snap.export_prices[n : n + k]) == exp
+    # The supplier run itself is untouched.
+    assert snap.import_prices[:n] == forecast_only.import_prices[:n]
+
+
+def test_published_price_equals_the_supplier_path_for_the_same_market_price():
+    k = 12
+    full = _view_with_supplier(k)
+    market = {
+        iv.start_utc: iv.market_price_eur_kwh
+        for f in full.price_forecasts.values()
+        for iv in f.intervals
+    }
+    quarters = tuple((FIRST + STEP * i, market[FIRST + STEP * i]) for i in range(1, k))
+    stored = _snap(
+        dataclasses.replace(_view_with_supplier(1), market_quarters=quarters)
+    )
+    supplier = _snap(full)
+    assert stored.import_prices[:k] == pytest.approx(supplier.import_prices[:k])
+    assert stored.export_prices[:k] == pytest.approx(supplier.export_prices[:k])
+
+
+def test_supplier_prices_win_over_store_prices():
+    n = 20
+    plain = _snap(_view_with_supplier(n))
+    stored = _snap(
+        dataclasses.replace(
+            _view_with_supplier(n),
+            market_quarters=tuple((FIRST + STEP * i, 9.0) for i in range(0, n)),
+        )
+    )
+    assert stored.import_prices[:n] == plain.import_prices[:n]
+
+
+def test_interior_hole_adds_no_published_quarters():
+    view = _with_market(_view_with_supplier(40, hole_at=10), 10, 30)
+    snap = _snap(view)
+    assert len(snap.import_prices) == 10
+    assert not any(snap.price_low_confidence)
+
+
+def test_empty_market_quarters_leave_the_series_unchanged():
+    n = 20
+    view = _view_with_supplier(n)
+    assert _snap(dataclasses.replace(view, market_quarters=())) == _snap(view)

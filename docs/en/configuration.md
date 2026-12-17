@@ -528,7 +528,7 @@ technical settings, which now live on **Advanced**.
 | `supplier_terms` | Confirm your supplier terms | `confirm_profile`, `confirmed_conditions`, `confirm_*` and `override_*` per component |
 | `supplier_terms_next` | Confirm your next supplier terms | The same fields (`confirm_profile`, `confirmed_conditions`, `confirm_*`, `override_*`) for the upcoming profile, so it is confirmed before its start date; each purchase markup and fixed fee override has an incl. VAT switch (also on the supplier terms step) |
 | `supplier_advanced` | Statutory values - override only (menu entry: Supplier: statutory values) | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update`, `clear_energy_tax_eur_kwh`, `clear_export_tax_refund_eur_kwh`, `clear_export_floor_eur_kwh`, `clear_feed_in_fee_eur_kwh` (tick and save to clear the stored value; leaving a field empty keeps it) |
-| `economics` | Trading and battery economics (menu entry: Supplier: trading and economics) | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur`, `battery_residual_value_percent`, `battery_warranty_cycles`, `clear_max_export_kw`, `clear_battery_investment_eur`, `clear_battery_subsidy_eur`, `clear_other_one_time_credit_eur`, `clear_battery_investment_date`, `clear_boiler_investment_eur`, `clear_pv_investment_eur`, `clear_heat_pump_investment_eur` (tick and save to clear the stored value; leaving a field empty keeps it) |
+| `economics` | Trading and battery economics (menu entry: Supplier: trading and economics) | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur`, `battery_residual_value_percent`, `battery_expected_life_cycles` (technical life, wear divisor, default 10000; wins over the legacy `battery_warranty_cycles`), `battery_warranty_cycles`, `clear_max_export_kw`, `clear_battery_investment_eur`, `clear_battery_subsidy_eur`, `clear_other_one_time_credit_eur`, `clear_battery_investment_date`, `clear_boiler_investment_eur`, `clear_pv_investment_eur`, `clear_heat_pump_investment_eur` (tick and save to clear the stored value; leaving a field empty keeps it) |
 | `advanced` | Advanced: learned values (menu entry: Advanced: learned and overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, `netting_ytd_balance_kwh`, plus the source and override fields of the control and sensor settings |
 
 **You confirm** your contract data on `supplier` and `supplier_terms`. **Automatic** are the
@@ -551,9 +551,9 @@ In Active mode the plan also stops planning battery-to-grid export while a Live 
 | Minimum gain per trade | `minimum_trade_gain_eur` | `advanced` | **the plan** |
 | Extra margin per grid-charged kWh | `grid_charge_margin_eur_per_kwh` | `advanced` | **the plan** |
 | Battery wear cost floor (EUR per AC kWh, optional) | `battery_throughput_cost_eur_per_kwh` | `advanced` | **the plan** |
-| Battery investment (gross) | `battery_investment_eur` | `economics` | reporting only |
-| Subsidy received | `battery_subsidy_eur` | `economics` | reporting only |
-| Other one-time credit | `other_one_time_credit_eur` | `economics` | reporting only |
+| Battery investment (gross) | `battery_investment_eur` | `economics` | Battery Return and the wear cost (empty: 11,000 EUR) |
+| Subsidy received | `battery_subsidy_eur` | `economics` | Battery Return and the wear cost (empty: 1,250 EUR) |
+| Other one-time credit | `other_one_time_credit_eur` | `economics` | Battery Return |
 | Purchase date | `battery_investment_date` | `economics` | reporting only |
 | Solar panels investment | `pv_investment_eur` | `economics` | reporting only |
 | Heat pump or air conditioner investment | `heat_pump_investment_eur` | `economics` | reporting only |
@@ -600,12 +600,13 @@ itself and uses the derived, usage-dependent marginal value as the source. This 
 a **floor** under it: the plan uses the higher of the derived value and the floor.
 
 **Derived value and its inputs.** The default basis is an installation investment of
-11000 EUR (the inverter and installation are included, so it is an upper bound for the
+11000 EUR minus a 1250 EUR subsidy, net 9750 EUR (the inverter and installation are included, so it is an upper bound for the
 module cost; a hybrid boiler is not included) and a rated battery life of 10000 cycles at
-22.8 kWh. That gives 11000 / (10000 x 22.8 x 2), about 0.0241 EUR per kWh throughput, with
+22.8 kWh. That gives 9750 / (10000 x 22.8 x 2), about 0.0214 EUR per kWh throughput, with
 charge and discharge each counted and the wear counted once per cycle. These are defaults:
-change the investment, subsidy, residual value and warranty cycles in the economics step
-to match your installation. The marginal value then follows how much the battery is used
+change the investment, subsidy, residual value and expected life (`battery_expected_life_cycles`, the wear divisor;
+the older `battery_warranty_cycles` is a legacy alias and the new key wins when both are
+set) in the economics step to match your installation. The marginal value then follows how much the battery is used
 (the learned usage history against the warranty terms) and the capacity trend. When no
 battery investment is known, the fixed fallback `0.06` EUR per DC kWh applies. The unit
 everywhere is EUR per kWh throughput.
@@ -677,15 +678,16 @@ not needed for that.
 
 **Unit:** EUR. **Range:** 0 – 1,000,000, step 1. **Required:** no.
 
-**What for?** Only for the *Battery Return* sensor, which tracks how much you have
-recovered.
+**What for?** For the *Battery Return* sensor, which tracks how much you have
+recovered, and for the derived battery wear cost.
 
-**Leave it empty?** Then *Battery Return* is unavailable with the reason
-`no_investment_configured`. That is different from an investment of zero.
+**Leave it empty?** Then the default of 11,000 EUR gross is used, together with the
+default subsidy of 1,250 EUR (net 9,750 EUR, no boiler). An investment you enter
+always wins, and an explicit subsidy of 0 is kept.
 
 ### Subsidy received · Other one-time credit
 
-Amounts deducted from your gross investment. Same unit and range, also reporting only.
+Amounts deducted from your gross investment. Same unit and range. They feed *Battery Return* and the wear cost. An empty subsidy means the default of 1,250 EUR; enter 0 for no subsidy. An empty other credit means 0.
 
 ### Purchase date
 

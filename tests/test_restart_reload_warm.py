@@ -112,6 +112,24 @@ async def test_other_cases_stay_cold(token_age, marker, profile):
     assert live.restart_source == "cold"
 
 
+@pytest.mark.parametrize(
+    ("marker", "profile", "cause"),
+    [
+        pytest.param(_marker(CYCLE * 2), 3, "marker_expired", id="expired"),
+        pytest.param(
+            _marker(profile=2), 3, "marker_expired", id="release-key-mismatch"
+        ),
+        pytest.param(None, 3, "cold_start_no_marker", id="no-marker"),
+    ],
+)
+async def test_steering_gap_cause_comes_through_arm_restart(marker, profile, cause):
+    """The real ``_arm_restart`` tells an invalid stored marker from none."""
+    coord, store = _coord()
+    live = await _arm(coord, store, marker, T0, profile)
+    assert live.marker_present is (marker is not None)
+    assert live.steering_gap(T0 + timedelta(minutes=5))["cause"] == cause
+
+
 async def test_plan_snapshot_is_not_restored_after_reload():
     snap = build_plan_snapshot(
         T0 - timedelta(minutes=1), "1.0.0", OLD, 3, T0, T0, [0.1] * 4, [0.0] * 4

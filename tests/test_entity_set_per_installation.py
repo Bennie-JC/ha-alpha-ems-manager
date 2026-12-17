@@ -66,7 +66,10 @@ OPTION_SETS: dict[str, dict[str, object]] = {
 #: platform -> {unique id suffix: (unit, device_class, state_class)}
 EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
     "minimal": {
-        "binary_sensor": {"problem": (None, "problem", None)},
+        "binary_sensor": {
+            "grid_outage": (None, "problem", None),
+            "problem": (None, "problem", None),
+        },
         "select": {"control_mode": (None, None, None)},
         "sensor": {
             "actual_load_so_far": ("kWh", "energy", None),
@@ -117,6 +120,7 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
             "ng_plan_horizon": ("h", "duration", None),
             "ng_plan_net_cost": ("EUR", "monetary", None),
             "ng_solve_time": ("ms", None, "measurement"),
+            "payback_battery": ("y", None, None),
             "system_status": (None, "enum", None),
             "battery_efficiency": ("%", None, "measurement"),
             "steering_status": (None, "enum", None),
@@ -125,7 +129,10 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
         "switch": {"ev_charge_now": (None, None, None)},
     },
     "pv_battery": {
-        "binary_sensor": {"problem": (None, "problem", None)},
+        "binary_sensor": {
+            "grid_outage": (None, "problem", None),
+            "problem": (None, "problem", None),
+        },
         "select": {"control_mode": (None, None, None)},
         "sensor": {
             "actual_load_so_far": ("kWh", "energy", None),
@@ -176,6 +183,7 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
             "ng_plan_horizon": ("h", "duration", None),
             "ng_plan_net_cost": ("EUR", "monetary", None),
             "ng_solve_time": ("ms", None, "measurement"),
+            "payback_battery": ("y", None, None),
             "system_status": (None, "enum", None),
             "battery_efficiency": ("%", None, "measurement"),
             "steering_status": (None, "enum", None),
@@ -184,7 +192,10 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
         "switch": {"ev_charge_now": (None, None, None)},
     },
     "full": {
-        "binary_sensor": {"problem": (None, "problem", None)},
+        "binary_sensor": {
+            "grid_outage": (None, "problem", None),
+            "problem": (None, "problem", None),
+        },
         "select": {"control_mode": (None, None, None)},
         "sensor": {
             "actual_load_so_far": ("kWh", "energy", None),
@@ -246,6 +257,7 @@ EXPECTED: dict[str, dict[str, dict[str, tuple]]] = {
             "ng_plan_horizon": ("h", "duration", None),
             "ng_plan_net_cost": ("EUR", "monetary", None),
             "ng_solve_time": ("ms", None, "measurement"),
+            "payback_battery": ("y", None, None),
             "system_status": (None, "enum", None),
             "battery_efficiency": ("%", None, "measurement"),
             "steering_status": (None, "enum", None),

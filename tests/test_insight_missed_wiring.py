@@ -96,7 +96,9 @@ def _run(coord: Any) -> None:
 def test_day_close_stores_the_report_object_and_diagnostics_show_it() -> None:
     # The expected 0.25 EUR is the wear-free value. A stored 0.0 is inert now, so
     # the wear is made negligible with a derived value from a tiny investment.
-    coord = _coord(_record(), options={"battery_investment_eur": 1e-6})
+    coord = _coord(
+        _record(), options={"battery_investment_eur": 1e-6, "battery_subsidy_eur": 0.0}
+    )
     coord.insight_reports["quality"] = sentinel = object()
     _run(coord)
     report = coord.insight_reports["missed"]
@@ -343,7 +345,7 @@ def test_day_close_uses_the_planner_wear_with_the_capacity_raise() -> None:
     trend = CapacityTrendState()
     trend.factor, trend.status = 1.5, "raising"
     trend.evidence_day = date.today().isoformat()
-    options = {"battery_investment_eur": 10000.0}
+    options = {"battery_investment_eur": 10000.0, "battery_subsidy_eur": 0.0}
     plain = _coord(_record(), options=options)
     raised = _coord(_record(), options=options)
     raised.capacity_trend = trend
@@ -366,7 +368,7 @@ def test_day_close_uses_the_learned_usage_ratio_like_the_other_readers() -> None
         f"2026-01-{i + 1:02d}": {"step_quarters": 96, "throughput_kwh": 3.0}
         for i in range(40)
     }
-    options = {"battery_investment_eur": 10000.0}
+    options = {"battery_investment_eur": 10000.0, "battery_subsidy_eur": 0.0}
     plain = _coord(_record(), options=options)
     used = _coord(_record(), options=options)
     used.wear_exposure = SimpleNamespace(days=days)

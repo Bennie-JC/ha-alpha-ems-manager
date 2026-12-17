@@ -209,3 +209,11 @@ house itself. The hold is written again once the battery is at or below 2 points
 the floor; in between nothing changes, so a state of charge that wobbles around a
 threshold does not cause repeated writes. The inverter's own cutoff setting is never
 written.
+
+### During an outage
+
+While the grid state is suspected, partial, confirmed or recovering, the EMS writes no dispatch
+commands. It does not write or renew the floor hold or any run, and a running hold or run is
+stopped once. Only the stop and the resting cleanup are still sent, and the cleanup writes the
+read-back inverter discharge cutoff only (nothing when it is unreadable). Your inverter's own
+discharge cutoff stays in force. With no grid status, nothing changes.

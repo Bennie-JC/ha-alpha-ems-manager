@@ -56,7 +56,7 @@ ems_store.py::EmsLearnedStore.async_flush::async_save storage writes our own lea
 ems_store.py::EmsLearnedStore.async_remove::async_remove storage method sharing the name; deletes our own store on entry removal
 ems_restart_marker_store.py::RestartMarkerStore.async_save_marker::async_save storage writes the last-good-plan marker (timestamp, release, options hash, profile version; marker only) after an LP cycle; no actuator effect
 ems_restart_marker_store.py::RestartMarkerStore.async_save_plan::async_save storage writes the last-valid-plan snapshot (compact per-quarter kWh, no owner data) next to the marker; no actuator effect
-ems_restart_marker_store.py::RestartMarkerStore.async_save_recovery::async_save storage writes the recovery start and reload count (timestamp and counter only, no plan data); no actuator effect
+ems_restart_marker_store.py::RestartMarkerStore.async_save_recovery::async_save storage writes the recovery start, reload count and the stamped ok streak with its time (timestamps and counters only, no plan data; a stamp younger than LP_STALE_MINUTES restores at most RECOVERY_CYCLES - 1 after a restart, the gate guards stay live); no actuator effect
 ems_runner.py::ShadowRunner._persist_ev_write::async_save storage hands the last written EV limit to our own EV write-state store; no actuator effect, the charger is not called
 ems_store.py::EvWriteStore.async_remove::async_remove storage method sharing the name; deletes our own EV write-state store on entry removal
 ems_store.py::EvWriteStore.async_save::async_save storage writes our own last-written EV limit store; restoring it never writes to the charger
@@ -93,6 +93,9 @@ ems_quarter_store.py::EmsQuarterStore.async_flush::async_save storage writes our
 ems_quarter_store.py::EmsQuarterStore.async_prune::async_remove storage deletes expired month partitions of our own quarter store
 ems_quarter_store.py::EmsQuarterStore.async_remove::async_remove storage deletes all our own quarter-measurement partitions on entry removal
 ems_quarter_store.py::EmsQuarterStore.schedule_save::async_delay_save storage delayed write of the dirty month partitions of our own quarter store
+ems_finance_day_store.py::FinanceDayStore.async_flush::async_save storage writes our own sealed daily finance rows on stop and unload; no actuator effect
+ems_finance_day_store.py::FinanceDayStore.async_remove::async_remove storage deletes our own finance day document on entry removal
+ems_finance_day_store.py::FinanceDayStore.schedule_save::async_delay_save storage delayed write of our own sealed daily finance rows
 ems_runtime_store.py::EmsRuntimeStore.async_flush::async_save storage writes our own runtime store (balance, execution, ledger cursor) on unload; no actuator effect
 ems_runtime_store.py::EmsRuntimeStore.async_remove::async_remove storage method sharing the name; deletes our own runtime store on entry removal
 ems_runtime_store.py::EmsRuntimeStore.schedule_save::async_delay_save storage delayed write of our own runtime store

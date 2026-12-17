@@ -33,6 +33,7 @@ from .const import (
     CONF_EMERGENCY_LONGITUDE,
     CONF_ENTSOE_TOKEN,
     CONFIG_ENTRY_VERSION,
+    FINANCE_DAY_RETENTION_DAYS,
     FORECAST_MATCHER_VERSION,
     FORECAST_MAX_SNAPSHOTS_PER_TARGET,
     FORECAST_METRIC_WINDOWS,
@@ -80,8 +81,17 @@ from .ems.forecast.state import LearnedState
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import AdviceState
 from .ems.insight.capacity_trend import CapacityTrendState
-from .ems.insight.counter_side import SIDE_UNDETERMINED, classify_counter_side
+from .ems.insight.counter_side import (
+    SIDE_UNDETERMINED,
+    SOURCE_COUNTERS,
+    ac_round_trip,
+    classify_counter_side,
+)
 from .ems.insight.daily_evaluation import read_record
+from .ems.insight.day_history import AGGREGATE_BY
+from .ems.insight.day_history import SCHEMA as FINANCE_DAY_SCHEMA
+from .ems.insight.day_history import aggregate as aggregate_finance_days
+from .ems.insight.day_history import decode_row as decode_finance_row
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.reconcile_summary import reconciliation_as_dict
@@ -92,8 +102,11 @@ from .ems.insight.wear_exposure import (
     calendar_ageing_report,
     time_bound_report,
 )
-from .ems.optimizer.params import provenance_report
-from .ems.optimizer.wear_derivation import resolve_warranty_cycles
+from .ems.optimizer.params import WEAR_UNIT, provenance_report
+from .ems.optimizer.wear_derivation import (
+    resolve_expected_life_cycles,
+    warranty_terms,
+)
 from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import config_rule_statuses, options_from_config
 from .ems.tariffs.netting_period import resolve_period_start
@@ -101,6 +114,7 @@ from .ems.tariffs.rule_status import OVERRIDE
 from .ems.tariffs.rules import CONFIRMED, netting_active_at
 from .ems_bridge import (
     entry_options,
+    hurdle_report,
     resolve_coordinator_efficiency,
     resolved_wear_dc,
 )
@@ -848,34 +862,32 @@ _STORED_EVALUATION_LOOKBACK_DAYS = 7
 
 def _stored_evaluation(
     coordinator: AlphaEmsCoordinator,
-) -> tuple[str | None, dict[str, Any] | None]:
-    """The newest stored day evaluation of the last days, or ``(None, None)``."""
+) -> tuple[str | None, dict[str, Any] | None, dict[str, Any] | None]:
+    """Newest stored day evaluation and its regret ladder, or all ``None``."""
     store = getattr(coordinator, "evidence_store", None)
     if store is None:
-        return None, None
+        return None, None, None
     today = dt_util.now().date()
     for back in range(_STORED_EVALUATION_LOOKBACK_DAYS):
         day = (today - timedelta(days=back)).isoformat()
         try:
-            record = read_record(store.get_day(day))
+            sections = store.get_day(day)
+            record = read_record(sections)
+            regret = (sections or {}).get("regret")
         except Exception:  # diagnostics must never raise
-            return None, None
+            return None, None, None
         if record is not None:
-            return day, record
-    return None, None
+            return day, record, regret if isinstance(regret, dict) else None
+    return None, None, None
 
 
 def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the insight block; every source may be absent (then ``None``)."""
-    comparison = None  # the DP-versus-LP comparison is gone with the DP
     reports = getattr(coordinator, "insight_reports", None)
     get = reports.get if isinstance(reports, dict) else (lambda _key: None)
-    stored_day, stored_record = (
-        (None, None) if get("missed") is not None else _stored_evaluation(coordinator)
-    )
+    stored_day, stored_record, stored_regret = _stored_evaluation(coordinator)
     block = insight_report(
         getattr(coordinator, "insight", None),
-        comparison,
         get("quality"),
         get("missed"),
         price_fill=getattr(
@@ -886,6 +898,12 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         trading_gain=get("trading_gain"),
         stored_day=stored_day,
         stored_record=stored_record,
+        stored_regret=stored_regret,
+        assumptions=(
+            stored_record.get("assumptions")
+            if isinstance(stored_record, dict)
+            else None
+        ),
     )
     block["weekly_ledger"] = _weekly_ledger(coordinator)
     block["year_totals"] = _year_totals(coordinator)
@@ -1158,6 +1176,7 @@ def _inverter_profile_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]
         "confidence": getattr(profile, "confidence", None),
         "round_trip_visible": getattr(learned_b, "round_trip_visible", None),
         "round_trip": getattr(learned_b, "round_trip", None),
+        "inverter_source": getattr(learned_b, "inverter_source", None),
     }
 
 
@@ -1175,8 +1194,9 @@ def _counter_side_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     if not (cfg.battery_charge_energy_entity and cfg.battery_discharge_energy_entity):
         return {**not_computed("no_counter"), "side": None, **configured}
     window = getattr(coordinator, "battery_counter_window", None)
+    samples = window.samples if window is not None else []
     verdict = classify_counter_side(
-        window.samples if window is not None else [],
+        samples,
         cfg.battery_max_charge_kw,
         cfg.battery_max_discharge_kw,
         MAX_BATTERY_POWER_KW,
@@ -1186,9 +1206,17 @@ def _counter_side_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         if verdict.side == SIDE_UNDETERMINED
         else {"label": LABEL_DERIVED, "reason": verdict.reason}
     )
+    counter_rt = ac_round_trip(samples, verdict)
     return {
         **result,
         "side": verdict.side,
+        "round_trip": {
+            "value": (None if counter_rt.value is None else round(counter_rt.value, 4)),
+            "source": SOURCE_COUNTERS if counter_rt.value is not None else None,
+            "confidence": counter_rt.confidence,
+            "eta_i": 1.0 if counter_rt.value is not None else None,
+            "reason": counter_rt.reason,
+        },
         "window_hours": (
             None if verdict.window_hours is None else round(verdict.window_hours, 2)
         ),
@@ -1897,24 +1925,98 @@ _WEAR_FORMULA = (
 )
 
 
+_WEAR_VALUE_UNIT = "EUR/kWh discharged (DC)"
+
+
+def _finance_days_block(coordinator: Any) -> dict[str, Any]:
+    """The stored finance day rows and their week/month/year/version sums.
+
+    Rows hold dates, numbers, the version and reason codes only. An absent or
+    empty store gives no rows and a ``reason``.
+    """
+    block: dict[str, Any] = {
+        "schema": FINANCE_DAY_SCHEMA,
+        "retention_days": FINANCE_DAY_RETENTION_DAYS,
+        "rows": [],
+        "aggregates": {by: {} for by in AGGREGATE_BY},
+        "reason": None,
+    }
+    store = getattr(coordinator, "finance_day_store", None)
+    if store is None:
+        block["reason"] = "finance day store not available"
+        return block
+    try:
+        rows = store.rows()[-FINANCE_DAY_RETENTION_DAYS:]
+    except Exception:
+        block["reason"] = "finance day store could not be read"
+        return block
+    if not rows:
+        block["reason"] = "no sealed finance days stored yet"
+        return block
+    block["rows"] = rows
+    decoded = [d for d in map(decode_finance_row, rows) if d is not None]
+    block["aggregates"] = {
+        by: aggregate_finance_days(decoded, by) for by in AGGREGATE_BY
+    }
+    return block
+
+
+def _plan_meta_block(coordinator: Any) -> dict[str, Any]:
+    """When the current LP plan was computed, so a report can refuse a newer one."""
+    view_fn = getattr(coordinator, "lp_plan_view", None)
+    view = view_fn() if callable(view_fn) else None
+    if view is None:
+        return {
+            "generated_at": None,
+            "anchor": None,
+            "step_h": None,
+            "reason": "no LP plan view yet",
+        }
+    generated = getattr(view, "generated_at", None)
+    block: dict[str, Any] = {
+        "generated_at": None if generated is None else generated.isoformat(),
+        "anchor": view.anchor.isoformat(),
+        "step_h": view.step_h,
+    }
+    if generated is None:
+        block["reason"] = "plan view carries no generation time"
+    return block
+
+
 def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
     """The one wear value the plan and the counters use, and where it came from."""
     wear = resolved_wear_dc(coordinator)
     inputs = wear.inputs
+    # ``unit`` names ``value``; the two explicit fields state both unit values
+    # (throughput = discharge value / ``throughput_factor``, charge and
+    # discharge each count). ``trade_hurdle``: hurdle and binding margin.
     return {
         "value": wear.eur_per_dc_kwh,
+        "unit": _WEAR_VALUE_UNIT,
+        "eur_per_dc_kwh_discharged": wear.eur_per_dc_kwh,
+        "eur_per_kwh_throughput": wear.eur_per_kwh_throughput,
+        "throughput_unit": WEAR_UNIT,
+        "throughput_factor": 2,
         "source": wear.source,
         "capacity_source": inputs.get("capacity_source"),
         "warranty_basis": {
             "warranty_cycles": inputs.get("warranty_cycles"),
             "residual_value_percent": inputs.get("residual_value_percent"),
+            # False: the fallback wear is not derived, so no residual is used
+            # (the value above is None; warranty_terms lists the applied one).
+            "residual_applied_in_wear": inputs.get("residual_applied_in_wear"),
         },
         "inputs": {
             "net_investment_eur": inputs.get("net_investment_eur"),
             "capacity_kwh": inputs.get("capacity_kwh"),
+            "nominal_capacity_kwh": inputs.get("nominal_capacity_kwh"),
+            "learned_capacity_kwh": inputs.get("learned_capacity_kwh"),
+            "used_capacity_kwh": inputs.get("used_capacity_kwh"),
+            "capacity_range_frac": inputs.get("capacity_range_frac"),
             "warranty_cycles": inputs.get("warranty_cycles"),
             "residual_value_percent": inputs.get("residual_value_percent"),
         },
+        "trade_hurdle": hurdle_report(coordinator, dt_util.now()),
         "usage_ratio": inputs.get("usage_ratio"),
         "marginal_factor": inputs.get("marginal_factor"),
         "average_eur_per_dc_kwh": inputs.get("average_eur_per_dc_kwh"),
@@ -1923,6 +2025,14 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
         "floor_eur_per_ac_kwh": inputs.get("floor_eur_per_ac_kwh"),
         "floor_eur_per_dc_kwh": inputs.get("floor_eur_per_dc_kwh"),
         "floor_binding": bool(inputs.get("floor_binding")),
+        # Display only: SoH is an estimate (learned capacity, a median of
+        # learned swings, over nominal); the nominal-based wear shows how far
+        # ageing moves the cost per kWh. The planner uses neither.
+        "soh_percent": inputs.get("soh_percent"),
+        "wear_eur_per_dc_kwh_at_nominal_capacity": inputs.get(
+            "wear_eur_per_dc_kwh_at_nominal_capacity"
+        ),
+        "nominal_floor_binding": bool(inputs.get("nominal_floor_binding")),
         "warranty_terms": inputs.get("warranty_terms"),
         "formula": _WEAR_FORMULA,
         "basis": "dc_discharge",
@@ -1942,11 +2052,16 @@ def _time_bound_block(coordinator: Any) -> dict[str, Any]:
             getattr(coordinator, "battery_plan", None), "inputs", None
         )
         capacity = getattr(plan_inputs, "capacity_kwh", None)
-    try:
-        cycles = resolve_warranty_cycles(entry_options(coordinator))
-    except Exception:
-        cycles = None
-    return time_bound_report(days if isinstance(days, dict) else {}, capacity, cycles)
+    # Warranty cycles come from the sourced terms, not from the life option.
+    cycles = warranty_terms()["guaranteed_throughput_cycles"].value
+    lifetime = getattr(state, "lifetime", None)
+    return time_bound_report(
+        days if isinstance(days, dict) else {},
+        capacity,
+        cycles,
+        expected_life_cycles=resolve_expected_life_cycles(entry_options(coordinator)),
+        lifetime=lifetime() if callable(lifetime) else None,
+    )
 
 
 def _calendar_ageing_block(coordinator: Any, inputs: dict[str, Any]) -> dict[str, Any]:
@@ -1957,7 +2072,7 @@ def _calendar_ageing_block(coordinator: Any, inputs: dict[str, Any]) -> dict[str
     report = calendar_ageing_report(
         days if isinstance(days, dict) else {},
         inputs.get("capacity_kwh"),
-        inputs.get("warranty_cycles"),
+        warranty_terms()["guaranteed_throughput_cycles"].value,
         inputs.get("warranty_years"),
         inputs.get("net_investment_eur"),
         inputs.get("residual_value_percent"),
@@ -2548,9 +2663,25 @@ async def async_get_config_entry_diagnostics(
         resolved_wear_dc(coordinator, apply_raise=False),
     )
     report["wear_cost"] = _wear_cost_block(coordinator)
+    report["plan_meta"] = _plan_meta_block(coordinator)
+    report["finance_days"] = _finance_days_block(coordinator)
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)
     report["outage"] = export_summary(getattr(outage_shadow, "summary", None))
+    # Always present: where the grid status comes from and what it is. No status
+    # (detection off, no source, a source without data) stays unknown.
+    published = getattr(coordinator, "outage_status", None)
+    grid = published.get("grid") if isinstance(published, dict) else None
+    report["outage"]["grid"] = (
+        {k: grid.get(k) for k in ("source", "status", "unknown")}
+        if isinstance(grid, dict)
+        else {"source": "none", "status": "unknown", "unknown": True}
+    )
+    report["outage"]["source_unknown"] = (
+        published.get("source_unknown") is not False
+        if isinstance(published, dict)
+        else True
+    )
     # Why control is not steering: the same blockers the steering_status sensor shows.
     report["steering"] = status_report(coordinator, hass.data.get(STEERING_TEXTS_KEY))
     if ems_shadow_report is not None:

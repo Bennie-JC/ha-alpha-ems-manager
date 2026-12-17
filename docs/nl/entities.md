@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **52 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 55 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning)).
+**In één zin:** Alpha EMS maakt **52 sensoren, twee binaire sensoren, één keuze-entiteit en één schakelaar** aan — samen 56 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning)).
 
-<!-- entity-count: 55 -->
+<!-- entity-count: 56 -->
 
 ## Waarom dit belangrijk is
 
@@ -65,12 +65,13 @@ integratie zelf niet geladen is.
 | [Battery SoC](#gemeten-spiegelsensoren) | % | gemeten |
 | [Battery Throughput](#battery-throughput) | kWh | diagnostisch |
 | [Problem](#probleem-binaire-sensor) | — | **binaire sensor** |
+| [Grid Outage](#netuitval-binaire-sensor) | — | **binaire sensor** |
 | Inzichtsensoren (12, zie [hieronder](#inzichtsensoren)) | diverse | inzicht |
 | [Control Mode](#control-mode) | — | **bediening (schrijfbaar)** |
 | [EV Charge Now](#ev-nu-laden-schakelaar) | — | **schakelaar (schrijfbaar)** |
 
-De tabel telt 34 rijen. De inzichtsensoren tellen als één rij maar zijn twaalf entiteiten,
-samen 44 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar.
+De tabel telt 35 rijen. De inzichtsensoren tellen als één rij maar zijn twaalf entiteiten,
+samen 44 sensoren, twee binaire sensoren, één keuze-entiteit en één schakelaar.
 
 Verouderd: [Learning Days](#learning-days), [Forecast Error Yesterday](#forecast-error-yesterday)
 en *Throughput today* bestaan nog. Zie de [migratietabel](#migratie--en-vervangingstabel).
@@ -231,7 +232,9 @@ Wat er **op dit moment** economisch gebeurt.
 
 **Attributen:** `owned` (is deze opdracht van ons?), `mode` (`off`/`shadow`/`active`),
 `purpose`, `campaign_id`, `run_id`, `planned_kwh`, `realised_kwh`, `power_kw`,
-`started_at`, `capability_action`, `execution_blocked_reason`.
+`started_at`, `capability_action`, `grid_export_kw`, `battery_discharge_kw`,
+`execution_blocked_reason`. Zonder uitvoeringsweergave volgt de status het huidige
+plankwartier; export onder de batterijontlading geeft `idle` (een deel ging naar het huis).
 
 **`execution_blocked_reason` is het attribuut dat je het vaakst nodig hebt.** Het zegt
 waarom er niets verstuurd wordt: `execution_not_enabled`, `mode_not_active`,
@@ -377,7 +380,7 @@ De verwachte basislast van morgen zonder EV-laden.
 
 `sensor.alpha_ems_tariffs_updated` — tijdstempel (diagnostisch)
 
-Wanneer de laatste leveranciersperiode automatisch is toegepast; leeg zolang er geen is. De attributen noemen de geldende periode en id's, nooit een bedrag. Alleen aangemaakt als je contract ooit een automatisch bevestigde periode kan krijgen (er is een bevestigde eerdere periode); de keuze wordt bij het opstarten gemaakt, dus een contractwijziging geldt na de volgende herlaadbeurt.
+Wanneer de laatste leveranciersperiode automatisch is toegepast of door jou in de instellingen is bevestigd (de `source` is `auto_confirmed` of `user_confirmed`); leeg tot een van die twee gebeurt, met de reden `no_period_applied`. De attributen noemen de geldende periode en id's, nooit een bedrag. Alleen aangemaakt als je contract ooit een automatisch bevestigde periode kan krijgen (er is een bevestigde eerdere periode); de keuze wordt bij het opstarten gemaakt, dus een contractwijziging geldt na de volgende herlaadbeurt.
 
 `sensor.alpha_ems_expected_pv` — kWh
 
@@ -495,6 +498,15 @@ Aan zolang er een probleem is. Het attribuut `issues` lijst korte codes: `repair
 prijzen of PV-voorspelling). Uit met een lege lijst. De informatieve verouderingsmeldingen
 hieronder tellen niet mee.
 
+## Netuitval (binaire sensor)
+
+`binary_sensor.alpha_ems_grid_outage` — device class *problem*, diagnostisch
+
+Bestaat op elke installatie. Aan zolang de storingsstatus bevestigd of gedeeltelijk is, uit
+zolang het net goed, verdacht, flikkerend of herstellend is, en **onbekend** als er geen
+storingsbron gevonden of leesbaar is. Zie [Binaire sensor netuitval](emergency-power.md#binaire-sensor-netuitval)
+voor de bronnen en attributen.
+
 ---
 
 ## EV nu laden (schakelaar)
@@ -596,7 +608,7 @@ wegens `insufficient_history`, heeft die ook `sample_days` en `needed_days`.
 `unsealed_past_days`, `unsealed_by_reason`, `lifetime_history_complete` en meer — die
 vertellen welke dagen zijn meegeteld en welke nog niet, en waarom.
 
-**Wanneer `unknown`?** `no_investment_configured` (je hebt geen bedrag ingevuld),
+**Wanneer `unknown`?** `no_investment_configured` (de netto investering is nul of negatief, of er is geen aankoopdatum),
 `no_finalised_days` (er is nog geen dag afgesloten) of
 `no_finalised_days_in_accounting_period`.
 

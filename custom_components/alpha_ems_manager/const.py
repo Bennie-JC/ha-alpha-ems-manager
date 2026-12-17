@@ -273,6 +273,11 @@ QUARTER_STORE_SAVE_DELAY: Final = 30
 RUNTIME_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.runtime"
 RUNTIME_STORAGE_VERSION: Final = 1
 RUNTIME_STORE_SAVE_DELAY: Final = 30
+# Finance day store: one sealed row per local day, own key and version.
+FINANCE_DAY_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.finance_days"
+FINANCE_DAY_STORAGE_VERSION: Final = 1
+FINANCE_DAY_SAVE_DELAY: Final = 30
+FINANCE_DAY_RETENTION_DAYS: Final = 400
 # Evidence store: per-day sections of evaluation evidence, one partition per
 # month, own version. Holds no prices (PriceStore stays the only price store).
 EVIDENCE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev.{{month}}"
@@ -910,6 +915,8 @@ CONF_BATTERY_EFFICIENCY_OVERRIDE: Final = "battery_efficiency_override"
 #: Optional year-to-date netting balance (import minus export, kWh, 0 or more).
 #: Used only when recorder statistics cannot resolve the year totals.
 CONF_NETTING_YTD_BALANCE_KWH: Final = "netting_ytd_balance_kwh"
+CONF_NETTING_BASELINE_KWH: Final = "netting_baseline_kwh"
+CONF_NETTING_BASELINE_DATE: Final = "netting_baseline_date"
 #: Optional start (month and day) of the netting settlement period; both unset
 #: means 1 January. A partially filled pair counts as unset.
 CONF_NETTING_PERIOD_START_MONTH: Final = "netting_period_start_month"
@@ -1495,6 +1502,9 @@ FLOOR_ENFORCE_BUSY: Final = "run_in_progress"
 #: within the re-arm margin of it: the run was stopped so the hold takes over.
 FLOOR_ENFORCE_RUN_STOPPED_FOR_RESERVE: Final = "run_stopped_for_reserve"
 FLOOR_ENFORCE_NOT_OWNED: Final = "not_owned"
+#: The outage gate is open (suspected, partial, confirmed or recovering): no hold
+#: is written, and a running hold or run is stopped.
+FLOOR_ENFORCE_OUTAGE: Final = "outage_active"
 FLOOR_ENFORCE_NOT_LIVE: Final = "not_live"
 FLOOR_ENFORCE_ABOVE_FLOOR: Final = "above_floor"
 FLOOR_ENFORCE_FAILED: Final = "send_failed"
@@ -2789,7 +2799,11 @@ CONF_HEAT_PUMP_INVESTMENT_EUR: Final = "heat_pump_investment_eur"
 
 MAX_BATTERY_INVESTMENT_EUR: Final = 1_000_000.0
 #: Wear derivation inputs (see :data:`CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH`).
+#: Legacy alias of the expected life option (read-time only, never migrated).
 CONF_BATTERY_WARRANTY_CYCLES: Final = "battery_warranty_cycles"
+#: Technical expected life in full cycles: the planner's wear divisor. It is not
+#: the warranty; the sourced warranty terms stay in :data:`WARRANTY_TERMS`.
+CONF_BATTERY_EXPECTED_LIFE_CYCLES: Final = "battery_expected_life_cycles"
 #: Sourced warranty terms (one definition; the default cycles below derive from it).
 #: Every entry has a value, a ``source`` and a ``status`` (``confirmed`` or
 #: ``assumption``). Residual value (economic, used in the euro average) and the
@@ -2853,13 +2867,34 @@ CALENDAR_AGEING_SHARE: Final = {
 #: Rated cycle life used by the wear derivation (default input, user-overridable).
 #: The sourced warranty throughput stays in :data:`WARRANTY_TERMS` as information.
 DEFAULT_BATTERY_WARRANTY_CYCLES: Final = 10000
-#: Default battery investment (EUR) for the wear derivation when the option is
-#: unset. Battery installation only; it excludes the hybrid boiler of the older
-#: default. Only the wear derivation reads it; the payback figures still need
-#: the real option.
+DEFAULT_BATTERY_EXPECTED_LIFE_CYCLES: Final = 10000
+#: Default battery investment (EUR) when the option is unset: the gross price of
+#: the battery installation only (no hybrid boiler). With the default subsidy the
+#: net investment is 9,750 EUR. Read only through
+#: :func:`resolve_battery_investment`.
 DEFAULT_BATTERY_INVESTMENT_EUR: Final = 11000.0
+#: Default battery subsidy (EUR) when the option is unset. An explicit 0 is kept.
+DEFAULT_BATTERY_SUBSIDY_EUR: Final = 1250.0
+
+
+def resolve_battery_investment(
+    gross: float | None, subsidy: float | None
+) -> tuple[float, float]:
+    """Return ``(gross, subsidy)`` with the defaults for unset (None) values.
+
+    Explicit values, including a subsidy of 0, always win. The single place that
+    applies the two defaults.
+    """
+    return (
+        DEFAULT_BATTERY_INVESTMENT_EUR if gross is None else gross,
+        DEFAULT_BATTERY_SUBSIDY_EUR if subsidy is None else subsidy,
+    )
+
+
 MIN_BATTERY_WARRANTY_CYCLES: Final = 100
 MAX_BATTERY_WARRANTY_CYCLES: Final = 20000
+MIN_BATTERY_EXPECTED_LIFE_CYCLES: Final = 100
+MAX_BATTERY_EXPECTED_LIFE_CYCLES: Final = 20000
 CONF_BATTERY_RESIDUAL_VALUE_PERCENT: Final = "battery_residual_value_percent"
 #: Wear = investment / (cycles x capacity x 2) by default: no residual credit.
 DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT: Final = 0
@@ -3831,6 +3866,10 @@ CONTROL_REFUSE_SERVICE_NOT_PERMITTED: Final = "service_not_permitted"
 #: wrong thing to tell a reader on a release that executes two directions. The
 #: constant keeps its name; only the published text changed.
 CONTROL_REFUSE_ACTION_NOT_EXECUTABLE: Final = "entity_not_executable"
+
+#: The outage gate: while an outage is active or suspected, every step set except
+#: the stop set and the cleanup set is refused before any service call.
+CONTROL_REFUSE_OUTAGE_ACTIVE: Final = "outage_active"
 
 #: An activation was built with no carried run to name it. **beta.34, and it is
 #: fail-closed by construction.**
@@ -5776,6 +5815,13 @@ PROJECTION_UNAVAILABLE_REASONS: Final = (
 #: Why ``reserve_floor_reached_at`` is null although a projection exists: the
 #: trajectory never reaches the floor inside the horizon.
 PROJECTION_REASON_NOT_REACHED: Final = "not_reached_within_horizon"
+
+#: The LP projection counts the reserve floor as reached when the plan SoC comes
+#: within this many kWh above the write floor. The LP's own floor can sit a
+#: little above the write floor, so a plan that holds at the reserve would never
+#: satisfy a strict comparison. 0.05 kWh is small against one quarter of normal
+#: discharge. Not the DP projection tolerance (``PROJECTION_FLOOR_TOLERANCE_KWH``).
+PROJECTION_FLOOR_REACHED_TOLERANCE_KWH: Final = 0.05
 
 #: What the projection scalars are, published beside them.
 PROJECTION_BASIS: Final = (

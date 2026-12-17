@@ -19,6 +19,7 @@ from ..battery_history import samples_from_records, select_consistent_days
 from ..const import (
     CONF_EMERGENCY_CRITICAL_LOAD_KW,
     EMS_STORE_DATA_KEY,
+    MAX_BATTERY_POWER_KW,
     SOURCE_OVERRIDE_ALTERNATIVE,
     SOURCE_OVERRIDE_AUTO,
     SOURCE_OVERRIDE_PRIMARY,
@@ -31,6 +32,7 @@ from ..ems.emergency_reserve.learned import OutageProfile, suggest_reserve
 from ..ems.emergency_reserve.runtime import targets_from_options
 from ..ems.energy.source_select import Candidate, SourceChoice, select_source
 from ..ems.forecast.battery_learn import (
+    ROUND_TRIP_AC_RANGE,
     BatteryEstimate,
     estimate,
     estimate_windowed,
@@ -59,6 +61,11 @@ from ..ems.forecast.thermal import DEFAULT_COP_COOLING, DEFAULT_COP_HEATING
 from ..ems.forecast.types import ForecastSeries
 from ..ems.forecast.weather_errors import learn_error_table
 from ..ems.forecast.weather_obs import ObsBuffer
+from ..ems.insight.counter_side import (
+    SOURCE_COUNTERS,
+    ac_round_trip,
+    classify_counter_side,
+)
 from ..ems_bridge import entry_options
 from ..ems_history import (
     LOAD_TREND_DAY_KEY,
@@ -227,6 +234,7 @@ def _keep_previous_round_trip(
         round_trip_raw=previous.round_trip_raw,
         round_trip_visible=previous.round_trip_visible,
         inverter_efficiency=previous.inverter_efficiency,
+        inverter_source=getattr(previous, "inverter_source", None),
         charge_eff=previous.charge_eff,
         discharge_eff=previous.discharge_eff,
         rejected_reason=previous.rejected_reason,
@@ -315,6 +323,41 @@ def retry_inverter_profile(coord: Any, now: datetime) -> None:
     resolve_inverter_profile(coord)
 
 
+def _counter_round_trip(coord: Any) -> Any:
+    """The AC round trip from the counter window, or ``None`` (today's path).
+
+    Needs both counters configured and an ``ac`` verdict; a missing, short,
+    undetermined or out-of-range window (e.g. right after a restart) changes
+    nothing.
+    """
+    try:
+        cfg = coord.config
+        if not (
+            cfg.battery_charge_energy_entity and cfg.battery_discharge_energy_entity
+        ):
+            return None
+        window = getattr(coord, "battery_counter_window", None)
+        if window is None:
+            return None
+        samples = window.samples
+        verdict = classify_counter_side(
+            samples,
+            cfg.battery_max_charge_kw,
+            cfg.battery_max_discharge_kw,
+            MAX_BATTERY_POWER_KW,
+        )
+        found = ac_round_trip(samples, verdict)
+        if found.value is None:
+            return None
+        # Same plausibility range as the windowed estimate: an out-of-range
+        # counter value never replaces the stored round trip.
+        low, high = ROUND_TRIP_AC_RANGE
+        return found if low < found.value < high else None
+    except Exception as err:
+        _LOGGER.debug("counter round trip skipped: %s", err)
+        return None
+
+
 async def learn_battery(coord: Any) -> None:
     """Estimate the battery model and persist it; never raises."""
     try:
@@ -347,10 +390,14 @@ async def learn_battery(coord: Any) -> None:
             )
             result = proposal
         else:
+            counters = _counter_round_trip(coord)
 
             def _learn() -> BatteryEstimate:
                 samples = samples_from_records(records, capacity)
                 eta_i = getattr(getattr(coord, "inverter_profile", None), "eta_i", None)
+                if counters is not None:
+                    # AC-side counters already include the inverter loss.
+                    eta_i = 1.0
                 # Standby and capacity come from the whole history; the round
                 # trip comes from the 7-day windows.
                 full = estimate(
@@ -363,7 +410,22 @@ async def learn_battery(coord: Any) -> None:
                         SOURCE_DEFAULT,
                     ),
                 )
-                return merge_windowed(full, estimate_windowed(samples, capacity, eta_i))
+                merged = merge_windowed(
+                    full, estimate_windowed(samples, capacity, eta_i)
+                )
+                if counters is None:
+                    return merged
+                conf = dict(merged.confidence)
+                conf["round_trip"] = counters.confidence
+                return dataclasses.replace(
+                    merged,
+                    round_trip=counters.value,
+                    round_trip_visible=counters.value,
+                    inverter_efficiency=1.0,
+                    inverter_source=SOURCE_COUNTERS,
+                    rejected_reason=None,
+                    confidence=conf,
+                )
 
             result = await coord.hass.async_add_executor_job(_learn)
             result = _keep_capacity(result, coord.learned_battery)

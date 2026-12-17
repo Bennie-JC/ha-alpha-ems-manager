@@ -754,14 +754,39 @@ async def test_control_step_offers_the_schedule_fields_and_keeps_other_options(
             assert options[key] == old
 
 
+async def test_options_economics_form_serialises_with_expected_life(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The new field is optional (absent submits cleanly) and has no default."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    life = next(f for f in fields if f["name"] == "battery_expected_life_cycles")
+    assert life["optional"] is True
+    assert life["selector"]["number"]["min"] == 100
+    assert life["selector"]["number"]["max"] == 20000
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert not result.get("errors")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert "battery_expected_life_cycles" not in setup_integration.options
+
+
 @pytest.mark.parametrize(
     "stored",
     [
         {},
         {"battery_warranty_cycles": 4000, "battery_residual_value_percent": 25},
         {"battery_warranty_cycles": None, "battery_residual_value_percent": None},
+        {"battery_expected_life_cycles": 6000, "battery_warranty_cycles": 4000},
+        {"battery_expected_life_cycles": None},
     ],
-    ids=["nothing", "both", "none"],
+    ids=["nothing", "both", "none", "life_and_legacy", "life_none"],
 )
 async def test_wear_fields_serialise_and_accept_the_defaults(
     hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
@@ -780,14 +805,21 @@ async def test_wear_fields_serialise_and_accept_the_defaults(
     )
     json_dumps(fields)
     names = [f["name"] for f in fields]
-    assert names.index("battery_warranty_cycles") == (
+    assert names.index("battery_expected_life_cycles") == (
         names.index("battery_subsidy_eur") + 1
+    )
+    assert names.index("battery_warranty_cycles") == (
+        names.index("battery_expected_life_cycles") + 1
     )
     assert names.index("battery_residual_value_percent") == (
         names.index("battery_warranty_cycles") + 1
     )
     by_name = {f["name"]: f for f in fields}
-    for key in ("battery_warranty_cycles", "battery_residual_value_percent"):
+    for key in (
+        "battery_expected_life_cycles",
+        "battery_warranty_cycles",
+        "battery_residual_value_percent",
+    ):
         suggested = by_name[key]["description"]["suggested_value"]
         assert suggested == stored.get(key)
 
@@ -1082,6 +1114,63 @@ async def test_emergency_step_defaults_are_off_and_home_location(
         for n in ("normal", "winter", "elevated", "storm", "announced")
     ] == [30, 40, 60, 80, 100]
     assert "emergency_reserve_enabled" not in setup_integration.options
+
+
+async def test_emergency_step_work_mode_options_serialise_and_store(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-8: both outage detection fields render, serialise and are stored."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    bad_key, flag_key = "outage_work_mode_bad_values", "outage_numeric_ups_code_enabled"
+    # Stale shapes: None, a mix of text, numbers and blanks.
+    for stored in (None, [], ["backup", 2, 2.0, "", None]):
+        hass.config_entries.async_update_entry(
+            setup_integration, options={**setup_integration.options, bad_key: stored}
+        )
+        result = await _emergency_form(hass, setup_integration.entry_id)
+        fields = voluptuous_serialize.convert(
+            result["data_schema"], custom_serializer=cv.custom_serializer
+        )
+        json_dumps(fields)
+        by_name = {f["name"]: f for f in fields}
+        assert bad_key in by_name and flag_key in by_name
+        assert by_name[flag_key]["default"] is False
+        suggested = by_name[bad_key].get("description", {}).get("suggested_value")
+        assert suggested in (
+            None,
+            ["backup", "2", "2.0"],
+        )
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    submitted = {
+        **_EMERGENCY_FORM,
+        bad_key: [" backup ", "2", ""],
+        flag_key: True,
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], submitted
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][bad_key] == ["backup", "2"]
+    assert result["data"][flag_key] is True
+
+
+async def test_emergency_step_clearing_the_bad_list_removes_it(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    key = "outage_work_mode_bad_values"
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, key: ["backup"]}
+    )
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], dict(_EMERGENCY_FORM)
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert key not in result["data"]
+    assert result["data"].get("outage_numeric_ups_code_enabled", False) is False
 
 
 async def test_emergency_step_saves_all_fields(
@@ -1490,15 +1579,17 @@ async def test_outage_step_renders_with_no_default_selection(
     assert result["step_id"] == "emergency"
     markers = list(result["data_schema"].schema)
     names = [str(m) for m in markers]
-    assert names[-5:] == [
+    assert names[-7:] == [
         "outage_areas",
         "outage_devices",
         "outage_entities",
         "outage_automatic_control",
         "outage_private_simulation_approved",
+        "outage_work_mode_bad_values",
+        "outage_numeric_ups_code_enabled",
     ]
     assert "emergency_reserve_enabled" in names
-    selection = markers[-5:-2]
+    selection = markers[-7:-4]
     assert all(m.default is vol.UNDEFINED for m in selection)
     assert all(not (m.description or {}).get("suggested_value") for m in selection)
 

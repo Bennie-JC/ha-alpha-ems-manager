@@ -110,6 +110,10 @@
   "options": {
     "error": {
       "netting_period_invalid_date": "Month and day do not form a real date. Use a valid date such as 1 July (29 February is not accepted).",
+      "netting_baseline_invalid_date": "The baseline date is not a valid date.",
+      "netting_baseline_future_date": "The baseline date cannot be in the future.",
+      "netting_baseline_before_period": "The baseline date cannot be before the start of the current netting period.",
+      "netting_baseline_incomplete": "Set the baseline balance and the baseline date together, or leave both empty.",
       "entity_not_found": "That entity does not exist. Pick one that is currently available.",
       "invalid_power_entity": "This must be a power sensor measured in W or kW.",
       "invalid_energy_entity": "This must be an energy sensor measured in Wh or kWh.",
@@ -286,6 +290,7 @@
           "allow_battery_export": "Allow selling from the battery",
           "battery_investment_eur": "Battery investment (gross)",
           "battery_subsidy_eur": "Subsidy received",
+          "battery_expected_life_cycles": "Battery expected life (cycles)",
           "battery_warranty_cycles": "Battery warranty cycles",
           "battery_residual_value_percent": "Battery residual value (%)",
           "other_one_time_credit_eur": "Other one-time credit",
@@ -308,6 +313,7 @@
           "allow_battery_export": "Lets the plan sell stored energy to the grid. Off by default. It only sells if the price beats its value to your home.",
           "battery_investment_eur": "Battery cost in euros before subsidy. Optional. Feeds the wear cost, not the dispatch directly.",
           "battery_subsidy_eur": "Subsidy received, in euros. Subtracted from the investment. Feeds the wear cost, not the dispatch.",
+          "battery_expected_life_cycles": "Technical life in full cycles. Default 10000. Wins over the legacy warranty cycles. Warranty terms stay.",
           "battery_warranty_cycles": "Rated full cycles. Default 10000. Wear = (price - subsidy) x (1 - residual) / (cycles x kWh x 2).",
           "battery_residual_value_percent": "Value left, in %. Default 0. Wear = (price - subsidy) x (1 - residual) / (cycles x kWh x 2).",
           "other_one_time_credit_eur": "Any other one-time credit, in euros, such as a trade-in. Subtracted like the subsidy.",
@@ -592,7 +598,9 @@
           "outage_devices": "Devices",
           "outage_entities": "Entities",
           "outage_automatic_control": "Automatic control",
-          "outage_private_simulation_approved": "Private simulation approved"
+          "outage_private_simulation_approved": "Private simulation approved",
+          "outage_work_mode_bad_values": "Work modes that mean an outage",
+          "outage_numeric_ups_code_enabled": "Use numeric UPS code 2"
         },
         "data_description": {
           "emergency_reserve_enabled": "Off by default. When on, the automatic emergency reserve replaces the manual minimum reserve.",
@@ -617,7 +625,9 @@
           "outage_devices": "Devices that take part in outage management.",
           "outage_entities": "Individual entities that take part in outage management.",
           "outage_automatic_control": "Switching this on only works after a shadow export exists and you approved the private simulation. Off by default.",
-          "outage_private_simulation_approved": "Your consent that the shadow simulation was checked. Required before automatic control can be switched on."
+          "outage_private_simulation_approved": "Your consent that the shadow simulation was checked. Required before automatic control can be switched on.",
+          "outage_work_mode_bad_values": "Work-mode values (text or codes) that mean a grid outage. Empty uses the default list.",
+          "outage_numeric_ups_code_enabled": "Also treat numeric UPS code 2 as an outage. Unconfirmed source, so off by default."
         }
       },
       "outage_priorities": {
@@ -709,7 +719,9 @@
           "battery_efficiency_override": "Efficiency override (advanced)",
           "boiler_kwh_day_override": "Boiler energy override (advanced)",
           "ev_kwh_day_override": "EV energy override (advanced)",
-          "netting_ytd_balance_kwh": "Year-to-date netting balance",
+          "netting_ytd_balance_kwh": "Year-to-date netting balance (fallback)",
+          "netting_baseline_kwh": "Netting baseline balance",
+          "netting_baseline_date": "Netting baseline date",
           "netting_period_start_month": "Netting period start: month",
           "netting_period_start_day": "Netting period start: day",
           "grid_power_alt_entity": "Alternative grid power sensor (advanced)",
@@ -739,6 +751,8 @@
           "clear_boiler_kwh_day_override": "Clear: Boiler energy override (advanced)",
           "clear_ev_kwh_day_override": "Clear: EV energy override (advanced)",
           "clear_netting_ytd_balance_kwh": "Clear: Netting balance (YTD)",
+          "clear_netting_baseline_kwh": "Clear: Netting baseline balance",
+          "clear_netting_baseline_date": "Clear: Netting baseline date",
           "clear_netting_period_start_month": "Clear: Netting period start (month)",
           "clear_netting_period_start_day": "Clear: Netting period start (day)",
           "clear_grid_power_alt_entity": "Clear: Alternative grid power sensor",
@@ -748,7 +762,9 @@
           "battery_efficiency_override": "Optional. Forces the round-trip efficiency the planner uses, in percent (50 to 100). Empty uses the learned value once it is reliable, otherwise the figure above.",
           "boiler_kwh_day_override": "Optional. Forces the daily boiler energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default.",
           "ev_kwh_day_override": "Optional. Forces the daily EV charging energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default.",
-          "netting_ytd_balance_kwh": "Optional. Import minus export since 1 January in kWh (0 or more), from the energy meters. Used only in 2026, without recorder statistics and with an incomplete ledger. Empty keeps the stored value.",
+          "netting_ytd_balance_kwh": "Optional fallback, kWh (0 or more): import minus export since 1 January. Frozen: used only when no baseline is set, in 2026 without recorder statistics. Empty keeps the stored value.",
+          "netting_baseline_kwh": "Optional. Net import minus export in kWh (0 or more) in the netting period up to the baseline date, from your meters. Set with the date. Empty keeps the stored value.",
+          "netting_baseline_date": "Optional. Date of the baseline balance: not in the future, not before the current netting period start. Set with the balance. Empty keeps the stored value.",
           "netting_period_start_month": "Optional. Month (1-12) in which your supplier's netting year starts. Set month and day together; leave both empty for 1 January.",
           "netting_period_start_day": "Optional. Day of that month (1-31) on which your supplier's netting year starts. 29 February is not accepted.",
           "grid_power_alt_entity": "Optional. A second sensor measuring the same grid power. The EMS compares it with the configured sensor and, in automatic mode, only switches when it is clearly better.",
@@ -778,6 +794,8 @@
           "clear_boiler_kwh_day_override": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_ev_kwh_day_override": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_netting_ytd_balance_kwh": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_netting_baseline_kwh": "Tick and save to clear this field. Clear the baseline date as well. Leaving the field empty keeps the stored value.",
+          "clear_netting_baseline_date": "Tick and save to clear this field. Clear the baseline balance as well. Leaving the field empty keeps the stored value.",
           "clear_netting_period_start_month": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_netting_period_start_day": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
           "clear_grid_power_alt_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
@@ -1994,6 +2012,25 @@
       },
       "outage_shadow_decision": {
         "name": "Outage shadow decision"
+      }
+    },
+    "binary_sensor": {
+      "grid_outage": {
+        "name": "Grid outage",
+        "state_attributes": {
+          "source": {
+            "name": "Source"
+          },
+          "detection_state": {
+            "name": "Detection state"
+          },
+          "since": {
+            "name": "Since"
+          },
+          "reason": {
+            "name": "Reason"
+          }
+        }
       }
     }
   },

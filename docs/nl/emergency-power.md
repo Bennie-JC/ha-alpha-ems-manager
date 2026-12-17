@@ -28,6 +28,52 @@ Het balansprofiel bepaalt hoe vroeg de planner naar een zuinigere stand gaat:
 - **Slim** (standaard) weegt comfort en de verwachte duur van de storing af.
 - **Maximale autonomie** bespaart vroeg om zo lang mogelijk door te kunnen.
 
+## Automatische fasespanningsbron
+
+Zonder instelling zoekt Alpha EMS zelf de fasespanningen van je omvormer. Het gebruikt de
+ingeschakelde, zichtbare spanningssensoren (device class voltage, eenheid V) van het herkende
+omvormerapparaat en de onderliggende apparaten, gesorteerd op entiteits-id, hooguit drie. Een
+meter of ander apparaat wordt nooit gebruikt. Na een wijziging in het entiteiten- of
+apparatenregister wordt opnieuw gezocht, en elke vijf minuten zolang er niets is gevonden.
+
+- **Bevestigingstijd.** Een uitval wordt pas bevestigd als alle fasen de bevestigingstijd lang
+  slecht blijven: de optie `outage_confirm_seconds`, standaard 30 seconden. Een kortere dip
+  gaat terug naar normaal en is nooit een uitval.
+- **Handmatige instelling wint.** Vul je `outage_detect_phase_voltages` in, dan worden die
+  entiteiten gebruikt en de automatische genegeerd.
+- **Onbekend is nooit een uitval.** Een onleesbare, onbeschikbare of verouderde bron geeft
+  onbekend. De status blijft normaal, de reservevloer blijft zoals hij is en de diagnose-ingang
+  `outage.source_unknown` is true.
+
+Alpha EMS leest deze sensoren alleen. De eigen ontlaadgrens van de omvormer wordt nooit gewijzigd.
+
+## Binaire sensor netuitval
+
+`binary_sensor.alpha_ems_grid_outage` (diagnostisch, device class problem) bestaat op elke
+installatie, ook als er geen uitvalbron is ingesteld of gevonden. Hij staat aan zolang de
+uitvalstatus bevestigd of gedeeltelijk is, en uit zolang het net goed, verdacht, flakkerend of
+herstellend is.
+
+Is er geen bron gevonden, of is geen bron leesbaar, dan is de status **onbekend**, niet uit: lees
+onbekend niet als "het net is in orde". Het attribuut `reason` zegt waarom ("no outage source
+found" of "source unreadable"). Een onleesbare bron wordt nooit als uitval getoond.
+
+| Attribuut | Waarden |
+| --- | --- |
+| `source` | `phase_voltage`, `work_mode` of `none` |
+| `detection_state` | `good`, `suspect`, `partial`, `confirmed`, `recovering` of `unknown` |
+| `since` | ISO-tijd waarop de huidige uitvalstatus begon, of leeg |
+| `reason` | Alleen zolang de status onbekend is |
+
+De entiteit maakt geen melding en geen reparatiemelding; hij toont alleen het detectieresultaat.
+
+### De werkstand `ups` is onbevestigd
+
+De werkstand `ups` van de omvormer is een tweede bron en staat **standaard uit**: hij staat niet
+in de standaardlijst van slechte werkstanden (`backup`, `off_grid`, `eps`). Hij blijft
+onbevestigd tot hij op een echte omvormer is getest. Je kunt `ups` zelf aan de lijst van slechte
+werkstanden toevoegen.
+
 ## Standaard schaduw
 
 De schaduwstand staat standaard aan. In de schaduwstand herkent Alpha EMS een storing,

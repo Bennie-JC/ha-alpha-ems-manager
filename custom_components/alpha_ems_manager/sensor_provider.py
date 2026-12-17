@@ -20,9 +20,11 @@ from homeassistant.util import dt as dt_util
 
 from . import storage_reader as _storage_reader
 from .const import (
+    CONF_USER_TERMS,
     ROI_MIN_SAMPLE_DAYS,
     ROI_TRAILING_LONG_DAYS,
     ROI_UNAVAILABLE_NO_HISTORY,
+    resolve_battery_investment,
 )
 from .data_provider.reasons import (
     REASON_ACTIVE_PREDICTOR_MISSING,
@@ -82,6 +84,8 @@ from .ems.insight.returns import (
     savings_vs_baseline,
     summarize,
 )
+from .ems_runtime.tariff_applied import last_applied
+from .ems_runtime.tariff_auto_confirm import has_confirmation
 
 #: Tolerance of the sum invariant, in kWh.
 SUM_TOLERANCE_KWH = 1e-6
@@ -745,6 +749,20 @@ DEFAULT_REASONS: dict[str, str] = {
 MINIMUM_SOC_FORECAST_KEY = "minimum_soc_forecast"
 
 
+def _tariffs_updated_reason(coordinator: Any) -> dict[str, str] | None:
+    """``no_period_applied`` only while nothing is applied or confirmed."""
+    entry = getattr(coordinator, "entry", None)
+    hass = getattr(coordinator, "hass", None)
+    if entry is not None and hass is not None:
+        if last_applied(hass, entry.entry_id):
+            return None
+        if has_confirmation(
+            (getattr(entry, "options", None) or {}).get(CONF_USER_TERMS)
+        ):
+            return None
+    return reason_payload(REASON_NO_PERIOD_APPLIED)
+
+
 def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
     """Explain why sensor ``key`` is unknown; None for an unexplained key.
 
@@ -784,7 +802,7 @@ def unavailable_reason(coordinator: Any, key: str) -> dict[str, str] | None:
     if key == START_ADVICE_KEY:
         return reason_payload(_start_advice_reason(coordinator))
     if key == TARIFFS_UPDATED_KEY:
-        return reason_payload(REASON_NO_PERIOD_APPLIED)
+        return _tariffs_updated_reason(coordinator)
     if key == FALLBACK_REASON_KEY:
         if getattr(coordinator, "insight", None) is None:
             return reason_payload(REASON_NO_PLAN_YET)
@@ -903,11 +921,11 @@ def device_investments(coordinator: Any) -> dict[str, float | None]:
         device: _config_number(coordinator, name)
         for device, name in _INVESTMENT_FIELDS.items()
     }
-    gross = amounts["battery"]
-    if gross is not None:
-        subsidy = _config_number(coordinator, "battery_subsidy_eur") or 0.0
-        credit = _config_number(coordinator, "other_one_time_credit_eur") or 0.0
-        amounts["battery"] = gross - subsidy - credit
+    gross, subsidy = resolve_battery_investment(
+        amounts["battery"], _config_number(coordinator, "battery_subsidy_eur")
+    )
+    credit = _config_number(coordinator, "other_one_time_credit_eur") or 0.0
+    amounts["battery"] = gross - subsidy - credit
     return amounts
 
 

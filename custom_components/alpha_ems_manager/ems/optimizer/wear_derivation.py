@@ -29,26 +29,28 @@ from collections.abc import Mapping
 from typing import Any, NamedTuple
 
 from ...const import (
+    CONF_BATTERY_EXPECTED_LIFE_CYCLES,
     CONF_BATTERY_INVESTMENT_EUR,
     CONF_BATTERY_RESIDUAL_VALUE_PERCENT,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BATTERY_WARRANTY_CYCLES,
-    DEFAULT_BATTERY_INVESTMENT_EUR,
+    DEFAULT_BATTERY_EXPECTED_LIFE_CYCLES,
     DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
-    DEFAULT_BATTERY_WARRANTY_CYCLES,
     FALLBACK_WEAR_EUR_PER_DC_KWH,
+    MAX_BATTERY_EXPECTED_LIFE_CYCLES,
     MAX_BATTERY_RESIDUAL_VALUE_PERCENT,
-    MAX_BATTERY_WARRANTY_CYCLES,
+    MIN_BATTERY_EXPECTED_LIFE_CYCLES,
     MIN_BATTERY_RESIDUAL_VALUE_PERCENT,
-    MIN_BATTERY_WARRANTY_CYCLES,
     WARRANTY_SOURCE_USER_OPTION,
     WARRANTY_STATUS_ASSUMPTION,
     WARRANTY_TERMS,
     WEAR_SOURCE_DERIVED,
     WEAR_SOURCE_FALLBACK,
     WEAR_SOURCE_FLOOR,
+    resolve_battery_investment,
 )
+from ..forecast.battery_learn import CAPACITY_FRAC_RANGE
 from .margins import wear_dc_from_ac_option
 from .wear_model import combined_factor
 
@@ -148,17 +150,15 @@ class WarrantyTerm(NamedTuple):
 
 
 def warranty_terms(options: Mapping[str, Any] | None = None) -> dict[str, WarrantyTerm]:
-    """The five sourced warranty parameters; a user cycle value is an assumption."""
+    """The five sourced warranty parameters.
+
+    The expected-life option never changes them: the guaranteed throughput stays
+    the sourced figure, and only the residual value can be a user assumption.
+    """
     terms = {
         name: WarrantyTerm(e["value"], e["source"], e["status"])
         for name, e in WARRANTY_TERMS.items()
     }
-    raw = (options or {}).get(CONF_BATTERY_WARRANTY_CYCLES)
-    user = _number(raw)
-    if user is not None:
-        terms["guaranteed_throughput_cycles"] = WarrantyTerm(
-            user, WARRANTY_SOURCE_USER_OPTION, WARRANTY_STATUS_ASSUMPTION
-        )
     residual = residual_option_percent(options or {})
     if residual is not None:
         terms["residual_value_percent"] = WarrantyTerm(
@@ -198,14 +198,30 @@ def residual_option_percent(opts: Mapping[str, Any]) -> float | None:
     return number
 
 
-def resolve_warranty_cycles(opts: Mapping[str, Any]) -> float:
-    """The warranty cycles option, bounded, default when absent or out of range."""
-    return _bounded(
-        opts.get(CONF_BATTERY_WARRANTY_CYCLES),
-        DEFAULT_BATTERY_WARRANTY_CYCLES,
-        MIN_BATTERY_WARRANTY_CYCLES,
-        MAX_BATTERY_WARRANTY_CYCLES,
-    )
+def resolve_expected_life_cycles(opts: Mapping[str, Any]) -> float:
+    """Technical life in cycles (the wear divisor).
+
+    The new option when set and in bounds, else the legacy warranty-cycles key
+    when in bounds, else the default.
+    """
+    for key in (CONF_BATTERY_EXPECTED_LIFE_CYCLES, CONF_BATTERY_WARRANTY_CYCLES):
+        number = _number(opts.get(key))
+        if (
+            number is not None
+            and MIN_BATTERY_EXPECTED_LIFE_CYCLES
+            <= number
+            <= MAX_BATTERY_EXPECTED_LIFE_CYCLES
+        ):
+            return number
+    return float(DEFAULT_BATTERY_EXPECTED_LIFE_CYCLES)
+
+
+def _soh_percent(nominal: float | None, learned: float | None) -> float | None:
+    """100 x learned / nominal capacity; None when either is unknown."""
+    nom, lrn = _number(nominal), _number(learned)
+    if nom is None or lrn is None or nom <= 0 or lrn <= 0:
+        return None
+    return 100.0 * lrn / nom
 
 
 def resolve_wear_dc(
@@ -216,13 +232,17 @@ def resolve_wear_dc(
     eta_discharge: float,
     capacity_raise: float | None = None,
     usage_ratio: float | None = None,
+    *,
+    nominal_capacity_kwh: float | None = None,
+    learned_capacity_kwh: float | None = None,
 ) -> WearResolution:
     """The one wear value (EUR per DC kWh) for planning, missed value and returns.
 
     Total: it never raises for missing or unusable inputs. The derived average
     is scaled by the marginal factor of ``usage_ratio`` (None: 1.0) and the
     bounded capacity-trend raise. The stored option is only a floor:
-    ``value = max(derived, floor_dc)``.
+    ``value = max(derived, floor_dc)``. The nominal and learned capacity are
+    published in ``inputs`` only; the range rule stays with the caller.
     """
     opts = options or {}
     stored = _number(opts.get(CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH))
@@ -234,22 +254,35 @@ def resolve_wear_dc(
         floor_dc = wear_dc_from_ac_option(floor_ac, eta_c, eta_d)
     terms = warranty_terms(opts)
     marginal = marginal_wear_factor(usage_ratio)
-    investment = _number(opts.get(CONF_BATTERY_INVESTMENT_EUR))
-    if investment is None:
-        investment = DEFAULT_BATTERY_INVESTMENT_EUR
-    subsidy = _number(opts.get(CONF_BATTERY_SUBSIDY_EUR)) or 0.0
+    investment, subsidy = resolve_battery_investment(
+        _number(opts.get(CONF_BATTERY_INVESTMENT_EUR)),
+        _number(opts.get(CONF_BATTERY_SUBSIDY_EUR)),
+    )
     capacity = _number(capacity_kwh) or 0.0
     net = None if investment is None else max(0.0, investment - subsidy)
     inputs: dict[str, Any] = {
         "net_investment_eur": net,
         "capacity_kwh": capacity if capacity > 0 else None,
         "capacity_source": capacity_source,
+        "nominal_capacity_kwh": _number(nominal_capacity_kwh),
+        "learned_capacity_kwh": _number(learned_capacity_kwh),
+        "used_capacity_kwh": capacity if capacity > 0 else None,
+        "capacity_range_frac": list(CAPACITY_FRAC_RANGE),
         "usage_ratio": _number(usage_ratio),
         "marginal_factor": marginal,
         "average_eur_per_dc_kwh": None,
         "floor_eur_per_ac_kwh": floor_ac,
         "floor_eur_per_dc_kwh": floor_dc,
         "floor_binding": False,
+        # Display only, never read by the planner. SoH is an estimate: learned
+        # capacity (median of learned swings) over nominal capacity.
+        "soh_percent": _soh_percent(nominal_capacity_kwh, learned_capacity_kwh),
+        "wear_eur_per_dc_kwh_at_nominal_capacity": None,
+        "nominal_floor_binding": False,
+        # False in the fallback branch: wear is not derived there, so the
+        # residual value is not used for the number (``residual_value_percent``
+        # stays None while ``warranty_terms`` still lists the applied value).
+        "residual_applied_in_wear": False,
         # Alias of ``floor_eur_per_ac_kwh`` for older readers (not an override).
         "override_eur_per_ac_kwh": floor_ac,
         "warranty_years": terms["warranty_years"].value,
@@ -261,14 +294,18 @@ def resolve_wear_dc(
     if net is None or net <= 0 or capacity <= 0:
         value, source = FALLBACK_WEAR_EUR_PER_DC_KWH, WEAR_SOURCE_FALLBACK
     else:
-        cycles = resolve_warranty_cycles(opts)
+        cycles = resolve_expected_life_cycles(opts)
         residual = _bounded(
             opts.get(CONF_BATTERY_RESIDUAL_VALUE_PERCENT),
             DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
             MIN_BATTERY_RESIDUAL_VALUE_PERCENT,
             MAX_BATTERY_RESIDUAL_VALUE_PERCENT,
         )
-        inputs.update(warranty_cycles=cycles, residual_value_percent=residual)
+        inputs.update(
+            warranty_cycles=cycles,
+            residual_value_percent=residual,
+            residual_applied_in_wear=True,
+        )
         average = derive_wear_eur_per_dc_kwh(net, 0.0, residual, cycles, capacity)
         inputs["average_eur_per_dc_kwh"] = average
         value = average * marginal
@@ -276,6 +313,16 @@ def resolve_wear_dc(
         if factor is not None:
             value *= factor
         source = WEAR_SOURCE_DERIVED
+        nominal = _number(nominal_capacity_kwh) or 0.0
+        if nominal > 0:
+            at_nominal = derive_wear_eur_per_dc_kwh(net, 0.0, residual, cycles, nominal)
+            at_nominal *= marginal
+            if factor is not None:
+                at_nominal *= factor
+            if floor_dc is not None and floor_dc > at_nominal:
+                at_nominal = floor_dc
+                inputs["nominal_floor_binding"] = True
+            inputs["wear_eur_per_dc_kwh_at_nominal_capacity"] = at_nominal
     if floor_dc is not None and floor_dc > value:
         inputs["floor_binding"] = True
         return WearResolution(floor_dc, WEAR_SOURCE_FLOOR, inputs)

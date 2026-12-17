@@ -59,6 +59,7 @@ from .coordinator import AlphaEmsCoordinator, SourceConfig
 from .ems.planner.fallback import FallbackReason
 from .ems.tariffs.netting_period import resolve_period_start
 from .ems.tariffs.registry_source import async_setup_registry_update
+from .ems_finance_day_store import FinanceDayStore
 from .ems_flow_store import NetReturnStore
 from .ems_ledger_store import LedgerStore
 from .ems_price_store import PriceStore
@@ -585,6 +586,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     net_return_store = NetReturnStore(hass, entry.entry_id)
     await net_return_store.async_load()
     coordinator.net_return_store = net_return_store
+    finance_day_store = FinanceDayStore(hass, entry.entry_id)
+    await finance_day_store.async_load()
+    coordinator.finance_day_store = finance_day_store
+    try:
+        from homeassistant.loader import async_get_integration
+
+        coordinator.integration_version = str(
+            (await async_get_integration(hass, DOMAIN)).version
+        )
+    except Exception as err:
+        _LOGGER.debug("Integration version unavailable for finance rows: %s", err)
     if not needs_activation(coordinator.storage_marker):
         _converge_sealed_cursor(coordinator)
 
@@ -756,6 +768,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) ->
     # A fresh instance: unload already popped the live one from ``hass.data``.
     await LedgerStore(hass, entry.entry_id).async_remove()
     await NetReturnStore(hass, entry.entry_id).async_remove()
+    await FinanceDayStore(hass, entry.entry_id).async_remove()
     await PriceStore(hass, entry.entry_id).async_remove()
     # Only our record of the dashboard; the dashboard itself stays (it is the
     # user's).

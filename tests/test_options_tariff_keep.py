@@ -188,6 +188,8 @@ ADVANCED_STORED: dict[str, Any] = {
     "boiler_kwh_day_override": 5.0,
     "ev_kwh_day_override": 7.0,
     "netting_ytd_balance_kwh": 250.0,
+    "netting_baseline_kwh": 120.0,
+    "netting_baseline_date": "2026-07-01",
     "netting_period_start_month": 7,
     "netting_period_start_day": 1,
     "grid_power_alt_entity": "sensor.synthetic_grid_alt",
@@ -195,6 +197,10 @@ ADVANCED_STORED: dict[str, Any] = {
     CONF_ENTSOE_TOKEN: TOKEN,
 }
 ADVANCED_CLEARABLE = (*_ADVANCED_METER_KEYS, *_LEARNED_OVERRIDE_KEYS)
+# The netting baseline is one pair: clearing one half alone is refused with
+# netting_baseline_incomplete (tests/test_options_advanced.py), so its clear
+# checkbox is ticked for both halves together.
+NETTING_BASELINE_PAIR = ("netting_baseline_kwh", "netting_baseline_date")
 
 
 async def test_advanced_token_only_submit_keeps_meters_and_overrides(
@@ -251,11 +257,15 @@ async def test_advanced_redacted_token_keeps_the_stored_token(
 async def test_advanced_clear_checkbox_clears_only_that_field_to_none(
     hass: HomeAssistant, setup_integration: MockConfigEntry, key: str
 ) -> None:
+    cleared = NETTING_BASELINE_PAIR if key in NETTING_BASELINE_PAIR else (key,)
     _store(hass, setup_integration, ADVANCED_STORED)
-    result = await _submit(hass, setup_integration, "advanced", {f"clear_{key}": True})
+    result = await _submit(
+        hass, setup_integration, "advanced", {f"clear_{k}": True for k in cleared}
+    )
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert setup_integration.options[key] is None
+    for k in cleared:
+        assert setup_integration.options[k] is None
     for other in ADVANCED_CLEARABLE:
-        if other != key:
+        if other not in cleared:
             assert setup_integration.options[other] == ADVANCED_STORED[other]
     assert setup_integration.options[CONF_ENTSOE_TOKEN] == TOKEN

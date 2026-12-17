@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -9,7 +10,7 @@ import pytest
 import voluptuous as vol
 import voluptuous_serialize
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.json import json_dumps
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -21,6 +22,8 @@ from custom_components.alpha_ems_manager.const import (
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_GRID_IMPORT_ENERGY_ENTITY,
+    CONF_NETTING_BASELINE_DATE,
+    CONF_NETTING_BASELINE_KWH,
     CONF_NETTING_PERIOD_START_DAY,
     CONF_NETTING_PERIOD_START_MONTH,
     CONF_NETTING_YTD_BALANCE_KWH,
@@ -466,3 +469,182 @@ async def test_advanced_step_keeps_wear_floor_when_absent_and_on_redaction(
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][key] == 0.037
     assert "clear_" + key not in result["data"]
+
+
+def _baseline_date(days_ago: int) -> str:
+    from homeassistant.util import dt as dt_util
+
+    return (dt_util.now().date() - timedelta(days=days_ago)).isoformat()
+
+
+async def _serialise(hass: HomeAssistant, entry: MockConfigEntry) -> list[dict]:
+    result = await open_options(hass, entry.entry_id, "advanced")
+    out = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(out)
+    return out
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {},
+        {CONF_NETTING_BASELINE_KWH: 12.5, CONF_NETTING_BASELINE_DATE: "2026-12-01"},
+        {CONF_NETTING_BASELINE_KWH: None, CONF_NETTING_BASELINE_DATE: None},
+    ],
+)
+async def test_advanced_page_serialises_with_baseline(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    await hass.async_block_till_done()
+    out = await _serialise(hass, setup_integration)
+    names = [f["name"] for f in out]
+    kwh, date_ = CONF_NETTING_BASELINE_KWH, CONF_NETTING_BASELINE_DATE
+    assert names.index(CONF_NETTING_YTD_BALANCE_KWH) < names.index(kwh)
+    assert names.index(kwh) + 1 == names.index(date_)
+    assert f"clear_{kwh}" in names and f"clear_{date_}" in names
+    field = next(f for f in out if f["name"] == kwh)
+    assert field["description"]["suggested_value"] == stored.get(kwh)
+    # The serialised defaults submit without an error.
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+@pytest.mark.parametrize(
+    ("days_ago", "error"),
+    [
+        (-3, "netting_baseline_future_date"),
+        (4000, "netting_baseline_before_period"),
+    ],
+)
+async def test_baseline_invalid_date_error(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    days_ago: int | str,
+    error: str,
+) -> None:
+    value = days_ago if isinstance(days_ago, str) else _baseline_date(days_ago)
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_NETTING_BASELINE_KWH: 10.0, CONF_NETTING_BASELINE_DATE: value},
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {CONF_NETTING_BASELINE_DATE: error}
+    assert CONF_NETTING_BASELINE_DATE not in setup_integration.options
+
+
+async def test_baseline_unparsable_date_is_rejected(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {CONF_NETTING_BASELINE_KWH: 10.0, CONF_NETTING_BASELINE_DATE: "nope"},
+        )
+    assert CONF_NETTING_BASELINE_DATE not in setup_integration.options
+
+
+@pytest.mark.parametrize(
+    "submit",
+    [
+        {CONF_NETTING_BASELINE_KWH: 10.0},
+        {CONF_NETTING_BASELINE_DATE: "2026-12-01"},
+    ],
+)
+async def test_baseline_requires_both_fields(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, submit: dict
+) -> None:
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], submit
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {
+        CONF_NETTING_BASELINE_KWH: "netting_baseline_incomplete"
+    }
+
+
+async def test_baseline_valid_values_are_saved(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    day = _baseline_date(0)
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_NETTING_BASELINE_KWH: 10.0, CONF_NETTING_BASELINE_DATE: day},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[CONF_NETTING_BASELINE_KWH] == 10.0
+    assert setup_integration.options[CONF_NETTING_BASELINE_DATE] == day
+
+
+async def test_baseline_clear_stores_none(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            CONF_NETTING_BASELINE_KWH: 10.0,
+            CONF_NETTING_BASELINE_DATE: _baseline_date(0),
+        },
+    )
+    await hass.async_block_till_done()
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            f"clear_{CONF_NETTING_BASELINE_KWH}": True,
+            f"clear_{CONF_NETTING_BASELINE_DATE}": True,
+        },
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[CONF_NETTING_BASELINE_KWH] is None
+    assert setup_integration.options[CONF_NETTING_BASELINE_DATE] is None
+    # Stored None round-trips through the serialised form.
+    out = await _serialise(hass, setup_integration)
+    assert f"clear_{CONF_NETTING_BASELINE_KWH}" in {f["name"] for f in out}
+
+
+async def test_baseline_clearing_only_one_field_is_an_error(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            CONF_NETTING_BASELINE_KWH: 10.0,
+            CONF_NETTING_BASELINE_DATE: _baseline_date(0),
+        },
+    )
+    await hass.async_block_till_done()
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {f"clear_{CONF_NETTING_BASELINE_DATE}": True}
+    )
+    assert result["errors"] == {
+        CONF_NETTING_BASELINE_KWH: "netting_baseline_incomplete"
+    }
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_baseline_errors_are_translated(lang: str) -> None:
+    import json
+    from pathlib import Path
+
+    path = Path(__file__).parent.parent / "custom_components" / "alpha_ems_manager"
+    data = json.loads((path / "translations" / f"{lang}.json").read_text())
+    for key in (
+        "netting_baseline_invalid_date",
+        "netting_baseline_future_date",
+        "netting_baseline_before_period",
+        "netting_baseline_incomplete",
+    ):
+        assert data["options"]["error"][key].strip()
