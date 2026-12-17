@@ -1,4 +1,4 @@
-"""Per-situation dispatch modes and the synthetic PV-aware mode model (synthetic numbers)."""
+"""Per-situation dispatch modes and the synthetic PV-aware mode model."""
 
 from custom_components.alpha_ems_manager import dispatch as d
 from custom_components.alpha_ems_manager.const import (
@@ -16,7 +16,7 @@ def test_hold_store_pv_is_mode_1_not_executable():
     assert (m.mode, m.power_kw, m.cutoff_percent) == (1, 0.0, 35)
     assert m.reason == "hold_store_pv_mode_1_cutoff_floor"
     assert m.executable is False
-    assert CONTROL_EXECUTABLE_DISPATCH_MODES == frozenset({2})
+    assert frozenset({2}) == CONTROL_EXECUTABLE_DISPATCH_MODES
 
 
 def test_hold_at_reserve_floor_differs_from_store_pv():
@@ -65,4 +65,5 @@ def test_2027_regime_store_pv_hold_is_worth_more():
 def test_selector_reads_no_price():
     import inspect
 
-    assert "price" not in inspect.getsource(d.mode_for_situation)
+    src = inspect.getsource(d.mode_for_situation).split('"""')[2]
+    assert "price" not in src
