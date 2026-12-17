@@ -8,6 +8,8 @@ from typing import Any
 
 import pytest
 
+from custom_components.alpha_ems_manager import const
+from custom_components.alpha_ems_manager import coordinator as coordinator_module
 from custom_components.alpha_ems_manager.const import (
     EXECUTION_INTENT_GRID_CHARGE,
     EXECUTION_INTENT_NET_EXPORT,
@@ -16,10 +18,11 @@ from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.execution import (
     ADMISSION_REFUSED_ABANDONED,
     ADMISSION_REFUSED_INTENT_NOT_EXECUTABLE,
+    CarryOutcome,
     carry_plan_verbose,
 )
 from custom_components.alpha_ems_manager.safety import (
-    EXPORT_REFUSE_NOT_EXPORT_INTENT,
+    EXPORT_REFUSE_DISPATCH_FOREIGN,
     authorize_export,
 )
 from custom_components.alpha_ems_manager.storage import (
@@ -81,46 +84,73 @@ def test_admission_refusal_of_another_intent_is_not_recorded() -> None:
     assert coordinator._export_refusals == {}
 
 
-@pytest.mark.parametrize(
-    ("overrides", "expected"),
-    [
-        ({"intent": EXECUTION_INTENT_GRID_CHARGE}, EXPORT_REFUSE_NOT_EXPORT_INTENT),
-        ({"allow_battery_export": False}, "battery_export_not_allowed"),
-        ({"quarter_admitted": False}, None),
-        ({"quarter_open": False}, None),
-        ({"missing_entities": ("input_number.x",)}, None),
-        ({"failsafe_available": False}, None),
-        ({"conflicting_feature": True}, None),
-        ({"foreign_dispatch": True}, None),
-        ({"dispatch_active": True, "owned": False}, None),
-        ({"dispatch_active": True, "causation_proven": False}, None),
-        ({"coherent": False}, None),
-        ({"soc_percent": None}, None),
-        ({"soc_percent": 20.0}, None),
-        ({"reserve_headroom_kwh": 0.0}, None),
-        ({"battery_remaining_kwh": 0.0}, None),
-        ({"grid_export_remaining_kwh": 0.0}, None),
-        ({"inverter_max_discharge_kw": 1.0}, None),
-        ({"site_export_limit_kw": 1.0}, None),
-        ({"tick_cap_kw": 1.0}, None),
-        ({"requested_kw": 0.05}, None),
-    ],
+#: One spoiled field per refusing check of ``authorize_export``, with the constant
+#: that check must report. ``EXPORT_REFUSE_SIGN`` is the last check and cannot be
+#: reached: ``power >= CONTROL_MIN_POWER_KW`` (> 0) refuses first, see below.
+GATE_CASES: tuple[tuple[dict, str], ...] = (
+    ({"intent": EXECUTION_INTENT_GRID_CHARGE}, const.EXPORT_REFUSE_NOT_EXPORT_INTENT),
+    ({"allow_battery_export": False}, const.EXPORT_REFUSE_NOT_ALLOWED),
+    ({"quarter_admitted": False}, const.EXPORT_REFUSE_NO_QUARTER),
+    ({"quarter_open": False}, const.EXPORT_REFUSE_QUARTER_NOT_OPEN),
+    ({"missing_entities": ("input_number.x",)}, const.EXPORT_REFUSE_MISSING_ENTITY),
+    ({"failsafe_available": False}, const.EXPORT_REFUSE_NO_FAILSAFE),
+    ({"conflicting_feature": True}, const.EXPORT_REFUSE_CONFLICTING_FEATURE),
+    ({"foreign_dispatch": True}, const.EXPORT_REFUSE_DISPATCH_FOREIGN),
+    ({"dispatch_active": True, "owned": False}, const.EXPORT_REFUSE_NOT_OWNED),
+    (
+        {"dispatch_active": True, "causation_proven": False},
+        const.EXPORT_REFUSE_RECORD_MISMATCH,
+    ),
+    ({"coherent": False}, const.EXPORT_REFUSE_INCOHERENT),
+    ({"soc_percent": None}, const.EXPORT_REFUSE_SOC_UNUSABLE),
+    ({"soc_percent": 20.0}, const.EXPORT_REFUSE_MIN_SOC),
+    ({"reserve_headroom_kwh": 0.0}, const.EXPORT_REFUSE_RESERVE_FLOOR),
+    ({"battery_remaining_kwh": 0.0}, const.EXPORT_REFUSE_NO_BATTERY_ALLOWANCE),
+    ({"grid_export_remaining_kwh": 0.0}, const.EXPORT_REFUSE_NO_EXPORT_TARGET),
+    ({"inverter_max_discharge_kw": 1.0}, const.EXPORT_REFUSE_INVERTER_LIMIT),
+    ({"site_export_limit_kw": 1.0}, const.EXPORT_REFUSE_SITE_EXPORT_LIMIT),
+    ({"tick_cap_kw": 1.0}, const.EXPORT_REFUSE_TICK_HORIZON),
+    ({"requested_kw": 0.05}, const.EXPORT_REFUSE_BELOW_DEVICE_MINIMUM),
+    (
+        {
+            "requested_kw": 999.0,
+            "inverter_max_discharge_kw": None,
+            "tick_cap_kw": None,
+        },
+        const.EXPORT_REFUSE_ABOVE_DEVICE_MAXIMUM,
+    ),
 )
+
+
+@pytest.mark.parametrize(("overrides", "expected"), GATE_CASES)
 def test_every_gate_refusal_is_recorded_with_its_exact_constant(
-    overrides: dict, expected: str | None
+    overrides: dict, expected: str
 ) -> None:
     verdict = authorize_export(authorised(**overrides))
+    # The expected constant is fixed by the case, not read back from the verdict.
     assert not verdict.safe
-    if expected is not None:
-        assert verdict.inhibit_reason == expected
+    assert verdict.inhibit_reason == expected
     coordinator = _coordinator()
 
     coordinator._note_export_refusal(START, verdict.inhibit_reason, "export_gate", NOW)
 
     record = coordinator._export_refusals[START.isoformat()]
-    assert record["reason"] == verdict.inhibit_reason
+    assert record["reason"] == expected
     assert record["source"] == "export_gate"
     assert record["kind"] == "export_not_armed"
+
+
+def test_the_cases_cover_every_refusing_constant() -> None:
+    """A new ``EXPORT_REFUSE_*`` constant fails here until a case names it."""
+    declared = {
+        value
+        for name, value in vars(const).items()
+        if name.startswith("EXPORT_REFUSE_")
+    }
+    covered = {expected for _overrides, expected in GATE_CASES}
+    # The sign check is shadowed by the device-minimum check right before it.
+    assert const.CONTROL_MIN_POWER_KW > 0.0
+    assert declared - covered == {const.EXPORT_REFUSE_SIGN}
 
 
 def test_abandoned_admission_code_is_recorded() -> None:
@@ -196,3 +226,98 @@ def test_refusals_appear_in_the_diagnostics_gap_report() -> None:
         g["kind"] for g in AlphaEmsCoordinator.dispatch_gap_report.fget(coordinator)
     ]
     assert kinds == ["other", "export_not_armed"]
+
+
+# -- through the real refresh (call sites in the coordinator) ------------------
+
+from dataclasses import replace  # noqa: E402
+
+from homeassistant.core import HomeAssistant  # noqa: E402
+
+from tests.tariff_fixtures import confirmed_tariffs  # noqa: E402, F401
+
+from .test_beta24_live_charge import (  # noqa: E402
+    LiveSurface,
+    owned_live_charge,
+    step_once,
+)
+from .test_beta27_quarter_execution import install, quarter_at  # noqa: E402
+
+
+@pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+async def test_gate_hook_fires_through_a_real_refresh(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The economic decision of the fixture is no export: keep Stage B's intent.
+    monkeypatch.setattr(
+        coordinator_module, "align_with_decision", lambda intent, *a, **k: intent
+    )
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    install(
+        coordinator,
+        quarter_at(10, 45, intent=EXECUTION_INTENT_NET_EXPORT, battery=1.0, export=0.8),
+    )
+    coordinator._export_refusals = {}
+
+    await step_once(hass, coordinator, live_surface, hour=10, minute=50)
+    assert coordinator._quarter is not None
+    records = list(coordinator._export_refusals.values())
+    assert len(records) == 1
+    assert records[0]["source"] == "export_gate"
+    assert records[0]["quarter_start"] == local(NORMAL, 10, 45).isoformat()
+    assert records[0]["reason"] == EXPORT_REFUSE_DISPATCH_FOREIGN
+    # A later refresh with the same refusal keeps the first record.
+    first = dict(records[0])
+    await step_once(hass, coordinator, live_surface, hour=10, minute=51)
+    assert list(coordinator._export_refusals.values()) == [first]
+
+
+@pytest.mark.usefixtures("control_surface", "confirmed_tariffs")
+async def test_admission_hook_fires_through_a_real_refresh(
+    hass: HomeAssistant,
+    config_data: dict,
+    source_entities: None,
+    frank,
+    live_surface,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    coordinator._export_refusals = {}
+    coordinator._plan = None
+    coordinator._quarter = None
+    run = coordinator._carried
+    assert run is not None
+    export_run = replace(
+        run, target=replace(run.target, intent=EXECUTION_INTENT_NET_EXPORT)
+    )
+    # Keep the published net_export run carried while its intent is not executable.
+    monkeypatch.setattr(
+        coordinator_module,
+        "carry_forward",
+        lambda *a, **k: CarryOutcome(carried=export_run),
+    )
+    monkeypatch.setattr(
+        coordinator,
+        "_executable_dispatch_intents",
+        lambda: frozenset({EXECUTION_INTENT_GRID_CHARGE}),
+    )
+
+    await step_once(hass, coordinator, live_surface, hour=10, minute=50)
+
+    assert coordinator._admission_refusal == ADMISSION_REFUSED_INTENT_NOT_EXECUTABLE
+    records = list(coordinator._export_refusals.values())
+    assert len(records) == 1
+    assert records[0]["source"] == "admission"
+    assert records[0]["reason"] == ADMISSION_REFUSED_INTENT_NOT_EXECUTABLE
+    assert records[0]["quarter_start"] == export_run.target.window_start.isoformat()
+
+
+@pytest.fixture
+def live_surface(hass: HomeAssistant, control_surface: None) -> LiveSurface:
+    """Return a control surface that responds to writes."""
+    return LiveSurface(hass)
