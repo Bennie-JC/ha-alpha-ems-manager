@@ -340,6 +340,8 @@ Het blok `parameter_provenance` heeft de sleutels `wear`, `minimum_trade_gain`,
 `stress_factor`. Zonder blootstellingsdata staat de factor op `not computed` met een reden en
 blijft de waarde de standaard; een override wint altijd en meldt `override`.
 
+Het blok `plan_meta` zegt wanneer het huidige LP-plan is berekend: `generated_at` (ISO-tijd met UTC-offset, het moment van de solve), `anchor` (start van het eerste planinterval) en `step_h`. Zonder plan is `generated_at` `null` en zegt `reason` waarom.
+
 Het blok `wear_cost` onderbouwt zijn waarde. Naast `value`, `source` (`derived`, `floor` of
 `fallback`), `inputs`, `warranty_basis`, `formula` en `time_bound` bevat het:
 `usage_ratio` (geleerd gebruik ten opzichte van het garantietempo, `null` bij minder dan
