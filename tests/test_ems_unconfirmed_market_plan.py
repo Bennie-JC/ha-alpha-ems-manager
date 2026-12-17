@@ -310,8 +310,14 @@ def test_unconfirmed_markup_keeps_recovery_but_blocks_arbitrage(
     assert plan.steps
     grid = sum(s.grid_charge_kwh for s in plan.steps)
     # Recovery charges from the grid, but never beyond the shortfall (no arbitrage).
+    # The grid kWh may be below the shortfall: PV in the first steps and the charge
+    # efficiency (stored kWh = grid kWh * efficiency) cover the rest, so the
+    # reserve is judged on the resulting state of charge, not on the grid energy.
     assert grid > 0.0
-    assert grid == pytest.approx(shortfall, abs=1e-4)
+    assert grid <= shortfall + 1e-4
+    soc = [s.soc_kwh for s in plan.steps]
+    assert soc[0] > _LOW_SOC_KWH
+    assert soc[-1] >= floor * 10.0 - 1e-4  # the reserve is refilled to the floor
     for i, step in enumerate(plan.steps):
         assert step.export_kwh <= step.pv_used_kwh + 1e-6
         assert step.export_kwh <= float(problem.pv_kwh[i]) + 1e-6
