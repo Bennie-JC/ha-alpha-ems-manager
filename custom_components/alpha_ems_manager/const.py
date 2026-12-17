@@ -2838,6 +2838,16 @@ WARRANTY_TERMS: Final = {
         "status": WARRANTY_STATUS_ASSUMPTION,
     },
 }
+#: Share of the net, non-residual battery cost that ages with calendar time
+#: regardless of cycling. Display only: it never enters the LP wear coefficient.
+CALENDAR_AGEING_SHARE: Final = {
+    "value": 0.3,
+    "source": (
+        "engineering assumption (typical Li-ion calendar-fade share); the"
+        " warranty document does not split calendar and cycle ageing"
+    ),
+    "status": WARRANTY_STATUS_ASSUMPTION,
+}
 #: Rated cycle life used by the wear derivation (default input, user-overridable).
 #: The sourced warranty throughput stays in :data:`WARRANTY_TERMS` as information.
 DEFAULT_BATTERY_WARRANTY_CYCLES: Final = 10000

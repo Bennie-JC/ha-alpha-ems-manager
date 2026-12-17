@@ -26,6 +26,7 @@ from . import AlphaEmsConfigEntry, storage_reader
 from .const import (
     BATTERY_KW_PRECISION,
     BATTERY_MAX_SOC_PERCENT,
+    CALENDAR_AGEING_SHARE,
     CONF_BATTERY_CAPACITY_KWH,
     CONF_EMERGENCY_KNMI_API_KEY,
     CONF_EMERGENCY_LATITUDE,
@@ -86,7 +87,10 @@ from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
 from .ems.insight.reserve_raise import ReserveRaiseState
 from .ems.insight.value_labels import LABEL_DERIVED, not_computed
-from .ems.insight.wear_exposure import time_bound_report
+from .ems.insight.wear_exposure import (
+    calendar_ageing_report,
+    time_bound_report,
+)
 from .ems.optimizer.params import provenance_report
 from .ems.optimizer.wear_derivation import resolve_warranty_cycles
 from .ems.outage.report import export_summary
@@ -1702,6 +1706,22 @@ def _price_source_report(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+def _price_watch_block(coordinator: Any) -> dict[str, Any]:
+    """Aggregate the price watches: counters and timestamps, no price values."""
+    watches = getattr(coordinator, "price_watches", None) or []
+    parts = [w.diagnostics() for w in watches]
+    seen = [p["last_price_update_seen_at"] for p in parts]
+    seen = [x for x in seen if x]
+    sigs = [p["last_signature"] for p in parts if p["last_signature"]]
+    return {
+        "last_price_update_seen_at": max(seen) if seen else None,
+        "last_signature": ":".join(sigs) if sigs else None,
+        "watched_entities": [e for p in parts for e in p["watched_entities"]],
+        "events_seen": sum(p["events_seen"] for p in parts),
+        "events_ignored_identical": sum(p["events_ignored_identical"] for p in parts),
+    }
+
+
 def _price_fallback_report(service: Any) -> dict[str, Any]:
     """Active source, per-source health and the bounded fallback history.
 
@@ -1842,6 +1862,7 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
         "formula": _WEAR_FORMULA,
         "basis": "dc_discharge",
         "time_bound": _time_bound_block(coordinator),
+        "calendar_ageing": _calendar_ageing_block(coordinator, inputs),
     }
 
 
@@ -1861,6 +1882,30 @@ def _time_bound_block(coordinator: Any) -> dict[str, Any]:
     except Exception:
         cycles = None
     return time_bound_report(days if isinstance(days, dict) else {}, capacity, cycles)
+
+
+def _calendar_ageing_block(coordinator: Any, inputs: dict[str, Any]) -> dict[str, Any]:
+    """Calendar ageing per day and expected remaining life; display only."""
+    state = getattr(coordinator, "wear_exposure", None)
+    days = getattr(state, "days", None)
+    share = CALENDAR_AGEING_SHARE
+    report = calendar_ageing_report(
+        days if isinstance(days, dict) else {},
+        inputs.get("capacity_kwh"),
+        inputs.get("warranty_cycles"),
+        inputs.get("warranty_years"),
+        inputs.get("net_investment_eur"),
+        inputs.get("residual_value_percent"),
+        share["value"],
+    )
+    return {
+        "expected_remaining_years": report["expected_remaining_years"],
+        "binding_limit": report["binding_limit"],
+        "calendar_eur_per_day": report["calendar_eur_per_day"],
+        "calendar_share": share["value"],
+        "source": share["source"],
+        "status": "confirmed" if share["status"] == "confirmed" else "aanname",
+    }
 
 
 async def async_get_config_entry_diagnostics(
@@ -2310,6 +2355,7 @@ async def async_get_config_entry_diagnostics(
                     "copy here would drift away from it"
                 ),
             },
+            "watch": _price_watch_block(coordinator),
             "tariff_rules": {
                 **_tariff_rules_block(config, dt_util.now().date()),
             },

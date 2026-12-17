@@ -344,6 +344,14 @@ en kan de slijtage per kWh te hoog zijn. Onbekende waarden zijn `null`. Dit is a
 weergave: de slijtagewaarde verandert nooit. De doorvoer komt uit SoC-stappen en is dus een
 benadering.
 
+Het blok `wear_cost.calendar_ageing` modelleert veroudering die niet van cycli afhangt. De
+sleutels zijn `expected_remaining_years` (het kleinste van de garantiejaren en de
+garantiecycli gedeeld door de lopende cycli per jaar; `null` onder 30 getelde dagen),
+`binding_limit` (`time` of `throughput`), `calendar_eur_per_day` (netto investering x
+(1 - restwaarde) x kalenderaandeel / (garantiejaren x 365)), `calendar_share`, `source` en
+`status` (`confirmed` of `aanname`; het aandeel is een aanname, dus `aanname`). Dit is alleen
+weergave: de kalenderkosten komen nooit in de slijtagewaarde per kWh of in de LP.
+
 ## Wordt PV-curtailment gepland?
 
 Het `price`-blok bevat een `curtailment`-blok naast `tariff_gate`. Het toont of het laatste
@@ -445,3 +453,18 @@ geen reparatiemelding of notificatie aan. Het blok bevat `checked_local_date`, `
 `missing_kinds`, `unconfirmed_kinds`, `statutory_status` (status per wettelijk veld) en
 `next_year_ready`. Het toont alleen namen, nooit bedragen. Voordat de eerste controle
 gedraaid heeft is het hele blok `null`.
+
+### Prijsbewaking en laatste herplanning
+
+Het `price`-blok bevat een `watch`-blok naast `tariff_gate`. Het toont of Alpha EMS een
+prijsupdate zag en wat het ermee deed: `last_price_update_seen_at` (tijdzonebewust moment
+van de laatste prijsgebeurtenis), `last_signature` (een controlegetal van de bewaakte
+prijsdagen, nooit een prijs), `watched_entities`, `events_seen` en
+`events_ignored_identical` (gebeurtenissen zonder prijswijziging). Vóór de eerste
+gebeurtenis zijn de tijden `null` en de tellers `0`.
+
+Het `ems_shadow`-blok bevat een `last_replan`-blok naast `last_trigger`: `trigger` en
+`reason` (de planneroorzaak, bijvoorbeeld `price_set`, `quarter`, `initial` of `season`),
+`at` (wanneer de herplanning liep) en `price_event_to_replan_seconds` (seconden van de
+prijsgebeurtenis tot de herplanning; alleen gezet bij een `price_set`-herplanning, anders
+`null`). Alleen diagnostiek: geen entiteit en geen notificatie.

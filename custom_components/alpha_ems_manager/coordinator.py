@@ -17321,6 +17321,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _on_price_source_change(self) -> None:
         """Route a changed price signature to the one shared refresh debouncer."""
+        runner = getattr(self, "ems_shadow", None)
+        if runner is not None:
+            runner.note_price_event(dt_util.utcnow())
         await self._price_refresh_debouncer.async_call()
 
     def _start_price_watch(self) -> None:
@@ -17333,6 +17336,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         self._stop_price_watch()
         unsubs: list[Callable[[], None]] = []
+        self.price_watches = []
         hass = self.hass
         try:
             if self.config.frank_entry_id:
@@ -17344,6 +17348,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     dt_util.utcnow,
                     FrankPriceAdapter(capability),
                 )
+                self.price_watches.append(watch)
                 unsubs.append(watch.start())
             store = self.price_store
             if self.price_service is not None and store is not None:
@@ -17354,6 +17359,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     dt_util.utcnow,
                 )
                 own.start()
+                self.price_watches.append(own)
                 unsubs.append(store.add_change_listener(own.notify_store_changed))
         except Exception:
             _LOGGER.debug("price watch setup failed", exc_info=True)

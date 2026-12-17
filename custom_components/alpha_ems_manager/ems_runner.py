@@ -2206,6 +2206,10 @@ class ShadowRunner:
     netting: dict[str, Any] | None = None
     #: Trigger of the last replan that actually ran (closed set, see loop.py).
     last_trigger: str | None = None
+    #: When the last price event was seen and not yet answered by a replan.
+    _price_event_at: datetime | None = None
+    #: The last non-idle replan: trigger, reason, time, price-event latency.
+    last_replan: dict[str, Any] | None = None
     #: Planned versus measured battery energy per closed quarter (96 = 24 h).
     plan_execution: PlanExecutionTrace = field(default_factory=PlanExecutionTrace)
     #: Why the last cycle had no EV (closed set, see ev_inputs.py) or ``None``.
@@ -2487,6 +2491,8 @@ class ShadowRunner:
         self._set_trading_gain(coordinator, inputs, outcome)
         if outcome.trigger is not None:
             self.last_trigger = outcome.trigger
+        if outcome.status != "idle":
+            self._record_replan(outcome, now)
         if outcome.status != "idle":
             status = (
                 outcome.status
@@ -3498,6 +3504,24 @@ class ShadowRunner:
             fallback_problem=fallback,
         )
 
+    def note_price_event(self, at: datetime) -> None:
+        """Remember when a changed price signature was seen (first one wins)."""
+        if self._price_event_at is None:
+            self._price_event_at = at
+
+    def _record_replan(self, outcome: Any, now: datetime) -> None:
+        """Keep trigger, reason, time and price-event latency of this replan."""
+        seconds: float | None = None
+        if outcome.trigger == "price_set" and self._price_event_at is not None:
+            seconds = max(0.0, (now - self._price_event_at).total_seconds())
+            self._price_event_at = None
+        self.last_replan = {
+            "trigger": outcome.trigger,
+            "reason": outcome.trigger,
+            "at": now.isoformat(),
+            "price_event_to_replan_seconds": seconds,
+        }
+
     def diagnostics(self) -> dict[str, Any] | None:
         """Numbers and closed-enum strings only; ``None`` before any run."""
         outcome = self.last_outcome
@@ -3509,6 +3533,13 @@ class ShadowRunner:
             "timings": self.timings.summary(),
             "last_status": outcome.status,
             "last_trigger": self.last_trigger,
+            "last_replan": self.last_replan
+            or {
+                "trigger": None,
+                "reason": None,
+                "at": None,
+                "price_event_to_replan_seconds": None,
+            },
             "last_input_reason": self.last_reason,
             "plan_execution": self.plan_execution.summary(),
             "non_steerable": self._non_steerable_block(),
