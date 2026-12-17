@@ -881,6 +881,52 @@ class RefreshView:
     price_forecasts: Mapping[date, Any]
     #: UTC quarter start -> market price (EUR/kWh) of the last 14 days.
     price_history: Mapping[datetime, float] = field(default_factory=dict)
+    #: ``(start_utc, market EUR/kWh)`` of the own price store; empty when the
+    #: own source is not active.
+    market_quarters: tuple[tuple[datetime, float], ...] = ()
+
+
+def _iso(value: Any) -> str | None:
+    return value.isoformat() if isinstance(value, datetime) else None
+
+
+def _fill_record(snapshot: Any) -> dict[str, Any]:
+    """Scalars and ISO strings only: the price fill detail of the diagnostics."""
+    get = lambda name: getattr(snapshot, name, None)  # noqa: E731
+    return {
+        "forecast_first_start": _iso(get("forecast_first_start")),
+        "forecast_last_start": _iso(get("forecast_last_start")),
+        "supplier_series_end": _iso(get("supplier_series_end")),
+        "filled_with_published_market": get("filled_with_published_market") or 0,
+        "supplier_today_state": get("supplier_today_state"),
+        "supplier_tomorrow_state": get("supplier_tomorrow_state"),
+    }
+
+
+def _supplier_state(view: RefreshView, day: date, attr: str) -> str:
+    """``available`` or ``unavailable`` for the supplier day, from the forecasts."""
+    forecast = view.price_forecasts.get(view.today)
+    return "available" if getattr(forecast, attr, False) is True else "unavailable"
+
+
+def _fill_detail(
+    view: RefreshView, first: datetime, supplier_steps: int, total: int
+) -> dict[str, Any]:
+    """Which horizon quarters are forecast-filled and whether the store had them."""
+    detail: dict[str, Any] = {
+        "supplier_series_end": first + supplier_steps * _STEP,
+        "supplier_today_state": _supplier_state(view, view.today, "today_available"),
+        "supplier_tomorrow_state": _supplier_state(
+            view, view.tomorrow, "tomorrow_available"
+        ),
+    }
+    if total > supplier_steps:
+        starts = [first + i * _STEP for i in range(supplier_steps, total)]
+        held = {start for start, _ in view.market_quarters}
+        detail["forecast_first_start"] = starts[0]
+        detail["forecast_last_start"] = starts[-1]
+        detail["filled_with_published_market"] = sum(s in held for s in starts)
+    return detail
 
 
 def _series(
@@ -1929,6 +1975,7 @@ def snapshot_from_refresh(
         later_outlook=_later_outlook(view, load, imports, exports, extended),
         horizon_steps=horizon_steps,
         price_low_confidence=tuple(i >= supplier_steps for i in range(len(imports))),
+        **_fill_detail(view, first, supplier_steps, len(imports)),
         prices_updated_at=_source_updated_at(view.price_forecasts.values()),
         pv_updated_at=_source_updated_at(view.pv_forecasts.values()),
         allow_grid_charging=bool(
@@ -2473,6 +2520,7 @@ class ShadowRunner:
             "filled_quarters": filled,
             "total_quarters": len(snapshot.price_low_confidence),
             "source": PRICE_SOURCE_LOCAL if filled else PRICE_SOURCE_SUPPLIER,
+            **_fill_record(snapshot),
         }
         self.input_guard = input_guard(snapshot)
         self.tariff_assessment = TariffAssessment(

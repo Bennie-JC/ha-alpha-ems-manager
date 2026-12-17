@@ -188,17 +188,25 @@ def test_runner_reports_price_fill_counts_and_enum(monkeypatch):
     monkeypatch.setattr(ems_runner, "async_call_later", lambda *a, **k: lambda: None)
     runner = coord.ems_shadow
     asyncio.run(runner.async_run(coord, NOW, _view_with_supplier(20)))
-    assert runner.price_fill == {
-        "filled_quarters": MAX_STEPS - 20,
-        "total_quarters": MAX_STEPS,
-        "source": "local_forecast",
-    }
+    fill = runner.price_fill
+    assert fill["filled_quarters"] == MAX_STEPS - 20
+    assert fill["total_quarters"] == MAX_STEPS
+    assert fill["source"] == "local_forecast"
+    assert fill["forecast_first_start"] == (FIRST + STEP * 20).isoformat()
+    assert fill["forecast_last_start"] == (FIRST + STEP * (MAX_STEPS - 1)).isoformat()
+    assert fill["supplier_series_end"] == (FIRST + STEP * 20).isoformat()
+    assert fill["filled_with_published_market"] == 0
+    assert fill["supplier_today_state"] in {"available", "unavailable"}
     asyncio.run(runner.async_run(coord, NOW, _view_with_supplier(20, history={})))
-    assert runner.price_fill == {
+    assert {k: runner.price_fill[k] for k in ("filled_quarters", "total_quarters")} == {
         "filled_quarters": 0,
         "total_quarters": 20,
-        "source": "supplier",
     }
+    assert runner.price_fill["source"] == "supplier"
+    assert runner.price_fill["forecast_first_start"] is None
+    assert runner.price_fill["forecast_last_start"] is None
+    assert runner.price_fill["filled_with_published_market"] == 0
+    assert runner.price_fill["supplier_series_end"] == (FIRST + STEP * 20).isoformat()
 
 
 def test_extend_prices_respects_the_horizon():
@@ -418,3 +426,61 @@ def test_padded_from_index_marks_the_first_padded_quarter():
 def test_padded_from_index_is_none_without_padding():
     snap = _snap(_view_with_supplier(20, history={}))
     assert snap.padded_from_index is None
+
+
+def _with_market(view, n_from: int, count: int):
+    quarters = tuple((FIRST + STEP * i, 0.12) for i in range(n_from, n_from + count))
+    return dataclasses.replace(view, market_quarters=quarters)
+
+
+def test_filled_with_published_market_counts_stored_quarters_k_plus_one():
+    n, k = 20, 9
+    snap = _snap(_with_market(_view_with_supplier(n), n, k + 1))
+    assert snap.filled_with_published_market == k + 1
+    assert snap.supplier_series_end == FIRST + STEP * n
+
+
+def test_filled_with_published_market_is_bounded_by_the_horizon():
+    n = 20
+    snap = _snap(_with_market(_view_with_supplier(n), n, 500))
+    assert snap.filled_with_published_market == MAX_STEPS - n
+
+
+def test_market_quarters_outside_the_filled_range_are_not_counted():
+    n = 20
+    snap = _snap(_with_market(_view_with_supplier(n), 0, n))
+    assert snap.filled_with_published_market == 0
+
+
+def test_empty_market_quarters_give_zero():
+    snap = _snap(_view_with_supplier(20))
+    assert snap.filled_with_published_market == 0
+
+
+def test_forecast_first_and_last_start_are_the_filled_range():
+    n = 20
+    snap = _snap(_view_with_supplier(n))
+    assert snap.forecast_first_start == FIRST + STEP * n
+    assert snap.forecast_last_start == FIRST + STEP * (MAX_STEPS - 1)
+
+
+def test_no_fill_has_no_forecast_starts():
+    snap = _snap(dataclasses.replace(_view_with_supplier(20), price_history={}))
+    assert snap.forecast_first_start is None
+    assert snap.forecast_last_start is None
+
+
+def test_supplier_tomorrow_state_follows_the_supplier_flag():
+    view = _view_with_supplier(20)
+    today = view.price_forecasts[TODAY]
+    down = dataclasses.replace(today, today_available=True, tomorrow_available=False)
+    up = dataclasses.replace(today, today_available=True, tomorrow_available=True)
+    snap = _snap(
+        dataclasses.replace(view, price_forecasts={**view.price_forecasts, TODAY: down})
+    )
+    assert snap.supplier_tomorrow_state == "unavailable"
+    assert snap.supplier_today_state == "available"
+    snap = _snap(
+        dataclasses.replace(view, price_forecasts={**view.price_forecasts, TODAY: up})
+    )
+    assert snap.supplier_tomorrow_state == "available"
