@@ -11048,6 +11048,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if mode == CONTROL_MODE_SHADOW:
             mode = CONTROL_MODE_TRIAL
         self.control_mode = mode if mode in CONTROL_MODE_OPTIONS else CONTROL_MODE_OFF
+        _LOGGER.debug("DBG set_control_mode %s -> %s", mode, self.control_mode, stack_info=True)
         if self.entry.options.get(CONF_CONTROL_MODE) != self.control_mode:
             self.hass.config_entries.async_update_entry(
                 self.entry,
@@ -12290,6 +12291,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         further and nothing is written.
         """
         snapshot = read_snapshot(self.hass, options=self._schedule_options)
+        _LOGGER.debug("DBG off_report entered, enabled=%s", snapshot.dispatch_enabled)
         # **One construction of the evidence, shared by every reader.** A second
         # copy here would be a second place the signed readback could be
         # forgotten -- which is exactly how the degraded state became unreachable
@@ -18701,6 +18703,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             None
             if command is None
             else self._safe_dispatch_cutoff(command.cutoff_soc_percent)
+        )
+        _LOGGER.debug(
+            "DBG decision: degraded=%s resetting=%s releasing=%s stop_reason=%s "
+            "inhibit=%s withheld=%s owned=%s active=%s safe=%s result=%s",
+            degraded, resetting, releasing, stop_reason, inhibit,
+            withheld_stop_reason, owned, dispatch_active, verdict.safe,
+            {k: result.get(k) for k in ("reset_required", "execution_error")},
         )
         if degraded:
             # The emergency authority: one write, and the cleanup withheld until
