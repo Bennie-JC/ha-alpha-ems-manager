@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
+from homeassistant.util import dt as dt_util
 
 from custom_components.alpha_ems_manager import coordinator as coord_mod
 from custom_components.alpha_ems_manager import ems_runner
@@ -1776,6 +1777,7 @@ RESTART_GATE_KEYS = {
     "recovery_started_at",
     "recovery_deadline",
     "recovery_cause",
+    "steering_gap",
 }
 
 
@@ -1797,7 +1799,7 @@ def test_restart_gate_key_set_is_exact():
     guards = set(coord.ems_live.gate.as_dict())
     assert set(block) == guards | RESTART_GATE_KEYS
     assert block["recovery_cycles"] == ems_runner.RECOVERY_CYCLES
-    assert all(isinstance(v, (bool, int, str, type(None))) for v in block.values())
+    assert all(isinstance(v, (bool, int, str, dict, type(None))) for v in block.values())
 
 
 def test_restart_gate_cold_start_streak_grows_per_ok_solve():
@@ -1853,6 +1855,81 @@ def test_restart_gate_recovery_fields_when_open():
         "reloads": 2,
         "last_failure": None,
     }
+
+
+GAP_NOW = NOW + timedelta(minutes=45)
+GAP_NONE = {"started_at": None, "duration_minutes": None, "cause": None}
+
+
+def test_steering_gap_is_all_none_for_a_warm_restart():
+    coord, _, _ = _run_with_marker(timedelta(minutes=5))
+    block = _gate_diagnostics(coord.ems_live)
+    assert block["steering_gap"] == GAP_NONE
+
+
+def test_steering_gap_cold_start_without_marker():
+    live = ems_runner.LiveSelector()
+    live.arm_restart(False)
+    gap = live.steering_gap(live.armed_at + timedelta(minutes=10))
+    assert gap["cause"] == "cold_start_no_marker"
+    assert gap["duration_minutes"] == 10
+    assert gap["started_at"] == live.armed_at.isoformat()
+
+
+def test_steering_gap_expired_marker():
+    live = ems_runner.LiveSelector()
+    live.arm_restart(False, marker_present=True)
+    assert live.steering_gap(dt_util.utcnow())["cause"] == "marker_expired"
+
+
+def test_steering_gap_ok_streak_below_three():
+    live = ems_runner.LiveSelector()
+    live.arm_restart(False)
+    live.chain.update("lp", PlannerOutcome(None, "ok", 1.0, "quarter"), NOW)
+    assert 0 < live.chain.ok_streak < ems_runner.RECOVERY_CYCLES
+    assert live.steering_gap(GAP_NOW)["cause"] == "ok_streak_below_3"
+
+
+def test_steering_gap_lp_failure_status():
+    live = ems_runner.LiveSelector()
+    live.arm_restart(False)
+    live.chain.update("lp", PlannerOutcome(None, "timeout", 1.0, "quarter"), NOW)
+    assert live.steering_gap(GAP_NOW)["cause"] == "lp_failure_timeout"
+
+
+@pytest.mark.parametrize(
+    ("guards", "name"),
+    [
+        ((False, True, True, True), "reserve_floor"),
+        ((True, False, True, True), "tariff_confirmed"),
+        ((True, True, False, True), "inputs_fresh"),
+        ((True, True, True, False), "purchase_class_ok"),
+    ],
+)
+def test_steering_gap_failing_guard_is_named(guards, name):
+    live = ems_runner.LiveSelector()
+    live.arm_restart(True)
+    live.gate = ems_runner.FirstActionGate(*guards)
+    assert live.steering_gap(dt_util.utcnow())["cause"] == f"gate_guard_{name}"
+
+
+def test_steering_gap_start_survives_repeated_restarts():
+    first = NOW
+    record = None
+    for restart in range(4):
+        live = ems_runner.LiveSelector()
+        live.arm_restart(False, record)
+        live.chain.update("lp", PlannerOutcome(None, "timeout", 1.0, "q"), first)
+        record = (live.chain.recovery_started_at, live.chain.reloads)
+        gap = live.steering_gap(first + timedelta(minutes=15 * (restart + 1)))
+        assert gap["started_at"] == first.isoformat()
+        assert gap["duration_minutes"] == 15 * (restart + 1)
+
+
+def test_steering_gap_never_raises():
+    live = ems_runner.LiveSelector()
+    live.chain = None
+    assert live.steering_gap(NOW) == GAP_NONE
 
 
 def test_restart_gate_recovery_fields_never_raise():

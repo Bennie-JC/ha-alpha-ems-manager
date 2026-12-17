@@ -1973,6 +1973,13 @@ BLOCKED_UNCONFIRMED_TARIFFS = "blocked_unconfirmed_tariffs"
 #: Runner reason while the first-action gate holds the LP back. A plain runner
 #: reason, not a chain reason; ``steering_status`` still treats it as recovering.
 LP_GATE_PENDING = "lp_gate_pending"
+#: Order in which a failing first-action guard is named in ``steering_gap``.
+_GATE_GUARD_ORDER = (
+    "reserve_floor",
+    "tariff_confirmed",
+    "inputs_fresh",
+    "purchase_class_ok",
+)
 
 _FALLBACK_REASON_MAP = {
     "steering_own": "steering_own",
@@ -3647,6 +3654,7 @@ class ShadowRunner:
             "plan_restored": live._restored is not None,
             "plan_age_minutes": live.restored_plan_age_minutes(dt_util.utcnow()),
             **self._recovery_block(live.chain),
+            "steering_gap": live.steering_gap(dt_util.utcnow()),
         }
 
     @staticmethod
@@ -4399,6 +4407,11 @@ class LiveSelector:
         self._restored: tuple[dict[str, Any], tuple[Any, Any, Any]] | None = None
         #: Where the start state came from: ``cold``, ``marker`` or ``plan``.
         self.restart_source: str = "cold"
+        #: A restart marker existed at arming but was not valid (expired or
+        #: its keys changed); False when there was none at all.
+        self.marker_present: bool = False
+        #: When the gate was armed (the gap start when no recovery is open).
+        self.armed_at: datetime | None = None
 
     def restore_plan(self, raw: Any, keys: tuple[Any, Any, Any]) -> None:
         """Keep a snapshot that passed ``plan_snapshot_valid`` for the first rounds."""
@@ -4475,6 +4488,7 @@ class LiveSelector:
         self,
         marker_valid: bool,
         recovery: tuple[datetime, int] | None = None,
+        marker_present: bool = False,
     ) -> None:
         """Arm the first-action gate; no valid marker means a cold start.
 
@@ -4490,8 +4504,63 @@ class LiveSelector:
         )
         self.marker_honoured = marker_valid
         self.restart_source = "marker" if marker_valid else "cold"
+        self.marker_present = marker_present
+        self.armed_at = dt_util.utcnow()
         self.gate_pending = True
         self.gate = None
+
+    def steering_gap(self, now: datetime) -> dict[str, Any]:
+        """Start, length and cause of a steering gap after a restart; never raises.
+
+        The start is the chain's recovery start (persisted in the recovery
+        record, so it survives repeated restarts) or, without an open
+        recovery, the arming time. All three are ``None`` without a gap.
+        """
+        empty: dict[str, Any] = {
+            "started_at": None,
+            "duration_minutes": None,
+            "cause": None,
+        }
+        try:
+            chain = self.chain
+            started = chain.recovery_started_at
+            if started is None and self.gate_pending:
+                started = self.armed_at
+            if started is None:
+                return empty
+            streak = int(chain.ok_streak)
+            cause_state = chain.cause
+            failure = None if cause_state is None else cause_state.last_failure
+            cause: str | None = None
+            if self.gate_pending and self.gate is not None and not self.gate.passed:
+                guards = self.gate.as_dict()
+                name = next(
+                    (k for k in _GATE_GUARD_ORDER if not guards.get(k)),
+                    _GATE_GUARD_ORDER[-1],
+                )
+                cause = f"gate_guard_{name}"
+            elif streak < RECOVERY_CYCLES and failure is not None and streak == 0:
+                cause = f"lp_failure_{failure}"
+            elif (
+                streak < RECOVERY_CYCLES
+                and self.restart_source == "cold"
+                and streak == 0
+            ):
+                cause = (
+                    "marker_expired" if self.marker_present else "cold_start_no_marker"
+                )
+            elif streak < RECOVERY_CYCLES:
+                cause = f"ok_streak_below_{RECOVERY_CYCLES}"
+            if cause is None:
+                return empty
+            minutes = max(0, int((now - started).total_seconds() // 60))
+            return {
+                "started_at": started.isoformat(),
+                "duration_minutes": minutes,
+                "cause": cause,
+            }
+        except Exception:
+            return empty
 
     def discard_plan(self) -> None:
         """Forget the held plan so the next ``select`` starts from a fresh solve."""
