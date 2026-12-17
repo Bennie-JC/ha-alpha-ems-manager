@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from custom_components.alpha_ems_manager.const import (
+    CONF_BATTERY_EXPECTED_LIFE_CYCLES,
     CONF_BATTERY_INVESTMENT_EUR,
     CONF_BATTERY_RESIDUAL_VALUE_PERCENT,
     CONF_BATTERY_SUBSIDY_EUR,
@@ -23,6 +24,7 @@ from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
     derive_wear_eur_per_dc_kwh,
     derive_wear_eur_per_kwh_throughput,
     marginal_wear_factor,
+    resolve_expected_life_cycles,
     resolve_wear_dc,
     warranty_terms,
 )
@@ -61,6 +63,26 @@ def test_derived_value_is_independent_of_efficiencies(eta_c, eta_d) -> None:
     assert got.inputs["capacity_source"] == "option"
     assert got.inputs["warranty_cycles"] == 10000
     assert got.inputs["residual_value_percent"] == 0
+
+
+def test_residual_applied_flag_in_derived_branch() -> None:
+    options = {**OPTS, CONF_BATTERY_RESIDUAL_VALUE_PERCENT: 25}
+    got = resolve_wear_dc(options, 20.0, "option", 1.0, 1.0)
+    assert got.source == "derived"
+    assert got.inputs["residual_applied_in_wear"] is True
+    assert got.inputs["residual_value_percent"] == 25
+
+
+@pytest.mark.parametrize(
+    ("options", "capacity"),
+    [({**OPTS, CONF_BATTERY_INVESTMENT_EUR: 0.0}, 20.0), (OPTS, 0.0)],
+)
+def test_residual_applied_flag_in_fallback_branch(options, capacity) -> None:
+    got = resolve_wear_dc(options, capacity, "option", 1.0, 1.0)
+    assert got.source == "fallback"
+    assert got.inputs["residual_applied_in_wear"] is False
+    assert got.inputs.get("residual_value_percent") is None
+    assert "residual_value_percent" in got.inputs["warranty_terms"]
 
 
 def test_system_capacity_is_reported_and_used() -> None:
@@ -198,6 +220,52 @@ def test_unknown_investment_is_max_of_fallback_and_floor(
     assert got.inputs["floor_binding"] is (source == "floor")
 
 
+def test_existing_warranty_cycles_option_migrates_to_expected_life() -> None:
+    legacy = resolve_wear_dc(
+        {**OPTS, CONF_BATTERY_WARRANTY_CYCLES: 6000}, 10.0, "option", 1.0, 1.0
+    )
+    assert resolve_expected_life_cycles({CONF_BATTERY_WARRANTY_CYCLES: 6000}) == 6000
+    assert legacy.eur_per_dc_kwh == pytest.approx(10000 / (6000 * 10))
+    assert legacy.inputs["warranty_cycles"] == 6000
+
+
+def test_wear_value_unchanged_after_migration() -> None:
+    old = resolve_wear_dc(
+        {**OPTS, CONF_BATTERY_WARRANTY_CYCLES: 4000}, 10.0, "option", 1.0, 1.0
+    )
+    new = resolve_wear_dc(
+        {**OPTS, CONF_BATTERY_EXPECTED_LIFE_CYCLES: 4000}, 10.0, "option", 1.0, 1.0
+    )
+    assert old.eur_per_dc_kwh == new.eur_per_dc_kwh
+
+
+def test_new_key_wins_when_both_set() -> None:
+    opts = {CONF_BATTERY_EXPECTED_LIFE_CYCLES: 5000, CONF_BATTERY_WARRANTY_CYCLES: 7000}
+    assert resolve_expected_life_cycles(opts) == 5000
+
+
+@pytest.mark.parametrize("bad", [0, 99, 20001, "x", True, None])
+def test_out_of_range_new_key_falls_back(bad) -> None:
+    with_legacy = {
+        CONF_BATTERY_EXPECTED_LIFE_CYCLES: bad,
+        CONF_BATTERY_WARRANTY_CYCLES: 7000,
+    }
+    assert resolve_expected_life_cycles(with_legacy) == 7000
+    assert (
+        resolve_expected_life_cycles({CONF_BATTERY_EXPECTED_LIFE_CYCLES: bad}) == 10000
+    )
+    both_bad = {**with_legacy, CONF_BATTERY_WARRANTY_CYCLES: 5}
+    assert resolve_expected_life_cycles(both_bad) == 10000
+
+
+@pytest.mark.parametrize(
+    "key", [CONF_BATTERY_EXPECTED_LIFE_CYCLES, CONF_BATTERY_WARRANTY_CYCLES]
+)
+def test_warranty_terms_keep_3110_when_life_option_set(key) -> None:
+    t = warranty_terms({key: 2500})["guaranteed_throughput_cycles"]
+    assert (t.value, t.status) == (3110, "confirmed")
+
+
 def test_the_inputs_carry_the_sourced_warranty_terms() -> None:
     options = {**OPTS, CONF_BATTERY_WARRANTY_CYCLES: 2500}
     got = _resolve(options)
@@ -216,7 +284,10 @@ def test_the_inputs_carry_the_sourced_warranty_terms() -> None:
             "source": term.source,
             "status": term.status,
         }
-    assert terms["guaranteed_throughput_cycles"]["value"] == 2500
+    # The life option never overrides the sourced warranty throughput.
+    assert terms["guaranteed_throughput_cycles"]["value"] == 3110
+    assert terms["guaranteed_throughput_cycles"]["status"] == "confirmed"
+    assert got.inputs["warranty_cycles"] == 2500
     assert got.inputs["warranty_years"] == terms["warranty_years"]["value"] == 10
 
 

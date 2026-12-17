@@ -24,6 +24,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_AIRCO_DEVICES,
     CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
     CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
+    CONF_BATTERY_EXPECTED_LIFE_CYCLES,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BATTERY_WARRANTY_CYCLES,
     CONF_BOILER_TEMPERATURE_ENTITY,
@@ -221,12 +222,15 @@ NUMERIC_KEPT_KEYS: dict[str, dict[str, Any]] = {
         CONF_EMERGENCY_WINTER_END_MONTH: 3,
     },
     "advanced": {CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.037},
-    "economics": {CONF_BATTERY_WARRANTY_CYCLES: 7321},
+    "economics": {
+        CONF_BATTERY_WARRANTY_CYCLES: 7321,
+        CONF_BATTERY_EXPECTED_LIFE_CYCLES: 8123,
+    },
 }
 #: Keys that are optional in the schema (absent is valid); the months are required.
 NUMERIC_OPTIONAL_KEYS: dict[str, tuple[str, ...]] = {
     "advanced": (CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,),
-    "economics": (CONF_BATTERY_WARRANTY_CYCLES,),
+    "economics": (CONF_BATTERY_WARRANTY_CYCLES, CONF_BATTERY_EXPECTED_LIFE_CYCLES),
 }
 NUMERIC_PAGES = tuple(NUMERIC_KEPT_KEYS)
 _NUMERIC_CASES = [(p, k) for p, keys in NUMERIC_KEPT_KEYS.items() for k in keys]

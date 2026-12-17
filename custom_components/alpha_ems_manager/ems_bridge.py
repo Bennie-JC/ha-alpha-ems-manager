@@ -86,7 +86,7 @@ from .ems.optimizer.wear_derivation import (
     CAPACITY_SOURCE_OPTION,
     CAPACITY_SOURCE_SYSTEM,
     WearResolution,
-    resolve_warranty_cycles,
+    resolve_expected_life_cycles,
     resolve_wear_dc,
     warranty_terms,
 )
@@ -1331,7 +1331,7 @@ def usage_ratio_for(
         return usage_ratio(
             days,
             cap if _fin(cap) else None,
-            resolve_warranty_cycles(opts),
+            resolve_expected_life_cycles(opts),
             warranty_terms(opts)["warranty_years"].value,
         )
     except Exception:

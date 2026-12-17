@@ -370,7 +370,8 @@ Het blok `wear_cost.time_bound` toont of de garantie tijdgebonden is. De garanti
 bij de doorvoerlimiet of na de garantiejaren (10), wat eerst komt. Het blok heeft
 `efc_per_year_rolling` (geannualiseerde volledige equivalente cycli: DC-doorvoer /
 (2 x nominale capaciteit), over dagen met minstens 72 gemeten kwartieren), `efc_definition`,
-`time_bound_efc_per_year` (`warranty_cycles / 10`), `ratio` (lopende waarde gedeeld door de
+`time_bound_efc_per_year` (de gebronde garantiecycli, 3110, over de 10 garantiejaren,
+ongeveer 311; niet de optie voor verwachte levensduur), `ratio` (lopende waarde gedeeld door de
 limiet), `days_of_data` en `below_time_bound`. De vlag is alleen waar bij minstens 30
 getelde dagen en een lopende waarde onder de limiet; dan eindigt de tijd de garantie eerder
 en kan de slijtage per kWh te hoog zijn. Onbekende waarden zijn `null`. Dit is alleen
@@ -379,7 +380,7 @@ benadering.
 
 Het blok `wear_cost.calendar_ageing` modelleert veroudering die niet van cycli afhangt. De
 sleutels zijn `expected_remaining_years` (het kleinste van de garantiejaren en de
-garantiecycli gedeeld door de lopende cycli per jaar; `null` onder 30 getelde dagen),
+garantiecycli gedeeld door de lopende cycli per jaar, waarbij de garantiecycli de gebronde 3110 zijn en niet de optie voor verwachte levensduur; `null` onder 30 getelde dagen),
 `binding_limit` (`time` of `throughput`), `calendar_eur_per_day` (netto investering x
 (1 - restwaarde) x kalenderaandeel / (garantiejaren x 365)), `calendar_share`, `source` en
 `status` (`confirmed` of `aanname`; het aandeel is een aanname, dus `aanname`). Dit is alleen
