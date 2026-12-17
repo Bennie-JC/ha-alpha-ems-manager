@@ -10,6 +10,7 @@ import re
 from typing import Any
 
 from .decision_text import TRADING_GAIN_TEXT_EN, TRADING_GAIN_TEXT_NL
+from .value_labels import VALUE_LABELS
 
 STRATEGIES = frozenset({"lp", "dp", "native", "off"})
 TERMINAL_BASES = frozenset(
@@ -118,28 +119,83 @@ def _missed(missed: Any, stored_day: Any, stored_record: Any) -> dict[str, Any]:
     return out
 
 
-def _comparison(comparison: Any) -> dict[str, float | None]:
-    """``comparison`` is the a=DP, b=LP record; its net values are SoC-adjusted."""
-    if comparison is None:
-        return {
-            "delta_eur": None,
-            "soc_adjusted_delta_eur": None,
-            "dp_end_soc_kwh": None,
-            "lp_end_soc_kwh": None,
-        }
-    adjusted = _num(getattr(comparison, "delta_eur", None))
-    dp_end = _num(getattr(comparison, "a_end_soc_kwh", None))
-    lp_end = _num(getattr(comparison, "b_end_soc_kwh", None))
-    price = _num(getattr(comparison, "soc_price_eur_kwh", None))
-    raw = None
-    if adjusted is not None and dp_end is not None and lp_end is not None:
-        raw = adjusted - (dp_end - lp_end) * (price or 0.0)
-    return {
-        "delta_eur": raw,
-        "soc_adjusted_delta_eur": adjusted,
-        "dp_end_soc_kwh": dp_end,
-        "lp_end_soc_kwh": lp_end,
+COMPARISON_NUMBERS = (
+    "realised_cost_eur",
+    "baseline_cost_eur",
+    "hindsight_cost_eur",
+    "regret_eur",
+)
+
+
+def _stored_figure(
+    section: Any, key: str
+) -> tuple[float | None, str | None, str | None]:
+    """``(value, label, reason)`` of one stored ``{value, label}`` figure."""
+    item = section.get(key) if isinstance(section, dict) else None
+    if not isinstance(item, dict):
+        return None, None, None
+    value = _num(item.get("value"))
+    label = item.get("label")
+    label = label if isinstance(label, str) and label in VALUE_LABELS else None
+    reason = item.get("reason")
+    reason = reason if isinstance(reason, str) and reason in MISSED_REASONS else None
+    return value, label if value is not None else None, reason
+
+
+def _comparison(
+    stored_day: Any, stored_record: Any, stored_regret: Any = None
+) -> dict[str, Any]:
+    """The settlement of the last closed day, in EUR, from the stored records.
+
+    Realised cost, plan-free baseline (self-consumption), hindsight optimum and
+    regret come from the stored evaluation; the issued-plan cost from the regret
+    ladder when it has it. Each figure keeps the label of its stored record.
+    ``saving_vs_baseline_eur`` is baseline minus realised. The end SoC of the
+    realised and the baseline run is reported so the cost difference is not
+    read without the SoC difference.
+    """
+    out: dict[str, Any] = {
+        "day": None,
+        **dict.fromkeys(COMPARISON_NUMBERS),
+        "issued_plan_cost_eur": None,
+        "saving_vs_baseline_eur": None,
+        "realised_end_soc_kwh": None,
+        "baseline_end_soc_kwh": None,
+        "labels": {},
+        "reason": None,
     }
+    if not isinstance(stored_record, dict):
+        out["reason"] = "no_closed_day"
+        return out
+    out["day"] = stored_day if isinstance(stored_day, str) else None
+    labels: dict[str, str | None] = {}
+    reasons: list[str] = []
+    for key in COMPARISON_NUMBERS:
+        value, label, reason = _stored_figure(stored_record, key)
+        out[key] = value
+        labels[key] = label
+        if value is None:
+            reasons.append(reason or "not_computed")
+    steps = stored_regret.get("steps") if isinstance(stored_regret, dict) else None
+    issued, issued_label, _ = _stored_figure(steps, "issued")
+    out["issued_plan_cost_eur"] = issued
+    labels["issued_plan_cost_eur"] = issued_label
+    soc = stored_record.get("end_soc_kwh")
+    for name in ("realised", "baseline"):
+        value, label, _ = _stored_figure(soc, name)
+        out[f"{name}_end_soc_kwh"] = value
+        labels[f"{name}_end_soc_kwh"] = label
+    realised, baseline = out["realised_cost_eur"], out["baseline_cost_eur"]
+    if realised is not None and baseline is not None:
+        out["saving_vs_baseline_eur"] = round(baseline - realised, 6)
+        labels["saving_vs_baseline_eur"] = (
+            "derived"
+            if labels["realised_cost_eur"] == labels["baseline_cost_eur"] == "derived"
+            else "model"
+        )
+    out["labels"] = labels
+    out["reason"] = reasons[0] if reasons else None
+    return out
 
 
 def _count(value: Any) -> int | None:
@@ -207,7 +263,6 @@ def _weather_quality(block: Any) -> dict[str, Any] | None:
 
 def insight_report(
     snapshot: Any,
-    comparison: Any,
     quality: Any,
     missed: Any,
     price_fill: Any = None,
@@ -216,6 +271,7 @@ def insight_report(
     trading_gain: Any = None,
     stored_day: Any = None,
     stored_record: Any = None,
+    stored_regret: Any = None,
 ) -> dict[str, Any]:
     """Return the JSON-serialisable insight block."""
 
@@ -235,7 +291,7 @@ def insight_report(
         "plan_terminal_basis": _enum(snap("plan_terminal_basis"), TERMINAL_BASES),
         "net_today_eur": _num(snap("net_today_eur")),
         "net_month_eur": _num(snap("net_month_eur")),
-        "comparison": _comparison(comparison),
+        "comparison": _comparison(stored_day, stored_record, stored_regret),
         "forecast_quality": {
             "coverage": _num(getattr(quality, "coverage", None)),
             "bias": _num(getattr(quality, "bias", None)),

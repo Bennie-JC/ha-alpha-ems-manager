@@ -61,7 +61,7 @@ def test_day_close_stores_a_quality_report_object() -> None:
     assert isinstance(report, QualityReport)
     assert report.n == 96
     assert report.bias == pytest.approx(-0.2)  # (0.4 - 0.5) / 0.5
-    block = insight_report(None, None, report, None)["forecast_quality"]
+    block = insight_report(None, report, None)["forecast_quality"]
     assert block == {
         "coverage": report.coverage,
         "bias": report.bias,
@@ -74,7 +74,7 @@ def test_day_close_stores_a_quality_report_object() -> None:
 def test_nothing_before_a_day_closes() -> None:
     coord = _coord()
     assert coord.insight_reports == {}
-    block = insight_report(None, None, None, None)["forecast_quality"]
+    block = insight_report(None, None, None)["forecast_quality"]
     assert block == {"coverage": None, "bias": None, "n": None, "calibrated": None}
 
 
@@ -149,7 +149,7 @@ def test_block_has_no_entity_ids() -> None:
     coord = _coord(_record(day))
     quality_mod.on_ingest(coord, day, TZ)
     quality_mod.on_ingest(coord, day + timedelta(days=1), TZ)
-    block = insight_report(None, None, coord.insight_reports["quality"], None)
+    block = insight_report(None, coord.insight_reports["quality"], None)
 
     def strings(value: Any) -> list[str]:
         if isinstance(value, str):

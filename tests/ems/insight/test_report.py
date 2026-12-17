@@ -20,13 +20,20 @@ def _strings(value):
 
 
 def test_all_none_when_nothing_is_known() -> None:
-    out = insight_report(None, None, None, None)
-    assert out["comparison"] == {
-        "delta_eur": None,
-        "soc_adjusted_delta_eur": None,
-        "dp_end_soc_kwh": None,
-        "lp_end_soc_kwh": None,
-    }
+    out = insight_report(None, None, None)
+    assert out["comparison"]["day"] is None
+    assert out["comparison"]["reason"] == "no_closed_day"
+    for key in (
+        "realised_cost_eur",
+        "baseline_cost_eur",
+        "hindsight_cost_eur",
+        "regret_eur",
+        "issued_plan_cost_eur",
+        "saving_vs_baseline_eur",
+        "realised_end_soc_kwh",
+        "baseline_end_soc_kwh",
+    ):
+        assert out["comparison"][key] is None
     assert out["forecast_quality"]["n"] is None
     assert out["missed"] == {
         "lost_eur": None,
@@ -53,18 +60,12 @@ def test_values_are_passed_through() -> None:
         net_today_eur=0.2,
         net_month_eur=3.0,
     )
-    cmp = SimpleNamespace(
-        delta_eur=0.5, a_end_soc_kwh=5.0, b_end_soc_kwh=4.0, soc_price_eur_kwh=0.1
-    )
     q = SimpleNamespace(coverage=0.8, bias=-0.1, n=100, calibrated=True)
     m = SimpleNamespace(lost_eur=0.7, bound_label="upper-bound")
-    out = insight_report(snap, cmp, q, m)
+    out = insight_report(snap, q, m)
     assert out["active_strategy"] == "lp"
     assert out["plan_terminal_slope_eur_kwh"] == 0.21
     assert out["plan_terminal_basis"] == "scenario_tail"
-    assert out["comparison"]["soc_adjusted_delta_eur"] == 0.5
-    assert abs(out["comparison"]["delta_eur"] - 0.4) < 1e-9
-    assert out["comparison"]["dp_end_soc_kwh"] == 5.0
     assert out["forecast_quality"] == {
         "coverage": 0.8,
         "bias": -0.1,
@@ -87,7 +88,7 @@ def test_strings_outside_the_closed_enums_are_dropped() -> None:
         active_strategy="sensor.house_load", fallback_reason="free text"
     )
     m = SimpleNamespace(lost_eur=float("nan"), bound_label="sensor.x_y")
-    out = insight_report(snap, None, None, m)
+    out = insight_report(snap, None, m)
     assert out["active_strategy"] is None
     assert out["fallback_reason"] is None
     assert out["plan_terminal_basis"] is None
@@ -99,13 +100,13 @@ def test_strings_outside_the_closed_enums_are_dropped() -> None:
 
 
 def test_curtailment_key_is_none_without_the_argument() -> None:
-    assert insight_report(None, None, None, None)["curtailment"] is None
+    assert insight_report(None, None, None)["curtailment"] is None
 
 
 def test_curtailment_is_always_marked_not_executable() -> None:
     from custom_components.alpha_ems_manager.ems.insight.missed import CurtailValue
 
-    out = insight_report(None, None, None, None, curtail=CurtailValue(1.5, 3.0))
+    out = insight_report(None, None, None, curtail=CurtailValue(1.5, 3.0))
     assert out["curtailment"] == {
         "eur": 1.5,
         "kwh_curtailed": 3.0,
@@ -123,9 +124,7 @@ def _wq(**over):
         "n": 90,
     }
     block.update(over)
-    return insight_report(None, None, None, None, weather_quality=block)[
-        "weather_quality"
-    ]
+    return insight_report(None, None, None, weather_quality=block)["weather_quality"]
 
 
 def test_mae_by_lead_published() -> None:
@@ -149,7 +148,7 @@ def test_in_sample_r2_is_labelled_upper_estimate() -> None:
 
 
 def test_no_data_reports_none() -> None:
-    assert insight_report(None, None, None, None)["weather_quality"] is None
+    assert insight_report(None, None, None)["weather_quality"] is None
     out = _wq(
         mae_by_lead={"3h": None},
         load_r2_with_weather=None,
@@ -184,7 +183,7 @@ _STORED = {
 
 def test_missed_falls_back_to_the_stored_evaluation() -> None:
     out = insight_report(
-        None, None, None, None, stored_day="2026-12-16", stored_record=_STORED
+        None, None, None, stored_day="2026-12-16", stored_record=_STORED
     )
     assert out["missed"] == {
         "lost_eur": 1.25,
@@ -200,9 +199,7 @@ def test_missed_memory_report_wins_over_the_stored_record() -> None:
     from types import SimpleNamespace
 
     m = SimpleNamespace(lost_eur=0.7, bound_label="upper-bound")
-    out = insight_report(
-        None, None, None, m, stored_day="2026-12-16", stored_record=_STORED
-    )
+    out = insight_report(None, None, m, stored_day="2026-12-16", stored_record=_STORED)
     assert out["missed"]["source"] == "memory"
     assert out["missed"]["lost_eur"] == 0.7
     assert out["missed"]["day"] is None
@@ -211,11 +208,75 @@ def test_missed_memory_report_wins_over_the_stored_record() -> None:
 def test_missed_stored_not_computed_gives_its_reason() -> None:
     record = {"regret_eur": {"label": "not computed", "reason": "no_prices"}}
     out = insight_report(
-        None, None, None, None, stored_day="2026-12-16", stored_record=record
+        None, None, None, stored_day="2026-12-16", stored_record=record
     )
     assert out["missed"]["lost_eur"] is None
     assert out["missed"]["reason"] == "no_prices"
     assert out["missed"]["source"] == "stored"
     unknown = {"regret_eur": {"label": "not computed", "reason": "weird"}}
-    out = insight_report(None, None, None, None, stored_day="d", stored_record=unknown)
+    out = insight_report(None, None, None, stored_day="d", stored_record=unknown)
     assert out["missed"]["reason"] == "not_computed"
+
+
+_SETTLED = {
+    "realised_cost_eur": {"value": 2.0, "label": "derived"},
+    "baseline_cost_eur": {"value": 3.5, "label": "derived"},
+    "hindsight_cost_eur": {"value": 1.5, "label": "model"},
+    "regret_eur": {"value": 0.5, "label": "model"},
+    "end_soc_kwh": {
+        "realised": {"value": 4.0, "label": "derived"},
+        "hindsight": {"value": 5.0, "label": "model"},
+        "baseline": {"value": 3.0, "label": "model"},
+    },
+}
+
+
+def test_comparison_settles_the_stored_day_in_euros() -> None:
+    regret = {"steps": {"issued": {"value": 2.25, "label": "model"}}}
+    out = insight_report(
+        None,
+        None,
+        None,
+        stored_day="2026-12-16",
+        stored_record=_SETTLED,
+        stored_regret=regret,
+    )["comparison"]
+    assert out["day"] == "2026-12-16"
+    assert out["realised_cost_eur"] == 2.0
+    assert out["baseline_cost_eur"] == 3.5
+    assert out["hindsight_cost_eur"] == 1.5
+    assert out["regret_eur"] == 0.5
+    assert out["issued_plan_cost_eur"] == 2.25
+    assert out["saving_vs_baseline_eur"] == 1.5  # baseline - realised
+    assert out["realised_end_soc_kwh"] == 4.0
+    assert out["baseline_end_soc_kwh"] == 3.0
+    assert out["labels"]["realised_cost_eur"] == "derived"
+    assert out["labels"]["hindsight_cost_eur"] == "model"
+    assert out["labels"]["saving_vs_baseline_eur"] == "derived"
+    assert out["reason"] is None
+    json.dumps(out)
+
+
+def test_comparison_saving_is_model_labelled_when_an_input_is() -> None:
+    record = {**_SETTLED, "baseline_cost_eur": {"value": 3.5, "label": "model"}}
+    out = insight_report(None, None, None, stored_day="d", stored_record=record)
+    assert out["comparison"]["labels"]["saving_vs_baseline_eur"] == "model"
+
+
+def test_comparison_without_a_ladder_has_no_issued_cost() -> None:
+    out = insight_report(None, None, None, stored_day="d", stored_record=_SETTLED)
+    assert out["comparison"]["issued_plan_cost_eur"] is None
+    assert out["comparison"]["regret_eur"] == 0.5
+
+
+def test_comparison_names_the_reason_for_a_missing_figure() -> None:
+    record = {
+        **_SETTLED,
+        "baseline_cost_eur": {"label": "not computed", "reason": "no_baseline"},
+    }
+    out = insight_report(None, None, None, stored_day="d", stored_record=record)
+    cmp = out["comparison"]
+    assert cmp["baseline_cost_eur"] is None
+    assert cmp["saving_vs_baseline_eur"] is None
+    assert cmp["realised_cost_eur"] == 2.0
+    assert cmp["reason"] == "no_baseline"

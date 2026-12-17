@@ -708,6 +708,47 @@ async def test_insight_missed_reads_stored_evaluation_when_memory_is_empty(
     assert payload["insight"]["missed"]["reason"] == "no_prices"
 
 
+async def test_insight_comparison_settles_the_stored_day(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The comparison shows the stored day's costs in EUR, or says why not."""
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    coordinator = setup_integration.runtime_data
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    empty = payload["insight"]["comparison"]
+    assert empty["realised_cost_eur"] is None
+    assert empty["saving_vs_baseline_eur"] is None
+    assert empty["reason"] == "no_closed_day"
+
+    yesterday = (dt_util.now().date() - timedelta(days=1)).isoformat()
+    coordinator.evidence_store.merge_section(
+        yesterday,
+        "evaluation",
+        {
+            "realised_cost_eur": {"value": 2.0, "label": "derived"},
+            "baseline_cost_eur": {"value": 3.5, "label": "derived"},
+            "hindsight_cost_eur": {"value": 1.5, "label": "model"},
+            "regret_eur": {"value": 0.5, "label": "model"},
+        },
+    )
+    coordinator.evidence_store.merge_section(
+        yesterday, "regret", {"steps": {"issued": {"value": 2.25, "label": "model"}}}
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    cmp = payload["insight"]["comparison"]
+    assert cmp["day"] == yesterday
+    assert cmp["realised_cost_eur"] == 2.0
+    assert cmp["baseline_cost_eur"] == 3.5
+    assert cmp["hindsight_cost_eur"] == 1.5
+    assert cmp["regret_eur"] == 0.5
+    assert cmp["issued_plan_cost_eur"] == 2.25
+    assert cmp["saving_vs_baseline_eur"] == 1.5
+    assert cmp["reason"] is None
+
+
 async def test_insight_reconciliation_with_data(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:

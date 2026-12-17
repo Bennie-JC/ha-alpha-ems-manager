@@ -95,7 +95,7 @@ def test_unknown_when_plan_does_not_fit_the_problem():
 
 
 def test_report_carries_figure_unit_and_both_texts():
-    block = insight_report(None, None, None, None, trading_gain=1.25)
+    block = insight_report(None, None, None, trading_gain=1.25)
     assert block["trading_gain_vs_self_consumption_eur"] == 1.25
     expl = block["trading_gain_explanation"]
     assert expl == {
@@ -105,8 +105,7 @@ def test_report_carries_figure_unit_and_both_texts():
     }
     assert "wear" in expl["en"] and "slijtage" in expl["nl"]
     assert (
-        insight_report(None, None, None, None)["trading_gain_vs_self_consumption_eur"]
-        is None
+        insight_report(None, None, None)["trading_gain_vs_self_consumption_eur"] is None
     )
 
 

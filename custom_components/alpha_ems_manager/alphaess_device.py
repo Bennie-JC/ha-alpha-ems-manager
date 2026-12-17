@@ -1490,6 +1490,29 @@ def plan_dispatch_cleanup(
     )
 
 
+def is_stop_or_cleanup_steps(steps: tuple[CommandStep, ...]) -> bool:
+    """Return whether ``steps`` is exactly the stop set or exactly a cleanup set.
+
+    The outage gate lets exactly these through. Classified by the full shape and
+    values, not by entity ids: the stop set equals :func:`plan_dispatch_stop`,
+    and a cleanup set equals :func:`plan_dispatch_cleanup` for some cutoff (or
+    none). A partial write of the same entities (a power correction, a cutoff or
+    re-arm write, a hold renewal) is neither. Intents are free strings, hence
+    the shape test.
+    """
+    steps = tuple(steps)
+    if not steps:
+        return False
+    if steps == plan_dispatch_stop():
+        return True
+    if steps == plan_dispatch_cleanup(None):
+        return True
+    cutoffs = [step for step in steps if step.entity_id == DISPATCH_CUTOFF_SOC]
+    if len(cutoffs) != 1 or cutoffs[0].value is None:
+        return False
+    return steps == plan_dispatch_cleanup(cutoffs[0].value)
+
+
 def plan_dispatch_floor_hold(
     floor_soc_percent: int,
     duration_minutes: int,

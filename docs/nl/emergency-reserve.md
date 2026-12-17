@@ -214,3 +214,12 @@ los (stop, daarna de rustwaarden), zodat de omvormer het huis zelf voedt. De hol
 opnieuw geschreven zodra de batterij op of binnen 2 punten boven de ondergrens zit; ertussen
 verandert er niets, zodat een laadtoestand die rond een drempel schommelt geen herhaalde
 writes veroorzaakt. De eigen afkapinstelling van de omvormer wordt nooit geschreven.
+
+### Tijdens een stroomuitval
+
+Zolang de netstatus vermoed, gedeeltelijk, bevestigd of herstellend is, schrijft de EMS geen
+dispatch-commando's. De ondergrens-hold en runs worden niet geschreven of vernieuwd, en een
+lopende hold of run wordt één keer gestopt. Alleen de stop en de opruiming naar rustwaarden
+worden nog verstuurd; die opruiming schrijft alleen de teruggelezen afslagwaarde van de omvormer
+(niets als die onleesbaar is). De eigen ontlaadgrens van je omvormer blijft gelden. Zonder
+netstatus verandert er niets.
