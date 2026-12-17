@@ -679,3 +679,27 @@ def test_realized_window_uses_tariff_prices(sealable) -> None:
         coordinator._realized_series(record, (plain[0], plain[1]), limits), limits
     )
     assert window.realized_no_battery_cost_eur != old.realized_no_battery_cost_eur
+
+
+async def test_sealing_a_day_seals_its_finance_row_once(sealable) -> None:
+    """The finance hook runs inside the real seal pass and never replaces a row."""
+    from custom_components.alpha_ems_manager.ems_runner import SealedDay
+
+    coordinator, plan, yesterday, today = sealable
+    iso = yesterday.isoformat()
+    # The LP ledger stores wear as a negative return component.
+    sealed_lp = SealedDay(iso, 0.0, 0.0, -0.4, 0.0, -0.4, 96, 0.0, True, None, 10.0, 0)
+    coordinator.ems_shadow.net_return._sealed_days = [sealed_lp]
+    store = coordinator.finance_day_store
+    assert store.get_row(iso) is None
+
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    row = store.get_row(iso)
+    assert row is not None
+    assert row["wear_eur"] == pytest.approx(0.4)  # positive cost
+    assert row["planned_net_cost_eur"] is None
+    assert row["reasons"]["planned_net_cost_eur"]
+
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 0
+    assert store.get_row(iso) == row
+    assert store.ignored == 0

@@ -142,6 +142,65 @@ def classify_counter_side(
     return CounterSide(SIDE_UNDETERMINED, "no_match", window)
 
 
+#: Source label of a round trip learned from AC-side counters.
+SOURCE_COUNTERS: Final = "counters"
+#: Counter throughput (kWh) at which the counter round trip reaches its cap.
+CONFIDENCE_FULL_KWH: Final = 20.0
+#: A single short window never counts as a proven value.
+CONFIDENCE_CAP: Final = 0.6
+
+
+@dataclass(frozen=True, slots=True)
+class CounterRoundTrip:
+    """AC round trip from counters; ``value`` is ``None`` with a ``reason``."""
+
+    value: float | None
+    confidence: float
+    reason: str
+
+
+def ac_round_trip(
+    samples: Sequence[CounterSample], verdict: CounterSide
+) -> CounterRoundTrip:
+    """AC round trip over the window: discharge / (charge - stored change).
+
+    Only an ``ac`` verdict counts (the counters then include the inverter
+    loss, so the inverter factor is 1.0). Otherwise, or when the net energy
+    that went through the battery is too small or the ratio is not a
+    plausible efficiency, there is no value; nothing is counted as zero.
+    """
+    if verdict.side != SIDE_AC:
+        return CounterRoundTrip(None, 0.0, f"side_{verdict.side}")
+    if len(samples) < 2:
+        return CounterRoundTrip(None, 0.0, "window_too_short")
+    first, last = samples[0], samples[-1]
+    values = [
+        _num(v)
+        for v in (
+            first.charge_kwh,
+            last.charge_kwh,
+            first.discharge_kwh,
+            last.discharge_kwh,
+            first.soc_kwh,
+            last.soc_kwh,
+        )
+    ]
+    if any(v is None for v in values):
+        return CounterRoundTrip(None, 0.0, "non_numeric")
+    c0, c1, d0, d1, s0, s1 = values  # type: ignore[misc]
+    charge, discharge = c1 - c0, d1 - d0
+    if charge < 0 or discharge < 0:
+        return CounterRoundTrip(None, 0.0, "negative_delta")
+    stored_in = charge - (s1 - s0)
+    if discharge < MIN_THROUGHPUT_KWH / 2 or stored_in < MIN_THROUGHPUT_KWH / 2:
+        return CounterRoundTrip(None, 0.0, "delta_too_small")
+    ratio = discharge / stored_in
+    if not 0.0 < ratio < 1.0:
+        return CounterRoundTrip(None, 0.0, "implausible_ratio")
+    confidence = CONFIDENCE_CAP * min(1.0, (charge + discharge) / CONFIDENCE_FULL_KWH)
+    return CounterRoundTrip(ratio, round(confidence, 4), "from_ac_counters")
+
+
 class CounterWindow:
     """Bounded in-memory sample window fed by the coordinator tick.
 

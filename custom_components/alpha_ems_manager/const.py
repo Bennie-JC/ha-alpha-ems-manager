@@ -273,6 +273,11 @@ QUARTER_STORE_SAVE_DELAY: Final = 30
 RUNTIME_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.runtime"
 RUNTIME_STORAGE_VERSION: Final = 1
 RUNTIME_STORE_SAVE_DELAY: Final = 30
+# Finance day store: one sealed row per local day, own key and version.
+FINANCE_DAY_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.finance_days"
+FINANCE_DAY_STORAGE_VERSION: Final = 1
+FINANCE_DAY_SAVE_DELAY: Final = 30
+FINANCE_DAY_RETENTION_DAYS: Final = 400
 # Evidence store: per-day sections of evaluation evidence, one partition per
 # month, own version. Holds no prices (PriceStore stays the only price store).
 EVIDENCE_STORAGE_KEY: Final = f"{DOMAIN}.{{entry_id}}.ev.{{month}}"

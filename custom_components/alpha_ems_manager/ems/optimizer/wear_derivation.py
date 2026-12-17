@@ -266,6 +266,10 @@ def resolve_wear_dc(
         "floor_eur_per_ac_kwh": floor_ac,
         "floor_eur_per_dc_kwh": floor_dc,
         "floor_binding": False,
+        # False in the fallback branch: wear is not derived there, so the
+        # residual value is not used for the number (``residual_value_percent``
+        # stays None while ``warranty_terms`` still lists the applied value).
+        "residual_applied_in_wear": False,
         # Alias of ``floor_eur_per_ac_kwh`` for older readers (not an override).
         "override_eur_per_ac_kwh": floor_ac,
         "warranty_years": terms["warranty_years"].value,
@@ -284,7 +288,11 @@ def resolve_wear_dc(
             MIN_BATTERY_RESIDUAL_VALUE_PERCENT,
             MAX_BATTERY_RESIDUAL_VALUE_PERCENT,
         )
-        inputs.update(warranty_cycles=cycles, residual_value_percent=residual)
+        inputs.update(
+            warranty_cycles=cycles,
+            residual_value_percent=residual,
+            residual_applied_in_wear=True,
+        )
         average = derive_wear_eur_per_dc_kwh(net, 0.0, residual, cycles, capacity)
         inputs["average_eur_per_dc_kwh"] = average
         value = average * marginal

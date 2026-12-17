@@ -404,6 +404,7 @@ async def test_battery_efficiency_block(
         "confidence",
         "round_trip_visible",
         "round_trip",
+        "inverter_source",
     }
     assert block["inverter_profile"]["source"] in {
         "registry",
@@ -472,6 +473,7 @@ OUTAGE_KEYS = {
     "mode_seconds",
     "safety_hits",
     "safety_hit_total",
+    "grid",
 }
 
 
@@ -925,9 +927,19 @@ async def test_battery_efficiency_counter_side_block_keys_are_pinned(
         "reason",
         "side",
         "window_hours",
+        "round_trip",
         "charge_counter_configured",
         "discharge_counter_configured",
     }
+    assert set(block["round_trip"]) == {
+        "value",
+        "source",
+        "confidence",
+        "eta_i",
+        "reason",
+    }
+    assert block["round_trip"]["source"] is None
+    assert block["round_trip"]["reason"] == "side_undetermined"
     assert block["label"] == "not computed"
     assert block["reason"] == "window_too_short"
     assert block["side"] == "undetermined"

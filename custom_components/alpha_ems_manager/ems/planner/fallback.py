@@ -101,11 +101,15 @@ class FallbackChain:
         cycle_minutes: int | None = None,
         recovery_started_at: datetime | None = None,
         reloads: int = 0,
+        restored_streak: int = 0,
     ) -> None:
         # ``resumed`` (default): a working LP steers from the first cycle. A
         # cold start without a valid restart marker passes False and starts at
         # zero, so the 3-cycle hysteresis applies.
         self.ok_streak = RECOVERY_CYCLES if resumed else 0
+        if not resumed and recovery_started_at is not None:
+            # A fresh recovery stamp (never enough to release by itself).
+            self.ok_streak = max(0, min(int(restored_streak), RECOVERY_CYCLES - 1))
         self._seen_ok = False
         # A solve attempt (ok or a real failure) has been seen since startup.
         # Until then a plan-less round (status None) is neutral for the streak.
