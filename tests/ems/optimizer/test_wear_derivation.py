@@ -506,6 +506,55 @@ def test_capacity_diagnostics_with_missing_learned() -> None:
     assert got["used_capacity_kwh"] == got["nominal_capacity_kwh"] == 20.0
 
 
+def test_soh_reported_separately() -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    got = resolved_wear_dc(_coordinator(OPTS, 18.0))
+    assert got.inputs["soh_percent"] == pytest.approx(90.0)
+    full = resolved_wear_dc(_coordinator(OPTS, 20.0))
+    assert full.inputs["soh_percent"] == pytest.approx(100.0)
+    assert full.inputs["wear_eur_per_dc_kwh_at_nominal_capacity"] == pytest.approx(
+        full.eur_per_dc_kwh
+    )
+
+
+def test_wear_at_nominal_capacity_independent_of_fade() -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    faded = resolved_wear_dc(_coordinator(OPTS, 18.0))
+    fresh = resolved_wear_dc(_coordinator(OPTS, 20.0))
+    nominal = "wear_eur_per_dc_kwh_at_nominal_capacity"
+    assert faded.inputs[nominal] == pytest.approx(fresh.inputs[nominal])
+    assert faded.inputs[nominal] == pytest.approx(faded.eur_per_dc_kwh * 0.9)
+    assert faded.inputs["nominal_floor_binding"] is False
+    # value is unchanged by the new inputs
+    assert faded.eur_per_dc_kwh == pytest.approx(10000 / (10000 * 18.0))
+
+
+def test_nominal_wear_respects_floor() -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    # 0.0500 AC floor lies above the nominal wear (0.05 / 20 kWh ... 0.0500)
+    opts = {**OPTS, "battery_throughput_cost_eur_per_kwh": 0.5}
+    got = resolved_wear_dc(_coordinator(opts, 18.0))
+    assert got.inputs["nominal_floor_binding"] is True
+    assert got.inputs["wear_eur_per_dc_kwh_at_nominal_capacity"] == pytest.approx(
+        got.inputs["floor_eur_per_dc_kwh"]
+    )
+
+
+def test_soh_null_without_learned_capacity() -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    got = resolved_wear_dc(_coordinator(OPTS, None)).inputs
+    assert got["soh_percent"] is None
+    assert got["wear_eur_per_dc_kwh_at_nominal_capacity"] is not None
+    bare = resolve_wear_dc(OPTS, None, "option", 1.0, 1.0).inputs
+    assert bare["soh_percent"] is None
+    assert bare["wear_eur_per_dc_kwh_at_nominal_capacity"] is None
+    assert bare["nominal_floor_binding"] is False
+
+
 def test_wear_value_unchanged_by_capacity_inputs() -> None:
     plain = resolve_wear_dc(OPTS, 18.0, "system", 0.95, 0.95, 1.2, 1.1)
     with_inputs = resolve_wear_dc(
