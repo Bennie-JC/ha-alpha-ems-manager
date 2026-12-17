@@ -42,6 +42,7 @@ from ..ems.insight.regret_ladder import (
 from ..ems_bridge import (
     _battery,
     entry_options,
+    settlement_assumptions,
     snapshot_from_coordinator,
     wear_for_battery,
 )
@@ -253,7 +254,13 @@ async def async_close_day(coord: Any, day: date, tz: Any) -> None:
         _store_evaluation(
             coord,
             day,
-            build_record(report, base_return, base_end_soc, len(inputs.actuals)),
+            build_record(
+                report,
+                base_return,
+                base_end_soc,
+                len(inputs.actuals),
+                assumptions=settlement_assumptions(coord),
+            ),
         )
         try:
             reserve = coord._reserve_percent_now()

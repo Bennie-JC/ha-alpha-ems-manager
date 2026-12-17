@@ -221,7 +221,12 @@ A day only counts once it is closed. If there are none yet, the sensor reads `un
 `net_today_eur`, `net_month_eur`, a `comparison` (settlement of the last closed day in EUR: `day`,
 `realised_cost_eur`, `baseline_cost_eur`, `hindsight_cost_eur`, `regret_eur`,
 `issued_plan_cost_eur`, `saving_vs_baseline_eur`, the end SoC of realised and baseline,
-`labels` and a `reason` when nothing is stored), `forecast_quality`
+`labels`, one `assumptions` block (the efficiency and wear with their sources the figures were
+computed with: `round_trip_percent`, `round_trip_source`, `wear_eur_per_dc_kwh`, `wear_source`;
+`null` when the stored day has none), `sections` (per figure an `assumptions_ref` to that block
+and its own mismatch flag), `assumptions_mismatch` with `assumptions_mismatch_fields` (a figure
+recorded another efficiency or wear than the block), `flags` (`assumptions_unrecorded` for an old
+record) and a `reason` when nothing is stored), `forecast_quality`
 (`coverage`, `bias`, `n`, `calibrated`) and `missed` (`lost_eur`, `bound_label`).
 Unknown values are `null`. Only numbers and fixed labels appear: no entity ids and no series.
 

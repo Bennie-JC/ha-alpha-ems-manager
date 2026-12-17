@@ -168,9 +168,9 @@ def test_cycles_and_wear_follow_throughput_and_discharge():
     rate = rig.wear_rate
     # The resolver reads the stored option from the entry options, which this
     # coordinator stub does not carry; the 0.05 on ``config`` is not a floor
-    # input, so the rate is the derived default (11000 EUR, 10000 cycles), per
+    # input, so the rate is the derived default (9750 EUR net, 10000 cycles), per
     # DC kWh discharged (twice the per-throughput rate).
-    assert rate == pytest.approx(11000.0 / (10000 * CAPACITY_KWH))
+    assert rate == pytest.approx(9750.0 / (10000 * CAPACITY_KWH))
     assert rate > 0
     assert abs(net.wear_eur) == pytest.approx(rate * discharge, abs=TOL)
 

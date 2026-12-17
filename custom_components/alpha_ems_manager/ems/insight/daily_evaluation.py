@@ -61,17 +61,22 @@ def build_record(
     steps: int,
     same_physics: bool = False,
     tolerance_eur: float = REGRET_TOLERANCE_EUR,
+    assumptions: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The evaluation record of a day from its missed-value report.
 
     ``baseline_*`` are ``None`` when the baseline could not be simulated.
+    ``assumptions`` is the one resolved set (efficiency, wear, sources) of the
+    day; it is stored once per record and omitted when not given.
     """
     realised = -report.realised_eur
     hindsight = -report.perfect_eur
     regret = realised - hindsight
     flags = [FLAG_TOLERANCE_EXCEEDED] if regret < -tolerance_eur else []
     no_base = "no_baseline"
+    extra = {"assumptions": dict(assumptions)} if assumptions else {}
     return {
+        **extra,
         "realised_cost_eur": _num(realised, LABEL_DERIVED, "no_realised"),
         "hindsight_cost_eur": _num(hindsight, LABEL_MODEL, "no_hindsight"),
         "baseline_cost_eur": _num(

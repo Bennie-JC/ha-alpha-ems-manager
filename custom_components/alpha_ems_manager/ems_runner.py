@@ -1047,6 +1047,58 @@ def _extend_prices(
         return [], []
 
 
+def _published_prices(
+    cfg: Any,
+    view: RefreshView,
+    first: datetime,
+    by_start: dict[datetime, Any],
+    n: int,
+    horizon_steps: int,
+) -> tuple[list[float], list[float]]:
+    """All-in prices of published market quarters right after the supplier run.
+
+    Takes the contiguous quarters of ``view.market_quarters`` starting at
+    quarter ``n`` and converts them like :func:`_extend_prices` does (same
+    options, same rules). Nothing is added when there are no such quarters,
+    no tariff options, when a supplier price exists after the gap (an interior
+    hole is never filled) or on any failure.
+    """
+    if n <= 0 or n >= horizon_steps or not view.market_quarters:
+        return [], []
+    held = dict(view.market_quarters)
+    starts: list[datetime] = []
+    at = first + _STEP * n
+    while len(starts) + n < horizon_steps and at in held:
+        starts.append(at)
+        at += _STEP
+    if not starts:
+        return [], []
+    gap = first + _STEP * n
+    if any(
+        t >= gap
+        and iv.import_price_eur_kwh is not None
+        and iv.export_price_eur_kwh is not None
+        for t, iv in by_start.items()
+    ):
+        return [], []
+    try:
+        opts = _tariff_options(cfg, view.tz, starts)
+        if opts is None:
+            return [], []
+        from .ems_runtime.registry_notice import effective_rules
+
+        return AllInPriceService.prices(
+            [held[t] for t in starts], starts, opts, view.tz, effective_rules()
+        )
+    except Exception as err:
+        _LOGGER.warning(
+            "EMS published-price conversion failed (%s: %s)",
+            type(err).__name__,
+            err,
+        )
+        return [], []
+
+
 def _tariff_prices(
     cfg: Any,
     view: RefreshView,
@@ -1798,10 +1850,16 @@ def snapshot_from_refresh(
             # so the placeholder price is floored at zero.
             market.append(max(price, 0.0))
             at += _STEP
-    supplier_steps = len(imports)
     netting_quarters, feed_in_prices = _netting_context(
-        cfg, view, first, by_start, supplier_steps
+        cfg, view, first, by_start, len(imports)
     )
+    if imports:
+        pub_imp, pub_exp = _published_prices(
+            cfg, view, first, by_start, len(imports), horizon_steps
+        )
+        imports, exports = imports + pub_imp, exports + pub_exp
+    # Published market quarters count as priced, not forecast-filled.
+    supplier_steps = len(imports)
     add_imp, add_exp = _extend_prices(
         cfg, view, now, first, by_start, imports, exports, horizon_steps
     )
@@ -3146,9 +3204,13 @@ class ShadowRunner:
             if store is None:
                 return
             day, key = quarter_key(trace, tz)
+            execution = execution_entry(trace)
+            flagged = getattr(coordinator, "is_outage_quarter", None)
+            if callable(flagged) and flagged(trace.slot_start) is True:
+                execution["outage"] = True
             entries = (
                 (SECTION_PLANS, plan_entry(trace, self.committed_samples)),
-                (SECTION_EXECUTION, execution_entry(trace)),
+                (SECTION_EXECUTION, execution),
                 (SECTION_QUARTER_HISTORY, history_entry(trace)),
             )
             for section, entry in entries:

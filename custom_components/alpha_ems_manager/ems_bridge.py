@@ -1371,6 +1371,33 @@ def resolved_wear_dc(
     )
 
 
+def settlement_assumptions(coordinator: Any) -> dict[str, Any]:
+    """The efficiency and wear (with sources) a settlement is computed with.
+
+    Read from the planner's own resolvers; the wear without the capacity raise.
+    Total: a failing resolver leaves its two fields ``None``.
+    """
+    out: dict[str, Any] = {
+        "round_trip_percent": None,
+        "round_trip_source": None,
+        "wear_eur_per_dc_kwh": None,
+        "wear_source": None,
+    }
+    try:
+        eff = resolve_coordinator_efficiency(coordinator)
+        out["round_trip_percent"] = float(eff.value_pct)
+        out["round_trip_source"] = str(eff.source)
+    except Exception:
+        pass
+    try:
+        wear = resolved_wear_dc(coordinator, apply_raise=False)
+        out["wear_eur_per_dc_kwh"] = float(wear.eur_per_dc_kwh)
+        out["wear_source"] = str(wear.source)
+    except Exception:
+        pass
+    return out
+
+
 def efficiency_evidence_fields(learned: Any) -> dict[str, Any]:
     """The three evidence fields ``resolve_efficiency`` needs, for both builders."""
     return {
