@@ -133,3 +133,92 @@ def test_a_cached_registry_update_is_visible_as_an_attribute() -> None:
 def test_no_update_attribute_without_a_cached_candidate() -> None:
     attrs = _sensor(_coordinator()).extra_state_attributes
     assert "registry_update_version" not in attrs
+
+
+def test_user_confirmed_record_shows_its_time_and_source() -> None:
+    from custom_components.alpha_ems_manager.ems_runtime import tariff_auto_confirm
+
+    coordinator = _coordinator()
+    record = tariff_auto_confirm.user_confirmed_record("supplier-a", "contract-1")
+    assert record["source"] == "user_confirmed"
+    set_last_applied(coordinator.hass, "e1", record)
+    sensor = _sensor(coordinator)
+    assert sensor.native_value == datetime.fromisoformat(record["applied_at"])
+    assert sensor.extra_state_attributes["supplier_id"] == "supplier-a"
+
+
+def test_confirmation_without_record_is_not_no_period_applied() -> None:
+    from custom_components.alpha_ems_manager.sensor_provider import (
+        unavailable_reason,
+    )
+
+    coordinator = _coordinator()
+    key = "ng_tariffs_updated"
+    assert unavailable_reason(coordinator, key)["code"] == "no_period_applied"
+    coordinator.entry.options = {"user_terms": {"confirmations": [{"version": 1}]}}
+    assert unavailable_reason(coordinator, key) is None
+    coordinator.entry.options = {"user_terms": {"confirmations": []}}
+    assert unavailable_reason(coordinator, key)["code"] == "no_period_applied"
+
+
+def test_record_user_confirmation_writes_store_and_mirror(monkeypatch) -> None:
+    from custom_components.alpha_ems_manager.ems_runtime import tariff_auto_confirm
+
+    saved: list[dict] = []
+
+    class _Cache:
+        def __init__(self, hass, entry_id) -> None:
+            pass
+
+        async def async_set_last_applied(self, record) -> None:
+            saved.append(record)
+
+    monkeypatch.setattr(tariff_auto_confirm, "RegistryCache", _Cache)
+    hass = SimpleNamespace(data={})
+    asyncio.run(
+        tariff_auto_confirm.async_record_user_confirmation(hass, "e1", "s", "c")
+    )
+    assert saved[0]["source"] == "user_confirmed"
+    assert sensor_module.last_applied(hass, "e1")["source"] == "user_confirmed"
+
+
+def test_auto_record_carries_its_own_source() -> None:
+    from datetime import date
+
+    from custom_components.alpha_ems_manager.ems_runtime import tariff_auto_confirm
+
+    new = SimpleNamespace(
+        valid_from=date(2031, 1, 1),
+        valid_to=None,
+        version=1,
+        supplier_id="s",
+        contract_id="c",
+    )
+    record = tariff_auto_confirm._record(
+        new, SimpleNamespace(data_version=1), "2031-01-01T00:00:00+00:00"
+    )
+    assert record["source"] == "auto_confirmed"
+
+
+def test_flow_finish_records_only_a_changed_confirmation() -> None:
+    from custom_components.alpha_ems_manager import config_flow
+
+    created: list = []
+    confirmed = {"confirmations": [{"version": 1}]}
+
+    def _flow(old) -> SimpleNamespace:
+        hass = SimpleNamespace(
+            async_create_task=lambda coro: (created.append(1), coro.close())
+        )
+        return SimpleNamespace(
+            hass=hass,
+            config_entry=SimpleNamespace(entry_id="e1", options={"user_terms": old}),
+        )
+
+    record = config_flow.AlphaEmsOptionsFlow._record_confirmation_change
+    record(_flow({}), {"user_terms": confirmed})
+    assert created == [1]
+    record(_flow(confirmed), {"user_terms": confirmed})  # unchanged
+    record(_flow({}), {"user_terms": {"confirmations": []}})  # nothing confirmed
+    record(_flow({}), {})  # cancelled / untouched
+    assert created == [1]
