@@ -217,7 +217,9 @@ Notes:
   load).
 - **`quarters`** is a list with one entry per LP step over the full solver horizon, with
   `start`, `soc_pct`, `soc_kwh`, `battery_kw`, `house_load_kw`, `pv_kw`, `import_kw`,
-  `export_kw`, `import_price`, `export_price` and `action`. It is not recorded in the
+  `export_kw`, `import_price`, `export_price`, `action` and `reason`. `reason` is null for an executable quarter; an
+  export below the minimum delivery is shown as `self_consume` with reason
+  `below_minimum_delivery`, because nothing is sold. It is not recorded in the
   history database.
 - **Instants** such as `start` use a single ISO-8601 UTC format.
 - **`reason`** on `minimum_soc_forecast` is the reserve-floor reason of the plan

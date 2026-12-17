@@ -202,7 +202,9 @@ Toelichting:
   het huisverbruik).
 - **`quarters`** is een lijst met één item per LP-stap over de hele rekenhorizon, met
   `start`, `soc_pct`, `soc_kwh`, `battery_kw`, `house_load_kw`, `pv_kw`, `import_kw`,
-  `export_kw`, `import_price`, `export_price` en `action`. De lijst wordt niet in de
+  `export_kw`, `import_price`, `export_price`, `action` en `reason`. `reason` is null bij een uitvoerbaar kwartier; een
+  export onder de minimale levering staat als `self_consume` met reden
+  `below_minimum_delivery`, omdat er niets wordt verkocht. De lijst wordt niet in de
   geschiedenisdatabase vastgelegd.
 - **Tijdstippen** zoals `start` hebben één ISO-8601-UTC-notatie.
 - **`reason`** op `minimum_soc_forecast` is de reden voor de reservegrens in de

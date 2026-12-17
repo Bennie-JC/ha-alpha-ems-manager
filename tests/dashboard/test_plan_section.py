@@ -683,3 +683,57 @@ def test_decision_attributes_carry_the_gate_fields_json_serialisable():
     }
     empty = SimpleNamespace(ems_shadow=SimpleNamespace(tariff_gate=None))
     assert "safe_behaviour" not in sensor._ng_decision_explanation_attributes(empty)
+
+
+def test_upcoming_shows_a_sub_minimum_export_as_self_consume_from_real_rows():
+    """A sub-minimum export quarter is a self-consume block, not an export line."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        LpPlanView,
+        lp_series_rows,
+    )
+
+    anchor = datetime(2030, 1, 10, 0, 0, tzinfo=UTC)
+    steps = tuple(
+        SimpleNamespace(
+            step=i,
+            import_kwh=0.0,
+            export_kwh=0.02,
+            charge_ac_kwh=0.0,
+            discharge_ac_kwh=0.5,
+            pv_used_kwh=0.0,
+            grid_charge_kwh=0.0,
+            curtailed_kwh=0.0,
+            spill_kwh=0.0,
+            soc_kwh=3.0,
+            stored_energy_value_eur_kwh=0.1,
+        )
+        for i in range(2)
+    )
+    view = LpPlanView(
+        anchor=anchor,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        load_kwh=[0.5] * 2,
+        pv_kwh=[0.0] * 2,
+        import_price=[0.25] * 2,
+        export_price=[0.05] * 2,
+        soc0_kwh=3.0,
+    )
+    rows = lp_series_rows(view, None)
+    assert [r["action"] for r in rows] == ["self_consume"] * 2
+    assert [r["reason"] for r in rows] == ["below_minimum_delivery"] * 2
+
+    env = Environment()
+    states = {PLAN: {"state": "2", "attrs": {"quarters": rows, "step_minutes": 15}}}
+    env.globals["states"] = lambda e: states[e]["state"]
+    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
+    env.globals["now"] = lambda: anchor.isoformat()
+    env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
+    out = env.from_string(_plan_section()[1]["content"]).render()
+    lines = [x for x in out.splitlines() if x.startswith("- ")]
+    assert len(lines) == 1
+    assert "Battery covers house load" in lines[0]
+    assert "Export" not in lines[0]

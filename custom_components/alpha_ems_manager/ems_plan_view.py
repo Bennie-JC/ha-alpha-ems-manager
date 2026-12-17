@@ -306,6 +306,7 @@ LP_SERIES_KEYS: Final = (
     "import_price",
     "export_price",
     "action",
+    "reason",
 )
 
 
@@ -360,12 +361,16 @@ def lp_series_rows(
     ``model_self_consume`` record for exactly that quarter) is modelled as
     ``self_consume`` with the native discharge, capped at ``max_discharge_kw``.
     Without a usable cap the row stays ``hold`` at 0 kW.
+
+    An ``export`` row below the minimum delivery is published as
+    ``self_consume`` (``battery_kw`` unchanged, negative); ``reason`` carries the
+    row's ``not_executable`` reason, else None.
     """
     steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
     if view is None or not steps or view.step_h <= 0:
         return []
     # Imported here: the translation layer is not needed by the rest of this module.
-    from .ems.execution.translate import plan_to_quarter_rows
+    from .ems.execution.translate import BELOW_MINIMUM, plan_to_quarter_rows
 
     rows = plan_to_quarter_rows(view.plan, view.anchor, allow_grid_charging)
     h = view.step_h
@@ -386,6 +391,10 @@ def lp_series_rows(
             )
             if modelled_kw is not None:
                 action = "self_consume"
+        # A sub-minimum export trades nothing (execution skips it): show the
+        # battery covering the house, with the reason, not a sale.
+        if action == "export" and row.not_executable == BELOW_MINIMUM:
+            action = "self_consume"
         out.append(
             {
                 "start": start,
@@ -410,6 +419,7 @@ def lp_series_rows(
                 "import_price": round(view.import_price[k], 5),
                 "export_price": round(view.export_price[k], 5),
                 "action": action,
+                "reason": row.not_executable,
             }
         )
     return out

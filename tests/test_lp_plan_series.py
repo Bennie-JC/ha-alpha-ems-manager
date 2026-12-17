@@ -88,10 +88,10 @@ def attrs(view: LpPlanView | None) -> dict:
     return description().attributes_fn(fake_coordinator(view))
 
 
-def test_a_192_step_plan_gives_192_rows_with_exactly_the_eleven_keys():
+def test_a_192_step_plan_gives_192_rows_with_exactly_the_twelve_keys():
     rows = lp_series_rows(make_view(192), _Limits())
     assert len(rows) == 192
-    assert all(tuple(r) == LP_SERIES_KEYS and len(r) == 11 for r in rows)
+    assert all(tuple(r) == LP_SERIES_KEYS and len(r) == 12 for r in rows)
     assert datetime.fromisoformat(rows[0]["start"]) == ANCHOR
     assert rows[0]["start"].endswith("+00:00")
     assert rows[1]["start"] == "2030-01-10T00:15:00+00:00"
@@ -642,3 +642,28 @@ def test_next_action_and_planned_kw_follow_the_modelled_row(monkeypatch):
         assert sensor_module._ng_next_action_attributes(coord) == {
             "planned_battery_kw": None
         }
+
+
+def test_sub_minimum_export_is_self_consume_with_its_reason():
+    # (charge, discharge, export): 0.02 kWh export is below the 0.025 minimum.
+    view = _plan_view([(0, 0.8, 0.02), (0, 0.8, 0.5), (0, 0.8, 0.025)])
+    rows = lp_series_rows(view, None)
+    assert [r["action"] for r in rows] == ["self_consume", "export", "export"]
+    assert [r["reason"] for r in rows] == ["below_minimum_delivery", None, None]
+    assert rows[0]["battery_kw"] == -3.2
+    # Execution rows are unchanged.
+    from custom_components.alpha_ems_manager.ems.execution.translate import (
+        plan_to_quarter_rows,
+    )
+
+    q = plan_to_quarter_rows(view.plan, view.anchor, True)
+    assert (q[0].action, q[0].not_executable) == ("export", "below_minimum_delivery")
+    assert (q[1].action, q[1].not_executable) == ("export", None)
+
+
+def test_sub_minimum_export_current_quarter_gives_negative_self_consume_kw(
+    monkeypatch,
+):
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
+    coord = fake_coordinator(_plan_view([(0, 0.8, 0.02)]))
+    assert sensor_module._self_consume_power_kw(coord) == -3.2
