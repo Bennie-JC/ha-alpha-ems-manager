@@ -107,6 +107,8 @@ async def test_diagnostics_report_every_documented_section(
         "parameter_provenance",
         # The one wear value (EUR per DC kWh) and its basis.
         "wear_cost",
+        # When the current LP plan was computed (#2823).
+        "plan_meta",
     }
 
 
@@ -2100,6 +2102,51 @@ async def test_wear_cost_block_reports_the_floor(
     assert diag["wear_cost"]["value"] == pytest.approx(
         _configured_wear_dc(setup_integration.runtime_data)
     )
+
+
+def test_plan_meta_generated_at() -> None:
+    """AC-1/3/4/5: generated_at is the build time with its offset."""
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _plan_meta_block
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        LpPlanView,
+        build_plan_view,
+    )
+
+    now = datetime(2026, 12, 17, 10, 7, 30, tzinfo=timezone(timedelta(hours=1)))
+    problem = SimpleNamespace(
+        step_h=0.25,
+        import_price=[0.2],
+        export_price=[0.1],
+        load_kwh=[0.1],
+        pv_kwh=[0.0],
+        soc0_kwh=1.0,
+    )
+    view = build_plan_view(SimpleNamespace(steps=[]), problem, now)
+    block = _plan_meta_block(SimpleNamespace(lp_plan_view=lambda: view))
+    assert set(block) == {"generated_at", "anchor", "step_h"}
+    assert block["generated_at"] == "2026-12-17T10:07:30+01:00"
+    assert block["step_h"] == 0.25
+    json.dumps(block)
+    # A view built without the field still works and says why it is unknown.
+    bare = LpPlanView(now, 0.25, None, (), (), (), (), 0.0)
+    assert bare.generated_at is None
+    unknown = _plan_meta_block(SimpleNamespace(lp_plan_view=lambda: bare))
+    assert unknown["generated_at"] is None and unknown["reason"]
+
+
+def test_plan_meta_without_plan() -> None:
+    """AC-2: no plan view gives None and a reason."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _plan_meta_block
+
+    block = _plan_meta_block(SimpleNamespace(lp_plan_view=lambda: None))
+    assert block["generated_at"] is None
+    assert block["reason"]
+    json.dumps(block)
 
 
 async def _wear_block(hass, entry, **extra):
