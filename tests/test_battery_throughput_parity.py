@@ -25,7 +25,12 @@ from custom_components.alpha_ems_manager.ems.insight.battery_flow_meter import (
 )
 from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
     WearExposureState,
+    cycles_per_year_estimate,
 )
+from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
+    calendar_marginal_factor,
+)
+from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
 from custom_components.alpha_ems_manager.normalization import PowerFlows
 
 TZ = ZoneInfo("Europe/Amsterdam")
@@ -167,10 +172,24 @@ def test_cycles_and_wear_follow_throughput_and_discharge():
     )
     rate = rig.wear_rate
     # The resolver reads the stored option from the entry options, which this
-    # coordinator stub does not carry; the 0.05 on ``config`` is not a floor
-    # input, so the rate is the derived default (9750 EUR net, 10000 cycles), per
-    # DC kWh discharged (twice the per-throughput rate).
-    assert rate == pytest.approx(9750.0 / (10000 * CAPACITY_KWH))
+    # coordinator stub does not carry, so the option defaults apply; the 0.05 on
+    # ``config`` is not a floor input. The base (average) rate is the derived
+    # default (9750 EUR net, 10000 cycles), per DC kWh discharged (twice the
+    # per-throughput rate). The applied rate is that base times the calendar
+    # marginal factor of the rig's cycles-per-year estimate (default calendar
+    # life and marginal wear floor), so it lies below the base here.
+    base = 9750.0 / (10000 * CAPACITY_KWH)
+    resolution = resolved_wear_dc(rig.coord)
+    assert resolution.inputs["average_eur_per_dc_kwh"] == pytest.approx(base)
+    cpy_est, _ = cycles_per_year_estimate(rig.wear.days, CAPACITY_KWH)
+    factor = calendar_marginal_factor(
+        cpy_est,
+        resolution.inputs["expected_life_cycles"],
+        resolution.inputs["calendar_life_years"],
+        resolution.inputs["marginal_wear_floor"],
+    )
+    assert factor < 1.0
+    assert rate == pytest.approx(base * factor)
     assert rate > 0
     assert abs(net.wear_eur) == pytest.approx(rate * discharge, abs=TOL)
 
