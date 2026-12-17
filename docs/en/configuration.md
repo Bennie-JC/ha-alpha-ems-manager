@@ -551,9 +551,9 @@ In Active mode the plan also stops planning battery-to-grid export while a Live 
 | Minimum gain per trade | `minimum_trade_gain_eur` | `advanced` | **the plan** |
 | Extra margin per grid-charged kWh | `grid_charge_margin_eur_per_kwh` | `advanced` | **the plan** |
 | Battery wear cost floor (EUR per AC kWh, optional) | `battery_throughput_cost_eur_per_kwh` | `advanced` | **the plan** |
-| Battery investment (gross) | `battery_investment_eur` | `economics` | reporting only |
-| Subsidy received | `battery_subsidy_eur` | `economics` | reporting only |
-| Other one-time credit | `other_one_time_credit_eur` | `economics` | reporting only |
+| Battery investment (gross) | `battery_investment_eur` | `economics` | Battery Return and the wear cost (empty: 11,000 EUR) |
+| Subsidy received | `battery_subsidy_eur` | `economics` | Battery Return and the wear cost (empty: 1,250 EUR) |
+| Other one-time credit | `other_one_time_credit_eur` | `economics` | Battery Return |
 | Purchase date | `battery_investment_date` | `economics` | reporting only |
 | Solar panels investment | `pv_investment_eur` | `economics` | reporting only |
 | Heat pump or air conditioner investment | `heat_pump_investment_eur` | `economics` | reporting only |
@@ -677,15 +677,16 @@ not needed for that.
 
 **Unit:** EUR. **Range:** 0 – 1,000,000, step 1. **Required:** no.
 
-**What for?** Only for the *Battery Return* sensor, which tracks how much you have
-recovered.
+**What for?** For the *Battery Return* sensor, which tracks how much you have
+recovered, and for the derived battery wear cost.
 
-**Leave it empty?** Then *Battery Return* is unavailable with the reason
-`no_investment_configured`. That is different from an investment of zero.
+**Leave it empty?** Then the default of 11,000 EUR gross is used, together with the
+default subsidy of 1,250 EUR (net 9,750 EUR, no boiler). An investment you enter
+always wins, and an explicit subsidy of 0 is kept.
 
 ### Subsidy received · Other one-time credit
 
-Amounts deducted from your gross investment. Same unit and range, also reporting only.
+Amounts deducted from your gross investment. Same unit and range. They feed *Battery Return* and the wear cost. An empty subsidy means the default of 1,250 EUR; enter 0 for no subsidy. An empty other credit means 0.
 
 ### Purchase date
 

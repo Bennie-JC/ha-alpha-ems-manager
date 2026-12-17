@@ -598,7 +598,7 @@ wegens `insufficient_history`, heeft die ook `sample_days` en `needed_days`.
 `unsealed_past_days`, `unsealed_by_reason`, `lifetime_history_complete` en meer — die
 vertellen welke dagen zijn meegeteld en welke nog niet, en waarom.
 
-**Wanneer `unknown`?** `no_investment_configured` (je hebt geen bedrag ingevuld),
+**Wanneer `unknown`?** `no_investment_configured` (de netto investering is nul of negatief, of er is geen aankoopdatum),
 `no_finalised_days` (er is nog geen dag afgesloten) of
 `no_finalised_days_in_accounting_period`.
 
