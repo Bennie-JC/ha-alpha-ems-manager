@@ -11970,7 +11970,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._outage_confirmed = confirmed
         # The outage gate: one signal for "active or suspected". NORMAL and None
         # (no status) are False, so behaviour without a grid status is unchanged.
-        self._outage_active = (outage or {}).get("state") in _OUTAGE_ACTIVE_STATES
+        state = (outage or {}).get("state")
+        was_active = getattr(self, "_outage_active", False)
+        self._outage_active = state in _OUTAGE_ACTIVE_STATES
+        # Restoration is active -> NORMAL only: request one replan now, so the
+        # reserve and floor hold come back in this refresh (the flags above are
+        # already cleared) and not on the next periodic cycle. Active -> None
+        # (detection off or failing) is NOT restoration: no replan and no
+        # 'restored' claim; the gate just falls back to its unknown behaviour
+        # and a later None -> active starts a new episode.
+        if was_active and state == OutageState.NORMAL.value:
+            self.hass.async_create_task(self.async_request_refresh())
         return outage
 
     def _detect_outage(self, now: datetime) -> dict[str, Any] | None:
