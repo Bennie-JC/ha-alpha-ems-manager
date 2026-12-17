@@ -2550,12 +2550,26 @@ class ShadowRunner:
                     # The plan record itself must survive a classification error.
                     no_command = False
                     _LOGGER.debug("No-battery-command check failed", exc_info=True)
+                action: str | None = None
+                price: float | None = None
+                try:
+                    action = str(
+                        plan_to_quarter_rows(outcome.plan, now, allow_grid)[0].action
+                    )
+                except Exception:
+                    _LOGGER.debug("Plan-execution action read failed", exc_info=True)
+                try:
+                    price = float(inputs.problem.import_price[0])
+                except Exception:
+                    _LOGGER.debug("Plan-execution price read failed", exc_info=True)
                 self.plan_execution.plan(
                     _quarter_floor(now),
                     step.charge_ac_kwh - step.discharge_ac_kwh,
                     no_command=no_command,
                     import_kwh=step.import_kwh,
                     day=_quarter_floor(now).astimezone(view.tz).date(),
+                    action=action,
+                    price=price,
                 )
             except Exception:
                 _LOGGER.debug("Plan-execution plan failed", exc_info=True)
@@ -2768,12 +2782,23 @@ class ShadowRunner:
                 self.net_return.restore(getattr(store, "loaded", None), now, view.tz)
             flows = coordinator.read_flows()
             try:
+                soc_pct: float | None
+                try:
+                    soc_pct = coordinator.read_soc_percent()
+                    soc_pct = (
+                        float(soc_pct)
+                        if soc_pct is not None and math.isfinite(float(soc_pct))
+                        else None
+                    )
+                except Exception:
+                    soc_pct = None
                 closed = self.plan_execution.sample(
                     now,
                     getattr(flows, "battery_charge_w", None),
                     getattr(flows, "battery_discharge_w", None),
                     getattr(flows, "grid_import_w", None),
                     getattr(flows, "grid_export_w", None),
+                    soc_pct=soc_pct,
                 )
                 if closed is not None:
                     self._record_closed_quarter(coordinator, closed, view.tz)
