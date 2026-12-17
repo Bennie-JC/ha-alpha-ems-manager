@@ -615,6 +615,23 @@ def test_write_scenario_seeds_only_simulated_targets() -> None:
     assert "control_mode" not in options
 
 
+def test_write_scenario_leaves_the_price_service_no_source_to_call() -> None:
+    """The real day-ahead fetch must not replace the seeded synthetic prices."""
+    from custom_components.alpha_ems_manager.coordinator import _price_source_order
+    from custom_components.alpha_ems_manager.ems_price_service import PriceService
+
+    options = seed.entry_options(seed.WRITE_SCENARIO)
+    assert options["own_price_source_enabled"] is True
+    order = _price_source_order(options["own_price_source_order"])
+    # The seeded order is accepted as is (not replaced by the networked default)
+    # and, without an ENTSO-E token, resolves to no source at all.
+    assert order == ("entsoe",)
+    assert PriceService(None, None, source_order=order).sources == ()
+    # The other scenarios keep their configuration.
+    for scenario in ("blocked", "confirmed"):
+        assert "own_price_source_order" not in seed.entry_options(scenario)
+
+
 def test_write_target_ids_resolve_to_stub_entities() -> None:
     import importlib.util
 

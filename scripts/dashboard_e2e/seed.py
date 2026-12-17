@@ -117,14 +117,12 @@ SIM_SOURCES_DOMAIN = "sim_sources"
 ENTITY_PREFIX = "test_ems_"
 #: Scenario in which control is active and the EMS writes to the simulated inverter.
 WRITE_SCENARIO = "charge_write"
-#: The synthetic house draws little (about half a kilowatt), so one planned charge
-#: is worth only a few cents. The fixture's trade thresholds (0.08 EUR minimum
-#: gain, 0.03 EUR/kWh margin) would hold such a charge back; the write scenario
-#: lowers them so the planner charges whenever the spread beats the wear.
-WRITE_TRADE_OPTIONS = {
-    "minimum_trade_gain_eur": 0.01,
-    "grid_charge_margin_eur_per_kwh": 0.01,
-}
+#: The own price source fetches the real day-ahead prices over the network and
+#: replaces a seeded day with them (stored as source "nordpool"). The write scenario
+#: plans on the seeded synthetic prices only, so the planned charge does not depend
+#: on the market of the day the check runs. ENTSO-E needs a token, and none is set,
+#: so this order leaves the price service with no source to call.
+WRITE_OFFLINE_PRICE_OPTIONS = {"own_price_source_order": ["entsoe"]}
 #: Environment markers of the test-only write-target seam
 #: (``custom_components/alpha_ems_manager/write_targets.py``). They exist only in the
 #: environment of the harness's own Home Assistant process, never in an option.
@@ -290,7 +288,7 @@ def _scenario_options(scenario: str) -> dict[str, Any]:
         return {
             **_scenario_options("confirmed"),
             "control_execution_enabled": True,
-            **WRITE_TRADE_OPTIONS,
+            **WRITE_OFFLINE_PRICE_OPTIONS,
         }
     raise ValueError(f"unknown scenario {scenario!r}")
 
