@@ -84,3 +84,24 @@ def test_missed_wear_falls_back_to_the_resolver_constant():
 
 def test_the_legacy_untouched_default_is_only_a_migration_marker():
     assert LEGACY_UNTOUCHED_WEAR_DEFAULT == 0.005
+
+
+def test_a_stored_zero_floor_gives_the_same_value_as_no_option():
+    """0.0 is inert as a floor, with and without a known investment."""
+    for base in ({}, {"battery_investment_eur": 11000}):
+        with_zero = resolved_wear_dc(
+            SimpleNamespace(
+                config=SimpleNamespace(battery_capacity_kwh=22.8),
+                entry=SimpleNamespace(data={}, options={**base, KEY: 0.0}),
+            )
+        )
+        without = resolved_wear_dc(
+            SimpleNamespace(
+                config=SimpleNamespace(battery_capacity_kwh=22.8),
+                entry=SimpleNamespace(data={}, options=dict(base)),
+            )
+        )
+        assert with_zero.eur_per_dc_kwh == without.eur_per_dc_kwh
+        assert with_zero.source == without.source
+        assert with_zero.source != "floor"
+        assert with_zero.inputs["floor_binding"] is False

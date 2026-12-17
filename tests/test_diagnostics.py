@@ -1705,6 +1705,27 @@ async def test_wear_cost_block_reports_the_floor(
     )
 
 
+async def test_wear_cost_floor_origin_for_a_stored_option(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A stored 0.05 binds as a floor; clearing it returns to a non-floor source."""
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    options = dict(setup_integration.options)
+    options["battery_throughput_cost_eur_per_kwh"] = 0.05
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    diag = await async_get_config_entry_diagnostics(hass, setup_integration)
+    inputs = resolved_wear_dc(setup_integration.runtime_data).inputs
+    assert diag["wear_cost"]["source"] == "floor"
+    assert inputs["floor_binding"] is True
+    assert inputs["floor_eur_per_ac_kwh"] == pytest.approx(0.05)
+
+    options.pop("battery_throughput_cost_eur_per_kwh")
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    diag = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert diag["wear_cost"]["source"] != "floor"
+
+
 async def test_installation_profile_evidence_shape_is_pinned(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
