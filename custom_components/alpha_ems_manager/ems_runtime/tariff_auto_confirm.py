@@ -75,6 +75,10 @@ def can_auto_confirm(
     return terms.confirmation_for(confirmed_fallback) is not None
 
 
+SOURCE_AUTO_CONFIRMED = "auto_confirmed"
+SOURCE_USER_CONFIRMED = "user_confirmed"
+
+
 def _record(new: Profile, registry: Registry, applied_at: str) -> dict[str, Any]:
     return {
         "applied_at": applied_at,
@@ -84,7 +88,34 @@ def _record(new: Profile, registry: Registry, applied_at: str) -> dict[str, Any]
         "supplier_id": new.supplier_id,
         "contract_id": new.contract_id,
         "catalogue_data_version": registry.data_version,
+        "source": SOURCE_AUTO_CONFIRMED,
     }
+
+
+def has_confirmation(user_terms: Any) -> bool:
+    """True when the stored ``CONF_USER_TERMS`` holds at least one confirmation."""
+    return isinstance(user_terms, dict) and bool(user_terms.get("confirmations"))
+
+
+def user_confirmed_record(supplier_id: str, contract_id: str) -> dict[str, Any]:
+    """The ``last_applied`` record for a profile the user confirmed in the flow."""
+    return {
+        "applied_at": dt_util.utcnow().isoformat(),
+        "source": SOURCE_USER_CONFIRMED,
+        "supplier_id": supplier_id or None,
+        "contract_id": contract_id or None,
+    }
+
+
+async def async_record_user_confirmation(
+    hass: HomeAssistant, entry_id: str, supplier_id: str, contract_id: str
+) -> None:
+    """Store and mirror a user-confirmed record (the latest confirmation wins)."""
+    from .tariff_applied import set_last_applied
+
+    record = user_confirmed_record(supplier_id, contract_id)
+    set_last_applied(hass, entry_id, record)
+    await RegistryCache(hass, entry_id).async_set_last_applied(record)
 
 
 def _store_possible(entry: Any, possible: bool | None) -> None:
@@ -114,6 +145,12 @@ async def async_auto_confirm(
 
     supplier = entry.options.get(CONF_SUPPLIER_ID) or ""
     contract = entry.options.get(CONF_CONTRACT_ID) or ""
+    if not isinstance(stored, dict) and has_confirmation(
+        entry.options.get(CONF_USER_TERMS)
+    ):
+        # Confirmed in the setup wizard (or before a record existed): no earlier
+        # time is known, so the first start after it stamps the record.
+        await async_record_user_confirmation(hass, entry.entry_id, supplier, contract)
     _store_possible(entry, None)
     if not supplier or not contract:
         return False

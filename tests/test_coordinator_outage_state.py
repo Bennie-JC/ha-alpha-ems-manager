@@ -6,6 +6,8 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
 from custom_components.alpha_ems_manager.ems.outage.const import (
     CONF_OUTAGE_CONFIRM_SECONDS,
@@ -41,10 +43,20 @@ def _grid(states: _States, volts: str, at: datetime) -> None:
     states.set("sensor.test_mode", "grid" if volts != "0" else "backup", at)
 
 
+def _count(coordinator) -> None:
+    coordinator.refreshes += 1
+
+
 def _coordinator(options: dict, states: _States) -> AlphaEmsCoordinator:
     coordinator = object.__new__(AlphaEmsCoordinator)
     coordinator.entry = SimpleNamespace(data={}, options=options)
-    coordinator.hass = SimpleNamespace(states=states)
+    coordinator.hass = SimpleNamespace(
+        states=states, async_create_task=lambda coro: coro
+    )
+    coordinator.refreshes = 0
+
+    # Called (and counted) when the refresh is scheduled.
+    coordinator.async_request_refresh = lambda: _count(coordinator)
     coordinator._outage_publisher = None
     return coordinator
 
@@ -139,3 +151,101 @@ def test_confirmed_state_reaches_the_plan_floor(monkeypatch) -> None:
     assert floor_at(T0 + timedelta(seconds=10), "0") == 60.0  # suspected
     assert floor_at(T0 + timedelta(seconds=50), "0") == 20.0  # confirmed
     assert floor_at(T0 + timedelta(seconds=60), "230") == 60.0  # restored
+
+
+def _step(coordinator, states, offset, volts):
+    now = T0 + timedelta(seconds=offset)
+    _grid(states, volts, now)
+    return coordinator._publish_outage(now)["state"]
+
+
+def test_one_refresh_on_active_to_normal_only() -> None:
+    states = _States()
+    coordinator = _coordinator(OPTIONS, states)
+    seq = [(0, "230"), (10, "0"), (50, "0"), (60, "230")]
+    counts = []
+    for offset, volts in seq:
+        _step(coordinator, states, offset, volts)
+        counts.append(coordinator.refreshes)
+    # normal, suspected, confirmed, recovering: still no restoration.
+    assert counts == [0, 0, 0, 0]
+    assert _step(coordinator, states, 100000, "230") == "normal"
+    assert coordinator.refreshes == 1
+    assert _step(coordinator, states, 100100, "230") == "normal"
+    assert coordinator.refreshes == 1  # normal -> normal
+
+
+def test_flapping_requests_one_refresh_per_restoration() -> None:
+    states = _States()
+    coordinator = _coordinator(OPTIONS, states)
+    t = 0
+    for cycle in range(1, 4):
+        for volts, step in (("0", 10), ("0", 50), ("230", 10), ("230", 100000)):
+            t += step
+            _step(coordinator, states, t, volts)
+        assert coordinator.refreshes == cycle
+
+
+def test_active_to_none_requests_no_refresh() -> None:
+    states = _States()
+    coordinator = _coordinator(OPTIONS, states)
+    _step(coordinator, states, 0, "230")
+    _step(coordinator, states, 10, "0")
+    assert coordinator._outage_active is True
+    coordinator.entry.options = {}  # detection switched off
+    assert coordinator._publish_outage(T0 + timedelta(seconds=20)) is None
+    assert coordinator._outage_active is False
+    assert coordinator.refreshes == 0
+    # Detection is back and the grid is fine: the episode was dropped, so
+    # a normal state is not a restoration either.
+    coordinator.entry.options = OPTIONS
+    assert _step(coordinator, states, 30, "230") == "normal"
+    assert coordinator.refreshes == 0
+
+
+# Reserve off, on-not-raised (reserve at or below the resting cutoff), on-raised.
+RESERVE_STATES = [
+    pytest.param(
+        SimpleNamespace(enabled=False, current_reserve_frac=0.6), False, id="off"
+    ),
+    pytest.param(
+        SimpleNamespace(enabled=True, current_reserve_frac=0.0), False, id="not-raised"
+    ),
+    pytest.param(
+        SimpleNamespace(enabled=True, current_reserve_frac=0.6), True, id="raised"
+    ),
+]
+
+
+@pytest.mark.parametrize(("decision", "raised"), RESERVE_STATES)
+def test_reserve_and_floor_hold_are_restored_in_the_restoring_refresh(
+    decision, raised
+) -> None:
+    states = _States()
+    coordinator = _coordinator(OPTIONS, states)
+    coordinator.data = {}
+    coordinator.emergency_reserve = decision
+    readback = 8  # synthetic inverter cutoff, read back (never written)
+    coordinator._discharge_cutoff_readback = lambda: readback
+
+    def floors():
+        return coordinator._reserve_floor_percent(), coordinator._floor_hold_percent()
+
+    _step(coordinator, states, 0, "230")
+    before = floors()
+    assert (before[0] is not None) is raised
+    if raised:
+        assert before[0] > readback and before[1] == before[0]
+    else:
+        assert before == (None, None)
+    _step(coordinator, states, 10, "0")
+    _step(coordinator, states, 50, "0")  # confirmed: reserve released
+    assert coordinator._outage_confirmed is True
+    assert floors() == (None, None)
+    _step(coordinator, states, 60, "230")  # recovering: nothing restored yet
+    assert coordinator.refreshes == 0
+    assert _step(coordinator, states, 100000, "230") == "normal"
+    # In the refresh the transition requested, the floors are back.
+    assert coordinator.refreshes == 1
+    assert coordinator._outage_confirmed is False
+    assert floors() == before

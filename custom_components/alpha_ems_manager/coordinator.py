@@ -10327,7 +10327,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return the rounded floor a stop must hold, or ``None``.
 
         The value is ``max(plan floor + learned raise, emergency reserve, read-back
-        inverter discharge cutoff)``: the inverter cutoff is a permanent floor and the
+        inverter discharge cutoff)``, without the learned raise while an outage is
+        confirmed: the inverter cutoff is a permanent floor and the
         reserve only adds above it. The emergency reserve is taken from the
         current decision as well as from the plan, because after an HA restart
         the plan is built before the first reserve decision exists, so its floor
@@ -10336,7 +10337,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         cutoff value) is written at all.
         """
         floor = self._plan_floor_percent()
-        if floor is not None:
+        # A confirmed outage releases the reserve to the house: the floor is the
+        # protection floor only, never raised by learned evidence.
+        if floor is not None and not getattr(self, "_outage_confirmed", False):
             floor = min(100, floor + self._learned_reserve_raise())
         reserve = self._reserve_floor_percent()
         if reserve is not None:
@@ -11970,7 +11973,17 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._outage_confirmed = confirmed
         # The outage gate: one signal for "active or suspected". NORMAL and None
         # (no status) are False, so behaviour without a grid status is unchanged.
-        self._outage_active = (outage or {}).get("state") in _OUTAGE_ACTIVE_STATES
+        state = (outage or {}).get("state")
+        was_active = getattr(self, "_outage_active", False)
+        self._outage_active = state in _OUTAGE_ACTIVE_STATES
+        # Restoration is active -> NORMAL only: request one replan now, so the
+        # reserve and floor hold come back in this refresh (the flags above are
+        # already cleared) and not on the next periodic cycle. Active -> None
+        # (detection off or failing) is NOT restoration: no replan and no
+        # 'restored' claim; the gate just falls back to its unknown behaviour
+        # and a later None -> active starts a new episode.
+        if was_active and state == OutageState.NORMAL.value:
+            self.hass.async_create_task(self.async_request_refresh())
         return outage
 
     def _detect_outage(self, now: datetime) -> dict[str, Any] | None:
