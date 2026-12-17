@@ -1781,6 +1781,7 @@ async def test_wear_cost_block_shape_and_value(
     assert block["source"] == "derived"
     assert block["capacity_source"] in ("system", "option")
     assert block["warranty_basis"]["warranty_cycles"] == 10000
+    assert block["warranty_basis"]["residual_applied_in_wear"] is True
     assert block["inputs"]["net_investment_eur"] == 10000.0
     assert block["value"] > 0
     assert block["unit"] == "EUR/kWh discharged (DC)"

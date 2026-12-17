@@ -63,6 +63,26 @@ def test_derived_value_is_independent_of_efficiencies(eta_c, eta_d) -> None:
     assert got.inputs["residual_value_percent"] == 0
 
 
+def test_residual_applied_flag_in_derived_branch() -> None:
+    options = {**OPTS, CONF_BATTERY_RESIDUAL_VALUE_PERCENT: 25}
+    got = resolve_wear_dc(options, 20.0, "option", 1.0, 1.0)
+    assert got.source == "derived"
+    assert got.inputs["residual_applied_in_wear"] is True
+    assert got.inputs["residual_value_percent"] == 25
+
+
+@pytest.mark.parametrize(
+    ("options", "capacity"),
+    [({**OPTS, CONF_BATTERY_INVESTMENT_EUR: 0.0}, 20.0), (OPTS, 0.0)],
+)
+def test_residual_applied_flag_in_fallback_branch(options, capacity) -> None:
+    got = resolve_wear_dc(options, capacity, "option", 1.0, 1.0)
+    assert got.source == "fallback"
+    assert got.inputs["residual_applied_in_wear"] is False
+    assert got.inputs.get("residual_value_percent") is None
+    assert "residual_value_percent" in got.inputs["warranty_terms"]
+
+
 def test_system_capacity_is_reported_and_used() -> None:
     got = resolve_wear_dc(OPTS, 18.0, "system", 0.95, 0.95)
     assert got.eur_per_dc_kwh == pytest.approx(10000 / (10000 * 18))
