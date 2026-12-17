@@ -2025,6 +2025,14 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
         "floor_eur_per_ac_kwh": inputs.get("floor_eur_per_ac_kwh"),
         "floor_eur_per_dc_kwh": inputs.get("floor_eur_per_dc_kwh"),
         "floor_binding": bool(inputs.get("floor_binding")),
+        # Display only: SoH is an estimate (learned capacity, a median of
+        # learned swings, over nominal); the nominal-based wear shows how far
+        # ageing moves the cost per kWh. The planner uses neither.
+        "soh_percent": inputs.get("soh_percent"),
+        "wear_eur_per_dc_kwh_at_nominal_capacity": inputs.get(
+            "wear_eur_per_dc_kwh_at_nominal_capacity"
+        ),
+        "nominal_floor_binding": bool(inputs.get("nominal_floor_binding")),
         "warranty_terms": inputs.get("warranty_terms"),
         "formula": _WEAR_FORMULA,
         "basis": "dc_discharge",
