@@ -656,6 +656,7 @@ async def test_insight_block_has_all_keys_and_none_without_data(
         "curtailment",
         "weekly_ledger",
         "year_totals",
+        "netting_headroom",
         "reconciliation",
         "weather_quality",
         "trading_gain_vs_self_consumption_eur",
@@ -719,6 +720,136 @@ async def test_insight_year_totals_show_source_and_flag(
     block = payload["insight"]["year_totals"]
     assert block["import_reason"] == "not_configured"
     assert block["export_reason"] == "no_row_at_year_start"
+
+
+_NETTING_HEADROOM_KEYS = {
+    "headroom_source",
+    "period_start",
+    "period_end",
+    "period_start_source",
+    "headroom_kwh",
+    "lower_bound_kwh",
+    "reliability",
+    "covered_from",
+    "uncovered_days",
+    "gap_days",
+    "reset_events",
+    "last_row_age_h",
+    "fallback_active",
+    "fallback_reason",
+}
+
+
+def _headroom(**kw):
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.tariffs.netting_headroom import (
+        NettingHeadroom,
+    )
+
+    base = {
+        "headroom_kwh": 120.0,
+        "lower_bound_kwh": 0.0,
+        "reliability": "complete",
+        "source": "statistics",
+        "period_start": datetime(2026, 12, 31, 23, tzinfo=UTC),
+        "period_end": datetime(2027, 12, 31, 23, tzinfo=UTC),
+        "covered_from": datetime(2026, 12, 31, 23, tzinfo=UTC),
+        "uncovered_days": 0,
+        "gap_days": 0,
+        "reset_events": 0,
+        "last_row_age_h": 0.5,
+        "fallback_reason": None,
+    }
+    return NettingHeadroom(**{**base, **kw})
+
+
+async def test_insight_netting_headroom_missing_is_all_none(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """No runner result: the 14 keys are present, all None, JSON-safe."""
+    import json
+
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow.netting_headroom = None
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["insight"]["netting_headroom"]
+    assert set(block) == _NETTING_HEADROOM_KEYS
+    assert all(v is None for v in block.values())
+    json.dumps(payload["insight"])
+
+
+async def test_insight_netting_headroom_complete_has_no_fallback(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Complete statistics: fallback inactive, reason None, exactly 14 keys."""
+    import json
+
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow.netting_headroom = _headroom()
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["insight"]["netting_headroom"]
+    assert set(block) == _NETTING_HEADROOM_KEYS
+    assert block["fallback_active"] is False
+    assert block["fallback_reason"] is None
+    assert block["headroom_source"] == "statistics"
+    assert block["headroom_kwh"] == 120.0
+    assert block["period_start"] == "2026-12-31T23:00:00+00:00"
+    json.dumps(payload["insight"])
+
+
+async def test_insight_netting_headroom_fallback_shows_reason(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A lower-bound fallback is flagged active with its reason."""
+    import json
+
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow.netting_headroom = _headroom(
+        headroom_kwh=40.0,
+        lower_bound_kwh=40.0,
+        reliability="partial_lower_bound",
+        source="statistics_lower_bound",
+        uncovered_days=30,
+        fallback_reason="no_row_at_period_start",
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["insight"]["netting_headroom"]
+    assert block["fallback_active"] is True
+    assert block["fallback_reason"] == "no_row_at_period_start"
+    assert block["reliability"] == "partial_lower_bound"
+    assert block["uncovered_days"] == 30
+    json.dumps(payload["insight"])
+
+
+async def test_insight_netting_headroom_non_statistics_source_is_fallback(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A manual source without a reason still counts as fallback."""
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow.netting_headroom = _headroom(source="manual")
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["insight"]["netting_headroom"]
+    assert block["fallback_active"] is True
+    assert block["fallback_reason"] is None
+
+
+async def test_insight_netting_headroom_period_start_source(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Default calendar year without option, ``option`` with a stored date."""
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow.netting_headroom = _headroom()
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert (
+        payload["insight"]["netting_headroom"]["period_start_source"]
+        == "default_calendar_year"
+    )
+    coordinator.config = replace(
+        coordinator.config, netting_period_start_month=7, netting_period_start_day=1
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["insight"]["netting_headroom"]["period_start_source"] == "option"
 
 
 async def test_unloaded_entry_reports_the_price_source_disabled(
@@ -1910,6 +2041,36 @@ async def test_diagnostics_price_block_carries_the_tariff_gate(
 ) -> None:
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert tuple(payload["price"]["tariff_gate"]) == TARIFF_GATE_KEYS
+
+
+async def test_diagnostics_price_block_carries_the_tariff_status_check(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["price"]["tariff_status_check"]
+    # The coordinator ran the check at startup (no network, no remote update).
+    assert tuple(block) == (
+        "checked_local_date",
+        "year",
+        "supplier_id",
+        "contract_id",
+        "profile_status",
+        "missing_kinds",
+        "unconfirmed_kinds",
+        "statutory_status",
+        "next_year_ready",
+    )
+    assert block["year"] == int(block["checked_local_date"][:4]) + 1
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_tariff_status_check_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    assert "`tariff_status_check`" in text
 
 
 @pytest.mark.parametrize("lang", ["en", "nl"])

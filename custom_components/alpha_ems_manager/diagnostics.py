@@ -91,6 +91,7 @@ from .ems.optimizer.params import provenance_report
 from .ems.optimizer.wear_derivation import resolve_warranty_cycles
 from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import config_rule_statuses, options_from_config
+from .ems.tariffs.netting_period import resolve_period_start
 from .ems.tariffs.rule_status import OVERRIDE
 from .ems.tariffs.rules import CONFIRMED, netting_active_at
 from .ems_bridge import (
@@ -216,6 +217,12 @@ def _tariff_gate_block(coordinator: Any, today: date) -> dict[str, Any]:
         "reasons": None if gate is None else sorted(gate.reasons),
         "safe_behaviour": None if gate is None else gate.safe_behaviour,
     }
+
+
+def _tariff_status_check_block(coordinator: Any) -> dict[str, Any] | None:
+    """The daily next-year tariff check; ``None`` before the first run."""
+    check = getattr(coordinator, "tariff_status_check", None)
+    return None if check is None else check.as_dict()
 
 
 def _netting_block(coordinator: Any) -> dict[str, Any] | None:
@@ -823,6 +830,7 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     )
     block["weekly_ledger"] = _weekly_ledger(coordinator)
     block["year_totals"] = _year_totals(coordinator)
+    block["netting_headroom"] = _netting_headroom_block(coordinator)
     block |= last_campaign_trade_fields(coordinator)
     block["reconciliation"] = reconciliation_as_dict(get("reconciliation"))
     return block
@@ -841,6 +849,61 @@ def _year_totals(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
         "import_reason": totals.import_reason,
         "export_reason": totals.export_reason,
     }
+
+
+def _iso(value: datetime | None) -> str | None:
+    return None if value is None else value.isoformat()
+
+
+def _netting_headroom_block(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Netting headroom with source, period, reliability and fallback (pure read).
+
+    Always the same 14 keys; all ``None`` while the runner holds no result.
+    """
+    result = getattr(getattr(coordinator, "ems_shadow", None), "netting_headroom", None)
+    if result is None:
+        return dict.fromkeys(_NETTING_HEADROOM_KEYS)
+    config = getattr(coordinator, "config", None)
+    _, _, start_source = resolve_period_start(
+        getattr(config, "netting_period_start_month", None),
+        getattr(config, "netting_period_start_day", None),
+    )
+    return {
+        "headroom_source": result.source,
+        "period_start": _iso(result.period_start),
+        "period_end": _iso(result.period_end),
+        "period_start_source": start_source,
+        "headroom_kwh": result.headroom_kwh,
+        "lower_bound_kwh": result.lower_bound_kwh,
+        "reliability": result.reliability,
+        "covered_from": _iso(result.covered_from),
+        "uncovered_days": result.uncovered_days,
+        "gap_days": result.gap_days,
+        "reset_events": result.reset_events,
+        "last_row_age_h": result.last_row_age_h,
+        "fallback_active": bool(
+            result.fallback_reason is not None or result.source != "statistics"
+        ),
+        "fallback_reason": result.fallback_reason,
+    }
+
+
+_NETTING_HEADROOM_KEYS = (
+    "headroom_source",
+    "period_start",
+    "period_end",
+    "period_start_source",
+    "headroom_kwh",
+    "lower_bound_kwh",
+    "reliability",
+    "covered_from",
+    "uncovered_days",
+    "gap_days",
+    "reset_events",
+    "last_row_age_h",
+    "fallback_active",
+    "fallback_reason",
+)
 
 
 def _weekly_ledger(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
@@ -2252,6 +2315,7 @@ async def async_get_config_entry_diagnostics(
             },
             "tariff_registry": registry_health(config, dt_util.now().date()),
             "tariff_gate": _tariff_gate_block(coordinator, dt_util.now().date()),
+            "tariff_status_check": _tariff_status_check_block(coordinator),
             "netting": _netting_block(coordinator),
             "strategy_season": getattr(
                 getattr(coordinator, "ems_shadow", None), "strategy_season", None

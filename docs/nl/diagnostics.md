@@ -231,6 +231,17 @@ ingesteld), `no_statistics` (helemaal geen rijen; dit omvat ook geen recorder en
 die niet te onderscheiden zijn) of `no_row_at_year_start` (er zijn rijen, maar geen op of voor
 de lokale start van 1 januari). Het blok is `null` tot de eerste planrun.
 
+Het geneste blok `insight.netting_headroom` toont waar de saldeerruimte vandaan komt.
+Het heeft altijd deze sleutels: `headroom_source` (`statistics`, `manual`,
+`statistics_lower_bound`, `ledger` of `none`), `period_start`, `period_end` (ISO UTC),
+`period_start_source` (`default_calendar_year` of `option`), `headroom_kwh`,
+`lower_bound_kwh`, `reliability` (`complete`, `partial_lower_bound` of `unreliable`),
+`covered_from`, `uncovered_days`, `gap_days`, `reset_events`, `last_row_age_h`,
+`fallback_active` (waar als `fallback_reason` gezet is of de bron geen volledige
+statistieken is) en `fallback_reason` (bijvoorbeeld `no_row_at_period_start`, `too_short`,
+`stale`, `negative`, `manual_differs`, `period_ended`). Alle waarden zijn `null` tot de
+runner een saldeerruimte heeft bepaald. De basis per kwartier blijft in `price.netting`.
+
 ---
 
 ## Wat zegt het dashboard-blok?
@@ -421,3 +432,16 @@ maar nooit de reeks zelf.
 
 [Problemen oplossen](troubleshooting.md) · [Sensoren en entiteiten](entities.md) ·
 [Hoe werkt Alpha EMS?](how-it-works.md)
+
+## Is het tarief van volgend jaar gereed?
+
+Het `price`-blok bevat een `tariff_status_check`-blok naast `tariff_gate`. Eén keer per
+lokale dag (en één keer bij het opstarten) controleert de integratie in de meegeleverde
+registry het profiel van de actieve leverancier voor het volgende kalenderjaar (lokaal
+jaar + 1; op 1 januari schuift het naar het jaar erna). Er is geen netwerk nodig, het
+werkt ook met de optie voor het bijwerken van de registry op afstand uit, en het maakt
+geen reparatiemelding of notificatie aan. Het blok bevat `checked_local_date`, `year`,
+`supplier_id`, `contract_id`, `profile_status` (`ready`, `no_profile` of `no_supplier`),
+`missing_kinds`, `unconfirmed_kinds`, `statutory_status` (status per wettelijk veld) en
+`next_year_ready`. Het toont alleen namen, nooit bedragen. Voordat de eerste controle
+gedraaid heeft is het hele blok `null`.

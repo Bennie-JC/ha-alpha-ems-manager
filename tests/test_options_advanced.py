@@ -444,3 +444,25 @@ async def test_netting_period_start_creates_no_issue_or_notification(
     await hass.async_block_till_done()
     assert set(ir.async_get(hass).issues) == before
     assert not hass.states.async_all("persistent_notification")
+
+
+async def test_advanced_step_keeps_wear_floor_when_absent_and_on_redaction(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The stored wear floor survives a save without it and a redaction marker."""
+    key = "battery_throughput_cost_eur_per_kwh"
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, key: 0.037}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    flow = hass.config_entries.options._progress[result["flow_id"]]
+    schema = result["data_schema"]
+    unrelated = {CONF_NETTING_PERIOD_START_MONTH: 7}
+    assert flow._merge_page(unrelated, schema)[key] == 0.037
+    assert flow._merge_page({**unrelated, key: "**REDACTED**"}, schema)[key] == 0.037
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], unrelated
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][key] == 0.037
+    assert "clear_" + key not in result["data"]
