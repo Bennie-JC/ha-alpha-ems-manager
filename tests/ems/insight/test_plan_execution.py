@@ -2,15 +2,65 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from custom_components.alpha_ems_manager.const import MIN_QUARTER_COVERAGE
+from custom_components.alpha_ems_manager.ems.insight.battery_flow_meter import (
+    BatteryFlowMeter,
+    MeasuredQuarter,
+    resolve_quarter_measurement,
+)
 from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+    REASON_PENDING,
     PlanExecutionTrace,
 )
 
 T0 = datetime(2030, 1, 1, 10, 0, tzinfo=UTC)
+
+
+class _Metered(PlanExecutionTrace):
+    """A trace resolved from a real flow meter, as the runner resolves it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.meter = BatteryFlowMeter(UTC)
+        self._power: float | None = None
+
+    def _resolve_closed(self, closed) -> None:
+        if closed is not None:
+            m = resolve_quarter_measurement(
+                self.meter.closed_quarter(closed.slot_start), MIN_QUARTER_COVERAGE
+            )
+            self.resolve(
+                closed.slot_start, m.kw, m.kwh, m.source, m.reason, m.coverage, m.abs_kw
+            )
+        if self.last_unplanned is not None:
+            m = resolve_quarter_measurement(
+                self.meter.closed_quarter(self.last_unplanned.slot_start),
+                MIN_QUARTER_COVERAGE,
+            )
+            self.last_unplanned = replace(
+                self.last_unplanned, measured_battery_kw=m.kw, measured_reason=m.reason
+            )
+
+    def sample(self, now, charge_w, discharge_w, *args, **kwargs):
+        if charge_w is not None or discharge_w is not None:
+            self._power = (charge_w or 0.0) - (discharge_w or 0.0)
+            self.meter.add_sample(now, self._power)
+        closed = super().sample(now, charge_w, discharge_w, *args, **kwargs)
+        self._resolve_closed(closed)
+        return closed
+
+    def close(self, now):
+        if self._power is not None:
+            # The next quarter's first sample closes the meter quarter.
+            self.meter.add_sample(now, self._power)
+        closed = super().close(now)
+        self._resolve_closed(closed)
+        return closed
 
 
 def _feed(trace, start, minutes, charge_w, discharge_w=0.0):
@@ -19,7 +69,7 @@ def _feed(trace, start, minutes, charge_w, discharge_w=0.0):
 
 
 def test_constant_charge_gives_half_kwh_and_zero_deviation() -> None:
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     trace.plan(T0, 0.5)
     _feed(trace, T0, 14, 2000.0)
     trace.sample(T0 + timedelta(minutes=15), 2000.0, 0.0)
@@ -32,27 +82,31 @@ def test_constant_charge_gives_half_kwh_and_zero_deviation() -> None:
 
 
 def test_discharge_is_negative() -> None:
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     trace.plan(T0, -0.5)
     _feed(trace, T0, 14, 0.0, 2000.0)
     trace.close(T0 + timedelta(minutes=15))
     assert trace.traces[0].measured_battery_kwh == pytest.approx(-0.5, abs=0.01)
 
 
-def test_a_single_sample_plus_a_close_is_measured() -> None:
-    """AC-2: one sample is held to the quarter end, never reported as unmeasured."""
-    trace = PlanExecutionTrace()
+def test_a_single_sample_quarter_is_low_coverage_not_held_forward() -> None:
+    """One sample never fills the quarter: no value, a reason, no hold."""
+    trace = _Metered()
     trace.plan(T0, 0.5)
     trace.sample(T0 + timedelta(minutes=3), 2000.0, 0.0)
     trace.close(T0 + timedelta(minutes=15))
     (q,) = trace.traces
-    assert q.measured_battery_kwh == pytest.approx(2.0 * 12 / 60)
-    assert trace.summary()["unmeasured_quarters"] == 0
+    assert q.measured_battery_kwh is None
+    assert q.measured_battery_kw is None
+    assert q.mean_abs_battery_kw is None
+    assert q.measured_reason == "low_coverage"
+    assert q.measured_coverage is not None
+    assert q.measured_coverage < MIN_QUARTER_COVERAGE
+    assert trace.summary()["unmeasured_quarters"] == 1
 
 
-def test_early_stopped_quarters_give_a_non_zero_deviation() -> None:
-    """AC-6: a day of single-sample quarters is no longer all unmeasured."""
-    trace = PlanExecutionTrace()
+def test_early_stopped_quarters_are_unmeasured_with_a_reason() -> None:
+    trace = _Metered()
     for i in range(4):
         start = T0 + timedelta(minutes=15 * i)
         trace.plan(start, 0.5)
@@ -60,12 +114,132 @@ def test_early_stopped_quarters_give_a_non_zero_deviation() -> None:
     trace.close(T0 + timedelta(minutes=60))
     summary = trace.summary()
     assert summary["quarters"] == 4
-    assert summary["unmeasured_quarters"] == 0
-    assert summary["mean_abs_deviation_kwh"] > 0.0
+    assert summary["unmeasured_quarters"] == 4
+    assert {q.measured_reason for q in trace.traces} == {"low_coverage"}
+
+
+def _closed(planned=True):
+    """A quarter of +1 kW instant samples, closed but not resolved."""
+    trace = PlanExecutionTrace()
+    if planned:
+        trace.plan(T0, 0.5)
+    trace.sample(T0, 1000.0, 0.0)
+    closed = trace.sample(T0 + timedelta(minutes=15), 1000.0, 0.0)
+    return trace, closed
+
+
+def _resolved(meter_quarter, planned=True):
+    trace, closed = _closed(planned)
+    m = resolve_quarter_measurement(meter_quarter, MIN_QUARTER_COVERAGE)
+    if closed is None:
+        return trace, m
+    q = trace.resolve(T0, m.kw, m.kwh, m.source, m.reason, m.coverage, m.abs_kw)
+    return trace, q
+
+
+def test_close_stores_no_instant_measurement_and_is_pending() -> None:
+    trace, q = _closed()
+    assert q.measured_battery_kw is None
+    assert q.measured_battery_kwh is None
+    assert q.mean_abs_battery_kw is None
+    assert q.measured_reason == REASON_PENDING
+    assert q.measured_source is None
+    assert trace.summary()["unmeasured_quarters"] == 1
+
+
+def test_values_come_from_the_meter_and_ignore_the_instant_samples() -> None:
+    held = MeasuredQuarter(charge_kwh=0.0, discharge_kwh=2.4, coverage=1.0)
+    trace, q = _resolved(held)
+    # The instant samples said +1 kW; the meter says 2.4 kWh out.
+    assert q.measured_battery_kwh == pytest.approx(-2.4)
+    assert q.measured_battery_kw == pytest.approx(-9.6)
+    assert q.mean_abs_battery_kw == pytest.approx(9.6)
+    assert q.measured_source == "integrated"
+    assert q.measured_reason is None
+    assert q.measured_coverage == 1.0
+    # the ring entry is replaced, so the summary reads the resolved value
+    assert trace.traces[0] is q
+    assert trace.summary()["unmeasured_quarters"] == 0
+    assert trace.summary()["mean_signed_bias_kwh"] == pytest.approx(-2.9)
+
+
+def test_charge_and_discharge_in_one_quarter_are_netted_and_abs_kept() -> None:
+    held = MeasuredQuarter(charge_kwh=0.5, discharge_kwh=0.25, coverage=0.9)
+    _, q = _resolved(held)
+    assert q.measured_battery_kwh == pytest.approx(0.25)
+    assert q.mean_abs_battery_kw == pytest.approx(3.0)
+
+
+def test_meter_without_the_quarter_gives_no_samples() -> None:
+    _, q = _resolved(None)
+    assert q.measured_battery_kwh is None
+    assert q.measured_battery_kw is None
+    assert q.measured_reason == "no_samples"
+    assert q.measured_coverage is None
+    assert q.measured_source is None
+
+
+def test_coverage_exactly_at_the_minimum_is_measured() -> None:
+    edge = MeasuredQuarter(0.1, 0.0, coverage=MIN_QUARTER_COVERAGE)
+    _, q = _resolved(edge)
+    assert q.measured_battery_kwh == pytest.approx(0.1)
+    low = MeasuredQuarter(0.1, 0.0, coverage=MIN_QUARTER_COVERAGE - 0.01)
+    _, q = _resolved(low)
+    assert q.measured_battery_kwh is None
+    assert q.measured_battery_kw is None
+    assert q.measured_reason == "low_coverage"
+    assert q.measured_coverage == pytest.approx(MIN_QUARTER_COVERAGE - 0.01)
+
+
+def test_unplanned_quarter_is_pending_until_resolved() -> None:
+    trace, closed = _closed(planned=False)
+    assert closed is None
+    unplanned = trace.take_unplanned()
+    assert unplanned.measured_battery_kw is None
+    assert unplanned.measured_reason == REASON_PENDING
+
+
+def test_resolve_of_a_quarter_no_longer_in_the_ring_returns_none() -> None:
+    trace = PlanExecutionTrace()
+    assert trace.resolve(T0, 1.0, 0.25, "integrated", None, 1.0) is None
+
+
+def _hold_day(trace):
+    return trace.hold_divergence()["days"][T0.date().isoformat()]
+
+
+def test_hold_counters_wait_for_resolve_and_follow_the_meter() -> None:
+    trace = PlanExecutionTrace()
+    trace.plan(T0, 0.0, no_command=True)
+    trace.sample(T0, 0.0, 0.0)
+    trace.sample(T0 + timedelta(minutes=15), 0.0, 0.0)
+    # the instant samples said 0 kW: nothing is counted before resolve
+    assert trace.hold_divergence()["days"] == {}
+    held = MeasuredQuarter(charge_kwh=0.0, discharge_kwh=1.0, coverage=1.0)
+    m = resolve_quarter_measurement(held, MIN_QUARTER_COVERAGE)
+    trace.resolve(T0, m.kw, m.kwh, m.source, m.reason, m.coverage, m.abs_kw)
+    day = _hold_day(trace)
+    assert day["quarters"] == 1
+    assert day["battery_divergent_quarters"] == 1
+    # a second resolve of the same quarter does not count it twice
+    trace.resolve(T0, m.kw, m.kwh, m.source, m.reason, m.coverage, m.abs_kw)
+    assert _hold_day(trace)["quarters"] == 1
+
+
+def test_hold_counters_count_an_unresolved_quarter_as_unmeasured() -> None:
+    trace = PlanExecutionTrace()
+    trace.plan(T0, 0.0, no_command=True)
+    trace.sample(T0, 2000.0, 0.0)
+    trace.sample(T0 + timedelta(minutes=15), 2000.0, 0.0)
+    m = resolve_quarter_measurement(None, MIN_QUARTER_COVERAGE)
+    trace.resolve(T0, m.kw, m.kwh, m.source, m.reason, m.coverage, m.abs_kw)
+    day = _hold_day(trace)
+    assert day["battery_divergent_quarters"] == 0
+    assert day["unmeasured_quarters"] == 1
 
 
 def test_missing_flows_are_not_sampled() -> None:
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     trace.plan(T0, 0.5)
     trace.sample(T0, None, None)
     trace.close(T0 + timedelta(minutes=15))
@@ -73,7 +247,7 @@ def test_missing_flows_are_not_sampled() -> None:
 
 
 def test_ring_is_capped_at_96() -> None:
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     for i in range(100):
         start = T0 + timedelta(minutes=15 * i)
         trace.plan(start, 0.0)
@@ -85,7 +259,7 @@ def test_ring_is_capped_at_96() -> None:
 
 
 def test_signed_bias_and_summary_keys() -> None:
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     trace.plan(T0, 1.0)
     _feed(trace, T0, 14, 2000.0)
     trace.close(T0 + timedelta(minutes=15))
@@ -114,20 +288,20 @@ def _powered(trace, command_kw, grid=(1000.0, 0.0), reply_after_min=2):
 
 
 def test_first_response_and_measured_battery_mean() -> None:
-    q = _powered(PlanExecutionTrace(), 3.0)
+    q = _powered(_Metered(), 3.0)
     assert q.first_response_s == pytest.approx(120, abs=1)
     assert q.commanded_battery_kw == 3.0
     assert q.measured_battery_kw == pytest.approx(13 * 3.0 / 15)
 
 
 def test_grid_import_positive_and_export_negative() -> None:
-    assert _powered(PlanExecutionTrace(), 3.0).measured_grid_kw == pytest.approx(1.0)
-    q = _powered(PlanExecutionTrace(), 3.0, grid=(0.0, 1500.0))
+    assert _powered(_Metered(), 3.0).measured_grid_kw == pytest.approx(1.0)
+    q = _powered(_Metered(), 3.0, grid=(0.0, 1500.0))
     assert q.measured_grid_kw == pytest.approx(-1.5)
 
 
 def test_without_command_fields_are_none_and_excluded() -> None:
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     trace.plan(T0, 0.5)
     _feed(trace, T0, 14, 2000.0)
     trace.close(T0 + timedelta(minutes=15))
@@ -141,7 +315,7 @@ def test_without_command_fields_are_none_and_excluded() -> None:
 
 
 def test_power_aggregates_are_numbers() -> None:
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     _powered(trace, 3.0)
     summary = trace.summary()
     assert summary["mean_abs_power_error_kw"] == pytest.approx(3.0 * 2 / 15)
@@ -150,7 +324,7 @@ def test_power_aggregates_are_numbers() -> None:
 
 
 def test_late_command_measures_response_from_the_command() -> None:
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     trace.plan(T0, 0.5)
     trace.sample(T0, 3000.0, 0.0)
     trace.command(T0 + timedelta(minutes=5), 3.0)
@@ -161,7 +335,7 @@ def test_late_command_measures_response_from_the_command() -> None:
 
 
 def test_unplanned_quarter_is_taken_once_and_close_returns_none() -> None:
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     _feed(trace, T0, 14, 2000.0)
     assert trace.close(T0 + timedelta(minutes=15)) is None
     unplanned = trace.last_unplanned
@@ -175,7 +349,7 @@ def test_unplanned_quarter_is_taken_once_and_close_returns_none() -> None:
 
 
 def test_planned_quarter_leaves_no_unplanned_and_clears_the_old_one() -> None:
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     _feed(trace, T0, 3, 2000.0)
     trace.close(T0 + timedelta(minutes=15))
     assert trace.last_unplanned is not None
@@ -217,7 +391,7 @@ def _day(trace, d: date) -> dict:
 
 
 def test_hold_divergence_mixed_day_counts() -> None:
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     t = T0
     # counted, flat and matching the plan (import 0.5 kWh = 2 kW)
     _quarter(
@@ -272,7 +446,7 @@ def test_hold_divergence_mixed_day_counts() -> None:
 
 
 def test_hold_divergence_threshold_is_exclusive_for_both_counters() -> None:
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     # planned 0.0; measured exactly at / just above the battery threshold,
     # grid exactly at / just above the import threshold (plan import 0).
     # 0.1 kWh in 15 min = 400 W. The battery energy gap is fed directly so
@@ -292,7 +466,7 @@ def test_hold_divergence_threshold_is_exclusive_for_both_counters() -> None:
 
 
 def test_hold_divergence_unmeasured_quarter_is_not_divergent() -> None:
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     record = pe._PlanRecord(1.0, True, 0.0, T0.date())
     # battery not measured at all
     trace._count_hold(record, pe.QuarterTrace(T0, 1.0, None, 0, measured_grid_kw=0.0))
@@ -306,7 +480,7 @@ def test_hold_divergence_unmeasured_quarter_is_not_divergent() -> None:
 
 
 def test_hold_divergence_missing_grid_sensor_is_unmeasured_not_divergent() -> None:
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     trace.plan(T0, 0.0, no_command=True, import_kwh=0.0)
     for m in range(16):
         trace.sample(T0 + timedelta(minutes=m), 0.0, 4000.0)  # no grid reading
@@ -318,7 +492,7 @@ def test_hold_divergence_missing_grid_sensor_is_unmeasured_not_divergent() -> No
 
 
 def test_hold_divergence_export_is_not_negative_import() -> None:
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     _quarter(
         trace,
         T0,
@@ -332,7 +506,7 @@ def test_hold_divergence_export_is_not_negative_import() -> None:
 
 
 def test_hold_divergence_day_key_is_the_given_local_day() -> None:
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     local = date(2030, 1, 2)
     trace.plan(T0, 0.0, no_command=True, day=local)
     _quarter_close = T0 + timedelta(minutes=15)
@@ -342,7 +516,7 @@ def test_hold_divergence_day_key_is_the_given_local_day() -> None:
 
 
 def test_hold_divergence_rolls_over_midnight_and_stays_bounded() -> None:
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     start = datetime(2030, 1, 1, 23, 45, tzinfo=UTC)
     # across midnight: two days appear
     for i in range(2):
@@ -374,7 +548,7 @@ def test_hold_divergence_rolls_over_midnight_and_stays_bounded() -> None:
 
 
 def test_hold_divergence_has_stable_field_names_and_thresholds() -> None:
-    block = PlanExecutionTrace().hold_divergence()
+    block = _Metered().hold_divergence()
     assert set(block) == {
         "days",
         "battery_threshold_kwh",
@@ -389,7 +563,7 @@ def test_hold_divergence_has_stable_field_names_and_thresholds() -> None:
 
 def test_executable_hold_quarter_counts_no_hold_divergence() -> None:
     """#2717 AC-3: an executed hold is a command, so it is not a counted hold."""
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     # planned 0 kW battery, import equal to the load; the battery stays at 0 kW
     _quarter(
         trace,
@@ -408,7 +582,7 @@ def test_executable_hold_quarter_counts_no_hold_divergence() -> None:
 
 def test_hold_sustained_small_discharge_is_battery_divergent() -> None:
     """#2739 AC-1: 0.4 kW all quarter with an energy gap below the threshold."""
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     # planned -0.054 kWh, measured about -0.1 kWh: gap about 0.046 < 0.1
     _quarter(
         trace,
@@ -459,7 +633,7 @@ def test_plain_hold_and_unknown_action_keep_the_sustained_rule() -> None:
 
 def test_hold_noise_is_not_battery_divergent() -> None:
     """#2739 AC-2: 0.02 kW of noise stays uncounted."""
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     _quarter(
         trace,
         T0,
@@ -474,7 +648,7 @@ def test_hold_noise_is_not_battery_divergent() -> None:
 
 def test_hold_alternating_flow_counts_by_absolute_power() -> None:
     """Charge and discharge cancel in energy but not in mean absolute power."""
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     trace.plan(T0, 0.0, no_command=True)
     for m in range(16):
         w = 400.0 if m % 2 else -400.0
@@ -484,7 +658,7 @@ def test_hold_alternating_flow_counts_by_absolute_power() -> None:
 
 
 def test_hold_power_counter_resets_between_quarters() -> None:
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     _quarter(
         trace,
         T0,
@@ -509,7 +683,7 @@ def test_hold_power_counter_resets_between_quarters() -> None:
 
 def test_hold_quarter_without_samples_stays_unmeasured_not_divergent() -> None:
     """#2739 AC-5: no samples, no power value, never divergent."""
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     record = pe._PlanRecord(0.0, True, 0.0, T0.date())
     trace._count_hold(record, pe.QuarterTrace(T0, 0.0, None, 0))
     day = _day(trace, T0.date())
@@ -538,7 +712,7 @@ def test_new_trace_fields_default_to_none() -> None:
 
 
 def test_action_price_soc_and_command_flag_land_on_the_trace() -> None:
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     q1 = datetime(2027, 1, 5, 10, 0, tzinfo=UTC)
     q2 = q1 + timedelta(minutes=15)
     q3 = q2 + timedelta(minutes=15)
@@ -561,7 +735,7 @@ def test_action_price_soc_and_command_flag_land_on_the_trace() -> None:
 
 
 def test_soc_does_not_leak_into_the_next_quarter() -> None:
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     q1 = datetime(2027, 1, 5, 10, 0, tzinfo=UTC)
     q2 = q1 + timedelta(minutes=15)
     trace.plan(q1, 0.0)
@@ -575,7 +749,7 @@ def test_soc_does_not_leak_into_the_next_quarter() -> None:
 
 
 def test_command_with_none_power_is_not_written() -> None:
-    trace = PlanExecutionTrace()
+    trace = _Metered()
     q1 = datetime(2027, 1, 5, 10, 0, tzinfo=UTC)
     trace.plan(q1, 0.0)
     trace.command(q1 + timedelta(minutes=1), None)

@@ -15,12 +15,12 @@ Export and curtail rows never count, nor does an executable charge row.
 | --- | --- | --- |
 | `days` | map | Local date (`YYYY-MM-DD`, the date of the quarter start) to the counters below. At most 7 days are kept; the oldest is dropped. |
 | `days.<date>.quarters` | count | Closed quarters of that day without a battery command. |
-| `days.<date>.battery_divergent_quarters` | count | Of those, quarters where `abs(measured battery kWh - planned battery kWh)` is above `battery_threshold_kwh` (charge positive, AC side), or, for plain hold rows only, where the mean absolute battery power over the quarter is above `battery_power_threshold_kw`. Self-consume quarters are judged by the energy gap alone, so matching self-consume discharge is not counted. Counters are held in memory per day (at most 7 days, not stored in the Store), so no old data is mixed. |
+| `days.<date>.battery_divergent_quarters` | count | Of those, quarters where `abs(measured battery kWh - planned battery kWh)` is above `battery_threshold_kwh` (charge positive, AC side), or, for plain hold rows only, where the mean absolute battery power over the quarter (the flow meter's charge plus discharge energy / 0.25 h) is above `battery_power_threshold_kw`. Self-consume quarters are judged by the energy gap alone, so matching self-consume discharge is not counted. Counted once the quarter is resolved from the flow meter. Counters are held in memory per day (at most 7 days, not stored in the Store), so no old data is mixed. |
 | `days.<date>.import_divergent_quarters` | count | Of those, quarters where `abs(measured grid import kWh - planned import kWh)` is above `import_threshold_kwh`. Measured import is `max(0, mean grid kW) * 0.25 h`. |
 | `days.<date>.unmeasured_quarters` | count | Of those, quarters where the battery energy or the grid power could not be measured. A counter that cannot be evaluated is never counted as divergent. |
 | `battery_threshold_kwh` | kWh | `HOLD_BATTERY_THRESHOLD_KWH`, currently 0.1. |
 | `import_threshold_kwh` | kWh | `HOLD_IMPORT_THRESHOLD_KWH`, currently 0.1. |
-| `battery_power_threshold_kw` | kW | `HOLD_BATTERY_POWER_THRESHOLD_KW`, currently 0.1. Catches a small but sustained battery flow whose energy gap stays below `battery_threshold_kwh`; applies to plain hold rows only, not to self-consume rows. A quarter without battery samples is unmeasured and never divergent. |
+| `battery_power_threshold_kw` | kW | `HOLD_BATTERY_POWER_THRESHOLD_KW`, currently 0.1. Catches a small but sustained battery flow whose energy gap stays below `battery_threshold_kwh`; applies to plain hold rows only, not to self-consume rows. A quarter without a resolved meter value is unmeasured and never divergent. |
 
 A divergence exactly at the threshold is not counted; only a larger one is.
 The thresholds are constants in `ems/insight/plan_execution.py`.
@@ -71,8 +71,22 @@ separate and unchanged.
 | `quarters[].planned_battery_kw` | kW | `planned_battery_kwh / 0.25`, charge positive. |
 | `quarters[].planned_battery_kwh` | kWh | Planned battery AC energy of the quarter, charge positive. |
 | `quarters[].price` | EUR/kWh | Import price used for the quarter; null when unknown. |
-| `quarters[].measured_battery_kw` | kW | Mean measured battery power, charge positive; null when unmeasured. |
-| `quarters[].measured_battery_kwh` | kWh | Measured battery AC energy; null when unmeasured. |
+| `quarters[].measured_battery_kw` | kW | Battery power of the quarter from `BatteryFlowMeter` (net energy / 0.25), charge positive; null when unmeasured. Never an instant-sample mean and never held forward. |
+| `quarters[].measured_battery_kwh` | kWh | Measured battery AC energy (charge minus discharge) from `BatteryFlowMeter`; null when unmeasured. |
+| `quarters[].measured_source` | text | `integrated` when the values are the flow meter's integrated quarter; null when unmeasured. |
+| `quarters[].measured_reason` | text | Why the measured values are null: `no_meter` (no flow meter), `no_samples` (the meter still holds no closed quarter `MAX_SAMPLE_GAP_SECONDS` after the quarter end) or `low_coverage` (coverage below `MIN_QUARTER_COVERAGE`, for example after a gap over 300 s); null when measured. |
+| `quarters[].measured_coverage` | 0..1 | Coverage of the meter quarter; null when the meter did not hold it. |
+
+A closed quarter is resolved lazily: the runner keeps it pending until the flow
+meter holds the quarter (the meter closes a quarter on its first sample of the
+next quarter), so the result is the same whether that sample comes before or
+after the refresh. Only a resolved quarter reaches the evidence store, the hold
+counters, achievable-power learning, the advice, the reserve raise and wear
+exposure; while pending, the trace ring shows `measured_reason` `pending`.
+Wear exposure no longer reads the live battery power entity: a quarter without
+a measured power counts as missing.
 | `quarters[].soc_start_pct` | % | First SoC sampled in the quarter; null when none. |
 | `quarters[].soc_end_pct` | % | Last SoC sampled in the quarter; null when none. |
+| `quarters[].soc_delta_kwh` | kWh | `(soc_end_pct - soc_start_pct) / 100 * battery_capacity_kwh`, charge positive; null when an input or the measured value is missing. The SoC samples are the first and last in the quarter, not the exact boundaries. |
+| `quarters[].soc_mismatch` | bool | True when `abs(measured_battery_kwh - soc_delta_kwh) > max(SOC_MISMATCH_FLOOR_KWH, SOC_MISMATCH_FRACTION * abs(soc_delta_kwh))` (0.3 kWh and 0.35, `ems/insight/evidence_sections.py`; the fraction absorbs conversion loss). Flag only: the measured value is never changed. Null for an unmeasured quarter. |
 | `quarters[].command_written` | bool | A battery command with a power was published for the quarter; null when unknown. |

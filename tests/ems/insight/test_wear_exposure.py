@@ -142,10 +142,12 @@ def _coord(raw_w, sign, measured_kw, soc=50.0):
 @pytest.mark.parametrize(
     ("sign", "raw_w"), [("negative_is_charge", -2000.0), ("positive_is_charge", 2000.0)]
 )
-def test_runner_fallback_reads_power_in_both_sign_conventions(sign, raw_w) -> None:
+def test_runner_never_falls_back_to_a_live_power_read(sign, raw_w) -> None:
     coord, trace = _coord(raw_w, sign, None)
     ShadowRunner._record_wear_exposure(coord, trace, UTC)
-    assert coord.wear_exposure.days[DAY]["c_rates"] == [0.2]
+    day = coord.wear_exposure.days[DAY]
+    assert day["c_rates"] == []
+    assert day["missing"] == 1
 
 
 def test_runner_prefers_trace_power_and_records_missing() -> None:

@@ -15,6 +15,7 @@ from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
     merge_quarter,
     plan_entry,
     quarter_key,
+    soc_cross_check,
 )
 from custom_components.alpha_ems_manager.ems.insight.ledger import LedgerSample
 from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
@@ -173,8 +174,13 @@ HISTORY_FIELDS = {
     "price",
     "measured_battery_kw",
     "measured_battery_kwh",
+    "measured_source",
+    "measured_reason",
+    "measured_coverage",
     "soc_start_pct",
     "soc_end_pct",
+    "soc_delta_kwh",
+    "soc_mismatch",
     "command_written",
 }
 
@@ -221,3 +227,110 @@ async def test_runner_writes_one_history_row_and_replaces_on_repeat(
     quarters = store.get_day("2030-01-01")["quarter_history"]["quarters"]
     assert list(quarters) == ["10:00"]
     assert quarters["10:00"]["price"] == 0.2
+
+
+async def test_runner_passes_the_configured_capacity_to_the_history_row(
+    hass: Any, hass_storage: dict[str, Any]
+) -> None:
+    store = EmsEvidenceStore(hass, ENTRY, now=lambda: NOW)
+    await store.async_load()
+    config = SimpleNamespace(battery_capacity_kwh=22.8)
+    coord = SimpleNamespace(evidence_store=store, config=config)
+    trace = _trace(measured_battery_kwh=-1.12, soc_start_pct=70.4, soc_end_pct=60.0)
+    _runner([])._record_closed_quarter(coord, trace, UTC)
+    row = store.get_day("2030-01-01")["quarter_history"]["quarters"]["10:00"]
+    assert row["soc_delta_kwh"] == pytest.approx(-2.371, abs=0.001)
+    assert row["soc_mismatch"] is True
+
+
+def test_soc_cross_check_flags_the_beta72_export_quarter() -> None:
+    # -4.47 kW is -1.12 kWh; the SoC fell 70.4 -> 60 % on 22.8 kWh (-2.37 kWh)
+    delta, mismatch = soc_cross_check(-1.12, 70.4, 60.0, 22.8)
+    assert delta == pytest.approx(-2.371, abs=0.001)
+    assert mismatch is True
+
+
+def test_soc_cross_check_accepts_conversion_loss() -> None:
+    # 2.0 kWh AC against 2.37 kWh DC: within the 35 % fraction
+    delta, mismatch = soc_cross_check(-2.0, 70.4, 60.0, 22.8)
+    assert delta is not None
+    assert mismatch is False
+
+
+def test_soc_cross_check_floor_covers_small_deltas() -> None:
+    assert soc_cross_check(0.25, 50.0, 50.0, 10.0) == (0.0, False)
+    assert soc_cross_check(0.31, 50.0, 50.0, 10.0) == (0.0, True)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        (None, 70.0, 60.0, 22.8),
+        (-1.0, None, 60.0, 22.8),
+        (-1.0, 70.0, None, 22.8),
+        (-1.0, 70.0, 60.0, None),
+        (-1.0, 70.0, 60.0, 0.0),
+        (-1.0, 70.0, 60.0, -5.0),
+    ],
+)
+def test_soc_cross_check_missing_input_is_none_never_a_mismatch(args) -> None:
+    assert soc_cross_check(*args) == (None, None)
+
+
+def test_history_entry_carries_cross_check_and_never_changes_the_value() -> None:
+    trace = _trace(
+        measured_battery_kwh=-1.12,
+        soc_start_pct=70.4,
+        soc_end_pct=60.0,
+        measured_reason=None,
+        measured_coverage=1.0,
+    )
+    row = history_entry(trace, 22.8)
+    assert row["soc_mismatch"] is True
+    assert row["measured_battery_kwh"] == -1.12
+    assert row["measured_coverage"] == 1.0
+    no_capacity = history_entry(trace)
+    assert no_capacity["soc_delta_kwh"] is None
+    assert no_capacity["soc_mismatch"] is None
+
+
+def test_history_entry_unmeasured_quarter_has_reason_and_no_mismatch() -> None:
+    trace = _trace(
+        measured_battery_kwh=None,
+        measured_battery_kw=None,
+        soc_start_pct=70.0,
+        soc_end_pct=60.0,
+        measured_reason="low_coverage",
+        measured_coverage=0.2,
+    )
+    row = history_entry(trace, 22.8)
+    assert row["measured_reason"] == "low_coverage"
+    assert row["soc_mismatch"] is None
+    entry = execution_entry(trace)
+    assert entry["measured_battery_kwh"]["reason"] == "low_coverage"
+
+
+@pytest.mark.parametrize(
+    "measured",
+    [
+        {"measured_source": "integrated", "measured_coverage": 0.95},
+        {
+            "measured_battery_kwh": None,
+            "measured_battery_kw": None,
+            "measured_reason": "low_coverage",
+            "measured_coverage": 0.4,
+        },
+        {
+            "measured_battery_kwh": None,
+            "measured_battery_kw": None,
+            "measured_reason": "no_meter",
+        },
+    ],
+)
+def test_history_row_serialises_without_nan(measured) -> None:
+    trace = _trace(soc_start_pct=50.0, soc_end_pct=52.0, **measured)
+    row = history_entry(trace, 10.0)
+    assert set(row) == HISTORY_FIELDS
+    assert json.loads(json.dumps(row, allow_nan=False)) == row
+    for key in ("measured_source", "measured_reason", "measured_coverage"):
+        assert row[key] == getattr(trace, key)
