@@ -368,7 +368,8 @@ The `wear_cost.time_bound` block shows whether the warranty is time-bound. The w
 ends at the throughput limit or after the warranty years (10), whichever comes first. The
 block has `efc_per_year_rolling` (annualised equivalent full cycles: DC throughput /
 (2 x nominal capacity), over days with at least 72 measured quarters), `efc_definition`,
-`time_bound_efc_per_year` (`warranty_cycles / 10`), `ratio` (rolling over limit),
+`time_bound_efc_per_year` (the sourced warranty cycles, 3110, over the 10 warranty years,
+about 311; not the expected-life option), `ratio` (rolling over limit),
 `days_of_data` and `below_time_bound`. The flag is true only with at least 30 counted days
 and a rolling value below the limit; then time ends the warranty first and the wear per kWh
 may be overstated. Unknown values are `null`. This is display only: the wear value never
@@ -376,7 +377,8 @@ changes. The throughput comes from SoC steps, so it is a proxy.
 
 The `wear_cost.calendar_ageing` block models ageing that does not depend on cycles. Its keys
 are `expected_remaining_years` (the smaller of the warranty years and the warranty cycles over
-the rolling cycles per year; `null` under 30 counted days), `binding_limit` (`time` or
+the rolling cycles per year, where the warranty cycles are the sourced 3110, not the
+expected-life option; `null` under 30 counted days), `binding_limit` (`time` or
 `throughput`), `calendar_eur_per_day` (net investment x (1 - residual value) x calendar share
 / (warranty years x 365)), `calendar_share`, `source` and `status` (`confirmed` or `aanname`;
 the share is an assumption, so `aanname`). This is display only: the calendar cost never

@@ -604,8 +604,9 @@ a **floor** under it: the plan uses the higher of the derived value and the floo
 module cost; a hybrid boiler is not included) and a rated battery life of 10000 cycles at
 22.8 kWh. That gives 9750 / (10000 x 22.8 x 2), about 0.0214 EUR per kWh throughput, with
 charge and discharge each counted and the wear counted once per cycle. These are defaults:
-change the investment, subsidy, residual value and warranty cycles in the economics step
-to match your installation. The marginal value then follows how much the battery is used
+change the investment, subsidy, residual value and expected life (`battery_expected_life_cycles`, the wear divisor;
+the older `battery_warranty_cycles` is a legacy alias and the new key wins when both are
+set) in the economics step to match your installation. The marginal value then follows how much the battery is used
 (the learned usage history against the warranty terms) and the capacity trend. When no
 battery investment is known, the fixed fallback `0.06` EUR per DC kWh applies. The unit
 everywhere is EUR per kWh throughput.
