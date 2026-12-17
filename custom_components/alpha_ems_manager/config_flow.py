@@ -368,6 +368,10 @@ from .ems_runtime.device_functions import with_confirmed
 from .ems_runtime.outage_failsafe import async_clear_failsafe
 from .ems_runtime.outage_shadow import shadow_export_present
 from .ems_runtime.registry_notice import async_load_registry, effective_rules
+from .ems_runtime.tariff_auto_confirm import (
+    async_record_user_confirmation,
+    has_confirmation,
+)
 from .ems_store import OutageApprovalStore
 from .energy_adapter import async_read_energy_prefs
 from .option_provenance import (
@@ -3372,7 +3376,27 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             kwargs["data"] = record_user_origins(
                 self.config_entry.options, data, self._shown_defaults
             )
+            self._record_confirmation_change(kwargs["data"])
         return super().async_create_entry(**kwargs)
+
+    def _record_confirmation_change(self, data: Mapping[str, Any]) -> None:
+        """Stamp ``last_applied`` when the saved options changed a confirmation.
+
+        Runs only when the flow finishes, so a cancelled draft writes nothing.
+        """
+        new = data.get(CONF_USER_TERMS)
+        if new == self.config_entry.options.get(CONF_USER_TERMS):
+            return
+        if not has_confirmation(new):
+            return
+        self.hass.async_create_task(
+            async_record_user_confirmation(
+                self.hass,
+                self.config_entry.entry_id,
+                data.get(CONF_SUPPLIER_ID) or "",
+                data.get(CONF_CONTRACT_ID) or "",
+            )
+        )
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None

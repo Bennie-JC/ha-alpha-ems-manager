@@ -79,6 +79,7 @@ async def _arm_restart(coord: Any, now: datetime) -> None:
         return
     coord._restart_armed = True
     valid = False
+    present = False
     restored: tuple[Any, tuple[Any, Any, Any]] | None = None
     recovery: tuple[datetime, int] | None = None
     try:
@@ -90,6 +91,7 @@ async def _arm_restart(coord: Any, now: datetime) -> None:
         coord._restart_marker_store = store
         raw = await store.async_load()
         release, opts, profile = _marker_keys(coord)
+        present = bool(raw)
         cycle = timedelta(minutes=PLAN_CYCLE_MINUTES)
         valid = marker_valid(
             raw,
@@ -116,10 +118,12 @@ async def _arm_restart(coord: Any, now: datetime) -> None:
     except Exception:
         _LOGGER.debug("restart marker check failed; cold start", exc_info=True)
     try:
+        # Extra keyword only when a marker existed but was not valid.
+        extra = {"marker_present": True} if present and not valid else {}
         if recovery is None:
-            live.arm_restart(valid)
+            live.arm_restart(valid, **extra)
         else:
-            live.arm_restart(valid, recovery)
+            live.arm_restart(valid, recovery, **extra)
     except Exception:
         _LOGGER.debug("arming the restart gate failed", exc_info=True)
     if restored is not None:

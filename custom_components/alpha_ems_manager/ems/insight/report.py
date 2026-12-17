@@ -7,6 +7,7 @@ stray entity id or free text can never leave through a shared download.
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Any
 
 from .decision_text import TRADING_GAIN_TEXT_EN, TRADING_GAIN_TEXT_NL
@@ -47,6 +48,7 @@ FALLBACK_REASONS = frozenset(
 )
 BOUND_LABELS = frozenset({"upper-bound", "near-upper-bound"})
 PRICE_SOURCES = frozenset({"supplier", "local_forecast"})
+SUPPLIER_STATES = frozenset({"available", "unavailable"})
 #: Why no missed-value figure exists: ``no_closed_day`` (nothing stored yet),
 #: ``not_computed`` (stored without a usable reason) or the stored reason.
 MISSED_REASONS = frozenset(
@@ -203,6 +205,17 @@ def _count(value: Any) -> int | None:
     return value if ok else None
 
 
+def _iso(value: Any) -> str | None:
+    """An ISO timestamp string as is; anything else (free text) becomes None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return value
+
+
 def _price_fill(fill: Any) -> dict[str, Any]:
     """Counts and a closed enum only: no entity ids, no free text."""
     get = fill.get if isinstance(fill, dict) else (lambda _key: None)
@@ -210,6 +223,14 @@ def _price_fill(fill: Any) -> dict[str, Any]:
         "filled_quarters": _count(get("filled_quarters")),
         "total_quarters": _count(get("total_quarters")),
         "source": _enum(get("source"), PRICE_SOURCES),
+        "forecast_first_start": _iso(get("forecast_first_start")),
+        "forecast_last_start": _iso(get("forecast_last_start")),
+        "supplier_series_end": _iso(get("supplier_series_end")),
+        "filled_with_published_market": _count(get("filled_with_published_market")),
+        "supplier_today_state": _enum(get("supplier_today_state"), SUPPLIER_STATES),
+        "supplier_tomorrow_state": _enum(
+            get("supplier_tomorrow_state"), SUPPLIER_STATES
+        ),
     }
 
 
