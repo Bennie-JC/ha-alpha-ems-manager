@@ -389,7 +389,7 @@ The expected base load of tomorrow without EV charging.
 
 `sensor.alpha_ems_tariffs_updated` — timestamp (diagnostic)
 
-When the last supplier period was applied automatically; empty before any. Its attributes name the effective period and ids, never an amount. Created only when your contract can ever get an automatically confirmed period (a confirmed earlier period exists); the choice is made at setup, so a contract change takes effect at the next reload.
+When the last supplier period was applied automatically or confirmed by you in the settings (the `source` is `auto_confirmed` or `user_confirmed`); empty until one of those happens, with the reason `no_period_applied`. Its attributes name the effective period and ids, never an amount. Created only when your contract can ever get an automatically confirmed period (a confirmed earlier period exists); the choice is made at setup, so a contract change takes effect at the next reload.
 
 `sensor.alpha_ems_expected_pv` — kWh
 
