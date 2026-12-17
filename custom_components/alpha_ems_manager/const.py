@@ -1497,6 +1497,9 @@ FLOOR_ENFORCE_BUSY: Final = "run_in_progress"
 #: within the re-arm margin of it: the run was stopped so the hold takes over.
 FLOOR_ENFORCE_RUN_STOPPED_FOR_RESERVE: Final = "run_stopped_for_reserve"
 FLOOR_ENFORCE_NOT_OWNED: Final = "not_owned"
+#: The outage gate is open (suspected, partial, confirmed or recovering): no hold
+#: is written, and a running hold or run is stopped.
+FLOOR_ENFORCE_OUTAGE: Final = "outage_active"
 FLOOR_ENFORCE_NOT_LIVE: Final = "not_live"
 FLOOR_ENFORCE_ABOVE_FLOOR: Final = "above_floor"
 FLOOR_ENFORCE_FAILED: Final = "send_failed"
@@ -3833,6 +3836,10 @@ CONTROL_REFUSE_SERVICE_NOT_PERMITTED: Final = "service_not_permitted"
 #: wrong thing to tell a reader on a release that executes two directions. The
 #: constant keeps its name; only the published text changed.
 CONTROL_REFUSE_ACTION_NOT_EXECUTABLE: Final = "entity_not_executable"
+
+#: The outage gate: while an outage is active or suspected, every step set except
+#: the stop set and the cleanup set is refused before any service call.
+CONTROL_REFUSE_OUTAGE_ACTIVE: Final = "outage_active"
 
 #: An activation was built with no carried run to name it. **beta.34, and it is
 #: fail-closed by construction.**
