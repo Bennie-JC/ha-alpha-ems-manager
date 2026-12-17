@@ -2848,15 +2848,19 @@ CALENDAR_AGEING_SHARE: Final = {
     ),
     "status": WARRANTY_STATUS_ASSUMPTION,
 }
-DEFAULT_BATTERY_WARRANTY_CYCLES: Final = WARRANTY_TERMS["guaranteed_throughput_cycles"][
-    "value"
-]
+#: Rated cycle life used by the wear derivation (default input, user-overridable).
+#: The sourced warranty throughput stays in :data:`WARRANTY_TERMS` as information.
+DEFAULT_BATTERY_WARRANTY_CYCLES: Final = 10000
+#: Default battery investment (EUR) for the wear derivation when the option is
+#: unset. Battery installation only; it excludes the hybrid boiler of the older
+#: default. Only the wear derivation reads it; the payback figures still need
+#: the real option.
+DEFAULT_BATTERY_INVESTMENT_EUR: Final = 11000.0
 MIN_BATTERY_WARRANTY_CYCLES: Final = 100
 MAX_BATTERY_WARRANTY_CYCLES: Final = 20000
 CONF_BATTERY_RESIDUAL_VALUE_PERCENT: Final = "battery_residual_value_percent"
-DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT: Final = WARRANTY_TERMS[
-    "residual_value_percent"
-]["value"]
+#: Wear = investment / (cycles x capacity x 2) by default: no residual credit.
+DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT: Final = 0
 MIN_BATTERY_RESIDUAL_VALUE_PERCENT: Final = 0
 MAX_BATTERY_RESIDUAL_VALUE_PERCENT: Final = 90
 #: Wear in EUR per DC kWh, used only when no net investment is known.

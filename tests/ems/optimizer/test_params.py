@@ -11,6 +11,7 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     CONF_MINIMUM_TRADE_GAIN_EUR,
+    FALLBACK_WEAR_EUR_PER_DC_KWH,
 )
 from custom_components.alpha_ems_manager.ems.optimizer.params import (
     PARAM_GRID_CHARGE_MARGIN,
@@ -70,7 +71,7 @@ def test_units_are_distinct_per_base() -> None:
         "confidence": None,
     }
     assert report[PARAM_WEAR]["source"] == "fallback"
-    assert report[PARAM_WEAR]["unit"] == "EUR/kWh DC discharged"
+    assert report[PARAM_WEAR]["unit"] == "EUR/kWh throughput"
 
 
 def _migrate(options: dict) -> dict:
@@ -84,14 +85,14 @@ def test_an_old_stored_zero_is_dropped_and_wear_is_resolved() -> None:
     migrated = _migrate({CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.0})
     wear = provenance_report(migrated)[PARAM_WEAR]
     assert wear["source"] == "fallback"
-    assert wear["value"] == 0.06
+    assert wear["value"] == FALLBACK_WEAR_EUR_PER_DC_KWH / 2
 
 
 def test_a_deliberate_stored_value_survives_the_migration() -> None:
     migrated = _migrate({CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.037})
     wear = provenance_report(migrated)[PARAM_WEAR]
     assert wear["source"] == "floor"
-    assert wear["value"] == pytest.approx(0.037 * 2.0)
+    assert wear["value"] == pytest.approx(0.037)
     assert wear["inputs"]["floor_binding"] is True
     assert wear["inputs"]["override_eur_per_ac_kwh"] == 0.037
 

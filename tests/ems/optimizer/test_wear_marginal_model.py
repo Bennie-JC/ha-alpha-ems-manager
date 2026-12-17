@@ -126,10 +126,10 @@ def test_user_cycles_are_a_user_option_assumption(cycles) -> None:
 
 
 def test_default_cycles_equal_table() -> None:
-    assert (
-        WARRANTY_TERMS["guaranteed_throughput_cycles"]["value"]
-        == DEFAULT_BATTERY_WARRANTY_CYCLES
-    )
+    # The rated cycle life is the default input; the sourced warranty throughput
+    # stays in the table as information only.
+    assert DEFAULT_BATTERY_WARRANTY_CYCLES == 10000
+    assert WARRANTY_TERMS["guaranteed_throughput_cycles"]["value"] == 3110
 
 
 def test_end_capacity_does_not_change_euro_value() -> None:
