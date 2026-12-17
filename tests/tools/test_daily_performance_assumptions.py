@@ -158,3 +158,16 @@ def test_optimum_unavailable_without_package(tmp_path, capsys, monkeypatch):
     assert rec["baseline_eur"] == pytest.approx(5.28)
     assert rec["assumptions"]["round_trip_percent"] == pytest.approx(88.41)
     assert set(rec["result_assumptions"]) == {"planned", "actual", "baseline"}
+
+
+@needs_lp
+def test_spec_file_bands_are_overridden_and_flagged(tmp_path, capsys):
+    p = _case(tmp_path)
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps({"bands": [{"upper_kw": 3.0}]}))
+    code, rec = _run(p, capsys, "--battery-spec", str(spec))
+    assert code == 0
+    assert "spec_bands_overridden" in rec["quality"]
+    assert rec["result_assumptions"]["optimum"]["round_trip_percent"] == (
+        pytest.approx(88.41)
+    )
