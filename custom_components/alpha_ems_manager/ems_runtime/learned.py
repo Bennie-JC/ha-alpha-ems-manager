@@ -32,6 +32,7 @@ from ..ems.emergency_reserve.learned import OutageProfile, suggest_reserve
 from ..ems.emergency_reserve.runtime import targets_from_options
 from ..ems.energy.source_select import Candidate, SourceChoice, select_source
 from ..ems.forecast.battery_learn import (
+    ROUND_TRIP_AC_RANGE,
     BatteryEstimate,
     estimate,
     estimate_windowed,
@@ -325,8 +326,9 @@ def retry_inverter_profile(coord: Any, now: datetime) -> None:
 def _counter_round_trip(coord: Any) -> Any:
     """The AC round trip from the counter window, or ``None`` (today's path).
 
-    Needs both counters configured and an ``ac`` verdict; a missing, short or
-    undetermined window (e.g. right after a restart) changes nothing.
+    Needs both counters configured and an ``ac`` verdict; a missing, short,
+    undetermined or out-of-range window (e.g. right after a restart) changes
+    nothing.
     """
     try:
         cfg = coord.config
@@ -345,7 +347,12 @@ def _counter_round_trip(coord: Any) -> Any:
             MAX_BATTERY_POWER_KW,
         )
         found = ac_round_trip(samples, verdict)
-        return found if found.value is not None else None
+        if found.value is None:
+            return None
+        # Same plausibility range as the windowed estimate: an out-of-range
+        # counter value never replaces the stored round trip.
+        low, high = ROUND_TRIP_AC_RANGE
+        return found if low < found.value < high else None
     except Exception as err:
         _LOGGER.debug("counter round trip skipped: %s", err)
         return None
