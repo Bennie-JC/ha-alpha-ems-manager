@@ -28,6 +28,25 @@ Het balansprofiel bepaalt hoe vroeg de planner naar een zuinigere stand gaat:
 - **Slim** (standaard) weegt comfort en de verwachte duur van de storing af.
 - **Maximale autonomie** bespaart vroeg om zo lang mogelijk door te kunnen.
 
+## Automatische fasespanningsbron
+
+Zonder instelling zoekt Alpha EMS zelf de fasespanningen van je omvormer. Het gebruikt de
+ingeschakelde, zichtbare spanningssensoren (device class voltage, eenheid V) van het herkende
+omvormerapparaat en de onderliggende apparaten, gesorteerd op entiteits-id, hooguit drie. Een
+meter of ander apparaat wordt nooit gebruikt. Na een wijziging in het entiteiten- of
+apparatenregister wordt opnieuw gezocht, en elke vijf minuten zolang er niets is gevonden.
+
+- **Bevestigingstijd.** Een uitval wordt pas bevestigd als alle fasen de bevestigingstijd lang
+  slecht blijven: de optie `outage_confirm_seconds`, standaard 30 seconden. Een kortere dip
+  gaat terug naar normaal en is nooit een uitval.
+- **Handmatige instelling wint.** Vul je `outage_detect_phase_voltages` in, dan worden die
+  entiteiten gebruikt en de automatische genegeerd.
+- **Onbekend is nooit een uitval.** Een onleesbare, onbeschikbare of verouderde bron geeft
+  onbekend. De status blijft normaal, de reservevloer blijft zoals hij is en de diagnose-ingang
+  `outage.source_unknown` is true.
+
+Alpha EMS leest deze sensoren alleen. De eigen ontlaadgrens van de omvormer wordt nooit gewijzigd.
+
 ## Standaard schaduw
 
 De schaduwstand staat standaard aan. In de schaduwstand herkent Alpha EMS een storing,

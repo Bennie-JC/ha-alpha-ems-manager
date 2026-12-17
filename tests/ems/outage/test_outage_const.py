@@ -108,3 +108,9 @@ def test_sensor_keys_are_unique_and_pinned():
 
 def test_outage_executor_is_not_wired_yet():
     assert oc.OUTAGE_EXECUTOR_WIRED is False
+
+
+def test_default_confirm_seconds_match_the_state_machine_default():
+    from custom_components.alpha_ems_manager.ems.outage.state import DEFAULT_CONFIRM_S
+
+    assert oc.DEFAULTS[oc.CONF_OUTAGE_CONFIRM_SECONDS] == DEFAULT_CONFIRM_S

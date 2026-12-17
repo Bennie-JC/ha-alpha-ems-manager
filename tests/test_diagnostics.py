@@ -133,6 +133,11 @@ async def test_outage_block_always_carries_the_grid_entry(
         "status": "good",
         "unknown": False,
     }
+    # No usable source reading: unknown; an explicit false is kept.
+    assert payload["outage"]["source_unknown"] is True
+    coordinator.outage_status["source_unknown"] = False
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["outage"]["source_unknown"] is False
     # The existing shadow export keys are kept next to it.
     assert {"cycles", "modes_visited", "safety_hit_total"} <= set(payload["outage"])
 

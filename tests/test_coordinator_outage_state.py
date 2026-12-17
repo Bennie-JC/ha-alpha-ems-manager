@@ -479,3 +479,105 @@ def test_empty_bad_list_falls_back_to_the_default_list() -> None:
 def test_grid_status_unknown_stays_unknown(sources, expected) -> None:
     grid = grid_status(sources)
     assert (grid["source"], grid["status"], grid["unknown"]) == expected
+
+
+class _Bus:
+    def __init__(self) -> None:
+        self.listeners: dict[str, list] = {}
+
+    def async_listen(self, event_type, cb):
+        self.listeners.setdefault(event_type, []).append(cb)
+        return lambda: self.listeners[event_type].remove(cb)
+
+
+def _auto_coordinator(monkeypatch, options, found: list, states=None):
+    """Coordinator whose auto-detection reads a synthetic snapshot (counted)."""
+    from custom_components.alpha_ems_manager.ems_runtime import outage_autodetect as mod
+
+    reads: list[int] = []
+    monkeypatch.setattr(mod, "read_snapshot", lambda hass: reads.append(1) or "snap")
+    monkeypatch.setattr(mod, "detect_phase_voltages", lambda snap: dict(found[0]))
+    _discover(monkeypatch, {})
+    coordinator = _coordinator(options, states or _States())
+    coordinator.hass.bus = _Bus()
+    coordinator._outage_autodetect = mod.OutageAutodetectCache(coordinator.hass)
+    return coordinator, reads
+
+
+def test_autodetected_phases_used_when_option_empty(monkeypatch) -> None:
+    states = _States()
+    coordinator, _reads = _auto_coordinator(monkeypatch, {}, [DISCOVERED], states)
+    _set_phases(states, dict.fromkeys(DISCOVERED.values(), "230"), T0)
+    outage = coordinator._publish_outage(T0)
+    assert outage["sources"] == {"phase_voltages": "good"}
+    assert coordinator._outage_publisher.discovered_phases == DISCOVERED
+
+
+def test_manual_option_overrides_autodetection(monkeypatch) -> None:
+    states = _States()
+    options = {CONF_OUTAGE_DETECT_PHASE_VOLTAGES: PHASES}
+    coordinator, reads = _auto_coordinator(monkeypatch, options, [DISCOVERED], states)
+    _set_phases(states, dict.fromkeys(PHASES, "230"), T0)
+    _set_phases(states, dict.fromkeys(DISCOVERED.values(), "0"), T0)
+    assert coordinator._publish_outage(T0)["sources"] == {"phase_voltages": "good"}
+    assert reads == []
+
+
+def test_registry_event_invalidates_and_no_event_means_no_reread(monkeypatch) -> None:
+    found = [DISCOVERED]
+    coordinator, reads = _auto_coordinator(monkeypatch, {}, found)
+    unsub = coordinator._outage_autodetect.listen()
+    for offset in (0, 10, 20):
+        coordinator._detect_outage(T0 + timedelta(seconds=offset))
+    assert len(reads) == 1
+    other = {"phase_1": "sensor.n1"}
+    found[0] = other
+    # Still cached until an event arrives.
+    coordinator._detect_outage(T0 + timedelta(seconds=30))
+    assert coordinator._outage_publisher.discovered_phases == DISCOVERED
+    (cb,) = coordinator.hass.bus.listeners["entity_registry_updated"]
+    cb(SimpleNamespace(data={}))
+    coordinator._detect_outage(T0 + timedelta(seconds=40))
+    assert len(reads) == 2
+    assert coordinator._outage_publisher.discovered_phases == other
+    unsub()
+    assert not any(coordinator.hass.bus.listeners.values())
+
+
+def test_empty_result_is_retried_only_after_the_interval(monkeypatch) -> None:
+    coordinator, reads = _auto_coordinator(monkeypatch, {}, [{}])
+    assert coordinator._detect_outage(T0) is None
+    coordinator._detect_outage(T0 + timedelta(seconds=299))
+    assert len(reads) == 1
+    coordinator._detect_outage(T0 + timedelta(seconds=300))
+    assert len(reads) == 2
+    assert coordinator._outage_publisher is None
+
+
+def test_unreadable_source_is_unknown_and_flagged(monkeypatch) -> None:
+    states = _States()
+    coordinator, _reads = _auto_coordinator(monkeypatch, {}, [DISCOVERED], states)
+    for offset in (0, 10, 60, 120):
+        now = T0 + timedelta(seconds=offset)
+        _set_phases(states, dict.fromkeys(DISCOVERED.values(), "unavailable"), now)
+        outage = coordinator._publish_outage(now)
+        assert outage["state"] == "normal"
+        assert outage["source_unknown"] is True
+    assert coordinator._outage_confirmed is False
+    _set_phases(
+        states, dict.fromkeys(DISCOVERED.values(), "230"), T0 + timedelta(seconds=130)
+    )
+    assert (
+        coordinator._publish_outage(T0 + timedelta(seconds=130))["source_unknown"]
+        is False
+    )
+
+
+def test_stale_source_is_unknown(monkeypatch) -> None:
+    states = _States()
+    coordinator, _reads = _auto_coordinator(monkeypatch, {}, [DISCOVERED], states)
+    _set_phases(
+        states, dict.fromkeys(DISCOVERED.values(), "0"), T0 - timedelta(hours=2)
+    )
+    outage = coordinator._publish_outage(T0)
+    assert outage["state"] == "normal" and outage["source_unknown"] is True

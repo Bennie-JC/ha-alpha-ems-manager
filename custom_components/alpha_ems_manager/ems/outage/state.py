@@ -5,6 +5,12 @@ Pure code with an injected clock: callers pass ``now`` (seconds, monotonic) to
 are BAD continuously for ``confirm_s``. UNKNOWN never counts as BAD, so a
 missing sensor or an internet outage never becomes an outage. Recovery is
 declared only after a stable-grid window, longer after a flicker.
+
+Why ``DEFAULT_CONFIRM_S`` is 30 s: a dip shorter than the window (a brief
+sag or a reading glitch) resets ``_bad_since`` and falls back to NORMAL, so it
+is never an outage; 30 s is also the default of the ``outage_confirm_seconds``
+option, the single tunable value. A single fed source (phase voltage alone)
+confirms on its own, after the same window.
 """
 
 from __future__ import annotations
