@@ -229,7 +229,8 @@ def lp_plan_projection(
     at the end of the first step at or above the floor), else at the end of the
     first step at or below the floor plus that tolerance (never by crossing; the
     LP floor may sit a little above the write floor); otherwise
-    ``reserve_floor_reason`` is ``not_reached_within_horizon``. ``purchase_blocks`` is the already computed
+    ``reserve_floor_reason`` is ``not_reached_within_horizon``.
+    ``purchase_blocks`` is the already computed
     ``(opens, closes)`` list.
     """
     payload: dict[str, Any] = dict.fromkeys(_LP_PROJECTION_KEYS)
