@@ -1019,8 +1019,9 @@ async def test_the_entity_count_and_the_economic_contract_are_untouched(
     # net return after wear and total payback sensors (#1814).
     # 32 -> 30 with the two EV plan sensors (planning-gated).
     # 30 -> 29: the total payback sensor is created only with two devices.
-    # 29 -> 30 with the always-present grid outage binary sensor (#2806).
-    assert len(CONTRACT) == 30
+    # 29 -> 30 with the always-present grid outage binary sensor (#2806),
+    # 30 -> 31 with the default battery payback sensor (#2818).
+    assert len(CONTRACT) == 31
     assert "safety_limited" not in ECONOMIC_ATTRIBUTES
 
     economic = hass.states.get("sensor.alpha_ems_economic_action")

@@ -155,6 +155,15 @@ CONTRACT: dict[str, dict[str, object]] = {
         "state_class": None,
         "icon": "mdi:cash-check",
     },
+    # The battery payback exists by default (net investment default, #2818).
+    "sensor.alpha_ems_payback_battery": {
+        "unique_id_suffix": "payback_battery",
+        "name": "Alpha EMS Payback battery",
+        "unit": "y",
+        "device_class": None,
+        "state_class": None,
+        "icon": "mdi:battery-clock",
+    },
     "sensor.alpha_ems_savings_versus_self_consumption": {
         "unique_id_suffix": "savings_vs_self_consumption",
         "name": "Alpha EMS Savings versus self-consumption",
@@ -372,7 +381,9 @@ def test_no_entity_is_missing_or_extra(hass: HomeAssistant) -> None:
     # 59 -> 57 with the two EV plan sensors, created only while EV planning is on.
     # 57 -> 56: the total payback sensor needs two devices with an amount.
     # 56 -> 55: the tariffs updated sensor needs a contract that can auto-confirm.
-    assert len(created) == 55
+    # 55 -> 56 with the grid outage binary sensor (#2806), 56 -> 57 with the
+    # default battery payback sensor (#2818).
+    assert len(created) == 57
 
 
 def test_trend_sensors_registry_metadata(hass: HomeAssistant) -> None:
@@ -447,6 +458,7 @@ PHASE_EIGHT_ENTITIES = {
     "sensor.alpha_ems_savings_versus_self_consumption",
     # #1814: always-created return and total payback sensors.
     "sensor.alpha_ems_net_return_after_wear",
+    "sensor.alpha_ems_payback_battery",  # #2818
     *BETA_FORTY_TWO_ENTITIES,
     # beta.34, and it is one entity rather than a second attribute because the
     # two answer different questions. A single value publishing "current run or
