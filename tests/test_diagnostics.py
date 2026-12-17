@@ -109,6 +109,8 @@ async def test_diagnostics_report_every_documented_section(
         "wear_cost",
         # When the current LP plan was computed (#2823).
         "plan_meta",
+        # Stored finance day rows and their aggregates (#2824).
+        "finance_days",
     }
 
 
@@ -3111,3 +3113,94 @@ def test_quarter_history_block_shape_with_and_without_a_store() -> None:
 
     broken = SimpleNamespace(recent_quarter_history=boom)
     assert _quarter_history_block(SimpleNamespace(evidence_store=broken)) == empty
+
+
+def _finance_row(day: str, version: str, cost: float) -> dict:
+    return {
+        "schema": 1,
+        "date": day,
+        "version": version,
+        "actual_net_cost_eur": cost,
+        "cost_without_battery_eur": cost + 1,
+        "plain_self_consumption_cost_eur": cost + 0.5,
+        "planned_net_cost_eur": cost,
+        "wear_eur": 0.1,
+        "cycles": 0.5,
+        "missed_eur": 0.0,
+        "efficiency_source": "measured",
+        "reasons": {},
+    }
+
+
+class _FakeFinanceStore:
+    def __init__(self, rows: list[dict]) -> None:
+        self._rows = rows
+
+    def rows(self) -> list[dict]:
+        return list(self._rows)
+
+
+_FINANCE_ROWS = [
+    _finance_row("2026-12-01", "v1", 1.0),
+    _finance_row("2026-12-02", "v1", 2.0),
+    _finance_row("2027-01-05", "v2", 4.0),
+]
+
+
+def test_diagnostics_finance_days_rows() -> None:
+    """All stored rows are listed, JSON serialisable."""
+    import json
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    coord = SimpleNamespace(finance_day_store=_FakeFinanceStore(_FINANCE_ROWS))
+    block = _finance_days_block(coord)
+    assert [r["date"] for r in block["rows"]] == [
+        "2026-12-01",
+        "2026-12-02",
+        "2027-01-05",
+    ]
+    assert block["reason"] is None
+    assert block["retention_days"] == 400
+    assert set(block) == {"schema", "retention_days", "rows", "aggregates", "reason"}
+    json.dumps(block)
+
+
+def test_diagnostics_finance_days_aggregates() -> None:
+    """Four aggregate groups; the version group separates two versions."""
+    import json
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    coord = SimpleNamespace(finance_day_store=_FakeFinanceStore(_FINANCE_ROWS))
+    agg = _finance_days_block(coord)["aggregates"]
+    assert set(agg) == {"week", "month", "year", "version"}
+    assert set(agg["version"]) == {"v1", "v2"}
+    assert agg["version"]["v1"]["days"] == 2
+    assert agg["version"]["v1"]["actual_net_cost_eur"] == 3.0
+    assert agg["version"]["v2"]["actual_net_cost_eur"] == 4.0
+    assert set(agg["year"]) == {"2026", "2027"}
+    assert len(agg["month"]) == 2
+    json.dumps(agg)
+
+
+def test_diagnostics_finance_days_empty_reason() -> None:
+    """An absent or empty store gives no rows and a reason."""
+    import json
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _finance_days_block
+
+    for coord in (
+        SimpleNamespace(),
+        SimpleNamespace(finance_day_store=_FakeFinanceStore([])),
+    ):
+        block = _finance_days_block(coord)
+        assert block["rows"] == []
+        assert block["reason"]
+        assert block["aggregates"] == {
+            k: {} for k in ("week", "month", "year", "version")
+        }
+        json.dumps(block)

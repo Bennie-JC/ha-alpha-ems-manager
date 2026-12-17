@@ -33,6 +33,7 @@ from .const import (
     CONF_EMERGENCY_LONGITUDE,
     CONF_ENTSOE_TOKEN,
     CONFIG_ENTRY_VERSION,
+    FINANCE_DAY_RETENTION_DAYS,
     FORECAST_MATCHER_VERSION,
     FORECAST_MAX_SNAPSHOTS_PER_TARGET,
     FORECAST_METRIC_WINDOWS,
@@ -87,6 +88,10 @@ from .ems.insight.counter_side import (
     classify_counter_side,
 )
 from .ems.insight.daily_evaluation import read_record
+from .ems.insight.day_history import AGGREGATE_BY
+from .ems.insight.day_history import SCHEMA as FINANCE_DAY_SCHEMA
+from .ems.insight.day_history import aggregate as aggregate_finance_days
+from .ems.insight.day_history import decode_row as decode_finance_row
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.reconcile_summary import reconciliation_as_dict
@@ -1923,6 +1928,39 @@ _WEAR_FORMULA = (
 _WEAR_VALUE_UNIT = "EUR/kWh discharged (DC)"
 
 
+def _finance_days_block(coordinator: Any) -> dict[str, Any]:
+    """The stored finance day rows and their week/month/year/version sums.
+
+    Rows hold dates, numbers, the version and reason codes only. An absent or
+    empty store gives no rows and a ``reason``.
+    """
+    block: dict[str, Any] = {
+        "schema": FINANCE_DAY_SCHEMA,
+        "retention_days": FINANCE_DAY_RETENTION_DAYS,
+        "rows": [],
+        "aggregates": {by: {} for by in AGGREGATE_BY},
+        "reason": None,
+    }
+    store = getattr(coordinator, "finance_day_store", None)
+    if store is None:
+        block["reason"] = "finance day store not available"
+        return block
+    try:
+        rows = store.rows()[-FINANCE_DAY_RETENTION_DAYS:]
+    except Exception:
+        block["reason"] = "finance day store could not be read"
+        return block
+    if not rows:
+        block["reason"] = "no sealed finance days stored yet"
+        return block
+    block["rows"] = rows
+    decoded = [d for d in map(decode_finance_row, rows) if d is not None]
+    block["aggregates"] = {
+        by: aggregate_finance_days(decoded, by) for by in AGGREGATE_BY
+    }
+    return block
+
+
 def _plan_meta_block(coordinator: Any) -> dict[str, Any]:
     """When the current LP plan was computed, so a report can refuse a newer one."""
     view_fn = getattr(coordinator, "lp_plan_view", None)
@@ -2626,6 +2664,7 @@ async def async_get_config_entry_diagnostics(
     )
     report["wear_cost"] = _wear_cost_block(coordinator)
     report["plan_meta"] = _plan_meta_block(coordinator)
+    report["finance_days"] = _finance_days_block(coordinator)
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)
     report["outage"] = export_summary(getattr(outage_shadow, "summary", None))

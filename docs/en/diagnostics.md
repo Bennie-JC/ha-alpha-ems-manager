@@ -341,6 +341,8 @@ value stays the default; an override always wins and reports `override`.
 
 The `plan_meta` block says when the current LP plan was computed: `generated_at` (ISO time with UTC offset, the time of the solve), `anchor` (start of the first plan interval) and `step_h`. Without a plan, `generated_at` is `null` and `reason` says why.
 
+The `finance_days` block lists the stored daily finance rows (at most `retention_days`, 400) and their sums. `rows` holds one entry per sealed day: `date`, `version`, the money fields, `cycles`, `efficiency_source` and `reasons` (why a field is `null`). `aggregates` has four groups, `week` (ISO), `month`, `year` and `version`, each keyed by period or version with summed fields plus `days` and `complete_days`. Rows contain no entity ids or addresses. Without a store or without sealed days, `rows` is empty and `reason` says why.
+
 The `wear_cost` block explains its value. Besides `value`, `source` (`derived`, `floor` or
 `fallback`), `inputs`, `warranty_basis`, `formula` and `time_bound` it has:
 `usage_ratio` (learned usage against the warranty pace, `null` with fewer than 30 days of

@@ -342,6 +342,8 @@ blijft de waarde de standaard; een override wint altijd en meldt `override`.
 
 Het blok `plan_meta` zegt wanneer het huidige LP-plan is berekend: `generated_at` (ISO-tijd met UTC-offset, het moment van de solve), `anchor` (start van het eerste planinterval) en `step_h`. Zonder plan is `generated_at` `null` en zegt `reason` waarom.
 
+Het blok `finance_days` toont de opgeslagen financiële dagrijen (maximaal `retention_days`, 400) en hun sommen. `rows` heeft één item per afgesloten dag: `date`, `version`, de geldvelden, `cycles`, `efficiency_source` en `reasons` (waarom een veld `null` is). `aggregates` heeft vier groepen, `week` (ISO), `month`, `year` en `version`, elk per periode of versie met opgetelde velden plus `days` en `complete_days`. Rijen bevatten geen entiteits-id's of adressen. Zonder store of zonder afgesloten dagen is `rows` leeg en zegt `reason` waarom.
+
 Het blok `wear_cost` onderbouwt zijn waarde. Naast `value`, `source` (`derived`, `floor` of
 `fallback`), `inputs`, `warranty_basis`, `formula` en `time_bound` bevat het:
 `usage_ratio` (geleerd gebruik ten opzichte van het garantietempo, `null` bij minder dan
