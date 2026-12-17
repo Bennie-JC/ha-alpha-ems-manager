@@ -172,7 +172,9 @@ from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metri
 from .ems.insight.evidence_sections import (
     SECTION_EXECUTION,
     SECTION_PLANS,
+    SECTION_QUARTER_HISTORY,
     execution_entry,
+    history_entry,
     merge_quarter,
     plan_entry,
     quarter_key,
@@ -3079,6 +3081,7 @@ class ShadowRunner:
             entries = (
                 (SECTION_PLANS, plan_entry(trace, self.committed_samples)),
                 (SECTION_EXECUTION, execution_entry(trace)),
+                (SECTION_QUARTER_HISTORY, history_entry(trace)),
             )
             for section, entry in entries:
                 current = (store.get_day(day) or {}).get(section)

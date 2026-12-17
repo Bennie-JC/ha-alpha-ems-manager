@@ -46,3 +46,33 @@ really held. In memory only; at most 96 entries, oldest first, the oldest drops.
 | `quarters[].soc_start_pct` | % | First SoC read-back of the quarter. |
 | `quarters[].soc_end_pct` | % | Last SoC read-back of the quarter. |
 | `quarters[].held` | bool | `abs(readback_battery_power_w) <= HOLD_HELD_MAX_ABS_W` (300 W, `ems/execution/hold_execution.py`); null when the read-back is null. |
+
+## `quarter_history`
+
+Top-level diagnostics block: one row per closed planned quarter, persisted in
+the evidence store (section `quarter_history`, keyed by local day and `HH:MM`;
+a repeat close of the same quarter replaces its row) so it survives a restart.
+The block always has the shape `{"quarters": [...], "limit": 96}`: at most the
+newest 96 rows across days, oldest first. Without an evidence store, or when it
+cannot be read, `quarters` is empty. Every field is present in every row; a
+value that was not measured is null.
+
+Relation to other blocks: `hold_execution` lists only executed explicit hold
+quarters and lives in memory; `quarter_history` covers every closed planned
+quarter and is persisted. The stop records (`last_stop`, `recent_stops`) are
+separate and unchanged.
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `quarters` | list | The rows below. |
+| `limit` | rows | The bound on `quarters` (96). |
+| `quarters[].quarter_start` | ISO UTC | Start of the quarter. |
+| `quarters[].planned_action` | text | The plan row's action; null when not supplied. |
+| `quarters[].planned_battery_kw` | kW | `planned_battery_kwh / 0.25`, charge positive. |
+| `quarters[].planned_battery_kwh` | kWh | Planned battery AC energy of the quarter, charge positive. |
+| `quarters[].price` | EUR/kWh | Import price used for the quarter; null when unknown. |
+| `quarters[].measured_battery_kw` | kW | Mean measured battery power, charge positive; null when unmeasured. |
+| `quarters[].measured_battery_kwh` | kWh | Measured battery AC energy; null when unmeasured. |
+| `quarters[].soc_start_pct` | % | First SoC sampled in the quarter; null when none. |
+| `quarters[].soc_end_pct` | % | Last SoC sampled in the quarter; null when none. |
+| `quarters[].command_written` | bool | A battery command with a power was published for the quarter; null when unknown. |
