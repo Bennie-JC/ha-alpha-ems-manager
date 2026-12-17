@@ -73,11 +73,10 @@ def evaluate_phase_voltages(
     threshold_v: float = DEFAULT_THRESHOLD_V,
     max_age_s: float = DEFAULT_DETECTION_MAX_AGE_S,
 ) -> SourceVerdict:
-    """BAD when any fresh phase is below threshold, GOOD when all are above.
+    """BAD when every phase is fresh and at least one is below threshold.
 
-    Stale or unavailable phases are ignored for BAD; if no phase is fresh the
-    result is UNKNOWN. A mix of good and unknown phases is UNKNOWN, since not
-    every phase is confirmed.
+    GOOD when every phase is fresh and above. Any stale, unavailable or
+    non-numeric phase makes the result UNKNOWN, never BAD or GOOD.
     """
     bad: list[str] = []
     zero: list[str] = []
@@ -100,7 +99,9 @@ def evaluate_phase_voltages(
         bad.extend(zero)
     elif zero:
         unknown += len(zero)
-    if bad:
+    # A phase without a valid fresh reading vetoes BAD: phase voltage may stand
+    # alone as the only source, so it must be sure of every phase it reports.
+    if bad and not unknown:
         return SourceVerdict(SourceState.BAD, tuple(bad))
     if good and not unknown:
         return SourceVerdict(SourceState.GOOD)

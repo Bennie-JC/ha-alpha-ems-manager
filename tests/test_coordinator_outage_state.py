@@ -365,6 +365,46 @@ def test_valid_fresh_low_readings_confirm_after_the_confirm_time(monkeypatch) ->
     assert coordinator._outage_confirmed is True
 
 
+def test_phase_only_default_confirms_and_releases(monkeypatch) -> None:
+    """AC-6 positive path on the default configuration: no work mode, no option."""
+    _discover(monkeypatch, DISCOVERED)
+    states = _States()
+    coordinator = _coordinator({}, states)
+    seen = []
+    for offset in (0, 10, 50, 80):
+        now = T0 + timedelta(seconds=offset)
+        _set_phases(states, dict.fromkeys(DISCOVERED.values(), "40"), now)
+        seen.append(coordinator._publish_outage(now)["state"])
+    assert seen[0] != "confirmed" and seen[-1] == "confirmed"
+    assert coordinator._outage_confirmed is True
+    now = T0 + timedelta(seconds=90)
+    _set_phases(states, dict.fromkeys(DISCOVERED.values(), "230"), now)
+    assert coordinator._publish_outage(now)["state"] == "recovering"
+
+
+@pytest.mark.parametrize(
+    "volts",
+    [
+        {"sensor.d1": "0", "sensor.d2": "230", "sensor.d3": "230"},
+        {"sensor.d1": "40", "sensor.d2": "unavailable", "sensor.d3": "40"},
+        {"sensor.d1": "40", "sensor.d2": "x", "sensor.d3": "40"},
+        {"sensor.d1": "0", "sensor.d2": "0", "sensor.d3": "unknown"},
+    ],
+)
+def test_phase_only_misfire_never_confirms(monkeypatch, volts) -> None:
+    """The single-source path keeps the guard: doubtful phases never confirm."""
+    _discover(monkeypatch, DISCOVERED)
+    states = _States()
+    coordinator = _coordinator({}, states)
+    seen = []
+    for offset in (0, 10, 50, 80, 200):
+        now = T0 + timedelta(seconds=offset)
+        _set_phases(states, volts, now)
+        seen.append(coordinator._publish_outage(now)["state"])
+    assert "confirmed" not in seen
+    assert coordinator._outage_confirmed is False
+
+
 def test_one_zero_phase_with_a_bad_work_mode_never_confirms(monkeypatch) -> None:
     _discover(monkeypatch, DISCOVERED)
     states = _States()

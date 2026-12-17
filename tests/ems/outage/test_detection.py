@@ -66,9 +66,9 @@ def test_good_plus_unknown_phase_is_unknown():
     assert v.state is S.UNKNOWN
 
 
-def test_bad_phase_wins_over_unknown_phase():
+def test_unknown_phase_vetoes_a_bad_phase():
     v = evaluate_phase_voltages({"l1": R(10, 5), "l2": R(None, 5)}, 150, 60)
-    assert v.state is S.BAD and v.bad_phases == ("l1",)
+    assert v.state is S.UNKNOWN and v.bad_phases == ()
 
 
 def test_threshold_and_age_are_parameters():

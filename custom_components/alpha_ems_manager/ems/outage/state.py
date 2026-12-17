@@ -82,8 +82,11 @@ class OutageStateMachine:
 
         bad = sorted(n for n, s in sources.items() if s is SourceState.BAD)
         good = sum(1 for s in sources.values() if s is SourceState.GOOD)
-        confirmable = len(bad) >= MIN_KNOWN_SOURCES
-        looks_good = not bad and good >= MIN_KNOWN_SOURCES
+        # Two agreeing sources are needed, but a single fed source (for example
+        # phase voltage alone) can stand on its own: it cannot be corroborated.
+        needed = min(MIN_KNOWN_SOURCES, max(1, len(sources)))
+        confirmable = len(bad) >= needed
+        looks_good = not bad and good >= needed
 
         if confirmable:
             if self._bad_since is None:
