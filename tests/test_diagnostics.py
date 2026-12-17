@@ -1892,7 +1892,7 @@ async def test_wear_cost_inputs_show_nominal_learned_used_capacity(
 async def test_wear_cost_time_bound_block(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    """time_bound has six fields, follows the warranty option and serialises."""
+    """time_bound has six fields, uses the warranty terms (not the life option)."""
     import json
 
     options = dict(setup_integration.options)
@@ -1901,6 +1901,10 @@ async def test_wear_cost_time_bound_block(
     )
     diag = await async_get_config_entry_diagnostics(hass, setup_integration)
     block = diag["wear_cost"]["time_bound"]
+    wear = diag["wear_cost"]
+    assert wear["inputs"]["warranty_cycles"] == 5000  # technical life
+    terms = wear["warranty_terms"]["guaranteed_throughput_cycles"]
+    assert (terms["value"], terms["status"]) == (3110, "confirmed")
     assert set(block) == {
         "efc_per_year_rolling",
         "efc_definition",
@@ -1909,7 +1913,7 @@ async def test_wear_cost_time_bound_block(
         "days_of_data",
         "below_time_bound",
     }
-    assert block["time_bound_efc_per_year"] == 500.0
+    assert block["time_bound_efc_per_year"] == pytest.approx(311.0)
     json.dumps(diag, default=str)
     json.dumps(block)
 
@@ -1959,14 +1963,54 @@ def test_calendar_ageing_block_through_the_diagnostics_helper() -> None:
     block = _calendar_ageing_block(
         SimpleNamespace(wear_exposure=SimpleNamespace(days=days)), inputs
     )
-    assert block["binding_limit"] == "time"
-    assert block["expected_remaining_years"] == 10
+    # The warranty cycles come from the sourced terms (3110), not from inputs.
+    assert block["binding_limit"] == "throughput"
+    assert block["expected_remaining_years"] == 8.52
     assert block["calendar_eur_per_day"] == round(
         5000 * 0.8 * block["calendar_share"] / 3650, 4
     )
     empty = _calendar_ageing_block(SimpleNamespace(), {})
     assert empty["expected_remaining_years"] is None
     assert empty["calendar_eur_per_day"] is None
+
+
+def test_time_bound_uses_warranty_terms_not_life_option() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _time_bound_block
+
+    coordinator = SimpleNamespace(
+        wear_exposure=SimpleNamespace(days={}),
+        config=SimpleNamespace(battery_capacity_kwh=10.0),
+        entry=SimpleNamespace(options={"battery_expected_life_cycles": 5000}),
+    )
+    block = _time_bound_block(coordinator)
+    assert block["time_bound_efc_per_year"] == pytest.approx(311.0)
+
+
+def test_calendar_ageing_uses_warranty_terms_cycles() -> None:
+    """A tiny life option must not shorten the calendar report: 3110 cycles."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _calendar_ageing_block,
+    )
+
+    days = {f"d{i}": {"step_quarters": 96, "throughput_kwh": 20.0} for i in range(40)}
+    inputs = {
+        "capacity_kwh": 10.0,
+        "warranty_cycles": 200,  # the technical life, must be ignored here
+        "warranty_years": 10,
+        "net_investment_eur": 5000.0,
+        "residual_value_percent": 20,
+    }
+    block = _calendar_ageing_block(
+        SimpleNamespace(wear_exposure=SimpleNamespace(days=days)), inputs
+    )
+    # 20 kWh/day throughput on 10 kWh = 365 EFC/year: 3110 cycles last 8.52
+    # years; the life value of 200 would give 0.55 years.
+    assert block["binding_limit"] == "throughput"
+    assert block["expected_remaining_years"] == 8.52
 
 
 def test_time_bound_block_without_wear_exposure() -> None:
@@ -2052,7 +2096,7 @@ async def test_wear_cost_warranty_terms_are_sourced(
 async def test_wear_cost_user_warranty_cycles_is_an_assumption(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    """AC-4: a user cycle value, even the documented 3110, is not confirmed."""
+    """The life option never turns the sourced warranty cycles into an assumption."""
     block = await _wear_block(
         hass,
         setup_integration,
@@ -2060,8 +2104,9 @@ async def test_wear_cost_user_warranty_cycles_is_an_assumption(
         battery_warranty_cycles=3110,
     )
     term = block["warranty_terms"]["guaranteed_throughput_cycles"]
-    assert term["source"] == "user option"
-    assert term["status"] == "assumption"
+    assert term["value"] == 3110
+    assert term["source"] != "user option"
+    assert term["status"] == "confirmed"
 
 
 async def test_wear_cost_without_stored_option_is_derived(

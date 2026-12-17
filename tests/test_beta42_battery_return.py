@@ -132,6 +132,7 @@ async def test_the_option_keys_reach_the_resolved_configuration(
     assert config.battery_investment_date == "2026-05-01"
     # Absent wear inputs carry the documented defaults.
     assert config.battery_warranty_cycles == 10000
+    assert config.battery_expected_life_cycles == 10000
     assert config.battery_residual_value_percent == 0
 
     hass.config_entries.async_update_entry(
@@ -139,12 +140,14 @@ async def test_the_option_keys_reach_the_resolved_configuration(
         options={
             **setup_integration.options,
             "battery_warranty_cycles": 4000,
+            "battery_expected_life_cycles": 6000,
             "battery_residual_value_percent": 25,
         },
     )
     await hass.async_block_till_done()
     config = SourceConfig.from_entry(setup_integration)
     assert config.battery_warranty_cycles == 4000.0
+    assert config.battery_expected_life_cycles == 6000.0
     assert config.battery_residual_value_percent == 25.0
 
 

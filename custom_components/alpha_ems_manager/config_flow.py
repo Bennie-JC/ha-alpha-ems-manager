@@ -62,6 +62,7 @@ from .const import (
     CONF_BATTERY_CHARGE_ENERGY_ENTITY,
     CONF_BATTERY_DISCHARGE_ENERGY_ENTITY,
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
+    CONF_BATTERY_EXPECTED_LIFE_CYCLES,
     CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
@@ -255,6 +256,7 @@ from .const import (
     GRID_SIGN_OPTIONS,
     MAX_AIRCO_POWER_MAX_KW,
     MAX_BATTERY_CAPACITY_KWH,
+    MAX_BATTERY_EXPECTED_LIFE_CYCLES,
     MAX_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     MAX_BATTERY_INVESTMENT_EUR,
     MAX_BATTERY_POWER_KW,
@@ -277,6 +279,7 @@ from .const import (
     MAX_PRICE_RETENTION_DAYS,
     MIN_AIRCO_POWER_MAX_KW,
     MIN_BATTERY_CAPACITY_KWH,
+    MIN_BATTERY_EXPECTED_LIFE_CYCLES,
     MIN_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     MIN_BATTERY_POWER_KW,
     MIN_BATTERY_RESIDUAL_VALUE_PERCENT,
@@ -895,6 +898,12 @@ _WARRANTY_CYCLES_SELECTOR = _number_selector(
     step=1,
     unit="cycles",
 )
+_EXPECTED_LIFE_CYCLES_SELECTOR = _number_selector(
+    minimum=MIN_BATTERY_EXPECTED_LIFE_CYCLES,
+    maximum=MAX_BATTERY_EXPECTED_LIFE_CYCLES,
+    step=1,
+    unit="cycles",
+)
 _RESIDUAL_VALUE_SELECTOR = _number_selector(
     minimum=MIN_BATTERY_RESIDUAL_VALUE_PERCENT,
     maximum=MAX_BATTERY_RESIDUAL_VALUE_PERCENT,
@@ -1261,6 +1270,12 @@ def _economics_schema(
             ): _INVESTMENT_SELECTOR,
             # Wear derivation inputs. Stored only when set (empty keeps the stored
             # value); an absent key means the documented default applies.
+            vol.Optional(
+                CONF_BATTERY_EXPECTED_LIFE_CYCLES,
+                description={
+                    "suggested_value": current(CONF_BATTERY_EXPECTED_LIFE_CYCLES, None)
+                },
+            ): _EXPECTED_LIFE_CYCLES_SELECTOR,
             vol.Optional(
                 CONF_BATTERY_WARRANTY_CYCLES,
                 description={

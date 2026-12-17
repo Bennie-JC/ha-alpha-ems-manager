@@ -159,6 +159,7 @@ from .const import (
     CONF_BATTERY_CHARGE_ENERGY_ENTITY,
     CONF_BATTERY_DISCHARGE_ENERGY_ENTITY,
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
+    CONF_BATTERY_EXPECTED_LIFE_CYCLES,
     CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
@@ -265,6 +266,7 @@ from .const import (
     DEFAULT_ALLOW_GRID_CHARGING,
     DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST,
     DEFAULT_AUTO_DASHBOARD,
+    DEFAULT_BATTERY_EXPECTED_LIFE_CYCLES,
     DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
@@ -1261,6 +1263,7 @@ class SourceConfig:
     battery_investment_date: str | None
     #: Wear derivation inputs (stored value, else the documented default).
     battery_warranty_cycles: float = DEFAULT_BATTERY_WARRANTY_CYCLES
+    battery_expected_life_cycles: float = DEFAULT_BATTERY_EXPECTED_LIFE_CYCLES
     battery_residual_value_percent: float = DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT
     #: Optional per-device amounts (None = unknown, never 0).
     boiler_investment_eur: float | None = None
@@ -1465,6 +1468,10 @@ class SourceConfig:
             battery_subsidy_eur=_optional_number(value(CONF_BATTERY_SUBSIDY_EUR)),
             battery_warranty_cycles=_number(
                 value(CONF_BATTERY_WARRANTY_CYCLES), DEFAULT_BATTERY_WARRANTY_CYCLES
+            ),
+            battery_expected_life_cycles=_number(
+                value(CONF_BATTERY_EXPECTED_LIFE_CYCLES),
+                DEFAULT_BATTERY_EXPECTED_LIFE_CYCLES,
             ),
             battery_residual_value_percent=_number(
                 value(CONF_BATTERY_RESIDUAL_VALUE_PERCENT),

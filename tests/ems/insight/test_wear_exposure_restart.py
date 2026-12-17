@@ -212,3 +212,31 @@ async def test_the_coordinator_load_path_without_a_section_gives_the_plain_avera
     await coord.async_prepare()
     assert coord.wear_exposure.days == {}
     _assert_plain_average(*_resolve(coord.wear_exposure))
+
+
+async def test_wear_exposure_and_capacity_trend_survive_upgrade_with_old_option_keys(
+    hass, hass_storage, setup_integration
+) -> None:
+    """An old-format store (legacy option only) loads unchanged; nothing migrates."""
+    coord = setup_integration.runtime_data
+    state = _state(_stored_days(TIME_BOUND_MIN_DAYS + 5, kwh=4.0))
+    legacy = {**OPTIONS}
+    assert "battery_expected_life_cycles" not in legacy
+    ratio_before = usage_ratio_for(_stub(state), legacy)
+    assert ratio_before is not None
+    assert coord.runtime_store.set_section("wear_exposure", state.to_dict())
+    await coord.runtime_store.async_flush()
+    coord.wear_exposure = WearExposureState()
+    await coord.async_prepare()
+    assert coord.wear_exposure.days == state.days
+    assert usage_ratio_for(_stub(coord.wear_exposure), legacy) == pytest.approx(
+        ratio_before
+    )
+    # The same life through the new key gives the identical ratio.
+    renamed = {k: v for k, v in legacy.items() if k != CONF_BATTERY_WARRANTY_CYCLES}
+    renamed["battery_expected_life_cycles"] = WARRANTY_CYCLES
+    assert usage_ratio_for(_stub(coord.wear_exposure), renamed) == pytest.approx(
+        ratio_before
+    )
+    # No entry migration: the stored options keep their keys.
+    assert "battery_expected_life_cycles" not in setup_integration.options

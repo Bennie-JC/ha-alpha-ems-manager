@@ -2794,7 +2794,11 @@ CONF_HEAT_PUMP_INVESTMENT_EUR: Final = "heat_pump_investment_eur"
 
 MAX_BATTERY_INVESTMENT_EUR: Final = 1_000_000.0
 #: Wear derivation inputs (see :data:`CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH`).
+#: Legacy alias of the expected life option (read-time only, never migrated).
 CONF_BATTERY_WARRANTY_CYCLES: Final = "battery_warranty_cycles"
+#: Technical expected life in full cycles: the planner's wear divisor. It is not
+#: the warranty; the sourced warranty terms stay in :data:`WARRANTY_TERMS`.
+CONF_BATTERY_EXPECTED_LIFE_CYCLES: Final = "battery_expected_life_cycles"
 #: Sourced warranty terms (one definition; the default cycles below derive from it).
 #: Every entry has a value, a ``source`` and a ``status`` (``confirmed`` or
 #: ``assumption``). Residual value (economic, used in the euro average) and the
@@ -2858,6 +2862,7 @@ CALENDAR_AGEING_SHARE: Final = {
 #: Rated cycle life used by the wear derivation (default input, user-overridable).
 #: The sourced warranty throughput stays in :data:`WARRANTY_TERMS` as information.
 DEFAULT_BATTERY_WARRANTY_CYCLES: Final = 10000
+DEFAULT_BATTERY_EXPECTED_LIFE_CYCLES: Final = 10000
 #: Default battery investment (EUR) when the option is unset: the gross price of
 #: the battery installation only (no hybrid boiler). With the default subsidy the
 #: net investment is 9,750 EUR. Read only through
@@ -2883,6 +2888,8 @@ def resolve_battery_investment(
 
 MIN_BATTERY_WARRANTY_CYCLES: Final = 100
 MAX_BATTERY_WARRANTY_CYCLES: Final = 20000
+MIN_BATTERY_EXPECTED_LIFE_CYCLES: Final = 100
+MAX_BATTERY_EXPECTED_LIFE_CYCLES: Final = 20000
 CONF_BATTERY_RESIDUAL_VALUE_PERCENT: Final = "battery_residual_value_percent"
 #: Wear = investment / (cycles x capacity x 2) by default: no residual credit.
 DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT: Final = 0

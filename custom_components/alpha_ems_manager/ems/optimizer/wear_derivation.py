@@ -29,18 +29,19 @@ from collections.abc import Mapping
 from typing import Any, NamedTuple
 
 from ...const import (
+    CONF_BATTERY_EXPECTED_LIFE_CYCLES,
     CONF_BATTERY_INVESTMENT_EUR,
     CONF_BATTERY_RESIDUAL_VALUE_PERCENT,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BATTERY_WARRANTY_CYCLES,
+    DEFAULT_BATTERY_EXPECTED_LIFE_CYCLES,
     DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
-    DEFAULT_BATTERY_WARRANTY_CYCLES,
     FALLBACK_WEAR_EUR_PER_DC_KWH,
+    MAX_BATTERY_EXPECTED_LIFE_CYCLES,
     MAX_BATTERY_RESIDUAL_VALUE_PERCENT,
-    MAX_BATTERY_WARRANTY_CYCLES,
+    MIN_BATTERY_EXPECTED_LIFE_CYCLES,
     MIN_BATTERY_RESIDUAL_VALUE_PERCENT,
-    MIN_BATTERY_WARRANTY_CYCLES,
     WARRANTY_SOURCE_USER_OPTION,
     WARRANTY_STATUS_ASSUMPTION,
     WARRANTY_TERMS,
@@ -149,17 +150,15 @@ class WarrantyTerm(NamedTuple):
 
 
 def warranty_terms(options: Mapping[str, Any] | None = None) -> dict[str, WarrantyTerm]:
-    """The five sourced warranty parameters; a user cycle value is an assumption."""
+    """The five sourced warranty parameters.
+
+    The expected-life option never changes them: the guaranteed throughput stays
+    the sourced figure, and only the residual value can be a user assumption.
+    """
     terms = {
         name: WarrantyTerm(e["value"], e["source"], e["status"])
         for name, e in WARRANTY_TERMS.items()
     }
-    raw = (options or {}).get(CONF_BATTERY_WARRANTY_CYCLES)
-    user = _number(raw)
-    if user is not None:
-        terms["guaranteed_throughput_cycles"] = WarrantyTerm(
-            user, WARRANTY_SOURCE_USER_OPTION, WARRANTY_STATUS_ASSUMPTION
-        )
     residual = residual_option_percent(options or {})
     if residual is not None:
         terms["residual_value_percent"] = WarrantyTerm(
@@ -199,14 +198,22 @@ def residual_option_percent(opts: Mapping[str, Any]) -> float | None:
     return number
 
 
-def resolve_warranty_cycles(opts: Mapping[str, Any]) -> float:
-    """The warranty cycles option, bounded, default when absent or out of range."""
-    return _bounded(
-        opts.get(CONF_BATTERY_WARRANTY_CYCLES),
-        DEFAULT_BATTERY_WARRANTY_CYCLES,
-        MIN_BATTERY_WARRANTY_CYCLES,
-        MAX_BATTERY_WARRANTY_CYCLES,
-    )
+def resolve_expected_life_cycles(opts: Mapping[str, Any]) -> float:
+    """Technical life in cycles (the wear divisor).
+
+    The new option when set and in bounds, else the legacy warranty-cycles key
+    when in bounds, else the default.
+    """
+    for key in (CONF_BATTERY_EXPECTED_LIFE_CYCLES, CONF_BATTERY_WARRANTY_CYCLES):
+        number = _number(opts.get(key))
+        if (
+            number is not None
+            and MIN_BATTERY_EXPECTED_LIFE_CYCLES
+            <= number
+            <= MAX_BATTERY_EXPECTED_LIFE_CYCLES
+        ):
+            return number
+    return float(DEFAULT_BATTERY_EXPECTED_LIFE_CYCLES)
 
 
 def resolve_wear_dc(
@@ -270,7 +277,7 @@ def resolve_wear_dc(
     if net is None or net <= 0 or capacity <= 0:
         value, source = FALLBACK_WEAR_EUR_PER_DC_KWH, WEAR_SOURCE_FALLBACK
     else:
-        cycles = resolve_warranty_cycles(opts)
+        cycles = resolve_expected_life_cycles(opts)
         residual = _bounded(
             opts.get(CONF_BATTERY_RESIDUAL_VALUE_PERCENT),
             DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
