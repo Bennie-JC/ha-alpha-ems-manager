@@ -373,3 +373,135 @@ def test_fully_confirmed_profile_reports_no_unconfirmed_kinds():
     reg = registry(profile([comp("fixed_monthly", 5.0)]))
     (q,) = calc(reg, [0.1], day_starts(date(2026, 6, 1))[:1])
     assert q.unconfirmed_kinds == ()
+
+
+def _missing(kind):
+    c = comp(kind, None, confirmed=False)
+    c["status"] = "missing"
+    return c
+
+
+def _frank_pair():
+    p26 = profile(
+        [
+            comp("purchase_markup", 0.02),
+            comp("feed_in_markup", 0.0182),
+            comp("fixed_monthly", 7.0),
+        ],
+        "2026-01-01",
+        "2027-01-01",
+        1,
+    )
+    p27 = profile(
+        [
+            _floor(0.5),
+            comp("feed_in_fee_per_kwh", 0.06),
+            _missing("purchase_markup"),
+            _missing("fixed_monthly"),
+        ],
+        "2027-01-01",
+        None,
+        2,
+    )
+    return registry(p26, p27)
+
+
+def _boundary_starts():
+    return [
+        datetime(2026, 12, 31, 23, 45, tzinfo=AMS).astimezone(UTC),
+        datetime(2027, 1, 1, 0, 0, tzinfo=AMS).astimezone(UTC),
+    ]
+
+
+def test_frank_boundary_2027_keeps_safe_fallback():
+    old, new = calc(_frank_pair(), [0.1, 0.1], _boundary_starts())
+    # last 2026 quarter: confirmed markup and fixed fee of the 2026 profile
+    assert old.import_price == pytest.approx((0.1 + 0.02 + 0.1) * 1.21)
+    assert old.fixed_monthly_eur == pytest.approx(7.0 * 1.21)
+    assert old.net_feed_in == pytest.approx(0.1 + 0.0182)  # EUR markup added
+    assert old.unconfirmed_kinds == ()
+    # first 2027 quarter: no markup priced, no fixed fee
+    assert new.import_price == pytest.approx((0.1 + 0.1) * 1.21)
+    assert new.import_price < old.import_price
+    # 0.10 - 0.06 fee = 0.04 is below the floor 0.5 * 0.10: the floor lifts it
+    assert new.net_feed_in == pytest.approx(0.05)
+    assert new.fixed_monthly_eur == 0.0
+
+
+def test_frank_boundary_2027_missing_terms_are_flagged_not_zero_filled():
+    reg = _frank_pair()
+    old, new = calc(reg, [0.1, 0.1], _boundary_starts())
+    assert old.unconfirmed_kinds == ()
+    assert new.unconfirmed_kinds == ("fixed_monthly", "purchase_markup")
+    by_kind = {c.kind: c for c in reg.profiles[1].components}
+    for kind in ("purchase_markup", "fixed_monthly"):
+        assert by_kind[kind].value is None
+        assert by_kind[kind].confirmed is False
+    # the confirmed fraction feed-in floor of 2027 stays in force
+    # (market 0.10 - fee 0.06 = 0.04 would be below the floor of 0.05)
+    assert new.net_feed_in == pytest.approx(0.5 * 0.1)
+
+
+def test_feed_in_markup_is_added_not_deducted():
+    starts = day_starts(date(2026, 6, 1))[:1]
+    reg = registry(profile([comp("feed_in_markup", 0.0182)]))
+    [t] = calc(reg, [0.10], starts)
+    assert t.net_feed_in == pytest.approx(0.1182)
+    assert t.net_feed_in > 0.10
+
+
+def test_feed_in_fee_per_kwh_is_deducted():
+    starts = day_starts(date(2026, 6, 1))[:1]
+    reg = registry(profile([comp("feed_in_fee_per_kwh", 0.0182)]))
+    [t] = calc(reg, [0.10], starts)
+    assert t.net_feed_in == pytest.approx(0.0818)
+    unconf = registry(profile([comp("feed_in_fee_per_kwh", 0.0182, confirmed=False)]))
+    assert calc(unconf, [0.10], starts)[0].net_feed_in == pytest.approx(0.10)
+
+
+def test_unconfirmed_bonus_never_counts():
+    starts = day_starts(date(2026, 6, 1))[:1]
+    cond = "frank_panel_control_daytime"
+    markup = comp("feed_in_markup", 0.0182)
+
+    def net(confirmed):
+        bonus = comp("feed_in_bonus", 0.15, condition=cond, confirmed=confirmed)
+        return calc(registry(profile([markup, bonus])), [0.10], starts)[0]
+
+    assert net(False).net_feed_in == pytest.approx(0.1182)
+    assert "feed_in_bonus" in net(False).unconfirmed_kinds
+    assert net(True).net_feed_in == pytest.approx(0.1182 + 0.15)
+
+
+@pytest.mark.parametrize("amount", [7.0, 7.25])
+def test_fixed_monthly_incl_vat_not_double_taxed(amount):
+    starts = day_starts(date(2026, 6, 1))[:1]
+    plain = registry(profile([comp("purchase_markup", 0.02)]))
+    with_fee = registry(
+        profile(
+            [
+                comp("purchase_markup", 0.02),
+                comp("fixed_monthly", amount, incl_vat=True),
+            ]
+        )
+    )
+    excl = registry(profile([comp("fixed_monthly", amount)]))
+    [a] = calc(plain, [0.1], starts)
+    [b] = calc(with_fee, [0.1], starts)
+    [c] = calc(excl, [0.1], starts)
+    assert b.fixed_monthly_eur == pytest.approx(
+        amount
+    )  # stored incl. VAT: no extra VAT
+    assert b.import_price == pytest.approx(a.import_price)  # never per-kWh
+    assert c.fixed_monthly_eur == pytest.approx(
+        amount * 1.21
+    )  # excl. VAT gets VAT once
+
+
+def test_fixed_monthly_missing_is_not_zero():
+    starts = day_starts(date(2026, 6, 1))[:1]
+    reg = registry(profile([comp("purchase_markup", 0.02), _missing("fixed_monthly")]))
+    [t] = calc(reg, [0.1], starts)
+    assert t.fixed_monthly_eur == 0.0
+    assert t.unconfirmed_kinds == ("fixed_monthly",)
+    assert reg.profiles[0].components[1].value is None
