@@ -851,12 +851,12 @@ async def test_insight_netting_headroom_fallback_shows_reason(
         reliability="partial_lower_bound",
         source="statistics_lower_bound",
         uncovered_days=30,
-        fallback_reason="no_row_at_period_start",
+        fallback_reason="lower_bound_used",
     )
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     block = payload["insight"]["netting_headroom"]
     assert block["fallback_active"] is True
-    assert block["fallback_reason"] == "no_row_at_period_start"
+    assert block["fallback_reason"] == "lower_bound_used"
     assert block["reliability"] == "partial_lower_bound"
     assert block["uncovered_days"] == 30
     json.dumps(payload["insight"])

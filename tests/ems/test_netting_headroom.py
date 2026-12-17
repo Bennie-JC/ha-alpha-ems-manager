@@ -85,23 +85,47 @@ def test_ac2_lower_bound_after_70_uncovered_days():
     first = local(2026, 3, 12)
     hours = int((now - first).total_seconds() // 3600)
 
-    def exp(dt):  # 1 kWh per noon, 2 kWh on one day
+    def exp(dt):  # 1 kWh per noon, 50 kWh on one outlier day
         if dt.hour != 12:
             return 0.0
-        return 2.0 if (dt.month, dt.day) == (3, 20) else 1.0
+        return 50.0 if (dt.month, dt.day) == (3, 20) else 1.0
 
     def imp(dt):
         return 100.0 if dt.hour == 12 else 0.0
 
     r = resolve(series(first, hours, imp), series(first, hours, exp), now)
-    covered_net = 25 * 100.0 - (24 * 1.0 + 2.0)
-    expected = covered_net - 70 * 2.0
+    covered_net = 25 * 100.0 - (24 * 1.0 + 50.0)
+    expected = covered_net - 70 * 1.0  # p90 of daily exports, not the 50 max
     assert r.lower_bound_kwh == expected
     assert r.headroom_kwh == expected
     assert r.reliability == "partial_lower_bound"
     assert r.source == "statistics_lower_bound"
-    assert r.fallback_reason == "no_row_at_period_start"
+    assert r.fallback_reason == "lower_bound_used"
     assert r.covered_from == first and r.uncovered_days == 70
+
+
+def test_lower_bound_reason_is_lower_bound_used():
+    now = local(2026, 4, 5, 13)
+    first = local(2026, 3, 12)
+    hours = int((now - first).total_seconds() // 3600)
+    imp = series(first, hours, lambda dt: 100.0 if dt.hour == 12 else 0.0)
+    exp = series(first, hours, exp_step)
+    r = resolve(imp, exp, now)
+    assert r.source == "statistics_lower_bound"
+    assert r.fallback_reason == "lower_bound_used"
+    assert r.lower_bound_kwh == 25 * 100.0 - 25 * 3.0 - 70 * 3.0
+
+
+def test_empty_coverage_keeps_no_row_at_period_start():
+    now = local(2026, 4, 5, 13)
+    first = local(2026, 3, 12)
+    hours = int((now - first).total_seconds() // 3600)
+    imp = series(first, hours, imp_step)
+    for exp in ([], [(local(2025, 12, 1), 5.0)]):
+        r = resolve(imp, exp, now)
+        assert r.lower_bound_kwh == 0.0
+        assert r.fallback_reason == "no_row_at_period_start"
+        assert r.source == "none"
 
 
 def test_ac3_too_short():
