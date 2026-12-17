@@ -310,6 +310,99 @@ Proof level: synthetic test only, not yet proven on a live installation.
 
 - Fixture change in tests/upgrade_fixtures.py (KNOWN_OPTIONAL_SENSOR_KEYS); no test added.
 
+## Grid outage: emergency reserve fixes
+
+Five fixes make up the grid outage work. Each is proven by synthetic tests only, not yet proven on a live installation. Each PR was merged as a single squash commit on agent/ems-beta73; the short sha below is that merge commit.
+
+### 1. Grid outage detection via phase voltage, with an always-present grid-outage binary sensor
+
+- Issue #2800, PR #2833, merge commit `1a99f93` (phase voltage default source, configurable work-mode BAD list). Synthetic tests:
+  - tests/ems/outage/test_detection.py: `test_one_zero_phase_among_good_ones_is_unknown_not_bad`, `test_zero_phase_with_an_unknown_phase_is_unknown`, `test_all_phases_zero_is_bad`, `test_unknown_phase_vetoes_a_bad_phase`, `test_numeric_and_text_codes_match_a_configured_list`, `test_numeric_ups_code_is_not_bad_by_default`, `test_numeric_ups_code_is_bad_only_when_enabled`, `test_unusable_work_mode_is_unknown_even_when_enabled`
+  - tests/test_alphaess_recognition.py: `test_phase_voltage_key_assigns_only_grid_phases`, `test_discover_phase_voltages_without_anchor_is_empty`, `test_discover_phase_voltages_on_the_battery_device`
+  - tests/test_config_flow.py: `test_emergency_step_work_mode_options_serialise_and_store`, `test_emergency_step_clearing_the_bad_list_removes_it`
+  - tests/test_coordinator_outage_state.py: `test_discovered_phases_are_the_default_source`, `test_no_discovery_and_no_option_keeps_detection_off`, `test_configured_phases_win_over_discovered`, `test_misfire_guard_never_confirms`, `test_stale_phase_never_confirms`, `test_valid_fresh_low_readings_confirm_after_the_confirm_time`, `test_phase_only_default_confirms_and_releases`, `test_phase_only_misfire_never_confirms`, `test_one_zero_phase_with_a_bad_work_mode_never_confirms`, `test_work_mode_options_reach_the_publisher`, `test_empty_bad_list_falls_back_to_the_default_list`, `test_grid_status_unknown_stays_unknown`
+  - tests/test_diagnostics.py: `test_outage_block_always_carries_the_grid_entry`
+- Issue #2805, PR #2845, merge commit `e37f58d` (zero-config phase-voltage source auto-detection). Synthetic tests:
+  - tests/ems/outage/test_autodetect.py: `test_three_phases_of_inverter_and_child_sorted`, `test_hidden_entity_is_skipped`, `test_more_than_three_is_capped`, `test_no_matching_entity_is_empty`, `test_no_inverter_is_empty_and_never_raises`, `test_modules_hold_no_entity_id_literal`
+  - tests/ems/outage/test_outage_const.py: `test_default_confirm_seconds_match_the_state_machine_default`
+  - tests/ems/outage/test_state.py: `test_phase_only_dip_shorter_than_confirm_time_returns_to_normal`, `test_phase_only_confirms_after_confirm_time`
+  - tests/test_coordinator_outage_state.py: `test_autodetected_phases_used_when_option_empty`, `test_manual_option_overrides_autodetection`, `test_registry_event_invalidates_and_no_event_means_no_reread`, `test_empty_result_is_retried_only_after_the_interval`, `test_unreadable_source_is_unknown_and_flagged`, `test_stale_source_is_unknown`
+- Issue #2806, PR #2850, merge commit `379702a` (always-present grid outage binary sensor). Synthetic tests:
+  - tests/ems/outage/test_detection.py: `test_ups_work_mode_is_good_with_the_default_list`
+  - tests/ems/outage/test_grid_outage_view.py: `test_every_state_maps`, `test_no_data_is_unknown`, `test_all_sources_unknown_is_never_on`, `test_unexpected_source_and_state_values_are_contained`
+  - tests/ems/outage/test_outage_const.py: `test_ups_is_not_a_default_bad_work_mode`
+  - tests/test_binary_sensor.py: `test_grid_outage_exists_without_any_source_and_is_unknown`, `test_grid_outage_follows_a_phase_source`, `test_grid_outage_with_unreadable_work_mode_source_is_unknown`, `test_grid_outage_entity_id_is_english_under_language_nl`
+
+### 2. During a suspected or confirmed outage no writes that limit discharge, and a running hold stops at once
+
+- Issue #2794, PR #2809, merge commit `cc4111b` (one 'outage active or suspected' signal gates all dispatch writes; a running hold is stopped exactly once). Synthetic tests:
+  - tests/test_outage_gate.py: `test_the_classifier_accepts_stop_and_cleanup_only`, `test_partial_writes_are_not_cleanup_and_are_refused`, `test_the_gate_refuses_a_hold_and_makes_no_service_call`, `test_the_gate_still_sends_the_stop_and_cleanup_sets`, `test_a_closed_gate_leaves_the_writes_unchanged`, `test_the_gate_does_not_depend_on_the_executor_wiring`, `test_an_active_outage_models_self_consume_whatever_else`, `test_a_non_hold_row_is_still_not_applicable_during_an_outage`, `test_publish_outage_sets_the_signal_per_state`, `test_publish_outage_without_a_status_is_inactive`, `test_a_running_hold_is_stopped_exactly_once`, `test_enforcement_writes_nothing_during_an_outage`, `test_a_running_run_is_stopped_once_the_gate_opens`, `test_the_single_stage_send_passes_the_flag`, `test_all_three_call_sites_pass_the_flag`
+  - Most relevant: `test_the_gate_refuses_a_hold_and_makes_no_service_call`, `test_enforcement_writes_nothing_during_an_outage`, `test_a_running_hold_is_stopped_exactly_once`, `test_a_running_run_is_stopped_once_the_gate_opens` in tests/test_outage_gate.py.
+
+### 3. Hold decisions take the outage into account
+
+- Issue #2794, PR #2809, merge commit `cc4111b` (same change as fix 2: `decide_hold_execution` gets an `outage_active` input and models self-consumption during an outage). Synthetic tests: in tests/test_outage_gate.py `test_an_active_outage_models_self_consume_whatever_else`, `test_a_non_hold_row_is_still_not_applicable_during_an_outage`, `test_publish_outage_sets_the_signal_per_state`; the outage scenario in tests/test_emergency_dispatch_scenarios.py was updated.
+
+### 4. During an outage only the protection floor applies (the inverter's own cutoff, no learned raise)
+
+- Issue #2799, PR #2821, merge commit `9b57b64` (a confirmed outage uses the protection floor only, never below the read-back inverter cutoff and never raised). Synthetic tests:
+  - tests/test_floor_hold_outage_no_raise.py: `test_confirmed_outage_is_protection_floor_max_readback`, `test_without_confirmed_outage_the_raise_still_applies`, `test_unreadable_cutoff_is_none`
+
+### 5. Outage quarters are excluded from cost and learning data, with a replan after the grid returns
+
+- Issue #2801, PR #2831, merge commit `8ed6a09` (outage quarters tagged and excluded from settlement and learning). Synthetic tests:
+  - tests/test_ems_outage_quarters.py: `test_latch_flags_quarter_active_at_any_refresh`, `test_latch_active_at_start_restored_mid_quarter_and_prunes`, `test_flagged_quarter_is_stored_with_outage_true`, `test_feed_weekly_ledger_skips_flagged_quarter`, `test_ingest_teaches_only_unflagged_quarters`, `test_boundary_skips_outdoor_and_indoor_for_a_flagged_closing_quarter`, `test_boundary_records_outdoor_and_indoor_for_an_unflagged_quarter`
+- Issue #2802, PR #2815, merge commit `98a85aa` (replan at once on grid restoration and restore the reserve). Synthetic tests:
+  - tests/test_coordinator_outage_state.py: `test_one_refresh_on_active_to_normal_only`, `test_flapping_requests_one_refresh_per_restoration`, `test_active_to_none_requests_no_refresh`, `test_reserve_and_floor_hold_are_restored_in_the_restoring_refresh`
+
+All five fixes have merged code and named tests; none is marked "not in this release". Fixes 2 and 3 were delivered in one PR.
+
+## Daily report points
+
+The director's five daily-report points, mapped to merged issues, PRs (squash merge commit) and synthetic tests. Synthetic proof only. Issue numbers were checked against the `Closes` lines of the merge commits.
+
+### (a) Net investment default of 9,750 EUR
+
+- Issue #2818, PR #2829, merge commit `7f0190c` (net investment default). Synthetic tests:
+  - tests/ems/optimizer/test_wear_derivation.py: `test_defaults_give_0_0214_eur_per_kwh_throughput`
+  - tests/test_battery_investment_default.py: `test_helper_applies_defaults_only_for_unset_values`, `test_default_net_investment_is_9750`, `test_explicit_subsidy_zero_is_kept`, `test_boiler_investment_is_not_in_the_battery_net`
+  - tests/test_beta42_battery_return.py: `test_payback_uses_default_net_investment`
+
+### (b) One set of assumptions for planned, actual, baseline and optimum
+
+- Issue #2819, PR #2830, merge commit `4f97359` (daily_performance shares one set of assumptions). Synthetic tests:
+  - tests/tools/test_daily_performance_assumptions.py: `test_all_four_results_share_efficiency`, `test_assumption_mismatch_refused`, `test_efficiency_source_named`, `test_sensitivity_line_separate`, `test_missing_efficiency_flagged`, `test_round_trip_maps_to_every_band`, `test_round_trip_changes_dc_discharge_and_flags_spec_bands`, `test_optimum_unavailable_without_package`, `test_spec_file_bands_are_overridden_and_flagged`
+- Issue #2820, PR #2832, merge commit `933234a` (settlement carries one assumptions block and flags a mismatch). Synthetic tests:
+  - tests/ems/insight/test_daily_evaluation.py: `test_settlement_assumptions_stored_once`
+  - tests/ems/insight/test_report.py: `test_settlement_assumptions_block`, `test_settlement_old_record_loads`, `test_settlement_assumption_mismatch_flagged`
+
+### (c) daily_performance tool operational
+
+- Issue #2825, PR #2852, merge commit `8a82974` (history plus snapshot directory, report table and chart data). Synthetic tests:
+  - tests/tools/test_daily_performance_snapshots.py: `test_snapshot_dir_report_and_chart`, `test_snapshot_mode_with_statistics_runs_optimum`, `test_plan_after_snapshot_rejected`, `test_plan_time_unknown_flagged`, `test_utc_local_conversion_exact`, `test_dst_change_days_snapshot_times`, `test_plan_snapshot_time_default_is_1730_local`, `test_times_state_zone`, `test_explicit_plan_and_current_files`, `test_history_file_overrides_finance_days`, `test_argument_combinations_validated`, `test_help_documents_new_arguments`, `test_offline_without_homeassistant`
+- Issue #2819, PR #2830, merge commit `4f97359` (one set of assumptions). Synthetic tests:
+  - tests/tools/test_daily_performance_assumptions.py: `test_all_four_results_share_efficiency`, `test_assumption_mismatch_refused`, `test_efficiency_source_named`, `test_sensitivity_line_separate`, `test_missing_efficiency_flagged`, `test_round_trip_maps_to_every_band`, `test_round_trip_changes_dc_discharge_and_flags_spec_bands`, `test_optimum_unavailable_without_package`, `test_spec_file_bands_are_overridden_and_flagged`
+
+### (d) One time zone, and no plan newer than its snapshot
+
+- Issue #2823, PR #2847, merge commit `09f6ce6` (plan_meta.generated_at). Synthetic tests:
+  - tests/test_diagnostics.py: `test_plan_meta_generated_at`, `test_plan_meta_without_plan`
+- Issue #2825, PR #2852, merge commit `8a82974` (local-time snapshot handling and refusal of a plan newer than its snapshot). Synthetic tests:
+  - tests/tools/test_daily_performance_snapshots.py: `test_snapshot_dir_report_and_chart`, `test_snapshot_mode_with_statistics_runs_optimum`, `test_plan_after_snapshot_rejected`, `test_plan_time_unknown_flagged`, `test_utc_local_conversion_exact`, `test_dst_change_days_snapshot_times`, `test_plan_snapshot_time_default_is_1730_local`, `test_times_state_zone`, `test_explicit_plan_and_current_files`, `test_history_file_overrides_finance_days`, `test_argument_combinations_validated`, `test_help_documents_new_arguments`, `test_offline_without_homeassistant`
+
+### (e) Persistent finance history per day, week, month, year and version
+
+- Issue #2817, PR #2828, merge commit `8b96bbd` (finance row builder and aggregates). Synthetic tests:
+  - tests/ems/insight/test_day_history.py: `test_build_day_row_fields`, `test_row_none_not_zero`, `test_aggregate_week_month_year`, `test_aggregate_per_version`, `test_aggregate_partial_days`, `test_row_decode_tolerant`, `test_module_imports_without_homeassistant`
+- Issue #2822, PR #2835, merge commit `892d3a5` (persistent day-history store). Synthetic tests:
+  - tests/test_beta42_day_finalisation.py: `test_sealing_a_day_seals_its_finance_row_once`
+  - tests/test_ems_finance_day_store.py: `test_finance_rows_survive_restart`, `test_finance_rows_survive_schema_upgrade`, `test_finance_retention_400_days`, `test_sealed_row_not_replaced`, `test_finance_store_unknown_version_read_only`, `test_finance_store_malformed_is_read_only`, `test_seal_row_input_sources`, `test_day_close_seals_row_dst`, `test_seal_row_failure_never_raises`, `test_shutdown_flushes_finance_despite_failures`, `test_finance_flushed_on_ha_stop`, `test_finance_flushed_on_unload`, `test_entry_removal_removes_finance_store`
+- Issue #2824, PR #2851, merge commit `0f7835e` (rows and aggregates in diagnostics). Synthetic tests:
+  - tests/test_diagnostics.py: `test_diagnostics_finance_days_rows`, `test_diagnostics_finance_days_aggregates`, `test_diagnostics_finance_days_empty_reason`
+- Issue #2841, PR #2842, merge commit `ec82357` (cost_without_battery_eur sourced from the measured counterfactual). Synthetic tests:
+  - tests/ems/insight/test_day_history.py: `test_no_battery_cost_non_finite_is_none_with_reason`
+  - tests/test_beta42_day_finalisation.py: `test_finance_row_cost_without_battery_is_the_measured_counterfactual`, `test_no_battery_cost_none_without_prices`, `test_no_battery_cost_none_when_a_quarter_misses_load_or_pv`
+
 ## Proof on historical data
 
 **Proof on historical data (7 days, installed version 1.0.0-beta.72.3, evaluated with the beta.73 code)**
