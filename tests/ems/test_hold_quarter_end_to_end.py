@@ -229,3 +229,63 @@ async def test_ac1_ac6_ac7_end_to_end_hold_quarter(hass: HomeAssistant) -> None:
     assert fake.inverter_mode() == "dispatch"
     # AC-6: the persistent cutoff register is never written
     assert fake.writes(NUMBER_DISCHARGE_CUTOFF_SOC) == 0
+
+
+# --- the call site: shadow.live_targets -> LiveSelector.select (AC-7) ---------
+
+
+def _live_coord(flag):
+    """A coordinator whose live_targets runs the real runner on a solved plan."""
+    from ..test_ems_live_steering import CONFIRMED, _coord
+    from ..test_ems_live_steering import NOW as LIVE_NOW
+
+    problem = _problem(_PREFER_KEEP, soc0=5.76, load=[1.5 * DT] * 4 + [2.0] * 4)
+    selector = ems_runner.LiveSelector()
+    runner = ems_runner.ShadowRunner.__new__(ems_runner.ShadowRunner)
+    runner.non_steerable_source = selector
+    runner._share_plan_limits(problem)
+    plan = solve_plan(problem)
+    outcome = PlannerOutcome(plan=plan, status="ok", solve_ms=1.0, trigger="x")
+    coord = _coord(const.STEERING_EMS_LP, outcome)
+    coord.ems_live = selector
+    coord.ems_shadow.tariff_assessment = CONFIRMED
+    coord.data = {}
+    seen = []
+
+    def hold_executable(now, snapshot=None):
+        seen.append(now)
+        return flag
+
+    coord.hold_executable = hold_executable
+    return coord, selector, LIVE_NOW, seen
+
+
+@requires_solver
+@pytest.mark.parametrize("flag", [True, False])
+def test_ac7_live_targets_feeds_the_flag_into_the_runner(flag) -> None:
+    import asyncio
+    from unittest.mock import MagicMock
+
+    coord, selector, now, seen = _live_coord(flag)
+    asyncio.run(coord._async_live_targets(now, MagicMock()))
+    assert seen, "live_targets never asked the coordinator for the flag"
+    assert selector._held is not None
+    _plan_in, held, reasons, _rec, key = selector._held
+    assert key is flag
+    if flag:
+        assert held.steps[0].discharge_ac_kwh == pytest.approx(0.0, abs=1e-6)
+        assert HOLD_NOT_EXECUTABLE not in reasons.values()
+        assert selector.current_row_action == "hold"
+    else:
+        assert held.steps[0].discharge_ac_kwh > 0.1
+        assert reasons[0] == HOLD_NOT_EXECUTABLE
+
+
+def test_ac7_other_select_calls_keep_the_default_false() -> None:
+    import inspect
+
+    src = inspect.getsource(shadow)
+    assert src.count("hold_executable=") == 1  # only the production LP call
+    assert "hold_executable: bool = False" in inspect.getsource(
+        ems_runner.LiveSelector.select
+    )
