@@ -473,6 +473,7 @@ OUTAGE_KEYS = {
     "mode_seconds",
     "safety_hits",
     "safety_hit_total",
+    "grid",
 }
 
 
