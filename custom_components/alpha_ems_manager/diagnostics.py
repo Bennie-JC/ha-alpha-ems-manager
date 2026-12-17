@@ -2461,6 +2461,8 @@ async def async_get_config_entry_diagnostics(
         binding=floor.binding,
         manual_min_soc_ignored=emergency_enabled(reserve_options),
         manual_min_soc_stored_percent=coordinator.config.battery_min_soc_percent,
+        option_enabled=emergency_enabled(reserve_options),
+        gate_state=getattr(coordinator, "reserve_gate_state", None),
     )
     runtime = getattr(getattr(coordinator, "ems_shadow", None), "_emergency", None)
     report["reserve_gate"] = {

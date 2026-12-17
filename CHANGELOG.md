@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+_Work in progress on the beta.73 programme line._
+
+## [1.0.0-beta.72.1]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.1.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.1.md).
+
+Hotfix on 1.0.0-beta.72. No other change.
+
+### Fixed
+
+- Reserve gate deadlock after a restart (PR #2720, Refs #2508). With the emergency reserve on, the gate stayed closed after a restart: without a plan the runner did not know the SoC, so the reserve attempt (`async_prepare`) never ran and no plan was ever built (fallback `plan_missing`). The bridge now falls back to the measured SoC while the plan is missing. `emergency_reserve.enabled` in the diagnostics follows the option (reason `gate_closed` or `no_decision`, never `reserve_disabled`).
+- Logging: a skipped plan round logs a WARNING, and an ERROR with the reason from the third round in a row. An isolated exception while building the plan logs an ERROR with a stack trace from the third refresh in a row. No Home Assistant repair or notification is added.
+- Tests in `tests/test_reserve_gate_deadlock.py`: `test_restart_with_reserve_on_opens_the_gate_and_builds_a_plan`, `test_real_runner_and_bridge_use_the_measured_soc_without_a_plan`, `test_real_runner_attempts_the_reserve_while_the_gate_is_closed`, `test_skipped_rounds_log_warning_then_error`, `test_isolated_plan_exception_logs_error_with_trace_when_it_persists`.
+
 ## [1.0.0-beta.72]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.md). Evidence per gate point: [`docs/ems-ng/RELEASE_GATE_BETA72.md`](docs/ems-ng/RELEASE_GATE_BETA72.md).
