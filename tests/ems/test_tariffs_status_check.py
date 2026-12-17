@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,7 +21,7 @@ from custom_components.alpha_ems_manager.ems.tariffs.registry import (
     load_bundled,
     load_registry,
 )
-from custom_components.alpha_ems_manager.ems.tariffs.rules import DUTCH_RULES
+from custom_components.alpha_ems_manager.ems.tariffs.rules import DUTCH_RULES, RuleSet
 from custom_components.alpha_ems_manager.ems.tariffs.status_check import (
     check_all_suppliers,
     check_next_year,
@@ -229,25 +230,46 @@ def _two_supplier_registry(year: int, second_year: int):
     )
 
 
+def _confirmed_rules(unconfirm_2027: bool = False) -> RuleSet:
+    """DUTCH_RULES with every 2027 statutory field confirmed (or announced)."""
+    status = "announced" if unconfirm_2027 else "confirmed"
+    years = tuple(
+        replace(
+            y,
+            energy_tax_eur_kwh=replace(y.energy_tax_eur_kwh, status=status),
+            tax_reduction_eur_year=replace(y.tax_reduction_eur_year, status=status),
+        )
+        if y.year == 2027
+        else y
+        for y in DUTCH_RULES.years
+    )
+    return replace(DUTCH_RULES, years=years)
+
+
 def test_all_suppliers_ready_and_incomplete_are_told_apart():
     registry = _two_supplier_registry(2027, 2027)
-    full, gappy = check_all_suppliers(
-        registry, DUTCH_RULES, date(2026, 6, 1), UserTerms()
-    )
+    rules = _confirmed_rules()
+    full, gappy = check_all_suppliers(registry, rules, date(2026, 6, 1), UserTerms())
     assert (full.supplier_id, gappy.supplier_id) == ("full", "gappy")
     assert full.contract_id == "c"
-    statutory_ok = all(
-        s in ("confirmed", "override")
-        for _, s in check_next_year(
-            _timeline(registry, "full"), DUTCH_RULES, date(2026, 6, 1)
-        ).statutory_status
-    )
-    assert full.next_year_ready is statutory_ok
+    assert full.next_year_ready is True
     assert full.missing_kinds == () and full.unconfirmed_kinds == ()
     assert gappy.next_year_ready is False
     assert gappy.missing_kinds == ("feed_in_fee_fixed_month",)
     assert gappy.unconfirmed_kinds == ("purchase_markup",)
     assert "value" not in str(gappy.as_dict())
+    # The active-supplier check agrees on both.
+    for name, ready in (("full", True), ("gappy", False)):
+        single = check_next_year(_timeline(registry, name), rules, date(2026, 6, 1))
+        assert single.next_year_ready is ready
+
+
+def test_all_suppliers_are_not_ready_while_statutory_fields_are_unconfirmed():
+    registry = _two_supplier_registry(2027, 2027)
+    rules = _confirmed_rules(unconfirm_2027=True)
+    full, _gappy = check_all_suppliers(registry, rules, date(2026, 6, 1), UserTerms())
+    assert full.missing_kinds == () and full.unconfirmed_kinds == ()
+    assert full.next_year_ready is False
 
 
 def test_all_suppliers_without_next_year_profile_is_no_profile():
