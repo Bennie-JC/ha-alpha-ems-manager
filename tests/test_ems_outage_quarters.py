@@ -113,3 +113,35 @@ async def test_ingest_teaches_only_unflagged_quarters(
         coord._ingest([_q(1)], [])
         assert load.call_count == 1 and pv.call_count == 1
         assert battery.call_count == 1
+
+
+def _boundary(flagged_start: datetime | None, now: datetime) -> tuple[Any, Any]:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    coord = MagicMock(spec=mod.AlphaEmsCoordinator)
+    coord.hass = MagicMock()
+    coord._role_entities = {}
+    coord._outage_quarters = {flagged_start} if flagged_start else set()
+    with (
+        patch.object(mod, "record_outdoor") as outdoor,
+        patch.object(mod, "record_indoor") as indoor,
+        patch.object(mod, "observed_outdoor_c", return_value=4.5),
+        patch.object(mod, "observed_indoor_c", return_value=21.0),
+        patch.object(mod, "entry_options", return_value={}),
+    ):
+        mod.AlphaEmsCoordinator._handle_quarter_boundary(coord, now)
+    return outdoor, indoor
+
+
+def test_boundary_skips_outdoor_and_indoor_for_a_flagged_closing_quarter() -> None:
+    now = T0 + timedelta(minutes=15)  # the boundary that closes the T0 quarter
+    outdoor, indoor = _boundary(T0, now)
+    outdoor.assert_not_called()
+    indoor.assert_not_called()
+
+
+def test_boundary_records_outdoor_and_indoor_for_an_unflagged_quarter() -> None:
+    now = T0 + timedelta(minutes=15)
+    outdoor, indoor = _boundary(T0 - timedelta(minutes=15), now)
+    outdoor.assert_called_once()
+    indoor.assert_called_once()
