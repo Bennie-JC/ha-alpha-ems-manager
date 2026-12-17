@@ -356,6 +356,14 @@ and a rolling value below the limit; then time ends the warranty first and the w
 may be overstated. Unknown values are `null`. This is display only: the wear value never
 changes. The throughput comes from SoC steps, so it is a proxy.
 
+The `wear_cost.calendar_ageing` block models ageing that does not depend on cycles. Its keys
+are `expected_remaining_years` (the smaller of the warranty years and the warranty cycles over
+the rolling cycles per year; `null` under 30 counted days), `binding_limit` (`time` or
+`throughput`), `calendar_eur_per_day` (net investment x (1 - residual value) x calendar share
+/ (warranty years x 365)), `calendar_share`, `source` and `status` (`confirmed` or `aanname`;
+the share is an assumption, so `aanname`). This is display only: the calendar cost never
+enters the wear value per kWh or the LP.
+
 ## Is PV curtailment planned?
 
 The `price` block holds a `curtailment` block next to `tariff_gate`. It says whether the
@@ -487,3 +495,17 @@ update option off, and creates no repair issue or notification. The block holds
 `no_profile` or `no_supplier`), `missing_kinds`, `unconfirmed_kinds`, `statutory_status`
 (state per statutory field) and `next_year_ready`. It shows names only, never amounts.
 Before the first run the whole block is `null`.
+
+### Price watch and last replan
+
+The `price` block holds a `watch` block next to `tariff_gate`. It shows whether Alpha EMS
+saw a price update and what it did with it: `last_price_update_seen_at` (timezone-aware
+time of the last price event), `last_signature` (a digest of the watched price days, never
+a price), `watched_entities`, `events_seen` and `events_ignored_identical` (events that
+carried no price change). Before any event the times are `null` and the counters `0`.
+
+The `ems_shadow` block holds a `last_replan` block next to `last_trigger`: `trigger` and
+`reason` (the planner cause, for example `price_set`, `quarter`, `initial` or `season`),
+`at` (when the replan ran) and `price_event_to_replan_seconds` (seconds from the price event
+to the replan; only set for a `price_set` replan, otherwise `null`). Diagnostics only: no
+entity and no notification.

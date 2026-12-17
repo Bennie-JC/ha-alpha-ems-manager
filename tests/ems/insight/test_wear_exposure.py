@@ -16,6 +16,7 @@ from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
     WINDOW_DAYS,
     WearExposureState,
     _new_day,
+    calendar_ageing_report,
     percentile,
 )
 from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
@@ -329,3 +330,81 @@ def test_time_bound_under_30_days_never_flags() -> None:
     )
 
     assert time_bound_report(_tb_days(29), 10.0, 3110)["below_time_bound"] is False
+
+
+def _hist(n: int, kwh_per_day: float, quarters: int = 96) -> dict:
+    return {
+        f"d{i}": {"step_quarters": quarters, "throughput_kwh": kwh_per_day}
+        for i in range(n)
+    }
+
+
+def _cal(days: dict, warranty_cycles: float = 5000) -> dict:
+    return calendar_ageing_report(days, 10.0, warranty_cycles, 10, 6000.0, 40, 0.3)
+
+
+def test_calendar_ageing_under_30_days_has_no_life_figures() -> None:
+    """AC-1: fewer than 30 counted days gives None life, cost still known."""
+    rep = _cal(_hist(29, 20.0))
+    assert rep["expected_remaining_years"] is None
+    assert rep["binding_limit"] is None
+    assert rep["calendar_eur_per_day"] == round(6000 * 0.6 * 0.3 / 3650, 4)
+    assert _cal(_hist(30, 20.0))["binding_limit"] == "time"
+
+
+@pytest.mark.parametrize(
+    ("kwh_per_day", "years", "binding"),
+    [
+        (5.0, 10.0, "time"),  # 91 cycles/yr against 36500 cycles
+        (20.0, 10.0, "time"),  # 365 cycles/yr against 36500 cycles
+    ],
+)
+def test_calendar_ageing_low_usage(kwh_per_day, years, binding) -> None:
+    """AC-5: low usage is time bound (the throughput leg is longer)."""
+    rep = _cal(_hist(60, kwh_per_day), warranty_cycles=36500)
+    assert rep["expected_remaining_years"] == years
+    assert rep["binding_limit"] == binding
+
+
+def test_calendar_ageing_mid_and_near_limit_usage() -> None:
+    """AC-5: heavy usage is throughput bound with the expected years."""
+    # 20 kWh/day on 10 kWh = 1 cycle/day = 365/yr; 2920 cycles -> 8.0 years.
+    mid = _cal(_hist(60, 20.0), warranty_cycles=2920)
+    assert mid["binding_limit"] == "throughput"
+    assert mid["expected_remaining_years"] == 8.0
+    # Exactly at the limit: 3650 cycles over 10 years is not throughput bound.
+    near = _cal(_hist(60, 20.0), warranty_cycles=3650)
+    assert near["binding_limit"] == "time"
+    assert near["expected_remaining_years"] == 10
+    # Just over the limit: 36 cycles/yr more than allowed -> throughput.
+    over = _cal(_hist(60, 20.0), warranty_cycles=3500)
+    assert over["binding_limit"] == "throughput"
+    assert over["expected_remaining_years"] == round(3500 / 365, 2)
+
+
+def test_calendar_ageing_day_filter_matches_annualised_efc() -> None:
+    """AC-6: 71 step quarters is not counted, 72 is."""
+    assert _cal(_hist(30, 20.0, quarters=71))["days_of_data"] == 0
+    assert _cal(_hist(30, 20.0, quarters=71))["expected_remaining_years"] is None
+    assert _cal(_hist(30, 20.0, quarters=72))["days_of_data"] == 30
+    assert _cal(_hist(30, 20.0, quarters=72))["expected_remaining_years"] == 10
+
+
+def test_calendar_ageing_survives_the_state_round_trip() -> None:
+    """AC-6: a restored 90-day window gives the same report."""
+    state = WearExposureState()
+    start = date(2030, 1, 1)
+    for offset in range(90):
+        day = (start + timedelta(days=offset)).isoformat()
+        for q in range(80):
+            state.record_quarter(day, 50.0 + (q % 2) * 10.0, 1.0, CAP)
+    again = WearExposureState.from_dict(state.to_dict())
+    assert state.days and _cal(state.days, 500)["days_of_data"] >= 30
+    assert _cal(again.days, 500) == _cal(state.days, 500)
+
+
+def test_calendar_ageing_is_total_for_unusable_inputs() -> None:
+    """Junk inputs give None, never an exception."""
+    rep = calendar_ageing_report({}, None, None, None, None, None, None)
+    assert rep["calendar_eur_per_day"] is None
+    assert rep["expected_remaining_years"] is None

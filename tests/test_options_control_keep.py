@@ -14,7 +14,7 @@ import pytest
 import voluptuous as vol
 from homeassistant.components.diagnostics import REDACTED
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.alpha_ems_manager.config_flow import (
@@ -24,7 +24,11 @@ from custom_components.alpha_ems_manager.const import (
     CONF_AIRCO_DEVICES,
     CONF_AIRCO_INDOOR_TEMPERATURE_ENTITY,
     CONF_AIRCO_OUTDOOR_TEMPERATURE_ENTITY,
+    CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    CONF_BATTERY_WARRANTY_CYCLES,
     CONF_BOILER_TEMPERATURE_ENTITY,
+    CONF_EMERGENCY_WINTER_END_MONTH,
+    CONF_EMERGENCY_WINTER_START_MONTH,
     CONF_SCHEDULE_CHARGE_START,
     CONF_SCHEDULE_CHARGE_STOP,
     CONF_SCHEDULE_DISCHARGE_START,
@@ -205,3 +209,96 @@ async def test_redacted_never_overwrites(
     result = flow._save_merged(dict.fromkeys(optional, value), form["data_schema"])
     for key in optional:
         assert result["data"][key] == STORED[key]
+
+
+#: Numeric fields (no ``clear_<key>`` checkbox) per page: the winter window of
+#: the emergency step, the wear floor on advanced and the warranty cycles on
+#: economics. The values are synthetic and differ from every default, so a
+#: reset to the default would show.
+NUMERIC_KEPT_KEYS: dict[str, dict[str, Any]] = {
+    "emergency": {
+        CONF_EMERGENCY_WINTER_START_MONTH: 11,
+        CONF_EMERGENCY_WINTER_END_MONTH: 3,
+    },
+    "advanced": {CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.037},
+    "economics": {CONF_BATTERY_WARRANTY_CYCLES: 7321},
+}
+#: Keys that are optional in the schema (absent is valid); the months are required.
+NUMERIC_OPTIONAL_KEYS: dict[str, tuple[str, ...]] = {
+    "advanced": (CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,),
+    "economics": (CONF_BATTERY_WARRANTY_CYCLES,),
+}
+NUMERIC_PAGES = tuple(NUMERIC_KEPT_KEYS)
+_NUMERIC_CASES = [(p, k) for p, keys in NUMERIC_KEPT_KEYS.items() for k in keys]
+_OPTIONAL_CASES = [(p, k) for p, keys in NUMERIC_OPTIONAL_KEYS.items() for k in keys]
+
+
+def _seed_numeric(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    stored = {k: v for keys in NUMERIC_KEPT_KEYS.values() for k, v in keys.items()}
+    hass.config_entries.async_update_entry(entry, options={**entry.options, **stored})
+
+
+@pytest.mark.parametrize("page", NUMERIC_PAGES)
+async def test_numeric_keys_are_kept_when_absent(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, page: str
+) -> None:
+    """Every key is absent from the submission, the stored value survives."""
+    _seed_numeric(hass, setup_integration)
+    keys = tuple(NUMERIC_KEPT_KEYS[page])
+    data = await _submit(hass, setup_integration, page, drop=keys)
+    # Also the keys of the other pages survive this unrelated save.
+    for stored in NUMERIC_KEPT_KEYS.values():
+        for key, value in stored.items():
+            assert data[key] == value
+
+
+@pytest.mark.parametrize(("page", "key"), _NUMERIC_CASES)
+async def test_numeric_key_submitted_value_replaces_stored(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, page: str, key: str
+) -> None:
+    _seed_numeric(hass, setup_integration)
+    new = NUMERIC_KEPT_KEYS[page][key] - 1 if page != "advanced" else 0.021
+    data = await _submit(hass, setup_integration, page, extra={key: new})
+    assert data[key] == new
+
+
+@pytest.mark.parametrize(("page", "key"), _OPTIONAL_CASES)
+async def test_numeric_key_clears_only_itself_on_explicit_empty(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, page: str, key: str
+) -> None:
+    """No clear checkbox, and the selector rejects ``""`` (the frontend omits an
+    emptied field), so the clear path is the merge of an explicit empty value."""
+    _seed_numeric(hass, setup_integration)
+    form = await _open(hass, setup_integration, page)
+    assert f"clear_{key}" not in {str(k) for k in form["data_schema"].schema}
+    flow = hass.config_entries.options._progress[form["flow_id"]]
+    data = flow._merge_page({key: ""}, form["data_schema"])
+    assert key not in data
+    for stored in NUMERIC_KEPT_KEYS.values():
+        for other, value in stored.items():
+            if other != key:
+                assert data[other] == value, other
+
+
+@pytest.mark.parametrize(("page", "key"), _OPTIONAL_CASES)
+async def test_numeric_key_never_stores_the_redaction_marker(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, page: str, key: str
+) -> None:
+    _seed_numeric(hass, setup_integration)
+    form = await _open(hass, setup_integration, page)
+    flow = hass.config_entries.options._progress[form["flow_id"]]
+    data = flow._merge_page({key: REDACTED}, form["data_schema"])
+    assert data[key] == NUMERIC_KEPT_KEYS[page][key]
+
+
+@pytest.mark.parametrize("key", tuple(NUMERIC_KEPT_KEYS["emergency"]))
+async def test_winter_month_rejects_the_redaction_marker(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, key: str
+) -> None:
+    _seed_numeric(hass, setup_integration)
+    form = await _open(hass, setup_integration, "emergency")
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            form["flow_id"], {key: REDACTED}
+        )
+    assert setup_integration.options[key] == NUMERIC_KEPT_KEYS["emergency"][key]

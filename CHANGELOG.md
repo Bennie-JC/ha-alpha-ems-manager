@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Usage-dependent battery wear; the stored wear option is a floor
+
+- The plan takes the derived, usage-dependent marginal wear as the source. The stored `battery_throughput_cost_eur_per_kwh` is now only a floor: `value = max(derived, floor)`. A stored 0.0 has no effect, and clearing the option returns to the derived value. No new option and no config-entry migration; stored values are unchanged.
+- Documented defaults and unit: an installation investment of 11000 EUR (inverter and installation included, hybrid boiler excluded; an upper bound for the module cost) and a rated life of 10000 cycles at 22.8 kWh give about 0.0241 EUR per kWh throughput, with charge and discharge each counted and wear once per cycle. These are defaults the user can change; the unit is EUR per kWh throughput everywhere.
+- Warranty terms are sourced from the AlphaESS SMILE-G3 EU warranty conditions: years (10), throughput (3.11 MWh per kWh) and end capacity (70 %) are `confirmed`; residual value (40 %) and product family are `assumption`. Residual value (economic) and end-of-warranty capacity (physical) are kept apart.
+- The option label and description (EN and NL), `docs/en/configuration.md`, `docs/nl/configuration.md` and `docs/ems-ng/LP_SETTINGS.md` now say floor instead of override (#2624).
+
 ## [1.0.0-beta.72]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.md). Evidence per gate point: [`docs/ems-ng/RELEASE_GATE_BETA72.md`](docs/ems-ng/RELEASE_GATE_BETA72.md).
