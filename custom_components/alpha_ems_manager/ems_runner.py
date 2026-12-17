@@ -881,6 +881,52 @@ class RefreshView:
     price_forecasts: Mapping[date, Any]
     #: UTC quarter start -> market price (EUR/kWh) of the last 14 days.
     price_history: Mapping[datetime, float] = field(default_factory=dict)
+    #: ``(start_utc, market EUR/kWh)`` of the own price store; empty when the
+    #: own source is not active.
+    market_quarters: tuple[tuple[datetime, float], ...] = ()
+
+
+def _iso(value: Any) -> str | None:
+    return value.isoformat() if isinstance(value, datetime) else None
+
+
+def _fill_record(snapshot: Any) -> dict[str, Any]:
+    """Scalars and ISO strings only: the price fill detail of the diagnostics."""
+    get = lambda name: getattr(snapshot, name, None)  # noqa: E731
+    return {
+        "forecast_first_start": _iso(get("forecast_first_start")),
+        "forecast_last_start": _iso(get("forecast_last_start")),
+        "supplier_series_end": _iso(get("supplier_series_end")),
+        "filled_with_published_market": get("filled_with_published_market") or 0,
+        "supplier_today_state": get("supplier_today_state"),
+        "supplier_tomorrow_state": get("supplier_tomorrow_state"),
+    }
+
+
+def _supplier_state(view: RefreshView, day: date, attr: str) -> str:
+    """``available`` or ``unavailable`` for the supplier day, from the forecasts."""
+    forecast = view.price_forecasts.get(view.today)
+    return "available" if getattr(forecast, attr, False) is True else "unavailable"
+
+
+def _fill_detail(
+    view: RefreshView, first: datetime, supplier_steps: int, total: int
+) -> dict[str, Any]:
+    """Which horizon quarters are forecast-filled and whether the store had them."""
+    detail: dict[str, Any] = {
+        "supplier_series_end": first + supplier_steps * _STEP,
+        "supplier_today_state": _supplier_state(view, view.today, "today_available"),
+        "supplier_tomorrow_state": _supplier_state(
+            view, view.tomorrow, "tomorrow_available"
+        ),
+    }
+    if total > supplier_steps:
+        starts = [first + i * _STEP for i in range(supplier_steps, total)]
+        held = {start for start, _ in view.market_quarters}
+        detail["forecast_first_start"] = starts[0]
+        detail["forecast_last_start"] = starts[-1]
+        detail["filled_with_published_market"] = sum(s in held for s in starts)
+    return detail
 
 
 def _series(
@@ -1929,6 +1975,7 @@ def snapshot_from_refresh(
         later_outlook=_later_outlook(view, load, imports, exports, extended),
         horizon_steps=horizon_steps,
         price_low_confidence=tuple(i >= supplier_steps for i in range(len(imports))),
+        **_fill_detail(view, first, supplier_steps, len(imports)),
         prices_updated_at=_source_updated_at(view.price_forecasts.values()),
         pv_updated_at=_source_updated_at(view.pv_forecasts.values()),
         allow_grid_charging=bool(
@@ -1973,6 +2020,13 @@ BLOCKED_UNCONFIRMED_TARIFFS = "blocked_unconfirmed_tariffs"
 #: Runner reason while the first-action gate holds the LP back. A plain runner
 #: reason, not a chain reason; ``steering_status`` still treats it as recovering.
 LP_GATE_PENDING = "lp_gate_pending"
+#: Order in which a failing first-action guard is named in ``steering_gap``.
+_GATE_GUARD_ORDER = (
+    "reserve_floor",
+    "tariff_confirmed",
+    "inputs_fresh",
+    "purchase_class_ok",
+)
 
 _FALLBACK_REASON_MAP = {
     "steering_own": "steering_own",
@@ -2466,6 +2520,7 @@ class ShadowRunner:
             "filled_quarters": filled,
             "total_quarters": len(snapshot.price_low_confidence),
             "source": PRICE_SOURCE_LOCAL if filled else PRICE_SOURCE_SUPPLIER,
+            **_fill_record(snapshot),
         }
         self.input_guard = input_guard(snapshot)
         self.tariff_assessment = TariffAssessment(
@@ -3651,6 +3706,7 @@ class ShadowRunner:
             "plan_restored": live._restored is not None,
             "plan_age_minutes": live.restored_plan_age_minutes(dt_util.utcnow()),
             **self._recovery_block(live.chain),
+            "steering_gap": live.steering_gap(dt_util.utcnow()),
         }
 
     @staticmethod
@@ -4403,6 +4459,11 @@ class LiveSelector:
         self._restored: tuple[dict[str, Any], tuple[Any, Any, Any]] | None = None
         #: Where the start state came from: ``cold``, ``marker`` or ``plan``.
         self.restart_source: str = "cold"
+        #: A restart marker existed at arming but was not valid (expired or
+        #: its keys changed); False when there was none at all.
+        self.marker_present: bool = False
+        #: When the gate was armed (the gap start when no recovery is open).
+        self.armed_at: datetime | None = None
 
     def restore_plan(self, raw: Any, keys: tuple[Any, Any, Any]) -> None:
         """Keep a snapshot that passed ``plan_snapshot_valid`` for the first rounds."""
@@ -4479,6 +4540,7 @@ class LiveSelector:
         self,
         marker_valid: bool,
         recovery: tuple[datetime, int] | None = None,
+        marker_present: bool = False,
     ) -> None:
         """Arm the first-action gate; no valid marker means a cold start.
 
@@ -4494,8 +4556,63 @@ class LiveSelector:
         )
         self.marker_honoured = marker_valid
         self.restart_source = "marker" if marker_valid else "cold"
+        self.marker_present = marker_present
+        self.armed_at = dt_util.utcnow()
         self.gate_pending = True
         self.gate = None
+
+    def steering_gap(self, now: datetime) -> dict[str, Any]:
+        """Start, length and cause of a steering gap after a restart; never raises.
+
+        The start is the chain's recovery start (persisted in the recovery
+        record, so it survives repeated restarts) or, without an open
+        recovery, the arming time. All three are ``None`` without a gap.
+        """
+        empty: dict[str, Any] = {
+            "started_at": None,
+            "duration_minutes": None,
+            "cause": None,
+        }
+        try:
+            chain = self.chain
+            started = chain.recovery_started_at
+            if started is None and self.gate_pending:
+                started = self.armed_at
+            if started is None:
+                return empty
+            streak = int(chain.ok_streak)
+            cause_state = chain.cause
+            failure = None if cause_state is None else cause_state.last_failure
+            cause: str | None = None
+            if self.gate_pending and self.gate is not None and not self.gate.passed:
+                guards = self.gate.as_dict()
+                name = next(
+                    (k for k in _GATE_GUARD_ORDER if not guards.get(k)),
+                    _GATE_GUARD_ORDER[-1],
+                )
+                cause = f"gate_guard_{name}"
+            elif streak < RECOVERY_CYCLES and failure is not None and streak == 0:
+                cause = f"lp_failure_{failure}"
+            elif (
+                streak < RECOVERY_CYCLES
+                and self.restart_source == "cold"
+                and streak == 0
+            ):
+                cause = (
+                    "marker_expired" if self.marker_present else "cold_start_no_marker"
+                )
+            elif streak < RECOVERY_CYCLES:
+                cause = f"ok_streak_below_{RECOVERY_CYCLES}"
+            if cause is None:
+                return empty
+            minutes = max(0, int((now - started).total_seconds() // 60))
+            return {
+                "started_at": started.isoformat(),
+                "duration_minutes": minutes,
+                "cause": cause,
+            }
+        except Exception:
+            return empty
 
     def discard_plan(self) -> None:
         """Forget the held plan so the next ``select`` starts from a fresh solve."""

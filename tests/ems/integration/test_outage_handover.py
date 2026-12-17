@@ -107,7 +107,9 @@ class StubLive:
         self.discards = 0
         self.armed: bool | None = None
 
-    def arm_restart(self, valid: bool, recovery: object = None) -> None:
+    def arm_restart(
+        self, valid: bool, recovery: object = None, marker_present: bool = False
+    ) -> None:
         self.armed = valid
 
     def discard_plan(self) -> None:

@@ -76,6 +76,23 @@ def markdown_table(rec: dict[str, Any]) -> str:
             f"| {t['quarter_start']} | {t['missed_eur']:.4f} | {t['cause']} |"
             for t in top
         ]
+    a = rec.get("assumptions") or {}
+    if a:
+        rt = a.get("round_trip_percent")
+        lines += [
+            "",
+            "Assumptions (all results): round trip "
+            + ("n/a" if rt is None else f"{rt:.2f}%")
+            + f" ({a.get('round_trip_source')}), wear {a.get('wear_eur_per_dc_kwh')}"
+            f" EUR/DC kWh ({a.get('wear_source')})",
+        ]
+    sens = rec.get("sensitivity")
+    if sens:
+        lines.append(
+            f"Sensitivity (separate, round trip {sens['round_trip_percent']:.2f}%): "
+            f"optimum {_eur(sens.get('optimum_eur'))} EUR, actual minus optimum "
+            f"{_eur(sens.get('actual_minus_optimum_eur'))} EUR"
+        )
     lines += ["", f"Optimum status: {rec.get('optimum_status')}", f"Note: {WEAR_NOTE}"]
     if rec.get("quality"):
         lines.append("Quality: " + ", ".join(rec["quality"]))

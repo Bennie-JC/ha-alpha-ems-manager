@@ -49,14 +49,14 @@ Provenance is in `basis["origin"]`: `Origin.USER` when the user entered the life
 (`DEFAULT_LIFE_YEARS`: battery 15 years, smart boiler 15 years, other 15 years)
 are unconfirmed assumptions, not measurements.
 Limits: no market price, no capacity fade, no maintenance; it is a simple rule.
-Unknown or non-positive investment (or missing investment date) gives the reason
+Non-positive net investment (or missing investment date; an unset investment uses the 9750 EUR net default) gives the reason
 `no_investment_configured`.
 
 ## Payback
 
 Running rate = net return after wear of the period / days in the period.
 
-- Investment unknown or <= 0: reason `no_investment_configured`.
+- Net investment <= 0 (an unset investment uses the 9750 EUR net default): reason `no_investment_configured`.
 - Rate zero, negative or unknown: reason `no_realised_benefit`.
 - Investment - residual value <= 0 (already recovered): value 0 days with
   `basis["recovered"] = True`.

@@ -235,6 +235,16 @@ class BridgeSnapshot:
     # Aligned with ``import_prices``: True for a quarter filled from the local
     # price forecast, False for a supplier quarter. Empty without prices.
     price_low_confidence: tuple[bool, ...] = ()
+    # Price fill detail (diagnostics only): first and last forecast-filled
+    # quarter start, first quarter without an all-in supplier price, how many
+    # filled quarters the own store held a market price for, and the supplier
+    # sensor availability for today and tomorrow.
+    forecast_first_start: datetime | None = None
+    forecast_last_start: datetime | None = None
+    supplier_series_end: datetime | None = None
+    filled_with_published_market: int = 0
+    supplier_today_state: str | None = None
+    supplier_tomorrow_state: str | None = None
     # Aligned with ``import_prices`` (supplier quarters only, may be shorter):
     # True when the quarter is priced under net metering, and the feed-in price
     # the same quarter would earn outside it (None when unknown). Both are empty
