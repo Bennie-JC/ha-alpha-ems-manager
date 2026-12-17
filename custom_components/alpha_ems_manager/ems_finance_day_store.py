@@ -1,0 +1,172 @@
+"""Persistent store of the sealed daily finance rows (one row per local day).
+
+One ``.storage`` document per entry, ``{"days": {day: row}}``, where a row is
+the dict of ``ems.insight.day_history.encode_row``. A row is written once, when
+the day is sealed, and is never replaced: a different row for a sealed date is
+ignored and counted. The newest ``FINANCE_DAY_RETENTION_DAYS`` days are kept,
+counted back from the newest stored date.
+
+A document that cannot be read, or that carries a newer version than this code
+knows, loads empty and read-only: nothing is written and the file on disk stays
+untouched. Rows stay in Home Assistant storage and diagnostics only.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import date, timedelta
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
+
+from .const import (
+    FINANCE_DAY_RETENTION_DAYS,
+    FINANCE_DAY_SAVE_DELAY,
+    FINANCE_DAY_STORAGE_KEY,
+    FINANCE_DAY_STORAGE_VERSION,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class _FinanceBackend(Store[dict[str, Any]]):
+    """Store whose migration hook refuses a newer version."""
+
+    async def _async_migrate_func(
+        self,
+        old_major_version: int,
+        old_minor_version: int,
+        old_data: dict[str, Any],
+    ) -> dict[str, Any]:
+        if old_major_version > FINANCE_DAY_STORAGE_VERSION:
+            raise ValueError(f"finance store version {old_major_version} is newer")
+        return old_data
+
+
+class FinanceDayStore:
+    """Sealed finance rows of one config entry."""
+
+    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+        self._store = _FinanceBackend(
+            hass,
+            FINANCE_DAY_STORAGE_VERSION,
+            FINANCE_DAY_STORAGE_KEY.format(entry_id=entry_id),
+            atomic_writes=True,
+        )
+        self._days: dict[str, dict[str, Any]] = {}
+        self._dirty = False
+        self._read_only = False
+        self._ignored = 0
+
+    @property
+    def read_only(self) -> bool:
+        """Whether the stored document could not be read and is protected."""
+        return self._read_only
+
+    @property
+    def ignored(self) -> int:
+        """Rows refused because their date was already sealed."""
+        return self._ignored
+
+    async def async_load(self) -> None:
+        """Load the document; an unreadable or newer one leaves the store read-only."""
+        self._days = {}
+        self._dirty = False
+        self._read_only = False
+        try:
+            raw = await self._store.async_load()
+            if raw is None:
+                return
+            days = raw["days"]
+            if not isinstance(days, dict) or any(
+                not isinstance(k, str) or not isinstance(v, dict)
+                for k, v in days.items()
+            ):
+                raise ValueError("malformed finance document")
+            for key in days:
+                date.fromisoformat(key)
+        except Exception as err:
+            self._read_only = True
+            self._days = {}
+            _LOGGER.warning(
+                "Finance day store could not be read (%s: %s); starting empty and "
+                "leaving the stored file untouched",
+                type(err).__name__,
+                err,
+            )
+            return
+        self._days = {k: dict(v) for k, v in days.items()}
+
+    def days(self) -> list[str]:
+        """Return every stored day, oldest first."""
+        return sorted(self._days)
+
+    def get_row(self, day: str) -> dict[str, Any] | None:
+        """Return the stored row of ISO ``day``, or None."""
+        row = self._days.get(day)
+        return None if row is None else dict(row)
+
+    def rows(self) -> list[dict[str, Any]]:
+        """Return every stored row, oldest first."""
+        return [dict(self._days[d]) for d in sorted(self._days)]
+
+    def put_row(self, day: str, row: dict[str, Any]) -> bool:
+        """Seal ``row`` for ISO ``day``; return whether it was stored.
+
+        A date that already has a row keeps it: an identical row is a no-op
+        (True), a different one is ignored and counted (False). A read-only
+        store and a day older than the retention are refused.
+        """
+        date.fromisoformat(day)
+        if self._read_only:
+            return False
+        existing = self._days.get(day)
+        if existing is not None:
+            if existing == row:
+                return True
+            self._ignored += 1
+            return False
+        if day < self._cutoff(day):
+            return False
+        self._days[day] = dict(row)
+        self._dirty = True
+        self._prune()
+        self.schedule_save()
+        return True
+
+    def _cutoff(self, candidate: str | None = None) -> str:
+        newest = max([*self._days, *([candidate] if candidate else [])], default=None)
+        if newest is None:
+            return ""
+        return (
+            date.fromisoformat(newest) - timedelta(days=FINANCE_DAY_RETENTION_DAYS - 1)
+        ).isoformat()
+
+    def _prune(self) -> None:
+        cutoff = self._cutoff()
+        old = [d for d in self._days if d < cutoff]
+        for day in old:
+            del self._days[day]
+        if old:
+            self._dirty = True
+
+    def schedule_save(self) -> None:
+        """Schedule a delayed save when something changed."""
+        if self._dirty and not self._read_only:
+            self._store.async_delay_save(self._data, FINANCE_DAY_SAVE_DELAY)
+
+    def _data(self) -> dict[str, Any]:
+        return {"days": self._days}
+
+    async def async_flush(self) -> None:
+        """Write pending rows immediately (stop and unload)."""
+        if self._dirty and not self._read_only:
+            await self._store.async_save(self._data())
+            self._dirty = False
+
+    async def async_remove(self) -> None:
+        """Delete the stored document of this entry."""
+        self._days = {}
+        self._dirty = False
+        await self._store.async_remove()

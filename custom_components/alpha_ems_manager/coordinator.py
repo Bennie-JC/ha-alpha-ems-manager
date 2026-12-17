@@ -599,11 +599,14 @@ from .ems.forecast.load import (
 from .ems.forecast.load_components import ComponentBias
 from .ems.forecast.price_plausibility import price_plausibility
 from .ems.forecast.state import LearnedState
+from .ems.insight.accounting import equivalent_cycles
 from .ems.insight.achievable_power import AchievablePowerState
 from .ems.insight.advice import AdviceState
 from .ems.insight.battery_flow_meter import BatteryFlowMeter
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import CounterWindow
+from .ems.insight.daily_evaluation import read_record as read_evaluation_record
+from .ems.insight.day_history import build_day_row, encode_row
 from .ems.insight.reconcile_campaign import (
     campaign_measured_kwh,
     check_campaign,
@@ -635,7 +638,11 @@ from .ems.tariffs.status_check import (
     check_all_suppliers,
     check_next_year,
 )
-from .ems_bridge import entry_options, resolve_coordinator_efficiency
+from .ems_bridge import (
+    entry_options,
+    resolve_coordinator_efficiency,
+    settlement_assumptions,
+)
 from .ems_evidence_store import EmsEvidenceStore
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
 from .ems_insight_inputs import capture_day_prices
@@ -3685,6 +3692,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.evidence_store.async_flush()
         except Exception:
             _LOGGER.exception("Evidence store could not be flushed to disk")
+        finance_store = getattr(self, "finance_day_store", None)
+        if finance_store is not None:
+            try:
+                await finance_store.async_flush()
+            except Exception:
+                _LOGGER.exception("Finance day store could not be flushed to disk")
         try:
             await self.history.async_save_now()
         except Exception:
@@ -16231,10 +16244,62 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ):
                 sealed += 1
                 await self._dual_write_sealed(day, record)
+                self._seal_finance_row(day)
         if sealed:
             self.store.schedule_save()
         self._last_seal_count = sealed
         return sealed
+
+    def _seal_finance_row(self, day: date) -> None:
+        """Seal the finance row of one just-sealed day. Never raises.
+
+        Skipped when the finance store is not attached. Each input comes from its
+        stored source; a missing source stays ``None`` (the row carries the
+        reason), never 0. Wear and throughput are the sealed LP day's, the same
+        wear basis as ``wear_cost``.
+        """
+        store = getattr(self, "finance_day_store", None)
+        if store is None:
+            return
+        try:
+            iso = day.isoformat()
+            sections = None
+            evidence = getattr(self, "evidence_store", None)
+            if evidence is not None:
+                sections = evidence.get_day(iso)
+            evaluation = read_evaluation_record(sections)
+            regret = (sections or {}).get("regret")
+            steps = regret.get("steps") if isinstance(regret, dict) else None
+            issued = steps.get("issued") if isinstance(steps, dict) else None
+            plan_cost = issued.get("value") if isinstance(issued, dict) else None
+            quarter_store = getattr(self, "quarter_store", None)
+            quarter_day = None if quarter_store is None else quarter_store.get_day(iso)
+            quarters = (
+                quarter_day.get("quarters") if isinstance(quarter_day, dict) else None
+            )
+            wear = throughput = None
+            for sealed in self.ems_shadow.net_return.sealed_days():
+                if sealed.date == iso:
+                    # ``SealedDay.wear_eur`` is a negative return component; the
+                    # finance row carries wear as a positive cost.
+                    wear = None if sealed.wear_eur is None else -sealed.wear_eur
+                    throughput = sealed.throughput_dc_kwh
+                    break
+            row = build_day_row(
+                day,
+                getattr(self, "integration_version", None),
+                evaluation,
+                quarters if isinstance(quarters, list) else None,
+                plan_cost if isinstance(plan_cost, (int, float)) else None,
+                wear,
+                equivalent_cycles(
+                    throughput, getattr(self.config, "battery_capacity_kwh", None)
+                ),
+                settlement_assumptions(self),
+            )
+            store.put_row(iso, encode_row(row))
+        except Exception as err:
+            _LOGGER.warning("Finance row of sealed day %s failed: %s", day, err)
 
     async def _dual_write_sealed(self, day: date, record: Any) -> None:
         """Mirror one just-sealed day into the new layout while that is on.
