@@ -49,6 +49,7 @@ def season_margin_factor(season: str | None) -> float:
 
 #: Wear is resolved by ``resolve_wear_dc`` and has no entry here.
 WEAR_UNIT = "EUR/kWh throughput"
+WEAR_INVESTMENT_BASIS = "full_installation_upper_bound"
 
 #: name -> (option key, default, unit)
 PARAMETERS: dict[str, tuple[str, float, str]] = {
@@ -125,6 +126,9 @@ def provenance_report(
         "value": base.eur_per_kwh_throughput,
         "unit": WEAR_UNIT,
         "source": base.source,
+        # The default investment covers the whole installation, so the wear
+        # derived from it is an upper bound for the battery modules alone.
+        "investment_basis": WEAR_INVESTMENT_BASIS,
         "confidence": None,
         # The capacity-trend evidence behind the raise, kept apart from the source.
         "capacity_evidence": (

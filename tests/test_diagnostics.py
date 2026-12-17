@@ -1627,6 +1627,14 @@ async def test_wear_cost_block_shape_and_value(
         "capacity_source",
         "warranty_basis",
         "inputs",
+        "usage_ratio",
+        "marginal_factor",
+        "average_eur_per_dc_kwh",
+        "floor_from_option",
+        "floor_eur_per_ac_kwh",
+        "floor_eur_per_dc_kwh",
+        "floor_binding",
+        "warranty_terms",
         "formula",
         "basis",
         "time_bound",
@@ -1761,6 +1769,131 @@ async def test_wear_cost_block_reports_the_floor(
     )
 
 
+async def _wear_block(hass, entry, **extra):
+    options = {
+        k: v
+        for k, v in entry.options.items()
+        if k != "battery_throughput_cost_eur_per_kwh"
+    }
+    hass.config_entries.async_update_entry(entry, options={**options, **extra})
+    return (await async_get_config_entry_diagnostics(hass, entry))["wear_cost"]
+
+
+async def test_wear_cost_warranty_terms_are_sourced(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-2/3/4: five terms, confirmed ones cite the document, assumptions stay."""
+    block = await _wear_block(hass, setup_integration, battery_investment_eur=10000.0)
+    terms = block["warranty_terms"]
+    assert set(terms) == {
+        "warranty_years",
+        "guaranteed_throughput_cycles",
+        "end_of_warranty_capacity_percent",
+        "residual_value_percent",
+        "product_family",
+    }
+    for term in terms.values():
+        assert set(term) == {"value", "source", "status"}
+    assert terms["warranty_years"]["value"] == 10
+    assert terms["guaranteed_throughput_cycles"]["value"] == 3110
+    assert terms["end_of_warranty_capacity_percent"]["value"] == 70
+    for name in (
+        "warranty_years",
+        "guaranteed_throughput_cycles",
+        "end_of_warranty_capacity_percent",
+    ):
+        assert terms[name]["status"] == "confirmed"
+        assert "SMILE-G3" in terms[name]["source"]
+    assert terms["residual_value_percent"]["value"] == 40
+    assert terms["residual_value_percent"]["status"] == "assumption"
+    assert terms["product_family"]["status"] == "assumption"
+
+
+async def test_wear_cost_user_warranty_cycles_is_an_assumption(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-4: a user cycle value, even the documented 3110, is not confirmed."""
+    block = await _wear_block(
+        hass,
+        setup_integration,
+        battery_investment_eur=10000.0,
+        battery_warranty_cycles=3110,
+    )
+    term = block["warranty_terms"]["guaranteed_throughput_cycles"]
+    assert term["source"] == "user option"
+    assert term["status"] == "assumption"
+
+
+async def test_wear_cost_without_stored_option_is_derived(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-1/5: new keys present; derived, no floor origin."""
+    block = await _wear_block(hass, setup_integration, battery_investment_eur=10000.0)
+    assert block["source"] == "derived"
+    assert block["floor_from_option"] is False
+    assert block["floor_eur_per_ac_kwh"] is None
+    assert block["floor_eur_per_dc_kwh"] is None
+    assert block["floor_binding"] is False
+    assert block["marginal_factor"] > 0
+    assert block["average_eur_per_dc_kwh"] > 0
+
+
+async def test_wear_cost_stored_floor_below_derived_is_not_binding(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-6: a stored 0.05 below the derived value is a floor, not binding."""
+    block = await _wear_block(
+        hass,
+        setup_integration,
+        battery_investment_eur=100000.0,
+        battery_throughput_cost_eur_per_kwh=0.05,
+    )
+    assert block["source"] == "derived"
+    assert block["floor_from_option"] is True
+    assert block["floor_eur_per_ac_kwh"] == 0.05
+    assert block["floor_eur_per_dc_kwh"] > 0.05
+    assert block["floor_binding"] is False
+    assert block["value"] > block["floor_eur_per_dc_kwh"]
+
+
+async def test_wear_cost_floor_above_derived_binds(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-7: a stored value above the derived value is the source."""
+    block = await _wear_block(
+        hass,
+        setup_integration,
+        battery_investment_eur=1000.0,
+        battery_throughput_cost_eur_per_kwh=0.05,
+    )
+    assert block["source"] == "floor"
+    assert block["floor_binding"] is True
+    assert block["value"] == pytest.approx(block["floor_eur_per_dc_kwh"])
+
+
+async def test_wear_cost_usage_ratio_null_with_little_history(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-8: fewer than 30 days gives a null ratio and a rendered block."""
+    import json
+
+    block = await _wear_block(hass, setup_integration, battery_investment_eur=10000.0)
+    assert block["usage_ratio"] is None
+    assert block["marginal_factor"] == 1.0
+    json.dumps(block)
+
+
+async def test_parameter_provenance_wear_states_the_investment_basis(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The wear provenance says its investment basis is an upper bound."""
+    diag = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert (
+        diag["parameter_provenance"]["wear"]["investment_basis"]
+        == "full_installation_upper_bound"
+    )
+
+
 async def test_wear_cost_floor_origin_for_a_stored_option(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -1775,6 +1908,8 @@ async def test_wear_cost_floor_origin_for_a_stored_option(
     assert diag["wear_cost"]["source"] == "floor"
     assert inputs["floor_binding"] is True
     assert inputs["floor_eur_per_ac_kwh"] == pytest.approx(0.5)
+    assert diag["wear_cost"]["floor_from_option"] is True
+    assert diag["wear_cost"]["floor_binding"] is True
 
     options.pop("battery_throughput_cost_eur_per_kwh")
     hass.config_entries.async_update_entry(setup_integration, options=options)
