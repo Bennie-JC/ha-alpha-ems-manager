@@ -22,7 +22,7 @@ KEY = f"alpha_ems_manager.{ENTRY}.finance_days"
 
 def _row(day: str, cost: float = 1.0) -> dict[str, Any]:
     return day_history.encode_row(
-        day_history.build_day_row(day, "1.0.0", None, None, cost, 0.1, 0.5, None)
+        day_history.build_day_row(day, "1.0.0", None, None, "", cost, 0.1, 0.5, None)
     )
 
 
@@ -134,7 +134,7 @@ def _fake_coordinator(
     return SimpleNamespace(
         finance_day_store=store,
         evidence_store=SimpleNamespace(get_day=lambda d: sections),
-        quarter_store=SimpleNamespace(get_day=lambda d: None),
+        _no_battery_cost=lambda r, d, lim: (None, "no_prices"),
         ems_shadow=SimpleNamespace(
             net_return=SimpleNamespace(
                 sealed_days=lambda: (sealed,) if with_sources else ()
@@ -155,7 +155,9 @@ async def test_seal_row_input_sources(hass: HomeAssistant, monkeypatch: Any) -> 
     )
     day = date(2026, 6, 1)
     store = await _restart(hass)
-    AlphaEmsCoordinator._seal_finance_row(_fake_coordinator(day, store), day)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(day, store), day, None, None
+    )
     row = store.get_row("2026-06-01")
     assert row is not None
     assert row["planned_net_cost_eur"] == 1.75  # issued step of the regret ladder
@@ -168,7 +170,7 @@ async def test_seal_row_input_sources(hass: HomeAssistant, monkeypatch: Any) -> 
     # Missing sources give None plus a reason, never 0.
     other = date(2026, 6, 2)
     AlphaEmsCoordinator._seal_finance_row(
-        _fake_coordinator(other, store, with_sources=False), other
+        _fake_coordinator(other, store, with_sources=False), other, None, None
     )
     row = store.get_row("2026-06-02")
     assert row is not None
@@ -184,8 +186,10 @@ async def test_day_close_seals_row_dst(hass: HomeAssistant, monkeypatch: Any) ->
     store = await _restart(hass)
     for day in (date(2026, 3, 29), date(2026, 10, 25)):  # 23 h and 25 h days
         coord = _fake_coordinator(day, store)
-        AlphaEmsCoordinator._seal_finance_row(coord, day)
-        AlphaEmsCoordinator._seal_finance_row(coord, day)  # sealed again: no change
+        AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+        AlphaEmsCoordinator._seal_finance_row(
+            coord, day, None, None
+        )  # sealed again: no change
         assert store.get_row(day.isoformat()) is not None
     assert store.days() == ["2026-03-29", "2026-10-25"]
     assert store.ignored == 0
@@ -195,8 +199,10 @@ async def test_seal_row_failure_never_raises(hass: HomeAssistant) -> None:
     day = date(2026, 6, 1)
     coord = _fake_coordinator(day, await _restart(hass))
     coord.evidence_store = SimpleNamespace(get_day=MagicMock(side_effect=OSError))
-    AlphaEmsCoordinator._seal_finance_row(coord, day)
-    AlphaEmsCoordinator._seal_finance_row(SimpleNamespace(), day)  # not attached
+    AlphaEmsCoordinator._seal_finance_row(coord, day, None, None)
+    AlphaEmsCoordinator._seal_finance_row(
+        SimpleNamespace(), day, None, None
+    )  # not attached
 
 
 async def test_shutdown_flushes_finance_despite_failures() -> None:
