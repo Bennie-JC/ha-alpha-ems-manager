@@ -255,6 +255,7 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
         "sensor.alpha_ems_battery_return": f"{entry_id}_battery_roi",
         "sensor.alpha_ems_battery_owner": f"{entry_id}_battery_owner",
         "sensor.alpha_ems_net_return_after_wear": f"{entry_id}_net_return_after_wear",
+        "sensor.alpha_ems_payback_battery": f"{entry_id}_payback_battery",
         "sensor.alpha_ems_savings_versus_no_battery": (
             f"{entry_id}_savings_vs_no_battery"
         ),
@@ -307,6 +308,7 @@ async def test_a_beta5_installation_keeps_every_entity_and_unique_id(
             f"{entry_id}_forecast_error_trend_pv"
         ),
         "binary_sensor.alpha_ems_problem": f"{entry_id}_problem",
+        "binary_sensor.alpha_ems_grid_outage": f"{entry_id}_grid_outage",
         "select.alpha_ems_control_mode": f"{entry_id}_control_mode",
     }
 

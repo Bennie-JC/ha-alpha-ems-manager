@@ -167,7 +167,8 @@ class OutagePublisher:
             "since": None if since is None else datetime.fromtimestamp(since, UTC),
             "reason": machine.reason,
             "sources": (sources := {n: str(s) for n, s in machine.sources.items()}),
-            "grid": grid_status(sources),
+            "grid": (grid := grid_status(sources)),
+            "source": grid["source"],
             # True when no source gave a usable (good or bad) reading.
             "source_unknown": not any(s in known for s in sources.values()),
         }

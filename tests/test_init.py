@@ -24,9 +24,11 @@ from pytest_homeassistant_custom_component.common import (
 from custom_components.alpha_ems_manager.const import CONFIG_ENTRY_VERSION, DOMAIN
 
 from .conftest import HOUSE_LOAD, TEST_TIMEZONE, set_sensor
-from .entity_ids import ALL_ENTITY_IDS as SENSORS
+from .entity_ids import ALL_ENTITY_IDS
 
 TZ = ZoneInfo(TEST_TIMEZONE)
+# The battery payback sensor exists by default (net investment default, #2818).
+SENSORS = (*ALL_ENTITY_IDS, "sensor.alpha_ems_payback_battery")
 START = datetime(2026, 8, 17, 10, 0, 0, tzinfo=TZ)
 
 

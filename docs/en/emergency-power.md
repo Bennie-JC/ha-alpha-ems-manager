@@ -47,6 +47,31 @@ five minutes while nothing was found.
 
 Alpha EMS only reads these sensors. It never changes the inverter's own discharge cutoff.
 
+## Grid outage binary sensor
+
+`binary_sensor.alpha_ems_grid_outage` (diagnostic, device class problem) exists on every
+install, also when no outage source is configured or found. It is on while the outage state is
+confirmed or partial, and off while the grid is good, suspected, flickering or recovering.
+
+When no source is found, or no source can be read, the state is **unknown**, not off: do not
+treat unknown as "the grid is fine". The `reason` attribute says why ("no outage source found"
+or "source unreadable"). An unreadable source is never shown as an outage.
+
+| Attribute | Values |
+| --- | --- |
+| `source` | `phase_voltage`, `work_mode` or `none` |
+| `detection_state` | `good`, `suspect`, `partial`, `confirmed`, `recovering` or `unknown` |
+| `since` | ISO time the current outage state began, or empty |
+| `reason` | Only while the state is unknown |
+
+The entity creates no notification and no repair issue; it only shows the detection result.
+
+### The `ups` work mode is unconfirmed
+
+The inverter work mode `ups` is a second source and is **off by default**: it is not in the
+default list of BAD work modes (`backup`, `off_grid`, `eps`). It stays unconfirmed until it has
+been tested on a real inverter. You can add `ups` to the BAD work-mode list yourself.
+
 ## Shadow by default
 
 Shadow mode is on by default. In shadow mode Alpha EMS detects an outage, computes the

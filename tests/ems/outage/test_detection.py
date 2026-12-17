@@ -122,3 +122,8 @@ def test_numeric_ups_code_is_bad_only_when_enabled():
 )
 def test_unusable_work_mode_is_unknown_even_when_enabled(reading):
     assert evaluate_work_mode(reading, ["2"], 60, True) is S.UNKNOWN
+
+
+def test_ups_work_mode_is_good_with_the_default_list():
+    assert evaluate_work_mode(R("ups", 1)) is S.GOOD
+    assert evaluate_work_mode(R("ups", 1), ["backup", "ups"]) is S.BAD
