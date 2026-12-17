@@ -17,6 +17,7 @@ from .const import (
     DEFAULT_DETECTION_MAX_AGE_S,
     DEFAULT_OUTAGE_WORK_MODES,
     DEFAULTS,
+    NUMERIC_UPS_CODE,
 )
 
 DEFAULT_THRESHOLD_V: float = float(DEFAULTS[CONF_OUTAGE_VOLTAGE_THRESHOLD_V])
@@ -79,16 +80,26 @@ def evaluate_phase_voltages(
     every phase is confirmed.
     """
     bad: list[str] = []
+    zero: list[str] = []
     good = 0
     unknown = 0
     for phase, reading in readings.items():
         number = _number(reading, max_age_s)
         if number is None:
             unknown += 1
+        elif number <= 0:
+            zero.append(phase)
         elif number < threshold_v:
             bad.append(phase)
         else:
             good += 1
+    # A zero is also what a dropped sensor or a lost link reads. It counts as
+    # BAD only when every phase is fresh and below the threshold, so one zero
+    # phase among others never stands alone.
+    if zero and not unknown and not good:
+        bad.extend(zero)
+    elif zero:
+        unknown += len(zero)
     if bad:
         return SourceVerdict(SourceState.BAD, tuple(bad))
     if good and not unknown:
@@ -96,23 +107,53 @@ def evaluate_phase_voltages(
     return SourceVerdict(SourceState.UNKNOWN)
 
 
+def _mode_key(value: Any) -> str | None:
+    """Return the match key of a work-mode value, ``None`` when unusable.
+
+    Text is matched case-insensitively; an int or float (not bool) is matched
+    by its string form, so ``2`` and ``2.0`` both become ``"2"``.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        if value != value or value in (float("inf"), float("-inf")):
+            return None
+        return str(int(value)) if float(value).is_integer() else str(value)
+    if isinstance(value, str) and value.strip():
+        text = value.strip().lower()
+        try:
+            number = float(text)
+        except ValueError:
+            return text
+        return _mode_key(number)
+    return None
+
+
 def evaluate_work_mode(
     reading: SourceReading | None,
-    outage_values: Iterable[str] = DEFAULT_OUTAGE_WORK_MODES,
+    outage_values: Iterable[Any] = DEFAULT_OUTAGE_WORK_MODES,
     max_age_s: float | None = DEFAULT_DETECTION_MAX_AGE_S,
+    numeric_ups_code_enabled: bool = False,
 ) -> SourceState:
-    """BAD when the work mode is a configured outage/backup value."""
+    """BAD when the work mode is a configured outage/backup value.
+
+    Numeric codes match only the configured list. The unconfirmed numeric UPS
+    code is matched as BAD only when ``numeric_ups_code_enabled`` is true.
+    """
     if reading is None or not reading.available:
         return SourceState.UNKNOWN
     if max_age_s is not None and (
         reading.age_s is None or reading.age_s < 0 or reading.age_s > max_age_s
     ):
         return SourceState.UNKNOWN
-    value = reading.value
-    if not isinstance(value, str) or not value.strip():
+    key = _mode_key(reading.value)
+    if key is None:
         return SourceState.UNKNOWN
-    if value.strip().lower() in {str(v).strip().lower() for v in outage_values}:
+    bad = {k for k in (_mode_key(v) for v in outage_values) if k is not None}
+    if numeric_ups_code_enabled:
+        bad.add(NUMERIC_UPS_CODE)
+    if key in bad:
         return SourceState.BAD
-    if value.strip().lower() in ("unknown", "unavailable", "none"):
+    if key in ("unknown", "unavailable", "none"):
         return SourceState.UNKNOWN
     return SourceState.GOOD
