@@ -470,6 +470,7 @@ from .const import (
     PV_UNAVAILABLE_SERVICE_FAILED,
     PV_UNAVAILABLE_SERVICE_MISSING,
     QUARTER_END_EXPIRED,
+    QUARTER_END_EXPORT_UNDELIVERED,
     QUARTER_END_NEVER_OPENED,
     QUARTER_END_SAFETY,
     QUARTER_END_TARGET_REACHED,
@@ -2655,6 +2656,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pending_is_emergency: bool = False
         #: Why this refresh's staged write is a reset, for the teardown.
         self._pending_stop_reason: str | None = None
+        #: Write authority of the pending stop, for its ``recent_stops`` entry.
+        self._pending_stop_authority: str = DISPATCH_WRITE_FULL
         # **The two stages of the pending sequence, and what is checked between
         # them.** Held apart rather than as one list because the whole point of
         # beta.25 is that stage two is *conditional*: an arm may not activate
@@ -7655,6 +7658,22 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         realised_grid = (
             self._quarter_grid_export_kwh if export else self._quarter_grid_import_kwh
         )
+        # **A published net-export quarter that delivered nothing says why.** Filed
+        # here because this is the one place that runs for every finished row,
+        # including a late admission that is then cancelled. The first refusal of
+        # the quarter wins (``_note_export_refusal``), so an earlier code is kept.
+        if (
+            export
+            and quarter.grid_export_target_kwh > 0
+            and realised_grid <= METER_AUDIT_TOLERANCE_KWH
+        ):
+            self._note_export_refusal(
+                quarter.quarter_start,
+                getattr(self, "_admission_refusal", None)
+                or QUARTER_END_EXPORT_UNDELIVERED,
+                "quarter_end",
+                dt_util.now(),
+            )
         # Against the objective, never the ceiling: unspent grid authorisation on a
         # charge is not a shortfall, it is production having paid for the charge.
         planned = planned_grid if export else planned_battery
@@ -10731,6 +10750,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         if not landed:
             return
+        self._note_stop(
+            now, EXECUTION_STOP_MARKER_LOST, STOP_SCOPE_ABORT, DISPATCH_WRITE_STOP_ONLY
+        )
         # The third abort path, converging on the same teardown as the other two.
         self._abandon_execution(now, EXECUTION_STOP_MARKER_LOST)
         self._applied_setpoint_kw = None
@@ -12721,6 +12743,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pending_snapshot = snapshot
         self._pending_is_reset = bool(commands)
         self._pending_is_emergency = False
+        self._pending_stop_reason = EXECUTION_STOP_SWITCHED_OFF
+        self._pending_stop_authority = (
+            DISPATCH_WRITE_STOP_ONLY
+            if ownership == OWNERSHIP_DEGRADED
+            else DISPATCH_WRITE_FULL
+        )
         self._pending_activates = False
         self._pending_deadline = None
         self._pending_run_id = None
@@ -18496,6 +18524,26 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     verify,
                 )
                 return
+            # **Every stop verified inactive here is a recorded stop.** The stage-B
+            # reset, the Off reset and the degraded refresh stop all land in this
+            # method and clear the quarter and the record just below, so the entry
+            # is written first.
+            if verify == EXECUTION_VERIFY_DISPATCH_INACTIVE and (
+                self._pending_is_reset or self._pending_is_emergency
+            ):
+                self._note_stop(
+                    now,
+                    self._pending_stop_reason
+                    or (
+                        EXECUTION_STOP_MARKER_LOST
+                        if self._pending_is_emergency
+                        else None
+                    ),
+                    STOP_SCOPE_ABORT
+                    if self._pending_is_emergency
+                    else STOP_SCOPE_CAMPAIGN,
+                    self._pending_stop_authority,
+                )
             # **What the EMS is doing, not whether the last write returned.**
             #
             # A write that carries an activation or a power setpoint, on a refresh
@@ -19739,6 +19787,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # rather than being closed with an anonymous ``None``.
         self._pending_stop_reason = (stage_b.get("write_boundary") or {}).get(
             "stop_reason"
+        )
+        self._pending_stop_authority = (
+            DISPATCH_WRITE_STOP_ONLY if degraded else DISPATCH_WRITE_FULL
         )
         # Whether this list would physically start or re-start a dispatch. Read from
         # the steps rather than from the intention, so "started" can only ever be
