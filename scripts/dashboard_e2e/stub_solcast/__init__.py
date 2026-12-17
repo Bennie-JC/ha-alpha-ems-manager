@@ -22,6 +22,10 @@ PEAK_KW = 2.4
 SUNRISE_H = 8.5
 SUNSET_H = 16.5
 STEP = timedelta(minutes=30)
+#: Entry data key: hours added to the local hour before the curve is read. The
+#: seed sets it so "now" sits at a fixed hour of the curve, like the synthetic
+#: prices, and the plan does not depend on the wall-clock hour.
+HOUR_SHIFT = "hour_shift"
 
 
 def synthetic_pv_kw(local_hour: float) -> float:
@@ -32,13 +36,20 @@ def synthetic_pv_kw(local_hour: float) -> float:
     return round(PEAK_KW * math.sin(math.pi * phase), 4)
 
 
-def forecast_rows(start: datetime, end: datetime, tz: ZoneInfo) -> list[dict]:
-    """Half-hour rows from ``start`` (inclusive) to ``end`` (exclusive)."""
+def forecast_rows(
+    start: datetime, end: datetime, tz: ZoneInfo, hour_shift: float = 0.0
+) -> list[dict]:
+    """Half-hour rows from ``start`` (inclusive) to ``end`` (exclusive).
+
+    ``hour_shift`` moves the curve: a row is read at its local hour plus the
+    shift (modulo a day).
+    """
     rows = []
     at = start
     while at < end:
         local = at.astimezone(tz)
-        kw = synthetic_pv_kw(local.hour + local.minute / 60 + 0.25)
+        hour = (local.hour + local.minute / 60 + 0.25 + hour_shift) % 24
+        kw = synthetic_pv_kw(hour)
         rows.append(
             {
                 "period_start": at,
@@ -67,6 +78,7 @@ def diagnostic_response() -> dict:
 
 async def async_setup_entry(hass: HomeAssistant, entry) -> bool:
     tz = ZoneInfo(hass.config.time_zone)
+    hour_shift = float((entry.data or {}).get(HOUR_SHIFT, 0.0))
 
     async def diagnostic(call: ServiceCall) -> dict:
         return diagnostic_response()
@@ -74,7 +86,7 @@ async def async_setup_entry(hass: HomeAssistant, entry) -> bool:
     async def query(call: ServiceCall) -> dict:
         start = datetime.fromisoformat(str(call.data["start_date_time"]))
         end = datetime.fromisoformat(str(call.data["end_date_time"]))
-        return {"data": forecast_rows(start, end, tz)}
+        return {"data": forecast_rows(start, end, tz, hour_shift)}
 
     hass.services.async_register(
         DOMAIN, "diagnostic", diagnostic, supports_response=SupportsResponse.ONLY

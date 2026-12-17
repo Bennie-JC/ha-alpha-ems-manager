@@ -11,7 +11,9 @@ BOTH environment markers:
 * ``ALPHA_EMS_E2E_WRITE_TARGETS``: a JSON object. Keys are the original
   ``entity_id`` of a battery step, or ``"<domain>.<service>"`` for a call
   without an entity id (the charger). Values are objects with ``domain``,
-  ``service`` and (battery steps only) ``entity_id``.
+  ``service`` and (battery steps only) ``entity_id``. A switch write keeps
+  its own direction (``turn_on`` or ``turn_off``) when redirected to a switch
+  service.
 
 Fail closed: a missing marker, invalid JSON or a malformed entry gives the
 identity mapping. An entry is honoured only when the replacement domain is
@@ -45,6 +47,12 @@ ALLOWED_SERVICES = frozenset(
 )
 
 Step = tuple[str, str, str | None]
+
+#: The two directions of a switch write. The mapping names one service per
+#: original entity, but the EMS switches its Dispatch enable both on and off: a
+#: redirected switch write keeps the direction it was sent with, so a stop is
+#: never turned into a start on the simulated inverter.
+SWITCH_SERVICES = frozenset({"turn_on", "turn_off"})
 
 
 def _load_mapping() -> dict[str, Any]:
@@ -93,4 +101,6 @@ def resolve_step(domain: str, service: str, entity_id: str | None) -> Step:
         return new_domain, new_service, None
     if not _valid_entity_id(new_entity):
         return domain, service, entity_id
+    if service in SWITCH_SERVICES and new_service in SWITCH_SERVICES:
+        new_service = service
     return new_domain, new_service, new_entity
