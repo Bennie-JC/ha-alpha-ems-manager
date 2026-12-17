@@ -82,6 +82,7 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "emergency_latitude",
         "emergency_longitude",
         "emergency_postcode",
+        "emergency_reserve_allow_load_below_target",
         "emergency_reserve_enabled",
         "emergency_reserve_override_percent",
         "emergency_target_announced",

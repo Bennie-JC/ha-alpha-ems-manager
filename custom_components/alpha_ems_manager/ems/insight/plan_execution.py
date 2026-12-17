@@ -24,6 +24,9 @@ HOLD_DAYS_KEEP = 7
 HOLD_BATTERY_THRESHOLD_KWH = 0.1
 #: A no-command quarter diverges when the grid import differs by more than this.
 HOLD_IMPORT_THRESHOLD_KWH = 0.1
+#: A no-command quarter also diverges when the mean absolute battery power
+#: exceeds this: a small but sustained flow can stay below the energy threshold.
+HOLD_BATTERY_POWER_THRESHOLD_KW = 0.1
 
 
 def _floor(moment: datetime) -> datetime:
@@ -39,6 +42,9 @@ class _PlanRecord:
     no_command: bool = False
     import_kwh: float = 0.0
     day: date | None = None
+    action: str | None = None
+    #: Import price in EUR/kWh of the quarter (not the export price).
+    price: float | None = None
 
 
 @dataclass(frozen=True)
@@ -55,6 +61,17 @@ class QuarterTrace:
     #: Grid import positive, export negative.
     measured_grid_kw: float | None = None
     first_response_s: float | None = None
+    #: Mean of the absolute net battery power over the samples.
+    mean_abs_battery_kw: float | None = None
+    #: The plan row's action for the quarter, when the runner supplied it.
+    planned_action: str | None = None
+    #: Import price in EUR/kWh used for the quarter.
+    price: float | None = None
+    #: First and last SoC (percent) sampled in the quarter.
+    soc_start_pct: float | None = None
+    soc_end_pct: float | None = None
+    #: True when a battery command with a power was published for the quarter.
+    command_written: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -79,9 +96,12 @@ class PlanExecutionTrace:
     _last: tuple[datetime, float] | None = None
     _commands: dict[datetime, tuple[datetime, float]] = field(default_factory=dict)
     _net_w_sum: float = 0.0
+    _abs_w_sum: float = 0.0
     _grid_w_sum: float = 0.0
     _grid_n: int = 0
     _response_s: float | None = None
+    _soc_first: float | None = None
+    _soc_last: float | None = None
     #: Per local day: counters of quarters without a battery command.
     _hold_days: dict[date, dict[str, int]] = field(default_factory=dict)
     #: The last quarter closed without a plan; see ``take_unplanned``.
@@ -114,13 +134,16 @@ class PlanExecutionTrace:
         no_command: bool = False,
         import_kwh: float = 0.0,
         day: date | None = None,
+        action: str | None = None,
+        price: float | None = None,
     ) -> None:
         """Record (or replace) the plan of a quarter.
 
         ``kwh`` is the planned net battery AC energy. ``no_command`` says the
         plan carried no battery command; ``import_kwh`` is the planned grid
         import and ``day`` the local date of the quarter start (UTC date when
-        not given).
+        not given). ``action`` is the planned action and ``price`` the import
+        price (EUR/kWh) of the quarter; both are optional.
         """
         slot = _floor(slot_start)
         self._planned[slot] = _PlanRecord(
@@ -128,6 +151,8 @@ class PlanExecutionTrace:
             bool(no_command),
             float(import_kwh),
             day if day is not None else slot.date(),
+            action,
+            None if price is None else float(price),
         )
         for old in sorted(self._planned)[:-_PLAN_KEEP]:
             if old != self._slot:
@@ -140,6 +165,7 @@ class PlanExecutionTrace:
         discharge_w: float | None,
         grid_import_w: float | None = None,
         grid_export_w: float | None = None,
+        soc_pct: float | None = None,
     ) -> QuarterTrace | None:
         """Add one flow sample; a sample in a new quarter closes the old one.
 
@@ -158,7 +184,12 @@ class PlanExecutionTrace:
                 self._kwh += self._last[1] * dt_h / 1000.0
         self._last = (now, net_w)
         self._samples += 1
+        if soc_pct is not None:
+            if self._soc_first is None:
+                self._soc_first = float(soc_pct)
+            self._soc_last = float(soc_pct)
         self._net_w_sum += net_w
+        self._abs_w_sum += abs(net_w)
         if grid_import_w is not None or grid_export_w is not None:
             self._grid_w_sum += (grid_import_w or 0.0) - (grid_export_w or 0.0)
             self._grid_n += 1
@@ -203,15 +234,26 @@ class PlanExecutionTrace:
                     self._grid_w_sum / self._grid_n / 1000.0 if self._grid_n else None
                 ),
                 first_response_s=self._response_s if command else None,
+                mean_abs_battery_kw=(
+                    self._abs_w_sum / self._samples / 1000.0 if self._samples else None
+                ),
+                planned_action=None if record is None else record.action,
+                price=None if record is None else record.price,
+                soc_start_pct=self._soc_first,
+                soc_end_pct=self._soc_last,
+                command_written=command is not None,
             )
             self.traces.append(trace)
             if record is not None and record.no_command:
                 self._count_hold(record, trace)
         self._commands.pop(slot, None)
         self._net_w_sum = 0.0
+        self._abs_w_sum = 0.0
         self._grid_w_sum = 0.0
         self._grid_n = 0
         self._response_s = None
+        self._soc_first = None
+        self._soc_last = None
         self._slot = None
         self._samples = 0
         self._kwh = 0.0
@@ -236,7 +278,11 @@ class PlanExecutionTrace:
             counts["unmeasured_quarters"] += 1
         if trace.measured_battery_kwh is not None:
             gap = abs(trace.measured_battery_kwh - trace.planned_battery_kwh)
-            if gap > HOLD_BATTERY_THRESHOLD_KWH:
+            sustained = (
+                trace.mean_abs_battery_kw is not None
+                and trace.mean_abs_battery_kw > HOLD_BATTERY_POWER_THRESHOLD_KW
+            )
+            if gap > HOLD_BATTERY_THRESHOLD_KWH or sustained:
                 counts["battery_divergent_quarters"] += 1
         if trace.measured_grid_kw is not None:
             measured_import = (
@@ -255,6 +301,7 @@ class PlanExecutionTrace:
             },
             "battery_threshold_kwh": HOLD_BATTERY_THRESHOLD_KWH,
             "import_threshold_kwh": HOLD_IMPORT_THRESHOLD_KWH,
+            "battery_power_threshold_kw": HOLD_BATTERY_POWER_THRESHOLD_KW,
         }
 
     def summary(self) -> dict[str, Any]:

@@ -101,6 +101,7 @@ from .const import (
     CONF_EMERGENCY_LATITUDE,
     CONF_EMERGENCY_LONGITUDE,
     CONF_EMERGENCY_POSTCODE,
+    CONF_EMERGENCY_RESERVE_ALLOW_LOAD_BELOW_TARGET,
     CONF_EMERGENCY_RESERVE_ENABLED,
     CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT,
     CONF_EMERGENCY_TARGET_ANNOUNCED,
@@ -209,6 +210,7 @@ from .const import (
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     DEFAULT_DRY_RUN,
     DEFAULT_EMERGENCY_DSO,
+    DEFAULT_EMERGENCY_RESERVE_ALLOW_LOAD_BELOW_TARGET,
     DEFAULT_EMERGENCY_RESERVE_ENABLED,
     DEFAULT_EMERGENCY_TARGET_ANNOUNCED,
     DEFAULT_EMERGENCY_TARGET_ELEVATED,
@@ -3041,6 +3043,15 @@ def _emergency_schema(
             ),
         ): selector.BooleanSelector(),
         optional(CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT): _RESERVE_OVERRIDE_SELECTOR,
+        vol.Required(
+            CONF_EMERGENCY_RESERVE_ALLOW_LOAD_BELOW_TARGET,
+            default=bool(
+                current(
+                    CONF_EMERGENCY_RESERVE_ALLOW_LOAD_BELOW_TARGET,
+                    DEFAULT_EMERGENCY_RESERVE_ALLOW_LOAD_BELOW_TARGET,
+                )
+            ),
+        ): selector.BooleanSelector(),
         optional(CONF_EMERGENCY_CRITICAL_LOAD_KW): kw,
         vol.Required(
             CONF_EMERGENCY_LATITUDE,
@@ -4634,6 +4645,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ],
                     clearable=clearable,
                     none_on_clear=clearable,
+                    flag_only=(CONF_FRANK_ENTRY_ID,),
                 )
                 return self.async_create_entry(title="", data=merged)
 

@@ -14,7 +14,7 @@ import pytest
 import voluptuous_serialize
 from homeassistant.components.diagnostics import REDACTED
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.json import json_dumps
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -317,3 +317,59 @@ async def test_declaring_pv_while_clearing_the_pv_entity_is_rejected(
     result = await _submit(hass, setup_integration, "solar", payload)
     assert result["errors"] == {CONF_PV_POWER_ENTITY: "pv_entity_required"}
     assert setup_integration.options.get(CONF_PV_POWER_ENTITY, PV_POWER) == PV_POWER
+
+
+# -- #2737: Frank id in entry data survives empty/None dropdown payloads ------
+
+
+@pytest.mark.parametrize("payload_value", ["omitted", "", None])
+async def test_frank_id_in_entry_data_is_not_shadowed_by_empty_dropdown(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    frank_config_entry: MockConfigEntry,
+    payload_value: Any,
+) -> None:
+    frank_id = frank_config_entry.entry_id
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        data={**setup_integration.data, CONF_FRANK_ENTRY_ID: frank_id},
+        options={
+            k: v
+            for k, v in setup_integration.options.items()
+            if k != CONF_FRANK_ENTRY_ID
+        },
+    )
+    payload = dict(GRID_BASE)
+    if payload_value != "omitted":
+        payload[CONF_FRANK_ENTRY_ID] = payload_value
+    if payload_value != "omitted":
+        # The select schema refuses an empty value before the merge runs, so
+        # nothing is stored; the merge-level test below covers the helper.
+        with pytest.raises(InvalidData):
+            await _submit(hass, setup_integration, "grid", payload)
+    else:
+        result = await _submit(hass, setup_integration, "grid", payload)
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+    resolved = setup_integration.options.get(
+        CONF_FRANK_ENTRY_ID, setup_integration.data.get(CONF_FRANK_ENTRY_ID)
+    )
+    assert resolved == frank_id
+
+
+@pytest.mark.parametrize("empty", ["", None])
+def test_flag_only_key_ignores_empty_value_but_honours_the_flag(empty: Any) -> None:
+    stored = {CONF_FRANK_ENTRY_ID: "abc"}
+    kw = {
+        "page_keys": [CONF_FRANK_ENTRY_ID],
+        "clearable": (CONF_FRANK_ENTRY_ID,),
+        "none_on_clear": (CONF_FRANK_ENTRY_ID,),
+        "flag_only": (CONF_FRANK_ENTRY_ID,),
+    }
+    kept = merge_options(stored, {CONF_FRANK_ENTRY_ID: empty}, **kw)
+    assert kept == {CONF_FRANK_ENTRY_ID: "abc"}
+    cleared = merge_options(
+        stored,
+        {CONF_FRANK_ENTRY_ID: empty, f"clear_{CONF_FRANK_ENTRY_ID}": True},
+        **kw,
+    )
+    assert cleared == {CONF_FRANK_ENTRY_ID: None}

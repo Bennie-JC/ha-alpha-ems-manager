@@ -95,6 +95,7 @@ def size_reserve_with_basis(
     discharge_efficiency: float,
     covered_hours: float = DEFAULT_COVERED_HOURS,
     season_level: RiskLevel | Sequence[RiskLevel] = RiskLevel.NORMAL,
+    allow_load_below_target: bool = False,
 ) -> tuple[tuple[float, ...], str | None]:
     """Return the floor fraction per LP step and the basis of the first step.
 
@@ -108,6 +109,10 @@ def size_reserve_with_basis(
     sequence each step uses its own season, and inside the window the higher
     floor of the assessed level and the step season applies. Load beyond the
     horizon is an estimate (mean of the horizon).
+
+    With ``allow_load_below_target`` (an explicit owner option, default off)
+    the reserve is ``min(target, needed)`` instead: the load may lower it
+    below the level target, still clamped to the physical floor.
 
     The basis (``target``, ``load``, ``floor`` or ``cap``) says why the first
     step has its value; the clamp decides first. It is ``None`` for no steps.
@@ -139,13 +144,17 @@ def size_reserve_with_basis(
             discharge_efficiency=discharge_efficiency,
         )
         target = _target_for(level, targets)
-        raw = max(target, needed)
+        raw = min(target, needed) if allow_load_below_target else max(target, needed)
         if target < physical_floor_frac and needed <= physical_floor_frac:
             basis = "floor"
         elif raw > max_soc_frac:
             basis = "cap"
         else:
-            basis = "target" if target >= needed - 1e-9 else "load"
+            # The basis names the term that decided the value.
+            if allow_load_below_target:
+                basis = "target" if target <= needed + 1e-9 else "load"
+            else:
+                basis = "target" if target >= needed - 1e-9 else "load"
         return clamp(raw), basis
 
     per_step = not isinstance(season_level, RiskLevel)

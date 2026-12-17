@@ -157,7 +157,7 @@ Dit is alleen weergave; er wordt niets door uitgevoerd.
 Hoeveel energie er boven je ondergrens beschikbaar is.
 
 **Attributen:** `battery_soc_percent`, `capacity_kwh`, `stored_energy_kwh`,
-`configured_min_soc_percent`, `effective_min_soc_percent`, `reserve_source`,
+`resolved_floor_percent` (de vloer die plan en schrijver gebruiken), `effective_min_soc_percent`, `reserve_source`,
 `coverage_hours`, `basis`.
 
 ⚠️ **Dit is een bovengrens.** Er wordt één rendementsgetal gebruikt en het eigen
@@ -202,7 +202,9 @@ Toelichting:
   het huisverbruik).
 - **`quarters`** is een lijst met één item per LP-stap over de hele rekenhorizon, met
   `start`, `soc_pct`, `soc_kwh`, `battery_kw`, `house_load_kw`, `pv_kw`, `import_kw`,
-  `export_kw`, `import_price`, `export_price` en `action`. De lijst wordt niet in de
+  `export_kw`, `import_price`, `export_price`, `action` en `reason`. `reason` is null bij een uitvoerbaar kwartier; een
+  export onder de minimale levering staat als `self_consume` met reden
+  `below_minimum_delivery`, omdat er niets wordt verkocht. De lijst wordt niet in de
   geschiedenisdatabase vastgelegd.
 - **Tijdstippen** zoals `start` hebben één ISO-8601-UTC-notatie.
 - **`reason`** op `minimum_soc_forecast` is de reden voor de reservegrens in de

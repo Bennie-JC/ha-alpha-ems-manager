@@ -81,6 +81,7 @@ from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import AdviceState
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.counter_side import SIDE_UNDETERMINED, classify_counter_side
+from .ems.insight.daily_evaluation import read_record
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
 from .ems.insight.reconcile_summary import reconciliation_as_dict
@@ -173,6 +174,27 @@ def _execution_block(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+def _hold_execution_block(coordinator: Any) -> dict[str, Any]:
+    """Return the executed explicit hold quarters (read only)."""
+    log = getattr(coordinator, "hold_quarter_log", None)
+    return {"quarters": log.as_list() if log is not None else []}
+
+
+QUARTER_HISTORY_LIMIT = 96
+
+
+def _quarter_history_block(coordinator: Any) -> dict[str, Any]:
+    """Return the persisted history of the last closed quarters (read only)."""
+    quarters: list[dict[str, Any]] = []
+    try:
+        store = getattr(coordinator, "evidence_store", None)
+        if store is not None:
+            quarters = store.recent_quarter_history(QUARTER_HISTORY_LIMIT)
+    except Exception:
+        quarters = []
+    return {"quarters": quarters, "limit": QUARTER_HISTORY_LIMIT}
+
+
 def _tariff_rules_block(config: Any, today: date) -> dict[str, Any]:
     """Tariff rules only: the date and the per-field status, no installation data."""
     opts = options_from_config(config)
@@ -227,6 +249,12 @@ def _tariff_status_check_block(coordinator: Any) -> dict[str, Any] | None:
     """The daily next-year tariff check; ``None`` before the first run."""
     check = getattr(coordinator, "tariff_status_check", None)
     return None if check is None else check.as_dict()
+
+
+def _tariff_status_check_all_block(coordinator: Any) -> list[dict[str, Any]] | None:
+    """Next-year status per catalogue contract; ``None`` before the first run."""
+    results = getattr(coordinator, "tariff_status_check_all", None)
+    return None if results is None else [r.as_dict() for r in results]
 
 
 def _netting_block(coordinator: Any) -> dict[str, Any] | None:
@@ -815,11 +843,36 @@ async def _forecast_history_report(
     }
 
 
+_STORED_EVALUATION_LOOKBACK_DAYS = 7
+
+
+def _stored_evaluation(
+    coordinator: AlphaEmsCoordinator,
+) -> tuple[str | None, dict[str, Any] | None]:
+    """The newest stored day evaluation of the last days, or ``(None, None)``."""
+    store = getattr(coordinator, "evidence_store", None)
+    if store is None:
+        return None, None
+    today = dt_util.now().date()
+    for back in range(_STORED_EVALUATION_LOOKBACK_DAYS):
+        day = (today - timedelta(days=back)).isoformat()
+        try:
+            record = read_record(store.get_day(day))
+        except Exception:  # diagnostics must never raise
+            return None, None
+        if record is not None:
+            return day, record
+    return None, None
+
+
 def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Return the insight block; every source may be absent (then ``None``)."""
     comparison = None  # the DP-versus-LP comparison is gone with the DP
     reports = getattr(coordinator, "insight_reports", None)
     get = reports.get if isinstance(reports, dict) else (lambda _key: None)
+    stored_day, stored_record = (
+        (None, None) if get("missed") is not None else _stored_evaluation(coordinator)
+    )
     block = insight_report(
         getattr(coordinator, "insight", None),
         comparison,
@@ -831,6 +884,8 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         curtail=get("curtailment"),
         weather_quality=get("weather_quality"),
         trading_gain=get("trading_gain"),
+        stored_day=stored_day,
+        stored_record=stored_record,
     )
     block["weekly_ledger"] = _weekly_ledger(coordinator)
     block["year_totals"] = _year_totals(coordinator)
@@ -2283,6 +2338,10 @@ async def async_get_config_entry_diagnostics(
         # release. A dict rather than another list entry, so the section ceiling is
         # untouched.
         "execution": _execution_block(coordinator),
+        # Executed explicit hold quarters: written command against the read-back
+        # (#2718). In memory, at most 96, oldest first.
+        "hold_execution": _hold_execution_block(coordinator),
+        "quarter_history": _quarter_history_block(coordinator),
         "pv": {
             "enabled": config.use_pv_forecast,
             # Probed **now**, not read from the last refresh. The two are not the
@@ -2372,6 +2431,7 @@ async def async_get_config_entry_diagnostics(
             "tariff_registry": registry_health(config, dt_util.now().date()),
             "tariff_gate": _tariff_gate_block(coordinator, dt_util.now().date()),
             "tariff_status_check": _tariff_status_check_block(coordinator),
+            "tariff_status_check_all": _tariff_status_check_all_block(coordinator),
             "netting": _netting_block(coordinator),
             "strategy_season": getattr(
                 getattr(coordinator, "ems_shadow", None), "strategy_season", None
@@ -2455,7 +2515,6 @@ async def async_get_config_entry_diagnostics(
         write_floor_percent=getattr(plan_reserve, "write_floor_percent", None),
         floor_source=floor.source,
         floor_confirmed=floor.confirmed,
-        configured_min_soc_percent=coordinator.config.battery_min_soc_percent,
         inverter_cutoff_percent=cutoff_percent,
         inverter_cutoff_entity_class=cutoff_class,
         binding=floor.binding,

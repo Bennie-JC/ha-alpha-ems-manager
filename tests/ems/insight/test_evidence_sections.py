@@ -11,6 +11,7 @@ import pytest
 
 from custom_components.alpha_ems_manager.ems.insight.evidence_sections import (
     execution_entry,
+    history_entry,
     merge_quarter,
     plan_entry,
     quarter_key,
@@ -118,7 +119,7 @@ async def test_runner_records_once_and_survives_restart(
         coord, _trace(slot_start=T0 + timedelta(minutes=15)), UTC
     )
     day = store.get_day("2030-01-01")
-    assert set(day) == {"plans", "execution"}
+    assert set(day) == {"plans", "execution", "quarter_history"}
     assert list(day["plans"]["quarters"]) == ["10:00", "10:15"]
     assert runner.evidence_quarters_recorded == 3
     await store.async_flush()
@@ -162,3 +163,61 @@ def test_missing_or_broken_store_never_raises(store: Any) -> None:
     runner = _runner([])
     runner._record_closed_quarter(SimpleNamespace(evidence_store=store), _trace(), UTC)
     assert runner.evidence_sections_written == 0
+
+
+HISTORY_FIELDS = {
+    "quarter_start",
+    "planned_action",
+    "planned_battery_kw",
+    "planned_battery_kwh",
+    "price",
+    "measured_battery_kw",
+    "measured_battery_kwh",
+    "soc_start_pct",
+    "soc_end_pct",
+    "command_written",
+}
+
+
+def test_history_entry_has_every_field_and_unmeasured_is_null() -> None:
+    row = history_entry(_trace(measured_battery_kwh=None, measured_battery_kw=None))
+    assert set(row) == HISTORY_FIELDS
+    assert row["quarter_start"] == "2030-01-01T10:00:00+00:00"
+    assert row["measured_battery_kwh"] is None and row["price"] is None
+    assert row["planned_action"] is None and row["command_written"] is None
+    json.dumps(row, allow_nan=False)
+
+
+def test_history_entry_planned_kw_is_kwh_over_a_quarter_hour() -> None:
+    row = history_entry(
+        _trace(
+            planned_battery_kwh=-0.3,
+            planned_action="discharge",
+            price=0.21,
+            soc_start_pct=50.0,
+            soc_end_pct=47.0,
+            command_written=True,
+        )
+    )
+    assert row["planned_battery_kw"] == pytest.approx(-1.2)
+    assert row["planned_battery_kwh"] == -0.3
+    assert (row["planned_action"], row["price"], row["command_written"]) == (
+        "discharge",
+        0.21,
+        True,
+    )
+    assert (row["soc_start_pct"], row["soc_end_pct"]) == (50.0, 47.0)
+
+
+async def test_runner_writes_one_history_row_and_replaces_on_repeat(
+    hass: Any, hass_storage: dict[str, Any]
+) -> None:
+    store = EmsEvidenceStore(hass, ENTRY, now=lambda: NOW)
+    await store.async_load()
+    coord = SimpleNamespace(evidence_store=store)
+    runner = _runner([])
+    runner._record_closed_quarter(coord, _trace(price=0.1), UTC)
+    runner._record_closed_quarter(coord, _trace(price=0.2), UTC)
+    quarters = store.get_day("2030-01-01")["quarter_history"]["quarters"]
+    assert list(quarters) == ["10:00"]
+    assert quarters["10:00"]["price"] == 0.2

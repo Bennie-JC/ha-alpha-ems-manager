@@ -542,6 +542,7 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
         "enabled",
         "soc_below_step_floor",
         "soc_below_level_target",
+        "load_below_target_allowed",
         "minutes_below",
         "minutes_below_level_target",
         "last_at_or_above_step_floor",
@@ -566,7 +567,6 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
         "write_floor_percent",
         "floor_source",
         "floor_confirmed",
-        "configured_min_soc_percent",
         "inverter_cutoff_percent",
         "inverter_cutoff_entity_class",
         "binding",
@@ -689,6 +689,31 @@ async def test_the_sizing_uses_the_resolved_normal(monkeypatch):
         )
         assert seen[-1].normal == pytest.approx(expected)
         assert seen[-1].winter == rt.targets_from_options(options).winter
+
+
+async def test_the_load_below_target_option_reaches_sizing_and_diagnostics(
+    monkeypatch,
+):
+    _use(monkeypatch)
+    seen = []
+    real = rt.size_reserve_with_basis
+
+    def spy(assessment, targets, **kwargs):
+        seen.append(kwargs["allow_load_below_target"])
+        return real(assessment, targets, **kwargs)
+
+    monkeypatch.setattr(rt, "size_reserve_with_basis", spy)
+    for extra, expected in (
+        ({}, False),  # a stored entry without the key behaves as off
+        ({"emergency_reserve_allow_load_below_target": False}, False),
+        ({"emergency_reserve_allow_load_below_target": True}, True),
+    ):
+        options = {**ON, **extra}
+        coord = _coord(options)
+        await rt.EmergencyReserveRuntime().async_prepare(coord, options, NOW, _inputs())
+        assert seen[-1] is expected
+        section = rt.emergency_reserve_diagnostics(coord.emergency_reserve, NOW)
+        assert section["load_below_target_allowed"] is expected
 
 
 async def test_the_sizing_uses_the_learned_suggestion(monkeypatch):

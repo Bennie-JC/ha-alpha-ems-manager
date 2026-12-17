@@ -399,7 +399,7 @@ configured.
 
 The `emergency_reserve` block reports the configured minimum, the inverter's own cutoff and the binding value separately. The floor value itself is unchanged.
 
-- `configured_min_soc_percent`: the EMS option `battery_min_soc_percent`.
+- `manual_min_soc_stored_percent`: the stored EMS option `battery_min_soc_percent` (the manual minimum). The resolved floor lives in the plan block as `resolved_floor_percent`.
 - `inverter_cutoff_percent`: the discharge cutoff read from the inverter, or null when it cannot be read.
 - `inverter_cutoff_entity_class`: `number`, `sensor` or null. Never an entity id.
 - `binding`: which value sets `protection_floor_percent`: `configured_min`, `inverter_cutoff` or `hard_minimum`.
@@ -495,6 +495,14 @@ update option off, and creates no repair issue or notification. The block holds
 `no_profile` or `no_supplier`), `missing_kinds`, `unconfirmed_kinds`, `statutory_status`
 (state per statutory field) and `next_year_ready`. It shows names only, never amounts.
 Before the first run the whole block is `null`.
+
+The `price` block also holds `tariff_status_check_all`: the same check for every
+supplier contract in the catalogue, not only the active one, computed together with
+`tariff_status_check`. It is a list with one entry per contract holding `supplier_id`,
+`contract_id`, `profile_status` (`ready` or `no_profile`), `missing_kinds`,
+`unconfirmed_kinds` and `next_year_ready`. A contract without a profile for next year
+is `no_profile` and never ready. Names only, never amounts; it is `null` before the
+first run.
 
 ### Price watch and last replan
 

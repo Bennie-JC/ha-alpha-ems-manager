@@ -571,6 +571,7 @@
         "description": "Optioneel. Als dit aan staat, wordt de handmatige minimumreserve (minimale laadtoestand op de pagina Accuplanning) vervangen door de automatische noodreserve, die het risiconiveau volgt. De fysieke veiligheidsgrenzen van de accu blijven gelden. Locatie, postcode en API-sleutel blijven in deze installatie. Kies de ruimtes, apparaten en entiteiten die meedoen aan het beheer bij stroomuitval. Standaard is niets gekozen, en wat niet gekozen is, wordt nooit aangestuurd. Schaduwperiode: dag {shadow_days} van {required_days} vastgelegd. Automatische regeling blijft onbeschikbaar tot het vereiste aantal dagen is bereikt.\n\n{origins}",
         "data": {
           "emergency_reserve_enabled": "Noodreserve inschakelen",
+          "emergency_reserve_allow_load_below_target": "Reserve onder niveaudoel bij lage last",
           "emergency_reserve_override_percent": "Override normale noodstroomreserve",
           "emergency_critical_load_kw": "Kritieke belasting",
           "emergency_latitude": "Breedtegraad",
@@ -595,6 +596,7 @@
         },
         "data_description": {
           "emergency_reserve_enabled": "Standaard uit. Als dit aan staat, vervangt de automatische noodreserve de handmatige minimumreserve.",
+          "emergency_reserve_allow_load_below_target": "Uit: niveaudoel is het minimum. Aan: volg de verwachte last, ook onder het doel. Nooit onder de ondergrens.",
           "emergency_reserve_override_percent": "Optioneel. Forceert de gewone noodstroomreserve, in procenten. Leeg laten voor het geleerde of ingestelde doel.",
           "emergency_critical_load_kw": "De belasting in kW die je tijdens een storing wilt blijven voeden. Optioneel.",
           "emergency_latitude": "Standaard de thuislocatie van Home Assistant.",

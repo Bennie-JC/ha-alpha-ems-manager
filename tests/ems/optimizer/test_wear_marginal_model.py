@@ -111,7 +111,7 @@ def test_warranty_terms_five_entries_and_sources() -> None:
         assert terms[name].value == value
         assert terms[name].status == "confirmed"
         assert "SMILE-G3" in terms[name].source
-    assert terms["residual_value_percent"].value == 40
+    assert terms["residual_value_percent"].value == 0
     assert terms["residual_value_percent"].status == "assumption"
     assert terms["product_family"].value == "SMILE-G3"
     assert terms["product_family"].status == "assumption"
@@ -136,7 +136,7 @@ def test_end_capacity_does_not_change_euro_value() -> None:
     base = derive_wear_eur_per_dc_kwh(5000, 0, 40, CYCLES, CAP)
     assert base == pytest.approx(5000 * 0.6 / (CYCLES * CAP))
     # the euro formula has no end-capacity input; the terms stay separate values
-    t = warranty_terms({})
+    t = warranty_terms({"battery_residual_value_percent": 40})
     assert (
         t["end_of_warranty_capacity_percent"].value != t["residual_value_percent"].value
     )

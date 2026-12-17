@@ -66,6 +66,8 @@ async def test_diagnostics_report_every_documented_section(
         # would ask the inverter for, and why not more. Zero on every path in this
         # release: the execution barrier is closed.
         "execution",
+        "hold_execution",
+        "quarter_history",
         # Phase 5. Sixteen sections to seventeen: a dict key rather than a list
         # entry, so the sixteen-item list ceiling every payload is held to is
         # untouched.
@@ -668,6 +670,44 @@ async def test_insight_block_has_all_keys_and_none_without_data(
     json.dumps(insight)
 
 
+async def test_insight_missed_reads_stored_evaluation_when_memory_is_empty(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Empty in-memory reports fall back to the newest stored day evaluation."""
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    coordinator = setup_integration.runtime_data
+    coordinator.insight_reports.pop("missed", None)
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["insight"]["missed"]["reason"] == "no_closed_day"
+    assert payload["insight"]["missed"]["lost_eur"] is None
+
+    yesterday = (dt_util.now().date() - timedelta(days=1)).isoformat()
+    coordinator.evidence_store.merge_section(
+        yesterday,
+        "evaluation",
+        {"regret_eur": {"value": 0.8, "label": "model"}, "bound_label": "upper_bound"},
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    missed = payload["insight"]["missed"]
+    assert missed["lost_eur"] == 0.8
+    assert missed["regret_eur"] == 0.8
+    assert missed["source"] == "stored"
+    assert missed["day"] == yesterday
+    assert missed["bound_label"] == "upper-bound"
+
+    coordinator.evidence_store.merge_section(
+        yesterday,
+        "evaluation",
+        {"regret_eur": {"label": "not computed", "reason": "no_prices"}},
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["insight"]["missed"]["lost_eur"] is None
+    assert payload["insight"]["missed"]["reason"] == "no_prices"
+
+
 async def test_insight_reconciliation_with_data(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -811,12 +851,12 @@ async def test_insight_netting_headroom_fallback_shows_reason(
         reliability="partial_lower_bound",
         source="statistics_lower_bound",
         uncovered_days=30,
-        fallback_reason="no_row_at_period_start",
+        fallback_reason="lower_bound_used",
     )
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     block = payload["insight"]["netting_headroom"]
     assert block["fallback_active"] is True
-    assert block["fallback_reason"] == "no_row_at_period_start"
+    assert block["fallback_reason"] == "lower_bound_used"
     assert block["reliability"] == "partial_lower_bound"
     assert block["uncovered_days"] == 30
     json.dumps(payload["insight"])
@@ -1222,7 +1262,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     # Configured minimum (reserve OFF) vs a read cutoff of 10: the option binds
     # when it is higher; the cutoff is only reported separately.
     configured = coordinator.config.battery_min_soc_percent
-    assert read["configured_min_soc_percent"] == configured
+    assert read["manual_min_soc_stored_percent"] == configured
     assert read["inverter_cutoff_percent"] == 10.0
     assert read["inverter_cutoff_entity_class"] == "number"
     assert read["floor_confirmed"] is True
@@ -1261,7 +1301,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert on["protection_floor_percent"] == 12.0
     assert on["floor_source"] == "inverter_register"
     assert on["binding"] == "inverter_cutoff"
-    assert on["configured_min_soc_percent"] == 15.0
+    assert on["manual_min_soc_stored_percent"] == 15.0
     assert on["inverter_cutoff_percent"] == 12.0
     # A cutoff above the option is followed as well.
     hass.states.async_set(
@@ -1804,7 +1844,7 @@ async def test_wear_cost_warranty_terms_are_sourced(
     ):
         assert terms[name]["status"] == "confirmed"
         assert "SMILE-G3" in terms[name]["source"]
-    assert terms["residual_value_percent"]["value"] == 40
+    assert terms["residual_value_percent"]["value"] == 0
     assert terms["residual_value_percent"]["status"] == "assumption"
     assert terms["product_family"]["status"] == "assumption"
 
@@ -2294,6 +2334,23 @@ async def test_diagnostics_price_block_carries_the_tariff_status_check(
     assert block["year"] == int(block["checked_local_date"][:4]) + 1
 
 
+async def test_diagnostics_price_block_carries_the_all_supplier_check(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    rows = payload["price"]["tariff_status_check_all"]
+    assert isinstance(rows, list)
+    for row in rows:
+        assert tuple(row) == (
+            "supplier_id",
+            "contract_id",
+            "profile_status",
+            "missing_kinds",
+            "unconfirmed_kinds",
+            "next_year_ready",
+        )
+
+
 @pytest.mark.parametrize("lang", ["en", "nl"])
 def test_tariff_status_check_is_documented(lang: str) -> None:
     from pathlib import Path
@@ -2302,6 +2359,7 @@ def test_tariff_status_check_is_documented(lang: str) -> None:
         encoding="utf-8"
     )
     assert "`tariff_status_check`" in text
+    assert "`tariff_status_check_all`" in text
 
 
 @pytest.mark.parametrize("lang", ["en", "nl"])
@@ -2534,6 +2592,9 @@ def _counters_coordinator(store: Any) -> Any:
     coordinator._completed_quarters = deque()
     coordinator._control_events = []
     coordinator._dispatch_gap_records = []
+    coordinator._export_refusals = {}
+    coordinator._recent_stops = deque(maxlen=10)
+    coordinator._last_stop = None
     coordinator._restart_count = 0
     coordinator._last_saved_counters = None
     return coordinator
@@ -2645,6 +2706,8 @@ async def test_the_store_round_trips_the_block(
         "restart_count": 4,
         "events": [{"at": "t", "state": "s"}],
         "gaps": [],
+        "export_refusals": [],
+        "stops": [],
     }
     store = LearningStore(hass, "entry-counters")
     store.diagnostics_counters = dict(block)
@@ -2668,3 +2731,25 @@ def test_the_physical_tick_requests_one_counters_save_and_no_event_save() -> Non
     helper = inspect.getsource(AlphaEmsCoordinator._schedule_counters_save)
     assert helper.count("schedule_save()") == 1
     assert "async_save" not in helper and "async_delay_save" not in helper
+
+
+def test_quarter_history_block_shape_with_and_without_a_store() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _quarter_history_block
+
+    rows = [{"quarter_start": "2030-01-01T10:00:00+00:00"}]
+    store = SimpleNamespace(recent_quarter_history=lambda limit: rows[:limit])
+    assert _quarter_history_block(SimpleNamespace(evidence_store=store)) == {
+        "quarters": rows,
+        "limit": 96,
+    }
+    empty = {"quarters": [], "limit": 96}
+    assert _quarter_history_block(SimpleNamespace(evidence_store=None)) == empty
+    assert _quarter_history_block(SimpleNamespace()) == empty
+
+    def boom(limit: int) -> list:
+        raise RuntimeError("unreadable")
+
+    broken = SimpleNamespace(recent_quarter_history=boom)
+    assert _quarter_history_block(SimpleNamespace(evidence_store=broken)) == empty

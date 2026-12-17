@@ -572,6 +572,7 @@ from .ems.execution.external_writes import ExternalWriteTracker
 from .ems.execution.hold_execution import (
     DECISION_WRITE_HOLD,
     HoldExecutionRecord,
+    HoldQuarterLog,
     decide_hold_execution,
 )
 from .ems.execution.lp_floor_hold import (
@@ -617,7 +618,12 @@ from .ems.prices.types import build_price_day
 from .ems.tariffs import priced_intervals
 from .ems.tariffs.all_in import AllInPriceService
 from .ems.tariffs.from_options import tariff_rules_missing
-from .ems.tariffs.status_check import TariffStatusCheck, check_next_year
+from .ems.tariffs.status_check import (
+    SupplierNextYear,
+    TariffStatusCheck,
+    check_all_suppliers,
+    check_next_year,
+)
 from .ems_bridge import entry_options, resolve_coordinator_efficiency
 from .ems_evidence_store import EmsEvidenceStore
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
@@ -692,7 +698,11 @@ from .ems_runtime.load_models import teach_load_models
 from .ems_runtime.price_notice import PriceNotice, sync_price_issue
 from .ems_runtime.price_options import resolve_price_options
 from .ems_runtime.prices import update_price_history
-from .ems_runtime.registry_notice import effective_rules, resolve_timeline
+from .ems_runtime.registry_notice import (
+    catalogue_and_terms,
+    effective_rules,
+    resolve_timeline,
+)
 from .ems_runtime.reserve_enforcement_notice import sync_reserve_enforcement_issue
 from .ems_runtime.roles import (
     build_role_accumulators,
@@ -847,6 +857,7 @@ from .soc_coherence import SocCoherenceMonitor
 from .solcast_source import SolcastCapability, SolcastFacts, read_facts, read_forecast
 from .solcast_source import discover as discover_solcast
 from .storage import (
+    MAX_PERSISTED_DIAGNOSTIC_RECORDS,
     DayRecord,
     LearningStore,
     expected_quarters_for,
@@ -857,6 +868,13 @@ from .storage import (
 from .storage_dual_write import _RUNTIME_KEYS, dual_write_sealed_day
 
 _LOGGER = logging.getLogger(__name__)
+
+#: Quarter-progress keys every stop entry carries (#2731); ``None`` when unknown.
+_STOP_PROGRESS_KEYS = (
+    "battery_remaining_kwh",
+    "grid_remaining_kwh",
+    "quarter_objective_kwh",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2258,6 +2276,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Daily local tariff status check (in memory only, ``None`` before the
         #: first run); diagnostics read it as ``tariff_status_check``.
         self.tariff_status_check: TariffStatusCheck | None = None
+        #: Same check for every catalogue supplier contract, computed with it.
+        self.tariff_status_check_all: tuple[SupplierNextYear, ...] | None = None
         #: Source tag handed to every new day record; recomputed only here and in
         #: ``refresh_source_tag`` (an options update reloads the entry), never
         #: per quarter.
@@ -2528,6 +2548,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Bounded trail of why a tick left a running dispatch alone and why a
         # campaign booking skipped energy. Diagnostics only (#2232).
         self._dispatch_gap_records: list[dict[str, Any]] = []
+        # First export refusal per published net_export quarter, keyed by the ISO
+        # start of that quarter (#2730). Evidence only.
+        self._export_refusals: dict[str, dict[str, Any]] = {}
         #: Diagnostics counters that survive a restart (#2234). The campaign starts
         #: restored for ``_restored_starts_day`` are added to those derived from
         #: this session's quarters; ``restart_count`` is a lifetime counter.
@@ -3023,6 +3046,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: The hold-execution decision for the current plan quarter; ``None``
         #: when the current row is not a hold. Not persisted.
         self._hold_execution_record: HoldExecutionRecord | None = None
+        #: Executed explicit hold quarters, at most 96, diagnostics only.
+        self.hold_quarter_log: HoldQuarterLog = HoldQuarterLog()
         #: The dispatch mode register as the physical tick last read it (shown
         #: read-only on the reserve status card; never used to decide anything).
         self.dispatch_register_mode: float | None = None
@@ -3358,6 +3383,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             resolve_timeline(self.config, dt_util.get_default_time_zone()),
             effective_rules(),
             today,
+        )
+        registry, terms = catalogue_and_terms(self.config)
+        self.tariff_status_check_all = check_all_suppliers(
+            registry, effective_rules(), today, terms
         )
 
     @callback
@@ -4827,7 +4856,31 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 dict(g)
                 for g in self._dispatch_gap_records[:MAX_CONTROL_EVENTS_REPORTED]
             ],
+            "export_refusals": [dict(r) for r in self._export_refusals.values()],
+            "stops": [self._stop_for_storage(e) for e in self._recent_stops],
         }
+
+    @staticmethod
+    def _stop_for_storage(entry: dict[str, Any]) -> dict[str, Any]:
+        """Return a stop entry with only plain scalars (``limited_by`` joined)."""
+        stored = dict(entry)
+        limited = stored.get("limited_by")
+        if isinstance(limited, (list, tuple, set)):
+            stored["limited_by"] = ",".join(str(c) for c in limited)
+        return stored
+
+    @staticmethod
+    def _stop_from_storage(entry: dict[str, Any]) -> dict[str, Any]:
+        """Return a stored stop entry in its live shape (``limited_by`` a list)."""
+        restored = dict(entry)
+        limited = restored.get("limited_by")
+        if isinstance(limited, str):
+            restored["limited_by"] = [c for c in limited.split(",") if c]
+        elif not isinstance(limited, list):
+            restored["limited_by"] = []
+        for key in _STOP_PROGRESS_KEYS:
+            restored.setdefault(key, None)
+        return restored
 
     @callback
     def _restore_diagnostics_counters(self) -> None:
@@ -4843,6 +4896,21 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._restart_count = stored["restart_count"] + 1
             self._control_events = stored["events"][:MAX_CONTROL_EVENTS_REPORTED]
             self._dispatch_gap_records = stored["gaps"][:MAX_CONTROL_EVENTS_REPORTED]
+            self._export_refusals = {}
+            for record in stored["export_refusals"]:
+                key = record.get("quarter_start")
+                if isinstance(key, str) and key:
+                    self._export_refusals.setdefault(key, record)
+            while len(self._export_refusals) > MAX_PERSISTED_DIAGNOSTIC_RECORDS:
+                del self._export_refusals[next(iter(self._export_refusals))]
+            restored_stops = [
+                self._stop_from_storage(e)
+                for e in stored["stops"][:MAX_PERSISTED_DIAGNOSTIC_RECORDS]
+            ]
+            self._recent_stops = deque(restored_stops[-10:], maxlen=10)
+            self._last_stop = (
+                dict(self._recent_stops[-1]) if self._recent_stops else None
+            )
             if stored["day"] == today.isoformat():
                 self._restored_campaign_starts = stored["campaign_starts"]
                 self._restored_starts_day = today
@@ -5427,9 +5495,20 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # campaign carried the same latched id. The attempt that was aborted is the
         # thing that may not execute again.
         if plan is not None and self._admission_abandoned(plan):
+            abandoned_plan = plan
             plan = None
             self._plan = None
             self._admission_refusal = ADMISSION_REFUSED_ABANDONED
+            if (
+                abandoned_plan.intent == EXECUTION_INTENT_NET_EXPORT
+                and abandoned_plan.target is not None
+            ):
+                self._note_export_refusal(
+                    abandoned_plan.target.window_start,
+                    ADMISSION_REFUSED_ABANDONED,
+                    "admission",
+                    now,
+                )
         self._quarter = None if plan is None else plan.executing_quarter(now)
         if previous is None:
             return None
@@ -9750,6 +9829,49 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return getattr(self, "_hold_execution_record", None)
 
     @callback
+    def _hold_preconditions(self, now: datetime, snapshot: Any) -> dict[str, Any]:
+        """Live preconditions of ``decide_hold_execution``, without the row.
+
+        The single source for the per-row decision record and for
+        ``hold_executable`` so the two cannot drift apart.
+        """
+        active = bool(snapshot is not None and snapshot.dispatch_active)
+        wanted = self._floor_hold_percent()
+        return {
+            "control_mode_active": (
+                self.control_mode == CONTROL_MODE_ACTIVE
+                and bool(self.config.control_execution_enabled)
+            ),
+            "readback_fresh": snapshot is not None and wanted is not None,
+            "inverter_cutoff_known": (
+                self._known_inverter_cutoff()[0] is not None
+                and not self._inverter_cutoff_pending()
+            ),
+            "run_in_progress": self._run_owns_battery(now, snapshot),
+            "dispatch_foreign": (
+                active and self._ownership_now(snapshot, now) != OWNERSHIP_OWNED
+            ),
+            "floor_percent": wanted,
+        }
+
+    @callback
+    def hold_executable(self, now: datetime, snapshot: Any = None) -> bool:
+        """Return whether a hold row could be written now (the row aside).
+
+        Without ``snapshot`` the one of the last tick is used; with none the
+        answer is False. Read only.
+        """
+        if snapshot is None:
+            snapshot = getattr(self, "_hold_snapshot", None)
+        try:
+            return decide_hold_execution(
+                row_is_hold=True, **self._hold_preconditions(now, snapshot)
+            ).write
+        except Exception:
+            _LOGGER.debug("hold_executable failed", exc_info=True)
+            return False
+
+    @callback
     def _refresh_explicit_hold_row(self, now: datetime, snapshot: Any) -> None:
         """Set the explicit-hold flag and the decision record from the LP row now.
 
@@ -9766,32 +9888,46 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and start <= now < start + timedelta(minutes=QUARTER_MINUTES)
         )
         self._explicit_hold_row_now = is_hold
+        self._hold_snapshot = snapshot
         if not is_hold:
             self._hold_execution_record = None
+            self._observe_hold_execution(None)
             return
-        active = bool(snapshot is not None and snapshot.dispatch_active)
-        foreign = active and self._ownership_now(snapshot, now) != OWNERSHIP_OWNED
-        wanted = self._floor_hold_percent()
         decision = decide_hold_execution(
-            row_is_hold=True,
-            control_mode_active=(
-                self.control_mode == CONTROL_MODE_ACTIVE
-                and bool(self.config.control_execution_enabled)
-            ),
-            readback_fresh=snapshot is not None and wanted is not None,
-            inverter_cutoff_known=(
-                self._known_inverter_cutoff()[0] is not None
-                and not self._inverter_cutoff_pending()
-            ),
-            run_in_progress=self._run_owns_battery(now, snapshot),
-            dispatch_foreign=foreign,
-            floor_percent=wanted,
+            row_is_hold=True, **self._hold_preconditions(now, snapshot)
         )
         self._hold_execution_record = HoldExecutionRecord(
             quarter_start=str(iso_utc(start)),
             decision=decision.decision,
             reason=decision.reason,
         )
+        self._observe_hold_execution(self._hold_execution_record)
+
+    @callback
+    def _observe_hold_execution(self, record: HoldExecutionRecord | None) -> None:
+        """Feed the executed-hold log with this tick's read-back (diagnostics only).
+
+        A quarter counts as executed once the hold decision is to write and the
+        own hold is claimed (written); the cutoff is the one written.
+        """
+        try:
+            held = getattr(self, "_floor_hold", None)
+            if record is None or record.decision != DECISION_WRITE_HOLD or not held:
+                self.hold_quarter_log.observe(None)
+                return
+            charge_w, discharge_w = split_battery_power(
+                self._read_power(self.config.battery_power_entity),
+                self.config.battery_power_sign,
+            )
+            power = None if charge_w is None else charge_w - (discharge_w or 0.0)
+            self.hold_quarter_log.observe(
+                record.quarter_start,
+                written_cutoff_pct=held[0],
+                power_w=power,
+                soc_pct=self._read_soc_percent(),
+            )
+        except Exception:
+            _LOGGER.debug("hold execution log failed", exc_info=True)
 
     @callback
     def _run_owns_battery(self, now: datetime, snapshot: Any) -> bool:
@@ -9888,6 +10024,47 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._inverter_cutoff_pending():
             return None
         return wanted
+
+    @callback
+    def _note_export_refusal(
+        self, quarter_start: Any, code: Any, source: str, now: datetime
+    ) -> None:
+        """Keep the FIRST export refusal of a published quarter. Never raises."""
+        try:
+            key = (
+                quarter_start.isoformat()
+                if isinstance(quarter_start, datetime)
+                else None
+            )
+            if key is None or key in self._export_refusals:
+                return
+            self._export_refusals[key] = {
+                "kind": "export_not_armed",
+                "quarter_start": key,
+                "reason": None if code is None else str(code),
+                "source": source,
+                "first_seen": now.isoformat(),
+            }
+            while len(self._export_refusals) > MAX_PERSISTED_DIAGNOSTIC_RECORDS:
+                del self._export_refusals[next(iter(self._export_refusals))]
+        except Exception:  # evidence only, never blocks a refresh
+            _LOGGER.exception("Could not record the export refusal")
+
+    @callback
+    def _note_admission_export_refusal(self, refusal: Any, now: datetime) -> None:
+        """Record an admission refusal when the refused run is a net_export."""
+        try:
+            target = None if self._carried is None else self._carried.target
+            if (
+                refusal
+                and target is not None
+                and target.intent == EXECUTION_INTENT_NET_EXPORT
+            ):
+                self._note_export_refusal(
+                    target.window_start, refusal, "admission", now
+                )
+        except Exception:
+            _LOGGER.exception("Could not record the export refusal")
 
     @callback
     def _note_dispatch_gap(self, record: dict[str, Any]) -> None:
@@ -10032,7 +10209,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @property
     def dispatch_gap_report(self) -> list[dict[str, Any]]:
         """Return the bounded dispatch-gap trail for diagnostics."""
-        return list(self._dispatch_gap_records)
+        gaps = list(self._dispatch_gap_records)
+        gaps.extend(dict(r) for r in self._export_refusals.values())
+        return gaps
 
     @callback
     def _note_no_readback(self, now: datetime, branch: str) -> None:
@@ -10468,6 +10647,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Return up to ten recent verified owned stops, oldest first."""
         return [dict(item) for item in self._recent_stops]
 
+    def _stop_progress_fields(self, now: datetime) -> dict[str, Any]:
+        """Return the quarter progress for a stop entry; ``None`` when unknown."""
+        fields: dict[str, Any] = dict.fromkeys(_STOP_PROGRESS_KEYS)
+        try:
+            progress = self._quarter_progress(now)
+            if progress is not None:
+                fields["battery_remaining_kwh"] = round(
+                    progress.battery_remaining_kwh, 4
+                )
+                fields["grid_remaining_kwh"] = round(progress.grid_remaining_kwh, 4)
+                fields["quarter_objective_kwh"] = round(
+                    float(self._quarter_objective_kwh), 4
+                )
+        except Exception:
+            return dict.fromkeys(_STOP_PROGRESS_KEYS)
+        return fields
+
     @callback
     def _note_stop(
         self, now: datetime, reason: str | None, scope: str, authority: str
@@ -10494,6 +10690,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "pv_kw": None if live is None else round(live[1], 3),
                 "limited_by": sorted(self._quarter_clamps),
             }
+            entry.update(self._stop_progress_fields(now))
             self._last_stop = entry
             self._recent_stops.append(dict(entry))
             ring = {
@@ -13388,6 +13585,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             executable_intents=self._executable_dispatch_intents(),
         )
         self._admission_refusal = refusal
+        self._note_admission_export_refusal(refusal, now)
         # **After the derivation, because the derivation can itself refuse.** A plan
         # admitted here and destroyed one statement later by the abandonment latch is
         # the exact shape of both hardware incidents, and it must not read as "no
@@ -18554,6 +18752,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and self._quarter.intent == EXECUTION_INTENT_NET_EXPORT
         ):
             verdict = self._export_verdict(intent, context, now)
+            if not verdict.safe:
+                self._note_export_refusal(
+                    self._quarter.quarter_start,
+                    verdict.inhibit_reason,
+                    "export_gate",
+                    now,
+                )
         dispatch_active = bool(snapshot is not None and snapshot.dispatch_active)
         result = stage_b.get("result") or {}
         stop_reason = result.get("stop_reason")

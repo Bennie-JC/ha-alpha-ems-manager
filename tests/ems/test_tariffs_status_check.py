@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from custom_components.alpha_ems_manager.diagnostics import (
+    _tariff_status_check_all_block,
     _tariff_status_check_block,
 )
 from custom_components.alpha_ems_manager.ems.tariffs import registry as reg_mod
@@ -19,8 +21,9 @@ from custom_components.alpha_ems_manager.ems.tariffs.registry import (
     load_bundled,
     load_registry,
 )
-from custom_components.alpha_ems_manager.ems.tariffs.rules import DUTCH_RULES
+from custom_components.alpha_ems_manager.ems.tariffs.rules import DUTCH_RULES, RuleSet
 from custom_components.alpha_ems_manager.ems.tariffs.status_check import (
+    check_all_suppliers,
     check_next_year,
 )
 from custom_components.alpha_ems_manager.ems.tariffs.terms import UserTerms
@@ -189,6 +192,142 @@ def test_module_is_pure_and_has_no_notification_or_url():
     assert reg_mod  # registry import stays the only data source
 
 
+def _two_supplier_registry(year: int, second_year: int):
+    def prof(supplier, valid_year, components):
+        return {
+            "supplier_id": supplier,
+            "contract_id": "c",
+            "valid_from": f"{valid_year}-01-01",
+            "valid_to": f"{valid_year}-12-31",
+            "version": 1,
+            "source": {
+                "url": "https://example.invalid/t",
+                "retrieved_at": "2026-11-30",
+                "doc_date": None,
+            },
+            "resolution": "quarter",
+            "battery_double_tax": "unknown",
+            "components": components,
+        }
+
+    return load_registry(
+        {
+            "schema_version": 1,
+            "data_version": 1,
+            "generated_at": "2026-12-01T00:00:00+00:00",
+            "profiles": [
+                prof("full", year, [_comp("purchase_markup", 0.01)]),
+                prof(
+                    "gappy",
+                    second_year,
+                    [
+                        _comp("purchase_markup", 0.01, confirmed=False),
+                        _comp("feed_in_fee_fixed_month", None),
+                    ],
+                ),
+            ],
+        }
+    )
+
+
+def _confirmed_rules(unconfirm_2027: bool = False) -> RuleSet:
+    """DUTCH_RULES with every 2027 statutory field confirmed (or announced)."""
+    status = "announced" if unconfirm_2027 else "confirmed"
+    years = tuple(
+        replace(
+            y,
+            energy_tax_eur_kwh=replace(y.energy_tax_eur_kwh, status=status),
+            tax_reduction_eur_year=replace(y.tax_reduction_eur_year, status=status),
+        )
+        if y.year == 2027
+        else y
+        for y in DUTCH_RULES.years
+    )
+    return replace(DUTCH_RULES, years=years)
+
+
+def test_all_suppliers_ready_and_incomplete_are_told_apart():
+    registry = _two_supplier_registry(2027, 2027)
+    rules = _confirmed_rules()
+    full, gappy = check_all_suppliers(registry, rules, date(2026, 6, 1), UserTerms())
+    assert (full.supplier_id, gappy.supplier_id) == ("full", "gappy")
+    assert full.contract_id == "c"
+    assert full.next_year_ready is True
+    assert full.missing_kinds == () and full.unconfirmed_kinds == ()
+    assert gappy.next_year_ready is False
+    assert gappy.missing_kinds == ("feed_in_fee_fixed_month",)
+    assert gappy.unconfirmed_kinds == ("purchase_markup",)
+    assert "value" not in str(gappy.as_dict())
+    # The active-supplier check agrees on both.
+    for name, ready in (("full", True), ("gappy", False)):
+        single = check_next_year(_timeline(registry, name), rules, date(2026, 6, 1))
+        assert single.next_year_ready is ready
+
+
+def test_all_suppliers_are_not_ready_while_statutory_fields_are_unconfirmed():
+    registry = _two_supplier_registry(2027, 2027)
+    rules = _confirmed_rules(unconfirm_2027=True)
+    full, _gappy = check_all_suppliers(registry, rules, date(2026, 6, 1), UserTerms())
+    assert full.missing_kinds == () and full.unconfirmed_kinds == ()
+    assert full.next_year_ready is False
+
+
+def test_all_suppliers_without_next_year_profile_is_no_profile():
+    registry = _two_supplier_registry(2027, 2026)
+    full, gappy = check_all_suppliers(
+        registry, DUTCH_RULES, date(2026, 6, 1), UserTerms()
+    )
+    assert gappy.profile_status == "no_profile"
+    assert gappy.next_year_ready is False
+    assert gappy.missing_kinds == () and gappy.unconfirmed_kinds == ()
+    assert full.profile_status == "ready"
+
+
+def test_all_suppliers_follow_the_year_rule_and_need_local_today():
+    registry = _two_supplier_registry(2027, 2027)
+    after = check_all_suppliers(registry, DUTCH_RULES, date(2027, 1, 1), UserTerms())
+    assert {r.profile_status for r in after} == {"no_profile"}
+    assert check_all_suppliers(None, DUTCH_RULES, date(2026, 6, 1)) == ()
+    with pytest.raises(ValueError, match="local_today"):
+        check_all_suppliers(registry, DUTCH_RULES, None)
+
+
+@pytest.mark.parametrize(("supplier", "contract"), CATALOGUE)
+def test_all_suppliers_match_the_single_check_for_the_bundled_catalogue(
+    supplier, contract
+):
+    today = date(2026, 12, 31)
+    rows = check_all_suppliers(BUNDLED, DUTCH_RULES, today, UserTerms())
+    assert len(rows) == len(CATALOGUE)
+    row = next(
+        r for r in rows if (r.supplier_id, r.contract_id) == (supplier, contract)
+    )
+    single = check_next_year(_timeline(BUNDLED, supplier, contract), DUTCH_RULES, today)
+    assert row.profile_status == single.profile_status
+    assert row.missing_kinds == single.missing_kinds
+    assert row.unconfirmed_kinds == single.unconfirmed_kinds
+    assert row.next_year_ready is single.next_year_ready
+
+
+def test_all_suppliers_diagnostics_block():
+    assert _tariff_status_check_all_block(SimpleNamespace()) is None
+    rows = check_all_suppliers(
+        _two_supplier_registry(2027, 2027), DUTCH_RULES, date(2026, 6, 1), UserTerms()
+    )
+    block = _tariff_status_check_all_block(
+        SimpleNamespace(tariff_status_check_all=rows)
+    )
+    assert [b["supplier_id"] for b in block] == ["full", "gappy"]
+    assert list(block[0]) == [
+        "supplier_id",
+        "contract_id",
+        "profile_status",
+        "missing_kinds",
+        "unconfirmed_kinds",
+        "next_year_ready",
+    ]
+
+
 # --- coordinator wiring and diagnostics ---
 
 
@@ -208,6 +347,7 @@ def _fake_coordinator(now_holder):
     coord = SimpleNamespace(
         config=SimpleNamespace(supplier_id="tibber", contract_id="dynamic"),
         tariff_status_check=None,
+        tariff_status_check_all=None,
     )
     run = mod.AlphaEmsCoordinator._run_tariff_status_check
     return coord, lambda now: run(coord, now)
@@ -235,6 +375,7 @@ def test_runs_once_per_local_date_and_again_on_the_next(monkeypatch, ams_default
     tick(datetime(2027, 1, 1, 0, 0, 30, tzinfo=AMS))
     assert calls == [date(2026, 12, 31), date(2027, 1, 1)]
     assert coord.tariff_status_check.year == 2028
+    assert coord.tariff_status_check_all is not None
 
 
 def test_local_date_not_utc_decides_the_day(monkeypatch, ams_default_zone):
@@ -281,3 +422,34 @@ def mod_path():
     from custom_components.alpha_ems_manager import coordinator as mod
 
     return mod.__file__
+
+
+def test_frank_2027_is_not_ready_while_markup_and_monthly_fee_are_unpublished():
+    timeline = _timeline(BUNDLED, "frank-energie", "dynamic")
+    result = check_next_year(timeline, DUTCH_RULES, date(2026, 12, 31))
+    prof = timeline.at_local_date(date(2027, 1, 1))
+    comps = {c.kind: c for c in (prof.pending or prof.profile).components}
+    primary_ok = all(
+        comps[k].confirmed and comps[k].value is not None
+        for k in ("purchase_markup", "fixed_monthly")
+    )
+    if primary_ok:
+        assert "purchase_markup" not in result.missing_kinds
+        return
+    # Unpublished: never read as 0, listed as missing, not ready.
+    for kind in ("purchase_markup", "fixed_monthly"):
+        assert comps[kind].value is None and not comps[kind].confirmed
+        assert kind in result.missing_kinds
+    assert result.next_year_ready is False
+
+
+def test_frank_2027_values_never_copy_2026_unless_confirmed_from_source():
+    profiles = {
+        p.valid_from.year: {c.kind: c for c in p.components}
+        for p in BUNDLED.profiles
+        if p.supplier_id == "frank-energie" and p.contract_id == "dynamic"
+    }
+    for kind in ("purchase_markup", "fixed_monthly"):
+        new, old = profiles[2027][kind], profiles[2026][kind]
+        if new.value is not None and new.value == old.value:
+            assert new.confirmed and new.source_url and new.source_date

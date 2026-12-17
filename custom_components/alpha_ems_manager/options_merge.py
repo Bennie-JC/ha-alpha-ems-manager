@@ -7,6 +7,7 @@ Pure functions, no hass access. Semantics:
 * A value is cleared only explicitly: an empty string (text/secret fields) or a
   ``clear_<key>`` flag set to true (entity/select fields).
 * A submitted value equal to ``REDACTED`` never overwrites a stored value.
+* A key in ``flag_only`` ignores an empty string or ``None``; only the flag clears.
 * A cleared key listed in ``none_on_clear`` becomes ``None`` (an explicit shadow
   of ``entry.data``); every other cleared key is removed.
 * ``clear_*`` flags are never part of the result.
@@ -43,13 +44,21 @@ def merge_options(
     page_keys: Collection[str],
     clearable: Collection[str] = (),
     none_on_clear: Collection[str] = (),
+    flag_only: Collection[str] = (),
 ) -> dict[str, Any]:
-    """Return ``stored`` updated with ``user_input`` for the keys of one page."""
+    """Return ``stored`` updated with ``user_input`` for the keys of one page.
+
+    A key in ``flag_only`` (a dropdown) is cleared by its clear flag alone: an
+    empty string or ``None`` submitted for it is treated as absent.
+    """
     merged = dict(stored)
     clearable_keys = set(clearable)
+    flag_only_keys = set(flag_only)
     for key in page_keys:
         flag = key in clearable_keys and user_input.get(clear_field_name(key)) is True
         value = user_input.get(key, vol.UNDEFINED)
+        if key in flag_only_keys and not flag and (value is None or value == ""):
+            continue
         if flag or (isinstance(value, str) and value == ""):
             if key in none_on_clear:
                 merged[key] = None

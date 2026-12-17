@@ -1272,7 +1272,7 @@ def _usable_energy_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any
         "stored_energy_kwh": (
             None if state is None else _round(state.energy_kwh, BATTERY_KWH_PRECISION)
         ),
-        "configured_min_soc_percent": plan.reserve.configured_min_soc_percent,
+        "resolved_floor_percent": plan.reserve.write_floor_percent,
         "effective_min_soc_percent": plan.reserve.effective_min_soc_percent,
         "reserve_source": plan.reserve.source,
         # ``None`` without a forecast rather than taking the entity with it.

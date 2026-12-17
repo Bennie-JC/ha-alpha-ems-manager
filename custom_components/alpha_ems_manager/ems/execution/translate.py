@@ -215,17 +215,30 @@ def row_battery_state(row: RowSpec) -> str:
     return BATTERY_STATE_HOLD
 
 
+def is_plain_hold(step: StepPlan, start: datetime) -> bool:
+    """True for an LP hold with no charge and no PV export (a real hold row)."""
+    row = _row(step, start)
+    return row.action == ACTION_HOLD and row.not_executable == NO_CHARGE
+
+
 def step_has_no_battery_command(
-    step: StepPlan, start: datetime, allow_grid_charging: bool = True
+    step: StepPlan,
+    start: datetime,
+    allow_grid_charging: bool = True,
+    hold_executable: bool = False,
 ) -> bool:
     """True when the step's row commands nothing to the battery.
 
     That is a hold, a self-consume or a not-executable (e.g. PV-sourced) charge
     row; the inverter then self-consumes by itself. Export and curtail rows are
-    never included.
+    never included. With ``hold_executable`` a plain no-charge hold is an
+    explicit hold (mode 2, power 0) the executor writes, so it is a command.
+    Pure: the flag is a plain value the caller derives from live state.
     """
     row = _row(step, start, allow_grid_charging)
     if row_battery_state(row) != BATTERY_STATE_HOLD:
+        return False
+    if hold_executable and is_plain_hold(step, start):
         return False
     if row.action in (ACTION_HOLD, ACTION_SELF_CONSUME):
         return True

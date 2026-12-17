@@ -201,7 +201,7 @@ IMP = pe.HOLD_IMPORT_THRESHOLD_KWH
 def _quarter(trace, start, *, plan_kwh, no_command, plan_import, batt_w, grid_w):
     """Plan one quarter, feed constant samples and close it."""
     trace.plan(start, plan_kwh, no_command=no_command, import_kwh=plan_import)
-    for m in range(16):
+    for m in range(15):
         trace.sample(
             start + timedelta(minutes=m),
             max(batt_w, 0.0),
@@ -275,27 +275,15 @@ def test_hold_divergence_threshold_is_exclusive_for_both_counters() -> None:
     trace = PlanExecutionTrace()
     # planned 0.0; measured exactly at / just above the battery threshold,
     # grid exactly at / just above the import threshold (plan import 0).
-    # 0.1 kWh in 15 min = 400 W
-    _quarter(
-        trace,
-        T0,
-        plan_kwh=0.0,
-        no_command=True,
-        plan_import=0.0,
-        batt_w=400.0,
-        grid_w=400.0,
-    )
+    # 0.1 kWh in 15 min = 400 W. The battery energy gap is fed directly so
+    # the mean-power counter (tested separately) does not interfere.
+    record = pe._PlanRecord(0.0, True, 0.0, T0.date())
+    trace._count_hold(record, pe.QuarterTrace(T0, 0.0, BAT, 16, measured_grid_kw=0.4))
     day = _day(trace, T0.date())
     assert day["battery_divergent_quarters"] == 0
     assert day["import_divergent_quarters"] == 0
-    _quarter(
-        trace,
-        T0 + timedelta(minutes=15),
-        plan_kwh=0.0,
-        no_command=True,
-        plan_import=0.0,
-        batt_w=440.0,
-        grid_w=440.0,
+    trace._count_hold(
+        record, pe.QuarterTrace(T0, 0.0, BAT + 0.01, 16, measured_grid_kw=0.44)
     )
     day = _day(trace, T0.date())
     assert day["quarters"] == 2
@@ -387,7 +375,180 @@ def test_hold_divergence_rolls_over_midnight_and_stays_bounded() -> None:
 
 def test_hold_divergence_has_stable_field_names_and_thresholds() -> None:
     block = PlanExecutionTrace().hold_divergence()
-    assert set(block) == {"days", "battery_threshold_kwh", "import_threshold_kwh"}
+    assert set(block) == {
+        "days",
+        "battery_threshold_kwh",
+        "import_threshold_kwh",
+        "battery_power_threshold_kw",
+    }
+    assert block["battery_power_threshold_kw"] == 0.1
     assert block["days"] == {}
     assert block["battery_threshold_kwh"] == 0.1
     assert block["import_threshold_kwh"] == 0.1
+
+
+def test_executable_hold_quarter_counts_no_hold_divergence() -> None:
+    """#2717 AC-3: an executed hold is a command, so it is not a counted hold."""
+    trace = PlanExecutionTrace()
+    # planned 0 kW battery, import equal to the load; the battery stays at 0 kW
+    _quarter(
+        trace,
+        T0,
+        plan_kwh=0.0,
+        no_command=False,
+        plan_import=0.375,
+        batt_w=0.0,
+        grid_w=1500.0,
+    )
+    day = trace.hold_divergence()["days"].get(T0.date().isoformat(), {})
+    assert day.get("quarters", 0) == 0
+    assert day.get("battery_divergent_quarters", 0) == 0
+    assert trace.summary()["quarters"] == 1
+
+
+def test_hold_sustained_small_discharge_is_battery_divergent() -> None:
+    """#2739 AC-1: 0.4 kW all quarter with an energy gap below the threshold."""
+    trace = PlanExecutionTrace()
+    # planned -0.054 kWh, measured about -0.1 kWh: gap about 0.046 < 0.1
+    _quarter(
+        trace,
+        T0,
+        plan_kwh=-0.054,
+        no_command=True,
+        plan_import=0.0,
+        batt_w=-400.0,
+        grid_w=0.0,
+    )
+    assert trace.traces[-1].mean_abs_battery_kw == pytest.approx(0.4)
+    gap = abs(
+        trace.traces[-1].measured_battery_kwh - trace.traces[-1].planned_battery_kwh
+    )
+    assert gap < BAT
+    assert _day(trace, T0.date())["battery_divergent_quarters"] == 1
+
+
+def test_hold_noise_is_not_battery_divergent() -> None:
+    """#2739 AC-2: 0.02 kW of noise stays uncounted."""
+    trace = PlanExecutionTrace()
+    _quarter(
+        trace,
+        T0,
+        plan_kwh=0.0,
+        no_command=True,
+        plan_import=0.0,
+        batt_w=-20.0,
+        grid_w=0.0,
+    )
+    assert _day(trace, T0.date())["battery_divergent_quarters"] == 0
+
+
+def test_hold_alternating_flow_counts_by_absolute_power() -> None:
+    """Charge and discharge cancel in energy but not in mean absolute power."""
+    trace = PlanExecutionTrace()
+    trace.plan(T0, 0.0, no_command=True)
+    for m in range(16):
+        w = 400.0 if m % 2 else -400.0
+        trace.sample(T0 + timedelta(minutes=m), max(w, 0.0), max(-w, 0.0), 0.0, 0.0)
+    trace.close(T0 + timedelta(minutes=15))
+    assert _day(trace, T0.date())["battery_divergent_quarters"] == 1
+
+
+def test_hold_power_counter_resets_between_quarters() -> None:
+    trace = PlanExecutionTrace()
+    _quarter(
+        trace,
+        T0,
+        plan_kwh=0.0,
+        no_command=True,
+        plan_import=0.0,
+        batt_w=-4000.0,
+        grid_w=0.0,
+    )
+    _quarter(
+        trace,
+        T0 + timedelta(minutes=15),
+        plan_kwh=0.0,
+        no_command=True,
+        plan_import=0.0,
+        batt_w=0.0,
+        grid_w=0.0,
+    )
+    assert trace.traces[-1].mean_abs_battery_kw == 0.0
+    assert _day(trace, T0.date())["battery_divergent_quarters"] == 1
+
+
+def test_hold_quarter_without_samples_stays_unmeasured_not_divergent() -> None:
+    """#2739 AC-5: no samples, no power value, never divergent."""
+    trace = PlanExecutionTrace()
+    record = pe._PlanRecord(0.0, True, 0.0, T0.date())
+    trace._count_hold(record, pe.QuarterTrace(T0, 0.0, None, 0))
+    day = _day(trace, T0.date())
+    assert day["battery_divergent_quarters"] == 0
+    assert day["unmeasured_quarters"] == 1
+    # a real quarter closed with no samples has no mean power either
+    trace.plan(T0 + timedelta(minutes=15), 0.0, no_command=True)
+    trace.close(T0 + timedelta(minutes=30))
+    assert _day(trace, T0.date())["battery_divergent_quarters"] == 0
+
+
+def _soc_feed(trace, start, minutes, soc):
+    for m in minutes:
+        trace.sample(start + timedelta(minutes=m), 0.0, 0.0, soc_pct=soc(m))
+
+
+def test_new_trace_fields_default_to_none() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        QuarterTrace,
+    )
+
+    t = QuarterTrace(datetime(2027, 1, 5, tzinfo=UTC), 0.1, 0.1, 3)
+    assert t.planned_action is None and t.price is None
+    assert t.soc_start_pct is None and t.soc_end_pct is None
+    assert t.command_written is None
+
+
+def test_action_price_soc_and_command_flag_land_on_the_trace() -> None:
+    trace = PlanExecutionTrace()
+    q1 = datetime(2027, 1, 5, 10, 0, tzinfo=UTC)
+    q2 = q1 + timedelta(minutes=15)
+    q3 = q2 + timedelta(minutes=15)
+    trace.plan(q1, 0.5, action="charge", price=0.21)
+    trace.plan(q2, 0.0)
+    trace.command(q1 + timedelta(minutes=1), 2.0)
+    _soc_feed(trace, q1, (1, 5, 10), lambda m: {1: 40.0, 5: 41.0, 10: 43.0}[m])
+    # q2: samples without SoC (None) and no command
+    closed_q1 = trace.sample(q2 + timedelta(minutes=1), 0.0, 0.0)
+    trace.sample(q2 + timedelta(minutes=5), 0.0, 0.0)
+    assert closed_q1 is not None
+    assert (closed_q1.planned_action, closed_q1.price) == ("charge", 0.21)
+    assert (closed_q1.soc_start_pct, closed_q1.soc_end_pct) == (40.0, 43.0)
+    assert closed_q1.command_written is True
+    closed_q2 = trace.sample(q3 + timedelta(minutes=1), 0.0, 0.0)
+    assert closed_q2 is not None
+    assert closed_q2.planned_action is None and closed_q2.price is None
+    assert closed_q2.soc_start_pct is None and closed_q2.soc_end_pct is None
+    assert closed_q2.command_written is False
+
+
+def test_soc_does_not_leak_into_the_next_quarter() -> None:
+    trace = PlanExecutionTrace()
+    q1 = datetime(2027, 1, 5, 10, 0, tzinfo=UTC)
+    q2 = q1 + timedelta(minutes=15)
+    trace.plan(q1, 0.0)
+    trace.plan(q2, 0.0)
+    trace.sample(q1 + timedelta(minutes=1), 0.0, 0.0, soc_pct=70.0)
+    # the first sample of q2 carries SoC 20 and closes q1 with 70
+    closed = trace.sample(q2 + timedelta(minutes=1), 0.0, 0.0, soc_pct=20.0)
+    assert (closed.soc_start_pct, closed.soc_end_pct) == (70.0, 70.0)
+    closed2 = trace.close(q2 + timedelta(minutes=16))
+    assert (closed2.soc_start_pct, closed2.soc_end_pct) == (20.0, 20.0)
+
+
+def test_command_with_none_power_is_not_written() -> None:
+    trace = PlanExecutionTrace()
+    q1 = datetime(2027, 1, 5, 10, 0, tzinfo=UTC)
+    trace.plan(q1, 0.0)
+    trace.command(q1 + timedelta(minutes=1), None)
+    trace.sample(q1 + timedelta(minutes=2), 0.0, 0.0)
+    closed = trace.close(q1 + timedelta(minutes=16))
+    assert closed.command_written is False

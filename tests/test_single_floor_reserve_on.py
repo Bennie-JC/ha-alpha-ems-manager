@@ -190,7 +190,7 @@ def _read_floors(coord, plan, monkeypatch, reserve, manual):
         "lp": _lp_floor_percent(manual, reserve),
         "projection": proj_pct,
         "effective": payload["reserve"]["effective_min_soc_percent"],
-        "configured": payload["reserve"]["configured_min_soc_percent"],
+        "configured": payload["reserve"]["resolved_floor_percent"],
         "trajectory": payload["trajectory"]["minimum_soc_percent"],
         "reached_at": projection["reserve_floor_reached_at"],
     }

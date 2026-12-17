@@ -48,6 +48,12 @@ known), limited by your critical load and backup maximum power when you entered 
 **never reserves less than the target of the current level**: expected load can raise the
 reserve above that target (up to your maximum SoC), never below it.
 
+One explicit owner option changes this: **Lower reserve below level target on load**
+(off by default, also for existing installations). When on, the reserve follows the expected
+load even when that is lower than the level target, so it lowers the emergency reserve below the
+level target. It never goes below the physical floor or your inverter's own discharge cutoff, which
+the EMS does not change. Diagnostics show `emergency_reserve.load_below_target_allowed`.
+
 ### Without backup
 
 If you switch **Battery has backup (EPS) output** off, the battery cannot power the house

@@ -1,16 +1,19 @@
 """Decide whether a plan hold is executed for real or modelled as self_consume.
 
 Pure: no Home Assistant import, no I/O, no clock. The caller maps live state to
-plain values. An explicit ``hold`` row above the floor margin commands nothing
-(``decide_lp_floor_hold`` writes nothing there), so the native mode runs. This
-function says whether the hold can be written safely now or the plan must be
-modelled as ``self_consume``. ``decide_lp_floor_hold`` stays the only decision
-for a hold at or below the floor margin.
+plain values. An explicit ``hold`` row above the floor margin is written as
+mode 2 with power 0 when the preconditions hold (the runner then keeps the
+quarter at 0 kW in the plan too). This function says whether the hold can be
+written safely now or the plan must be modelled as ``self_consume``; the plan
+then carries ``HOLD_NOT_EXECUTABLE`` in its reasons. ``decide_lp_floor_hold``
+stays the only decision for a hold at or below the floor margin.
 """
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
+from typing import Any
 
 from ...const import (
     FLOOR_ENFORCE_BUSY,
@@ -26,6 +29,19 @@ DECISION_MODEL_SELF_CONSUME = "model_self_consume"
 DECISION_NOT_APPLICABLE = "not_applicable"
 
 REASON_NOT_A_HOLD = "not_a_hold"
+# Plan-side reason (a value of the held plan's ``reasons`` dict) for a hold
+# modelled as self-consumption because it cannot be executed now.
+HOLD_NOT_EXECUTABLE = "hold_not_executable"
+
+# An executed hold counts as held when the mean read-back battery power stays
+# within this many watts of zero: above the noise of a battery at rest, well
+# below a 1 kW house deficit.
+HOLD_HELD_MAX_ABS_W = 300.0
+# Most executed hold quarters kept in memory for the diagnostics.
+HOLD_EXECUTION_KEEP = 96
+# The written hold command: dispatch mode 2 with power 0.
+HOLD_WRITTEN_MODE = 2
+HOLD_WRITTEN_POWER_W = 0
 
 
 @dataclass(frozen=True)
@@ -83,3 +99,79 @@ def decide_hold_execution(
     if floor_percent is None or floor_percent <= 0:
         return _model(FLOOR_ENFORCE_NO_FLOOR)
     return HoldExecutionDecision(DECISION_WRITE_HOLD, FLOOR_ENFORCE_WRITTEN)
+
+
+def hold_is_held(readback_battery_power_w: float | None) -> bool | None:
+    """Return whether the read-back shows the battery held; ``None`` if unread."""
+    if readback_battery_power_w is None:
+        return None
+    return abs(readback_battery_power_w) <= HOLD_HELD_MAX_ABS_W
+
+
+class HoldQuarterLog:
+    """Ring buffer of executed explicit hold quarters (diagnostics only).
+
+    ``observe`` is fed once per tick with the read-back of that tick; the entry
+    of a quarter is closed when the quarter changes or the hold ends. Nothing is
+    inferred: a quarter without a power read-back reports null and ``held``
+    null. Not persisted.
+    """
+
+    def __init__(self, keep: int = HOLD_EXECUTION_KEEP) -> None:
+        self._entries: deque[dict[str, Any]] = deque(maxlen=keep)
+        self._open: dict[str, Any] | None = None
+
+    def observe(
+        self,
+        quarter_start: str | None,
+        *,
+        written_cutoff_pct: float | None = None,
+        power_w: float | None = None,
+        soc_pct: float | None = None,
+    ) -> None:
+        """Record one tick; ``quarter_start`` None means no executed hold now."""
+        if self._open is not None and self._open["quarter_start"] != quarter_start:
+            self.close()
+        if quarter_start is None:
+            return
+        cur = self._open
+        if cur is None:
+            cur = self._open = {
+                "quarter_start": quarter_start,
+                "cutoff": written_cutoff_pct,
+                "powers": [],
+                "soc_start": soc_pct,
+                "soc_end": soc_pct,
+            }
+        if written_cutoff_pct is not None:
+            cur["cutoff"] = written_cutoff_pct
+        if power_w is not None:
+            cur["powers"].append(power_w)
+        if soc_pct is not None:
+            if cur["soc_start"] is None:
+                cur["soc_start"] = soc_pct
+            cur["soc_end"] = soc_pct
+
+    def close(self) -> None:
+        """Close the open quarter into the buffer."""
+        cur, self._open = self._open, None
+        if cur is None:
+            return
+        powers = cur["powers"]
+        mean_w = sum(powers) / len(powers) if powers else None
+        self._entries.append(
+            {
+                "quarter_start": cur["quarter_start"],
+                "written_mode": HOLD_WRITTEN_MODE,
+                "written_power_w": HOLD_WRITTEN_POWER_W,
+                "written_cutoff_pct": cur["cutoff"],
+                "readback_battery_power_w": mean_w,
+                "soc_start_pct": cur["soc_start"],
+                "soc_end_pct": cur["soc_end"],
+                "held": hold_is_held(mean_w),
+            }
+        )
+
+    def as_list(self) -> list[dict[str, Any]]:
+        """Closed quarters, oldest first (a copy)."""
+        return [dict(e) for e in self._entries]

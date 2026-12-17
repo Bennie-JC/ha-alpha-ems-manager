@@ -2822,7 +2822,9 @@ WARRANTY_TERMS: Final = {
         "status": WARRANTY_STATUS_CONFIRMED,
     },
     "residual_value_percent": {
-        "value": 40,
+        # Static default; ``DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT`` is defined
+        # further down, so warranty_terms() overlays the wear calculation's value.
+        "value": 0,
         "source": (
             "code default (const.py), economic assumption, not from the"
             " warranty document"
@@ -6076,6 +6078,14 @@ DEFAULT_EMERGENCY_CRITICAL_LOAD_KW: Final = None
 #: the battery. Empty (absent) means the learned suggestion, else the configured
 #: ``CONF_EMERGENCY_TARGET_NORMAL``.
 CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT: Final = "emergency_reserve_override_percent"
+#: Explicit owner choice: size the reserve on the expected load even when that
+#: is below the level target (``min(target, needed)``). Off by default: the
+#: level target is a floor and the load may only raise it. Never lowers the
+#: reserve below the physical floor or the inverter cutoff.
+CONF_EMERGENCY_RESERVE_ALLOW_LOAD_BELOW_TARGET: Final = (
+    "emergency_reserve_allow_load_below_target"
+)
+DEFAULT_EMERGENCY_RESERVE_ALLOW_LOAD_BELOW_TARGET: Final = False
 # Latitude and longitude default to the Home Assistant home location.
 CONF_EMERGENCY_LATITUDE: Final = "emergency_latitude"
 CONF_EMERGENCY_LONGITUDE: Final = "emergency_longitude"

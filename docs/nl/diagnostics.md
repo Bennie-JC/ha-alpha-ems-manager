@@ -400,7 +400,7 @@ Entiteit-id's staan er zoals ingesteld.
 
 Het blok `emergency_reserve` meldt het ingestelde minimum, de eigen cutoff van de omvormer en de bepalende waarde apart. De vloerwaarde zelf is ongewijzigd.
 
-- `configured_min_soc_percent`: de EMS-optie `battery_min_soc_percent`.
+- `manual_min_soc_stored_percent`: de opgeslagen EMS-optie `battery_min_soc_percent` (het handmatige minimum). De bepalende vloer staat in het plan-blok als `resolved_floor_percent`.
 - `inverter_cutoff_percent`: de uit de omvormer gelezen ontlaadcutoff, of null als die niet te lezen is.
 - `inverter_cutoff_entity_class`: `number`, `sensor` of null. Nooit een entiteit-id.
 - `binding`: welke waarde `protection_floor_percent` bepaalt: `configured_min`, `inverter_cutoff` of `hard_minimum`.
@@ -467,6 +467,13 @@ geen reparatiemelding of notificatie aan. Het blok bevat `checked_local_date`, `
 `missing_kinds`, `unconfirmed_kinds`, `statutory_status` (status per wettelijk veld) en
 `next_year_ready`. Het toont alleen namen, nooit bedragen. Voordat de eerste controle
 gedraaid heeft is het hele blok `null`.
+
+Het `price`-blok bevat ook `tariff_status_check_all`: dezelfde controle voor elk
+leverancierscontract in de catalogus, niet alleen het actieve, berekend samen met
+`tariff_status_check`. Het is een lijst met per contract `supplier_id`, `contract_id`,
+`profile_status` (`ready` of `no_profile`), `missing_kinds`, `unconfirmed_kinds` en
+`next_year_ready`. Een contract zonder profiel voor volgend jaar is `no_profile` en nooit
+gereed. Alleen namen, nooit bedragen; vóór de eerste controle is het `null`.
 
 ### Prijsbewaking en laatste herplanning
 

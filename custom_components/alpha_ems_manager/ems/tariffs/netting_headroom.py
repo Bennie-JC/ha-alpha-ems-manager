@@ -31,7 +31,17 @@ MANUAL_DIFF_RATIO = 0.10
 _BASIS_WINDOW = timedelta(hours=1)
 
 Reliability = Literal["complete", "partial_lower_bound", "unreliable"]
-Source = Literal["statistics", "manual", "statistics_lower_bound", "ledger", "none"]
+Source = Literal[
+    "statistics", "baseline", "manual", "statistics_lower_bound", "ledger", "none"
+]
+
+
+@dataclass(frozen=True)
+class NettingBaseline:
+    """A dated meter read: import minus export in kWh, read on local date ``on``."""
+
+    kwh: float
+    on: date
 
 
 @dataclass(frozen=True)
@@ -120,9 +130,33 @@ def _valid_manual(value: object) -> float | None:
     return float(value)
 
 
+def _valid_baseline(
+    baseline: NettingBaseline | None, start: datetime, now_utc: datetime, tz: tzinfo
+) -> NettingBaseline | None:
+    """The baseline when finite, not negative and dated inside the period."""
+    if baseline is None:
+        return None
+    kwh = _valid_manual(baseline.kwh)
+    if kwh is None or not isinstance(baseline.on, date):
+        return None
+    if isinstance(baseline.on, datetime):
+        return None
+    if not _local_date(start, tz) <= baseline.on <= _local_date(now_utc, tz):
+        return None
+    return baseline
+
+
 def _differs(a: float, b: float) -> bool:
     ref = max(abs(a), abs(b))
     return ref > 0 and abs(a - b) > MANUAL_DIFF_RATIO * ref
+
+
+def _p90(values: list[float]) -> float:
+    """Nearest-rank 90th percentile; 0.0 for an empty list."""
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    return ordered[math.ceil(0.9 * len(ordered)) - 1]
 
 
 def _lower_bound(
@@ -149,7 +183,7 @@ def _lower_bound(
     for (_, v0), (t1, v1) in pairwise(exp_cov):
         if v1 > v0:
             daily[_local_date(t1, tz)] += v1 - v0
-    max_daily = max(daily.values(), default=0.0)
+    typical_daily = _p90(list(daily.values()))
     net = iw.positive - ew.positive
     age_h = (now_utc - last).total_seconds() / 3600
     if covered_days < MIN_COVERED_DAYS:
@@ -159,10 +193,10 @@ def _lower_bound(
     elif net < 0:
         reason = "negative"
     else:
-        reason = "no_row_at_period_start"
+        reason = "lower_bound_used"
     bound = 0.0
-    if reason == "no_row_at_period_start":
-        bound = max(0.0, net - uncovered * max_daily)
+    if reason == "lower_bound_used":
+        bound = max(0.0, net - uncovered * typical_daily)
     return bound, reason, covered_from, uncovered, iw, ew
 
 
@@ -174,11 +208,13 @@ def resolve_netting_headroom(
     period_start: tuple[int, int],
     manual_balance_kwh: float | None,
     ledger_ytd: LedgerYtd,
+    baseline: NettingBaseline | None = None,
 ) -> NettingHeadroom:
     """Resolve the netting headroom (kWh, never negative) of the current period.
 
     Order: (1) statistics with a basis row; (2) manual balance, only when the
-    statistics are missing or incomplete; (3) statistics lower bound; (4) a
+    statistics are missing or incomplete, preceded by a dated baseline plus the
+    statistics delta since its date; (3) statistics lower bound; (4) a
     complete calendar-year ledger; (5) 0.
     """
     start, end = netting_period_bounds(now_utc, tz, period_start)
@@ -233,6 +269,30 @@ def resolve_netting_headroom(
             gap_days=max(iw.gap_days, ew.gap_days),
             reset_events=iw.resets + ew.resets,
             fallback_reason=reason,
+        )
+
+    valid = _valid_baseline(baseline, start, now_utc, tz)
+    if valid is not None:
+        base_start = datetime(
+            valid.on.year, valid.on.month, valid.on.day, tzinfo=tz
+        ).astimezone(UTC)
+        imp_rows = [p for p in imp if p[0] >= base_start]
+        exp_rows = [p for p in exp if p[0] >= base_start]
+        iw, ew = _walk(imp_rows, tz), _walk(exp_rows, tz)
+        covered = bool(imp_rows and exp_rows) and (
+            max(imp_rows[0][0], exp_rows[0][0]) - base_start <= _BASIS_WINDOW
+        )
+        fresh = age_h is not None and age_h <= STALE_AFTER_H
+        no_gap = iw.gap_days == 0 and ew.gap_days == 0
+        return result(
+            valid.kwh + iw.positive - ew.positive,
+            "baseline",
+            "complete" if covered and fresh and no_gap else "partial_lower_bound",
+            covered_from=(
+                min(imp_rows[0][0], exp_rows[0][0]) if imp_rows and exp_rows else None
+            ),
+            gap_days=max(iw.gap_days, ew.gap_days),
+            reset_events=iw.resets + ew.resets,
         )
 
     if manual is not None:

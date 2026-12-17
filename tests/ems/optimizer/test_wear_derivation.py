@@ -10,7 +10,11 @@ from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BATTERY_WARRANTY_CYCLES,
+    DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
+    DEFAULT_BATTERY_WARRANTY_CYCLES,
     FALLBACK_WEAR_EUR_PER_DC_KWH,
+    WARRANTY_SOURCE_USER_OPTION,
+    WARRANTY_TERMS,
 )
 from custom_components.alpha_ems_manager.ems.optimizer.margins import (
     wear_dc_from_ac_option,
@@ -369,4 +373,36 @@ def test_calendar_term_never_changes_the_marginal_wear_value() -> None:
 
     assert not any(
         "calendar" in name for name in inspect.signature(resolve_wear_dc).parameters
+    )
+
+
+@pytest.mark.parametrize(
+    ("option", "expected", "from_option"),
+    [
+        (0, 0, True),
+        (40, 40, True),
+        (25.5, 25.5, True),
+        (None, DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT, False),
+        (-5, DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT, False),
+        (150, DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT, False),
+        ("x", DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT, False),
+    ],
+)
+def test_warranty_terms_residual_matches_the_calculation(
+    option, expected, from_option
+) -> None:
+    options = dict(OPTS)
+    if option is not None:
+        options[CONF_BATTERY_RESIDUAL_VALUE_PERCENT] = option
+    term = warranty_terms(options)["residual_value_percent"]
+    got = resolve_wear_dc(options, 10.0, "option", 1.0, 1.0)
+    assert term.value == expected == got.inputs["residual_value_percent"]
+    assert got.inputs["warranty_terms"]["residual_value_percent"]["value"] == expected
+    if from_option:
+        assert term.source == WARRANTY_SOURCE_USER_OPTION
+    else:
+        assert term.source == WARRANTY_TERMS["residual_value_percent"]["source"]
+    # Derived wear unchanged: net * (1 - r/100) / (default cycles * capacity)
+    assert got.eur_per_dc_kwh == pytest.approx(
+        10000 * (1 - expected / 100) / (DEFAULT_BATTERY_WARRANTY_CYCLES * 10)
     )

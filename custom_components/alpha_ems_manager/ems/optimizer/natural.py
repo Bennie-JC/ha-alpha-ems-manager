@@ -1,7 +1,11 @@
 """What the inverter does by itself in a quarter without a battery command.
 
-Pure model (no I/O, no clock, no Home Assistant import). In a hold quarter the
-inverter self-consumes: a deficit (load > PV) is served from the battery down
+Pure model (no I/O, no clock, no Home Assistant import). In a quarter without
+a battery command the inverter self-consumes. A plain LP hold counts as such a
+quarter only when the executor cannot write the explicit hold (mode 2, power
+0); with ``hold_executable`` the runner keeps it at 0 kW instead. In a natural
+quarter the inverter self-consumes: a deficit (load > PV) is served from the
+battery down
 to the floor, a surplus (PV > load) charges the battery up to the ceiling and
 the remainder is exported.
 

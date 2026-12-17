@@ -172,7 +172,7 @@ display only; nothing executes it.
 How much energy is available above your floor.
 
 **Attributes:** `battery_soc_percent`, `capacity_kwh`, `stored_energy_kwh`,
-`configured_min_soc_percent`, `effective_min_soc_percent`, `reserve_source`,
+`resolved_floor_percent` (the floor the plan and the writer use), `effective_min_soc_percent`, `reserve_source`,
 `coverage_hours`, `basis`.
 
 ⚠️ **This is an upper bound.** It applies a single efficiency figure and does not model
@@ -217,7 +217,9 @@ Notes:
   load).
 - **`quarters`** is a list with one entry per LP step over the full solver horizon, with
   `start`, `soc_pct`, `soc_kwh`, `battery_kw`, `house_load_kw`, `pv_kw`, `import_kw`,
-  `export_kw`, `import_price`, `export_price` and `action`. It is not recorded in the
+  `export_kw`, `import_price`, `export_price`, `action` and `reason`. `reason` is null for an executable quarter; an
+  export below the minimum delivery is shown as `self_consume` with reason
+  `below_minimum_delivery`, because nothing is sold. It is not recorded in the
   history database.
 - **Instants** such as `start` use a single ISO-8601 UTC format.
 - **`reason`** on `minimum_soc_forecast` is the reserve-floor reason of the plan
