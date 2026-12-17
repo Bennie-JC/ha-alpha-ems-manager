@@ -303,6 +303,10 @@ def test_unconfirmed_markup_keeps_recovery_but_blocks_arbitrage(
     problem = out.problem
     # The reserve (and its higher floor when raised) owns the recovery target.
     floor = max(lp_recovery.MIN_SOC, lp_recovery._NORMAL[reserve_state] or 0.0)
+    if problem.emergency_floor_frac is not None:
+        # The level target is a floor: the expected load can only raise it.
+        assert problem.emergency_floor_frac[0] >= floor
+        floor = problem.emergency_floor_frac[0]
     shortfall = floor * 10.0 - _LOW_SOC_KWH
     assert problem.recovery_grid_charge_kwh == pytest.approx(shortfall)
 
