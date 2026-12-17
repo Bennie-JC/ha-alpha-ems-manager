@@ -54,7 +54,7 @@ def _fc(v: float) -> ForecastSeries:
 
 
 def _inputs(min_soc: float = 0.0, soc_kwh: float = 5.0, **extra):
-    load = extra.pop("load_forecast", _fc(0.2))
+    load = extra.pop("load_forecast", _fc(0.0))
     snap = b.BridgeSnapshot(
         now=NOW,
         soc_kwh=soc_kwh,
@@ -258,7 +258,7 @@ async def test_calendar_interruption_raises_the_floor_and_fills_the_decision(
     monkeypatch,
 ):
     _use(monkeypatch, _Source(_planned()))
-    inputs = _inputs()
+    inputs = _inputs(load_forecast=_fc(0.2))
     coord = _coord(ON)
     runtime = rt.EmergencyReserveRuntime()
     out = await runtime.async_prepare(coord, ON, NOW, inputs)
@@ -1527,7 +1527,7 @@ def _window_floors(now, options, raised):
         coord = _coord(options)
         coord.weather = _weather(9.0, start=now)
         out = await rt.EmergencyReserveRuntime().async_prepare(
-            coord, options, now, _inputs(load_forecast=_fc(3.0))
+            coord, options, now, _inputs(load_forecast=_fc(0.0))
         )
         return coord.emergency_reserve, out
 

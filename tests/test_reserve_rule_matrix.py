@@ -73,7 +73,7 @@ from .test_floor_yoyo_regression import (
     _campaign,
     _planner_inputs,
 )
-from .test_lp_recovery_charge import STATES, _prepare_state
+from .test_lp_recovery_charge import STATES, _prepare_state, _prepare_state_quiet
 from .test_reserve_enforcement_notice import _failing, _issue, _tick
 
 # The reserve states at the inverter: (reserve, rounded cutoff the hold writes).
@@ -299,7 +299,7 @@ def test_above_the_floor_the_economic_plan_is_the_plan_without_a_reserve(
             pv_kwh=[0.17] * QN,
             export_price=[-0.05] * QN,
         )
-        out = _prepare_state(which, replace(inputs, problem=problem))
+        out = _prepare_state_quiet(which, replace(inputs, problem=problem))
         return out.problem, build_and_solve(out.problem)
 
     problem, sol = solve(state)
