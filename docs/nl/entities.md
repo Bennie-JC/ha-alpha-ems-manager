@@ -231,7 +231,9 @@ Wat er **op dit moment** economisch gebeurt.
 
 **Attributen:** `owned` (is deze opdracht van ons?), `mode` (`off`/`shadow`/`active`),
 `purpose`, `campaign_id`, `run_id`, `planned_kwh`, `realised_kwh`, `power_kw`,
-`started_at`, `capability_action`, `execution_blocked_reason`.
+`started_at`, `capability_action`, `grid_export_kw`, `battery_discharge_kw`,
+`execution_blocked_reason`. Zonder uitvoeringsweergave volgt de status het huidige
+plankwartier; export onder de batterijontlading geeft `idle` (een deel ging naar het huis).
 
 **`execution_blocked_reason` is het attribuut dat je het vaakst nodig hebt.** Het zegt
 waarom er niets verstuurd wordt: `execution_not_enabled`, `mode_not_active`,
