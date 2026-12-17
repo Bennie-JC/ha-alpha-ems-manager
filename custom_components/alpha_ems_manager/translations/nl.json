@@ -596,7 +596,9 @@
           "outage_devices": "Apparaten",
           "outage_entities": "Entiteiten",
           "outage_automatic_control": "Automatische regeling",
-          "outage_private_simulation_approved": "Privésimulatie goedgekeurd"
+          "outage_private_simulation_approved": "Privésimulatie goedgekeurd",
+          "outage_work_mode_bad_values": "Werkmodi die een storing betekenen",
+          "outage_numeric_ups_code_enabled": "Numerieke UPS-code 2 gebruiken"
         },
         "data_description": {
           "emergency_reserve_enabled": "Standaard uit. Als dit aan staat, vervangt de automatische noodreserve de handmatige minimumreserve.",
@@ -621,7 +623,9 @@
           "outage_devices": "Apparaten die meedoen aan het beheer bij stroomuitval.",
           "outage_entities": "Losse entiteiten die meedoen aan het beheer bij stroomuitval.",
           "outage_automatic_control": "Aanzetten lukt pas als er een shadow-export is en jij de privésimulatie hebt goedgekeurd. Standaard uit.",
-          "outage_private_simulation_approved": "Jouw toestemming dat de schaduwsimulatie is gecontroleerd. Nodig voordat automatische regeling aan kan."
+          "outage_private_simulation_approved": "Jouw toestemming dat de schaduwsimulatie is gecontroleerd. Nodig voordat automatische regeling aan kan.",
+          "outage_work_mode_bad_values": "Werkmodus-waarden (tekst of codes) die netstoring betekenen. Leeg gebruikt de standaardlijst.",
+          "outage_numeric_ups_code_enabled": "Zie ook numerieke UPS-code 2 als storing. Onbevestigde bron, dus standaard uit."
         }
       },
       "outage_priorities": {

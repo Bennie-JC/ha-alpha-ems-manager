@@ -166,6 +166,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "outage_entities",
         "outage_automatic_control",
         "outage_private_simulation_approved",
+        "outage_work_mode_bad_values",
+        "outage_numeric_ups_code_enabled",
     ],
     "outage_priorities": [
         "outage_balance_profile",

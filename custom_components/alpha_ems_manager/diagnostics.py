@@ -2572,6 +2572,15 @@ async def async_get_config_entry_diagnostics(
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)
     report["outage"] = export_summary(getattr(outage_shadow, "summary", None))
+    # Always present: where the grid status comes from and what it is. No status
+    # (detection off, no source, a source without data) stays unknown.
+    published = getattr(coordinator, "outage_status", None)
+    grid = published.get("grid") if isinstance(published, dict) else None
+    report["outage"]["grid"] = (
+        {k: grid.get(k) for k in ("source", "status", "unknown")}
+        if isinstance(grid, dict)
+        else {"source": "none", "status": "unknown", "unknown": True}
+    )
     # Why control is not steering: the same blockers the steering_status sensor shows.
     report["steering"] = status_report(coordinator, hass.data.get(STEERING_TEXTS_KEY))
     if ems_shadow_report is not None:

@@ -331,7 +331,9 @@ from .ems.outage.const import (
     CONF_OUTAGE_DURATION_P50_HOURS,
     CONF_OUTAGE_DURATION_P90_HOURS,
     CONF_OUTAGE_ENTITIES,
+    CONF_OUTAGE_NUMERIC_UPS_ENABLED,
     CONF_OUTAGE_PROTECTED_EXTRA,
+    CONF_OUTAGE_WORK_MODE_BAD_VALUES,
     OUTAGE_ASSUMPTION_RANGES,
     OUTAGE_BALANCE_PROFILES,
     OUTAGE_PROTECTED_BASE,
@@ -2974,6 +2976,8 @@ def _outage_schema(
     selected: Mapping[str, list[str]],
     auto_control: bool = False,
     approved: bool = False,
+    work_mode_bad_values: Any = None,
+    numeric_ups_enabled: bool = False,
 ) -> vol.Schema:
     """Return the outage selection form; nothing is selected by default.
 
@@ -2985,6 +2989,20 @@ def _outage_schema(
         if selected.get(key):
             return vol.Optional(key, description={"suggested_value": selected[key]})
         return vol.Optional(key)
+
+    def optional_text() -> vol.Optional:
+        # Text and numeric codes are both stored as text; never a default.
+        codes = (
+            [str(v) for v in work_mode_bad_values if v is not None and str(v).strip()]
+            if isinstance(work_mode_bad_values, (list, tuple))
+            else []
+        )
+        if codes:
+            return vol.Optional(
+                CONF_OUTAGE_WORK_MODE_BAD_VALUES,
+                description={"suggested_value": codes},
+            )
+        return vol.Optional(CONF_OUTAGE_WORK_MODE_BAD_VALUES)
 
     return vol.Schema(
         {
@@ -3002,6 +3020,12 @@ def _outage_schema(
             ): selector.BooleanSelector(),
             vol.Optional(
                 CONF_OUTAGE_PRIVATE_SIMULATION_APPROVED, default=approved
+            ): selector.BooleanSelector(),
+            optional_text(): selector.TextSelector(
+                selector.TextSelectorConfig(multiple=True)
+            ),
+            vol.Optional(
+                CONF_OUTAGE_NUMERIC_UPS_ENABLED, default=numeric_ups_enabled
             ): selector.BooleanSelector(),
         }
     )
@@ -3951,6 +3975,15 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 data.update(
                     {k: v for k, v in user_input.items() if k not in outage_keys}
                 )
+                if CONF_OUTAGE_WORK_MODE_BAD_VALUES in user_input:
+                    data[CONF_OUTAGE_WORK_MODE_BAD_VALUES] = [
+                        str(v).strip()
+                        for v in user_input[CONF_OUTAGE_WORK_MODE_BAD_VALUES] or []
+                        if str(v).strip()
+                    ]
+                else:
+                    # An empty multi-select is left out of the submit: cleared.
+                    data.pop(CONF_OUTAGE_WORK_MODE_BAD_VALUES, None)
                 if CONF_EMERGENCY_POSTCODE in user_input:
                     if postcode:
                         data[CONF_EMERGENCY_POSTCODE] = postcode
@@ -3981,6 +4014,8 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     selected,
                     bool(entry.options.get(CONF_OUTAGE_AUTOMATIC_CONTROL, False)),
                     approved,
+                    entry.options.get(CONF_OUTAGE_WORK_MODE_BAD_VALUES),
+                    entry.options.get(CONF_OUTAGE_NUMERIC_UPS_ENABLED) is True,
                 ).schema,
             }
         )

@@ -13,9 +13,12 @@ from custom_components.alpha_ems_manager.ems.outage.const import (
     CONF_OUTAGE_CONFIRM_SECONDS,
     CONF_OUTAGE_DETECT_INVERTER_WORK_MODE,
     CONF_OUTAGE_DETECT_PHASE_VOLTAGES,
+    CONF_OUTAGE_NUMERIC_UPS_ENABLED,
+    CONF_OUTAGE_WORK_MODE_BAD_VALUES,
 )
 from custom_components.alpha_ems_manager.ems.outage.publisher import (
     OutagePublisher,
+    grid_status,
     outage_detection_configured,
 )
 
@@ -249,3 +252,230 @@ def test_reserve_and_floor_hold_are_restored_in_the_restoring_refresh(
     assert coordinator.refreshes == 1
     assert coordinator._outage_confirmed is False
     assert floors() == before
+
+
+DISCOVERED = {"phase_1": "sensor.d1", "phase_2": "sensor.d2", "phase_3": "sensor.d3"}
+
+
+def _discover(monkeypatch, found: dict[str, str]) -> None:
+    monkeypatch.setattr(
+        "custom_components.alpha_ems_manager.coordinator.discover_phase_voltages",
+        lambda hass, anchor: dict(found),
+    )
+
+
+def _set_phases(states: _States, volts: dict[str, str], at: datetime) -> None:
+    for entity, value in volts.items():
+        states.set(entity, value, at)
+
+
+def test_discovered_phases_are_the_default_source(monkeypatch) -> None:
+    """AC-1: no option set, phases discovered: detection runs and publishes."""
+    _discover(monkeypatch, DISCOVERED)
+    states = _States()
+    coordinator = _coordinator({}, states)
+    _set_phases(states, dict.fromkeys(DISCOVERED.values(), "230"), T0)
+    outage = coordinator._publish_outage(T0)
+    assert outage["state"] == "normal"
+    assert outage["sources"] == {"phase_voltages": "good"}
+    assert outage["grid"] == {
+        "source": "phase_voltage",
+        "status": "good",
+        "unknown": False,
+    }
+    assert coordinator.outage_status is outage
+
+
+def test_no_discovery_and_no_option_keeps_detection_off(monkeypatch) -> None:
+    """AC-2: nothing found, nothing set: None as before."""
+    _discover(monkeypatch, {})
+    coordinator = _coordinator({}, _States())
+    assert coordinator._publish_outage(T0) is None
+    assert coordinator.outage_status is None
+    assert coordinator._outage_confirmed is False
+
+
+def test_configured_phases_win_over_discovered(monkeypatch) -> None:
+    _discover(monkeypatch, DISCOVERED)
+    states = _States()
+    coordinator = _coordinator({CONF_OUTAGE_DETECT_PHASE_VOLTAGES: PHASES}, states)
+    _set_phases(states, dict.fromkeys(PHASES, "230"), T0)
+    assert coordinator._publish_outage(T0)["sources"] == {"phase_voltages": "good"}
+    assert coordinator._outage_publisher.discovered_phases == {}
+
+
+def _confirm_run(coordinator, states, volts_at) -> list[str]:
+    seen = []
+    for offset in (0, 10, 50, 80):
+        now = T0 + timedelta(seconds=offset)
+        _set_phases(states, volts_at(offset), now)
+        seen.append(coordinator._publish_outage(now)["state"])
+    return seen
+
+
+@pytest.mark.parametrize(
+    "volts",
+    [
+        # one phase zero among good ones
+        {"sensor.d1": "230", "sensor.d2": "0", "sensor.d3": "230"},
+        # one phase unavailable
+        {"sensor.d1": "230", "sensor.d2": "unavailable", "sensor.d3": "230"},
+        # one phase reads nothing usable
+        {"sensor.d1": "230", "sensor.d2": "x", "sensor.d3": "230"},
+        # all phases unavailable
+        dict.fromkeys(DISCOVERED.values(), "unavailable"),
+    ],
+)
+def test_misfire_guard_never_confirms(monkeypatch, volts) -> None:
+    """AC-5/AC-6: missing or doubtful readings never reach CONFIRMED."""
+    _discover(monkeypatch, DISCOVERED)
+    states = _States()
+    coordinator = _coordinator({}, states)
+    assert "confirmed" not in _confirm_run(coordinator, states, lambda _o: volts)
+    assert coordinator._outage_confirmed is False
+
+
+def test_stale_phase_never_confirms(monkeypatch) -> None:
+    _discover(monkeypatch, DISCOVERED)
+    states = _States()
+    coordinator = _coordinator({}, states)
+    old = T0 - timedelta(hours=1)
+    seen = []
+    for offset in (0, 10, 50, 80):
+        now = T0 + timedelta(seconds=offset)
+        _set_phases(states, dict.fromkeys(DISCOVERED.values(), "0"), old)
+        seen.append(coordinator._publish_outage(now)["state"])
+    assert "confirmed" not in seen
+
+
+def test_valid_fresh_low_readings_confirm_after_the_confirm_time(monkeypatch) -> None:
+    """Phase voltage plus a second BAD source confirms (the machine needs two)."""
+    _discover(monkeypatch, DISCOVERED)
+    states = _States()
+    options = {CONF_OUTAGE_DETECT_INVERTER_WORK_MODE: "sensor.test_mode"}
+    coordinator = _coordinator(options, states)
+    states.set("sensor.test_mode", "backup", T0)
+    seen = []
+    for offset in (0, 10, 50, 80):
+        now = T0 + timedelta(seconds=offset)
+        _set_phases(states, dict.fromkeys(DISCOVERED.values(), "40"), now)
+        states.set("sensor.test_mode", "backup", now)
+        seen.append(coordinator._publish_outage(now)["state"])
+    assert seen[0] != "confirmed" and seen[-1] == "confirmed"
+    assert coordinator._outage_confirmed is True
+
+
+def test_phase_only_default_confirms_and_releases(monkeypatch) -> None:
+    """AC-6 positive path on the default configuration: no work mode, no option."""
+    _discover(monkeypatch, DISCOVERED)
+    states = _States()
+    coordinator = _coordinator({}, states)
+    seen = []
+    for offset in (0, 10, 50, 80):
+        now = T0 + timedelta(seconds=offset)
+        _set_phases(states, dict.fromkeys(DISCOVERED.values(), "40"), now)
+        seen.append(coordinator._publish_outage(now)["state"])
+    assert seen[0] != "confirmed" and seen[-1] == "confirmed"
+    assert coordinator._outage_confirmed is True
+    now = T0 + timedelta(seconds=90)
+    _set_phases(states, dict.fromkeys(DISCOVERED.values(), "230"), now)
+    assert coordinator._publish_outage(now)["state"] == "recovering"
+
+
+@pytest.mark.parametrize(
+    "volts",
+    [
+        {"sensor.d1": "0", "sensor.d2": "230", "sensor.d3": "230"},
+        {"sensor.d1": "40", "sensor.d2": "unavailable", "sensor.d3": "40"},
+        {"sensor.d1": "40", "sensor.d2": "x", "sensor.d3": "40"},
+        {"sensor.d1": "0", "sensor.d2": "0", "sensor.d3": "unknown"},
+    ],
+)
+def test_phase_only_misfire_never_confirms(monkeypatch, volts) -> None:
+    """The single-source path keeps the guard: doubtful phases never confirm."""
+    _discover(monkeypatch, DISCOVERED)
+    states = _States()
+    coordinator = _coordinator({}, states)
+    seen = []
+    for offset in (0, 10, 50, 80, 200):
+        now = T0 + timedelta(seconds=offset)
+        _set_phases(states, volts, now)
+        seen.append(coordinator._publish_outage(now)["state"])
+    assert "confirmed" not in seen
+    assert coordinator._outage_confirmed is False
+
+
+def test_one_zero_phase_with_a_bad_work_mode_never_confirms(monkeypatch) -> None:
+    _discover(monkeypatch, DISCOVERED)
+    states = _States()
+    coordinator = _coordinator(
+        {CONF_OUTAGE_DETECT_INVERTER_WORK_MODE: "sensor.test_mode"}, states
+    )
+    seen = []
+    for offset in (0, 10, 50, 80):
+        now = T0 + timedelta(seconds=offset)
+        _set_phases(
+            states, {"sensor.d1": "230", "sensor.d2": "0", "sensor.d3": "230"}, now
+        )
+        states.set("sensor.test_mode", "backup", now)
+        seen.append(coordinator._publish_outage(now)["state"])
+    assert "confirmed" not in seen
+
+
+def test_work_mode_options_reach_the_publisher(monkeypatch) -> None:
+    """AC-9: both options flow through _detect_outage into OutagePublisher."""
+    _discover(monkeypatch, {})
+    base = {CONF_OUTAGE_DETECT_INVERTER_WORK_MODE: "sensor.test_mode"}
+    states = _States()
+    states.set("sensor.test_mode", "7", T0)
+
+    unset = _coordinator(dict(base), states)
+    assert unset._publish_outage(T0)["sources"] == {"work_mode": "good"}
+
+    listed = _coordinator({**base, CONF_OUTAGE_WORK_MODE_BAD_VALUES: [7]}, states)
+    assert listed._publish_outage(T0)["sources"] == {"work_mode": "bad"}
+    assert listed._outage_publisher._options[CONF_OUTAGE_WORK_MODE_BAD_VALUES] == [7]
+
+    states.set("sensor.test_mode", "2.0", T0)
+    off = _coordinator(dict(base), states)
+    assert off._publish_outage(T0)["sources"] == {"work_mode": "good"}
+    flag_false = _coordinator({**base, CONF_OUTAGE_NUMERIC_UPS_ENABLED: False}, states)
+    assert flag_false._publish_outage(T0)["sources"] == {"work_mode": "good"}
+    on = _coordinator({**base, CONF_OUTAGE_NUMERIC_UPS_ENABLED: True}, states)
+    assert on._publish_outage(T0)["sources"] == {"work_mode": "bad"}
+    assert on._publish_outage(T0)["grid"] == {
+        "source": "work_mode",
+        "status": "bad",
+        "unknown": False,
+    }
+
+
+def test_empty_bad_list_falls_back_to_the_default_list() -> None:
+    states = _States()
+    states.set("sensor.test_mode", "backup", T0)
+    publisher = OutagePublisher(
+        {
+            CONF_OUTAGE_DETECT_INVERTER_WORK_MODE: "sensor.test_mode",
+            CONF_OUTAGE_WORK_MODE_BAD_VALUES: [],
+        }
+    )
+    assert publisher.update(states, T0)["sources"] == {"work_mode": "bad"}
+
+
+@pytest.mark.parametrize(
+    ("sources", "expected"),
+    [
+        ({}, ("none", "unknown", True)),
+        ({"phase_voltages": "unknown"}, ("phase_voltage", "unknown", True)),
+        ({"work_mode": "unknown"}, ("work_mode", "unknown", True)),
+        (
+            {"phase_voltages": "good", "work_mode": "unknown"},
+            ("phase_voltage", "unknown", True),
+        ),
+        ({"phase_voltages": "good"}, ("phase_voltage", "good", False)),
+        ({"phase_voltages": "good", "work_mode": "bad"}, ("work_mode", "bad", False)),
+    ],
+)
+def test_grid_status_unknown_stays_unknown(sources, expected) -> None:
+    grid = grid_status(sources)
+    assert (grid["source"], grid["status"], grid["unknown"]) == expected
