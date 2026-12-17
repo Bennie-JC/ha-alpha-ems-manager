@@ -486,7 +486,7 @@ def pv_surplus_stored_kw(
     """Return the PV surplus kW the battery stores under a mode. Pure model.
 
     ASSUMPTION, unconfirmed on the device: the community dispatch page
-    (https://projects.hillviewlodge.ie/alphaess/#dispatch, NOT official AlphaESS
+    cited in docs/ems-ng/ALPHAESS_DISPATCH.md (NOT official AlphaESS
     documentation) describes mode 2 at power 0 as pinning battery power at 0, so
     PV surplus is exported, and mode 1 as charge-from-PV-only with discharge
     blocked. The result is never negative: neither mode discharges.
