@@ -216,6 +216,14 @@ def resolve_expected_life_cycles(opts: Mapping[str, Any]) -> float:
     return float(DEFAULT_BATTERY_EXPECTED_LIFE_CYCLES)
 
 
+def _soh_percent(nominal: float | None, learned: float | None) -> float | None:
+    """100 x learned / nominal capacity; None when either is unknown."""
+    nom, lrn = _number(nominal), _number(learned)
+    if nom is None or lrn is None or nom <= 0 or lrn <= 0:
+        return None
+    return 100.0 * lrn / nom
+
+
 def resolve_wear_dc(
     options: Mapping[str, Any] | None,
     capacity_kwh: float | None,
@@ -266,6 +274,11 @@ def resolve_wear_dc(
         "floor_eur_per_ac_kwh": floor_ac,
         "floor_eur_per_dc_kwh": floor_dc,
         "floor_binding": False,
+        # Display only, never read by the planner. SoH is an estimate: learned
+        # capacity (median of learned swings) over nominal capacity.
+        "soh_percent": _soh_percent(nominal_capacity_kwh, learned_capacity_kwh),
+        "wear_eur_per_dc_kwh_at_nominal_capacity": None,
+        "nominal_floor_binding": False,
         # False in the fallback branch: wear is not derived there, so the
         # residual value is not used for the number (``residual_value_percent``
         # stays None while ``warranty_terms`` still lists the applied value).
@@ -300,6 +313,16 @@ def resolve_wear_dc(
         if factor is not None:
             value *= factor
         source = WEAR_SOURCE_DERIVED
+        nominal = _number(nominal_capacity_kwh) or 0.0
+        if nominal > 0:
+            at_nominal = derive_wear_eur_per_dc_kwh(net, 0.0, residual, cycles, nominal)
+            at_nominal *= marginal
+            if factor is not None:
+                at_nominal *= factor
+            if floor_dc is not None and floor_dc > at_nominal:
+                at_nominal = floor_dc
+                inputs["nominal_floor_binding"] = True
+            inputs["wear_eur_per_dc_kwh_at_nominal_capacity"] = at_nominal
     if floor_dc is not None and floor_dc > value:
         inputs["floor_binding"] = True
         return WearResolution(floor_dc, WEAR_SOURCE_FLOOR, inputs)

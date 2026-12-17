@@ -1778,6 +1778,9 @@ async def test_wear_cost_block_shape_and_value(
         "floor_eur_per_ac_kwh",
         "floor_eur_per_dc_kwh",
         "floor_binding",
+        "soh_percent",
+        "wear_eur_per_dc_kwh_at_nominal_capacity",
+        "nominal_floor_binding",
         "warranty_terms",
         "formula",
         "basis",
@@ -1895,6 +1898,20 @@ async def test_wear_cost_inputs_show_nominal_learned_used_capacity(
     assert "learned_capacity_kwh" in inputs
     assert inputs["used_capacity_kwh"] == inputs["capacity_kwh"]
     assert inputs["capacity_range_frac"] == [0.7, 1.05]
+
+
+async def test_wear_cost_publishes_soh_and_nominal_wear(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    await _wear_options(hass, setup_integration)
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "wear_cost"
+    ]
+    assert "soh_percent" in block
+    assert "wear_eur_per_dc_kwh_at_nominal_capacity" in block
+    assert isinstance(block["nominal_floor_binding"], bool)
+    nominal = block["wear_eur_per_dc_kwh_at_nominal_capacity"]
+    assert nominal is not None and nominal > 0
 
 
 async def test_wear_cost_time_bound_block(

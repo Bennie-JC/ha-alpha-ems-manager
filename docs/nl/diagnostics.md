@@ -348,7 +348,7 @@ Het blok `wear_cost` onderbouwt zijn waarde. Naast `value`, `source` (`derived`,
 30 dagen data), `marginal_factor`, `average_eur_per_dc_kwh` (`null` zonder afgeleide
 waarde), `floor_from_option` (`true` als een opgeslagen doorvoerkost boven 0 bestaat),
 `floor_eur_per_ac_kwh`, `floor_eur_per_dc_kwh` en `floor_binding` (`true` als de
-ondergrens de waarde is) en `warranty_terms`. `warranty_terms` heeft
+ondergrens de waarde is), `soh_percent` (schatting: geleerde capaciteit, een mediaan van geleerde swings, gedeeld door de nominale capaciteit; `null` zonder geleerde waarde), `wear_eur_per_dc_kwh_at_nominal_capacity` (dezelfde slijtage op nominale capaciteit, alleen weergave; `null` bij onbekende nominale capaciteit of de terugvalwaarde), `nominal_floor_binding` en `warranty_terms`. `warranty_terms` heeft
 `warranty_years`, `guaranteed_throughput_cycles`, `end_of_warranty_capacity_percent`,
 `residual_value_percent` en `product_family`, elk met `value`, `source` en `status`
 (`confirmed` of `assumption`). Een in de opties ingesteld aantal cycli toont bron

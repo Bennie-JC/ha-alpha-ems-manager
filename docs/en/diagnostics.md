@@ -347,7 +347,7 @@ The `wear_cost` block explains its value. Besides `value`, `source` (`derived`, 
 data), `marginal_factor`, `average_eur_per_dc_kwh` (`null` without a derived value),
 `floor_from_option` (`true` when a stored throughput cost above 0 exists),
 `floor_eur_per_ac_kwh`, `floor_eur_per_dc_kwh` and `floor_binding` (`true` when the floor
-is the value), and `warranty_terms`. `warranty_terms` has `warranty_years`,
+is the value), `soh_percent` (estimate: learned capacity, a median of learned swings, over nominal capacity; `null` without a learned value), `wear_eur_per_dc_kwh_at_nominal_capacity` (the same wear at nominal capacity, display only; `null` when nominal capacity is unknown or the wear is the fallback), `nominal_floor_binding`, and `warranty_terms`. `warranty_terms` has `warranty_years`,
 `guaranteed_throughput_cycles`, `end_of_warranty_capacity_percent`, `residual_value_percent`
 and `product_family`, each with `value`, `source` and `status` (`confirmed` or
 `assumption`). A cycle count set in the options shows source `user option` and status
