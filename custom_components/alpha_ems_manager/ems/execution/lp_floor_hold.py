@@ -135,14 +135,32 @@ def floor_hold_needed(
     floor_percent: int,
     holding: bool,
     rearm_margin_percent: float = FLOOR_HOLD_REARM_MARGIN_PERCENT,
+    commanded_battery_kw: float | None = None,
+    capacity_kwh: float | None = None,
+    horizon_hours: float = 0.25,
 ) -> bool:
     """Return whether a power-0 floor hold may be in place at this SoC.
 
     ``holding`` says whether our hold exists now. An unknown SoC keeps the
-    protection (``True``): a hold is never dropped blind.
+    protection (``True``): a hold is never dropped blind. A hold that is kept
+    is released when the known commanded step is a discharge (charge positive)
+    whose end SoC over ``horizon_hours`` stays at or above the floor, so a hold
+    written on an unknown command cannot freeze the plan's discharge.
     """
     if soc_percent is None:
         return True
+    if (
+        holding
+        and commanded_battery_kw is not None
+        and commanded_battery_kw < -HOLD_EPSILON_KW
+        and capacity_kwh is not None
+        and capacity_kwh > 0
+    ):
+        end_soc = (
+            soc_percent + commanded_battery_kw * horizon_hours / capacity_kwh * 100.0
+        )
+        if end_soc >= floor_percent:
+            return False
     if soc_percent <= floor_percent + rearm_margin_percent:
         return True
     if soc_percent > floor_percent + FLOOR_HOLD_RELEASE_MARGIN_PERCENT:
