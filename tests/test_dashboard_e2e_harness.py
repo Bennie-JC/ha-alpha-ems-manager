@@ -508,6 +508,100 @@ def test_solcast_stub_answers_like_the_real_actions() -> None:
     assert max(r["pv_estimate"] for r in rows) <= stub.PEAK_KW
 
 
+@pytest.mark.parametrize(
+    "now",
+    [
+        "2026-12-17T11:20:00+00:00",  # 12:20 local, the red nightly's hour
+        "2026-12-17T02:05:00+00:00",
+        "2026-06-21T19:40:00+00:00",  # summer time
+    ],
+)
+def test_seed_pins_now_on_the_pv_curve_whatever_the_hour(now) -> None:
+    # The PV curve followed the wall clock while the prices were shifted: around
+    # solar noon the LP waited for PV and the write scenario wrote nothing.
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    instant = datetime.fromisoformat(now)
+    store = seed.config_entries_store("E", "F", seed.WRITE_SCENARIO, now=instant)
+    (stub_entry,) = [
+        e for e in store["data"]["entries"] if e["domain"] == seed.SOLCAST_DOMAIN
+    ]
+    stub = _stub()
+    shift = stub_entry["data"][stub.HOUR_SHIFT]
+    assert seed.SOLCAST_HOUR_SHIFT == stub.HOUR_SHIFT
+    tz = ZoneInfo(fixture.SEED_TIMEZONE)
+    # "now" reads as PV_SHAPE_HOUR_AT_NOW: the afternoon, PV still on but falling.
+    local = instant.astimezone(tz)
+    assert (local.hour + local.minute / 60 + shift) % 24 == pytest.approx(
+        seed.PV_SHAPE_HOUR_AT_NOW
+    )
+    (row,) = stub.forecast_rows(instant, instant + timedelta(minutes=30), tz, shift)
+    assert row["pv_estimate"] == stub.synthetic_pv_kw(seed.PV_SHAPE_HOUR_AT_NOW + 0.25)
+    later = stub.synthetic_pv_kw(seed.PV_SHAPE_HOUR_AT_NOW + 1)
+    assert 0 < later < stub.synthetic_pv_kw(seed.PV_SHAPE_HOUR_AT_NOW)
+
+
+def test_seed_shifts_prices_and_pv_from_one_instant(tmp_path) -> None:
+    seed.seed_config_dir(tmp_path, 8123, seed.WRITE_SCENARIO)
+    store = json.loads((tmp_path / ".storage" / "core.config_entries").read_text())
+    (stub_entry,) = [
+        e for e in store["data"]["entries"] if e["domain"] == seed.SOLCAST_DOMAIN
+    ]
+    (prices,) = [
+        p for p in (tmp_path / ".storage").iterdir() if p.name.endswith("prices")
+    ]
+    days = json.loads(prices.read_text())["data"]["days"]
+    from datetime import datetime
+
+    fetched = datetime.fromisoformat(next(iter(days.values()))["fetched_at"])
+    assert stub_entry["data"][seed.SOLCAST_HOUR_SHIFT] == pytest.approx(
+        seed.shape_shift_hours(fetched, seed.PV_SHAPE_HOUR_AT_NOW)
+    )
+
+
+def test_solcast_stub_without_a_shift_follows_the_wall_clock() -> None:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    stub = _stub()
+    tz = ZoneInfo("Europe/Amsterdam")
+    start = datetime(2026, 12, 13, 12, 0, tzinfo=tz)
+    plain = stub.forecast_rows(start, start + timedelta(hours=2), tz)
+    zero = stub.forecast_rows(start, start + timedelta(hours=2), tz, 0.0)
+    assert plain == zero
+    shifted = stub.forecast_rows(start, start + timedelta(hours=2), tz, 24.0)
+    assert [r["pv_estimate"] for r in shifted] == [r["pv_estimate"] for r in plain]
+
+
+def test_solcast_stub_reads_the_shift_from_its_entry() -> None:
+    # Through the stub's own setup: the registered query answers on the shifted
+    # curve (16:00 local read as 14:30 + 0.25 h with a -1.5 h shift).
+    import asyncio
+    from datetime import datetime
+    from unittest.mock import MagicMock
+    from zoneinfo import ZoneInfo
+
+    stub = _stub()
+    hass = MagicMock()
+    hass.config.time_zone = "Europe/Amsterdam"
+    entry = MagicMock(data={stub.HOUR_SHIFT: -1.5})
+    assert asyncio.run(stub.async_setup_entry(hass, entry)) is True
+    handlers = {
+        c.args[1]: c.args[2] for c in hass.services.async_register.call_args_list
+    }
+    tz = ZoneInfo("Europe/Amsterdam")
+    start = datetime(2026, 12, 13, 16, 0, tzinfo=tz)
+    call = MagicMock(
+        data={
+            "start_date_time": start.isoformat(),
+            "end_date_time": (start + timedelta(minutes=30)).isoformat(),
+        }
+    )
+    (row,) = asyncio.run(handlers["query_forecast_data"](call))["data"]
+    assert row["pv_estimate"] == stub.synthetic_pv_kw(14.75) > 0
+
+
 def test_confirmed_seed_chooses_no_supplier_and_blocked_leaves_it_to_migration() -> (
     None
 ):

@@ -7,9 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.0.0-beta.73]
+## [1.0.0-beta.72.3]
 
-Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.73.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.73.md).
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.3.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.3.md).
 
 ### Fixed
 
@@ -32,6 +32,14 @@ Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.73.md`](docs/ems-ng/R
 - The plan-execution trace carries, per closed quarter, the planned action, import price, SoC at start and end, and whether a command was written. (PR #2751, Closes #2748). Tests: in `tests/ems/insight/test_plan_execution.py` `test_new_trace_fields_default_to_none`, `test_action_price_soc_and_command_flag_land_on_the_trace`, `test_soc_does_not_leak_into_the_next_quarter`, `test_command_with_none_power_is_not_written`; in `tests/ems/test_plan_execution_runner_wiring.py` `test_closed_trace_carries_action_price_and_soc`, `test_price_comes_from_the_problem_import_price`, `test_failing_reads_leave_none_and_do_not_raise`, `test_non_finite_soc_is_dropped`.
 - A sub-minimum export quarter is shown as self-consumption / PV pass-through, with its reason, in the plan series. (PR #2752, Closes #2749). Tests: in `tests/test_lp_plan_series.py` `test_a_192_step_plan_gives_192_rows_with_exactly_the_twelve_keys`, `test_sub_minimum_export_is_self_consume_with_its_reason`, `test_sub_minimum_export_current_quarter_gives_negative_self_consume_kw`; in `tests/dashboard/test_plan_section.py` `test_upcoming_shows_a_sub_minimum_export_as_self_consume_from_real_rows`.
 - The last 96 executed quarters are persisted and shown in the diagnostics as `quarter_history`. (PR #2753, Closes #2750). Tests: in `tests/ems/insight/test_evidence_sections.py` `test_history_entry_has_every_field_and_unmeasured_is_null`, `test_history_entry_planned_kw_is_kwh_over_a_quarter_hour`, `test_runner_writes_one_history_row_and_replaces_on_repeat`; in `tests/test_diagnostics.py` `test_quarter_history_block_shape_with_and_without_a_store`; in `tests/test_ems_evidence_store.py` `test_recent_quarter_history_bounds_orders_and_keeps_newest`, `test_recent_quarter_history_survives_flush_and_reload`.
+- Diagnostics `insight.missed` falls back to the stored daily evaluation when no in-memory report exists, and states a reason when no figure exists. (PR #2762, Closes #2755). Tests: in `tests/ems/insight/test_report.py` `test_missed_falls_back_to_the_stored_evaluation`, `test_missed_memory_report_wins_over_the_stored_record`, `test_missed_stored_not_computed_gives_its_reason`; in `tests/test_diagnostics.py` `test_insight_missed_reads_stored_evaluation_when_memory_is_empty`.
+- The netting headroom lower bound uses a p90 of the daily export, and a successful lower bound reports its own reason `lower_bound_used`. (PR #2785, Closes #2769). Tests: in `tests/ems/test_netting_headroom.py` `test_lower_bound_reason_is_lower_bound_used`, `test_empty_coverage_keeps_no_row_at_period_start`; in `tests/test_diagnostics.py` `test_insight_netting_headroom_fallback_shows_reason`.
+
+### Test and CI
+
+- Netting headroom is proven one minute before and at the turn of the year 31-12/1-1, and unconfirmed 2027 tariffs mask only 2027 quarters. (PR #2783, Closes #2770, Closes #2771). Tests: in `tests/ems/test_netting_headroom.py` `test_headroom_one_minute_before_new_year`, `test_headroom_zero_at_new_year`, `test_restart_at_midnight_is_stateless`; in `tests/ems/financial_validation/test_netting_horizon_crossing.py` `test_unconfirmed_2027_masks_only_2027_quarters_in_bridge`, `test_unconfirmed_2027_block_does_not_depend_on_the_window_start`.
+- Profitable grid charging is not blocked by the default profit threshold and margins; below break-even it stays blocked. (PR #2786, Closes #2772). Tests: in `tests/ems/test_optimizer_margins.py` `test_default_margins_allow_charging_above_break_even`, `test_default_margins_block_charging_below_break_even`.
+- Restart-cycle and dashboard e2e harness: the Solcast stub PV curve is pinned to one instant shared with the price seed, and a redirected switch write keeps its own direction (a stop is no longer sent as `turn_on`). Test seam only; no production behaviour changes. (PR #2763, Refs #2723). Tests: in `tests/test_write_targets.py` `test_switch_write_keeps_its_direction`, `test_only_switch_directions_are_kept`, `test_harness_mapping_sends_a_stop_as_a_stop`; in `tests/test_dashboard_e2e_harness.py` `test_seed_pins_now_on_the_pv_curve_whatever_the_hour`, `test_seed_shifts_prices_and_pv_from_one_instant`, `test_solcast_stub_without_a_shift_follows_the_wall_clock`, `test_solcast_stub_reads_the_shift_from_its_entry`.
 
 ## [1.0.0-beta.72.2]
 
