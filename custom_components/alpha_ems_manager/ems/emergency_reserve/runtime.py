@@ -25,6 +25,7 @@ from ...const import (
     CONF_EMERGENCY_LATITUDE,
     CONF_EMERGENCY_LONGITUDE,
     CONF_EMERGENCY_POSTCODE,
+    CONF_EMERGENCY_RESERVE_ALLOW_LOAD_BELOW_TARGET,
     CONF_EMERGENCY_RESERVE_ENABLED,
     CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT,
     CONF_EMERGENCY_TARGET_ANNOUNCED,
@@ -831,6 +832,9 @@ class EmergencyReserveRuntime:
             physical_floor_frac=battery.min_soc_frac,
             user_cap_frac=battery.max_soc_frac,
         )
+        load_below_target = (
+            options.get(CONF_EMERGENCY_RESERVE_ALLOW_LOAD_BELOW_TARGET) is True
+        )
         floors, percent_basis = size_reserve_with_basis(
             assessment,
             targets_with_normal(configured, normal),
@@ -843,6 +847,7 @@ class EmergencyReserveRuntime:
             critical_load_kw=critical,
             discharge_efficiency=eta,
             season_level=step_seasons,
+            allow_load_below_target=load_below_target,
         )
         self._floors, self._starts = floors, starts
         self._last_good = (tuple(floors), now)
@@ -907,6 +912,7 @@ class EmergencyReserveRuntime:
             current_season=step_seasons[0] if step_seasons else None,
             season_detail={
                 "weather_source": weather_source,
+                "load_below_target_allowed": load_below_target,
                 "threshold_c": risk_config.winter_threshold_c,
                 "window_start_month": risk_config.winter_start_month,
                 "window_end_month": risk_config.winter_end_month,
@@ -1014,6 +1020,7 @@ def emergency_reserve_diagnostics(
         "enabled": decision.enabled,
         "soc_below_step_floor": None if short is None else short.below_step_floor,
         "soc_below_level_target": (None if short is None else short.below_level_target),
+        "load_below_target_allowed": bool(detail.get("load_below_target_allowed")),
         "minutes_below": None if short is None else short.minutes_below,
         "minutes_below_level_target": (
             None if short is None else short.minutes_below_level_target

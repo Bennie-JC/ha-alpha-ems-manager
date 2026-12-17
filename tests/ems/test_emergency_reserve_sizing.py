@@ -421,6 +421,39 @@ def test_load_above_the_target_raises_it():
     assert floors[0] > TARGETS.winter
 
 
+def test_default_off_low_load_gives_the_level_target():
+    # Needs 8 % above the 10 % floor; winter target is 40 %.
+    floors, basis = _basis(_assess(RiskLevel.WINTER), load=0.2)
+    assert floors[0] == pytest.approx(TARGETS.winter)
+    assert basis == "target"
+
+
+def test_allow_load_below_target_uses_the_load_need():
+    floors, basis = _basis(
+        _assess(RiskLevel.WINTER), load=0.2, allow_load_below_target=True
+    )
+    assert floors[0] == pytest.approx(0.18)
+    assert basis == "load"
+
+
+def test_allow_load_below_target_keeps_the_target_when_load_needs_more():
+    floors, basis = _basis(
+        _assess(RiskLevel.WINTER), load=1.5, allow_load_below_target=True
+    )
+    assert floors[0] == pytest.approx(TARGETS.winter)
+    assert basis == "target"
+
+
+@pytest.mark.parametrize("load", [0.0, 0.05, 0.5, 3.0])
+@pytest.mark.parametrize("floor", [0.05, 0.10, 0.5])
+def test_allow_load_below_target_never_below_the_physical_floor(load, floor):
+    a = _assess(RiskLevel.STORM, T0, T0 + timedelta(hours=3))
+    out, _ = _basis(
+        a, load=load, physical_floor_frac=floor, allow_load_below_target=True
+    )
+    assert min(out) >= floor
+
+
 def test_custom_option_value_is_respected():
     floors, basis = _basis(
         _assess(RiskLevel.WINTER), load=0.01, targets=ReserveTargets(winter=0.45)
