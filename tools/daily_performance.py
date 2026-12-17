@@ -9,26 +9,141 @@ Home Assistant and never opens a network connection. See
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from daily_performance_lib import assumptions, cost, inputs, optimum, report
-from daily_performance_lib.window import STEP_H, build_window
+from daily_performance_lib import (
+    assumptions,
+    cost,
+    inputs,
+    optimum,
+    report,
+    snapshots,
+)
+from daily_performance_lib.window import STEP_H, TZ, build_window
+
+_EPILOG = """\
+Two modes, chosen by the arguments.
+
+Legacy mode: --start-diagnostics, with --statistics, --entity-map, --prices,
+--window-start and --history all required. Appends a JSON line to --history.
+
+Snapshot mode (no --start-diagnostics):
+  --snapshot-dir DIR     files plan_<ISO>.json and current_<ISO>.json (newest of
+                         each), OR both --plan-snapshot FILE and
+                         --current-snapshot FILE (diagnostics JSON)
+  --snapshot-time ISO    required; when the snapshot was taken (ISO with offset;
+                         a naive value means Europe/Amsterdam)
+  --plan-snapshot-time ISO  optional; default 17:30 local on the day of the
+                         plan's plan_meta.generated_at
+  --report-out FILE      required; the markdown report
+  --chart-out FILE       required; chart data JSON (per day: actual, baseline,
+                         plain, planned, optimum, missed)
+  --statistics/--entity-map/--prices  optional, all three or none; none means
+                         no hindsight optimum (flag optimum_skipped_no_inputs)
+  --window-start         default 17:00 local on the day of the plan snapshot
+  --history FILE         optional finance day rows (JSON or JSON lines); default:
+                         finance_days of the current snapshot
+A plan generated after --snapshot-time is refused (exit 2, plan_after_snapshot).
+A plan snapshot without plan_meta.generated_at is flagged plan_time_unknown.
+Every time is printed as local time with zone name and UTC offset.
+"""
+
+_LEGACY_REQUIRED = (
+    "statistics",
+    "entity_map",
+    "prices",
+    "window_start",
+    "history",
+)
+_SNAPSHOT_ONLY = (
+    "snapshot_dir",
+    "plan_snapshot",
+    "current_snapshot",
+    "snapshot_time",
+    "plan_snapshot_time",
+    "report_out",
+    "chart_out",
+)
+
+
+def _opt(name: str) -> str:
+    return "--" + name.replace("_", "-")
+
+
+def validate_args(args: argparse.Namespace) -> str:
+    """Return ``"legacy"`` or ``"snapshot"``; exit 2 with a message when invalid."""
+
+    def fail(message: str) -> None:
+        print(f"daily_performance: {message}", file=sys.stderr)
+        raise SystemExit(2)
+
+    given = [n for n in _SNAPSHOT_ONLY if getattr(args, n)]
+    if args.start_diagnostics:
+        if given:
+            fail(
+                "--start-diagnostics cannot be combined with "
+                + ", ".join(_opt(n) for n in given)
+            )
+        missing = [n for n in _LEGACY_REQUIRED if not getattr(args, n)]
+        if missing:
+            fail("legacy mode requires " + ", ".join(_opt(n) for n in missing))
+        return "legacy"
+    if not given:
+        fail("give --start-diagnostics (legacy) or --snapshot-dir (snapshot mode)")
+    if args.snapshot_dir and (args.plan_snapshot or args.current_snapshot):
+        fail(
+            "--snapshot-dir cannot be combined with --plan-snapshot/--current-snapshot"
+        )
+    if not args.snapshot_dir and bool(args.plan_snapshot) != bool(
+        args.current_snapshot
+    ):
+        fail("--plan-snapshot and --current-snapshot must be given together")
+    if not args.snapshot_dir and not args.plan_snapshot:
+        fail("snapshot mode needs --snapshot-dir or --plan-snapshot/--current-snapshot")
+    missing = [
+        n for n in ("snapshot_time", "report_out", "chart_out") if not getattr(args, n)
+    ]
+    if missing:
+        fail("snapshot mode requires " + ", ".join(_opt(n) for n in missing))
+    group = [getattr(args, n) for n in ("statistics", "entity_map", "prices")]
+    if any(group) and not all(group):
+        fail("--statistics, --entity-map and --prices must be given together")
+    for name in ("snapshot_time", "plan_snapshot_time", "window_start"):
+        value = getattr(args, name)
+        if value:
+            try:
+                snapshots.parse_local(value)
+            except ValueError:
+                fail(f"{_opt(name)} is not an ISO time: {value!r}")
+    return "snapshot"
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--start-diagnostics", required=True)
+    p = argparse.ArgumentParser(
+        description=__doc__,
+        epilog=_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p.add_argument("--start-diagnostics")
     p.add_argument("--end-diagnostics")
     p.add_argument("--later-diagnostics", action="append", default=[])
-    p.add_argument("--statistics", required=True)
-    p.add_argument("--entity-map", required=True)
-    p.add_argument("--prices", required=True)
-    p.add_argument("--window-start", required=True)
-    p.add_argument("--history", required=True)
+    p.add_argument("--statistics")
+    p.add_argument("--entity-map")
+    p.add_argument("--prices")
+    p.add_argument("--window-start")
+    p.add_argument("--history")
+    p.add_argument("--snapshot-dir")
+    p.add_argument("--plan-snapshot")
+    p.add_argument("--current-snapshot")
+    p.add_argument("--snapshot-time")
+    p.add_argument("--plan-snapshot-time")
+    p.add_argument("--report-out")
+    p.add_argument("--chart-out")
     p.add_argument("--battery-capacity-kwh", type=float)
     p.add_argument("--battery-spec")
     p.add_argument("--wear-eur-per-dc-kwh", type=float)
@@ -313,8 +428,75 @@ def _sensitivity(solve, round_trip, rec, assume) -> dict[str, Any]:
     }
 
 
+def run_snapshot(args: argparse.Namespace) -> int:
+    """Snapshot mode: table and chart data from the snapshot directory."""
+    if args.snapshot_dir:
+        plan_path = snapshots.newest(args.snapshot_dir, "plan")
+        current_path = snapshots.newest(args.snapshot_dir, "current")
+    else:
+        plan_path, current_path = Path(args.plan_snapshot), Path(args.current_snapshot)
+    plan_diag = inputs.diagnostics_root(inputs.read_json(str(plan_path)))
+    current = inputs.diagnostics_root(inputs.read_json(str(current_path)))
+    flags: list[str] = []
+    times = snapshots.resolve_times(
+        plan_diag,
+        args.snapshot_time,
+        args.plan_snapshot_time,
+        args.window_start,
+        flags,
+    )
+    rows = snapshots.finance_rows(current, args.history)
+    spec_file = inputs.read_json(args.battery_spec) if args.battery_spec else {}
+    if not isinstance(spec_file, dict):
+        raise inputs.InputError("battery spec must be a JSON object")
+    assume = assumptions.resolve_assumptions(
+        plan_diag,
+        {
+            "round_trip_percent": args.round_trip_percent,
+            "wear_eur_per_dc_kwh": args.wear_eur_per_dc_kwh,
+        },
+        spec_file,
+    )
+    flags.extend(assume.pop("flags"))
+    window_note = None
+    window_optimum = None
+    if args.statistics:
+        args.start_diagnostics = str(plan_path)
+        args.later_diagnostics = [str(current_path)]
+        args.window_start = times["window_start"]
+        rec = run(args)
+        flags.extend(f for f in rec["quality"] if f not in flags)
+        opt = rec.get("optimum_eur")
+        if rec.get("optimum_status") == "ok" and opt is not None:
+            day = snapshots.parse_local(rec["window_start"]).astimezone(TZ).date()
+            window_optimum = (day.isoformat(), opt)
+        window_note = report.markdown_table(rec)
+        optimum_line = f"Optimum status: {rec.get('optimum_status')}"
+    else:
+        flags.append("optimum_skipped_no_inputs")
+        optimum_line = "Optimum status: skipped (no statistics, entity map, prices)"
+    text = snapshots.table(rows, times, assume, flags, optimum_line)
+    if window_note:
+        text += "\nWindow detail:\n\n" + window_note
+    chart = snapshots.chart_data(rows, times, window_optimum)
+    chart["quality"] = flags
+    Path(args.report_out).write_text(text, encoding="utf-8")
+    Path(args.chart_out).write_text(
+        json.dumps(chart, sort_keys=True, indent=1) + "\n", encoding="utf-8"
+    )
+    sys.stdout.write(text)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    mode = validate_args(args)
+    if mode == "snapshot":
+        try:
+            return run_snapshot(args)
+        except (inputs.InputError, ValueError, OSError) as err:
+            print(f"daily_performance: {err}", file=sys.stderr)
+            return 2
     try:
         rec = run(args)
     except (inputs.InputError, ValueError) as err:

@@ -21,6 +21,52 @@ Options: `--end-diagnostics`, `--later-diagnostics` (repeatable),
 an ISO time (naive means local). A DST window has 92 or 100 quarters; this is
 reported as the quality flag `dst_window:<n>`.
 
+## Snapshot mode
+
+Without `--start-diagnostics` the tool reads the finance history that the
+diagnostics publish (`finance_days`) and a plan snapshot, and writes a report
+table and chart data. No hand calculation is needed. Example (synthetic names):
+
+```
+python tools/daily_performance.py \
+  --snapshot-dir snapshots/ --snapshot-time 2027-03-10T17:30:00+01:00 \
+  --report-out report.md --chart-out chart.json
+```
+
+Arguments (`--help` lists them):
+
+- `--snapshot-dir`: files `plan_<ISO>.json` and `current_<ISO>.json`
+  (diagnostics; the newest of each), or both `--plan-snapshot` and
+  `--current-snapshot` instead. The two forms cannot be mixed.
+- `--snapshot-time` (required): when the snapshot was taken. ISO with offset; a
+  naive value means Europe/Amsterdam.
+- `--plan-snapshot-time` (optional): default 17:30 local on the day of
+  `plan_meta.generated_at`.
+- `--report-out`, `--chart-out` (required): markdown table and chart JSON. The
+  chart holds `dates` and `series` with `actual`, `baseline`, `plain`,
+  `planned`, `optimum`, `missed` per day (`null` when unknown).
+- `--statistics`, `--entity-map`, `--prices`: all three or none. None means no
+  hindsight optimum (quality flag `optimum_skipped_no_inputs`). `--window-start`
+  defaults to 17:00 local on the day of the plan snapshot.
+- `--history`: optional finance day rows (JSON or JSON lines); default is
+  `finance_days` of the current snapshot. Snapshot mode never appends to it.
+
+Invalid combinations exit 2 with a message: `--start-diagnostics` together with
+any snapshot argument (including `--report-out`/`--chart-out`);
+`--snapshot-dir` with `--plan-snapshot`/`--current-snapshot`; only one of
+`--plan-snapshot`/`--current-snapshot`; a partial statistics group; a missing
+`--snapshot-time`, `--report-out` or `--chart-out`. Legacy mode keeps all its
+required arguments.
+
+Time handling: every time is printed as local time with zone name and UTC
+offset (for example `2027-03-10 17:30 CET (UTC+01:00)`), together with the
+snapshot time; internally all instants are UTC (`zoneinfo`), so 17:30 local is
+16:30 UTC in winter and 15:30 UTC in summer. A plan whose
+`plan_meta.generated_at` is later than `--snapshot-time` is refused (exit 2,
+`plan_after_snapshot`). A plan snapshot without `plan_meta.generated_at` is
+flagged `plan_time_unknown`. The table shows the assumptions (round trip,
+wear) and per day the efficiency source.
+
 ## Inputs
 
 - Diagnostics JSON: `insight.plan_net_cost_eur` (PLANNED, import + export +
