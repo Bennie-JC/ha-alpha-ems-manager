@@ -7,13 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Usage-dependent battery wear; the stored wear option is a floor
-
-- The plan takes the derived, usage-dependent marginal wear as the source. The stored `battery_throughput_cost_eur_per_kwh` is now only a floor: `value = max(derived, floor)`. A stored 0.0 has no effect, and clearing the option returns to the derived value. No new option and no config-entry migration; stored values are unchanged.
-- Documented defaults and unit: an installation investment of 11000 EUR (inverter and installation included, hybrid boiler excluded; an upper bound for the module cost) and a rated life of 10000 cycles at 22.8 kWh give about 0.0241 EUR per kWh throughput, with charge and discharge each counted and wear once per cycle. These are defaults the user can change; the unit is EUR per kWh throughput everywhere.
-- Warranty terms are sourced from the AlphaESS SMILE-G3 EU warranty conditions: years (10), throughput (3.11 MWh per kWh) and end capacity (70 %) are `confirmed`; residual value (40 %) and product family are `assumption`. Residual value (economic) and end-of-warranty capacity (physical) are kept apart.
-- The option label and description (EN and NL), `docs/en/configuration.md`, `docs/nl/configuration.md` and `docs/ems-ng/LP_SETTINGS.md` now say floor instead of override (#2624).
-
 ## [1.0.0-beta.72]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.md). Evidence per gate point: [`docs/ems-ng/RELEASE_GATE_BETA72.md`](docs/ems-ng/RELEASE_GATE_BETA72.md).
@@ -86,6 +79,178 @@ Release: published as a full release (`release.yml` dispatched with `prerelease=
 
 - Synthetic scenario-comparison harness with an optional replay mode (#2562, #2566).
 - Test files per gate point are listed in `docs/ems-ng/RELEASE_GATE_BETA72.md`.
+
+### Usage-dependent battery wear; the stored wear option is a floor (#2624)
+
+- The plan takes the derived, usage-dependent marginal wear as the source. The stored `battery_throughput_cost_eur_per_kwh` is now only a floor: `value = max(derived, floor)`. A stored 0.0 has no effect, and clearing the option returns to the derived value. No new option and no config-entry migration; stored values are unchanged.
+- Documented defaults and unit: an installation investment of 11000 EUR (inverter and installation included, hybrid boiler excluded; an upper bound for the module cost) and a rated life of 10000 cycles at 22.8 kWh give about 0.0241 EUR per kWh throughput, with charge and discharge each counted and wear once per cycle. These are defaults the user can change; the unit is EUR per kWh throughput everywhere.
+- Warranty terms are sourced from the AlphaESS SMILE-G3 EU warranty conditions: years (10), throughput (3.11 MWh per kWh) and end capacity (70 %) are `confirmed`; residual value (40 %) and product family are `assumption`. Residual value (economic) and end-of-warranty capacity (physical) are kept apart.
+- The option label and description (EN and NL), `docs/en/configuration.md`, `docs/nl/configuration.md` and `docs/ems-ng/LP_SETTINGS.md` now say floor instead of override (#2624).
+
+### Wear correction: defaults, floor and provenance (gate point 10)
+
+- Defaults of the derived wear cost: investment 11000 EUR, 10000 warranty cycles, residual value 0 %, giving about 0.0241 EUR per kWh throughput, counted once per cycle. The stored `battery_throughput_cost_eur_per_kwh` is only a floor (#2621, #2679, #2703); `parameter_provenance.wear` names the source (#2621).
+- Diagnostics `wear_cost` explains source, floor and warranty terms; the user-entered warranty cycles are an `assumption` (#2623, #2710). The option texts, docs and notes say floor instead of override (#2624, #2707).
+- Pure usage-dependent marginal wear model with a learned usage ratio, fed into every wear reader (#2620, #2632, #2622, #2698).
+- Calendar-ageing report and expected remaining life; the calendar share of 0.3 is an assumption, not a measurement (#2635, #2711).
+- Tests pin the winter reserve and the wear value after a restart and on an idle day (#2643, #2712). Options keep-tests cover the winter window and the wear floor fields (#2638, #2708).
+
+### Netting headroom resolver and settlement period (gate point 11)
+
+- Pure netting headroom resolver, wired into the runner and the bridge so the headroom drives the planner (#2667, #2669, #2685, #2700).
+- Optional netting settlement period start (#2668, #2689).
+- Diagnostics show the headroom source, period, reliability and fallback, and the netting budget with a bridge-level `partial_year` test (#2670, #2704, #2646, #2694).
+
+### Price watch, replan and price sensors (gate point 12)
+
+- Generic `PriceWatch` with per-day content signatures, wired into the coordinator for every price source; a new price day or a corrected price triggers a replan (#2659, #2661, #2673, #2697).
+- Retry once after the remaining wait when the planner rejects a price event inside the 60 s window (#2660, #2675).
+- Diagnostics `price.watch` and `plan.last_replan` (#2662, #2705).
+- `next_day_available` is defined per target day in both price paths; a missing current quarter names its own reason and the add-time window is pinned (#2658, #2663, #2664, #2687, #2690).
+
+### 2027 supplier terms (gate point 13)
+
+- Complete the 2027 supplier terms in the registry with sources; unpublished values stay unconfirmed and unpriced (#2647, #2681). Registry hygiene for confirmed components (#2640, #2676).
+- A confirmed statutory year from 2027 needs a source and a matching quoted value (#2651, #2702); generic 2027 completeness test over every bundled profile (#2652, #2701).
+- Tariff gate and fallback tests run over every supplier and contract of the bundled registry; unconfirmed markup keeps reserve recovery and blocks arbitrage (#2654, #2706, #2649, #2671).
+- Year-transition tests with real calculator tariffs and a restart around the new year (#2648, #2672).
+- Daily local next-year tariff status check in diagnostics (#2653, #2692); dashboard safe-fallback card while tariffs are unconfirmed (#2650, #2666).
+
+### No Home Assistant repair issues for tariffs (gate point 14)
+
+- The registry-update repair issue and the tariff-notice repair issues are removed and leftovers are deleted at startup; no Home Assistant notification is created (#2655, #2656, #2686, #2691).
+
+### Floor hold and hold rows (gate point 15)
+
+- The floor hold arms on an SoC change inside the margin, also between quarter ticks (#2677, #2693).
+- An explicit LP hold row above the floor is executed with a volatile dispatch hold; a hold that is not executed is modelled as `self_consume` in the plan row and the sensor (#2629, #2665, #2627, #2633, #2628, #2642, #2630, #2682).
+- Restart and idle cases, a scenario test and an LP-intent basis for `battery_plan` (#2636, #2684, #2631, #2695, #2634, #2696).
+- Winter reserve: configurable winter window (start and end month) in the options flow and the reserve runtime, per-step levels, the winter-season decision in diagnostics, and tests for every level and the never-zero floor (#2616, #2626, #2617, #2674, #2618, #2678, #2619, #2680, #2639, #2657).
+- Round-trip efficiency is equal in sensor, diagnostics and LP input, also after a restart (#2615, #2625, #2637, #2644).
+
+### CI and test repairs (gate point 16)
+
+- Tests only, plus a None guard: repairs of integration drift on the line (PRs #2610, #2613, #2683, #2688, #2699, #2709, #2713, #2714). CI image pulls use the public ECR mirror with retry (PRs #2614, #2645).
+
+### Merged PR and issue index
+
+Every merged PR of the line with the issue it closes (PR #2611 and #2601 are the earlier release-docs PRs for #2571; this integration step supersedes them).
+
+- PR #2713: no issue
+- PR #2714: no issue
+- PR #2703: #2621
+- PR #2710: #2623
+- PR #2712: #2643
+- PR #2705: #2662
+- PR #2711: #2635
+- PR #2707: no issue
+- PR #2708: #2638
+- PR #2709: no issue
+- PR #2706: #2654
+- PR #2704: #2670
+- PR #2698: #2622
+- PR #2702: #2651
+- PR #2701: #2652
+- PR #2700: #2669
+- PR #2697: #2661
+- PR #2699: no issue
+- PR #2681: #2647
+- PR #2692: #2653
+- PR #2696: #2634
+- PR #2683: #2660
+- PR #2695: #2631
+- PR #2693: #2677
+- PR #2691: no issue
+- PR #2694: #2646
+- PR #2690: #2664
+- PR #2688: no issue
+- PR #2679: #2621
+- PR #2685: #2667
+- PR #2689: #2668
+- PR #2687: #2658
+- PR #2686: #2656
+- PR #2684: #2636
+- PR #2680: #2619
+- PR #2682: #2630
+- PR #2678: #2618
+- PR #2676: #2640
+- PR #2675: #2660
+- PR #2674: #2617
+- PR #2673: #2659
+- PR #2672: #2648
+- PR #2671: #2649
+- PR #2657: #2639
+- PR #2666: #2650
+- PR #2665: #2629
+- PR #2645: no issue
+- PR #2644: #2637
+- PR #2642: #2628
+- PR #2633: #2627
+- PR #2632: #2620
+- PR #2626: #2616
+- PR #2625: #2615
+- PR #2614: no issue
+- PR #2613: no issue
+- PR #2612: #2580
+- PR #2607: #2576
+- PR #2610: no issue
+- PR #2611: #2571
+- PR #2609: #2557, #2558
+- PR #2608: #2544
+- PR #2606: #2578, #2579
+- PR #2605: #2559
+- PR #2604: no issue
+- PR #2603: #2482
+- PR #2601: #2571
+- PR #2599: #2553
+- PR #2600: #2526
+- PR #2598: #2542
+- PR #2597: #2552
+- PR #2592: #2481, #2483
+- PR #2596: #2594, #2595
+- PR #2593: #2525
+- PR #2591: #2498
+- PR #2590: #2538
+- PR #2589: #2497
+- PR #2587: #2494, #2496
+- PR #2588: #2524
+- PR #2586: #2507
+- PR #2585: #2479, #2480
+- PR #2584: #2523
+- PR #2583: #2506
+- PR #2582: #2495
+- PR #2581: #2505
+- PR #2575: #2493
+- PR #2573: #2504
+- PR #2574: #2550
+- PR #2572: #2519
+- PR #2570: #2521
+- PR #2569: #2534
+- PR #2568: #2551
+- PR #2567: #2545
+- PR #2563: #2535
+- PR #2565: #2520
+- PR #2566: #2539
+- PR #2564: #2518
+- PR #2560: #2543
+- PR #2561: #2540
+- PR #2556: #2515, #2516
+- PR #2562: #2536
+- PR #2555: #2527, #2530
+- PR #2554: #2517
+- PR #2549: #2533
+- PR #2548: #2528, #2531
+- PR #2547: #2541
+- PR #2546: #2529
+- PR #2514: #2501, #2502
+- PR #2522: #2508, #2509, #2510
+- PR #2513: #2503
+- PR #2512: #2499
+- PR #2511: #2500
+- PR #2491: #2484
+- PR #2492: #2485
+- PR #2490: #2486
+- Also referenced without being closed: #2641 (CI image pull retry, PR #2645), #2655 (PR #2691), #2663 (PR #2690).
 
 ## [1.0.0-beta.71]
 
