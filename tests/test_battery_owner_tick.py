@@ -119,7 +119,10 @@ def test_a_failing_owner_step_does_not_stop_sampling(caplog) -> None:
 def test_no_new_listener_is_registered() -> None:
     src = inspect.getsource(AlphaEmsCoordinator.async_start)
     assert src.count("async_track_time_interval(") == 1
-    assert src.count("async_track_time_change(") == 1
+    # The quarter boundary, plus the daily local tariff status check (#2692),
+    # which fires once at local midnight, reads the bundled registry only and
+    # touches no device.
+    assert src.count("async_track_time_change(") == 2
     assert "owner" not in src
 
 

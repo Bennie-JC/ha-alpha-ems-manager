@@ -565,10 +565,10 @@ def test_the_probe_names_no_service_and_no_entity_write() -> None:
 
 
 def test_the_probe_adds_no_second_cadence() -> None:
-    """It samples the snapshot the caller already read. Eight call sites.
+    """It samples the snapshot the caller already read. Nine call sites.
 
     **The count is a fence, not a target.** Every one of these is a place that reads
-    device state, and an unnoticed eighth is exactly what this test exists to catch.
+    device state, and an unnoticed tenth is exactly what this test exists to catch.
 
     Five until beta.47, which added two, both read-only observers of an arm already
     in flight: the dispatch-register subscription, and the bounded post-arm sweep.
@@ -580,6 +580,11 @@ def test_the_probe_adds_no_second_cadence() -> None:
     Eight since the battery-owner release, which reads the snapshot once under the
     execution lock to hand it to the abort-scope stop. It is a one-shot on a
     takeover, not a cadence, and it writes nothing itself.
+
+    Nine since the SoC-change trigger of the floor hold (#2677), whose one-shot
+    evaluation reads the snapshot under the execution lock. It is event-driven,
+    debounced and skipped while the lock is held, so it adds no periodic cadence,
+    and the read itself writes nothing.
     """
     import inspect
 
@@ -587,7 +592,7 @@ def test_the_probe_adds_no_second_cadence() -> None:
 
     source = inspect.getsource(module)
 
-    assert source.count("read_snapshot(self.hass, options=self._schedule_options)") == 8
+    assert source.count("read_snapshot(self.hass, options=self._schedule_options)") == 9
 
 
 async def test_the_probe_is_bounded(

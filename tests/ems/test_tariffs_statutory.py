@@ -71,7 +71,17 @@ def test_valid_block_changes_lookup_for_that_year_only():
 
 
 def test_missing_year_still_returns_none_never_zero():
-    reg = load_registry(_doc([_year(year=2028, valid_from="2028-01-01")]))
+    reg = load_registry(
+        _doc(
+            [
+                _year(
+                    year=2028,
+                    valid_from="2028-01-01",
+                    source_quote="Synthetic quote: energy tax 0.05 EUR per kWh.",
+                )
+            ]
+        )
+    )
     rules = rules_from_registry(reg)
     # 2028 is covered; a rule set without any period for the date keeps None
     # semantics through RuleValue(None, ...): an empty base shows no value.
