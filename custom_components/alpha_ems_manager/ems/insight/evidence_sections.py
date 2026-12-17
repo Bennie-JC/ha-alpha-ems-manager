@@ -24,6 +24,39 @@ SECTION_QUARTER_HISTORY = "quarter_history"
 _QUARTER_H = 0.25
 
 
+#: Minimum disagreement (kWh) between measured and SoC-implied energy that
+#: counts as a mismatch: the SoC samples do not align to the quarter edges.
+SOC_MISMATCH_FLOOR_KWH = 0.3
+#: Share of the SoC-implied energy that is tolerated on top: AC (measured)
+#: energy differs from DC (SoC) energy by the conversion loss.
+SOC_MISMATCH_FRACTION = 0.35
+
+
+def soc_cross_check(
+    measured_kwh: float | None,
+    soc_start_pct: float | None,
+    soc_end_pct: float | None,
+    capacity_kwh: float | None,
+) -> tuple[float | None, bool | None]:
+    """Return ``(soc_delta_kwh, soc_mismatch)``; charge positive.
+
+    ``(None, None)`` when an input is missing, the capacity is not positive or
+    the quarter was not measured (an unmeasured quarter is never a mismatch).
+    A mismatch is a flag only; the measured value is never changed.
+    """
+    if (
+        measured_kwh is None
+        or soc_start_pct is None
+        or soc_end_pct is None
+        or capacity_kwh is None
+        or capacity_kwh <= 0
+    ):
+        return None, None
+    delta = (soc_end_pct - soc_start_pct) / 100.0 * capacity_kwh
+    limit = max(SOC_MISMATCH_FLOOR_KWH, SOC_MISMATCH_FRACTION * abs(delta))
+    return delta, abs(measured_kwh - delta) > limit
+
+
 def _value(value: float | int | None, label: str, reason: str) -> dict[str, Any]:
     if value is None:
         return not_computed(reason)
@@ -55,13 +88,17 @@ def execution_entry(trace: QuarterTrace) -> dict[str, Any]:
             trace.planned_battery_kwh, LABEL_MODEL, "no_plan"
         ),
         "measured_battery_kwh": _value(
-            trace.measured_battery_kwh, LABEL_MEASURED, "no_samples"
+            trace.measured_battery_kwh,
+            LABEL_MEASURED,
+            trace.measured_reason or "no_samples",
         ),
         "commanded_battery_kw": _value(
             trace.commanded_battery_kw, LABEL_MODEL, "no_command"
         ),
         "measured_battery_kw": _value(
-            trace.measured_battery_kw, LABEL_MEASURED, "no_samples"
+            trace.measured_battery_kw,
+            LABEL_MEASURED,
+            trace.measured_reason or "no_samples",
         ),
         "measured_grid_kw": _value(
             trace.measured_grid_kw, LABEL_MEASURED, "no_grid_samples"
@@ -73,13 +110,22 @@ def execution_entry(trace: QuarterTrace) -> dict[str, Any]:
     }
 
 
-def history_entry(trace: QuarterTrace) -> dict[str, Any]:
+def history_entry(
+    trace: QuarterTrace, capacity_kwh: float | None = None
+) -> dict[str, Any]:
     """The ``quarter_history`` row: plain numbers, strings, bools or None.
 
-    Every field is always present; a value that was not measured is None.
+    Every field is always present; a value that was not measured is None and
+    ``measured_reason`` says why (None when measured).
     ``planned_battery_kw`` is ``planned_battery_kwh / 0.25`` (charge positive).
     """
     planned = trace.planned_battery_kwh
+    soc_delta, soc_mismatch = soc_cross_check(
+        trace.measured_battery_kwh,
+        trace.soc_start_pct,
+        trace.soc_end_pct,
+        capacity_kwh,
+    )
     return {
         "quarter_start": trace.slot_start.astimezone(UTC).isoformat(),
         "planned_action": trace.planned_action,
@@ -88,8 +134,12 @@ def history_entry(trace: QuarterTrace) -> dict[str, Any]:
         "price": trace.price,
         "measured_battery_kw": trace.measured_battery_kw,
         "measured_battery_kwh": trace.measured_battery_kwh,
+        "measured_reason": trace.measured_reason,
+        "measured_coverage": trace.measured_coverage,
         "soc_start_pct": trace.soc_start_pct,
         "soc_end_pct": trace.soc_end_pct,
+        "soc_delta_kwh": soc_delta,
+        "soc_mismatch": soc_mismatch,
         "command_written": trace.command_written,
     }
 

@@ -123,3 +123,33 @@ def test_non_finite_soc_is_dropped(bad) -> None:
     trace = _feed_quarter(coord, runner, bad)
     assert trace.soc_start_pct is None
     assert trace.soc_end_pct is None
+
+
+def test_closed_trace_takes_battery_values_from_the_coordinator_flow_meter() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.battery_flow_meter import (
+        BatteryFlowMeter,
+    )
+
+    coord = _coordinator(_real_step_solver(0.1, 0.0, 0.0))
+    runner = _planned(coord)
+    meter = BatteryFlowMeter(SLOT.tzinfo)
+    coord.battery_flow_meter = meter
+    coord.read_flows = _flows  # instant samples say 0 W battery
+    coord.read_soc_percent = lambda: 50.0
+    for minute in range(0, 17):
+        moment = SLOT + timedelta(minutes=minute)
+        meter.add_sample(moment, -8000.0)  # the meter saw an 8 kW discharge
+        runner.feed_net_return(coord, moment, _view())
+    trace = runner.plan_execution.traces[-1]
+    assert trace.measured_reason is None
+    assert trace.measured_battery_kwh == pytest.approx(-2.0, abs=0.05)
+    assert trace.measured_battery_kw == pytest.approx(-8.0, abs=0.2)
+
+
+def test_closed_trace_without_a_flow_meter_has_no_value_and_a_reason() -> None:
+    coord = _coordinator(_real_step_solver(0.1, 0.0, 0.0))
+    runner = _planned(coord)
+    trace = _feed_quarter(coord, runner, 40.0)
+    assert trace.measured_battery_kwh is None
+    assert trace.measured_battery_kw is None
+    assert trace.measured_reason == "no_meter"

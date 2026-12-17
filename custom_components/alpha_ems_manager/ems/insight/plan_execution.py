@@ -1,12 +1,15 @@
 """Plan-versus-execution record per quarter (pure, no HA imports).
 
-Compares the planned battery AC energy of a quarter with the energy measured
-from the flow samples of that quarter. Sign convention: charge positive.
+Compares the planned battery AC energy of a quarter with the energy the
+``BatteryFlowMeter`` measured for that quarter (the instant samples here only
+count samples, grid power and SoC; they never give battery power or energy).
+Sign convention: charge positive.
 """
 
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from statistics import median
@@ -72,6 +75,11 @@ class QuarterTrace:
     soc_end_pct: float | None = None
     #: True when a battery command with a power was published for the quarter.
     command_written: bool | None = None
+    #: Why the measured battery values are None: ``no_meter``, ``not_held`` or
+    #: ``low_coverage``; None when they are measured.
+    measured_reason: str | None = None
+    #: Coverage (0..1) of the meter quarter the values come from, when held.
+    measured_coverage: float | None = None
 
 
 @dataclass(frozen=True)
@@ -79,9 +87,11 @@ class UnplannedQuarter:
     """A closed quarter that had flow samples but no plan (wear exposure only)."""
 
     slot_start: datetime
-    #: Mean net battery power over the samples, charge positive.
-    measured_battery_kw: float
+    #: Mean net battery power from the flow meter, charge positive; None when
+    #: the meter has no sufficiently covered quarter (see ``measured_reason``).
+    measured_battery_kw: float | None
     samples: int
+    measured_reason: str | None = None
 
 
 @dataclass
@@ -92,11 +102,7 @@ class PlanExecutionTrace:
     _planned: dict[datetime, _PlanRecord] = field(default_factory=dict)
     _slot: datetime | None = None
     _samples: int = 0
-    _kwh: float = 0.0
-    _last: tuple[datetime, float] | None = None
     _commands: dict[datetime, tuple[datetime, float]] = field(default_factory=dict)
-    _net_w_sum: float = 0.0
-    _abs_w_sum: float = 0.0
     _grid_w_sum: float = 0.0
     _grid_n: int = 0
     _response_s: float | None = None
@@ -166,30 +172,27 @@ class PlanExecutionTrace:
         grid_import_w: float | None = None,
         grid_export_w: float | None = None,
         soc_pct: float | None = None,
+        measure: Callable[[datetime], Any] | None = None,
+        min_coverage: float = 0.0,
     ) -> QuarterTrace | None:
         """Add one flow sample; a sample in a new quarter closes the old one.
 
-        Returns the closed ``QuarterTrace`` when a quarter closed, else ``None``.
+        ``measure`` returns the closed meter quarter (charge, discharge and
+        coverage) for a quarter start; see ``close``. Returns the closed
+        ``QuarterTrace`` when a quarter closed, else ``None``.
         """
         if charge_w is None and discharge_w is None:
             return None
-        closed = self.close(now)
+        closed = self.close(now, measure, min_coverage)
         slot = _floor(now)
         net_w = (charge_w or 0.0) - (discharge_w or 0.0)
         if self._slot is None:
             self._slot = slot
-        if self._last is not None:
-            dt_h = (now - self._last[0]).total_seconds() / 3600.0
-            if dt_h > 0:
-                self._kwh += self._last[1] * dt_h / 1000.0
-        self._last = (now, net_w)
         self._samples += 1
         if soc_pct is not None:
             if self._soc_first is None:
                 self._soc_first = float(soc_pct)
             self._soc_last = float(soc_pct)
-        self._net_w_sum += net_w
-        self._abs_w_sum += abs(net_w)
         if grid_import_w is not None or grid_export_w is not None:
             self._grid_w_sum += (grid_import_w or 0.0) - (grid_export_w or 0.0)
             self._grid_n += 1
@@ -201,8 +204,19 @@ class PlanExecutionTrace:
                 self._response_s = (now - max(command[0], slot)).total_seconds()
         return closed
 
-    def close(self, now: datetime) -> QuarterTrace | None:
-        """Emit the open quarter when ``now`` lies in a later one."""
+    def close(
+        self,
+        now: datetime,
+        measure: Callable[[datetime], Any] | None = None,
+        min_coverage: float = 0.0,
+    ) -> QuarterTrace | None:
+        """Emit the open quarter when ``now`` lies in a later one.
+
+        The measured battery energy and power come only from ``measure`` (the
+        flow meter's closed quarter). A quarter the meter does not hold, or
+        holds with a coverage below ``min_coverage``, is None with a reason;
+        the instant samples are never used and nothing is held forward.
+        """
         if self._slot is None or _floor(now) <= self._slot:
             return None
         slot = self._slot
@@ -210,45 +224,55 @@ class PlanExecutionTrace:
         planned = None if record is None else record.battery_kwh
         trace = None
         self.last_unplanned = None
+        measured_kwh: float | None = None
+        measured_kw: float | None = None
+        abs_kw: float | None = None
+        reason: str | None = "no_meter"
+        coverage: float | None = None
+        if measure is not None:
+            held = measure(slot)
+            if held is None:
+                reason = "not_held"
+            else:
+                coverage = float(held.coverage)
+                if coverage < min_coverage:
+                    reason = "low_coverage"
+                else:
+                    reason = None
+                    hours = QUARTER.total_seconds() / 3600.0
+                    measured_kwh = held.charge_kwh - held.discharge_kwh
+                    measured_kw = measured_kwh / hours
+                    abs_kw = (held.charge_kwh + held.discharge_kwh) / hours
         if planned is None and self._samples >= 1:
             self.last_unplanned = UnplannedQuarter(
-                slot, self._net_w_sum / self._samples / 1000.0, self._samples
+                slot, measured_kw, self._samples, reason
             )
         if planned is not None:
-            measured = None
-            if self._samples >= 1 and self._last is not None:
-                # Hold the last sample to the quarter end (left Riemann).
-                tail_h = (slot + QUARTER - self._last[0]).total_seconds() / 3600.0
-                measured = self._kwh + self._last[1] * max(tail_h, 0.0) / 1000.0
             command = self._commands.get(slot)
             trace = QuarterTrace(
                 slot,
                 planned,
-                measured,
+                measured_kwh,
                 self._samples,
                 commanded_battery_kw=command[1] if command else None,
-                measured_battery_kw=(
-                    self._net_w_sum / self._samples / 1000.0 if self._samples else None
-                ),
+                measured_battery_kw=measured_kw,
                 measured_grid_kw=(
                     self._grid_w_sum / self._grid_n / 1000.0 if self._grid_n else None
                 ),
                 first_response_s=self._response_s if command else None,
-                mean_abs_battery_kw=(
-                    self._abs_w_sum / self._samples / 1000.0 if self._samples else None
-                ),
+                mean_abs_battery_kw=abs_kw,
                 planned_action=None if record is None else record.action,
                 price=None if record is None else record.price,
                 soc_start_pct=self._soc_first,
                 soc_end_pct=self._soc_last,
                 command_written=command is not None,
+                measured_reason=reason,
+                measured_coverage=coverage,
             )
             self.traces.append(trace)
             if record is not None and record.no_command:
                 self._count_hold(record, trace)
         self._commands.pop(slot, None)
-        self._net_w_sum = 0.0
-        self._abs_w_sum = 0.0
         self._grid_w_sum = 0.0
         self._grid_n = 0
         self._response_s = None
@@ -256,8 +280,6 @@ class PlanExecutionTrace:
         self._soc_last = None
         self._slot = None
         self._samples = 0
-        self._kwh = 0.0
-        self._last = None
         return trace
 
     def _count_hold(self, record: _PlanRecord, trace: QuarterTrace) -> None:

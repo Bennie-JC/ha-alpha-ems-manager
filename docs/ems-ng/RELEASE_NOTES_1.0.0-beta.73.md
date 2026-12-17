@@ -96,3 +96,18 @@ The daily financial measurement work gives every figure one set of assumptions, 
 | `test_times_state_zone` | tests/tools/test_daily_performance_snapshots.py | Every printed time carries zone and offset, and the snapshot time is shown. |
 | `test_argument_combinations_validated` | tests/tools/test_daily_performance_snapshots.py | Every invalid argument combination exits 2. |
 | `test_plan_time_unknown_flagged` | tests/tools/test_daily_performance_snapshots.py | A plan snapshot without `plan_meta` is flagged `plan_time_unknown`. |
+
+### Quarter battery values from the flow meter, SoC cross-check (#2855, #2856)
+
+The quarter battery power and energy of a closed quarter come from `BatteryFlowMeter` only. A quarter below `MIN_QUARTER_COVERAGE` or not held by the meter is null with `measured_reason`; no instant-sample value is stored, held forward or read as a fallback (wear exposure, achievable-power learning and the hold counters follow). Each `quarter_history` row gets `soc_delta_kwh` and `soc_mismatch` (a flag only); see `QUARTER_WATCH_FIELDS.md`.
+
+| Test | File | What it proves |
+| --- | --- | --- |
+| `test_values_come_from_the_meter_and_ignore_the_instant_samples` | tests/ems/insight/test_plan_execution.py | Energy and power are the meter's, not the instant samples'. |
+| `test_a_single_sample_quarter_is_low_coverage_not_held_forward` | tests/ems/insight/test_plan_execution.py | A thinly covered quarter is null with `low_coverage`. |
+| `test_meter_without_the_quarter_gives_not_held` | tests/ems/insight/test_plan_execution.py | A quarter the meter lacks is null with `not_held`. |
+| `test_hold_counters_use_the_meter_value_not_the_instant_samples` | tests/ems/insight/test_plan_execution.py | The hold counters read the meter value. |
+| `test_runner_never_falls_back_to_a_live_power_read` | tests/ems/insight/test_wear_exposure.py | Wear exposure counts a null quarter as missing. |
+| `test_closed_trace_takes_battery_values_from_the_coordinator_flow_meter` | tests/ems/test_plan_execution_runner_wiring.py | The runner wires the coordinator meter into the trace. |
+| `test_soc_cross_check_flags_the_beta72_export_quarter` | tests/ems/insight/test_evidence_sections.py | The beta.72.3 quarter is flagged. |
+| `test_runner_passes_the_configured_capacity_to_the_history_row` | tests/ems/insight/test_evidence_sections.py | The runner passes the configured capacity. |

@@ -71,8 +71,12 @@ separate and unchanged.
 | `quarters[].planned_battery_kw` | kW | `planned_battery_kwh / 0.25`, charge positive. |
 | `quarters[].planned_battery_kwh` | kWh | Planned battery AC energy of the quarter, charge positive. |
 | `quarters[].price` | EUR/kWh | Import price used for the quarter; null when unknown. |
-| `quarters[].measured_battery_kw` | kW | Mean measured battery power, charge positive; null when unmeasured. |
-| `quarters[].measured_battery_kwh` | kWh | Measured battery AC energy; null when unmeasured. |
+| `quarters[].measured_battery_kw` | kW | Battery power of the quarter from `BatteryFlowMeter` (net energy / 0.25), charge positive; null when unmeasured. Never an instant-sample mean and never held forward. |
+| `quarters[].measured_battery_kwh` | kWh | Measured battery AC energy (charge minus discharge) from `BatteryFlowMeter`; null when unmeasured. |
+| `quarters[].measured_reason` | text | Why the measured values are null: `not_held` (the meter has no closed quarter), `low_coverage` (below `MIN_QUARTER_COVERAGE`) or `no_meter`; null when measured. |
+| `quarters[].measured_coverage` | 0..1 | Coverage of the meter quarter; null when the meter did not hold it. |
 | `quarters[].soc_start_pct` | % | First SoC sampled in the quarter; null when none. |
 | `quarters[].soc_end_pct` | % | Last SoC sampled in the quarter; null when none. |
+| `quarters[].soc_delta_kwh` | kWh | `(soc_end_pct - soc_start_pct) / 100 * battery_capacity_kwh`, charge positive; null when an input or the measured value is missing. The SoC samples are the first and last in the quarter, not the exact boundaries. |
+| `quarters[].soc_mismatch` | bool | True when `abs(measured_battery_kwh - soc_delta_kwh) > max(SOC_MISMATCH_FLOOR_KWH, SOC_MISMATCH_FRACTION * abs(soc_delta_kwh))` (0.3 kWh and 0.35, `ems/insight/evidence_sections.py`; the fraction absorbs conversion loss). Flag only: the measured value is never changed. Null for an unmeasured quarter. |
 | `quarters[].command_written` | bool | A battery command with a power was published for the quarter; null when unknown. |

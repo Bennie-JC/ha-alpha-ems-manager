@@ -329,7 +329,6 @@ from .net_return import (
     _finite,
     _quarter_floor,
 )
-from .normalization import split_battery_power
 from .shadow_evidence import (
     VERDICT_NOT_RECOGNISED,
     ShadowEvidence,
@@ -2136,6 +2135,12 @@ def apply_strategy(
         _LOGGER.debug("Insight strategy update failed", exc_info=True)
 
 
+def _flow_meter_quarter(coordinator: Any) -> Any:
+    """The flow meter's ``closed_quarter`` of the coordinator, or None."""
+    meter = getattr(coordinator, "battery_flow_meter", None)
+    return meter.closed_quarter if isinstance(meter, BatteryFlowMeter) else None
+
+
 def _measured_soc_kwh(coordinator: Any) -> float | None:
     """Measured stored energy in kWh; None without a usable percent or capacity."""
     try:
@@ -2927,6 +2932,8 @@ class ShadowRunner:
                     getattr(flows, "grid_import_w", None),
                     getattr(flows, "grid_export_w", None),
                     soc_pct=soc_pct,
+                    measure=_flow_meter_quarter(coordinator),
+                    min_coverage=MIN_QUARTER_COVERAGE,
                 )
                 if closed is not None:
                     self._record_closed_quarter(coordinator, closed, view.tz)
@@ -3083,22 +3090,17 @@ class ShadowRunner:
     def _record_wear_exposure(coordinator: Any, trace: Any, tz: Any) -> None:
         """Add a closed quarter to the wear exposure counter (never raises).
 
-        Power is the closed trace's measured battery power, else a direct read
-        of the battery power entity. No temperature source is read today.
+        Power is the closed trace's meter-based battery power; a quarter without
+        one counts as missing (no instant read). No temperature source is read
+        today.
         """
         try:
             state = getattr(coordinator, "wear_exposure", None)
             if state is None:
                 return
             config = coordinator.config
+            # Only the meter-based value; never a live read of the power entity.
             power_kw = trace.measured_battery_kw
-            if power_kw is None and getattr(config, "battery_power_entity", None):
-                raw_w = coordinator.read_power_w(config.battery_power_entity)
-                charge_w, discharge_w = split_battery_power(
-                    raw_w, getattr(config, "battery_power_sign", None)
-                )
-                if charge_w is not None and discharge_w is not None:
-                    power_kw = (charge_w - discharge_w) / 1000.0
             day = trace.slot_start.astimezone(tz).date().isoformat()
             throughput_kwh = None
             meter = getattr(coordinator, "battery_flow_meter", None)
@@ -3204,6 +3206,9 @@ class ShadowRunner:
             if store is None:
                 return
             day, key = quarter_key(trace, tz)
+            capacity_kwh = getattr(
+                getattr(coordinator, "config", None), "battery_capacity_kwh", None
+            )
             execution = execution_entry(trace)
             flagged = getattr(coordinator, "is_outage_quarter", None)
             if callable(flagged) and flagged(trace.slot_start) is True:
@@ -3211,7 +3216,7 @@ class ShadowRunner:
             entries = (
                 (SECTION_PLANS, plan_entry(trace, self.committed_samples)),
                 (SECTION_EXECUTION, execution),
-                (SECTION_QUARTER_HISTORY, history_entry(trace)),
+                (SECTION_QUARTER_HISTORY, history_entry(trace, capacity_kwh)),
             )
             for section, entry in entries:
                 current = (store.get_day(day) or {}).get(section)

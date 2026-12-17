@@ -11,6 +11,9 @@ from types import SimpleNamespace
 import pytest
 
 from custom_components.alpha_ems_manager import ems_runner
+from custom_components.alpha_ems_manager.ems.insight.battery_flow_meter import (
+    BatteryFlowMeter,
+)
 from custom_components.alpha_ems_manager.ems.optimizer.result import StepPlan
 from custom_components.alpha_ems_manager.ems.planner import committed as committed_mod
 from custom_components.alpha_ems_manager.ems.planner.timing import STATUS_OK
@@ -261,9 +264,19 @@ def test_runner_records_the_no_command_flag_and_counts_it_in_diagnostics(
     assert record.battery_kwh == -discharge_kwh
     assert record.day == slot.astimezone(_view().tz).date()
     # a battery discharge of 4 kW against the plan, then the quarter closes
+    # the energy comes from the flow meter, never from the instant samples
+    meter = BatteryFlowMeter(slot.tzinfo)
     for m in range(16):
-        runner.plan_execution.sample(slot + timedelta(minutes=m), 0.0, 4000.0)
-    runner.plan_execution.close(slot + timedelta(minutes=15))
+        moment = slot + timedelta(minutes=m)
+        meter.add_sample(moment, -4000.0)
+        runner.plan_execution.sample(
+            moment,
+            0.0,
+            4000.0,
+            measure=meter.closed_quarter,
+            min_coverage=0.5,
+        )
+    runner.plan_execution.close(slot + timedelta(minutes=15), meter.closed_quarter, 0.5)
     days = runner.diagnostics()["plan_execution"]["hold_divergence"]["days"]
     if expected:
         assert days[record.day.isoformat()]["quarters"] == 1
