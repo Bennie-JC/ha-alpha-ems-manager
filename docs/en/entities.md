@@ -2,9 +2,9 @@
 
 # Sensors and entities
 
-**In one sentence:** Alpha EMS creates **52 sensors, one binary sensor, one select and one switch** — 55 in total, plus up to three optional expectation sensors, the tariffs updated sensor (only when your contract can ever get an automatically confirmed period), the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning).
+**In one sentence:** Alpha EMS creates **52 sensors, two binary sensors, one select and one switch** — 56 in total, plus up to three optional expectation sensors, the tariffs updated sensor (only when your contract can ever get an automatically confirmed period), the COP forecast error trend sensor (airco planning only) and the start advice sensor (only with a deferrable device) and the EV plan sensors (the two plan sensors, the expected EV need sensor and the two expected EV charging sensors for today and tomorrow, only with EV planning).
 
-<!-- entity-count: 55 -->
+<!-- entity-count: 56 -->
 
 ## Why this matters
 
@@ -70,12 +70,13 @@ itself is not loaded.
 | [Battery SoC](#measured-mirror-sensors) | % | measured |
 | [Battery Throughput](#battery-throughput) | kWh | diagnostic |
 | [Problem](#problem-binary-sensor) | — | **binary sensor** |
+| [Grid Outage](#grid-outage-binary-sensor) | — | **binary sensor** |
 | Insight sensors (12, see [below](#insight-sensors)) | various | insight |
 | [Control Mode](#control-mode) | — | **control (writable)** |
 | [EV Charge Now](#ev-charge-now-switch) | — | **switch (writable)** |
 
-The overview lists 34 rows. The insight sensors count as one row but are twelve entities,
-which makes 44 sensors, one binary sensor, one select and one switch.
+The overview lists 35 rows. The insight sensors count as one row but are twelve entities,
+which makes 44 sensors, two binary sensors, one select and one switch.
 
 Deprecated: [Learning Days](#learning-days), [Forecast Error Yesterday](#forecast-error-yesterday)
 and *Throughput today* still exist. See the [migration table](#migration-and-replacement-table).
@@ -517,6 +518,15 @@ On while a problem holds. The `issues` attribute lists short codes: `repair_open
 repair of a problem family), `fallback_active` and `stale_data` (stale prices or PV
 forecast). Off with an empty list. The informational deprecation notices below do not
 count.
+
+## Grid outage binary sensor
+
+`binary_sensor.alpha_ems_grid_outage` — device class *problem*, diagnostic
+
+Exists on every install. On while the outage state is confirmed or partial, off while the
+grid is good, suspected, flickering or recovering, and **unknown** when no outage source is
+found or readable. See [Grid outage binary sensor](emergency-power.md#grid-outage-binary-sensor)
+for its sources and attributes.
 
 ---
 

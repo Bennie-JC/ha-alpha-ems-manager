@@ -160,6 +160,9 @@ def _send_rig(dry_run: bool, hass: MagicMock | None = None) -> MagicMock:
     )
     me._executing_intent = MagicMock(return_value=PV)
     me._mode1_open = False
+    # The outage gate (#2809) reads this flag at the send site; a bare
+    # MagicMock attribute would be truthy and refuse every write.
+    me._outage_active = False
     me._staged_write_landed = MagicMock(return_value=True)
     me.config.dry_run = dry_run
     me._dry_run_commands = 0

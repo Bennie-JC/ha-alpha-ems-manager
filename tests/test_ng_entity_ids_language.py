@@ -74,7 +74,8 @@ async def test_every_sensor_id_on_a_dutch_instance_is_a_known_english_id(
         if entry.domain == "sensor"
     }
     assert ids
-    assert ids <= set(ALL_ENTITY_IDS)
+    # The battery payback sensor exists by default (net investment default, #2818).
+    assert ids <= {*ALL_ENTITY_IDS, "sensor.alpha_ems_payback_battery"}
 
 
 async def test_dutch_state_translation_still_resolves(
