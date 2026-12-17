@@ -7,6 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from custom_components.alpha_ems_manager.const import (
+    PROJECTION_FLOOR_REACHED_TOLERANCE_KWH,
+)
 from custom_components.alpha_ems_manager.ems_plan_view import (
     LpPlanView,
     lp_plan_projection,
@@ -100,3 +103,39 @@ def test_committed_baseline_runs_from_a_start_below_the_floor():
     step = baseline_committed(inputs)
     # No discharge below the minimum; the SoC stays at the measured value.
     assert step.soc_end_kwh == pytest.approx(1.0)
+
+
+# The floor is an input of the pure plan view (FLOOR below), not read from the
+# emergency-reserve state, so no reserve-state parametrisation applies here.
+TOL = PROJECTION_FLOOR_REACHED_TOLERANCE_KWH
+
+
+def test_plan_holding_just_above_the_write_floor_is_reached():
+    payload = _reached(_view(5.0, (4.0, FLOOR + 0.023, FLOOR + 0.023)))
+    assert (
+        payload["reserve_floor_reached_at"]
+        == (ANCHOR + timedelta(minutes=30)).isoformat()
+    )
+    assert payload["minutes_until_reserve_floor"] == 30
+    assert payload["reserve_floor_reason"] is None
+
+
+def test_plan_well_above_the_floor_is_not_reached():
+    payload = _reached(_view(5.0, (4.0, FLOOR + 0.5, FLOOR + 0.5)))
+    assert payload["reserve_floor_reached_at"] is None
+    assert payload["reserve_floor_reason"] == "not_reached_within_horizon"
+
+
+def test_step_at_the_tolerance_is_reached_and_beyond_it_is_not():
+    hit = _reached(_view(5.0, (4.0, FLOOR + TOL)))
+    assert hit["reserve_floor_reached_at"] is not None
+    miss = _reached(_view(5.0, (4.0, FLOOR + 0.06)))
+    assert miss["reserve_floor_reached_at"] is None
+    assert miss["reserve_floor_reason"] == "not_reached_within_horizon"
+
+
+def test_start_within_the_tolerance_is_reached_at_the_anchor():
+    near = _reached(_view(FLOOR + 0.02, (3.0, 4.0)))
+    assert near["reserve_floor_reached_at"] == ANCHOR.isoformat()
+    far = _reached(_view(FLOOR + 0.06, (3.0, 4.0)))
+    assert far["reserve_floor_reached_at"] is None

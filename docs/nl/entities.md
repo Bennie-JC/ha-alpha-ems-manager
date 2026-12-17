@@ -379,7 +379,7 @@ De verwachte basislast van morgen zonder EV-laden.
 
 `sensor.alpha_ems_tariffs_updated` — tijdstempel (diagnostisch)
 
-Wanneer de laatste leveranciersperiode automatisch is toegepast; leeg zolang er geen is. De attributen noemen de geldende periode en id's, nooit een bedrag. Alleen aangemaakt als je contract ooit een automatisch bevestigde periode kan krijgen (er is een bevestigde eerdere periode); de keuze wordt bij het opstarten gemaakt, dus een contractwijziging geldt na de volgende herlaadbeurt.
+Wanneer de laatste leveranciersperiode automatisch is toegepast of door jou in de instellingen is bevestigd (de `source` is `auto_confirmed` of `user_confirmed`); leeg tot een van die twee gebeurt, met de reden `no_period_applied`. De attributen noemen de geldende periode en id's, nooit een bedrag. Alleen aangemaakt als je contract ooit een automatisch bevestigde periode kan krijgen (er is een bevestigde eerdere periode); de keuze wordt bij het opstarten gemaakt, dus een contractwijziging geldt na de volgende herlaadbeurt.
 
 `sensor.alpha_ems_expected_pv` — kWh
 
