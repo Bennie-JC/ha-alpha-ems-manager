@@ -1799,7 +1799,9 @@ def test_restart_gate_key_set_is_exact():
     guards = set(coord.ems_live.gate.as_dict())
     assert set(block) == guards | RESTART_GATE_KEYS
     assert block["recovery_cycles"] == ems_runner.RECOVERY_CYCLES
-    assert all(isinstance(v, (bool, int, str, dict, type(None))) for v in block.values())
+    assert all(
+        isinstance(v, (bool, int, str, dict, type(None))) for v in block.values()
+    )
 
 
 def test_restart_gate_cold_start_streak_grows_per_ok_solve():
