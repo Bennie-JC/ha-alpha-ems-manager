@@ -21,6 +21,13 @@ from custom_components.alpha_ems_manager.diagnostics import (
 )
 
 from .forecast_helpers import NORMAL, history_before, local, refresh_at, seed
+from .tariff_fixtures import confirmed_tariffs  # noqa: F401
+from .test_price_engine_integration import NOW as _PRICE_NOW
+from .test_price_engine_integration import (  # noqa: F401
+    _refresh,
+    frank_config_entry,
+    sources,
+)
 
 pytestmark = pytest.mark.usefixtures("setup_integration")
 
@@ -116,22 +123,12 @@ async def test_isolated_plan_exception_logs_error_with_trace_when_it_persists(
     assert "3 refreshes in a row" in errors[0].getMessage()
 
 
-# --- full refresh path: own price engine, real runner and bridge, no stubs ---
-from .test_price_engine_integration import (  # noqa: E402
-    NOW as _PRICE_NOW,
-    _refresh,
-    frank_config_entry,  # noqa: F401
-    sources,  # noqa: F401
-)
-from .tariff_fixtures import confirmed_tariffs  # noqa: E402, F401
-
-
 @pytest.mark.usefixtures("confirmed_tariffs")
 async def test_restart_with_reserve_on_opens_the_gate_and_builds_a_plan(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     source_entities,
-    sources,
+    sources,  # noqa: F811
     freezer,
 ) -> None:
     """Restart, reserve on, gate closed: within a few real refreshes the attempt
