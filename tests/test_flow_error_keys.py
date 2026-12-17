@@ -29,6 +29,7 @@ HELPER_FLOWS: dict[str, set[str]] = {
     "_validate_tariff": set(),  # wrapper only, no caller of its own
     "_validate_statutory": {"options"},  # options supplier_advanced page
     "_validate_price_source_order": {"options"},  # options advanced page
+    "_validate_netting_period": {"options"},  # options advanced page
     "_validate_tax_reduction": {"options"},  # via _validate_statutory
     "_validate_preferences": {"config", "options"},  # both preferences steps
     "_validate_ev_vehicle": {"options"},  # the merged EV page
