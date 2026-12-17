@@ -1768,6 +1768,7 @@ async def test_wear_cost_block_shape_and_value(
         "eur_per_kwh_throughput",
         "throughput_unit",
         "throughput_factor",
+        "eur_per_equivalent_full_cycle",
         "trade_hurdle",
         "source",
         "capacity_source",
@@ -1858,6 +1859,61 @@ async def test_wear_cost_publishes_both_units_consistently(
     assert block["eur_per_kwh_throughput"] == pytest.approx(
         diag["parameter_provenance"]["wear"]["value"]
     )
+
+
+async def test_wear_cost_publishes_cost_per_equivalent_full_cycle(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Cycle cost is value x used capacity; with factor 1 it is investment / cycles."""
+    await _wear_options(hass, setup_integration, investment=9750.0)
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "wear_cost"
+    ]
+    used = block["inputs"]["used_capacity_kwh"]
+    assert block["eur_per_equivalent_full_cycle"] == pytest.approx(
+        block["value"] * used
+    )
+    if block["marginal_factor"] == 1 and not block["floor_binding"]:
+        assert block["eur_per_equivalent_full_cycle"] == pytest.approx(
+            block["inputs"]["net_investment_eur"] / block["inputs"]["warranty_cycles"]
+        )
+    assert block["unit"] == "EUR/kWh discharged (DC)"
+    assert block["eur_per_kwh_throughput"] == pytest.approx(block["value"] / 2)
+    assert block["throughput_factor"] == 2
+
+
+@pytest.mark.parametrize(
+    ("value", "used"),
+    [
+        (0.04, None),
+        (0.04, 0),
+        (None, 10.0),
+        (0.0, 10.0),
+        (0.04, "n/a"),
+    ],
+)
+async def test_wear_cost_cycle_cost_is_none_when_input_unknown(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+    value,
+    used,
+) -> None:
+    """Unknown or non-positive wear value or used capacity gives None, no raise."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import diagnostics
+
+    real = diagnostics.resolved_wear_dc(setup_integration.runtime_data)
+    fake = SimpleNamespace(
+        eur_per_dc_kwh=value,
+        eur_per_kwh_throughput=None,
+        source=real.source,
+        inputs={**real.inputs, "used_capacity_kwh": used, "capacity_kwh": 10.0},
+    )
+    monkeypatch.setattr(diagnostics, "resolved_wear_dc", lambda *a, **k: fake)
+    block = diagnostics._wear_cost_block(setup_integration.runtime_data)
+    assert block["eur_per_equivalent_full_cycle"] is None
 
 
 async def test_wear_cost_units_match_parameter_provenance(
