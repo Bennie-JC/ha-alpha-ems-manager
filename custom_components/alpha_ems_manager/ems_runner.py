@@ -337,6 +337,9 @@ from .year_stats import async_read_year_points
 
 _LOGGER = logging.getLogger(__name__)
 
+#: Consecutive skipped or failed plan rounds from which the log line is an ERROR.
+SKIP_ERROR_ROUNDS = 3
+
 _airco_unreadable_logged = False
 _airco_no_indoor_logged = False
 _boiler_invalid_logged = False
@@ -1652,6 +1655,10 @@ def snapshot_from_refresh(
     midnight = interval_start_utc(view.today, 0, view.tz)
     state = getattr(view.plan, "state", None)
     soc = getattr(state, "energy_kwh", None)
+    if soc is None:
+        # No plan (the restart reserve gate is closed): the measured SoC feeds
+        # the LP and the reserve attempt that opens the gate.
+        soc = _measured_soc_kwh(coordinator)
 
     def horizon(per_day: list[tuple[int, Any]]) -> ForecastSeries | None:
         out: list[list[float | None]] = []
@@ -2202,6 +2209,8 @@ class ShadowRunner:
     #: whether ``last_plan_view`` still belongs to the latest solve.
     last_solve_status: str | None = None
     last_reason: str | None = None
+    #: Consecutive rounds skipped because the LP inputs could not be built.
+    _skip_streak: int = 0
     #: Netting budget of the last bridge run (diagnostics only), or ``None``.
     netting: dict[str, Any] | None = None
     #: Trigger of the last replan that actually ran (closed set, see loop.py).
@@ -2359,6 +2368,18 @@ class ShadowRunner:
         if unsub is not None:
             unsub()
 
+    def _note_skip(self, reason: str) -> None:
+        """Log a skipped plan round: WARNING at the first, ERROR from the third."""
+        self._skip_streak += 1
+        if self._skip_streak == 1:
+            _LOGGER.warning("EMS plan round skipped: %s", reason)
+        elif self._skip_streak >= SKIP_ERROR_ROUNDS:
+            _LOGGER.error(
+                "EMS plan round skipped %d rounds in a row: %s",
+                self._skip_streak,
+                reason,
+            )
+
     def _schedule_retry(self, coordinator: Any, delay_s: float) -> None:
         """Queue one refresh after ``delay_s``; never more than one is pending."""
         if self._retry_unsub is not None:
@@ -2442,12 +2463,14 @@ class ShadowRunner:
         self.recovery_status = None
         self.recovery_plan = None
         if result.reason != OK or result.inputs is None:
+            self._note_skip(result.reason if result.reason != OK else "no_inputs")
             self.ev_reason = None
             self.ev_source = None
             self.ev_plan = None
             self.ev_view = None
             self.would_write.clear()
             return None
+        self._skip_streak = 0
         inputs = self._with_ev(coordinator, now, result.inputs)
         inputs = await self._emergency.async_prepare(
             coordinator, entry_options(coordinator), now, inputs

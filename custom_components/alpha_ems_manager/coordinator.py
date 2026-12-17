@@ -19526,6 +19526,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         *unadapted* baseline, never the Today entity's hybrid of prediction and
         measurement.
         """
+        self._battery_plan_failures = getattr(self, "_battery_plan_failures", 0)
         try:
             physical_floor = physical_floor_percent(
                 self.config.battery_min_soc_percent,
@@ -19537,7 +19538,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._reserve_percent_now(),
                 outage_confirmed=getattr(self, "_outage_confirmed", False),
             )
-            return build_plan(
+            plan = build_plan(
                 soc_percent=self._read_soc_percent(),
                 capacity_kwh=self.config.battery_capacity_kwh,
                 max_charge_kw=self.config.battery_max_charge_kw,
@@ -19563,6 +19564,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 discharge_floor_percent=resolved_floor,
                 reserve_binds=resolved_floor > physical_floor,
             )
+            self._battery_plan_failures = 0
+            return plan
         except Exception:
             self._log.warning(
                 _BATTERY_PLAN_LOG,
@@ -19574,7 +19577,15 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "unknown until it recovers"
                 ),
             )
-            _LOGGER.debug("Battery plan build failed", exc_info=True)
+            self._battery_plan_failures = getattr(self, "_battery_plan_failures", 0) + 1
+            if self._battery_plan_failures >= 3:
+                _LOGGER.error(
+                    "Battery plan build failed %d refreshes in a row",
+                    self._battery_plan_failures,
+                    exc_info=True,
+                )
+            else:
+                _LOGGER.debug("Battery plan build failed", exc_info=True)
             return None
 
     async def _async_record_forecast_evidence(

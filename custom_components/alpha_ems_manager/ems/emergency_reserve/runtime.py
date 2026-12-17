@@ -971,6 +971,8 @@ def emergency_reserve_diagnostics(
     binding: str | None = None,
     manual_min_soc_ignored: bool | None = None,
     manual_min_soc_stored_percent: float | None = None,
+    option_enabled: bool | None = None,
+    gate_state: str | None = None,
 ) -> dict[str, Any]:
     """The diagnostics section: no postcode, key, coordinates or entity ids.
 
@@ -979,8 +981,13 @@ def emergency_reserve_diagnostics(
     """
     status, status_reason, horizon_end = next_change_status(decision)
     if decision is None:
+        if option_enabled:
+            # The option is on, so ``enabled`` follows it; no decision yet is
+            # pending (gate closed) or unavailable, never "disabled".
+            status = NEXT_CHANGE_UNAVAILABLE
+            status_reason = "gate_closed" if gate_state == "closed" else "no_decision"
         return {
-            "enabled": False,
+            "enabled": bool(option_enabled),
             "next_change_status": status,
             "next_change_status_reason": status_reason,
             "next_change_horizon_end": None,
