@@ -132,6 +132,8 @@ from .ems.execution.translate import (
     ACTION_CHARGE,
     ACTION_DISCHARGE,
     ACTION_EXPORT,
+    ACTION_HOLD,
+    ACTION_SELF_CONSUME,
     RowSpec,
     is_plain_hold,
     plan_to_quarter_rows,
@@ -3903,6 +3905,23 @@ def mark_modelled_rows(
     return tuple(out), skipped
 
 
+def _held_row(row: RowSpec, reason: str) -> RowSpec:
+    """``row`` carrying the hold ``reason``.
+
+    A hold the executor cannot write is modelled as self-consumption in the
+    rounded plan, but the LP plan series shows it as the hold it is (0 kW).
+    The published decision must carry the same action, so the row keeps
+    ``hold`` (#2738); a real discharge never has ``HOLD_NOT_EXECUTABLE``.
+    """
+    if (
+        reason == HOLD_NOT_EXECUTABLE
+        and row.action == ACTION_SELF_CONSUME
+        and row.battery_kwh == 0.0
+    ):
+        return replace(row, action=ACTION_HOLD, not_executable=reason)
+    return replace(row, not_executable=reason)
+
+
 def _rows_from(now: datetime, rows: Iterable[RowSpec]) -> tuple[RowSpec, ...]:
     """Drop the rows that already ended, so a reused plan keeps a stable window."""
     return tuple(r for r in rows if r.end > now)
@@ -4999,7 +5018,7 @@ class LiveSelector:
             quarter_rows = plan_to_quarter_rows(rounded, anchor, allow_grid_charging)
             if held:
                 quarter_rows = tuple(
-                    replace(r, not_executable=held[st.step]) if st.step in held else r
+                    _held_row(r, held[st.step]) if st.step in held else r
                     for st, r in zip(rounded.steps, quarter_rows, strict=True)
                 )
             rows, skipped = mark_modelled_rows(

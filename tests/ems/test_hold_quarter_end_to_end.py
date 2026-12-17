@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
@@ -20,12 +21,20 @@ from custom_components.alpha_ems_manager.ems.assets.battery import (
 )
 from custom_components.alpha_ems_manager.ems.assets.pv import InverterSpec
 from custom_components.alpha_ems_manager.ems.execution import translate as t
+from custom_components.alpha_ems_manager.ems.execution.decision import attach_decisions
 from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
     DECISION_MODEL_SELF_CONSUME,
     HOLD_NOT_EXECUTABLE,
 )
+from custom_components.alpha_ems_manager.ems.execution.translate import (
+    plan_to_quarter_rows,
+)
 from custom_components.alpha_ems_manager.ems.optimizer import Problem, solve_plan
 from custom_components.alpha_ems_manager.ems.planner.loop import PlannerOutcome
+from custom_components.alpha_ems_manager.ems_plan_view import (
+    build_plan_view,
+    lp_series_rows,
+)
 from custom_components.alpha_ems_manager.ems_runtime import shadow
 
 from ..test_floor_enforcement_own_mode import NOW, _fake, _snapshot
@@ -101,6 +110,77 @@ def test_ac4_hold_not_executable_models_self_consumption_and_says_so() -> None:
     _s, _o, _p, held, reasons = _plan(problem, hold_executable=False)
     assert held.steps[0].discharge_ac_kwh > 0.1  # the inverter self-consumes
     assert reasons[0] == HOLD_NOT_EXECUTABLE
+
+
+def _decision_vs_series(hold_executable, floor_kwh, soc_kwh, load, prices=_PREFER_KEEP):
+    """(series actions, decision actions) of one plan: real lp_series_rows."""
+    problem = _problem(prices, soc0=soc_kwh, load=load)
+    _s, _o, plan, held, reasons = _plan(problem, hold_executable=hold_executable)
+    view = build_plan_view(plan, problem, START)
+    series = lp_series_rows(view, None)
+    rows = plan_to_quarter_rows(held, START)
+    rows = tuple(
+        ems_runner._held_row(r, reasons[st.step]) if st.step in reasons else r
+        for st, r in zip(held.steps, rows, strict=True)
+    )
+    rows = attach_decisions(rows, floor_kwh=floor_kwh, soc_kwh=soc_kwh)
+    return series, rows
+
+
+# floor 0 = reserve off; 1.0 = on, not raised (SoC above); 9.0 = raised above SoC
+@pytest.mark.parametrize("floor_kwh", [0.0, 1.0, 9.0], ids=["off", "on", "raised"])
+@pytest.mark.parametrize("hold_executable", [True, False])
+@requires_solver
+def test_2738_decision_action_equals_series_action_for_holds(
+    hold_executable, floor_kwh
+) -> None:
+    load = [1.5 * DT] * 4 + [2.0] * 4
+    series, rows = _decision_vs_series(hold_executable, floor_kwh, 5.76, load)
+    assert series[0]["action"] == "hold" and series[0]["battery_kw"] == 0.0
+    for srow, row in zip(series[:3], rows[:3], strict=True):
+        # AC-1 / AC-3: hold (executable or not) reads hold in both views
+        assert row.decision.action == srow["action"] == "hold"
+    if not hold_executable:
+        assert rows[0].not_executable == HOLD_NOT_EXECUTABLE
+
+
+@pytest.mark.parametrize("floor_kwh", [0.0, 1.0, 9.0], ids=["off", "on", "raised"])
+@requires_solver
+def test_2738_genuine_self_consume_stays_self_consume(floor_kwh) -> None:
+    # flat prices: the LP self-consumes (AC-2), both views say so
+    load = [1.5 * DT] * 4 + [2.0] * 4
+    series, rows = _decision_vs_series(True, floor_kwh, 5.76, load, prices=[0.3] * 8)
+    kinds = [
+        (s["action"], r.decision.action) for s, r in zip(series, rows, strict=True)
+    ]
+    assert ("self_consume", "self_consume") in kinds
+    # Raised floor: the measured SoC (first quarter only) is below it, so that
+    # quarter is the reserve's own veto (hold, below_reserve), not this mapping.
+    first = 1 if floor_kwh > 5.76 else 0
+    assert all(s == d for s, d in kinds[first:] if s in ("self_consume", "hold"))
+    if first:
+        assert rows[0].decision.action == "hold"
+    assert all(s["battery_kw"] == 0.0 for s in series if s["action"] == "hold")
+
+
+def test_2738_held_row_only_rewrites_the_not_executable_zero_kw_self_consume() -> None:
+    start = START
+    base = t.RowSpec(
+        start=start,
+        end=start + t.STEP,
+        action=t.ACTION_SELF_CONSUME,
+        battery_kwh=0.0,
+        grid_authorised_kwh=0.0,
+        grid_export_target_kwh=0.0,
+        grid_export_caused_kwh=0.0,
+        desired_grid_kw=0.0,
+    )
+    assert ems_runner._held_row(base, HOLD_NOT_EXECUTABLE).action == t.ACTION_HOLD
+    assert ems_runner._held_row(base, "other").action == t.ACTION_SELF_CONSUME
+    real = replace(base, battery_kwh=0.5)
+    assert (
+        ems_runner._held_row(real, HOLD_NOT_EXECUTABLE).action == t.ACTION_SELF_CONSUME
+    )
 
 
 @requires_solver
