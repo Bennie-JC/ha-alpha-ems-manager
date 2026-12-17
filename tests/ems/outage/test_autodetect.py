@@ -30,18 +30,18 @@ def test_three_phases_of_inverter_and_child_sorted() -> None:
     b, inv = _inverter()
     child = b.device("child", "Child")
     b.devices[-1] = replace(b.devices[-1], via_device_id=inv)
-    _volt(b, "sensor.z_phase", child)
-    _volt(b, "sensor.b_phase", inv)
-    _volt(b, "sensor.a_phase", inv)
+    _volt(b, "sensor.test_z_phase", child)
+    _volt(b, "sensor.test_b_phase", inv)
+    _volt(b, "sensor.test_a_phase", inv)
     meter = b.device("meter", "Meter")
-    _volt(b, "sensor.m_phase", meter)
-    _volt(b, "sensor.cls", inv, device_class="power")
-    _volt(b, "sensor.unit", inv, unit="mV")
-    _volt(b, "sensor.dis", inv, disabled=True)
+    _volt(b, "sensor.test_m_phase", meter)
+    _volt(b, "sensor.test_cls", inv, device_class="power")
+    _volt(b, "sensor.test_unit", inv, unit="mV")
+    _volt(b, "sensor.test_dis", inv, disabled=True)
     assert _detect(b) == {
-        "phase_1": "sensor.a_phase",
-        "phase_2": "sensor.b_phase",
-        "phase_3": "sensor.z_phase",
+        "phase_1": "sensor.test_a_phase",
+        "phase_2": "sensor.test_b_phase",
+        "phase_3": "sensor.test_z_phase",
     }
 
 

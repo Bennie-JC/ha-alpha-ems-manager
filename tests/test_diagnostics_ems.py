@@ -474,6 +474,7 @@ OUTAGE_KEYS = {
     "safety_hits",
     "safety_hit_total",
     "grid",
+    "source_unknown",
 }
 
 
@@ -492,6 +493,8 @@ async def test_outage_block_has_only_the_documented_keys_and_no_ids(
     empty = await async_get_config_entry_diagnostics(hass, setup_integration)
     assert set(empty["outage"]) == OUTAGE_KEYS
     assert empty["outage"]["cycles"] == 0
+    # No outage source on a synthetic install: the source is unknown, never "ok".
+    assert empty["outage"]["source_unknown"] is True
 
     summary = ShadowSummary()
     plan = Plan(

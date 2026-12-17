@@ -442,7 +442,12 @@ _PREVIOUS_KEYS = {
     "rejected_reason",
     "windows_skipped",
 }
-_NEW_KEYS = {"windows_valid", "window_reject_reasons", "last_trusted"}
+_NEW_KEYS = {
+    "windows_valid",
+    "window_reject_reasons",
+    "last_trusted",
+    "inverter_source",
+}
 
 
 def _weekly_samples(rts):

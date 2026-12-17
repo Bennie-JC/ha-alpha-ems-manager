@@ -2,9 +2,9 @@
 
 # Sensoren en entiteiten
 
-**In één zin:** Alpha EMS maakt **52 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar** aan — samen 55 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning)).
+**In één zin:** Alpha EMS maakt **52 sensoren, twee binaire sensoren, één keuze-entiteit en één schakelaar** aan — samen 56 (plus maximaal drie optionele verwachtingssensoren, de tariefupdate-sensor, alleen als je contract ooit een automatisch bevestigde periode kan krijgen, de COP-prognosefoutentrend-sensor, alleen met airco-planning, en de startadvies-sensor, alleen met een uitstelbaar apparaat, en de EV-planningssensoren (de twee plansensoren, de verwachte EV-behoefte en de twee verwachte EV-laadsensoren voor vandaag en morgen, alleen met EV-planning)).
 
-<!-- entity-count: 55 -->
+<!-- entity-count: 56 -->
 
 ## Waarom dit belangrijk is
 
@@ -65,12 +65,13 @@ integratie zelf niet geladen is.
 | [Battery SoC](#gemeten-spiegelsensoren) | % | gemeten |
 | [Battery Throughput](#battery-throughput) | kWh | diagnostisch |
 | [Problem](#probleem-binaire-sensor) | — | **binaire sensor** |
+| [Grid Outage](#netuitval-binaire-sensor) | — | **binaire sensor** |
 | Inzichtsensoren (12, zie [hieronder](#inzichtsensoren)) | diverse | inzicht |
 | [Control Mode](#control-mode) | — | **bediening (schrijfbaar)** |
 | [EV Charge Now](#ev-nu-laden-schakelaar) | — | **schakelaar (schrijfbaar)** |
 
-De tabel telt 34 rijen. De inzichtsensoren tellen als één rij maar zijn twaalf entiteiten,
-samen 44 sensoren, één binaire sensor, één keuze-entiteit en één schakelaar.
+De tabel telt 35 rijen. De inzichtsensoren tellen als één rij maar zijn twaalf entiteiten,
+samen 44 sensoren, twee binaire sensoren, één keuze-entiteit en één schakelaar.
 
 Verouderd: [Learning Days](#learning-days), [Forecast Error Yesterday](#forecast-error-yesterday)
 en *Throughput today* bestaan nog. Zie de [migratietabel](#migratie--en-vervangingstabel).
@@ -496,6 +497,15 @@ Aan zolang er een probleem is. Het attribuut `issues` lijst korte codes: `repair
 (een open reparatie van een probleemfamilie), `fallback_active` en `stale_data` (verouderde
 prijzen of PV-voorspelling). Uit met een lege lijst. De informatieve verouderingsmeldingen
 hieronder tellen niet mee.
+
+## Netuitval (binaire sensor)
+
+`binary_sensor.alpha_ems_grid_outage` — device class *problem*, diagnostisch
+
+Bestaat op elke installatie. Aan zolang de storingsstatus bevestigd of gedeeltelijk is, uit
+zolang het net goed, verdacht, flikkerend of herstellend is, en **onbekend** als er geen
+storingsbron gevonden of leesbaar is. Zie [Binaire sensor netuitval](emergency-power.md#binaire-sensor-netuitval)
+voor de bronnen en attributen.
 
 ---
 

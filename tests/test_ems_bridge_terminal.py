@@ -40,7 +40,7 @@ def _snap(n: int = 192, imp=None, exp=None, **kw) -> b.BridgeSnapshot:
         "pv_forecast": _fc(n, 0.1),
         # Wear is not under test here. A stored 0.0 is inert now (a stored value is
         # only a floor), so a negligible investment keeps the derived wear near 0.
-        "wear_options": {"battery_investment_eur": 1e-6},
+        "wear_options": {"battery_investment_eur": 1e-6, "battery_subsidy_eur": 0.0},
     }
     base.update(kw)
     return b.BridgeSnapshot(**base)

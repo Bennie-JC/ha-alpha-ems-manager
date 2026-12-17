@@ -47,6 +47,33 @@ apparatenregister wordt opnieuw gezocht, en elke vijf minuten zolang er niets is
 
 Alpha EMS leest deze sensoren alleen. De eigen ontlaadgrens van de omvormer wordt nooit gewijzigd.
 
+## Binaire sensor netuitval
+
+`binary_sensor.alpha_ems_grid_outage` (diagnostisch, device class problem) bestaat op elke
+installatie, ook als er geen uitvalbron is ingesteld of gevonden. Hij staat aan zolang de
+uitvalstatus bevestigd of gedeeltelijk is, en uit zolang het net goed, verdacht, flakkerend of
+herstellend is.
+
+Is er geen bron gevonden, of is geen bron leesbaar, dan is de status **onbekend**, niet uit: lees
+onbekend niet als "het net is in orde". Het attribuut `reason` zegt waarom ("no outage source
+found" of "source unreadable"). Een onleesbare bron wordt nooit als uitval getoond.
+
+| Attribuut | Waarden |
+| --- | --- |
+| `source` | `phase_voltage`, `work_mode` of `none` |
+| `detection_state` | `good`, `suspect`, `partial`, `confirmed`, `recovering` of `unknown` |
+| `since` | ISO-tijd waarop de huidige uitvalstatus begon, of leeg |
+| `reason` | Alleen zolang de status onbekend is |
+
+De entiteit maakt geen melding en geen reparatiemelding; hij toont alleen het detectieresultaat.
+
+### De werkstand `ups` is onbevestigd
+
+De werkstand `ups` van de omvormer is een tweede bron en staat **standaard uit**: hij staat niet
+in de standaardlijst van slechte werkstanden (`backup`, `off_grid`, `eps`). Hij blijft
+onbevestigd tot hij op een echte omvormer is getest. Je kunt `ups` zelf aan de lijst van slechte
+werkstanden toevoegen.
+
 ## Standaard schaduw
 
 De schaduwstand staat standaard aan. In de schaduwstand herkent Alpha EMS een storing,
