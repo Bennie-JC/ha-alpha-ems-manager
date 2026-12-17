@@ -333,6 +333,20 @@ Het blok `parameter_provenance` heeft de sleutels `wear`, `minimum_trade_gain`,
 `stress_factor`. Zonder blootstellingsdata staat de factor op `not computed` met een reden en
 blijft de waarde de standaard; een override wint altijd en meldt `override`.
 
+Het blok `wear_cost` onderbouwt zijn waarde. Naast `value`, `source` (`derived`, `floor` of
+`fallback`), `inputs`, `warranty_basis`, `formula` en `time_bound` bevat het:
+`usage_ratio` (geleerd gebruik ten opzichte van het garantietempo, `null` bij minder dan
+30 dagen data), `marginal_factor`, `average_eur_per_dc_kwh` (`null` zonder afgeleide
+waarde), `floor_from_option` (`true` als een opgeslagen doorvoerkost boven 0 bestaat),
+`floor_eur_per_ac_kwh`, `floor_eur_per_dc_kwh` en `floor_binding` (`true` als de
+ondergrens de waarde is) en `warranty_terms`. `warranty_terms` heeft
+`warranty_years`, `guaranteed_throughput_cycles`, `end_of_warranty_capacity_percent`,
+`residual_value_percent` en `product_family`, elk met `value`, `source` en `status`
+(`confirmed` of `assumption`). Een in de opties ingesteld aantal cycli toont bron
+`user option` en status `assumption`. `parameter_provenance.wear` heeft ook
+`investment_basis` (`full_installation_upper_bound`): de standaardinvestering dekt de
+hele installatie, dus de afgeleide slijtage is een bovengrens voor alleen de accumodules.
+
 Het blok `wear_cost.time_bound` toont of de garantie tijdgebonden is. De garantie eindigt
 bij de doorvoerlimiet of na de garantiejaren (10), wat eerst komt. Het blok heeft
 `efc_per_year_rolling` (geannualiseerde volledige equivalente cycli: DC-doorvoer /

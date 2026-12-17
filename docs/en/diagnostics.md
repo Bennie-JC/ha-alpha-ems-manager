@@ -332,6 +332,20 @@ For `season` the value is the factor per season (`winter`, `summer`), the unit i
 `stress_factor`. Without exposure data the factor says `not computed` with a reason and the
 value stays the default; an override always wins and reports `override`.
 
+The `wear_cost` block explains its value. Besides `value`, `source` (`derived`, `floor` or
+`fallback`), `inputs`, `warranty_basis`, `formula` and `time_bound` it has:
+`usage_ratio` (learned usage against the warranty pace, `null` with fewer than 30 days of
+data), `marginal_factor`, `average_eur_per_dc_kwh` (`null` without a derived value),
+`floor_from_option` (`true` when a stored throughput cost above 0 exists),
+`floor_eur_per_ac_kwh`, `floor_eur_per_dc_kwh` and `floor_binding` (`true` when the floor
+is the value), and `warranty_terms`. `warranty_terms` has `warranty_years`,
+`guaranteed_throughput_cycles`, `end_of_warranty_capacity_percent`, `residual_value_percent`
+and `product_family`, each with `value`, `source` and `status` (`confirmed` or
+`assumption`). A cycle count set in the options shows source `user option` and status
+`assumption`. `parameter_provenance.wear` also has `investment_basis`
+(`full_installation_upper_bound`): the default investment covers the whole installation,
+so the derived wear is an upper bound for the battery modules.
+
 The `wear_cost.time_bound` block shows whether the warranty is time-bound. The warranty
 ends at the throughput limit or after the warranty years (10), whichever comes first. The
 block has `efc_per_year_rolling` (annualised equivalent full cycles: DC throughput /

@@ -1816,8 +1816,9 @@ def _entry_block(entry: AlphaEmsConfigEntry) -> dict[str, Any]:
 
 
 _WEAR_FORMULA = (
-    "wear = (investment - subsidy) * (1 - residual_value_percent / 100)"
-    " / (warranty_cycles * capacity_kwh), in EUR per DC kWh discharged"
+    "average = (investment - subsidy) * (1 - residual_value_percent / 100)"
+    " / (warranty_cycles * capacity_kwh); "
+    "wear = max(average x g(usage_ratio), floor), in EUR per DC kWh discharged"
 )
 
 
@@ -1839,6 +1840,15 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
             "warranty_cycles": inputs.get("warranty_cycles"),
             "residual_value_percent": inputs.get("residual_value_percent"),
         },
+        "usage_ratio": inputs.get("usage_ratio"),
+        "marginal_factor": inputs.get("marginal_factor"),
+        "average_eur_per_dc_kwh": inputs.get("average_eur_per_dc_kwh"),
+        # A stored option is only a floor; true when a value above 0 is stored.
+        "floor_from_option": inputs.get("floor_eur_per_ac_kwh") is not None,
+        "floor_eur_per_ac_kwh": inputs.get("floor_eur_per_ac_kwh"),
+        "floor_eur_per_dc_kwh": inputs.get("floor_eur_per_dc_kwh"),
+        "floor_binding": bool(inputs.get("floor_binding")),
+        "warranty_terms": inputs.get("warranty_terms"),
         "formula": _WEAR_FORMULA,
         "basis": "dc_discharge",
         "time_bound": _time_bound_block(coordinator),
