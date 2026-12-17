@@ -135,3 +135,81 @@ def test_window_integrates_ac_flow_and_resets_on_a_silence() -> None:
     assert all(b.hours - a.hours >= 0.25 - 1e-9 for a, b in pairwise(samples))
     window.record(10.0, 0.0, 0.0, 5.0, 3.0, 0.0)  # long silence
     assert len(window.samples) == 1
+
+
+def _ac_window(charge=9.0, discharge=7.2, soc_gain=0.0):
+    # AC counters: charge/discharge deltas match the AC balance of the window.
+    return [
+        _s(0.0, 100.0, 50.0, 4.0, 0.0, 0.0),
+        _s(
+            2.0,
+            100.0 + charge / 2,
+            50.0 + discharge / 2,
+            4.0 + soc_gain / 2,
+            charge / 2,
+            discharge / 2,
+        ),
+        _s(4.0, 100.0 + charge, 50.0 + discharge, 4.0 + soc_gain, charge, discharge),
+    ]
+
+
+def test_ac_round_trip_from_known_counters() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.counter_side import (
+        SOURCE_COUNTERS,
+        ac_round_trip,
+    )
+
+    samples = _ac_window(charge=9.0, discharge=7.2)  # 7.2 / 9.0 = 0.8
+    verdict = _classify(samples)
+    assert verdict.side == "ac"
+    found = ac_round_trip(samples, verdict)
+    assert found.value == pytest.approx(0.8, abs=1e-6)
+    assert 0 < found.confidence <= 0.6
+    assert SOURCE_COUNTERS == "counters"
+
+
+def test_ac_round_trip_corrects_for_stored_energy() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.counter_side import (
+        ac_round_trip,
+    )
+
+    # 10 in, 2 stored, 6.4 out: 6.4 / 8 = 0.8
+    samples = _ac_window(charge=10.0, discharge=6.4, soc_gain=2.0)
+    verdict = _classify(samples)
+    assert verdict.side == "ac"
+    assert ac_round_trip(samples, verdict).value == pytest.approx(0.8, abs=1e-6)
+
+
+def test_ac_round_trip_needs_an_ac_verdict() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.counter_side import (
+        CounterSide,
+        ac_round_trip,
+    )
+
+    samples = _ac_window()
+    for side in ("dc", "undetermined"):
+        found = ac_round_trip(samples, CounterSide(side, "x"))
+        assert found.value is None
+        assert found.reason == f"side_{side}"
+
+
+def test_ac_round_trip_rejects_bad_input_never_zero() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.counter_side import (
+        CounterSide,
+        ac_round_trip,
+    )
+
+    ac = CounterSide("ac", "matches_ac_balance")
+    samples = _ac_window()
+    # Negative delta.
+    neg = [samples[0], _s(4.0, 90.0, 57.2, 4.0, 9.0, 7.2)]
+    assert ac_round_trip(neg, ac).reason == "negative_delta"
+    # Non numeric.
+    bad = [samples[0], _s(4.0, None, 57.2, 4.0, 9.0, 7.2)]
+    assert ac_round_trip(bad, ac).reason == "non_numeric"
+    # Ratio above 1 (discharge more than what went in).
+    over = _ac_window(charge=5.0, discharge=6.0)
+    assert ac_round_trip(over, ac).reason == "implausible_ratio"
+    # Too little energy; too short.
+    assert ac_round_trip(_ac_window(charge=0.5, discharge=0.4), ac).value is None
+    assert ac_round_trip(samples[:1], ac).reason == "window_too_short"

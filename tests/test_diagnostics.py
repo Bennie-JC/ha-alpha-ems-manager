@@ -110,6 +110,33 @@ async def test_diagnostics_report_every_documented_section(
     }
 
 
+async def test_outage_block_always_carries_the_grid_entry(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-2/AC-7: grid is always present; no status stays unknown."""
+    coordinator = setup_integration.runtime_data
+    coordinator.outage_status = None
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert set(payload["outage"]["grid"]) == {"source", "status", "unknown"}
+    assert payload["outage"]["grid"] == {
+        "source": "none",
+        "status": "unknown",
+        "unknown": True,
+    }
+    coordinator.outage_status = {
+        "state": "normal",
+        "grid": {"source": "phase_voltage", "status": "good", "unknown": False},
+    }
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["outage"]["grid"] == {
+        "source": "phase_voltage",
+        "status": "good",
+        "unknown": False,
+    }
+    # The existing shadow export keys are kept next to it.
+    assert {"cycles", "modes_visited", "safety_hit_total"} <= set(payload["outage"])
+
+
 async def test_source_availability_and_units_are_reported(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:

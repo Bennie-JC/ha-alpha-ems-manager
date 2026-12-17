@@ -1084,6 +1084,63 @@ async def test_emergency_step_defaults_are_off_and_home_location(
     assert "emergency_reserve_enabled" not in setup_integration.options
 
 
+async def test_emergency_step_work_mode_options_serialise_and_store(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-8: both outage detection fields render, serialise and are stored."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    bad_key, flag_key = "outage_work_mode_bad_values", "outage_numeric_ups_code_enabled"
+    # Stale shapes: None, a mix of text, numbers and blanks.
+    for stored in (None, [], ["backup", 2, 2.0, "", None]):
+        hass.config_entries.async_update_entry(
+            setup_integration, options={**setup_integration.options, bad_key: stored}
+        )
+        result = await _emergency_form(hass, setup_integration.entry_id)
+        fields = voluptuous_serialize.convert(
+            result["data_schema"], custom_serializer=cv.custom_serializer
+        )
+        json_dumps(fields)
+        by_name = {f["name"]: f for f in fields}
+        assert bad_key in by_name and flag_key in by_name
+        assert by_name[flag_key]["default"] is False
+        suggested = by_name[bad_key].get("description", {}).get("suggested_value")
+        assert suggested in (
+            None,
+            ["backup", "2", "2.0"],
+        )
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    submitted = {
+        **_EMERGENCY_FORM,
+        bad_key: [" backup ", "2", ""],
+        flag_key: True,
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], submitted
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][bad_key] == ["backup", "2"]
+    assert result["data"][flag_key] is True
+
+
+async def test_emergency_step_clearing_the_bad_list_removes_it(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    key = "outage_work_mode_bad_values"
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, key: ["backup"]}
+    )
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], dict(_EMERGENCY_FORM)
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert key not in result["data"]
+    assert result["data"].get("outage_numeric_ups_code_enabled", False) is False
+
+
 async def test_emergency_step_saves_all_fields(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -1490,15 +1547,17 @@ async def test_outage_step_renders_with_no_default_selection(
     assert result["step_id"] == "emergency"
     markers = list(result["data_schema"].schema)
     names = [str(m) for m in markers]
-    assert names[-5:] == [
+    assert names[-7:] == [
         "outage_areas",
         "outage_devices",
         "outage_entities",
         "outage_automatic_control",
         "outage_private_simulation_approved",
+        "outage_work_mode_bad_values",
+        "outage_numeric_ups_code_enabled",
     ]
     assert "emergency_reserve_enabled" in names
-    selection = markers[-5:-2]
+    selection = markers[-7:-4]
     assert all(m.default is vol.UNDEFINED for m in selection)
     assert all(not (m.description or {}).get("suggested_value") for m in selection)
 

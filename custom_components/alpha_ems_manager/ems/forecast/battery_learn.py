@@ -150,6 +150,9 @@ class BatteryEstimate:
     # How many windows were rejected per reason. Optional: absent in data
     # stored earlier.
     window_reject_reasons: Mapping[str, int] | None = None
+    # Where the inverter factor came from when learned from AC-side counters
+    # (``counters``); ``None`` otherwise. Optional: absent in data stored earlier.
+    inverter_source: str | None = None
 
 
 def _clamp(value: float, bounds: tuple[float, float]) -> float:

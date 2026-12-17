@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 
 from .alphaess_device import (
     DISPATCH_ENTITIES,
@@ -168,3 +169,52 @@ def read_recognition_inputs(hass: HomeAssistant, snapshot: Any) -> RecognitionIn
         select_options=options,
         helpers_present=present,
     )
+
+
+#: A grid phase voltage: ``phase_1``/``phase_a``/``l1``/``r`` style tokens in the
+#: entity object id. Battery, PV and pack voltages never match.
+_PHASE_TOKEN = re.compile(r"(?:^|_)(?:phase_?|l)([123abc])(?:_|$)")
+_NOT_GRID_VOLTAGE = ("batt", "bms", "pack", "pv", "solar", "dc_")
+
+
+def phase_voltage_key(entity_id: str, device_class: str | None) -> str | None:
+    """Return ``phase_<n>`` when the entity is a grid phase voltage, else None.
+
+    Pure: only voltage-class sensors whose id names a phase (and not a battery,
+    PV or pack voltage) are assigned. Anything else is left out.
+    """
+    if device_class != "voltage" or not entity_id.startswith("sensor."):
+        return None
+    object_id = entity_id.split(".", 1)[1].lower()
+    if any(token in object_id for token in _NOT_GRID_VOLTAGE):
+        return None
+    found = _PHASE_TOKEN.search(object_id)
+    if found is None:
+        return None
+    return f"phase_{'123abc'.index(found.group(1)) % 3 + 1}"
+
+
+@callback
+def discover_phase_voltages(
+    hass: HomeAssistant, anchor_entity_id: str | None
+) -> dict[str, str]:
+    """Return phase key -> entity id of the inverter device's phase voltages.
+
+    Read only. The device is the one of ``anchor_entity_id`` (the battery
+    entity); without it, or when two entities claim one phase, nothing or only
+    the unambiguous phases are returned.
+    """
+    if not anchor_entity_id:
+        return {}
+    registry = er.async_get(hass)
+    anchor = registry.async_get(anchor_entity_id)
+    if anchor is None or not anchor.device_id:
+        return {}
+    found: dict[str, list[str]] = {}
+    for entry in er.async_entries_for_device(registry, anchor.device_id):
+        key = phase_voltage_key(
+            entry.entity_id, entry.device_class or entry.original_device_class
+        )
+        if key is not None and entry.disabled_by is None:
+            found.setdefault(key, []).append(entry.entity_id)
+    return {k: v[0] for k, v in sorted(found.items()) if len(v) == 1}

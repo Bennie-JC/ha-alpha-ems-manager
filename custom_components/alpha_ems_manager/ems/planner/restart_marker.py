@@ -21,6 +21,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from .fallback import RECOVERY_CYCLES
+
 
 def options_hash(options: Mapping[str, Any] | None) -> str:
     """Stable hash over the options mapping; never raises."""
@@ -235,3 +237,27 @@ def recovery_record_valid(
         return started, reloads
     except Exception:
         return None
+
+
+def recovery_streak_valid(raw: Any, now: datetime, max_age: timedelta) -> int:
+    """The ok streak stamped in a recovery record, or 0; never raises.
+
+    The stamp is honoured only while it is younger than ``max_age`` and is
+    capped one below ``RECOVERY_CYCLES``: a restored streak never releases
+    steering by itself, the first live ok solve after the restart must still
+    complete it (and the gate still evaluates its four guards live).
+    """
+    try:
+        if not isinstance(raw, Mapping):
+            return 0
+        streak = raw.get("ok_streak", 0)
+        if isinstance(streak, bool) or not isinstance(streak, int) or streak <= 0:
+            return 0
+        stamped = datetime.fromisoformat(raw["streak_at"])
+        if stamped.tzinfo is None or now.tzinfo is None:
+            return 0
+        if not timedelta(0) <= now - stamped <= max_age:
+            return 0
+        return min(streak, RECOVERY_CYCLES - 1)
+    except Exception:
+        return 0

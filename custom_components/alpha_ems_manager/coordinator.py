@@ -99,7 +99,11 @@ from .alphaess_device import (
     plan_release_marker,
     planning_mode_labels,
 )
-from .alphaess_recognition import read_recognition_inputs, recognise
+from .alphaess_recognition import (
+    discover_phase_voltages,
+    read_recognition_inputs,
+    recognise,
+)
 from .api import load_forecast_from
 from .battery import INTERVAL_HOURS, sanitize_soc_percent
 from .battery_owner import BatteryOwner
@@ -616,7 +620,11 @@ from .ems.optimizer.params import (
     PARAM_MIN_TRADE_GAIN,
     resolve_parameters,
 )
-from .ems.outage.publisher import OutagePublisher, outage_detection_configured
+from .ems.outage.publisher import (
+    OutagePublisher,
+    effective_phases,
+    outage_detection_configured,
+)
 from .ems.outage.state import OutageState
 from .ems.prices.blocks import price_day_to_blocks
 from .ems.prices.quarters import MARKET_TZ, market_day_of, market_day_quarters
@@ -2440,6 +2448,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.ems_live = LiveSelector()
         #: Outage detection state machine, built on the first configured update.
         self._outage_publisher: OutagePublisher | None = None
+        #: Last published outage dict (``None`` when detection is off or failing).
+        self.outage_status: dict[str, Any] | None = None
         self.ems_shadow.non_steerable_source = self.ems_live
         self._shadow_evidence_restored = False
         self.ems_fallback_notices = FallbackNotices()
@@ -11998,6 +12008,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _publish_outage(self, now: datetime) -> dict[str, Any] | None:
         """Publish the outage state and remember whether it is confirmed."""
         outage = self._detect_outage(now)
+        self.outage_status = outage
         # Only CONFIRMED releases the reserve; SUSPECTED, NORMAL and None (not
         # configured or failing) keep the reserve floor.
         confirmed = (outage or {}).get("state") == OutageState.CONFIRMED.value
@@ -12048,12 +12059,23 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         try:
             options = entry_options(self)
-            if not outage_detection_configured(options):
+            discovered: dict[str, str] = {}
+            if not effective_phases(options):
+                # No phase voltage is configured: fall back to the ones the
+                # recogniser assigns on the battery's device.
+                discovered = discover_phase_voltages(
+                    self.hass,
+                    getattr(getattr(self, "config", None), "battery_soc_entity", None),
+                )
+            if not outage_detection_configured(options, discovered):
                 self._outage_publisher = None
                 return None
             publisher = getattr(self, "_outage_publisher", None)
             if publisher is None:
-                publisher = self._outage_publisher = OutagePublisher(options)
+                publisher = self._outage_publisher = OutagePublisher(
+                    options, discovered
+                )
+            publisher.discovered_phases = discovered
             return publisher.update(self.hass.states, now)
         except Exception as err:
             _LOGGER.warning("Outage detection failed (%s: %s)", type(err).__name__, err)

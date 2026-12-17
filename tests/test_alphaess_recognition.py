@@ -135,3 +135,85 @@ async def test_read_inputs_uses_state_options_attribute(hass: HomeAssistant) -> 
     assert rec.read_recognition_inputs(hass, None).select_options is None
     hass.states.async_remove(DISPATCH_MODE_SELECT)
     assert rec.read_recognition_inputs(hass, None).select_options is None
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "device_class", "expected"),
+    [
+        ("sensor.inv_phase_a_voltage", "voltage", "phase_1"),
+        ("sensor.inv_grid_l2_voltage", "voltage", "phase_2"),
+        ("sensor.inv_phase_3_voltage", "voltage", "phase_3"),
+        ("sensor.inv_battery_voltage", "voltage", None),
+        ("sensor.inv_pv1_phase_a_voltage", "voltage", None),
+        ("sensor.inv_phase_a_power", "power", None),
+        ("sensor.inv_phase_a_voltage", None, None),
+        ("number.inv_phase_a_voltage", "voltage", None),
+        ("sensor.inv_grid_voltage", "voltage", None),
+    ],
+)
+def test_phase_voltage_key_assigns_only_grid_phases(
+    entity_id: str, device_class: str | None, expected: str | None
+) -> None:
+    from custom_components.alpha_ems_manager.alphaess_recognition import (
+        phase_voltage_key,
+    )
+
+    assert phase_voltage_key(entity_id, device_class) == expected
+
+
+def test_discover_phase_voltages_without_anchor_is_empty() -> None:
+    from custom_components.alpha_ems_manager.alphaess_recognition import (
+        discover_phase_voltages,
+    )
+
+    assert discover_phase_voltages(None, None) == {}  # type: ignore[arg-type]
+
+
+async def test_discover_phase_voltages_on_the_battery_device(hass) -> None:
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from custom_components.alpha_ems_manager.alphaess_recognition import (
+        discover_phase_voltages,
+    )
+
+    entry = MockConfigEntry(domain="test")
+    entry.add_to_hass(hass)
+    devices = dr.async_get(hass)
+    registry = er.async_get(hass)
+    device = devices.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("test", "inv")}
+    )
+    other = devices.async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("test", "other")}
+    )
+
+    def add(domain, name, device_id, device_class=None):
+        return registry.async_get_or_create(
+            domain,
+            "test",
+            f"{name}-{device_id}",
+            suggested_object_id=name,
+            device_id=device_id,
+            original_device_class=device_class,
+        ).entity_id
+
+    soc = add("sensor", "inv_battery_soc", device.id, "battery")
+    add("sensor", "inv_battery_voltage", device.id, "voltage")
+    add("sensor", "inv_pv1_voltage", device.id, "voltage")
+    add("sensor", "inv_phase_a_current", device.id, "current")
+    one = add("sensor", "inv_phase_a_voltage", device.id, "voltage")
+    two = add("sensor", "inv_phase_b_voltage", device.id, "voltage")
+    three = add("sensor", "inv_phase_c_voltage", device.id, "voltage")
+    add("sensor", "other_phase_a_voltage", other.id, "voltage")
+
+    assert discover_phase_voltages(hass, soc) == {
+        "phase_1": one,
+        "phase_2": two,
+        "phase_3": three,
+    }
+    # Two entities claiming one phase are ambiguous and left out.
+    add("sensor", "inv_grid_l1_voltage", device.id, "voltage")
+    assert discover_phase_voltages(hass, soc) == {"phase_2": two, "phase_3": three}
+    assert discover_phase_voltages(hass, "sensor.missing") == {}

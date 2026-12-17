@@ -17,8 +17,11 @@ from .const import (
     CONF_OUTAGE_CONFIRM_SECONDS,
     CONF_OUTAGE_DETECT_INVERTER_WORK_MODE,
     CONF_OUTAGE_DETECT_PHASE_VOLTAGES,
+    CONF_OUTAGE_NUMERIC_UPS_ENABLED,
     CONF_OUTAGE_STALENESS_S,
     CONF_OUTAGE_VOLTAGE_THRESHOLD_V,
+    CONF_OUTAGE_WORK_MODE_BAD_VALUES,
+    DEFAULT_OUTAGE_WORK_MODES,
     DEFAULTS,
 )
 from .detection import (
@@ -64,19 +67,65 @@ def _entity(value: Any) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
-def outage_detection_configured(options: Mapping[str, Any]) -> bool:
-    """Return whether any detection source is set."""
+def effective_phases(
+    options: Mapping[str, Any], discovered: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """Return the configured phase voltages, else the auto-discovered ones."""
+    configured = _phase_map(options.get(CONF_OUTAGE_DETECT_PHASE_VOLTAGES))
+    return configured or _phase_map(discovered)
+
+
+def outage_detection_configured(
+    options: Mapping[str, Any], discovered: Mapping[str, str] | None = None
+) -> bool:
+    """Return whether any detection source is set or auto-discovered."""
     return bool(
-        _phase_map(options.get(CONF_OUTAGE_DETECT_PHASE_VOLTAGES))
+        effective_phases(options, discovered)
         or _entity(options.get(CONF_OUTAGE_DETECT_INVERTER_WORK_MODE))
     )
+
+
+def work_mode_bad_values(options: Mapping[str, Any]) -> tuple[Any, ...]:
+    """Return the configured BAD work modes, else the default list."""
+    raw = options.get(CONF_OUTAGE_WORK_MODE_BAD_VALUES)
+    if isinstance(raw, (list, tuple)):
+        values = tuple(v for v in raw if isinstance(v, (str, int, float)))
+        if values:
+            return values
+    return tuple(DEFAULT_OUTAGE_WORK_MODES)
+
+
+def grid_status(sources: Mapping[str, str]) -> dict[str, Any]:
+    """Return the grid entry (source, status, unknown) from the source verdicts.
+
+    Any BAD source makes the grid bad; all GOOD makes it good; anything else,
+    including no source at all, stays unknown.
+    """
+    bad = [n for n, s in sources.items() if s == str(SourceState.BAD)]
+    good = [n for n, s in sources.items() if s == str(SourceState.GOOD)]
+    if bad:
+        status, name = "bad", bad[0]
+    elif sources and len(good) == len(sources):
+        status, name = "good", SOURCE_PHASES if SOURCE_PHASES in sources else good[0]
+    else:
+        status = "unknown"
+        name = SOURCE_PHASES if SOURCE_PHASES in sources else next(iter(sources), "")
+    source = {SOURCE_PHASES: "phase_voltage", SOURCE_WORK_MODE: "work_mode"}.get(
+        name, "none"
+    )
+    return {"source": source, "status": status, "unknown": status == "unknown"}
 
 
 class OutagePublisher:
     """Holds the state machine and turns each update into the published dict."""
 
-    def __init__(self, options: Mapping[str, Any]) -> None:
+    def __init__(
+        self,
+        options: Mapping[str, Any],
+        discovered_phases: Mapping[str, str] | None = None,
+    ) -> None:
         self._options = options
+        self.discovered_phases: Mapping[str, str] = discovered_phases or {}
         confirm = options.get(CONF_OUTAGE_CONFIRM_SECONDS)
         if not isinstance(confirm, (int, float)) or isinstance(confirm, bool):
             confirm = DEFAULTS[CONF_OUTAGE_CONFIRM_SECONDS]
@@ -95,14 +144,18 @@ class OutagePublisher:
         threshold = self._number(CONF_OUTAGE_VOLTAGE_THRESHOLD_V)
         tri: dict[str, SourceState | SourceVerdict] = {}
 
-        phases = _phase_map(opts.get(CONF_OUTAGE_DETECT_PHASE_VOLTAGES))
+        phases = effective_phases(opts, self.discovered_phases)
         if phases:
             readings = read_inputs(states, phases, now, staleness)
             tri[SOURCE_PHASES] = evaluate_phase_voltages(readings, threshold, staleness)
         mode = _entity(opts.get(CONF_OUTAGE_DETECT_INVERTER_WORK_MODE))
         if mode:
             tri[SOURCE_WORK_MODE] = evaluate_work_mode(
-                _text_reading(states.get(mode), now), max_age_s=staleness
+                _text_reading(states.get(mode), now),
+                work_mode_bad_values(opts),
+                max_age_s=staleness,
+                numeric_ups_code_enabled=opts.get(CONF_OUTAGE_NUMERIC_UPS_ENABLED)
+                is True,
             )
 
         machine = self.machine
@@ -112,7 +165,8 @@ class OutagePublisher:
             "state": str(machine.state),
             "since": None if since is None else datetime.fromtimestamp(since, UTC),
             "reason": machine.reason,
-            "sources": {name: str(s) for name, s in machine.sources.items()},
+            "sources": (sources := {n: str(s) for n, s in machine.sources.items()}),
+            "grid": grid_status(sources),
         }
 
 
