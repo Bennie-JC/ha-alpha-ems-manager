@@ -1663,6 +1663,12 @@ async def test_wear_cost_block_shape_and_value(
     ]
     assert set(block) == {
         "value",
+        "unit",
+        "eur_per_dc_kwh_discharged",
+        "eur_per_kwh_throughput",
+        "throughput_unit",
+        "throughput_factor",
+        "trade_hurdle",
         "source",
         "capacity_source",
         "warranty_basis",
@@ -1686,6 +1692,31 @@ async def test_wear_cost_block_shape_and_value(
     assert block["warranty_basis"]["warranty_cycles"] == 10000
     assert block["inputs"]["net_investment_eur"] == 10000.0
     assert block["value"] > 0
+    assert block["unit"] == "EUR/kWh discharged (DC)"
+    assert block["eur_per_dc_kwh_discharged"] == block["value"]
+    assert block["throughput_factor"] == 2
+    assert block["eur_per_kwh_throughput"] == pytest.approx(block["value"] / 2)
+    assert block["throughput_unit"] == "EUR/kWh throughput"
+    cap = block["inputs"]
+    assert cap["used_capacity_kwh"] == cap["capacity_kwh"]
+    assert cap["nominal_capacity_kwh"] > 0
+    assert cap["learned_capacity_kwh"] is None or cap["learned_capacity_kwh"] > 0
+    assert cap["capacity_range_frac"] == [0.7, 1.05]
+    hurdle = block["trade_hurdle"]
+    assert hurdle["binding_margin"] in {
+        "none",
+        "wear",
+        "trade_gain",
+        "grid_charge_margin",
+    }
+    assert hurdle["effective_hurdle_eur_per_kwh"] >= 0
+    assert set(hurdle["inputs"]) == {
+        "minimum_trade_gain_eur",
+        "usable_kwh",
+        "grid_charge_margin_eur_per_kwh",
+        "wear_eur_per_dc_kwh",
+        "eta_charge",
+    }
     assert "out_of_band" not in block
 
 
