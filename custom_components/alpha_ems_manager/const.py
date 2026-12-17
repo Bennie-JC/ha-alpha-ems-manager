@@ -5779,6 +5779,13 @@ PROJECTION_UNAVAILABLE_REASONS: Final = (
 #: trajectory never reaches the floor inside the horizon.
 PROJECTION_REASON_NOT_REACHED: Final = "not_reached_within_horizon"
 
+#: The LP projection counts the reserve floor as reached when the plan SoC comes
+#: within this many kWh above the write floor. The LP's own floor can sit a
+#: little above the write floor, so a plan that holds at the reserve would never
+#: satisfy a strict comparison. 0.05 kWh is small against one quarter of normal
+#: discharge. Not the DP projection tolerance (``PROJECTION_FLOOR_TOLERANCE_KWH``).
+PROJECTION_FLOOR_REACHED_TOLERANCE_KWH: Final = 0.05
+
 #: What the projection scalars are, published beside them.
 PROJECTION_BASIS: Final = (
     "read off the interval trajectory of the plan the optimiser selected, never "

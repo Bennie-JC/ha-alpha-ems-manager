@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The LP projection behind `minimum_soc_forecast` counts the reserve floor as reached when the plan SoC is within `PROJECTION_FLOOR_REACHED_TOLERANCE_KWH` (0.05 kWh) above the write floor, so a plan that holds at the LP floor no longer reports `not_reached_within_horizon`. Display only; no floor or write changes. (Closes #2810). Tests: in `tests/test_ems_plan_view_below_floor.py` `test_plan_holding_just_above_the_write_floor_is_reached`, `test_step_at_the_tolerance_is_reached_and_beyond_it_is_not`, `test_plan_well_above_the_floor_is_not_reached`, `test_start_within_the_tolerance_is_reached_at_the_anchor`.
+
 ## [1.0.0-beta.72.3]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.3.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.3.md).
