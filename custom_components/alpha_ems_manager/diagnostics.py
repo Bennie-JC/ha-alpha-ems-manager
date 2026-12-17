@@ -80,7 +80,12 @@ from .ems.forecast.state import LearnedState
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import AdviceState
 from .ems.insight.capacity_trend import CapacityTrendState
-from .ems.insight.counter_side import SIDE_UNDETERMINED, classify_counter_side
+from .ems.insight.counter_side import (
+    SIDE_UNDETERMINED,
+    SOURCE_COUNTERS,
+    ac_round_trip,
+    classify_counter_side,
+)
 from .ems.insight.daily_evaluation import read_record
 from .ems.insight.efficiency import efficiency_consistency
 from .ems.insight.findings import SECTION_FINDINGS, findings_counts
@@ -1163,6 +1168,7 @@ def _inverter_profile_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]
         "confidence": getattr(profile, "confidence", None),
         "round_trip_visible": getattr(learned_b, "round_trip_visible", None),
         "round_trip": getattr(learned_b, "round_trip", None),
+        "inverter_source": getattr(learned_b, "inverter_source", None),
     }
 
 
@@ -1180,8 +1186,9 @@ def _counter_side_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     if not (cfg.battery_charge_energy_entity and cfg.battery_discharge_energy_entity):
         return {**not_computed("no_counter"), "side": None, **configured}
     window = getattr(coordinator, "battery_counter_window", None)
+    samples = window.samples if window is not None else []
     verdict = classify_counter_side(
-        window.samples if window is not None else [],
+        samples,
         cfg.battery_max_charge_kw,
         cfg.battery_max_discharge_kw,
         MAX_BATTERY_POWER_KW,
@@ -1191,9 +1198,17 @@ def _counter_side_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         if verdict.side == SIDE_UNDETERMINED
         else {"label": LABEL_DERIVED, "reason": verdict.reason}
     )
+    counter_rt = ac_round_trip(samples, verdict)
     return {
         **result,
         "side": verdict.side,
+        "round_trip": {
+            "value": (None if counter_rt.value is None else round(counter_rt.value, 4)),
+            "source": SOURCE_COUNTERS if counter_rt.value is not None else None,
+            "confidence": counter_rt.confidence,
+            "eta_i": 1.0 if counter_rt.value is not None else None,
+            "reason": counter_rt.reason,
+        },
         "window_hours": (
             None if verdict.window_hours is None else round(verdict.window_hours, 2)
         ),
