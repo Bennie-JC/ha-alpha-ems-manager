@@ -480,3 +480,140 @@ def test_restart_after_midnight_gate_blocks_on_an_unconfirmed_2027_profile(
     assert out == ()
     assert selector.gate is not None and selector.gate.tariff_confirmed is False
     assert selector.gate.passed is False and selector.gate_pending
+
+
+# --- Generic gate and fallback matrix over the bundled registry (#2654) ---
+#
+# One case per (profile, kind present in it). The blocking versus notice split
+# comes from ``terms.is_decision_relevant``, never from a hand list, and the
+# profiles are the real bundled ones, so a new supplier or contract is covered
+# without editing the test. No case solves an LP: the recovery assertion stops
+# at the prepared problem (the solve itself is the #2649 chain).
+
+
+def _profile_kind_cases():
+    cases = []
+    for p in load_bundled().profiles:
+        for kind in sorted({c.kind for c in p.components}):
+            cases.append(
+                pytest.param(
+                    p, kind, id=f"{p.supplier_id}/{p.contract_id}/{p.valid_from}/{kind}"
+                )
+            )
+    return cases
+
+
+def _with_kind_unconfirmed(profile, kind):
+    """Real profile, every component confirmed except those of ``kind``."""
+    comps = tuple(
+        dataclasses.replace(c, confirmed=False, status="unconfirmed")
+        if c.kind == kind
+        else dataclasses.replace(c, confirmed=True)
+        for c in profile.components
+    )
+    return dataclasses.replace(profile, components=comps)
+
+
+def _assess(profile):
+    from custom_components.alpha_ems_manager.ems.tariffs.assessment import (
+        assess_tariffs,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.from_options import (
+        TariffOptions,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import Resolution
+
+    return assess_tariffs(
+        TariffOptions(energy_tax_eur_kwh=0.1),
+        Resolution(profile, False, ()),
+        profile.valid_from,
+        supplier_configured=True,
+    )
+
+
+def _gate_snapshot(assessment):
+    """The 192-step bridge snapshot with the assessment's verdict, low SoC."""
+    snap = _bridge_snapshot(192, min_soc=15.0)
+    return dataclasses.replace(
+        snap,
+        soc_kwh=0.5,
+        tariffs_confirmed=assessment.confirmed,
+        tariff_reasons=assessment.reasons,
+        tariff_blocked_steps=(),
+    )
+
+
+def _bridge_inputs(snap):
+    from custom_components.alpha_ems_manager.ems_bridge import build_problem_inputs
+
+    result = build_problem_inputs(snap)
+    assert result.reason == "ok" and result.inputs is not None
+    return result.inputs
+
+
+def _safe_behaviour(snap):
+    from custom_components.alpha_ems_manager.ems.tariffs.gate import build_tariff_gate
+
+    starts = [snap.prices_start + timedelta(minutes=15 * i) for i in range(192)]
+    gate = build_tariff_gate(
+        starts,
+        AMS,
+        {},
+        snap.tariff_reasons,
+        [False] * 192,
+        False,
+        None,
+        snap.tariffs_confirmed,
+    )
+    return gate.safe_behaviour
+
+
+def test_the_bundled_registry_yields_cases_for_every_pair():
+    pairs = {(p.supplier_id, p.contract_id) for p in load_bundled().profiles}
+    seen = {
+        (c.values[0].supplier_id, c.values[0].contract_id)
+        for c in _profile_kind_cases()
+    }
+    assert len(pairs) >= 3 and seen == pairs
+
+
+@pytest.mark.parametrize(("profile", "kind"), _profile_kind_cases())
+def test_unconfirmed_kind_gates_by_decision_relevance(profile, kind):
+    from custom_components.alpha_ems_manager.ems.emergency_reserve import runtime as rt
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+        is_decision_relevant,
+    )
+    from tests import test_lp_recovery_charge as lp_recovery
+
+    from .test_ems_unconfirmed_market_plan import _prepare
+
+    baseline = _assess(_with_kind_unconfirmed(profile, "__none__"))
+    assert not [r for r in baseline.reasons if r.startswith("unconfirmed_supplier")]
+    assert baseline.notices == ()
+
+    assessment = _assess(_with_kind_unconfirmed(profile, kind))
+    reason = f"unconfirmed_supplier_profile:{kind}"
+    snap = _gate_snapshot(assessment)
+    inputs = _bridge_inputs(snap)
+
+    if not is_decision_relevant(kind):
+        # Notice only: nothing changes against the all-confirmed profile.
+        assert assessment.confirmed is baseline.confirmed
+        assert assessment.reasons == baseline.reasons
+        assert reason in assessment.notices and reason not in assessment.reasons
+        assert inputs.problem.block_arbitrage is (not baseline.confirmed)
+        assert (_safe_behaviour(snap) == "none") is baseline.confirmed
+        return
+
+    assert assessment.confirmed is False
+    assert reason in assessment.reasons and assessment.notices == ()
+    assert inputs.problem.block_arbitrage is True
+    assert _safe_behaviour(snap) == "block_arbitrage"
+    # Reserve recovery stays allowed: the prepared problem still holds the
+    # grid charge that lifts the battery to the reserve floor.
+    options = lp_recovery._options("on_raised")
+    options[rt.CONF_EMERGENCY_TARGET_WINTER] = lp_recovery._NORMAL["on_raised"]
+    problem = _prepare(options, inputs).problem
+    shortfall = lp_recovery._NORMAL["on_raised"] * 10.0 - 0.5
+    assert problem.block_arbitrage is True
+    assert problem.recovery_grid_charge_kwh == pytest.approx(shortfall)
