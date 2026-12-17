@@ -219,6 +219,18 @@ class EmsEvidenceStore:
         """Return every stored day, oldest first."""
         return sorted(d for part in self._months.values() for d in part["days"])
 
+    def recent_quarter_history(self, limit: int = 96) -> list[dict[str, Any]]:
+        """Return the newest ``limit`` history rows across days, oldest first."""
+        rows: list[dict[str, Any]] = []
+        for day in reversed(self.days()):
+            quarters = (self.get_day(day) or {}).get("quarter_history", {}).get(
+                "quarters"
+            ) or {}
+            rows[:0] = [dict(quarters[k]) for k in sorted(quarters)]
+            if len(rows) >= limit:
+                break
+        return rows[-limit:] if limit > 0 else []
+
     def merge_section(self, day: str, section: str, payload: dict[str, Any]) -> bool:
         """Replace ``section`` of ISO ``day`` with ``payload``; return if kept.
 

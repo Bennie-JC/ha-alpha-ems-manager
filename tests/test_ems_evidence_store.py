@@ -269,3 +269,41 @@ async def test_findings_of_a_2027_day_survive_a_restart_with_a_2027_clock(
     fresh = EmsEvidenceStore(hass, ENTRY, 400, now=lambda: now)
     await fresh.async_load()
     assert fresh.get_day("2027-02-03")[SECTION_FINDINGS] == payload
+
+
+def _row(i: int) -> dict[str, Any]:
+    return {"quarter_start": f"q{i:04d}", "price": 0.1}
+
+
+def _fill(store: EmsEvidenceStore, day: str, start: int, count: int) -> None:
+    quarters = {f"{n // 4:02d}:{n % 4 * 15:02d}": _row(start + n) for n in range(count)}
+    assert store.merge_section(day, "quarter_history", {"quarters": quarters})
+
+
+async def test_recent_quarter_history_bounds_orders_and_keeps_newest(
+    hass: HomeAssistant,
+) -> None:
+    store = _store(hass)
+    await store.async_load()
+    assert store.recent_quarter_history(96) == []
+    _fill(store, "2026-06-14", 0, 60)
+    _fill(store, "2026-06-15", 60, 60)
+    rows = store.recent_quarter_history(96)
+    assert [r["quarter_start"] for r in rows] == [f"q{i:04d}" for i in range(24, 120)]
+    assert len(store.recent_quarter_history(5)) == 5
+    assert store.recent_quarter_history(0) == []
+
+
+async def test_recent_quarter_history_survives_flush_and_reload(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = _store(hass)
+    await store.async_load()
+    _fill(store, "2026-06-14", 0, 10)
+    _fill(store, "2026-06-15", 10, 10)
+    before = store.recent_quarter_history(96)
+    await store.async_flush()
+    fresh = _store(hass)
+    await fresh.async_load()
+    assert fresh.recent_quarter_history(96) == before
+    assert len(before) == 20

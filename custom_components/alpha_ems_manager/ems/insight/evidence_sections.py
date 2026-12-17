@@ -10,7 +10,7 @@ a reason, never 0. No prices and no settings are stored.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import tzinfo
+from datetime import UTC, tzinfo
 from typing import Any
 
 from .plan_execution import QuarterTrace
@@ -18,6 +18,10 @@ from .value_labels import LABEL_MEASURED, LABEL_MODEL, not_computed
 
 SECTION_PLANS = "plans"
 SECTION_EXECUTION = "execution"
+SECTION_QUARTER_HISTORY = "quarter_history"
+
+#: Hours in one quarter: planned kW is planned kWh divided by this.
+_QUARTER_H = 0.25
 
 
 def _value(value: float | int | None, label: str, reason: str) -> dict[str, Any]:
@@ -66,6 +70,27 @@ def execution_entry(trace: QuarterTrace) -> dict[str, Any]:
         "first_response_s": _value(
             trace.first_response_s, LABEL_MEASURED, "no_response"
         ),
+    }
+
+
+def history_entry(trace: QuarterTrace) -> dict[str, Any]:
+    """The ``quarter_history`` row: plain numbers, strings, bools or None.
+
+    Every field is always present; a value that was not measured is None.
+    ``planned_battery_kw`` is ``planned_battery_kwh / 0.25`` (charge positive).
+    """
+    planned = trace.planned_battery_kwh
+    return {
+        "quarter_start": trace.slot_start.astimezone(UTC).isoformat(),
+        "planned_action": trace.planned_action,
+        "planned_battery_kw": None if planned is None else planned / _QUARTER_H,
+        "planned_battery_kwh": planned,
+        "price": trace.price,
+        "measured_battery_kw": trace.measured_battery_kw,
+        "measured_battery_kwh": trace.measured_battery_kwh,
+        "soc_start_pct": trace.soc_start_pct,
+        "soc_end_pct": trace.soc_end_pct,
+        "command_written": trace.command_written,
     }
 
 

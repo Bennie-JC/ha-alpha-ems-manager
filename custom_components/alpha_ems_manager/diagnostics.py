@@ -179,6 +179,21 @@ def _hold_execution_block(coordinator: Any) -> dict[str, Any]:
     return {"quarters": log.as_list() if log is not None else []}
 
 
+QUARTER_HISTORY_LIMIT = 96
+
+
+def _quarter_history_block(coordinator: Any) -> dict[str, Any]:
+    """Return the persisted history of the last closed quarters (read only)."""
+    quarters: list[dict[str, Any]] = []
+    try:
+        store = getattr(coordinator, "evidence_store", None)
+        if store is not None:
+            quarters = store.recent_quarter_history(QUARTER_HISTORY_LIMIT)
+    except Exception:
+        quarters = []
+    return {"quarters": quarters, "limit": QUARTER_HISTORY_LIMIT}
+
+
 def _tariff_rules_block(config: Any, today: date) -> dict[str, Any]:
     """Tariff rules only: the date and the per-field status, no installation data."""
     opts = options_from_config(config)
@@ -2292,6 +2307,7 @@ async def async_get_config_entry_diagnostics(
         # Executed explicit hold quarters: written command against the read-back
         # (#2718). In memory, at most 96, oldest first.
         "hold_execution": _hold_execution_block(coordinator),
+        "quarter_history": _quarter_history_block(coordinator),
         "pv": {
             "enabled": config.use_pv_forecast,
             # Probed **now**, not read from the last refresh. The two are not the

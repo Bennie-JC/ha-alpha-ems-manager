@@ -67,6 +67,7 @@ async def test_diagnostics_report_every_documented_section(
         # release: the execution barrier is closed.
         "execution",
         "hold_execution",
+        "quarter_history",
         # Phase 5. Sixteen sections to seventeen: a dict key rather than a list
         # entry, so the sixteen-item list ceiling every payload is held to is
         # untouched.
@@ -2674,3 +2675,25 @@ def test_the_physical_tick_requests_one_counters_save_and_no_event_save() -> Non
     helper = inspect.getsource(AlphaEmsCoordinator._schedule_counters_save)
     assert helper.count("schedule_save()") == 1
     assert "async_save" not in helper and "async_delay_save" not in helper
+
+
+def test_quarter_history_block_shape_with_and_without_a_store() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _quarter_history_block
+
+    rows = [{"quarter_start": "2030-01-01T10:00:00+00:00"}]
+    store = SimpleNamespace(recent_quarter_history=lambda limit: rows[:limit])
+    assert _quarter_history_block(SimpleNamespace(evidence_store=store)) == {
+        "quarters": rows,
+        "limit": 96,
+    }
+    empty = {"quarters": [], "limit": 96}
+    assert _quarter_history_block(SimpleNamespace(evidence_store=None)) == empty
+    assert _quarter_history_block(SimpleNamespace()) == empty
+
+    def boom(limit: int) -> list:
+        raise RuntimeError("unreadable")
+
+    broken = SimpleNamespace(recent_quarter_history=boom)
+    assert _quarter_history_block(SimpleNamespace(evidence_store=broken)) == empty
