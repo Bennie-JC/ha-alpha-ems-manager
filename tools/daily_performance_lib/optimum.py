@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from . import assumptions
 from .bootstrap import import_integration
 from .cost import quarter_cash
 from .window import STEP_H, Window
@@ -263,8 +264,13 @@ def compute_optimum(
     actual_load_kw: Sequence[float | None],
     plan_rows: dict[float, dict[str, Any]],
     time_limit_s: float | None = None,
+    round_trip_percent: float | None = None,
 ) -> dict[str, Any]:
-    """Run the LP; returns the output fields (``_flags`` holds quality flags)."""
+    """Run the LP; returns the output fields (``_flags`` holds quality flags).
+
+    ``round_trip_percent`` replaces the etas of every spec band (see
+    :func:`assumptions.apply_round_trip`); None keeps the spec bands.
+    """
     solver = import_integration("ems.optimizer.solver")
     if not solver.highspy_available():
         return _fail("unavailable")
@@ -272,6 +278,10 @@ def compute_optimum(
         return _fail("no_capacity")
     try:
         battery, used, flags = resolve_battery(capacity_kwh, spec_file, overrides)
+        if round_trip_percent is not None:
+            battery = assumptions.apply_round_trip(battery, round_trip_percent)
+            if "bands" in spec_file:
+                flags.append("spec_bands_overridden")
         inverter, assumed = build_inverter(spec_file, battery)
     except ValueError as err:
         return _fail(f"invalid_spec: {err}")
@@ -355,6 +365,10 @@ def compute_optimum(
         "optimum_cash_eur": cash,
         "extra_wear_eur": wear,
         "wear_rule": WEAR_RULE,
+        "assumptions": {
+            "round_trip_percent": assumptions.band_round_trip_percent(battery),
+            "wear_eur_per_dc_kwh": battery.wear_eur_per_dc_kwh,
+        },
         "optimum_dc_discharge_kwh": opt_dc,
         "start_soc_kwh": soc0,
         "optimum_end_soc_kwh": plan.end_soc_kwh,

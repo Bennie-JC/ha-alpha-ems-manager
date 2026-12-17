@@ -56,6 +56,7 @@ def test_values_match_hand_computation_without_netting(tmp_path, capsys):
     assert rec["battery_losses_kwh"] == pytest.approx(0.6, abs=1e-6)
     assert rec["optimum_status"] == "ok"
     assert rec["quality"] == [
+        "efficiency_unknown",
         "wear_default_zero",
         "inverter_assumed",
         "reserve_unknown",
