@@ -72,7 +72,7 @@ USABLE_ENERGY_ATTRIBUTES = {
     "battery_soc_percent",
     "capacity_kwh",
     "stored_energy_kwh",
-    "configured_min_soc_percent",
+    "resolved_floor_percent",
     "effective_min_soc_percent",
     "reserve_source",
     "coverage_hours",
@@ -387,7 +387,7 @@ async def test_changing_the_minimum_visibly_changes_the_usable_energy(
     await refresh_at(coordinator, local(NORMAL, 12, 20))
 
     assert float(hass.states.get(USABLE_ENERGY).state) == 1.33
-    assert attributes_of(hass, USABLE_ENERGY)["configured_min_soc_percent"] == 40.0
+    assert attributes_of(hass, USABLE_ENERGY)["resolved_floor_percent"] == 40.0
     assert attributes_of(hass, USABLE_ENERGY)["effective_min_soc_percent"] == 40.0
 
 
@@ -424,7 +424,7 @@ async def test_diagnostics_reports_both_floors_and_where_the_effective_one_came_
         payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     reserve = payload["battery_plan"]["reserve"]
 
-    assert reserve["configured_min_soc_percent"] == 20.0
+    assert reserve["resolved_floor_percent"] == 20.0
     assert reserve["effective_min_soc_percent"] == 20.0
     assert reserve["source"] == "configured"
     assert reserve["raised_above_configured"] is False

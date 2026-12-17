@@ -1223,7 +1223,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     # Configured minimum (reserve OFF) vs a read cutoff of 10: the option binds
     # when it is higher; the cutoff is only reported separately.
     configured = coordinator.config.battery_min_soc_percent
-    assert read["configured_min_soc_percent"] == configured
+    assert read["manual_min_soc_stored_percent"] == configured
     assert read["inverter_cutoff_percent"] == 10.0
     assert read["inverter_cutoff_entity_class"] == "number"
     assert read["floor_confirmed"] is True
@@ -1262,7 +1262,7 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert on["protection_floor_percent"] == 12.0
     assert on["floor_source"] == "inverter_register"
     assert on["binding"] == "inverter_cutoff"
-    assert on["configured_min_soc_percent"] == 15.0
+    assert on["manual_min_soc_stored_percent"] == 15.0
     assert on["inverter_cutoff_percent"] == 12.0
     # A cutoff above the option is followed as well.
     hass.states.async_set(

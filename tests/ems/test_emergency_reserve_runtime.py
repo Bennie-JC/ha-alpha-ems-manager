@@ -567,7 +567,6 @@ async def test_diagnostics_section_has_no_private_values(monkeypatch):
         "write_floor_percent",
         "floor_source",
         "floor_confirmed",
-        "configured_min_soc_percent",
         "inverter_cutoff_percent",
         "inverter_cutoff_entity_class",
         "binding",

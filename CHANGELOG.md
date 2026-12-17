@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 _Work in progress on the beta.73 programme line._
 
+### Changed
+
+- Diagnostics: `configured_min_soc_percent` no longer appears in the plan block, the usable-energy sensor attributes or the `emergency_reserve` block (no alias). The plan block and the sensor attribute now publish `resolved_floor_percent` (the floor the plan and the writer use, `write_floor_percent`); the `emergency_reserve` block publishes the manual option only as `manual_min_soc_stored_percent`. Display only; no floor behaviour changes (#2740).
+
 ## [1.0.0-beta.72.2]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.2.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.2.md).

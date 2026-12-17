@@ -157,7 +157,7 @@ Dit is alleen weergave; er wordt niets door uitgevoerd.
 Hoeveel energie er boven je ondergrens beschikbaar is.
 
 **Attributen:** `battery_soc_percent`, `capacity_kwh`, `stored_energy_kwh`,
-`configured_min_soc_percent`, `effective_min_soc_percent`, `reserve_source`,
+`resolved_floor_percent` (de vloer die plan en schrijver gebruiken), `effective_min_soc_percent`, `reserve_source`,
 `coverage_hours`, `basis`.
 
 ⚠️ **Dit is een bovengrens.** Er wordt één rendementsgetal gebruikt en het eigen

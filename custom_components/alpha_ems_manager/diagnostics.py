@@ -2464,7 +2464,6 @@ async def async_get_config_entry_diagnostics(
         write_floor_percent=getattr(plan_reserve, "write_floor_percent", None),
         floor_source=floor.source,
         floor_confirmed=floor.confirmed,
-        configured_min_soc_percent=coordinator.config.battery_min_soc_percent,
         inverter_cutoff_percent=cutoff_percent,
         inverter_cutoff_entity_class=cutoff_class,
         binding=floor.binding,

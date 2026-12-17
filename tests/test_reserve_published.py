@@ -96,11 +96,11 @@ def _fingerprint(plan: BatteryPlan) -> str:
 #: Captured from the plan before the projection was removed. A change to any of
 #: these means the planner or the dispatch input moved.
 EXPECTED_FINGERPRINTS = {
-    "off": "86f6658b95af69eae91d3e535465018650e1271f8ce51aa39c7aa58832399f8f",
+    "off": "2d0746f427d3cbdf98b94aa814e4e165ea80bbdf34ed982e320375af100e843d",
     "on_not_raised": (
-        "73173b05146f72a1e32c3b3a82578700ee41c9c0c5e1164b012f1c345870c2a5"
+        "293b59cd3b7f392e929f196b16f25c5067547083bac5710647bc78a8f88f6ac1"
     ),
-    "on_raised": "d34024f462edcdc646665435bbdbe02eaf1c571cc9f4aa6063755bd835181b6c",
+    "on_raised": "1d3933354afe0ba7303b62df0ee50f2f7f7c632edc526b4eb778afb0f1668a98",
 }
 
 

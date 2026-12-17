@@ -400,7 +400,7 @@ Entiteit-id's staan er zoals ingesteld.
 
 Het blok `emergency_reserve` meldt het ingestelde minimum, de eigen cutoff van de omvormer en de bepalende waarde apart. De vloerwaarde zelf is ongewijzigd.
 
-- `configured_min_soc_percent`: de EMS-optie `battery_min_soc_percent`.
+- `manual_min_soc_stored_percent`: de opgeslagen EMS-optie `battery_min_soc_percent` (het handmatige minimum). De bepalende vloer staat in het plan-blok als `resolved_floor_percent`.
 - `inverter_cutoff_percent`: de uit de omvormer gelezen ontlaadcutoff, of null als die niet te lezen is.
 - `inverter_cutoff_entity_class`: `number`, `sensor` of null. Nooit een entiteit-id.
 - `binding`: welke waarde `protection_floor_percent` bepaalt: `configured_min`, `inverter_cutoff` of `hard_minimum`.
