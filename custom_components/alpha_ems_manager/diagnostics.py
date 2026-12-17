@@ -252,7 +252,7 @@ def _tariff_status_check_block(coordinator: Any) -> dict[str, Any] | None:
 
 
 def _tariff_status_check_all_block(coordinator: Any) -> list[dict[str, Any]] | None:
-    """Next-year status per catalogue supplier contract; ``None`` before the first run."""
+    """Next-year status per catalogue contract; ``None`` before the first run."""
     results = getattr(coordinator, "tariff_status_check_all", None)
     return None if results is None else [r.as_dict() for r in results]
 

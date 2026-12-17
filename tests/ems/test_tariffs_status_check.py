@@ -266,7 +266,7 @@ def test_all_suppliers_follow_the_year_rule_and_need_local_today():
     after = check_all_suppliers(registry, DUTCH_RULES, date(2027, 1, 1), UserTerms())
     assert {r.profile_status for r in after} == {"no_profile"}
     assert check_all_suppliers(None, DUTCH_RULES, date(2026, 6, 1)) == ()
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="local_today"):
         check_all_suppliers(registry, DUTCH_RULES, None)
 
 
@@ -277,7 +277,9 @@ def test_all_suppliers_match_the_single_check_for_the_bundled_catalogue(
     today = date(2026, 12, 31)
     rows = check_all_suppliers(BUNDLED, DUTCH_RULES, today, UserTerms())
     assert len(rows) == len(CATALOGUE)
-    row = next(r for r in rows if (r.supplier_id, r.contract_id) == (supplier, contract))
+    row = next(
+        r for r in rows if (r.supplier_id, r.contract_id) == (supplier, contract)
+    )
     single = check_next_year(_timeline(BUNDLED, supplier, contract), DUTCH_RULES, today)
     assert row.profile_status == single.profile_status
     assert row.missing_kinds == single.missing_kinds

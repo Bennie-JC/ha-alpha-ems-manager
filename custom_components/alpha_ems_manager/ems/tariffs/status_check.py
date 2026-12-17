@@ -11,8 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
-from .rule_status import tariff_rule_statuses
 from .registry import Registry
+from .rule_status import tariff_rule_statuses
 from .rules import CONFIRMED, DUTCH_RULES, RuleSet
 from .terms import UserTerms, field_status, resolve
 from .timeline import ProfileTimeline
@@ -158,8 +158,12 @@ def check_all_suppliers(
         )
         out.append(
             SupplierNextYear(
-                supplier, contract, PROFILE_READY, missing, unconfirmed,
+                supplier,
+                contract,
+                PROFILE_READY,
+                missing,
+                unconfirmed,
                 not missing and not unconfirmed and statutory_ok,
-            )  # fmt: skip
+            )
         )
     return tuple(out)
