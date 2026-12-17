@@ -492,8 +492,10 @@ async def test_accepted_update_auto_confirms_a_same_terms_period(hass):
 async def test_accepted_update_leaves_a_materially_different_period(hass):
     confirmed, record, cache = await _accepted_update(hass, 0.05)
     assert confirmed == [1]
-    assert record is None
-    assert "last_applied" not in await cache.async_load()
+    # Only the user's own confirmation is recorded, never the catalogue period.
+    assert record is not None and record["source"] == "user_confirmed"
+    assert "version" not in record and "valid_from" not in record
+    assert (await cache.async_load())["last_applied"] == record
 
 
 async def test_candidate_save_keeps_last_applied(hass):

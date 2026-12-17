@@ -17,7 +17,7 @@ field present.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date as date_type
 from typing import Any
@@ -42,7 +42,6 @@ NUMERIC_FIELDS = (
 #: Fields that decide whether a day is complete.
 REQUIRED_FIELDS = NUMERIC_FIELDS
 REASON_MISSING = "missing"
-REASON_NO_QUARTERS = "no_quarters"
 
 
 @dataclass
@@ -86,26 +85,12 @@ def _eval_value(
     return value, ""
 
 
-def _quarters_cost(
-    quarters: Sequence[Mapping[str, Any]] | None,
-) -> tuple[float | None, str]:
-    """Sum of the per-quarter ``cost_without_battery_eur``; None if any is missing."""
-    if not quarters:
-        return None, REASON_NO_QUARTERS
-    total = 0.0
-    for quarter in quarters:
-        value = _finite(quarter.get("cost_without_battery_eur"))
-        if value is None:
-            return None, "incomplete_quarters"
-        total += value
-    return total, ""
-
-
 def build_day_row(
     date: date_type | str,
     version: str | None,
     evaluation: Mapping[str, Any] | None,
-    quarters: Sequence[Mapping[str, Any]] | None,
+    no_battery_cost: float | None,
+    no_battery_reason: str,
     plan_cost: float | None,
     wear: float | None,
     cycles: float | None,
@@ -114,8 +99,10 @@ def build_day_row(
     """The row of one day.
 
     ``evaluation`` is the stored ``daily_evaluation`` record (realised, baseline
-    and regret). ``quarters`` are the day's quarter rows, each with
-    ``cost_without_battery_eur``. ``plan_cost`` is the planned net cost at window
+    and regret). ``no_battery_cost`` is the measured
+    no-battery counterfactual net cost of the realised window (import cost minus
+    export revenue of the same load and PV without a battery), or ``None`` with
+    ``no_battery_reason``. ``plan_cost`` is the planned net cost at window
     start. ``assumptions`` may carry ``efficiency_source``.
     """
     reasons: dict[str, str] = {}
@@ -127,8 +114,10 @@ def build_day_row(
         ("missed_eur", "regret_eur"),
     ):
         values[name], reasons[name] = _eval_value(evaluation, key)
-    values["cost_without_battery_eur"], reasons["cost_without_battery_eur"] = (
-        _quarters_cost(quarters)
+    nb = _finite(no_battery_cost)
+    values["cost_without_battery_eur"] = nb
+    reasons["cost_without_battery_eur"] = (
+        "" if nb is not None else (no_battery_reason or REASON_MISSING)
     )
     for name, raw in (
         ("planned_net_cost_eur", plan_cost),

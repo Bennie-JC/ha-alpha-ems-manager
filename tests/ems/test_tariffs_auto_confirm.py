@@ -184,6 +184,7 @@ async def test_same_terms_confirms_logs_and_records(hass, caplog):
         "supplier_id": "sup",
         "contract_id": "con",
         "catalogue_data_version": 7,
+        "source": "auto_confirmed",
     }
     datetime.fromisoformat(record["applied_at"])
     stored = (await RegistryCache(hass, entry.entry_id).async_load())["last_applied"]
@@ -205,6 +206,14 @@ async def test_second_run_and_restart_change_nothing(hass):
     assert last_applied(hass, entry.entry_id) == first
 
 
+def _only_user_confirmed(hass, entry):
+    """The record holds only the user's own confirmation, no catalogue period."""
+    record = last_applied(hass, entry.entry_id)
+    assert record is not None and record["source"] == "user_confirmed"
+    assert "version" not in record and "valid_from" not in record
+    assert record["supplier_id"] == "sup" and record["contract_id"] == "con"
+
+
 async def test_materially_different_confirms_nothing(hass):
     registry = _registry(
         OLD, replace(NEW, components=(_comp(value=0.05), _comp("fixed_monthly", 5.0)))
@@ -213,7 +222,7 @@ async def test_materially_different_confirms_nothing(hass):
     before = dict(entry.options)
     assert not await _run(hass, entry, registry)
     assert dict(entry.options) == before
-    assert last_applied(hass, entry.entry_id) is None
+    _only_user_confirmed(hass, entry)
     res = resolve(registry, _stored_terms(entry, registry), "sup", "con", TODAY.date())
     assert res.needs_confirmation and res.profile is not None
     assert res.profile.version == 1
@@ -223,7 +232,7 @@ async def test_other_supplier_in_the_catalogue_is_ignored(hass):
     other = _profile(supplier_id="other", valid_from=NEW.valid_from, version=2)
     entry = _entry(hass, _terms())
     assert not await _run(hass, entry, _registry(OLD, other))
-    assert last_applied(hass, entry.entry_id) is None
+    _only_user_confirmed(hass, entry)
 
 
 async def test_user_override_and_unconfirmed_component_stay_untouched(hass):

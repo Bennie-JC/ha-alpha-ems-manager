@@ -703,3 +703,61 @@ async def test_sealing_a_day_seals_its_finance_row_once(sealable) -> None:
     assert await coordinator.async_seal_finalizable_days(plan, today) == 0
     assert store.get_row(iso) == row
     assert store.ignored == 0
+
+
+def _expected_no_battery_cost(coordinator, record, day) -> float:
+    # Hand calculation per quarter: max(load - pv, 0) * buy - max(pv - load, 0) * sell
+    buy, sell, _basis = coordinator._prices_for_day(day, record.interval_count)
+    total = 0.0
+    for i in range(record.interval_count):
+        load = record.total_load_at(i)
+        pv = record.pv_at(i) or 0.0
+        total += buy[i] * max(0.0, load - pv) - sell[i] * max(0.0, pv - load)
+    return total
+
+
+async def test_finance_row_cost_without_battery_is_the_measured_counterfactual(
+    sealable,
+) -> None:
+    from custom_components.alpha_ems_manager.ems_runner import SealedDay
+
+    coordinator, plan, yesterday, today = sealable
+    iso = yesterday.isoformat()
+    record = coordinator.store.days[yesterday]
+    coordinator.ems_shadow.net_return._sealed_days = [
+        SealedDay(iso, 0.0, 0.0, -0.4, 0.0, -0.4, 96, 0.0, True, None, 10.0, 0)
+    ]
+    assert await coordinator.async_seal_finalizable_days(plan, today) == 1
+    row = coordinator.finance_day_store.get_row(iso)
+    expected = _expected_no_battery_cost(coordinator, record, yesterday)
+    assert row["cost_without_battery_eur"] == pytest.approx(expected, abs=1e-3)
+    assert "cost_without_battery_eur" not in row["reasons"]
+    # same window as the sealed benefit: benefit = no-battery cost - actual cost
+    buy, sell, _ = coordinator._prices_for_day(yesterday, record.interval_count)
+    window = coordinator._realized_window_for(
+        coordinator._realized_series(record, (buy, sell), plan.state.limits),
+        plan.state.limits,
+    )
+    benefit = coordinator._day_benefit_eur(record, yesterday, plan.state.limits)
+    assert row["cost_without_battery_eur"] - window.realized_net_cash_flow_eur == (
+        pytest.approx(benefit, abs=1e-3)
+    )
+
+
+def test_no_battery_cost_none_without_prices(sealable) -> None:
+    coordinator, plan, yesterday, _today = sealable
+    record = coordinator.store.days[yesterday]
+    coordinator._prices_for_day = lambda *_a, **_k: None
+    assert coordinator._no_battery_cost(record, yesterday, plan.state.limits) == (
+        None,
+        "no_prices",
+    )
+
+
+def test_no_battery_cost_none_when_a_quarter_misses_load_or_pv(sealable) -> None:
+    coordinator, plan, yesterday, _today = sealable
+    record = coordinator.store.days[yesterday]
+    record.pv[10] = None
+    value, reason = coordinator._no_battery_cost(record, yesterday, plan.state.limits)
+    assert value is None
+    assert reason
