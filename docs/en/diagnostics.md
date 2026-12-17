@@ -399,7 +399,7 @@ configured.
 
 The `emergency_reserve` block reports the configured minimum, the inverter's own cutoff and the binding value separately. The floor value itself is unchanged.
 
-- `configured_min_soc_percent`: the EMS option `battery_min_soc_percent`.
+- `manual_min_soc_stored_percent`: the stored EMS option `battery_min_soc_percent` (the manual minimum). The resolved floor lives in the plan block as `resolved_floor_percent`.
 - `inverter_cutoff_percent`: the discharge cutoff read from the inverter, or null when it cannot be read.
 - `inverter_cutoff_entity_class`: `number`, `sensor` or null. Never an entity id.
 - `binding`: which value sets `protection_floor_percent`: `configured_min`, `inverter_cutoff` or `hard_minimum`.

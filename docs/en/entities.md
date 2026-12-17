@@ -172,7 +172,7 @@ display only; nothing executes it.
 How much energy is available above your floor.
 
 **Attributes:** `battery_soc_percent`, `capacity_kwh`, `stored_energy_kwh`,
-`configured_min_soc_percent`, `effective_min_soc_percent`, `reserve_source`,
+`resolved_floor_percent` (the floor the plan and the writer use), `effective_min_soc_percent`, `reserve_source`,
 `coverage_hours`, `basis`.
 
 ⚠️ **This is an upper bound.** It applies a single efficiency figure and does not model

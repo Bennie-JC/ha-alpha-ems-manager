@@ -97,7 +97,7 @@ def test_plan_clamps_on_the_resolved_floor(monkeypatch, state) -> None:
 
     # AC-1 / AC-4: policy target and configured floor are the resolved floor.
     assert reserve["effective_min_soc_percent"] == floor
-    assert reserve["configured_min_soc_percent"] == floor
+    assert reserve["resolved_floor_percent"] == floor
     # AC-2: a load-heavy plan reaches the floor and never crosses it.
     assert payload["trajectory"]["minimum_soc_percent"] == pytest.approx(floor, abs=0.1)
     assert payload["projected_soc_percent"] >= floor - 0.1

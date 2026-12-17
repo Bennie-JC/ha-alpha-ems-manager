@@ -165,8 +165,9 @@ async def test_rendered_reserve_block_pins_the_reserve_floor(
     payload = await _render(hass, setup_integration, monkeypatch, reserve)
     block = payload["battery_plan"]["reserve"]
 
-    # AC-1 / AC-2 / AC-3: the rendered policy and configured floors.
-    assert block["configured_min_soc_percent"] == pytest.approx(policy)
+    # AC-1 / AC-2 / AC-3: the rendered policy floor and the resolved floor.
+    assert "configured_min_soc_percent" not in block
+    assert block["resolved_floor_percent"] == pytest.approx(write_floor)
     assert block["effective_min_soc_percent"] == pytest.approx(policy)
     # AC-4: the real write floor and the level the device stops at.
     assert block["discharge_floor_percent"] == pytest.approx(write_floor)
@@ -175,7 +176,7 @@ async def test_rendered_reserve_block_pins_the_reserve_floor(
     if reserve is None:
         assert payload["emergency_reserve"]["enabled"] is False
     else:
-        assert payload["emergency_reserve"]["configured_min_soc_percent"] == MANUAL
+        assert payload["emergency_reserve"]["manual_min_soc_stored_percent"] == MANUAL
     # The inverter cutoff is read back only, never changed.
     assert hass.states.get("number.alphaess_discharge_cutoff_soc").state == "10"
 
@@ -194,8 +195,43 @@ async def test_rendered_write_floor_is_told_apart_from_the_policy_floor(
         hass, setup_integration, monkeypatch, reserve, split_floor=split
     )
     block = payload["battery_plan"]["reserve"]
-    assert block["configured_min_soc_percent"] == pytest.approx(policy)
+    assert "configured_min_soc_percent" not in block
+    assert block["resolved_floor_percent"] == pytest.approx(split)
     assert block["effective_min_soc_percent"] == pytest.approx(policy)
     assert block["discharge_floor_percent"] == pytest.approx(split)
     assert block["rounded_write_floor_percent"] == math.ceil(split) + 1
     assert block["discharge_floor_percent"] != block["effective_min_soc_percent"]
+
+
+@pytest.mark.parametrize("state", STATES)
+async def test_three_distinct_floor_values_land_under_distinct_names(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch,
+    state,
+) -> None:
+    """Option 15, write floor 40, effective 25: each name reads its own field."""
+    reserve, _, _ = STATES[state]
+    payload = await _render(hass, setup_integration, monkeypatch, reserve)
+    coordinator = setup_integration.runtime_data
+    plan = coordinator.data["battery_plan"]
+    plan = dataclasses.replace(
+        plan,
+        reserve=dataclasses.replace(
+            plan.reserve,
+            effective_min_soc_percent=25.0,
+            discharge_floor_percent=40.0,
+        ),
+    )
+    coordinator.data = {**coordinator.data, "battery_plan": plan}
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["battery_plan"]["reserve"]
+    assert block["resolved_floor_percent"] == pytest.approx(40.0)
+    assert block["effective_min_soc_percent"] == pytest.approx(25.0)
+    assert "configured_min_soc_percent" not in block
+    emergency = payload["emergency_reserve"]
+    if reserve is not None:
+        # Reserve on (raised or not): the option value stays the stored 15.
+        assert emergency["manual_min_soc_stored_percent"] == MANUAL
+    assert emergency["manual_min_soc_stored_percent"] == MANUAL
+    assert "configured_min_soc_percent" not in emergency
