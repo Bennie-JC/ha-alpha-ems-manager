@@ -22,10 +22,12 @@ def feed_weekly_ledger(coord: Any, quarters: tuple[tuple[str, int], ...]) -> Non
         final = getattr(coord, "last_finalized_quarter", None)
         if ledger is None or final is None:
             return
+        flagged = getattr(coord, "is_outage_quarter", None)
         samples = [
             item.sample
             for item in coord.ems_shadow.committed_samples
             if item.sample.slot_start <= final
+            and not (callable(flagged) and flagged(item.sample.slot_start) is True)
         ]
         if ledger.merge(samples):
             ledger.schedule_save()
