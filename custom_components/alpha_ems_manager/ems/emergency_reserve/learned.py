@@ -7,7 +7,7 @@ user cap (the floor wins when the cap is below it).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from math import ceil
 
@@ -82,9 +82,11 @@ def suggest_reserve(
         None,
         _T0,
     )
+    # The suggestion is the load need of the learned outage alone: the level
+    # target is a floor of the real reserve (sizing), not of this estimate.
     sized = size_reserve(
         assessment,
-        targets,
+        replace(targets, announced=0.0),
         step_starts=starts,
         load_kwh_per_step=[vital_load_kw] * steps,
         capacity_kwh=capacity_kwh,

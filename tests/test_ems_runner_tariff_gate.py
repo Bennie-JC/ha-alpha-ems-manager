@@ -614,6 +614,9 @@ def test_unconfirmed_kind_gates_by_decision_relevance(profile, kind):
     options = lp_recovery._options("on_raised")
     options[rt.CONF_EMERGENCY_TARGET_WINTER] = lp_recovery._NORMAL["on_raised"]
     problem = _prepare(options, inputs).problem
-    shortfall = lp_recovery._NORMAL["on_raised"] * 10.0 - 0.5
+    # The level target is a floor: the expected load can only raise the reserve.
+    reserve = problem.emergency_floor_frac[0]
+    assert reserve >= lp_recovery._NORMAL["on_raised"]
+    shortfall = reserve * 10.0 - 0.5
     assert problem.block_arbitrage is True
     assert problem.recovery_grid_charge_kwh == pytest.approx(shortfall)

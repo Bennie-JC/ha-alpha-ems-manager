@@ -43,11 +43,11 @@ springt.
 
 ### Hoeveel er echt wordt vastgehouden
 
-Het doel is een plafond, geen vast bedrag. Het EMS bepaalt de reserve uit de energie die het
+Het doel is een ondergrens, geen plafond. Het EMS bepaalt de reserve uit de energie die het
 huis naar verwachting nodig heeft in het risicovenster (standaard ongeveer 4 uur als er geen
 venster bekend is), begrensd door je kritieke belasting en het maximale back-upvermogen als
-je die hebt ingevuld. Het houdt **nooit meer vast dan nodig** en nooit meer dan het doel van
-het huidige niveau.
+je die hebt ingevuld. Het houdt **nooit minder vast dan het doel van het huidige niveau**: de verwachte belasting
+kan de reserve boven dat doel tillen (tot je maximale SoC), nooit eronder.
 
 ### Zonder back-up
 
@@ -87,11 +87,11 @@ De diagnostieksectie `emergency_reserve` heeft hiervoor drie sleutels:
 
 | Sleutel | Betekenis |
 |---|---|
-| `percent_basis` | Waarom `percent` (de ondergrens van de eerste planningsstap) die waarde heeft: `target` (het doel van het niveau), `load` (de verwachte belasting in het risicovenster vraagt minder dan het doel), `floor` (de fysieke ondergrens) of `cap` (je maximale SoC). `null` voor een besluit van voor dit veld. |
+| `percent_basis` | Waarom `percent` (de ondergrens van de eerste planningsstap) die waarde heeft: `target` (het doel van het niveau), `load` (de verwachte belasting in het risicovenster vraagt meer dan het doel), `floor` (de fysieke ondergrens) of `cap` (je maximale SoC). `null` voor een besluit van voor dit veld. |
 | `reason_kind` | `source_status` als de redencode `source_unavailable:*` of `stale_source:*` is, anders `risk`. |
 | `unavailable_sources` | Gesorteerde namen van de bronnen die verouderd, niet beschikbaar of in fout zijn (alleen namen). |
 | `soc_below_step_floor` | `true` als de SoC onder de huidige stapondergrens zit (de ondergrens van de eerste planningsstap, `percent`), `false` als hij er op of boven zit. `null` zonder meting (reserve uit, of een besluit zonder meting). |
-| `soc_below_level_target` | Hetzelfde ten opzichte van het doel van het huidige risiconiveau. De stapondergrens kan lager zijn dan het doel, dus onder het doel is niet onder de ondergrens. |
+| `soc_below_level_target` | Hetzelfde ten opzichte van het doel van het huidige risiconiveau. De stapondergrens is gelijk aan het doel, tenzij de verwachte belasting die verhoogt; onder het doel is dus onder de ondergrens. |
 | `minutes_below` | Minuten dat de SoC onder de stapondergrens zit. Afgeleid uit de verschillen tussen opeenvolgende tickmomenten; teruggezet op 0 zodra de SoC op of boven de ondergrens zit. `null` zonder meting. |
 | `minutes_below_level_target` | Dezelfde teller ten opzichte van het doel van het niveau. |
 | `last_at_or_above_step_floor` | Tickmoment (ISO) van de laatste tick op of boven de stapondergrens; `null` als die er niet was of zonder meting. |

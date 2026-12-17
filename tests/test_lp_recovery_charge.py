@@ -179,6 +179,11 @@ _OUTSIDE_WINTER = {
 _NORMAL = {"off": None, "on_not_raised": MIN_SOC, "on_raised": 0.4}
 
 
+def _state_floor(state: str) -> float:
+    """The recovery floor of a reserve state: the level target, else MIN_SOC."""
+    return max(MIN_SOC, _NORMAL[state] or 0.0)
+
+
 def _low_problem(**kw) -> Problem:
     base = _problem(emergency_floor_frac=None, soc0_kwh=1.0, block_arbitrage=False)
     battery = replace(base.battery, min_soc_frac=MIN_SOC)
@@ -219,6 +224,22 @@ def _prepare_state(
     )
 
 
+def _prepare_state_quiet(
+    state: str, inputs: PlannerInputs, options: dict | None = None
+) -> PlannerInputs:
+    """Prepare with the reserve sized without the house load, then put it back.
+
+    The level target is a floor and the expected load only raises it; these
+    tests pin the target as the floor, so the load must not raise it.
+    """
+    problem = inputs.problem
+    quiet = replace(inputs, problem=replace(problem, load_kwh=[0.0] * problem.steps))
+    prepared = _prepare_state(state, quiet, options)
+    return replace(
+        prepared, problem=replace(prepared.problem, load_kwh=list(problem.load_kwh))
+    )
+
+
 def _low_inputs(**kw) -> PlannerInputs:
     problem = _low_problem(**kw)
     fallback = replace(problem, steps=N - 2)
@@ -228,11 +249,12 @@ def _low_inputs(**kw) -> PlannerInputs:
 @pytest.mark.parametrize("state", STATES)
 def test_low_battery_recovers_to_min_soc_in_every_reserve_state(state) -> None:
     out = _prepare_state(state, _low_inputs())
-    want = (MIN_SOC - 0.1) * CAP
+    # The level target is a floor of the reserve: a raised state recovers to it.
+    want = (_state_floor(state) - 0.1) * CAP
     assert out.problem.recovery_grid_charge_kwh == pytest.approx(want)
     assert out.fallback_problem.recovery_grid_charge_kwh == pytest.approx(want)
     for p in (out.problem, out.fallback_problem):
-        assert all(f >= MIN_SOC for f in p.recovery_floor_frac)
+        assert all(f >= _state_floor(state) for f in p.recovery_floor_frac)
 
 
 @pytest.mark.parametrize("state", STATES)
@@ -254,7 +276,7 @@ def test_recovery_plan_reaches_the_floor_by_grid_charge_only(state) -> None:
 
 @pytest.mark.parametrize("state", STATES)
 def test_soc_at_or_above_the_floor_needs_no_recovery(state) -> None:
-    out = _prepare_state(state, _low_inputs(soc0_kwh=MIN_SOC * CAP))
+    out = _prepare_state(state, _low_inputs(soc0_kwh=_state_floor(state) * CAP))
     assert out.problem.recovery_grid_charge_kwh == 0.0
     assert out.fallback_problem.recovery_grid_charge_kwh == 0.0
 
@@ -478,7 +500,7 @@ def _imminent_problem(state, prices, max_import_kw, loads=(), **kw) -> Problem:
         **kw,
     )
     inputs = replace(_inputs(problem), fallback_problem=replace(problem, steps=IN - 2))
-    return _prepare_state(state, inputs).problem
+    return _prepare_state_quiet(state, inputs).problem
 
 
 def _expected(per_step: float, shortfall: float) -> list[float]:
