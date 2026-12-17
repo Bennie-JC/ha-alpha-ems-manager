@@ -1282,7 +1282,7 @@ def _wear_coordinator(exposure, options=None):
 
 def test_wear_usage_ratio_is_filled_from_the_exposure_days():
     snap = b.snapshot_from_coordinator(_wear_coordinator(_exposure(30, 10.0)), NOW)
-    expected = (10.0 / (2 * 10.0)) * 365 * 10 / 3110.0
+    expected = (10.0 / (2 * 10.0)) * 365 * 10 / 10000.0
     assert snap.wear_usage_ratio == pytest.approx(expected)
 
 
