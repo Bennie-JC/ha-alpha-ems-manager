@@ -262,7 +262,7 @@ def test_headroom_one_minute_before_new_year():
     imp, exp = _new_year_basis(now)
     r = resolve(imp, exp, now)
     assert r.source == "statistics"
-    assert r.headroom_kwh == 364 * (10.0 - 3.0)  # noon deltas 2 Jan .. 31 Dec
+    assert r.headroom_kwh == 365 * (10.0 - 3.0)  # noon deltas 1 Jan .. 31 Dec
     assert r.fallback_reason is None
     assert r.period_end == local(2027, 1, 1)
 
