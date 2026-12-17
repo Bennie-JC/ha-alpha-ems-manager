@@ -100,6 +100,7 @@ from .ems.insight.reserve_raise import ReserveRaiseState
 from .ems.insight.value_labels import LABEL_DERIVED, not_computed
 from .ems.insight.wear_exposure import (
     calendar_ageing_report,
+    cycles_per_year_estimate,
     time_bound_report,
 )
 from .ems.optimizer.params import WEAR_UNIT, provenance_report
@@ -1921,11 +1922,11 @@ def _entry_block(entry: AlphaEmsConfigEntry) -> dict[str, Any]:
 _WEAR_FORMULA = (
     "average = (investment - subsidy) * (1 - residual_value_percent / 100)"
     " / (warranty_cycles * capacity_kwh); "
-    "wear = max(average x g(usage_ratio), floor), in EUR per DC kWh discharged"
+    "wear = max(base x marginal_factor(cpy_est), floor), in EUR per DC kWh discharged"
 )
 
 
-_WEAR_VALUE_UNIT = "EUR/kWh discharged (DC)"
+_WEAR_VALUE_UNIT = "eur_per_kwh_discharged_dc"
 
 
 def _finance_days_block(coordinator: Any) -> dict[str, Any]:
@@ -2031,8 +2032,18 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
             "residual_value_percent": inputs.get("residual_value_percent"),
         },
         "trade_hurdle": hurdle_report(coordinator, dt_util.now()),
-        "usage_ratio": inputs.get("usage_ratio"),
+        "base_value": inputs.get("average_eur_per_dc_kwh"),
         "marginal_factor": inputs.get("marginal_factor"),
+        "cpy_est": inputs.get("cpy_est"),
+        "days_of_data": _wear_days_of_data(coordinator),
+        "calendar_life_years": inputs.get("calendar_life_years"),
+        "calendar_life_years_source": inputs.get("calendar_life_years_source"),
+        "marginal_wear_floor": inputs.get("marginal_wear_floor"),
+        "marginal_wear_floor_source": inputs.get("marginal_wear_floor_source"),
+        "expected_life_cycles": inputs.get("expected_life_cycles"),
+        "capacity_kwh": inputs.get("capacity_kwh"),
+        "value_per_kwh_throughput": wear.eur_per_kwh_throughput,
+        "cost_per_full_cycle": cycle_cost,
         "average_eur_per_dc_kwh": inputs.get("average_eur_per_dc_kwh"),
         # A stored option is only a floor; true when a value above 0 is stored.
         "floor_from_option": inputs.get("floor_eur_per_ac_kwh") is not None,
@@ -2053,6 +2064,17 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
         "time_bound": _time_bound_block(coordinator),
         "calendar_ageing": _calendar_ageing_block(coordinator, inputs),
     }
+
+
+def _wear_days_of_data(coordinator: Any) -> int | None:
+    """Counted days behind the cycles-per-year estimate (None without a window)."""
+    days = getattr(getattr(coordinator, "wear_exposure", None), "days", None)
+    if not isinstance(days, dict):
+        return None
+    try:
+        return cycles_per_year_estimate(days, None)[1]
+    except Exception:
+        return None
 
 
 def _time_bound_block(coordinator: Any) -> dict[str, Any]:

@@ -21,9 +21,9 @@ from custom_components.alpha_ems_manager.ems.optimizer.margins import (
     wear_dc_from_ac_option,
 )
 from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
+    calendar_marginal_factor,
     derive_wear_eur_per_dc_kwh,
     derive_wear_eur_per_kwh_throughput,
-    marginal_wear_factor,
     resolve_expected_life_cycles,
     resolve_wear_dc,
     warranty_terms,
@@ -137,28 +137,49 @@ def _resolve(options, ratio=None, eta=1.0, raise_=None, capacity=20.0):
     return resolve_wear_dc(options, capacity, "option", eta, eta, raise_, ratio)
 
 
-def test_ratio_scales_the_average_by_the_marginal_factor() -> None:
+def test_cpy_scales_the_average_by_the_calendar_factor() -> None:
     values = []
-    for ratio in (0.3, 0.6, 0.95):
-        got = _resolve(OPTS, ratio)
+    for cpy in (200.0, 400.0, 600.0):
+        got = _resolve(OPTS, cpy)
         assert got.source == "derived"
-        assert got.eur_per_dc_kwh == pytest.approx(
-            AVERAGE * marginal_wear_factor(ratio)
-        )
-        assert got.inputs["usage_ratio"] == ratio
-        assert got.inputs["marginal_factor"] == pytest.approx(
-            marginal_wear_factor(ratio)
-        )
+        factor = cpy / (10000 / 15)
+        assert got.eur_per_dc_kwh == pytest.approx(AVERAGE * factor)
+        assert got.inputs["cpy_est"] == cpy
+        assert got.inputs["marginal_factor"] == pytest.approx(factor)
         assert got.inputs["average_eur_per_dc_kwh"] == pytest.approx(AVERAGE)
         values.append(got.eur_per_dc_kwh)
     assert values == sorted(set(values))
+
+
+def test_calendar_marginal_factor_clamps_and_is_total() -> None:
+    f = calendar_marginal_factor
+    assert f(333.3333333, 10000, 15, 0.25) == pytest.approx(0.5)
+    assert f(10.0, 10000, 15, 0.25) == 0.25
+    assert f(5000.0, 10000, 15, 0.25) == 1.0
+    for bad in (None, float("nan"), float("inf"), -1, "x", True):
+        assert f(bad, 10000, 15, 0.25) == 1.0
+    assert f(300, 0, 15, 0.25) == 1.0
+    assert f(300, 10000, 0, 0.25) == 1.0
+    assert f(300, 10000, 15, None) == 1.0
+
+
+def test_calendar_options_apply_and_bad_values_use_the_defaults() -> None:
+    got = _resolve({**OPTS, "calendar_life_years": 30}, 300.0)
+    assert got.inputs["marginal_factor"] == pytest.approx(300 / (10000 / 30))
+    got = _resolve({**OPTS, "marginal_wear_floor": 0.8}, 100.0)
+    assert got.inputs["marginal_factor"] == 0.8
+    got = _resolve(
+        {**OPTS, "calendar_life_years": 999, "marginal_wear_floor": "x"}, 300.0
+    )
+    assert got.inputs["calendar_life_years"] == 15
+    assert got.inputs["marginal_wear_floor"] == 0.25
 
 
 def test_no_ratio_is_the_plain_average() -> None:
     got = _resolve(OPTS, None)
     assert got.eur_per_dc_kwh == pytest.approx(AVERAGE)
     assert got.inputs["marginal_factor"] == 1.0
-    assert got.inputs["usage_ratio"] is None
+    assert got.inputs["cpy_est"] is None
     assert resolve_wear_dc(OPTS, 20.0, "option", 1, 1).eur_per_dc_kwh == (
         got.eur_per_dc_kwh
     )

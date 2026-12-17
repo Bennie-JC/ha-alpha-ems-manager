@@ -178,6 +178,7 @@ from .const import (
     CONF_BOILER_INVESTMENT_EUR,
     CONF_BOILER_KWH_DAY_OVERRIDE,
     CONF_BOILER_PLANNING_ENABLED,
+    CONF_CALENDAR_LIFE_YEARS,
     CONF_CONTRACT_ID,
     CONF_CONTROL_EXECUTION_ENABLED,
     CONF_CONTROL_EXPORT_MARGIN_PERCENT,
@@ -206,6 +207,7 @@ from .const import (
     CONF_HAS_PV,
     CONF_HEAT_PUMP_INVESTMENT_EUR,
     CONF_HOUSE_LOAD_ENTITY,
+    CONF_MARGINAL_WEAR_FLOOR,
     CONF_MAX_EXPORT_KW,
     CONF_NETTING_BASELINE_DATE,
     CONF_NETTING_BASELINE_KWH,
@@ -273,12 +275,14 @@ from .const import (
     DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
     DEFAULT_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     DEFAULT_BATTERY_WARRANTY_CYCLES,
+    DEFAULT_CALENDAR_LIFE_YEARS,
     DEFAULT_CONTROL_EXECUTION_ENABLED,
     DEFAULT_CONTROL_EXPORT_MARGIN_PERCENT,
     DEFAULT_DRY_RUN,
     DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_POWER_SIGN,
+    DEFAULT_MARGINAL_WEAR_FLOOR,
     DEFAULT_OWN_PRICE_SOURCE_ENABLED,
     DEFAULT_OWN_PRICE_SOURCE_ORDER,
     DEFAULT_PRICE_RETENTION_DAYS,
@@ -1274,6 +1278,8 @@ class SourceConfig:
     battery_warranty_cycles: float = DEFAULT_BATTERY_WARRANTY_CYCLES
     battery_expected_life_cycles: float = DEFAULT_BATTERY_EXPECTED_LIFE_CYCLES
     battery_residual_value_percent: float = DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT
+    calendar_life_years: float = DEFAULT_CALENDAR_LIFE_YEARS
+    marginal_wear_floor: float = DEFAULT_MARGINAL_WEAR_FLOOR
     #: Optional per-device amounts (None = unknown, never 0).
     boiler_investment_eur: float | None = None
     pv_investment_eur: float | None = None
@@ -1485,6 +1491,12 @@ class SourceConfig:
             battery_residual_value_percent=_number(
                 value(CONF_BATTERY_RESIDUAL_VALUE_PERCENT),
                 DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
+            ),
+            calendar_life_years=_number(
+                value(CONF_CALENDAR_LIFE_YEARS), DEFAULT_CALENDAR_LIFE_YEARS
+            ),
+            marginal_wear_floor=_number(
+                value(CONF_MARGINAL_WEAR_FLOOR), DEFAULT_MARGINAL_WEAR_FLOOR
             ),
             other_one_time_credit_eur=_optional_number(
                 value(CONF_OTHER_ONE_TIME_CREDIT_EUR)

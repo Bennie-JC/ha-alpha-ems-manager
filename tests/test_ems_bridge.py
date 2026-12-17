@@ -1337,15 +1337,21 @@ def _wear_coordinator(exposure, options=None):
     return coord
 
 
-def test_wear_usage_ratio_is_filled_from_the_exposure_days():
+def test_wear_cpy_est_is_filled_from_the_exposure_days():
     snap = b.snapshot_from_coordinator(_wear_coordinator(_exposure(30, 10.0)), NOW)
-    expected = (10.0 / (2 * 10.0)) * 365 * 10 / 10000.0
-    assert snap.wear_usage_ratio == pytest.approx(expected)
+    # 0.5 equivalent cycle per day on the 10 kWh capacity, 30 days: observed only.
+    assert snap.wear_usage_ratio == pytest.approx(0.5 * 365)
 
 
-def test_wear_usage_ratio_is_none_below_thirty_counted_days():
-    snap = b.snapshot_from_coordinator(_wear_coordinator(_exposure(29, 10.0)), NOW)
-    assert snap.wear_usage_ratio is None
+def test_wear_cpy_est_blends_the_prior_below_fourteen_days():
+    snap = b.snapshot_from_coordinator(_wear_coordinator(_exposure(7, 10.0)), NOW)
+    # 7 observed days of 0.5 cycle plus 7 prior days of 1.0 cycle, over 14 days.
+    assert snap.wear_usage_ratio == pytest.approx(365 * (3.5 + 7) / 14)
+
+
+def test_wear_cpy_est_is_the_prior_without_days():
+    snap = b.snapshot_from_coordinator(_wear_coordinator(SimpleNamespace(days={})), NOW)
+    assert snap.wear_usage_ratio == pytest.approx(365.0)
 
 
 @pytest.mark.parametrize(
@@ -1356,7 +1362,6 @@ def test_wear_usage_ratio_is_none_below_thirty_counted_days():
         SimpleNamespace(days="x"),
         object(),
         5,
-        SimpleNamespace(days={"a": 1, "b": None}),
     ],
 )
 def test_garbage_exposure_resolves_to_the_plain_average_and_never_raises(exposure):
@@ -1371,6 +1376,11 @@ def test_garbage_exposure_resolves_to_the_plain_average_and_never_raises(exposur
     assert b.resolved_wear_dc(coord).inputs["marginal_factor"] == 1.0
 
 
+def test_non_dict_exposure_days_count_as_no_data_and_give_the_prior():
+    coord = _wear_coordinator(SimpleNamespace(days={"a": 1, "b": None}))
+    assert b.usage_ratio_for(coord) == pytest.approx(365.0)
+
+
 def test_every_reader_returns_the_same_wear_for_the_same_state():
     coord = _wear_coordinator(_exposure(40, 12.0))
     snap = b.snapshot_from_coordinator(coord, NOW)
@@ -1378,10 +1388,10 @@ def test_every_reader_returns_the_same_wear_for_the_same_state():
     planner = b.wear_for_battery(snap, battery)
     outside = b.resolved_wear_dc(coord)
     no_raise = b.resolved_wear_dc(coord, apply_raise=False)
-    assert planner.inputs["usage_ratio"] is not None
+    assert planner.inputs["cpy_est"] is not None
     assert planner.eur_per_dc_kwh == pytest.approx(outside.eur_per_dc_kwh)
     assert planner.eur_per_dc_kwh == pytest.approx(no_raise.eur_per_dc_kwh)
-    assert no_raise.inputs["usage_ratio"] == outside.inputs["usage_ratio"]
+    assert no_raise.inputs["cpy_est"] == outside.inputs["cpy_est"]
 
 
 def test_lp_wear_coefficient_grows_with_the_usage_history():

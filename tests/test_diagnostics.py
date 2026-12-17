@@ -1661,7 +1661,10 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
         "parameter_provenance"
     ]
     capacity = block["wear"]["inputs"]["capacity_kwh"]
-    assert block["wear"]["value"] == pytest.approx(9750.0 / (10000 * capacity * 2))
+    # No history: the 365 cycles per year prior over 10000 / 15 per year.
+    assert block["wear"]["value"] == pytest.approx(
+        9750.0 / (10000 * capacity * 2) * (365 / (10000 / 15))
+    )
     assert block["wear"]["unit"] == "EUR/kWh throughput"
     assert block["wear"]["source"] == "derived"
     assert block["minimum_trade_gain"]["value"] == 0.10
@@ -1738,7 +1741,9 @@ async def test_parameter_provenance_reports_the_derived_wear(
     assert block["source"] == "derived"
     assert block["inputs"]["capacity_source"] in ("system", "option")
     assert block["unit"] == "EUR/kWh throughput"
-    assert block["value"] == pytest.approx(10000.0 / (10000 * capacity * 2))
+    assert block["value"] == pytest.approx(
+        10000.0 / (10000 * capacity * 2) * (365 / (10000 / 15))
+    )
 
 
 async def test_wear_cost_block_shape_and_value(
@@ -1774,8 +1779,18 @@ async def test_wear_cost_block_shape_and_value(
         "capacity_source",
         "warranty_basis",
         "inputs",
-        "usage_ratio",
+        "base_value",
         "marginal_factor",
+        "cpy_est",
+        "days_of_data",
+        "calendar_life_years",
+        "calendar_life_years_source",
+        "marginal_wear_floor",
+        "marginal_wear_floor_source",
+        "expected_life_cycles",
+        "capacity_kwh",
+        "value_per_kwh_throughput",
+        "cost_per_full_cycle",
         "average_eur_per_dc_kwh",
         "floor_from_option",
         "floor_eur_per_ac_kwh",
@@ -1797,7 +1812,7 @@ async def test_wear_cost_block_shape_and_value(
     assert block["warranty_basis"]["residual_applied_in_wear"] is True
     assert block["inputs"]["net_investment_eur"] == 10000.0
     assert block["value"] > 0
-    assert block["unit"] == "EUR/kWh discharged (DC)"
+    assert block["unit"] == "eur_per_kwh_discharged_dc"
     assert block["eur_per_dc_kwh_discharged"] == block["value"]
     assert block["throughput_factor"] == 2
     assert block["eur_per_kwh_throughput"] == pytest.approx(block["value"] / 2)
@@ -1877,7 +1892,7 @@ async def test_wear_cost_publishes_cost_per_equivalent_full_cycle(
         assert block["eur_per_equivalent_full_cycle"] == pytest.approx(
             block["inputs"]["net_investment_eur"] / block["inputs"]["warranty_cycles"]
         )
-    assert block["unit"] == "EUR/kWh discharged (DC)"
+    assert block["unit"] == "eur_per_kwh_discharged_dc"
     assert block["eur_per_kwh_throughput"] == pytest.approx(block["value"] / 2)
     assert block["throughput_factor"] == 2
 
@@ -2327,15 +2342,25 @@ async def test_wear_cost_floor_above_derived_binds(
     assert block["value"] == pytest.approx(block["floor_eur_per_dc_kwh"])
 
 
-async def test_wear_cost_usage_ratio_null_with_little_history(
+async def test_wear_cost_cpy_est_is_the_prior_with_little_history(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    """AC-8: fewer than 30 days gives a null ratio and a rendered block."""
+    """No history: cpy_est is the 365 prior and the block renders."""
     import json
 
     block = await _wear_block(hass, setup_integration, battery_investment_eur=10000.0)
-    assert block["usage_ratio"] is None
-    assert block["marginal_factor"] == 1.0
+    assert block["cpy_est"] == pytest.approx(365.0)
+    assert block["days_of_data"] == 0
+    assert block["marginal_factor"] == pytest.approx(365 / (10000 / 15))
+    assert block["calendar_life_years"] == 15
+    assert block["calendar_life_years_source"].startswith("assumption")
+    assert block["value"] == pytest.approx(
+        block["base_value"] * block["marginal_factor"]
+    )
+    assert block["value_per_kwh_throughput"] == pytest.approx(block["value"] / 2)
+    assert block["cost_per_full_cycle"] == pytest.approx(
+        block["value"] * block["capacity_kwh"]
+    )
     json.dumps(block)
 
 

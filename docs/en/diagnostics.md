@@ -345,8 +345,14 @@ The `finance_days` block lists the stored daily finance rows (at most `retention
 
 The `wear_cost` block explains its value. Besides `value`, `source` (`derived`, `floor` or
 `fallback`), `inputs`, `warranty_basis`, `formula` and `time_bound` it has:
-`usage_ratio` (learned usage against the warranty pace, `null` with fewer than 30 days of
-data), `marginal_factor`, `average_eur_per_dc_kwh` (`null` without a derived value),
+`base_value` (the average wear before the marginal factor, `null` without a derived value),
+`marginal_factor` (clamp of `cpy_est` over expected life cycles / `calendar_life_years`, between
+`marginal_wear_floor` and 1), `cpy_est` (equivalent full cycles per year over the rolling window,
+blended with a prior of 1 cycle per day while fewer than 14 days exist: 365 with no data),
+`days_of_data`, `calendar_life_years` and `calendar_life_years_source`, `marginal_wear_floor` and
+`marginal_wear_floor_source`, `expected_life_cycles`, `capacity_kwh` (with `capacity_source`),
+`value_per_kwh_throughput` (`value` / 2), `cost_per_full_cycle` (`value` x `capacity_kwh`),
+`average_eur_per_dc_kwh` (same as `base_value`),
 `floor_from_option` (`true` when a stored throughput cost above 0 exists),
 `floor_eur_per_ac_kwh`, `floor_eur_per_dc_kwh` and `floor_binding` (`true` when the floor
 is the value), `soh_percent` (estimate: learned capacity, a median of learned swings, over nominal capacity; `null` without a learned value), `wear_eur_per_dc_kwh_at_nominal_capacity` (the same wear at nominal capacity, display only; `null` when nominal capacity is unknown or the wear is the fallback), `nominal_floor_binding`, and `warranty_terms`. `warranty_terms` has `warranty_years`,
@@ -357,7 +363,7 @@ and `product_family`, each with `value`, `source` and `status` (`confirmed` or
 (`full_installation_upper_bound`): the default investment covers the whole installation,
 so the derived wear is an upper bound for the battery modules.
 
-`wear_cost` names its units: `unit` (`EUR/kWh discharged (DC)`, the unit of `value`),
+`wear_cost` names its units: `unit` (`eur_per_kwh_discharged_dc`, the unit of `value`),
 `eur_per_dc_kwh_discharged` (equal to `value`), `eur_per_kwh_throughput` (the same wear per
 kWh of throughput, as in `parameter_provenance.wear`), `eur_per_equivalent_full_cycle` (`value` x `inputs.used_capacity_kwh`: the cost of one full cycle of the used capacity, `null` when the wear value or the used capacity is unknown; it equals net investment / warranty cycles only with marginal factor 1 and residual 0; display only), `throughput_unit` and
 `throughput_factor` (2: throughput value = discharge value / 2). `wear_cost.inputs` shows

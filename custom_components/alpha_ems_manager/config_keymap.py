@@ -53,6 +53,8 @@ UNCHANGED_KEYS: Final[frozenset[str]] = frozenset(
         "battery_throughput_cost_eur_per_kwh",
         "battery_warranty_cycles",
         "battery_expected_life_cycles",
+        "calendar_life_years",
+        "marginal_wear_floor",
         "heat_pump_investment_eur",
         "pv_investment_eur",
         "boiler_investment_eur",
