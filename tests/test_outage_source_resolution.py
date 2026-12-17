@@ -47,8 +47,8 @@ def _register(hass, with_phase_voltages: bool = True):
     if with_phase_voltages:
         for n, c in enumerate("abc", 1):
             grid[f"phase_{n}"] = add(f"bat_voltage_phase_{c}_grid")
-            add(f"bat_ovp_l{n}")
-            add(f"bat_uvp_l{n}")
+            add(f"test_bat_ovp_l{n}")
+            add(f"test_bat_uvp_l{n}")
     return soc, grid
 
 
@@ -60,8 +60,8 @@ async def test_fallback_finds_three_grid_voltages_and_reports_source(hass) -> No
     for entity_id in discovered.values():
         hass.states.async_set(entity_id, "231.0")
     for n in (1, 2, 3):
-        hass.states.async_set(f"sensor.bat_ovp_l{n}", "260")
-        hass.states.async_set(f"sensor.bat_uvp_l{n}", "180")
+        hass.states.async_set(f"sensor.test_bat_ovp_l{n}", "260")
+        hass.states.async_set(f"sensor.test_bat_uvp_l{n}", "180")
 
     options: dict = {}
     assert outage_detection_configured(options, discovered)
@@ -76,7 +76,7 @@ async def test_fallback_finds_three_grid_voltages_and_reports_source(hass) -> No
 
 async def test_manual_phase_voltages_win(hass) -> None:
     _, grid = _register(hass)
-    manual = {"phase_1": "sensor.manual_a"}
+    manual = {"phase_1": "sensor.test_manual_a"}
     options = {"outage_detect_phase_voltages": manual}
     assert effective_phases(options, grid) == manual
 
