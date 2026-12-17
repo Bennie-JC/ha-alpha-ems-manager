@@ -125,6 +125,14 @@ def _differs(a: float, b: float) -> bool:
     return ref > 0 and abs(a - b) > MANUAL_DIFF_RATIO * ref
 
 
+def _p90(values: list[float]) -> float:
+    """Nearest-rank 90th percentile; 0.0 for an empty list."""
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    return ordered[math.ceil(0.9 * len(ordered)) - 1]
+
+
 def _lower_bound(
     imp: list[StatPoint],
     exp: list[StatPoint],
@@ -149,7 +157,7 @@ def _lower_bound(
     for (_, v0), (t1, v1) in pairwise(exp_cov):
         if v1 > v0:
             daily[_local_date(t1, tz)] += v1 - v0
-    max_daily = max(daily.values(), default=0.0)
+    typical_daily = _p90(list(daily.values()))
     net = iw.positive - ew.positive
     age_h = (now_utc - last).total_seconds() / 3600
     if covered_days < MIN_COVERED_DAYS:
@@ -159,10 +167,10 @@ def _lower_bound(
     elif net < 0:
         reason = "negative"
     else:
-        reason = "no_row_at_period_start"
+        reason = "lower_bound_used"
     bound = 0.0
-    if reason == "no_row_at_period_start":
-        bound = max(0.0, net - uncovered * max_daily)
+    if reason == "lower_bound_used":
+        bound = max(0.0, net - uncovered * typical_daily)
     return bound, reason, covered_from, uncovered, iw, ew
 
 
