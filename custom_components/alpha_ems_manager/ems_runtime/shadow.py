@@ -322,6 +322,7 @@ async def live_targets(
             tariffs=getattr(coord.ems_shadow, "tariff_assessment", None),
             measured_soc_kwh=getattr(coord.ems_shadow, "measured_soc_kwh", None),
             reserve_ready=_reserve_ready(coord),
+            hold_executable=_hold_executable(coord, now),
         )
         await _save_marker(coord, now)
         await _save_recovery(coord, now)
@@ -368,6 +369,15 @@ def sync_fallback_issues(coord: Any, steering: str) -> None:
         )
     for reason in delete:
         ir.async_delete_issue(coord.hass, DOMAIN, f"ems_fallback_{reason}")
+
+
+def _hold_executable(coord: Any, now: datetime) -> bool:
+    """Whether the coordinator could write an explicit hold now; else False."""
+    check = getattr(coord, "hold_executable", None)
+    try:
+        return callable(check) and check(now) is True
+    except Exception:
+        return False
 
 
 def _current_step_floor_kwh(coord: Any) -> float:

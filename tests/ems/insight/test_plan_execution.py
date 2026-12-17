@@ -391,3 +391,22 @@ def test_hold_divergence_has_stable_field_names_and_thresholds() -> None:
     assert block["days"] == {}
     assert block["battery_threshold_kwh"] == 0.1
     assert block["import_threshold_kwh"] == 0.1
+
+
+def test_executable_hold_quarter_counts_no_hold_divergence() -> None:
+    """#2717 AC-3: an executed hold is a command, so it is not a counted hold."""
+    trace = PlanExecutionTrace()
+    # planned 0 kW battery, import equal to the load; the battery stays at 0 kW
+    _quarter(
+        trace,
+        T0,
+        plan_kwh=0.0,
+        no_command=False,
+        plan_import=0.375,
+        batt_w=0.0,
+        grid_w=1500.0,
+    )
+    day = trace.hold_divergence()["days"].get(T0.date().isoformat(), {})
+    assert day.get("quarters", 0) == 0
+    assert day.get("battery_divergent_quarters", 0) == 0
+    assert trace.summary()["quarters"] == 1
