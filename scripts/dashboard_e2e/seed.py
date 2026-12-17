@@ -72,7 +72,6 @@ def configuration_yaml(port: int) -> str:
         "  server_host: 127.0.0.1\n"
         "api:\nauth:\nonboarding:\nfrontend:\nlovelace:\nconfig:\nenergy:\nrecorder:\n"
         "websocket_api:\n"
-        "logger:\n  default: info\n  logs:\n    custom_components.alpha_ems_manager: debug\n"
         f"sensor: {json.dumps([{'platform': SIM_SOURCES_DOMAIN, 'sensors': sources}])}"
         "\n" + helper_surface.yaml_blocks()
     )
