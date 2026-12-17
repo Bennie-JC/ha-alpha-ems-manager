@@ -1610,7 +1610,7 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
         "parameter_provenance"
     ]
     capacity = block["wear"]["inputs"]["capacity_kwh"]
-    assert block["wear"]["value"] == pytest.approx(11000.0 / (10000 * capacity * 2))
+    assert block["wear"]["value"] == pytest.approx(9750.0 / (10000 * capacity * 2))
     assert block["wear"]["unit"] == "EUR/kWh throughput"
     assert block["wear"]["source"] == "derived"
     assert block["minimum_trade_gain"]["value"] == 0.10
@@ -1674,7 +1674,11 @@ async def test_parameter_provenance_reports_the_derived_wear(
     }
     hass.config_entries.async_update_entry(
         setup_integration,
-        options={**options, "battery_investment_eur": 10000.0},
+        options={
+            **options,
+            "battery_investment_eur": 10000.0,
+            "battery_subsidy_eur": 0.0,
+        },
     )
     block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "parameter_provenance"
@@ -1697,7 +1701,11 @@ async def test_wear_cost_block_shape_and_value(
     }
     hass.config_entries.async_update_entry(
         setup_integration,
-        options={**options, "battery_investment_eur": 10000.0},
+        options={
+            **options,
+            "battery_investment_eur": 10000.0,
+            "battery_subsidy_eur": 0.0,
+        },
     )
     block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "wear_cost"

@@ -2858,11 +2858,29 @@ CALENDAR_AGEING_SHARE: Final = {
 #: Rated cycle life used by the wear derivation (default input, user-overridable).
 #: The sourced warranty throughput stays in :data:`WARRANTY_TERMS` as information.
 DEFAULT_BATTERY_WARRANTY_CYCLES: Final = 10000
-#: Default battery investment (EUR) for the wear derivation when the option is
-#: unset. Battery installation only; it excludes the hybrid boiler of the older
-#: default. Only the wear derivation reads it; the payback figures still need
-#: the real option.
+#: Default battery investment (EUR) when the option is unset: the gross price of
+#: the battery installation only (no hybrid boiler). With the default subsidy the
+#: net investment is 9,750 EUR. Read only through
+#: :func:`resolve_battery_investment`.
 DEFAULT_BATTERY_INVESTMENT_EUR: Final = 11000.0
+#: Default battery subsidy (EUR) when the option is unset. An explicit 0 is kept.
+DEFAULT_BATTERY_SUBSIDY_EUR: Final = 1250.0
+
+
+def resolve_battery_investment(
+    gross: float | None, subsidy: float | None
+) -> tuple[float, float]:
+    """Return ``(gross, subsidy)`` with the defaults for unset (None) values.
+
+    Explicit values, including a subsidy of 0, always win. The single place that
+    applies the two defaults.
+    """
+    return (
+        DEFAULT_BATTERY_INVESTMENT_EUR if gross is None else gross,
+        DEFAULT_BATTERY_SUBSIDY_EUR if subsidy is None else subsidy,
+    )
+
+
 MIN_BATTERY_WARRANTY_CYCLES: Final = 100
 MAX_BATTERY_WARRANTY_CYCLES: Final = 20000
 CONF_BATTERY_RESIDUAL_VALUE_PERCENT: Final = "battery_residual_value_percent"

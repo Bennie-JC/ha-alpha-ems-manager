@@ -169,24 +169,23 @@ async def test_an_unset_investment_stays_none_rather_than_becoming_zero(
 # ===========================================================================
 
 
-async def test_no_investment_configured_is_unavailable_with_a_reason(
+async def test_payback_uses_default_net_investment(
     hass, setup_integration, source_entities, frank
 ) -> None:
-    """**Not entered and entered as zero are different facts.**
+    """With no options the battery return uses the default net 9,750 EUR.
 
-    Only the second is a measurement. Collapsing them would let an installation that
-    has said nothing publish a recovery percentage against a battery that cost
-    nothing -- an infinite return, presented as a fact.
+    An unset investment is not "no investment": the defaults (11,000 gross,
+    1,250 subsidy, no boiler) apply, so the figure is available.
     """
     from .test_beta33_campaign_wiring import planning_coordinator
 
     coordinator = await planning_coordinator(hass, setup_integration, frank)
+    assert coordinator.config.battery_investment_eur is None
 
     payload = coordinator.battery_return(TODAY)
 
-    assert payload["available"] is False
-    assert payload["unavailable_reason"] == ROI_UNAVAILABLE_NO_INVESTMENT
-    assert "recovered_percent" not in payload
+    assert payload.get("unavailable_reason") != ROI_UNAVAILABLE_NO_INVESTMENT
+    assert payload["net_investment_eur"] == 9750.0
 
 
 async def test_an_investment_with_no_sealed_days_is_unavailable_with_a_reason(

@@ -27,7 +27,7 @@ from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
     warranty_terms,
 )
 
-OPTS = {CONF_BATTERY_INVESTMENT_EUR: 10000.0}
+OPTS = {CONF_BATTERY_INVESTMENT_EUR: 10000.0, CONF_BATTERY_SUBSIDY_EUR: 0.0}
 
 
 def test_formula_matches_the_worked_example() -> None:
@@ -289,14 +289,14 @@ def test_every_reader_gets_the_derived_value_and_capacity_source() -> None:
 # --- one unit (EUR per kWh throughput) and a single count ------------------------
 
 
-def test_defaults_give_0_0241_eur_per_kwh_throughput() -> None:
+def test_defaults_give_0_0214_eur_per_kwh_throughput() -> None:
     got = resolve_wear_dc({}, 22.8, "system", 1.0, 1.0)
     assert got.source == "derived"
-    assert got.eur_per_kwh_throughput == pytest.approx(11000 / (10000 * 22.8 * 2))
-    assert got.eur_per_kwh_throughput == pytest.approx(0.0241, abs=5e-5)
+    assert got.eur_per_kwh_throughput == pytest.approx(9750 / (10000 * 22.8 * 2))
+    assert got.eur_per_kwh_throughput == pytest.approx(0.0214, abs=5e-5)
     # The discharge-leg carrier holds the charge leg too: exactly twice.
     assert got.eur_per_dc_kwh == pytest.approx(2 * got.eur_per_kwh_throughput)
-    assert derive_wear_eur_per_kwh_throughput(11000, 0, 0, 10000, 22.8) == (
+    assert derive_wear_eur_per_kwh_throughput(9750, 0, 0, 10000, 22.8) == (
         pytest.approx(got.eur_per_kwh_throughput)
     )
 
@@ -348,7 +348,7 @@ def test_provenance_key_and_unit_string_are_stable() -> None:
     assert PARAM_WEAR == "wear"
     assert wear["unit"] == "EUR/kWh throughput"
     assert wear["source"] == "derived"
-    assert wear["value"] == pytest.approx(11000 / (10000 * 22.8 * 2))
+    assert wear["value"] == pytest.approx(9750 / (10000 * 22.8 * 2))
     floored = resolve_wear_dc(
         {CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.5}, 22.8, "system", 1.0, 1.0
     )

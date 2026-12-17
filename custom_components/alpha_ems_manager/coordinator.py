@@ -485,7 +485,6 @@ from .const import (
     ROI_TRAILING_SHORT_DAYS,
     ROI_UNAVAILABLE_BEFORE_INVESTMENT,
     ROI_UNAVAILABLE_NO_HISTORY,
-    ROI_UNAVAILABLE_NO_INVESTMENT,
     SAFETY_SAMPLE_SECONDS,
     SEAL_PASS_BLOCKED_NO_PLAN,
     SEAL_REFUSED_NO_DAY_RECORD,
@@ -531,6 +530,7 @@ from .const import (
     TICK_STOPPED_ORPHAN_DISPATCH,
     TICK_STOPPED_QUARTER_EXPIRED,
     TICK_STOPPED_TARGET_REACHED,
+    resolve_battery_investment,
 )
 from .control import align_with_decision, decision_intent
 from .discharge_cutoff_read import discharge_cutoff_entity_pending
@@ -15556,13 +15556,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         without a day having passed.
         """
         config = self.config
-        gross = config.battery_investment_eur
-        if gross is None:
-            return {
-                "available": False,
-                "unavailable_reason": ROI_UNAVAILABLE_NO_INVESTMENT,
-            }
-        subsidy = config.battery_subsidy_eur or 0.0
+        gross, subsidy = resolve_battery_investment(
+            config.battery_investment_eur, config.battery_subsidy_eur
+        )
         credit = config.other_one_time_credit_eur or 0.0
         net = round(gross - subsidy - credit, 2)
 
