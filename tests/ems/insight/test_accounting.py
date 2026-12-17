@@ -40,7 +40,15 @@ def _day(y, m, d, price_fn, soc0=2.0, battery=True):
             net_grid = net
         flows.append(
             StepFlow(
-                t, 0.25, load, pv, max(0.0, net_grid), max(0.0, -net_grid), thr, soc
+                t,
+                0.25,
+                load,
+                pv,
+                max(0.0, net_grid),
+                max(0.0, -net_grid),
+                thr,
+                soc,
+                discharge_dc_kwh=thr / 2,
             )
         )
         prices.append((pi, pe))
@@ -78,7 +86,17 @@ def test_zero_battery_flows_give_zero_saving():
 
 
 def test_negative_export_price_baseline_curtails():
-    f = StepFlow(datetime(2027, 6, 1, tzinfo=UTC), 0.25, 0.1, 0.5, 0, 0.4, 0, 1)
+    f = StepFlow(
+        datetime(2027, 6, 1, tzinfo=UTC),
+        0.25,
+        0.1,
+        0.5,
+        0,
+        0.4,
+        0,
+        1,
+        discharge_dc_kwh=0.0,
+    )
     assert baseline_step(f, (0.2, -0.05)) == (0.0, 0.0)
     assert baseline_step(f, (0.2, 0.05)) == (0.0, pytest.approx(0.4))
     n = net_return([f], [(0.2, -0.05)], 0.0, 1.0, 0.0)
@@ -142,9 +160,27 @@ def test_empty_flows():
 
 
 def test_throughput_is_summed_and_zero_without_flows():
-    f1 = StepFlow(datetime(2027, 3, 10, tzinfo=UTC), 0.25, 0.3, 0.0, 0.3, 0, 0.5, 1.0)
+    f1 = StepFlow(
+        datetime(2027, 3, 10, tzinfo=UTC),
+        0.25,
+        0.3,
+        0.0,
+        0.3,
+        0,
+        0.5,
+        1.0,
+        discharge_dc_kwh=0.2,
+    )
     f2 = StepFlow(
-        datetime(2027, 3, 10, 0, 15, tzinfo=UTC), 0.25, 0.3, 0.0, 0.3, 0, 0.25, 1.0
+        datetime(2027, 3, 10, 0, 15, tzinfo=UTC),
+        0.25,
+        0.3,
+        0.0,
+        0.3,
+        0,
+        0.25,
+        1.0,
+        discharge_dc_kwh=0.1,
     )
     n = net_return([f1, f2], [(0.2, 0.1)] * 2, WEAR, 1.0, STORED)
     assert n.throughput_dc_kwh == 0.75
@@ -188,11 +224,29 @@ def test_net_return_wear_discharge_only():
     assert n.wear_eur == pytest.approx(-0.1 * 0.4)
 
 
-def test_net_return_wear_legacy_without_discharge_field():
+def test_net_return_raises_without_discharge_field():
     t = datetime(2027, 6, 1, tzinfo=UTC)
     flows = [StepFlow(t, 0.25, 0.0, 0.0, 0.0, 0.0, 0.7, 1.0) for _ in range(2)]
-    n = net_return(flows, [(0.2, 0.05)] * 2, 0.1, 1.0, 0.0)
-    assert n.wear_eur == pytest.approx(-0.1 * 1.4)
+    with pytest.raises(ValueError, match="discharge_dc_kwh"):
+        net_return(flows, [(0.2, 0.05)] * 2, 0.1, 1.0, 0.0)
+
+
+def test_wear_is_booked_on_the_discharge_leg_only():
+    """10 kWh charged and 8 kWh discharged books wear on 8 kWh, not 18."""
+    t = datetime(2027, 6, 1, tzinfo=UTC)
+    flows = [StepFlow(t, 0.25, 0.0, 0.0, 0.0, 0.0, 18.0, 1.0, discharge_dc_kwh=8.0)]
+    n = net_return(flows, [(0.2, 0.05)], 0.1, 1.0, 0.0)
+    assert n.wear_eur == pytest.approx(-0.1 * 8.0)
+
+
+def test_same_discharge_books_the_same_wear_whatever_the_destination():
+    """Grid export versus house use of the same DC discharge: identical wear."""
+    t = datetime(2027, 6, 1, tzinfo=UTC)
+    export = StepFlow(t, 0.25, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, discharge_dc_kwh=1.0)
+    house = StepFlow(t, 0.25, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, discharge_dc_kwh=1.0)
+    a = net_return([export], [(0.2, 0.05)], 0.1, 1.0, 0.0)
+    b = net_return([house], [(0.2, 0.05)], 0.1, 1.0, 0.0)
+    assert a.wear_eur == pytest.approx(b.wear_eur)
 
 
 def test_equivalent_cycles_still_use_charge_plus_discharge():
@@ -283,7 +337,9 @@ def test_stored_value_is_capped(price, rt, slope, expected):
 
 def _soc_flows(soc_end):
     t = datetime(2027, 1, 5, 12, tzinfo=UTC)
-    return [StepFlow(t, 0.25, 0.0, 0.0, 0.0, 0.0, 0.0, soc_end)], [(0.0, 0.0)]
+    return [
+        StepFlow(t, 0.25, 0.0, 0.0, 0.0, 0.0, 0.0, soc_end, discharge_dc_kwh=0.0)
+    ], [(0.0, 0.0)]
 
 
 @pytest.mark.parametrize(("slope", "gain"), [(None, 2.85), (0.20, 2.00)])

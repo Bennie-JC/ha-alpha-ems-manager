@@ -6,6 +6,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from custom_components.alpha_ems_manager.ems.emergency_reserve.risk import (
+    season_levels_per_step,
+)
 from custom_components.alpha_ems_manager.ems.emergency_reserve.sizing import (
     size_reserve,
     size_reserve_with_basis,
@@ -16,7 +19,7 @@ from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
     RiskLevel,
 )
 
-T0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
+T0 = datetime(2027, 10, 5, 0, 0, tzinfo=UTC)
 STARTS = [T0 + timedelta(hours=i) for i in range(12)]
 TARGETS = ReserveTargets()
 
@@ -181,3 +184,193 @@ def test_basis_is_none_without_steps_and_size_reserve_matches():
     )
     a = _assess(RiskLevel.STORM, T0, T0 + timedelta(hours=2))
     assert _size(a, load=0.3) == _basis(a, load=0.3)[0]
+
+
+NORMAL_WINTER = [RiskLevel.NORMAL] * 6 + [RiskLevel.WINTER] * 6
+
+
+def test_scalar_season_level_is_unchanged_by_the_sequence_support():
+    start = T0 + timedelta(hours=4)
+    a = _assess(RiskLevel.ELEVATED, start, start + timedelta(hours=3))
+    assert _size(a, season_level=RiskLevel.WINTER) == _size(
+        a, season_level=[RiskLevel.WINTER] * len(STARTS)
+    )
+
+
+def test_sequence_season_sizes_each_step_with_its_own_season():
+    out = _size(_assess(RiskLevel.NORMAL), season_level=NORMAL_WINTER)
+    assert out[:6] == (pytest.approx(0.30),) * 6
+    assert out[6:] == (pytest.approx(0.40),) * 6
+
+
+def test_sequence_season_outside_window_applies_the_step_season():
+    start = T0 + timedelta(hours=4)
+    a = _assess(RiskLevel.ELEVATED, start, start + timedelta(hours=3))
+    out = _size(a, load=2.0, season_level=NORMAL_WINTER)
+    assert out[0] == pytest.approx(0.30)
+    assert out[4] == pytest.approx(0.60)
+    assert out[7] == pytest.approx(0.40)
+    assert out[10] == pytest.approx(0.40)
+
+
+def test_sequence_season_above_the_assessed_level_wins_inside_the_window():
+    targets = ReserveTargets(winter=0.7, elevated=0.5)
+    a = _assess(RiskLevel.ELEVATED, T0, T0 + timedelta(hours=12))
+    out = size_reserve(
+        a,
+        targets,
+        step_starts=STARTS,
+        load_kwh_per_step=[2.0] * 12,
+        capacity_kwh=10.0,
+        physical_floor_frac=0.10,
+        max_soc_frac=0.95,
+        backup_max_kw=None,
+        critical_load_kw=None,
+        discharge_efficiency=1.0,
+        season_level=NORMAL_WINTER,
+    )
+    assert out[:6] == (pytest.approx(0.5),) * 6
+    assert out[6:] == (pytest.approx(0.7),) * 6
+
+
+@pytest.mark.parametrize("assessed", [RiskLevel.ELEVATED, RiskLevel.STORM])
+@pytest.mark.parametrize("season", [RiskLevel.NORMAL, RiskLevel.WINTER])
+def test_warning_or_outage_window_combines_with_the_step_season_as_max(
+    assessed, season
+):
+    a = _assess(assessed, T0, T0 + timedelta(hours=12))
+    out = _size(a, load=2.0, season_level=[season] * 12)
+    expected = max(
+        _size(a, load=2.0, season_level=season)[0],
+        _size(_assess(season), load=2.0)[0],
+    )
+    assert out == (pytest.approx(expected),) * 12
+
+
+def test_sequence_season_must_match_the_steps():
+    with pytest.raises(ValueError, match="must match"):
+        _size(_assess(RiskLevel.NORMAL), season_level=[RiskLevel.NORMAL])
+
+
+# -- level matrix, window edges and floor guarantees (issue #2619) -------------
+
+LEVEL_PERCENT = [
+    (RiskLevel.NORMAL, 30),
+    (RiskLevel.WINTER, 40),
+    (RiskLevel.ELEVATED, 60),
+    (RiskLevel.STORM, 80),
+    (RiskLevel.ANNOUNCED, 100),
+]
+BIG_LOAD = 100.0  # the load never limits the target here
+
+
+def _level_assessment(level: RiskLevel) -> RiskAssessment:
+    """Return an assessment of ``level`` whose window covers the whole horizon."""
+    if level in (RiskLevel.NORMAL, RiskLevel.WINTER):
+        return _assess(level)
+    return _assess(level, T0, T0 + timedelta(hours=12))
+
+
+@pytest.mark.parametrize(("level", "percent"), LEVEL_PERCENT)
+def test_each_default_level_maps_to_its_percentage(level, percent):
+    out = _size(
+        _level_assessment(level),
+        load=BIG_LOAD,
+        max_soc_frac=1.0,
+        season_level=level if level <= RiskLevel.WINTER else RiskLevel.NORMAL,
+    )
+    assert out == pytest.approx((percent / 100.0,) * len(STARTS))
+
+
+def _floor_case(case: str):
+    """Return (assessment, season) of reserve off, on-not-raised, on-raised."""
+    if case == "off":
+        return _assess(RiskLevel.NORMAL), RiskLevel.NORMAL, False
+    if case == "on_not_raised":
+        return _assess(RiskLevel.NORMAL), RiskLevel.NORMAL, True
+    return _level_assessment(RiskLevel.ANNOUNCED), RiskLevel.NORMAL, True
+
+
+FLOOR_CASES = ["off", "on_not_raised", "on_raised"]
+
+
+@pytest.mark.parametrize("case", FLOOR_CASES)
+@pytest.mark.parametrize("level", list(RiskLevel))
+def test_step_floor_is_never_below_the_physical_floor_for_any_level(case, level):
+    assessment, season, reserve_on = _floor_case(case)
+    if case == "on_raised":
+        assessment = _level_assessment(level)
+    targets = TARGETS if reserve_on else ReserveTargets(0, 0, 0, 0, 0)
+    out = size_reserve(
+        assessment,
+        targets,
+        step_starts=STARTS,
+        load_kwh_per_step=[BIG_LOAD] * len(STARTS),
+        capacity_kwh=10.0,
+        physical_floor_frac=0.10,
+        max_soc_frac=0.95,
+        backup_max_kw=None,
+        critical_load_kw=None,
+        discharge_efficiency=1.0,
+        season_level=season,
+    )
+    assert min(out) >= 0.10
+    assert min(out) > 0.0
+    if not reserve_on:
+        assert out == pytest.approx((0.10,) * len(STARTS))
+
+
+def _edge_steps(first: datetime, hours: int = 6) -> list[datetime]:
+    return [first + timedelta(hours=h) for h in range(hours)]
+
+
+@pytest.mark.parametrize(
+    ("first", "expected"),
+    [
+        # Into winter at 1 December and out of it at 1 March (mild forecast).
+        (datetime(2026, 11, 30, 22, tzinfo=UTC), (0.30,) * 2 + (0.40,) * 4),
+        (datetime(2027, 2, 28, 22, tzinfo=UTC), (0.40,) * 2 + (0.30,) * 4),
+        # Whole days: last day of February winter, 1 March normal.
+        (datetime(2027, 2, 28, 0, tzinfo=UTC), (0.40,) * 6),
+        (datetime(2027, 3, 1, 0, tzinfo=UTC), (0.30,) * 6),
+        (datetime(2026, 11, 30, 0, tzinfo=UTC), (0.30,) * 6),
+        (datetime(2026, 12, 1, 0, tzinfo=UTC), (0.40,) * 6),
+    ],
+)
+@pytest.mark.parametrize("case", FLOOR_CASES)
+def test_step_floor_switches_at_the_window_edge_crossing_midnight(
+    case, first, expected
+):
+    steps = _edge_steps(first)
+    levels, _ = season_levels_per_step(
+        steps, [(first + timedelta(hours=h), 9.0) for h in range(72)]
+    )
+    assessment, _season, reserve_on = _floor_case(case)
+    if case == "on_raised":
+        # An announced window over the whole edge horizon.
+        assessment = _assess(
+            RiskLevel.ANNOUNCED, first, first + timedelta(hours=len(steps))
+        )
+    out = size_reserve(
+        assessment,
+        TARGETS if reserve_on else ReserveTargets(0, 0, 0, 0, 0),
+        step_starts=steps,
+        load_kwh_per_step=[BIG_LOAD] * len(steps),
+        capacity_kwh=10.0,
+        physical_floor_frac=0.10,
+        max_soc_frac=0.95,
+        backup_max_kw=None,
+        critical_load_kw=None,
+        discharge_efficiency=1.0,
+        season_level=levels,
+    )
+    if not reserve_on:
+        # Off: no reserve target, so the season edge changes nothing.
+        assert out == pytest.approx((0.10,) * len(steps))
+    elif case == "on_not_raised":
+        assert out == pytest.approx(expected)
+    else:
+        # Raised: the announced window covers the horizon and the higher floor
+        # wins over the season floor on both sides of the edge.
+        assert out == pytest.approx((0.95,) * len(steps))
+        assert all(o >= e for o, e in zip(out, expected, strict=True))

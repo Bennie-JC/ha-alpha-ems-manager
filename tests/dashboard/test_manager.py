@@ -96,7 +96,7 @@ async def test_version_change_with_untouched_hash_updates(
     assert stored["version"] == "2.0"
 
 
-async def test_edited_dashboard_is_kept_and_raises_the_issue(
+async def test_edited_dashboard_is_kept_and_raises_no_issue(
     hass: HomeAssistant,
 ) -> None:
     backend = FakeBackend()
@@ -106,9 +106,7 @@ async def test_edited_dashboard_is_kept_and_raises_the_issue(
     assert await sync(hass, backend, version="2.0") is DashboardAction.OWNER_MODIFIED
     assert backend.live == edited
     assert len(backend.saves) == 1
-    raised = issue(hass)
-    assert raised is not None
-    assert raised.translation_key == "dashboard_modified"
+    assert issue(hass) is None
     stored = await ds.dashboard_store(hass, ENTRY).async_load()
     assert stored["version"] == "1.0"
 
@@ -119,25 +117,12 @@ async def test_foreign_dashboard_at_the_path_is_not_overwritten(
     backend = FakeBackend({"views": [{"title": "theirs"}]})
     assert await sync(hass, backend) is DashboardAction.OWNER_MODIFIED
     assert backend.saves == []
-    assert issue(hass) is not None
+    assert issue(hass) is None
 
 
 async def test_own_output_without_a_record_is_adopted(hass: HomeAssistant) -> None:
     backend = FakeBackend(GENERATED)
     assert await sync(hass, backend) is DashboardAction.UPDATE
-    assert issue(hass) is None
-
-
-async def test_issue_clears_once_the_dashboard_is_ours_again(
-    hass: HomeAssistant,
-) -> None:
-    backend = FakeBackend()
-    await sync(hass, backend)
-    backend.live = {"views": []}
-    await sync(hass, backend)
-    assert issue(hass) is not None
-    backend.live = GENERATED
-    await sync(hass, backend)
     assert issue(hass) is None
 
 
@@ -159,10 +144,113 @@ async def test_unavailable_lovelace_is_skipped(hass: HomeAssistant) -> None:
 
 
 async def test_clear_issue_removes_it(hass: HomeAssistant) -> None:
-    await sync(hass, FakeBackend({"views": []}))
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        ds.dashboard_issue_id(ENTRY),
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="x",
+    )
     assert issue(hass) is not None
     ds.clear_dashboard_issue(hass, ENTRY)
     assert issue(hass) is None
+
+
+async def test_stale_repairs_of_every_entry_are_cleared(hass: HomeAssistant) -> None:
+    for issue_id in ("dashboard_modified_A", "dashboard_modified_B", "keep_me"):
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="x",
+        )
+    ds.clear_stale_dashboard_issues(hass)
+    registry = ir.async_get(hass)
+    assert registry.async_get_issue(DOMAIN, "dashboard_modified_A") is None
+    assert registry.async_get_issue(DOMAIN, "dashboard_modified_B") is None
+    assert registry.async_get_issue(DOMAIN, "keep_me") is not None
+
+
+class _Coordinator:
+    pass
+
+
+async def test_overlapping_runs_are_serialised_and_see_no_false_edit(
+    hass: HomeAssistant, caplog
+) -> None:
+    """Two concurrent runs must not read a stale stored hash (false edit)."""
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    coordinator = _Coordinator()
+    entry = SimpleNamespace(
+        entry_id=ENTRY,
+        runtime_data=coordinator,
+        options={},
+    )
+    backend = FakeBackend()
+    actions = []
+
+    real = ds.async_sync_dashboard
+    running = 0
+    peak = 0
+
+    async def wrapped(*args, **kwargs):
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0)
+        kwargs.update(backend=backend, resolve=resolve, profile=PROFILE)
+        try:
+            action = await real(*args, **kwargs)
+        finally:
+            running -= 1
+        actions.append(action)
+        return action
+
+    entry.runtime_data.config = SimpleNamespace(auto_dashboard=True)
+    with (
+        patch.object(ds, "async_sync_dashboard", wrapped),
+        patch.object(ds, "_device_views", return_value=()),
+        patch.object(ds, "_ev_planning_enabled", return_value=False),
+        patch.object(ds, "profile_from_config", return_value=PROFILE),
+        patch(
+            "homeassistant.loader.async_get_integration",
+            AsyncMock(return_value=SimpleNamespace(version="1.0")),
+        ),
+        caplog.at_level("INFO"),
+    ):
+        await asyncio.gather(
+            *(ds.async_run_dashboard_sync(hass, entry) for _ in range(3))
+        )
+    assert peak == 1
+    assert actions[0] is DashboardAction.INSTALL
+    assert DashboardAction.OWNER_MODIFIED not in actions
+    assert ds.dashboard_state(coordinator)["state"] == "managed"
+    assert issue(hass) is None
+    assert "was edited" not in caplog.text
+
+
+async def test_user_edit_is_reported_in_state_and_logged_once(
+    hass: HomeAssistant, caplog
+) -> None:
+    from types import SimpleNamespace
+
+    coordinator = SimpleNamespace()
+    caplog.set_level("INFO")
+    ds._record_state(coordinator, True, DashboardAction.OWNER_MODIFIED)
+    ds._record_state(coordinator, True, DashboardAction.OWNER_MODIFIED)
+    assert ds.dashboard_state(coordinator) == {
+        "state": "user_modified",
+        "action": "owner_modified",
+    }
+    assert caplog.text.count("was edited") == 1
+    ds._record_state(coordinator, False, None)
+    assert ds.dashboard_state(coordinator)["state"] == "disabled"
 
 
 async def test_removing_the_store_leaves_the_dashboard(hass: HomeAssistant) -> None:
@@ -235,7 +323,7 @@ async def test_language_change_never_overwrites_an_edited_dashboard(
     assert result is DashboardAction.OWNER_MODIFIED
     assert backend.live == edited
     assert len(backend.saves) == 1
-    assert issue(hass) is not None
+    assert issue(hass) is None
     stored = await ds.dashboard_store(hass, ENTRY).async_load()
     assert stored["language"] == "en"
 
@@ -632,7 +720,7 @@ async def test_registry_rename_updates_untouched_and_keeps_edited_dashboard(
     backend.live = edited
     assert await sync(hass, backend, profile=profile) is DashboardAction.OWNER_MODIFIED
     assert backend.live == edited
-    assert issue(hass) is not None
+    assert issue(hass) is None
 
 
 def test_profile_from_config_carries_ev_planning() -> None:
@@ -644,3 +732,62 @@ def test_profile_from_config_carries_ev_planning() -> None:
     for options, expected in (({}, False), ({"ev_planning_enabled": True}, True)):
         entry = SimpleNamespace(data={}, options=options)
         assert ds._ev_planning_enabled(entry) is expected
+
+
+async def test_own_sensor_removal_and_creation_resync_the_dashboard(
+    hass: HomeAssistant,
+) -> None:
+    """A sensor dropped by an option change must leave the dashboard (#2500)."""
+    from datetime import timedelta
+    from unittest.mock import AsyncMock, patch
+
+    from homeassistant.helpers import entity_registry as er
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import (
+        MockConfigEntry,
+        async_fire_time_changed,
+    )
+
+    entry = _registry_entry(hass)
+    real = MockConfigEntry(domain="alpha_ems_manager", entry_id=entry.entry_id)
+    real.add_to_hass(hass)
+    registry = er.async_get(hass)
+    own = registry.async_get_or_create(
+        "sensor",
+        "alpha_ems_manager",
+        f"{entry.entry_id}_payback_total",
+        config_entry=real,
+    )
+    with (
+        patch.object(ds, "async_run_dashboard_sync", AsyncMock()) as run_mock,
+        patch.object(ds, "async_apply_device_functions", AsyncMock()),
+    ):
+        unsub = ds.async_track_registry_changes(hass, entry)
+        later = dt_util.utcnow() + timedelta(seconds=ds.REGISTRY_DEBOUNCE_SECONDS + 1)
+        # A foreign entity removed: ignored.
+        hass.bus.async_fire(
+            er.EVENT_ENTITY_REGISTRY_UPDATED,
+            {"action": "remove", "entity_id": "sensor.foreign"},
+        )
+        await hass.async_block_till_done()
+        async_fire_time_changed(hass, later)
+        await hass.async_block_till_done()
+        run_mock.assert_not_awaited()
+        # Our own sensor removed: one sync.
+        registry.async_remove(own.entity_id)
+        await hass.async_block_till_done()
+        async_fire_time_changed(hass, later + timedelta(seconds=10))
+        await hass.async_block_till_done()
+        assert run_mock.await_count == 1
+        # Our own sensor created again: another sync.
+        registry.async_get_or_create(
+            "sensor",
+            "alpha_ems_manager",
+            f"{entry.entry_id}_payback_total",
+            config_entry=real,
+        )
+        await hass.async_block_till_done()
+        async_fire_time_changed(hass, later + timedelta(seconds=30))
+        await hass.async_block_till_done()
+        assert run_mock.await_count == 2
+        unsub()

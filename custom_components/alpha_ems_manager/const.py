@@ -301,7 +301,7 @@ CONFIG_ENTRY_VERSION: Final = 2
 #: Minor 7 moves the retired ``ev_label`` and ``boiler_control_confirmed``
 #: options into ``options["_retired_options"]``.
 #: Minor 8 fills source sensors that were never stored from discovery.
-CONFIG_ENTRY_MINOR_VERSION: Final = 9
+CONFIG_ENTRY_MINOR_VERSION: Final = 10
 
 #: A key that only ever existed in the v1 configuration model, used to identify
 #: a legacy entry precisely rather than by absence of the new keys.
@@ -907,6 +907,13 @@ CONF_BATTERY_EFFICIENCY_OVERRIDE: Final = "battery_efficiency_override"
 #: Advanced overrides of the learned daily energy of the boiler and the EV, in
 #: kWh/day. Empty (absent) means the learned value, or the default while the
 #: learned one is not reliable.
+#: Optional year-to-date netting balance (import minus export, kWh, 0 or more).
+#: Used only when recorder statistics cannot resolve the year totals.
+CONF_NETTING_YTD_BALANCE_KWH: Final = "netting_ytd_balance_kwh"
+#: Optional start (month and day) of the netting settlement period; both unset
+#: means 1 January. A partially filled pair counts as unset.
+CONF_NETTING_PERIOD_START_MONTH: Final = "netting_period_start_month"
+CONF_NETTING_PERIOD_START_DAY: Final = "netting_period_start_day"
 CONF_BOILER_KWH_DAY_OVERRIDE: Final = "boiler_kwh_day_override"
 CONF_EV_KWH_DAY_OVERRIDE: Final = "ev_kwh_day_override"
 #: Advanced measurement-source selection for the grid-power and PV-power flows:
@@ -1042,6 +1049,8 @@ BATTERY_POLICY_VERSION: Final = 1
 #: produces the first; Phase 7 adds the second.
 RESERVE_CONFIGURED: Final = "configured"
 RESERVE_DYNAMIC: Final = "dynamic"
+#: The emergency reserve is the binding floor (above the physical floor).
+RESERVE_EMERGENCY: Final = "reserve"
 
 # --- Phase 3: battery actions -------------------------------------------------
 
@@ -1482,6 +1491,9 @@ FLOOR_ENFORCE_NO_FLOOR: Final = "no_floor"
 #: hold is written (it could land below the inverter cutoff).
 FLOOR_ENFORCE_NO_READBACK: Final = "no_cutoff_readback"
 FLOOR_ENFORCE_BUSY: Final = "run_in_progress"
+#: A running run's recorded cutoff is below the raised wanted floor and SoC is
+#: within the re-arm margin of it: the run was stopped so the hold takes over.
+FLOOR_ENFORCE_RUN_STOPPED_FOR_RESERVE: Final = "run_stopped_for_reserve"
 FLOOR_ENFORCE_NOT_OWNED: Final = "not_owned"
 FLOOR_ENFORCE_NOT_LIVE: Final = "not_live"
 FLOOR_ENFORCE_ABOVE_FLOOR: Final = "above_floor"
@@ -1514,6 +1526,8 @@ MAX_CONTROL_EVENTS_REPORTED: Final = 16
 # Why a tick left a running dispatch alone, and why a booking skipped energy.
 TICK_RETURN_NO_OWNERSHIP: Final = "tick_no_ownership"
 TICK_RETURN_NO_OPEN_QUARTER: Final = "tick_no_open_quarter"
+#: Bound of the per-campaign booking row list kept for diagnostics.
+MAX_CAMPAIGN_BOOKING_ROWS: Final = 96
 BOOKING_SKIP_NO_OPEN_QUARTER: Final = "booking_no_open_quarter"
 BOOKING_SKIP_NO_OWNERSHIP: Final = "booking_no_ownership"
 BOOKING_SKIP_NOT_MEASURABLE: Final = "booking_not_measurable"
@@ -2168,6 +2182,8 @@ PRICE_UNAVAILABLE_SOURCE_UNAVAILABLE: Final = "frank_prices_unavailable"
 PRICE_UNAVAILABLE_ATTRIBUTE_UNUSABLE: Final = "frank_prices_attribute_unusable"
 PRICE_UNAVAILABLE_EMPTY: Final = "frank_prices_empty"
 PRICE_TOMORROW_NOT_PUBLISHED: Final = "frank_tomorrow_not_published"
+#: Source-neutral twin of the above for the own price path.
+PRICE_NEXT_DAY_NOT_PUBLISHED: Final = "price_next_day_not_published"
 PRICE_UNAVAILABLE_UNUSABLE_ROWS: Final = "frank_prices_rows_unusable"
 PRICE_UNAVAILABLE_OPTIONS_UNREADABLE: Final = "frank_options_unreadable"
 
@@ -2179,6 +2195,7 @@ PRICE_UNAVAILABLE_REASONS: Final = (
     PRICE_UNAVAILABLE_ATTRIBUTE_UNUSABLE,
     PRICE_UNAVAILABLE_EMPTY,
     PRICE_TOMORROW_NOT_PUBLISHED,
+    PRICE_NEXT_DAY_NOT_PUBLISHED,
     PRICE_UNAVAILABLE_UNUSABLE_ROWS,
     PRICE_UNAVAILABLE_OPTIONS_UNREADABLE,
 )
@@ -2684,39 +2701,64 @@ CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH: Final = "grid_charge_margin_eur_per_kwh"
 DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH: Final = 0.0
 MIN_GRID_CHARGE_MARGIN_EUR_PER_KWH: Final = 0.0
 
-#: What one kWh through the battery costs in wear, in euros per kWh of **AC
-#: throughput in both directions**: ``charge_ac + discharge_ac``.
+#: The wear cost of the battery, resolved by ``resolve_wear_dc`` in euros per kWh
+#: of **DC discharge**, charged once per cycle on the discharge leg only (the LP
+#: puts it on the discharge columns; charging carries none).
 #:
-#: **The third economic term, and the only one on the discharge side.** The two
-#: above gate *buying* -- one per run, one per grid-caused kWh -- so nothing at
-#: all priced the discharge and export half. Freeing the pack from the autonomy
-#: reserve gives the optimiser far more room to move energy, and room without a
-#: price on movement is how a newly-freed optimiser finds churn.
-#:
-#: **The default is 0.0, and that is a derivation rather than a shrug.** The
-#: obvious figure -- system cost over rated cycles -- is 11000 / (10000 x 21.6) =
-#: 0.051 EUR per discharged kWh, or 0.025 across both directions. Both are wrong
-#: as *marginal* costs, for two reasons. Most of that capital is the inverter and
-#: the installation, which are sunk however the pack is cycled. And decisively:
-#: ten thousand cycles at roughly one a day is twenty-seven years, so **calendar
-#: life ends this battery long before cycle count does** -- a cycle not used is
-#: not a cycle kept, and the marginal cost of one more ordinary cycle is about
-#: nothing. It becomes real only past ~2 cycles/day, where the two limits
-#: converge; that shape is convex, and a convex term would need throughput-so-far
-#: as a fourth solver dimension. So this is offered linear, documented, and
-#: defaulted to a small non-zero floor (0.005 EUR per AC kWh on the charge and on
-#: the discharge energy, about 0.01 EUR per DC kWh cycled at efficiency 1.0) so
-#: that flat and sub-cent spread curves do not cycle the pack. It is not a
-#: depreciation estimate.
-#:
-#: **Three disjoint bases, and they must stay disjoint.** ``minimum_trade_gain``
-#: is per run; ``grid_charge_margin`` is per grid-caused charge kWh; this is per
-#: kWh of total throughput. Setting two of them to "depreciation" double-charges
-#: the buy side, which is why none of the three is named after it.
+#: **Derived, not defaulted.** ``(investment - subsidy) x (1 - residual) /
+#: (warranty_cycles x capacity_kwh)``, from the purchase options below, the
+#: warranty cycles and the residual value. The constant
+#: :data:`FALLBACK_WEAR_EUR_PER_DC_KWH` applies only when no net investment is
+#: known. This key is an optional **override** with its legacy meaning, euros per
+#: kWh of AC throughput in both directions (``charge_ac + discharge_ac``); there
+#: is no default for it.
 CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: Final = "battery_throughput_cost_eur_per_kwh"
-DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: Final = 0.005
+#: The old form default, saved by every untouched install. Used only by the 2.9 to
+#: 2.10 migration (which drops it) and its tests; it is not a wear default.
+LEGACY_UNTOUCHED_WEAR_DEFAULT: Final = 0.005
 MIN_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: Final = 0.0
 MAX_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: Final = 1.0
+
+#: The margin battery export must beat self-consumption by. beta.72.
+#:
+#: **Basis: EUR per AC kWh the battery exports to the grid**, so only energy
+#: exported beyond what PV supplies directly is charged; PV export is never
+#: charged. It reaches the planner as ``Problem.export_margin_eur_kwh``. It
+#: makes the planner keep the energy in the house when exporting it earns only
+#: about the same, which the owner prefers when results are nearly equal.
+#:
+#: **Why 0.02.** The owner's decision of 16-12: battery export must beat the
+#: alternative by 0.02 EUR per kWh, configurable. Observed plans showed battery
+#: export winning over self-consumption by about 0.0065 EUR per kWh; a default
+#: above that gap makes such a case choose self-consumption. 0.02 is a small,
+#: documented floor, not a price estimate. This default changes plans for every
+#: installation (beta.72 first shipped 0.01); set 0 to restore the previous
+#: behaviour (no export margin).
+#:
+#: **It is a fourth basis next to the three disjoint ones above and stays
+#: disjoint from them:** ``minimum_trade_gain`` is per run,
+#: ``grid_charge_margin`` is per grid-caused charge kWh, wear is per kWh of
+#: throughput; this is per exported battery kWh. The optimiser takes the larger
+#: of this and any per-step margin, never a sum, and adds no wear on top (the LP
+#: already charges wear per kWh). It never lowers the reserve, writes no
+#: inverter setting and leaves the inverter's own discharge cutoff untouched.
+CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: Final = "battery_export_margin_eur_per_kwh"
+DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: Final = 0.02
+MIN_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: Final = 0.0
+MAX_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: Final = 1.0
+
+#: Upper bound of the forecast-uncertainty margin on battery export. beta.72.
+#:
+#: **Basis: EUR per AC kWh the battery exports.** The bridge derives a
+#: per-quarter margin from the load (P90) and PV (P10) spread against P50 (see
+#: ``scenarios.export_uncertainty_margin``) and caps it here. The planner uses
+#: ``max(flat export margin, uncertainty margin)`` per step, never a sum. It
+#: touches no buy-side price, hurdle or reserve and is separate from the
+#: reserve's own uncertainty margin. 0 disables it.
+CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH: Final = "export_uncertainty_cap_eur_per_kwh"
+DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH: Final = 0.01
+MIN_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH: Final = 0.0
+MAX_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH: Final = 0.5
 
 #: What the battery cost, what came back, and when it was bought. beta.42.
 #:
@@ -2726,11 +2768,10 @@ MAX_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: Final = 1.0
 #: whose battery cost nothing; it is one that has not said. So the return sensor is
 #: unavailable with a named reason rather than publishing a recovery against zero.
 #:
-#: **None of them reaches anything that decides.** Capital cost is not a marginal
-#: cost and most of an installed battery is sunk, which is the reasoning the three
-#: economic levers are already built on -- adding a fourth here would let a
-#: purchase price change a dispatch. A boundary test asserts these keys are absent
-#: from the settings fingerprint's decision inputs.
+#: **The purchase keys feed only the wear derivation inside the resolver**
+#: (``resolve_wear_dc``), never the settings fingerprint arguments. A boundary
+#: test asserts these keys are absent from the settings fingerprint's decision
+#: inputs.
 CONF_BATTERY_INVESTMENT_EUR: Final = "battery_investment_eur"
 CONF_BATTERY_SUBSIDY_EUR: Final = "battery_subsidy_eur"
 CONF_OTHER_ONE_TIME_CREDIT_EUR: Final = "other_one_time_credit_eur"
@@ -2747,6 +2788,86 @@ CONF_PV_INVESTMENT_EUR: Final = "pv_investment_eur"
 CONF_HEAT_PUMP_INVESTMENT_EUR: Final = "heat_pump_investment_eur"
 
 MAX_BATTERY_INVESTMENT_EUR: Final = 1_000_000.0
+#: Wear derivation inputs (see :data:`CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH`).
+CONF_BATTERY_WARRANTY_CYCLES: Final = "battery_warranty_cycles"
+#: Sourced warranty terms (one definition; the default cycles below derive from it).
+#: Every entry has a value, a ``source`` and a ``status`` (``confirmed`` or
+#: ``assumption``). Residual value (economic, used in the euro average) and the
+#: end-of-warranty capacity (physical, informational only) are separate concepts:
+#: the capacity never feeds the euro formula. No code path here touches an
+#: inverter setting.
+WARRANTY_STATUS_CONFIRMED: Final = "confirmed"
+WARRANTY_STATUS_ASSUMPTION: Final = "assumption"
+WARRANTY_SOURCE_USER_OPTION: Final = "user option"
+WARRANTY_DOCUMENT: Final = (
+    "AlphaESS, Warranty Conditions for the AlphaESS Residential Product"
+    " SMILE-G3 Series (EU, systems installed from 2026-01-01),"
+    " PDF 20260115044658444_1083101_685473 (link: docs/en/economics.md)"
+)
+WARRANTY_TERMS: Final = {
+    "warranty_years": {
+        "value": 10,
+        "source": f"{WARRANTY_DOCUMENT}, s1.1",
+        "status": WARRANTY_STATUS_CONFIRMED,
+    },
+    # 3.11 MWh per kWh usable = 3110 equivalent cycles (2 x capacity each).
+    "guaranteed_throughput_cycles": {
+        "value": 3110,
+        "source": f"{WARRANTY_DOCUMENT}, s1.2, p3",
+        "status": WARRANTY_STATUS_CONFIRMED,
+    },
+    "end_of_warranty_capacity_percent": {
+        "value": 70,
+        "source": f"{WARRANTY_DOCUMENT}, s1.2, p3",
+        "status": WARRANTY_STATUS_CONFIRMED,
+    },
+    "residual_value_percent": {
+        "value": 40,
+        "source": (
+            "code default (const.py), economic assumption, not from the"
+            " warranty document"
+        ),
+        "status": WARRANTY_STATUS_ASSUMPTION,
+    },
+    "product_family": {
+        "value": "SMILE-G3",
+        "source": (
+            "document applies to the SMILE-G3 series; the installed product"
+            " family is not verified"
+        ),
+        "status": WARRANTY_STATUS_ASSUMPTION,
+    },
+}
+#: Share of the net, non-residual battery cost that ages with calendar time
+#: regardless of cycling. Display only: it never enters the LP wear coefficient.
+CALENDAR_AGEING_SHARE: Final = {
+    "value": 0.3,
+    "source": (
+        "engineering assumption (typical Li-ion calendar-fade share); the"
+        " warranty document does not split calendar and cycle ageing"
+    ),
+    "status": WARRANTY_STATUS_ASSUMPTION,
+}
+#: Rated cycle life used by the wear derivation (default input, user-overridable).
+#: The sourced warranty throughput stays in :data:`WARRANTY_TERMS` as information.
+DEFAULT_BATTERY_WARRANTY_CYCLES: Final = 10000
+#: Default battery investment (EUR) for the wear derivation when the option is
+#: unset. Battery installation only; it excludes the hybrid boiler of the older
+#: default. Only the wear derivation reads it; the payback figures still need
+#: the real option.
+DEFAULT_BATTERY_INVESTMENT_EUR: Final = 11000.0
+MIN_BATTERY_WARRANTY_CYCLES: Final = 100
+MAX_BATTERY_WARRANTY_CYCLES: Final = 20000
+CONF_BATTERY_RESIDUAL_VALUE_PERCENT: Final = "battery_residual_value_percent"
+#: Wear = investment / (cycles x capacity x 2) by default: no residual credit.
+DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT: Final = 0
+MIN_BATTERY_RESIDUAL_VALUE_PERCENT: Final = 0
+MAX_BATTERY_RESIDUAL_VALUE_PERCENT: Final = 90
+#: Wear in EUR per DC kWh, used only when no net investment is known.
+FALLBACK_WEAR_EUR_PER_DC_KWH: Final = 0.06
+WEAR_SOURCE_DERIVED: Final = "derived"
+WEAR_SOURCE_FALLBACK: Final = "fallback"
+WEAR_SOURCE_FLOOR: Final = "floor"
 
 #: How many priceable days the payback estimate requires before it will publish.
 #:
@@ -3037,7 +3158,7 @@ SENSOR_NG_TARIFFS_UPDATED: Final = "ng_tariffs_updated"
 
 #: The four values of the insight ``Action``. Its own tuple on purpose:
 #: ``ECONOMIC_ACTION_OPTIONS`` has a larger vocabulary and stays untouched.
-NG_ACTION_OPTIONS: Final = ("charge", "discharge", "hold", "curtail")
+NG_ACTION_OPTIONS: Final = ("charge", "discharge", "hold", "curtail", "self_consume")
 NG_STRATEGY_OPTIONS: Final = ("lp", "dp", "native", "off")
 NG_FALLBACK_REASON_OPTIONS: Final = (
     "solver_failed",
@@ -5979,6 +6100,12 @@ CONF_EMERGENCY_TARGET_WINTER: Final = "emergency_target_winter"
 CONF_EMERGENCY_TARGET_ELEVATED: Final = "emergency_target_elevated"
 CONF_EMERGENCY_TARGET_STORM: Final = "emergency_target_storm"
 CONF_EMERGENCY_TARGET_ANNOUNCED: Final = "emergency_target_announced"
+#: First and last month (1..12, inclusive) of the winter window; a start after
+#: the end wraps over the new year (default December to February).
+CONF_EMERGENCY_WINTER_START_MONTH: Final = "emergency_winter_start_month"
+CONF_EMERGENCY_WINTER_END_MONTH: Final = "emergency_winter_end_month"
+DEFAULT_EMERGENCY_WINTER_START_MONTH: Final = 12
+DEFAULT_EMERGENCY_WINTER_END_MONTH: Final = 2
 #: How long the last reliable reserve floors are re-applied when the reserve
 #: calculation fails (hours); after that a flat normal-target floor is used.
 EMERGENCY_LAST_GOOD_TTL_HOURS: Final = 6.0

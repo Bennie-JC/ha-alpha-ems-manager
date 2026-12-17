@@ -743,16 +743,16 @@ def _explained(step_args, insight_action, recovery=None, confirmed=True):
     return coordinator.decision_explanation
 
 
-def test_decision_explanation_shows_hold_for_a_self_consume_head_row() -> None:
+def test_decision_explanation_shows_self_consume_for_a_self_consume_head_row() -> None:
     # The raw step discharges without export: the plan row is self_consume.
     raw_discharge = (0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 4.0, 0.0)
-    assert _explained_action(raw_discharge, Action.DISCHARGE) == "hold"
+    assert _explained_action(raw_discharge, Action.DISCHARGE) == "self_consume"
 
 
 def test_decision_explanation_describes_self_consume_as_own_use() -> None:
     raw_discharge = (0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 4.0, 0.0)
     found = _explained(raw_discharge, Action.DISCHARGE)
-    assert found.action == "hold"
+    assert found.action == "self_consume"
     assert "discharging the battery for own consumption" in found.text_en
     assert "de batterij ontlaadt voor eigen verbruik" in found.text_nl
     assert "holding" not in found.text_en
@@ -888,3 +888,16 @@ def test_cycles_and_throughput_follow_the_accumulator_net_return() -> None:
     snap = _snapshot(**acc.snapshot_fields())
     assert snap.net_today.throughput_dc_kwh == pytest.approx(0.25)
     assert snap.net_today.import_saving_eur == pytest.approx(0.25 * 0.3)
+
+
+def test_battery_throughput_shows_estimated_quarters_only_when_positive() -> None:
+    plan = _plan(5.0)
+    snap = _snapshot(net_today=NetReturn(1.0, 2.0, -0.5, 0.25, 2.75, 20.0, 3))
+    attrs = _battery_throughput(snap, plan).extra_state_attributes
+    assert attrs["estimated_quarters"] == 3
+    for estimated in (None, 0):
+        snap = _snapshot(
+            net_today=NetReturn(1.0, 2.0, -0.5, 0.25, 2.75, 20.0, estimated)
+        )
+        attrs = _battery_throughput(snap, plan).extra_state_attributes
+        assert "estimated_quarters" not in attrs

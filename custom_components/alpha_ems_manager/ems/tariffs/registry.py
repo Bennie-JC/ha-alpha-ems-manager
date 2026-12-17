@@ -63,7 +63,8 @@ Every kind has one direction, defined in ``KIND_DIRECTION`` (read it with
 An optional top-level ``statutory_rules`` list holds dated statutory values, one
 entry per year: ``year``, ``valid_from`` (default 1 January), ``energy_tax_eur_kwh``,
 ``tax_reduction_eur_year``, ``status`` (``confirmed`` | ``announced``; confirmed
-needs an https ``source_url`` and a ``source_date``) and an optional ``note``.
+needs an https ``source_url`` and a ``source_date``, and from 2027 a
+``source_quote`` holding the energy tax value) and an optional ``note``.
 Files without the block load as before and the constants in ``rules.py`` apply.
 
 Component values are stored as positive magnitudes; the direction carries the
@@ -82,6 +83,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -205,6 +207,7 @@ class StatutoryYear:
     source_url: str | None
     source_date: date | None
     note: str | None = None
+    source_quote: str | None = None  # quoted primary-source text with the rate
 
 
 @dataclass(frozen=True, slots=True)
@@ -309,7 +312,7 @@ def _component(raw: Any, field: str) -> Component:
             )
     date_raw = data.get("source_date")
     source_date = None if date_raw is None else _date(date_raw, f"{field}.source_date")
-    if status_raw is not None and status == "confirmed":
+    if confirmed or status == "confirmed":
         if source_url is None:
             raise ValueError(f"{field}.source_url is required for a confirmed status")
         if source_date is None:
@@ -439,6 +442,22 @@ def _check_legal_rate_overlaps(rates: Sequence[LegalRate]) -> None:
                 )
 
 
+# Confirming a statutory year from this year on needs a quoted primary source.
+# Earlier confirmed years (the bundled 2026 rule) predate the quote check.
+# Primary sources to check for 2027: the Staatsblad publication of the
+# Belastingplan 2027 and the corrected Belastingdienst fiscal key table.
+_QUOTE_REQUIRED_FROM_YEAR = 2027
+
+
+def _quote_contains_value(quote: str, value: float) -> bool:
+    """True when ``quote`` holds ``value`` as a whole number token."""
+    text = f"{value:.6f}".rstrip("0").rstrip(".")
+    for variant in {text, text.replace(".", ",")}:
+        if re.search(rf"(?<![\d.,]){re.escape(variant)}(?![\d]|[.,]\d)", quote):
+            return True
+    return False
+
+
 def _statutory_year(raw: Any, field: str) -> StatutoryYear:
     data = _mapping(raw, field)
     year = _int(data.get("year"), f"{field}.year")
@@ -458,6 +477,13 @@ def _statutory_year(raw: Any, field: str) -> StatutoryYear:
             raise ValueError(f"{field}.source_url is required for a confirmed status")
         if source_date is None:
             raise ValueError(f"{field}.source_date is required for a confirmed status")
+    quote_raw = data.get("source_quote")
+    source_quote = (
+        None if quote_raw is None else _str(quote_raw, f"{field}.source_quote")
+    )
+    quote_needed = status == "confirmed" and year >= _QUOTE_REQUIRED_FROM_YEAR
+    if quote_needed and not (source_quote and source_quote.strip()):
+        raise ValueError(f"{field}.source_quote is required for a confirmed status")
     valid_from_raw = data.get("valid_from")
     valid_from = (
         date(year, 1, 1)
@@ -474,6 +500,14 @@ def _statutory_year(raw: Any, field: str) -> StatutoryYear:
     ):
         if value < 0:
             raise ValueError(f"{field}.{name} must not be negative, got {value!r}")
+    if (
+        status == "confirmed"
+        and source_quote
+        and not _quote_contains_value(source_quote, tax)
+    ):
+        raise ValueError(
+            f"{field}.source_quote must contain the energy tax value {tax!r}"
+        )
     return StatutoryYear(
         year=year,
         valid_from=valid_from,
@@ -483,6 +517,7 @@ def _statutory_year(raw: Any, field: str) -> StatutoryYear:
         source_url=source_url,
         source_date=source_date,
         note=_opt_str(data.get("note"), f"{field}.note"),
+        source_quote=source_quote,
     )
 
 

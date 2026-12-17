@@ -140,6 +140,25 @@ views:
           Alpha EMS Manager.'
   - type: grid
     cards:
+    - type: markdown
+      title: Safe fallback active
+      content: '{% if state_attr(''sensor.alpha_ems_decision_explanation'', ''tariffs_confirmed'')
+        == false %}**Tariffs not confirmed:** the safe fallback is active. Confirm
+        the tariffs on the economics options page of Alpha EMS Manager.
+
+
+        **Tariff status:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''tariff_status'') }}
+
+
+        **Reasons:** {{ state_attr(''sensor.alpha_ems_decision_explanation'', ''gate_reasons'')
+        | join('', '') }}
+
+
+        **Safe behaviour:** {{ state_attr(''sensor.alpha_ems_decision_explanation'',
+        ''safe_behaviour'') }}{% endif %}'
+  - type: grid
+    cards:
     - type: entities
       title: Prices and battery power
       entities:

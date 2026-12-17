@@ -348,6 +348,23 @@ def test_smoke_impact_is_relevant_on_push():
     assert '"$GITHUB_EVENT_NAME" = "push"' in run.split("exit 0")[0]
 
 
+MIRROR = "public.ecr.aws/docker/library/"
+
+
+def _assert_mirror_pull_retry(runs: str, image: str) -> None:
+    assert f"docker pull {MIRROR}{image}" in runs
+    assert f"-w /w {MIRROR}{image} sh" in runs
+    assert "for i in 1 2 3; do" in runs
+    assert "exit 1" in runs and "sleep $((i * 15))" in runs
+
+
+def test_ci_highspy_smoke_314_pulls_mirror_with_retry():
+    job = yaml.safe_load(CI.read_text())["jobs"]["highspy_smoke_314"]
+    runs = "\n".join(s["run"] for s in job["steps"] if "run" in s)
+    _assert_mirror_pull_retry(runs, "python:3.14-alpine")
+    assert " python:3.14-alpine" not in runs.replace(MIRROR + "python:3.14-alpine", "")
+
+
 def test_smoke_legs_run_in_musl_containers_and_upload_always():
     jobs = _smoke_wf()["jobs"]
     expected = {
@@ -359,6 +376,8 @@ def test_smoke_legs_run_in_musl_containers_and_upload_always():
         steps = jobs[leg]["steps"]
         runs = "\n".join(s["run"] for s in steps if "run" in s)
         assert image in runs
+        if leg != "smoke-ha-core":
+            _assert_mirror_pull_retry(runs, image)
         assert "--only-binary=:all:" in runs
         assert "custom_components/alpha_ems_manager/manifest.json" in runs
         assert "scripts/highspy_smoke.py" in runs

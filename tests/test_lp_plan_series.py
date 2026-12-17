@@ -12,6 +12,11 @@ import pytest
 from custom_components.alpha_ems_manager import sensor as sensor_module
 from custom_components.alpha_ems_manager.battery import BatteryReserve
 from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+from custom_components.alpha_ems_manager.ems.assets.battery import (
+    BatterySpec,
+    EfficiencyBand,
+)
+from custom_components.alpha_ems_manager.ems.optimizer.natural import natural_quarter
 from custom_components.alpha_ems_manager.ems_plan_view import (
     LP_SERIES_KEYS,
     LpPlanView,
@@ -311,7 +316,7 @@ def _advice_coordinator(view, *, own_mode=False, insight_action="discharge"):
 @pytest.mark.parametrize(
     ("head", "expected"),
     [
-        ((0, 0.8, 0), "hold"),  # self_consume
+        ((0, 0.8, 0), "self_consume"),
         ((0, 0.8, 0.5), "discharge"),  # export row
         ((1, 0, 0), "charge"),
     ],
@@ -410,3 +415,230 @@ def test_series_rows_are_unchanged_and_feed_the_sensor_with_the_margin_applied()
     assert {r["battery_kw"] for r in rows} == {9.5}
     out = attrs(view)
     assert out["quarters"] == rows
+
+
+# --- natural self-consumption quarters (#2483, after #2481) ---
+
+_NATURAL_BAT = BatterySpec(
+    capacity_kwh=10.0, bands=(EfficiencyBand(5.0, 0.95, 0.95),), standby_kw=0.04
+)
+#: (load, pv, SoC) kWh per quarter: deficit, surplus, then a hold at the floor.
+_NATURAL_CASES = ((1.0, 0.2, 5.0), (0.1, 0.6, 5.0), (0.0, 0.0, 1.0))
+
+
+def natural_view() -> LpPlanView:
+    """A synthetic LP result whose quarters carry the natural flows (real model)."""
+    steps = []
+    for i, (load, pv, soc) in enumerate(_NATURAL_CASES):
+        nat = natural_quarter(
+            load_kwh=load,
+            pv_kwh=pv,
+            soc_kwh=soc,
+            floor_kwh=1.0,
+            ceiling_kwh=9.0,
+            standby_kw=0.04,
+            step_h=0.25,
+            charge_segments=_NATURAL_BAT.charge_segments(0.25),
+            discharge_segments=_NATURAL_BAT.discharge_segments(0.25),
+        )
+        steps.append(
+            SimpleNamespace(
+                step=i,
+                import_kwh=nat.import_kwh,
+                export_kwh=nat.export_kwh,
+                charge_ac_kwh=nat.charge_ac_kwh,
+                discharge_ac_kwh=nat.discharge_ac_kwh,
+                pv_used_kwh=min(pv, load + nat.charge_ac_kwh),
+                grid_charge_kwh=0.0,  # PV-sourced charge, never a grid purchase
+                curtailed_kwh=0.0,
+                spill_kwh=0.0,
+                soc_kwh=nat.end_soc_kwh,
+                stored_energy_value_eur_kwh=0.1,
+            )
+        )
+    return LpPlanView(
+        anchor=ANCHOR,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=tuple(steps), simultaneous_steps=()),
+        load_kwh=[c[0] for c in _NATURAL_CASES],
+        pv_kwh=[c[1] for c in _NATURAL_CASES],
+        import_price=[0.25] * 3,
+        export_price=[0.05] * 3,
+        soc0_kwh=5.0,
+    )
+
+
+def test_natural_deficit_quarter_is_self_consume_with_negative_power():
+    deficit = lp_series_rows(natural_view(), None)[0]
+    assert deficit["action"] == "self_consume"
+    assert deficit["battery_kw"] < 0
+    assert deficit["import_kw"] == 0.0
+
+
+def test_natural_surplus_charges_without_import_and_floor_quarter_holds():
+    _, surplus, floor = lp_series_rows(natural_view(), None)
+    assert surplus["action"] == "charge"
+    assert surplus["battery_kw"] > 0
+    assert surplus["import_kw"] == 0.0
+    assert floor["action"] == "hold"
+    assert floor["battery_kw"] == 0.0
+
+
+def _natural_coordinator(minute: int, monkeypatch):
+    monkeypatch.setattr(
+        sensor_module.dt_util, "utcnow", lambda: ANCHOR.replace(minute=minute)
+    )
+    coord = fake_coordinator(natural_view())
+    coord.battery_plan = SimpleNamespace(state=SimpleNamespace(limits=_Limits()))
+    return coord
+
+
+def test_sensor_series_reads_the_natural_rows(monkeypatch):
+    coord = _natural_coordinator(0, monkeypatch)
+    rows = sensor_module._lp_series(coord)
+    assert [r["action"] for r in rows] == ["self_consume", "charge", "hold"]
+    assert all(r["soc_pct"] is not None for r in rows)
+    assert description().attributes_fn(coord)["quarters"] == rows
+
+
+def test_sensor_current_quarter_helpers_read_the_natural_rows(monkeypatch):
+    # Deficit quarter: the display power is the real (negative) discharge.
+    coord = _natural_coordinator(0, monkeypatch)
+    assert sensor_module._self_consume_power_kw(coord) < 0
+    # Surplus quarter (no command) and the hold at the floor: no self-consume power.
+    for minute in (20, 35):
+        coord = _natural_coordinator(minute, monkeypatch)
+        assert sensor_module._self_consume_power_kw(coord) is None
+
+
+def test_next_action_attribute_carries_the_planned_kw_of_a_self_consume_row(
+    monkeypatch,
+):
+    # Real lp_series_rows output through the sensor description.
+    coord = _natural_coordinator(0, monkeypatch)
+    assert sensor_module._ng_next_action_value(coord) == "self_consume"
+    attrs = sensor_module._ng_next_action_attributes(coord)
+    assert attrs["planned_battery_kw"] < 0
+    for minute in (20, 35):
+        coord = _natural_coordinator(minute, monkeypatch)
+        assert sensor_module._ng_next_action_value(coord) != "self_consume"
+        assert sensor_module._ng_next_action_attributes(coord) == {
+            "planned_battery_kw": None
+        }
+
+
+def test_zero_power_actions_stay_hold_only():
+    from custom_components.alpha_ems_manager import ems_plan_view
+
+    assert {"hold"} == ems_plan_view._ZERO_POWER_ACTIONS
+
+
+# --- P-1335: a hold row that is not executed is modelled as self_consume ---------
+
+
+def _hold_view(load_kwh: float = 0.5, pv_kwh: float = 0.0) -> LpPlanView:
+    """Three all-zero (hold) quarters with a chosen house load and PV."""
+    view = _plan_view([(0, 0, 0)] * 3)
+    view.load_kwh[:] = [load_kwh] * 3
+    view.pv_kwh[:] = [pv_kwh] * 3
+    return view
+
+
+def _record(start: str, decision: str = "model_self_consume"):
+    from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
+        HoldExecutionRecord,
+    )
+
+    return HoldExecutionRecord(quarter_start=start, decision=decision, reason="r")
+
+
+START0 = "2030-01-10T00:00:00+00:00"
+
+
+def test_modelled_hold_row_becomes_self_consume_with_native_discharge():
+    # load 2.0 kW, pv 0.4 kW, cap 3 kW -> -1.6 ; cap 1 kW -> -1.0 ; pv > load -> 0
+    for load, pv, cap, expected in [
+        (0.5, 0.1, 3.0, -1.6),
+        (0.5, 0.1, 1.0, -1.0),
+        (0.1, 0.5, 3.0, 0.0),
+    ]:
+        rows = lp_series_rows(
+            _hold_view(load, pv),
+            None,
+            hold_execution=_record(START0),
+            max_discharge_kw=cap,
+        )
+        assert rows[0]["action"] == "self_consume"
+        assert rows[0]["battery_kw"] == expected
+        assert rows[0]["house_load_kw"] == round(load * 4, 3)
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        None,
+        _record(START0, "write_hold"),
+        _record("2030-01-09T23:45:00Z"),
+        _record("2030-01-10T00:15:00+00:00"),
+    ],
+)
+def test_unmodelled_hold_row_stays_hold_at_zero_kw(record):
+    rows = lp_series_rows(
+        _hold_view(), None, hold_execution=record, max_discharge_kw=3.0
+    )
+    # The first quarter is never modelled by these records.
+    assert rows[0]["action"] == "hold"
+    assert rows[0]["battery_kw"] == 0.0
+    if record is not None and record.quarter_start.endswith("00:15:00+00:00"):
+        assert rows[1]["action"] == "self_consume"  # only the record's own quarter
+    else:
+        assert [r["action"] for r in rows] == ["hold"] * 3
+        assert [r["battery_kw"] for r in rows] == [0.0] * 3
+
+
+def test_only_the_current_quarter_is_modelled():
+    rows = lp_series_rows(
+        _hold_view(), None, hold_execution=_record(START0), max_discharge_kw=3.0
+    )
+    assert [r["action"] for r in rows] == ["self_consume", "hold", "hold"]
+    assert [r["battery_kw"] for r in rows[1:]] == [0.0, 0.0]
+
+
+@pytest.mark.parametrize("cap", [None, 0.0, -1.0, float("nan"), float("inf")])
+def test_modelled_hold_without_a_usable_discharge_cap_stays_hold(cap):
+    rows = lp_series_rows(
+        _hold_view(), None, hold_execution=_record(START0), max_discharge_kw=cap
+    )
+    assert rows[0]["action"] == "hold"
+    assert rows[0]["battery_kw"] == 0.0
+
+
+def _modelled_coordinator(view, record, cap=3.0):
+    coord = _advice_coordinator(view)
+    coord.hold_execution_record = record
+    coord.config = SimpleNamespace(
+        allow_grid_charging=True, battery_max_discharge_kw=cap
+    )
+    coord.display_plan_view = lambda: view
+    coord.battery_plan = None
+    return coord
+
+
+def test_next_action_and_planned_kw_follow_the_modelled_row(monkeypatch):
+    monkeypatch.setattr(sensor_module.dt_util, "utcnow", lambda: ANCHOR)
+    view = _hold_view(0.5, 0.1)
+    coord = _modelled_coordinator(view, _record(START0))
+    assert sensor_module._ng_next_action_value(coord) == "self_consume"
+    attrs = sensor_module._ng_next_action_attributes(coord)
+    assert attrs["planned_battery_kw"] == -1.6
+    assert sensor_module._lp_series(coord)[0]["action"] == "self_consume"
+    for record in (
+        None,
+        _record(START0, "write_hold"),
+        _record("2030-01-09T23:45:00Z"),
+    ):
+        coord = _modelled_coordinator(view, record)
+        assert sensor_module._ng_next_action_value(coord) == "hold"
+        assert sensor_module._ng_next_action_attributes(coord) == {
+            "planned_battery_kw": None
+        }

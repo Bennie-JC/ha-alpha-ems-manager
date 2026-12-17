@@ -200,7 +200,7 @@ async def test_second_run_is_a_no_op(hass: HomeAssistant, hass_storage) -> None:
 
 
 async def test_minor_9_entry_is_not_modified(hass: HomeAssistant, hass_storage) -> None:
-    entry = _entry(hass, minor=9)
+    entry = _entry(hass, minor=10)
     _seed_registry(hass, entry)
     _seed_stores(hass_storage)
     before = _state(hass, entry, hass_storage)
@@ -224,8 +224,9 @@ async def test_unconfirmed_supplier_is_explained_after_upgrade(
     """A supplier without ``confirmed_profile_version`` is never silently unknown.
 
     After the upgrade the entry must either resolve to a working profile or the
-    user must get the ``supplier_unconfirmed`` (or ``supplier_unresolved``) reason
-    and exactly one repair notice.
+    user must get the ``supplier_unconfirmed`` (or ``supplier_unresolved``) reason.
+    The unconfirmed supplier is explained through that reason only (D-0314: no
+    repair issue); an unresolved supplier keeps its price repair issue.
     """
     entry = _entry(hass, options={**fx.OPTIONS, **fx.SUPPLIER_OPTIONS})
     assert await async_migrate_entry(hass, entry) is True
@@ -252,13 +253,13 @@ async def test_unconfirmed_supplier_is_explained_after_upgrade(
     price_issue = registry.async_get_issue(
         DOMAIN, f"price_supplier_unresolved_{entry.entry_id}"
     )
-    profile_issue = registry.async_get_issue(DOMAIN, registry_notice.ISSUE_ID)
+    leftover = [i for i in registry.issues.values() if i.domain == DOMAIN]
     if working:
         assert reason not in (REASON_SUPPLIER_UNRESOLVED, REASON_SUPPLIER_UNCONFIRMED)
     elif resolution is not None and resolution.needs_confirmation:
         assert reason == REASON_SUPPLIER_UNCONFIRMED
-        assert profile_issue is not None
-        assert price_issue is None  # one repair for one cause
+        assert price_issue is None
+        assert leftover == []  # explained by the reason, no repair issue (D-0314)
     else:
         assert reason == REASON_SUPPLIER_UNRESOLVED
         assert price_issue is not None

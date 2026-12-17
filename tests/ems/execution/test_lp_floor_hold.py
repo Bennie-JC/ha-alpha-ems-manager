@@ -63,7 +63,6 @@ def test_no_floor():
         ({"run_in_progress": True}, "run_in_progress"),
         ({"dispatch_foreign": True}, "dispatch_foreign"),
         ({"soc_percent": None}, "no_soc"),
-        ({"commanded_battery_kw": None}, "no_commanded_power"),
     ],
 )
 def test_other_blockers(kw, reason):
@@ -135,3 +134,75 @@ def test_a_planned_step_with_nothing_running_writes_the_hold(commanded):
         wanted_floor_percent=23,
     )
     assert decision == LpHoldDecision(True, "write_hold")
+
+
+@pytest.mark.parametrize(
+    ("soc", "write", "reason"),
+    [
+        (19.0, True, "write_hold_unknown_command"),
+        (20.0, True, "write_hold_unknown_command"),
+        (22.0, True, "write_hold_unknown_command"),
+        (22.1, False, "above_floor"),
+    ],
+)
+def test_unknown_command_uses_the_rearm_margin(soc, write, reason):
+    d = _d(commanded_battery_kw=None, soc_percent=soc, rearm_margin_percent=2.0)
+    assert d == LpHoldDecision(write, reason)
+
+
+def test_unknown_command_without_margin_uses_the_floor():
+    assert _d(commanded_battery_kw=None, soc_percent=20.5).reason == "above_floor"
+    assert _d(commanded_battery_kw=None, soc_percent=20.0).write is True
+
+
+@pytest.mark.parametrize(
+    ("kw", "reason"),
+    [
+        ({"wanted_floor_percent": None}, "no_floor_or_readback"),
+        ({"soc_percent": None}, "no_soc"),
+        ({"lp_steering": False}, "lp_not_steering"),
+        ({"run_in_progress": True}, "run_in_progress"),
+        ({"dispatch_foreign": True}, "dispatch_foreign"),
+        ({"executed_battery_kw": 3.0}, "step_not_hold"),
+    ],
+)
+def test_unknown_command_keeps_the_other_refusals(kw, reason):
+    d = _d(commanded_battery_kw=None, rearm_margin_percent=2.0, **kw)
+    assert d == LpHoldDecision(False, reason)
+
+
+@pytest.mark.parametrize("cmd", [3.0, -3.0])
+def test_known_charge_or_discharge_inside_the_margin_writes_no_hold(cmd):
+    # A planned charge/discharge keeps the plain floor: the margin never lets
+    # the hold suppress it above the bare floor.
+    d = _d(
+        commanded_battery_kw=cmd,
+        soc_percent=22.0,
+        rearm_margin_percent=4.0,
+        executed_battery_kw=0.0,
+    )
+    assert d == LpHoldDecision(False, "above_floor")
+    d = _d(
+        commanded_battery_kw=cmd,
+        soc_percent=20.5,
+        rearm_margin_percent=4.0,
+        executed_battery_kw=0.0,
+    )
+    assert d == LpHoldDecision(False, "above_floor")
+    # At or below the bare floor the hold is still written (#2113).
+    for soc in (20.0, 18.0):
+        d = _d(
+            commanded_battery_kw=cmd,
+            soc_percent=soc,
+            rearm_margin_percent=4.0,
+            executed_battery_kw=0.0,
+        )
+        assert d == LpHoldDecision(True, "write_hold")
+
+
+@pytest.mark.parametrize("cmd", [0.0, 0.01, -0.01])
+def test_known_hold_command_inside_the_margin_writes_the_hold(cmd):
+    inside = _d(commanded_battery_kw=cmd, soc_percent=24.0, rearm_margin_percent=4.0)
+    assert inside == LpHoldDecision(True, "write_hold")
+    above = _d(commanded_battery_kw=cmd, soc_percent=24.1, rearm_margin_percent=4.0)
+    assert above == LpHoldDecision(False, "above_floor")

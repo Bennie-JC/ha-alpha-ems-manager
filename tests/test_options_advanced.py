@@ -21,7 +21,13 @@ from custom_components.alpha_ems_manager.const import (
     CONF_DAILY_HOUSE_LOAD_ENTITY,
     CONF_EV_KWH_DAY_OVERRIDE,
     CONF_GRID_IMPORT_ENERGY_ENTITY,
+    CONF_NETTING_PERIOD_START_DAY,
+    CONF_NETTING_PERIOD_START_MONTH,
+    CONF_NETTING_YTD_BALANCE_KWH,
     CONF_OWN_PRICE_SOURCE_ENABLED,
+)
+from custom_components.alpha_ems_manager.ems.tariffs.netting_period import (
+    resolve_period_start,
 )
 from custom_components.alpha_ems_manager.ems_bridge import (
     resolve_coordinator_efficiency,
@@ -48,7 +54,7 @@ async def test_advanced_page_has_only_optional_fields(
     result = await open_options(hass, setup_integration.entry_id, "advanced")
     assert result["type"] is FlowResultType.FORM
     schema = result["data_schema"].schema
-    assert {str(k) for k in schema} == {
+    assert {str(k) for k in schema if not str(k).startswith("clear_")} == {
         *_LEARNED_OVERRIDE_KEYS,
         "grid_source_override",
         "pv_source_override",
@@ -61,6 +67,8 @@ async def test_advanced_page_has_only_optional_fields(
         "minimum_trade_gain_eur",
         "grid_charge_margin_eur_per_kwh",
         "battery_throughput_cost_eur_per_kwh",
+        "battery_export_margin_eur_per_kwh",
+        "export_uncertainty_cap_eur_per_kwh",
         "own_price_source_enabled",
         "own_price_source_order",
         "entsoe_token",
@@ -132,7 +140,11 @@ async def test_cleared_override_is_stored_as_none_and_learned_wins(
     await hass.async_block_till_done()
     result = await open_options(hass, setup_integration.entry_id, "advanced")
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_OWN_PRICE_SOURCE_ENABLED: False}
+        result["flow_id"],
+        {
+            CONF_OWN_PRICE_SOURCE_ENABLED: False,
+            **{f"clear_{key}": True for key in _LEARNED_OVERRIDE_KEYS},
+        },
     )
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -181,7 +193,7 @@ async def test_empty_advanced_submit_keeps_meters_and_overrides(
         assert setup_integration.options[key] == value
 
 
-async def test_only_set_meter_is_cleared_when_other_field_present(
+async def test_only_cleared_meter_is_cleared_when_other_field_present(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     hass.config_entries.async_update_entry(
@@ -194,7 +206,11 @@ async def test_only_set_meter_is_cleared_when_other_field_present(
     await hass.async_block_till_done()
     result = await open_options(hass, setup_integration.entry_id, "advanced")
     await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_OWN_PRICE_SOURCE_ENABLED: False}
+        result["flow_id"],
+        {
+            CONF_OWN_PRICE_SOURCE_ENABLED: False,
+            f"clear_{CONF_DAILY_HOUSE_LOAD_ENTITY}": True,
+        },
     )
     assert setup_integration.options[CONF_DAILY_HOUSE_LOAD_ENTITY] is None
 
@@ -217,3 +233,236 @@ async def test_advanced_form_serialises_like_the_frontend(
         result["flow_id"], defaults
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_export_margin_field_defaults_and_saves(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from custom_components.alpha_ems_manager.const import (
+        CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+    )
+
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    keys = {str(k): k for k in result["data_schema"].schema}
+    marker = keys[CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH]
+    assert marker.description["suggested_value"] == 0.02
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH: 0.0}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH] == 0.0
+
+
+async def test_netting_ytd_balance_is_saved_and_reaches_the_config(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_NETTING_YTD_BALANCE_KWH: 250.0}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[CONF_NETTING_YTD_BALANCE_KWH] == 250.0
+    assert setup_integration.runtime_data.config.netting_ytd_balance_kwh == 250.0
+
+
+@pytest.mark.parametrize("bad", [-1.0, "abc", -0.01])
+async def test_netting_ytd_balance_rejects_negative_and_non_numeric(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, bad: Any
+) -> None:
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    with pytest.raises(vol.Invalid):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], {CONF_NETTING_YTD_BALANCE_KWH: bad}
+        )
+    assert CONF_NETTING_YTD_BALANCE_KWH not in setup_integration.options
+
+
+async def test_netting_ytd_balance_absent_keeps_and_clear_unsets(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, CONF_NETTING_YTD_BALANCE_KWH: 250.0},
+    )
+    await hass.async_block_till_done()
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_EV_KWH_DAY_OVERRIDE: 6.0}
+    )
+    await hass.async_block_till_done()
+    assert setup_integration.options[CONF_NETTING_YTD_BALANCE_KWH] == 250.0
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    await hass.config_entries.options.async_configure(
+        result["flow_id"], {f"clear_{CONF_NETTING_YTD_BALANCE_KWH}": True}
+    )
+    await hass.async_block_till_done()
+    assert setup_integration.options[CONF_NETTING_YTD_BALANCE_KWH] is None
+    assert setup_integration.runtime_data.config.netting_ytd_balance_kwh is None
+
+
+async def test_netting_ytd_balance_form_serialises_like_the_frontend(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**setup_integration.options, CONF_NETTING_YTD_BALANCE_KWH: 250.0},
+    )
+    await hass.async_block_till_done()
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    out = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(out)
+    field = next(f for f in out if f["name"] == CONF_NETTING_YTD_BALANCE_KWH)
+    assert field["description"]["suggested_value"] == 250.0
+    assert f"clear_{CONF_NETTING_YTD_BALANCE_KWH}" in {f["name"] for f in out}
+
+
+async def test_netting_period_start_round_trips_and_reaches_the_config(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    config = setup_integration.runtime_data.config
+    assert resolve_period_start(
+        config.netting_period_start_month, config.netting_period_start_day
+    ) == (1, 1, "default_calendar_year")
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_NETTING_PERIOD_START_MONTH: 7, CONF_NETTING_PERIOD_START_DAY: 1},
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options[CONF_NETTING_PERIOD_START_MONTH] == 7
+    assert setup_integration.options[CONF_NETTING_PERIOD_START_DAY] == 1
+    config = setup_integration.runtime_data.config
+    assert (config.netting_period_start_month, config.netting_period_start_day) == (
+        7,
+        1,
+    )
+    assert resolve_period_start(
+        config.netting_period_start_month, config.netting_period_start_day
+    ) == (7, 1, "option")
+    assert setup_integration.runtime_data.ledger.period_start == (7, 1)
+    # The saved value comes back as the suggestion of the reopened form.
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    out = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    month = next(f for f in out if f["name"] == CONF_NETTING_PERIOD_START_MONTH)
+    assert month["description"]["suggested_value"] == 7
+
+
+@pytest.mark.parametrize(
+    ("month", "day"), [(2, 30), (2, 29), (13, 1), (4, 31), (0, 1), (1, 0)]
+)
+async def test_netting_period_start_rejects_invalid_dates(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, month: int, day: int
+) -> None:
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    try:
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"],
+            {
+                CONF_NETTING_PERIOD_START_MONTH: month,
+                CONF_NETTING_PERIOD_START_DAY: day,
+            },
+        )
+    except vol.Invalid:
+        # Out of the selector range: refused by the schema itself.
+        assert month in (0, 13) or day == 0
+    else:
+        assert result["type"] is FlowResultType.FORM
+        assert result["errors"] == {
+            CONF_NETTING_PERIOD_START_DAY: "netting_period_invalid_date"
+        }
+    assert CONF_NETTING_PERIOD_START_MONTH not in setup_integration.options
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_netting_period_error_is_translated(lang: str) -> None:
+    import json
+    from pathlib import Path
+
+    path = Path(__file__).parent.parent / "custom_components" / "alpha_ems_manager"
+    data = json.loads((path / "translations" / f"{lang}.json").read_text())
+    assert data["options"]["error"]["netting_period_invalid_date"].strip()
+
+
+async def test_netting_period_start_partial_pair_is_unset_and_not_an_error(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_NETTING_PERIOD_START_MONTH: 7}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    config = setup_integration.runtime_data.config
+    assert resolve_period_start(
+        config.netting_period_start_month, config.netting_period_start_day
+    ) == (1, 1, "default_calendar_year")
+
+
+async def test_netting_period_start_clear_unsets_both(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            CONF_NETTING_PERIOD_START_MONTH: 7,
+            CONF_NETTING_PERIOD_START_DAY: 1,
+        },
+    )
+    await hass.async_block_till_done()
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            f"clear_{CONF_NETTING_PERIOD_START_MONTH}": True,
+            f"clear_{CONF_NETTING_PERIOD_START_DAY}": True,
+        },
+    )
+    await hass.async_block_till_done()
+    assert setup_integration.options[CONF_NETTING_PERIOD_START_MONTH] is None
+    assert setup_integration.options[CONF_NETTING_PERIOD_START_DAY] is None
+    assert setup_integration.runtime_data.config.netting_period_start_month is None
+
+
+async def test_netting_period_start_creates_no_issue_or_notification(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    from homeassistant.helpers import issue_registry as ir
+
+    before = set(ir.async_get(hass).issues)
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_NETTING_PERIOD_START_MONTH: 7, CONF_NETTING_PERIOD_START_DAY: 1},
+    )
+    await hass.async_block_till_done()
+    assert set(ir.async_get(hass).issues) == before
+    assert not hass.states.async_all("persistent_notification")
+
+
+async def test_advanced_step_keeps_wear_floor_when_absent_and_on_redaction(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The stored wear floor survives a save without it and a redaction marker."""
+    key = "battery_throughput_cost_eur_per_kwh"
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, key: 0.037}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    flow = hass.config_entries.options._progress[result["flow_id"]]
+    schema = result["data_schema"]
+    unrelated = {CONF_NETTING_PERIOD_START_MONTH: 7}
+    assert flow._merge_page(unrelated, schema)[key] == 0.037
+    assert flow._merge_page({**unrelated, key: "**REDACTED**"}, schema)[key] == 0.037
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], unrelated
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][key] == 0.037
+    assert "clear_" + key not in result["data"]

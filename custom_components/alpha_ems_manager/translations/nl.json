@@ -109,6 +109,7 @@
   },
   "options": {
     "error": {
+      "netting_period_invalid_date": "Maand en dag vormen geen echte datum. Gebruik een geldige datum zoals 1 juli (29 februari wordt niet geaccepteerd).",
       "entity_not_found": "Die entiteit bestaat niet. Kies er een die op dit moment beschikbaar is.",
       "invalid_power_entity": "Dit moet een vermogenssensor in W of kW zijn.",
       "invalid_energy_entity": "Dit moet een energiesensor in Wh of kWh zijn.",
@@ -167,13 +168,15 @@
           "house_load_entity": "Huisverbruik vermogen",
           "grid_power_entity": "Netvermogen",
           "grid_power_sign": "Tekenconventie netvermogen",
-          "frank_entry_id": "Frank Quarter Prices-instantie"
+          "frank_entry_id": "Frank Quarter Prices-instantie",
+          "clear_frank_entry_id": "Wissen: Frank Quarter Prices-instantie"
         },
         "data_description": {
           "house_load_entity": "Momentaan huishoudelijk verbruik in W of kW, los van zon, accu en net.",
           "grid_power_entity": "Momentane netuitwisseling in W of kW.",
           "grid_power_sign": "De meeste Nederlandse meters rapporteren tijdens afname een positieve waarde.",
-          "frank_entry_id": "Optioneel. Alleen een terugvalbron voor prijzen; leeg laten gebruikt de ingebouwde prijsmotor."
+          "frank_entry_id": "Optioneel. Alleen een terugvalbron voor prijzen; leeg laten gebruikt de ingebouwde prijsmotor.",
+          "clear_frank_entry_id": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan."
         }
       },
       "solar": {
@@ -184,14 +187,18 @@
           "pv_power_entity": "PV-productievermogen",
           "use_pv_forecast": "Gebruik een PV-voorspellingsbron",
           "solcast_entry_id": "Solcast PV Forecast-instantie",
-          "selected_solcast_site_ids": "Solcast-locaties van dit systeem"
+          "selected_solcast_site_ids": "Solcast-locaties van dit systeem",
+          "clear_pv_power_entity": "Wissen: PV-productievermogen",
+          "clear_solcast_entry_id": "Wissen: Solcast PV Forecast-instantie"
         },
         "data_description": {
           "has_pv": "Zet dit aan om zonneproductie vast te leggen en te vergelijken met de PV-voorspelling.",
           "pv_power_entity": "Vereist met zonnepanelen. Wordt per kwartier vastgelegd en vergeleken met de voorspelling.",
           "use_pv_forecast": "Vereist de Solcast PV Forecast-integratie. Verwachte productie wordt van de belasting afgetrokken.",
           "solcast_entry_id": "Vereist wanneer de PV-voorspelling is ingeschakeld.",
-          "selected_solcast_site_ids": "Selecteer elke Solcast-locatie die dit systeem voedt. Andere locaties blijven buiten de planning."
+          "selected_solcast_site_ids": "Selecteer elke Solcast-locatie die dit systeem voedt. Andere locaties blijven buiten de planning.",
+          "clear_pv_power_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_solcast_entry_id": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan."
         }
       },
       "battery": {
@@ -204,7 +211,10 @@
           "battery_capacity_kwh": "Bruikbare accucapaciteit (DC)",
           "battery_min_soc_percent": "Minimale laadtoestand",
           "battery_max_charge_kw": "Maximaal laadvermogen (AC)",
-          "battery_max_discharge_kw": "Maximaal ontlaadvermogen (AC)"
+          "battery_max_discharge_kw": "Maximaal ontlaadvermogen (AC)",
+          "clear_battery_capacity_kwh": "Wissen: Bruikbare accucapaciteit (DC)",
+          "clear_battery_max_charge_kw": "Wissen: Maximaal laadvermogen (AC)",
+          "clear_battery_max_discharge_kw": "Wissen: Maximaal ontlaadvermogen (AC)"
         },
         "data_description": {
           "battery_soc_entity": "Een percentagesensor, bijvoorbeeld AlphaESS SoC Battery.",
@@ -213,7 +223,10 @@
           "battery_capacity_kwh": "Bruikbare energie van de accu in kWh, uit het datablad. Leeg: accuplanning blijft onbeschikbaar.",
           "battery_min_soc_percent": "Harde ondergrens bij reserve uit; bij aan is het veld verborgen en beslist de reserve. Apparaatbeveiliging geldt altijd.",
           "battery_max_charge_kw": "Maximaal laadvermogen in kW (AC-zijde), meestal het vermogen van de omvormer.",
-          "battery_max_discharge_kw": "Het maximale ontlaadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer."
+          "battery_max_discharge_kw": "Het maximale ontlaadvermogen van de accu, gemeten aan de AC-zijde, in kW. Meestal het vermogen van de omvormer.",
+          "clear_battery_capacity_kwh": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_battery_max_charge_kw": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_battery_max_discharge_kw": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan."
         }
       },
       "control": {
@@ -235,7 +248,11 @@
           "schedule_discharge_stop": "Entiteit einde ontlaadschema",
           "ev_control_enabled": "EV-lader aansturen toestaan",
           "airco_control_enabled": "Airco aansturen toestaan",
-          "boiler_control_enabled": "Boilerbesturing toestaan"
+          "boiler_control_enabled": "Boilerbesturing toestaan",
+          "clear_schedule_charge_start": "Wissen: Entiteit start laadschema",
+          "clear_schedule_charge_stop": "Wissen: Entiteit einde laadschema",
+          "clear_schedule_discharge_start": "Wissen: Entiteit start ontlaadschema",
+          "clear_schedule_discharge_stop": "Wissen: Entiteit einde ontlaadschema"
         },
         "data_description": {
           "control_export_margin_percent": "Percentage onder de huidige huisbelasting waar een ontlaadcommando onder moet blijven. Een commando dat dit overschrijdt wordt geweigerd, niet verkleind, zodat er niets ongewilds het net op gaat.",
@@ -253,7 +270,11 @@
           "schedule_discharge_stop": "Time- of input_datetime-entiteit met het einde van het ontlaadvenster van de omvormer.",
           "ev_control_enabled": "Standaard uit. Indien aan, en alleen in actieve regelmodus, gaat de geplande EV-limiet met één serviceaanroep per gewijzigde limiet naar de lader. In deze versie niet ingeschakeld.",
           "airco_control_enabled": "Standaard uit. Indien aan, en alleen in actieve regelmodus, gaat het geplande airco-setpoint per gewijzigde waarde naar de airco; zonder vers plan: basissetpoint. Niet ingeschakeld in deze versie.",
-          "boiler_control_enabled": "Standaard uit. Indien aan, en alleen in actieve regelmodus, zou een boilersetpoint verstuurd kunnen worden. Schrijven naar de boiler is in deze versie niet ingeschakeld; er wordt niets verstuurd."
+          "boiler_control_enabled": "Standaard uit. Indien aan, en alleen in actieve regelmodus, zou een boilersetpoint verstuurd kunnen worden. Schrijven naar de boiler is in deze versie niet ingeschakeld; er wordt niets verstuurd.",
+          "clear_schedule_charge_start": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_schedule_charge_stop": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_schedule_discharge_start": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_schedule_discharge_stop": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
         }
       },
       "economics": {
@@ -265,23 +286,43 @@
           "allow_battery_export": "Verkopen uit de accu toestaan",
           "battery_investment_eur": "Investering batterij (bruto)",
           "battery_subsidy_eur": "Ontvangen subsidie",
+          "battery_warranty_cycles": "Garantiecycli batterij",
+          "battery_residual_value_percent": "Restwaarde batterij (%)",
           "other_one_time_credit_eur": "Overige eenmalige vergoeding",
           "battery_investment_date": "Aankoopdatum",
           "boiler_investment_eur": "Investering boiler",
           "pv_investment_eur": "Investering zonnepanelen",
-          "heat_pump_investment_eur": "Investering warmtepomp of airco"
+          "heat_pump_investment_eur": "Investering warmtepomp of airco",
+          "clear_max_export_kw": "Wissen: Exportlimiet van de woning (kW)",
+          "clear_battery_investment_eur": "Wissen: Investering batterij (bruto)",
+          "clear_battery_subsidy_eur": "Wissen: Ontvangen subsidie",
+          "clear_other_one_time_credit_eur": "Wissen: Overige eenmalige vergoeding",
+          "clear_battery_investment_date": "Wissen: Aankoopdatum",
+          "clear_boiler_investment_eur": "Wissen: Investering boiler",
+          "clear_pv_investment_eur": "Wissen: Investering zonnepanelen",
+          "clear_heat_pump_investment_eur": "Wissen: Investering warmtepomp of airco"
         },
         "data_description": {
           "max_export_kw": "Optioneel maximaal terugleververmogen op de meter, in kW. Leeg laten voor geen limiet.",
           "allow_grid_charging": "Laat het plan in goedkope uren netenergie inkopen voor de accu. Standaard uit. Eigen zon vraagt geen toestemming.",
           "allow_battery_export": "Laat het plan opgeslagen energie aan het net verkopen. Standaard uit. Alleen bij een prijs boven de waarde voor je huis.",
-          "battery_investment_eur": "Wat de batterij kostte, in euro, voor subsidie. Optioneel; leeg is niet nul. Beïnvloedt nooit de aansturing.",
-          "battery_subsidy_eur": "Ontvangen subsidie of korting, in euro. Wordt van de investering afgetrokken.",
+          "battery_investment_eur": "Kosten van de batterij in euro voor subsidie. Optioneel. Voedt de slijtagekosten, niet direct de aansturing.",
+          "battery_subsidy_eur": "Ontvangen subsidie in euro. Wordt van de investering afgetrokken. Voedt de slijtagekosten, niet de aansturing.",
+          "battery_warranty_cycles": "Gegarandeerde volledige cycli. Standaard 10000. Slijtage = (prijs - subsidie) x (1 - rest) / (cycli x kWh x 2).",
+          "battery_residual_value_percent": "Restwaarde na de garantie, in %. Standaard 0. Slijtage = (prijs - subsidie) x (1 - rest) / (cycli x kWh x 2).",
           "other_one_time_credit_eur": "Elke andere eenmalige vergoeding, in euro, zoals inruil. Wordt als de subsidie afgetrokken.",
           "battery_investment_date": "Wanneer de batterij is gekocht. Alleen gebruikt om te melden welke periode het totaal dekt; hiaten worden nooit geschat.",
           "boiler_investment_eur": "Wat de slimme boiler kostte, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing.",
           "pv_investment_eur": "Wat de zonnepanelen kostten, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing.",
-          "heat_pump_investment_eur": "Wat de warmtepomp of airco kostte, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing."
+          "heat_pump_investment_eur": "Wat de warmtepomp of airco kostte, in euro. Optioneel; leeg is onbekend, niet nul. Geen invloed op aansturing.",
+          "clear_max_export_kw": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_battery_investment_eur": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_battery_subsidy_eur": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_other_one_time_credit_eur": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_battery_investment_date": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_boiler_investment_eur": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_pv_investment_eur": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_heat_pump_investment_eur": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
         }
       },
       "supplier_terms": {
@@ -303,7 +344,13 @@
           "override_feed_in_bonus": "Eigen terugleverbonus (% of EUR/kWh)",
           "override_fixed_monthly": "Eigen vast maandbedrag (EUR/maand)",
           "override_purchase_markup_incl_vat": "Inkoopopslag incl. btw (EUR/kWh)",
-          "override_fixed_monthly_incl_vat": "Vast bedrag incl. btw (EUR/maand)"
+          "override_fixed_monthly_incl_vat": "Vast bedrag incl. btw (EUR/maand)",
+          "clear_override_purchase_markup": "Wissen: Eigen inkoopopslag",
+          "clear_override_feed_in_markup": "Wissen: Eigen terugleveropslag",
+          "clear_override_feed_in_fee_per_kwh": "Wissen: Eigen terugleverkosten",
+          "clear_override_feed_in_fee_fixed_month": "Wissen: Eigen terugleverkosten",
+          "clear_override_feed_in_bonus": "Wissen: Eigen terugleverbonus",
+          "clear_override_fixed_monthly": "Wissen: Eigen vast maandbedrag"
         },
         "data_description": {
           "confirm_profile": "Laat uit om het profiel onbevestigd te laten.",
@@ -321,7 +368,13 @@
           "override_feed_in_bonus": "Extra vergoeding voor teruglevering, alleen als de voorwaarden voor jou gelden. Leeg laten om de catalogus te houden.",
           "override_fixed_monthly": "Een kostenpost: het vaste bedrag per maand aan de leverancier. Leeg laten om de catalogus te houden.",
           "override_purchase_markup_incl_vat": "Aan als het ingevulde bedrag inclusief btw is, uit als het exclusief btw is.",
-          "override_fixed_monthly_incl_vat": "Aan als het ingevulde bedrag inclusief btw is, uit als het exclusief btw is."
+          "override_fixed_monthly_incl_vat": "Aan als het ingevulde bedrag inclusief btw is, uit als het exclusief btw is.",
+          "clear_override_purchase_markup": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde.",
+          "clear_override_feed_in_markup": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde.",
+          "clear_override_feed_in_fee_per_kwh": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde.",
+          "clear_override_feed_in_fee_fixed_month": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde.",
+          "clear_override_feed_in_bonus": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde.",
+          "clear_override_fixed_monthly": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde."
         }
       },
       "supplier_terms_next": {
@@ -343,7 +396,13 @@
           "override_feed_in_bonus": "Eigen terugleverbonus (% of EUR/kWh)",
           "override_fixed_monthly": "Eigen vast maandbedrag (EUR/maand)",
           "override_purchase_markup_incl_vat": "Inkoopopslag incl. btw (EUR/kWh)",
-          "override_fixed_monthly_incl_vat": "Vast bedrag incl. btw (EUR/maand)"
+          "override_fixed_monthly_incl_vat": "Vast bedrag incl. btw (EUR/maand)",
+          "clear_override_purchase_markup": "Wissen: Eigen inkoopopslag",
+          "clear_override_feed_in_markup": "Wissen: Eigen terugleveropslag",
+          "clear_override_feed_in_fee_per_kwh": "Wissen: Eigen terugleverkosten",
+          "clear_override_feed_in_fee_fixed_month": "Wissen: Eigen terugleverkosten",
+          "clear_override_feed_in_bonus": "Wissen: Eigen terugleverbonus",
+          "clear_override_fixed_monthly": "Wissen: Eigen vast maandbedrag"
         },
         "data_description": {
           "confirm_profile": "Laat uit om het profiel onbevestigd te laten.",
@@ -361,7 +420,13 @@
           "override_feed_in_bonus": "Extra vergoeding voor teruglevering, alleen als de voorwaarden voor jou gelden. Leeg laten om de catalogus te houden.",
           "override_fixed_monthly": "Een kostenpost: het vaste bedrag per maand aan de leverancier. Leeg laten om de catalogus te houden.",
           "override_purchase_markup_incl_vat": "Aan als het ingevulde bedrag inclusief btw is, uit als het exclusief btw is.",
-          "override_fixed_monthly_incl_vat": "Aan als het ingevulde bedrag inclusief btw is, uit als het exclusief btw is."
+          "override_fixed_monthly_incl_vat": "Aan als het ingevulde bedrag inclusief btw is, uit als het exclusief btw is.",
+          "clear_override_purchase_markup": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde.",
+          "clear_override_feed_in_markup": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde.",
+          "clear_override_feed_in_fee_per_kwh": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde.",
+          "clear_override_feed_in_fee_fixed_month": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde.",
+          "clear_override_feed_in_bonus": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde.",
+          "clear_override_fixed_monthly": "Vink aan en sla op om je eigen waarde te wissen. Leeg laten behoudt de waarde."
         }
       },
       "ev": {
@@ -394,7 +459,19 @@
           "ev_manual_kwh": "Handmatige energiebehoefte",
           "ev_manual_km": "Handmatige afstandsbehoefte",
           "ev_kwh_per_100km": "Verbruik",
-          "ev_grid_import_limit_kw": "Netafnamelimiet"
+          "ev_grid_import_limit_kw": "Netafnamelimiet",
+          "clear_ev_power_entity": "Wissen: Laadvermogen auto (optioneel)",
+          "clear_ev_departure_mon": "Wissen: Vertrek maandag",
+          "clear_ev_departure_tue": "Wissen: Vertrek dinsdag",
+          "clear_ev_departure_wed": "Wissen: Vertrek woensdag",
+          "clear_ev_departure_thu": "Wissen: Vertrek donderdag",
+          "clear_ev_departure_fri": "Wissen: Vertrek vrijdag",
+          "clear_ev_departure_sat": "Wissen: Vertrek zaterdag",
+          "clear_ev_departure_sun": "Wissen: Vertrek zondag",
+          "clear_ev_manual_kwh": "Wissen: Handmatige energiebehoefte",
+          "clear_ev_manual_km": "Wissen: Handmatige afstandsbehoefte",
+          "clear_ev_kwh_per_100km": "Wissen: Verbruik",
+          "clear_ev_grid_import_limit_kw": "Wissen: Netafnamelimiet"
         },
         "data_description": {
           "ev_power_entity": "Optionele flexibele belasting. Het geleerde verbruik sluit het laden van de auto uit wanneer dit is ingesteld.",
@@ -423,7 +500,19 @@
           "ev_manual_kwh": "Optioneel. Energie die de auto nodig heeft, alleen gebruikt zonder laadniveausensor.",
           "ev_manual_km": "Optioneel. Te rijden afstand, alleen gebruikt zonder laadniveausensor. Vereist het verbruik.",
           "ev_kwh_per_100km": "Optioneel. Het verbruik van de auto, nodig bij een afstand.",
-          "ev_grid_import_limit_kw": "Optioneel. De maximale netafname in kW tijdens het laden."
+          "ev_grid_import_limit_kw": "Optioneel. De maximale netafname in kW tijdens het laden.",
+          "clear_ev_power_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_departure_mon": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_departure_tue": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_departure_wed": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_departure_thu": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_departure_fri": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_departure_sat": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_departure_sun": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_manual_kwh": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_manual_km": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_kwh_per_100km": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan.",
+          "clear_ev_grid_import_limit_kw": "Vink aan en sla op om dit veld te wissen. Een leeg veld laat de opgeslagen waarde staan."
         }
       },
       "energy": {
@@ -490,11 +579,14 @@
           "emergency_dso": "Netbeheerder",
           "emergency_knmi_api_key": "KNMI-API-sleutel",
           "emergency_calendar_entity": "Onderbrekingenkalender",
+          "emergency_clear_fields": "Opgeslagen waarden wissen",
           "emergency_target_normal": "Doel: normaal",
           "emergency_target_winter": "Doel: winter",
           "emergency_target_elevated": "Doel: verhoogd risico",
           "emergency_target_storm": "Doel: storm",
           "emergency_target_announced": "Doel: aangekondigde onderbreking",
+          "emergency_winter_start_month": "Winterperiode: eerste maand",
+          "emergency_winter_end_month": "Winterperiode: laatste maand",
           "outage_areas": "Ruimtes",
           "outage_devices": "Apparaten",
           "outage_entities": "Entiteiten",
@@ -511,11 +603,14 @@
           "emergency_dso": "Je netbeheerder, gebruikt voor storingsinformatie.",
           "emergency_knmi_api_key": "Sleutel voor KNMI-weerwaarschuwingen. Optioneel; alleen in deze installatie bewaard.",
           "emergency_calendar_entity": "Een kalender met onderbrekingen die per brief of sms zijn aangekondigd. Optioneel.",
+          "emergency_clear_fields": "Waarden die bij opslaan verdwijnen. Een leeg veld behoudt de waarde; kies het hier om te wissen.",
           "emergency_target_normal": "Reserve in % zonder verhoogd risico.",
           "emergency_target_winter": "Reserve in % in de winter.",
           "emergency_target_elevated": "Reserve in % bij verhoogd risico.",
           "emergency_target_storm": "Reserve in % als storm wordt verwacht.",
           "emergency_target_announced": "Reserve in % vóór een aangekondigde onderbreking. Doelen mogen in deze volgorde niet dalen.",
+          "emergency_winter_start_month": "Eerste maand (1-12) van de winterperiode, in lokale tijd. Standaard 12 (december).",
+          "emergency_winter_end_month": "Laatste maand (1-12) van de winterperiode, in lokale tijd. Standaard 2 (februari).",
           "outage_areas": "Ruimtes waarvan apparaten meegenomen mogen worden. Een ruimte kiezen kiest nooit de apparaten erin.",
           "outage_devices": "Apparaten die meedoen aan het beheer bij stroomuitval.",
           "outage_entities": "Losse entiteiten die meedoen aan het beheer bij stroomuitval.",
@@ -562,11 +657,15 @@
         "description": "Je leverancier en contract en de prijsbronnen. Wettelijke waarden en vergoedingen staan op de pagina Wettelijke waarden - alleen overschrijven.\n\n{origins}",
         "data": {
           "supplier_id": "Leverancier (optioneel)",
-          "contract_id": "Contract (optioneel)"
+          "contract_id": "Contract (optioneel)",
+          "clear_supplier_id": "Wissen: Leverancier (optioneel)",
+          "clear_contract_id": "Wissen: Contract (optioneel)"
         },
         "data_description": {
           "supplier_id": "Optioneel. Kies je leverancier om de tariefonderdelen te bevestigen. Leeg laten zet dit uit; er verandert dan niets.",
-          "contract_id": "Optioneel. Het contracttype bij de leverancier hierboven. Kies beide samen."
+          "contract_id": "Optioneel. Het contracttype bij de leverancier hierboven. Kies beide samen.",
+          "clear_supplier_id": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_contract_id": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
         }
       },
       "supplier_advanced": {
@@ -580,7 +679,11 @@
           "energy_tax_table": "Energiebelastingtabel (datums, JSON)",
           "tax_reduction_eur_year": "Heffingskorting (EUR per jaar)",
           "tax_reduction_from": "Heffingskorting geldig vanaf (datum)",
-          "registry_remote_update": "Leveranciersregister bijwerken (GitHub)"
+          "registry_remote_update": "Leveranciersregister bijwerken (GitHub)",
+          "clear_energy_tax_eur_kwh": "Wissen: Energiebelasting (EUR/kWh)",
+          "clear_export_tax_refund_eur_kwh": "Wissen: Belastingteruggave levering",
+          "clear_feed_in_fee_eur_kwh": "Wissen: Terugleverkosten (EUR/kWh)",
+          "clear_export_floor_eur_kwh": "Wissen: Ondergrens terugleverprijs"
         },
         "data_description": {
           "energy_tax_eur_kwh": "Optioneel. Energiebelasting per kWh, excl. btw. Laat leeg voor het wettelijke tarief op de datum. Een waarde boven 0 overschrijft dat; 0 is gelijk aan leeg.",
@@ -590,7 +693,11 @@
           "energy_tax_table": "Optioneel, je eigen aanname: JSON-lijst van [geldig-vanaf datum, EUR/kWh excl. btw] rijen in oplopende volgorde, bv. [[\"2026-01-01\", 0.0916]] (verzonnen). Leeg betekent geen tabel.",
           "tax_reduction_eur_year": "Optioneel. Je eigen heffingskorting in euro per jaar, die de contractvergelijking gebruikt in plaats van de ingebouwde waarde. Laat leeg om de ingebouwde waarde te gebruiken.",
           "tax_reduction_from": "Datum (JJJJ-MM-DD) vanaf wanneer je heffingskorting geldt. Geldt voor het hele kalenderjaar van deze datum en latere jaren: 2027-07-01 telt voor heel 2027. Genegeerd zolang het bedrag leeg is.",
-          "registry_remote_update": "Standaard uit. Aan: het leveranciersregister wordt eenmaal per dag opgehaald van raw.githubusercontent.com (geen account). Een update wordt alleen als reparatiemelding getoond tot je bevestigt."
+          "registry_remote_update": "Standaard uit. Aan: het leveranciersregister wordt eenmaal per dag opgehaald van raw.githubusercontent.com (geen account). Een update wordt alleen als reparatiemelding getoond tot je bevestigt.",
+          "clear_energy_tax_eur_kwh": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_export_tax_refund_eur_kwh": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_feed_in_fee_eur_kwh": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_export_floor_eur_kwh": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
         }
       },
       "advanced": {
@@ -600,11 +707,16 @@
           "battery_efficiency_override": "Rendement-override (geavanceerd)",
           "boiler_kwh_day_override": "Boilerenergie overschrijven",
           "ev_kwh_day_override": "EV-energie overschrijven (geavanceerd)",
+          "netting_ytd_balance_kwh": "Saldo sinds 1 januari",
+          "netting_period_start_month": "Start salderingsperiode: maand",
+          "netting_period_start_day": "Start salderingsperiode: dag",
           "grid_power_alt_entity": "Alternatieve netvermogensensor",
           "grid_source_override": "Bron netvermogen (geavanceerd)",
           "pv_power_alt_entity": "Alternatieve PV-vermogensensor",
           "pv_source_override": "Bron PV-vermogen (geavanceerd)",
-          "battery_throughput_cost_eur_per_kwh": "Slijtagekosten batterij per kWh",
+          "battery_throughput_cost_eur_per_kwh": "Ondergrens slijtagekosten (EUR/AC-kWh)",
+          "battery_export_margin_eur_per_kwh": "Minimale terugleverwinst per accu-kWh",
+          "export_uncertainty_cap_eur_per_kwh": "Plafond exportonzekerheid",
           "grid_charge_margin_eur_per_kwh": "Extra marge per uit het net geladen kWh",
           "minimum_trade_gain_eur": "Minimale opbrengst per handeling",
           "own_price_source_enabled": "Eigen prijsbron gebruiken",
@@ -615,17 +727,35 @@
           "grid_import_energy_entity": "Cumulatieve afnamemeter (optioneel)",
           "grid_export_energy_entity": "Cumulatieve teruglevermeter (optioneel)",
           "battery_charge_energy_entity": "Batterij-laadteller (cumulatief)",
-          "battery_discharge_energy_entity": "Batterij-ontlaadteller (cumulatief)"
+          "battery_discharge_energy_entity": "Batterij-ontlaadteller (cumulatief)",
+          "clear_daily_house_load_entity": "Wissen: Dagelijks huisverbruik",
+          "clear_grid_import_energy_entity": "Wissen: Cumulatieve afnamemeter",
+          "clear_grid_export_energy_entity": "Wissen: Cumulatieve teruglevermeter",
+          "clear_battery_charge_energy_entity": "Wissen: Batterij-laadteller (cumulatief)",
+          "clear_battery_discharge_energy_entity": "Wissen: Batterij-ontlaadteller",
+          "clear_battery_efficiency_override": "Wissen: Rendement-override (geavanceerd)",
+          "clear_boiler_kwh_day_override": "Wissen: Boilerenergie overschrijven",
+          "clear_ev_kwh_day_override": "Wissen: EV-energie overschrijven",
+          "clear_netting_ytd_balance_kwh": "Wissen: Saldo sinds 1 januari",
+          "clear_netting_period_start_month": "Wissen: Start salderingsperiode (maand)",
+          "clear_netting_period_start_day": "Wissen: Start salderingsperiode (dag)",
+          "clear_grid_power_alt_entity": "Wissen: Alternatieve netvermogensensor",
+          "clear_pv_power_alt_entity": "Wissen: Alternatieve PV-vermogensensor"
         },
         "data_description": {
           "battery_efficiency_override": "Optioneel. Forceert het rendement heen en terug dat de planner gebruikt, in procent (50 tot 100). Leeg gebruikt de geleerde waarde zodra die betrouwbaar is, anders het getal hierboven.",
           "boiler_kwh_day_override": "Optioneel. Forceert de dagelijkse boilerenergie van de planner, in kWh per dag. Leeg gebruikt de geleerde waarde zodra die betrouwbaar is, anders een veilige standaard.",
           "ev_kwh_day_override": "Optioneel. Forceert de dagelijkse EV-laadenergie van de planner, in kWh per dag. Leeg gebruikt de geleerde waarde zodra die betrouwbaar is, anders een veilige standaard.",
+          "netting_ytd_balance_kwh": "Optioneel. Import min export sinds 1 januari in kWh (0+), van de energiemeters. Alleen in 2026, zonder recorder-statistieken en bij een onvolledig grootboek. Leeg behoudt de opgeslagen waarde.",
+          "netting_period_start_month": "Optioneel. Maand (1-12) waarin het saldeerjaar van je leverancier begint. Vul maand en dag samen in; leeg betekent 1 januari.",
+          "netting_period_start_day": "Optioneel. Dag van die maand (1-31) waarop het saldeerjaar van je leverancier begint. 29 februari wordt niet geaccepteerd.",
           "grid_power_alt_entity": "Optioneel. Een tweede sensor die hetzelfde netvermogen meet. De EMS vergelijkt hem met de ingestelde sensor en schakelt in automatische stand alleen over als hij duidelijk beter is.",
           "grid_source_override": "Automatisch volgt de vergelijking: de ingestelde sensor blijft, tenzij het alternatief duidelijk beter is. Primair of alternatief dwingt die sensor af.",
           "pv_power_alt_entity": "Optioneel. Een tweede sensor die hetzelfde PV-vermogen meet. De EMS vergelijkt hem met de ingestelde sensor en schakelt in automatische stand alleen over als hij duidelijk beter is.",
           "pv_source_override": "Automatisch volgt de vergelijking: de ingestelde sensor blijft, tenzij het alternatief duidelijk beter is. Primair of alternatief dwingt die sensor af.",
-          "battery_throughput_cost_eur_per_kwh": "Kosten in euro per kWh voor elke kWh door de accu, in beide richtingen (standaard 0,005 als ondergrens). Nul schakelt uit. Een hefboom tegen ondiep cyclen, geen slijtagemodel.",
+          "battery_throughput_cost_eur_per_kwh": "Optionele ondergrens, geen override. Het plan gebruikt de hoogste van de afgeleide slijtage (EUR/kWh doorvoer) en deze waarde (EUR/AC-kWh). 0 heeft geen effect. Leeg = afgeleid.",
+          "battery_export_margin_eur_per_kwh": "Extra winst in euro per kWh die de accu teruglevert, bovenop wat eigen verbruik oplevert (standaard 0,02). Nul schakelt uit. Eigen zonne-export is vrijgesteld. Verlaagt de reserve nooit.",
+          "export_uncertainty_cap_eur_per_kwh": "Plafond in euro per kWh voor extra exportmarge uit prognosespreiding. De grootste van dit en de exportwinst geldt, nooit de som. Nul is uit. Inkoop en reserve blijven.",
           "grid_charge_margin_eur_per_kwh": "Extra vereiste winst in euro per kWh die voor laden van het net wordt gekocht (standaard 0,005 als ondergrens). Nul schakelt uit. Eigen zon, huisvoorziening en reserveladen zijn vrijgesteld.",
           "minimum_trade_gain_eur": "Minimale winst in euro die één laad- of ontlaadreeks moet opleveren om gepland te worden. Nul neemt elke trade die de prijzen rechtvaardigen. Reserveladen en eigen zon negeren dit.",
           "own_price_source_enabled": "Standaard aan. Prijzen worden opgehaald bij de bronnen hieronder in plaats van een Frank-koppeling te vereisen. Zet het alleen uit om terug te vallen op een Frank-koppeling.",
@@ -636,7 +766,20 @@
           "grid_import_energy_entity": "Een totaalteller voor afgenomen energie van de meter zelf, in kWh. Optioneel en alleen-lezen; wordt alleen gebruikt voor de jaarlijkse saldering. Heeft geen invloed op planning, handel of aansturing.",
           "grid_export_energy_entity": "Een totale teruggeleverde-energieteller van de meter, in kWh. Optioneel; alleen gebruikt om gerapporteerde export te controleren. Beïnvloedt planning, handel of besturing nooit.",
           "battery_charge_energy_entity": "Optionele, alleen-lezen batterij-laadteller in kWh. Alleen diagnostiek: bepaalt of hij DC- of AC-zijde telt. Beïnvloedt de besturing nooit.",
-          "battery_discharge_energy_entity": "Optionele, alleen-lezen batterij-ontlaadteller in kWh. Alleen diagnostiek: bepaalt of hij DC- of AC-zijde telt. Beïnvloedt de besturing nooit."
+          "battery_discharge_energy_entity": "Optionele, alleen-lezen batterij-ontlaadteller in kWh. Alleen diagnostiek: bepaalt of hij DC- of AC-zijde telt. Beïnvloedt de besturing nooit.",
+          "clear_daily_house_load_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_grid_import_energy_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_grid_export_energy_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_battery_charge_energy_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_battery_discharge_energy_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_battery_efficiency_override": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_boiler_kwh_day_override": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_ev_kwh_day_override": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_netting_ytd_balance_kwh": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_netting_period_start_month": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_netting_period_start_day": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_grid_power_alt_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_pv_power_alt_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
         }
       },
       "advanced_menu": {
@@ -705,7 +848,8 @@
           "boiler_volume_l": "Boilerinhoud",
           "boiler_temperature_entity": "Boilertemperatuur-entiteit",
           "boiler_t_min_c": "Minimale boilertemperatuur",
-          "boiler_t_max_c": "Maximale boilertemperatuur"
+          "boiler_t_max_c": "Maximale boilertemperatuur",
+          "clear_boiler_temperature_entity": "Wissen: Boilertemperatuur-entiteit"
         },
         "data_description": {
           "boiler_planning_enabled": "Standaard uit. Bereidt de boilerinvoer voor het plan voor; er wordt niets gestuurd. Waarden zijn ruwe schattingen.",
@@ -713,7 +857,8 @@
           "boiler_volume_l": "Inhoud van het vat in liter (50 tot 1000, standaard 200; een ruwe schatting).",
           "boiler_temperature_entity": "Optionele lokale vattemperatuursensor. Nodig voor boilerplanning: zonder bruikbare meting wordt de boiler niet gepland.",
           "boiler_t_min_c": "Laagste acceptabele vattemperatuur in °C (30 tot 85, standaard 45; een ruwe schatting).",
-          "boiler_t_max_c": "Hoogste vattemperatuur in °C (30 tot 85, standaard 65; ruwe schatting). Minimaal 60 °C en niet onder het minimum."
+          "boiler_t_max_c": "Hoogste vattemperatuur in °C (30 tot 85, standaard 65; ruwe schatting). Minimaal 60 °C en niet onder het minimum.",
+          "clear_boiler_temperature_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
         }
       },
       "airco": {
@@ -728,7 +873,11 @@
           "airco_cool_above_c": "Koelen boven buitentemperatuur",
           "weather_load_enabled": "Weergestuurd huisverbruik (schaduw)",
           "weather_entity": "Weerentiteit (optioneel)",
-          "weather_fallback_entity": "Tweede weerentiteit (optioneel)"
+          "weather_fallback_entity": "Tweede weerentiteit (optioneel)",
+          "clear_airco_outdoor_temperature_entity": "Wissen: Buitentemperatuur-entiteit airco",
+          "clear_airco_indoor_temperature_entity": "Wissen: Binnentemperatuur-entiteit airco",
+          "clear_weather_entity": "Wissen: Weerentiteit (optioneel)",
+          "clear_weather_fallback_entity": "Wissen: Tweede weerentiteit (optioneel)"
         },
         "data_description": {
           "airco_planning_enabled": "Standaard uit. Voegt de airco toe aan het plan; er wordt niets gestuurd. Vereist een lokale buitentemperatuur-entiteit.",
@@ -739,7 +888,11 @@
           "airco_cool_above_c": "De airco koelt boven deze buitentemperatuur (standaard 18 °C). Niet onder de verwarmwaarde; daartussen staat hij uit.",
           "weather_load_enabled": "Standaard aan. Gebruikt weer en geleerde temperatuursignatuur voor huisverbruik. Zonder temperatuur: geleerd verbruik.",
           "weather_entity": "Primaire weerentiteit voor de temperatuur. Voorspellingen ouder dan 3 u (uurlijks) of 12 u (dagelijks) vervallen.",
-          "weather_fallback_entity": "Optionele tweede weerentiteit, gebruikt als de primaire geen bruikbare voorspelling heeft. Anders de laatst opgeslagen."
+          "weather_fallback_entity": "Optionele tweede weerentiteit, gebruikt als de primaire geen bruikbare voorspelling heeft. Anders de laatst opgeslagen.",
+          "clear_airco_outdoor_temperature_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_airco_indoor_temperature_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_weather_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde.",
+          "clear_weather_fallback_entity": "Vink aan en sla op om dit veld te wissen. Een leeg veld behoudt de opgeslagen waarde."
         }
       }
     }
@@ -771,6 +924,17 @@
         "ev": "EV-lader",
         "deferrable": "Uitstelbare last",
         "ignore": "Negeren"
+      }
+    },
+    "emergency_clear_fields": {
+      "options": {
+        "emergency_knmi_api_key": "KNMI-API-sleutel",
+        "emergency_postcode": "Postcode",
+        "emergency_critical_load_kw": "Kritieke belasting",
+        "emergency_calendar_entity": "Onderbrekingenkalender",
+        "outage_areas": "Storingsgebieden",
+        "outage_devices": "Storingsapparaten",
+        "outage_entities": "Storingsentiteiten"
       }
     },
     "emergency_dso": {
@@ -809,6 +973,7 @@
         "no_plan_yet": "Er is nog geen plan gemaakt.",
         "not_reached_within_horizon": "Het plan brengt de batterij binnen de planningshorizon niet tot de minimale laadtoestand.",
         "no_price_data": "Er zijn nog geen day-ahead-prijzen opgeslagen.",
+        "no_price_for_current_quarter": "Er zijn prijzen opgeslagen, maar geen enkele dekt het huidige kwartier.",
         "no_pv": "Er is geen PV-voorspelling beschikbaar.",
         "no_reserve_projection": "Er kon geen reserveprojectie worden gevormd.",
         "no_change_planned": "De noodreservevloer verandert niet binnen de planningshorizon.",
@@ -841,7 +1006,8 @@
         "pattern_unreliable": "De laadhistorie is te kort of te onregelmatig om een waarde te verwachten.",
         "first_day_in_progress": "De eerste dag loopt nog, dus er is nog geen volledige waarde.",
         "sealing_pending": "Er zijn afgesloten dagen, maar het netto rendement heeft er nog geen verzegeld; de volgende dag wordt verzegeld na de eerstvolgende dagwisseling.",
-        "no_challenger_forecast": "Er is nog geen weersgebaseerde vergelijkingsvoorspelling uitgebracht (het weermodel of de verbruikshistorie ontbreekt), dus er kan geen dag worden beoordeeld.",
+        "no_challenger_forecast": "Er is nog geen weersgebaseerde vergelijkingsvoorspelling uitgebracht (het weermodel is nog niet gereed), dus er kan geen dag worden beoordeeld.",
+        "comparison_disabled": "De weersgebaseerde vergelijkingsvoorspelling staat bewust uit (de airco is als eigen apparaat gemodelleerd, of de weeroptie staat uit), dus er wordt geen uitgebracht.",
         "no_pv_forecast_issued": "Er is nog geen PV-voorspelling uitgebracht, dus er kan geen dag worden beoordeeld.",
         "no_day_scored_yet": "Er worden voorspellingen uitgebracht, maar er is nog geen afgesloten dag beoordeeld.",
         "too_few_samples": "Er zijn minder dan 96 beoordeelde kwartieren beschikbaar, te weinig voor een betrouwbaarheid.",
@@ -1437,7 +1603,8 @@
           "charge": "Laden",
           "discharge": "Ontladen",
           "hold": "Vasthouden",
-          "curtail": "Begrenzen"
+          "curtail": "Begrenzen",
+          "self_consume": "Eigen verbruik"
         }
       },
       "ng_active_strategy": {
@@ -1829,10 +1996,6 @@
     }
   },
   "issues": {
-    "dashboard_modified": {
-      "title": "Alpha EMS-dashboard is aangepast",
-      "description": "Het dashboard {title} (/{url_path}) is aangepast, dus Alpha EMS werkt het niet meer bij en laat jouw versie staan. Voor het nieuwe dashboard: verwijder het dashboard {title} onder Instellingen > Dashboards en laad de integratie Alpha EMS Manager opnieuw, of zet \"Alpha EMS-dashboard aanmaken en bijwerken\" uit in de opties van de integratie om deze melding te stoppen."
-    },
     "outage_failsafe": {
       "title": "Automatische storingsbesturing is teruggevallen op schaduwmodus",
       "description": "De automatische storingsbesturing kreeg een fout (reden: {reason}) en is teruggezet naar schaduwmodus. Ze blijft uit tot u haar opnieuw inschakelt: open Alpha EMS Manager, kies Configureren, ga naar de storingspagina en bevestig de goedkeuring van de privésimulatie en de automatische besturing opnieuw."
@@ -1869,25 +2032,6 @@
       "title": "Weersverwachting verminderd",
       "description": "De weersverwachting komt niet van een live bron. Alpha EMS probeert vijf stappen in volgorde: 1 de primaire weerentiteit, 2 de tweede weerentiteit, 3 de opgeslagen verwachting (alleen het toekomstige deel, hoogstens 12 uur oud), 4 een seizoensprofiel per maand en uur, 5 de huidige temperatuur herhaald. Een bron wordt overgeslagen als zijn verwachting verouderd is: ouder dan 3 uur (uurlijks) of 12 uur (dagelijks). Plannen blijven geldig maar temperatuurafhankelijke schattingen zijn minder nauwkeurig. Deze melding verdwijnt na 3 planningsrondes met een live bron."
     },
-    "supplier_profile": {
-      "title": "Leveranciersprofiel moet worden bevestigd",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Bevestig het leveranciersprofiel",
-            "description": "Het tariefprofiel van {supplier} is gewijzigd of heeft een onbevestigde component ({reasons}). De prijzen blijven het laatst bevestigde profiel gebruiken. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden om het nieuwe profiel toe te passen.\n\nVergoeding (aan jou betaald): {compensation}\nKosten (door jou betaald): {costs}\nVoorwaardelijke bonus (alleen als aan de voorwaarde is voldaan): {conditional_bonus}\n\nProfiel van {supplier}, versie {version}.\n\nOnderdelen (waarde, teken, btw-basis):\n{components}\n\nBron: {source_url} (gedateerd {source_date}).\n\nBevestigen slaat uw bevestiging van deze onderdelen voor deze profielversie op. Een bonus die van een voorwaarde afhangt wordt hier niet bevestigd; doe dat in de integratie-opties.",
-            "data": {
-              "confirm_profile": "Ik heb deze voorwaarden met de bron vergeleken en bevestig ze"
-            }
-          }
-        },
-        "abort": {
-          "no_profile": "Er geldt vandaag geen leveranciersprofiel, dus er is niets te bevestigen. Controleer de leverancier in de integratie-opties.",
-          "entry_not_found": "De integratie-invoer van deze melding bestaat niet meer.",
-          "not_confirmed": "Er is niets bevestigd. De melding blijft staan tot het profiel is bevestigd."
-        }
-      }
-    },
     "device_function_unconfirmed": {
       "title": "Apparaat {name} heeft een functie nodig",
       "fix_flow": {
@@ -1906,32 +2050,9 @@
         }
       }
     },
-    "supplier_profile_unconfirmed": {
-      "title": "Leveranciersprofiel moet worden bevestigd",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Bevestig het leveranciersprofiel",
-            "description": "Het tariefprofiel van {supplier} is nog niet bevestigd ({reasons}) en er is geen eerder bevestigde versie, dus de import- en exportprijssensoren blijven onbekend (reden: supplier_unconfirmed) en handelen is geblokkeerd. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden. Deze melding verdwijnt zodra het profiel is bevestigd.\n\nVergoeding (aan jou betaald): {compensation}\nKosten (door jou betaald): {costs}\nVoorwaardelijke bonus (alleen als aan de voorwaarde is voldaan): {conditional_bonus}\n\nProfiel van {supplier}, versie {version}.\n\nOnderdelen (waarde, teken, btw-basis):\n{components}\n\nBron: {source_url} (gedateerd {source_date}).\n\nBevestigen slaat uw bevestiging van deze onderdelen voor deze profielversie op. Een bonus die van een voorwaarde afhangt wordt hier niet bevestigd; doe dat in de integratie-opties.",
-            "data": {
-              "confirm_profile": "Ik heb deze voorwaarden met de bron vergeleken en bevestig ze"
-            }
-          }
-        },
-        "abort": {
-          "no_profile": "Er geldt vandaag geen leveranciersprofiel, dus er is niets te bevestigen. Controleer de leverancier in de integratie-opties.",
-          "entry_not_found": "De integratie-invoer van deze melding bestaat niet meer.",
-          "not_confirmed": "Er is niets bevestigd. De melding blijft staan tot het profiel is bevestigd."
-        }
-      }
-    },
     "tariff_registry_invalid": {
       "title": "Leveranciersregister is niet het bedoelde register",
       "description": "De lokale registeroverschrijving is ongeldig of het meegeleverde leveranciersregister is onleesbaar (redencode: {reason}). Alpha EMS gebruikt het meegeleverde register zolang dat kan, anders geldt er geen leveranciersprofiel. Herstel of verwijder het overschrijvingsbestand, of installeer de integratie opnieuw."
-    },
-    "registry_update_available": {
-      "title": "Update van het leveranciersregister beschikbaar",
-      "description": "Een gevalideerde update van het leveranciersregister (versie {version}) is gedownload en bewaard. Er is nog niets toegepast. Open de opties van de integratie, ga naar de pagina economie en bevestig de leveranciersvoorwaarden."
     },
     "health_sensor_missing": {
       "title": "Een sensor ontbreekt",
@@ -2001,36 +2122,9 @@
       "description": "De ingestelde leverancier ({supplier}) kan niet worden omgezet naar een prijsprofiel, dus de import- en exportprijssensoren blijven onbekend (reden: supplier_unresolved); marktprijzen worden nooit als all-in prijs getoond. Open Alpha EMS Manager, kies Configureren, ga naar de economiepagina en controleer of kies de leverancier en het contract opnieuw. Deze melding verdwijnt zodra de leverancier wordt herkend.",
       "title": "Prijsleverancier kan niet worden bepaald"
     },
-    "tariffs_unconfirmed": {
-      "description": "Alpha EMS kan deze tariefonderdelen niet bevestigen: {missing}. Tot ze bevestigd zijn blijft de batterij in eigen verbruik en wordt er niet van het net geladen of teruggeleverd, noch gepland noch uitgevoerd. Dit geldt ook kort na een herstart, tot de eerste planningsronde. Open Alpha EMS Manager, kies Configureren, ga naar de economiepagina en vul de onderdelen aan. Staat bij een onderdeel leveranciersvoorwaarden, dan heeft de leverancier die voor die periode nog niet gepubliceerd: de handel blijft voor die kwartieren geblokkeerd tot ze gepubliceerd en bevestigd zijn, terwijl het eigen verbruik doorgaat. Deze melding verdwijnt zodra de tarieven bevestigd zijn.",
-      "title": "Tarieven zijn niet bevestigd: geen netshandel"
-    },
-    "tariffs_unconfirmed_notice": {
-      "description": "Alpha EMS kan deze leveranciersvoorwaarden niet bevestigen: {missing}. Ze hebben geen invloed op de handel, dus de planning loopt door, maar ze zitten niet in getoonde kosten en tellen niet als 0 mee. Open Alpha EMS Manager, kies Configureren, ga naar de economiepagina en bevestig ze. Deze melding verdwijnt zodra ze bevestigd zijn.",
-      "title": "Sommige leveranciersvoorwaarden zijn niet bevestigd"
-    },
     "tariff_missing_future_period": {
       "title": "Geen bevestigd tarief voor een toekomstige periode",
       "description": "Het planningsvenster bevat datums zonder tariefprofiel van {supplier}, van {from} tot {to}. De betreffende kwartieren worden niet voor handel gepland totdat een profiel ze dekt. Deze melding verdwijnt zodra een profiel deze datums dekt."
-    },
-    "tariffs_unconfirmed_supplier": {
-      "title": "Tarieven zijn niet bevestigd: geen netshandel",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Bevestig het leveranciersprofiel",
-            "description": "Alpha EMS kan deze tariefonderdelen niet bevestigen: {missing}. Zolang ze onbevestigd zijn, blijft de batterij in zelfverbruikmodus en wordt er niet van het net geladen of geëxporteerd. Het bevestigen van de leveranciersvoorwaarden hieronder lost dit op.\n\nProfiel van {supplier}, versie {version}.\n\nOnderdelen (waarde, teken, btw-basis):\n{components}\n\nBron: {source_url} (gedateerd {source_date}).\n\nBevestigen slaat uw bevestiging van deze onderdelen voor deze profielversie op. Een bonus die van een voorwaarde afhangt wordt hier niet bevestigd; doe dat in de integratie-opties.",
-            "data": {
-              "confirm_profile": "Ik heb deze voorwaarden met de bron vergeleken en bevestig ze"
-            }
-          }
-        },
-        "abort": {
-          "no_profile": "Er geldt vandaag geen leveranciersprofiel, dus er is niets te bevestigen. Controleer de leverancier in de integratie-opties.",
-          "entry_not_found": "De integratie-invoer van deze melding bestaat niet meer.",
-          "not_confirmed": "Er is niets bevestigd. De melding blijft staan tot het profiel is bevestigd."
-        }
-      }
     }
   },
   "services": {

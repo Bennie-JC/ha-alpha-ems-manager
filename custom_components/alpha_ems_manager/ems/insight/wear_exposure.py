@@ -84,12 +84,17 @@ class WearExposureState:
         battery_power_kw: float | None,
         capacity_kwh: float | None,
         temperature_c: float | None = None,
+        measured_throughput_kwh: float | None = None,
     ) -> bool:
         """Add one closed quarter to ``day`` (``YYYY-MM-DD``); True when changed.
 
         ``battery_power_kw`` is a signed power, only its magnitude is used.
         Missing SoC, power or capacity counts the quarter as missing and adds
         no exposure; the SoC step chain restarts after it.
+
+        ``measured_throughput_kwh`` (charge plus discharge of the quarter) replaces
+        the net SoC step as the throughput increment when given; like the step it
+        only counts once a previous SoC is known.
         """
         soc = _number(soc_percent)
         power = _number(battery_power_kw)
@@ -105,8 +110,13 @@ class WearExposureState:
             bucket["step_quarters"] += 1
             bucket["energy_kwh"] += abs(power) * QUARTER_HOURS
             bucket["soc_step_pct"] += abs(soc - self.last_soc_percent)
-            bucket["throughput_kwh"] += throughput_from_soc_step(
-                self.last_soc_percent / 100.0 * capacity, soc / 100.0 * capacity
+            measured = _number(measured_throughput_kwh)
+            bucket["throughput_kwh"] += (
+                max(0.0, measured)
+                if measured is not None
+                else throughput_from_soc_step(
+                    self.last_soc_percent / 100.0 * capacity, soc / 100.0 * capacity
+                )
             )
         self.last_soc_percent = soc
         bucket["c_rates"].append(round(abs(power) / capacity, _C_RATE_DIGITS))
@@ -182,6 +192,156 @@ class WearExposureState:
         state.last_soc_percent = _number(raw.get("last_soc_percent"))
         state._prune()
         return state
+
+
+#: A day counts for the time-bound report with at least 75 % of its 96 quarters
+#: carrying a measured SoC step.
+TIME_BOUND_MIN_STEP_QUARTERS = 72
+TIME_BOUND_MIN_DAYS = 30
+DEFAULT_WARRANTY_YEARS = 10
+EFC_DEFINITION = (
+    "DC throughput (proxy from SoC steps) / (2 x nominal capacity), annualised"
+    " over days with at least 72 measured quarters"
+)
+
+
+def _annualised_efc(
+    days: dict[str, dict[str, Any]], capacity_kwh: float | None
+) -> tuple[int, float | None]:
+    """Counted days and equivalent cycles per year over them (None if unknown)."""
+    counted = [
+        d
+        for d in days.values()
+        if isinstance(d, dict)
+        and (_number(d.get("step_quarters")) or 0) >= TIME_BOUND_MIN_STEP_QUARTERS
+    ]
+    n_days = len(counted)
+    if not n_days:
+        return 0, None
+    cycles = equivalent_cycles(
+        sum(_number(d.get("throughput_kwh")) or 0.0 for d in counted),
+        _number(capacity_kwh),
+    )
+    return n_days, None if cycles is None else cycles * 365 / n_days
+
+
+def _per_year_limit(
+    warranty_cycles: float | None, warranty_years: float | None
+) -> float | None:
+    cycles_limit = _number(warranty_cycles)
+    years = _number(warranty_years)
+    if cycles_limit is not None and cycles_limit > 0 and years and years > 0:
+        return cycles_limit / years
+    return None
+
+
+def usage_ratio(
+    days: dict[str, dict[str, Any]],
+    capacity_kwh: float | None,
+    warranty_cycles: float | None,
+    warranty_years: float = DEFAULT_WARRANTY_YEARS,
+) -> float | None:
+    """Expected cycles over the warranty years divided by the warranty cycles.
+
+    Learned from the history window with the same equivalent-cycle definition
+    as :func:`time_bound_report` (throughput / (2 x capacity), the same unit
+    as the warranty cycle count). ``None`` below ``TIME_BOUND_MIN_DAYS`` counted
+    days or with unusable capacity, cycles or years: the caller then uses the
+    plain average. Pure and total.
+    """
+    n_days, rolling = _annualised_efc(days, capacity_kwh)
+    cycles_limit = _number(warranty_cycles)
+    years = _number(warranty_years)
+    if (
+        n_days < TIME_BOUND_MIN_DAYS
+        or rolling is None
+        or cycles_limit is None
+        or cycles_limit <= 0
+        or years is None
+        or years <= 0
+    ):
+        return None
+    return rolling * years / cycles_limit
+
+
+def time_bound_report(
+    days: dict[str, dict[str, Any]],
+    capacity_kwh: float | None,
+    warranty_cycles: float | None,
+    warranty_years: float = DEFAULT_WARRANTY_YEARS,
+) -> dict[str, Any]:
+    """Annualised equivalent cycles against the time-bound warranty limit.
+
+    Display only: nothing here feeds the wear value. Total, never raises.
+    """
+    n_days, rolling = _annualised_efc(days, capacity_kwh)
+    limit = _per_year_limit(warranty_cycles, warranty_years)
+    ratio = None if rolling is None or limit is None else rolling / limit
+    return {
+        "efc_per_year_rolling": None if rolling is None else round(rolling, 2),
+        "efc_definition": EFC_DEFINITION,
+        "time_bound_efc_per_year": None if limit is None else round(limit, 2),
+        "ratio": None if ratio is None else round(ratio, 4),
+        "days_of_data": n_days,
+        "below_time_bound": bool(
+            n_days >= TIME_BOUND_MIN_DAYS
+            and rolling is not None
+            and limit is not None
+            and rolling < limit
+        ),
+    }
+
+
+def calendar_ageing_report(
+    days: dict[str, dict[str, Any]],
+    capacity_kwh: float | None,
+    warranty_cycles: float | None,
+    warranty_years: float | None,
+    net_investment_eur: float | None,
+    residual_percent: float | None,
+    calendar_share: float | None,
+) -> dict[str, Any]:
+    """Calendar ageing per day and the expected remaining life.
+
+    ``expected_remaining_years`` is the smaller of the warranty years (time
+    limit) and the warranty cycles over the observed annualised cycles
+    (throughput limit); ``binding_limit`` names which one. Both are ``None``
+    below ``TIME_BOUND_MIN_DAYS`` counted days (same day filter as
+    :func:`_annualised_efc`). ``calendar_eur_per_day`` is a calendar constant
+    and does not depend on the day filter. Display only: it never feeds the
+    wear value. Total, never raises.
+    """
+    n_days, rolling = _annualised_efc(days, capacity_kwh)
+    years = _number(warranty_years)
+    years = years if years is not None and years > 0 else None
+    cycles_limit = _number(warranty_cycles)
+    net = _number(net_investment_eur)
+    residual = _number(residual_percent)
+    share = _number(calendar_share)
+    per_day = None
+    if (
+        years is not None
+        and net is not None
+        and net > 0
+        and residual is not None
+        and 0 <= residual <= 100
+        and share is not None
+        and 0 <= share <= 1
+    ):
+        per_day = net * (1 - residual / 100) * share / (years * 365)
+    remaining = binding = None
+    if n_days >= TIME_BOUND_MIN_DAYS and years is not None:
+        remaining, binding = years, "time"
+        if rolling is not None and rolling > 0 and cycles_limit and cycles_limit > 0:
+            throughput_years = cycles_limit / rolling
+            if throughput_years < years:
+                remaining, binding = throughput_years, "throughput"
+    return {
+        "expected_remaining_years": None if remaining is None else round(remaining, 2),
+        "binding_limit": binding,
+        "calendar_eur_per_day": None if per_day is None else round(per_day, 4),
+        "days_of_data": n_days,
+    }
 
 
 def _restore_day(value: Any) -> dict[str, Any] | None:

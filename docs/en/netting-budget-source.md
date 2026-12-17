@@ -21,7 +21,7 @@ Code path: `ems_runner.py` reads the meter statistics with
 |---|---|---|---|
 | 1 | Recorder long-term statistics (`sum`) of the configured grid import and export energy entities | Yes. It is already the first choice in `resolve_year_totals`; the result is `source="statistics"`, `partial_year=False`. | Needs a statistics row at or before the local 1 January start for both meters. Missing when the entity has no `state_class` total/total_increasing, was created or renamed after 1 January, the recorder is not loaded, rows were purged, or the query fails. Then both lists are empty and the resolver falls back (source 3). Hourly resolution adds at most one hour of error at the year start. A reset-heavy meter is handled by summing positive deltas only. |
 | 2 | Meter lifetime readings (the raw state of the import and export energy entities) | Readable, but not usable alone. | Lifetime counters give `import_total - export_total` since installation, not since 1 January. Without a reading at the year start, the year value is unknown. Subtracting an unknown start gives a wrong budget of either sign. |
-| 3 | Integration ledger counters (`NettingYtd` in `ems_ledger_store.py`) | Yes, always (fallback today). | Counts only baseline-source slots since the ledger started. `partial_year=True` when it started mid-year or the document had no counters. `marginal_export_prices` then sets `remaining = max(0, year_import)` and ignores `year_export` (lines 57-60), because the export counter cannot be matched against months the ledger does not cover. A ledger from another year resolves to zero and partial. |
+| 3 | Integration ledger counters (`NettingYtd` in `ems_ledger_store.py`) | Yes, always (fallback today). | Counts only baseline-source slots since the ledger started. `partial_year=True` when it started mid-year or the document had no counters. `marginal_export_prices` then sets the headroom to 0, so every netting quarter exports at its feed-in price, because the ledger balance cannot be matched against the months the ledger does not cover. A ledger from another year resolves to zero and partial. |
 | 4 | Year-start baseline stored by the integration (a snapshot of both meter readings at the first refresh after 1 January) | No. Does not exist. Would only help from 2027 onward; for 2026 it cannot be created retroactively. | Not relevant to the scheme: from 1 January 2027 there is no netting. |
 | 5 | A user-entered year-to-date budget (option) | No. | Manual, goes stale, easy to mistype. |
 
@@ -74,11 +74,17 @@ conservative; it is only bounded by `year_import` of the partial ledger.
   meters (source 1). Already implemented; keep it first.
 - Fallback: the ledger counters (source 3), but flagged. When the result is
   `partial_year`, surface it (diagnostics) and prefer the conservative value
-  (budget 0 means export at the feed-in price) over the current
-  `max(0, year_import)`, because a wrong "room left" costs real money in case B
-  while a wrong "no room" only costs the lost upside in case A.
+  (budget 0 means export at the feed-in price) over `max(0, year_import)`,
+  because a wrong "room left" costs real money in case B
+  while a wrong "no room" only costs the lost upside in case A. Implemented: with
+  `partial_year` the headroom is 0.
 - Last resort for the final days: an optional user-entered year-to-date
-  balance, used only when statistics are missing.
+  balance (`netting_ytd_balance_kwh`, import minus export, 0 or more), used only
+  when statistics are missing. Fixed priority: statistics for both meters; a
+  complete (`partial_year` False) ledger of the current year; the manual value
+  (source `manual`, import = balance, export 0, `partial_year` False), only in
+  local year 2026 and when the ledger is partial or of another year; the
+  partial ledger (budget 0).
 
 ## Follow-up acceptance criteria
 
@@ -97,5 +103,5 @@ conservative; it is only bounded by `year_import` of the partial ledger.
   tolerance of at most one hour of energy.
 - AC-F5: quarters from 1 January 2027 keep their own feed-in price and carry no
   headroom (existing behaviour; regression test across the year boundary).
-- AC-F6 (optional): the manual year-to-date option, with validation and a test
+- AC-F6 (done): the manual year-to-date option, with validation and a test
   that it is ignored whenever statistics resolve.

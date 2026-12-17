@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+from types import SimpleNamespace
 
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -29,6 +30,7 @@ CLOSED = {
     "price_set",
     "soc_deviation",
     "forecast",
+    "season",
     "initial",
     "no_prices",
     "no_soc",
@@ -80,13 +82,85 @@ def test_p95_and_status_after_a_run() -> None:
     assert report["last_trigger"] == "quarter"
 
 
+def test_last_replan_is_null_before_any_replan_and_serialises() -> None:
+    import json
+
+    block = _ran_runner(1).diagnostics()["last_replan"]
+    assert block == {
+        "trigger": None,
+        "reason": None,
+        "at": None,
+        "price_event_to_replan_seconds": None,
+    }
+    json.dumps(block)
+
+
+def test_price_event_then_price_set_replan_records_latency() -> None:
+    import json
+    from datetime import UTC, datetime, timedelta
+
+    runner = _ran_runner(1)
+    t0 = datetime(2027, 1, 1, 12, 0, tzinfo=UTC)
+    runner.note_price_event(t0)
+    runner._record_replan(
+        PlannerOutcome(None, "ok", 5.0, "price_set"), t0 + timedelta(seconds=42)
+    )
+    block = runner.diagnostics()["last_replan"]
+    assert block["trigger"] == "price_set"
+    assert block["reason"] == "price_set"
+    assert block["price_event_to_replan_seconds"] == 42.0
+    assert block["at"] == (t0 + timedelta(seconds=42)).isoformat()
+    json.dumps(block)
+    # The event is consumed: a later quarter replan carries no latency.
+    runner._record_replan(
+        PlannerOutcome(None, "ok", 5.0, "quarter"), t0 + timedelta(minutes=15)
+    )
+    assert runner.diagnostics()["last_replan"]["price_event_to_replan_seconds"] is None
+
+
+def test_price_event_through_the_coordinator_and_a_real_cycle(monkeypatch) -> None:
+    """``_on_price_source_change`` feeds the runner; ``async_run`` records it."""
+    import asyncio
+    import json
+    from datetime import timedelta
+    from unittest.mock import AsyncMock
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+    from custom_components.alpha_ems_manager.ems.planner import loop as loop_mod
+
+    from .test_ems_shadow_runner import NOW, _coordinator, _view
+
+    coord = _coordinator()
+    coord._price_refresh_debouncer = SimpleNamespace(async_call=AsyncMock())
+    asyncio.run(coord.ems_shadow.async_run(coord, NOW, _view()))
+    first = coord.ems_shadow.diagnostics()["last_replan"]
+    assert first["trigger"] == "initial"
+    assert first["price_event_to_replan_seconds"] is None
+
+    monkeypatch.setattr(dt_util, "utcnow", lambda: NOW + timedelta(seconds=90))
+    asyncio.run(AlphaEmsCoordinator._on_price_source_change(coord))
+    coord._price_refresh_debouncer.async_call.assert_awaited_once()
+
+    monkeypatch.setattr(loop_mod, "_detect_events", lambda last, inputs: ["price_set"])
+    asyncio.run(
+        coord.ems_shadow.async_run(coord, NOW + timedelta(seconds=150), _view())
+    )
+    block = coord.ems_shadow.diagnostics()["last_replan"]
+    assert block["trigger"] == "price_set"
+    assert block["price_event_to_replan_seconds"] == 60.0
+    assert block["at"] == (NOW + timedelta(seconds=150)).isoformat()
+    json.dumps(block)
+
+
 def test_the_dp_versus_lp_comparison_is_no_longer_published() -> None:
     report = _ran_runner(100).diagnostics()
     assert "comparisons" not in report
     assert "last_comparison_skip" not in report
 
 
-def test_plan_execution_block_has_exactly_seven_numeric_or_none_keys() -> None:
+def test_plan_execution_block_has_seven_numeric_keys_and_hold_divergence() -> None:
     block = _ran_runner(1).diagnostics()["plan_execution"]
     assert set(block) == {
         "quarters",
@@ -96,8 +170,14 @@ def test_plan_execution_block_has_exactly_seven_numeric_or_none_keys() -> None:
         "mean_abs_power_error_kw",
         "mean_grid_kw",
         "median_first_response_s",
+        "hold_divergence",
     }
+    hold = block.pop("hold_divergence")
     assert all(v is None or isinstance(v, (int, float)) for v in block.values())
+    assert set(hold) == {"days", "battery_threshold_kwh", "import_threshold_kwh"}
+    assert hold["days"] == {}
+    assert isinstance(hold["battery_threshold_kwh"], float)
+    assert isinstance(hold["import_threshold_kwh"], float)
 
 
 def test_strings_are_closed_enums_never_entity_ids() -> None:

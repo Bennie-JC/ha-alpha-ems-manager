@@ -255,7 +255,7 @@ samengevoegd. Er wordt geen commando of uitvoerdoel voor aangemaakt. *Economic A
 blijft `idle` tonen voor zo'n kwartier.
 
 **Over de eerstvolgende campagne:** `starts_at`, `ends_at`, `planned_kwh`, `power_kw`,
-`purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur`, `reason`.
+`purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur` (brutowaarde van het actievenster), `net_value_eur`, `net_value_basis`, `reason`.
 
 **Over de grens waarop gemeten wordt:** `objective_boundary` — `battery` bij kopen,
 `meter` bij verkopen — en `objective_boundary_rule`, dat uitlegt dat élk gepubliceerd
@@ -286,7 +286,8 @@ laadsessie), plus dezelfde twee voor `..._export_...`. Verder
 | `grid_purchase_blocks` | Het aantal losse inkoopblokken |
 | `charge_source` | `production`, `grid` of `mixed` |
 | `will_execute` / `skip_reason` | Of het uitvoerbaar is, en zo niet waarom |
-| `expected_value_eur` | Wat het naar verwachting oplevert |
+| `expected_value_eur` | Wat het naar verwachting oplevert (bruto) |
+| `net_value_eur` | De brutowaarde minus de netinkoopkosten van de energie die ervoor is ingekocht |
 
 ⚠️ **`grid_purchase_kwh` en de drie buren staan hier, op `upcoming`, en niet op de
 campagnesensoren hieronder.** Die publiceren een andere woordenschat. Bij een

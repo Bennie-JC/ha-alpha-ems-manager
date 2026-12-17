@@ -55,7 +55,7 @@ async def test_weather_fields_are_optional(
     assert CONF_WEATHER_FALLBACK_ENTITY not in setup_integration.options
 
 
-async def test_cleared_weather_selector_removes_key(
+async def test_clear_checkbox_removes_weather_key(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
     hass.config_entries.async_update_entry(
@@ -68,7 +68,12 @@ async def test_cleared_weather_selector_removes_key(
     )
     result = await _control(hass, setup_integration.entry_id)
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], {**_base(), CONF_WEATHER_ENTITY: "weather.home"}
+        result["flow_id"],
+        {
+            **_base(),
+            CONF_WEATHER_ENTITY: "weather.home",
+            f"clear_{CONF_WEATHER_FALLBACK_ENTITY}": True,
+        },
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options[CONF_WEATHER_ENTITY] == "weather.home"

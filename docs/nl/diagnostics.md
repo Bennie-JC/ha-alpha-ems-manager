@@ -223,6 +223,37 @@ Een dag telt pas mee als hij is afgesloten. Zijn dat er nog geen, dan staat de s
 (`coverage`, `bias`, `n`, `calibrated`) en `missed` (`lost_eur`, `bound_label`).
 Onbekende waarden zijn `null`. Alleen getallen en vaste labels: geen entiteits-id's en geen reeksen.
 
+Het geneste blok `insight.year_totals` verklaart de jaar-tot-nu netafname- en teruglevertotalen
+achter de saldeerruimte: `source` (`statistics` of `ledger`), `partial_year`, `import_kwh`,
+`export_kwh` en per meter `import_reason` en `export_reason`. Een reden geeft aan waarom
+recorderstatistieken wel of niet zijn gebruikt: `ok`, `not_configured` (geen energie-entiteit
+ingesteld), `no_statistics` (helemaal geen rijen; dit omvat ook geen recorder en een leesfout,
+die niet te onderscheiden zijn) of `no_row_at_year_start` (er zijn rijen, maar geen op of voor
+de lokale start van 1 januari). Het blok is `null` tot de eerste planrun.
+
+Het geneste blok `insight.netting_headroom` toont waar de saldeerruimte vandaan komt.
+Het heeft altijd deze sleutels: `headroom_source` (`statistics`, `manual`,
+`statistics_lower_bound`, `ledger` of `none`), `period_start`, `period_end` (ISO UTC),
+`period_start_source` (`default_calendar_year` of `option`), `headroom_kwh`,
+`lower_bound_kwh`, `reliability` (`complete`, `partial_lower_bound` of `unreliable`),
+`covered_from`, `uncovered_days`, `gap_days`, `reset_events`, `last_row_age_h`,
+`fallback_active` (waar als `fallback_reason` gezet is of de bron geen volledige
+statistieken is) en `fallback_reason` (bijvoorbeeld `no_row_at_period_start`, `too_short`,
+`stale`, `negative`, `manual_differs`, `period_ended`). Alle waarden zijn `null` tot de
+runner een saldeerruimte heeft bepaald. De basis per kwartier blijft in `price.netting`.
+
+---
+
+## Wat zegt het dashboard-blok?
+
+**Kijk in:** `dashboard`
+
+`state` is `managed` (Alpha EMS houdt het dashboard bij), `user_modified` (je hebt het
+aangepast, dus Alpha EMS laat jouw versie staan), `unavailable` (Lovelace was niet
+bereikbaar) of `disabled` (de optie staat uit); `not_synced` vóór de eerste sync.
+`action` is de laatste beslissing. Voor een aangepast dashboard wordt geen reparatie
+gemaakt.
+
 ---
 
 ## Wat is het installation-profile-blok?
@@ -268,6 +299,21 @@ is elke waarde behalve `regime_today` `null`.
 
 ---
 
+## Welk salderingsbudget gebruikte het plan?
+
+Het `price`-blok bevat een `netting`-blok naast `tariff_gate`. Het toont het
+salderingsbudget achter de exportprijzen van het laatste plan. Het is `null` tot een plan
+een salderingsvenster heeft geprijsd (en als er geen jaartotalen of terugleverprijzen waren).
+
+| Sleutel | Betekenis |
+| --- | --- |
+| `source` | Herkomst van de jaartotalen: `statistics`, `ledger` of `manual`. |
+| `headroom_kwh` | Eigen jaarlijks afnamevolume waartegen nog gesaldeerd kan worden bij de start van de horizon. 0 bij `partial_year`. |
+| `partial_year` | `true` als de totalen maar een deel van het jaar dekken; het budget is dan 0. |
+| `quarters_at_import` | Salderingskwartieren gewaardeerd op de afnameprijs. |
+| `quarters_at_feed_in` | Salderingskwartieren onder afnameniveau (terugleverprijs). |
+| `price_basis` | Per kwartier: `import`, `feed_in`, of `null` buiten saldering. |
+
 ## Welke seizoen gebruikt de EMS?
 
 Het `price`-blok bevat een `strategy_season`-sleutel naast `tariff_gate`: `winter` of
@@ -286,6 +332,39 @@ Het blok `parameter_provenance` heeft de sleutels `wear`, `minimum_trade_gain`,
 `wear` bevat ook `bounds` (het slijtagebereik bij een stressfactor van 1,0 tot 2,0) en
 `stress_factor`. Zonder blootstellingsdata staat de factor op `not computed` met een reden en
 blijft de waarde de standaard; een override wint altijd en meldt `override`.
+
+Het blok `wear_cost` onderbouwt zijn waarde. Naast `value`, `source` (`derived`, `floor` of
+`fallback`), `inputs`, `warranty_basis`, `formula` en `time_bound` bevat het:
+`usage_ratio` (geleerd gebruik ten opzichte van het garantietempo, `null` bij minder dan
+30 dagen data), `marginal_factor`, `average_eur_per_dc_kwh` (`null` zonder afgeleide
+waarde), `floor_from_option` (`true` als een opgeslagen doorvoerkost boven 0 bestaat),
+`floor_eur_per_ac_kwh`, `floor_eur_per_dc_kwh` en `floor_binding` (`true` als de
+ondergrens de waarde is) en `warranty_terms`. `warranty_terms` heeft
+`warranty_years`, `guaranteed_throughput_cycles`, `end_of_warranty_capacity_percent`,
+`residual_value_percent` en `product_family`, elk met `value`, `source` en `status`
+(`confirmed` of `assumption`). Een in de opties ingesteld aantal cycli toont bron
+`user option` en status `assumption`. `parameter_provenance.wear` heeft ook
+`investment_basis` (`full_installation_upper_bound`): de standaardinvestering dekt de
+hele installatie, dus de afgeleide slijtage is een bovengrens voor alleen de accumodules.
+
+Het blok `wear_cost.time_bound` toont of de garantie tijdgebonden is. De garantie eindigt
+bij de doorvoerlimiet of na de garantiejaren (10), wat eerst komt. Het blok heeft
+`efc_per_year_rolling` (geannualiseerde volledige equivalente cycli: DC-doorvoer /
+(2 x nominale capaciteit), over dagen met minstens 72 gemeten kwartieren), `efc_definition`,
+`time_bound_efc_per_year` (`warranty_cycles / 10`), `ratio` (lopende waarde gedeeld door de
+limiet), `days_of_data` en `below_time_bound`. De vlag is alleen waar bij minstens 30
+getelde dagen en een lopende waarde onder de limiet; dan eindigt de tijd de garantie eerder
+en kan de slijtage per kWh te hoog zijn. Onbekende waarden zijn `null`. Dit is alleen
+weergave: de slijtagewaarde verandert nooit. De doorvoer komt uit SoC-stappen en is dus een
+benadering.
+
+Het blok `wear_cost.calendar_ageing` modelleert veroudering die niet van cycli afhangt. De
+sleutels zijn `expected_remaining_years` (het kleinste van de garantiejaren en de
+garantiecycli gedeeld door de lopende cycli per jaar; `null` onder 30 getelde dagen),
+`binding_limit` (`time` of `throughput`), `calendar_eur_per_day` (netto investering x
+(1 - restwaarde) x kalenderaandeel / (garantiejaren x 365)), `calendar_share`, `source` en
+`status` (`confirmed` of `aanname`; het aandeel is een aanname, dus `aanname`). Dit is alleen
+weergave: de kalenderkosten komen nooit in de slijtagewaarde per kWh of in de LP.
 
 ## Wordt PV-curtailment gepland?
 
@@ -317,14 +396,51 @@ Entiteit-id's staan er zoals ingesteld.
 
 ---
 
+## Welke vloer gebruikt de reserve? (`emergency_reserve` vloervelden)
+
+Het blok `emergency_reserve` meldt het ingestelde minimum, de eigen cutoff van de omvormer en de bepalende waarde apart. De vloerwaarde zelf is ongewijzigd.
+
+- `configured_min_soc_percent`: de EMS-optie `battery_min_soc_percent`.
+- `inverter_cutoff_percent`: de uit de omvormer gelezen ontlaadcutoff, of null als die niet te lezen is.
+- `inverter_cutoff_entity_class`: `number`, `sensor` of null. Nooit een entiteit-id.
+- `binding`: welke waarde `protection_floor_percent` bepaalt: `configured_min`, `inverter_cutoff` of `hard_minimum`.
+- `floor_source`: `inverter_register` alleen als de gelezen cutoff de bepalende waarde is; `configured_minimum` als de optie bepaalt; `hard_minimum` als het beschermingsminimum bepaalt; `default` als de cutoff niet te lezen was.
+- `floor_confirmed`: true als de cutoff leesbaar was.
+
+Met c het ingestelde minimum, v de gelezen cutoff en H het beschermingsminimum; bij gelijkstand wint `configured_min`:
+
+| Reserve | Cutoff | Binding | `floor_source` | Bevestigd | Percentage |
+|---|---|---|---|---|---|
+| uit | onleesbaar | `configured_min` | `default` | false | c |
+| uit | leesbaar, max(v, H) boven c, v minstens H | `inverter_cutoff` | `inverter_register` | true | v |
+| uit | leesbaar, max(v, H) boven c, v onder H | `hard_minimum` | `hard_minimum` | true | H |
+| uit | leesbaar, max(v, H) hoogstens c | `configured_min` | `configured_minimum` | true | c |
+| aan | onleesbaar | `hard_minimum` | `default` | false | H |
+| aan | leesbaar, v minstens H | `inverter_cutoff` | `inverter_register` | true | v |
+| aan | leesbaar, v onder H | `hard_minimum` | `hard_minimum` | true | H |
+
+Met de reserve aan voedt het ingestelde minimum de vloer niet, dus `configured_min` kan alleen bepalen met de reserve uit. Verhoogd of niet verhoogd geeft dezelfde binding en bron.
+
 ## Welke beslissing is uitgevoerd? (blok `battery_plan`)
 
-Het blok `battery_plan` is het oude informatieve plan. De actie, het gevraagde vermogen en
-het gepubliceerde vermogen staan onder `legacy_decision` met `executed: false`: ze zijn niet
-wat de batterij deed en kunnen daarvan afwijken. `executed_decision_key` (`quarter_decision`)
-noemt de diagnostiek-sleutel met de echte beslissing van het huidige kwartier. Het attribuut
-`reserve_pct` van de LP-plansensor toont de ondergrens die plan en schrijver gebruiken
+Het blok `battery_plan` bevat geen batterijadvies: er staan geen actie, gevraagd vermogen
+of gepubliceerd vermogen in. `quarter_decision` is de enige beslissing van het huidige
+kwartier, en `executed_decision_key` (`quarter_decision`) noemt die diagnostiek-sleutel.
+Het blok houdt de reserve, het model, de toestand, de prognose en de bruikbare energie
+onder `published`. Het attribuut `reserve_pct` van de LP-plansensor toont de ondergrens die plan en schrijver gebruiken
 (`write_floor_percent`), niet het beleidsdoel.
+
+## Is de ondergrensvasthouding actief? (blok `emergency_reserve.floor_hold`)
+
+Rapportageblok naast `emergency_reserve.enforcement`, zonder gedragswijziging. Het laat zien of de eigen 0 kW-vasthouding bestaat, zodat een ontbrekende of geblokkeerde vasthouding te onderscheiden is van een gezonde. Zeven sleutels:
+
+- `armed`: waar zolang een vasthouding is vastgelegd.
+- `threshold_percent`: de SoC waarop of waaronder een vasthouding nodig is (`floor_percent` plus de herinschakelmarge); `null` zonder bekende ondergrens.
+- `floor_percent`: de ondergrens waarop de vasthouding wordt geschreven (de schrijfondergrens: planondergrens, noodreserve en teruggelezen omvormergrens, de hoogste telt); `null` als onbekend.
+- `last_write_at`: ISO-tijd waarop de actieve vasthouding voor het laatst is geschreven, of `null`.
+- `last_reason`: resultaat van de laatste handhavingspoging (bijvoorbeeld `written` of een blokkeerreden), of `null`.
+- `soc_within_margin_without_hold`: teller (in geheugen, na herstart op nul) van handhavingsticks met bekende SoC op of onder `threshold_percent` zonder actieve vasthouding. Ticks met onbekende SoC of ondergrens tellen nooit mee.
+- `soc_within_margin_without_hold_active`: waar zolang de laatste handhavingstick zo'n tick was.
 
 ## Wat er níet in de diagnostiek staat
 
@@ -338,3 +454,31 @@ maar nooit de reeks zelf.
 
 [Problemen oplossen](troubleshooting.md) · [Sensoren en entiteiten](entities.md) ·
 [Hoe werkt Alpha EMS?](how-it-works.md)
+
+## Is het tarief van volgend jaar gereed?
+
+Het `price`-blok bevat een `tariff_status_check`-blok naast `tariff_gate`. Eén keer per
+lokale dag (en één keer bij het opstarten) controleert de integratie in de meegeleverde
+registry het profiel van de actieve leverancier voor het volgende kalenderjaar (lokaal
+jaar + 1; op 1 januari schuift het naar het jaar erna). Er is geen netwerk nodig, het
+werkt ook met de optie voor het bijwerken van de registry op afstand uit, en het maakt
+geen reparatiemelding of notificatie aan. Het blok bevat `checked_local_date`, `year`,
+`supplier_id`, `contract_id`, `profile_status` (`ready`, `no_profile` of `no_supplier`),
+`missing_kinds`, `unconfirmed_kinds`, `statutory_status` (status per wettelijk veld) en
+`next_year_ready`. Het toont alleen namen, nooit bedragen. Voordat de eerste controle
+gedraaid heeft is het hele blok `null`.
+
+### Prijsbewaking en laatste herplanning
+
+Het `price`-blok bevat een `watch`-blok naast `tariff_gate`. Het toont of Alpha EMS een
+prijsupdate zag en wat het ermee deed: `last_price_update_seen_at` (tijdzonebewust moment
+van de laatste prijsgebeurtenis), `last_signature` (een controlegetal van de bewaakte
+prijsdagen, nooit een prijs), `watched_entities`, `events_seen` en
+`events_ignored_identical` (gebeurtenissen zonder prijswijziging). Vóór de eerste
+gebeurtenis zijn de tijden `null` en de tellers `0`.
+
+Het `ems_shadow`-blok bevat een `last_replan`-blok naast `last_trigger`: `trigger` en
+`reason` (de planneroorzaak, bijvoorbeeld `price_set`, `quarter`, `initial` of `season`),
+`at` (wanneer de herplanning liep) en `price_event_to_replan_seconds` (seconden van de
+prijsgebeurtenis tot de herplanning; alleen gezet bij een `price_set`-herplanning, anders
+`null`). Alleen diagnostiek: geen entiteit en geen notificatie.

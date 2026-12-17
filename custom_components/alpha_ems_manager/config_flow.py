@@ -27,6 +27,7 @@ from itertools import pairwise
 from typing import Any, ClassVar
 
 import voluptuous as vol
+from homeassistant.components.diagnostics import REDACTED
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
@@ -61,6 +62,7 @@ from .const import (
     CONF_BATTERY_CHARGE_ENERGY_ENTITY,
     CONF_BATTERY_DISCHARGE_ENERGY_ENTITY,
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
+    CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     CONF_BATTERY_INVESTMENT_DATE,
     CONF_BATTERY_INVESTMENT_EUR,
     CONF_BATTERY_MAX_CHARGE_KW,
@@ -68,9 +70,11 @@ from .const import (
     CONF_BATTERY_MIN_SOC_PERCENT,
     CONF_BATTERY_POWER_ENTITY,
     CONF_BATTERY_POWER_SIGN,
+    CONF_BATTERY_RESIDUAL_VALUE_PERCENT,
     CONF_BATTERY_SOC_ENTITY,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    CONF_BATTERY_WARRANTY_CYCLES,
     CONF_BOILER_CONTROL_ENABLED,
     CONF_BOILER_DEVICE,
     CONF_BOILER_INVESTMENT_EUR,
@@ -104,6 +108,8 @@ from .const import (
     CONF_EMERGENCY_TARGET_NORMAL,
     CONF_EMERGENCY_TARGET_STORM,
     CONF_EMERGENCY_TARGET_WINTER,
+    CONF_EMERGENCY_WINTER_END_MONTH,
+    CONF_EMERGENCY_WINTER_START_MONTH,
     CONF_ENERGY_PREFILL_SOURCES,
     CONF_ENERGY_TAX_EUR_KWH,
     CONF_ENERGY_TAX_TABLE,
@@ -121,6 +127,7 @@ from .const import (
     CONF_EV_REQUIRED_ENERGY_KWH,
     CONF_EXPORT_FLOOR_EUR_KWH,
     CONF_EXPORT_TAX_REFUND_EUR_KWH,
+    CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     CONF_FEED_IN_FEE_EUR_KWH,
     CONF_FRANK_ENTRY_ID,
     CONF_GRID_CHARGE_BUDGET_KWH,
@@ -138,6 +145,9 @@ from .const import (
     CONF_MAX_EXPORT_KW,
     CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_NAME,
+    CONF_NETTING_PERIOD_START_DAY,
+    CONF_NETTING_PERIOD_START_MONTH,
+    CONF_NETTING_YTD_BALANCE_KWH,
     CONF_OTHER_ONE_TIME_CREDIT_EUR,
     CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_OWN_PRICE_SOURCE_ORDER,
@@ -185,9 +195,9 @@ from .const import (
     DEFAULT_ALLOW_GRID_CHARGING,
     DEFAULT_ALPHAESS_EXTENDED_ALLOWLIST,
     DEFAULT_AUTO_DASHBOARD,
+    DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     DEFAULT_BATTERY_MIN_SOC_PERCENT,
     DEFAULT_BATTERY_POWER_SIGN,
-    DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     DEFAULT_BOILER_CONTROL_ENABLED,
     DEFAULT_BOILER_PLANNING_ENABLED,
     DEFAULT_BOILER_POWER_MAX_KW,
@@ -205,6 +215,8 @@ from .const import (
     DEFAULT_EMERGENCY_TARGET_NORMAL,
     DEFAULT_EMERGENCY_TARGET_STORM,
     DEFAULT_EMERGENCY_TARGET_WINTER,
+    DEFAULT_EMERGENCY_WINTER_END_MONTH,
+    DEFAULT_EMERGENCY_WINTER_START_MONTH,
     DEFAULT_ENERGY_TAX_TABLE,
     DEFAULT_EV_CONTROL_ENABLED,
     DEFAULT_EV_DEPARTURE_TIME,
@@ -214,6 +226,7 @@ from .const import (
     DEFAULT_EV_POWER_MIN_W,
     DEFAULT_EV_REQUIRED_ENERGY_KWH,
     DEFAULT_EXPORT_FLOOR_EUR_KWH,
+    DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     DEFAULT_GRID_CHARGE_BUDGET_KWH,
     DEFAULT_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     DEFAULT_GRID_POWER_SIGN,
@@ -238,10 +251,13 @@ from .const import (
     GRID_SIGN_OPTIONS,
     MAX_AIRCO_POWER_MAX_KW,
     MAX_BATTERY_CAPACITY_KWH,
+    MAX_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     MAX_BATTERY_INVESTMENT_EUR,
     MAX_BATTERY_POWER_KW,
+    MAX_BATTERY_RESIDUAL_VALUE_PERCENT,
     MAX_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     MAX_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    MAX_BATTERY_WARRANTY_CYCLES,
     MAX_BOILER_POWER_MAX_KW,
     MAX_BOILER_TEMP_C,
     MAX_BOILER_VOLUME_L,
@@ -250,19 +266,24 @@ from .const import (
     MAX_EV_CURRENT_A,
     MAX_EV_POWER_W,
     MAX_EV_REQUIRED_ENERGY_KWH,
+    MAX_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     MAX_GRID_CHARGE_BUDGET_KWH,
     MAX_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     MAX_MINIMUM_TRADE_GAIN_EUR,
     MAX_PRICE_RETENTION_DAYS,
     MIN_AIRCO_POWER_MAX_KW,
     MIN_BATTERY_CAPACITY_KWH,
+    MIN_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
     MIN_BATTERY_POWER_KW,
+    MIN_BATTERY_RESIDUAL_VALUE_PERCENT,
     MIN_BATTERY_ROUND_TRIP_EFFICIENCY_PERCENT,
     MIN_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    MIN_BATTERY_WARRANTY_CYCLES,
     MIN_BOILER_POWER_MAX_KW,
     MIN_BOILER_TEMP_C,
     MIN_BOILER_VOLUME_L,
     MIN_CONTROL_EXPORT_MARGIN_PERCENT,
+    MIN_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     MIN_GRID_CHARGE_BUDGET_KWH,
     MIN_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     MIN_MINIMUM_TRADE_GAIN_EUR,
@@ -334,6 +355,7 @@ from .ems.outage.validation_gate import (
 )
 from .ems.tariffs import parse_tax_table
 from .ems.tariffs.from_options import options_from_mapping
+from .ems.tariffs.netting_period import is_valid_period_start
 from .ems.tariffs.registry import Profile, Registry, next_profile_after, profile_at
 from .ems.tariffs.rule_status import OVERRIDE, tariff_rule_statuses
 from .ems.tariffs.rules import CONFIRMED
@@ -349,6 +371,12 @@ from .option_provenance import (
     origin_for,
     origins_text,
     record_user_origins,
+)
+from .options_merge import (
+    CLEAR_PREFIX,
+    add_clear_fields,
+    clear_field_name,
+    merge_options,
 )
 from .setup_profile import (
     CONFIDENCE_LABELS,
@@ -467,6 +495,15 @@ _BOILER_DEMAND_SELECTOR = _number_selector(
 _EV_DEMAND_SELECTOR = _number_selector(
     minimum=0, maximum=MAX_DEVICE_DEMAND_KWH_DAY["ev"], step=0.1, unit="kWh"
 )
+
+#: Year-to-date import minus export from the energy meters (2026 only).
+_NETTING_YTD_SELECTOR = _number_selector(
+    minimum=0, maximum=100000, step=0.01, unit="kWh"
+)
+
+#: Start of the netting settlement period: whole month and day.
+_NETTING_MONTH_SELECTOR = _number_selector(minimum=1, maximum=12, step=1, unit="")
+_NETTING_DAY_SELECTOR = _number_selector(minimum=1, maximum=31, step=1, unit="")
 
 #: The Phase-3 hardware facts that have no default, in form order.
 #:
@@ -741,6 +778,42 @@ _AIRCO_OPTIONAL_ENTITY_KEYS = (
     CONF_WEATHER_FALLBACK_ENTITY,
 )
 
+#: Optional keys cleared through a ``clear_<key>`` checkbox. The airco device
+#: list clears by an explicitly submitted empty list and gets no checkbox.
+_AIRCO_CLEAR_CHECKBOX_KEYS = tuple(
+    key for key in _AIRCO_OPTIONAL_ENTITY_KEYS if key != CONF_AIRCO_DEVICES
+)
+
+
+def _page_clearable(schema: vol.Schema) -> tuple[str, ...]:
+    """Return the keys of ``schema`` that are cleared through a checkbox."""
+    page_keys = {str(key) for key in schema.schema}
+    return tuple(k for k in _AIRCO_CLEAR_CHECKBOX_KEYS if k in page_keys)
+
+
+#: Optional keys of the economics page cleared through a ``clear_<key>`` checkbox.
+_ECONOMICS_CLEARABLE: tuple[str, ...] = (
+    CONF_MAX_EXPORT_KW,
+    CONF_BATTERY_INVESTMENT_EUR,
+    CONF_BATTERY_SUBSIDY_EUR,
+    CONF_OTHER_ONE_TIME_CREDIT_EUR,
+    CONF_BATTERY_INVESTMENT_DATE,
+    CONF_BOILER_INVESTMENT_EUR,
+    CONF_PV_INVESTMENT_EUR,
+    CONF_HEAT_PUMP_INVESTMENT_EUR,
+)
+#: Optional keys of the supplier page cleared through a checkbox.
+_SUPPLIER_CLEARABLE: tuple[str, ...] = (CONF_SUPPLIER_ID, CONF_CONTRACT_ID)
+#: Statutory overrides of the advanced supplier page cleared through a checkbox
+#: (empty means automatic). The export floor clears back to its default.
+_SUPPLIER_ADVANCED_CLEARABLE: tuple[str, ...] = (
+    CONF_ENERGY_TAX_EUR_KWH,
+    CONF_EXPORT_TAX_REFUND_EUR_KWH,
+    CONF_FEED_IN_FEE_EUR_KWH,
+    CONF_EXPORT_FLOOR_EUR_KWH,
+)
+
+
 _TRADE_GAIN_SELECTOR = _number_selector(
     minimum=MIN_MINIMUM_TRADE_GAIN_EUR,
     maximum=MAX_MINIMUM_TRADE_GAIN_EUR,
@@ -773,6 +846,21 @@ _THROUGHPUT_COST_SELECTOR = _number_selector(
     unit="EUR/kWh",
 )
 
+#: Per exported battery kWh; a step of a tenth of a cent so 0.01 is exact.
+_BATTERY_EXPORT_MARGIN_SELECTOR = _number_selector(
+    minimum=MIN_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+    maximum=MAX_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+    step=0.001,
+    unit="EUR/kWh",
+)
+
+_EXPORT_UNCERTAINTY_CAP_SELECTOR = _number_selector(
+    minimum=MIN_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
+    maximum=MAX_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
+    step=0.001,
+    unit="EUR/kWh",
+)
+
 
 #: What the battery cost, offered for the first time in beta.42.
 #:
@@ -790,6 +878,19 @@ _TARIFF_PRICE_SELECTOR = selector.NumberSelector(
     )
 )
 
+
+_WARRANTY_CYCLES_SELECTOR = _number_selector(
+    minimum=MIN_BATTERY_WARRANTY_CYCLES,
+    maximum=MAX_BATTERY_WARRANTY_CYCLES,
+    step=1,
+    unit="cycles",
+)
+_RESIDUAL_VALUE_SELECTOR = _number_selector(
+    minimum=MIN_BATTERY_RESIDUAL_VALUE_PERCENT,
+    maximum=MAX_BATTERY_RESIDUAL_VALUE_PERCENT,
+    step=1,
+    unit="%",
+)
 
 _INVESTMENT_SELECTOR = _number_selector(
     minimum=0.0,
@@ -828,6 +929,16 @@ _EV_VEHICLE_KEYS = (
     CONF_EV_GRID_IMPORT_LIMIT_KW,
 )
 _EV_PERCENT_KEYS = (*_EV_SOC_KEYS, CONF_EV_CHARGE_EFFICIENCY)
+#: EV keys with a clear checkbox: the optional vehicle fields and the charger
+#: power entity. The other vehicle fields always carry a form default.
+_EV_CLEARABLE = (
+    CONF_EV_POWER_ENTITY,
+    *EV_DEPARTURE_DAY_KEYS,
+    CONF_EV_MANUAL_KWH,
+    CONF_EV_MANUAL_KM,
+    CONF_EV_KWH_PER_100KM,
+    CONF_EV_GRID_IMPORT_LIMIT_KW,
+)
 
 
 def _validate_ev_vehicle(fields: dict[str, Any]) -> dict[str, str]:
@@ -1084,13 +1195,28 @@ def _economics_schema(
                 CONF_MAX_EXPORT_KW,
                 description={"suggested_value": current(CONF_MAX_EXPORT_KW, None)},
             ): _MAX_EXPORT_SELECTOR,
-            vol.Required(
+            vol.Optional(
                 CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
-                default=current(
-                    CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
-                    DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
-                ),
+                description={
+                    "suggested_value": current(
+                        CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH, None
+                    )
+                },
             ): _THROUGHPUT_COST_SELECTOR,
+            vol.Required(
+                CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+                default=current(
+                    CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+                    DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+                ),
+            ): _BATTERY_EXPORT_MARGIN_SELECTOR,
+            vol.Required(
+                CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
+                default=current(
+                    CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
+                    DEFAULT_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
+                ),
+            ): _EXPORT_UNCERTAINTY_CAP_SELECTOR,
             vol.Required(
                 CONF_ALLOW_GRID_CHARGING,
                 default=current(CONF_ALLOW_GRID_CHARGING, DEFAULT_ALLOW_GRID_CHARGING),
@@ -1123,6 +1249,22 @@ def _economics_schema(
                     "suggested_value": current(CONF_BATTERY_SUBSIDY_EUR, None)
                 },
             ): _INVESTMENT_SELECTOR,
+            # Wear derivation inputs. Stored only when set (empty keeps the stored
+            # value); an absent key means the documented default applies.
+            vol.Optional(
+                CONF_BATTERY_WARRANTY_CYCLES,
+                description={
+                    "suggested_value": current(CONF_BATTERY_WARRANTY_CYCLES, None)
+                },
+            ): _WARRANTY_CYCLES_SELECTOR,
+            vol.Optional(
+                CONF_BATTERY_RESIDUAL_VALUE_PERCENT,
+                description={
+                    "suggested_value": current(
+                        CONF_BATTERY_RESIDUAL_VALUE_PERCENT, None
+                    )
+                },
+            ): _RESIDUAL_VALUE_SELECTOR,
             vol.Optional(
                 CONF_OTHER_ONE_TIME_CREDIT_EUR,
                 description={
@@ -1390,7 +1532,9 @@ def _supplier_terms_schema(
                     default=vat_basis.get(comp.kind, comp.incl_vat),
                 )
             ] = selector.BooleanSelector()
-    return vol.Schema(fields)
+    return add_clear_fields(
+        vol.Schema(fields), [_override_key(comp.kind) for comp in profile.components]
+    )
 
 
 _COMPONENT_TEXT: dict[str, dict[str, Any]] = {
@@ -1777,9 +1921,49 @@ _LEARNED_OVERRIDE_KEYS: tuple[str, ...] = (
     CONF_BATTERY_EFFICIENCY_OVERRIDE,
     CONF_BOILER_KWH_DAY_OVERRIDE,
     CONF_EV_KWH_DAY_OVERRIDE,
+    CONF_NETTING_YTD_BALANCE_KWH,
+    CONF_NETTING_PERIOD_START_MONTH,
+    CONF_NETTING_PERIOD_START_DAY,
     CONF_GRID_POWER_ALT_ENTITY,
     CONF_PV_POWER_ALT_ENTITY,
 )
+
+
+def _stored_period_start(
+    current: Callable[[str, Any], Any],
+) -> tuple[int | None, int | None]:
+    """Return the stored settlement start as form suggestions.
+
+    A cleared (None), partial, non-numeric or stale pair (such as 31 April)
+    is shown empty, so the frontend's own defaults submit without an error and
+    never carry ``vol.UNDEFINED``.
+    """
+    month = current(CONF_NETTING_PERIOD_START_MONTH, None)
+    day = current(CONF_NETTING_PERIOD_START_DAY, None)
+    if not is_valid_period_start(month, day):
+        return None, None
+    return int(month), int(day)
+
+
+def _validate_netting_period(
+    submitted: Mapping[str, Any], stored: Callable[[str, Any], Any]
+) -> dict[str, str]:
+    """Return the error of a netting period start that is not a real date.
+
+    Month and day are checked together (stored values fill in a field that is
+    absent from the submission); a partially filled pair is unset, not an error.
+    """
+    month = submitted.get(CONF_NETTING_PERIOD_START_MONTH)
+    day = submitted.get(CONF_NETTING_PERIOD_START_DAY)
+    if month is None and day is None:
+        return {}
+    if month is None:
+        month = stored(CONF_NETTING_PERIOD_START_MONTH, None)
+    if day is None:
+        day = stored(CONF_NETTING_PERIOD_START_DAY, None)
+    if month is None or day is None or is_valid_period_start(month, day):
+        return {}
+    return {CONF_NETTING_PERIOD_START_DAY: "netting_period_invalid_date"}
 
 
 def _learned_override_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
@@ -1808,6 +1992,20 @@ def _learned_override_schema(current: Callable[[str, Any], Any]) -> vol.Schema:
                     "suggested_value": current(CONF_EV_KWH_DAY_OVERRIDE, None)
                 },
             ): _EV_DEMAND_SELECTOR,
+            vol.Optional(
+                CONF_NETTING_YTD_BALANCE_KWH,
+                description={
+                    "suggested_value": current(CONF_NETTING_YTD_BALANCE_KWH, None)
+                },
+            ): _NETTING_YTD_SELECTOR,
+            vol.Optional(
+                CONF_NETTING_PERIOD_START_MONTH,
+                description={"suggested_value": _stored_period_start(current)[0]},
+            ): _NETTING_MONTH_SELECTOR,
+            vol.Optional(
+                CONF_NETTING_PERIOD_START_DAY,
+                description={"suggested_value": _stored_period_start(current)[1]},
+            ): _NETTING_DAY_SELECTOR,
             vol.Optional(
                 CONF_GRID_POWER_ALT_ENTITY,
                 description={
@@ -2236,6 +2434,8 @@ _ADVANCED_MOVED_KEYS: tuple[str, ...] = (
     CONF_MINIMUM_TRADE_GAIN_EUR,
     CONF_GRID_CHARGE_MARGIN_EUR_PER_KWH,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+    CONF_EXPORT_UNCERTAINTY_CAP_EUR_PER_KWH,
     CONF_OWN_PRICE_SOURCE_ENABLED,
     CONF_OWN_PRICE_SOURCE_ORDER,
     CONF_ENTSOE_TOKEN,
@@ -2669,7 +2869,27 @@ _EMERGENCY_TARGET_DEFAULTS = (
     DEFAULT_EMERGENCY_TARGET_STORM,
     DEFAULT_EMERGENCY_TARGET_ANNOUNCED,
 )
-# Optional keys: an emptied field is absent from the input and must be cleared.
+# Winter window months of the emergency step (whole numbers 1..12).
+_EMERGENCY_WINTER_MONTH_DEFAULTS = {
+    CONF_EMERGENCY_WINTER_START_MONTH: DEFAULT_EMERGENCY_WINTER_START_MONTH,
+    CONF_EMERGENCY_WINTER_END_MONTH: DEFAULT_EMERGENCY_WINTER_END_MONTH,
+}
+
+
+def _valid_month(value: Any, default: int) -> int:
+    """Return ``value`` as a whole month 1..12, else ``default``."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    return int(value) if value == int(value) and 1 <= value <= 12 else default
+
+
+# Marker the diagnostics redaction puts in place of a secret value. It is never
+# a real value, so the emergency step ignores it for every stored value.
+_REDACTION_MARKER = "**REDACTED**"
+# Field of the emergency step that lists the values to clear; never stored.
+CONF_EMERGENCY_CLEAR_FIELDS = "emergency_clear_fields"
+# Optional keys: absent from the input keeps the stored value, present and
+# empty clears it.
 _EMERGENCY_OPTIONAL_KEYS = (
     CONF_EMERGENCY_CRITICAL_LOAD_KW,
     CONF_EMERGENCY_POSTCODE,
@@ -2847,6 +3067,14 @@ def _emergency_schema(
         optional(CONF_EMERGENCY_CALENDAR_ENTITY): selector.EntitySelector(
             selector.EntitySelectorConfig(domain="calendar")
         ),
+        vol.Optional(CONF_EMERGENCY_CLEAR_FIELDS): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[*_EMERGENCY_OPTIONAL_KEYS, *(k for k, _ in _OUTAGE_KINDS)],
+                multiple=True,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+                translation_key=CONF_EMERGENCY_CLEAR_FIELDS,
+            )
+        ),
     }
     percent = selector.NumberSelector(
         selector.NumberSelectorConfig(
@@ -2863,6 +3091,17 @@ def _emergency_schema(
         fields[vol.Required(key, default=round(float(current(key, default)) * 100))] = (
             percent
         )
+    month = selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=1, max=12, step=1, mode=selector.NumberSelectorMode.BOX
+        )
+    )
+    for key, month_default in _EMERGENCY_WINTER_MONTH_DEFAULTS.items():
+        fields[
+            vol.Required(
+                key, default=_valid_month(current(key, month_default), month_default)
+            )
+        ] = month
     return vol.Schema(fields)
 
 
@@ -3104,6 +3343,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             return entry.options.get(key, entry.data.get(key, default))
 
         schema = _control_mode_schema(current)
+        schema = add_clear_fields(schema, _page_clearable(schema))
         if user_input is not None:
             return self._save_merged(user_input, schema)
         return self.async_show_form(
@@ -3134,6 +3374,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 **_page_schema(_control_schema(current), (CONF_AIRCO_DEVICE,)).schema,
             }
         )
+        schema = add_clear_fields(schema, _page_clearable(schema))
         if user_input is not None:
             return self._save_merged(user_input, schema)
         suggested = await self._control_target_suggestions()
@@ -3228,6 +3469,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 ).schema,
             }
         )
+        schema = add_clear_fields(schema, _page_clearable(schema))
         if user_input is not None:
             return self._save_merged(user_input, schema)
         return self.async_show_form(
@@ -3269,45 +3511,32 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             }
         )
         schema = vol.Schema({**schema.schema, **meters.schema})
+        clearable = (*_ADVANCED_METER_KEYS, *_LEARNED_OVERRIDE_KEYS)
+        schema = add_clear_fields(schema, clearable)
         errors: dict[str, str] = {}
         if user_input is not None:
             if CONF_OWN_PRICE_SOURCE_ORDER in user_input:
                 errors = _validate_price_source_order(user_input)
+            if not errors:
+                errors = _validate_netting_period(user_input, current)
             daily = user_input.get(CONF_DAILY_HOUSE_LOAD_ENTITY)
             if daily and not errors:
                 error = validate_energy_entity(self.hass, daily)
                 if error:
                     errors[CONF_DAILY_HOUSE_LOAD_ENTITY] = error
             if not errors:
-                merged = {**entry.options, **user_input}
-                # The frontend omits a cleared optional field, so an absent
-                # meter/override key normally means "cleared". A submit that
-                # carries no key of the whole advanced schema is a partial
-                # submit instead and keeps every stored value. A real submit
-                # always carries the boolean own-price-source switch (the
-                # frontend sends booleans even when false) and every field
-                # that still holds a stored value (suggested value of the
-                # optional fields, moved keys via ``current``). Accepted
-                # residual case: a real submit with every field of the page
-                # empty is treated as partial and keeps the values; the user
-                # can clear through any other field being present.
-                # Keys with a schema default are ignored: voluptuous injects
-                # them into every submit, even an empty one.
-                partial = not any(
-                    str(key) in user_input
-                    for key in schema.schema
-                    if key.default is vol.UNDEFINED
-                )
-                if not partial:
-                    for key in (*_ADVANCED_METER_KEYS, *_LEARNED_OVERRIDE_KEYS):
-                        if key not in user_input:
-                            merged[key] = None
-                # Moved fields are never popped: an absent key keeps its
-                # stored value. Only normalise what was submitted.
-                if CONF_ENTSOE_TOKEN in user_input:
-                    merged[CONF_ENTSOE_TOKEN] = str(
-                        user_input[CONF_ENTSOE_TOKEN] or ""
+                submitted = dict(user_input)
+                if CONF_ENTSOE_TOKEN in submitted:
+                    # An empty token clears it; REDACTED never overwrites it.
+                    submitted[CONF_ENTSOE_TOKEN] = str(
+                        submitted[CONF_ENTSOE_TOKEN] or ""
                     ).strip()
+                # Absent keeps the stored value. An override or meter is
+                # cleared to an explicit None (shadowing the entry data) only
+                # through its clear checkbox.
+                merged = self._merge_page(
+                    submitted, schema, clearable, none_on_clear=clearable
+                )
                 if CONF_OWN_PRICE_SOURCE_ORDER in user_input:
                     merged[CONF_OWN_PRICE_SOURCE_ORDER] = list(
                         user_input[CONF_OWN_PRICE_SOURCE_ORDER]
@@ -3365,6 +3594,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 **_preferences_schema({"heating"}, current).schema,
             }
         )
+        schema = add_clear_fields(schema, _page_clearable(schema))
         errors: dict[str, str] = {}
         if user_input is not None:
             errors = _validate_preferences({"heating"}, user_input)
@@ -3386,6 +3616,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             return entry.options.get(key, entry.data.get(key, default))
 
         schema = _page_schema(_control_schema(current), _AIRCO_PAGE_KEYS)
+        schema = add_clear_fields(schema, _page_clearable(schema))
         errors: dict[str, str] = {}
         if user_input is not None:
             heat = user_input.get(CONF_AIRCO_HEAT_BELOW_C, DEFAULT_AIRCO_HEAT_BELOW_C)
@@ -3427,19 +3658,61 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             errors=errors,
         )
 
+    def _merge_page(
+        self,
+        user_input: Mapping[str, Any],
+        schema: vol.Schema,
+        clearable: tuple[str, ...] = (),
+        none_on_clear: tuple[str, ...] = (),
+    ) -> dict[str, Any]:
+        """Return the stored options updated with one submitted page.
+
+        Absent keeps the stored value; a key is cleared only through its
+        ``clear_<key>`` checkbox (or an explicit empty string).
+        """
+        page_keys = {
+            k
+            for k in (*(str(key) for key in schema.schema), *user_input)
+            if not k.startswith(CLEAR_PREFIX)
+        }
+        return merge_options(
+            self.config_entry.options,
+            user_input,
+            page_keys=page_keys,
+            clearable=clearable,
+            none_on_clear=none_on_clear,
+        )
+
     def _save_merged(
         self, user_input: dict[str, Any], schema: vol.Schema
     ) -> ConfigFlowResult:
-        """Merge a page into the options; a cleared optional entity is dropped."""
-        page_keys = {str(key) for key in schema.schema}
-        kept = {
+        """Merge a page into the options; absent keeps the stored value.
+
+        An optional entity is cleared only through its ``clear_<key>`` checkbox
+        and the airco device list only by a submitted empty list.
+        """
+        clearable = _page_clearable(schema)
+        # A list holding the redaction marker is ignored like a bare marker.
+        user_input = {
             k: v
-            for k, v in self.config_entry.options.items()
-            if k not in _AIRCO_OPTIONAL_ENTITY_KEYS
-            or k not in page_keys
-            or k in user_input
+            for k, v in user_input.items()
+            if not (isinstance(v, list) and _REDACTION_MARKER in v)
         }
-        return self.async_create_entry(title="", data={**kept, **user_input})
+        page_keys = {
+            k
+            for k in (
+                *(str(key) for key in schema.schema),
+                *user_input,
+            )
+            if not k.startswith(CLEAR_PREFIX)
+        }
+        merged = merge_options(
+            self.config_entry.options,
+            user_input,
+            page_keys=page_keys,
+            clearable=clearable,
+        )
+        return self.async_create_entry(title="", data=merged)
 
     def _is_usable_power(self, entity_id: str) -> bool:
         """Return whether ``entity_id`` is a real power sensor, not a kWh counter."""
@@ -3454,9 +3727,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
 
         One page holds the emergency reserve settings (including the reserve
         override) and the outage selection. Off by default. Targets are stored
-        as fractions; an emptied optional field is dropped from the stored
-        options so it can be cleared. The outage selection lives in the outage
-        store, not in the entry options.
+        as fractions; an optional key absent from the input keeps its stored
+        value, a present empty one or one listed in the clear field is
+        dropped. The outage selection lives in the outage store, not in the
+        entry options.
         """
         entry = self.config_entry
 
@@ -3481,6 +3755,14 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         days_required = required_shadow_days(entry.options)
         errors: dict[str, str] = {}
         if user_input is not None:
+            # The redaction marker is ignored: as if the key were absent.
+            user_input = {
+                k: v
+                for k, v in user_input.items()
+                if v != _REDACTION_MARKER
+                and not (isinstance(v, list) and _REDACTION_MARKER in v)
+            }
+            clear_fields = set(user_input.pop(CONF_EMERGENCY_CLEAR_FIELDS, None) or [])
             postcode = str(user_input.get(CONF_EMERGENCY_POSTCODE) or "").strip()
             if postcode and not (
                 len(postcode) == 4 and postcode.isascii() and postcode.isdigit()
@@ -3495,7 +3777,13 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             existing = {(t.kind, t.target_id): t for t in policy.targets}
             outage_targets: list[TargetPolicy] = []
             for key, kind in _OUTAGE_KINDS:
-                for target_id in dict.fromkeys(user_input.get(key) or []):
+                if key in clear_fields:
+                    wanted: list[str] = []
+                elif key in user_input:
+                    wanted = list(user_input[key] or [])
+                else:
+                    wanted = selected[key]
+                for target_id in dict.fromkeys(wanted):
                     outage_targets.append(
                         existing.get((kind, target_id))
                         or TargetPolicy(target_id, kind, PRIORITY_P2)
@@ -3556,20 +3844,23 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 data = {
                     k: v
                     for k, v in entry.options.items()
-                    if k not in _EMERGENCY_OPTIONAL_KEYS
-                    and k not in _RETIRED_OPTION_KEYS_2_9
+                    if k not in _RETIRED_OPTION_KEYS_2_9
                 }
                 data.update(
                     {k: v for k, v in user_input.items() if k not in outage_keys}
                 )
-                if postcode:
-                    data[CONF_EMERGENCY_POSTCODE] = postcode
-                else:
-                    data.pop(CONF_EMERGENCY_POSTCODE, None)
+                if CONF_EMERGENCY_POSTCODE in user_input:
+                    if postcode:
+                        data[CONF_EMERGENCY_POSTCODE] = postcode
+                    else:
+                        data.pop(CONF_EMERGENCY_POSTCODE, None)
                 for key in _EMERGENCY_TARGET_KEYS:
                     data[key] = float(user_input[key]) / 100
+                for key in _EMERGENCY_WINTER_MONTH_DEFAULTS:
+                    if key in user_input:
+                        data[key] = int(user_input[key])
                 for key in _EMERGENCY_OPTIONAL_KEYS:
-                    if data.get(key) in (None, ""):
+                    if key in clear_fields or data.get(key) in (None, ""):
                         data.pop(key, None)
                 if (
                     CONF_EMERGENCY_RESERVE_OVERRIDE_PERCENT not in user_input
@@ -3817,19 +4108,47 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 for k, v in user_input.items()
                 if k in _EV_VEHICLE_KEYS and v not in (None, "")
             }
-            errors.update(_validate_ev_vehicle(vehicle))
+            checked = dict(vehicle)
+            if (
+                CONF_EV_KWH_PER_100KM not in checked
+                and CONF_EV_KWH_PER_100KM not in user_input
+                and not user_input.get(clear_field_name(CONF_EV_KWH_PER_100KM))
+                and entry.options.get(CONF_EV_KWH_PER_100KM)
+            ):
+                # An absent field keeps its stored value, so it still counts.
+                checked[CONF_EV_KWH_PER_100KM] = entry.options[CONF_EV_KWH_PER_100KM]
+            errors.update(_validate_ev_vehicle(checked))
             if not errors:
-                merged = {
-                    k: v for k, v in entry.options.items() if k not in _EV_VEHICLE_KEYS
+                submitted = {
+                    k: v
+                    for k, v in user_input.items()
+                    if k not in _EV_VEHICLE_KEYS and v is not None
                 }
-                merged.update(
-                    {k: v for k, v in user_input.items() if k not in _EV_VEHICLE_KEYS}
+                submitted.update(_ev_vehicle_storage(vehicle))
+                # An emptied optional vehicle field ("") is an explicit clear.
+                submitted.update(
+                    {
+                        k: ""
+                        for k in _EV_VEHICLE_KEYS
+                        if user_input.get(k) == "" and k not in vehicle
+                    }
                 )
-                merged.update(_ev_vehicle_storage(vehicle))
-                # A cleared optional field vanishes from user_input; record it
-                # as an explicit None so it shadows the original entry data.
-                if CONF_EV_POWER_ENTITY not in user_input:
-                    merged[CONF_EV_POWER_ENTITY] = None
+                submitted.update(
+                    {k: v for k, v in user_input.items() if k.startswith(CLEAR_PREFIX)}
+                )
+                # Absent keeps the stored value; only the clear checkbox clears.
+                # The charger power entity is cleared to an explicit None so it
+                # shadows the original entry data; vehicle fields are removed.
+                merged = merge_options(
+                    entry.options,
+                    submitted,
+                    page_keys=[
+                        *(k for k in submitted if not k.startswith(CLEAR_PREFIX)),
+                        *_EV_CLEARABLE,
+                    ],
+                    clearable=_EV_CLEARABLE,
+                    none_on_clear=(CONF_EV_POWER_ENTITY,),
+                )
                 return self.async_create_entry(title="", data=merged)
 
         # Discovery first; the legacy token match only fills what it left empty.
@@ -3856,6 +4175,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 **_ev_vehicle_schema(current).schema,
             }
         )
+        schema = add_clear_fields(schema, _EV_CLEARABLE)
         return self.async_show_form(
             step_id="ev",
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
@@ -3891,23 +4211,9 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             ),
             exclude=True,
         )
+        schema = add_clear_fields(schema, _ECONOMICS_CLEARABLE)
         if user_input is not None:
-            data = {**entry.options, **user_input}
-            if CONF_MAX_EXPORT_KW not in user_input:
-                # Cleared field: no export limit.
-                data.pop(CONF_MAX_EXPORT_KW, None)
-            for key in (
-                CONF_BATTERY_INVESTMENT_EUR,
-                CONF_BATTERY_SUBSIDY_EUR,
-                CONF_OTHER_ONE_TIME_CREDIT_EUR,
-                CONF_BATTERY_INVESTMENT_DATE,
-                CONF_BOILER_INVESTMENT_EUR,
-                CONF_PV_INVESTMENT_EUR,
-                CONF_HEAT_PUMP_INVESTMENT_EUR,
-            ):
-                if key not in user_input:
-                    # Cleared field: unknown, never a stored 0.
-                    data.pop(key, None)
+            data = self._merge_page(user_input, schema, _ECONOMICS_CLEARABLE)
             return self.async_create_entry(title="", data=data)
         return self.async_show_form(
             step_id="economics",
@@ -3926,18 +4232,17 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         registry = await async_load_registry(self.hass)
         today = dt_util.now().date()
         schema = _page_schema(_economics_schema(current, registry), _SUPPLIER_PAGE_KEYS)
+        schema = add_clear_fields(schema, _SUPPLIER_CLEARABLE)
         errors: dict[str, str] = {}
         if user_input is not None:
             errors = _validate_supplier(registry, user_input, today)
             if not errors:
-                data = {**entry.options, **user_input}
-                for key in (CONF_SUPPLIER_ID, CONF_CONTRACT_ID):
-                    if not user_input.get(key):
-                        # Cleared field: no supplier, nothing stored.
-                        data.pop(key, None)
-                if CONF_SUPPLIER_ID not in data:
+                data = self._merge_page(user_input, schema, _SUPPLIER_CLEARABLE)
+                if user_input.get(clear_field_name(CONF_SUPPLIER_ID)) is True:
+                    # Explicit clear of the supplier: its dependent keys go too.
+                    data.pop(CONF_CONTRACT_ID, None)
                     data.pop(CONF_USER_TERMS, None)
-                if CONF_SUPPLIER_ID in data:
+                if user_input.get(CONF_SUPPLIER_ID):
                     self._pending_options = data
                     return await self.async_step_supplier_terms()
                 return self.async_create_entry(title="", data=data)
@@ -3959,20 +4264,16 @@ class AlphaEmsOptionsFlow(OptionsFlow):
 
         today = dt_util.now().date()
         schema = _page_schema(_economics_schema(current), _SUPPLIER_ADVANCED_KEYS)
+        schema = add_clear_fields(schema, _SUPPLIER_ADVANCED_CLEARABLE)
         errors: dict[str, str] = {}
         if user_input is not None:
             errors = _validate_statutory(user_input)
             if not errors:
-                data = {**entry.options, **user_input}
-                for key in (
-                    CONF_ENERGY_TAX_EUR_KWH,
-                    CONF_EXPORT_TAX_REFUND_EUR_KWH,
-                    CONF_FEED_IN_FEE_EUR_KWH,
-                ):
-                    if key not in user_input:
-                        # Cleared field: automatic value, no stored override.
-                        data.pop(key, None)
-                if CONF_EXPORT_FLOOR_EUR_KWH not in user_input:
+                data = self._merge_page(
+                    user_input, schema, _SUPPLIER_ADVANCED_CLEARABLE
+                )
+                if user_input.get(clear_field_name(CONF_EXPORT_FLOOR_EUR_KWH)) is True:
+                    # An empty floor is the default (off), stored explicitly.
                     data[CONF_EXPORT_FLOOR_EUR_KWH] = DEFAULT_EXPORT_FLOOR_EUR_KWH
                 # Not a form field: keep a stored override, never wipe it.
                 data[CONF_TARIFF_RULES_FROM] = str(
@@ -4040,30 +4341,50 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         except ValueError:
             terms = UserTerms()
         if user_input is not None:
-            overrides = tuple(
-                sorted(
-                    (comp.kind, float(user_input[_override_key(comp.kind)]))
-                    for comp in profile.components
-                    if user_input.get(_override_key(comp.kind)) is not None
-                )
-            )
-            vat_basis = tuple(
-                (kind, bool(user_input[_incl_vat_key(kind)]))
+            # Keep-on-absent: an override missing from the input keeps its
+            # stored value (and VAT flag); only ``clear_override_<kind>`` removes
+            # one. REDACTED never overwrites.
+            stored = dict(terms.overrides_for(profile))
+            stored_vat = dict(terms.incl_vat_for(profile))
+            merged = dict(stored)
+            merged_vat = dict(stored_vat)
+            submitted_vat = {
+                kind: bool(user_input[_incl_vat_key(kind)])
                 for kind in _VAT_CHOICE_KINDS
                 if user_input.get(_incl_vat_key(kind)) is not None
-            )
+            }
+            for comp in profile.components:
+                raw = user_input.get(_override_key(comp.kind))
+                if user_input.get(clear_field_name(_override_key(comp.kind))) is True:
+                    merged.pop(comp.kind, None)
+                    merged_vat.pop(comp.kind, None)
+                elif raw is not None and raw != REDACTED:
+                    merged[comp.kind] = float(raw)
+                    if comp.kind in submitted_vat:
+                        merged_vat[comp.kind] = submitted_vat[comp.kind]
+                elif comp.kind in merged and comp.kind in submitted_vat:
+                    merged_vat[comp.kind] = submitted_vat[comp.kind]
+            overrides = tuple(sorted(merged.items()))
+            vat_basis = tuple(sorted(merged_vat.items()))
             # The confirmation is stored against this profile only (version and
-            # valid_from); other profiles keep theirs, and unticking removes it.
+            # valid_from); other profiles keep theirs. An absent confirm field
+            # keeps the stored state; only an explicit untick removes it.
             terms = terms.with_overrides(profile, overrides, vat_basis)
-            if user_input["confirm_profile"]:
+            confirm = user_input.get("confirm_profile")
+            if confirm is None:
+                pass
+            elif confirm:
+                stored_components = terms.components_for(profile)
+                stored_conditions = terms.conditions_for(profile)
+                conditions = user_input.get("confirmed_conditions")
                 terms = terms.confirm_profile(
                     profile,
                     (
                         kind
                         for kind in unconfirmed_kinds(profile)
-                        if user_input.get(_confirm_key(kind))
+                        if user_input.get(_confirm_key(kind), kind in stored_components)
                     ),
-                    user_input.get("confirmed_conditions") or (),
+                    stored_conditions if conditions is None else conditions,
                 )
             else:
                 terms = terms.with_confirmation(profile, None)
@@ -4277,6 +4598,20 @@ class AlphaEmsOptionsFlow(OptionsFlow):
 
         frank_options = _entry_options(self.hass, DOMAIN_FRANK)
 
+        # Optional keys of this page that have a clear checkbox. Frank is only
+        # offered (and so only clearable) when a Frank entry exists; a stale id
+        # with no Frank entry installed is left as stored.
+        page_optional = (
+            CONF_DAILY_HOUSE_LOAD_ENTITY,
+            CONF_GRID_IMPORT_ENERGY_ENTITY,
+            CONF_GRID_EXPORT_ENERGY_ENTITY,
+            CONF_PV_POWER_ENTITY,
+            CONF_SOLCAST_ENTRY_ID,
+            *extra_cleared,
+            *((CONF_FRANK_ENTRY_ID,) if frank_options else ()),
+        )
+        clearable = tuple(k for k in page_optional if k in (*keys, *extra_cleared))
+
         if user_input is not None:
             errors = self._validate(user_input, keys, current)
             if extra_validate is not None:
@@ -4284,32 +4619,22 @@ class AlphaEmsOptionsFlow(OptionsFlow):
             if not errors:
                 # Start from the existing options so a key that is not part of
                 # this form -- now or after a future release adds one -- is
-                # never dropped by an unrelated edit.
-                merged = {**entry.options, **user_input}
-                # An optional field that the user cleared vanishes from
-                # user_input entirely. Deleting the key would not clear it,
-                # because the effective configuration falls back to entry.data,
-                # which still holds the original selection -- so the cleared
-                # state is recorded as an explicit None that shadows it.
-                for optional in (
-                    CONF_DAILY_HOUSE_LOAD_ENTITY,
-                    CONF_GRID_IMPORT_ENERGY_ENTITY,
-                    CONF_GRID_EXPORT_ENERGY_ENTITY,
-                    CONF_PV_POWER_ENTITY,
-                    CONF_SOLCAST_ENTRY_ID,
-                    *extra_cleared,
-                ):
-                    if optional in keys + extra_cleared and optional not in user_input:
-                        merged[optional] = None
-                # Clearing the Frank field switches the fallback off, but only
-                # when the field was offered; a stale id with no Frank entry
-                # installed is left as stored.
-                if (
-                    CONF_FRANK_ENTRY_ID in keys
-                    and frank_options
-                    and CONF_FRANK_ENTRY_ID not in user_input
-                ):
-                    merged[CONF_FRANK_ENTRY_ID] = None
+                # never dropped by an unrelated edit. An absent optional field
+                # keeps its stored value (the frontend omits an emptied
+                # field); it is cleared only by its clear checkbox. A cleared
+                # entity key is recorded as an explicit None that shadows
+                # entry.data, which would otherwise bring the original
+                # selection back. REDACTED never overwrites.
+                merged = merge_options(
+                    entry.options,
+                    user_input,
+                    page_keys=[
+                        *(k for k in user_input if not k.startswith(CLEAR_PREFIX)),
+                        *clearable,
+                    ],
+                    clearable=clearable,
+                    none_on_clear=clearable,
+                )
                 return self.async_create_entry(title="", data=merged)
 
         solcast_options = _entry_options(self.hass, DOMAIN_SOLCAST)
@@ -4528,6 +4853,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                 }
             )
 
+        schema = add_clear_fields(schema, clearable)
         return self.async_show_form(
             step_id=step_id,
             data_schema=self.add_suggested_values_to_schema(schema, user_input),
@@ -4545,6 +4871,18 @@ class AlphaEmsOptionsFlow(OptionsFlow):
     ) -> dict[str, str]:
         """Return per-field error keys for the fields of one page."""
         errors: dict[str, str] = {}
+
+        def effective(key: str) -> Any:
+            """Return what ``key`` will hold after the save.
+
+            An absent field keeps its stored value; only an empty string or the
+            clear checkbox empties it.
+            """
+            if key in user_input:
+                return user_input[key] or None
+            if user_input.get(clear_field_name(key)):
+                return None
+            return current(key)
 
         checks = (
             (CONF_HOUSE_LOAD_ENTITY, validate_power_entity, True),
@@ -4571,7 +4909,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         if (
             CONF_HAS_PV in keys
             and user_input.get(CONF_HAS_PV)
-            and not user_input.get(CONF_PV_POWER_ENTITY)
+            and not effective(CONF_PV_POWER_ENTITY)
         ):
             errors[CONF_PV_POWER_ENTITY] = "pv_entity_required"
 
@@ -4583,8 +4921,10 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         # house-load entity lives on the grid page, so the stored value is read
         # when only one of the two is on this page.
         if CONF_EV_POWER_ENTITY in keys or CONF_HOUSE_LOAD_ENTITY in keys:
-            ev_entity = user_input.get(CONF_EV_POWER_ENTITY) or (
-                None if CONF_EV_POWER_ENTITY in keys else current(CONF_EV_POWER_ENTITY)
+            ev_entity = (
+                effective(CONF_EV_POWER_ENTITY)
+                if CONF_EV_POWER_ENTITY in keys
+                else current(CONF_EV_POWER_ENTITY)
             )
             house = user_input.get(CONF_HOUSE_LOAD_ENTITY) or (
                 None
@@ -4602,7 +4942,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
         if (
             CONF_USE_PV_FORECAST in keys
             and user_input.get(CONF_USE_PV_FORECAST)
-            and not user_input.get(CONF_SOLCAST_ENTRY_ID)
+            and not effective(CONF_SOLCAST_ENTRY_ID)
         ):
             errors[CONF_SOLCAST_ENTRY_ID] = "solcast_entry_required"
 

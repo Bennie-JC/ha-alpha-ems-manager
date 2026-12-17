@@ -81,7 +81,9 @@ def supplier(monkeypatch):
     monkeypatch.setattr(
         registry_notice, "profile_terms_excl_vat", lambda p: TERMS[p.valid_from]
     )
-    monkeypatch.setattr(coordinator_module, "price_unavailable_reason", lambda c: None)
+    monkeypatch.setattr(
+        coordinator_module, "price_unavailable_reason", lambda c, **_: None
+    )
     previous = dt_util.get_default_time_zone()
     dt_util.set_default_time_zone(TZ)
     yield

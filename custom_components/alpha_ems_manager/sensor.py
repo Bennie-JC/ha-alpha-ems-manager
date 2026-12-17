@@ -218,6 +218,7 @@ from .ems.ev.plan_view import DECISION_REASONS as EV_DECISION_REASONS
 from .ems.ev.plan_view import REASON_DISABLED
 from .ems.execution.decision import QuarterDecision, signed_power_kw
 from .ems.execution.decision import as_view as decision_view
+from .ems.execution.hold_execution import DECISION_MODEL_SELF_CONSUME
 from .ems.execution.translate import (
     ACTION_CHARGE,
     ACTION_CURTAIL,
@@ -257,7 +258,7 @@ from .ems_plan_view import (
     lp_series_rows,
 )
 from .ems_runtime.health_collect import summarize
-from .ems_runtime.tariff_applied import last_applied
+from .ems_runtime.tariff_applied import candidate_version, last_applied
 from .entity_cleanup import remove_sensor_registry_entries
 from .plan import BatteryPlan
 from .realized import _basis_map
@@ -499,6 +500,27 @@ def _lp_not_steering(coordinator: AlphaEmsCoordinator) -> bool:
     )
 
 
+def _modelled_current_action(coordinator: AlphaEmsCoordinator) -> str | None:
+    """``self_consume`` while the current quarter's hold is modelled, else None.
+
+    Display only: execution keeps reading the translated ``hold`` row.
+    """
+    record = getattr(coordinator, "hold_execution_record", None)
+    if record is None or record.decision != DECISION_MODEL_SELF_CONSUME:
+        return None
+    lp_view = getattr(coordinator, "lp_plan_view", None)
+    view = lp_view() if callable(lp_view) else None
+    k = _lp_current_index(view)
+    if k is None:
+        return None
+    if record.quarter_start != iso_utc(view.anchor + timedelta(hours=view.step_h * k)):
+        return None
+    row = _lp_current_row(coordinator, view)
+    if row is None or row.action != "hold":
+        return None
+    return ACTION_SELF_CONSUME
+
+
 def _ng_next_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
     """The effective action: ``hold`` while the LP does not steer.
 
@@ -511,6 +533,9 @@ def _ng_next_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
     row = _lp_current_row(coordinator, lp_view() if callable(lp_view) else None)
     if row is None:
         return _ng_enum("next_action", NG_ACTION_OPTIONS)(coordinator)
+    modelled = _modelled_current_action(coordinator)
+    if modelled is not None:
+        return modelled
     return advice_action(row.action)
 
 
@@ -564,11 +589,22 @@ def _ng_decision_explanation_value(coordinator: AlphaEmsCoordinator) -> str | No
 def _ng_decision_explanation_attributes(
     coordinator: AlphaEmsCoordinator,
 ) -> dict[str, Any]:
+    gate = getattr(getattr(coordinator, "ems_shadow", None), "tariff_gate", None)
+    gate_attrs: dict[str, Any] = (
+        {}
+        if gate is None
+        else {
+            "tariff_status": str(gate.tariff_status),
+            "gate_reasons": sorted(str(r) for r in gate.reasons),
+            "safe_behaviour": str(gate.safe_behaviour),
+        }
+    )
     found = _decision_explanation(coordinator)
     if found is None:
-        return {}
+        return gate_attrs
     decision = _quarter_decision(coordinator)
     return {
+        **gate_attrs,
         "action": found.action,
         "benefit_eur": found.benefit_eur,
         "alternative": found.alternative,
@@ -678,11 +714,15 @@ def _ng_tariffs_updated(coordinator: AlphaEmsCoordinator) -> datetime | None:
 def _ng_tariffs_updated_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     """Effective period and ids of the last applied period; never an amount."""
     record = last_applied(coordinator.hass, coordinator.entry.entry_id)
+    pending = candidate_version(coordinator.hass, coordinator.entry.entry_id)
+    extra = {} if pending is None else {"registry_update_version": pending}
     if record is None:
-        return _with_value_reason(
+        attrs = _with_value_reason(
             coordinator, SENSOR_NG_TARIFFS_UPDATED, {}, lambda c: None
         )
+        return {**attrs, **extra}
     return {
+        **extra,
         "effective_from": record.get("valid_from"),
         "effective_to": record.get("valid_to"),
         "supplier_id": record.get("supplier_id"),
@@ -741,6 +781,11 @@ def _battery_throughput_attributes(coordinator: AlphaEmsCoordinator) -> dict[str
         "equivalent_cycles": _ng_equivalent_cycles_today(coordinator),
         **_ng_cycles_attributes(coordinator),
     }
+    snapshot = _insight(coordinator)
+    net = None if snapshot is None else getattr(snapshot, "net_today", None)
+    estimated = getattr(net, "estimated_quarters", None)
+    if isinstance(estimated, int) and estimated > 0:
+        attrs["estimated_quarters"] = estimated
     return _with_value_reason(
         coordinator, SENSOR_BATTERY_THROUGHPUT, attrs, _ng_throughput_today
     )
@@ -1371,11 +1416,22 @@ def _self_consume_power_kw(coordinator: AlphaEmsCoordinator) -> float | None:
         return None
     config = getattr(coordinator, "config", None)
     rows = lp_series_rows(
-        view, None, bool(getattr(config, "allow_grid_charging", True))
+        view,
+        None,
+        bool(getattr(config, "allow_grid_charging", True)),
+        hold_execution=getattr(coordinator, "hold_execution_record", None),
+        max_discharge_kw=getattr(config, "battery_max_discharge_kw", None),
     )
     if k >= len(rows) or rows[k]["action"] != ACTION_SELF_CONSUME:
         return None
     return _round(rows[k]["battery_kw"], BATTERY_KW_PRECISION)
+
+
+def _ng_next_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """``planned_battery_kw``: planned kW (negative) of a self_consume row."""
+    if not callable(getattr(coordinator, "display_plan_view", None)):
+        return {"planned_battery_kw": None}
+    return {"planned_battery_kw": _self_consume_power_kw(coordinator)}
 
 
 def _lp_current_row(coordinator: AlphaEmsCoordinator, view: Any) -> Any:
@@ -1584,8 +1640,36 @@ def _lp_next_self_consume(
         "planned_kwh": _round(kwh, BATTERY_KWH_PRECISION),
         "price_eur_kwh": None,
         "expected_value_eur": None,
+        "net_value_eur": None,
         "reason": coordinator.ems_live.reason,
     }
+
+
+_NET_VALUE_BASIS = (
+    "net_value_eur is expected_value_eur (gross value of the action window) minus, "
+    "for an export window, the grid-import cost of the energy bought before the "
+    "window and exported in it, attributed newest purchase first; PV charge is "
+    "free, an earlier export window ends the attribution, round-trip loss is "
+    "ignored; an estimate"
+)
+
+
+def _export_import_cost(view: LpPlanView, first: int, last: int) -> float:
+    """Return the estimated import cost of the energy an export window sells."""
+    steps = view.plan.steps
+    limit = min(len(steps), len(view.import_price))
+    window_kwh = sum(
+        float(steps[i].export_kwh) for i in range(max(first, 0), min(last, limit))
+    )
+    cost = 0.0
+    covered = 0.0
+    for i in range(min(first, limit) - 1, -1, -1):
+        if covered >= window_kwh or float(steps[i].export_kwh) > 0:
+            break
+        take = min(float(steps[i].grid_charge_kwh), window_kwh - covered)
+        cost += take * view.import_price[i]
+        covered += take
+    return cost
 
 
 def _lp_next_action(
@@ -1610,6 +1694,7 @@ def _lp_next_action(
             "planned_kwh": None,
             "price_eur_kwh": None,
             "expected_value_eur": None,
+            "net_value_eur": None,
             "reason": coordinator.ems_live.reason,
         }
     action = _LP_INTENT_ACTION[target["intent"]]
@@ -1631,12 +1716,17 @@ def _lp_next_action(
             view.export_price[index] * row.export_kwh
             - view.import_price[index] * row.import_kwh
         )
+    net = value
+    if action == ECONOMIC_ACTION_EXPORT:
+        net = value - _export_import_cost(view, first, last)
     return action, {
         "starts_at": iso_utc(start),
         "ends_at": iso_utc(end),
         "planned_kwh": _round(target.get("battery_target_kwh"), BATTERY_KWH_PRECISION),
         "price_eur_kwh": price,
         "expected_value_eur": _round(value, ECONOMIC_EUR_PRECISION),
+        "net_value_eur": _round(net, ECONOMIC_EUR_PRECISION),
+        "net_value_basis": _NET_VALUE_BASIS,
         "reason": coordinator.ems_live.reason,
     }
 
@@ -1773,6 +1863,8 @@ def _lp_series(coordinator: AlphaEmsCoordinator) -> list[dict[str, Any]]:
         view,
         None if state is None else state.limits,
         bool(getattr(config, "allow_grid_charging", True)),
+        hold_execution=getattr(coordinator, "hold_execution_record", None),
+        max_discharge_kw=getattr(config, "battery_max_discharge_kw", None),
     )
 
 
@@ -2087,6 +2179,7 @@ def _upcoming_campaigns(
                     else CAMPAIGN_BOUNDARY_BATTERY
                 ),
                 "expected_value_eur": 0.0,
+                "net_value_eur": 0.0,
                 "will_execute": False,
                 "skip_reason": None,
                 # **What the campaign buys, beside what it moves. beta.55.**
@@ -2121,6 +2214,9 @@ def _upcoming_campaigns(
         value = target.get("expected_value_eur")
         if isinstance(value, (int, float)):
             entry["expected_value_eur"] += float(value)
+        net_value = target.get("net_value_eur")
+        if isinstance(net_value, (int, float)):
+            entry["net_value_eur"] += float(net_value)
         export = intent == EXECUTION_INTENT_NET_EXPORT
         if not export:
             # The grid share is already frozen on every row, as the import the charge
@@ -2182,6 +2278,7 @@ def _upcoming_campaigns(
         entry["expected_value_eur"] = _round(
             entry["expected_value_eur"], ECONOMIC_EUR_PRECISION
         )
+        entry["net_value_eur"] = _round(entry["net_value_eur"], ECONOMIC_EUR_PRECISION)
         upcoming.append(entry)
     upcoming.sort(key=lambda item: item["starts_at"] or "")
     return upcoming[:MAX_UPCOMING_CAMPAIGNS_PUBLISHED]
@@ -3227,6 +3324,7 @@ SENSORS: tuple[AlphaEmsSensorDescription, ...] = (
         translation_key=SENSOR_NG_NEXT_ACTION,
         options=list(NG_ACTION_OPTIONS),
         value_fn=_ng_next_action_value,
+        attributes_fn=_ng_next_action_attributes,
     ),
     AlphaEmsSensorDescription(
         key=SENSOR_NG_DECISION_REASON,

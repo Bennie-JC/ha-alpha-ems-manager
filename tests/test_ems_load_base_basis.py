@@ -132,6 +132,18 @@ def test_ensure_load_basis_resets_only_on_a_change() -> None:
     assert back.load == {} and back.extra["load_basis"] == "total"
 
 
+def test_ensure_load_basis_drops_the_trend_day_only_on_a_change() -> None:
+    state = LearnedState(
+        load={"count": [3]},
+        extra={"keep": 1, "load_trend_day": {"day": "2026-03-02"}},
+    )
+    assert ensure_load_basis(state, "total") == state  # same basis keeps it
+    changed = ensure_load_basis(state, load_basis({"airco"}))
+    assert "load_trend_day" not in changed.extra
+    assert changed.extra == {"keep": 1, "load_basis": "base:airco"}
+    assert state.extra["load_trend_day"] == {"day": "2026-03-02"}
+
+
 def _teach(coord, flex_options, role_kwh, ev_kwh=None, ev_expected=False):
     coord.entry = SimpleNamespace(data={}, options=flex_options)
     result = SimpleNamespace(start_utc=NOW, energy_kwh=1.0)

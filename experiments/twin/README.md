@@ -40,6 +40,7 @@ Strategies: `no_battery, self_consumption, rbc_price_threshold, mpc_lp, mpc_milp
 | `twin/tariff.py` | `TariffParams` (all defaults are ASSUMPTIONS), scenarios 2026 / 2027 |
 | `twin/simulator.py` | step simulator, `State`, `Info`, accounting |
 | `twin/strategies/` | `no_battery`, `self_consumption`, `rbc_price_threshold`, `mpc_lp`, `mpc_milp`, `perfect_foresight_lp` |
+| `twin/scenario_compare.py` | synthetic day, 6 variants (export / self-consumption / hold, with and without netting) on the production LP, `python -m twin.scenario_compare [--preset tie_3515_345] [--sweep]`; net EUR = cash + terminal value - wear; synthetic frames only |
 | `twin/accounting.py` | per-strategy cost breakdown, monthly and seasonal, missed opportunities vs PF |
 | `twin/realdata.py` | price/weather snapshot loaders, PV-from-irradiance model, `nl-real` frame |
 | `twin/forecast.py` | PV error model + integration-style load forecast |

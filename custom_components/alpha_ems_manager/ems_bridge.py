@@ -62,22 +62,36 @@ from .ems.forecast.efficiency_resolve import (
 from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.capacity_trend import CapacityTrendState
-from .ems.optimizer.margins import effective_hurdle, wear_dc_from_ac_option
+from .ems.insight.wear_exposure import usage_ratio
+from .ems.optimizer.margins import effective_export_margin, effective_hurdle
 from .ems.optimizer.model import Problem, clamp_exports
-from .ems.optimizer.params import resolve_wear_value, season_margin_factor
+from .ems.optimizer.params import season_margin_factor
 from .ems.optimizer.result import DeviceIntent, PlanResult, solve_plan
-from .ems.optimizer.scenarios import expected_load_surplus, generate_scenarios
+from .ems.optimizer.scenarios import (
+    expected_load_surplus,
+    export_uncertainty_margin,
+    generate_scenarios,
+)
 from .ems.optimizer.terminal import (
     TerminalValue,
     conservative_import_price,
     terminal_from_outlook,
     terminal_from_scenarios,
 )
+from .ems.optimizer.wear_derivation import (
+    CAPACITY_SOURCE_OPTION,
+    CAPACITY_SOURCE_SYSTEM,
+    WearResolution,
+    resolve_warranty_cycles,
+    resolve_wear_dc,
+    warranty_terms,
+)
 from .ems.planner.loop import PlannerInputs
 from .ems.reserve_model.recovery_mode import resolve_recovery_mode
 from .ems.tariffs.gate import TariffGateState
 from .ems.tariffs.marginal_export import marginal_export_prices
 from .ems.tariffs.model import TariffRules, quarter_prices
+from .ems.tariffs.netting_headroom import NettingHeadroom
 from .ems.tariffs.year_totals import YearTotals
 
 _LOGGER = logging.getLogger(__name__)
@@ -223,10 +237,17 @@ class BridgeSnapshot:
     # when no quarter is netted; the weekly ledger caps netted exports with them.
     netting_quarters: tuple[bool, ...] = ()
     feed_in_prices: tuple[float | None, ...] = ()
+    # Planned grid export and import (kWh) per quarter, aligned with
+    # ``import_prices``; empty means unknown. They let the netting headroom be
+    # consumed by planned export instead of the full export capacity.
+    planned_export_kwh: tuple[float, ...] = ()
+    planned_import_kwh: tuple[float, ...] = ()
     # First quarter filled in by the price extension (None: no padded quarters).
     padded_from_index: int | None = None
     # Year-to-date grid totals (recorder statistics, ledger fallback), or None.
     year_totals: YearTotals | None = None
+    # Resolved netting headroom of the current period; None keeps the year totals.
+    netting_headroom: NettingHeadroom | None = None
     # Legacy settings the LP honours: grid-charge switch, per-run minimum gain
     # (EUR), grid-charge margin (EUR/kWh) and the wear option (EUR per AC kWh
     # charged plus discharged). Neutral defaults change no existing construction.
@@ -252,7 +273,17 @@ class BridgeSnapshot:
     strategy_season: str = "winter"
     minimum_trade_gain_eur: float = 0.0
     grid_charge_margin_eur_per_kwh: float = 0.0
-    battery_throughput_cost_eur_per_kwh: float = 0.0
+    # The options and capacity-trend raise ``resolve_wear_dc`` reads (wear is
+    # derived, never a stored default).
+    wear_options: Mapping[str, Any] | None = None
+    wear_capacity_raise: float | None = None
+    # Learned usage ratio (history over the warranty terms); None: plain average.
+    wear_usage_ratio: float | None = None
+    # EUR per exported AC battery kWh; reaches ``Problem.export_margin_eur_kwh``.
+    battery_export_margin_eur_per_kwh: float = 0.0
+    # Cap of the forecast-uncertainty export margin (EUR per exported AC kWh);
+    # 0 disables it. Only ever part of ``Problem.export_margin_eur_kwh``.
+    export_uncertainty_cap_eur_per_kwh: float = 0.0
     # Longest horizon to plan (quarters); above MAX_STEPS a 192-step fallback
     # problem is built as well.
     horizon_steps: int = MAX_STEPS
@@ -275,6 +306,9 @@ class BridgeResult:
     reason: str
     # Steps whose export price was lowered to the import price (mispriced input).
     export_clamped_steps: int = 0
+    # Netting budget the LP used (see ``_netting_exports``), or None when no
+    # marginal-export result applied (no netting window, flat haircut).
+    netting: dict[str, Any] | None = None
 
 
 # Row kind the control path must be able to execute before the LP may be told
@@ -379,6 +413,19 @@ def resolve_coordinator_efficiency(coordinator: Any) -> EfficiencyResolution:
     )
 
 
+def _system_first_capacity(cap: Any, learned: Any) -> tuple[Any, str]:
+    """The learned capacity when it passes the sanity range, else the option."""
+    if (
+        _fin(cap)
+        and cap > 0
+        and _in_range(
+            learned, CAPACITY_FRAC_RANGE[0] * cap, CAPACITY_FRAC_RANGE[1] * cap
+        )
+    ):
+        return learned, CAPACITY_SOURCE_SYSTEM
+    return cap, CAPACITY_SOURCE_OPTION
+
+
 def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
     cap = snap.battery_capacity_kwh
     chg, dis = snap.battery_max_charge_kw, snap.battery_max_discharge_kw
@@ -405,12 +452,9 @@ def _battery(snap: BridgeSnapshot) -> BatterySpec | None:
         snap.battery_round_trip_last_trusted,
         snap.battery_efficiency_today,
     )
-    if cap > 0 and _in_range(
-        snap.battery_capacity_learned_kwh,
-        CAPACITY_FRAC_RANGE[0] * cap,
-        CAPACITY_FRAC_RANGE[1] * cap,
-    ):
-        cap = snap.battery_capacity_learned_kwh
+    cap, _capacity_source = _system_first_capacity(
+        cap, snap.battery_capacity_learned_kwh
+    )
     eta = math.sqrt(rt / 100.0)
     try:
         return BatterySpec(
@@ -430,16 +474,59 @@ def _non_negative(value: Any) -> float:
     return max(0.0, float(value)) if _fin(value) else 0.0
 
 
+def _export_margins(
+    snap: BridgeSnapshot, start: datetime, steps: int, imports: Sequence[float]
+) -> tuple[float, ...]:
+    """Per-step battery export margin: max(flat, uncertainty), never a sum.
+
+    The uncertainty part comes from the load and PV bands (0 without them or
+    with a zero cap). Only the export side is touched.
+    """
+    flat = _non_negative(snap.battery_export_margin_eur_per_kwh)
+    load = pv = None
+    if snap.load_forecast is not None and snap.pv_forecast is not None:
+        load = _slice_series(snap.load_forecast, start, steps)
+        pv = _slice_series(snap.pv_forecast, start, steps)
+    cap = _non_negative(snap.export_uncertainty_cap_eur_per_kwh)
+    unc = export_uncertainty_margin(load, pv, imports[:steps], cap)
+    return tuple(effective_export_margin(flat, u) for u in unc)
+
+
+def _step_export_margin(
+    snap: BridgeSnapshot, steps: int, margins: Sequence[float] | None
+) -> float | Sequence[float]:
+    """The flat margin when no per-step margin is given or all steps agree."""
+    flat = _non_negative(snap.battery_export_margin_eur_per_kwh)
+    if margins is None or len(margins) != steps:
+        return flat
+    if all(m == margins[0] for m in margins):
+        return margins[0]
+    return tuple(margins)
+
+
+def wear_for_battery(snap: BridgeSnapshot, battery: BatterySpec) -> WearResolution:
+    """The one wear resolution (EUR per DC kWh) for a planned battery."""
+    band = battery.bands[0]
+    _cap, source = _system_first_capacity(
+        snap.battery_capacity_kwh, snap.battery_capacity_learned_kwh
+    )
+    return resolve_wear_dc(
+        snap.wear_options,
+        battery.capacity_kwh,
+        source,
+        band.eta_charge,
+        band.eta_discharge,
+        snap.wear_capacity_raise,
+        snap.wear_usage_ratio,
+    )
+
+
 def _hurdle_and_wear(
     snap: BridgeSnapshot, battery: BatterySpec
 ) -> tuple[float, BatterySpec]:
-    """The effective hurdle and the battery with the converted wear."""
+    """The effective hurdle and the battery with the resolved wear."""
     band = battery.bands[0]
-    wear = wear_dc_from_ac_option(
-        _non_negative(snap.battery_throughput_cost_eur_per_kwh),
-        band.eta_charge,
-        band.eta_discharge,
-    )
+    wear = wear_for_battery(snap, battery).eur_per_dc_kwh
     hurdle = effective_hurdle(
         _non_negative(snap.minimum_trade_gain_eur),
         battery.usable_kwh,
@@ -536,14 +623,32 @@ def build_problem_inputs(snapshot: BridgeSnapshot) -> BridgeResult:
         return BridgeResult(None, INVALID_CONFIG)
 
 
+def _planned_slice(series: tuple[float, ...], off: int, n: int) -> list[float] | None:
+    """``series[off:off+n]`` padded with 0.0, or None when it carries no data.
+
+    None for an empty series or one that does not reach past ``off``: a missing
+    quarter means no information, so the caller keeps the full-capacity use.
+    """
+    if len(series) <= off:
+        return None
+    out = [float(x) if _fin(x) else 0.0 for x in series[off : off + n]]
+    return out + [0.0] * (n - len(out))
+
+
 def _netting_exports(
     snap: BridgeSnapshot,
     imports: list[float],
     exports: list[float],
     off: int,
     ac_kw: float,
+    report: dict[str, Any] | None = None,
 ) -> list[float]:
     """Export prices of a netting window.
+
+    ``report`` (optional) is filled with the budget behind the prices when the
+    marginal-export path applies: ``source``, ``headroom_kwh``, ``partial_year``,
+    ``quarters_at_import``, ``quarters_at_feed_in`` and ``price_basis`` (per
+    quarter ``"import"``, ``"feed_in"`` or ``None`` outside netting). Pure read.
 
     With year totals and a feed-in series the per-quarter marginal export
     price replaces the flat haircut; quarters still valued at the import price
@@ -569,6 +674,8 @@ def _netting_exports(
     flags += [False] * (n - len(flags))
     feed += [None] * (n - len(feed))
     feed = [f if _fin(f) else None for f in feed]
+    headroom = snap.netting_headroom
+    start_headroom = headroom.headroom_kwh if headroom is not None else None
     marginal = marginal_export_prices(
         imports,
         feed,
@@ -576,8 +683,30 @@ def _netting_exports(
         [max(0.0, ac_kw) * STEP.total_seconds() / 3600.0] * n,
         totals.import_kwh,
         totals.export_kwh,
+        planned_import_kwh=_planned_slice(snap.planned_import_kwh, off, n),
         partial_year=totals.partial_year,
+        export_consumption_kwh=_planned_slice(snap.planned_export_kwh, off, n),
+        headroom_kwh=start_headroom,
     )
+    if report is not None:
+        basis: list[str | None] = [
+            None if not fl else ("import" if p >= i - 1e-9 else "feed_in")
+            for fl, p, i in zip(flags, marginal.prices, imports, strict=True)
+        ]
+        report.update(
+            source=totals.source,
+            headroom_kwh=(
+                max(0.0, start_headroom)
+                if start_headroom is not None
+                else 0.0
+                if totals.partial_year
+                else max(0.0, totals.import_kwh - totals.export_kwh)
+            ),
+            partial_year=totals.partial_year,
+            quarters_at_import=basis.count("import"),
+            quarters_at_feed_in=basis.count("feed_in"),
+            price_basis=basis,
+        )
     pad = snap.padded_from_index
     out: list[float] = []
     for k, (p, i) in enumerate(zip(marginal.prices, imports, strict=True)):
@@ -691,13 +820,15 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         netted = snap.tariff is not None and snap.tariff.netting
         if legacy_flags is not None:
             netted = any(legacy_flags)
+    netting_report: dict[str, Any] = {}
     if netted:
-        exports = _netting_exports(snap, imports, exports, off, ac)
+        exports = _netting_exports(snap, imports, exports, off, ac, netting_report)
     soc = min(
         max(snap.soc_kwh, 0.0),
         battery.capacity_kwh * battery.max_soc_frac,
     )
     hurdle, battery = _hurdle_and_wear(snap, battery)
+    export_margins = _export_margins(snap, start, steps, imports)
     scenario_bands = None
     if steps > MAX_STEPS:
         scenario_bands = (
@@ -716,6 +847,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         soc,
         hurdle,
         scenario_bands,
+        export_margins,
     )
     fallback = None
     if steps > MAX_STEPS:
@@ -730,6 +862,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
             ac,
             soc,
             hurdle,
+            export_margin=export_margins[:MAX_STEPS],
         )
     digest = hashlib.sha256(
         repr((start.isoformat(), tuple(market), tuple(exports), snap.tariff)).encode()
@@ -749,6 +882,7 @@ def _build(snap: BridgeSnapshot) -> BridgeResult:
         ),
         OK,
         export_clamped_steps=clamped,
+        netting=netting_report or None,
     )
 
 
@@ -764,6 +898,7 @@ def _make_problem(
     soc: float,
     hurdle: float,
     scenario_bands: tuple[ForecastSeries | None, ForecastSeries | None] | None = None,
+    export_margin: Sequence[float] | None = None,
 ) -> Problem:
     """``scenario_bands`` (extended horizon) selects the scenario terminal value."""
     terminal: TerminalValue | None = None
@@ -829,6 +964,7 @@ def _make_problem(
         recovery_soc0_kwh=snap.soc_kwh,
         recovery_mode=None if mode is None else str(mode.mode),
         hurdle_eur_kwh=hurdle,
+        export_margin_eur_kwh=_step_export_margin(snap, steps, export_margin),
         allow_grid_charging=snap.allow_grid_charging,
         block_arbitrage=block_all,
         block_arbitrage_steps=block_steps,
@@ -1103,20 +1239,83 @@ def entry_options(coordinator: Any) -> dict[str, Any]:
     return merged
 
 
-def resolved_wear_eur_per_kwh(coordinator: Any, today: date | None = None) -> float:
-    """The one wear value (EUR per AC kWh) for the planner and the missed value.
+def capacity_raise_for(coordinator: Any, today: date | None = None) -> float | None:
+    trend = getattr(coordinator, "capacity_trend", None)
+    if isinstance(trend, CapacityTrendState):
+        return trend.raise_factor(today or datetime.now(UTC).date())
+    return None
 
-    The configured value resolved at entry load, raised by the capacity trend
-    when it holds fresh evidence; an override option always wins unchanged.
+
+def usage_ratio_for(
+    coordinator: Any, options: Mapping[str, Any] | None = None
+) -> float | None:
+    """The learned usage ratio from ``coordinator.wear_exposure`` (never raises).
+
+    Uses the capacity the resolver uses (learned when in range) and the warranty
+    terms. ``None`` below 30 counted days, without a window or on garbage.
+    """
+    try:
+        days = getattr(getattr(coordinator, "wear_exposure", None), "days", None)
+        if not isinstance(days, dict):
+            return None
+        opts = entry_options(coordinator) if options is None else options
+        cfg = getattr(coordinator, "config", None)
+        learned = getattr(
+            getattr(coordinator, "learned_battery", None), "capacity_kwh", None
+        )
+        cap, _source = _system_first_capacity(
+            getattr(cfg, "battery_capacity_kwh", None), learned
+        )
+        return usage_ratio(
+            days,
+            cap if _fin(cap) else None,
+            resolve_warranty_cycles(opts),
+            warranty_terms(opts)["warranty_years"].value,
+        )
+    except Exception:
+        return None
+
+
+def resolved_wear_dc(
+    coordinator: Any, today: date | None = None, *, apply_raise: bool = True
+) -> WearResolution:
+    """The one wear resolution (EUR per DC kWh) outside a plan snapshot.
+
+    Same inputs as the planner: the learned capacity when in range, else the
+    configured one, and the resolved round-trip efficiency (it only matters for
+    an override). Total: unknown inputs resolve to the fallback.
     """
     cfg = getattr(coordinator, "config", None)
-    raw = getattr(cfg, "battery_throughput_cost_eur_per_kwh", 0.0)
-    base = _non_negative(raw)
-    trend = getattr(coordinator, "capacity_trend", None)
-    raise_factor = None
-    if isinstance(trend, CapacityTrendState):
-        raise_factor = trend.raise_factor(today or datetime.now(UTC).date())
-    return resolve_wear_value(entry_options(coordinator), base, raise_factor)
+    learned = getattr(
+        getattr(coordinator, "learned_battery", None), "capacity_kwh", None
+    )
+    cap, source = _system_first_capacity(
+        getattr(cfg, "battery_capacity_kwh", None), learned
+    )
+    try:
+        eta = math.sqrt(resolve_coordinator_efficiency(coordinator).value_pct / 100.0)
+    except Exception:
+        eta = 1.0
+    return resolve_wear_dc(
+        entry_options(coordinator),
+        cap if _fin(cap) else None,
+        source,
+        eta,
+        eta,
+        capacity_raise_for(coordinator, today) if apply_raise else None,
+        usage_ratio_for(coordinator),
+    )
+
+
+def efficiency_evidence_fields(learned: Any) -> dict[str, Any]:
+    """The three evidence fields ``resolve_efficiency`` needs, for both builders."""
+    return {
+        "battery_round_trip_windows_valid": _windows_valid(learned),
+        "battery_round_trip_last_trusted": last_trusted_from_mapping(
+            getattr(learned, "last_trusted", None)
+        ),
+        "battery_efficiency_today": dt_util.now().date(),
+    }
 
 
 # Attribute names read from the coordinator (all optional, read-only).
@@ -1143,11 +1342,7 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         battery_round_trip_confidence=(
             conf_map.get("round_trip") if isinstance(conf_map, Mapping) else None
         ),
-        battery_round_trip_windows_valid=_windows_valid(learned),
-        battery_round_trip_last_trusted=last_trusted_from_mapping(
-            getattr(learned, "last_trusted", None)
-        ),
-        battery_efficiency_today=dt_util.now().date(),
+        **efficiency_evidence_fields(learned),
         battery_efficiency_override_percent=c("battery_efficiency_override_percent"),
         battery_capacity_learned_kwh=getattr(learned, "capacity_kwh", None),
         soc_kwh=g("soc_kwh"),
@@ -1176,7 +1371,11 @@ def snapshot_from_coordinator(coordinator: Any, now: datetime) -> BridgeSnapshot
         allow_grid_charging=bool(c("allow_grid_charging", DEFAULT_ALLOW_GRID_CHARGING)),
         minimum_trade_gain_eur=c("minimum_trade_gain_eur", 0.0),
         grid_charge_margin_eur_per_kwh=c("grid_charge_margin_eur_per_kwh", 0.0),
-        battery_throughput_cost_eur_per_kwh=resolved_wear_eur_per_kwh(coordinator),
+        wear_options=options,
+        wear_capacity_raise=capacity_raise_for(coordinator),
+        wear_usage_ratio=usage_ratio_for(coordinator, options),
+        battery_export_margin_eur_per_kwh=c("battery_export_margin_eur_per_kwh", 0.0),
+        export_uncertainty_cap_eur_per_kwh=c("export_uncertainty_cap_eur_per_kwh", 0.0),
     )
 
 

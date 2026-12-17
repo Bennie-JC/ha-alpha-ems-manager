@@ -86,13 +86,15 @@ def _netting3(imp_kwh, exp_kwh, partial_year):
 @pytest.mark.parametrize(
     ("imp_kwh", "exp_kwh", "partial_year", "expected"),
     [
-        (3.0, 2.9, True, [0.30, 0.175, 0.05]),
+        (3.0, 2.9, True, [0.05, 0.05, 0.05]),
+        (12.3, 0.0, True, [0.05, 0.05, 0.05]),
         (3.0, 2.9, False, [0.0625, 0.05, 0.05]),
         (0.0, 0.5, True, [0.05, 0.05, 0.05]),
         (3.0, 3.0, False, [0.05, 0.05, 0.05]),
+        (6.0, 0.0, False, [0.30, 0.30, 0.30]),
     ],
 )
-def test_partial_year_headroom_ignores_ledger_export(
+def test_partial_year_headroom_is_zero_and_full_year_uses_balance(
     imp_kwh, exp_kwh, partial_year, expected
 ):
     assert _netting3(imp_kwh, exp_kwh, partial_year) == pytest.approx(expected)
@@ -112,6 +114,20 @@ def _year_change(headroom):
 
 def test_year_change_partial_headroom_is_used_in_2026_only():
     assert _year_change(2.0) == pytest.approx((IMP, IMP, FEED, FEED))
+
+
+def test_year_change_partial_year_has_no_headroom_and_2027_keeps_feed_in():
+    res = marginal_export_prices(
+        [IMP] * 4,
+        [FEED] * 4,
+        [True, True, True, False],
+        [1.0] * 4,
+        100.0,
+        0.0,
+        partial_year=True,
+    )
+    assert res.prices == pytest.approx((FEED,) * 4)
+    assert res.partial_year is True
 
 
 def test_year_change_large_headroom_is_not_carried_into_2027():
@@ -137,9 +153,146 @@ def test_headroom_runs_out_inside_the_horizon_at_full_export_capacity():
         headroom,
         0.0,
         None,
-        True,
+        False,
     ).prices
     assert p[:4] == (IMP,) * 4
     share = (headroom - 4 * capacity) / capacity
     assert p[4] == pytest.approx(share * IMP + (1 - share) * FEED)
     assert p[5:] == (FEED,) * 3
+
+
+def _consumption_run(consumption, headroom, n=6, **kw):
+    return marginal_export_prices(
+        [IMP] * n,
+        [FEED] * n,
+        [True] * n,
+        [4.0] * n,
+        headroom,
+        0.0,
+        export_consumption_kwh=consumption,
+        **kw,
+    )
+
+
+def test_consumption_omitted_equals_none():
+    assert _run().prices == _consumption_run(None, 10.0).prices
+
+
+def test_zero_planned_export_keeps_import_price():
+    assert _consumption_run([0.0] * 6, 10.0).prices == (IMP,) * 6
+
+
+def test_planned_export_consumes_headroom_not_capacity():
+    p = _consumption_run([1.0] * 6, 6.0).prices
+    assert p == pytest.approx((IMP, IMP, IMP, 0.2375, 0.175, 0.1125))
+
+
+def test_remaining_headroom_after_each_quarter():
+    # The price of quarter i+1 reveals the headroom left after quarter i.
+    for k in range(1, 6):
+        prices = _consumption_run([1.0] * 6, 6.0).prices
+        left = 6.0 - k
+        expected = (min(left, 4.0) * IMP + (4.0 - min(left, 4.0)) * FEED) / 4.0
+        assert prices[k] == pytest.approx(expected)
+
+
+def test_consumption_is_capped_by_remaining_headroom():
+    p = _consumption_run([2.0, 0.0], 0.5, n=2).prices
+    assert p[0] == pytest.approx((0.5 * IMP + 3.5 * FEED) / 4)
+    assert p[1] == FEED
+
+
+def test_partial_year_with_consumption_gives_no_headroom_whatever_the_export():
+    kw = {"export_consumption_kwh": [1.0, 1.0]}
+    args = ([IMP] * 2, [FEED] * 2, [True] * 2, [4.0] * 2)
+    a = marginal_export_prices(*args, 2.0, 100.0, partial_year=True, **kw)
+    b = marginal_export_prices(*args, 2.0, 0.0, partial_year=True, **kw)
+    assert a.prices == b.prices == (FEED, FEED)
+
+
+def test_non_netting_quarter_resets_headroom_with_consumption():
+    p = _consumption_run([0.0] * 3, 100.0, n=3).prices
+    assert p == (IMP,) * 3
+    q = marginal_export_prices(
+        [IMP] * 3,
+        [FEED] * 3,
+        [True, False, True],
+        [4.0] * 3,
+        100.0,
+        0.0,
+        export_consumption_kwh=[0.0] * 3,
+    )
+    assert q.prices == (IMP, FEED, FEED)
+
+
+def _partial(headroom, n=3, capacity=4.0, year_export=0.0, partial_year=True):
+    return marginal_export_prices(
+        [IMP] * n,
+        [FEED] * n,
+        [True] * n,
+        [capacity] * n,
+        headroom,
+        year_export,
+        None,
+        partial_year,
+    ).prices
+
+
+def test_partial_year_without_known_headroom_prices_every_quarter_at_feed_in():
+    p = _partial(0.0)
+    assert p == (FEED, FEED, FEED)
+    assert all(x < IMP for x in p)
+
+
+def test_partial_year_import_never_grants_headroom():
+    for imp_kwh in (2.0, 4.0, 100.0):
+        assert _partial(imp_kwh) == (FEED, FEED, FEED)
+
+
+def test_partial_year_gives_zero_headroom_but_full_year_subtracts_export():
+    assert _partial(2.0, year_export=2.0) == (FEED,) * 3
+    assert _partial(4.0, year_export=2.0, partial_year=False)[0] == pytest.approx(
+        (2 * IMP + 2 * FEED) / 4
+    )
+    assert _partial(2.0, year_export=2.0, partial_year=False) == (FEED,) * 3
+
+
+# --- explicit starting headroom (#2669) ---------------------------------------
+
+
+def test_headroom_kwh_is_the_starting_headroom_and_priced_within_it():
+    # AC-1 / AC-8: within H at the import price, above H at the feed-in price.
+    p = _run(headroom=0.0, headroom_kwh=6.0).prices
+    assert p[0] == IMP
+    assert p[1] == pytest.approx((2 * IMP + 2 * FEED) / 4)
+    assert p[2:] == (FEED,) * 4
+
+
+def test_headroom_kwh_overrides_partial_year_and_year_totals():
+    # The partial-year zero and the year totals are ignored for the start.
+    res = _run(headroom=500.0, headroom_kwh=4.0, partial_year=True)
+    assert res.prices[0] == IMP
+    assert res.prices[1:] == (FEED,) * 5
+    assert res.partial_year is True
+
+
+@pytest.mark.parametrize("headroom", [0.0, -3.0, float("nan")])
+def test_headroom_kwh_without_room_gives_feed_in_everywhere(headroom):
+    # AC-3: an unreliable resolver result carries 0.
+    res = _run(headroom=500.0, headroom_kwh=headroom)
+    assert res.prices == (FEED,) * 6
+
+
+def test_headroom_kwh_does_not_survive_the_netting_end():
+    # AC-6: from the first non-netting quarter nothing carries over.
+    p = _run(n=4, headroom=0.0, headroom_kwh=100.0, flags=[True, False, True, True])
+    assert p.prices == (IMP, FEED, FEED, FEED)
+
+
+def test_without_headroom_kwh_the_year_totals_still_decide():
+    # AC-9: default call behaves as before and keeps partial_year.
+    res = _run(headroom=4.0)
+    assert res.prices == _run(headroom=4.0, headroom_kwh=None).prices
+    assert res.prices[:2] == (IMP, FEED)
+    assert _run(headroom=4.0, partial_year=True).prices == (FEED,) * 6
+    assert _run(headroom=4.0, partial_year=True).partial_year is True

@@ -120,14 +120,23 @@ async def test_async_run_writes_only_when_not_suspended(state, writes) -> None:
         async_finish=AsyncMock(),
     )
     outcome = SimpleNamespace(
-        status="idle", plan=None, horizon_fallback=False, trigger=None
+        status="idle",
+        plan=None,
+        horizon_fallback=False,
+        trigger=None,
+        retry_after_s=None,
     )
     coord = _coord(state)
     coord.hass = SimpleNamespace(async_add_executor_job=AsyncMock(return_value=outcome))
     snapshot = SimpleNamespace(
-        price_low_confidence=(), year_totals=None, pv_curtail_supported=False
+        price_low_confidence=(),
+        year_totals=None,
+        netting_headroom=None,
+        pv_curtail_supported=False,
     )
-    built = SimpleNamespace(reason=ems_runner.OK, inputs=SimpleNamespace(problem=None))
+    built = SimpleNamespace(
+        reason=ems_runner.OK, inputs=SimpleNamespace(problem=None), netting=None
+    )
     base = "custom_components.alpha_ems_manager.ems_runtime."
     with (
         patch.object(ems_runner, "snapshot_from_refresh", return_value=snapshot),

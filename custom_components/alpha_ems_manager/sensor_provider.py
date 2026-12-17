@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from homeassistant.util import dt as dt_util
@@ -29,6 +29,7 @@ from .data_provider.reasons import (
     REASON_BOILER_INVALID_OPTIONS,
     REASON_BOILER_LEGIONELLA_UNREACHABLE,
     REASON_BOILER_NO_TEMPERATURE_SIGNAL,
+    REASON_COMPARISON_DISABLED,
     REASON_FIRST_DAY_IN_PROGRESS,
     REASON_INSUFFICIENT_HISTORY,
     REASON_LEARNED_REJECTED,
@@ -46,6 +47,7 @@ from .data_provider.reasons import (
     REASON_NO_PERIOD_APPLIED,
     REASON_NO_PLAN_YET,
     REASON_NO_PRICE_DATA,
+    REASON_NO_PRICE_FOR_CURRENT_QUARTER,
     REASON_NO_PV,
     REASON_NO_PV_FORECAST_ISSUED,
     REASON_NO_REALISED_BENEFIT,
@@ -218,6 +220,9 @@ UNAVAILABLE_REASONS: dict[str, str] = {
         "of the options."
     ),
     REASON_NO_PRICE_DATA: "No day-ahead prices have been stored yet.",
+    REASON_NO_PRICE_FOR_CURRENT_QUARTER: (
+        "Prices are stored, but none covers the current quarter."
+    ),
     REASON_NO_TARIFF_RULES: (
         "The statutory tariff rules are not confirmed for today. Set the tariff "
         "rules date in the supplier and prices options."
@@ -273,7 +278,12 @@ UNAVAILABLE_REASONS: dict[str, str] = {
     ),
     REASON_NO_CHALLENGER_FORECAST: (
         "No weather-based comparison forecast has been issued yet (the weather "
-        "model or the load history is missing), so no day can be scored."
+        "model is not ready), so no day can be scored."
+    ),
+    REASON_COMPARISON_DISABLED: (
+        "The weather-based comparison forecast is switched off by design (the "
+        "airco is modelled as its own asset, or the weather option is off), so "
+        "it is not issued."
     ),
     REASON_NO_PV_FORECAST_ISSUED: (
         "No PV forecast has been issued yet, so no day can be scored."
@@ -387,13 +397,43 @@ def reason_payload(code: str) -> dict[str, str]:
     return {"code": code, "text": UNAVAILABLE_REASONS[code]}
 
 
-def price_unavailable_reason(coordinator: Any) -> str | None:
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_QUARTER = timedelta(minutes=15)
+
+
+def _current_quarter_unpriced(coordinator: Any) -> bool:
+    """True when the store holds quarters but the current one has no all-in price.
+
+    Either no stored quarter starts at the current quarter, or its row exists
+    with an unknown import or export price. An empty store is not this case.
+    Never raises.
+    """
+    try:
+        market = coordinator.market_quarters()
+        if not market:
+            return False
+        now = dt_util.utcnow().astimezone(UTC)
+        current = now - (now - _EPOCH) % _QUARTER
+        if not any(start == current for start, _ in market):
+            return True
+        priced = coordinator.priced_quarters()
+        row = next((r for r in priced if r[0] == current), None)
+        return row is not None and (row[2] is None or row[3] is None)
+    except Exception:
+        return False
+
+
+def price_unavailable_reason(
+    coordinator: Any, *, check_current_quarter: bool = True
+) -> str | None:
     """Pure reason code for unknown price sensors; None when nothing explains it.
 
     Order: own price source off, a configured supplier that cannot be resolved
     or is unconfirmed, a failed price calculation, unconfirmed tariff rules, no
-    supplier at all, then no stored prices. Never raises; reads only attributes of
-    the coordinator and its config.
+    supplier at all, then stored prices without a price for the current quarter,
+    then no stored prices. Never raises; reads only attributes of the coordinator
+    and its config. ``priced_quarters`` itself passes ``check_current_quarter=False``
+    because the last check reads it back.
     """
     if getattr(coordinator, "price_service", None) is None:
         return REASON_OWN_PRICE_SOURCE_OFF
@@ -418,6 +458,8 @@ def price_unavailable_reason(coordinator: Any) -> str | None:
         return REASON_NO_TARIFF_RULES
     if not supplier:
         return REASON_NO_SUPPLIER
+    if check_current_quarter and _current_quarter_unpriced(coordinator):
+        return REASON_NO_PRICE_FOR_CURRENT_QUARTER
     return REASON_NO_PRICE_DATA
 
 
@@ -626,6 +668,8 @@ def _trend_reason(coordinator: Any, key: str) -> str:
     if not getattr(coordinator, issued, None):
         if quantity == "pv":
             return REASON_NO_PV_FORECAST_ISSUED
+        if getattr(coordinator, "_ems_comparison_disabled", False) is True:
+            return REASON_COMPARISON_DISABLED
         return REASON_NO_CHALLENGER_FORECAST
     return REASON_NO_DAY_SCORED_YET
 

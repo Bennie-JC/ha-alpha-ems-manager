@@ -13,9 +13,11 @@ level     target source and condition                             fall-back
 normal    30 %   default when nothing else is active              n/a
 winter    40 %   mean forecast outdoor temperature of the next    when the
                  24 h below ``RiskConfig.winter_threshold_c``     condition ends,
-                 (5.0 C, see ``_season``); without a forecast     after the dwell
-                 the level stays normal, reason code
-                 ``no_temperature_forecast``
+                 (5.0 C, see ``_season``), or the local date is   after the dwell
+                 in the winter window (default 1 Dec to end of
+                 Feb); without either the level stays normal,
+                 reason code ``no_temperature_forecast`` when
+                 there is no forecast
 elevated  60 %   yellow-or-higher wind, storm, thunderstorm or    window end
                  ice warning within 12 h, or an ongoing           + 2 h dwell
                  unplanned outage (``_warning_candidate``)
@@ -34,7 +36,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 from .types import (
     Interruption,
@@ -58,6 +60,10 @@ class RiskConfig:
     warning_lookahead: timedelta = timedelta(hours=12)
     default_duration: timedelta = timedelta(hours=4)
     winter_threshold_c: float = 5.0
+    #: Winter window: whole months, both inclusive; wraps the year when
+    #: ``winter_start_month > winter_end_month`` (default 1 Dec to end of Feb).
+    winter_start_month: int = 12
+    winter_end_month: int = 2
     min_dwell: timedelta = timedelta(hours=2)
     stale_factor: float = 2.0
 
@@ -71,6 +77,8 @@ class _Candidate:
     start: datetime | None = None
     end: datetime | None = None
     duration: timedelta | None = None
+    basis: str | None = None
+    mean_temp_c: float | None = None
 
 
 def _fmt(moment: datetime | None) -> str:
@@ -145,27 +153,88 @@ def _warning_candidate(
     )
 
 
-def _season(temps: Sequence[float] | None, config: RiskConfig) -> _Candidate:
-    if temps:
-        mean = sum(temps) / len(temps)
-        if mean < config.winter_threshold_c:
-            return _Candidate(
-                RiskLevel.WINTER,
-                "winter",
-                (
-                    f"mean outdoor forecast {mean:.1f} C below "
-                    f"{config.winter_threshold_c:.1f} C"
-                ),
-                None,
-            )
-    if not temps:
+def in_winter_window(day: date, config: RiskConfig) -> bool:
+    """Return whether ``day`` is in the winter window (months inclusive)."""
+    start, end = config.winter_start_month, config.winter_end_month
+    if start <= end:
+        return start <= day.month <= end
+    return day.month >= start or day.month <= end
+
+
+def _season(
+    temps: Sequence[float] | None,
+    config: RiskConfig,
+    when: datetime | None = None,
+) -> _Candidate:
+    """Season candidate: cold forecast first, then the local-date window.
+
+    ``when`` is used as given (the caller passes local time).
+    """
+    mean = sum(temps) / len(temps) if temps else None
+    if mean is not None and mean < config.winter_threshold_c:
+        return _Candidate(
+            RiskLevel.WINTER,
+            "winter",
+            (
+                f"mean outdoor forecast {mean:.1f} C below "
+                f"{config.winter_threshold_c:.1f} C"
+            ),
+            None,
+            basis="temperature",
+            mean_temp_c=mean,
+        )
+    if when is not None and in_winter_window(when.date(), config):
+        return _Candidate(
+            RiskLevel.WINTER,
+            "winter",
+            (
+                f"date {when.date().isoformat()} is in the winter window "
+                f"(months {config.winter_start_month} to {config.winter_end_month})"
+            ),
+            None,
+            basis="date_window",
+            mean_temp_c=mean,
+        )
+    if mean is None:
         return _Candidate(
             RiskLevel.NORMAL,
             "no_temperature_forecast",
             "no elevated risk; no outdoor temperature forecast available",
             None,
         )
-    return _Candidate(RiskLevel.NORMAL, "normal", "no elevated risk", None)
+    return _Candidate(
+        RiskLevel.NORMAL, "normal", "no elevated risk", None, mean_temp_c=mean
+    )
+
+
+def season_levels_per_step(
+    step_starts: Sequence[datetime],
+    points: Sequence[tuple[datetime, float]],
+    config: RiskConfig | None = None,
+) -> tuple[tuple[RiskLevel, ...], str]:
+    """Return the season level (normal or winter) of every LP step.
+
+    Each step uses the mean of the forecast points in the 24 h from its own
+    start, with the threshold and boundary semantics of ``_season`` (strictly
+    below ``winter_threshold_c`` is winter), or is winter when the step's own
+    date is in the winter window. A step without a point in its window falls
+    back to the mean of all points; without any point only the date rule can
+    make a step winter and the reason is ``no_temperature_forecast``. The
+    reason is ``per_step_forecast`` otherwise.
+    """
+    config = config or RiskConfig()
+    if not points:
+        return (
+            tuple(_season(None, config, start).level for start in step_starts),
+            "no_temperature_forecast",
+        )
+    all_temps = [t for _, t in points]
+    levels = []
+    for start in step_starts:
+        end = start + timedelta(hours=24)
+        window = [t for when, t in points if start <= when < end]
+        levels.append(_season(window or all_temps, config, start).level)
+    return tuple(levels), "per_step_forecast"
 
 
 def _source_state(report: SourceReport, now: datetime, config: RiskConfig) -> str:
@@ -217,7 +286,7 @@ def assess_risk(
             if cand:
                 candidates.append(cand)
 
-    season = _season(outdoor_temp_forecast_c, config)
+    season = _season(outdoor_temp_forecast_c, config, now)
     best = max(candidates, key=lambda c: c.level, default=None)
     if best is None or best.level < season.level:
         best = season
@@ -244,10 +313,12 @@ def assess_risk(
                 best.duration,
             )
 
-    return _apply_hysteresis(now, best, previous, expired, config)
+    return _apply_hysteresis(now, best, previous, expired, config, season)
 
 
-def _make(cand: _Candidate, since: datetime, now: datetime) -> RiskAssessment:
+def _make(
+    cand: _Candidate, since: datetime, now: datetime, season: _Candidate
+) -> RiskAssessment:
     return RiskAssessment(
         level=cand.level,
         reason_code=cand.code,
@@ -257,6 +328,9 @@ def _make(cand: _Candidate, since: datetime, now: datetime) -> RiskAssessment:
         expected_duration=cand.duration,
         since=since,
         last_supported=now,
+        season_level=season.level,
+        season_basis=season.basis,
+        season_mean_temp_c=season.mean_temp_c,
     )
 
 
@@ -266,16 +340,17 @@ def _apply_hysteresis(
     previous: RiskAssessment | None,
     expired: list[str],
     config: RiskConfig,
+    season: _Candidate,
 ) -> RiskAssessment:
     if previous is None or cand.level > previous.level:
-        return _make(cand, now, now)
+        return _make(cand, now, now, season)
     if cand.level == previous.level:
-        return _make(cand, previous.since, now)
+        return _make(cand, previous.since, now, season)
     # Candidate is lower: hold unless the cause source expired, or the window
     # has ended and the level has been stable for the minimum dwell.
     cause = previous.reason_code.partition(":")[2]
     if cause and cause in expired:
-        return _make(cand, now, now)
+        return _make(cand, now, now, season)
     window_over = previous.window_end is None or now >= previous.window_end
     # The level must also have gone unsupported for the dwell, so a source that
     # flaps on and off keeps pushing the drop back instead of toggling it.
@@ -284,7 +359,7 @@ def _apply_hysteresis(
         now - previous.since >= config.min_dwell and now - supported >= config.min_dwell
     )
     if window_over and dwelled:
-        return _make(cand, now, now)
+        return _make(cand, now, now, season)
     base = previous.reason.partition("; holding")[0]
     return RiskAssessment(
         level=previous.level,
@@ -295,4 +370,7 @@ def _apply_hysteresis(
         expected_duration=previous.expected_duration,
         since=previous.since,
         last_supported=previous.last_supported,
+        season_level=season.level,
+        season_basis=season.basis,
+        season_mean_temp_c=season.mean_temp_c,
     )

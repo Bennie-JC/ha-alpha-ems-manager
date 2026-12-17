@@ -223,6 +223,37 @@ A day only counts once it is closed. If there are none yet, the sensor reads `un
 (`coverage`, `bias`, `n`, `calibrated`) and `missed` (`lost_eur`, `bound_label`).
 Unknown values are `null`. Only numbers and fixed labels appear: no entity ids and no series.
 
+The nested block `insight.year_totals` explains the year-to-date grid totals behind the
+netting headroom: `source` (`statistics` or `ledger`), `partial_year`, `import_kwh`,
+`export_kwh`, and per meter `import_reason` and `export_reason`. A reason says why recorder
+statistics were or were not used: `ok`, `not_configured` (no energy entity set),
+`no_statistics` (no rows at all; this also covers no recorder and a read error, which cannot be
+told apart) or `no_row_at_year_start` (rows exist but none at or before the local 1 January
+start). The block is `null` until the first plan run.
+
+The nested block `insight.netting_headroom` shows where the netting headroom comes from.
+It always has these keys: `headroom_source` (`statistics`, `manual`,
+`statistics_lower_bound`, `ledger` or `none`), `period_start`, `period_end` (ISO UTC),
+`period_start_source` (`default_calendar_year` or `option`), `headroom_kwh`,
+`lower_bound_kwh`, `reliability` (`complete`, `partial_lower_bound` or `unreliable`),
+`covered_from`, `uncovered_days`, `gap_days`, `reset_events`, `last_row_age_h`,
+`fallback_active` (true when `fallback_reason` is set or the source is not complete
+statistics) and `fallback_reason` (for example `no_row_at_period_start`, `too_short`,
+`stale`, `negative`, `manual_differs`, `period_ended`). All values are `null` until the
+runner has resolved a headroom. The per-quarter basis stays in `price.netting`.
+
+
+---
+
+## What does the dashboard block say?
+
+**Look in:** `dashboard`
+
+`state` is `managed` (Alpha EMS keeps the dashboard in sync), `user_modified` (you
+edited it, so Alpha EMS leaves your version alone), `unavailable` (Lovelace could not
+be reached) or `disabled` (the option is off); `not_synced` before the first sync.
+`action` is the last decision. No repair is raised for an edited dashboard.
+
 ---
 
 ## What is the installation profile block?
@@ -267,6 +298,21 @@ value except `regime_today` is `null`.
 
 ---
 
+## Which netting budget did the plan use?
+
+The `price` block holds a `netting` block next to `tariff_gate`. It shows the netting
+budget behind the export prices of the last plan. It is `null` until a plan has priced a
+netting window (and when no year totals or feed-in prices were available).
+
+| Key | Meaning |
+| --- | --- |
+| `source` | Where the year totals come from: `statistics`, `ledger` or `manual`. |
+| `headroom_kwh` | Own annual import volume left to net against at the start of the horizon. 0 with `partial_year`. |
+| `partial_year` | `true` when the totals cover only part of the year; the budget is then 0. |
+| `quarters_at_import` | Netting quarters valued at the import price. |
+| `quarters_at_feed_in` | Netting quarters valued below import level (feed-in price). |
+| `price_basis` | Per quarter: `import`, `feed_in`, or `null` for a quarter outside netting. |
+
 ## Which season does the EMS use?
 
 The `price` block holds a `strategy_season` key next to `tariff_gate`: `winter` or
@@ -285,6 +331,38 @@ For `season` the value is the factor per season (`winter`, `summer`), the unit i
 `wear` also holds `bounds` (the wear range for a stress factor of 1.0 to 2.0) and
 `stress_factor`. Without exposure data the factor says `not computed` with a reason and the
 value stays the default; an override always wins and reports `override`.
+
+The `wear_cost` block explains its value. Besides `value`, `source` (`derived`, `floor` or
+`fallback`), `inputs`, `warranty_basis`, `formula` and `time_bound` it has:
+`usage_ratio` (learned usage against the warranty pace, `null` with fewer than 30 days of
+data), `marginal_factor`, `average_eur_per_dc_kwh` (`null` without a derived value),
+`floor_from_option` (`true` when a stored throughput cost above 0 exists),
+`floor_eur_per_ac_kwh`, `floor_eur_per_dc_kwh` and `floor_binding` (`true` when the floor
+is the value), and `warranty_terms`. `warranty_terms` has `warranty_years`,
+`guaranteed_throughput_cycles`, `end_of_warranty_capacity_percent`, `residual_value_percent`
+and `product_family`, each with `value`, `source` and `status` (`confirmed` or
+`assumption`). A cycle count set in the options shows source `user option` and status
+`assumption`. `parameter_provenance.wear` also has `investment_basis`
+(`full_installation_upper_bound`): the default investment covers the whole installation,
+so the derived wear is an upper bound for the battery modules.
+
+The `wear_cost.time_bound` block shows whether the warranty is time-bound. The warranty
+ends at the throughput limit or after the warranty years (10), whichever comes first. The
+block has `efc_per_year_rolling` (annualised equivalent full cycles: DC throughput /
+(2 x nominal capacity), over days with at least 72 measured quarters), `efc_definition`,
+`time_bound_efc_per_year` (`warranty_cycles / 10`), `ratio` (rolling over limit),
+`days_of_data` and `below_time_bound`. The flag is true only with at least 30 counted days
+and a rolling value below the limit; then time ends the warranty first and the wear per kWh
+may be overstated. Unknown values are `null`. This is display only: the wear value never
+changes. The throughput comes from SoC steps, so it is a proxy.
+
+The `wear_cost.calendar_ageing` block models ageing that does not depend on cycles. Its keys
+are `expected_remaining_years` (the smaller of the warranty years and the warranty cycles over
+the rolling cycles per year; `null` under 30 counted days), `binding_limit` (`time` or
+`throughput`), `calendar_eur_per_day` (net investment x (1 - residual value) x calendar share
+/ (warranty years x 365)), `calendar_share`, `source` and `status` (`confirmed` or `aanname`;
+the share is an assumption, so `aanname`). This is display only: the calendar cost never
+enters the wear value per kWh or the LP.
 
 ## Is PV curtailment planned?
 
@@ -317,12 +395,38 @@ configured.
 
 ---
 
+## Which floor does the reserve use? (`emergency_reserve` floor fields)
+
+The `emergency_reserve` block reports the configured minimum, the inverter's own cutoff and the binding value separately. The floor value itself is unchanged.
+
+- `configured_min_soc_percent`: the EMS option `battery_min_soc_percent`.
+- `inverter_cutoff_percent`: the discharge cutoff read from the inverter, or null when it cannot be read.
+- `inverter_cutoff_entity_class`: `number`, `sensor` or null. Never an entity id.
+- `binding`: which value sets `protection_floor_percent`: `configured_min`, `inverter_cutoff` or `hard_minimum`.
+- `floor_source`: `inverter_register` only when the read cutoff is the binding value; `configured_minimum` when the option binds; `hard_minimum` when the protection minimum binds; `default` when the cutoff could not be read.
+- `floor_confirmed`: true when the cutoff was readable.
+
+With c the configured minimum, v the read cutoff and H the protection minimum, ties go to `configured_min`:
+
+| Reserve | Cutoff | Binding | `floor_source` | Confirmed | Percent |
+|---|---|---|---|---|---|
+| off | unreadable | `configured_min` | `default` | false | c |
+| off | readable, max(v, H) above c, v at least H | `inverter_cutoff` | `inverter_register` | true | v |
+| off | readable, max(v, H) above c, v below H | `hard_minimum` | `hard_minimum` | true | H |
+| off | readable, max(v, H) at most c | `configured_min` | `configured_minimum` | true | c |
+| on | unreadable | `hard_minimum` | `default` | false | H |
+| on | readable, v at least H | `inverter_cutoff` | `inverter_register` | true | v |
+| on | readable, v below H | `hard_minimum` | `hard_minimum` | true | H |
+
+With the reserve on, the configured minimum does not feed the floor, so `configured_min` can only bind with the reserve off. Raised or not raised gives the same binding and source.
+
 ## Which decision was executed? (`battery_plan` block)
 
-The `battery_plan` block is the legacy informational plan. Its action, requested power
-and published power sit under `legacy_decision` with `executed: false`: they are not what
-the battery did and can differ from it. `executed_decision_key` (`quarter_decision`) names
-the diagnostics key that holds the real decision of the current quarter. The `reserve_pct`
+The `battery_plan` block carries no battery advice: it has no action, requested power or
+published power. `quarter_decision` is the one decision of the current quarter, and
+`executed_decision_key` (`quarter_decision`) names that diagnostics key. The block keeps
+the reserve, the model, the state, the forecast and the usable energy under `published`.
+The `reserve_pct`
 attribute of the LP plan series sensor shows the floor the plan and the writer use
 (`write_floor_percent`), not the policy target.
 
@@ -355,6 +459,18 @@ Learners: `battery_round_trip`, `battery_capacity`, `emergency_reserve_normal`,
 last-trusted value today. Missing learner state gives `null`/`default`, never an
 error. The battery entry reuses the resolution behind `battery_efficiency.resolved`.
 
+## Is the floor hold armed? (`emergency_reserve.floor_hold` block)
+
+Report-only block next to `emergency_reserve.enforcement`. It shows whether the own 0 kW floor hold exists, so a missing or blocked hold can be told from a healthy one. Seven keys:
+
+- `armed`: true while a floor hold is recorded.
+- `threshold_percent`: the SoC at or below which a hold is needed (`floor_percent` plus the re-arm margin); `null` when no floor is known.
+- `floor_percent`: the floor a hold is written at (the write floor: plan floor, emergency reserve and read-back inverter cutoff, whichever is highest); `null` when unknown.
+- `last_write_at`: ISO time the armed hold was last written, or `null`.
+- `last_reason`: result of the last enforcement attempt (for example `written` or a block reason), or `null`.
+- `soc_within_margin_without_hold`: counter (in memory, reset on restart) of enforcement ticks where SoC was known and at or below `threshold_percent` while no hold was armed. Ticks with an unknown SoC or floor never count.
+- `soc_within_margin_without_hold_active`: true while the last enforcement tick was such a tick.
+
 ## What is not in diagnostics
 
 No credentials (redacted in the `entry` block), no full learning history, and no price series. The `price` block carries
@@ -367,3 +483,29 @@ series itself.
 
 [Troubleshooting](troubleshooting.md) · [Sensors and entities](entities.md) ·
 [How Alpha EMS works](how-it-works.md)
+
+## Is next year's tariff ready?
+
+The `price` block holds a `tariff_status_check` block next to `tariff_gate`. Once per
+local day (and once at startup) the integration checks the bundled registry for the
+active supplier's profile of the next calendar year (local year + 1; on 1 January it
+moves on to the following year). It needs no network, works with the remote registry
+update option off, and creates no repair issue or notification. The block holds
+`checked_local_date`, `year`, `supplier_id`, `contract_id`, `profile_status` (`ready`,
+`no_profile` or `no_supplier`), `missing_kinds`, `unconfirmed_kinds`, `statutory_status`
+(state per statutory field) and `next_year_ready`. It shows names only, never amounts.
+Before the first run the whole block is `null`.
+
+### Price watch and last replan
+
+The `price` block holds a `watch` block next to `tariff_gate`. It shows whether Alpha EMS
+saw a price update and what it did with it: `last_price_update_seen_at` (timezone-aware
+time of the last price event), `last_signature` (a digest of the watched price days, never
+a price), `watched_entities`, `events_seen` and `events_ignored_identical` (events that
+carried no price change). Before any event the times are `null` and the counters `0`.
+
+The `ems_shadow` block holds a `last_replan` block next to `last_trigger`: `trigger` and
+`reason` (the planner cause, for example `price_set`, `quarter`, `initial` or `season`),
+`at` (when the replan ran) and `price_event_to_replan_seconds` (seconds from the price event
+to the replan; only set for a `price_set` replan, otherwise `null`). Diagnostics only: no
+entity and no notification.

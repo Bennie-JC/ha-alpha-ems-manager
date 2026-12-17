@@ -12,15 +12,17 @@ Simplifications (documented on purpose):
   feed-in price (the rest). It is not the true marginal price per kWh.
 * The headroom before quarter ``i`` is
   ``max(0, year_import - year_export + sum(planned_import[:i]))`` minus what
-  earlier quarters could consume at their full export capacity. The plan
+  earlier quarters could consume at their full export capacity (or, with
+  ``export_consumption_kwh``, at their planned export). The plan
   itself changes the planned import; by default ``planned_import_kwh`` is all
   zeros, which avoids that circularity.
 * With ``partial_year`` true the year totals are the integration's own
-  ledger counters, which cover only part of the year. The ledger export
-  counter cannot be matched against the months the ledger does not cover, so
-  the starting headroom is ``max(0, year_import)`` and ``year_export`` is
-  ignored. This bounds the over-valuation: with no imported volume the
-  headroom is still 0 and export is valued at the feed-in price.
+  ledger counters, which cover only part of the year. They are not backed by
+  the real year balance, so the starting headroom is 0 and every netting
+  quarter is valued at its feed-in price (a wrong "room left" costs real
+  money, a wrong "no room" only costs upside).
+* With ``headroom_kwh`` the resolver's headroom is the start instead; it is
+  0 whenever the resolver finds its source unreliable.
 * A quarter whose feed-in price is unknown (``None``) keeps its import price;
   the caller decides what to do with it.
 """
@@ -50,12 +52,29 @@ def marginal_export_prices(
     year_export_kwh: float,
     planned_import_kwh: Sequence[float] | None = None,
     partial_year: bool = False,
+    export_consumption_kwh: Sequence[float] | None = None,
+    headroom_kwh: float | None = None,
 ) -> MarginalExport:
-    """Return the export price the LP should use per quarter."""
+    """Return the export price the LP should use per quarter.
+
+    ``export_consumption_kwh`` (same length as ``import_prices``, indexed like
+    the other sequences) is the planned export per quarter. When given, a
+    netting quarter uses up ``min(remaining, export_consumption_kwh[i])`` of
+    the headroom instead of its full export capacity. The quarter's price is
+    still computed from the full capacity split. ``None`` keeps the
+    full-capacity consumption.
+
+    ``headroom_kwh`` (from ``resolve_netting_headroom``) is the starting
+    headroom, floored at 0. When given, ``partial_year``, ``year_import_kwh``
+    and ``year_export_kwh`` are ignored for the start; ``None`` keeps the
+    year-totals behaviour. ``partial_year`` is still passed through.
+    """
     n = len(import_prices)
     planned = planned_import_kwh if planned_import_kwh is not None else [0.0] * n
-    if partial_year:
-        remaining = max(0.0, year_import_kwh)
+    if headroom_kwh is not None:
+        remaining = max(0.0, headroom_kwh) if headroom_kwh == headroom_kwh else 0.0
+    elif partial_year:
+        remaining = 0.0
     else:
         remaining = max(0.0, year_import_kwh - year_export_kwh)
     carrying = True
@@ -80,5 +99,9 @@ def marginal_export_prices(
         else:
             price = imp if remaining > 0 else feed
         prices.append(min(price, imp))
-        remaining = max(0.0, remaining - at_import + max(0.0, planned[i]))
+        if export_consumption_kwh is None:
+            used = at_import
+        else:
+            used = min(remaining, max(0.0, export_consumption_kwh[i]))
+        remaining = max(0.0, remaining - used + max(0.0, planned[i]))
     return MarginalExport(tuple(prices), partial_year)

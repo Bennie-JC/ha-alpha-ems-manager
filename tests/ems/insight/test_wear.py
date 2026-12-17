@@ -46,21 +46,36 @@ def test_measured_and_planned_wear_share_the_dc_discharge_basis() -> None:
     assert result.wear_eur == pytest.approx(-planned)
 
 
-def test_consumers_keep_the_same_wear_for_unchanged_inputs() -> None:
-    """The AC conversion of the unchanged default is what every consumer reads."""
+def test_consumers_read_the_wear_from_one_resolver() -> None:
+    """Fallback and override both reach every consumer through ``resolve_wear_dc``."""
     from custom_components.alpha_ems_manager.ems.optimizer.margins import (
         wear_dc_from_ac_option,
     )
-    from custom_components.alpha_ems_manager.ems.optimizer.params import (
-        PARAM_WEAR,
-        resolve_parameters,
-    )
-    from custom_components.alpha_ems_manager.ems.optimizer.wear_model import (
-        wear_model,
+    from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
+        resolve_wear_dc,
     )
 
-    option = resolve_parameters({})[PARAM_WEAR].value
-    assert option == wear_model({})["value"] == 0.005
-    assert wear_dc_from_ac_option(option, 0.9, 0.9) == pytest.approx(
-        0.005 * (0.9 + 1 / 0.9)
+    no_cost = {"battery_investment_eur": 0.0}
+    fallback = resolve_wear_dc(no_cost, 10.0, "option", 0.9, 0.9)
+    assert (fallback.eur_per_dc_kwh, fallback.source) == (0.06, "fallback")
+    override = resolve_wear_dc(
+        {**no_cost, "battery_throughput_cost_eur_per_kwh": 0.005},
+        10.0,
+        "option",
+        0.9,
+        0.9,
     )
+    # 0.005 is below the fallback, so it is only a floor that does not bind.
+    assert (override.eur_per_dc_kwh, override.source) == (0.06, "fallback")
+    assert override.inputs["floor_eur_per_dc_kwh"] == pytest.approx(
+        wear_dc_from_ac_option(0.005, 0.9, 0.9)
+    )
+    floor = resolve_wear_dc(
+        {**no_cost, "battery_throughput_cost_eur_per_kwh": 0.5},
+        10.0,
+        "option",
+        0.9,
+        0.9,
+    )
+    assert floor.source == "floor"
+    assert floor.eur_per_dc_kwh == pytest.approx(0.5 * (0.9 + 1 / 0.9))

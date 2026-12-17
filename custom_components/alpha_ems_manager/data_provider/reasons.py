@@ -10,6 +10,7 @@ REASON_NO_DEFERRABLE_DEVICE = "no_deferrable_device"
 REASON_LEARNING_IN_PROGRESS = "learning_in_progress"
 # Forecast-error trend and reliability sensors: why the trend holds no value.
 REASON_NO_CHALLENGER_FORECAST = "no_challenger_forecast"
+REASON_COMPARISON_DISABLED = "comparison_disabled"
 REASON_NO_PV_FORECAST_ISSUED = "no_pv_forecast_issued"
 REASON_NO_DAY_SCORED_YET = "no_day_scored_yet"
 REASON_TOO_FEW_SAMPLES = "too_few_samples"
@@ -44,6 +45,7 @@ REASON_SUPPLIER_UNRESOLVED = "supplier_unresolved"
 REASON_SUPPLIER_UNCONFIRMED = "supplier_unconfirmed"
 REASON_TARIFFS_UNCONFIRMED = "tariffs_unconfirmed"
 REASON_NO_PRICE_DATA = "no_price_data"
+REASON_NO_PRICE_FOR_CURRENT_QUARTER = "no_price_for_current_quarter"
 REASON_NO_PERIOD_APPLIED = "no_period_applied"
 REASON_NO_HEALTH_CHECK_YET = "no_health_check_yet"
 REASON_NO_TARIFF_RULES = "no_tariff_rules"
@@ -73,6 +75,7 @@ REASON_CODES = frozenset(
         REASON_SUPPLIER_UNCONFIRMED,
         REASON_TARIFFS_UNCONFIRMED,
         REASON_NO_PRICE_DATA,
+        REASON_NO_PRICE_FOR_CURRENT_QUARTER,
         REASON_NO_PERIOD_APPLIED,
         REASON_NO_HEALTH_CHECK_YET,
         REASON_NO_TARIFF_RULES,
@@ -103,6 +106,7 @@ REASON_CODES = frozenset(
         REASON_FIRST_DAY_IN_PROGRESS,
         REASON_SEALING_PENDING,
         REASON_NO_CHALLENGER_FORECAST,
+        REASON_COMPARISON_DISABLED,
         REASON_NO_PV_FORECAST_ISSUED,
         REASON_NO_DAY_SCORED_YET,
         REASON_TOO_FEW_SAMPLES,

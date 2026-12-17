@@ -15,6 +15,9 @@ from custom_components.alpha_ems_manager.ems.emergency_reserve.types import Risk
 from custom_components.alpha_ems_manager.ems.forecast.types import ForecastSeries
 from custom_components.alpha_ems_manager.ems.optimizer import solve_plan
 from custom_components.alpha_ems_manager.ems.tariffs.model import TariffRules
+from custom_components.alpha_ems_manager.ems.tariffs.netting_headroom import (
+    NettingHeadroom,
+)
 from custom_components.alpha_ems_manager.ems.tariffs.year_totals import YearTotals
 
 T0 = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
@@ -262,7 +265,11 @@ def test_snapshot_from_coordinator_reads_only():
     )
     snap = b.snapshot_from_coordinator(coord, NOW)
     # The efficiency day is the wall-clock local date; everything else is equal.
-    assert snap == replace(s, battery_efficiency_today=snap.battery_efficiency_today)
+    assert snap == replace(
+        s,
+        battery_efficiency_today=snap.battery_efficiency_today,
+        wear_options=snap.wear_options,
+    )
     assert b.build_problem_inputs(snap).reason == "ok"
 
 
@@ -632,11 +639,13 @@ def test_manual_min_soc_feeds_the_lp_floor_while_the_reserve_is_off():
 
 
 # (reserve switched on, level floor now in percent or None, expected LP floor,
-# expected enforced floor). The manual minimum in the fixture is 20 %.
+# expected enforced floor). The manual minimum in the fixture is 20 %; with the
+# automatic reserve on it is dropped from the physical floor (#2513), leaving the
+# 4 % protection floor (no inverter cutoff is read back in this fixture).
 _FLOOR_RULE_CASES = [
     pytest.param(False, None, 20.0, 20.0, id="reserve-off"),
-    pytest.param(True, 30.0, 20.0, 30.0, id="reserve-on-not-raised"),
-    pytest.param(True, 60.0, 20.0, 60.0, id="reserve-on-raised"),
+    pytest.param(True, 30.0, 4.0, 30.0, id="reserve-on-not-raised"),
+    pytest.param(True, 60.0, 4.0, 60.0, id="reserve-on-raised"),
 ]
 
 
@@ -652,8 +661,9 @@ def test_lp_floor_and_enforced_floor_follow_the_one_reserve_rule(
 
     opts = {"emergency_reserve_enabled": True} if enabled else {}
     snap = b.snapshot_from_coordinator(_coordinator_with_options(opts), NOW)
-    # Both states: max(manual minimum, read-back cutoff, protection floor), never
-    # a lower cleanup value (#1827, #2183). The higher level floor is enforced.
+    # Reserve off: max(manual minimum, read-back cutoff, protection floor).
+    # Reserve on: the manual minimum is dropped (#2513). The higher level floor
+    # is enforced.
     assert snap.battery_min_soc_percent == lp_floor
     p = b.build_problem_inputs(snap).inputs.problem
     assert p.battery.min_soc_frac == pytest.approx(lp_floor / 100.0)
@@ -663,7 +673,8 @@ def test_lp_floor_and_enforced_floor_follow_the_one_reserve_rule(
         effective_discharge_floor_percent(snap.battery_min_soc_percent, level_now)
         == enforced_floor
     )
-    assert snap.battery_min_soc_percent >= 20.0  # never below the manual min
+    if not enabled:
+        assert snap.battery_min_soc_percent >= 20.0  # never below the manual min
 
 
 def _pv_only_cap(kinds):
@@ -1040,3 +1051,363 @@ def test_lp_through_the_bridge_plans_no_charge_above_the_margin_ceiling(floor):
     rates = [s.charge_ac_kwh / p.step_h for s in plan.steps]
     assert max(rates) > 0.0
     assert all(r <= ceiling + 1e-6 for r in rates)
+
+
+# --- planned export consumes the netting headroom (#2527) --------------------
+
+
+def _headroom_prices(planned_export=(), planned_import=(), off=0, quarters=24):
+    imports = [0.35] * quarters
+    exports = [0.30] * quarters
+    snap = _snap(
+        year_totals=YearTotals(5.0, 0.0, "statistics", False),
+        feed_in_prices=(0.20,) * (quarters + off),
+        netting_quarters=(True,) * (quarters + off),
+        planned_export_kwh=tuple(planned_export),
+        planned_import_kwh=tuple(planned_import),
+    )
+    # 12 kW AC is 3 kWh per quarter.
+    return b._netting_exports(snap, imports, exports, off, 12.0)
+
+
+def test_planned_export_series_default_to_empty():
+    snap = _snap()
+    assert snap.planned_export_kwh == ()
+    assert snap.planned_import_kwh == ()
+
+
+def test_zero_planned_export_keeps_the_headroom_for_later_quarters():
+    full = 0.35
+    without = _headroom_prices()
+    assert without[0] == pytest.approx(full, abs=1e-3)
+    assert without[1] < full - 0.01  # mix after two quarters
+    planned = _headroom_prices(planned_export=[0.0] * 8 + [3.0] * 16)
+    assert planned[:8] == pytest.approx([full] * 8, abs=1e-3)
+
+
+def test_empty_series_equal_the_full_capacity_output():
+    assert _headroom_prices(planned_export=(), planned_import=()) == (
+        _headroom_prices()
+    )
+
+
+def test_planned_export_is_indexed_from_off():
+    full = 0.35
+    out = _headroom_prices(planned_export=[3.0] * 4 + [0.0] * 24, off=4)
+    assert out[:8] == pytest.approx([full] * 8, abs=1e-3)
+
+
+def test_series_that_does_not_reach_off_is_ignored():
+    assert _headroom_prices(planned_export=[0.0] * 2, off=2) == _headroom_prices(off=2)
+
+
+def test_planned_import_refills_the_headroom():
+    base = _headroom_prices(planned_export=[3.0] * 24)
+    refilled = _headroom_prices(planned_export=[3.0] * 24, planned_import=[3.0] * 24)
+    assert refilled[-1] > base[-1]
+
+
+# --- netting budget report and partial_year path (#2646) ---------------------
+
+
+def _budget_report(totals, planned_export=(), quarters=8):
+    snap = _snap(
+        year_totals=totals,
+        feed_in_prices=(0.20,) * quarters,
+        netting_quarters=(True,) * quarters,
+        planned_export_kwh=tuple(planned_export),
+    )
+    report: dict = {}
+    prices = b._netting_exports(
+        snap, [0.35] * quarters, [0.30] * quarters, 0, 12.0, report
+    )
+    return prices, report
+
+
+def test_partial_year_ledger_gives_no_budget_and_feed_in_price_everywhere():
+    totals = YearTotals(12.3, 0.0, "ledger", True)
+    prices, report = _budget_report(totals)
+    assert report["headroom_kwh"] == 0.0
+    assert report["partial_year"] is True
+    assert report["source"] == "ledger"
+    assert report["quarters_at_import"] == 0
+    assert report["quarters_at_feed_in"] == 8
+    assert report["price_basis"] == ["feed_in"] * 8
+    assert prices == pytest.approx([0.20] * 8)
+
+
+def test_manual_balance_headroom_is_consumed_by_planned_export_only():
+    totals = YearTotals(12.3, 0.0, "manual", False)
+    # 4 kWh planned in quarter 2 only; every other quarter plans no export.
+    planned = [0.0, 0.0, 4.0] + [0.0] * 5
+    prices, report = _budget_report(totals, planned_export=planned)
+    assert report["headroom_kwh"] == pytest.approx(12.3)
+    assert report["partial_year"] is False
+    assert report["source"] == "manual"
+    assert report["price_basis"] == ["import"] * 8
+    assert report["quarters_at_import"] == 8
+    assert report["quarters_at_feed_in"] == 0
+    assert all(p >= 0.35 - b.NETTING_EXPORT_HAIRCUT_EUR_KWH - 1e-9 for p in prices)
+
+
+def test_manual_balance_runs_dry_after_planned_export_uses_the_headroom():
+    totals = YearTotals(12.3, 0.0, "manual", False)
+    prices, report = _budget_report(totals, planned_export=[3.0] * 8)
+    assert report["price_basis"][0] == "import"
+    assert report["price_basis"][-1] == "feed_in"
+    assert prices[-1] == pytest.approx(0.20)
+
+
+def test_build_problem_inputs_carries_the_netting_report():
+    quarters = 400
+    r = b.build_problem_inputs(
+        _snap(
+            tariff=TariffRules(
+                energy_tax=0.1,
+                purchase_margin=0.015,
+                export_adjustment=0.0182,
+                netting=True,
+            ),
+            year_totals=YearTotals(12.3, 0.0, "ledger", True),
+            feed_in_prices=(0.05,) * quarters,
+            netting_quarters=(True,) * quarters,
+        )
+    )
+    assert r.netting is not None
+    assert r.netting["partial_year"] is True
+    assert r.netting["headroom_kwh"] == 0.0
+    assert r.netting["quarters_at_import"] == 0
+
+
+def test_no_netting_window_gives_no_report():
+    assert b.build_problem_inputs(_snap()).netting is None
+
+
+def test_export_margin_option_reaches_the_problem():
+    r = b.build_problem_inputs(_snap(battery_export_margin_eur_per_kwh=0.01))
+    assert r.inputs is not None
+    assert r.inputs.problem.export_margin_eur_kwh == 0.01
+
+
+@pytest.mark.parametrize("raw", [0.0, -1.0, float("nan"), None])
+def test_export_margin_zero_or_unusable_restores_no_margin(raw):
+    r = b.build_problem_inputs(_snap(battery_export_margin_eur_per_kwh=raw))
+    assert r.inputs is not None
+    assert r.inputs.problem.export_margin_eur_kwh == 0.0
+
+
+def test_export_margin_is_read_from_the_coordinator_config():
+    cfg = SimpleNamespace(battery_export_margin_eur_per_kwh=0.02)
+    coord = SimpleNamespace(config=cfg)
+    snap = b.snapshot_from_coordinator(coord, NOW)
+    assert snap.battery_export_margin_eur_per_kwh == 0.02
+    assert b.snapshot_from_coordinator(SimpleNamespace(), NOW) is not None
+
+
+def _wide(n: int, v: float) -> ForecastSeries:
+    return ForecastSeries(T0, T0, 15, (v * 0.0,) * n, (v,) * n, (v * 2.0,) * n)
+
+
+def _margins(**kw):
+    r = b.build_problem_inputs(
+        _snap(load_forecast=_wide(400, 0.2), pv_forecast=_wide(400, 0.1), **kw)
+    )
+    assert r.inputs is not None
+    return r.inputs.problem
+
+
+def test_uncertainty_margin_is_max_of_flat_and_uncertainty_per_step():
+    p = _margins(
+        battery_export_margin_eur_per_kwh=0.0001,
+        export_uncertainty_cap_eur_per_kwh=0.01,
+    )
+    m = p.export_margin_eur_kwh
+    m = (m,) * p.steps if isinstance(m, float) else m
+    assert all(0.0001 <= v <= 0.01 for v in m)
+    assert max(m) > 0.0001
+    # Large flat margin wins everywhere; the sum never appears.
+    p = _margins(
+        battery_export_margin_eur_per_kwh=0.05,
+        export_uncertainty_cap_eur_per_kwh=0.01,
+    )
+    assert p.export_margin_eur_kwh == 0.05
+
+
+def test_uncertainty_cap_zero_or_missing_bands_keep_the_flat_margin():
+    p = _margins(
+        battery_export_margin_eur_per_kwh=0.02, export_uncertainty_cap_eur_per_kwh=0.0
+    )
+    assert p.export_margin_eur_kwh == 0.02
+    r = b.build_problem_inputs(
+        _snap(
+            battery_export_margin_eur_per_kwh=0.02,
+            export_uncertainty_cap_eur_per_kwh=0.01,
+        )
+    )
+    assert r.inputs.problem.export_margin_eur_kwh == 0.02  # flat bands: no spread
+
+
+def test_uncertainty_margin_leaves_buy_side_and_hurdle_unchanged():
+    base = _margins(battery_export_margin_eur_per_kwh=0.02)
+    with_unc = _margins(
+        battery_export_margin_eur_per_kwh=0.02, export_uncertainty_cap_eur_per_kwh=0.01
+    )
+    for f in ("import_price", "export_price", "hurdle_eur_kwh", "soc0_kwh"):
+        assert getattr(with_unc, f) == getattr(base, f)
+    assert with_unc.battery == base.battery
+
+
+def test_uncertainty_cap_is_read_from_the_coordinator_config():
+    cfg = SimpleNamespace(export_uncertainty_cap_eur_per_kwh=0.01)
+    snap = b.snapshot_from_coordinator(SimpleNamespace(config=cfg), NOW)
+    assert snap.export_uncertainty_cap_eur_per_kwh == 0.01
+
+
+def _exposure(n_days: int, throughput_kwh: float) -> SimpleNamespace:
+    days = {
+        f"2026-01-{i + 1:02d}": {"step_quarters": 96, "throughput_kwh": throughput_kwh}
+        for i in range(n_days)
+    }
+    return SimpleNamespace(days=days)
+
+
+def _wear_coordinator(exposure, options=None):
+    coord = _coordinator_with_options(
+        {"battery_investment_eur": 5000.0, **(options or {})}
+    )
+    if exposure is not None:
+        coord.wear_exposure = exposure
+    return coord
+
+
+def test_wear_usage_ratio_is_filled_from_the_exposure_days():
+    snap = b.snapshot_from_coordinator(_wear_coordinator(_exposure(30, 10.0)), NOW)
+    expected = (10.0 / (2 * 10.0)) * 365 * 10 / 10000.0
+    assert snap.wear_usage_ratio == pytest.approx(expected)
+
+
+def test_wear_usage_ratio_is_none_below_thirty_counted_days():
+    snap = b.snapshot_from_coordinator(_wear_coordinator(_exposure(29, 10.0)), NOW)
+    assert snap.wear_usage_ratio is None
+
+
+@pytest.mark.parametrize(
+    "exposure",
+    [
+        None,
+        SimpleNamespace(days=None),
+        SimpleNamespace(days="x"),
+        object(),
+        5,
+        SimpleNamespace(days={"a": 1, "b": None}),
+    ],
+)
+def test_garbage_exposure_resolves_to_the_plain_average_and_never_raises(exposure):
+    coord = _wear_coordinator(exposure)
+    assert b.usage_ratio_for(coord) is None
+    snap = b.snapshot_from_coordinator(coord, NOW)
+    assert snap.wear_usage_ratio is None
+    plain = _wear_coordinator(None)
+    assert b.resolved_wear_dc(coord).eur_per_dc_kwh == pytest.approx(
+        b.resolved_wear_dc(plain).eur_per_dc_kwh
+    )
+    assert b.resolved_wear_dc(coord).inputs["marginal_factor"] == 1.0
+
+
+def test_every_reader_returns_the_same_wear_for_the_same_state():
+    coord = _wear_coordinator(_exposure(40, 12.0))
+    snap = b.snapshot_from_coordinator(coord, NOW)
+    battery = b._battery(snap)
+    planner = b.wear_for_battery(snap, battery)
+    outside = b.resolved_wear_dc(coord)
+    no_raise = b.resolved_wear_dc(coord, apply_raise=False)
+    assert planner.inputs["usage_ratio"] is not None
+    assert planner.eur_per_dc_kwh == pytest.approx(outside.eur_per_dc_kwh)
+    assert planner.eur_per_dc_kwh == pytest.approx(no_raise.eur_per_dc_kwh)
+    assert no_raise.inputs["usage_ratio"] == outside.inputs["usage_ratio"]
+
+
+def test_lp_wear_coefficient_grows_with_the_usage_history():
+    values = {}
+    for name, tp in {"low": 3.0, "mid": 12.0, "high": 25.0}.items():
+        snap = b.snapshot_from_coordinator(_wear_coordinator(_exposure(40, tp)), NOW)
+        battery = b._battery(snap)
+        values[name] = b.wear_for_battery(snap, battery).eur_per_dc_kwh
+        problem = b.build_problem_inputs(snap).inputs.problem
+        assert problem.battery.wear_eur_per_dc_kwh == pytest.approx(values[name])
+    assert values["low"] < values["mid"] < values["high"]
+
+
+# --- netting headroom from the resolver (#2669) ------------------------------
+
+
+def _headroom(kwh, reliability="complete", source="statistics"):
+    return NettingHeadroom(
+        headroom_kwh=kwh,
+        lower_bound_kwh=0.0,
+        reliability=reliability,
+        source=source,
+        period_start=T0,
+        period_end=T0,
+        covered_from=None,
+        uncovered_days=0,
+        gap_days=0,
+        reset_events=0,
+        last_row_age_h=None,
+        fallback_reason=None,
+    )
+
+
+def _headroom_report(headroom, totals=None, quarters=8, planned=3.0):
+    snap = _snap(
+        year_totals=totals or YearTotals(12.3, 0.0, "ledger", True),
+        netting_headroom=headroom,
+        feed_in_prices=(0.20,) * quarters,
+        netting_quarters=(True,) * quarters,
+        planned_export_kwh=(planned,) * quarters,
+    )
+    report: dict = {}
+    prices = b._netting_exports(
+        snap, [0.35] * quarters, [0.30] * quarters, 0, 12.0, report
+    )
+    return prices, report
+
+
+def test_resolver_headroom_replaces_the_partial_year_zero():
+    prices, report = _headroom_report(_headroom(7.0))
+    # 3 kWh per quarter: quarters 0 and 1 fully, quarter 2 partly, then dry.
+    assert report["headroom_kwh"] == pytest.approx(7.0)
+    assert report["price_basis"][:2] == ["import", "import"]
+    assert report["price_basis"][-1] == "feed_in"
+    assert prices[-1] == pytest.approx(0.20)
+    assert prices[0] >= 0.35 - b.NETTING_EXPORT_HAIRCUT_EUR_KWH - 1e-9
+
+
+def test_unreliable_resolver_headroom_prices_every_quarter_at_feed_in():
+    prices, report = _headroom_report(
+        _headroom(0.0, "unreliable", "none"),
+        totals=YearTotals(500.0, 0.0, "manual", False),
+    )
+    assert report["headroom_kwh"] == 0.0
+    assert report["quarters_at_import"] == 0
+    assert prices == pytest.approx([0.20] * 8)
+
+
+def test_without_a_resolver_headroom_the_year_totals_decide():
+    _, report = _headroom_report(
+        None, totals=YearTotals(12.3, 0.0, "manual", False), planned=0.0
+    )
+    assert report["headroom_kwh"] == pytest.approx(12.3)
+    assert report["quarters_at_import"] == 8
+
+
+def test_resolver_headroom_does_not_carry_into_non_netting_quarters():
+    snap = _snap(
+        year_totals=YearTotals(0.0, 0.0, "ledger", True),
+        netting_headroom=_headroom(100.0),
+        feed_in_prices=(0.20,) * 4,
+        netting_quarters=(True, False, False, False),
+    )
+    prices = b._netting_exports(snap, [0.35] * 4, [0.30] * 4, 0, 12.0)
+    assert prices[0] >= 0.35 - b.NETTING_EXPORT_HAIRCUT_EUR_KWH - 1e-9
+    assert prices[1:] == pytest.approx([0.20] * 3)

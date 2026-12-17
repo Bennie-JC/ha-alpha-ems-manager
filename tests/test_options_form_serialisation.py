@@ -201,3 +201,74 @@ async def test_advanced_step_with_battery_counters_serialises_and_submits(
     assert not result.get("errors"), result.get("errors")
     if result["type"] is FlowResultType.FORM:
         _serialise(result)
+
+
+@pytest.mark.parametrize(
+    ("month", "day"),
+    [(None, None), (7, None), (4, 31), (2, 30), ("x", 1), (7, 1)],
+)
+async def test_advanced_step_netting_period_stored_shapes_serialise_and_submit(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    month: Any,
+    day: Any,
+) -> None:
+    """Cleared (None), partial and stale (31 April) pairs still serialise."""
+    options = dict(setup_integration.options)
+    options["netting_period_start_month"] = month
+    options["netting_period_start_day"] = day
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    result = await _open(hass, setup_integration.entry_id, "advanced")
+    assert result["type"] is FlowResultType.FORM
+    fields = _serialise(result)
+    shown = {
+        f["name"]: (f.get("description") or {}).get("suggested_value")
+        for f in fields
+        if f["name"].startswith("netting_period_start_")
+    }
+    assert set(shown) == {"netting_period_start_month", "netting_period_start_day"}
+    assert vol.UNDEFINED not in shown.values()
+    if (month, day) != (7, 1):
+        assert shown == {
+            "netting_period_start_month": None,
+            "netting_period_start_day": None,
+        }
+    else:
+        assert shown == {
+            "netting_period_start_month": 7,
+            "netting_period_start_day": 1,
+        }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], _defaults(fields)
+    )
+    assert not result.get("errors"), result.get("errors")
+    if result["type"] is FlowResultType.FORM:
+        _serialise(result)
+
+
+@pytest.mark.parametrize(
+    ("step", "key"),
+    [
+        ("emergency", "emergency_winter_start_month"),
+        ("emergency", "emergency_winter_end_month"),
+        ("advanced", "battery_throughput_cost_eur_per_kwh"),
+        ("economics", "battery_warranty_cycles"),
+    ],
+)
+@pytest.mark.parametrize("stored", [None])
+async def test_wear_and_winter_fields_serialise_and_submit_with_odd_stored_values(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, step: str, key: str, stored
+) -> None:
+    """A stored None never breaks serialising or submitting the form."""
+    options = dict(setup_integration.options)
+    options[key] = stored
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    result = await _open(hass, setup_integration.entry_id, step)
+    assert result["type"] is FlowResultType.FORM
+    assert key in {str(k) for k in result["data_schema"].schema}
+    fields = _serialise(result)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], _defaults(fields)
+    )
+    assert not result.get("errors"), result.get("errors")
+    assert result["type"] is FlowResultType.CREATE_ENTRY

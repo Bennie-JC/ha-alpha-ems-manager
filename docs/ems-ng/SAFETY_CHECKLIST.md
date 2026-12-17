@@ -30,6 +30,7 @@ __init__.py::_migrate_2_5_to_2_6::async_update_entry config one-off options sche
 __init__.py::_migrate_2_6_to_2_7::async_update_entry config one-off options migration at setup; moves two retired option keys into _retired_options, touches options only
 __init__.py::_migrate_2_7_to_2_8::async_update_entry config one-off options migration at setup; adds discovered source sensors for keys never stored and records them in the backup marker, touches options only
 __init__.py::_migrate_2_8_to_2_9::async_update_entry config one-off options migration at setup; adds the add-only value_origin mapping, touches options only
+__init__.py::_migrate_2_9_to_2_10::async_update_entry config one-off options migration at setup; drops the old untouched wear default and records it in the backup marker, touches options only
 config_flow.py::AlphaEmsOptionsFlow.async_step_outage_priorities::async_save storage saves the user's outage priorities in our own outage store; no actuator effect
 __init__.py::async_remove_entry::async_remove storage runs only when the user removes the config entry; deletes our own stores
 ems_runtime/dashboard_sync.py::LovelaceBackend.async_save::async_save storage saves the generated dashboard config into the integration's own "alpha-ems" Lovelace dashboard, only when the live config is empty or still hashes to the stored hash; never touches another dashboard; no actuator effect
@@ -76,7 +77,6 @@ ems/tariffs/registry_source.py::async_check_registry_update::async_save storage 
 ems/tariffs/registry_source.py::RegistryCache.async_save::async_save storage writes our own registry-cache store (last attempt day, validated candidate); never applied, no actuator effect
 ems/tariffs/registry_source.py::RegistryCache.async_set_last_applied::async_save storage merges the last auto-applied supplier period into our own registry-cache store; informational record for a sensor, no actuator effect
 ems_runtime/tariff_auto_confirm.py::async_auto_confirm::async_update_entry config adds the confirmation of a new period whose terms are unchanged (classify_update says same_terms) to the stored user terms; touches the user_terms option only, no actuator effect, idempotent so the reload it triggers happens once
-repairs.py::ConfirmSupplierTermsRepairFlow.async_step_confirm::async_update_entry config repair fix flow stores the user's confirmation of the supplier profile in effect through the same helper as the options step; touches the user_terms option only, confirms only components of that profile and never a condition, no actuator effect
 repairs.py::DeviceFunctionRepairFlow.async_step_confirm::async_update_entry config repair fix flow stores the role the user picked for one uncertain device in device_roles and records the id in device_roles_confirmed in one options update; only values of DEVICE_ROLES, never a classifier function, no actuator effect
 ems/outage/store.py::OutageConfigStore.async_save::async_save storage writes our own outage-configuration store (validated policy); no actuator effect
 ems/outage/store.py::OutageConfigStore.async_save_register::async_save storage writes the outage recovery register rows; no actuator effect

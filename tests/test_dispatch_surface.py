@@ -793,6 +793,37 @@ def test_gate_order_not_recognised_first_then_snapshot_then_helpers_then_shadow(
     assert _mode1(_gate_snapshot(), "ok", False).reason == "shadow_evidence_missing"
 
 
+def test_active_mode_opens_without_shadow_evidence():
+    from custom_components.alpha_ems_manager.alphaess_adapter import mode1_gate
+
+    result = mode1_gate(
+        _recognised(True), _gate_snapshot(), False, require_shadow_evidence=False
+    )
+    assert (result.open, result.reason) == (True, "open")
+
+
+@pytest.mark.parametrize(
+    ("over", "recognition", "snapshot_none", "reason"),
+    [
+        ({}, None, False, "not_recognised"),
+        ({}, _recognised(False), False, "not_recognised"),
+        ({}, "ok", True, "snapshot_unavailable"),
+        ({"owner_marker": None}, "ok", False, "helper_entity_missing"),
+        ({"dispatch_pv_enabled": None}, "ok", False, "helper_entity_missing"),
+    ],
+)
+def test_active_mode_keeps_recognition_snapshot_and_helpers(
+    over, recognition, snapshot_none, reason
+):
+    from custom_components.alpha_ems_manager.alphaess_adapter import mode1_gate
+
+    snapshot = None if snapshot_none else _gate_snapshot(**over)
+    if recognition == "ok":
+        recognition = _recognised(True)
+    result = mode1_gate(recognition, snapshot, True, require_shadow_evidence=False)
+    assert (result.open, result.reason) == (False, reason)
+
+
 def test_gate_default_shadow_evidence_is_closed():
     from custom_components.alpha_ems_manager.alphaess_adapter import mode1_gate
 
@@ -830,7 +861,12 @@ def test_gate_does_not_read_the_allowlist_or_last_pv_command():
     from custom_components.alpha_ems_manager.alphaess_adapter import mode1_gate
 
     params = set(_inspect.signature(mode1_gate).parameters)
-    assert params == {"recognition", "snapshot", "shadow_evidence_ok"}
+    assert params == {
+        "recognition",
+        "snapshot",
+        "shadow_evidence_ok",
+        "require_shadow_evidence",
+    }
     body = _inspect.getsource(mode1_gate).split('"""')[2]
     assert "allowlist" not in body
     assert "last_pv" not in body
@@ -838,14 +874,16 @@ def test_gate_does_not_read_the_allowlist_or_last_pv_command():
 
 
 def test_gate_has_no_open_return_without_shadow_evidence():
-    """Source-level: the one open return sits behind the shadow-evidence refusal."""
+    """Source-level: the one open return sits behind the (active-mode aware) refusal."""
     import inspect as _inspect
 
     from custom_components.alpha_ems_manager.alphaess_adapter import mode1_gate
 
     src = _inspect.getsource(mode1_gate)
     assert src.count("GateResult(True") == 1
-    assert src.index("if not shadow_evidence_ok") < src.index("GateResult(True")
+    assert src.index(
+        "if require_shadow_evidence and not shadow_evidence_ok"
+    ) < src.index("GateResult(True")
 
 
 def test_extended_dispatch_gate_function_is_gone():
@@ -874,9 +912,9 @@ def test_the_snapshot_dict_carries_model_and_firmware():
     assert out["inverter_firmware"] == "1.2.3"
 
 
-def test_the_coordinator_reads_the_option_and_keeps_eight_snapshot_reads():
+def test_the_coordinator_reads_the_option_and_keeps_nine_snapshot_reads():
     src = inspect.getsource(coord_mod)
-    assert src.count("read_snapshot(self.hass, options=self._schedule_options)") == 8
+    assert src.count("read_snapshot(self.hass, options=self._schedule_options)") == 9
     cfg = coord_mod.SourceConfig
     assert cfg.__dataclass_fields__["alphaess_extended_allowlist"].default == ""
 

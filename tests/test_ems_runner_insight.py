@@ -233,8 +233,10 @@ def test_feed_net_return_charges_the_configured_wear():
     coord = MagicMock()
     coord.config = SimpleNamespace(
         battery_round_trip_efficiency_percent=100.0,
-        battery_throughput_cost_eur_per_kwh=0.04,
         battery_capacity_kwh=10.0,
+    )
+    coord.entry = SimpleNamespace(
+        data={}, options={"battery_throughput_cost_eur_per_kwh": 0.10}
     )
     coord.read_flows.return_value = _flows()
     coord.read_soc_percent.return_value = 50.0
@@ -255,8 +257,61 @@ def test_feed_net_return_charges_the_configured_wear():
         (t + timedelta(minutes=15), 0.0, *price),
     ]
     runner.feed_net_return(coord, t + timedelta(minutes=15), view)
-    # 1 kWh DC discharge at 0.04 * (1 + 1) EUR per DC kWh
-    assert runner.net_totals[0] == pytest.approx(-0.08 * 1.0)
+    # The stored 0.10 is a floor well above the derived 0.055 EUR per kWh
+    # throughput (default cost and cycles, 10 kWh), so it is what is charged:
+    # 1 kWh DC discharge at 0.10 * (1 + 1) EUR per DC kWh
+    assert runner.net_totals[0] == pytest.approx(-0.20 * 1.0)
+
+
+def test_unplanned_quarter_reaches_only_wear_exposure():
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        UnplannedQuarter,
+    )
+    from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
+        WearExposureState,
+    )
+
+    coord = MagicMock()
+    coord.config = SimpleNamespace(
+        battery_round_trip_efficiency_percent=100.0,
+        battery_capacity_kwh=10.0,
+        battery_power_entity=None,
+    )
+    coord.entry = SimpleNamespace(data={}, options={})
+    coord.read_flows.return_value = _flows()
+    coord.read_soc_percent.return_value = 50.0
+    coord.priced_quarters.return_value = []
+    coord.wear_exposure = WearExposureState()
+    coord.runtime_store = None
+    coord.capacity_trend = None
+    coord.battery_flow_meter = None
+    runner = ems_runner.ShadowRunner.__new__(ems_runner.ShadowRunner)
+    runner.net_return = ems_runner.NetReturnAccumulator()
+    runner.net_totals = (None, None)
+    runner.soc_source_warned = False
+    runner.plan_execution = MagicMock()
+    runner.plan_execution.sample.return_value = None
+    t = datetime(2027, 1, 5, 10, 15, tzinfo=TZ)
+    runner.plan_execution.take_unplanned.return_value = UnplannedQuarter(
+        t - timedelta(minutes=15), 2.0, 14
+    )
+    for name in (
+        "_record_closed_quarter",
+        "_learn_achievable_power",
+        "_update_advice",
+        "_update_reserve_raise",
+    ):
+        setattr(runner, name, MagicMock())
+    runner.feed_net_return(coord, t, SimpleNamespace(tz=TZ))
+    days = coord.wear_exposure.days
+    assert days["2027-01-05"]["quarters"] == 1
+    for name in (
+        "_record_closed_quarter",
+        "_learn_achievable_power",
+        "_update_advice",
+        "_update_reserve_raise",
+    ):
+        getattr(runner, name).assert_not_called()
 
 
 def test_today_resets_at_local_midnight_month_stays():

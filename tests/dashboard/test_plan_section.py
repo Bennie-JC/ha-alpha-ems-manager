@@ -59,15 +59,16 @@ def _all_text(obj):
     return json.dumps(obj)
 
 
-def test_plan_section_has_the_four_cards():
+def test_plan_section_has_the_five_cards():
     cards = _plan_section()
     assert [c["type"] for c in cards] == [
         "markdown",
         "markdown",
         "conditional",
+        "markdown",
         "entities",
     ]
-    assert cards[3]["entities"] == [
+    assert cards[4]["entities"] == [
         f"sensor.reg_{const.SENSOR_IMPORT_PRICE}",
         f"sensor.reg_{const.SENSOR_EXPORT_PRICE}",
         f"sensor.reg_{const.SENSOR_BATTERY_PLANNED_POWER}",
@@ -89,7 +90,7 @@ def test_explanation_absent_drops_its_card_and_every_reference():
 def test_plan_series_absent_drops_the_upcoming_card():
     cards = _plan_section(absent={const.SENSOR_LP_PLAN_SERIES})
     assert PLAN not in _all_text(cards)
-    assert len(cards) == 3
+    assert len(cards) == 4
 
 
 def test_nothing_resolved_gives_no_plan_view():
@@ -429,6 +430,67 @@ def test_upcoming_shows_self_consume_from_real_lp_series_rows():
     ]
 
 
+def test_upcoming_shows_a_modelled_hold_from_real_lp_series_rows():
+    """A hold row modelled as self_consume feeds the "covers house load" line."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
+        HoldExecutionRecord,
+    )
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        LpPlanView,
+        lp_series_rows,
+    )
+
+    anchor = datetime(2030, 1, 10, 0, 0, tzinfo=UTC)
+    steps = tuple(
+        SimpleNamespace(
+            step=i,
+            import_kwh=0.0,
+            export_kwh=0.0,
+            charge_ac_kwh=0.0,
+            discharge_ac_kwh=0.0,
+            pv_used_kwh=0.0,
+            grid_charge_kwh=0.0,
+            curtailed_kwh=0.0,
+            spill_kwh=0.0,
+            soc_kwh=3.0,
+            stored_energy_value_eur_kwh=0.1,
+        )
+        for i in range(2)
+    )
+    view = LpPlanView(
+        anchor=anchor,
+        step_h=0.25,
+        plan=SimpleNamespace(steps=steps, simultaneous_steps=()),
+        load_kwh=[0.5] * 2,
+        pv_kwh=[0.0] * 2,
+        import_price=[0.25] * 2,
+        export_price=[0.05] * 2,
+        soc0_kwh=3.0,
+    )
+    record = HoldExecutionRecord(
+        quarter_start="2030-01-10T00:00:00+00:00",
+        decision="model_self_consume",
+        reason="not_live",
+    )
+    rows = lp_series_rows(view, None, hold_execution=record, max_discharge_kw=3.0)
+    assert [r["action"] for r in rows] == ["self_consume", "hold"]
+    assert rows[0]["battery_kw"] == -2.0
+
+    env = Environment()
+    states = {PLAN: {"state": "2", "attrs": {"quarters": rows, "step_minutes": 15}}}
+    env.globals["states"] = lambda e: states[e]["state"]
+    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
+    env.globals["now"] = lambda: anchor.isoformat()
+    env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
+    out = env.from_string(_plan_section()[1]["content"]).render()
+    lines = [x for x in out.splitlines() if x.startswith("- ")]
+    assert len(lines) == 1
+    assert "Battery covers house load" in lines[0]
+
+
 @pytest.mark.parametrize("kw", [0.0, 0.5])
 def test_upcoming_ignores_self_consume_without_discharge(kw):
     out, lines = _upcoming_lines([_sc(900, kw), _sc(1800, 0.0)])
@@ -515,3 +577,109 @@ def test_upcoming_renders_a_margin_capped_charge_from_real_lp_series_rows():
     env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
     out = env.from_string(_plan_section()[1]["content"]).render()
     assert [x for x in out.splitlines() if x.startswith("- ")]
+
+
+def test_upcoming_finds_the_natural_deficit_block_in_real_lp_series_rows():
+    """The natural-deficit quarter is one covers-house-load block (real rows)."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems_plan_view import lp_series_rows
+    from tests.test_lp_plan_series import ANCHOR, natural_view
+
+    rows = lp_series_rows(natural_view(), None)
+    assert [r["action"] for r in rows] == ["self_consume", "charge", "hold"]
+    env = Environment()
+    states = {PLAN: {"state": "3", "attrs": {"quarters": rows, "step_minutes": 15}}}
+    env.globals["states"] = lambda e: states[e]["state"]
+    env.globals["state_attr"] = lambda e, a: states[e]["attrs"].get(a)
+    env.globals["as_timestamp"] = lambda v: datetime.fromisoformat(v).timestamp()
+    env.globals["now"] = lambda: ANCHOR.astimezone(UTC).isoformat()
+    env.filters["timestamp_custom"] = lambda v, fmt="": f"t{int(v)}"
+    out = env.from_string(_plan_section()[1]["content"]).render()
+    start = int(ANCHOR.timestamp())
+    battery_kwh = abs(rows[0]["battery_kw"]) * 0.25
+    lines = [x for x in out.splitlines() if x.startswith("- ")]
+    # The deficit quarter is one block; the PV-surplus charge is a separate line.
+    assert lines[0] == (
+        f"- t{start}\u2013t{start + 900} Battery covers house load, "
+        f"\u2248 {battery_kwh:.2f} kWh"
+    )
+    assert len(lines) == 2 and "Charge from solar" in lines[1]
+
+
+def _fallback():
+    return _plan_section()[3]
+
+
+def test_fallback_card_is_gated_on_unconfirmed_tariffs_and_names_the_fields():
+    card = _fallback()
+    content = card["content"]
+    explanation = f"sensor.reg_{const.SENSOR_NG_DECISION_EXPLANATION}"
+    assert content.startswith(
+        f"{{% if state_attr('{explanation}', 'tariffs_confirmed') == false %}}"
+    )
+    assert content.endswith("{% endif %}")
+    for attr in ("tariff_status", "gate_reasons", "safe_behaviour"):
+        assert f"state_attr('{explanation}', '{attr}')" in content
+    assert card["title"] == TITLES["en"]["card_fallback_active"]
+
+
+def test_fallback_card_texts_exist_in_en_and_nl():
+    for key in (
+        "card_fallback_active",
+        "fallback_active_text",
+        "fallback_label_status",
+        "fallback_label_reasons",
+        "fallback_label_behaviour",
+    ):
+        assert TITLES["en"][key] and TITLES["nl"][key]
+        assert TITLES["nl"][key] != TITLES["en"][key]
+
+
+def test_fallback_card_absent_without_the_explanation_sensor():
+    cards = _plan_section(absent={const.SENSOR_NG_DECISION_EXPLANATION})
+    assert "gate_reasons" not in json.dumps(cards)
+
+
+def _render_fallback(attrs):
+    template = Environment().from_string(_fallback()["content"])
+    return template.render(state_attr=lambda _entity, name: attrs.get(name)).strip()
+
+
+def test_fallback_card_renders_only_while_tariffs_are_unconfirmed():
+    shown = _render_fallback(
+        {
+            "tariffs_confirmed": False,
+            "tariff_status": "missing",
+            "gate_reasons": ["unconfirmed_supplier_profile", "x"],
+            "safe_behaviour": "block_arbitrage",
+        }
+    )
+    assert TITLES["en"]["fallback_active_text"] in shown
+    assert "unconfirmed_supplier_profile, x" in shown
+    assert "missing" in shown and "block_arbitrage" in shown
+    assert _render_fallback({"tariffs_confirmed": True}) == ""
+
+
+def test_decision_attributes_carry_the_gate_fields_json_serialisable():
+    from custom_components.alpha_ems_manager.ems.tariffs.gate import TariffGateState
+
+    gate = TariffGateState(
+        window_start=None,
+        window_end=None,
+        regime_start="netting_2026",
+        regime_end="netting_2026",
+        tariff_status="missing",
+        blocked_steps=4,
+        reasons=("b", "a"),
+        safe_behaviour="block_arbitrage",
+    )
+    coordinator = SimpleNamespace(ems_shadow=SimpleNamespace(tariff_gate=gate))
+    attrs = sensor._ng_decision_explanation_attributes(coordinator)
+    assert json.loads(json.dumps(attrs)) == {
+        "tariff_status": "missing",
+        "gate_reasons": ["a", "b"],
+        "safe_behaviour": "block_arbitrage",
+    }
+    empty = SimpleNamespace(ems_shadow=SimpleNamespace(tariff_gate=None))
+    assert "safe_behaviour" not in sensor._ng_decision_explanation_attributes(empty)

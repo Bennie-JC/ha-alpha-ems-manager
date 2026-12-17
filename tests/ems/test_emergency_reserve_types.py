@@ -9,6 +9,7 @@ import pytest
 from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
     ReserveTargets,
+    RiskAssessment,
     RiskLevel,
     SourceReport,
     SourceStatus,
@@ -82,3 +83,10 @@ def test_constants():
         const.DEFAULT_EMERGENCY_TARGET_ANNOUNCED,
     )
     assert targets == ReserveTargets()
+
+
+def test_risk_assessment_new_season_fields_default_to_none():
+    positional = RiskAssessment(RiskLevel.NORMAL, "normal", "r", None, None, None, NOW)
+    assert positional.season_basis is None
+    assert positional.season_mean_temp_c is None
+    assert positional.season_level is RiskLevel.NORMAL

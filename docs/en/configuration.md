@@ -13,6 +13,9 @@ then the four options pages — in exactly the order the screen shows them.
 You can change anything later through **Settings → Devices & Services → Alpha EMS
 Manager → Configure**. The integration reloads briefly; your learned history is kept.
 
+A field you leave empty on the Battery, Grid, Solar or EV page keeps its stored value. To
+remove an optional value, tick its **Clear: …** checkbox and save.
+
 ---
 
 ## The four measurement points
@@ -286,6 +289,18 @@ discharge unintentionally reaching the grid, and to measure what was really sold
 
 **Leave it empty?** Fine; that check is skipped and nothing else changes.
 
+### Year-to-date netting balance (optional)
+
+`netting_ytd_balance_kwh`
+**Where?** On the Advanced page of the options.
+**What is this?** Your 2026 import minus export since 1 January, in kWh, from the energy meters.
+
+**Unit:** kWh. **Range:** 0 or more. **Required:** no.
+
+**What for?** A last resort for the netting budget. Priority, fixed: (1) recorder statistics of both energy meters; (2) a complete ledger of the current year; (3) this value, only in 2026 and only when the ledger is partial or of another year (diagnostics name the source `manual`); (4) the partial ledger, which gives budget 0. Statistics always win. Not an inverter or battery setting.
+
+**Leave it empty?** Fine; nothing changes. Empty keeps the stored value; tick **Clear** to remove it.
+
 ---
 
 ## Step 5: Prices and forecast
@@ -509,12 +524,12 @@ technical settings, which now live on **Advanced**.
 
 | Step id | Page title | Fields |
 |---|---|---|
-| `supplier` | Supplier and prices (menu entry: Supplier and tariff) | `supplier_id`, `contract_id` |
+| `supplier` | Supplier and prices (menu entry: Supplier and tariff) | `supplier_id`, `contract_id`, `clear_supplier_id`, `clear_contract_id` (tick and save to clear the stored value; leaving a field empty keeps it) |
 | `supplier_terms` | Confirm your supplier terms | `confirm_profile`, `confirmed_conditions`, `confirm_*` and `override_*` per component |
 | `supplier_terms_next` | Confirm your next supplier terms | The same fields (`confirm_profile`, `confirmed_conditions`, `confirm_*`, `override_*`) for the upcoming profile, so it is confirmed before its start date; each purchase markup and fixed fee override has an incl. VAT switch (also on the supplier terms step) |
-| `supplier_advanced` | Statutory values - override only (menu entry: Supplier: statutory values) | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update` |
-| `economics` | Trading and battery economics (menu entry: Supplier: trading and economics) | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur` |
-| `advanced` | Advanced: learned values (menu entry: Advanced: learned and overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, plus the source and override fields of the control and sensor settings |
+| `supplier_advanced` | Statutory values - override only (menu entry: Supplier: statutory values) | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update`, `clear_energy_tax_eur_kwh`, `clear_export_tax_refund_eur_kwh`, `clear_export_floor_eur_kwh`, `clear_feed_in_fee_eur_kwh` (tick and save to clear the stored value; leaving a field empty keeps it) |
+| `economics` | Trading and battery economics (menu entry: Supplier: trading and economics) | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur`, `battery_residual_value_percent`, `battery_warranty_cycles`, `clear_max_export_kw`, `clear_battery_investment_eur`, `clear_battery_subsidy_eur`, `clear_other_one_time_credit_eur`, `clear_battery_investment_date`, `clear_boiler_investment_eur`, `clear_pv_investment_eur`, `clear_heat_pump_investment_eur` (tick and save to clear the stored value; leaving a field empty keeps it) |
+| `advanced` | Advanced: learned values (menu entry: Advanced: learned and overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, `netting_ytd_balance_kwh`, plus the source and override fields of the control and sensor settings |
 
 **You confirm** your contract data on `supplier` and `supplier_terms`. **Automatic** are the
 statutory values (energy tax, export tax refund, export floor, feed-in fee, tax reduction): they
@@ -535,7 +550,7 @@ In Active mode the plan also stops planning battery-to-grid export while a Live 
 | Allow selling from the battery | `allow_battery_export` | `economics` | **the plan** |
 | Minimum gain per trade | `minimum_trade_gain_eur` | `advanced` | **the plan** |
 | Extra margin per grid-charged kWh | `grid_charge_margin_eur_per_kwh` | `advanced` | **the plan** |
-| Battery wear cost per kWh | `battery_throughput_cost_eur_per_kwh` | `advanced` | **the plan** |
+| Battery wear cost floor (EUR per AC kWh, optional) | `battery_throughput_cost_eur_per_kwh` | `advanced` | **the plan** |
 | Battery investment (gross) | `battery_investment_eur` | `economics` | reporting only |
 | Subsidy received | `battery_subsidy_eur` | `economics` | reporting only |
 | Other one-time credit | `other_one_time_credit_eur` | `economics` | reporting only |
@@ -578,13 +593,62 @@ for too little margin.
 Your own solar, the solar share of a mixed quarter, discharging to your house and buying
 for safety all fall **outside** it.
 
-### Battery wear cost per kWh
+### Battery wear cost floor
 
-**What is this?** What a moved kWh costs you in battery wear.
+**What is this?** What a kWh through the battery costs you in wear. The plan derives this
+itself and uses the derived, usage-dependent marginal value as the source. This field is only
+a **floor** under it: the plan uses the higher of the derived value and the floor.
 
-**Unit:** EUR/kWh. **Range:** 0.000 – 1.000, step 0.001. **Default:** `0.0`.
+**Derived value and its inputs.** The default basis is an installation investment of
+11000 EUR (the inverter and installation are included, so it is an upper bound for the
+module cost; a hybrid boiler is not included) and a rated battery life of 10000 cycles at
+22.8 kWh. That gives 11000 / (10000 x 22.8 x 2), about 0.0241 EUR per kWh throughput, with
+charge and discharge each counted and the wear counted once per cycle. These are defaults:
+change the investment, subsidy, residual value and warranty cycles in the economics step
+to match your installation. The marginal value then follows how much the battery is used
+(the learned usage history against the warranty terms) and the capacity trend. When no
+battery investment is known, the fixed fallback `0.06` EUR per DC kWh applies. The unit
+everywhere is EUR per kWh throughput.
 
-**Normal choice:** the default `0`, unless you have a figure you trust.
+**Warranty terms and their status** (AlphaESS, Warranty Conditions for the AlphaESS
+Residential Product SMILE-G3 Series, EU, systems installed from 2026-01-01; PDF
+20260115044658444_1083101_685473):
+
+| Term | Value | Status |
+|---|---|---|
+| Warranty years | 10 | `confirmed` (document s1.1) |
+| Guaranteed throughput | 3.11 MWh per kWh usable (3110 cycles) | `confirmed` (document s1.2) |
+| End-of-warranty capacity | 70 % | `confirmed` (document s1.2) |
+| Residual value | 40 % | `assumption` (economic, not in the document) |
+| Product family | SMILE-G3 | `assumption` (the installed family is not verified) |
+
+Residual value and end-of-warranty capacity are different things. Residual value is
+economic: what the battery is still worth in euros at the end of its life, and it lowers
+the wear per kWh. End-of-warranty capacity is physical: the share of the original capacity
+the supplier guarantees to be left, and it never enters the euro value.
+
+**Floor semantics.**
+
+- A value above the derived value becomes the floor and the plan uses it. It counts per AC
+  kWh through the battery, both ways. In low-use periods a floor can exceed the derived
+  value, so an old stored value keeps raising the wear until you clear it.
+- `0` (or a negative value) has no effect: it gives exactly the same result as no value.
+- To return to the derived value, clear the field in the advanced step and save.
+- No migration was needed: stored values are unchanged. The old untouched default `0.005`
+  was already removed by the 2.9 to 2.10 migration; `0.0`, `0.02`, `0.037` and `0.05`
+  stay and act as a floor.
+
+The diagnostics block `wear_cost` shows the value, its `source` (`derived`, `fallback` or
+`floor`), the `capacity_source` (`system` or `option`), the warranty basis and the inputs.
+It also shows the sourced warranty terms and where the floor comes from; the exact fields
+are described in the diagnostics documentation. The `basis` is `dc_discharge`: the daily
+and sealed-day wear in the net return is this same value times the measured DC discharge,
+never charge plus discharge.
+
+**Unit:** EUR/kWh AC (the floor), EUR per kWh throughput (the derived value).
+**Range:** 0.000 – 1.000, step 0.001. **Default:** none (derived).
+
+**Normal choice:** leave it empty.
 
 ### Allow buying from the grid
 

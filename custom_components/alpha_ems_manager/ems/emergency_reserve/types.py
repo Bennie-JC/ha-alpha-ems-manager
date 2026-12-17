@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import IntEnum, StrEnum
 from itertools import pairwise
-from typing import Protocol
+from typing import Any, Protocol
 
 
 class SourceStatus(StrEnum):
@@ -121,6 +122,12 @@ class RiskAssessment:
     since: datetime
     #: Last assessment that still supported this level (``None``: ``since``).
     last_supported: datetime | None = None
+    #: Season floor of this call (normal or winter), apart from ``level``.
+    season_level: RiskLevel = RiskLevel.NORMAL
+    #: Why the season is winter: ``temperature``, ``date_window`` or ``None``.
+    season_basis: str | None = None
+    #: Mean of the 24 h forecast used for the season (``None``: no forecast).
+    season_mean_temp_c: float | None = None
 
 
 @dataclass(frozen=True)
@@ -165,3 +172,8 @@ class ReserveDecision:
     percent_basis: str | None = None
     #: SoC against the step floor and the level target (``None``: not measured).
     shortfall: ReserveShortfall | None = None
+    #: Season level of the current (first) LP step; ``None`` when not known.
+    current_season: RiskLevel | None = None
+    #: Diagnostics detail of the season decision (weather source, threshold,
+    #: window months, per-step change points); ``None`` when not recorded.
+    season_detail: Mapping[str, Any] | None = None

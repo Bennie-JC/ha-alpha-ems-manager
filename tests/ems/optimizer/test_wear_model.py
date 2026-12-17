@@ -7,14 +7,16 @@ import pytest
 
 from custom_components.alpha_ems_manager.const import (
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
-    DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    FALLBACK_WEAR_EUR_PER_DC_KWH,
 )
 from custom_components.alpha_ems_manager.ems.optimizer import wear_model as wm
 from custom_components.alpha_ems_manager.ems.optimizer.params import (
     PARAM_WEAR,
     provenance_report,
-    resolve_parameter,
 )
+
+BASE_VALUE = FALLBACK_WEAR_EUR_PER_DC_KWH
+KW = {"base": BASE_VALUE, "base_source": "fallback"}
 
 BASE = {
     "c_rate": 0.2,
@@ -30,22 +32,24 @@ GRID = {
 }
 
 
-def test_no_evidence_equals_default_and_stays_unconfirmed() -> None:
+def test_no_evidence_keeps_the_resolved_base_and_its_source() -> None:
     for options in (None, {}):
-        got = wm.wear_model(options)
-        assert got["value"] == DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH
-        assert got["source"] == "default_unconfirmed"
-        assert got["value"] == resolve_parameter(options, PARAM_WEAR).value
+        got = wm.wear_model(options, **KW)
+        assert got["value"] == BASE_VALUE
+        assert got["source"] == "fallback"
+    derived = wm.wear_model({}, base=0.0965, base_source="derived")
+    assert derived["value"] == 0.0965
+    assert derived["source"] == "derived"
 
 
 def test_unknown_inputs_are_not_computed_with_a_reason_never_zero() -> None:
     for exposure in (None, {}, {**BASE, "c_rate": None}, {**BASE, "c_rate": math.nan}):
-        got = wm.wear_model({}, exposure)
+        got = wm.wear_model({}, exposure, **KW)
         factor = got["stress_factor"]
         assert factor["label"] == "not computed"
         assert factor["reason"]
         assert got["value"] > 0
-        assert got["source"] == "default_unconfirmed"
+        assert got["source"] == "fallback"
     partial = {k: v for k, v in BASE.items() if k != "low_soc_fraction"}
     assert wm.stress_factor(partial) is None
 
@@ -70,25 +74,42 @@ def test_cap_applies_when_the_product_would_exceed_it(monkeypatch) -> None:
 
 
 def test_model_source_and_value_with_known_exposure() -> None:
-    got = wm.wear_model({}, {**BASE, "c_rate": 3.0})
+    got = wm.wear_model({}, {**BASE, "c_rate": 3.0}, **KW)
     assert got["source"] == "model"
     assert got["stress_factor"] > 1.0
-    base = DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH
+    base = BASE_VALUE
     assert got["value"] == pytest.approx(base * got["stress_factor"])
     assert got["bounds"] == {"min": base, "max": base * 2}
 
 
-def test_override_wins_and_reports_override() -> None:
-    options = {CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.0123}
-    got = wm.wear_model(options, {**BASE, "c_rate": 3.0})
-    assert got["value"] == 0.0123
-    assert got["source"] == "override"
-    assert wm.wear_model({CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.0})["value"] == 0
+def test_a_stored_value_never_reports_override() -> None:
+    from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
+        resolve_wear_dc,
+    )
+
+    exposure = {**BASE, "c_rate": 3.0}
+    for stored, source in ((0.5, "floor"), (0.0, "fallback"), (0.01, "fallback")):
+        options = {CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: stored}
+        res = resolve_wear_dc(options, None, "option", 1.0, 1.0)
+        assert res.source == source
+        got = wm.wear_model(
+            options, None, base=res.eur_per_dc_kwh, base_source=res.source
+        )
+        assert got["source"] == source
+        assert got["value"] == res.eur_per_dc_kwh
+        # The stress model applies to a stored value again.
+        stressed = wm.wear_model(
+            options, exposure, base=res.eur_per_dc_kwh, base_source=res.source
+        )
+        assert stressed["source"] == wm.SOURCE_MODEL
+        assert stressed["value"] > res.eur_per_dc_kwh
+        assert stressed["stress_factor"] > 1.0
 
 
 def test_diagnostics_block_carries_bounds_and_factor() -> None:
     wear = provenance_report(None)[PARAM_WEAR]
-    assert wear["source"] == "default_unconfirmed"
+    assert wear["source"] == "fallback"
+    assert wear["value"] == BASE_VALUE / 2
     assert wear["bounds"]["max"] == 2 * wear["bounds"]["min"]
     assert wear["stress_factor"]["label"] == "not computed"
 

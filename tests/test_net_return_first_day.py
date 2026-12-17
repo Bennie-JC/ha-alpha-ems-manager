@@ -119,6 +119,8 @@ from datetime import datetime, timedelta  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 from zoneinfo import ZoneInfo  # noqa: E402
 
+import pytest  # noqa: E402
+
 from custom_components.alpha_ems_manager import ems_runner  # noqa: E402
 from custom_components.alpha_ems_manager.net_return import SealedDay  # noqa: E402
 from custom_components.alpha_ems_manager.normalization import PowerFlows  # noqa: E402
@@ -432,3 +434,143 @@ def test_runtime_store_diagnostics_scored_quarters_ignore_bad_input():
         out = diagnostics.runtime_store_diagnostics(coord)
         assert out["load_scored_quarters_today"] == 0
         assert out["load_scored_day"] is None
+
+
+# --- sealed days keep the throughput of the finished day ---------------------
+
+
+def _fresh_sealed(acc):
+    _seal(acc, datetime(2027, 1, 6, 0, 5, tzinfo=TZ))
+    return acc.sealed_days()[0]
+
+
+def test_new_sealed_day_carries_throughput_including_gap_quarters():
+    acc = _acc_with_a_finished_day()
+    base = _fresh_sealed(_acc_with_a_finished_day())
+    acc._gap_tally["2027-01-05"] = {
+        "throughput_dc_kwh": 1.5,
+        "discharge_dc_kwh": 0.5,
+        "estimated_quarters": 3.0,
+    }
+    day = _fresh_sealed(acc)
+    assert base.throughput_dc_kwh is not None and base.estimated_quarters == 0
+    assert day.throughput_dc_kwh == pytest.approx(base.throughput_dc_kwh + 1.5)
+    assert day.estimated_quarters == 3
+
+
+def test_throughput_fields_round_trip_and_version_stays_one():
+    acc = _acc_with_a_finished_day()
+    acc._gap_tally["2027-01-05"] = {
+        "throughput_dc_kwh": 2.0,
+        "discharge_dc_kwh": 1.0,
+        "estimated_quarters": 2.0,
+    }
+    day = _fresh_sealed(acc)
+    assert SealedDay.from_dict(day.to_dict()) == day
+    doc = acc.to_dict(datetime(2027, 1, 6, 0, 5, tzinfo=TZ), TZ)
+    assert doc["version"] == 1
+    fresh = NetReturnAccumulator()
+    assert fresh.restore(doc, datetime(2027, 1, 6, 0, 5, tzinfo=TZ), TZ)
+    assert fresh.sealed_days() == acc.sealed_days()
+
+
+def test_legacy_sealed_document_without_the_fields_keeps_none():
+    legacy = _sealed("2027-01-18")
+    assert "throughput_dc_kwh" not in legacy
+    assert "estimated_quarters" not in legacy
+    day = SealedDay.from_dict(legacy)
+    assert day.throughput_dc_kwh is None and day.estimated_quarters is None
+    assert day.to_dict() == legacy
+
+
+@pytest.mark.parametrize(
+    ("bad", "text"),
+    [
+        ({"throughput_dc_kwh": -1.0}, "throughput"),
+        ({"estimated_quarters": -1}, "estimated quarters"),
+    ],
+)
+def test_invalid_throughput_fields_are_rejected(bad, text):
+    with pytest.raises(ValueError, match=text):
+        SealedDay.from_dict({**_sealed("2027-01-18"), **bad})
+
+
+def test_sealed_day_is_not_modified_when_sealing_runs_again():
+    acc = _acc_with_a_finished_day()
+    first = _fresh_sealed(acc)
+    acc._gap_tally["2027-01-05"] = {
+        "throughput_dc_kwh": 9.0,
+        "discharge_dc_kwh": 4.0,
+        "estimated_quarters": 5.0,
+    }
+    acc._day = None
+    _seal(acc, datetime(2027, 1, 7, 0, 5, tzinfo=TZ))
+    assert acc.sealed_days()[0] == first
+
+
+def test_euro_values_do_not_depend_on_the_throughput_fields():
+    acc = _acc_with_a_finished_day()
+    day = _fresh_sealed(acc)
+    plain = SealedDay.from_dict(
+        {
+            k: v
+            for k, v in day.to_dict().items()
+            if k not in ("throughput_dc_kwh", "estimated_quarters")
+        }
+    )
+    assert plain.total_eur == day.total_eur and plain.wear_eur == day.wear_eur
+
+
+# --- the wear counter books the shared resolver value on the DC discharge ----
+
+
+def _wear_run(wear):
+    """Day with 10 kWh DC charged and 8 kWh DC discharged, then the next day."""
+    acc = NetReturnAccumulator()
+    start = datetime(2027, 1, 5, 10, 0, tzinfo=TZ)
+    steps = [(40_000.0, 0.0), (0.0, 32_000.0), (0.0, 0.0)]
+    flows = [
+        PowerFlows(
+            house_load_w=0.0,
+            pv_w=0.0,
+            battery_charge_w=chg,
+            battery_discharge_w=dis,
+            grid_import_w=0.0,
+            grid_export_w=0.0,
+        )
+        for chg, dis in steps
+    ]
+    acc.add(start, flows[2], 5.0, (0.3, 0.1), TZ, wear)
+    totals = None
+    for i, f in enumerate(flows, start=1):
+        totals = acc.add(
+            start + timedelta(minutes=15 * i), f, 5.0, (0.3, 0.1), TZ, wear
+        )
+    return acc, totals
+
+
+def test_counter_books_the_resolver_value_on_the_dc_discharge_only():
+    from custom_components.alpha_ems_manager.ems.optimizer.wear_derivation import (
+        resolve_wear_dc,
+    )
+
+    options = {
+        "battery_investment_eur": 10000.0,
+        "battery_subsidy_eur": 0.0,
+        "battery_warranty_cycles": 3110,
+        "battery_residual_value_percent": 40,
+    }
+    resolved = resolve_wear_dc(options, 20.0, "system", 1.0, 1.0)
+    assert resolved.source == "derived"
+    value = resolved.eur_per_dc_kwh
+    assert value == pytest.approx(6000.0 / (3110 * 20.0))
+    _, zero = _wear_run(0.0)
+    _, booked = _wear_run(value)
+    discharge = 8.0
+    # the daily figure drops by exactly value x discharge (not x 18 kWh)
+    assert booked[0] - zero[0] == pytest.approx(-value * discharge)
+    acc, _ = _wear_run(value)
+    acc._seal_finished_days(
+        datetime(2027, 1, 6, 0, 5, tzinfo=TZ), TZ, value, (0.3, 0.1)
+    )
+    assert acc.sealed_days()[0].wear_eur == pytest.approx(-value * discharge)

@@ -27,7 +27,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import Event, HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
@@ -49,6 +49,7 @@ from .const import (
     EMS_STORE_DATA_KEY,
     LEDGER_STORE_DATA_KEY,
     LEGACY_CONF_MARKER,
+    LEGACY_UNTOUCHED_WEAR_DEFAULT,
     PLATFORMS,
     RELOAD_TOKEN_DATA_KEY,
     SERVICE_TAKE_OVER,
@@ -56,6 +57,7 @@ from .const import (
 )
 from .coordinator import AlphaEmsCoordinator, SourceConfig
 from .ems.planner.fallback import FallbackReason
+from .ems.tariffs.netting_period import resolve_period_start
 from .ems.tariffs.registry_source import async_setup_registry_update
 from .ems_flow_store import NetReturnStore
 from .ems_ledger_store import LedgerStore
@@ -451,6 +453,42 @@ def _migrate_2_8_to_2_9(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None
     remove_sensor_registry_entries(hass, entry, _RETIRED_SENSOR_KEYS_2_9)
 
 
+def _migrate_2_9_to_2_10(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> None:
+    """Drop the old untouched wear default; wear is derived from the purchase now.
+
+    Every untouched install stored the old form default exactly. That value is
+    removed and recorded in ``migration_backup``; any other stored value is a
+    deliberate override and stays. Options only; a rerun changes nothing.
+    """
+    options = dict(entry.options)
+    stored = options.get(CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH)
+    if (
+        isinstance(stored, int | float)
+        and not isinstance(stored, bool)
+        and stored == LEGACY_UNTOUCHED_WEAR_DEFAULT
+    ):
+        del options[CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH]
+        item = {
+            "key": CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+            "value": stored,
+            "target": None,
+        }
+        marker = options.get(MIGRATION_BACKUP_KEY)
+        if isinstance(marker, dict):
+            recorded = marker.get("dropped")
+            options[MIGRATION_BACKUP_KEY] = {
+                **marker,
+                "dropped": [*(recorded if isinstance(recorded, list) else []), item],
+            }
+        else:
+            options[MIGRATION_BACKUP_KEY] = {
+                "source_minor_version": entry.minor_version,
+                "timestamp": dt_util.utcnow().isoformat(),
+                "dropped": [item],
+            }
+    hass.config_entries.async_update_entry(entry, options=options, minor_version=10)
+
+
 #: Table-driven minor steps keyed by (major, minor) they migrate *from*.
 _MINOR_STEPS = {
     (2, 1): _migrate_2_1_to_2_2,
@@ -461,6 +499,7 @@ _MINOR_STEPS = {
     (2, 6): _migrate_2_6_to_2_7,
     (2, 7): _migrate_2_7_to_2_8,
     (2, 8): _migrate_2_8_to_2_9,
+    (2, 9): _migrate_2_9_to_2_10,
 }
 
 
@@ -535,6 +574,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     # starts an empty ledger.
     ledger = LedgerStore(hass, entry.entry_id)
     await ledger.async_load()
+    ledger.period_start = resolve_period_start(
+        coordinator.config.netting_period_start_month,
+        coordinator.config.netting_period_start_day,
+    )[:2]
     coordinator.ledger = ledger
     hass.data.setdefault(LEDGER_STORE_DATA_KEY, {})[entry.entry_id] = ledger
 
@@ -552,10 +595,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
 
     from .ems_runtime.registry_notice import async_load_registry, async_prime_registry
     from .ems_runtime.tariff_auto_confirm import async_auto_confirm
+    from .ems_runtime.tariff_notice import remove_retired_tariff_issues
 
     await async_prime_registry(hass, entry.entry_id)
     await async_auto_confirm(hass, entry, await async_load_registry(hass))
     sweep_fallback_issues(hass)
+    remove_retired_tariff_issues(hass)
     # The detected profile feeds diagnostics; a discovery failure gives an empty one.
     from .setup_profile import async_discovery_snapshot_profile
 
@@ -581,13 +626,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
     # a reload cannot leave a duplicate behind.
     coordinator.async_start()
 
+    unsub_stop: CALLBACK_TYPE | None = None
+
     async def _flush_on_stop(_event: Event) -> None:
         """Persist learning data when Home Assistant shuts down."""
+        nonlocal unsub_stop
+        unsub_stop = None  # the bus removed this one-time listener itself
         await coordinator.async_shutdown_store()
 
-    entry.async_on_unload(
-        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _flush_on_stop)
-    )
+    unsub_stop = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _flush_on_stop)
+
+    @callback
+    def _unsub_stop_if_pending() -> None:
+        if unsub_stop is not None:
+            unsub_stop()
+
+    entry.async_on_unload(_unsub_stop_if_pending)
     entry.async_on_unload(async_setup_registry_update(hass, entry))
     # The dashboard needs Lovelace, which can come up after this entry on a
     # cold start: sync now, and once more when Home Assistant has started.
@@ -597,15 +651,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: AlphaEmsConfigEntry) -> 
         name=f"{DOMAIN}_dashboard_sync_{entry.entry_id}",
     )
     if not hass.is_running:
+        unsub_started: CALLBACK_TYPE | None = None
 
         async def _sync_dashboard_when_started(_event: Event) -> None:
+            # A listen_once listener is removed by the bus when it fires; the
+            # unload must not call its stale handle again.
+            nonlocal unsub_started
+            unsub_started = None
             await async_run_dashboard_sync(hass, entry)
 
-        entry.async_on_unload(
-            hass.bus.async_listen_once(
-                EVENT_HOMEASSISTANT_STARTED, _sync_dashboard_when_started
-            )
+        unsub_started = hass.bus.async_listen_once(
+            EVENT_HOMEASSISTANT_STARTED, _sync_dashboard_when_started
         )
+
+        @callback
+        def _unsub_started_if_pending() -> None:
+            if unsub_started is not None:
+                unsub_started()
+
+        entry.async_on_unload(_unsub_started_if_pending)
     entry.async_on_unload(async_track_language_change(hass, entry))
     entry.async_on_unload(async_track_registry_changes(hass, entry))
     entry.async_on_unload(

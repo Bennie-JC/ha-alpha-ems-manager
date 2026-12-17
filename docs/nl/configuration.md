@@ -15,6 +15,10 @@ Achteraf iets wijzigen kan altijd via **Instellingen → Apparaten en diensten �
 Manager → Configureren**. De integratie herstart dan even; je geleerde geschiedenis
 blijft behouden.
 
+Een veld dat je leeg laat op de pagina Batterij, Net, Zon of EV behoudt zijn opgeslagen
+waarde. Om een optionele waarde te verwijderen vink je het vakje **Wissen: …** aan en sla je
+op.
+
 ---
 
 ## De vier meetpunten
@@ -290,6 +294,18 @@ wat er echt is verkocht.
 
 **Leeg laten?** Prima; die controle vervalt, verder verandert er niets.
 
+### Netto-saldo sinds 1 januari (optioneel)
+
+`netting_ytd_balance_kwh`
+**Waar?** Op de pagina Geavanceerd van de opties.
+**Wat is dit?** Je import min export in 2026 sinds 1 januari, in kWh, van de energiemeters.
+
+**Eenheid:** kWh. **Bereik:** 0 of meer. **Verplicht:** nee.
+
+**Waarvoor?** Een laatste redmiddel voor het salderingsbudget. Vaste volgorde: (1) recorder-statistieken van beide energiemeters; (2) een volledig grootboek van het huidige jaar; (3) deze waarde, alleen in 2026 en alleen als het grootboek gedeeltelijk is of bij een ander jaar hoort (diagnostiek noemt de bron `manual`); (4) het gedeeltelijke grootboek, dat budget 0 geeft. Statistieken winnen altijd. Geen omvormer- of acu-instelling.
+
+**Leeg laten?** Prima; er verandert niets. Leeg behoudt de opgeslagen waarde; vink **Wissen** aan om hem te verwijderen.
+
 ---
 
 ## Stap 5: Prices and forecast
@@ -521,12 +537,12 @@ technische instellingen, die nu onder **Geavanceerd** staan.
 
 | Stap-id | Paginatitel | Velden |
 |---|---|---|
-| `supplier` | Leverancier en prijzen (menu-item: Leverancier en tarief) | `supplier_id`, `contract_id` |
+| `supplier` | Leverancier en prijzen (menu-item: Leverancier en tarief) | `supplier_id`, `contract_id`, `clear_supplier_id`, `clear_contract_id` (aanvinken en opslaan wist de opgeslagen waarde; een leeg veld laat de waarde staan) |
 | `supplier_terms` | Bevestig je leveranciersvoorwaarden | `confirm_profile`, `confirmed_conditions`, `confirm_*` en `override_*` per component |
 | `supplier_terms_next` | Bevestig je volgende leveranciersvoorwaarden | Dezelfde velden (`confirm_profile`, `confirmed_conditions`, `confirm_*`, `override_*`) voor het aankomende profiel, zodat het vóór de ingangsdatum bevestigd is; elke inkoopopslag- en vast-bedrag-override heeft een incl. btw-schakelaar (ook op de leveranciersvoorwaarden-stap) |
-| `supplier_advanced` | Wettelijke waarden - alleen overschrijven (menu-item: Leverancier: wettelijke waarden) | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update` |
-| `economics` | Handel en accu-economie (menu-item: Leverancier: handel en economie) | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur` |
-| `advanced` | Geavanceerd: geleerde waarden (menu-item: Geavanceerd: geleerd en overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, plus de bron- en overschrijfvelden van de besturing en sensoren |
+| `supplier_advanced` | Wettelijke waarden - alleen overschrijven (menu-item: Leverancier: wettelijke waarden) | `energy_tax_eur_kwh`, `export_tax_refund_eur_kwh`, `export_floor_eur_kwh`, `feed_in_fee_eur_kwh`, `energy_tax_table`, `tax_reduction_eur_year`, `tax_reduction_from`, `registry_remote_update`, `clear_energy_tax_eur_kwh`, `clear_export_tax_refund_eur_kwh`, `clear_export_floor_eur_kwh`, `clear_feed_in_fee_eur_kwh` (aanvinken en opslaan wist de opgeslagen waarde; een leeg veld laat de waarde staan) |
+| `economics` | Handel en accu-economie (menu-item: Leverancier: handel en economie) | `max_export_kw`, `allow_grid_charging`, `allow_battery_export`, `battery_investment_eur`, `battery_subsidy_eur`, `other_one_time_credit_eur`, `battery_investment_date`, `pv_investment_eur`, `heat_pump_investment_eur`, `boiler_investment_eur`, `battery_residual_value_percent`, `battery_warranty_cycles`, `clear_max_export_kw`, `clear_battery_investment_eur`, `clear_battery_subsidy_eur`, `clear_other_one_time_credit_eur`, `clear_battery_investment_date`, `clear_boiler_investment_eur`, `clear_pv_investment_eur`, `clear_heat_pump_investment_eur` (aanvinken en opslaan wist de opgeslagen waarde; een leeg veld laat de waarde staan) |
+| `advanced` | Geavanceerd: geleerde waarden (menu-item: Geavanceerd: geleerd en overrides) | `battery_throughput_cost_eur_per_kwh`, `grid_charge_margin_eur_per_kwh`, `minimum_trade_gain_eur`, `own_price_source_enabled`, `own_price_source_order`, `entsoe_token`, `price_retention_days`, `netting_ytd_balance_kwh`, plus de bron- en overschrijfvelden van de besturing en sensoren |
 
 **Jij bevestigt** je contractgegevens op `supplier` en `supplier_terms`. **Automatisch** zijn de
 wettelijke waarden (energiebelasting, teruggave exportbelasting, ondergrens teruglevering,
@@ -548,7 +564,7 @@ In de modus Actief plant het plan ook geen accu-export naar het net meer zolang 
 | Allow selling from the battery | `allow_battery_export` | `economics` | **het plan** |
 | Minimum gain per trade | `minimum_trade_gain_eur` | `advanced` | **het plan** |
 | Extra margin per grid-charged kWh | `grid_charge_margin_eur_per_kwh` | `advanced` | **het plan** |
-| Battery wear cost per kWh | `battery_throughput_cost_eur_per_kwh` | `advanced` | **het plan** |
+| Battery wear cost floor (EUR per AC kWh, optional) | `battery_throughput_cost_eur_per_kwh` | `advanced` | **het plan** |
 | Battery investment (gross) | `battery_investment_eur` | `economics` | alleen rapportage |
 | Subsidy received | `battery_subsidy_eur` | `economics` | alleen rapportage |
 | Other one-time credit | `other_one_time_credit_eur` | `economics` | alleen rapportage |
@@ -592,13 +608,36 @@ verhandeld voor te weinig marge.
 Je eigen zon, het zonnedeel van een gemengd kwartier, ontladen naar je huis en kopen voor
 de veiligheid vallen hier allemaal **buiten**.
 
-### Battery wear cost per kWh
+### Battery wear cost floor
 
-**Wat is dit?** Wat een verplaatste kWh je aan batterijslijtage kost.
+**Wat is dit?** Wat een kWh door de batterij je aan slijtage kost. Het plan leidt dit zelf af en gebruikt de afgeleide, gebruiksafhankelijke marginale waarde als bron. Dit veld is alleen een **ondergrens** daaronder: het plan gebruikt de hoogste van de afgeleide waarde en de ondergrens.
 
-**Eenheid:** EUR/kWh. **Bereik:** 0,000 – 1,000, stap 0,001. **Standaard:** `0.0`.
+**Afgeleide waarde en invoer.** De standaard is een investering in de installatie van 11000 EUR (inclusief omvormer en installatie, dus een bovengrens voor de modulekosten; een hybride boiler zit er niet in) en een nominale levensduur van 10000 cycli bij 22,8 kWh. Dat geeft 11000 / (10000 x 22,8 x 2), ongeveer 0,0241 EUR per kWh doorvoer, waarbij laden en ontladen elk worden geteld en de slijtage één keer per cyclus. Dit zijn standaardwaarden: pas investering, subsidie, restwaarde en garantiecycli aan in de economiestap zodat ze bij jouw installatie passen. De marginale waarde volgt daarna hoeveel de batterij wordt gebruikt (de geleerde gebruikshistorie tegen de garantievoorwaarden) en de capaciteitstrend. Is er geen batterij-investering bekend, dan geldt de vaste terugval `0,06` EUR per DC-kWh. De eenheid is overal EUR per kWh doorvoer.
 
-**Normale keuze:** de standaard `0`, tenzij je een onderbouwd cijfer hebt.
+**Garantievoorwaarden en hun status** (AlphaESS, Warranty Conditions for the AlphaESS Residential Product SMILE-G3 Series, EU, systemen geïnstalleerd vanaf 2026-01-01; PDF 20260115044658444_1083101_685473):
+
+| Voorwaarde | Waarde | Status |
+|---|---|---|
+| Garantiejaren | 10 | `confirmed` (document s1.1) |
+| Gegarandeerde doorvoer | 3,11 MWh per kWh bruikbaar (3110 cycli) | `confirmed` (document s1.2) |
+| Capaciteit aan het einde van de garantie | 70 % | `confirmed` (document s1.2) |
+| Restwaarde | 40 % | `assumption` (economisch, niet uit het document) |
+| Productfamilie | SMILE-G3 | `assumption` (de geïnstalleerde familie is niet geverifieerd) |
+
+Restwaarde en capaciteit aan het einde van de garantie zijn verschillende dingen. De restwaarde is economisch: wat de batterij aan het einde van zijn leven nog in euro's waard is, en die verlaagt de slijtage per kWh. De capaciteit aan het einde van de garantie is fysiek: het deel van de oorspronkelijke capaciteit dat de leverancier garandeert, en dat komt nooit in de eurowaarde.
+
+**Werking van de ondergrens.**
+
+- Een waarde boven de afgeleide waarde wordt de ondergrens en het plan gebruikt die. Ze telt per AC-kWh door de batterij, in beide richtingen. In rustige perioden kan de ondergrens boven de afgeleide waarde liggen, dus een oude opgeslagen waarde blijft de slijtage verhogen tot je het veld leegmaakt.
+- `0` (of een negatieve waarde) heeft geen effect: het resultaat is precies gelijk aan geen waarde.
+- Om terug te gaan naar de afgeleide waarde maak je het veld leeg in de geavanceerde stap en sla je op.
+- Er was geen migratie nodig: opgeslagen waarden zijn ongewijzigd. De oude onaangeroerde standaard `0,005` werd al verwijderd door de migratie 2.9 naar 2.10; `0,0`, `0,02`, `0,037` en `0,05` blijven staan en werken als ondergrens.
+
+Het diagnostics-blok `wear_cost` toont de waarde, de `source` (`derived`, `fallback` of `floor`), de `capacity_source` (`system` of `option`), de garantiebasis en de invoer. Het toont ook de onderbouwde garantievoorwaarden en waar de ondergrens vandaan komt; de exacte velden staan in de diagnostics-documentatie. De `basis` is `dc_discharge`: de slijtage per dag en per afgesloten dag in het nettorendement is precies deze waarde maal de gemeten DC-ontlading, nooit laden plus ontladen.
+
+**Eenheid:** EUR/kWh AC (de ondergrens), EUR per kWh doorvoer (de afgeleide waarde). **Bereik:** 0,000 – 1,000, stap 0,001. **Standaard:** geen (afgeleid).
+
+**Normale keuze:** laat het leeg.
 
 ### Allow buying from the grid
 

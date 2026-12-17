@@ -54,6 +54,12 @@ CONFIG_FIELDS = {
 }
 
 
+def _stub_plan(count: int) -> SimpleNamespace:
+    """A plan with ``count`` idle steps, shaped like the real plan's ``steps``."""
+    step = SimpleNamespace(import_kwh=0.0, export_kwh=0.0)
+    return SimpleNamespace(steps=(step,) * count)
+
+
 def _view(prices_days: int = 2, pv_available: bool = True) -> ems_runner.RefreshView:
     count = 96
     load = [0.2] * count
@@ -144,6 +150,7 @@ def _coordinator(solver=None, writes: MagicMock | None = None):
 
     coord = AlphaEmsCoordinator.__new__(AlphaEmsCoordinator)
     coord.hass = SimpleNamespace(
+        loop=MagicMock(),  # ``async_call_later`` schedules the #2660 retry on it
         async_add_executor_job=run_job,
         config=SimpleNamespace(
             path=lambda *parts: "/nonexistent/" + "/".join(parts),
@@ -152,7 +159,7 @@ def _coordinator(solver=None, writes: MagicMock | None = None):
     coord.entry = SimpleNamespace(entry_id="test-entry", data={}, options={})
     coord.config = SimpleNamespace(**CONFIG_FIELDS)
     coord.writes = writes
-    solve = solver or (lambda p, s: SimpleNamespace(steps=p.steps))
+    solve = solver or (lambda p, s: _stub_plan(p.steps))
     coord.ems_shadow = ems_runner.ShadowRunner(
         loop=PlannerLoop(solve, 10.0, lambda: 0.0, lambda: True)
     )

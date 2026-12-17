@@ -312,8 +312,9 @@ async def test_clearing_the_ev_power_entity_stores_none(
         for m in page["data_schema"].schema
         if m.default is not vol.UNDEFINED
     }
+    # Absent keeps the stored value; the clear checkbox stores an explicit None.
     result = await hass.config_entries.options.async_configure(
-        page["flow_id"], defaults
+        page["flow_id"], {**defaults, f"clear_{CONF_EV_POWER_ENTITY}": True}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert setup_integration.options[CONF_EV_POWER_ENTITY] is None
@@ -427,7 +428,7 @@ async def test_heating_page_is_hidden_without_heating(
     assert "boiler" in menu and "airco" in menu
 
 
-async def test_heating_saves_flat_keys_and_clears_an_entity(
+async def test_heating_saves_flat_keys_and_clears_an_entity_by_checkbox(
     hass: HomeAssistant,
     setup_integration: MockConfigEntry,
     full_profile: InstallationProfile,
@@ -445,13 +446,17 @@ async def test_heating_saves_flat_keys_and_clears_an_entity(
         hass,
         setup_integration.entry_id,
         "airco",
-        {"airco_heat_below_c": 8, "airco_cool_above_c": 24},
+        {
+            "airco_heat_below_c": 8,
+            "airco_cool_above_c": 24,
+            "clear_weather_entity": True,
+        },
         drop=("weather_entity",),
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     opts = setup_integration.options
     assert opts["airco_heat_below_c"] == 8
-    assert "weather_entity" not in opts  # cleared on this page
+    assert "weather_entity" not in opts  # cleared by its checkbox
     # Another page's values and unknown keys are untouched.
     assert opts["boiler_t_min_c"] == 41
     assert opts["future_option"] == "keep"
@@ -572,8 +577,19 @@ async def test_economics_clears_the_export_limit_and_keeps_supplier_keys(
             "entsoe_token": "token",
         },
     )
+    # An absent field keeps its stored value (#2593); only the explicit
+    # ``clear_max_export_kw`` flag clears it.
     result = await _submit(
         hass, setup_integration.entry_id, "economics", drop=("max_export_kw",)
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["max_export_kw"] == 5.0
+    result = await _submit(
+        hass,
+        setup_integration.entry_id,
+        "economics",
+        {"clear_max_export_kw": True},
+        drop=("max_export_kw",),
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     opts = setup_integration.options

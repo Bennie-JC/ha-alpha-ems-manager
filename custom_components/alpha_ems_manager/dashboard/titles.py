@@ -57,6 +57,15 @@ TITLES: dict[str, dict[str, str]] = {
             "koopt en verkoopt niet tot u de tarieven bevestigt. Zie de "
             "reparatiemelding van Alpha EMS Manager."
         ),
+        "card_fallback_active": "Veilige terugvalstand actief",
+        "fallback_active_text": (
+            "**Tarieven niet bevestigd:** de veilige terugvalstand is actief. "
+            "Bevestig de tarieven op de economie-opties pagina van Alpha EMS "
+            "Manager."
+        ),
+        "fallback_label_status": "Tariefstatus",
+        "fallback_label_reasons": "Redenen",
+        "fallback_label_behaviour": "Veilig gedrag",
         "view_flows": "Energiestromen",
         "view_expectations": "Verwachtingen",
         "view_solar": "Zon",
@@ -167,6 +176,14 @@ TITLES: dict[str, dict[str, str]] = {
             "not buy or sell until you confirm the tariffs. See the repair "
             "notice of Alpha EMS Manager."
         ),
+        "card_fallback_active": "Safe fallback active",
+        "fallback_active_text": (
+            "**Tariffs not confirmed:** the safe fallback is active. Confirm "
+            "the tariffs on the economics options page of Alpha EMS Manager."
+        ),
+        "fallback_label_status": "Tariff status",
+        "fallback_label_reasons": "Reasons",
+        "fallback_label_behaviour": "Safe behaviour",
         "view_flows": "Energy flows",
         "view_expectations": "Expectations",
         "view_solar": "Solar",

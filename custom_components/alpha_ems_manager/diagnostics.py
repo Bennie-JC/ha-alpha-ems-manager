@@ -23,10 +23,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from . import AlphaEmsConfigEntry, storage_reader
-from .alphaess_adapter import read_discharge_cutoff_percent
 from .const import (
     BATTERY_KW_PRECISION,
     BATTERY_MAX_SOC_PERCENT,
+    CALENDAR_AGEING_SHARE,
     CONF_BATTERY_CAPACITY_KWH,
     CONF_EMERGENCY_KNMI_API_KEY,
     CONF_EMERGENCY_LATITUDE,
@@ -52,6 +52,7 @@ from .const import (
 )
 from .contract_comparison import build_comparison
 from .coordinator import AlphaEmsCoordinator
+from .discharge_cutoff_read import read_discharge_cutoff_with_class
 from .easee_write import EvWriteState
 from .ems.discovery.export import redacted_profile
 from .ems.emergency_reserve.runtime import (
@@ -86,13 +87,23 @@ from .ems.insight.reconcile_summary import reconciliation_as_dict
 from .ems.insight.report import insight_report
 from .ems.insight.reserve_raise import ReserveRaiseState
 from .ems.insight.value_labels import LABEL_DERIVED, not_computed
+from .ems.insight.wear_exposure import (
+    calendar_ageing_report,
+    time_bound_report,
+)
 from .ems.optimizer.params import provenance_report
+from .ems.optimizer.wear_derivation import resolve_warranty_cycles
 from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import config_rule_statuses, options_from_config
+from .ems.tariffs.netting_period import resolve_period_start
 from .ems.tariffs.rule_status import OVERRIDE
 from .ems.tariffs.rules import CONFIRMED, netting_active_at
-from .ems_bridge import entry_options, resolve_coordinator_efficiency
-from .ems_plan_view import charge_ceiling_report
+from .ems_bridge import (
+    entry_options,
+    resolve_coordinator_efficiency,
+    resolved_wear_dc,
+)
+from .ems_plan_view import advice_action, charge_ceiling_report
 from .ems_price_service import RefreshStatus
 from .ems_runner import (
     _planner_power_limits,
@@ -100,6 +111,7 @@ from .ems_runner import (
     boiler_legionella_report,
     boiler_planning_state,
 )
+from .ems_runtime.dashboard_sync import dashboard_state
 from .ems_runtime.health_collect import summarize
 from .ems_runtime.learned import SCORE_KEY, TREND_DAY_KEY
 from .ems_runtime.load_challenge import LoadScoreDay
@@ -128,7 +140,11 @@ from .plan import plan_as_dict
 from .policy import DEFAULT_POLICY, SHIPPED_POLICIES
 from .price_forecast import PriceForecast
 from .pv_forecast import PvForecast, pv_error_metrics
-from .sensor import last_campaign_trade_fields
+from .sensor import (
+    _lp_current_row,
+    _ng_next_action_value,
+    last_campaign_trade_fields,
+)
 from .solcast_source import SolcastFacts
 from .solcast_source import discover as discover_solcast
 from .steering_status import STEERING_TEXTS_KEY, status_report
@@ -205,6 +221,20 @@ def _tariff_gate_block(coordinator: Any, today: date) -> dict[str, Any]:
         "reasons": None if gate is None else sorted(gate.reasons),
         "safe_behaviour": None if gate is None else gate.safe_behaviour,
     }
+
+
+def _tariff_status_check_block(coordinator: Any) -> dict[str, Any] | None:
+    """The daily next-year tariff check; ``None`` before the first run."""
+    check = getattr(coordinator, "tariff_status_check", None)
+    return None if check is None else check.as_dict()
+
+
+def _netting_block(coordinator: Any) -> dict[str, Any] | None:
+    """Netting budget the LP used for the last plan, or ``None`` (pure read)."""
+    report = getattr(getattr(coordinator, "ems_shadow", None), "netting", None)
+    if not isinstance(report, dict):
+        return None
+    return {**report, "price_basis": list(report.get("price_basis") or [])}
 
 
 def _curtailment_block(coordinator: Any) -> dict[str, Any]:
@@ -804,6 +834,7 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
     )
     block["weekly_ledger"] = _weekly_ledger(coordinator)
     block["year_totals"] = _year_totals(coordinator)
+    block["netting_headroom"] = _netting_headroom_block(coordinator)
     block |= last_campaign_trade_fields(coordinator)
     block["reconciliation"] = reconciliation_as_dict(get("reconciliation"))
     return block
@@ -819,7 +850,64 @@ def _year_totals(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
         "partial_year": totals.partial_year,
         "import_kwh": totals.import_kwh,
         "export_kwh": totals.export_kwh,
+        "import_reason": totals.import_reason,
+        "export_reason": totals.export_reason,
     }
+
+
+def _iso(value: datetime | None) -> str | None:
+    return None if value is None else value.isoformat()
+
+
+def _netting_headroom_block(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Netting headroom with source, period, reliability and fallback (pure read).
+
+    Always the same 14 keys; all ``None`` while the runner holds no result.
+    """
+    result = getattr(getattr(coordinator, "ems_shadow", None), "netting_headroom", None)
+    if result is None:
+        return dict.fromkeys(_NETTING_HEADROOM_KEYS)
+    config = getattr(coordinator, "config", None)
+    _, _, start_source = resolve_period_start(
+        getattr(config, "netting_period_start_month", None),
+        getattr(config, "netting_period_start_day", None),
+    )
+    return {
+        "headroom_source": result.source,
+        "period_start": _iso(result.period_start),
+        "period_end": _iso(result.period_end),
+        "period_start_source": start_source,
+        "headroom_kwh": result.headroom_kwh,
+        "lower_bound_kwh": result.lower_bound_kwh,
+        "reliability": result.reliability,
+        "covered_from": _iso(result.covered_from),
+        "uncovered_days": result.uncovered_days,
+        "gap_days": result.gap_days,
+        "reset_events": result.reset_events,
+        "last_row_age_h": result.last_row_age_h,
+        "fallback_active": bool(
+            result.fallback_reason is not None or result.source != "statistics"
+        ),
+        "fallback_reason": result.fallback_reason,
+    }
+
+
+_NETTING_HEADROOM_KEYS = (
+    "headroom_source",
+    "period_start",
+    "period_end",
+    "period_start_source",
+    "headroom_kwh",
+    "lower_bound_kwh",
+    "reliability",
+    "covered_from",
+    "uncovered_days",
+    "gap_days",
+    "reset_events",
+    "last_row_age_h",
+    "fallback_active",
+    "fallback_reason",
+)
 
 
 def _weekly_ledger(coordinator: AlphaEmsCoordinator) -> dict[str, Any] | None:
@@ -868,6 +956,28 @@ def _round_kw(value: float | None) -> float | None:
     return None if value is None else round(value, BATTERY_KW_PRECISION)
 
 
+LP_INTENT_BASIS_LP = "lp"
+LP_INTENT_BASIS_FORECAST = "forecast_not_lp"
+
+
+def _lp_intent(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Say whether the advice follows the LP row or is only the phase-3 forecast.
+
+    Informational: a basis marker and action labels, never a floor or reserve
+    value. ``ng_next_action`` is what the sensor publishes (the LP row of the
+    current quarter, else the insight fallback, which is not LP intent).
+    """
+    lp_view = getattr(coordinator, "lp_plan_view", None)
+    row = _lp_current_row(coordinator, lp_view() if callable(lp_view) else None)
+    row_action = None if row is None else row.action
+    return {
+        "basis": LP_INTENT_BASIS_FORECAST if row is None else LP_INTENT_BASIS_LP,
+        "row_action": row_action,
+        "advice_action": None if row is None else advice_action(row_action),
+        "ng_next_action": _ng_next_action_value(coordinator),
+    }
+
+
 def _battery_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any]:
     """Summarise the Phase-3 decision layer.
 
@@ -898,6 +1008,7 @@ def _battery_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any]
                 "the two power limits under Options to enable it"
             ),
             "hardware_configured": configured,
+            "lp_intent": _lp_intent(coordinator),
             "controls_nothing": (
                 "this plan is informational; execution is decided by the LP path and "
                 "reserve_guard (which can hold), see the ems_shadow diagnostics section"
@@ -906,6 +1017,7 @@ def _battery_report(coordinator: AlphaEmsCoordinator, tz: Any) -> dict[str, Any]
 
     payload = plan_as_dict(plan, tz)
     payload["hardware_configured"] = configured
+    payload["lp_intent"] = _lp_intent(coordinator)
     payload["policy_catalogue"] = {
         "shipped": [policy.identity for policy in SHIPPED_POLICIES],
         "default": DEFAULT_POLICY.identity,
@@ -1594,6 +1706,22 @@ def _price_source_report(coordinator: Any) -> dict[str, Any]:
     return block
 
 
+def _price_watch_block(coordinator: Any) -> dict[str, Any]:
+    """Aggregate the price watches: counters and timestamps, no price values."""
+    watches = getattr(coordinator, "price_watches", None) or []
+    parts = [w.diagnostics() for w in watches]
+    seen = [p["last_price_update_seen_at"] for p in parts]
+    seen = [x for x in seen if x]
+    sigs = [p["last_signature"] for p in parts if p["last_signature"]]
+    return {
+        "last_price_update_seen_at": max(seen) if seen else None,
+        "last_signature": ":".join(sigs) if sigs else None,
+        "watched_entities": [e for p in parts for e in p["watched_entities"]],
+        "events_seen": sum(p["events_seen"] for p in parts),
+        "events_ignored_identical": sum(p["events_ignored_identical"] for p in parts),
+    }
+
+
 def _price_fallback_report(service: Any) -> dict[str, Any]:
     """Active source, per-source health and the bounded fallback history.
 
@@ -1707,6 +1835,89 @@ def _entry_block(entry: AlphaEmsConfigEntry) -> dict[str, Any]:
     }
 
 
+_WEAR_FORMULA = (
+    "average = (investment - subsidy) * (1 - residual_value_percent / 100)"
+    " / (warranty_cycles * capacity_kwh); "
+    "wear = max(average x g(usage_ratio), floor), in EUR per DC kWh discharged"
+)
+
+
+def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
+    """The one wear value the plan and the counters use, and where it came from."""
+    wear = resolved_wear_dc(coordinator)
+    inputs = wear.inputs
+    return {
+        "value": wear.eur_per_dc_kwh,
+        "source": wear.source,
+        "capacity_source": inputs.get("capacity_source"),
+        "warranty_basis": {
+            "warranty_cycles": inputs.get("warranty_cycles"),
+            "residual_value_percent": inputs.get("residual_value_percent"),
+        },
+        "inputs": {
+            "net_investment_eur": inputs.get("net_investment_eur"),
+            "capacity_kwh": inputs.get("capacity_kwh"),
+            "warranty_cycles": inputs.get("warranty_cycles"),
+            "residual_value_percent": inputs.get("residual_value_percent"),
+        },
+        "usage_ratio": inputs.get("usage_ratio"),
+        "marginal_factor": inputs.get("marginal_factor"),
+        "average_eur_per_dc_kwh": inputs.get("average_eur_per_dc_kwh"),
+        # A stored option is only a floor; true when a value above 0 is stored.
+        "floor_from_option": inputs.get("floor_eur_per_ac_kwh") is not None,
+        "floor_eur_per_ac_kwh": inputs.get("floor_eur_per_ac_kwh"),
+        "floor_eur_per_dc_kwh": inputs.get("floor_eur_per_dc_kwh"),
+        "floor_binding": bool(inputs.get("floor_binding")),
+        "warranty_terms": inputs.get("warranty_terms"),
+        "formula": _WEAR_FORMULA,
+        "basis": "dc_discharge",
+        "time_bound": _time_bound_block(coordinator),
+        "calendar_ageing": _calendar_ageing_block(coordinator, inputs),
+    }
+
+
+def _time_bound_block(coordinator: Any) -> dict[str, Any]:
+    """Annualised cycles against the warranty years; reads defensively."""
+    state = getattr(coordinator, "wear_exposure", None)
+    days = getattr(state, "days", None)
+    config = getattr(coordinator, "config", None)
+    capacity = getattr(config, "battery_capacity_kwh", None)
+    if not (isinstance(capacity, int | float) and capacity > 0):
+        plan_inputs = getattr(
+            getattr(coordinator, "battery_plan", None), "inputs", None
+        )
+        capacity = getattr(plan_inputs, "capacity_kwh", None)
+    try:
+        cycles = resolve_warranty_cycles(entry_options(coordinator))
+    except Exception:
+        cycles = None
+    return time_bound_report(days if isinstance(days, dict) else {}, capacity, cycles)
+
+
+def _calendar_ageing_block(coordinator: Any, inputs: dict[str, Any]) -> dict[str, Any]:
+    """Calendar ageing per day and expected remaining life; display only."""
+    state = getattr(coordinator, "wear_exposure", None)
+    days = getattr(state, "days", None)
+    share = CALENDAR_AGEING_SHARE
+    report = calendar_ageing_report(
+        days if isinstance(days, dict) else {},
+        inputs.get("capacity_kwh"),
+        inputs.get("warranty_cycles"),
+        inputs.get("warranty_years"),
+        inputs.get("net_investment_eur"),
+        inputs.get("residual_value_percent"),
+        share["value"],
+    )
+    return {
+        "expected_remaining_years": report["expected_remaining_years"],
+        "binding_limit": report["binding_limit"],
+        "calendar_eur_per_day": report["calendar_eur_per_day"],
+        "calendar_share": share["value"],
+        "source": share["source"],
+        "status": "confirmed" if share["status"] == "confirmed" else "aanname",
+    }
+
+
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: AlphaEmsConfigEntry
 ) -> dict[str, Any]:
@@ -1794,6 +2005,7 @@ async def async_get_config_entry_diagnostics(
             "slots_per_day": SLOTS_PER_DAY,
         },
         "installation_profile": _installation_profile(coordinator),
+        "dashboard": dashboard_state(coordinator),
         "sources": {
             "house_load": _source_report(hass, config.house_load_entity),
             "daily_house_load_validation": _source_report(
@@ -2059,6 +2271,8 @@ async def async_get_config_entry_diagnostics(
         # Why a tick left a running dispatch alone and why a booking skipped
         # energy (#2232). Bounded, newest first; diagnostics only.
         "dispatch_gap_records": coordinator.dispatch_gap_report,
+        # Booked versus measured battery kWh per campaign, read-only (#2486).
+        "campaign_booking": coordinator.campaign_booking_report,
         # Stage B, since beta.19. What the physical controller made of the
         # Stage-A target: what it measured, what it would ask the inverter for,
         # and why it is not asking for more. Every Stage-A expectation sits beside
@@ -2151,11 +2365,14 @@ async def async_get_config_entry_diagnostics(
                     "copy here would drift away from it"
                 ),
             },
+            "watch": _price_watch_block(coordinator),
             "tariff_rules": {
                 **_tariff_rules_block(config, dt_util.now().date()),
             },
             "tariff_registry": registry_health(config, dt_util.now().date()),
             "tariff_gate": _tariff_gate_block(coordinator, dt_util.now().date()),
+            "tariff_status_check": _tariff_status_check_block(coordinator),
+            "netting": _netting_block(coordinator),
             "strategy_season": getattr(
                 getattr(coordinator, "ems_shadow", None), "strategy_season", None
             ),
@@ -2217,11 +2434,15 @@ async def async_get_config_entry_diagnostics(
     # No postcode, key, coordinates or entity ids: levels, numbers, source health.
     battery_plan = (coordinator.data or {}).get("battery_plan")
     plan_reserve = getattr(battery_plan, "reserve", None)
+    cutoff_percent, cutoff_class = read_discharge_cutoff_with_class(
+        getattr(coordinator, "hass", None)
+    )
     floor = physical_floor(
         coordinator.config.battery_min_soc_percent,
         entry_options(coordinator),
-        read_discharge_cutoff_percent(getattr(coordinator, "hass", None)),
+        cutoff_percent,
     )
+    reserve_options = entry_options(coordinator)
     report["emergency_reserve"] = emergency_reserve_diagnostics(
         getattr(coordinator, "emergency_reserve", None),
         dt_util.utcnow(),
@@ -2234,20 +2455,38 @@ async def async_get_config_entry_diagnostics(
         write_floor_percent=getattr(plan_reserve, "write_floor_percent", None),
         floor_source=floor.source,
         floor_confirmed=floor.confirmed,
+        configured_min_soc_percent=coordinator.config.battery_min_soc_percent,
+        inverter_cutoff_percent=cutoff_percent,
+        inverter_cutoff_entity_class=cutoff_class,
+        binding=floor.binding,
+        manual_min_soc_ignored=emergency_enabled(reserve_options),
+        manual_min_soc_stored_percent=coordinator.config.battery_min_soc_percent,
     )
+    runtime = getattr(getattr(coordinator, "ems_shadow", None), "_emergency", None)
+    report["reserve_gate"] = {
+        "state": getattr(coordinator, "reserve_gate_state", None),
+        "attempted": getattr(runtime, "_reserve_attempted", None),
+        "reserve_source": getattr(runtime, "reserve_source", None),
+    }
     enforcement = getattr(coordinator, "reserve_enforcement", None)
     report["emergency_reserve"]["enforcement"] = {
         "status": getattr(enforcement, "state", None),
         "block_reason": getattr(enforcement, "block_reason", None),
         "attempts": getattr(enforcement, "attempts", None),
     }
+    floor_hold = getattr(coordinator, "floor_hold_report", None)
+    report["emergency_reserve"]["floor_hold"] = (
+        floor_hold() if callable(floor_hold) else None
+    )
     trend = getattr(coordinator, "capacity_trend", None)
     trend = trend if isinstance(trend, CapacityTrendState) else None
     report["parameter_provenance"] = provenance_report(
         entry_options(coordinator),
         None if trend is None else trend.raise_factor(dt_util.utcnow().date()),
         None if trend is None else trend.status,
+        resolved_wear_dc(coordinator, apply_raise=False),
     )
+    report["wear_cost"] = _wear_cost_block(coordinator)
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)
     report["outage"] = export_summary(getattr(outage_shadow, "summary", None))

@@ -66,6 +66,7 @@ def _registry(status: str = "confirmed"):
     if status == "confirmed":
         entry["source_url"] = "https://example.invalid/law"
         entry["source_date"] = "2027-01-01"
+        entry["source_quote"] = "Synthetic quote: energy tax 0.05 EUR per kWh."
     doc["statutory_rules"] = [entry]
     return load_registry(doc)
 

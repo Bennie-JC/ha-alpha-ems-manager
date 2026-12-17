@@ -65,7 +65,6 @@ from .battery import (
 )
 from .const import (
     ACTION_NO_DECISION,
-    BATTERY_KW_PRECISION,
     BATTERY_KWH_PRECISION,
     BATTERY_SOC_PRECISION,
     MODE_CHARGE,
@@ -290,6 +289,7 @@ def build_plan(
     absorb_surplus: bool = False,
     discharge_floor_percent: float | None = None,
     adapted_today_total_kwh: float | None = None,
+    reserve_binds: bool = False,
 ) -> BatteryPlan:
     """Build one refresh's plan. Pure, total, and it never raises.
 
@@ -298,7 +298,7 @@ def build_plan(
     then does the forecast decide whether a *trajectory* is possible.
     """
     chosen: BatteryPolicy = policy or DEFAULT_POLICY()
-    reserve = static_reserve(configured_min_soc_percent)
+    reserve = static_reserve(configured_min_soc_percent, reserve_binds=reserve_binds)
     if discharge_floor_percent is not None:
         reserve = replace(
             reserve,
@@ -552,7 +552,6 @@ def plan_as_dict(plan: BatteryPlan, tz: Any = None) -> dict[str, Any]:
     """
     state = plan.state
     limits: BatteryLimits | None = None if state is None else state.limits
-    decision = plan.decision
 
     payload: dict[str, Any] = {
         "available": plan.available,
@@ -599,36 +598,6 @@ def plan_as_dict(plan: BatteryPlan, tz: Any = None) -> dict[str, Any]:
             ),
         },
         "executed_decision_key": "quarter_decision",
-        "legacy_decision": {
-            "executed": False,
-            "executed_note": (
-                "the legacy informational plan decision; it is not executed and "
-                "can differ from the real quarter decision, which is published "
-                "under quarter_decision"
-            ),
-            "action": decision.action,
-            "reason": decision.reason,
-            "requested_mode": decision.request.mode,
-            "requested_power_kw": _round(
-                decision.request.power_kw, BATTERY_KW_PRECISION
-            ),
-            "allowed_energy_kwh": _round(
-                decision.allowed_energy_ac_kwh, BATTERY_KWH_PRECISION
-            ),
-            "average_power_kw": _round(decision.average_power_kw, BATTERY_KW_PRECISION),
-            "published_power_kw": _round(
-                decision.published_power_kw, BATTERY_KW_PRECISION
-            ),
-            "constraints": list(decision.constraints),
-            "policy": decision.policy,
-            "policy_version": decision.policy_version,
-            "power_sign_note": (
-                "published_power_kw is positive for charging and is a "
-                "presentation convention of this plan; it is unrelated to the "
-                "configured battery power sign, which describes the source "
-                "sensor only"
-            ),
-        },
         "forecast": plan.forecast,
     }
 
@@ -668,19 +637,12 @@ def plan_as_dict(plan: BatteryPlan, tz: Any = None) -> dict[str, Any]:
         }
 
     payload["published"] = {
-        "battery_recommendation": (decision.action if decision.decided else None),
-        "planned_battery_power_kw": (
-            _round(decision.published_power_kw, BATTERY_KW_PRECISION)
-            if decision.decided
-            else None
-        ),
         "usable_battery_energy_kwh": _round(
             plan.usable_energy_kwh, BATTERY_KWH_PRECISION
         ),
-        "gate": (
-            "a recommendation of no_decision is published as unknown; these "
-            "figures come from the legacy informational plan and are not the "
-            "executed quarter decision (see quarter_decision)"
+        "note": (
+            "the battery_plan block carries no battery advice; the one decision "
+            "is published under quarter_decision"
         ),
     }
 

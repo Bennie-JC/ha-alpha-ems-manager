@@ -72,7 +72,10 @@ Every source reports a status, its last fetch time and a detail text, shown on t
 **Emergency sources healthy** sensor. A source that is stale or unavailable keeps counting
 for twice its normal freshness window. After that it is dropped and the reason names the
 source (for example `stale_source:<name>`, or `source_unavailable:<name>` when it never succeeded), so a failing feed never silently looks like
-"no risk". The season-based level (normal or winter) always remains as a floor of the risk.
+"no risk". The season-based level (normal or winter) always remains as a floor of the risk: before and after a risk window the sizer keeps the season target (winter on a mean forecast below 5 °C), not the normal one. The season is decided per LP step: each quarter uses the mean forecast temperature of the 24 h from its own start, so a cold night after a mild day gets the winter target for the steps it affects. A step without temperature data uses the horizon mean; without any forecast the season stays normal. Inside a risk window the higher floor of the risk level and the step season applies.
+
+
+When the season level of the current step differs from the level the plan in use was solved with, the planner re-plans straight away instead of waiting for the next normal plan round (trigger `season`). This happens at most once per dwell period (2 hours), so a temperature that oscillates around 5 °C cannot cause a stream of solves. The plan in use stays valid until the new solve lands, and nothing happens while the reserve is off.
 
 A source that is unavailable, stale or expired is shown in the reason code and in `unavailable_sources`. It is a health label. It never raises the level and never raises the percentage; the percentage is explained by `percent_basis`.
 

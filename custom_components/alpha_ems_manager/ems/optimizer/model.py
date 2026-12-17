@@ -79,6 +79,18 @@ def clamp_exports(
 
 
 @dataclass(frozen=True)
+class StepFlowBounds:
+    """Range on the total battery AC flow of one step (kWh, sum over segments).
+
+    Each direction is ``(lb, ub)`` or ``None`` (unbounded); ``lb == ub`` fixes
+    the flow. Used to pin quarters to a known battery flow.
+    """
+
+    charge_ac_kwh: tuple[float, float] | None = None
+    discharge_ac_kwh: tuple[float, float] | None = None
+
+
+@dataclass(frozen=True)
 class ComfortRequirement:
     """Energy a load must (hard) or should (soft) take in steps ``[0, end_step)``.
 
@@ -143,6 +155,12 @@ class Problem:
     # Effective trade hurdle (EUR per AC kWh charged from the grid, see
     # ``margins.effective_hurdle``); PV-sourced charging carries none.
     hurdle_eur_kwh: float = 0.0
+    # Cost (EUR per AC kWh) on the part of export that the battery supplies,
+    # i.e. export beyond ``pv_used``; PV export is never charged. A scalar
+    # applies to every step, a sequence (length ``steps``) per quarter. Battery
+    # export must beat self-consumption by at least this much. Never added on
+    # top of wear (see ``margins.effective_export_margin``). 0.0 adds nothing.
+    export_margin_eur_kwh: float | Sequence[float] = 0.0
     # False: grid_charge is fixed at 0 and charge_ac <= pv_used, so the battery
     # charges from PV only.
     allow_grid_charging: bool = True
@@ -269,7 +287,19 @@ def _index(problem: Problem) -> dict[str, np.ndarray]:
     idx["recovery_slack"] = np.array([start])  # soft-floor slack, fixed 0 if unused
     start += 1
     idx["comfort_slack"] = start + np.arange(len(problem.comfort))
+    start += len(problem.comfort)
+    # Battery-sourced export excess; only present when a margin is set, so the
+    # default column layout is unchanged.
+    idx["export_batt"] = start + np.arange(n if _export_margins(problem).any() else 0)
     return idx
+
+
+def _export_margins(problem: Problem) -> np.ndarray:
+    """Per-step export margin (EUR/kWh) as a length-``steps`` array."""
+    m = problem.export_margin_eur_kwh
+    if isinstance(m, int | float):
+        return np.full(problem.steps, float(m))
+    return np.asarray(m, dtype=float)
 
 
 def _load_key(load: LoadModule) -> str:
@@ -547,6 +577,21 @@ def _applied_floors(
     return tuple(out), capped
 
 
+def _validate_step_bounds(n: int, step_bounds: Mapping[int, StepFlowBounds]) -> None:
+    for t, sb in step_bounds.items():
+        if isinstance(t, bool) or not isinstance(t, int) or not 0 <= t < n:
+            raise ValueError(f"step_bounds step {t!r} must be an int in [0, {n})")
+        for name in ("charge_ac_kwh", "discharge_ac_kwh"):
+            rng = getattr(sb, name)
+            if rng is None:
+                continue
+            lo, hi = rng
+            if not (math.isfinite(lo) and math.isfinite(hi) and 0.0 <= lo <= hi):
+                raise ValueError(
+                    f"step_bounds[{t}].{name} must be finite with 0 <= lb <= ub"
+                )
+
+
 def _validate(problem: Problem) -> None:
     n = problem.steps
     if n <= 0 or problem.step_h <= 0:
@@ -576,6 +621,17 @@ def _validate(problem: Problem) -> None:
         raise ValueError(f"soc0_kwh must lie within [0, {hi}]")
     if not problem.hurdle_eur_kwh >= 0:
         raise ValueError("hurdle_eur_kwh must be >= 0")
+    em = problem.export_margin_eur_kwh
+    if isinstance(em, int | float) and not isinstance(em, bool):
+        em_values = [float(em)]
+    elif isinstance(em, bool | str | bytes):
+        raise ValueError("export_margin_eur_kwh must be a float or a sequence")
+    else:
+        em_values = [float(v) for v in em]
+        if len(em_values) != n:
+            raise ValueError(f"export_margin_eur_kwh must have length {n}")
+    if not all(math.isfinite(v) and v >= 0 for v in em_values):
+        raise ValueError("export_margin_eur_kwh must be finite and >= 0")
     if problem.emergency_floor_frac is not None and (
         len(problem.emergency_floor_frac) != n
     ):
@@ -667,6 +723,9 @@ def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.n
     terminal = np.zeros(total)
     if problem.terminal is not None:
         terminal[index["terminal"]] = -1.0
+    export_margin = np.zeros(total)
+    if index["export_batt"].size:
+        export_margin[index["export_batt"]] = _export_margins(problem)
     imp[index["import"]] = np.asarray(problem.import_price, dtype=float)
     exp[index["export"]] = -np.asarray(problem.export_price, dtype=float)
     segs = problem.battery.discharge_segments(problem.step_h)
@@ -680,6 +739,7 @@ def _objective(problem: Problem, index: dict[str, np.ndarray]) -> dict[str, np.n
         "wear": wear,
         "spill": spill,
         "margin": margin,
+        "export_margin": export_margin,
         "terminal": terminal,
     }
 
@@ -752,6 +812,7 @@ def build_and_solve(
     problem: Problem,
     *,
     time_limit_s: float | None = None,
+    step_bounds: Mapping[int, StepFlowBounds] = {},
     _zeroed: frozenset[tuple[str, int]] = frozenset(),
 ) -> RawSolution:
     """Solve the LP; ValueError on bad input, SolveError if not optimal.
@@ -763,8 +824,14 @@ def build_and_solve(
     so the lower-net-flow direction of every such quarter is fixed to 0 through
     column bounds and the LP is solved again (a few passes at most). No cycle
     cap or other rule is added; ``relaxed_*`` keep the first solve for diagnosis.
+
+    ``step_bounds`` fixes the total battery AC charge and/or discharge of given
+    steps to a (lb, ub) range through one row per step and direction. A bound
+    that conflicts with an exclusion or the recovery cut-off is infeasible and
+    raises ``SolveError``. Unset, the solution is unchanged.
     """
     _validate(problem)
+    _validate_step_bounds(problem.steps, step_bounds)
     import highspy
 
     n, dt, b = problem.steps, problem.step_h, problem.battery
@@ -908,6 +975,19 @@ def build_and_solve(
                 [int(idx["export"][t]), int(idx["pv_used"][t])],
                 [1.0, -1.0],
             )
+        if idx["export_batt"].size:
+            # export_batt >= export - pv_used: the export PV does not cover
+            h.addRow(
+                0.0,
+                inf,
+                3,
+                [
+                    int(idx["export_batt"][t]),
+                    int(idx["export"][t]),
+                    int(idx["pv_used"][t]),
+                ],
+                [1.0, -1.0, 1.0],
+            )
         # pv_used + curtail = pv
         pair = [int(idx["pv_used"][t]), int(idx["curtail"][t])]
         h.addRow(pv[t], pv[t], 2, pair, [1.0, 1.0])
@@ -926,6 +1006,14 @@ def build_and_solve(
             vals.append(-1.0)
         soc_rows.append(h.getNumRow())
         h.addRow(rhs, rhs, len(cols), cols, vals)
+        sb = step_bounds.get(t)
+        if sb is not None:
+            for rng, fcols in (
+                (sb.charge_ac_kwh, ccols),
+                (sb.discharge_ac_kwh, dcols),
+            ):
+                if rng is not None:
+                    h.addRow(rng[0], rng[1], len(fcols), fcols, [1.0] * len(fcols))
         # AC limit: pv_used + discharge - spill <= inv_cap (excess is spilled)
         h.addRow(
             -inf,
@@ -1032,7 +1120,12 @@ def build_and_solve(
             ("discharge_ac" if discharge[t] < charge[t] else "charge_ac", int(t))
             for t in np.flatnonzero(both)
         }
-        final = build_and_solve(problem, time_limit_s=time_limit_s, _zeroed=fixed)
+        final = build_and_solve(
+            problem,
+            time_limit_s=time_limit_s,
+            step_bounds=step_bounds,
+            _zeroed=fixed,
+        )
         if not _zeroed:
             return replace(
                 final,

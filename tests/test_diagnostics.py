@@ -58,8 +58,10 @@ async def test_diagnostics_report_every_documented_section(
         "contract_comparison",
         # Redacted installation profile; null until a workstream sets one.
         "installation_profile",
+        "dashboard",
         "control",
         "dispatch_gap_records",
+        "campaign_booking",
         # Stage B, new in beta.19. What the physical controller measured, what it
         # would ask the inverter for, and why not more. Zero on every path in this
         # release: the execution barrier is closed.
@@ -75,6 +77,7 @@ async def test_diagnostics_report_every_documented_section(
         # Emergency backup reserve: level, reason, percent, kWh, hours, cost,
         # next change and per-source health; no postcode, key or coordinates.
         "emergency_reserve",
+        "reserve_gate",
         # Forecast error trend summary (#910): sample counts and MAE only.
         "ems_forecast_error_trend",
         "ems_runtime_store",
@@ -100,6 +103,8 @@ async def test_diagnostics_report_every_documented_section(
         "health",
         # Where wear, minimum trade gain and grid margin came from (#1712).
         "parameter_provenance",
+        # The one wear value (EUR per DC kWh) and its basis.
+        "wear_cost",
     }
 
 
@@ -651,6 +656,7 @@ async def test_insight_block_has_all_keys_and_none_without_data(
         "curtailment",
         "weekly_ledger",
         "year_totals",
+        "netting_headroom",
         "reconciliation",
         "weather_quality",
         "trading_gain_vs_self_consumption_eur",
@@ -704,7 +710,146 @@ async def test_insight_year_totals_show_source_and_flag(
         "partial_year": True,
         "import_kwh": 4.0,
         "export_kwh": 1.5,
+        "import_reason": "ok",
+        "export_reason": "ok",
     }
+    coordinator.ems_shadow.year_totals = YearTotals(
+        0.0, 0.0, "ledger", True, "not_configured", "no_row_at_year_start"
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["insight"]["year_totals"]
+    assert block["import_reason"] == "not_configured"
+    assert block["export_reason"] == "no_row_at_year_start"
+
+
+_NETTING_HEADROOM_KEYS = {
+    "headroom_source",
+    "period_start",
+    "period_end",
+    "period_start_source",
+    "headroom_kwh",
+    "lower_bound_kwh",
+    "reliability",
+    "covered_from",
+    "uncovered_days",
+    "gap_days",
+    "reset_events",
+    "last_row_age_h",
+    "fallback_active",
+    "fallback_reason",
+}
+
+
+def _headroom(**kw):
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.tariffs.netting_headroom import (
+        NettingHeadroom,
+    )
+
+    base = {
+        "headroom_kwh": 120.0,
+        "lower_bound_kwh": 0.0,
+        "reliability": "complete",
+        "source": "statistics",
+        "period_start": datetime(2026, 12, 31, 23, tzinfo=UTC),
+        "period_end": datetime(2027, 12, 31, 23, tzinfo=UTC),
+        "covered_from": datetime(2026, 12, 31, 23, tzinfo=UTC),
+        "uncovered_days": 0,
+        "gap_days": 0,
+        "reset_events": 0,
+        "last_row_age_h": 0.5,
+        "fallback_reason": None,
+    }
+    return NettingHeadroom(**{**base, **kw})
+
+
+async def test_insight_netting_headroom_missing_is_all_none(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """No runner result: the 14 keys are present, all None, JSON-safe."""
+    import json
+
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow.netting_headroom = None
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["insight"]["netting_headroom"]
+    assert set(block) == _NETTING_HEADROOM_KEYS
+    assert all(v is None for v in block.values())
+    json.dumps(payload["insight"])
+
+
+async def test_insight_netting_headroom_complete_has_no_fallback(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Complete statistics: fallback inactive, reason None, exactly 14 keys."""
+    import json
+
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow.netting_headroom = _headroom()
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["insight"]["netting_headroom"]
+    assert set(block) == _NETTING_HEADROOM_KEYS
+    assert block["fallback_active"] is False
+    assert block["fallback_reason"] is None
+    assert block["headroom_source"] == "statistics"
+    assert block["headroom_kwh"] == 120.0
+    assert block["period_start"] == "2026-12-31T23:00:00+00:00"
+    json.dumps(payload["insight"])
+
+
+async def test_insight_netting_headroom_fallback_shows_reason(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A lower-bound fallback is flagged active with its reason."""
+    import json
+
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow.netting_headroom = _headroom(
+        headroom_kwh=40.0,
+        lower_bound_kwh=40.0,
+        reliability="partial_lower_bound",
+        source="statistics_lower_bound",
+        uncovered_days=30,
+        fallback_reason="no_row_at_period_start",
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["insight"]["netting_headroom"]
+    assert block["fallback_active"] is True
+    assert block["fallback_reason"] == "no_row_at_period_start"
+    assert block["reliability"] == "partial_lower_bound"
+    assert block["uncovered_days"] == 30
+    json.dumps(payload["insight"])
+
+
+async def test_insight_netting_headroom_non_statistics_source_is_fallback(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A manual source without a reason still counts as fallback."""
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow.netting_headroom = _headroom(source="manual")
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["insight"]["netting_headroom"]
+    assert block["fallback_active"] is True
+    assert block["fallback_reason"] is None
+
+
+async def test_insight_netting_headroom_period_start_source(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Default calendar year without option, ``option`` with a stored date."""
+    coordinator = setup_integration.runtime_data
+    coordinator.ems_shadow.netting_headroom = _headroom()
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert (
+        payload["insight"]["netting_headroom"]["period_start_source"]
+        == "default_calendar_year"
+    )
+    coordinator.config = replace(
+        coordinator.config, netting_period_start_month=7, netting_period_start_day=1
+    )
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert payload["insight"]["netting_headroom"]["period_start_source"] == "option"
 
 
 async def test_unloaded_entry_reports_the_price_source_disabled(
@@ -800,6 +945,12 @@ def _privacy_allow_list(entry: MockConfigEntry) -> dict[str, set[str]]:
         if key.endswith("_entity") and isinstance(value, str):
             allowed[f"entry.data.{key}"] = {value}
     allowed["entry.data.frank_entry_id"] = {str(entry.data["frank_entry_id"])}
+    # Documented: the sourced warranty terms of the wear resolver cite the public
+    # vendor warranty document (a constant of the code base, not user data).
+    for name, term in const.WARRANTY_TERMS.items():
+        allowed[f"parameter_provenance.wear.inputs.warranty_terms.{name}.source"] = {
+            term["source"]
+        }
     return allowed
 
 
@@ -902,7 +1053,21 @@ async def test_emergency_reserve_section_reports_the_live_decision(
         "next_change_status": "reserve_unavailable",
         "next_change_status_reason": "reserve_disabled",
         "next_change_horizon_end": None,
+        "manual_min_soc_ignored": False,
+        "manual_min_soc_stored_percent": (
+            setup_integration.runtime_data.config.battery_min_soc_percent
+        ),
         "enforcement": {"status": "ok", "block_reason": None, "attempts": 0},
+        "floor_hold": setup_integration.runtime_data.floor_hold_report(),
+    }
+    assert set(off["emergency_reserve"]["floor_hold"]) == {
+        "armed",
+        "threshold_percent",
+        "floor_percent",
+        "last_write_at",
+        "last_reason",
+        "soc_within_margin_without_hold",
+        "soc_within_margin_without_hold_active",
     }
 
     now = dt_util.utcnow()
@@ -946,6 +1111,16 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     assert section["sources"][0]["source"] == "calendar"
     assert section["sources"][0]["status"] == "ok"
     assert section["percent_basis"] is None  # decision built without the field
+    # Built without season detail: the block is there, with empty values.
+    assert section["season"] == {
+        "mean_temp_c": None,
+        "threshold_c": None,
+        "weather_source": None,
+        "basis": None,
+        "step_levels": [],
+        "window_start_month": None,
+        "window_end_month": None,
+    }
     assert section["reason_kind"] == "risk"
     assert section["unavailable_sources"] == []
     from custom_components.alpha_ems_manager.ems.emergency_reserve.enforcement_status import (  # noqa: E501
@@ -1044,11 +1219,22 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     read = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "emergency_reserve"
     ]
-    assert read["floor_source"] == "inverter_register"
+    # Configured minimum (reserve OFF) vs a read cutoff of 10: the option binds
+    # when it is higher; the cutoff is only reported separately.
+    configured = coordinator.config.battery_min_soc_percent
+    assert read["configured_min_soc_percent"] == configured
+    assert read["inverter_cutoff_percent"] == 10.0
+    assert read["inverter_cutoff_entity_class"] == "number"
     assert read["floor_confirmed"] is True
+    if configured >= 10.0:
+        assert read["binding"] == "configured_min"
+        assert read["floor_source"] == "configured_minimum"
+    else:
+        assert read["binding"] == "inverter_cutoff"
+        assert read["floor_source"] == "inverter_register"
 
-    # Reserve ON, option 15, read-back cutoff 12 (synthetic): at least the
-    # option, never the fixed 4 and never below the cutoff.
+    # Reserve ON, option 15, read-back cutoff 12 (synthetic): the manual option
+    # is ignored; the floor is the read-back cutoff, never below it.
     from custom_components.alpha_ems_manager.const import (
         CONF_EMERGENCY_RESERVE_ENABLED,
     )
@@ -1072,9 +1258,12 @@ async def test_emergency_reserve_section_reports_the_live_decision(
     on = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "emergency_reserve"
     ]
-    assert on["protection_floor_percent"] == 15.0
+    assert on["protection_floor_percent"] == 12.0
     assert on["floor_source"] == "inverter_register"
-    # A cutoff above the option wins over it.
+    assert on["binding"] == "inverter_cutoff"
+    assert on["configured_min_soc_percent"] == 15.0
+    assert on["inverter_cutoff_percent"] == 12.0
+    # A cutoff above the option is followed as well.
     hass.states.async_set(
         "number.alphaess_discharge_cutoff_soc", "30", {"unit_of_measurement": "%"}
     )
@@ -1082,6 +1271,88 @@ async def test_emergency_reserve_section_reports_the_live_decision(
         "emergency_reserve"
     ]
     assert high["protection_floor_percent"] == 30.0
+
+
+@pytest.mark.parametrize("state", ["off", "on_not_raised", "on_raised"])
+async def test_manual_min_soc_is_reported_ignored_while_the_reserve_is_on(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+) -> None:
+    """On: the stored manual 20 is ignored and the resolved floor is reported."""
+    import dataclasses
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.alpha_ems_manager import diagnostics as diagnostics_module
+    from custom_components.alpha_ems_manager.const import (
+        CONF_EMERGENCY_RESERVE_ENABLED,
+    )
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.runtime import (
+        physical_floor,
+    )
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
+        ReserveDecision,
+        RiskAssessment,
+        RiskLevel,
+    )
+
+    coordinator = setup_integration.runtime_data
+    monkeypatch.setattr(
+        coordinator,
+        "config",
+        dataclasses.replace(coordinator.config, battery_min_soc_percent=20.0),
+    )
+    reserve_on = state != "off"
+    real_options = diagnostics_module.entry_options
+    monkeypatch.setattr(
+        diagnostics_module,
+        "entry_options",
+        lambda c: {**real_options(c), CONF_EMERGENCY_RESERVE_ENABLED: reserve_on},
+    )
+    hass.states.async_set(
+        "number.alphaess_discharge_cutoff_soc", "12", {"unit_of_measurement": "%"}
+    )
+    now = dt_util.utcnow()
+    coordinator.emergency_reserve = ReserveDecision(
+        enabled=reserve_on,
+        risk=RiskAssessment(
+            level=RiskLevel.ANNOUNCED if state == "on_raised" else RiskLevel.NORMAL,
+            reason_code="planned_interruption" if state == "on_raised" else "none",
+            reason="x",
+            window_start=None,
+            window_end=None,
+            expected_duration=timedelta(hours=1),
+            since=now,
+        ),
+        floor_frac_per_step=(0.8 if state == "on_raised" else 0.0,),
+        current_reserve_frac=0.8 if state == "on_raised" else 0.0,
+        current_reserve_kwh=8.0 if state == "on_raised" else 0.0,
+        backup_hours=1.0,
+        next_change_at=None,
+        next_change_frac=None,
+        horizon_end=None,
+        cost_eur=None,
+        sources=(),
+    )
+    section = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "emergency_reserve"
+    ]
+    expected = physical_floor(
+        20.0,
+        {**real_options(coordinator), CONF_EMERGENCY_RESERVE_ENABLED: reserve_on},
+        12.0,
+    )
+    assert section["manual_min_soc_ignored"] is reserve_on
+    assert section["manual_min_soc_stored_percent"] == 20.0
+    assert section["protection_floor_percent"] == expected.percent
+    assert section["floor_source"] == expected.source
+    if reserve_on:
+        assert expected.percent == 12.0  # read-back, not the stored 20
+    else:
+        assert expected.percent == 20.0
 
 
 async def test_the_control_block_reports_the_extended_dispatch_gate(
@@ -1257,8 +1528,10 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
     block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
         "parameter_provenance"
     ]
-    assert block["wear"]["value"] == 0.005
+    capacity = block["wear"]["inputs"]["capacity_kwh"]
+    assert block["wear"]["value"] == pytest.approx(11000.0 / (10000 * capacity * 2))
     assert block["wear"]["unit"] == "EUR/kWh throughput"
+    assert block["wear"]["source"] == "derived"
     assert block["minimum_trade_gain"]["value"] == 0.10
     assert block["minimum_trade_gain"]["unit"] == "EUR/run"
     assert block["grid_charge_margin"]["value"] == 0.0
@@ -1273,13 +1546,15 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
     assert block["wear"]["bounds"]["max"] == 2 * block["wear"]["bounds"]["min"]
     assert block["season"]["value"] == {"winter": 1.0, "summer": 1.0}
     assert block["season"]["unit"] == "factor on grid_charge_margin"
-    # Wear carries the capacity-trend evidence state while there is too little.
-    assert block["wear"]["source"] == "insufficient_evidence"
+    # The capacity-trend evidence state is reported apart from the wear source.
+    assert block["wear"]["capacity_evidence"] == "insufficient_evidence"
     assert {b["source"] for n, b in block.items() if n != "wear"} == {
         "default_unconfirmed"
     }
 
-    # Stored values are overrides, and the planner's config reads the same numbers.
+    # Stored trade-gain and margin are overrides, and the planner's config reads the
+    # same numbers. A stored wear of 0.0 is inert (only a floor): the resolver
+    # still reports the no-investment fallback, never ``override``.
     hass.config_entries.async_update_entry(
         setup_integration,
         options={
@@ -1293,18 +1568,353 @@ async def test_parameter_provenance_reports_defaults_and_overrides(
         "parameter_provenance"
     ]
     assert {k: b["source"] for k, b in block.items()} == {
-        "wear": "override",
+        "wear": "derived",
         "minimum_trade_gain": "override",
         "grid_charge_margin": "override",
         "season": "default_unconfirmed",
     }
     config = SourceConfig.from_entry(setup_integration)
-    assert block["wear"]["value"] == config.battery_throughput_cost_eur_per_kwh == 0.0
+    assert block["wear"]["inputs"]["floor_binding"] is False
     assert block["minimum_trade_gain"]["value"] == config.minimum_trade_gain_eur
     assert block["grid_charge_margin"]["value"] == (
         config.grid_charge_margin_eur_per_kwh
     )
     assert config.minimum_trade_gain_eur == 0.25
+
+
+async def test_parameter_provenance_reports_the_derived_wear(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """With an investment and no override the block shows the derived value."""
+    options = {
+        k: v
+        for k, v in setup_integration.options.items()
+        if k != "battery_throughput_cost_eur_per_kwh"
+    }
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**options, "battery_investment_eur": 10000.0},
+    )
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "parameter_provenance"
+    ]["wear"]
+    capacity = block["inputs"]["capacity_kwh"]
+    assert block["source"] == "derived"
+    assert block["inputs"]["capacity_source"] in ("system", "option")
+    assert block["unit"] == "EUR/kWh throughput"
+    assert block["value"] == pytest.approx(10000.0 / (10000 * capacity * 2))
+
+
+async def test_wear_cost_block_shape_and_value(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The wear_cost block is the derived value on the DC-discharge basis."""
+    options = {
+        k: v
+        for k, v in setup_integration.options.items()
+        if k != "battery_throughput_cost_eur_per_kwh"
+    }
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={**options, "battery_investment_eur": 10000.0},
+    )
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "wear_cost"
+    ]
+    assert set(block) == {
+        "value",
+        "source",
+        "capacity_source",
+        "warranty_basis",
+        "inputs",
+        "usage_ratio",
+        "marginal_factor",
+        "average_eur_per_dc_kwh",
+        "floor_from_option",
+        "floor_eur_per_ac_kwh",
+        "floor_eur_per_dc_kwh",
+        "floor_binding",
+        "warranty_terms",
+        "formula",
+        "basis",
+        "time_bound",
+        "calendar_ageing",
+    }
+    assert block["basis"] == "dc_discharge"
+    assert block["source"] == "derived"
+    assert block["capacity_source"] in ("system", "option")
+    assert block["warranty_basis"]["warranty_cycles"] == 10000
+    assert block["inputs"]["net_investment_eur"] == 10000.0
+    assert block["value"] > 0
+    assert "out_of_band" not in block
+
+
+async def test_wear_cost_time_bound_block(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """time_bound has six fields, follows the warranty option and serialises."""
+    import json
+
+    options = dict(setup_integration.options)
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**options, "battery_warranty_cycles": 5000}
+    )
+    diag = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = diag["wear_cost"]["time_bound"]
+    assert set(block) == {
+        "efc_per_year_rolling",
+        "efc_definition",
+        "time_bound_efc_per_year",
+        "ratio",
+        "days_of_data",
+        "below_time_bound",
+    }
+    assert block["time_bound_efc_per_year"] == 500.0
+    json.dumps(diag, default=str)
+    json.dumps(block)
+
+
+async def test_wear_cost_calendar_ageing_block(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-2/AC-4: the block pins its key set and labels the share an aanname."""
+    import json
+
+    options = dict(setup_integration.options)
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**options, "battery_investment_eur": 10000.0}
+    )
+    diag = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = diag["wear_cost"]["calendar_ageing"]
+    assert set(block) == {
+        "expected_remaining_years",
+        "binding_limit",
+        "calendar_eur_per_day",
+        "calendar_share",
+        "source",
+        "status",
+    }
+    assert block["status"] == "aanname"
+    assert block["calendar_eur_per_day"] > 0
+    assert block["expected_remaining_years"] is None  # no counted days yet
+    json.dumps(block)
+
+
+def test_calendar_ageing_block_through_the_diagnostics_helper() -> None:
+    """AC-4: synthetic exposure and inputs reach the block."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import (
+        _calendar_ageing_block,
+    )
+
+    days = {f"d{i}": {"step_quarters": 96, "throughput_kwh": 20.0} for i in range(40)}
+    inputs = {
+        "capacity_kwh": 10.0,
+        "warranty_cycles": 5000,
+        "warranty_years": 10,
+        "net_investment_eur": 5000.0,
+        "residual_value_percent": 20,
+    }
+    block = _calendar_ageing_block(
+        SimpleNamespace(wear_exposure=SimpleNamespace(days=days)), inputs
+    )
+    assert block["binding_limit"] == "time"
+    assert block["expected_remaining_years"] == 10
+    assert block["calendar_eur_per_day"] == round(
+        5000 * 0.8 * block["calendar_share"] / 3650, 4
+    )
+    empty = _calendar_ageing_block(SimpleNamespace(), {})
+    assert empty["expected_remaining_years"] is None
+    assert empty["calendar_eur_per_day"] is None
+
+
+def test_time_bound_block_without_wear_exposure() -> None:
+    """A coordinator without wear_exposure gives null values, no exception."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _time_bound_block
+
+    block = _time_bound_block(SimpleNamespace())
+    assert block["efc_per_year_rolling"] is None
+    assert block["ratio"] is None
+    assert block["days_of_data"] == 0
+    assert block["below_time_bound"] is False
+
+
+async def test_wear_cost_block_reports_the_floor(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A binding stored floor is the source and its converted value the block value."""
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "battery_throughput_cost_eur_per_kwh": 0.5,
+        },
+    )
+    diag = await async_get_config_entry_diagnostics(hass, setup_integration)
+    # 0.5 AC is about 1.0 DC, above the derived default of this fixture.
+    assert diag["wear_cost"]["source"] == "floor"
+    assert diag["wear_cost"]["value"] > 0.06
+    # the block is per DC kWh discharged, the provenance per kWh throughput
+    assert diag["wear_cost"]["value"] == pytest.approx(
+        2 * diag["parameter_provenance"]["wear"]["value"]
+    )
+    # the counter rate is the same number as the diagnostics value
+    from custom_components.alpha_ems_manager.ems_runner import _configured_wear_dc
+
+    assert diag["wear_cost"]["value"] == pytest.approx(
+        _configured_wear_dc(setup_integration.runtime_data)
+    )
+
+
+async def _wear_block(hass, entry, **extra):
+    options = {
+        k: v
+        for k, v in entry.options.items()
+        if k != "battery_throughput_cost_eur_per_kwh"
+    }
+    hass.config_entries.async_update_entry(entry, options={**options, **extra})
+    return (await async_get_config_entry_diagnostics(hass, entry))["wear_cost"]
+
+
+async def test_wear_cost_warranty_terms_are_sourced(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-2/3/4: five terms, confirmed ones cite the document, assumptions stay."""
+    block = await _wear_block(hass, setup_integration, battery_investment_eur=10000.0)
+    terms = block["warranty_terms"]
+    assert set(terms) == {
+        "warranty_years",
+        "guaranteed_throughput_cycles",
+        "end_of_warranty_capacity_percent",
+        "residual_value_percent",
+        "product_family",
+    }
+    for term in terms.values():
+        assert set(term) == {"value", "source", "status"}
+    assert terms["warranty_years"]["value"] == 10
+    assert terms["guaranteed_throughput_cycles"]["value"] == 3110
+    assert terms["end_of_warranty_capacity_percent"]["value"] == 70
+    for name in (
+        "warranty_years",
+        "guaranteed_throughput_cycles",
+        "end_of_warranty_capacity_percent",
+    ):
+        assert terms[name]["status"] == "confirmed"
+        assert "SMILE-G3" in terms[name]["source"]
+    assert terms["residual_value_percent"]["value"] == 40
+    assert terms["residual_value_percent"]["status"] == "assumption"
+    assert terms["product_family"]["status"] == "assumption"
+
+
+async def test_wear_cost_user_warranty_cycles_is_an_assumption(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-4: a user cycle value, even the documented 3110, is not confirmed."""
+    block = await _wear_block(
+        hass,
+        setup_integration,
+        battery_investment_eur=10000.0,
+        battery_warranty_cycles=3110,
+    )
+    term = block["warranty_terms"]["guaranteed_throughput_cycles"]
+    assert term["source"] == "user option"
+    assert term["status"] == "assumption"
+
+
+async def test_wear_cost_without_stored_option_is_derived(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-1/5: new keys present; derived, no floor origin."""
+    block = await _wear_block(hass, setup_integration, battery_investment_eur=10000.0)
+    assert block["source"] == "derived"
+    assert block["floor_from_option"] is False
+    assert block["floor_eur_per_ac_kwh"] is None
+    assert block["floor_eur_per_dc_kwh"] is None
+    assert block["floor_binding"] is False
+    assert block["marginal_factor"] > 0
+    assert block["average_eur_per_dc_kwh"] > 0
+
+
+async def test_wear_cost_stored_floor_below_derived_is_not_binding(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-6: a stored 0.05 below the derived value is a floor, not binding."""
+    block = await _wear_block(
+        hass,
+        setup_integration,
+        battery_investment_eur=100000.0,
+        battery_throughput_cost_eur_per_kwh=0.05,
+    )
+    assert block["source"] == "derived"
+    assert block["floor_from_option"] is True
+    assert block["floor_eur_per_ac_kwh"] == 0.05
+    assert block["floor_eur_per_dc_kwh"] > 0.05
+    assert block["floor_binding"] is False
+    assert block["value"] > block["floor_eur_per_dc_kwh"]
+
+
+async def test_wear_cost_floor_above_derived_binds(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-7: a stored value above the derived value is the source."""
+    block = await _wear_block(
+        hass,
+        setup_integration,
+        battery_investment_eur=1000.0,
+        battery_throughput_cost_eur_per_kwh=0.05,
+    )
+    assert block["source"] == "floor"
+    assert block["floor_binding"] is True
+    assert block["value"] == pytest.approx(block["floor_eur_per_dc_kwh"])
+
+
+async def test_wear_cost_usage_ratio_null_with_little_history(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """AC-8: fewer than 30 days gives a null ratio and a rendered block."""
+    import json
+
+    block = await _wear_block(hass, setup_integration, battery_investment_eur=10000.0)
+    assert block["usage_ratio"] is None
+    assert block["marginal_factor"] == 1.0
+    json.dumps(block)
+
+
+async def test_parameter_provenance_wear_states_the_investment_basis(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The wear provenance says its investment basis is an upper bound."""
+    diag = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert (
+        diag["parameter_provenance"]["wear"]["investment_basis"]
+        == "full_installation_upper_bound"
+    )
+
+
+async def test_wear_cost_floor_origin_for_a_stored_option(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A stored 0.5 binds as a floor; clearing it returns to a non-floor source."""
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    options = dict(setup_integration.options)
+    options["battery_throughput_cost_eur_per_kwh"] = 0.5
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    diag = await async_get_config_entry_diagnostics(hass, setup_integration)
+    inputs = resolved_wear_dc(setup_integration.runtime_data).inputs
+    assert diag["wear_cost"]["source"] == "floor"
+    assert inputs["floor_binding"] is True
+    assert inputs["floor_eur_per_ac_kwh"] == pytest.approx(0.5)
+    assert diag["wear_cost"]["floor_from_option"] is True
+    assert diag["wear_cost"]["floor_binding"] is True
+
+    options.pop("battery_throughput_cost_eur_per_kwh")
+    hass.config_entries.async_update_entry(setup_integration, options=options)
+    diag = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert diag["wear_cost"]["source"] != "floor"
 
 
 async def test_installation_profile_evidence_shape_is_pinned(
@@ -1645,6 +2255,55 @@ async def test_diagnostics_price_block_carries_the_tariff_gate(
     assert tuple(payload["price"]["tariff_gate"]) == TARIFF_GATE_KEYS
 
 
+async def test_diagnostics_price_block_carries_the_price_watch(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    import json
+
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["price"]["watch"]
+    assert set(block) == {
+        "last_price_update_seen_at",
+        "last_signature",
+        "watched_entities",
+        "events_seen",
+        "events_ignored_identical",
+    }
+    assert block["events_seen"] == 0
+    assert block["events_ignored_identical"] == 0
+    json.dumps(block)
+
+
+async def test_diagnostics_price_block_carries_the_tariff_status_check(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    block = payload["price"]["tariff_status_check"]
+    # The coordinator ran the check at startup (no network, no remote update).
+    assert tuple(block) == (
+        "checked_local_date",
+        "year",
+        "supplier_id",
+        "contract_id",
+        "profile_status",
+        "missing_kinds",
+        "unconfirmed_kinds",
+        "statutory_status",
+        "next_year_ready",
+    )
+    assert block["year"] == int(block["checked_local_date"][:4]) + 1
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_tariff_status_check_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    assert "`tariff_status_check`" in text
+
+
 @pytest.mark.parametrize("lang", ["en", "nl"])
 def test_every_tariff_gate_key_is_documented(lang: str) -> None:
     from pathlib import Path
@@ -1654,6 +2313,69 @@ def test_every_tariff_gate_key_is_documented(lang: str) -> None:
     )
     missing = [k for k in TARIFF_GATE_KEYS if f"`{k}`" not in text]
     assert not missing
+
+
+# --- netting block (#2646) ---
+
+NETTING_KEYS = (
+    "source",
+    "headroom_kwh",
+    "partial_year",
+    "quarters_at_import",
+    "quarters_at_feed_in",
+    "price_basis",
+)
+
+
+def test_netting_block_is_none_without_plan_or_shadow() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _netting_block
+
+    assert _netting_block(SimpleNamespace()) is None
+    assert _netting_block(SimpleNamespace(ems_shadow=None)) is None
+    assert (
+        _netting_block(SimpleNamespace(ems_shadow=SimpleNamespace(netting=None)))
+        is None
+    )
+
+
+def test_netting_block_has_exactly_the_documented_keys() -> None:
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _netting_block
+
+    report = {
+        "source": "ledger",
+        "headroom_kwh": 0.0,
+        "partial_year": True,
+        "quarters_at_import": 0,
+        "quarters_at_feed_in": 2,
+        "price_basis": ["feed_in", "feed_in"],
+    }
+    block = _netting_block(SimpleNamespace(ems_shadow=SimpleNamespace(netting=report)))
+    assert tuple(block) == NETTING_KEYS
+    assert block == report
+    json.dumps(block)
+
+
+async def test_diagnostics_price_block_carries_the_netting_key(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    assert "netting" in payload["price"]
+    block = payload["price"]["netting"]
+    assert block is None or tuple(block) == NETTING_KEYS
+
+
+@pytest.mark.parametrize("lang", ["en", "nl"])
+def test_every_netting_key_is_documented(lang: str) -> None:
+    from pathlib import Path
+
+    text = (Path(__file__).parent.parent / "docs" / lang / "diagnostics.md").read_text(
+        encoding="utf-8"
+    )
+    assert [k for k in NETTING_KEYS if f"`{k}`" not in text] == []
 
 
 # --- strategy_season (#2200) ---
@@ -1731,10 +2453,34 @@ def test_every_curtailment_key_and_reason_is_documented(lang: str) -> None:
     assert not missing
 
 
-async def test_battery_plan_block_marks_the_legacy_decision_as_not_executed(
-    hass: HomeAssistant, setup_integration: MockConfigEntry
+def _walk_keys(node):
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield key
+            yield from _walk_keys(value)
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _walk_keys(item)
+
+
+def _walk_values(node):
+    if isinstance(node, dict):
+        for value in node.values():
+            yield from _walk_values(value)
+    elif isinstance(node, (list, tuple)):
+        for item in node:
+            yield from _walk_values(item)
+    else:
+        yield node
+
+
+@pytest.mark.parametrize(
+    "floor_percent", [None, 10.0, 30.0], ids=["off", "on_not_raised", "on_raised"]
+)
+async def test_diagnostics_carry_no_battery_advice_beside_a_hold_plan(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, floor_percent
 ) -> None:
-    """The legacy plan says discharge-like things; the real decision holds (#2243)."""
+    """The price-blind advice is gone; the leading plan's hold is the only word."""
     from datetime import UTC, datetime
 
     from custom_components.alpha_ems_manager.ems.execution.decision import (
@@ -1744,7 +2490,7 @@ async def test_battery_plan_block_marks_the_legacy_decision_as_not_executed(
     from .test_reserve_published import _plan_for
 
     coordinator = setup_integration.runtime_data
-    plan = _plan_for(None)
+    plan = _plan_for(floor_percent)
     coordinator.data = {**(coordinator.data or {}), "battery_plan": plan}
     held = QuarterDecision(
         datetime(2027, 1, 6, 12, 0, tzinfo=UTC),
@@ -1760,23 +2506,18 @@ async def test_battery_plan_block_marks_the_legacy_decision_as_not_executed(
     payload = await async_get_config_entry_diagnostics(hass, setup_integration)
     block = payload["battery_plan"]
 
-    # The legacy decision moved; the old key is gone and nothing was copied.
+    keys = set(_walk_keys(payload))
+    assert "battery_recommendation" not in keys
+    assert "legacy_decision" not in keys
+    assert "legacy_decision" not in block
+    assert "battery_recommendation" not in block["published"]
+    assert "planned_battery_power_kw" not in block["published"]
+    assert "usable_battery_energy_kwh" in block["published"]
     assert "decision" not in block
-    legacy = block["legacy_decision"]
-    assert legacy["executed"] is False
-    assert {"action", "requested_power_kw", "published_power_kw", "reason"} <= set(
-        legacy
-    )
-    assert legacy["action"] == plan.decision.action
-    # The pointer names a section of the same report: the real decision.
     assert block["executed_decision_key"] == "quarter_decision"
     assert payload[block["executed_decision_key"]]["action"] == "hold"
-    assert "not the executed" in block["published"]["gate"]
-    assert "exactly what the entities show" not in block["published"]["gate"]
-    # Bounded: nothing per-interval was added by the move.
-    assert not any(
-        isinstance(v, list) and len(v) > 16 for v in (*block.values(), *legacy.values())
-    )
+    # Nothing in the report names a discharge as an action value.
+    assert "discharge" not in {v for v in _walk_values(payload) if isinstance(v, str)}
 
 
 # -- persisted diagnostics counters (#2234) -----------------------------------

@@ -1,12 +1,13 @@
 """Wear model with provenance (pure): a base value times a bounded stress factor.
 
-Wear is one cost per DC kWh, counted once. The base is the shipped default
-(``default_unconfirmed``; pack price and cycle life have no source). A
+Wear is one cost per DC kWh, counted once. The base is the resolved wear
+(``derived`` from the purchase, or the ``fallback`` constant; see
+``wear_derivation``). A
 multiplicative stress factor, bounded to ``STRESS_MIN``..``STRESS_MAX``, can
 scale it from exposure bands (C-rate, time at high/low SoC, temperature). The
 exposure counter does not exist yet (P-1165), so no exposure is passed and the
-factor is not computed: the value stays the base and the source stays
-``default_unconfirmed``. An override option always wins.
+factor is not computed: the value stays the base and the source stays the
+base source. An override option always wins.
 
 Wear is never tuned on regret: nothing here reads plan outcomes or regret.
 """
@@ -17,12 +18,7 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
-from ...const import (
-    CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
-    DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
-)
 from ..insight.value_labels import not_computed
-from ..provenance import SOURCE_DEFAULT_UNCONFIRMED, SOURCE_OVERRIDE
 
 SOURCE_MODEL = "model"
 STRESS_MIN = 1.0
@@ -90,36 +86,26 @@ def wear_model(
     exposure: Mapping[str, Any] | None = None,
     capacity_raise: float | None = None,
     capacity_evidence: str | None = None,
+    *,
+    base: float,
+    base_source: str,
 ) -> dict[str, Any]:
     """Wear value with source, confidence, bounds and stress factor.
 
+    ``base`` and ``base_source`` are the resolved wear in EUR per DC kWh (the
+    resolver's value and source before any capacity raise).
     ``capacity_raise`` is the capacity-trend factor in force (None: no raise
     known); ``capacity_evidence`` is its status, and ``insufficient_evidence``
     labels the base value when the capacity trend has too little evidence.
     """
-    base = float(DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH)
+    base = float(base)
     bounds = {"min": base * STRESS_MIN, "max": base * STRESS_MAX}
-    stored = (options or {}).get(CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH)
-    if _known(stored):
-        return {
-            "value": float(stored),
-            "source": SOURCE_OVERRIDE,
-            "confidence": None,
-            "bounds": bounds,
-            "stress_factor": not_computed(
-                "override in force; the model is not applied"
-            ),
-        }
     factor = combined_factor(stress_factor(exposure), capacity_raise)
     if factor is None:
         insufficient = capacity_evidence == SOURCE_INSUFFICIENT_EVIDENCE
         return {
             "value": base,
-            "source": (
-                SOURCE_INSUFFICIENT_EVIDENCE
-                if insufficient
-                else SOURCE_DEFAULT_UNCONFIRMED
-            ),
+            "source": SOURCE_INSUFFICIENT_EVIDENCE if insufficient else base_source,
             "confidence": None,
             "bounds": bounds,
             "stress_factor": not_computed(

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from custom_components.alpha_ems_manager import ems_runner
+from custom_components.alpha_ems_manager.ems.optimizer.result import StepPlan
 from custom_components.alpha_ems_manager.ems.planner import committed as committed_mod
 from custom_components.alpha_ems_manager.ems.planner.timing import STATUS_OK
 
@@ -57,6 +58,7 @@ def _outcome_coord(status, plan):
         solve_ms=1.0,
         reason=None,
         horizon_fallback=False,
+        retry_after_s=None,
     )
     coord.ems_shadow.loop = SimpleNamespace(step=lambda now, inputs: outcome)
     return coord
@@ -211,3 +213,60 @@ def test_flex_load_comes_from_the_booked_slot_of_the_plan(monkeypatch):
         runner._record_committed(SimpleNamespace(problem=problem), plan, NOW, _view())
     # slot k=1: (2 + 8) kW * 0.25 h; a window sum would give 130 * 0.25
     assert captured["i"].flex_load_kwh == pytest.approx(2.5)
+
+
+def _real_step_solver(import_kwh, export_kwh, discharge_kwh):
+    def solver(problem, limit):
+        steps = tuple(
+            StepPlan(
+                step=t,
+                import_kwh=import_kwh,
+                export_kwh=export_kwh,
+                charge_ac_kwh=0.0,
+                discharge_ac_kwh=discharge_kwh,
+                pv_used_kwh=0.0,
+                curtailed_kwh=0.0,
+                spill_kwh=0.0,
+                soc_kwh=5.0,
+                stored_energy_value_eur_kwh=0.05,
+            )
+            for t in range(problem.steps)
+        )
+        return SimpleNamespace(
+            steps=steps,
+            end_soc_kwh=5.0,
+            breakdown=SimpleNamespace(total_eur=1.0),
+            status="optimal",
+        )
+
+    return solver
+
+
+@pytest.mark.parametrize(
+    ("import_kwh", "export_kwh", "discharge_kwh", "expected"),
+    [(0.1, 0.0, 0.0, True), (0.0, 0.3, 1.0, False)],
+    ids=["hold_counts", "export_does_not"],
+)
+def test_runner_records_the_no_command_flag_and_counts_it_in_diagnostics(
+    import_kwh, export_kwh, discharge_kwh, expected
+):
+    """#2482: the plan call site feeds the flag, import and local day."""
+    coord = _coordinator(_real_step_solver(import_kwh, export_kwh, discharge_kwh))
+    _run(coord, _view())
+    runner = coord.ems_shadow
+    slot = ems_runner._quarter_floor(NOW)
+    record = runner.plan_execution._planned[slot]
+    assert record.no_command is expected
+    assert record.import_kwh == import_kwh
+    assert record.battery_kwh == -discharge_kwh
+    assert record.day == slot.astimezone(_view().tz).date()
+    # a battery discharge of 4 kW against the plan, then the quarter closes
+    for m in range(16):
+        runner.plan_execution.sample(slot + timedelta(minutes=m), 0.0, 4000.0)
+    runner.plan_execution.close(slot + timedelta(minutes=15))
+    days = runner.diagnostics()["plan_execution"]["hold_divergence"]["days"]
+    if expected:
+        assert days[record.day.isoformat()]["quarters"] == 1
+        assert days[record.day.isoformat()]["battery_divergent_quarters"] == 1
+    else:
+        assert days == {}

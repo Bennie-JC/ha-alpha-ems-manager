@@ -267,7 +267,7 @@ execution target is created for it. *Economic Action* keeps showing `idle` for s
 quarter, because natural inverter self-consumption is not an economic execution.
 
 **About the next campaign:** `starts_at`, `ends_at`, `planned_kwh`, `power_kw`,
-`purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur`, `reason`.
+`purpose`, `campaign_id`, `run_id`, `price_eur_kwh`, `expected_value_eur` (gross value of the action window), `net_value_eur`, `net_value_basis`, `reason`.
 
 **About the measurement boundary:** `objective_boundary` — `battery` for a purchase,
 `meter` for a sale — and `objective_boundary_rule`, which explains that every published
@@ -298,7 +298,8 @@ plus the same two for `..._export_...`. Also `minutes_until_reserve_floor`,
 | `grid_purchase_blocks` | The number of separate buying stretches |
 | `charge_source` | `production`, `grid` or `mixed` |
 | `will_execute` / `skip_reason` | Whether it is executable, and if not why |
-| `expected_value_eur` | What it is expected to earn |
+| `expected_value_eur` | What it is expected to earn (gross) |
+| `net_value_eur` | The gross value minus the grid-import cost of the energy bought to export |
 
 ⚠️ **`grid_purchase_kwh` and its three neighbours live here, on `upcoming`, not on the
 campaign sensors below.** Those publish a different vocabulary. On an export campaign

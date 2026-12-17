@@ -246,6 +246,7 @@ def test_finance_summary_quarter_prices_equal_the_service(monkeypatch):
         baseline=None,
         round_trip_efficiency_percent=None,
         terminal_slope_eur_kwh=None,
+        *_later,
     ):
         seen["quarter_prices"] = quarter_prices
         seen["price"] = price

@@ -74,7 +74,7 @@ def _snap(**kw) -> b.BridgeSnapshot:
         "battery_max_charge_kw": 5.0,
         "battery_max_discharge_kw": 5.0,
         "battery_round_trip_efficiency_percent": 90.0,
-        "battery_throughput_cost_eur_per_kwh": 0.01,
+        "wear_options": {"battery_throughput_cost_eur_per_kwh": 0.01},
         "market_prices": market_curve(),
         "prices_start": T0,
         "load_forecast": _fc(400, 0.25),

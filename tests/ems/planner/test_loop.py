@@ -255,3 +255,27 @@ def test_initial_trigger_stays_pending_until_a_solve_stored_a_plan() -> None:
     outcome = loop.step(later, _inputs())
     assert (outcome.status, outcome.trigger) == ("ok", "initial")
     assert loop.step(later + timedelta(seconds=30), _inputs()).status == "idle"
+
+
+def test_debounced_event_requests_a_retry_after_the_remaining_wait() -> None:
+    loop = _loop(_ok)
+    loop.step(T0, _inputs())
+    out = loop.step(T0 + timedelta(seconds=20), _inputs(price_set_id="b"))
+    assert out.status == "idle"
+    assert out.retry_after_s == pytest.approx(40.0)
+
+
+def test_no_retry_request_without_events_or_outside_the_window() -> None:
+    loop = _loop(_ok)
+    assert loop.step(T0, _inputs()).retry_after_s is None
+    assert loop.step(T0 + timedelta(seconds=20), _inputs()).retry_after_s is None
+    solved = loop.step(T0 + timedelta(seconds=61), _inputs(price_set_id="b"))
+    assert (solved.status, solved.retry_after_s) == ("ok", None)
+
+
+def test_quarter_tick_and_initial_carry_no_retry_request() -> None:
+    loop = _loop(_ok)
+    first = loop.step(T0, _inputs())
+    quarter = loop.step(T0 + timedelta(minutes=15), _inputs(price_set_id="b"))
+    assert (first.trigger, first.retry_after_s) == ("initial", None)
+    assert (quarter.trigger, quarter.retry_after_s) == ("quarter", None)

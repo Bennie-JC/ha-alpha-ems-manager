@@ -74,7 +74,12 @@ def _coord(day: date, n: int, *, captured: bool = True, rows: Any = None) -> Any
         evidence_store=_Evidence(),
         display_price_rows=(lambda: rows) if rows is not None else (lambda: []),
         entry=SimpleNamespace(
-            data={}, options={CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.0}
+            data={},
+            # no usable investment: the 0.06 fallback wear this fixture was built on
+            options={
+                CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.0,
+                "battery_investment_eur": 0.0,
+            },
         ),
         config=SimpleNamespace(
             battery_capacity_kwh=2.0,

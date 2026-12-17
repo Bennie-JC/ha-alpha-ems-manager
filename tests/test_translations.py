@@ -63,6 +63,16 @@ TOP_MENU_HIDDEN = frozenset(
     {"supplier_advanced", "control", "energy", "advanced", "control_targets"}
 )
 
+EMERGENCY_CLEAR_OPTIONS = (
+    "emergency_knmi_api_key",
+    "emergency_postcode",
+    "emergency_critical_load_kw",
+    "emergency_calendar_entity",
+    "outage_areas",
+    "outage_devices",
+    "outage_entities",
+)
+
 EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     # The consent page: central mode, one permit per device, airco device list.
     "control_mode": [
@@ -91,6 +101,9 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "battery_efficiency_override",
         "boiler_kwh_day_override",
         "ev_kwh_day_override",
+        "netting_ytd_balance_kwh",
+        "netting_period_start_month",
+        "netting_period_start_day",
         "grid_power_alt_entity",
         "grid_source_override",
         "pv_power_alt_entity",
@@ -99,6 +112,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "minimum_trade_gain_eur",
         "grid_charge_margin_eur_per_kwh",
         "battery_throughput_cost_eur_per_kwh",
+        "battery_export_margin_eur_per_kwh",
+        "export_uncertainty_cap_eur_per_kwh",
         "own_price_source_enabled",
         "own_price_source_order",
         "entsoe_token",
@@ -109,6 +124,19 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "grid_export_energy_entity",
         "battery_charge_energy_entity",
         "battery_discharge_energy_entity",
+        "clear_daily_house_load_entity",
+        "clear_grid_import_energy_entity",
+        "clear_grid_export_energy_entity",
+        "clear_battery_charge_energy_entity",
+        "clear_battery_discharge_energy_entity",
+        "clear_battery_efficiency_override",
+        "clear_boiler_kwh_day_override",
+        "clear_ev_kwh_day_override",
+        "clear_netting_ytd_balance_kwh",
+        "clear_netting_period_start_month",
+        "clear_netting_period_start_day",
+        "clear_grid_power_alt_entity",
+        "clear_pv_power_alt_entity",
     ],
     "emergency": [
         "emergency_reserve_enabled",
@@ -120,11 +148,14 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "emergency_dso",
         "emergency_knmi_api_key",
         "emergency_calendar_entity",
+        "emergency_clear_fields",
         "emergency_target_normal",
         "emergency_target_winter",
         "emergency_target_elevated",
         "emergency_target_storm",
         "emergency_target_announced",
+        "emergency_winter_start_month",
+        "emergency_winter_end_month",
         "outage_areas",
         "outage_devices",
         "outage_entities",
@@ -145,12 +176,15 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "grid_power_entity",
         "grid_power_sign",
         "frank_entry_id",
+        "clear_frank_entry_id",
     ],
     "solar": [
         "has_pv",
         "pv_power_entity",
         "use_pv_forecast",
         "solcast_entry_id",
+        "clear_pv_power_entity",
+        "clear_solcast_entry_id",
     ],
     "battery": [
         "battery_soc_entity",
@@ -164,6 +198,9 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "battery_min_soc_percent",
         "battery_max_charge_kw",
         "battery_max_discharge_kw",
+        "clear_battery_capacity_kwh",
+        "clear_battery_max_charge_kw",
+        "clear_battery_max_discharge_kw",
     ],
     # Phase 4. Two fields, both with defaults. The execution-enable key is
     # deliberately absent: while the release barrier makes it unable to change
@@ -195,6 +232,10 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "airco_control_enabled",
         "ev_control_enabled",
         "boiler_control_enabled",
+        "clear_schedule_charge_start",
+        "clear_schedule_charge_stop",
+        "clear_schedule_discharge_start",
+        "clear_schedule_discharge_stop",
     ],
     # Phase 8. Three fields, all with defaults. The two opt-ins *are* offered,
     # unlike the execution enable, and the difference is that they change the
@@ -232,6 +273,18 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "ev_manual_km",
         "ev_kwh_per_100km",
         "ev_grid_import_limit_kw",
+        "clear_ev_power_entity",
+        "clear_ev_departure_mon",
+        "clear_ev_departure_tue",
+        "clear_ev_departure_wed",
+        "clear_ev_departure_thu",
+        "clear_ev_departure_fri",
+        "clear_ev_departure_sat",
+        "clear_ev_departure_sun",
+        "clear_ev_manual_kwh",
+        "clear_ev_manual_km",
+        "clear_ev_kwh_per_100km",
+        "clear_ev_grid_import_limit_kw",
     ],
     # Trading and battery economics; the supplier and tariff fields are on `supplier`.
     "economics": [
@@ -240,11 +293,21 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "allow_battery_export",
         "battery_investment_eur",
         "battery_subsidy_eur",
+        "battery_warranty_cycles",
+        "battery_residual_value_percent",
         "other_one_time_credit_eur",
         "battery_investment_date",
         "boiler_investment_eur",
         "pv_investment_eur",
         "heat_pump_investment_eur",
+        "clear_max_export_kw",
+        "clear_battery_investment_eur",
+        "clear_battery_subsidy_eur",
+        "clear_other_one_time_credit_eur",
+        "clear_battery_investment_date",
+        "clear_boiler_investment_eur",
+        "clear_pv_investment_eur",
+        "clear_heat_pump_investment_eur",
     ],
     # Boiler and airco: one page each, planning inputs only.
     "boiler": [
@@ -254,6 +317,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "boiler_temperature_entity",
         "boiler_t_min_c",
         "boiler_t_max_c",
+        "clear_boiler_temperature_entity",
     ],
     "airco": [
         "airco_planning_enabled",
@@ -265,6 +329,10 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "weather_load_enabled",
         "weather_entity",
         "weather_fallback_entity",
+        "clear_airco_outdoor_temperature_entity",
+        "clear_airco_indoor_temperature_entity",
+        "clear_weather_entity",
+        "clear_weather_fallback_entity",
     ],
     # Only the shared schema helper's savings choice; devices have their pages.
     "preferences": ["savings_vs_comfort"],
@@ -272,6 +340,8 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
     "supplier": [
         "supplier_id",
         "contract_id",
+        "clear_supplier_id",
+        "clear_contract_id",
     ],
     # Statutory values and fees; empty means automatic.
     "supplier_advanced": [
@@ -283,6 +353,10 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "tax_reduction_eur_year",
         "tax_reduction_from",
         "registry_remote_update",
+        "clear_energy_tax_eur_kwh",
+        "clear_export_tax_refund_eur_kwh",
+        "clear_feed_in_fee_eur_kwh",
+        "clear_export_floor_eur_kwh",
     ],
 }
 
@@ -449,6 +523,7 @@ async def test_the_sign_convention_options_are_translated(
         ("battery_power_sign", BATTERY_SIGN_OPTIONS),
         ("grid_power_sign", GRID_SIGN_OPTIONS),
         ("steering", STEERING_OPTIONS),
+        ("emergency_clear_fields", EMERGENCY_CLEAR_OPTIONS),
     ):
         for option in options:
             key = f"component.{DOMAIN}.selector.{selector_key}.options.{option}"
@@ -658,12 +733,11 @@ def test_price_supplier_issue_text_exists_in_en_and_nl():
         assert options["no_supplier"] and options["supplier_unresolved"]
         assert options["supplier_unconfirmed"]
         assert options["tariffs_unconfirmed"]
-        unconfirmed = data["issues"]["supplier_profile_unconfirmed"]
-        text = unconfirmed["fix_flow"]["step"]["confirm"]["description"]
-        assert unconfirmed["title"] and "{supplier}" in text
-        # No text may promise a last confirmed profile when none exists.
-        assert "last confirmed" not in text.lower()
-        assert "laatst bevestigd" not in text.lower()
+        assert options["comparison_disabled"]
+        # D-0314: the supplier-profile repair issues are retired.
+        assert "supplier_profile" not in data["issues"]
+        assert "supplier_profile_unconfirmed" not in data["issues"]
+        assert not any(k.startswith("tariffs_unconfirmed") for k in data["issues"])
 
 
 pytestmark = pytest.mark.usefixtures("full_profile")
@@ -1033,3 +1107,27 @@ def test_reserve_enforcement_repair_text_exists_in_both_languages() -> None:
         assert issue["title"].strip()
         assert "{reason}" in issue["description"]
         assert "fix_flow" not in issue
+
+
+@pytest.mark.parametrize(
+    ("language", "default_text"), [("en", "default 0.02"), ("nl", "standaard 0,02")]
+)
+def test_export_margin_description_names_the_shipped_default(
+    language: str, default_text: str
+) -> None:
+    """The margin's description exists in en and nl and states the 0.02 default."""
+    from custom_components.alpha_ems_manager.const import (
+        DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH,
+    )
+
+    assert DEFAULT_BATTERY_EXPORT_MARGIN_EUR_PER_KWH == 0.02
+    path = (
+        Path(__file__).parent.parent
+        / "custom_components"
+        / "alpha_ems_manager"
+        / "translations"
+        / f"{language}.json"
+    )
+    step = json.loads(path.read_text(encoding="utf-8"))["options"]["step"]["advanced"]
+    assert step["data"]["battery_export_margin_eur_per_kwh"]
+    assert default_text in step["data_description"]["battery_export_margin_eur_per_kwh"]

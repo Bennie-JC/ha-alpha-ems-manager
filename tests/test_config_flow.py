@@ -473,7 +473,11 @@ async def test_the_options_form_renders(
         result = await open_options(hass, setup_integration.entry_id, page)
         assert result["type"] is FlowResultType.FORM
         assert result["step_id"] == page
-        found = {str(marker) for marker in result["data_schema"].schema}
+        found = {
+            str(marker)
+            for marker in result["data_schema"].schema
+            if not str(marker).startswith("clear_")
+        }
         if page == "advanced":
             found &= set(SOURCE_PAGES["advanced"])
         keys |= found
@@ -575,8 +579,14 @@ async def test_declaring_pv_without_a_pv_entity_is_rejected(
     """Consistency between the toggle and the entity is enforced."""
     payload = options_payload(frank_config_entry.entry_id, **{CONF_HAS_PV: True})
     payload.pop(CONF_PV_POWER_ENTITY)
+    # An absent field keeps its stored value; the clear checkbox empties it.
+    payload[f"clear_{CONF_PV_POWER_ENTITY}"] = True
+    keys = (*SOURCE_PAGES["solar"], f"clear_{CONF_PV_POWER_ENTITY}")
 
-    result = await submit_sources(hass, setup_integration.entry_id, payload)
+    result = await open_options(hass, setup_integration.entry_id, "solar")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {k: v for k, v in payload.items() if k in keys}
+    )
 
     assert result["errors"] == {CONF_PV_POWER_ENTITY: "pv_entity_required"}
 
@@ -611,7 +621,11 @@ async def test_clearing_the_optional_validation_sensor_removes_it(
     # switch) and omits the cleared meter.
     result = await open_options(hass, setup_integration.entry_id, "advanced")
     await hass.config_entries.options.async_configure(
-        result["flow_id"], {CONF_OWN_PRICE_SOURCE_ENABLED: True}
+        result["flow_id"],
+        {
+            CONF_OWN_PRICE_SOURCE_ENABLED: True,
+            f"clear_{CONF_DAILY_HOUSE_LOAD_ENTITY}": True,
+        },
     )
     await hass.async_block_till_done()
 
@@ -649,8 +663,14 @@ async def test_grid_import_counter_is_optional_stored_and_clearable(
         == "sensor.p1_import_total"
     )
 
-    payload.pop(CONF_GRID_IMPORT_ENERGY_ENTITY)
-    await submit_sources(hass, setup_integration.entry_id, payload)
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {
+            CONF_OWN_PRICE_SOURCE_ENABLED: True,
+            f"clear_{CONF_GRID_IMPORT_ENERGY_ENTITY}": True,
+        },
+    )
     await hass.async_block_till_done()
     assert setup_integration.options[CONF_GRID_IMPORT_ENERGY_ENTITY] is None
     assert setup_integration.runtime_data.config.grid_import_energy_entity is None
@@ -734,6 +754,138 @@ async def test_control_step_offers_the_schedule_fields_and_keeps_other_options(
             assert options[key] == old
 
 
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {},
+        {"battery_warranty_cycles": 4000, "battery_residual_value_percent": 25},
+        {"battery_warranty_cycles": None, "battery_residual_value_percent": None},
+    ],
+    ids=["nothing", "both", "none"],
+)
+async def test_wear_fields_serialise_and_accept_the_defaults(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
+) -> None:
+    """The wear inputs serialise like the frontend does and submit cleanly."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    names = [f["name"] for f in fields]
+    assert names.index("battery_warranty_cycles") == (
+        names.index("battery_subsidy_eur") + 1
+    )
+    assert names.index("battery_residual_value_percent") == (
+        names.index("battery_warranty_cycles") + 1
+    )
+    by_name = {f["name"]: f for f in fields}
+    for key in ("battery_warranty_cycles", "battery_residual_value_percent"):
+        suggested = by_name[key]["description"]["suggested_value"]
+        assert suggested == stored.get(key)
+
+    payload: dict[str, Any] = {}
+    for field in fields:
+        value = field.get("default")
+        if value is None:
+            value = (field.get("description") or {}).get("suggested_value")
+        if value not in (None, ""):
+            payload[field["name"]] = value
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], payload
+    )
+    assert not result.get("errors")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_wear_fields_survive_saving_another_page(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """Stored warranty cycles and residual value are kept when another page saves."""
+    from custom_components.alpha_ems_manager.const import CONF_SCHEDULE_ENABLED
+
+    hass.config_entries.async_update_entry(
+        setup_integration,
+        options={
+            **setup_integration.options,
+            "battery_warranty_cycles": 4000,
+            "battery_residual_value_percent": 25,
+        },
+    )
+    result = await open_options(hass, setup_integration.entry_id, "control")
+    form_defaults = {
+        str(m): m.default()
+        for m in result["data_schema"].schema
+        if m.default is not vol.UNDEFINED
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**form_defaults, CONF_SCHEDULE_ENABLED: True}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert setup_integration.options["battery_warranty_cycles"] == 4000
+    assert setup_integration.options["battery_residual_value_percent"] == 25
+
+
+async def test_stored_export_margin_survives_saving_another_page(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A stored battery export margin is kept when another page is saved and it
+    reaches the planner as ``Problem.export_margin_eur_kwh``."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager import ems_bridge
+    from custom_components.alpha_ems_manager.const import (
+        CONF_BATTERY_EXPORT_MARGIN_EUR_PER_KWH as MARGIN,
+    )
+
+    from .test_ems_bridge import NOW, _snap
+
+    result = await open_options(hass, setup_integration.entry_id, "advanced")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {MARGIN: 0.035}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert setup_integration.options[MARGIN] == 0.035
+
+    # Save a different page with its own form defaults.
+    result = await open_options(hass, setup_integration.entry_id, "control")
+    defaults = {
+        str(m): m.default()
+        for m in result["data_schema"].schema
+        if m.default is not vol.UNDEFINED
+    }
+    assert MARGIN not in defaults
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], defaults
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+    assert setup_integration.options[MARGIN] == 0.035
+
+    config = setup_integration.runtime_data.config
+    assert config.battery_export_margin_eur_per_kwh == 0.035
+    snap = ems_bridge.snapshot_from_coordinator(SimpleNamespace(config=config), NOW)
+    assert snap.battery_export_margin_eur_per_kwh == 0.035
+    from dataclasses import replace
+
+    built = ems_bridge.build_problem_inputs(
+        replace(
+            _snap(),
+            battery_export_margin_eur_per_kwh=snap.battery_export_margin_eur_per_kwh,
+        )
+    )
+    assert built.inputs is not None
+    assert built.inputs.problem.export_margin_eur_kwh == 0.035
+
+
 async def test_options_flow_max_export_kw_is_optional(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -759,7 +911,7 @@ async def test_options_flow_max_export_kw_is_optional(
 
     result = await open_options(hass, setup_integration.entry_id, "economics")
     result = await hass.config_entries.options.async_configure(
-        result["flow_id"], dict(defaults)
+        result["flow_id"], {**defaults, f"clear_{CONF_MAX_EXPORT_KW}": True}
     )
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -806,6 +958,7 @@ async def test_options_with_a_stale_frank_id_still_save(
 
     payload = grid_page_payload(frank_config_entry.entry_id)
     payload.pop(CONF_FRANK_ENTRY_ID)
+    payload[f"clear_{CONF_FRANK_ENTRY_ID}"] = True
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], payload
     )
@@ -825,6 +978,7 @@ async def test_options_with_frank_offer_an_optional_field(
 
     payload = grid_page_payload(frank_config_entry.entry_id)
     payload.pop(CONF_FRANK_ENTRY_ID)
+    payload[f"clear_{CONF_FRANK_ENTRY_ID}"] = True
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], payload
     )
@@ -947,6 +1101,82 @@ async def test_emergency_step_saves_all_fields(
             assert saved[key] == value
 
 
+_WINTER_MONTH_KEYS = ("emergency_winter_start_month", "emergency_winter_end_month")
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        ({}, (12, 2)),
+        ({_WINTER_MONTH_KEYS[0]: 11, _WINTER_MONTH_KEYS[1]: 3}, (11, 3)),
+        # Stale or invalid stored values show the default, never an error.
+        ({_WINTER_MONTH_KEYS[0]: 0, _WINTER_MONTH_KEYS[1]: "x"}, (12, 2)),
+        ({_WINTER_MONTH_KEYS[0]: None, _WINTER_MONTH_KEYS[1]: 13}, (12, 2)),
+    ],
+)
+async def test_emergency_winter_months_serialise_and_keep_the_defaults(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    stored: dict[str, Any],
+    expected: tuple[int, int],
+) -> None:
+    """Both month fields serialise like the frontend and submit unchanged."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    hass.config_entries.async_update_entry(
+        setup_integration, options={**setup_integration.options, **stored}
+    )
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    by_name = {f["name"]: f for f in fields}
+    for key, value in zip(_WINTER_MONTH_KEYS, expected, strict=True):
+        assert by_name[key]["required"] is True
+        assert by_name[key]["default"] == value
+        number = by_name[key]["selector"]["number"]
+        assert (number["min"], number["max"], number["step"]) == (1, 12, 1)
+    submitted = {
+        k: v for k, v in _EMERGENCY_FORM.items() if not k.startswith("emergency_target")
+    }
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], submitted
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    saved = [result["data"][key] for key in _WINTER_MONTH_KEYS]
+    assert saved == list(expected)
+    assert all(type(v) is int for v in saved)
+
+
+async def test_emergency_step_stores_the_winter_months_as_integers(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {**_EMERGENCY_FORM, _WINTER_MONTH_KEYS[0]: 10.0, _WINTER_MONTH_KEYS[1]: 4.0},
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert [result["data"][k] for k in _WINTER_MONTH_KEYS] == [10, 4]
+    assert all(type(result["data"][k]) is int for k in _WINTER_MONTH_KEYS)
+
+
+@pytest.mark.parametrize("value", [0, 13])
+async def test_emergency_step_rejects_an_out_of_range_winter_month(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, value: int
+) -> None:
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    with pytest.raises(vol.Invalid):
+        await hass.config_entries.options.async_configure(
+            result["flow_id"], {**_EMERGENCY_FORM, _WINTER_MONTH_KEYS[0]: value}
+        )
+    # Failed validation raises before the step runs; nothing was stored.
+    assert _WINTER_MONTH_KEYS[0] not in setup_integration.options
+
+
 async def test_emergency_step_drops_removed_backup_keys(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -976,37 +1206,223 @@ async def test_emergency_step_drops_removed_backup_keys(
         assert key not in result["data"]
 
 
-async def test_emergency_step_clears_optional_fields(
+_OPTIONAL_STORED = {
+    "emergency_postcode": "1234",
+    "emergency_knmi_api_key": "dummy-key",
+    "emergency_critical_load_kw": 2.5,
+    "emergency_calendar_entity": "calendar.outages",
+}
+_OUTAGE_STORED = {
+    "outage_areas": ["kitchen"],
+    "outage_devices": ["dev1"],
+    "outage_entities": ["switch.boiler"],
+}
+_NON_OPTIONAL_FORM = {
+    k: v for k, v in _EMERGENCY_FORM.items() if k not in _OPTIONAL_STORED
+}
+
+
+async def _seed_emergency(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    from custom_components.alpha_ems_manager.ems.outage.store import OutageConfigStore
+
+    hass.config_entries.async_update_entry(
+        entry, options={**entry.options, **_OPTIONAL_STORED}
+    )
+    result = await _outage_form(hass, entry.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], dict(_OUTAGE_STORED)
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    hass.config_entries.async_update_entry(entry, options=dict(result["data"]))
+    assert (await OutageConfigStore(hass, entry.entry_id).async_load()).targets
+
+
+async def _outage_ids(hass: HomeAssistant, entry: MockConfigEntry) -> set[str]:
+    from custom_components.alpha_ems_manager.ems.outage.store import OutageConfigStore
+
+    policy = await OutageConfigStore(hass, entry.entry_id).async_load()
+    return {t.target_id for t in policy.targets}
+
+
+async def test_emergency_step_keeps_stored_values_when_keys_are_absent(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
-    """An emptied optional field is removed; other options survive."""
+    """Absent optional keys and an absent outage selection keep their values."""
+    await _seed_emergency(hass, setup_integration)
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], dict(_NON_OPTIONAL_FORM)
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    for key, value in _OPTIONAL_STORED.items():
+        assert result["data"][key] == value
+    assert await _outage_ids(hass, setup_integration) == {
+        "kitchen",
+        "dev1",
+        "switch.boiler",
+    }
+
+
+async def test_emergency_step_keeps_winter_window_when_months_are_absent(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """An unrelated save without the month fields keeps a stored winter window."""
     hass.config_entries.async_update_entry(
         setup_integration,
         options={
             **setup_integration.options,
-            "emergency_postcode": "1234",
-            "emergency_knmi_api_key": "dummy-key",
+            "emergency_winter_start_month": 11,
+            "emergency_winter_end_month": 3,
         },
     )
-    before = dict(setup_integration.options)
+    result = await _emergency_form(hass, setup_integration.entry_id)
     form = {
         k: v
-        for k, v in _EMERGENCY_FORM.items()
-        if k
-        not in (
-            "emergency_postcode",
-            "emergency_knmi_api_key",
-            "emergency_calendar_entity",
-        )
+        for k, v in _NON_OPTIONAL_FORM.items()
+        if k not in ("emergency_winter_start_month", "emergency_winter_end_month")
+    }
+    result = await hass.config_entries.options.async_configure(result["flow_id"], form)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["emergency_winter_start_month"] == 11
+    assert result["data"]["emergency_winter_end_month"] == 3
+
+
+async def test_emergency_step_clears_present_empty_values(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """A key present with an empty value clears it; other options survive."""
+    await _seed_emergency(hass, setup_integration)
+    before = dict(setup_integration.options)
+    form = {
+        **_NON_OPTIONAL_FORM,
+        "emergency_postcode": "",
+        "emergency_knmi_api_key": "",
+        **{key: [] for key in _OUTAGE_STORED},
+    }
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], form)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    for key in ("emergency_postcode", "emergency_knmi_api_key"):
+        assert key not in result["data"]
+    assert await _outage_ids(hass, setup_integration) == set()
+    for key, value in before.items():
+        if not key.startswith("emergency_") and key != "value_origin":
+            assert result["data"][key] == value
+
+
+# The load, calendar and outage entity fields cannot carry the marker or an
+# empty value: their number and entity selectors reject it before the step
+# runs, so those are cleared through emergency_clear_fields (tested below).
+@pytest.mark.parametrize(
+    "key",
+    [
+        "emergency_postcode",
+        "emergency_knmi_api_key",
+        "outage_areas",
+        "outage_devices",
+    ],
+)
+async def test_emergency_step_ignores_the_redaction_marker(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, key: str
+) -> None:
+    """The marker never overwrites or wipes a stored value, in any field."""
+    await _seed_emergency(hass, setup_integration)
+    value: Any = ["**REDACTED**"] if key.startswith("outage_") else "**REDACTED**"
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**_NON_OPTIONAL_FORM, key: value}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    for stored_key, stored in _OPTIONAL_STORED.items():
+        assert result["data"][stored_key] == stored
+    assert "**REDACTED**" not in str(result["data"])
+    assert await _outage_ids(hass, setup_integration) == {
+        "kitchen",
+        "dev1",
+        "switch.boiler",
+    }
+
+
+_CLEAR_KEYS = [*_OPTIONAL_STORED, *_OUTAGE_STORED]
+
+
+@pytest.mark.parametrize("key", _CLEAR_KEYS)
+async def test_emergency_clear_fields_removes_only_the_selected_value(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, key: str
+) -> None:
+    """Each clearable key is cleared on its own; everything else is kept."""
+    await _seed_emergency(hass, setup_integration)
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {**_NON_OPTIONAL_FORM, "emergency_clear_fields": [key]}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert "emergency_clear_fields" not in result["data"]
+    for stored_key, stored in _OPTIONAL_STORED.items():
+        if stored_key == key:
+            assert stored_key not in result["data"]
+        else:
+            assert result["data"][stored_key] == stored
+    expected = {"kitchen", "dev1", "switch.boiler"}
+    cleared = {
+        "outage_areas": "kitchen",
+        "outage_devices": "dev1",
+        "outage_entities": "switch.boiler",
+    }
+    expected.discard(cleared.get(key, ""))
+    assert await _outage_ids(hass, setup_integration) == expected
+    assert "emergency_clear_fields" not in setup_integration.options
+
+
+async def test_emergency_clear_fields_wins_over_a_submitted_value(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    await _seed_emergency(hass, setup_integration)
+    form = {
+        **_NON_OPTIONAL_FORM,
+        "emergency_postcode": "5678",
+        "emergency_clear_fields": ["emergency_postcode", "outage_devices"],
+        "outage_devices": ["dev1", "dev2"],
     }
     result = await _emergency_form(hass, setup_integration.entry_id)
     result = await hass.config_entries.options.async_configure(result["flow_id"], form)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert "emergency_postcode" not in result["data"]
-    assert "emergency_knmi_api_key" not in result["data"]
-    for key, value in before.items():
-        if not key.startswith("emergency_") and key != "value_origin":
-            assert result["data"][key] == value
+    assert await _outage_ids(hass, setup_integration) == {"kitchen", "switch.boiler"}
+
+
+async def test_emergency_clear_field_lists_exactly_the_clearable_values(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    field = next(
+        v
+        for m, v in result["data_schema"].schema.items()
+        if str(m) == "emergency_clear_fields"
+    )
+    assert field.config["multiple"] is True
+    assert field.config["translation_key"] == "emergency_clear_fields"
+    assert field.config["options"] == [
+        "emergency_critical_load_kw",
+        "emergency_postcode",
+        "emergency_knmi_api_key",
+        "emergency_calendar_entity",
+        "outage_areas",
+        "outage_devices",
+        "outage_entities",
+    ]
+
+
+async def test_emergency_clear_field_has_no_default_or_suggestion(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    result = await _emergency_form(hass, setup_integration.entry_id)
+    marker = next(
+        m for m in result["data_schema"].schema if str(m) == "emergency_clear_fields"
+    )
+    assert isinstance(marker, vol.Optional)
+    assert marker.default is vol.UNDEFINED
+    assert not (marker.description or {}).get("suggested_value")
 
 
 @pytest.mark.parametrize("postcode", ["123", "12345", "12a4", "١٢٣٤"])
@@ -1140,8 +1556,10 @@ async def test_outage_selection_round_trips_through_the_store(
     }
     assert suggested == selection
 
-    # Deselecting everything clears the store again.
-    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    # Submitting empty selections clears the store again.
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {key: [] for key in selection}
+    )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     fresh = OutageConfigStore(hass, setup_integration.entry_id)
     assert (await fresh.async_load()).targets == ()
@@ -2033,7 +2451,13 @@ async def test_an_emptied_investment_field_is_removed_not_zeroed(
         if m.default is not vol.UNDEFINED
     }
     await hass.config_entries.options.async_configure(
-        result["flow_id"], {**defaults, "pv_investment_eur": 222.0}
+        result["flow_id"],
+        {
+            **defaults,
+            "pv_investment_eur": 222.0,
+            "clear_boiler_investment_eur": True,
+            "clear_heat_pump_investment_eur": True,
+        },
     )
     await hass.async_block_till_done()
     options = setup_integration.options
@@ -2082,7 +2506,13 @@ async def test_an_emptied_battery_economics_field_is_removed_alone(
     control_mode = setup_integration.options.get("control_mode")
     submitted = {k: v for k, v in _BATTERY_ECONOMICS_VALUES.items() if k != key}
     await _submit_economics(
-        hass, setup_integration, {**submitted, "boiler_investment_eur": 111.0}
+        hass,
+        setup_integration,
+        {
+            **submitted,
+            "boiler_investment_eur": 111.0,
+            f"clear_{key}": True,
+        },
     )
     options = setup_integration.options
     assert key not in options

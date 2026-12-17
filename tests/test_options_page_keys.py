@@ -179,7 +179,12 @@ async def _page_keys(hass: HomeAssistant, entry_id: str, page: str) -> list[str]
         result["flow_id"], {"next_step_id": page}
     )
     assert result["type"] is FlowResultType.FORM
-    return [str(marker) for marker in result["data_schema"].schema]
+    # The clear_* checkboxes belong to the field they clear, not to a page key.
+    return [
+        str(marker)
+        for marker in result["data_schema"].schema
+        if not str(marker).startswith("clear_")
+    ]
 
 
 async def test_basis_pages_render_only_their_basis_keys(

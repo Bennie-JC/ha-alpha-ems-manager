@@ -289,6 +289,12 @@ async def _drive_charge_campaign(
     coordinator = entry.runtime_data
     coordinator.set_control_mode(mode)
     install_lp_targets(coordinator)
+    # The targets come from the stubbed LP hook, so the runner never completes
+    # a reserve attempt here (its inputs are not built). A UPS case has the
+    # reserve on, and since #2522 the reserve gate holds the plan and the
+    # floor-hold write until one attempt is done: mark it done, as it would be
+    # after the first planning run of a live system.
+    coordinator.ems_shadow._emergency._reserve_attempted = True
     seed(coordinator, history_before(NORMAL))
     frank.publish(today=synthetic_day(NORMAL, price_at=charge_now_price), tomorrow=None)
     allow_trading(

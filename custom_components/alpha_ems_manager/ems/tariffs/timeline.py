@@ -60,6 +60,10 @@ class ProfileTimeline:
             local_date,
         )
 
+    def at_local_date(self, local_date: date) -> Resolution:
+        """Resolve the profile valid on a local calendar date."""
+        return self._resolve_date(local_date)
+
     def at(self, start_utc: datetime) -> Resolution:
         return self._resolve_date(self.local_date(start_utc))
 

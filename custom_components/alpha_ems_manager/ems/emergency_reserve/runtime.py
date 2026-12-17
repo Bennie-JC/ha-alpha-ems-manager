@@ -15,6 +15,8 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
+from homeassistant.util import dt as dt_util
+
 from ...const import (
     CONF_EMERGENCY_CALENDAR_ENTITY,
     CONF_EMERGENCY_CRITICAL_LOAD_KW,
@@ -30,6 +32,8 @@ from ...const import (
     CONF_EMERGENCY_TARGET_NORMAL,
     CONF_EMERGENCY_TARGET_STORM,
     CONF_EMERGENCY_TARGET_WINTER,
+    CONF_EMERGENCY_WINTER_END_MONTH,
+    CONF_EMERGENCY_WINTER_START_MONTH,
     CONTROL_CUTOFF_MIN_PERCENT,
     DEFAULT_EMERGENCY_CRITICAL_LOAD_KW,
     DEFAULT_EMERGENCY_RESERVE_ENABLED,
@@ -38,6 +42,8 @@ from ...const import (
     DEFAULT_EMERGENCY_TARGET_NORMAL,
     DEFAULT_EMERGENCY_TARGET_STORM,
     DEFAULT_EMERGENCY_TARGET_WINTER,
+    DEFAULT_EMERGENCY_WINTER_END_MONTH,
+    DEFAULT_EMERGENCY_WINTER_START_MONTH,
     EMERGENCY_LAST_GOOD_TTL_HOURS,
 )
 from ...discharge_cutoff_read import read_discharge_cutoff_percent
@@ -46,7 +52,7 @@ from ..planner.loop import PlannerInputs, PlannerOutcome
 from ..reserve_model import EmergencyState, build_reserve_snapshot
 from .cost import reserve_cost
 from .duration import backup_hours, expected_backup_load_kw
-from .risk import assess_risk
+from .risk import RiskConfig, assess_risk, season_levels_per_step
 from .sizing import _target_for, size_reserve_with_basis
 from .sources.calendar import CalendarSource
 from .sources.outages import GridOutageSource
@@ -56,6 +62,7 @@ from .types import (
     ReserveDecision,
     ReserveShortfall,
     ReserveTargets,
+    RiskLevel,
     SourceReport,
     SourceStatus,
 )
@@ -86,9 +93,19 @@ def emergency_enabled(options: Mapping[str, Any] | None) -> bool:
     )
 
 
-#: Floor sources: the inverter's own register, or the safe default.
+#: Floor sources. ``inverter_register`` only when the read inverter cutoff is
+#: the binding value; ``configured_minimum`` when the EMS option binds;
+#: ``hard_minimum`` when the protection default binds; ``default`` when the
+#: cutoff could not be read.
 FLOOR_SOURCE_INVERTER_REGISTER = "inverter_register"
+FLOOR_SOURCE_CONFIGURED_MINIMUM = "configured_minimum"
+FLOOR_SOURCE_HARD_MINIMUM = "hard_minimum"
 FLOOR_SOURCE_DEFAULT = "default"
+
+#: Which value is the binding one.
+BINDING_CONFIGURED_MIN = "configured_min"
+BINDING_INVERTER_CUTOFF = "inverter_cutoff"
+BINDING_HARD_MINIMUM = "hard_minimum"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -96,24 +113,36 @@ class PhysicalFloor:
     """The physical floor with where it came from."""
 
     percent: float
-    #: ``inverter_register`` or ``default``.
+    #: ``inverter_register``, ``configured_minimum``, ``hard_minimum`` or
+    #: ``default``.
     source: str
     #: False when the device limit could not be read (source ``default``).
     confirmed: bool
+    #: ``configured_min``, ``inverter_cutoff`` or ``hard_minimum``.
+    binding: str = BINDING_CONFIGURED_MIN
 
 
-def _reserve_on_protection(
-    configured_min_soc_percent: float | None, device_limit_percent: float | None
-) -> float:
-    """Reserve ON protection floor: max(configured minimum, cutoff, 4).
+def _reserve_on_protection(device_limit_percent: float | None) -> float:
+    """Reserve ON protection floor: max(read-back cutoff, protection default).
 
-    The cutoff is only read, never written.
+    The manual minimum SoC does not feed it. The cutoff is only read, never
+    written.
     """
     values = [float(CONTROL_CUTOFF_MIN_PERCENT)]
-    for value in (configured_min_soc_percent, device_limit_percent):
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            values.append(float(value))
+    if isinstance(device_limit_percent, (int, float)) and not isinstance(
+        device_limit_percent, bool
+    ):
+        values.append(float(device_limit_percent))
     return max(values)
+
+
+def _cutoff_floor(percent: float, cutoff: float) -> PhysicalFloor:
+    """A confirmed floor whose value is the max of the cutoff and the hard minimum."""
+    if cutoff >= float(CONTROL_CUTOFF_MIN_PERCENT):
+        return PhysicalFloor(
+            percent, FLOOR_SOURCE_INVERTER_REGISTER, True, BINDING_INVERTER_CUTOFF
+        )
+    return PhysicalFloor(percent, FLOOR_SOURCE_HARD_MINIMUM, True, BINDING_HARD_MINIMUM)
 
 
 def physical_floor(
@@ -126,36 +155,40 @@ def physical_floor(
     One rule. Reserve OFF: the manual minimum, raised to the inverter's own
     discharge cutoff when that is readable (never below
     ``CONTROL_CUTOFF_MIN_PERCENT``). Reserve ON: the same lower bound,
-    max(manual minimum, read-back inverter cutoff, protection floor); the
-    automatic level floors sit above it and the higher floor wins. An
-    unreadable device limit (``None``) gives source ``default``, unconfirmed.
-    The cutoff is only read, never written.
+    max(read-back inverter cutoff, protection floor); the manual minimum
+    is ignored. The automatic level floors sit above it and the higher floor
+    wins. An unreadable device limit (``None``) gives source ``default``,
+    unconfirmed. ``source`` and ``binding`` say which value is the binding
+    one; ties go to the configured minimum. The cutoff is only read, never
+    written.
     """
     if emergency_enabled(options):
-        # Reserve ON: max(configured minimum, read-back cutoff, protection).
+        # Reserve ON: max(read-back cutoff, protection); manual min ignored.
         # The read-back is the inverter's own cutoff entity; the enforced
         # level floor is written to the dispatch helper, never to it.
         snapshot = build_reserve_snapshot(
             manual_min_percent=None,
             emergency_state=EmergencyState.ON_NOT_RAISED,
-            protection_floor_percent=_reserve_on_protection(
-                configured_min_soc_percent, device_limit_percent
-            ),
+            protection_floor_percent=_reserve_on_protection(device_limit_percent),
         )
+        percent = float(snapshot.physical.floor_percent)
         if device_limit_percent is None:
             return PhysicalFloor(
-                float(snapshot.physical.floor_percent), FLOOR_SOURCE_DEFAULT, False
+                percent, FLOOR_SOURCE_DEFAULT, False, BINDING_HARD_MINIMUM
             )
-        return PhysicalFloor(
-            float(snapshot.physical.floor_percent),
-            FLOOR_SOURCE_INVERTER_REGISTER,
-            True,
-        )
+        return _cutoff_floor(percent, float(device_limit_percent))
     configured = configured_min_soc_percent
     if device_limit_percent is None:
-        return PhysicalFloor(configured, FLOOR_SOURCE_DEFAULT, False)
-    device = max(float(device_limit_percent), float(CONTROL_CUTOFF_MIN_PERCENT))
-    return PhysicalFloor(max(configured, device), FLOOR_SOURCE_INVERTER_REGISTER, True)
+        return PhysicalFloor(
+            configured, FLOOR_SOURCE_DEFAULT, False, BINDING_CONFIGURED_MIN
+        )
+    cutoff = float(device_limit_percent)
+    device = max(cutoff, float(CONTROL_CUTOFF_MIN_PERCENT))
+    if device <= configured:
+        return PhysicalFloor(
+            configured, FLOOR_SOURCE_CONFIGURED_MINIMUM, True, BINDING_CONFIGURED_MIN
+        )
+    return _cutoff_floor(device, cutoff)
 
 
 def physical_floor_percent(
@@ -219,6 +252,31 @@ def targets_from_options(options: Mapping[str, Any]) -> ReserveTargets:
     except ValueError:
         return defaults
     return targets
+
+
+def _month(value: Any, default: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    if value != int(value) or not 1 <= value <= 12:
+        return default
+    return int(value)
+
+
+def risk_config_from_options(options: Mapping[str, Any]) -> RiskConfig:
+    """The risk config with the configured winter window months.
+
+    A missing, non-numeric or out-of-range month falls back to its default.
+    """
+    return RiskConfig(
+        winter_start_month=_month(
+            options.get(CONF_EMERGENCY_WINTER_START_MONTH),
+            DEFAULT_EMERGENCY_WINTER_START_MONTH,
+        ),
+        winter_end_month=_month(
+            options.get(CONF_EMERGENCY_WINTER_END_MONTH),
+            DEFAULT_EMERGENCY_WINTER_END_MONTH,
+        ),
+    )
 
 
 #: Confidence from which the learned suggestion replaces the configured target.
@@ -444,11 +502,32 @@ def next_change_status(
     return NEXT_CHANGE_NONE_PLANNED, "level_constant_over_horizon", horizon_end
 
 
-def forecast_temperatures_c(weather: Any, now: datetime) -> list[float]:
-    """Return the forecast outdoor temperatures of the next 24 h.
+def forecast_temperature_points(
+    weather: Any, now: datetime, horizon_end: datetime
+) -> list[tuple[datetime, float]]:
+    """Return (time, temperature) pairs within ``now..horizon_end``.
 
-    Uses the primary weather fetch the coordinator already holds, else the
-    secondary one; an empty list when neither has points in the window.
+    Uses the primary weather fetch, else the secondary one; an empty list when
+    neither has points in the window.
+    """
+    for slot in ("primary", "secondary"):
+        fetch = getattr(weather, slot, None)
+        points = getattr(fetch, "points", None) or ()
+        found = [
+            (p.time, p.temperature_c) for p in points if now <= p.time < horizon_end
+        ]
+        if found:
+            return found
+    return []
+
+
+def forecast_temperatures_with_source(
+    weather: Any, now: datetime
+) -> tuple[list[float], str | None]:
+    """Return the 24 h forecast temperatures and the slot they came from.
+
+    The slot is ``primary`` or ``secondary``; ``([], None)`` when neither has
+    points in the window.
     """
     end = now + timedelta(hours=24)
     for slot in ("primary", "secondary"):
@@ -456,8 +535,30 @@ def forecast_temperatures_c(weather: Any, now: datetime) -> list[float]:
         points = getattr(fetch, "points", None) or ()
         temps = [p.temperature_c for p in points if now <= p.time < end]
         if temps:
-            return temps
-    return []
+            return temps, slot
+    return [], None
+
+
+def forecast_temperatures_c(weather: Any, now: datetime) -> list[float]:
+    """Return the forecast outdoor temperatures of the next 24 h.
+
+    Uses the primary weather fetch the coordinator already holds, else the
+    secondary one; an empty list when neither has points in the window.
+    """
+    return forecast_temperatures_with_source(weather, now)[0]
+
+
+def season_step_change_points(
+    starts: Sequence[datetime], levels: Sequence[RiskLevel]
+) -> list[dict[str, str]]:
+    """Compress per-step season levels to ``{from, level}`` change points."""
+    points: list[dict[str, str]] = []
+    previous: RiskLevel | None = None
+    for start, level in zip(starts, levels, strict=False):
+        if level != previous:
+            points.append({"from": start.isoformat(), "level": level.name.lower()})
+            previous = level
+    return points
 
 
 class _ShortfallTracker:
@@ -514,6 +615,14 @@ class EmergencyReserveRuntime:
         self._shortfall = _ShortfallTracker()
         #: ``fresh | last_good | fallback``; None when no reserve is imposed.
         self.reserve_source: str | None = None
+        #: True once one ``async_prepare`` attempt has completed (resolved or
+        #: fallen back); the coordinator's reserve gate opens on it.
+        self._reserve_attempted: bool = False
+
+    @property
+    def reserve_attempted(self) -> bool:
+        """Whether one ``async_prepare`` attempt has completed since the start."""
+        return self._reserve_attempted
 
     def _sources_for(self, hass: Any, options: Mapping[str, Any]) -> SourceRefresher:
         key = (
@@ -543,6 +652,19 @@ class EmergencyReserveRuntime:
         Feature off: the inputs come back untouched and the coordinator's
         decision is cleared.
         """
+        try:
+            return await self._async_prepare_once(coordinator, options, now, inputs)
+        finally:
+            self._reserve_attempted = True
+
+    async def _async_prepare_once(
+        self,
+        coordinator: Any,
+        options: Mapping[str, Any],
+        now: datetime,
+        inputs: PlannerInputs,
+    ) -> PlannerInputs:
+        """One attempt of :meth:`async_prepare`; the caller marks it attempted."""
         if not emergency_enabled(options):
             self._floors = ()
             self._last_good = None
@@ -676,13 +798,30 @@ class EmergencyReserveRuntime:
         )
         reports = await self._sources_for(coordinator.hass, options).async_refresh(now)
         previous = getattr(coordinator, "emergency_reserve", None)
+        risk_config = risk_config_from_options(options)
+        # The winter window is a local-date rule: season calls get local time.
+        temps, weather_source = forecast_temperatures_with_source(
+            getattr(coordinator, "weather", None), now
+        )
         assessment = assess_risk(
-            now,
+            dt_util.as_local(now),
             reports,
-            forecast_temperatures_c(getattr(coordinator, "weather", None), now),
+            temps,
             None if previous is None else previous.risk,
+            config=risk_config,
         )
         starts = _step_starts(now, problem.steps)
+        local_starts = [dt_util.as_local(s) for s in starts]
+        step_end = starts[-1] + timedelta(minutes=_STEP_MIN) if starts else now
+        step_seasons, _ = season_levels_per_step(
+            local_starts,
+            forecast_temperature_points(
+                getattr(coordinator, "weather", None),
+                now,
+                step_end + timedelta(hours=24),
+            ),
+            config=risk_config,
+        )
         eta = battery.bands[0].eta_discharge
         configured = targets_from_options(options)
         normal = resolve_normal_reserve(
@@ -703,6 +842,7 @@ class EmergencyReserveRuntime:
             backup_max_kw=backup_max,
             critical_load_kw=critical,
             discharge_efficiency=eta,
+            season_level=step_seasons,
         )
         self._floors, self._starts = floors, starts
         self._last_good = (tuple(floors), now)
@@ -731,12 +871,7 @@ class EmergencyReserveRuntime:
             critical_load_kw=critical,
             backup_max_kw=backup_max,
             protection_floor_percent=_reserve_on_protection(
-                getattr(
-                    getattr(coordinator, "config", None),
-                    "battery_min_soc_percent",
-                    None,
-                ),
-                read_discharge_cutoff_percent(coordinator.hass),
+                read_discharge_cutoff_percent(coordinator.hass)
             ),
         )
         change_at, change_frac = _next_change(starts, floors)
@@ -769,6 +904,14 @@ class EmergencyReserveRuntime:
             horizon_end=(starts[-1] + timedelta(minutes=_STEP_MIN) if starts else None),
             percent_basis=percent_basis,
             shortfall=shortfall,
+            current_season=step_seasons[0] if step_seasons else None,
+            season_detail={
+                "weather_source": weather_source,
+                "threshold_c": risk_config.winter_threshold_c,
+                "window_start_month": risk_config.winter_start_month,
+                "window_end_month": risk_config.winter_end_month,
+                "step_levels": season_step_change_points(local_starts, step_seasons),
+            },
         )
         if not raised:
             return self._with_min_soc_recovery(inputs)
@@ -822,8 +965,18 @@ def emergency_reserve_diagnostics(
     write_floor_percent: float | None = None,
     floor_source: str | None = None,
     floor_confirmed: bool | None = None,
+    configured_min_soc_percent: float | None = None,
+    inverter_cutoff_percent: float | None = None,
+    inverter_cutoff_entity_class: str | None = None,
+    binding: str | None = None,
+    manual_min_soc_ignored: bool | None = None,
+    manual_min_soc_stored_percent: float | None = None,
 ) -> dict[str, Any]:
-    """The diagnostics section: no postcode, key, coordinates or entity ids."""
+    """The diagnostics section: no postcode, key, coordinates or entity ids.
+
+    ``manual_min_soc_ignored`` is true while the reserve option is on: the
+    stored manual minimum is then no floor; ``protection_floor_percent`` is.
+    """
     status, status_reason, horizon_end = next_change_status(decision)
     if decision is None:
         return {
@@ -831,6 +984,8 @@ def emergency_reserve_diagnostics(
             "next_change_status": status,
             "next_change_status_reason": status_reason,
             "next_change_horizon_end": None,
+            "manual_min_soc_ignored": manual_min_soc_ignored,
+            "manual_min_soc_stored_percent": manual_min_soc_stored_percent,
         }
     risk = decision.risk
     sources = []
@@ -847,6 +1002,7 @@ def emergency_reserve_diagnostics(
             }
         )
     short = decision.shortfall
+    detail = decision.season_detail or {}
     return {
         "enabled": decision.enabled,
         "soc_below_step_floor": None if short is None else short.below_step_floor,
@@ -894,6 +1050,19 @@ def emergency_reserve_diagnostics(
         "next_change_horizon_end": (
             None if horizon_end is None else horizon_end.isoformat()
         ),
+        "season": {
+            "mean_temp_c": (
+                None
+                if risk.season_mean_temp_c is None
+                else round(risk.season_mean_temp_c, 1)
+            ),
+            "threshold_c": detail.get("threshold_c"),
+            "weather_source": detail.get("weather_source"),
+            "basis": risk.season_basis,
+            "step_levels": list(detail.get("step_levels") or ()),
+            "window_start_month": detail.get("window_start_month"),
+            "window_end_month": detail.get("window_end_month"),
+        },
         "sources": sources,
         # Reserve versus protection: the reserve floor is ``percent``; the
         # protection floor is the user's minimum; the write floor is what the
@@ -903,4 +1072,10 @@ def emergency_reserve_diagnostics(
         "write_floor_percent": write_floor_percent,
         "floor_source": floor_source,
         "floor_confirmed": floor_confirmed,
+        "configured_min_soc_percent": configured_min_soc_percent,
+        "inverter_cutoff_percent": inverter_cutoff_percent,
+        "inverter_cutoff_entity_class": inverter_cutoff_entity_class,
+        "binding": binding,
+        "manual_min_soc_ignored": manual_min_soc_ignored,
+        "manual_min_soc_stored_percent": manual_min_soc_stored_percent,
     }

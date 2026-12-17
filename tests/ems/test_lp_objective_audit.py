@@ -13,7 +13,7 @@ from dataclasses import replace
 import pytest
 
 from custom_components.alpha_ems_manager.const import (
-    DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
+    FALLBACK_WEAR_EUR_PER_DC_KWH,
 )
 from custom_components.alpha_ems_manager.ems.assets.battery import (
     BatterySpec,
@@ -22,9 +22,6 @@ from custom_components.alpha_ems_manager.ems.assets.battery import (
 from custom_components.alpha_ems_manager.ems.optimizer import (
     TerminalValue,
     build_and_solve,
-)
-from custom_components.alpha_ems_manager.ems.optimizer.margins import (
-    wear_dc_from_ac_option,
 )
 from custom_components.alpha_ems_manager.ems.optimizer.model import RawSolution
 from custom_components.alpha_ems_manager.ems.tariffs.model import (
@@ -139,9 +136,8 @@ BASE = 0.20
 
 
 def _default_wear(eta_c: float, eta_d: float) -> float:
-    return wear_dc_from_ac_option(
-        DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH, eta_c, eta_d
-    )
+    # The fallback is already on the DC-discharge basis: no conversion.
+    return FALLBACK_WEAR_EUR_PER_DC_KWH
 
 
 def _curve(spread: float) -> list[float]:
@@ -154,9 +150,9 @@ def _cycles(spread: float, eta: float, wear: float) -> tuple[int, int]:
     return len(charge), len(dis)
 
 
-def test_the_default_throughput_cost_is_a_non_zero_floor():
-    assert DEFAULT_BATTERY_THROUGHPUT_COST_EUR_PER_KWH == 0.005
-    assert _default_wear(1.0, 1.0) == 0.01
+def test_the_fallback_wear_is_a_non_zero_dc_constant():
+    assert FALLBACK_WEAR_EUR_PER_DC_KWH == 0.06
+    assert _default_wear(1.0, 1.0) == 0.06
 
 
 def test_flat_curve_never_cycles_with_the_default_wear():

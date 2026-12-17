@@ -21,6 +21,10 @@ from .const import (
     PROJECTION_UNAVAILABLE_NO_PLAN,
 )
 from .ems.energy.expectation import EnergyExpectation, build_expectation
+from .ems.execution.hold_execution import (
+    DECISION_MODEL_SELF_CONSUME,
+    HoldExecutionRecord,
+)
 
 #: ``plan_source`` attribute values: which planner the entity describes.
 PLAN_SOURCE_LP: Final = "lp"
@@ -91,6 +95,43 @@ def build_plan_view(
         soc0_kwh=float(problem.soc0_kwh),
         expectation=expectation,
     )
+
+
+def planned_grid_flows(
+    view: LpPlanView | None,
+    solve_status: str | None,
+    first: datetime,
+    steps: int,
+) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """Planned (export, import) kWh of the previous solve on the grid from ``first``.
+
+    ``first`` is the UTC start of the new first quarter and ``steps`` the new
+    length. The previous plan is shifted by ``(first - anchor) / step_h``
+    quarters (indexing is by absolute UTC quarter, never by local date).
+    Quarters beyond the previous horizon get 0.0: the export headroom stays
+    unused there, the optimistic side. Without a view, with a step other than a
+    quarter, after a failed last solve or when ``first`` lies before the anchor,
+    both series are empty (unknown).
+    """
+    if view is None or solve_status != "ok" or abs(view.step_h - 0.25) > 1e-9:
+        return (), ()
+    quarter_steps = getattr(view.plan, "steps", None)
+    # A plan whose ``steps`` is not a sequence is as unknown as no plan.
+    if not isinstance(quarter_steps, (list, tuple)) or not quarter_steps or steps <= 0:
+        return (), ()
+    delta = (first - view.anchor) / _QUARTER
+    shift = round(delta)
+    if abs(delta - shift) > 1e-6 or shift < 0:
+        return (), ()
+    export = [0.0] * steps
+    imported = [0.0] * steps
+    for i in range(steps):
+        j = i + shift
+        if j >= len(quarter_steps):
+            break
+        export[i] = max(0.0, float(quarter_steps[j].export_kwh))
+        imported[i] = max(0.0, float(quarter_steps[j].import_kwh))
+    return tuple(export), tuple(imported)
 
 
 #: Projection key words and the intent each one is read at (charge, export).
@@ -277,16 +318,35 @@ _ZERO_POWER_ACTIONS = frozenset({"hold"})
 def advice_action(row_action: str) -> str:
     """Map a translated row label to the advice vocabulary (``NG_ACTION_OPTIONS``).
 
-    ``export`` is a discharge to the grid; hold, self_consume and every refused
-    or unknown label show ``hold``.
+    ``export`` is a discharge to the grid; ``self_consume`` stays its own
+    advice (the battery covers the house load); hold and every refused or
+    unknown label show ``hold``.
     """
-    if row_action in ("charge", "discharge", "curtail"):
+    if row_action in ("charge", "discharge", "curtail", "self_consume"):
         return row_action
     return "discharge" if row_action == "export" else "hold"
 
 
+def _modelled_discharge_kw(
+    house_load_kw: float, pv_kw: float, max_discharge_kw: float | None
+) -> float | None:
+    """Native self_consume discharge (negative kW), or None without a usable cap."""
+    if (
+        max_discharge_kw is None
+        or not math.isfinite(max_discharge_kw)
+        or max_discharge_kw <= 0
+    ):
+        return None
+    return -min(max(house_load_kw - pv_kw, 0.0), float(max_discharge_kw))
+
+
 def lp_series_rows(
-    view: LpPlanView | None, limits: Any, allow_grid_charging: bool = True
+    view: LpPlanView | None,
+    limits: Any,
+    allow_grid_charging: bool = True,
+    *,
+    hold_execution: HoldExecutionRecord | None = None,
+    max_discharge_kw: float | None = None,
 ) -> list[dict[str, Any]]:
     """Return one compact dict per LP step, over the full solver horizon (#530).
 
@@ -295,6 +355,11 @@ def lp_series_rows(
     ``plan_to_quarter_rows``. ``soc`` is the DC state at the end of the step.
     Numbers are rounded to 3 decimals
     (prices 5). An absent view gives an empty list.
+
+    A hold row that is not executed (``hold_execution`` is a
+    ``model_self_consume`` record for exactly that quarter) is modelled as
+    ``self_consume`` with the native discharge, capped at ``max_discharge_kw``.
+    Without a usable cap the row stays ``hold`` at 0 kW.
     """
     steps = () if view is None else tuple(getattr(view.plan, "steps", ()) or ())
     if view is None or not steps or view.step_h <= 0:
@@ -307,15 +372,31 @@ def lp_series_rows(
     out: list[dict[str, Any]] = []
     for k, (step, row) in enumerate(zip(steps, rows, strict=True)):
         soc = float(step.soc_kwh)
+        start = iso_utc(view.anchor + timedelta(hours=h * k))
+        action = row.action
+        modelled_kw: float | None = None
+        if (
+            action == "hold"
+            and hold_execution is not None
+            and hold_execution.decision == DECISION_MODEL_SELF_CONSUME
+            and hold_execution.quarter_start == start
+        ):
+            modelled_kw = _modelled_discharge_kw(
+                view.load_kwh[k] / h, view.pv_kwh[k] / h, max_discharge_kw
+            )
+            if modelled_kw is not None:
+                action = "self_consume"
         out.append(
             {
-                "start": iso_utc(view.anchor + timedelta(hours=h * k)),
+                "start": start,
                 "soc_pct": (
                     None if limits is None else round(limits.soc_for_energy(soc), 3)
                 ),
                 "soc_kwh": round(soc, 3),
                 "battery_kw": (
-                    0.0
+                    round(modelled_kw, 3) + 0.0
+                    if modelled_kw is not None
+                    else 0.0
                     if row.action in _ZERO_POWER_ACTIONS
                     else round(
                         (float(step.charge_ac_kwh) - float(step.discharge_ac_kwh)) / h,
@@ -328,7 +409,7 @@ def lp_series_rows(
                 "export_kw": round(float(step.export_kwh) / h, 3),
                 "import_price": round(view.import_price[k], 5),
                 "export_price": round(view.export_price[k], 5),
-                "action": row.action,
+                "action": action,
             }
         )
     return out

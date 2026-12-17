@@ -17,6 +17,7 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 
 import numpy as np
+from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
 from .airco_write import (
@@ -75,6 +76,7 @@ from .const import (
     MIN_BOILER_TEMP_C,
     MIN_BOILER_VOLUME_L,
     MIN_CHARGE_CAMPAIGN_KWH,
+    MIN_QUARTER_COVERAGE,
     NG_FALLBACK_REASON_OPTIONS,
     PLAN_CYCLE_MINUTES,
     RESERVE_REASONS,
@@ -90,6 +92,7 @@ from .ems.assets.boiler_legionella import (
     next_cycle_due,
 )
 from .ems.emergency_reserve.recovery_status import recovery_status
+from .ems.emergency_reserve.risk import RiskConfig
 from .ems.emergency_reserve.runtime import (
     EmergencyReserveRuntime,
     physical_floor_percent,
@@ -128,11 +131,11 @@ from .ems.execution.translate import (
     ACTION_CHARGE,
     ACTION_DISCHARGE,
     ACTION_EXPORT,
-    ACTION_SELF_CONSUME,
     RowSpec,
     plan_to_quarter_rows,
     rows_for_intent,
     simultaneous_battery_reason,
+    step_has_no_battery_command,
 )
 from .ems.forecast.challenger import read_gate
 from .ems.forecast.device_roles import resolve_device_roles
@@ -158,6 +161,7 @@ from .ems.forecast.weather_load import SLOTS_PER_DAY
 from .ems.forecast.weather_sigma import sigma_k
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import floor_inputs, update_advice
+from .ems.insight.battery_flow_meter import BatteryFlowMeter
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.decision_text import explain_decision
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
@@ -170,7 +174,7 @@ from .ems.insight.evidence_sections import (
     quarter_key,
 )
 from .ems.insight.explain import Action
-from .ems.insight.plan_execution import PlanExecutionTrace
+from .ems.insight.plan_execution import PlanExecutionTrace, UnplannedQuarter
 from .ems.insight.recovery_label import (
     RecoveryContext,
     RecoveryStep,
@@ -181,12 +185,17 @@ from .ems.insight.snapshot import build_snapshot
 from .ems.insight.start_advice import StartAdvice, best_start_window
 from .ems.insight.trading_gain import trading_gain_vs_self_consumption_eur
 from .ems.optimizer.hold_rounding import round_to_hold
-from .ems.optimizer.margins import wear_dc_from_ac_option
-from .ems.optimizer.model import recovery_shortfall_kwh
+from .ems.optimizer.model import (
+    StepFlowBounds,
+    build_and_solve,
+    recovery_shortfall_kwh,
+)
+from .ems.optimizer.natural import natural_quarter
 from .ems.optimizer.result import (
     ObjectiveBreakdown,
     PlanResult,
     StepPlan,
+    to_plan,
 )
 from .ems.optimizer.season import resolve_season
 from .ems.outage import const as outage_const
@@ -220,7 +229,7 @@ from .ems.planner.fallback import (
     FallbackReason,
     choose,
 )
-from .ems.planner.loop import PlannerLoop, PlannerOutcome
+from .ems.planner.loop import SEASON, PlannerLoop, PlannerOutcome
 from .ems.planner.restart_marker import (
     PLAN_SLOT,
     FirstActionGate,
@@ -245,12 +254,17 @@ from .ems.tariffs.from_options import (
 )
 from .ems.tariffs.gate import TariffGateState, build_tariff_gate
 from .ems.tariffs.model import TariffRules
+from .ems.tariffs.netting_headroom import (
+    NettingHeadroom,
+    netting_period_bounds,
+    resolve_netting_headroom,
+)
+from .ems.tariffs.netting_period import resolve_period_start
 from .ems.tariffs.rules import DUTCH_RULES, netting_active_at
 from .ems.tariffs.year_totals import (
     StatPoint,
     YearTotals,
     resolve_year_totals,
-    year_start_utc,
 )
 from .ems_bridge import (
     MAX_STEPS,
@@ -265,13 +279,16 @@ from .ems_bridge import (
     LaterOutlook,
     baseline_battery_spec,
     build_problem_inputs,
+    capacity_raise_for,
     curtail_decision,
+    efficiency_evidence_fields,
     entry_options,
     ev_phase_indices,
     resolve_coordinator_efficiency,
-    resolved_wear_eur_per_kwh,
+    resolved_wear_dc,
     shadow_pv_only_problem,
     solve_joint,
+    usage_ratio_for,
 )
 from .ems_history import (
     add_back_flexible,
@@ -284,7 +301,12 @@ from .ems_history import (
     role_quarter_means,
 )
 from .ems_ledger_store import NettingYtd
-from .ems_plan_view import LpPlanView, advice_action, build_plan_view
+from .ems_plan_view import (
+    LpPlanView,
+    advice_action,
+    build_plan_view,
+    planned_grid_flows,
+)
 from .ev_adapter import (
     EvAdapterState,
     async_write_ev,
@@ -1192,11 +1214,14 @@ def _weather_load(
             options.get(CONF_WEATHER_LOAD_ENABLED, DEFAULT_WEATHER_LOAD_ENABLED) is True
         )
     if not enabled:
+        _set_comparison_disabled(coordinator, True)
         return None
     try:
         if "airco" in _modelled_roles(coordinator, options):
             _LOGGER.debug("Weather load skipped: the airco is modelled separately")
+            _set_comparison_disabled(coordinator, True)
             return None
+        _set_comparison_disabled(coordinator, False)
         weather = getattr(coordinator, "weather", None)
         base = coordinator.ems_learned.thermal.get("base")
         if weather is None or not isinstance(base, Mapping):
@@ -1258,6 +1283,14 @@ def _set_fallback(coordinator: Any, reason: str) -> None:
         coordinator._ems_load_fallback = reason
     except Exception as err:
         _LOGGER.debug("EMS load fallback reason not kept (%s)", err)
+
+
+def _set_comparison_disabled(coordinator: Any, disabled: bool) -> None:
+    """Keep whether the weather comparison is off by design (in memory only)."""
+    try:
+        coordinator._ems_comparison_disabled = disabled
+    except Exception as err:
+        _LOGGER.debug("EMS comparison flag not kept (%s)", err)
 
 
 def _remember_components(
@@ -1591,6 +1624,15 @@ def _planner_power_limits(
         return _margin_charge(charge), discharge
 
 
+def _period_start(cfg: Any) -> tuple[int, int]:
+    """Settlement period start ``(month, day)`` of the config (default 1-1)."""
+    month, day, _ = resolve_period_start(
+        getattr(cfg, "netting_period_start_month", None),
+        getattr(cfg, "netting_period_start_day", None),
+    )
+    return month, day
+
+
 def snapshot_from_refresh(
     coordinator: Any,
     now: datetime,
@@ -1761,6 +1803,15 @@ def snapshot_from_refresh(
         rules,
     )
     power_limits = _planner_power_limits(coordinator, cfg, soc, now)
+    # First-pass estimate of the planned grid flows for the netting headroom:
+    # the previous solve, shifted onto the new quarter grid.
+    shadow = getattr(coordinator, "ems_shadow", None)
+    planned_export, planned_import = planned_grid_flows(
+        getattr(shadow, "last_plan_view", None),
+        getattr(shadow, "last_solve_status", None),
+        first,
+        len(imports),
+    )
     return BridgeSnapshot(
         now=now,
         # The mode-1 flag the coordinator set from its last gate evaluation;
@@ -1798,6 +1849,7 @@ def snapshot_from_refresh(
             if isinstance(learned_confidence, Mapping)
             else None
         ),
+        **efficiency_evidence_fields(learned),
         battery_efficiency_override_percent=getattr(
             cfg, "battery_efficiency_override_percent", None
         ),
@@ -1811,6 +1863,8 @@ def snapshot_from_refresh(
         export_prices=tuple(exports) if imports or not market else None,
         netting_quarters=netting_quarters,
         feed_in_prices=feed_in_prices,
+        planned_export_kwh=planned_export,
+        planned_import_kwh=planned_import,
         padded_from_index=supplier_steps if add_imp else None,
         year_totals=resolve_year_totals(
             year_points[0],
@@ -1818,6 +1872,24 @@ def snapshot_from_refresh(
             getattr(getattr(coordinator, "ledger", None), "netting_ytd", NettingYtd()),
             now,
             view.tz,
+            import_configured=bool(
+                getattr(coordinator.config, "grid_import_energy_entity", None)
+            ),
+            export_configured=bool(
+                getattr(coordinator.config, "grid_export_energy_entity", None)
+            ),
+            manual_balance_kwh=getattr(
+                coordinator.config, "netting_ytd_balance_kwh", None
+            ),
+        ),
+        netting_headroom=resolve_netting_headroom(
+            year_points[0],
+            year_points[1],
+            now,
+            view.tz,
+            _period_start(coordinator.config),
+            getattr(coordinator.config, "netting_ytd_balance_kwh", None),
+            getattr(getattr(coordinator, "ledger", None), "netting_ytd", NettingYtd()),
         ),
         pv_curtail_supported=options.get(CONF_PV_CURTAIL_SUPPORTED, False) is True,
         pv_switch_open=getattr(
@@ -1846,7 +1918,15 @@ def snapshot_from_refresh(
         inverter_max_ac_kw=_plain_number(
             getattr(coordinator, "inverter_max_ac_kw", None)
         ),
-        battery_throughput_cost_eur_per_kwh=resolved_wear_eur_per_kwh(coordinator),
+        wear_options=options,
+        wear_capacity_raise=capacity_raise_for(coordinator),
+        wear_usage_ratio=usage_ratio_for(coordinator, options),
+        battery_export_margin_eur_per_kwh=getattr(
+            cfg, "battery_export_margin_eur_per_kwh", 0.0
+        ),
+        export_uncertainty_cap_eur_per_kwh=getattr(
+            cfg, "export_uncertainty_cap_eur_per_kwh", 0.0
+        ),
     )
 
 
@@ -1935,19 +2015,8 @@ def _measured_soc_kwh(coordinator: Any) -> float | None:
 
 
 def _configured_wear_dc(coordinator: Any) -> float:
-    """Configured wear (EUR per AC kWh) as the DC-discharge rate; 0 if unknown."""
-    try:
-        config = coordinator.config
-        rt = float(config.battery_round_trip_efficiency_percent)
-        eta = math.sqrt(rt / 100.0)
-        wear = wear_dc_from_ac_option(
-            max(0.0, float(resolved_wear_eur_per_kwh(coordinator))),
-            eta,
-            eta,
-        )
-        return wear if math.isfinite(wear) else 0.0
-    except Exception:
-        return 0.0
+    """The resolved wear as the DC-discharge rate (EUR per DC kWh)."""
+    return resolved_wear_dc(coordinator).eur_per_dc_kwh
 
 
 def _apply_totals(
@@ -2121,14 +2190,26 @@ class ShadowRunner:
     last_outcome: PlannerOutcome | None = None
     #: When the planner last ran for real (any non-idle outcome); health age source.
     last_solved_at: datetime | None = None
+    #: Season level of the current step the plan in use was solved with.
+    _solved_season: Any = None
+    #: When the last season-triggered replan was requested (the dwell clock).
+    _season_replan_at: datetime | None = None
+    #: Cancel callback of the one pending debounce retry, or ``None``.
+    _retry_unsub: Any = None
     #: The last good LP plan with its inputs; idle cycles keep the previous one.
     last_plan_view: LpPlanView | None = None
     #: Status of the last real (non-idle) solve; idle cycles keep it. Tells
     #: whether ``last_plan_view`` still belongs to the latest solve.
     last_solve_status: str | None = None
     last_reason: str | None = None
+    #: Netting budget of the last bridge run (diagnostics only), or ``None``.
+    netting: dict[str, Any] | None = None
     #: Trigger of the last replan that actually ran (closed set, see loop.py).
     last_trigger: str | None = None
+    #: When the last price event was seen and not yet answered by a replan.
+    _price_event_at: datetime | None = None
+    #: The last non-idle replan: trigger, reason, time, price-event latency.
+    last_replan: dict[str, Any] | None = None
     #: Planned versus measured battery energy per closed quarter (96 = 24 h).
     plan_execution: PlanExecutionTrace = field(default_factory=PlanExecutionTrace)
     #: Why the last cycle had no EV (closed set, see ev_inputs.py) or ``None``.
@@ -2158,6 +2239,8 @@ class ShadowRunner:
     price_fill: dict[str, Any] | None = None
     #: Year-to-date grid totals of the last cycle (source and partial flag).
     year_totals: YearTotals | None = None
+    #: Netting headroom of the last cycle (provenance for diagnostics).
+    netting_headroom: NettingHeadroom | None = None
     #: Input ages and modelled quarters of the last run, read by ``LiveSelector``.
     input_guard: InputGuard | None = None
     #: Tariff assessment of the last run (read from the snapshot, never
@@ -2248,6 +2331,45 @@ class ShadowRunner:
                 live.discard_plan()
         self.suspended = now_suspended
 
+    @staticmethod
+    def _current_season(coordinator: Any) -> Any:
+        """Season level of the current step; ``None`` while the reserve is off."""
+        decision = getattr(coordinator, "emergency_reserve", None)
+        if decision is None or not getattr(decision, "enabled", False):
+            return None
+        return getattr(decision, "current_season", None)
+
+    def _season_events(self, season: Any, now: datetime) -> tuple[str, ...]:
+        """``(SEASON,)`` when the season changed since the plan in use was solved.
+
+        At most one such replan per ``min_dwell``, so a temperature oscillating
+        around the season threshold cannot flap. Nothing is cleared or discarded:
+        the held plan stays valid until the new solve lands.
+        """
+        if season is None or self._solved_season in (None, season):
+            return ()
+        last = self._season_replan_at
+        if last is not None and now - last < RiskConfig().min_dwell:
+            return ()
+        return (SEASON,)
+
+    def cancel_retry(self) -> None:
+        """Drop the pending debounce retry (unload)."""
+        unsub, self._retry_unsub = self._retry_unsub, None
+        if unsub is not None:
+            unsub()
+
+    def _schedule_retry(self, coordinator: Any, delay_s: float) -> None:
+        """Queue one refresh after ``delay_s``; never more than one is pending."""
+        if self._retry_unsub is not None:
+            return
+
+        async def _fire(_now: Any) -> None:
+            self._retry_unsub = None
+            await coordinator.async_refresh()
+
+        self._retry_unsub = async_call_later(coordinator.hass, delay_s, _fire)
+
     async def async_run(
         self, coordinator: Any, now: datetime, view: RefreshView
     ) -> PlannerOutcome | None:
@@ -2262,11 +2384,13 @@ class ShadowRunner:
             coordinator.hass,
             getattr(cfg, "grid_import_energy_entity", None),
             getattr(cfg, "grid_export_energy_entity", None),
-            year_start_utc(now, view.tz) - timedelta(hours=1),
+            netting_period_bounds(now, view.tz, _period_start(cfg))[0]
+            - timedelta(hours=1),
             now,
         )
         snapshot = snapshot_from_refresh(coordinator, now, view, sources, year_points)
         self.year_totals = snapshot.year_totals
+        self.netting_headroom = snapshot.netting_headroom
         from .ems_runtime.weather_notice import sync_weather_issue
 
         sync_weather_issue(coordinator)
@@ -2311,14 +2435,9 @@ class ShadowRunner:
         self.tariff_gate = getattr(snapshot, "tariff_gate", None)
         self.strategy_season = getattr(snapshot, "strategy_season", None)
         self.curtail_reason = curtail_decision(snapshot)[1]
-        from .ems_runtime.tariff_notice import sync_tariff_issue
-
-        try:
-            sync_tariff_issue(coordinator, self.tariff_assessment)
-        except Exception:  # a notice must never stop the planning run
-            _LOGGER.debug("tariff notice failed", exc_info=True)
         result = build_problem_inputs(snapshot)
         self.last_reason = result.reason
+        self.netting = result.netting
         self.measured_soc_kwh = None
         self.recovery_status = None
         self.recovery_plan = None
@@ -2338,13 +2457,21 @@ class ShadowRunner:
         self.measured_soc_kwh = getattr(
             result.inputs.problem, "recovery_soc0_kwh", None
         )
+        season = self._current_season(coordinator)
+        events = self._season_events(season, now)
         outcome = await coordinator.hass.async_add_executor_job(
-            self.loop.step, now, inputs
+            self.loop.step, now, inputs, *((events,) if events else ())
         )
+        if outcome.trigger == SEASON and outcome.status == STATUS_OK:
+            self._season_replan_at = now
+        if outcome.retry_after_s is not None:
+            self._schedule_retry(coordinator, outcome.retry_after_s)
         self.last_outcome = outcome
         if outcome.status != "idle":
             self.last_solved_at = dt_util.utcnow()
             self.last_solve_status = outcome.status
+        if outcome.status == STATUS_OK:
+            self._solved_season = season
         await self._emergency.async_finish(coordinator, inputs, outcome)
         if outcome.status == STATUS_OK and outcome.plan is not None:
             await self._async_shadow_pv_only(coordinator, inputs.problem, outcome.plan)
@@ -2365,6 +2492,8 @@ class ShadowRunner:
         if outcome.trigger is not None:
             self.last_trigger = outcome.trigger
         if outcome.status != "idle":
+            self._record_replan(outcome, now)
+        if outcome.status != "idle":
             status = (
                 outcome.status
                 if outcome.status in (STATUS_OK, STATUS_TIMEOUT)
@@ -2379,8 +2508,25 @@ class ShadowRunner:
         if outcome.status == STATUS_OK and outcome.plan is not None:
             try:
                 step = outcome.plan.steps[0]
+                allow_grid = bool(
+                    getattr(
+                        getattr(coordinator, "config", None),
+                        "allow_grid_charging",
+                        True,
+                    )
+                )
+                try:
+                    no_command = step_has_no_battery_command(step, now, allow_grid)
+                except Exception:
+                    # The plan record itself must survive a classification error.
+                    no_command = False
+                    _LOGGER.debug("No-battery-command check failed", exc_info=True)
                 self.plan_execution.plan(
-                    _quarter_floor(now), step.charge_ac_kwh - step.discharge_ac_kwh
+                    _quarter_floor(now),
+                    step.charge_ac_kwh - step.discharge_ac_kwh,
+                    no_command=no_command,
+                    import_kwh=step.import_kwh,
+                    day=_quarter_floor(now).astimezone(view.tz).date(),
                 )
             except Exception:
                 _LOGGER.debug("Plan-execution plan failed", exc_info=True)
@@ -2543,7 +2689,6 @@ class ShadowRunner:
         action = None if snapshot is None else snapshot.next_action
         if action is None or not outcome.plan.steps:
             return
-        self_consume = False
         if recovery is None:
             # Same classification as ``ng_next_action``: the translated row.
             config = getattr(coordinator, "config", None)
@@ -2553,7 +2698,6 @@ class ShadowRunner:
                 bool(getattr(config, "allow_grid_charging", True)),
             )[0]
             action = Action(advice_action(head.action))
-            self_consume = head.action == ACTION_SELF_CONSUME
         assessment = self.tariff_assessment or TariffAssessment(False)
         segments = problem.battery.discharge_segments(problem.step_h)
         eta = segments[0].eta_discharge if segments else 1.0
@@ -2566,7 +2710,6 @@ class ShadowRunner:
             export_price=problem.export_price[0],
             wear_eur_per_ac_kwh=problem.battery.wear_eur_per_dc_kwh / eta,
             recovery=recovery,
-            self_consume=self_consume,
         )
         reserve = getattr(coordinator, "emergency_reserve", None)
         mode = resolve_recovery_mode(
@@ -2609,10 +2752,15 @@ class ShadowRunner:
                     self._record_wear_exposure(coordinator, closed, view.tz)
                     self._update_advice(coordinator, closed, view.tz, now)
                     self._update_reserve_raise(coordinator, closed, view.tz, now)
+                # A quarter without a plan only feeds the wear exposure counter.
+                unplanned = self.plan_execution.take_unplanned()
+                if isinstance(unplanned, UnplannedQuarter):
+                    self._record_wear_exposure(coordinator, unplanned, view.tz)
             except Exception:
                 _LOGGER.debug("Plan-execution sample failed", exc_info=True)
             quarter_prices = self._quarter_prices(coordinator)
             price = quarter_prices.get(_quarter_floor(now))
+            meter = getattr(coordinator, "battery_flow_meter", None)
             self.net_totals = self.net_return.add(
                 now,
                 flows,
@@ -2628,6 +2776,7 @@ class ShadowRunner:
                     "plan_terminal_slope_eur_kwh",
                     None,
                 ),
+                meter.closed_quarter if isinstance(meter, BatteryFlowMeter) else None,
             )
             if self.net_return.no_soc_source and not self.soc_source_warned:
                 self.soc_source_warned = True
@@ -2769,11 +2918,18 @@ class ShadowRunner:
                 if charge_w is not None and discharge_w is not None:
                     power_kw = (charge_w - discharge_w) / 1000.0
             day = trace.slot_start.astimezone(tz).date().isoformat()
+            throughput_kwh = None
+            meter = getattr(coordinator, "battery_flow_meter", None)
+            if isinstance(meter, BatteryFlowMeter):
+                measured = meter.closed_quarter(trace.slot_start)
+                if measured is not None and measured.coverage >= MIN_QUARTER_COVERAGE:
+                    throughput_kwh = measured.charge_kwh + measured.discharge_kwh
             state.record_quarter(
                 day,
                 coordinator.read_soc_percent(),
                 power_kw,
                 getattr(config, "battery_capacity_kwh", None),
+                measured_throughput_kwh=throughput_kwh,
             )
             store = getattr(coordinator, "runtime_store", None)
             if store is not None:
@@ -3348,6 +3504,24 @@ class ShadowRunner:
             fallback_problem=fallback,
         )
 
+    def note_price_event(self, at: datetime) -> None:
+        """Remember when a changed price signature was seen (first one wins)."""
+        if self._price_event_at is None:
+            self._price_event_at = at
+
+    def _record_replan(self, outcome: Any, now: datetime) -> None:
+        """Keep trigger, reason, time and price-event latency of this replan."""
+        seconds: float | None = None
+        if outcome.trigger == "price_set" and self._price_event_at is not None:
+            seconds = max(0.0, (now - self._price_event_at).total_seconds())
+            self._price_event_at = None
+        self.last_replan = {
+            "trigger": outcome.trigger,
+            "reason": outcome.trigger,
+            "at": now.isoformat(),
+            "price_event_to_replan_seconds": seconds,
+        }
+
     def diagnostics(self) -> dict[str, Any] | None:
         """Numbers and closed-enum strings only; ``None`` before any run."""
         outcome = self.last_outcome
@@ -3359,6 +3533,13 @@ class ShadowRunner:
             "timings": self.timings.summary(),
             "last_status": outcome.status,
             "last_trigger": self.last_trigger,
+            "last_replan": self.last_replan
+            or {
+                "trigger": None,
+                "reason": None,
+                "at": None,
+                "price_event_to_replan_seconds": None,
+            },
             "last_input_reason": self.last_reason,
             "plan_execution": self.plan_execution.summary(),
             "non_steerable": self._non_steerable_block(),
@@ -3707,6 +3888,27 @@ def _has_reason(target: Mapping[str, Any]) -> bool:
     return target.get("reason") in RESERVE_REASONS
 
 
+#: Re-solves that pin no-command quarters to the natural self-consumption.
+_NATURAL_MAX_RESOLVES = 2
+_NATURAL_SOLVE_LIMIT_S = 10.0
+_NATURAL_TOL_KWH = 1e-5
+
+
+def _natural_floor_kwh(problem: Any, step: int) -> float:
+    """SoC floor (kWh) of a step: the LP/writer floor, or the emergency floor above it.
+
+    Never ``effective_min_soc_percent``: ``problem.battery.min_soc_frac`` is the
+    floor the bridge feeds from the write floor, and the per-step emergency floor
+    (capped at the ceiling) is the one the LP enforces on top of it.
+    """
+    b = problem.battery
+    lo, hi = b.capacity_kwh * b.min_soc_frac, b.capacity_kwh * b.max_soc_frac
+    frac = problem.emergency_floor_frac
+    if frac is None:
+        return lo
+    return max(lo, min(max(float(frac[step]), 0.0) * b.capacity_kwh, hi))
+
+
 def _empty_purchase_counts() -> dict[str, int]:
     """Zeroed per-class counters (diagnostics only)."""
     return {str(c): 0 for c in PurchaseClass}
@@ -3964,6 +4166,14 @@ def _commanded_kw(plan: Any, anchor: datetime, now: datetime) -> float | None:
         return None
 
 
+def _row_at(rows: Iterable[RowSpec], now: datetime) -> tuple[str | None, Any]:
+    """Return ``(action, start)`` of the row covering ``now``, else ``(None, None)``."""
+    for row in rows:
+        if row.start <= now < row.end:
+            return row.action, row.start
+    return None, None
+
+
 def _executed_kw(rows: Iterable[RowSpec], now: datetime) -> float | None:
     """Battery power (kW, unsigned) the decision of the quarter at ``now`` executes.
 
@@ -4057,6 +4267,10 @@ class LiveSelector:
         #: (a hold, or a step below the minimum delivery); ``None`` when no
         #: decision covers ``now``. Read by the floor-hold decision.
         self.executed_step_kw: float | None = None
+        #: Action and start of the plan row covering ``now`` (``None`` when no
+        #: row covers it). Read by the explicit-hold execution.
+        self.current_row_action: str | None = None
+        self.current_row_start: datetime | None = None
         #: Last ``ok`` outcome with its solve time, reused on idle cycles.
         self._last_ok: tuple[PlannerOutcome, datetime] | None = None
         #: Shadow count of the non-steerable quarters of the last LP plan.
@@ -4072,6 +4286,9 @@ class LiveSelector:
         #: Quarter starts that grid-charged in the previous fresh plan (the
         #: hysteresis input of the charge-campaign minimum).
         self._prev_charge_starts: frozenset[datetime] = frozenset()
+        #: Re-solves of the last fresh plan that pinned no-command quarters to
+        #: the inverter's natural self-consumption (a count only).
+        self.natural_replans: int = 0
         #: Restart gate: pending until the four guards passed once after a
         #: start. ``gate`` is the diagnostics-visible result of the last
         #: evaluation. Not armed (False) outside production wiring.
@@ -4180,9 +4397,12 @@ class LiveSelector:
         """Forget the held plan so the next ``select`` starts from a fresh solve."""
         self._last_ok = None
         self._held = None
+        self.natural_replans = 0
         self._prev_charge_starts = frozenset()
         self.commanded_battery_kw = None
         self.executed_step_kw = None
+        self.current_row_action = None
+        self.current_row_start = None
 
     def _curtail_rows_of(
         self, plan: PlanResult, rows: tuple[RowSpec, ...]
@@ -4302,6 +4522,7 @@ class LiveSelector:
         plan: PlanResult,
         anchor: datetime | None = None,
         recovery_kwh: float = 0.0,
+        allow_grid_charging: bool = True,
     ) -> tuple[PlanResult, dict[int, str]]:
         """The plan with sub-minimum quarters rounded to hold, and the reasons.
 
@@ -4312,6 +4533,8 @@ class LiveSelector:
         (matched by quarter start, so it needs ``anchor``). ``recovery_kwh`` is
         the reserve shortfall: recovery charges are exempt from the minimums.
         The memo is keyed on the plan and the shortfall (to 0.01 kWh).
+        Quarters that carry no battery command are then planned as the
+        inverter's natural self-consumption (``_natural_plan``).
         """
         recovery_kwh = (
             round(max(0.0, recovery_kwh), 2) if math.isfinite(recovery_kwh) else 0.0
@@ -4347,6 +4570,9 @@ class LiveSelector:
             previous_charging=previous,
             recovery_kwh=recovery_kwh,
         )
+        rounded, reasons = self._natural_plan(
+            rounded, reasons, anchor, previous, recovery_kwh, allow_grid_charging
+        )
         if anchor is not None:
             self._prev_charge_starts = frozenset(
                 anchor + st.step * _STEP
@@ -4355,6 +4581,152 @@ class LiveSelector:
             )
         self._held = (plan, rounded, reasons, recovery_kwh)
         return rounded, reasons
+
+    def _natural_bounds(
+        self, plan: PlanResult, start: datetime, allow_grid_charging: bool
+    ) -> dict[int, StepFlowBounds]:
+        """Pins for no-command quarters whose flows differ from the natural ones."""
+        problem = self.problem
+        b = problem.battery
+        ceiling = b.capacity_kwh * b.max_soc_frac
+        charge_seg = b.charge_segments(problem.step_h)
+        discharge_seg = b.discharge_segments(problem.step_h)
+        # The running SoC follows the inverter: natural flows in a no-command
+        # quarter, the plan's own DC change in a commanded one.
+        soc = float(problem.soc0_kwh)
+        plan_soc = soc
+        pins: dict[int, StepFlowBounds] = {}
+        differs: list[int] = []
+        for s in plan.steps:
+            if step_has_no_battery_command(s, start, allow_grid_charging):
+                floor = _natural_floor_kwh(problem, s.step)
+                nat = natural_quarter(
+                    load_kwh=float(problem.load_kwh[s.step]),
+                    pv_kwh=float(problem.pv_kwh[s.step]),
+                    soc_kwh=soc,
+                    floor_kwh=floor,
+                    ceiling_kwh=ceiling,
+                    standby_kw=b.standby_kw,
+                    step_h=problem.step_h,
+                    charge_segments=charge_seg,
+                    discharge_segments=discharge_seg,
+                )
+                # At the floor the inverter keeps the SoC there, which the LP's
+                # standby loss cannot do with pinned zero flows: the quarter
+                # stays free (pinning it would be infeasible).
+                at_floor = (
+                    nat.charge_ac_kwh <= 0.0
+                    and nat.discharge_ac_kwh <= 0.0
+                    and nat.end_soc_kwh <= floor + _NATURAL_TOL_KWH
+                )
+                if not at_floor:
+                    # A quarter that drains the battery to the floor leaves the
+                    # LP no room for the standby loss of the later quarters
+                    # (the inverter just stays at the floor): the discharge may
+                    # fall short of the natural one by that loss at most.
+                    drain = nat.discharge_ac_kwh > 0.0 and (
+                        nat.end_soc_kwh <= floor + _NATURAL_TOL_KWH
+                    )
+                    slack = (
+                        b.standby_kw * problem.step_h * (problem.steps - s.step)
+                        if drain
+                        else 0.0
+                    )
+                    pins[s.step] = StepFlowBounds(
+                        charge_ac_kwh=(nat.charge_ac_kwh, nat.charge_ac_kwh),
+                        discharge_ac_kwh=(
+                            max(0.0, nat.discharge_ac_kwh - slack),
+                            nat.discharge_ac_kwh,
+                        ),
+                    )
+                    if abs(
+                        s.charge_ac_kwh - nat.charge_ac_kwh
+                    ) > _NATURAL_TOL_KWH or not (
+                        nat.discharge_ac_kwh - slack - _NATURAL_TOL_KWH
+                        <= s.discharge_ac_kwh
+                        <= nat.discharge_ac_kwh + _NATURAL_TOL_KWH
+                    ):
+                        differs.append(s.step)
+                soc = nat.end_soc_kwh
+            else:
+                soc += s.soc_kwh - plan_soc
+            plan_soc = s.soc_kwh
+        if not differs:
+            return {}
+        # Quarters before the first change keep their natural flows (their SoC
+        # does not move), so the re-solve cannot drift them.
+        first = differs[0]
+        return {k: v for k, v in pins.items() if k < first or k in differs}
+
+    def _natural_plan(
+        self,
+        rounded: PlanResult,
+        reasons: dict[int, str],
+        anchor: datetime | None,
+        previous: set[int],
+        recovery_kwh: float,
+        allow_grid_charging: bool,
+    ) -> tuple[PlanResult, dict[int, str]]:
+        """Re-solve with every no-command quarter pinned to its natural flows.
+
+        At most ``_NATURAL_MAX_RESOLVES`` re-solves; the last feasible plan is
+        kept when it does not settle. Any failure returns the plan unchanged.
+        """
+        capability = self.capability
+        if capability is None or self.problem is None:
+            return rounded, reasons
+        start = anchor if anchor is not None else datetime(2000, 1, 1, tzinfo=UTC)
+        plan, plan_reasons = rounded, reasons
+        pinned: dict[int, StepFlowBounds] = {}
+        try:
+            for _ in range(_NATURAL_MAX_RESOLVES):
+                new = self._natural_bounds(plan, start, allow_grid_charging)
+                if not new:
+                    break
+                pinned.update(new)
+                raw = build_and_solve(
+                    self.problem,
+                    time_limit_s=_NATURAL_SOLVE_LIMIT_S,
+                    step_bounds=pinned,
+                )
+                solved = to_plan(self.problem, raw)
+                plan, plan_reasons = round_to_hold(
+                    solved,
+                    capability,
+                    self.problem,
+                    min_campaign_kwh=MIN_CHARGE_CAMPAIGN_KWH,
+                    hysteresis_kwh=CHARGE_CAMPAIGN_HYSTERESIS_KWH,
+                    previous_charging=previous,
+                    recovery_kwh=recovery_kwh,
+                    natural_steps=pinned,
+                )
+                self.natural_replans += 1
+        except Exception:  # the plan must never fail on this step
+            _LOGGER.debug("natural self-consumption re-solve failed", exc_info=True)
+            return rounded, reasons
+        # Standby loss never takes a no-command quarter below the floor (the
+        # inverter keeps the SoC there): shift the path up where it would.
+        shift = 0.0
+        out_steps = []
+        for s in plan.steps:
+            soc = s.soc_kwh + shift
+            binding = (*s.binding, "natural_hold") if s.step in pinned else s.binding
+            floor = _natural_floor_kwh(self.problem, s.step)
+            if soc < floor and step_has_no_battery_command(
+                s, start, allow_grid_charging
+            ):
+                shift += floor - soc
+                soc = floor
+                if "soc_min" not in binding:
+                    binding = (*binding, "soc_min")
+            out_steps.append(replace(s, soc_kwh=soc, binding=binding))
+        if plan is rounded and shift == 0.0:
+            return rounded, reasons
+        steps = tuple(out_steps)
+        plan = replace(plan, steps=steps, end_soc_kwh=plan.end_soc_kwh + shift)
+        merged = {k: v for k, v in reasons.items() if k in pinned}
+        merged.update(plan_reasons)
+        return plan, merged
 
     def _plan_source(
         self, outcome: PlannerOutcome | None, now: datetime
@@ -4450,6 +4822,8 @@ class LiveSelector:
         self.purchase_class_counts = _empty_purchase_counts()
         self.commanded_battery_kw = None
         self.executed_step_kw = None
+        self.current_row_action = None
+        self.current_row_start = None
         try:
             mode = parse_steering(steering)
             if mode is Steering.EMS_LP:
@@ -4515,7 +4889,9 @@ class LiveSelector:
                 and math.isfinite(reserve_floor_kwh)
                 else 0.0
             )
-            rounded, held = self._hold_rounded(outcome, outcome.plan, anchor, shortfall)
+            rounded, held = self._hold_rounded(
+                outcome, outcome.plan, anchor, shortfall, allow_grid_charging
+            )
             quarter_rows = plan_to_quarter_rows(rounded, anchor, allow_grid_charging)
             if held:
                 quarter_rows = tuple(
@@ -4618,6 +4994,7 @@ class LiveSelector:
             self.source = SOURCE_LP
             self.commanded_battery_kw = _commanded_kw(outcome.plan, anchor, now)
             self.executed_step_kw = _executed_kw(rows, now)
+            self.current_row_action, self.current_row_start = _row_at(rows, now)
             if revision is not None:
                 for target in targets:
                     target["revision"] = revision(

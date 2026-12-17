@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from .ledger import LedgerSample
+from .plan_execution import QuarterTrace
 
 CAMPAIGN_REL_TOL = 0.05
 _QUARTER = timedelta(minutes=15)
@@ -79,3 +80,31 @@ def check_campaign(realised_kwh: float, measured_kwh: float) -> CampaignCheck:
         return CampaignCheck(ok=False, deviation_pct=None)
     rel = abs(realised_kwh - measured_kwh) / measured_kwh
     return CampaignCheck(ok=rel <= CAMPAIGN_REL_TOL, deviation_pct=100 * rel)
+
+
+def trace_samples(traces: Iterable[QuarterTrace]) -> list[LedgerSample]:
+    """Adapt plan-execution quarter traces into ledger samples.
+
+    Only ``measured_charge_kwh`` is meaningful: the battery-side energy of the
+    quarter (the power sensor's own side, no efficiency conversion), the integral
+    of net battery power with charge positive, clamped at zero, or ``None`` when
+    unmeasured.
+    The planned fields are zero because the caller reads nothing else.
+    """
+    return [
+        LedgerSample(
+            source="plan_execution",
+            slot_start=trace.slot_start,
+            net_eur=0.0,
+            import_kwh=0.0,
+            export_kwh=0.0,
+            charge_kwh=0.0,
+            discharge_kwh=0.0,
+            measured_charge_kwh=(
+                None
+                if trace.measured_battery_kwh is None
+                else max(0.0, trace.measured_battery_kwh)
+            ),
+        )
+        for trace in traces
+    ]

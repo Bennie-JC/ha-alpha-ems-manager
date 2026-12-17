@@ -22,10 +22,18 @@ from homeassistant.core import HomeAssistant
 from custom_components.alpha_ems_manager import const
 from custom_components.alpha_ems_manager.alphaess_device import (
     DISPATCH_CUTOFF_SOC,
+    DISPATCH_DURATION,
     DISPATCH_ENABLE,
+    DISPATCH_POWER,
 )
 
-from .test_floor_enforcement_own_mode import NOW, _coordinator, _fake, _reserve
+from .test_floor_enforcement_own_mode import (
+    _DISPATCH_ENTITIES,
+    NOW,
+    _coordinator,
+    _fake,
+    _reserve,
+)
 from .test_floor_enforcement_own_mode import _snapshot as _own_snapshot
 from .test_floor_hold_restart_plan_floor import _active, _cutoffs, _recording
 
@@ -425,3 +433,413 @@ def test_call_site_passes_capacity_and_discharge_limit(
     )
     coord._read_soc_percent = lambda: wanted + 3.0
     assert coord._floor_hold_needed_now(wanted, False) is False
+
+
+# --- floor_hold diagnostics block and the within-margin counter (#2540) -----
+
+_HOLD_KEYS = {
+    "armed",
+    "threshold_percent",
+    "floor_percent",
+    "last_write_at",
+    "last_reason",
+    "soc_within_margin_without_hold",
+    "soc_within_margin_without_hold_active",
+}
+
+# Policy floor 15 (effective_min_soc_percent) versus the real write floor.
+_REPORT_STATES = [
+    pytest.param(None, 16, id="reserve-off"),
+    pytest.param(_decision(0.102), 16, id="reserve-on-not-raised"),
+    pytest.param(_decision(0.30), 31, id="reserve-on-raised"),
+]
+
+
+def _report_coordinator(hass, decision, soc):
+    _fake_at_readback(hass)
+    coord = _coordinator(hass, _reserve(15, None))
+    coord.emergency_reserve = decision
+    coord._read_soc_percent = lambda: soc
+    return coord
+
+
+def test_the_report_of_a_fresh_coordinator_is_empty_and_serialisable() -> None:
+    import json
+
+    from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+
+    coord = object.__new__(AlphaEmsCoordinator)
+    coord._floor_hold = None
+    coord._floor_enforcement = None
+    coord._floor_hold_percent = lambda: None
+    coord.config = SimpleNamespace()
+    report = coord.floor_hold_report()
+    assert set(report) == _HOLD_KEYS
+    assert report == {
+        "armed": False,
+        "threshold_percent": None,
+        "floor_percent": None,
+        "last_write_at": None,
+        "last_reason": None,
+        "soc_within_margin_without_hold": 0,
+        "soc_within_margin_without_hold_active": False,
+    }
+    assert json.loads(json.dumps(report)) == report
+
+
+@pytest.mark.parametrize(("decision", "floor"), _REPORT_STATES)
+async def test_report_shows_the_write_floor_not_the_policy_floor(
+    hass: HomeAssistant, decision, floor
+) -> None:
+    import json
+
+    coord = _report_coordinator(hass, decision, 99.0)
+    report = coord.floor_hold_report()
+    assert set(report) == _HOLD_KEYS
+    assert report["floor_percent"] == coord._floor_hold_percent() == floor
+    assert report["floor_percent"] != 15  # never effective_min_soc_percent
+    margin = coord._floor_hold_margin_percent()
+    assert report["threshold_percent"] == floor + margin
+    assert json.loads(json.dumps(report)) == report
+
+
+@pytest.mark.parametrize(("decision", "floor"), _REPORT_STATES)
+async def test_counter_counts_within_margin_ticks_without_a_hold(
+    hass: HomeAssistant, decision, floor
+) -> None:
+    coord = _report_coordinator(hass, decision, float(floor + 2))
+    coord.control_mode = const.CONTROL_MODE_TRIAL  # nothing is written
+    for tick in (1, 2):
+        await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
+        report = coord.floor_hold_report()
+        assert report["soc_within_margin_without_hold"] == tick
+        assert report["soc_within_margin_without_hold_active"] is True
+        assert report["armed"] is False
+        assert report["last_reason"] == const.FLOOR_ENFORCE_NOT_LIVE
+    # Above the threshold: no count, the flag clears.
+    coord._read_soc_percent = lambda: floor + coord._floor_hold_margin_percent() + 1
+    await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
+    report = coord.floor_hold_report()
+    assert report["soc_within_margin_without_hold"] == 2
+    assert report["soc_within_margin_without_hold_active"] is False
+
+
+@pytest.mark.parametrize(("decision", "floor"), _REPORT_STATES)
+async def test_counter_ignores_an_armed_hold_and_unknown_soc(
+    hass: HomeAssistant, decision, floor
+) -> None:
+    coord = _report_coordinator(hass, decision, float(floor))
+    # The live tick writes the hold: armed, so it does not count.
+    result = await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
+    assert result == const.FLOOR_ENFORCE_WRITTEN
+    report = coord.floor_hold_report()
+    assert report["armed"] is True
+    assert report["last_write_at"] == NOW.isoformat()
+    assert report["last_reason"] == const.FLOOR_ENFORCE_WRITTEN
+    assert report["soc_within_margin_without_hold"] == 0
+    assert report["soc_within_margin_without_hold_active"] is False
+    # Unknown SoC never counts.
+    coord._floor_hold = None
+    coord._read_soc_percent = lambda: None
+    await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
+    assert coord.floor_hold_report()["soc_within_margin_without_hold"] == 0
+
+
+async def test_counter_ignores_an_unknown_floor(hass: HomeAssistant) -> None:
+    coord = _report_coordinator(hass, None, 12.0)
+    coord._floor_hold_percent = lambda: None
+    coord.control_mode = const.CONTROL_MODE_TRIAL
+    await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
+    report = coord.floor_hold_report()
+    assert report["floor_percent"] is None
+    assert report["threshold_percent"] is None
+    assert report["soc_within_margin_without_hold"] == 0
+
+
+# --- unknown LP command within the re-arm margin (#2542) --------------------
+
+
+def _lp_unknown(hass, decision, soc, *, kw=None):
+    from custom_components.alpha_ems_manager.ems_runner import SOURCE_LP
+
+    fake = _fake_at_readback(hass)
+    coord = _coordinator(hass, _reserve(15, None))
+    coord.emergency_reserve = decision
+    coord._read_soc_percent = lambda: soc
+    coord.ems_live = SimpleNamespace(
+        own_mode_active=False,
+        source=SOURCE_LP,
+        commanded_battery_kw=kw,
+        executed_step_kw=0.0,
+    )
+    return fake, coord
+
+
+@pytest.mark.parametrize(("decision", "floor"), _REPORT_STATES)
+async def test_unknown_command_within_margin_writes_a_zero_hold(
+    hass: HomeAssistant, decision, floor
+) -> None:
+    fake, coord = _lp_unknown(hass, decision, 0.0)
+    coord._read_soc_percent = lambda: floor + coord._floor_hold_margin_percent() - 0.5
+    result = await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
+    assert result == const.FLOOR_ENFORCE_WRITTEN
+    registers = fake.read_back()
+    # A 0 kW dispatch: the battery neither discharges nor charges.
+    assert registers[DISPATCH_POWER] == 0.0
+    assert fake.inverter_mode() == "dispatch"
+    assert registers[DISPATCH_CUTOFF_SOC] == float(floor)
+    assert registers[DISPATCH_CUTOFF_SOC] >= coord._discharge_cutoff_readback()
+    # Only the volatile dispatch entities are written: the owner's persistent
+    # inverter cutoff is neither written nor changed (lesson 76723d24).
+    written = {entity for entity, _ in fake.write_log}
+    assert written
+    assert written <= _DISPATCH_ENTITIES
+    assert fake.inverter_cutoff == READBACK
+    assert coord._floor_hold[0] == floor
+
+
+@pytest.mark.parametrize(("decision", "floor"), _REPORT_STATES)
+async def test_unknown_command_above_the_margin_writes_nothing(
+    hass: HomeAssistant, decision, floor
+) -> None:
+    fake, coord = _lp_unknown(hass, decision, 0.0)
+    coord._read_soc_percent = lambda: floor + coord._floor_hold_margin_percent() + 0.5
+    writes = fake.total_writes
+    result = await coord._async_enforce_floor_hold(NOW, _own_snapshot(hass))
+    assert result == "above_floor"
+    assert fake.total_writes == writes
+    assert coord._floor_hold is None
+
+
+# --- floor hold armed on an SoC change, before the 60 s tick (#2677) --------
+# Synthetic: capacity 10 kWh, max discharge 5 kW -> margin 4.0.
+
+SOC_ENTITY = "sensor.test_battery_soc"
+_SOC_UNIT = {"unit_of_measurement": "%"}
+
+
+from custom_components.alpha_ems_manager.coordinator import (  # noqa: E402
+    AlphaEmsCoordinator as _Coordinator,
+)
+
+_REAL_READ_SOC = _Coordinator._read_soc_percent
+
+
+def _soc_coordinator(hass, monkeypatch, configured, reserve, *, kw=None, running=0.0):
+    """An active LP-steered coordinator that listens on a real SoC entity."""
+    import dataclasses
+
+    from homeassistant.helpers.event import async_track_state_change_event
+
+    from custom_components.alpha_ems_manager import coordinator as coord_mod
+    from custom_components.alpha_ems_manager.ems_runner import SOURCE_LP
+
+    fake = _fake_at_readback(hass)
+    coord = _coordinator(hass, _reserve(configured, None))
+    coord.emergency_reserve = None if reserve is None else _decision(reserve / 100)
+    # The autouse fixture blanks the class reader; use the real one.
+    coord._read_soc_percent = lambda: _REAL_READ_SOC(coord)
+    coord.config = SimpleNamespace(
+        control_execution_enabled=True,
+        dry_run=False,
+        battery_soc_entity=SOC_ENTITY,
+        battery_capacity_kwh=10.0,
+        battery_max_discharge_kw=5.0,
+    )
+    coord.ems_live = SimpleNamespace(
+        own_mode_active=False,
+        source=SOURCE_LP,
+        commanded_battery_kw=kw,
+        executed_step_kw=0.0,
+    )
+    real_read = coord_mod.read_snapshot
+
+    def read(hass_, options=None):
+        real = real_read(hass_, options=options)
+        return dataclasses.replace(
+            real,
+            dispatch_active=fake.inverter_mode() == "dispatch",
+            dispatch_duration_minutes=float(fake.registers[DISPATCH_DURATION]),
+        )
+
+    monkeypatch.setattr(coord_mod, "read_snapshot", read)
+    coord._refresh_known_inverter_cutoff = lambda: None
+    coord._soc_evaluation_pending = False
+    import asyncio
+
+    coord._execution_lock = asyncio.Lock()
+    unsub = async_track_state_change_event(hass, [SOC_ENTITY], coord._handle_soc_change)
+    return fake, coord, unsub
+
+
+def _set_soc(hass, value) -> None:
+    hass.states.async_set(SOC_ENTITY, str(value), _SOC_UNIT)
+
+
+# (configured, reserve percent or None, wanted)
+_SOC_RESERVE = [
+    pytest.param(20, None, 20, id="reserve-off"),
+    pytest.param(20, 15, 20, id="reserve-on-not-raised"),
+    pytest.param(20, 30, 30, id="reserve-on-raised"),
+]
+
+
+@pytest.mark.parametrize("kw", [0.0, None], ids=["known-0kw", "unknown"])
+@pytest.mark.parametrize(("configured", "reserve", "wanted"), _SOC_RESERVE)
+async def test_soc_crosses_threshold_mid_quarter_with_idle_control_arms_hold_before_floor_plus_half(  # noqa: E501
+    hass: HomeAssistant, monkeypatch, configured, reserve, wanted, kw
+) -> None:
+    fake, coord, unsub = _soc_coordinator(hass, monkeypatch, configured, reserve, kw=kw)
+    floor = coord._floor_hold_percent()
+    margin = coord._floor_hold_margin_percent()
+    assert margin == 4.0
+    _set_soc(hass, floor + margin + 0.4)
+    await hass.async_block_till_done()
+    assert coord._floor_hold is None
+    assert fake.total_writes == 0
+    # The crossing lands between two ticks: only the event arms the hold.
+    _set_soc(hass, floor + margin - 0.4)
+    await hass.async_block_till_done()
+    unsub()
+    registers = fake.read_back()
+    assert coord._floor_hold is not None
+    assert coord._floor_enforcement[0] == const.FLOOR_ENFORCE_WRITTEN
+    assert registers[DISPATCH_POWER] == 0.0
+    assert registers[DISPATCH_CUTOFF_SOC] == float(floor)
+
+
+@pytest.mark.parametrize("kw", [3.0, -3.0])
+@pytest.mark.parametrize(("configured", "reserve", "wanted"), _SOC_RESERVE)
+async def test_soc_event_with_a_planned_charge_inside_the_margin_writes_nothing(
+    hass: HomeAssistant, monkeypatch, configured, reserve, wanted, kw
+) -> None:
+    fake, coord, unsub = _soc_coordinator(hass, monkeypatch, configured, reserve, kw=kw)
+    floor = coord._floor_hold_percent()
+    _set_soc(hass, floor + 2.0)
+    await hass.async_block_till_done()
+    assert coord._floor_enforcement[0] == "above_floor"
+    assert coord._floor_hold is None
+    assert fake.total_writes == 0
+    # At the bare floor the hold is still written (#2113).
+    _set_soc(hass, floor)
+    await hass.async_block_till_done()
+    unsub()
+    assert coord._floor_hold is not None
+
+
+@pytest.mark.parametrize("case", ["own", "foreign", "run"])
+async def test_soc_event_blocked_by_own_dispatch_foreign_or_run(
+    hass: HomeAssistant, monkeypatch, case
+) -> None:
+    import dataclasses
+
+    from custom_components.alpha_ems_manager import coordinator as coord_mod
+
+    fake, coord, unsub = _soc_coordinator(hass, monkeypatch, 20, None, kw=0.0)
+    base = coord_mod.read_snapshot(hass)
+    if case == "own":
+        snap = dataclasses.replace(base, dispatch_active=True, dispatch_setpoint_kw=3.0)
+    elif case == "foreign":
+        snap = dataclasses.replace(base, dispatch_active=True)
+        coord._ownership_now = lambda snapshot, now: const.OWNERSHIP_FOREIGN
+    else:
+        snap = base
+        coord._run_owns_battery = lambda now, snapshot: True
+    monkeypatch.setattr(coord_mod, "read_snapshot", lambda h, options=None: snap)
+    writes = fake.total_writes
+    _set_soc(hass, 21.0)
+    await hass.async_block_till_done()
+    unsub()
+    assert coord._floor_hold is None
+    assert fake.total_writes == writes
+
+
+async def test_soc_sweep_through_the_band_writes_once_per_direction(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    fake, coord, unsub = _soc_coordinator(hass, monkeypatch, 20, None, kw=0.0)
+    down = [30.0, 26.0, 24.0, 23.0, 22.0, 21.0]
+    for soc in down:
+        _set_soc(hass, soc)
+        await hass.async_block_till_done()
+    down_writes = fake.total_writes
+    assert coord._floor_hold is not None
+    assert down_writes > 0
+    # Back up: events with a hold in memory start nothing, so no second write.
+    for soc in reversed(down):
+        _set_soc(hass, soc + 0.5)
+        await hass.async_block_till_done()
+    unsub()
+    assert fake.total_writes == down_writes
+    # The release margins are unchanged.
+    assert floor_hold_needed(
+        soc_percent=24.5, floor_percent=20, holding=True, rearm_margin_percent=4.0
+    )
+    assert not floor_hold_needed(
+        soc_percent=25.5, floor_percent=20, holding=True, rearm_margin_percent=4.0
+    )
+
+
+@pytest.mark.parametrize(("configured", "reserve", "wanted"), _SOC_RESERVE)
+async def test_soc_triggered_hold_never_writes_below_readback_or_the_cutoff_number(
+    hass: HomeAssistant, monkeypatch, configured, reserve, wanted
+) -> None:
+    fake, coord, unsub = _soc_coordinator(hass, monkeypatch, configured, reserve)
+    _set_soc(hass, wanted + 1.0)
+    await hass.async_block_till_done()
+    unsub()
+    registers = fake.read_back()
+    assert registers[DISPATCH_CUTOFF_SOC] >= coord._discharge_cutoff_readback()
+    written = {entity for entity, _ in fake.write_log}
+    assert written
+    assert written <= _DISPATCH_ENTITIES
+    assert fake.inverter_cutoff == READBACK
+
+
+@pytest.mark.parametrize("state", ["unknown", "unavailable"])
+async def test_soc_event_above_the_threshold_or_with_lock_held_does_nothing(
+    hass: HomeAssistant, monkeypatch, state
+) -> None:
+    fake, coord, unsub = _soc_coordinator(hass, monkeypatch, 20, None, kw=0.0)
+    calls = []
+    monkeypatch.setattr(
+        coord, "_async_soc_evaluation", lambda now: calls.append(now) or _noop()
+    )
+    _set_soc(hass, 24.5)  # above floor 20 + margin 4
+    hass.states.async_set(SOC_ENTITY, state, _SOC_UNIT)
+    await hass.async_block_till_done()
+    assert calls == []
+    await coord._execution_lock.acquire()
+    try:
+        _set_soc(hass, 21.0)  # inside the band, lock held: skipped, not queued
+        await hass.async_block_till_done()
+    finally:
+        coord._execution_lock.release()
+    assert calls == []
+    assert coord._soc_evaluation_pending is False
+    _set_soc(hass, 22.0)
+    await hass.async_block_till_done()
+    unsub()
+    assert len(calls) == 1
+    assert fake.total_writes == 0
+
+
+async def _noop() -> None:
+    return None
+
+
+async def test_pending_soc_evaluation_is_not_doubled(
+    hass: HomeAssistant, monkeypatch
+) -> None:
+    _fake, coord, unsub = _soc_coordinator(hass, monkeypatch, 20, None, kw=0.0)
+    calls = []
+
+    async def evaluation(now):
+        calls.append(now)
+
+    monkeypatch.setattr(coord, "_async_soc_evaluation", evaluation)
+    _set_soc(hass, 22.0)
+    _set_soc(hass, 21.5)  # a second event before the first task ran
+    await hass.async_block_till_done()
+    unsub()
+    assert len(calls) == 1

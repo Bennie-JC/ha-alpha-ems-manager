@@ -109,6 +109,7 @@
   },
   "options": {
     "error": {
+      "netting_period_invalid_date": "Month and day do not form a real date. Use a valid date such as 1 July (29 February is not accepted).",
       "entity_not_found": "That entity does not exist. Pick one that is currently available.",
       "invalid_power_entity": "This must be a power sensor measured in W or kW.",
       "invalid_energy_entity": "This must be an energy sensor measured in Wh or kWh.",
@@ -167,13 +168,15 @@
           "house_load_entity": "House load power",
           "grid_power_entity": "Grid power",
           "grid_power_sign": "Grid power sign convention",
-          "frank_entry_id": "Frank Quarter Prices instance"
+          "frank_entry_id": "Frank Quarter Prices instance",
+          "clear_frank_entry_id": "Clear: Frank Quarter Prices instance"
         },
         "data_description": {
           "house_load_entity": "Instantaneous household consumption in W or kW, independent of solar, battery and grid flows.",
           "grid_power_entity": "Instantaneous grid exchange in W or kW.",
           "grid_power_sign": "Most Dutch meters report a positive value while importing.",
-          "frank_entry_id": "Optional. Frank Quarter Prices is only a fallback price source; leave this empty to use the built-in price engine alone."
+          "frank_entry_id": "Optional. Frank Quarter Prices is only a fallback price source; leave this empty to use the built-in price engine alone.",
+          "clear_frank_entry_id": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       },
       "solar": {
@@ -184,14 +187,18 @@
           "pv_power_entity": "PV production power",
           "use_pv_forecast": "Use a PV forecast source",
           "solcast_entry_id": "Solcast PV Forecast instance",
-          "selected_solcast_site_ids": "Solcast sites that belong to this system"
+          "selected_solcast_site_ids": "Solcast sites that belong to this system",
+          "clear_pv_power_entity": "Clear: PV production power",
+          "clear_solcast_entry_id": "Clear: Solcast PV Forecast instance"
         },
         "data_description": {
           "has_pv": "Turn this on to record solar production, use it in the energy-balance check, and compare it against the PV forecast.",
           "pv_power_entity": "Required with solar panels. Recorded per quarter-hour and compared against the forecast.",
           "use_pv_forecast": "Needs the Solcast PV Forecast integration. Expected production is netted against predicted load.",
           "solcast_entry_id": "Required when the PV forecast is enabled.",
-          "selected_solcast_site_ids": "Select every Solcast rooftop site that feeds this system. Other sites are left out."
+          "selected_solcast_site_ids": "Select every Solcast rooftop site that feeds this system. Other sites are left out.",
+          "clear_pv_power_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_solcast_entry_id": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       },
       "battery": {
@@ -204,7 +211,10 @@
           "battery_capacity_kwh": "Usable battery capacity (DC)",
           "battery_min_soc_percent": "Minimum state of charge",
           "battery_max_charge_kw": "Maximum charge power (AC)",
-          "battery_max_discharge_kw": "Maximum discharge power (AC)"
+          "battery_max_discharge_kw": "Maximum discharge power (AC)",
+          "clear_battery_capacity_kwh": "Clear: Usable battery capacity (DC)",
+          "clear_battery_max_charge_kw": "Clear: Maximum charge power (AC)",
+          "clear_battery_max_discharge_kw": "Clear: Maximum discharge power (AC)"
         },
         "data_description": {
           "battery_soc_entity": "A percentage sensor, for example AlphaESS SoC Battery.",
@@ -213,7 +223,10 @@
           "battery_capacity_kwh": "Usable pack energy in kWh, from the data sheet. Empty keeps battery planning unavailable.",
           "battery_min_soc_percent": "Hard floor with the reserve off. Hidden with it on: the automatic reserve decides. Device protection always applies.",
           "battery_max_charge_kw": "Maximum charge power in kW (AC side), usually the inverter rating.",
-          "battery_max_discharge_kw": "The most the battery can be discharged at, measured on the AC side, in kW. Usually the inverter's rating."
+          "battery_max_discharge_kw": "The most the battery can be discharged at, measured on the AC side, in kW. Usually the inverter's rating.",
+          "clear_battery_capacity_kwh": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_battery_max_charge_kw": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_battery_max_discharge_kw": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       },
       "control": {
@@ -235,7 +248,11 @@
           "schedule_discharge_stop": "Schedule discharge stop entity",
           "ev_control_enabled": "Allow EV charger control",
           "airco_control_enabled": "Allow airco control",
-          "boiler_control_enabled": "Allow boiler control"
+          "boiler_control_enabled": "Allow boiler control",
+          "clear_schedule_charge_start": "Clear: Schedule charge start entity",
+          "clear_schedule_charge_stop": "Clear: Schedule charge stop entity",
+          "clear_schedule_discharge_start": "Clear: Schedule discharge start entity",
+          "clear_schedule_discharge_stop": "Clear: Schedule discharge stop entity"
         },
         "data_description": {
           "control_export_margin_percent": "Percent below the current house load that a discharge command must stay. A command that would exceed it is refused, not shrunk, so nothing unintended flows to the grid.",
@@ -253,7 +270,11 @@
           "schedule_discharge_stop": "Time or input_datetime entity with the end of the inverter discharge window.",
           "ev_control_enabled": "Off by default. When on, and only in active control mode, the planned EV limit is sent to the charger with one service call per changed limit. Not enabled in this release.",
           "airco_control_enabled": "Off by default. When on, and only in active control mode, the planned airco setpoint is sent with one service call per changed value; with no fresh plan: base setpoint. Not enabled in this release.",
-          "boiler_control_enabled": "Off by default. When on, and only in active control mode, a boiler setpoint could be sent. Writing to the boiler is not enabled in this release; nothing is sent."
+          "boiler_control_enabled": "Off by default. When on, and only in active control mode, a boiler setpoint could be sent. Writing to the boiler is not enabled in this release; nothing is sent.",
+          "clear_schedule_charge_start": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_schedule_charge_stop": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_schedule_discharge_start": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_schedule_discharge_stop": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       },
       "economics": {
@@ -265,23 +286,43 @@
           "allow_battery_export": "Allow selling from the battery",
           "battery_investment_eur": "Battery investment (gross)",
           "battery_subsidy_eur": "Subsidy received",
+          "battery_warranty_cycles": "Battery warranty cycles",
+          "battery_residual_value_percent": "Battery residual value (%)",
           "other_one_time_credit_eur": "Other one-time credit",
           "battery_investment_date": "Purchase date",
           "boiler_investment_eur": "Boiler investment",
           "pv_investment_eur": "Solar panels investment",
-          "heat_pump_investment_eur": "Heat pump or air conditioner investment"
+          "heat_pump_investment_eur": "Heat pump or air conditioner investment",
+          "clear_max_export_kw": "Clear: Site export limit (kW)",
+          "clear_battery_investment_eur": "Clear: Battery investment (gross)",
+          "clear_battery_subsidy_eur": "Clear: Subsidy received",
+          "clear_other_one_time_credit_eur": "Clear: Other one-time credit",
+          "clear_battery_investment_date": "Clear: Purchase date",
+          "clear_boiler_investment_eur": "Clear: Boiler investment",
+          "clear_pv_investment_eur": "Clear: Solar panels investment",
+          "clear_heat_pump_investment_eur": "Clear: Heat pump / air conditioner cost"
         },
         "data_description": {
           "max_export_kw": "Optional maximum export power at the meter, in kW. Leave empty for no limit.",
           "allow_grid_charging": "Lets the plan buy grid energy for the battery in cheap hours. Off by default. Own solar needs no permission.",
           "allow_battery_export": "Lets the plan sell stored energy to the grid. Off by default. It only sells if the price beats its value to your home.",
-          "battery_investment_eur": "What the battery cost, in euros, before subsidy. Optional; empty is not zero. It never influences dispatch.",
-          "battery_subsidy_eur": "Subsidy or rebate received, in euros. Subtracted from the investment.",
+          "battery_investment_eur": "Battery cost in euros before subsidy. Optional. Feeds the wear cost, not the dispatch directly.",
+          "battery_subsidy_eur": "Subsidy received, in euros. Subtracted from the investment. Feeds the wear cost, not the dispatch.",
+          "battery_warranty_cycles": "Rated full cycles. Default 10000. Wear = (price - subsidy) x (1 - residual) / (cycles x kWh x 2).",
+          "battery_residual_value_percent": "Value left, in %. Default 0. Wear = (price - subsidy) x (1 - residual) / (cycles x kWh x 2).",
           "other_one_time_credit_eur": "Any other one-time credit, in euros, such as a trade-in. Subtracted like the subsidy.",
           "battery_investment_date": "When the battery was bought. Only used to state what period the cumulative figure covers; gaps are never estimated.",
           "boiler_investment_eur": "What the smart boiler cost, in euros. Optional; empty means unknown, not zero. No effect on dispatch.",
           "pv_investment_eur": "What the solar panels cost, in euros. Optional; empty means unknown, not zero. No effect on dispatch.",
-          "heat_pump_investment_eur": "What the heat pump or air conditioner cost, in euros. Optional; empty means unknown, not zero. No effect on dispatch."
+          "heat_pump_investment_eur": "What the heat pump or air conditioner cost, in euros. Optional; empty means unknown, not zero. No effect on dispatch.",
+          "clear_max_export_kw": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_battery_investment_eur": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_battery_subsidy_eur": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_other_one_time_credit_eur": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_battery_investment_date": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_boiler_investment_eur": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_pv_investment_eur": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_heat_pump_investment_eur": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       },
       "supplier_terms": {
@@ -303,7 +344,13 @@
           "override_feed_in_bonus": "Own feed-in bonus (% or EUR/kWh)",
           "override_fixed_monthly": "Own fixed monthly fee (EUR/month)",
           "override_purchase_markup_incl_vat": "Purchase markup incl. VAT (EUR/kWh)",
-          "override_fixed_monthly_incl_vat": "Fixed fee incl. VAT (EUR/month)"
+          "override_fixed_monthly_incl_vat": "Fixed fee incl. VAT (EUR/month)",
+          "clear_override_purchase_markup": "Clear: Own purchase markup",
+          "clear_override_feed_in_markup": "Clear: Own feed-in markup",
+          "clear_override_feed_in_fee_per_kwh": "Clear: Own feed-in fee",
+          "clear_override_feed_in_fee_fixed_month": "Clear: Own feed-in fee",
+          "clear_override_feed_in_bonus": "Clear: Own feed-in bonus",
+          "clear_override_fixed_monthly": "Clear: Own fixed monthly fee"
         },
         "data_description": {
           "confirm_profile": "Leave off to keep the profile unchecked.",
@@ -321,7 +368,13 @@
           "override_feed_in_bonus": "Extra feed-in pay, only when its conditions apply to you. Leave empty to keep the catalogue value.",
           "override_fixed_monthly": "A cost: the fixed amount you pay the supplier every month, regardless of usage. Leave empty to keep the catalogue value.",
           "override_purchase_markup_incl_vat": "Switch on when the amount you typed includes VAT, off when it excludes VAT.",
-          "override_fixed_monthly_incl_vat": "Switch on when the amount you typed includes VAT, off when it excludes VAT."
+          "override_fixed_monthly_incl_vat": "Switch on when the amount you typed includes VAT, off when it excludes VAT.",
+          "clear_override_purchase_markup": "Tick and save to remove your own value. Empty keeps the stored value.",
+          "clear_override_feed_in_markup": "Tick and save to remove your own value. Empty keeps the stored value.",
+          "clear_override_feed_in_fee_per_kwh": "Tick and save to remove your own value. Empty keeps the stored value.",
+          "clear_override_feed_in_fee_fixed_month": "Tick and save to remove your own value. Empty keeps the stored value.",
+          "clear_override_feed_in_bonus": "Tick and save to remove your own value. Empty keeps the stored value.",
+          "clear_override_fixed_monthly": "Tick and save to remove your own value. Empty keeps the stored value."
         }
       },
       "supplier_terms_next": {
@@ -343,7 +396,13 @@
           "override_feed_in_bonus": "Own feed-in bonus (% or EUR/kWh)",
           "override_fixed_monthly": "Own fixed monthly fee (EUR/month)",
           "override_purchase_markup_incl_vat": "Purchase markup incl. VAT (EUR/kWh)",
-          "override_fixed_monthly_incl_vat": "Fixed fee incl. VAT (EUR/month)"
+          "override_fixed_monthly_incl_vat": "Fixed fee incl. VAT (EUR/month)",
+          "clear_override_purchase_markup": "Clear: Own purchase markup",
+          "clear_override_feed_in_markup": "Clear: Own feed-in markup",
+          "clear_override_feed_in_fee_per_kwh": "Clear: Own feed-in fee",
+          "clear_override_feed_in_fee_fixed_month": "Clear: Own feed-in fee",
+          "clear_override_feed_in_bonus": "Clear: Own feed-in bonus",
+          "clear_override_fixed_monthly": "Clear: Own fixed monthly fee"
         },
         "data_description": {
           "confirm_profile": "Leave off to keep the profile unchecked.",
@@ -361,7 +420,13 @@
           "override_feed_in_bonus": "Extra feed-in pay, only when its conditions apply to you. Leave empty to keep the catalogue value.",
           "override_fixed_monthly": "A cost: the fixed amount you pay the supplier every month, regardless of usage. Leave empty to keep the catalogue value.",
           "override_purchase_markup_incl_vat": "Switch on when the amount you typed includes VAT, off when it excludes VAT.",
-          "override_fixed_monthly_incl_vat": "Switch on when the amount you typed includes VAT, off when it excludes VAT."
+          "override_fixed_monthly_incl_vat": "Switch on when the amount you typed includes VAT, off when it excludes VAT.",
+          "clear_override_purchase_markup": "Tick and save to remove your own value. Empty keeps the stored value.",
+          "clear_override_feed_in_markup": "Tick and save to remove your own value. Empty keeps the stored value.",
+          "clear_override_feed_in_fee_per_kwh": "Tick and save to remove your own value. Empty keeps the stored value.",
+          "clear_override_feed_in_fee_fixed_month": "Tick and save to remove your own value. Empty keeps the stored value.",
+          "clear_override_feed_in_bonus": "Tick and save to remove your own value. Empty keeps the stored value.",
+          "clear_override_fixed_monthly": "Tick and save to remove your own value. Empty keeps the stored value."
         }
       },
       "ev": {
@@ -394,7 +459,19 @@
           "ev_manual_kwh": "Manual energy need",
           "ev_manual_km": "Manual distance need",
           "ev_kwh_per_100km": "Consumption",
-          "ev_grid_import_limit_kw": "Grid import limit"
+          "ev_grid_import_limit_kw": "Grid import limit",
+          "clear_ev_power_entity": "Clear: EV charger power (optional)",
+          "clear_ev_departure_mon": "Clear: Departure Monday",
+          "clear_ev_departure_tue": "Clear: Departure Tuesday",
+          "clear_ev_departure_wed": "Clear: Departure Wednesday",
+          "clear_ev_departure_thu": "Clear: Departure Thursday",
+          "clear_ev_departure_fri": "Clear: Departure Friday",
+          "clear_ev_departure_sat": "Clear: Departure Saturday",
+          "clear_ev_departure_sun": "Clear: Departure Sunday",
+          "clear_ev_manual_kwh": "Clear: Manual energy need",
+          "clear_ev_manual_km": "Clear: Manual distance need",
+          "clear_ev_kwh_per_100km": "Clear: Consumption",
+          "clear_ev_grid_import_limit_kw": "Clear: Grid import limit"
         },
         "data_description": {
           "ev_power_entity": "Optional flexible load. Learned demand excludes EV charging when this is set.",
@@ -423,7 +500,19 @@
           "ev_manual_kwh": "Optional. Energy the car needs, used only when no state-of-charge sensor is set.",
           "ev_manual_km": "Optional. Distance to be driven, used only when no state-of-charge sensor is set. Needs the consumption.",
           "ev_kwh_per_100km": "Optional. The car's consumption, needed with a distance.",
-          "ev_grid_import_limit_kw": "Optional. The maximum grid import in kW while charging."
+          "ev_grid_import_limit_kw": "Optional. The maximum grid import in kW while charging.",
+          "clear_ev_power_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_departure_mon": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_departure_tue": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_departure_wed": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_departure_thu": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_departure_fri": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_departure_sat": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_departure_sun": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_manual_kwh": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_manual_km": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_kwh_per_100km": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_grid_import_limit_kw": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       },
       "energy": {
@@ -490,11 +579,14 @@
           "emergency_dso": "Grid operator",
           "emergency_knmi_api_key": "KNMI API key",
           "emergency_calendar_entity": "Interruption calendar",
+          "emergency_clear_fields": "Clear stored values",
           "emergency_target_normal": "Target: normal",
           "emergency_target_winter": "Target: winter",
           "emergency_target_elevated": "Target: elevated risk",
           "emergency_target_storm": "Target: storm",
           "emergency_target_announced": "Target: announced interruption",
+          "emergency_winter_start_month": "Winter window: first month",
+          "emergency_winter_end_month": "Winter window: last month",
           "outage_areas": "Areas",
           "outage_devices": "Devices",
           "outage_entities": "Entities",
@@ -511,11 +603,14 @@
           "emergency_dso": "Your grid operator, used for outage information.",
           "emergency_knmi_api_key": "Key for KNMI weather warnings. Optional; stored only in this installation.",
           "emergency_calendar_entity": "A calendar with interruptions announced by letter or SMS. Optional.",
+          "emergency_clear_fields": "Values to remove on save. An empty field keeps its stored value; select it here to clear it.",
           "emergency_target_normal": "Reserve in % when there is no elevated risk.",
           "emergency_target_winter": "Reserve in % in winter.",
           "emergency_target_elevated": "Reserve in % at elevated risk.",
           "emergency_target_storm": "Reserve in % when a storm is expected.",
           "emergency_target_announced": "Reserve in % before an announced interruption. Targets may not decrease in this order.",
+          "emergency_winter_start_month": "First month (1-12) of the winter window, in local time. Default 12 (December).",
+          "emergency_winter_end_month": "Last month (1-12) of the winter window, in local time. Default 2 (February).",
           "outage_areas": "Areas whose devices may be considered. Selecting an area never selects its devices.",
           "outage_devices": "Devices that take part in outage management.",
           "outage_entities": "Individual entities that take part in outage management.",
@@ -562,11 +657,15 @@
         "description": "Your supplier and contract and the price sources. Statutory values and fees are on the page Statutory values - override only.\n\n{origins}",
         "data": {
           "supplier_id": "Supplier (optional)",
-          "contract_id": "Contract (optional)"
+          "contract_id": "Contract (optional)",
+          "clear_supplier_id": "Clear: Supplier (optional)",
+          "clear_contract_id": "Clear: Contract (optional)"
         },
         "data_description": {
           "supplier_id": "Optional. Choose your supplier to confirm its tariff components. Leave empty to switch this off; nothing changes then.",
-          "contract_id": "Optional. The contract type that belongs to the supplier above. Both must be chosen together."
+          "contract_id": "Optional. The contract type that belongs to the supplier above. Both must be chosen together.",
+          "clear_supplier_id": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_contract_id": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       },
       "supplier_advanced": {
@@ -580,7 +679,11 @@
           "energy_tax_table": "Energy tax table (dated, JSON)",
           "tax_reduction_eur_year": "Tax reduction (EUR per year)",
           "tax_reduction_from": "Tax reduction valid from (date)",
-          "registry_remote_update": "Update supplier registry from GitHub"
+          "registry_remote_update": "Update supplier registry from GitHub",
+          "clear_energy_tax_eur_kwh": "Clear: Energy tax (EUR/kWh)",
+          "clear_export_tax_refund_eur_kwh": "Clear: Export tax refund (EUR/kWh)",
+          "clear_feed_in_fee_eur_kwh": "Clear: Feed-in fee (EUR/kWh)",
+          "clear_export_floor_eur_kwh": "Clear: Export price floor (EUR/kWh)"
         },
         "data_description": {
           "energy_tax_eur_kwh": "Optional. Energy tax per kWh, excl. VAT. Leave empty to use the statutory rate for the date. A value above 0 overrides it; 0 is the same as empty.",
@@ -590,7 +693,11 @@
           "energy_tax_table": "Optional, your own assumption: JSON list of [valid-from date, EUR/kWh excl. VAT] rows in ascending order, e.g. [[\"2026-01-01\", 0.0916]] (invented). Empty means no table.",
           "tax_reduction_eur_year": "Optional. Your own yearly tax reduction (heffingskorting) in euros per year, used by the contract comparison instead of the built-in value. Leave empty to use the built-in value.",
           "tax_reduction_from": "Date (YYYY-MM-DD) from which your tax reduction applies. It applies to the whole calendar year of this date and to later years: 2027-07-01 counts for all of 2027. Ignored while the amount is empty.",
-          "registry_remote_update": "Off by default. When on, the supplier registry is fetched once a day from raw.githubusercontent.com (no account). An update is only reported as a repair notice until you confirm."
+          "registry_remote_update": "Off by default. When on, the supplier registry is fetched once a day from raw.githubusercontent.com (no account). An update is only reported as a repair notice until you confirm.",
+          "clear_energy_tax_eur_kwh": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_export_tax_refund_eur_kwh": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_feed_in_fee_eur_kwh": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_export_floor_eur_kwh": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       },
       "advanced": {
@@ -600,11 +707,16 @@
           "battery_efficiency_override": "Efficiency override (advanced)",
           "boiler_kwh_day_override": "Boiler energy override (advanced)",
           "ev_kwh_day_override": "EV energy override (advanced)",
+          "netting_ytd_balance_kwh": "Year-to-date netting balance",
+          "netting_period_start_month": "Netting period start: month",
+          "netting_period_start_day": "Netting period start: day",
           "grid_power_alt_entity": "Alternative grid power sensor (advanced)",
           "grid_source_override": "Grid power source (advanced)",
           "pv_power_alt_entity": "Alternative PV power sensor (advanced)",
           "pv_source_override": "PV power source (advanced)",
-          "battery_throughput_cost_eur_per_kwh": "Battery wear cost per kWh",
+          "battery_throughput_cost_eur_per_kwh": "Wear cost floor (EUR/AC kWh)",
+          "battery_export_margin_eur_per_kwh": "Minimum export gain per battery kWh",
+          "export_uncertainty_cap_eur_per_kwh": "Export uncertainty cap",
           "grid_charge_margin_eur_per_kwh": "Extra margin per grid-charged kWh",
           "minimum_trade_gain_eur": "Minimum gain per trade",
           "own_price_source_enabled": "Use own price source",
@@ -615,17 +727,35 @@
           "grid_import_energy_entity": "Cumulative grid import counter",
           "grid_export_energy_entity": "Cumulative grid export counter",
           "battery_charge_energy_entity": "Cumulative battery charge counter",
-          "battery_discharge_energy_entity": "Cumulative battery discharge counter"
+          "battery_discharge_energy_entity": "Cumulative battery discharge counter",
+          "clear_daily_house_load_entity": "Clear: Daily house load",
+          "clear_grid_import_energy_entity": "Clear: Cumulative grid import counter",
+          "clear_grid_export_energy_entity": "Clear: Cumulative grid export counter",
+          "clear_battery_charge_energy_entity": "Clear: Cumulative battery charge counter",
+          "clear_battery_discharge_energy_entity": "Clear: Battery discharge counter",
+          "clear_battery_efficiency_override": "Clear: Efficiency override (advanced)",
+          "clear_boiler_kwh_day_override": "Clear: Boiler energy override (advanced)",
+          "clear_ev_kwh_day_override": "Clear: EV energy override (advanced)",
+          "clear_netting_ytd_balance_kwh": "Clear: Netting balance (YTD)",
+          "clear_netting_period_start_month": "Clear: Netting period start (month)",
+          "clear_netting_period_start_day": "Clear: Netting period start (day)",
+          "clear_grid_power_alt_entity": "Clear: Alternative grid power sensor",
+          "clear_pv_power_alt_entity": "Clear: Alternative PV power sensor"
         },
         "data_description": {
           "battery_efficiency_override": "Optional. Forces the round-trip efficiency the planner uses, in percent (50 to 100). Empty uses the learned value once it is reliable, otherwise the figure above.",
           "boiler_kwh_day_override": "Optional. Forces the daily boiler energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default.",
           "ev_kwh_day_override": "Optional. Forces the daily EV charging energy the planner uses, in kWh per day, instead of the learned value. Leave empty to use the learned value once it is reliable, otherwise a safe default.",
+          "netting_ytd_balance_kwh": "Optional. Import minus export since 1 January in kWh (0 or more), from the energy meters. Used only in 2026, without recorder statistics and with an incomplete ledger. Empty keeps the stored value.",
+          "netting_period_start_month": "Optional. Month (1-12) in which your supplier's netting year starts. Set month and day together; leave both empty for 1 January.",
+          "netting_period_start_day": "Optional. Day of that month (1-31) on which your supplier's netting year starts. 29 February is not accepted.",
           "grid_power_alt_entity": "Optional. A second sensor measuring the same grid power. The EMS compares it with the configured sensor and, in automatic mode, only switches when it is clearly better.",
           "grid_source_override": "Automatic follows the comparison: the configured sensor stays unless the alternative is clearly better. Primary or alternative forces that sensor.",
           "pv_power_alt_entity": "Optional. A second sensor measuring the same PV power. The EMS compares it with the configured sensor and, in automatic mode, only switches when it is clearly better.",
           "pv_source_override": "Automatic follows the comparison: the configured sensor stays unless the alternative is clearly better. Primary or alternative forces that sensor.",
-          "battery_throughput_cost_eur_per_kwh": "Cost in euros per kWh charged on every kWh through the battery, both ways (default 0.005 floor). Zero switches it off. A lever against shallow cycling, not a wear model.",
+          "battery_throughput_cost_eur_per_kwh": "Optional floor, not an override. The plan uses the higher of the derived wear (EUR per kWh throughput) and this value, in EUR per AC kWh. 0 has no effect. Clear the field to use the derived value.",
+          "battery_export_margin_eur_per_kwh": "Extra gain in euros per kWh the battery exports, on top of what self-consumption earns (default 0.02). Zero switches it off. Own solar export is exempt. Never lowers the reserve.",
+          "export_uncertainty_cap_eur_per_kwh": "Cap in EUR per kWh for an extra export margin from forecast spread. The larger of this and the export gain applies, never the sum. Zero is off. Buy prices and reserve stay.",
           "grid_charge_margin_eur_per_kwh": "Extra required gain in euros per kWh bought from the grid for charging (default 0.005 floor). Zero switches it off. Own solar, house supply and reserve charging are exempt.",
           "minimum_trade_gain_eur": "Minimum gain in euros a single charge or discharge stretch must earn before it is planned. Zero takes every trade the prices justify. Reserve charging and own solar ignore it.",
           "own_price_source_enabled": "On by default. Prices are fetched from the sources below instead of requiring a Frank entry. Turn it off only to fall back on a Frank entry.",
@@ -636,7 +766,20 @@
           "grid_import_energy_entity": "A total imported energy counter from the meter itself, in kWh. Optional and read-only; it is used only for the annual netting position. It never influences planning, trading or control.",
           "grid_export_energy_entity": "A total exported energy counter from the meter, in kWh. Optional; only used to audit reported export. It never influences planning, trading or control.",
           "battery_charge_energy_entity": "Optional, read-only battery charge counter in kWh. Diagnostics only: tells whether it counts DC or AC side. Never affects control.",
-          "battery_discharge_energy_entity": "Optional, read-only battery discharge counter in kWh. Diagnostics only: tells whether it counts DC or AC side. Never affects control."
+          "battery_discharge_energy_entity": "Optional, read-only battery discharge counter in kWh. Diagnostics only: tells whether it counts DC or AC side. Never affects control.",
+          "clear_daily_house_load_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_grid_import_energy_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_grid_export_energy_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_battery_charge_energy_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_battery_discharge_energy_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_battery_efficiency_override": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_boiler_kwh_day_override": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_ev_kwh_day_override": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_netting_ytd_balance_kwh": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_netting_period_start_month": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_netting_period_start_day": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_grid_power_alt_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_pv_power_alt_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       },
       "advanced_menu": {
@@ -705,7 +848,8 @@
           "boiler_volume_l": "Boiler volume",
           "boiler_temperature_entity": "Boiler temperature entity",
           "boiler_t_min_c": "Boiler minimum temperature",
-          "boiler_t_max_c": "Boiler maximum temperature"
+          "boiler_t_max_c": "Boiler maximum temperature",
+          "clear_boiler_temperature_entity": "Clear: Boiler temperature entity"
         },
         "data_description": {
           "boiler_planning_enabled": "Off by default. Prepares the boiler input for the plan; nothing is sent to the boiler. Values below are rough estimates.",
@@ -713,7 +857,8 @@
           "boiler_volume_l": "Tank volume in litres (50 to 1000, default 200; a rough estimate).",
           "boiler_temperature_entity": "Optional local tank temperature sensor. Needed for boiler planning: without a usable reading the boiler is not planned.",
           "boiler_t_min_c": "Lowest acceptable tank temperature in °C (30 to 85, default 45; a rough estimate).",
-          "boiler_t_max_c": "Highest allowed tank temperature in °C (30 to 85, default 65). At least 60 °C and not below the minimum."
+          "boiler_t_max_c": "Highest allowed tank temperature in °C (30 to 85, default 65). At least 60 °C and not below the minimum.",
+          "clear_boiler_temperature_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       },
       "airco": {
@@ -728,7 +873,11 @@
           "airco_cool_above_c": "Cool above outdoor temperature",
           "weather_load_enabled": "Weather-driven house load (shadow)",
           "weather_entity": "Weather entity (optional)",
-          "weather_fallback_entity": "Second weather entity (optional)"
+          "weather_fallback_entity": "Second weather entity (optional)",
+          "clear_airco_outdoor_temperature_entity": "Clear: Airco outdoor temperature entity",
+          "clear_airco_indoor_temperature_entity": "Clear: Airco indoor temperature entity",
+          "clear_weather_entity": "Clear: Weather entity (optional)",
+          "clear_weather_fallback_entity": "Clear: Second weather entity (optional)"
         },
         "data_description": {
           "airco_planning_enabled": "Off by default. Adds the airco to the plan; nothing is sent to it. Needs a local outdoor temperature entity.",
@@ -739,7 +888,11 @@
           "airco_cool_above_c": "The airco cools above this outdoor temperature (default 18 °C). Not below the heating value; in between it is idle.",
           "weather_load_enabled": "On by default. Uses the weather forecast and learned temperature as house load. Learned load without temperature.",
           "weather_entity": "Primary weather entity for the temperature forecast. Forecasts older than 3 h (hourly) or 12 h (daily) are ignored.",
-          "weather_fallback_entity": "Optional second weather entity, used when the primary has no usable forecast. Else the last stored forecast is used."
+          "weather_fallback_entity": "Optional second weather entity, used when the primary has no usable forecast. Else the last stored forecast is used.",
+          "clear_airco_outdoor_temperature_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_airco_indoor_temperature_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_weather_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value.",
+          "clear_weather_fallback_entity": "Tick and save to clear this field. Leaving the field empty keeps the stored value."
         }
       }
     }
@@ -771,6 +924,17 @@
         "ev": "EV charger",
         "deferrable": "Deferrable load",
         "ignore": "Ignore"
+      }
+    },
+    "emergency_clear_fields": {
+      "options": {
+        "emergency_knmi_api_key": "KNMI API key",
+        "emergency_postcode": "Postcode",
+        "emergency_critical_load_kw": "Critical load",
+        "emergency_calendar_entity": "Interruption calendar",
+        "outage_areas": "Outage areas",
+        "outage_devices": "Outage devices",
+        "outage_entities": "Outage entities"
       }
     },
     "emergency_dso": {
@@ -809,6 +973,7 @@
         "no_plan_yet": "No plan has been made yet.",
         "not_reached_within_horizon": "The plan does not take the battery to the minimum state of charge within its horizon.",
         "no_price_data": "No day-ahead prices have been stored yet.",
+        "no_price_for_current_quarter": "Prices are stored, but none covers the current quarter.",
         "no_pv": "No PV forecast is available.",
         "no_reserve_projection": "No reserve projection could be formed.",
         "no_change_planned": "The emergency reserve floor does not change within the planning horizon.",
@@ -841,7 +1006,8 @@
         "pattern_unreliable": "The charging history is too short or too irregular to expect a value.",
         "first_day_in_progress": "The first day is still in progress, so there is no complete value yet.",
         "sealing_pending": "Finalised days exist, but the net return has not sealed one yet; the next day is sealed after the next day change.",
-        "no_challenger_forecast": "No weather-based comparison forecast has been issued yet (the weather model or the load history is missing), so no day can be scored.",
+        "no_challenger_forecast": "No weather-based comparison forecast has been issued yet (the weather model is not ready), so no day can be scored.",
+        "comparison_disabled": "The weather-based comparison forecast is switched off by design (the airco is modelled as its own asset, or the weather option is off), so it is not issued.",
         "no_pv_forecast_issued": "No PV forecast has been issued yet, so no day can be scored.",
         "no_day_scored_yet": "Forecasts are being issued, but no closed day has been scored yet.",
         "too_few_samples": "Fewer than 96 scored quarter-hours are available, which is too few to call a reliability.",
@@ -1437,7 +1603,8 @@
           "charge": "Charge",
           "discharge": "Discharge",
           "hold": "Hold",
-          "curtail": "Curtail"
+          "curtail": "Curtail",
+          "self_consume": "Self-consume"
         }
       },
       "ng_active_strategy": {
@@ -1829,10 +1996,6 @@
     }
   },
   "issues": {
-    "dashboard_modified": {
-      "title": "Alpha EMS dashboard was changed",
-      "description": "The {title} dashboard (/{url_path}) was edited, so Alpha EMS no longer updates it and keeps your version. To get the new dashboard: delete the {title} dashboard in Settings > Dashboards and reload the Alpha EMS Manager integration, or turn off \"Create and update the Alpha EMS dashboard\" in the integration options to stop this notice."
-    },
     "outage_failsafe": {
       "title": "Outage automatic control fell back to shadow mode",
       "description": "Outage automatic control hit a fault (reason: {reason}) and was switched back to shadow mode. It stays off until you re-enable it: open Alpha EMS Manager, choose Configure, go to the outage page and confirm the private simulation approval and automatic control again."
@@ -1869,25 +2032,6 @@
       "title": "Weather forecast degraded",
       "description": "The weather forecast is not coming from a live source. Alpha EMS tries five steps in order: 1 the primary weather entity, 2 the second weather entity, 3 the stored forecast (future part only, at most 12 h old), 4 a seasonal profile per month and hour, 5 the current temperature repeated. A source is skipped when its forecast is stale: older than 3 h (hourly) or 12 h (daily). Plans stay valid but temperature-dependent estimates are less precise. This notice clears after 3 planning rounds on a live source."
     },
-    "supplier_profile": {
-      "title": "Supplier profile needs confirmation",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Confirm the supplier profile",
-            "description": "The tariff profile of {supplier} changed or has an unconfirmed component ({reasons}). Prices keep using the last confirmed profile. Open the integration options, go to the economics page and confirm the supplier terms to apply the new profile.\n\nCompensation (paid to you): {compensation}\nCosts (paid by you): {costs}\nConditional bonus (only when its condition holds): {conditional_bonus}\n\nProfile of {supplier}, version {version}.\n\nComponents (value, sign, VAT basis):\n{components}\n\nSource: {source_url} (dated {source_date}).\n\nConfirming stores your confirmation of these components for this profile version. A bonus that depends on a condition is not confirmed here; do that in the integration options.",
-            "data": {
-              "confirm_profile": "I have checked these terms against the source and confirm them"
-            }
-          }
-        },
-        "abort": {
-          "no_profile": "No supplier profile applies today, so there is nothing to confirm. Check the supplier in the integration options.",
-          "entry_not_found": "The integration entry of this notice no longer exists.",
-          "not_confirmed": "Nothing was confirmed. The notice stays until the profile is confirmed."
-        }
-      }
-    },
     "device_function_unconfirmed": {
       "title": "Device {name} needs a role",
       "fix_flow": {
@@ -1906,32 +2050,9 @@
         }
       }
     },
-    "supplier_profile_unconfirmed": {
-      "title": "Supplier profile needs confirmation",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Confirm the supplier profile",
-            "description": "The tariff profile of {supplier} has not been confirmed yet ({reasons}) and no earlier confirmed version exists, so the import and export price sensors stay unknown (reason: supplier_unconfirmed) and trading is blocked. Open the integration options, go to the economics page and confirm the supplier terms. This notice clears once the profile is confirmed.\n\nCompensation (paid to you): {compensation}\nCosts (paid by you): {costs}\nConditional bonus (only when its condition holds): {conditional_bonus}\n\nProfile of {supplier}, version {version}.\n\nComponents (value, sign, VAT basis):\n{components}\n\nSource: {source_url} (dated {source_date}).\n\nConfirming stores your confirmation of these components for this profile version. A bonus that depends on a condition is not confirmed here; do that in the integration options.",
-            "data": {
-              "confirm_profile": "I have checked these terms against the source and confirm them"
-            }
-          }
-        },
-        "abort": {
-          "no_profile": "No supplier profile applies today, so there is nothing to confirm. Check the supplier in the integration options.",
-          "entry_not_found": "The integration entry of this notice no longer exists.",
-          "not_confirmed": "Nothing was confirmed. The notice stays until the profile is confirmed."
-        }
-      }
-    },
     "tariff_registry_invalid": {
       "title": "Supplier registry is not the intended one",
       "description": "The local registry override is invalid or the bundled supplier registry is unreadable (reason code: {reason}). Alpha EMS keeps using the bundled registry when it can, otherwise no supplier profile applies. Fix or remove the override file, or reinstall the integration."
-    },
-    "registry_update_available": {
-      "title": "Supplier registry update available",
-      "description": "A validated update of the supplier registry (version {version}) was downloaded and stored. Nothing is applied yet. Open the integration options, go to the economics page and confirm the supplier terms."
     },
     "health_sensor_missing": {
       "title": "A sensor is missing",
@@ -2001,36 +2122,9 @@
       "description": "The configured supplier ({supplier}) cannot be resolved to a price profile, so the import and export price sensors stay unknown (reason: supplier_unresolved); market prices are never shown as all-in prices. Open Alpha EMS Manager, choose Configure, go to the economics page and check or re-select the supplier and contract. This notice clears once the supplier resolves.",
       "title": "Price supplier cannot be resolved"
     },
-    "tariffs_unconfirmed": {
-      "description": "Alpha EMS cannot confirm these tariff items: {missing}. Until they are confirmed, the battery stays in self-consumption mode and no grid charging or export is planned or executed. This also applies briefly after a restart, until the first planning run. Open Alpha EMS Manager, choose Configure, go to the economics page and complete the items. If an item names supplier terms, the supplier has not published them for that period yet: trading stays blocked for those quarters until they are published and confirmed, while self-consumption continues. This notice clears once the tariffs are confirmed.",
-      "title": "Tariffs are not confirmed: no grid trading"
-    },
-    "tariffs_unconfirmed_notice": {
-      "description": "Alpha EMS cannot confirm these supplier terms: {missing}. They do not affect trading, so the plan keeps running, but they are not included in any cost shown and are not counted as 0. Open Alpha EMS Manager, choose Configure, go to the economics page and confirm them. This notice clears once they are confirmed.",
-      "title": "Some supplier terms are not confirmed"
-    },
     "tariff_missing_future_period": {
       "title": "No confirmed tariff for a future period",
       "description": "The planning window reaches dates without any tariff profile of {supplier}, from {from} to {to}. The affected quarters are not planned for trading until a profile covers them. This notice clears once a profile covers these dates."
-    },
-    "tariffs_unconfirmed_supplier": {
-      "title": "Tariffs are not confirmed: no grid trading",
-      "fix_flow": {
-        "step": {
-          "confirm": {
-            "title": "Confirm the supplier profile",
-            "description": "Alpha EMS cannot confirm these tariff items: {missing}. Until they are confirmed, the battery stays in self-consumption mode and no grid charging or export is planned or executed. Confirming the supplier terms below resolves this.\n\nProfile of {supplier}, version {version}.\n\nComponents (value, sign, VAT basis):\n{components}\n\nSource: {source_url} (dated {source_date}).\n\nConfirming stores your confirmation of these components for this profile version. A bonus that depends on a condition is not confirmed here; do that in the integration options.",
-            "data": {
-              "confirm_profile": "I have checked these terms against the source and confirm them"
-            }
-          }
-        },
-        "abort": {
-          "no_profile": "No supplier profile applies today, so there is nothing to confirm. Check the supplier in the integration options.",
-          "entry_not_found": "The integration entry of this notice no longer exists.",
-          "not_confirmed": "Nothing was confirmed. The notice stays until the profile is confirmed."
-        }
-      }
     }
   },
   "services": {

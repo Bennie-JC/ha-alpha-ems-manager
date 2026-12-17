@@ -34,3 +34,24 @@ def last_applied(hass: HomeAssistant, entry_id: str) -> dict[str, Any] | None:
     """The last auto-applied period of the entry, or ``None`` before any."""
     record = _mirror(hass).get(entry_id)
     return dict(record) if record else None
+
+
+CANDIDATE_KEY = "registry_candidate"
+
+
+def set_candidate_version(
+    hass: HomeAssistant, entry_id: str, version: int | None
+) -> None:
+    """Mirror the cached registry candidate version (``None`` clears it)."""
+    mirror = hass.data.setdefault(DOMAIN, {}).setdefault(CANDIDATE_KEY, {})
+    if version is None:
+        mirror.pop(entry_id, None)
+    else:
+        mirror[entry_id] = version
+
+
+def candidate_version(hass: HomeAssistant | None, entry_id: str) -> int | None:
+    """Version of the downloaded, not yet confirmed registry update, if any."""
+    if hass is None:
+        return None
+    return hass.data.get(DOMAIN, {}).get(CANDIDATE_KEY, {}).get(entry_id)

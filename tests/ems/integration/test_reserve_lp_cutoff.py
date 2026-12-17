@@ -110,11 +110,11 @@ def test_floor_above_capacity_is_capped() -> None:
 def test_device_cutoff_uses_the_physical_floor_never_the_emergency_floor() -> None:
     problem = _problem(emergency_floor_frac=FLOORED)
     configured_percent = problem.battery.min_soc_frac * 100.0
-    # Reserve on: max(manual minimum, cutoff, protection), not the level floor.
+    # Reserve on: max(cutoff, protection), not the manual or the level floor.
     physical_percent = physical_floor_percent(
         configured_percent, {CONF_EMERGENCY_RESERVE_ENABLED: True}
     )
-    assert physical_percent == pytest.approx(max(configured_percent, 4.0))
+    assert physical_percent == pytest.approx(4.0)
     # Reserve off: the manual minimum sets the floor.
     assert physical_floor_percent(configured_percent, {}) == pytest.approx(
         configured_percent

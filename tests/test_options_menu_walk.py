@@ -123,6 +123,8 @@ ALLOWED_OPTION_DRIFT: dict[tuple[str, str], str] = {
             "emergency_target_elevated",
             "emergency_target_storm",
             "emergency_target_announced",
+            "emergency_winter_start_month",
+            "emergency_winter_end_month",
         )
     },
     ("battery", CONF_BATTERY_MIN_SOC_PERCENT): (

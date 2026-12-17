@@ -98,10 +98,10 @@ def test_no_floor_consumer_is_below_the_cutoff(monkeypatch, state, cutoff, optio
 
 
 @pytest.mark.parametrize("cutoff", [12.0, 30.0])
-def test_reserve_on_floor_ignores_a_lower_option_but_keeps_a_higher_one(cutoff):
+def test_reserve_on_floor_ignores_the_manual_option(cutoff):
     on = {CONF_EMERGENCY_RESERVE_ENABLED: True}
     assert physical_floor_percent(5.0, on, cutoff) == cutoff
-    assert physical_floor_percent(50.0, on, cutoff) == 50.0
+    assert physical_floor_percent(50.0, on, cutoff) == cutoff
     assert physical_floor(5.0, on, cutoff).confirmed is True
     assert physical_floor(5.0, on, None).confirmed is False
 
@@ -154,7 +154,8 @@ def test_bridge_and_runner_lp_floor(state, cutoff, option):
     # The same rule on both paths: the known cutoff is the lower bound. With
     # the reserve off an unreadable cutoff leaves the raw option.
     floor = via_bridge
-    assert floor >= (option if not enabled else max(option, _bound(cutoff)))
+    # Reserve on: the manual option is ignored, only the cutoff bounds it.
+    assert floor >= (option if not enabled else _bound(cutoff))
     if cutoff is not None:
         assert floor >= cutoff
 
@@ -230,7 +231,7 @@ def test_shadow_and_outage_shadow_call_sites(state, cutoff):
         battery_plan=None,
         _read_soc_percent=lambda: 100.0,
     )
-    expected = max(option, _bound(cutoff)) / 100.0
+    expected = (_bound(cutoff) if enabled else max(option, _bound(cutoff))) / 100.0
     # No battery plan yet: the write floor falls back to the corrected floor.
     assert shadow._write_floor_kwh(coord) == pytest.approx(expected * capacity)
     # The outage-shadow budget starts from full: usable = (1 - floor) * capacity.

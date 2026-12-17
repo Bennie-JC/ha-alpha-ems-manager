@@ -4,15 +4,30 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
+from datetime import UTC, date
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from custom_components.alpha_ems_manager import ems_bridge, ems_runner
+from custom_components.alpha_ems_manager.ems.emergency_reserve import runtime as rt
+from custom_components.alpha_ems_manager.ems.tariffs.registry import load_registry
+from custom_components.alpha_ems_manager.ems.tariffs.terms import (
+    ProfileConfirmation,
+    UserTerms,
+)
+from custom_components.alpha_ems_manager.ems.tariffs.timeline import ProfileTimeline
 from custom_components.alpha_ems_manager.ems_bridge import build_problem_inputs
+from custom_components.alpha_ems_manager.ems_runtime import registry_notice
 from custom_components.alpha_ems_manager.price_forecast import PriceForecast
+from tests import test_lp_recovery_charge as lp_recovery
+from tests.test_ems_price_fill import TARIFF, _view_with_supplier
 from tests.test_ems_shadow_runner import (
+    CONFIG_FIELDS,
     NOW,
+    TZ,
     _coordinator,
     _snapshot,
     _view,
@@ -170,3 +185,154 @@ def test_controller_does_not_execute_the_market_plan():
     assert targets == ()
     assert selector.blocked_reason == "blocked_unconfirmed_tariffs"
     assert selector.own_mode_active
+
+
+# --- Chain: unconfirmed purchase markup, per catalogue supplier (#2649) ---
+
+_REGISTRY_JSON = (
+    Path(ems_runner.__file__).parent / "ems" / "tariffs" / "data" / "registry.json"
+)
+_NOW_DATE = NOW.date()
+
+
+def _catalogue_profiles() -> list[dict]:
+    """One catalogue profile per supplier/contract that is valid on ``NOW``."""
+    out = []
+    for p in json.loads(_REGISTRY_JSON.read_text())["profiles"]:
+        starts = date.fromisoformat(p["valid_from"]) <= _NOW_DATE
+        ends = p.get("valid_to")
+        if starts and (ends is None or date.fromisoformat(ends) > _NOW_DATE):
+            out.append(p)
+    return out
+
+
+def _with_unconfirmed_markup(profile: dict) -> dict:
+    """The catalogue profile with a synthetic, unconfirmed ``purchase_markup``."""
+    markup = {
+        "kind": "purchase_markup",
+        "value": 0.02,
+        "unit": "eur_per_kwh",
+        "incl_vat": True,
+        "condition": None,
+        "confirmed": False,
+        "note": None,
+    }
+    kept = [c for c in profile["components"] if c["kind"] != "purchase_markup"]
+    return {**profile, "components": [*kept, markup]}
+
+
+def _prepare(options: dict, inputs):
+    now = NOW.astimezone(UTC)
+    coord = SimpleNamespace(hass=None, emergency_reserve=None)
+    return asyncio.run(
+        lp_recovery._runtime().async_prepare(coord, options, now, inputs)
+    )
+
+
+_PROFILES = _catalogue_profiles()
+_LOW_SOC_KWH = 0.5  # 5% of the 10 kWh battery: below every reserve floor used here
+
+
+def test_the_catalogue_has_suppliers_to_parametrise_over():
+    assert len(_PROFILES) >= 3
+    assert len({p["supplier_id"] for p in _PROFILES}) >= 3
+
+
+@pytest.mark.parametrize("reserve_state", lp_recovery.STATES)
+@pytest.mark.parametrize(
+    "profile",
+    _PROFILES,
+    ids=lambda p: f"{p['supplier_id']}-{p['contract_id']}",
+)
+def test_unconfirmed_markup_keeps_recovery_but_blocks_arbitrage(
+    profile, reserve_state, monkeypatch
+):
+    from custom_components.alpha_ems_manager.diagnostics import _tariff_gate_block
+    from custom_components.alpha_ems_manager.ems.optimizer.result import solve_plan
+
+    profile = _with_unconfirmed_markup(profile)
+    registry = load_registry(
+        {
+            "schema_version": 1,
+            "data_version": 1,
+            "generated_at": "2026-12-01T08:00:00+00:00",
+            "profiles": [profile],
+        }
+    )
+    # The version is confirmed as a whole, but no single component is.
+    terms = UserTerms(
+        confirmations=(
+            ProfileConfirmation(
+                profile["version"],
+                date.fromisoformat(profile["valid_from"]),
+                frozenset(),
+                frozenset(),
+            ),
+        )
+    )
+    timeline = ProfileTimeline.build(
+        registry, terms, profile["supplier_id"], profile["contract_id"], TZ
+    )
+    monkeypatch.setattr(registry_notice, "resolve_timeline", lambda cfg, tz: timeline)
+
+    cfg = {
+        **CONFIG_FIELDS,
+        **TARIFF,
+        "supplier_id": profile["supplier_id"],
+        "contract_id": profile["contract_id"],
+        "battery_min_soc_percent": lp_recovery.MIN_SOC * 100,
+    }
+    snap = ems_runner.snapshot_from_refresh(
+        SimpleNamespace(config=SimpleNamespace(**cfg)), NOW, _view_with_supplier(96)
+    )
+    snap = dataclasses.replace(snap, soc_kwh=_LOW_SOC_KWH)
+
+    # Assessment: the markup is the reason, the tariffs are unconfirmed.
+    assert snap.tariffs_confirmed is False
+    assert "unconfirmed_supplier_profile:purchase_markup" in snap.tariff_reasons
+    assert snap.tariff_gate.safe_behaviour == "block_arbitrage"
+
+    inputs = build_problem_inputs(snap).inputs
+    assert inputs is not None and inputs.problem.block_arbitrage is True
+    # NOW is in the default winter window: pin the winter target to the state's
+    # normal target so that "not raised" really means no raised step.
+    options = lp_recovery._options(reserve_state)
+    if options:
+        options[rt.CONF_EMERGENCY_TARGET_WINTER] = lp_recovery._NORMAL[reserve_state]
+    out = _prepare(options, inputs)
+    problem = out.problem
+    # The reserve (and its higher floor when raised) owns the recovery target.
+    floor = max(lp_recovery.MIN_SOC, lp_recovery._NORMAL[reserve_state] or 0.0)
+    shortfall = floor * 10.0 - _LOW_SOC_KWH
+    assert problem.recovery_grid_charge_kwh == pytest.approx(shortfall)
+
+    plan = solve_plan(problem, time_limit_s=60)
+    assert plan.steps
+    grid = sum(s.grid_charge_kwh for s in plan.steps)
+    # Recovery charges from the grid, but never beyond the shortfall (no arbitrage).
+    # The grid kWh may be below the shortfall: PV in the first steps and the charge
+    # efficiency (stored kWh = grid kWh * efficiency) cover the rest, so the
+    # reserve is judged on the resulting state of charge, not on the grid energy.
+    assert grid > 0.0
+    assert grid <= shortfall + 1e-4
+    soc = [s.soc_kwh for s in plan.steps]
+    assert soc[0] > _LOW_SOC_KWH
+    assert soc[-1] >= floor * 10.0 - 1e-4  # the reserve is refilled to the floor
+    for i, step in enumerate(plan.steps):
+        assert step.export_kwh <= step.pv_used_kwh + 1e-6
+        assert step.export_kwh <= float(problem.pv_kwh[i]) + 1e-6
+
+    # Diagnostics: the gate of the same snapshot, as the sensor dump shows it.
+    coord = SimpleNamespace(
+        ems_shadow=SimpleNamespace(tariff_gate=snap.tariff_gate),
+        config=SimpleNamespace(
+            supplier_id=profile["supplier_id"], contract_id=profile["contract_id"]
+        ),
+    )
+    block = _tariff_gate_block(coord, _NOW_DATE)
+    # The gate has no literal "unconfirmed": an unconfirmed markup yields no
+    # usable terms, so the status is "missing" (never "confirmed"/"announced").
+    assert block["tariff_status"] in ("assumed", "missing")
+    assert "unconfirmed_supplier_profile:purchase_markup" in block["reasons"]
+    assert block["safe_behaviour"]
+    assert block["supplier_id"] == profile["supplier_id"]

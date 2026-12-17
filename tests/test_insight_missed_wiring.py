@@ -94,8 +94,9 @@ def _run(coord: Any) -> None:
 
 
 def test_day_close_stores_the_report_object_and_diagnostics_show_it() -> None:
-    # The expected 0.25 EUR is the wear-free value: switch the wear off explicitly.
-    coord = _coord(_record(), options={CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.0})
+    # The expected 0.25 EUR is the wear-free value. A stored 0.0 is inert now, so
+    # the wear is made negligible with a derived value from a tiny investment.
+    coord = _coord(_record(), options={"battery_investment_eur": 1e-6})
     coord.insight_reports["quality"] = sentinel = object()
     _run(coord)
     report = coord.insight_reports["missed"]
@@ -320,13 +321,14 @@ def test_a_failing_findings_build_is_swallowed_and_keeps_regret() -> None:
 
 def _captured_wear(coord: Any) -> float:
     seen: list[float] = []
-    real = missed_mod.wear_dc_from_ac_option
+    real = missed_mod.wear_for_battery
 
-    def spy(wear: float, eta_c: float, eta_d: float) -> float:
-        seen.append(wear)
-        return real(wear, eta_c, eta_d)
+    def spy(snapshot: Any, battery: Any) -> Any:
+        resolved = real(snapshot, battery)
+        seen.append(resolved.eur_per_dc_kwh)
+        return resolved
 
-    with patch.object(missed_mod, "wear_dc_from_ac_option", spy):
+    with patch.object(missed_mod, "wear_for_battery", spy):
         _run(coord)
     assert seen
     return seen[0]
@@ -336,20 +338,38 @@ def test_day_close_uses_the_planner_wear_with_the_capacity_raise() -> None:
     from custom_components.alpha_ems_manager.ems.insight.capacity_trend import (
         CapacityTrendState,
     )
-    from custom_components.alpha_ems_manager.ems_bridge import (
-        resolved_wear_eur_per_kwh,
-    )
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
 
     trend = CapacityTrendState()
     trend.factor, trend.status = 1.5, "raising"
     trend.evidence_day = date.today().isoformat()
-    coord = _coord(_record())
-    coord.config.battery_throughput_cost_eur_per_kwh = 0.02
-    coord.capacity_trend = trend
-    assert _captured_wear(coord) == pytest.approx(0.03)
-    assert _captured_wear(coord) == pytest.approx(resolved_wear_eur_per_kwh(coord))
-    # an override wins over the raise, on the same path
-    over = _coord(_record(), options={CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 0.04})
-    over.config.battery_throughput_cost_eur_per_kwh = 0.04
+    options = {"battery_investment_eur": 10000.0}
+    plain = _coord(_record(), options=options)
+    raised = _coord(_record(), options=options)
+    raised.capacity_trend = trend
+    derived = 10000.0 / (10000 * 2.0)
+    assert _captured_wear(plain) == pytest.approx(derived)
+    assert _captured_wear(raised) == pytest.approx(derived * 1.5)
+    assert _captured_wear(raised) == pytest.approx(
+        resolved_wear_dc(raised).eur_per_dc_kwh
+    )
+    # an override wins over the raise, on the same path (efficiency 100 %: eta 1)
+    over = _coord(_record(), options={CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH: 1.0})
     over.capacity_trend = trend
-    assert _captured_wear(over) == pytest.approx(0.04)
+    assert _captured_wear(over) == pytest.approx(1.0 * 2.0)
+
+
+def test_day_close_uses_the_learned_usage_ratio_like_the_other_readers() -> None:
+    from custom_components.alpha_ems_manager.ems_bridge import resolved_wear_dc
+
+    days = {
+        f"2026-01-{i + 1:02d}": {"step_quarters": 96, "throughput_kwh": 3.0}
+        for i in range(40)
+    }
+    options = {"battery_investment_eur": 10000.0}
+    plain = _coord(_record(), options=options)
+    used = _coord(_record(), options=options)
+    used.wear_exposure = SimpleNamespace(days=days)
+    assert resolved_wear_dc(used).inputs["usage_ratio"] is not None
+    assert _captured_wear(used) == pytest.approx(resolved_wear_dc(used).eur_per_dc_kwh)
+    assert _captured_wear(used) < _captured_wear(plain)

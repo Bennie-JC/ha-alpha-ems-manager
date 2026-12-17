@@ -280,7 +280,7 @@ def test_bundled_frank_2026_purchase_compensation_is_a_feed_in_markup():
     profile = profile_at(reg, "frank-energie", "dynamic", date(2026, 6, 1))
     kinds = {c.kind: c for c in profile.components}
     assert "feed_in_fee_per_kwh" not in kinds
-    assert kinds["feed_in_markup"].value == 0.0182
+    assert kinds["feed_in_markup"].value == 0.01815
     assert kinds["feed_in_markup"].unit == "eur_per_kwh"
     assert not kinds["feed_in_markup"].confirmed
     bonus = kinds["feed_in_bonus"]
@@ -308,8 +308,8 @@ def test_frank_2026_purchase_markup_pins_value_vat_and_source():
 def test_frank_2026_feed_in_markup_pins_value_vat_and_source():
     _, _, kinds = _frank_2026()
     c = kinds["feed_in_markup"]
-    assert c.value == 0.0182
-    assert c.incl_vat is False
+    assert c.value == 0.01815
+    assert c.incl_vat is True
     assert c.confirmed is False
     assert c.source_url.startswith("https://frankenergie.nl/")
     assert c.source_date == date(2026, 12, 13)
@@ -425,7 +425,7 @@ def test_frank_2026_markup_is_added_to_the_export_price_when_confirmed():
         for c in profile.components
     )
     confirmed = dataclasses.replace(profile, components=comps)
-    assert export(confirmed) == pytest.approx(0.1182)
+    assert export(confirmed) == pytest.approx(0.11815)
 
 
 def test_bundled_other_suppliers_are_unconfirmed_unless_individually_sourced():
@@ -545,7 +545,11 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
         "purchase_markup": None,
         "fixed_monthly": None,
     }
-    assert got["zonneplan"] == {"feed_in_markup": 0.02, "feed_in_bonus": 0.1}
+    assert got["zonneplan"] == {
+        "feed_in_markup": 0.02,
+        "feed_in_bonus": 0.1,
+        "purchase_markup": 0.02,
+    }
     assert got["tibber"] == {
         "purchase_markup": 0.018,
         "fixed_monthly": 6.99,
@@ -554,13 +558,19 @@ def test_bundled_2027_confirmed_components_only_carry_known_values():
     assert got["anwb-energie"] == {
         "purchase_markup": 0.017,
         "feed_in_fee_per_kwh": 0.0,
+        "fixed_monthly": None,
     }
-    assert got["nextenergy"] == {"feed_in_fee_per_kwh": 0.0, "feed_in_markup": 0.5}
+    assert got["nextenergy"] == {
+        "feed_in_fee_per_kwh": 0.0,
+        "feed_in_markup": 0.5,
+        "purchase_markup": None,
+        "fixed_monthly": None,
+    }
 
 
 _SOURCED_CONFIRMED = {
     ("frank-energie", 2027): {"feed_in_markup"},
-    ("zonneplan", 2027): {"feed_in_markup", "feed_in_bonus"},
+    ("zonneplan", 2027): {"feed_in_markup", "feed_in_bonus", "purchase_markup"},
     ("tibber", 2026): {"feed_in_fee_per_kwh"},
     ("tibber", 2027): {"feed_in_fee_per_kwh"},
     ("anwb-energie", 2026): set(),
@@ -597,8 +607,130 @@ def test_bundled_over_confirmed_terms_are_assumed_with_unchanged_value(
     assert comp.note
 
 
-def test_bundled_data_version_is_twelve():
-    assert load_bundled().data_version == 12
+def test_bundled_data_version_is_fifteen():
+    assert load_bundled().data_version == 15
+
+
+@pytest.mark.parametrize("with_status", [False, True])
+@pytest.mark.parametrize("missing", ["source_url", "source_date"])
+def test_confirmed_component_requires_both_source_fields(missing, with_status):
+    fields = {"source_url": _URL, "source_date": "2026-11-01"}
+    fields[missing] = None
+    if with_status:
+        fields["status"] = "confirmed"
+    with pytest.raises(ValueError, match=f"{missing} is required"):
+        load_registry(_with_comps(_comp(**fields)))
+
+
+def test_bundled_frank_2027_floor_has_source_fields():
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import profile_at
+
+    profile = profile_at(load_bundled(), "frank-energie", "dynamic", date(2027, 1, 1))
+    floor = next(c for c in profile.components if c.kind == "feed_in_markup")
+    assert floor.confirmed
+    assert floor.source_url and floor.source_url.startswith("https://")
+    assert floor.source_date is not None
+
+
+def test_bundled_frank_2027_blocks_on_purchase_markup_only():
+    from custom_components.alpha_ems_manager.ems.tariffs import (
+        TariffOptions,
+        assess_tariffs,
+    )
+    from custom_components.alpha_ems_manager.ems.tariffs.registry import profile_at
+    from custom_components.alpha_ems_manager.ems.tariffs.terms import Resolution
+
+    day = date(2027, 3, 1)
+    profile = profile_at(load_bundled(), "frank-energie", "dynamic", day)
+    opts = TariffOptions(rules_from=date(2027, 1, 1), energy_tax_eur_kwh=0.12)
+    reasons = assess_tariffs(opts, Resolution(profile, False, ()), day).reasons
+    assert "unconfirmed_supplier_profile:purchase_markup" in reasons
+    assert "unconfirmed_supplier_profile:fixed_monthly" not in reasons
+    fixed = next(c for c in profile.components if c.kind == "fixed_monthly")
+    assert "non-blocking" in fixed.note
+
+
+def test_bundled_2027_energy_tax_stays_announced_without_primary_vote_source():
+    reg = load_bundled()
+    rule = next(r for r in reg.statutory_rules if r.year == 2027)
+    assert rule.status == "announced"
+    assert "not yet confirmed in a primary source" in rule.note
+
+
+# --- quoted-value check for confirming a statutory year ---------------------
+
+
+def _stat_doc(**over) -> dict:
+    doc = _doc()
+    rule = {
+        "year": 2027,
+        "valid_from": "2027-01-01",
+        "energy_tax_eur_kwh": 0.088,
+        "tax_reduction_eur_year": 519.58,
+        "status": "confirmed",
+        "source_url": "https://example.invalid/staatsblad",
+        "source_date": "2026-12-20",
+        "source_quote": "De tarieven bedragen 0,088 euro per kWh.",
+    }
+    rule.update(over)
+    rule = {k: v for k, v in rule.items() if v is not _DROP}
+    doc["statutory_rules"] = [rule]
+    return doc
+
+
+_DROP = object()
+
+
+@pytest.mark.parametrize("field", ["source_url", "source_date", "source_quote"])
+def test_confirmed_statutory_rule_requires_source_fields(field):
+    with pytest.raises(ValueError, match=field):
+        load_registry(_stat_doc(**{field: _DROP}))
+
+
+def test_confirmed_statutory_rule_requires_https_source_url():
+    with pytest.raises(ValueError, match="source_url"):
+        load_registry(_stat_doc(source_url="http://example.invalid/x"))
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "De tarieven bedragen 0,088 euro per kWh.",
+        "Energy tax is 0.088 EUR/kWh excl. VAT.",
+    ],
+)
+def test_confirmed_statutory_rule_with_matching_quote_is_accepted(quote):
+    reg = load_registry(_stat_doc(source_quote=quote))
+    rule = reg.statutory_rules[0]
+    assert rule.status == "confirmed"
+    assert rule.source_quote == quote
+
+
+@pytest.mark.parametrize(
+    "quote",
+    ["De tarieven bedragen 0,089 euro per kWh.", "Rate 10,0880 and 1,088", "no rate"],
+)
+def test_confirmed_statutory_rule_with_mismatching_quote_is_rejected(quote):
+    with pytest.raises(ValueError, match="source_quote"):
+        load_registry(_stat_doc(source_quote=quote))
+
+
+def test_announced_statutory_rule_needs_no_quote():
+    reg = load_registry(_stat_doc(status="announced", source_quote=_DROP))
+    assert reg.statutory_rules[0].source_quote is None
+
+
+def test_bundled_confirmed_2026_rule_still_loads_without_quote():
+    rule = next(r for r in load_bundled().statutory_rules if r.year == 2026)
+    assert rule.status == "confirmed"
+    assert rule.source_quote is None
+
+
+def test_bundled_2027_energy_tax_is_announced_with_value_0_088():
+    rule = next(r for r in load_bundled().statutory_rules if r.year == 2027)
+    assert rule.status == "announced"
+    assert rule.energy_tax_eur_kwh == 0.088
+    assert rule.source_quote is None
 
 
 # --- optional contract type, price source and per-component status ---------
@@ -614,6 +746,8 @@ def _comp(**over) -> dict:
         "incl_vat": True,
         "condition": None,
         "confirmed": True,
+        "source_url": _URL,
+        "source_date": "2026-11-01",
         "note": None,
     }
     comp.update(over)
@@ -639,7 +773,7 @@ def test_schema_version_stays_one_and_legacy_document_gets_defaults():
     first = reg.profiles[0].components
     assert first[0].status == "confirmed"  # confirmed: true, no status key
     assert first[1].status == "assumed"  # confirmed: false, no status key
-    assert first[0].source_url is None and first[0].source_date is None
+    assert first[1].source_url is None and first[1].source_date is None
 
 
 def test_new_optional_keys_load_with_the_unchanged_version_check():
@@ -689,8 +823,8 @@ def test_fixed_contract_carries_supply_markup_and_fixed_monthly():
 @pytest.mark.parametrize(
     ("comp", "profile_over", "field"),
     [
-        (_comp(status="confirmed", source_date="2026-11-01"), {}, "source_url"),
-        (_comp(status="confirmed", source_url=_URL), {}, "source_date"),
+        (_comp(status="confirmed", source_url=None), {}, "source_url"),
+        (_comp(status="confirmed", source_date=None), {}, "source_date"),
         (_comp(status="confirmed", source_url="http://x.invalid/a"), {}, "source_url"),
         (_comp(status="bogus"), {}, "status"),
         (_comp(status="missing"), {}, "status"),  # contradicts confirmed: true
@@ -903,3 +1037,67 @@ def test_shipped_registry_stays_schema_1_without_legal_rates():
     reg = load_bundled()
     assert reg.schema_version == 1
     assert reg.legal_rates == ()
+
+
+def test_registry_components_have_explicit_status_and_source_when_confirmed():
+    import json
+    from pathlib import Path
+
+    import custom_components.alpha_ems_manager.ems.tariffs as pkg
+
+    doc = json.loads((Path(pkg.__file__).parent / "data" / "registry.json").read_text())
+    for profile in doc["profiles"]:
+        if profile["valid_from"] != "2027-01-01":
+            continue
+        for comp in profile["components"]:
+            where = (profile["supplier_id"], profile["valid_from"], comp["kind"])
+            assert comp.get("status") in {"confirmed", "assumed", "missing"}, where
+            if comp["status"] == "confirmed":
+                assert comp["confirmed"] is True, where
+                assert str(comp.get("source_url", "")).startswith("https://"), where
+                assert comp.get("source_date"), where
+            else:
+                assert comp["confirmed"] is False, where
+            if comp["status"] == "missing":
+                assert comp["value"] is None, where
+
+
+def test_zonneplan_2027_purchase_markup_is_sourced_and_reconfirmed():
+    # The confirmed 2027 purchase fee changes the import price, so the
+    # profile carries a new version: a confirmation of version 1 no longer
+    # covers it and the user is asked again.
+    profile = profile_at(load_bundled(), "zonneplan", "dynamic", date(2027, 1, 1))
+    assert profile is not None and profile.version == 2
+    (comp,) = [c for c in profile.components if c.kind == "purchase_markup"]
+    assert (comp.value, comp.incl_vat, comp.status) == (0.02, True, "confirmed")
+    assert comp.source_url == "https://www.zonneplan.nl/energie/zonnepanelen"
+    assert comp.source_date is not None
+
+
+def test_2027_unpublished_components_carry_their_source_and_stay_unpriced():
+    reg = load_bundled()
+    for supplier, kind in (
+        ("anwb-energie", "fixed_monthly"),
+        ("nextenergy", "purchase_markup"),
+        ("nextenergy", "fixed_monthly"),
+    ):
+        profile = profile_at(reg, supplier, "dynamic", date(2027, 1, 1))
+        (comp,) = [c for c in profile.components if c.kind == kind]
+        assert comp.status == "missing" and comp.value is None, (supplier, kind)
+        assert not comp.confirmed, (supplier, kind)
+        assert comp.source_url.startswith("https://"), (supplier, kind)
+
+
+def test_zonneplan_2027_is_not_auto_confirmed_from_2026():
+    # data_version 15 adds a confirmed purchase fee to Zonneplan 2027; the
+    # auto-confirm path must not copy the 2026 confirmation onto it.
+    from custom_components.alpha_ems_manager.ems.tariffs.update_class import (
+        classify_update,
+    )
+
+    reg = load_bundled()
+    old = profile_at(reg, "zonneplan", "dynamic", date(2026, 6, 1))
+    new = profile_at(reg, "zonneplan", "dynamic", date(2027, 1, 1))
+    result = classify_update(old, new)
+    assert not result.same_terms
+    assert "kind_added:purchase_markup" in result.reasons

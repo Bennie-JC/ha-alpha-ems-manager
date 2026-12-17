@@ -473,6 +473,8 @@ def _agreement_registry(components):
             "incl_vat": True,
             "condition": None if seen[kind] == 1 else f"extra{seen[kind]}",
             "confirmed": True,
+            "source_url": "https://example.invalid/proof",
+            "source_date": "2026-11-01",
             "note": None,
         }
 

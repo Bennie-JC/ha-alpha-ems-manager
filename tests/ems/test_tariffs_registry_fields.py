@@ -32,7 +32,7 @@ CompKey = tuple[str, str | None]
 EXPECTED: dict[ROW, dict[CompKey, tuple[float | None, str, bool, bool]]] = {
     ("frank-energie", D("2026-01-01")): {
         ("purchase_markup", None): (0.01815, "supplier_cost", True, False),
-        ("feed_in_markup", None): (0.0182, "compensation", False, False),
+        ("feed_in_markup", None): (0.01815, "compensation", True, False),
         # VAT basis corrected to incl. 21% by #2338; still unconfirmed.
         ("fixed_monthly", None): (7.0, "fixed_cost", True, False),
         ("feed_in_bonus", "frank_panel_control_daytime"): (
@@ -65,6 +65,8 @@ EXPECTED: dict[ROW, dict[CompKey, tuple[float | None, str, bool, bool]]] = {
             False,
             True,
         ),
+        # Published incl. VAT and stated to continue from 2027 (#2647).
+        ("purchase_markup", None): (0.02, "supplier_cost", True, True),
     },
     ("tibber", D("2026-09-01")): {
         ("purchase_markup", None): (0.018, "supplier_cost", True, False),
@@ -83,6 +85,8 @@ EXPECTED: dict[ROW, dict[CompKey, tuple[float | None, str, bool, bool]]] = {
     ("anwb-energie", D("2027-01-01")): {
         ("purchase_markup", None): (0.017, "supplier_cost", True, False),
         ("feed_in_fee_per_kwh", None): (0.0, "cost", True, True),
+        # No 2027 amount published (#2647): missing, null, never 0.
+        ("fixed_monthly", None): (None, "fixed_cost", False, False),
     },
     ("nextenergy", D("2026-01-01")): {
         ("purchase_markup", None): (0.021, "supplier_cost", True, False),
@@ -91,6 +95,9 @@ EXPECTED: dict[ROW, dict[CompKey, tuple[float | None, str, bool, bool]]] = {
     ("nextenergy", D("2027-01-01")): {
         ("feed_in_fee_per_kwh", None): (0.0, "cost", True, True),
         ("feed_in_markup", None): (0.5, "compensation", False, True),
+        # Set per customer in the contract confirmation (#2647): missing.
+        ("purchase_markup", None): (None, "supplier_cost", False, False),
+        ("fixed_monthly", None): (None, "fixed_cost", False, False),
     },
 }
 
