@@ -237,6 +237,15 @@ def _load_terms(cfg: Any, registry: Registry | None, today: date) -> UserTerms:
     )
 
 
+def catalogue_and_terms(cfg: Any) -> tuple[Registry | None, UserTerms]:
+    """Bundled registry and the stored user terms; ``(None, empty)`` if unreadable."""
+    try:
+        registry = _registry()
+        return registry, _load_terms(cfg, registry, dt_util.now().date())
+    except (ValueError, OSError):
+        return None, UserTerms()
+
+
 def resolve_timeline(cfg: Any, tz: tzinfo) -> ProfileTimeline:
     """Per-quarter profile timeline for the configured supplier.
 

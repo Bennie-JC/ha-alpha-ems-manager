@@ -618,7 +618,12 @@ from .ems.prices.types import build_price_day
 from .ems.tariffs import priced_intervals
 from .ems.tariffs.all_in import AllInPriceService
 from .ems.tariffs.from_options import tariff_rules_missing
-from .ems.tariffs.status_check import TariffStatusCheck, check_next_year
+from .ems.tariffs.status_check import (
+    SupplierNextYear,
+    TariffStatusCheck,
+    check_all_suppliers,
+    check_next_year,
+)
 from .ems_bridge import entry_options, resolve_coordinator_efficiency
 from .ems_evidence_store import EmsEvidenceStore
 from .ems_history import issued_base_by_quarter, issued_pv_by_quarter
@@ -693,7 +698,11 @@ from .ems_runtime.load_models import teach_load_models
 from .ems_runtime.price_notice import PriceNotice, sync_price_issue
 from .ems_runtime.price_options import resolve_price_options
 from .ems_runtime.prices import update_price_history
-from .ems_runtime.registry_notice import effective_rules, resolve_timeline
+from .ems_runtime.registry_notice import (
+    catalogue_and_terms,
+    effective_rules,
+    resolve_timeline,
+)
 from .ems_runtime.reserve_enforcement_notice import sync_reserve_enforcement_issue
 from .ems_runtime.roles import (
     build_role_accumulators,
@@ -2267,6 +2276,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         #: Daily local tariff status check (in memory only, ``None`` before the
         #: first run); diagnostics read it as ``tariff_status_check``.
         self.tariff_status_check: TariffStatusCheck | None = None
+        #: Same check for every catalogue supplier contract, computed with it.
+        self.tariff_status_check_all: tuple[SupplierNextYear, ...] | None = None
         #: Source tag handed to every new day record; recomputed only here and in
         #: ``refresh_source_tag`` (an options update reloads the entry), never
         #: per quarter.
@@ -3372,6 +3383,10 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             resolve_timeline(self.config, dt_util.get_default_time_zone()),
             effective_rules(),
             today,
+        )
+        registry, terms = catalogue_and_terms(self.config)
+        self.tariff_status_check_all = check_all_suppliers(
+            registry, effective_rules(), today, terms
         )
 
     @callback
