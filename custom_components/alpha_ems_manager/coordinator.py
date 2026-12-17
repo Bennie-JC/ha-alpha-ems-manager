@@ -16258,7 +16258,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             wear = throughput = None
             for sealed in self.ems_shadow.net_return.sealed_days():
                 if sealed.date == iso:
-                    wear = sealed.wear_eur
+                    # ``SealedDay.wear_eur`` is a negative return component; the
+                    # finance row carries wear as a positive cost.
+                    wear = None if sealed.wear_eur is None else -sealed.wear_eur
                     throughput = sealed.throughput_dc_kwh
                     break
             row = build_day_row(

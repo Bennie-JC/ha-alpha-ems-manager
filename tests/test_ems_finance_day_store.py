@@ -130,7 +130,7 @@ def _fake_coordinator(
         if with_sources
         else None
     )
-    sealed = SimpleNamespace(date=iso, wear_eur=0.4, throughput_dc_kwh=10.0)
+    sealed = SimpleNamespace(date=iso, wear_eur=-0.4, throughput_dc_kwh=10.0)
     return SimpleNamespace(
         finance_day_store=store,
         evidence_store=SimpleNamespace(get_day=lambda d: sections),
