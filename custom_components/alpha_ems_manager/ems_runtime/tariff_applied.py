@@ -50,6 +50,8 @@ def set_candidate_version(
         mirror[entry_id] = version
 
 
-def candidate_version(hass: HomeAssistant, entry_id: str) -> int | None:
+def candidate_version(hass: HomeAssistant | None, entry_id: str) -> int | None:
     """Version of the downloaded, not yet confirmed registry update, if any."""
+    if hass is None:
+        return None
     return hass.data.get(DOMAIN, {}).get(CANDIDATE_KEY, {}).get(entry_id)

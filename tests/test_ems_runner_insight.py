@@ -236,7 +236,7 @@ def test_feed_net_return_charges_the_configured_wear():
         battery_capacity_kwh=10.0,
     )
     coord.entry = SimpleNamespace(
-        data={}, options={"battery_throughput_cost_eur_per_kwh": 0.04}
+        data={}, options={"battery_throughput_cost_eur_per_kwh": 0.10}
     )
     coord.read_flows.return_value = _flows()
     coord.read_soc_percent.return_value = 50.0
@@ -257,8 +257,10 @@ def test_feed_net_return_charges_the_configured_wear():
         (t + timedelta(minutes=15), 0.0, *price),
     ]
     runner.feed_net_return(coord, t + timedelta(minutes=15), view)
-    # 1 kWh DC discharge at 0.04 * (1 + 1) EUR per DC kWh
-    assert runner.net_totals[0] == pytest.approx(-0.08 * 1.0)
+    # The stored 0.10 is a floor well above the derived 0.055 EUR per kWh
+    # throughput (default cost and cycles, 10 kWh), so it is what is charged:
+    # 1 kWh DC discharge at 0.10 * (1 + 1) EUR per DC kWh
+    assert runner.net_totals[0] == pytest.approx(-0.20 * 1.0)
 
 
 def test_unplanned_quarter_reaches_only_wear_exposure():
