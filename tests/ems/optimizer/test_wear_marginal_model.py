@@ -118,11 +118,11 @@ def test_warranty_terms_five_entries_and_sources() -> None:
 
 
 @pytest.mark.parametrize("cycles", [3110, 4000])
-def test_user_cycles_are_a_user_option_assumption(cycles) -> None:
+def test_life_option_does_not_touch_the_sourced_cycles(cycles) -> None:
     t = warranty_terms({"battery_warranty_cycles": cycles})[
         "guaranteed_throughput_cycles"
     ]
-    assert (t.value, t.source, t.status) == (cycles, "user option", "assumption")
+    assert (t.value, t.status) == (3110, "confirmed")
 
 
 def test_default_cycles_equal_table() -> None:

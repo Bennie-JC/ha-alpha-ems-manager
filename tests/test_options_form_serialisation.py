@@ -253,6 +253,7 @@ async def test_advanced_step_netting_period_stored_shapes_serialise_and_submit(
         ("emergency", "emergency_winter_end_month"),
         ("advanced", "battery_throughput_cost_eur_per_kwh"),
         ("economics", "battery_warranty_cycles"),
+        ("economics", "battery_expected_life_cycles"),
     ],
 )
 @pytest.mark.parametrize("stored", [None])

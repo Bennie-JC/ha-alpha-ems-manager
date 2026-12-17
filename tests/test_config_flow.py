@@ -754,14 +754,39 @@ async def test_control_step_offers_the_schedule_fields_and_keeps_other_options(
             assert options[key] == old
 
 
+async def test_options_economics_form_serialises_with_expected_life(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    """The new field is optional (absent submits cleanly) and has no default."""
+    import voluptuous_serialize
+    from homeassistant.helpers import config_validation as cv
+    from homeassistant.helpers.json import json_dumps
+
+    result = await open_options(hass, setup_integration.entry_id, "economics")
+    fields = voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer
+    )
+    json_dumps(fields)
+    life = next(f for f in fields if f["name"] == "battery_expected_life_cycles")
+    assert life["optional"] is True
+    assert life["selector"]["number"]["min"] == 100
+    assert life["selector"]["number"]["max"] == 20000
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {})
+    assert not result.get("errors")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert "battery_expected_life_cycles" not in setup_integration.options
+
+
 @pytest.mark.parametrize(
     "stored",
     [
         {},
         {"battery_warranty_cycles": 4000, "battery_residual_value_percent": 25},
         {"battery_warranty_cycles": None, "battery_residual_value_percent": None},
+        {"battery_expected_life_cycles": 6000, "battery_warranty_cycles": 4000},
+        {"battery_expected_life_cycles": None},
     ],
-    ids=["nothing", "both", "none"],
+    ids=["nothing", "both", "none", "life_and_legacy", "life_none"],
 )
 async def test_wear_fields_serialise_and_accept_the_defaults(
     hass: HomeAssistant, setup_integration: MockConfigEntry, stored: dict[str, Any]
@@ -780,14 +805,21 @@ async def test_wear_fields_serialise_and_accept_the_defaults(
     )
     json_dumps(fields)
     names = [f["name"] for f in fields]
-    assert names.index("battery_warranty_cycles") == (
+    assert names.index("battery_expected_life_cycles") == (
         names.index("battery_subsidy_eur") + 1
+    )
+    assert names.index("battery_warranty_cycles") == (
+        names.index("battery_expected_life_cycles") + 1
     )
     assert names.index("battery_residual_value_percent") == (
         names.index("battery_warranty_cycles") + 1
     )
     by_name = {f["name"]: f for f in fields}
-    for key in ("battery_warranty_cycles", "battery_residual_value_percent"):
+    for key in (
+        "battery_expected_life_cycles",
+        "battery_warranty_cycles",
+        "battery_residual_value_percent",
+    ):
         suggested = by_name[key]["description"]["suggested_value"]
         assert suggested == stored.get(key)
 
