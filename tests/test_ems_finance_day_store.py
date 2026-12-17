@@ -1,0 +1,259 @@
+"""FinanceDayStore: sealed rows, restart, upgrade, retention, wiring."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.alpha_ems_manager import async_remove_entry
+from custom_components.alpha_ems_manager.coordinator import AlphaEmsCoordinator
+from custom_components.alpha_ems_manager.ems.insight import day_history
+from custom_components.alpha_ems_manager.ems_finance_day_store import FinanceDayStore
+
+ENTRY = "entry1"
+KEY = f"alpha_ems_manager.{ENTRY}.finance_days"
+
+
+def _row(day: str, cost: float = 1.0) -> dict[str, Any]:
+    return day_history.encode_row(
+        day_history.build_day_row(day, "1.0.0", None, None, cost, 0.1, 0.5, None)
+    )
+
+
+async def _restart(hass: HomeAssistant) -> FinanceDayStore:
+    store = FinanceDayStore(hass, ENTRY)
+    await store.async_load()
+    return store
+
+
+async def test_finance_rows_survive_restart(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = await _restart(hass)
+    rows = {f"2026-06-{d:02d}": _row(f"2026-06-{d:02d}", d) for d in range(1, 6)}
+    for day, row in rows.items():
+        assert store.put_row(day, row)
+    await store.async_flush()
+    assert KEY in hass_storage
+    again = await _restart(hass)
+    assert again.days() == sorted(rows)
+    assert {d: again.get_row(d) for d in rows} == rows
+
+
+async def test_finance_rows_survive_schema_upgrade(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    old = _row("2026-06-01")
+    del old["efficiency_source"]  # newest optional field, absent in old files
+    hass_storage[KEY] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": KEY,
+        "data": {"days": {"2026-06-01": old}},
+    }
+    store = await _restart(hass)
+    assert not store.read_only
+    assert store.get_row("2026-06-01") == old
+    decoded = day_history.decode_row(store.get_row("2026-06-01") or {})
+    assert decoded is not None and decoded.planned_net_cost_eur == 1.0
+
+
+async def test_finance_retention_400_days(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    start = date(2025, 1, 1)
+    days = [(start + timedelta(days=i)).isoformat() for i in range(450)]
+    for day in days:
+        assert store.put_row(day, _row(day))
+    assert store.days() == days[-400:]
+    assert not store.put_row(days[0], _row(days[0]))
+
+
+async def test_sealed_row_not_replaced(hass: HomeAssistant) -> None:
+    store = await _restart(hass)
+    assert store.put_row("2026-06-01", _row("2026-06-01", 1.0))
+    assert store.put_row("2026-06-01", _row("2026-06-01", 1.0))  # identical: no-op
+    assert not store.put_row("2026-06-01", _row("2026-06-01", 9.0))
+    assert store.ignored == 1
+    row = store.get_row("2026-06-01")
+    assert row is not None and row["planned_net_cost_eur"] == 1.0
+
+
+async def test_finance_store_unknown_version_read_only(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    doc = {
+        "version": 7,
+        "minor_version": 1,
+        "key": KEY,
+        "data": {"days": {"2026-06-01": {"date": "2026-06-01", "future": 1}}},
+    }
+    hass_storage[KEY] = dict(doc)
+    store = await _restart(hass)
+    assert store.read_only
+    assert not store.put_row("2026-06-02", _row("2026-06-02"))
+    await store.async_flush()
+    assert hass_storage[KEY] == doc
+
+
+async def test_finance_store_malformed_is_read_only(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    hass_storage[KEY] = {
+        "version": 1,
+        "minor_version": 1,
+        "key": KEY,
+        "data": {"days": {"not-a-date": {}}},
+    }
+    store = await _restart(hass)
+    assert store.read_only and store.days() == []
+
+
+def _fake_coordinator(
+    day: date, store: FinanceDayStore | None, *, with_sources: bool = True
+) -> Any:
+    iso = day.isoformat()
+    sections = (
+        {
+            "evaluation": {
+                "realised_cost_eur": {"value": 2.0, "label": "derived"},
+                "baseline_cost_eur": {"value": 3.0, "label": "derived"},
+                "regret_eur": {"value": 0.5, "label": "derived"},
+            },
+            "regret": {"steps": {"issued": {"value": 1.75, "label": "model"}}},
+        }
+        if with_sources
+        else None
+    )
+    sealed = SimpleNamespace(date=iso, wear_eur=0.4, throughput_dc_kwh=10.0)
+    return SimpleNamespace(
+        finance_day_store=store,
+        evidence_store=SimpleNamespace(get_day=lambda d: sections),
+        quarter_store=SimpleNamespace(get_day=lambda d: None),
+        ems_shadow=SimpleNamespace(
+            net_return=SimpleNamespace(
+                sealed_days=lambda: (sealed,) if with_sources else ()
+            )
+        ),
+        config=SimpleNamespace(battery_capacity_kwh=10.0),
+        integration_version="9.9.9",
+    )
+
+
+async def test_seal_row_input_sources(hass: HomeAssistant, monkeypatch: Any) -> None:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(
+        mod,
+        "settlement_assumptions",
+        lambda _c: {"efficiency_source": "learned", "wear_source": "option"},
+    )
+    day = date(2026, 6, 1)
+    store = await _restart(hass)
+    AlphaEmsCoordinator._seal_finance_row(_fake_coordinator(day, store), day)
+    row = store.get_row("2026-06-01")
+    assert row is not None
+    assert row["planned_net_cost_eur"] == 1.75  # issued step of the regret ladder
+    assert row["wear_eur"] == 0.4
+    assert row["cycles"] == 0.5  # 10 kWh over 2 * 10 kWh
+    assert row["actual_net_cost_eur"] == 2.0 and row["missed_eur"] == 0.5
+    assert row["efficiency_source"] == "learned"
+    assert row["version"] == "9.9.9"
+
+    # Missing sources give None plus a reason, never 0.
+    other = date(2026, 6, 2)
+    AlphaEmsCoordinator._seal_finance_row(
+        _fake_coordinator(other, store, with_sources=False), other
+    )
+    row = store.get_row("2026-06-02")
+    assert row is not None
+    for name in ("planned_net_cost_eur", "wear_eur", "cycles", "actual_net_cost_eur"):
+        assert row[name] is None
+        assert row["reasons"][name]
+
+
+async def test_day_close_seals_row_dst(hass: HomeAssistant, monkeypatch: Any) -> None:
+    from custom_components.alpha_ems_manager import coordinator as mod
+
+    monkeypatch.setattr(mod, "settlement_assumptions", lambda _c: {})
+    store = await _restart(hass)
+    for day in (date(2026, 3, 29), date(2026, 10, 25)):  # 23 h and 25 h days
+        coord = _fake_coordinator(day, store)
+        AlphaEmsCoordinator._seal_finance_row(coord, day)
+        AlphaEmsCoordinator._seal_finance_row(coord, day)  # sealed again: no change
+        assert store.get_row(day.isoformat()) is not None
+    assert store.days() == ["2026-03-29", "2026-10-25"]
+    assert store.ignored == 0
+
+
+async def test_seal_row_failure_never_raises(hass: HomeAssistant) -> None:
+    day = date(2026, 6, 1)
+    coord = _fake_coordinator(day, await _restart(hass))
+    coord.evidence_store = SimpleNamespace(get_day=MagicMock(side_effect=OSError))
+    AlphaEmsCoordinator._seal_finance_row(coord, day)
+    AlphaEmsCoordinator._seal_finance_row(SimpleNamespace(), day)  # not attached
+
+
+async def test_shutdown_flushes_finance_despite_failures() -> None:
+    order: list[str] = []
+    finance = SimpleNamespace(
+        async_flush=AsyncMock(side_effect=lambda: order.append("finance"))
+    )
+    coord = SimpleNamespace(
+        _capture_open_integration=MagicMock(),
+        store=SimpleNamespace(async_save_now=AsyncMock()),
+        runtime_store=SimpleNamespace(async_flush=AsyncMock(side_effect=OSError)),
+        evidence_store=SimpleNamespace(async_flush=AsyncMock(side_effect=OSError)),
+        history=SimpleNamespace(async_save_now=AsyncMock(side_effect=order.append)),
+        finance_day_store=finance,
+    )
+    await AlphaEmsCoordinator.async_shutdown_store(coord)
+    assert order[0] == "finance"
+    coord.history.async_save_now.assert_awaited_once()
+
+    # A failing finance flush does not stop the history flush.
+    finance.async_flush = AsyncMock(side_effect=OSError)
+    coord.history.async_save_now.reset_mock()
+    await AlphaEmsCoordinator.async_shutdown_store(coord)
+    coord.history.async_save_now.assert_awaited_once()
+
+
+async def test_finance_flushed_on_ha_stop(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, hass_storage: dict
+) -> None:
+    store = setup_integration.runtime_data.finance_day_store
+    assert store.put_row("2026-06-01", _row("2026-06-01"))
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    key = KEY.replace(ENTRY, setup_integration.entry_id)
+    assert "2026-06-01" in hass_storage[key]["data"]["days"]
+
+
+async def test_finance_flushed_on_unload(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, hass_storage: dict
+) -> None:
+    store = setup_integration.runtime_data.finance_day_store
+    assert store.put_row("2026-06-01", _row("2026-06-01"))
+    assert await hass.config_entries.async_unload(setup_integration.entry_id)
+    assert (
+        "2026-06-01"
+        in hass_storage[KEY.replace(ENTRY, setup_integration.entry_id)]["data"]["days"]
+    )
+
+
+async def test_entry_removal_removes_finance_store(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, hass_storage: dict
+) -> None:
+    entry_id = setup_integration.entry_id
+    key = KEY.replace(ENTRY, entry_id)
+    store = setup_integration.runtime_data.finance_day_store
+    store.put_row("2026-06-01", _row("2026-06-01"))
+    assert await hass.config_entries.async_unload(entry_id)
+    assert key in hass_storage
+    await async_remove_entry(hass, setup_integration)
+    assert key not in hass_storage
