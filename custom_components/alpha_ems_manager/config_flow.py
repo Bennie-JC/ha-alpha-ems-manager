@@ -4645,6 +4645,7 @@ class AlphaEmsOptionsFlow(OptionsFlow):
                     ],
                     clearable=clearable,
                     none_on_clear=clearable,
+                    flag_only=(CONF_FRANK_ENTRY_ID,),
                 )
                 return self.async_create_entry(title="", data=merged)
 
