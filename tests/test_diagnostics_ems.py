@@ -174,7 +174,12 @@ def test_plan_execution_block_has_seven_numeric_keys_and_hold_divergence() -> No
     }
     hold = block.pop("hold_divergence")
     assert all(v is None or isinstance(v, (int, float)) for v in block.values())
-    assert set(hold) == {"days", "battery_threshold_kwh", "import_threshold_kwh"}
+    assert set(hold) == {
+        "days",
+        "battery_threshold_kwh",
+        "import_threshold_kwh",
+        "battery_power_threshold_kw",
+    }
     assert hold["days"] == {}
     assert isinstance(hold["battery_threshold_kwh"], float)
     assert isinstance(hold["import_threshold_kwh"], float)

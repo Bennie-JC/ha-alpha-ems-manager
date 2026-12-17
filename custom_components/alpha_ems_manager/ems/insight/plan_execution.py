@@ -24,6 +24,9 @@ HOLD_DAYS_KEEP = 7
 HOLD_BATTERY_THRESHOLD_KWH = 0.1
 #: A no-command quarter diverges when the grid import differs by more than this.
 HOLD_IMPORT_THRESHOLD_KWH = 0.1
+#: A no-command quarter also diverges when the mean absolute battery power
+#: exceeds this: a small but sustained flow can stay below the energy threshold.
+HOLD_BATTERY_POWER_THRESHOLD_KW = 0.1
 
 
 def _floor(moment: datetime) -> datetime:
@@ -55,6 +58,8 @@ class QuarterTrace:
     #: Grid import positive, export negative.
     measured_grid_kw: float | None = None
     first_response_s: float | None = None
+    #: Mean of the absolute net battery power over the samples.
+    mean_abs_battery_kw: float | None = None
 
 
 @dataclass(frozen=True)
@@ -79,6 +84,7 @@ class PlanExecutionTrace:
     _last: tuple[datetime, float] | None = None
     _commands: dict[datetime, tuple[datetime, float]] = field(default_factory=dict)
     _net_w_sum: float = 0.0
+    _abs_w_sum: float = 0.0
     _grid_w_sum: float = 0.0
     _grid_n: int = 0
     _response_s: float | None = None
@@ -159,6 +165,7 @@ class PlanExecutionTrace:
         self._last = (now, net_w)
         self._samples += 1
         self._net_w_sum += net_w
+        self._abs_w_sum += abs(net_w)
         if grid_import_w is not None or grid_export_w is not None:
             self._grid_w_sum += (grid_import_w or 0.0) - (grid_export_w or 0.0)
             self._grid_n += 1
@@ -203,12 +210,16 @@ class PlanExecutionTrace:
                     self._grid_w_sum / self._grid_n / 1000.0 if self._grid_n else None
                 ),
                 first_response_s=self._response_s if command else None,
+                mean_abs_battery_kw=(
+                    self._abs_w_sum / self._samples / 1000.0 if self._samples else None
+                ),
             )
             self.traces.append(trace)
             if record is not None and record.no_command:
                 self._count_hold(record, trace)
         self._commands.pop(slot, None)
         self._net_w_sum = 0.0
+        self._abs_w_sum = 0.0
         self._grid_w_sum = 0.0
         self._grid_n = 0
         self._response_s = None
@@ -236,7 +247,11 @@ class PlanExecutionTrace:
             counts["unmeasured_quarters"] += 1
         if trace.measured_battery_kwh is not None:
             gap = abs(trace.measured_battery_kwh - trace.planned_battery_kwh)
-            if gap > HOLD_BATTERY_THRESHOLD_KWH:
+            sustained = (
+                trace.mean_abs_battery_kw is not None
+                and trace.mean_abs_battery_kw > HOLD_BATTERY_POWER_THRESHOLD_KW
+            )
+            if gap > HOLD_BATTERY_THRESHOLD_KWH or sustained:
                 counts["battery_divergent_quarters"] += 1
         if trace.measured_grid_kw is not None:
             measured_import = (
@@ -255,6 +270,7 @@ class PlanExecutionTrace:
             },
             "battery_threshold_kwh": HOLD_BATTERY_THRESHOLD_KWH,
             "import_threshold_kwh": HOLD_IMPORT_THRESHOLD_KWH,
+            "battery_power_threshold_kw": HOLD_BATTERY_POWER_THRESHOLD_KW,
         }
 
     def summary(self) -> dict[str, Any]:

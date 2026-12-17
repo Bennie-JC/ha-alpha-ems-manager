@@ -201,7 +201,7 @@ IMP = pe.HOLD_IMPORT_THRESHOLD_KWH
 def _quarter(trace, start, *, plan_kwh, no_command, plan_import, batt_w, grid_w):
     """Plan one quarter, feed constant samples and close it."""
     trace.plan(start, plan_kwh, no_command=no_command, import_kwh=plan_import)
-    for m in range(16):
+    for m in range(15):
         trace.sample(
             start + timedelta(minutes=m),
             max(batt_w, 0.0),
@@ -275,27 +275,15 @@ def test_hold_divergence_threshold_is_exclusive_for_both_counters() -> None:
     trace = PlanExecutionTrace()
     # planned 0.0; measured exactly at / just above the battery threshold,
     # grid exactly at / just above the import threshold (plan import 0).
-    # 0.1 kWh in 15 min = 400 W
-    _quarter(
-        trace,
-        T0,
-        plan_kwh=0.0,
-        no_command=True,
-        plan_import=0.0,
-        batt_w=400.0,
-        grid_w=400.0,
-    )
+    # 0.1 kWh in 15 min = 400 W. The battery energy gap is fed directly so
+    # the mean-power counter (tested separately) does not interfere.
+    record = pe._PlanRecord(0.0, True, 0.0, T0.date())
+    trace._count_hold(record, pe.QuarterTrace(T0, 0.0, BAT, 16, measured_grid_kw=0.4))
     day = _day(trace, T0.date())
     assert day["battery_divergent_quarters"] == 0
     assert day["import_divergent_quarters"] == 0
-    _quarter(
-        trace,
-        T0 + timedelta(minutes=15),
-        plan_kwh=0.0,
-        no_command=True,
-        plan_import=0.0,
-        batt_w=440.0,
-        grid_w=440.0,
+    trace._count_hold(
+        record, pe.QuarterTrace(T0, 0.0, BAT + 0.01, 16, measured_grid_kw=0.44)
     )
     day = _day(trace, T0.date())
     assert day["quarters"] == 2
@@ -387,7 +375,13 @@ def test_hold_divergence_rolls_over_midnight_and_stays_bounded() -> None:
 
 def test_hold_divergence_has_stable_field_names_and_thresholds() -> None:
     block = PlanExecutionTrace().hold_divergence()
-    assert set(block) == {"days", "battery_threshold_kwh", "import_threshold_kwh"}
+    assert set(block) == {
+        "days",
+        "battery_threshold_kwh",
+        "import_threshold_kwh",
+        "battery_power_threshold_kw",
+    }
+    assert block["battery_power_threshold_kw"] == 0.1
     assert block["days"] == {}
     assert block["battery_threshold_kwh"] == 0.1
     assert block["import_threshold_kwh"] == 0.1
@@ -410,3 +404,88 @@ def test_executable_hold_quarter_counts_no_hold_divergence() -> None:
     assert day.get("quarters", 0) == 0
     assert day.get("battery_divergent_quarters", 0) == 0
     assert trace.summary()["quarters"] == 1
+
+
+def test_hold_sustained_small_discharge_is_battery_divergent() -> None:
+    """#2739 AC-1: 0.4 kW all quarter with an energy gap below the threshold."""
+    trace = PlanExecutionTrace()
+    # planned -0.054 kWh, measured about -0.1 kWh: gap about 0.046 < 0.1
+    _quarter(
+        trace,
+        T0,
+        plan_kwh=-0.054,
+        no_command=True,
+        plan_import=0.0,
+        batt_w=-400.0,
+        grid_w=0.0,
+    )
+    assert trace.traces[-1].mean_abs_battery_kw == pytest.approx(0.4)
+    gap = abs(
+        trace.traces[-1].measured_battery_kwh - trace.traces[-1].planned_battery_kwh
+    )
+    assert gap < BAT
+    assert _day(trace, T0.date())["battery_divergent_quarters"] == 1
+
+
+def test_hold_noise_is_not_battery_divergent() -> None:
+    """#2739 AC-2: 0.02 kW of noise stays uncounted."""
+    trace = PlanExecutionTrace()
+    _quarter(
+        trace,
+        T0,
+        plan_kwh=0.0,
+        no_command=True,
+        plan_import=0.0,
+        batt_w=-20.0,
+        grid_w=0.0,
+    )
+    assert _day(trace, T0.date())["battery_divergent_quarters"] == 0
+
+
+def test_hold_alternating_flow_counts_by_absolute_power() -> None:
+    """Charge and discharge cancel in energy but not in mean absolute power."""
+    trace = PlanExecutionTrace()
+    trace.plan(T0, 0.0, no_command=True)
+    for m in range(16):
+        w = 400.0 if m % 2 else -400.0
+        trace.sample(T0 + timedelta(minutes=m), max(w, 0.0), max(-w, 0.0), 0.0, 0.0)
+    trace.close(T0 + timedelta(minutes=15))
+    assert _day(trace, T0.date())["battery_divergent_quarters"] == 1
+
+
+def test_hold_power_counter_resets_between_quarters() -> None:
+    trace = PlanExecutionTrace()
+    _quarter(
+        trace,
+        T0,
+        plan_kwh=0.0,
+        no_command=True,
+        plan_import=0.0,
+        batt_w=-4000.0,
+        grid_w=0.0,
+    )
+    _quarter(
+        trace,
+        T0 + timedelta(minutes=15),
+        plan_kwh=0.0,
+        no_command=True,
+        plan_import=0.0,
+        batt_w=0.0,
+        grid_w=0.0,
+    )
+    assert trace.traces[-1].mean_abs_battery_kw == 0.0
+    assert _day(trace, T0.date())["battery_divergent_quarters"] == 1
+
+
+def test_hold_quarter_without_samples_stays_unmeasured_not_divergent() -> None:
+    """#2739 AC-5: no samples, no power value, never divergent."""
+    trace = PlanExecutionTrace()
+    record = pe._PlanRecord(0.0, True, 0.0, T0.date())
+    trace._count_hold(record, pe.QuarterTrace(T0, 0.0, None, 0))
+    day = _day(trace, T0.date())
+    assert day["battery_divergent_quarters"] == 0
+    assert day["unmeasured_quarters"] == 1
+    # a real quarter closed with no samples has no mean power either
+    trace.plan(T0 + timedelta(minutes=15), 0.0, no_command=True)
+    trace.close(T0 + timedelta(minutes=30))
+    assert _day(trace, T0.date())["battery_divergent_quarters"] == 0
