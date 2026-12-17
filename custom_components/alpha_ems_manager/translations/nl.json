@@ -624,8 +624,8 @@
           "outage_entities": "Losse entiteiten die meedoen aan het beheer bij stroomuitval.",
           "outage_automatic_control": "Aanzetten lukt pas als er een shadow-export is en jij de privésimulatie hebt goedgekeurd. Standaard uit.",
           "outage_private_simulation_approved": "Jouw toestemming dat de schaduwsimulatie is gecontroleerd. Nodig voordat automatische regeling aan kan.",
-          "outage_work_mode_bad_values": "Werkmodus-waarden (tekst of numerieke codes) die als netstoring tellen. Leeg laten voor de standaardlijst (backup, off_grid, ups, eps).",
-          "outage_numeric_ups_code_enabled": "Behandel ook de numerieke UPS-werkmoduscode 2 als storing. De code komt uit een onofficiële bron en is niet bevestigd, dus standaard uit."
+          "outage_work_mode_bad_values": "Werkmodus-waarden (tekst of codes) die netstoring betekenen. Leeg gebruikt de standaardlijst.",
+          "outage_numeric_ups_code_enabled": "Zie ook numerieke UPS-code 2 als storing. Onbevestigde bron, dus standaard uit."
         }
       },
       "outage_priorities": {

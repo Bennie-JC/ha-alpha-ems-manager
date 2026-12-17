@@ -12010,7 +12010,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 # No phase voltage is configured: fall back to the ones the
                 # recogniser assigns on the battery's device.
                 discovered = discover_phase_voltages(
-                    self.hass, getattr(self.config, "battery_soc_entity", None)
+                    self.hass,
+                    getattr(getattr(self, "config", None), "battery_soc_entity", None),
                 )
             if not outage_detection_configured(options, discovered):
                 self._outage_publisher = None

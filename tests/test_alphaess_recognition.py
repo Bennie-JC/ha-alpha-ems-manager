@@ -135,3 +135,35 @@ async def test_read_inputs_uses_state_options_attribute(hass: HomeAssistant) -> 
     assert rec.read_recognition_inputs(hass, None).select_options is None
     hass.states.async_remove(DISPATCH_MODE_SELECT)
     assert rec.read_recognition_inputs(hass, None).select_options is None
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "device_class", "expected"),
+    [
+        ("sensor.inv_phase_a_voltage", "voltage", "phase_1"),
+        ("sensor.inv_grid_l2_voltage", "voltage", "phase_2"),
+        ("sensor.inv_phase_3_voltage", "voltage", "phase_3"),
+        ("sensor.inv_battery_voltage", "voltage", None),
+        ("sensor.inv_pv1_phase_a_voltage", "voltage", None),
+        ("sensor.inv_phase_a_power", "power", None),
+        ("sensor.inv_phase_a_voltage", None, None),
+        ("number.inv_phase_a_voltage", "voltage", None),
+        ("sensor.inv_grid_voltage", "voltage", None),
+    ],
+)
+def test_phase_voltage_key_assigns_only_grid_phases(
+    entity_id: str, device_class: str | None, expected: str | None
+) -> None:
+    from custom_components.alpha_ems_manager.alphaess_recognition import (
+        phase_voltage_key,
+    )
+
+    assert phase_voltage_key(entity_id, device_class) == expected
+
+
+def test_discover_phase_voltages_without_anchor_is_empty() -> None:
+    from custom_components.alpha_ems_manager.alphaess_recognition import (
+        discover_phase_voltages,
+    )
+
+    assert discover_phase_voltages(None, None) == {}  # type: ignore[arg-type]
