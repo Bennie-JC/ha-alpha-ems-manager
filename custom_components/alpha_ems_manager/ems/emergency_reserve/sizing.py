@@ -98,9 +98,10 @@ def size_reserve_with_basis(
 ) -> tuple[tuple[float, ...], str | None]:
     """Return the floor fraction per LP step and the basis of the first step.
 
-    The reserve is the smaller of the level target and what the expected load
-    over the risk window needs, never below ``physical_floor_frac`` and never
-    above ``max_soc_frac``. Inside the window the assessed level applies;
+    The reserve is the level target, raised when the expected load over the
+    risk window needs more (the load never lowers it), never below
+    ``physical_floor_frac`` and never above ``max_soc_frac``. Inside the window
+    the assessed level applies;
     before and after it the season level (normal or winter) applies, so the LP
     picks the cheapest moments to pre-charge. ``season_level`` is one level for
     the whole horizon or a sequence aligned with ``step_starts``; with a
@@ -138,13 +139,13 @@ def size_reserve_with_basis(
             discharge_efficiency=discharge_efficiency,
         )
         target = _target_for(level, targets)
-        raw = min(target, needed)
-        if raw < physical_floor_frac:
+        raw = max(target, needed)
+        if target < physical_floor_frac and needed <= physical_floor_frac:
             basis = "floor"
         elif raw > max_soc_frac:
             basis = "cap"
         else:
-            basis = "target" if target <= needed else "load"
+            basis = "target" if target >= needed - 1e-9 else "load"
         return clamp(raw), basis
 
     per_step = not isinstance(season_level, RiskLevel)

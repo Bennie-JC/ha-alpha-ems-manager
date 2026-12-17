@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+_Work in progress on the beta.73 programme line._
+
+## [1.0.0-beta.72.2]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.2.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.2.md).
+
+Hotfix on 1.0.0-beta.72.1. No other change.
+
+### Fixed
+
+- Emergency reserve sizing (PR #2726, Closes #2723). The level target is now a floor: the reserve is `max(target, needed)` instead of `min`, so expected load may raise the reserve but never lowers it. Targets (the option values): winter 40 %, normal 30 %, elevated 60 %, storm 80 %, announced 100 %. Before the fix the active reserve in winter was 18 % with `percent_basis` load while the target is 40 %. The learned suggestion stays load-only. EN and NL docs are updated.
+- Tests: in `tests/ems/test_emergency_reserve_sizing.py` `test_basis_load_clamped_to_max_soc_is_cap`, `test_basis_target_when_the_load_need_is_below_the_target`, `test_basis_load_when_the_load_needs_more_than_the_target`, `test_low_load_gives_the_level_target`, `test_risk_window_low_load_gives_the_level_target`, `test_load_above_the_target_raises_it`, `test_custom_option_value_is_respected`, `test_never_below_the_physical_floor`; in `tests/test_floor_hold_reserve_floor.py` `test_winter_low_load_reserve_plan_and_hold_agree`. Existing reserve tests were adjusted to the new rule.
+
+## [1.0.0-beta.72.1]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.1.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.1.md).
+
+Hotfix on 1.0.0-beta.72. No other change.
+
+### Fixed
+
+- Reserve gate deadlock after a restart (PR #2720, Refs #2508). With the emergency reserve on, the gate stayed closed after a restart: without a plan the runner did not know the SoC, so the reserve attempt (`async_prepare`) never ran and no plan was ever built (fallback `plan_missing`). The bridge now falls back to the measured SoC while the plan is missing. `emergency_reserve.enabled` in the diagnostics follows the option (reason `gate_closed` or `no_decision`, never `reserve_disabled`).
+- Logging: a skipped plan round logs a WARNING, and an ERROR with the reason from the third round in a row. An isolated exception while building the plan logs an ERROR with a stack trace from the third refresh in a row. No Home Assistant repair or notification is added.
+- Tests in `tests/test_reserve_gate_deadlock.py`: `test_restart_with_reserve_on_opens_the_gate_and_builds_a_plan`, `test_real_runner_and_bridge_use_the_measured_soc_without_a_plan`, `test_real_runner_attempts_the_reserve_while_the_gate_is_closed`, `test_skipped_rounds_log_warning_then_error`, `test_isolated_plan_exception_logs_error_with_trace_when_it_persists`.
+
 ## [1.0.0-beta.72]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.72.md). Evidence per gate point: [`docs/ems-ng/RELEASE_GATE_BETA72.md`](docs/ems-ng/RELEASE_GATE_BETA72.md).

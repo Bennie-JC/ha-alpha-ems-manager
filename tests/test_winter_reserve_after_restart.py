@@ -62,7 +62,7 @@ async def _cold_start(monkeypatch, state, now, temp, *, fail=False):
     runtime = rt.EmergencyReserveRuntime()
     assert runtime.reserve_attempted is False
     out = await runtime.async_prepare(
-        coord, options, now, _inputs(load_forecast=_fc(3.0))
+        coord, options, now, _inputs(load_forecast=_fc(0.0))
     )
     assert runtime.reserve_attempted is True
     return coord, runtime, out, options

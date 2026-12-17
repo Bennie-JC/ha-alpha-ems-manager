@@ -49,7 +49,7 @@ from .test_lp_recovery_charge import (
     MIN_SOC,
     STATES,
     _inputs,
-    _prepare_state,
+    _prepare_state_quiet,
     _problem,
 )
 
@@ -89,7 +89,7 @@ def _planner_inputs(soc0: float) -> PlannerInputs:
 
 
 def _plan(state: str, soc0: float):
-    out = _prepare_state(state, _planner_inputs(soc0))
+    out = _prepare_state_quiet(state, _planner_inputs(soc0))
     sol = build_and_solve(out.problem)
     assert sol.status == "Optimal"
     return out.problem, sol
@@ -179,7 +179,7 @@ def test_winter_window_lifts_the_not_raised_reserve_to_the_winter_target() -> No
         rt.CONF_EMERGENCY_RESERVE_ENABLED: True,
         rt.CONF_EMERGENCY_TARGET_NORMAL: MIN_SOC,
     }
-    out = _prepare_state("on_not_raised", _planner_inputs(ABOVE), options)
+    out = _prepare_state_quiet("on_not_raised", _planner_inputs(ABOVE), options)
     problem = out.problem
     assert DEFAULT_EMERGENCY_TARGET_WINTER > MIN_SOC
     assert min(problem.recovery_floor_frac) == pytest.approx(

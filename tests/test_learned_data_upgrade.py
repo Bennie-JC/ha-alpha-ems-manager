@@ -398,7 +398,7 @@ def _inputs():
         battery_round_trip_efficiency_percent=90.0,
         market_prices=tuple(0.1 for _ in range(400)),
         prices_start=T0,
-        load_forecast=_series(0.2),
+        load_forecast=_series(0.0),
         pv_forecast=_series(0.1),
         tariff=TariffRules(
             energy_tax=0.1, purchase_margin=0.015, export_adjustment=0.0182

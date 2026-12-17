@@ -55,6 +55,7 @@ from custom_components.alpha_ems_manager.const import (
     STEERING_EMS_LP,
 )
 from custom_components.alpha_ems_manager.dispatch import deadman_minutes
+from custom_components.alpha_ems_manager.ems.emergency_reserve import runtime as rt
 from custom_components.alpha_ems_manager.ems.optimizer import build_and_solve
 
 from .conftest import TEST_TIMEZONE
@@ -69,8 +70,10 @@ from .test_lp_recovery_charge import (
     STATES,
     _inputs,
     _low_problem,
-    _options,
     _runtime,
+)
+from .test_lp_recovery_charge import (
+    _options as _state_options,
 )
 from .test_restart_scenarios import FakeStore
 
@@ -90,6 +93,20 @@ VOLATILE = {
 }
 RECOVERY = "reserve_recovery_buy"
 FLOOR_KWH = MIN_SOC * CAP
+
+
+def _options(state: str) -> dict:
+    """The state's options, with the level target at the scenario floor.
+
+    These scenarios test the recovery charge towards one floor (MIN_SOC). The
+    level target is a floor of the reserve (#2723), so the raised state's own
+    target (0.4) would move that floor; the reserve size has its own tests
+    (test_lp_recovery_charge.py, test_floor_yoyo_regression.py).
+    """
+    options = _state_options(state)
+    if options:
+        options[rt.CONF_EMERGENCY_TARGET_NORMAL] = MIN_SOC
+    return options
 
 
 def _prices(dip_at: int | None = DIP) -> list[float]:

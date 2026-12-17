@@ -28,7 +28,7 @@ def _assess(level, start=None, end=None, duration=None):
     return RiskAssessment(level, "c", "r", start, end, duration, T0)
 
 
-def _size(assessment, load=1.0, **over):
+def _size(assessment, load=0.0, targets=TARGETS, **over):
     kw = {
         "step_starts": STARTS,
         "load_kwh_per_step": [load] * len(STARTS),
@@ -40,26 +40,25 @@ def _size(assessment, load=1.0, **over):
         "discharge_efficiency": 1.0,
     }
     kw.update(over)
-    return size_reserve(assessment, TARGETS, **kw)
+    return size_reserve(assessment, targets, **kw)
 
 
 def test_small_load_below_target():
     out = _size(_assess(RiskLevel.STORM, T0, T0 + timedelta(hours=2)), load=0.1)
-    assert out[0] == out[1] == pytest.approx(0.10 + 0.2 / 10)
-    assert out[0] < TARGETS.storm
+    assert out[0] == out[1] == pytest.approx(TARGETS.storm)
 
 
 def test_bounds():
     out = _size(_assess(RiskLevel.ANNOUNCED, T0, T0 + timedelta(hours=10)), load=5.0)
     assert max(out) == pytest.approx(0.95)
-    out = _size(_assess(RiskLevel.NORMAL), load=0.0, physical_floor_frac=0.2)
-    assert min(out) == pytest.approx(0.2)
+    out = _size(_assess(RiskLevel.NORMAL), load=0.0, physical_floor_frac=0.5)
+    assert min(out) == pytest.approx(0.5)
 
 
 def test_window_only_inside():
     start = T0 + timedelta(hours=4)
     out = _size(
-        _assess(RiskLevel.ELEVATED, start, start + timedelta(hours=3)), load=2.0
+        _assess(RiskLevel.ELEVATED, start, start + timedelta(hours=3)), load=0.0
     )
     season = out[0]
     assert season == pytest.approx(0.30)
@@ -79,9 +78,10 @@ def test_winter_season_before_window():
 
 def test_critical_load_and_backup_caps():
     a = _assess(RiskLevel.ANNOUNCED, T0, T0 + timedelta(hours=4))
-    base = _size(a, load=2.0)
-    crit = _size(a, load=2.0, critical_load_kw=0.5)
-    cap = _size(a, load=2.0, backup_max_kw=0.25)
+    low = ReserveTargets(announced=0.0, normal=0.0)  # the load decides here
+    base = _size(a, load=2.0, targets=low)
+    crit = _size(a, load=2.0, targets=low, critical_load_kw=0.5)
+    cap = _size(a, load=2.0, targets=low, backup_max_kw=0.25)
     assert crit[0] == pytest.approx(0.10 + 0.5 * 4 / 10)
     assert cap[0] == pytest.approx(0.10 + 0.25 * 4 / 10)
     assert cap[0] < crit[0] < base[0]
@@ -90,18 +90,25 @@ def test_critical_load_and_backup_caps():
 def test_efficiency_and_beyond_horizon_mean():
     start = T0 + timedelta(hours=10)
     a = _assess(RiskLevel.STORM, start, start + timedelta(hours=4))
-    out = _size(a, load=0.5, discharge_efficiency=0.5)
+    out = _size(
+        a, load=0.5, discharge_efficiency=0.5, targets=ReserveTargets(storm=0.1)
+    )
     # 2 h in horizon + 2 h beyond at the mean rate: 4 * 0.5 kWh / 0.5
     assert out[-1] == pytest.approx(0.10 + 4.0 / 10)
 
 
 def test_open_window_uses_covered_hours():
-    out = _size(_assess(RiskLevel.STORM, T0 + timedelta(hours=2)), load=0.5)
+    out = _size(
+        _assess(RiskLevel.STORM, T0 + timedelta(hours=2)),
+        load=0.5,
+        targets=ReserveTargets(normal=0.0, storm=0.1),
+    )
     assert out[-1] == pytest.approx(0.10 + 0.5 * 4 / 10)
-    assert out[0] == out[1] == min(0.30, 0.10 + 0.2)
+    # The season before the window: the load need of the covered hours.
+    assert out[0] == out[1] == pytest.approx(0.10 + 0.5 * 4 / 10)
 
 
-def _basis(assessment, load=1.0, targets=TARGETS, **over):
+def _basis(assessment, load=0.0, targets=TARGETS, **over):
     kw = {
         "step_starts": STARTS,
         "load_kwh_per_step": [load] * len(STARTS),
@@ -116,16 +123,22 @@ def _basis(assessment, load=1.0, targets=TARGETS, **over):
     return size_reserve_with_basis(assessment, targets, **kw)
 
 
-def test_basis_target_when_target_is_below_the_load_need():
+def test_basis_load_clamped_to_max_soc_is_cap():
     floors, basis = _basis(_assess(RiskLevel.NORMAL), load=5.0)
+    assert basis == "cap"
+    assert floors[0] == pytest.approx(0.95)
+
+
+def test_basis_target_when_the_load_need_is_below_the_target():
+    floors, basis = _basis(_assess(RiskLevel.NORMAL), load=0.1)
     assert basis == "target"
     assert floors[0] == pytest.approx(TARGETS.normal)
 
 
-def test_basis_load_when_the_load_need_is_below_the_target():
-    floors, basis = _basis(_assess(RiskLevel.NORMAL), load=0.1)
+def test_basis_load_when_the_load_needs_more_than_the_target():
+    floors, basis = _basis(_assess(RiskLevel.NORMAL), load=1.5)
     assert basis == "load"
-    assert floors[0] == pytest.approx(0.10 + 0.4 / 10)
+    assert floors[0] == pytest.approx(0.10 + 1.5 * 4 / 10)
 
 
 def test_basis_tie_counts_as_target():
@@ -142,7 +155,7 @@ def test_basis_floor_wins_over_load():
 
 def test_basis_floor_wins_over_a_target_below_the_floor():
     floors, basis = _basis(
-        _assess(RiskLevel.NORMAL), load=5.0, targets=ReserveTargets(normal=0.0)
+        _assess(RiskLevel.NORMAL), load=0.0, targets=ReserveTargets(normal=0.0)
     )
     assert basis == "floor"
     assert floors[0] == pytest.approx(0.10)
@@ -161,20 +174,21 @@ def test_basis_cap_wins_over_target():
 
 def test_basis_of_step_zero_follows_window_or_season():
     inside = _assess(RiskLevel.STORM, T0, T0 + timedelta(hours=2))
-    floors, basis = _basis(inside, load=5.0)
+    floors, basis = _basis(inside, load=0.1)
     assert basis == "target" and floors[0] == pytest.approx(TARGETS.storm)
     start = T0 + timedelta(hours=4)
     outside = _assess(RiskLevel.STORM, start, start + timedelta(hours=2))
     floors, basis = _basis(outside, load=0.1)
-    assert basis == "load" and floors[0] < TARGETS.normal
-    # Low load before the window, high load inside: only the window hits target.
+    assert basis == "target" and floors[0] == pytest.approx(TARGETS.normal)
+    # Low load before the window, high load inside: the load raises the window
+    # above the target (clamped to the maximum SoC); step zero stays the season.
     loads = [0.1] * 4 + [5.0] * 8
     floors, basis = _basis(outside, load_kwh_per_step=loads)
-    assert basis == "load" and floors[5] == pytest.approx(TARGETS.storm)
+    assert basis == "target" and floors[5] == pytest.approx(0.95)
     floors, basis = _basis(
         _assess(RiskLevel.STORM, T0, T0 + timedelta(hours=2)), load_kwh_per_step=loads
     )
-    assert basis == "load"
+    assert basis == "target" and floors[0] == pytest.approx(TARGETS.storm)
 
 
 def test_basis_is_none_without_steps_and_size_reserve_matches():
@@ -206,7 +220,7 @@ def test_sequence_season_sizes_each_step_with_its_own_season():
 def test_sequence_season_outside_window_applies_the_step_season():
     start = T0 + timedelta(hours=4)
     a = _assess(RiskLevel.ELEVATED, start, start + timedelta(hours=3))
-    out = _size(a, load=2.0, season_level=NORMAL_WINTER)
+    out = _size(a, load=0.0, season_level=NORMAL_WINTER)
     assert out[0] == pytest.approx(0.30)
     assert out[4] == pytest.approx(0.60)
     assert out[7] == pytest.approx(0.40)
@@ -220,7 +234,7 @@ def test_sequence_season_above_the_assessed_level_wins_inside_the_window():
         a,
         targets,
         step_starts=STARTS,
-        load_kwh_per_step=[2.0] * 12,
+        load_kwh_per_step=[0.0] * 12,
         capacity_kwh=10.0,
         physical_floor_frac=0.10,
         max_soc_frac=0.95,
@@ -261,7 +275,7 @@ LEVEL_PERCENT = [
     (RiskLevel.STORM, 80),
     (RiskLevel.ANNOUNCED, 100),
 ]
-BIG_LOAD = 100.0  # the load never limits the target here
+BIG_LOAD = 0.0  # low expected load: the level target decides
 
 
 def _level_assessment(level: RiskLevel) -> RiskAssessment:
@@ -374,3 +388,51 @@ def test_step_floor_switches_at_the_window_edge_crossing_midnight(
         # wins over the season floor on both sides of the edge.
         assert out == pytest.approx((0.95,) * len(steps))
         assert all(o >= e for o, e in zip(out, expected, strict=True))
+
+
+_LEVELS = [
+    (RiskLevel.NORMAL, "normal"),
+    (RiskLevel.WINTER, "winter"),
+    (RiskLevel.ELEVATED, "elevated"),
+    (RiskLevel.STORM, "storm"),
+    (RiskLevel.ANNOUNCED, "announced"),
+]
+
+
+@pytest.mark.parametrize(("level", "name"), _LEVELS)
+def test_low_load_gives_the_level_target(level, name):
+    floors, basis = _basis(_assess(level), load=0.01, max_soc_frac=1.0)
+    assert basis == "target"
+    assert floors[0] == pytest.approx(getattr(TARGETS, name))
+
+
+@pytest.mark.parametrize(("level", "name"), _LEVELS)
+def test_risk_window_low_load_gives_the_level_target(level, name):
+    a = _assess(level, T0, T0 + timedelta(hours=3))
+    floors, basis = _basis(a, load=0.01, max_soc_frac=1.0)
+    assert floors[0] == pytest.approx(getattr(TARGETS, name))
+    assert basis == "target"
+
+
+def test_load_above_the_target_raises_it():
+    floors, basis = _basis(_assess(RiskLevel.WINTER), load=1.5)
+    assert basis == "load"
+    assert floors[0] == pytest.approx(0.10 + 1.5 * 4 / 10)
+    assert floors[0] > TARGETS.winter
+
+
+def test_custom_option_value_is_respected():
+    floors, basis = _basis(
+        _assess(RiskLevel.WINTER), load=0.01, targets=ReserveTargets(winter=0.45)
+    )
+    assert floors[0] == pytest.approx(0.45)
+    assert basis == "target"
+
+
+@pytest.mark.parametrize(("level", "name"), _LEVELS)
+@pytest.mark.parametrize("load", [0.0, 0.05, 0.5, 3.0])
+@pytest.mark.parametrize("floor", [0.05, 0.10, 0.5])
+def test_never_below_the_physical_floor(level, name, load, floor):
+    a = _assess(level, T0, T0 + timedelta(hours=3))
+    out, _ = _basis(a, load=load, physical_floor_frac=floor)
+    assert min(out) >= floor

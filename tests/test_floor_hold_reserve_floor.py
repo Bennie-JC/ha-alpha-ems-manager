@@ -843,3 +843,82 @@ async def test_pending_soc_evaluation_is_not_doubled(
     await hass.async_block_till_done()
     unsub()
     assert len(calls) == 1
+
+
+# ---------------------------------------------------------------------------
+# The level target is a floor: winter with low expected load (#2723).
+# ---------------------------------------------------------------------------
+
+WINTER_TARGET = 0.40
+
+
+def _sized_reserve_percent(physical_floor_percent: float) -> float:
+    """Size the winter reserve with a low expected load, as the runtime does."""
+    from datetime import UTC, datetime
+
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.sizing import (
+        size_reserve,
+    )
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.types import (
+        ReserveTargets,
+        RiskAssessment,
+        RiskLevel,
+    )
+
+    t0 = datetime(2027, 1, 5, tzinfo=UTC)
+    starts = [t0 + timedelta(hours=i) for i in range(12)]
+    floors = size_reserve(
+        RiskAssessment(RiskLevel.WINTER, "c", "r", None, None, None, t0),
+        ReserveTargets(winter=WINTER_TARGET),
+        step_starts=starts,
+        load_kwh_per_step=[0.0] * len(starts),
+        capacity_kwh=10.0,
+        physical_floor_frac=physical_floor_percent / 100.0,
+        max_soc_frac=1.0,
+        backup_max_kw=None,
+        critical_load_kw=None,
+        discharge_efficiency=1.0,
+    )
+    return floors[0] * 100.0
+
+
+# Different policy floor (configured minimum) and inverter floor (read-back).
+_RESERVE_STATES = [
+    pytest.param(False, 12.0, id="off"),
+    pytest.param(True, 12.0, id="on-raised"),
+    pytest.param(True, 55.0, id="on-not-raised"),
+]
+
+
+@pytest.mark.parametrize(("enabled", "physical"), _RESERVE_STATES)
+async def test_winter_low_load_reserve_plan_and_hold_agree(
+    hass: HomeAssistant, enabled: bool, physical: float
+) -> None:
+    from custom_components.alpha_ems_manager.battery import BatteryReserve
+    from custom_components.alpha_ems_manager.ems.emergency_reserve.runtime import (
+        effective_discharge_floor_percent,
+    )
+
+    _fake_at_readback(hass)
+    percent = _sized_reserve_percent(physical)
+    decision = _decision(percent / 100.0, enabled=enabled)
+    resolved = effective_discharge_floor_percent(physical, percent if enabled else None)
+    reserve = BatteryReserve(
+        configured_min_soc_percent=resolved,
+        effective_min_soc_percent=resolved,
+        source=const.RESERVE_EMERGENCY if enabled else const.RESERVE_CONFIGURED,
+        discharge_floor_percent=resolved,
+    )
+    coord = _coordinator(hass, reserve)
+    coord.emergency_reserve = decision
+    hold = coord._floor_hold_percent()
+    if not enabled:
+        # Off: the manual minimum (policy floor), never the level target.
+        assert resolved == physical
+        assert hold == reserve.rounded_write_floor_percent
+        return
+    assert percent >= WINTER_TARGET * 100.0
+    assert percent == pytest.approx(max(WINTER_TARGET * 100.0, physical))
+    assert reserve.configured_min_soc_percent == pytest.approx(percent)
+    assert hold == reserve.rounded_write_floor_percent
+    assert hold >= WINTER_TARGET * 100.0
