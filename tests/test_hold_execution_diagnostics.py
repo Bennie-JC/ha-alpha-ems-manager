@@ -53,6 +53,17 @@ def test_entry_has_all_fields_and_means_the_readbacks() -> None:
     assert entry["held"] is True
 
 
+def test_entry_records_the_mode_actually_written() -> None:
+    log = HoldQuarterLog()
+    log.observe(_q(0), written_cutoff_pct=12, power_w=1500, soc_pct=50, mode=1)
+    log.observe(None)
+    (entry,) = log.as_list()
+    assert set(entry) == FIELDS
+    assert entry["written_mode"] == 1
+    assert entry["written_power_w"] == 0
+    assert entry["held"] is True  # charging from PV under mode 1 is held
+
+
 def test_quarter_change_closes_the_entry() -> None:
     log = HoldQuarterLog()
     log.observe(_q(0), written_cutoff_pct=12, power_w=0, soc_pct=50)

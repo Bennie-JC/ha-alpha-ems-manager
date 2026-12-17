@@ -4445,6 +4445,14 @@ def _row_at(rows: Iterable[RowSpec], now: datetime) -> tuple[str | None, Any]:
     return None, None
 
 
+def _row_reason_at(rows: Iterable[RowSpec], now: datetime) -> str | None:
+    """Decision reason of the row covering ``now``, else ``None``."""
+    for row in rows:
+        if row.start <= now < row.end and row.decision is not None:
+            return row.decision.reason
+    return None
+
+
 def _executed_kw(rows: Iterable[RowSpec], now: datetime) -> float | None:
     """Battery power (kW, unsigned) the decision of the quarter at ``now`` executes.
 
@@ -4553,6 +4561,8 @@ class LiveSelector:
         #: row covers it). Read by the explicit-hold execution.
         self.current_row_action: str | None = None
         self.current_row_start: datetime | None = None
+        #: Decision reason of that row (``None`` without a decision).
+        self.current_row_reason: str | None = None
         #: Last ``ok`` outcome with its solve time, reused on idle cycles.
         self._last_ok: tuple[PlannerOutcome, datetime] | None = None
         #: Shadow count of the non-steerable quarters of the last LP plan.
@@ -4750,6 +4760,7 @@ class LiveSelector:
         self.executed_step_kw = None
         self.current_row_action = None
         self.current_row_start = None
+        self.current_row_reason = None
 
     def _curtail_rows_of(
         self, plan: PlanResult, rows: tuple[RowSpec, ...]
@@ -5230,6 +5241,7 @@ class LiveSelector:
         self.executed_step_kw = None
         self.current_row_action = None
         self.current_row_start = None
+        self.current_row_reason = None
         try:
             mode = parse_steering(steering)
             if mode is Steering.EMS_LP:
@@ -5406,6 +5418,7 @@ class LiveSelector:
             self.commanded_battery_kw = _commanded_kw(outcome.plan, anchor, now)
             self.executed_step_kw = _executed_kw(rows, now)
             self.current_row_action, self.current_row_start = _row_at(rows, now)
+            self.current_row_reason = _row_reason_at(rows, now)
             if revision is not None:
                 for target in targets:
                     target["revision"] = revision(
