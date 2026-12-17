@@ -1,4 +1,4 @@
-# Release notes 1.0.0-beta.73
+# Release notes 1.0.0-beta.72.3
 
 Release on 1.0.0-beta.72.2. The main change: in a hold quarter the battery now stays at 0 kW instead of self-consuming (PR #2732, Closes #2717). The change list is in [`CHANGELOG.md`](../../CHANGELOG.md). The release evidence of beta.72 is in [`RELEASE_GATE_BETA72.md`](RELEASE_GATE_BETA72.md).
 
@@ -206,6 +206,78 @@ In `tests/test_ems_evidence_store.py`:
 
 - `test_recent_quarter_history_bounds_orders_and_keeps_newest`
 - `test_recent_quarter_history_survives_flush_and_reload`
+
+### #2762 (Closes #2755)
+
+Diagnostics `insight.missed` falls back to the stored daily evaluation when no in-memory report exists, and states a reason when no figure exists.
+
+In `tests/ems/insight/test_report.py`:
+
+- `test_missed_falls_back_to_the_stored_evaluation`
+- `test_missed_memory_report_wins_over_the_stored_record`
+- `test_missed_stored_not_computed_gives_its_reason`
+
+In `tests/test_diagnostics.py`:
+
+- `test_insight_missed_reads_stored_evaluation_when_memory_is_empty`
+
+### #2785 (Closes #2769)
+
+The netting headroom lower bound uses a p90 of the daily export, and a successful lower bound reports its own reason `lower_bound_used`.
+
+In `tests/ems/test_netting_headroom.py`:
+
+- `test_lower_bound_reason_is_lower_bound_used`
+- `test_empty_coverage_keeps_no_row_at_period_start`
+
+In `tests/test_diagnostics.py`:
+
+- `test_insight_netting_headroom_fallback_shows_reason`
+
+### Test and CI
+
+These entries change tests and the test harness only; no production behaviour changes for the owner.
+
+##### #2783 (Closes #2770, Closes #2771)
+
+Netting headroom is proven one minute before and at the turn of the year 31-12/1-1, and unconfirmed 2027 tariffs mask only 2027 quarters.
+
+In `tests/ems/test_netting_headroom.py`:
+
+- `test_headroom_one_minute_before_new_year`
+- `test_headroom_zero_at_new_year`
+- `test_restart_at_midnight_is_stateless`
+
+In `tests/ems/financial_validation/test_netting_horizon_crossing.py`:
+
+- `test_unconfirmed_2027_masks_only_2027_quarters_in_bridge`
+- `test_unconfirmed_2027_block_does_not_depend_on_the_window_start`
+
+#### #2786 (Closes #2772)
+
+Profitable grid charging is not blocked by the default profit threshold and margins; below break-even it stays blocked.
+
+In `tests/ems/test_optimizer_margins.py`:
+
+- `test_default_margins_allow_charging_above_break_even`
+- `test_default_margins_block_charging_below_break_even`
+
+#### #2763 (Refs #2723)
+
+The restart-cycle and dashboard e2e harness pins the Solcast stub PV curve to one instant shared with the price seed, and a redirected switch write keeps its own direction. Test seam only.
+
+In `tests/test_write_targets.py`:
+
+- `test_switch_write_keeps_its_direction`
+- `test_only_switch_directions_are_kept`
+- `test_harness_mapping_sends_a_stop_as_a_stop`
+
+In `tests/test_dashboard_e2e_harness.py`:
+
+- `test_seed_pins_now_on_the_pv_curve_whatever_the_hour`
+- `test_seed_shifts_prices_and_pv_from_one_instant`
+- `test_solcast_stub_without_a_shift_follows_the_wall_clock`
+- `test_solcast_stub_reads_the_shift_from_its_entry`
 
 ## Practice validation after install
 
