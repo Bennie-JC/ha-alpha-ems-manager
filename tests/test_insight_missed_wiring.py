@@ -372,6 +372,6 @@ def test_day_close_uses_the_learned_usage_ratio_like_the_other_readers() -> None
     plain = _coord(_record(), options=options)
     used = _coord(_record(), options=options)
     used.wear_exposure = SimpleNamespace(days=days)
-    assert resolved_wear_dc(used).inputs["usage_ratio"] is not None
+    assert resolved_wear_dc(used).inputs["cpy_est"] is not None
     assert _captured_wear(used) == pytest.approx(resolved_wear_dc(used).eur_per_dc_kwh)
     assert _captured_wear(used) < _captured_wear(plain)

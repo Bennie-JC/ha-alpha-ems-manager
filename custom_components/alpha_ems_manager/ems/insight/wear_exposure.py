@@ -279,6 +279,31 @@ def _annualised_efc(
     return n_days, None if cycles is None else cycles * 365 / n_days
 
 
+#: Days of observed use below which the prior fills the window.
+CPY_PRIOR_DAYS = 14
+#: Prior while data is short: one equivalent full cycle per day.
+CPY_PRIOR_CYCLES_PER_DAY = 1.0
+
+
+def cycles_per_year_estimate(
+    days: dict[str, dict[str, Any]], capacity_kwh: float | None
+) -> tuple[float | None, int]:
+    """Equivalent full cycles per year, blended with a prior, and the days used.
+
+    ``365 x (cycles + 1.0 x max(0, 14 - n)) / max(n, 14)`` over the ``n`` counted
+    days: 365 with no data, observed cycles only from 14 days on. Same
+    equivalent-cycle unit as :func:`usage_ratio` (throughput / (2 x capacity)).
+    ``None`` for the estimate when days exist but the capacity is unusable.
+    Pure and total.
+    """
+    n_days, rolling = _annualised_efc(days, capacity_kwh)
+    if n_days and rolling is None:
+        return None, n_days
+    cycles = 0.0 if rolling is None else rolling * n_days / 365
+    prior = CPY_PRIOR_CYCLES_PER_DAY * max(0, CPY_PRIOR_DAYS - n_days)
+    return 365 * (cycles + prior) / max(n_days, CPY_PRIOR_DAYS), n_days
+
+
 def _per_year_limit(
     warranty_cycles: float | None, warranty_years: float | None
 ) -> float | None:

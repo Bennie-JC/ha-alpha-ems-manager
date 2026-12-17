@@ -11,7 +11,7 @@ share the later discharge carries, so no charge-leg or house-leg term exists.
 
 :func:`resolve_wear_dc` is the one resolver every reader calls. Sources:
 
-* ``derived``: the formula above times the marginal factor g(usage ratio) and
+* ``derived``: the formula above times the calendar marginal factor and
   the capacity-trend raise;
 * ``fallback``: :data:`FALLBACK_WEAR_EUR_PER_DC_KWH`, only when no net
   investment is known or the capacity is not positive;
@@ -29,19 +29,29 @@ from collections.abc import Mapping
 from typing import Any, NamedTuple
 
 from ...const import (
+    CALENDAR_LIFE_YEARS_SOURCE,
     CONF_BATTERY_EXPECTED_LIFE_CYCLES,
     CONF_BATTERY_INVESTMENT_EUR,
     CONF_BATTERY_RESIDUAL_VALUE_PERCENT,
     CONF_BATTERY_SUBSIDY_EUR,
     CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH,
     CONF_BATTERY_WARRANTY_CYCLES,
+    CONF_CALENDAR_LIFE_YEARS,
+    CONF_MARGINAL_WEAR_FLOOR,
     DEFAULT_BATTERY_EXPECTED_LIFE_CYCLES,
     DEFAULT_BATTERY_RESIDUAL_VALUE_PERCENT,
+    DEFAULT_CALENDAR_LIFE_YEARS,
+    DEFAULT_MARGINAL_WEAR_FLOOR,
     FALLBACK_WEAR_EUR_PER_DC_KWH,
+    MARGINAL_WEAR_FLOOR_SOURCE,
     MAX_BATTERY_EXPECTED_LIFE_CYCLES,
     MAX_BATTERY_RESIDUAL_VALUE_PERCENT,
+    MAX_CALENDAR_LIFE_YEARS,
+    MAX_MARGINAL_WEAR_FLOOR,
     MIN_BATTERY_EXPECTED_LIFE_CYCLES,
     MIN_BATTERY_RESIDUAL_VALUE_PERCENT,
+    MIN_CALENDAR_LIFE_YEARS,
+    MIN_MARGINAL_WEAR_FLOOR,
     WARRANTY_SOURCE_USER_OPTION,
     WARRANTY_STATUS_ASSUMPTION,
     WARRANTY_TERMS,
@@ -75,6 +85,36 @@ def marginal_wear_factor(ratio: Any) -> float:
     if r <= 1.0:
         return MARGINAL_FACTOR_FLOOR + (1.0 - MARGINAL_FACTOR_FLOOR) * r * r
     return min(MARGINAL_FACTOR_CAP, 1.0 + (r - 1.0))
+
+
+def calendar_marginal_factor(
+    cpy_est: Any,
+    expected_life_cycles: Any,
+    calendar_life_years: Any,
+    floor: Any,
+) -> float:
+    """Marginal wear factor of a calendar-limited battery (pure, total).
+
+    ``clamp(cpy_est / (expected_life_cycles / calendar_life_years), floor, 1)``:
+    below the cycles per year the calendar allows, an extra cycle costs less
+    than the average. Unusable input returns 1.0 (the plain average).
+    """
+    cpy = _number(cpy_est)
+    cycles = _number(expected_life_cycles)
+    years = _number(calendar_life_years)
+    low = _number(floor)
+    if (
+        cpy is None
+        or cpy < 0
+        or cycles is None
+        or cycles <= 0
+        or years is None
+        or years <= 0
+        or low is None
+    ):
+        return 1.0
+    low = min(1.0, max(0.0, low))
+    return min(1.0, max(low, cpy / (cycles / years)))
 
 
 CAPACITY_SOURCE_SYSTEM = "system"
@@ -231,7 +271,7 @@ def resolve_wear_dc(
     eta_charge: float,
     eta_discharge: float,
     capacity_raise: float | None = None,
-    usage_ratio: float | None = None,
+    cpy_est: float | None = None,
     *,
     nominal_capacity_kwh: float | None = None,
     learned_capacity_kwh: float | None = None,
@@ -239,7 +279,8 @@ def resolve_wear_dc(
     """The one wear value (EUR per DC kWh) for planning, missed value and returns.
 
     Total: it never raises for missing or unusable inputs. The derived average
-    is scaled by the marginal factor of ``usage_ratio`` (None: 1.0) and the
+    is scaled by the calendar marginal factor of ``cpy_est`` (equivalent full
+    cycles per year, None: 1.0, see :func:`calendar_marginal_factor`) and the
     bounded capacity-trend raise. The stored option is only a floor:
     ``value = max(derived, floor_dc)``. The nominal and learned capacity are
     published in ``inputs`` only; the range rule stays with the caller.
@@ -253,7 +294,20 @@ def resolve_wear_dc(
         eta_d = eta_discharge if 0 < eta_discharge <= 1 else 1.0
         floor_dc = wear_dc_from_ac_option(floor_ac, eta_c, eta_d)
     terms = warranty_terms(opts)
-    marginal = marginal_wear_factor(usage_ratio)
+    life_cycles = resolve_expected_life_cycles(opts)
+    life_years = _bounded(
+        opts.get(CONF_CALENDAR_LIFE_YEARS),
+        DEFAULT_CALENDAR_LIFE_YEARS,
+        MIN_CALENDAR_LIFE_YEARS,
+        MAX_CALENDAR_LIFE_YEARS,
+    )
+    factor_floor = _bounded(
+        opts.get(CONF_MARGINAL_WEAR_FLOOR),
+        DEFAULT_MARGINAL_WEAR_FLOOR,
+        MIN_MARGINAL_WEAR_FLOOR,
+        MAX_MARGINAL_WEAR_FLOOR,
+    )
+    marginal = calendar_marginal_factor(cpy_est, life_cycles, life_years, factor_floor)
     investment, subsidy = resolve_battery_investment(
         _number(opts.get(CONF_BATTERY_INVESTMENT_EUR)),
         _number(opts.get(CONF_BATTERY_SUBSIDY_EUR)),
@@ -268,7 +322,12 @@ def resolve_wear_dc(
         "learned_capacity_kwh": _number(learned_capacity_kwh),
         "used_capacity_kwh": capacity if capacity > 0 else None,
         "capacity_range_frac": list(CAPACITY_FRAC_RANGE),
-        "usage_ratio": _number(usage_ratio),
+        "cpy_est": _number(cpy_est),
+        "calendar_life_years": life_years,
+        "calendar_life_years_source": CALENDAR_LIFE_YEARS_SOURCE,
+        "marginal_wear_floor": factor_floor,
+        "marginal_wear_floor_source": MARGINAL_WEAR_FLOOR_SOURCE,
+        "expected_life_cycles": life_cycles,
         "marginal_factor": marginal,
         "average_eur_per_dc_kwh": None,
         "floor_eur_per_ac_kwh": floor_ac,
