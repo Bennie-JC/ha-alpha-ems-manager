@@ -347,6 +347,18 @@ ondergrens de waarde is) en `warranty_terms`. `warranty_terms` heeft
 `investment_basis` (`full_installation_upper_bound`): de standaardinvestering dekt de
 hele installatie, dus de afgeleide slijtage is een bovengrens voor alleen de accumodules.
 
+`wear_cost` benoemt zijn eenheden: `unit` (`EUR/kWh discharged (DC)`, de eenheid van `value`),
+`eur_per_dc_kwh_discharged` (gelijk aan `value`), `eur_per_kwh_throughput` (dezelfde slijtage
+per kWh doorvoer, zoals in `parameter_provenance.wear`), `throughput_unit` en
+`throughput_factor` (2: doorvoerwaarde = ontlaadwaarde / 2). `wear_cost.inputs` toont
+`nominal_capacity_kwh` (de optie), `learned_capacity_kwh` (`null` zonder geleerde waarde),
+`used_capacity_kwh` (de capaciteit die de slijtage gebruikt) en `capacity_range_frac`
+(`[0.7, 1.05]`: de geleerde capaciteit geldt alleen binnen deze fractie van de nominale).
+`wear_cost.trade_hurdle` heeft `effective_hurdle_eur_per_kwh`, `binding_margin` (`none`,
+`wear`, `trade_gain` of `grid_charge_margin`) en `inputs` (minimale handelswinst, bruikbare
+kWh, netlaadmarge, slijtage, laadrendement); de velden zijn `null` als de accuspecificatie
+niet te bouwen is.
+
 Het blok `wear_cost.time_bound` toont of de garantie tijdgebonden is. De garantie eindigt
 bij de doorvoerlimiet of na de garantiejaren (10), wat eerst komt. Het blok heeft
 `efc_per_year_rolling` (geannualiseerde volledige equivalente cycli: DC-doorvoer /

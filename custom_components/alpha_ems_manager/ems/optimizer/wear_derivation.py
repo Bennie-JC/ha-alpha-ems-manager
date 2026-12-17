@@ -49,6 +49,7 @@ from ...const import (
     WEAR_SOURCE_FALLBACK,
     WEAR_SOURCE_FLOOR,
 )
+from ..forecast.battery_learn import CAPACITY_FRAC_RANGE
 from .margins import wear_dc_from_ac_option
 from .wear_model import combined_factor
 
@@ -216,13 +217,17 @@ def resolve_wear_dc(
     eta_discharge: float,
     capacity_raise: float | None = None,
     usage_ratio: float | None = None,
+    *,
+    nominal_capacity_kwh: float | None = None,
+    learned_capacity_kwh: float | None = None,
 ) -> WearResolution:
     """The one wear value (EUR per DC kWh) for planning, missed value and returns.
 
     Total: it never raises for missing or unusable inputs. The derived average
     is scaled by the marginal factor of ``usage_ratio`` (None: 1.0) and the
     bounded capacity-trend raise. The stored option is only a floor:
-    ``value = max(derived, floor_dc)``.
+    ``value = max(derived, floor_dc)``. The nominal and learned capacity are
+    published in ``inputs`` only; the range rule stays with the caller.
     """
     opts = options or {}
     stored = _number(opts.get(CONF_BATTERY_THROUGHPUT_COST_EUR_PER_KWH))
@@ -244,6 +249,10 @@ def resolve_wear_dc(
         "net_investment_eur": net,
         "capacity_kwh": capacity if capacity > 0 else None,
         "capacity_source": capacity_source,
+        "nominal_capacity_kwh": _number(nominal_capacity_kwh),
+        "learned_capacity_kwh": _number(learned_capacity_kwh),
+        "used_capacity_kwh": capacity if capacity > 0 else None,
+        "capacity_range_frac": list(CAPACITY_FRAC_RANGE),
         "usage_ratio": _number(usage_ratio),
         "marginal_factor": marginal,
         "average_eur_per_dc_kwh": None,

@@ -346,6 +346,17 @@ and `product_family`, each with `value`, `source` and `status` (`confirmed` or
 (`full_installation_upper_bound`): the default investment covers the whole installation,
 so the derived wear is an upper bound for the battery modules.
 
+`wear_cost` names its units: `unit` (`EUR/kWh discharged (DC)`, the unit of `value`),
+`eur_per_dc_kwh_discharged` (equal to `value`), `eur_per_kwh_throughput` (the same wear per
+kWh of throughput, as in `parameter_provenance.wear`), `throughput_unit` and
+`throughput_factor` (2: throughput value = discharge value / 2). `wear_cost.inputs` shows
+`nominal_capacity_kwh` (the option), `learned_capacity_kwh` (`null` when not learned),
+`used_capacity_kwh` (the one the wear uses) and `capacity_range_frac` (`[0.7, 1.05]`: the
+learned capacity is used only inside this fraction of the nominal one). `wear_cost.trade_hurdle`
+has `effective_hurdle_eur_per_kwh`, `binding_margin` (`none`, `wear`, `trade_gain` or
+`grid_charge_margin`) and its `inputs` (minimum trade gain, usable kWh, grid charge margin,
+wear, charge efficiency); its fields are `null` when the battery spec cannot be built.
+
 The `wear_cost.time_bound` block shows whether the warranty is time-bound. The warranty
 ends at the throughput limit or after the warranty years (10), whichever comes first. The
 block has `efc_per_year_rolling` (annualised equivalent full cycles: DC throughput /

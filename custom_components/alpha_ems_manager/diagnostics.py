@@ -92,7 +92,7 @@ from .ems.insight.wear_exposure import (
     calendar_ageing_report,
     time_bound_report,
 )
-from .ems.optimizer.params import provenance_report
+from .ems.optimizer.params import WEAR_UNIT, provenance_report
 from .ems.optimizer.wear_derivation import resolve_warranty_cycles
 from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import config_rule_statuses, options_from_config
@@ -101,6 +101,7 @@ from .ems.tariffs.rule_status import OVERRIDE
 from .ems.tariffs.rules import CONFIRMED, netting_active_at
 from .ems_bridge import (
     entry_options,
+    hurdle_report,
     resolve_coordinator_efficiency,
     resolved_wear_dc,
 )
@@ -1897,12 +1898,23 @@ _WEAR_FORMULA = (
 )
 
 
+_WEAR_VALUE_UNIT = "EUR/kWh discharged (DC)"
+
+
 def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
     """The one wear value the plan and the counters use, and where it came from."""
     wear = resolved_wear_dc(coordinator)
     inputs = wear.inputs
+    # ``unit`` names ``value``; the two explicit fields state both unit values
+    # (throughput = discharge value / ``throughput_factor``, charge and
+    # discharge each count). ``trade_hurdle``: hurdle and binding margin.
     return {
         "value": wear.eur_per_dc_kwh,
+        "unit": _WEAR_VALUE_UNIT,
+        "eur_per_dc_kwh_discharged": wear.eur_per_dc_kwh,
+        "eur_per_kwh_throughput": wear.eur_per_kwh_throughput,
+        "throughput_unit": WEAR_UNIT,
+        "throughput_factor": 2,
         "source": wear.source,
         "capacity_source": inputs.get("capacity_source"),
         "warranty_basis": {
@@ -1912,9 +1924,14 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
         "inputs": {
             "net_investment_eur": inputs.get("net_investment_eur"),
             "capacity_kwh": inputs.get("capacity_kwh"),
+            "nominal_capacity_kwh": inputs.get("nominal_capacity_kwh"),
+            "learned_capacity_kwh": inputs.get("learned_capacity_kwh"),
+            "used_capacity_kwh": inputs.get("used_capacity_kwh"),
+            "capacity_range_frac": inputs.get("capacity_range_frac"),
             "warranty_cycles": inputs.get("warranty_cycles"),
             "residual_value_percent": inputs.get("residual_value_percent"),
         },
+        "trade_hurdle": hurdle_report(coordinator, dt_util.now()),
         "usage_ratio": inputs.get("usage_ratio"),
         "marginal_factor": inputs.get("marginal_factor"),
         "average_eur_per_dc_kwh": inputs.get("average_eur_per_dc_kwh"),

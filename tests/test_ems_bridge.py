@@ -1257,6 +1257,63 @@ def test_uncertainty_margin_leaves_buy_side_and_hurdle_unchanged():
     assert with_unc.battery == base.battery
 
 
+def _hurdle_coordinator(**cfg_extra):
+    coord = _coordinator_with_options({})
+    for k, v in cfg_extra.items():
+        setattr(coord.config, k, v)
+    return coord
+
+
+def test_hurdle_report_matches_planner_hurdle():
+    """The report and the planner use one argument tuple (AC-4)."""
+    for margin in (0.0, 0.10):
+        coord = _hurdle_coordinator(grid_charge_margin_eur_per_kwh=margin)
+        snap = b.snapshot_from_coordinator(coord, NOW)
+        battery = b._battery(snap)
+        planner_hurdle, planned = b._hurdle_and_wear(snap, battery)
+        report = b.hurdle_report(coord, NOW)
+        assert report["effective_hurdle_eur_per_kwh"] == planner_hurdle
+        assert report["inputs"]["wear_eur_per_dc_kwh"] == planned.wear_eur_per_dc_kwh
+        assert report["inputs"]["usable_kwh"] == battery.usable_kwh
+
+
+def test_hurdle_report_defaults_with_derived_wear_bind_on_wear():
+    """Defaults and derived wear: hurdle 0, wear binds (AC-2)."""
+    coord = _hurdle_coordinator(battery_capacity_kwh=22.8)
+    snap = b.snapshot_from_coordinator(coord, NOW)
+    assert b.wear_for_battery(snap, b._battery(snap)).source == "derived"
+    report = b.hurdle_report(coord, NOW)
+    assert report["effective_hurdle_eur_per_kwh"] == 0.0
+    assert report["binding_margin"] == "wear"
+
+
+def test_hurdle_report_high_grid_charge_margin_binds():
+    """A 0.10 grid charge margin with the same wear gives a hurdle (AC-3)."""
+    coord = _hurdle_coordinator(
+        battery_capacity_kwh=22.8, grid_charge_margin_eur_per_kwh=0.10
+    )
+    report = b.hurdle_report(coord, NOW)
+    assert report["effective_hurdle_eur_per_kwh"] > 0
+    assert report["binding_margin"] == "grid_charge_margin"
+
+
+def test_hurdle_report_without_battery_spec_has_null_fields():
+    """Missing battery inputs give null fields, no exception (AC-5)."""
+    coord = _hurdle_coordinator(battery_capacity_kwh=None)
+    report = b.hurdle_report(coord, NOW)
+    assert report["effective_hurdle_eur_per_kwh"] is None
+    assert report["binding_margin"] is None
+    assert set(report["inputs"]) == {
+        "minimum_trade_gain_eur",
+        "usable_kwh",
+        "grid_charge_margin_eur_per_kwh",
+        "wear_eur_per_dc_kwh",
+        "eta_charge",
+    }
+    assert all(v is None for v in report["inputs"].values())
+    assert b.hurdle_report(object(), NOW)["binding_margin"] is None
+
+
 def test_uncertainty_cap_is_read_from_the_coordinator_config():
     cfg = SimpleNamespace(export_uncertainty_cap_eur_per_kwh=0.01)
     snap = b.snapshot_from_coordinator(SimpleNamespace(config=cfg), NOW)

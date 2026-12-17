@@ -63,7 +63,11 @@ from .ems.forecast.thermal import CopParams
 from .ems.forecast.types import ForecastSeries
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.wear_exposure import usage_ratio
-from .ems.optimizer.margins import effective_export_margin, effective_hurdle
+from .ems.optimizer.margins import (
+    effective_export_margin,
+    effective_hurdle,
+    explain,
+)
 from .ems.optimizer.model import Problem, clamp_exports
 from .ems.optimizer.params import season_margin_factor
 from .ems.optimizer.result import DeviceIntent, PlanResult, solve_plan
@@ -518,6 +522,8 @@ def wear_for_battery(snap: BridgeSnapshot, battery: BatterySpec) -> WearResoluti
         band.eta_discharge,
         snap.wear_capacity_raise,
         snap.wear_usage_ratio,
+        nominal_capacity_kwh=snap.battery_capacity_kwh,
+        learned_capacity_kwh=snap.battery_capacity_learned_kwh,
     )
 
 
@@ -525,17 +531,63 @@ def _hurdle_and_wear(
     snap: BridgeSnapshot, battery: BatterySpec
 ) -> tuple[float, BatterySpec]:
     """The effective hurdle and the battery with the resolved wear."""
-    band = battery.bands[0]
     wear = wear_for_battery(snap, battery).eur_per_dc_kwh
-    hurdle = effective_hurdle(
+    hurdle = effective_hurdle(*_hurdle_args(snap, battery, wear))
+    return hurdle, replace(battery, wear_eur_per_dc_kwh=wear)
+
+
+def _hurdle_args(
+    snap: BridgeSnapshot, battery: BatterySpec, wear: float
+) -> tuple[float, float, float, float, float]:
+    """The one argument tuple of ``effective_hurdle`` and ``explain``."""
+    return (
         _non_negative(snap.minimum_trade_gain_eur),
         battery.usable_kwh,
         _non_negative(snap.grid_charge_margin_eur_per_kwh)
         * season_margin_factor(snap.strategy_season),
         wear,
-        band.eta_charge,
+        battery.bands[0].eta_charge,
     )
-    return hurdle, replace(battery, wear_eur_per_dc_kwh=wear)
+
+
+def hurdle_report(coordinator: Any, now: datetime) -> dict[str, Any]:
+    """The trade hurdle the planner uses and the margin that binds it.
+
+    Reads the same snapshot, battery and wear as the planner. When the battery
+    spec is unavailable (or anything fails) the fields are null; never raises.
+    """
+    empty: dict[str, Any] = {
+        "effective_hurdle_eur_per_kwh": None,
+        "binding_margin": None,
+        "inputs": {
+            "minimum_trade_gain_eur": None,
+            "usable_kwh": None,
+            "grid_charge_margin_eur_per_kwh": None,
+            "wear_eur_per_dc_kwh": None,
+            "eta_charge": None,
+        },
+    }
+    try:
+        snap = snapshot_from_coordinator(coordinator, now)
+        battery = _battery(snap)
+        if battery is None:
+            return empty
+        wear = wear_for_battery(snap, battery).eur_per_dc_kwh
+        args = _hurdle_args(snap, battery, wear)
+        gain, usable, margin, _wear, eta_c = args
+        return {
+            "effective_hurdle_eur_per_kwh": effective_hurdle(*args),
+            "binding_margin": explain(*args),
+            "inputs": {
+                "minimum_trade_gain_eur": gain,
+                "usable_kwh": usable,
+                "grid_charge_margin_eur_per_kwh": margin,
+                "wear_eur_per_dc_kwh": wear,
+                "eta_charge": eta_c,
+            },
+        }
+    except Exception:
+        return empty
 
 
 def terminal_for_horizon(
@@ -1304,6 +1356,8 @@ def resolved_wear_dc(
         eta,
         capacity_raise_for(coordinator, today) if apply_raise else None,
         usage_ratio_for(coordinator),
+        nominal_capacity_kwh=getattr(cfg, "battery_capacity_kwh", None),
+        learned_capacity_kwh=learned,
     )
 
 
