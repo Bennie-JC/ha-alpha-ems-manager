@@ -161,12 +161,15 @@ class OutagePublisher:
         machine = self.machine
         machine.update(now.timestamp(), tri)
         since = machine.since
+        known = {str(SourceState.GOOD), str(SourceState.BAD)}
         return {
             "state": str(machine.state),
             "since": None if since is None else datetime.fromtimestamp(since, UTC),
             "reason": machine.reason,
             "sources": (sources := {n: str(s) for n, s in machine.sources.items()}),
             "grid": grid_status(sources),
+            # True when no source gave a usable (good or bad) reading.
+            "source_unknown": not any(s in known for s in sources.values()),
         }
 
 

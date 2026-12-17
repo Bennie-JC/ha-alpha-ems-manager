@@ -127,3 +127,23 @@ def test_parameters_are_configurable():
     assert m.update(5, DOWN) is O.CONFIRMED
     m.update(6, GOOD)
     assert m.update(26, GOOD) is O.NORMAL
+
+
+PHASE_ONLY_BAD = {"phase_voltages": SourceVerdict(S.BAD, (1, 2, 3))}
+PHASE_ONLY_GOOD = {"phase_voltages": S.GOOD}
+
+
+def test_phase_only_dip_shorter_than_confirm_time_returns_to_normal():
+    m = OutageStateMachine(confirm_s=30)
+    m.update(0, PHASE_ONLY_BAD)
+    assert m.update(29, PHASE_ONLY_BAD) is not O.CONFIRMED
+    assert m.update(29.5, PHASE_ONLY_GOOD) is O.NORMAL
+    # The window restarts: a new dip needs the full time again.
+    m.update(40, PHASE_ONLY_BAD)
+    assert m.update(69, PHASE_ONLY_BAD) is not O.CONFIRMED
+
+
+def test_phase_only_confirms_after_confirm_time():
+    m = OutageStateMachine(confirm_s=30)
+    m.update(0, PHASE_ONLY_BAD)
+    assert m.update(30, PHASE_ONLY_BAD) is O.CONFIRMED

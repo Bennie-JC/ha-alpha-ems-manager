@@ -28,6 +28,25 @@ The balance profile sets how early the planner moves to a more frugal mode:
 - **Intelligent** (default) balances comfort and the expected outage length.
 - **Maximum autonomy** saves energy early to last as long as possible.
 
+## Automatic phase-voltage source
+
+Without any setting, Alpha EMS looks for the phase voltages of your inverter. It takes the
+enabled, visible voltage sensors (device class voltage, unit V) of the recognised inverter
+device and its child devices, sorted by entity id, at most three. A meter or any other device
+is never used. The search runs again after a change in the entity or device registry, and every
+five minutes while nothing was found.
+
+- **Confirmation time.** An outage is confirmed only after all phases stay bad for the
+  confirmation time: the option `outage_confirm_seconds`, default 30 seconds. A shorter dip
+  returns to normal and is never an outage.
+- **Manual setting wins.** When you fill in `outage_detect_phase_voltages`, those entities are
+  used and the automatic ones are ignored.
+- **Unknown is never an outage.** An unreadable, unavailable or stale source gives unknown. The
+  state stays normal, the reserve floor stays as it is, and the diagnostics entry
+  `outage.source_unknown` is true.
+
+Alpha EMS only reads these sensors. It never changes the inverter's own discharge cutoff.
+
 ## Shadow by default
 
 Shadow mode is on by default. In shadow mode Alpha EMS detects an outage, computes the

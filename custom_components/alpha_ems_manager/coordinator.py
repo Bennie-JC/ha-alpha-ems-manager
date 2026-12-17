@@ -713,6 +713,7 @@ from .ems_runtime.learned import (
     restore_bias_correction,
 )
 from .ems_runtime.load_models import teach_load_models
+from .ems_runtime.outage_autodetect import OutageAutodetectCache
 from .ems_runtime.price_notice import PriceNotice, sync_price_issue
 from .ems_runtime.price_options import resolve_price_options
 from .ems_runtime.prices import update_price_history
@@ -2448,6 +2449,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.ems_live = LiveSelector()
         #: Outage detection state machine, built on the first configured update.
         self._outage_publisher: OutagePublisher | None = None
+        #: Auto-detected phase voltages of the inverter device (read-only cache).
+        self._outage_autodetect = OutageAutodetectCache(self.hass)
         #: Last published outage dict (``None`` when detection is off or failing).
         self.outage_status: dict[str, Any] | None = None
         self.ems_shadow.non_steerable_source = self.ems_live
@@ -3307,6 +3310,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._start_own_price_timer()
         self._start_price_watch()
+        self.entry.async_on_unload(self._outage_autodetect.listen())
         self.entry.async_on_unload(self._stop_price_watch)
         self.entry.async_on_unload(self._price_refresh_debouncer.async_shutdown)
         self.entry.async_on_unload(self.ems_shadow.cancel_retry)
@@ -12061,9 +12065,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             options = entry_options(self)
             discovered: dict[str, str] = {}
             if not effective_phases(options):
-                # No phase voltage is configured: fall back to the ones the
-                # recogniser assigns on the battery's device.
-                discovered = discover_phase_voltages(
+                # No phase voltage is configured: use the voltage sensors of
+                # the recognised inverter device (cached, re-read on registry
+                # events), else the ones assigned on the battery's device.
+                cache = getattr(self, "_outage_autodetect", None)
+                if cache is None:
+                    cache = self._outage_autodetect = OutageAutodetectCache(self.hass)
+                discovered = cache.phases(now.timestamp()) or discover_phase_voltages(
                     self.hass,
                     getattr(getattr(self, "config", None), "battery_soc_entity", None),
                 )
