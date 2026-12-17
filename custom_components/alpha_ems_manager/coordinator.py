@@ -9750,6 +9750,49 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return getattr(self, "_hold_execution_record", None)
 
     @callback
+    def _hold_preconditions(self, now: datetime, snapshot: Any) -> dict[str, Any]:
+        """Live preconditions of ``decide_hold_execution``, without the row.
+
+        The single source for the per-row decision record and for
+        ``hold_executable`` so the two cannot drift apart.
+        """
+        active = bool(snapshot is not None and snapshot.dispatch_active)
+        wanted = self._floor_hold_percent()
+        return {
+            "control_mode_active": (
+                self.control_mode == CONTROL_MODE_ACTIVE
+                and bool(self.config.control_execution_enabled)
+            ),
+            "readback_fresh": snapshot is not None and wanted is not None,
+            "inverter_cutoff_known": (
+                self._known_inverter_cutoff()[0] is not None
+                and not self._inverter_cutoff_pending()
+            ),
+            "run_in_progress": self._run_owns_battery(now, snapshot),
+            "dispatch_foreign": (
+                active and self._ownership_now(snapshot, now) != OWNERSHIP_OWNED
+            ),
+            "floor_percent": wanted,
+        }
+
+    @callback
+    def hold_executable(self, now: datetime, snapshot: Any = None) -> bool:
+        """Return whether a hold row could be written now (the row aside).
+
+        Without ``snapshot`` the one of the last tick is used; with none the
+        answer is False. Read only.
+        """
+        if snapshot is None:
+            snapshot = getattr(self, "_hold_snapshot", None)
+        try:
+            return decide_hold_execution(
+                row_is_hold=True, **self._hold_preconditions(now, snapshot)
+            ).write
+        except Exception:
+            _LOGGER.debug("hold_executable failed", exc_info=True)
+            return False
+
+    @callback
     def _refresh_explicit_hold_row(self, now: datetime, snapshot: Any) -> None:
         """Set the explicit-hold flag and the decision record from the LP row now.
 
@@ -9766,26 +9809,12 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and start <= now < start + timedelta(minutes=QUARTER_MINUTES)
         )
         self._explicit_hold_row_now = is_hold
+        self._hold_snapshot = snapshot
         if not is_hold:
             self._hold_execution_record = None
             return
-        active = bool(snapshot is not None and snapshot.dispatch_active)
-        foreign = active and self._ownership_now(snapshot, now) != OWNERSHIP_OWNED
-        wanted = self._floor_hold_percent()
         decision = decide_hold_execution(
-            row_is_hold=True,
-            control_mode_active=(
-                self.control_mode == CONTROL_MODE_ACTIVE
-                and bool(self.config.control_execution_enabled)
-            ),
-            readback_fresh=snapshot is not None and wanted is not None,
-            inverter_cutoff_known=(
-                self._known_inverter_cutoff()[0] is not None
-                and not self._inverter_cutoff_pending()
-            ),
-            run_in_progress=self._run_owns_battery(now, snapshot),
-            dispatch_foreign=foreign,
-            floor_percent=wanted,
+            row_is_hold=True, **self._hold_preconditions(now, snapshot)
         )
         self._hold_execution_record = HoldExecutionRecord(
             quarter_start=str(iso_utc(start)),

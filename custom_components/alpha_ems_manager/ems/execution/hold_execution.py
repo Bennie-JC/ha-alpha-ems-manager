@@ -1,11 +1,12 @@
 """Decide whether a plan hold is executed for real or modelled as self_consume.
 
 Pure: no Home Assistant import, no I/O, no clock. The caller maps live state to
-plain values. An explicit ``hold`` row above the floor margin commands nothing
-(``decide_lp_floor_hold`` writes nothing there), so the native mode runs. This
-function says whether the hold can be written safely now or the plan must be
-modelled as ``self_consume``. ``decide_lp_floor_hold`` stays the only decision
-for a hold at or below the floor margin.
+plain values. An explicit ``hold`` row above the floor margin is written as
+mode 2 with power 0 when the preconditions hold (the runner then keeps the
+quarter at 0 kW in the plan too). This function says whether the hold can be
+written safely now or the plan must be modelled as ``self_consume``; the plan
+then carries ``HOLD_NOT_EXECUTABLE`` in its reasons. ``decide_lp_floor_hold``
+stays the only decision for a hold at or below the floor margin.
 """
 
 from __future__ import annotations
@@ -26,6 +27,9 @@ DECISION_MODEL_SELF_CONSUME = "model_self_consume"
 DECISION_NOT_APPLICABLE = "not_applicable"
 
 REASON_NOT_A_HOLD = "not_a_hold"
+# Plan-side reason (a value of the held plan's ``reasons`` dict) for a hold
+# modelled as self-consumption because it cannot be executed now.
+HOLD_NOT_EXECUTABLE = "hold_not_executable"
 
 
 @dataclass(frozen=True)

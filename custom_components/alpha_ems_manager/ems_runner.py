@@ -119,6 +119,7 @@ from .ems.execution.decision import (
 )
 from .ems.execution.ev import EvIntent, ev_intent
 from .ems.execution.executability import PlanLimits
+from .ems.execution.hold_execution import HOLD_NOT_EXECUTABLE
 from .ems.execution.ownership import OwnershipState, decide
 from .ems.execution.purchase_class import (
     PurchaseMarket,
@@ -132,6 +133,7 @@ from .ems.execution.translate import (
     ACTION_DISCHARGE,
     ACTION_EXPORT,
     RowSpec,
+    is_plain_hold,
     plan_to_quarter_rows,
     rows_for_intent,
     simultaneous_battery_reason,
@@ -2516,7 +2518,9 @@ class ShadowRunner:
                     )
                 )
                 try:
-                    no_command = step_has_no_battery_command(step, now, allow_grid)
+                    no_command = step_has_no_battery_command(
+                        step, now, allow_grid, _hold_executable_of(coordinator, now)
+                    )
                 except Exception:
                     # The plan record itself must survive a classification error.
                     no_command = False
@@ -4222,6 +4226,17 @@ def _first_charge_start_soc(
         return None
 
 
+def _hold_executable_of(coordinator: Any, now: datetime) -> bool:
+    """The coordinator's executable-hold flag; False when it cannot say."""
+    check = getattr(coordinator, "hold_executable", None)
+    if not callable(check):
+        return False
+    try:
+        return check(now) is True
+    except Exception:
+        return False
+
+
 class LiveSelector:
     """Chooses between the LP's targets and the native mode, never sends anything.
 
@@ -4282,7 +4297,9 @@ class LiveSelector:
         self.capability: ActuatorCapability | None = None
         self.problem: Any = None
         #: (raw plan, rounded plan, reasons by step) of the last fresh solve.
-        self._held: tuple[PlanResult, PlanResult, dict[int, str], float] | None = None
+        self._held: (
+            tuple[PlanResult, PlanResult, dict[int, str], float, bool] | None
+        ) = None
         #: Quarter starts that grid-charged in the previous fresh plan (the
         #: hysteresis input of the charge-campaign minimum).
         self._prev_charge_starts: frozenset[datetime] = frozenset()
@@ -4523,6 +4540,7 @@ class LiveSelector:
         anchor: datetime | None = None,
         recovery_kwh: float = 0.0,
         allow_grid_charging: bool = True,
+        hold_executable: bool = False,
     ) -> tuple[PlanResult, dict[int, str]]:
         """The plan with sub-minimum quarters rounded to hold, and the reasons.
 
@@ -4532,7 +4550,10 @@ class LiveSelector:
         hysteresis for runs that already charged in the previous fresh plan
         (matched by quarter start, so it needs ``anchor``). ``recovery_kwh`` is
         the reserve shortfall: recovery charges are exempt from the minimums.
-        The memo is keyed on the plan and the shortfall (to 0.01 kWh).
+        The memo is keyed on the plan, the shortfall (to 0.01 kWh) and
+        ``hold_executable``: with it a plain hold is kept at 0 kW (the executor
+        writes the explicit hold); without it the quarter is modelled as
+        self-consumption and carries ``HOLD_NOT_EXECUTABLE`` in the reasons.
         Quarters that carry no battery command are then planned as the
         inverter's natural self-consumption (``_natural_plan``).
         """
@@ -4543,6 +4564,7 @@ class LiveSelector:
             self._held is not None
             and self._held[0] is plan
             and self._held[3] == recovery_kwh
+            and self._held[4] == hold_executable
         ):
             return self._held[1], self._held[2]
         if (
@@ -4570,20 +4592,55 @@ class LiveSelector:
             previous_charging=previous,
             recovery_kwh=recovery_kwh,
         )
+        held_steps = rounded
         rounded, reasons = self._natural_plan(
-            rounded, reasons, anchor, previous, recovery_kwh, allow_grid_charging
+            rounded,
+            reasons,
+            anchor,
+            previous,
+            recovery_kwh,
+            allow_grid_charging,
+            hold_executable,
         )
+        if not hold_executable:
+            reasons = self._mark_unexecutable_holds(held_steps, reasons, anchor)
         if anchor is not None:
             self._prev_charge_starts = frozenset(
                 anchor + st.step * _STEP
                 for st in rounded.steps
                 if st.charge_ac_kwh - st.pv_used_kwh > 1e-6
             )
-        self._held = (plan, rounded, reasons, recovery_kwh)
+        self._held = (plan, rounded, reasons, recovery_kwh, hold_executable)
         return rounded, reasons
 
+    def _mark_unexecutable_holds(
+        self, plan: PlanResult, reasons: dict[int, str], anchor: datetime | None
+    ) -> dict[int, str]:
+        """Add ``HOLD_NOT_EXECUTABLE`` to plain hold quarters with a house deficit.
+
+        ``plan`` is the plan before the natural re-solve: the quarters the LP
+        meant to hold, which the re-solve then models as self-consumption.
+        """
+        problem = self.problem
+        if problem is None:
+            return reasons
+        start = anchor if anchor is not None else datetime(2000, 1, 1, tzinfo=UTC)
+        out = dict(reasons)
+        for s in plan.steps:
+            if (
+                s.step not in out
+                and is_plain_hold(s, start)
+                and float(problem.load_kwh[s.step]) > float(problem.pv_kwh[s.step])
+            ):
+                out[s.step] = HOLD_NOT_EXECUTABLE
+        return out
+
     def _natural_bounds(
-        self, plan: PlanResult, start: datetime, allow_grid_charging: bool
+        self,
+        plan: PlanResult,
+        start: datetime,
+        allow_grid_charging: bool,
+        hold_executable: bool = False,
     ) -> dict[int, StepFlowBounds]:
         """Pins for no-command quarters whose flows differ from the natural ones."""
         problem = self.problem
@@ -4598,7 +4655,20 @@ class LiveSelector:
         pins: dict[int, StepFlowBounds] = {}
         differs: list[int] = []
         for s in plan.steps:
-            if step_has_no_battery_command(s, start, allow_grid_charging):
+            if (
+                hold_executable
+                and is_plain_hold(s, start)
+                and soc > _natural_floor_kwh(problem, s.step) + _NATURAL_TOL_KWH
+            ):
+                # The executor writes this hold (mode 2, power 0): the battery
+                # stays at 0 kW and the grid covers the load.
+                pins[s.step] = StepFlowBounds(
+                    charge_ac_kwh=(0.0, 0.0), discharge_ac_kwh=(0.0, 0.0)
+                )
+                soc += s.soc_kwh - plan_soc
+            elif step_has_no_battery_command(
+                s, start, allow_grid_charging, hold_executable
+            ):
                 floor = _natural_floor_kwh(problem, s.step)
                 nat = natural_quarter(
                     load_kwh=float(problem.load_kwh[s.step]),
@@ -4666,6 +4736,7 @@ class LiveSelector:
         previous: set[int],
         recovery_kwh: float,
         allow_grid_charging: bool,
+        hold_executable: bool = False,
     ) -> tuple[PlanResult, dict[int, str]]:
         """Re-solve with every no-command quarter pinned to its natural flows.
 
@@ -4680,7 +4751,9 @@ class LiveSelector:
         pinned: dict[int, StepFlowBounds] = {}
         try:
             for _ in range(_NATURAL_MAX_RESOLVES):
-                new = self._natural_bounds(plan, start, allow_grid_charging)
+                new = self._natural_bounds(
+                    plan, start, allow_grid_charging, hold_executable
+                )
                 if not new:
                     break
                 pinned.update(new)
@@ -4757,6 +4830,7 @@ class LiveSelector:
         tariffs: TariffAssessment | None = None,
         measured_soc_kwh: float | None = None,
         reserve_ready: bool = True,
+        hold_executable: bool = False,
     ) -> tuple[dict[str, Any], ...]:
         """Run ``_select`` and log one INFO line when the chosen source changed."""
         try:
@@ -4772,6 +4846,7 @@ class LiveSelector:
                 tariffs,
                 measured_soc_kwh,
                 reserve_ready,
+                hold_executable,
             )
         finally:
             self._log_source_change()
@@ -4805,6 +4880,7 @@ class LiveSelector:
         tariffs: TariffAssessment | None = None,
         measured_soc_kwh: float | None = None,
         reserve_ready: bool = True,
+        hold_executable: bool = False,
     ) -> tuple[dict[str, Any], ...]:
         """Return the targets to publish; none, in own mode, on any doubt.
 
@@ -4890,7 +4966,12 @@ class LiveSelector:
                 else 0.0
             )
             rounded, held = self._hold_rounded(
-                outcome, outcome.plan, anchor, shortfall, allow_grid_charging
+                outcome,
+                outcome.plan,
+                anchor,
+                shortfall,
+                allow_grid_charging,
+                hold_executable,
             )
             quarter_rows = plan_to_quarter_rows(rounded, anchor, allow_grid_charging)
             if held:
