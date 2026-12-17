@@ -7,10 +7,12 @@ Each condition alone turns it on and shows up in ``issues``; the informational
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import UTC, datetime
 
 import pytest
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 
 from custom_components.alpha_ems_manager.binary_sensor import (
@@ -170,19 +172,81 @@ async def test_the_sensor_survives_two_reloads(
         assert _read(hass, setup_integration) == ("off", [])
 
 
-async def test_grid_outage_entities_exist_only_when_detection_is_configured(
+GRID_OUTAGE = "binary_sensor.alpha_ems_grid_outage"
+
+
+async def test_grid_outage_exists_without_any_source_and_is_unknown(
     hass: HomeAssistant, setup_integration: ConfigEntry
 ) -> None:
-    assert hass.states.get("binary_sensor.alpha_ems_grid_outage") is None
-    assert hass.states.get("sensor.alpha_ems_outage_state") is None
-    hass.config_entries.async_update_entry(
-        setup_integration,
-        options={
-            **setup_integration.options,
-            "outage_detect_inverter_work_mode": "sensor.test_invented_mode",
-        },
+    notifications = list(hass.states.async_entity_ids("persistent_notification"))
+    issues = dict(ir.async_get(hass).issues)
+    entry = setup_integration
+    entry.runtime_data.data["outage"] = None
+    entry.runtime_data.async_update_listeners()
+    state = hass.states.get(GRID_OUTAGE)
+    assert state is not None
+    assert state.state == "unknown"
+    assert state.attributes["source"] == "none"
+    assert state.attributes["detection_state"] == "unknown"
+    assert state.attributes["since"] is None
+    assert state.attributes["reason"] == "no outage source found"
+    assert list(hass.states.async_entity_ids("persistent_notification")) == (
+        notifications
     )
-    await hass.config_entries.async_reload(setup_integration.entry_id)
+    assert dict(ir.async_get(hass).issues) == issues
+
+
+async def test_grid_outage_follows_a_phase_source(
+    hass: HomeAssistant, setup_integration: ConfigEntry
+) -> None:
+    entry = setup_integration
+    since = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    entry.runtime_data.data["outage"] = {
+        "state": "confirmed",
+        "since": since,
+        "reason": "x",
+        "sources": {"phase_voltages": "bad"},
+        "source": "phase_voltage",
+    }
+    entry.runtime_data.async_update_listeners()
+    state = hass.states.get(GRID_OUTAGE)
+    assert state.state == "on"
+    assert state.attributes["source"] == "phase_voltage"
+    assert state.attributes["detection_state"] == "confirmed"
+    assert state.attributes["since"] == since.isoformat()
+    assert "reason" not in state.attributes
+
+
+async def test_grid_outage_with_unreadable_work_mode_source_is_unknown(
+    hass: HomeAssistant, setup_integration: ConfigEntry
+) -> None:
+    entry = setup_integration
+    entry.runtime_data.data["outage"] = {
+        "state": "normal",
+        "since": None,
+        "reason": None,
+        "sources": {"work_mode": "unknown"},
+        "source": "work_mode",
+    }
+    entry.runtime_data.async_update_listeners()
+    state = hass.states.get(GRID_OUTAGE)
+    assert state.state == "unknown"
+    assert state.attributes["source"] == "work_mode"
+    assert state.attributes["reason"] == "source unreadable"
+
+
+async def test_grid_outage_entity_id_is_english_under_language_nl(
+    hass: HomeAssistant, setup_integration: ConfigEntry
+) -> None:
+    registry = er.async_get(hass)
+    entry = setup_integration
+    unique_id = f"{entry.entry_id}_grid_outage"
+    registry.async_remove(
+        registry.async_get_entity_id("binary_sensor", DOMAIN, unique_id)
+    )
+    hass.config.language = "nl"
+    await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
-    assert hass.states.get("binary_sensor.alpha_ems_grid_outage") is not None
-    assert hass.states.get("sensor.alpha_ems_outage_state") is not None
+    assert registry.async_get_entity_id("binary_sensor", DOMAIN, unique_id) == (
+        GRID_OUTAGE
+    )
