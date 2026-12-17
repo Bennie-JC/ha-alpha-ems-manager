@@ -377,6 +377,14 @@ and a rolling value below the limit; then time ends the warranty first and the w
 may be overstated. Unknown values are `null`. This is display only: the wear value never
 changes. The throughput comes from SoC steps, so it is a proxy.
 
+The same block also carries `lifetime_throughput_kwh` and `lifetime_days_observed` (totals
+since the first start; days that roll out of the 90-day window are folded into a persisted
+counter once, so the total does not drop), and the expected life: `expected_life_years` (the
+smaller of the warranty years and the expected-life cycles, the technical life option, over
+the rolling cycles per year), `expected_life_binding_limit` (`time` or `throughput`) and
+`expected_life_status` (`ok`, `insufficient_data` under 30 counted days, or `no_limit`). The
+years are `null` unless the status is `ok`. This is display only.
+
 The `wear_cost.calendar_ageing` block models ageing that does not depend on cycles. Its keys
 are `expected_remaining_years` (the smaller of the warranty years and the warranty cycles over
 the rolling cycles per year, where the warranty cycles are the sourced 3110, not the

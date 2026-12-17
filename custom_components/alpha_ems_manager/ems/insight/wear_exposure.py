@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from datetime import date, timedelta
 from typing import Any
 
 from .accounting import equivalent_cycles, throughput_from_soc_step
@@ -70,12 +71,26 @@ def percentile(values: list[float], fraction: float) -> float | None:
     return ordered[rank - 1]
 
 
+def _day_before_oldest(days: dict[str, Any]) -> str | None:
+    if not days:
+        return None
+    try:
+        return (date.fromisoformat(min(days)) - timedelta(days=1)).isoformat()
+    except ValueError:
+        return None
+
+
 @dataclass
 class WearExposureState:
     """Daily exposure buckets and the previous SoC; round-trips as a section."""
 
     days: dict[str, dict[str, Any]] = field(default_factory=dict)
     last_soc_percent: float | None = None
+    #: Lifetime counter: totals of days pruned from the window, folded once by
+    #: date (``lifetime_last_folded_date`` is the newest folded day).
+    lifetime_throughput_kwh: float = 0.0
+    lifetime_days_observed: int = 0
+    lifetime_last_folded_date: str | None = None
 
     def record_quarter(
         self,
@@ -133,7 +148,24 @@ class WearExposureState:
 
     def _prune(self) -> None:
         for old in sorted(self.days)[:-WINDOW_DAYS]:
+            folded = self.lifetime_last_folded_date
+            if folded is None or old > folded:
+                self.lifetime_throughput_kwh += (
+                    _number(self.days[old].get("throughput_kwh")) or 0.0
+                )
+                self.lifetime_days_observed += 1
+                self.lifetime_last_folded_date = old
             del self.days[old]
+
+    def lifetime(self) -> dict[str, Any]:
+        """Published lifetime totals: the folded counter plus the window days."""
+        window = sum(
+            _number(d.get("throughput_kwh")) or 0.0 for d in self.days.values()
+        )
+        return {
+            "lifetime_throughput_kwh": round(self.lifetime_throughput_kwh + window, 4),
+            "lifetime_days_observed": self.lifetime_days_observed + len(self.days),
+        }
 
     def summary(self, capacity_kwh: float | None) -> dict[str, Any]:
         """Exposure over the window; unknown parts say why they are unknown."""
@@ -176,6 +208,9 @@ class WearExposureState:
                 k: dict(v, c_rates=list(v["c_rates"])) for k, v in self.days.items()
             },
             "last_soc_percent": self.last_soc_percent,
+            "lifetime_throughput_kwh": self.lifetime_throughput_kwh,
+            "lifetime_days_observed": self.lifetime_days_observed,
+            "lifetime_last_folded_date": self.lifetime_last_folded_date,
         }
 
     @classmethod
@@ -190,6 +225,25 @@ class WearExposureState:
             if isinstance(key, str) and bucket is not None:
                 state.days[key] = bucket
         state.last_soc_percent = _number(raw.get("last_soc_percent"))
+        throughput = _number(raw.get("lifetime_throughput_kwh"))
+        observed = raw.get("lifetime_days_observed")
+        if (
+            throughput is not None
+            and throughput >= 0
+            and isinstance(observed, int)
+            and not isinstance(observed, bool)
+            and observed >= 0
+        ):
+            state.lifetime_throughput_kwh = throughput
+            state.lifetime_days_observed = observed
+            folded = raw.get("lifetime_last_folded_date")
+            state.lifetime_last_folded_date = (
+                folded if isinstance(folded, str) else None
+            )
+        else:
+            # Section from a release without the counter: the days present are
+            # counted by the window sum, so mark the day before them as folded.
+            state.lifetime_last_folded_date = _day_before_oldest(state.days)
         state._prune()
         return state
 
@@ -264,20 +318,67 @@ def usage_ratio(
     return rolling * years / cycles_limit
 
 
+def _expected_life(
+    n_days: int,
+    rolling: float | None,
+    life_cycles: float | None,
+    warranty_years: float | None,
+) -> dict[str, Any]:
+    years = _number(warranty_years)
+    cycles = _number(life_cycles)
+    time_years = years if years is not None and years > 0 else None
+    cycles = cycles if cycles is not None and cycles > 0 else None
+    out: dict[str, Any] = {
+        "expected_life_years": None,
+        "expected_life_binding_limit": None,
+        "expected_life_status": "ok",
+    }
+    if time_years is None and cycles is None:
+        out["expected_life_status"] = "no_limit"
+        return out
+    if n_days < TIME_BOUND_MIN_DAYS or rolling is None:
+        out["expected_life_status"] = "insufficient_data"
+        return out
+    candidates = []
+    if time_years is not None:
+        candidates.append((time_years, "time"))
+    if cycles is not None and rolling > 0:
+        candidates.append((cycles / rolling, "throughput"))
+    if not candidates:
+        out["expected_life_status"] = "no_limit"
+        return out
+    value, limit = min(candidates, key=lambda c: c[0])
+    out["expected_life_years"] = round(value, 2)
+    out["expected_life_binding_limit"] = limit
+    return out
+
+
 def time_bound_report(
     days: dict[str, dict[str, Any]],
     capacity_kwh: float | None,
     warranty_cycles: float | None,
     warranty_years: float = DEFAULT_WARRANTY_YEARS,
+    *,
+    expected_life_cycles: float | None = None,
+    lifetime: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Annualised equivalent cycles against the time-bound warranty limit.
 
-    Display only: nothing here feeds the wear value. Total, never raises.
+    Also carries the lifetime totals (``lifetime``, from
+    :meth:`WearExposureState.lifetime`) and the expected life in years: the
+    smaller of the warranty years (``time``) and ``expected_life_cycles`` over
+    the rolling cycles per year (``throughput``). Display only: nothing here
+    feeds the wear value. Total, never raises.
     """
     n_days, rolling = _annualised_efc(days, capacity_kwh)
     limit = _per_year_limit(warranty_cycles, warranty_years)
     ratio = None if rolling is None or limit is None else rolling / limit
+    life = _expected_life(n_days, rolling, expected_life_cycles, warranty_years)
+    lifetime = lifetime if isinstance(lifetime, dict) else {}
     return {
+        "lifetime_throughput_kwh": lifetime.get("lifetime_throughput_kwh"),
+        "lifetime_days_observed": lifetime.get("lifetime_days_observed"),
+        **life,
         "efc_per_year_rolling": None if rolling is None else round(rolling, 2),
         "efc_definition": EFC_DEFINITION,
         "time_bound_efc_per_year": None if limit is None else round(limit, 2),

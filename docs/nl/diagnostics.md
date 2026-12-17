@@ -380,6 +380,15 @@ en kan de slijtage per kWh te hoog zijn. Onbekende waarden zijn `null`. Dit is a
 weergave: de slijtagewaarde verandert nooit. De doorvoer komt uit SoC-stappen en is dus een
 benadering.
 
+Hetzelfde blok bevat ook `lifetime_throughput_kwh` en `lifetime_days_observed` (totalen sinds
+de eerste start; dagen die uit het venster van 90 dagen vallen worden eenmalig in een
+bewaarde teller opgenomen, zodat het totaal niet daalt) en de verwachte levensduur:
+`expected_life_years` (het kleinste van de garantiejaren en de cycli van de verwachte
+levensduur, de optie voor technische levensduur, gedeeld door de lopende cycli per jaar),
+`expected_life_binding_limit` (`time` of `throughput`) en `expected_life_status` (`ok`,
+`insufficient_data` onder 30 getelde dagen, of `no_limit`). De jaren zijn `null` tenzij de
+status `ok` is. Dit is alleen weergave.
+
 Het blok `wear_cost.calendar_ageing` modelleert veroudering die niet van cycli afhangt. De
 sleutels zijn `expected_remaining_years` (het kleinste van de garantiejaren en de
 garantiecycli gedeeld door de lopende cycli per jaar, waarbij de garantiecycli de gebronde 3110 zijn en niet de optie voor verwachte levensduur; `null` onder 30 getelde dagen),
