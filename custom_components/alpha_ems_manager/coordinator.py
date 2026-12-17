@@ -485,7 +485,6 @@ from .const import (
     ROI_TRAILING_SHORT_DAYS,
     ROI_UNAVAILABLE_BEFORE_INVESTMENT,
     ROI_UNAVAILABLE_NO_HISTORY,
-    ROI_UNAVAILABLE_NO_INVESTMENT,
     SAFETY_SAMPLE_SECONDS,
     SEAL_PASS_BLOCKED_NO_PLAN,
     SEAL_REFUSED_NO_DAY_RECORD,
@@ -531,6 +530,7 @@ from .const import (
     TICK_STOPPED_ORPHAN_DISPATCH,
     TICK_STOPPED_QUARTER_EXPIRED,
     TICK_STOPPED_TARGET_REACHED,
+    resolve_battery_investment,
 )
 from .control import align_with_decision, decision_intent
 from .discharge_cutoff_read import discharge_cutoff_entity_pending
@@ -10935,19 +10935,26 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._sample(dt_util.as_local(now))
         self._step_battery_owner(reading=False)
         options = entry_options(self)
-        record_outdoor(self, now, observed_outdoor_c(self, options))
+        closing = (now - timedelta(minutes=15)).astimezone(UTC)
+        closing = closing.replace(
+            minute=closing.minute - closing.minute % 15, second=0, microsecond=0
+        )
+        learn_obs = closing not in getattr(self, "_outage_quarters", ())
+        if learn_obs:
+            record_outdoor(self, now, observed_outdoor_c(self, options))
         role_entities_now = getattr(self, "_role_entities", {})
         airco_w = (
             read_role_w(self.hass, role_entities_now["airco"])
             if "airco" in role_entities_now
             else None
         )
-        record_indoor(
-            self,
-            now,
-            observed_indoor_c(self, options),
-            None if airco_w is None else airco_w / 1000,
-        )
+        if learn_obs:
+            record_indoor(
+                self,
+                now,
+                observed_indoor_c(self, options),
+                None if airco_w is None else airco_w / 1000,
+            )
         if dt_util.as_local(now).minute == 0:
             run_health(self)  # hourly; never raises
         self.hass.async_create_task(self.async_request_refresh())
@@ -11508,6 +11515,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
 
         changed = False
+        all_outage = True
         stored_quarters: list[tuple[str, int]] = []
         for result in house_results:
             if not result.accepted:
@@ -11571,16 +11579,25 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if result.start_utc == latest_start and soc_percent is not None:
                 self._observe_soc_coherence(record, index, soc_percent)
 
-            self._ems_teach_load(
-                result,
-                ev_kwh,
-                ev_expected,
-                tz,
-                pair_role_quarter(role_results, result.start_utc),
-            )
-            teach_pv(
-                self, result, None if pv_result is None else pv_result.energy_kwh, tz
-            )
+            # An outage quarter is stored as measured data but never taught.
+            if self.is_outage_quarter(result.start_utc):
+                outage_only = True
+            else:
+                outage_only = False
+                self._ems_teach_load(
+                    result,
+                    ev_kwh,
+                    ev_expected,
+                    tz,
+                    pair_role_quarter(role_results, result.start_utc),
+                )
+                teach_pv(
+                    self,
+                    result,
+                    None if pv_result is None else pv_result.energy_kwh,
+                    tz,
+                )
+            all_outage = all_outage and outage_only
 
             self.last_finalized_quarter = result.start_utc
             self.store.last_finalized = result.start_utc.isoformat()
@@ -11602,7 +11619,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 insight_missed.on_day_close(self, closed_day, tz)
             self.store.schedule_save()
             self._ems_persist()
-            self._schedule_battery_learning()
+            if not all_outage:
+                self._schedule_battery_learning()
             self._schedule_weather_learning()
             fire_finalised_quarter(
                 getattr(self, "ems_hooks", None), self, tuple(stored_quarters)
@@ -11976,6 +11994,7 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         state = (outage or {}).get("state")
         was_active = getattr(self, "_outage_active", False)
         self._outage_active = state in _OUTAGE_ACTIVE_STATES
+        self._latch_outage_quarter(now)
         # Restoration is active -> NORMAL only: request one replan now, so the
         # reserve and floor hold come back in this refresh (the flags above are
         # already cleared) and not on the next periodic cycle. Active -> None
@@ -11985,6 +12004,28 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if was_active and state == OutageState.NORMAL.value:
             self.hass.async_create_task(self.async_request_refresh())
         return outage
+
+    def _latch_outage_quarter(self, now: datetime) -> None:
+        """Flag the quarter of ``now`` when the outage signal is active.
+
+        In memory only: a restart inside an outage loses the flag of the open
+        quarter. Entries well behind the last finalised quarter are pruned.
+        """
+        latch = self.__dict__.setdefault("_outage_quarters", set())
+        final = getattr(self, "last_finalized_quarter", None)
+        if final is not None:
+            for old in [q for q in latch if q < final - timedelta(hours=1)]:
+                latch.discard(old)
+        if not getattr(self, "_outage_active", False):
+            return
+        utc = now.astimezone(UTC)
+        latch.add(
+            utc.replace(minute=utc.minute - utc.minute % 15, second=0, microsecond=0)
+        )
+
+    def is_outage_quarter(self, start: datetime) -> bool:
+        """Whether the quarter starting at ``start`` saw an active outage."""
+        return start.astimezone(UTC) in getattr(self, "_outage_quarters", ())
 
     def _detect_outage(self, now: datetime) -> dict[str, Any] | None:
         """Run outage detection on HA states; ``None`` when off or failing.
@@ -15556,13 +15597,9 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         without a day having passed.
         """
         config = self.config
-        gross = config.battery_investment_eur
-        if gross is None:
-            return {
-                "available": False,
-                "unavailable_reason": ROI_UNAVAILABLE_NO_INVESTMENT,
-            }
-        subsidy = config.battery_subsidy_eur or 0.0
+        gross, subsidy = resolve_battery_investment(
+            config.battery_investment_eur, config.battery_subsidy_eur
+        )
         credit = config.other_one_time_credit_eur or 0.0
         net = round(gross - subsidy - credit, 2)
 

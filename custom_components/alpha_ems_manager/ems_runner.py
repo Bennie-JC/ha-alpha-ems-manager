@@ -3146,9 +3146,13 @@ class ShadowRunner:
             if store is None:
                 return
             day, key = quarter_key(trace, tz)
+            execution = execution_entry(trace)
+            flagged = getattr(coordinator, "is_outage_quarter", None)
+            if callable(flagged) and flagged(trace.slot_start) is True:
+                execution["outage"] = True
             entries = (
                 (SECTION_PLANS, plan_entry(trace, self.committed_samples)),
-                (SECTION_EXECUTION, execution_entry(trace)),
+                (SECTION_EXECUTION, execution),
                 (SECTION_QUARTER_HISTORY, history_entry(trace)),
             )
             for section, entry in entries:

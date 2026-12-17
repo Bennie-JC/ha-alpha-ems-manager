@@ -618,7 +618,7 @@ cash only; no forecast reaches it.
 `unsealed_past_days`, `unsealed_by_reason`, `lifetime_history_complete` and more — these
 say which days were counted, which were not, and why.
 
-**When `unknown`?** `no_investment_configured` (you entered no amount),
+**When `unknown`?** `no_investment_configured` (the net investment is zero or negative, or there is no purchase date),
 `no_finalised_days` (no day has closed yet) or `no_finalised_days_in_accounting_period`.
 
 ### Realised savings and payback

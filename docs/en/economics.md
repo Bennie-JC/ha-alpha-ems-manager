@@ -280,7 +280,7 @@ your battery trades. See [Configuration](configuration.md#economics).
 
 | Reason | Meaning |
 |---|---|
-| `no_investment_configured` | You entered no amount. Different from an investment of zero. |
+| `no_investment_configured` | The net investment is zero or negative, or there is no purchase date. An empty investment is not this case: the default of 9,750 EUR net applies. |
 | `no_finalised_days` | No day has closed yet. |
 | `sealing_pending` | Finalised days exist, but the net return has not sealed one yet; the next day is sealed after the next day change. The last attempt is in the diagnostics as `net_return_last_seal`. |
 | `no_finalised_days_in_accounting_period` | Closed days exist, but none inside the period since your purchase date. |
