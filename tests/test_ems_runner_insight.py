@@ -291,6 +291,7 @@ def test_unplanned_quarter_reaches_only_wear_exposure():
     runner.soc_source_warned = False
     runner.plan_execution = MagicMock()
     runner.plan_execution.sample.return_value = None
+    runner.pending_quarters = []
     t = datetime(2027, 1, 5, 10, 15, tzinfo=TZ)
     runner.plan_execution.take_unplanned.return_value = UnplannedQuarter(
         t - timedelta(minutes=15), 2.0, 14
@@ -305,6 +306,9 @@ def test_unplanned_quarter_reaches_only_wear_exposure():
     runner.feed_net_return(coord, t, SimpleNamespace(tz=TZ))
     days = coord.wear_exposure.days
     assert days["2027-01-05"]["quarters"] == 1
+    # no flow meter: resolved as no_meter, so the quarter counts as missing
+    assert days["2027-01-05"]["missing"] == 1
+    assert not runner.pending_quarters
     for name in (
         "_record_closed_quarter",
         "_learn_achievable_power",

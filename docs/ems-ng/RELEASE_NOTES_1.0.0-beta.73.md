@@ -305,16 +305,20 @@ The daily financial measurement work gives every figure one set of assumptions, 
 
 ### Quarter battery values from the flow meter, SoC cross-check (#2855, #2856)
 
-The quarter battery power and energy of a closed quarter come from `BatteryFlowMeter` only. A quarter below `MIN_QUARTER_COVERAGE` or not held by the meter is null with `measured_reason`; no instant-sample value is stored, held forward or read as a fallback (wear exposure, achievable-power learning and the hold counters follow). Each `quarter_history` row gets `soc_delta_kwh` and `soc_mismatch` (a flag only); see `QUARTER_WATCH_FIELDS.md`.
+The quarter battery power and energy of a closed quarter come from `BatteryFlowMeter` only. The runner keeps a closed quarter pending until the meter holds it, so the order of the meter sample and the refresh does not matter. A quarter below `MIN_QUARTER_COVERAGE`, without a meter quarter or without a meter is null with `measured_reason` (`low_coverage`, `no_samples`, `no_meter`); no instant-sample value is stored, held forward or read as a fallback (the evidence store, the hold counters, achievable-power learning, advice and wear exposure read only the resolved value). Each `quarter_history` row gets `measured_source`, `measured_reason`, `measured_coverage`, `soc_delta_kwh` and `soc_mismatch` (a flag only); see `QUARTER_WATCH_FIELDS.md`.
 
 | Test | File | What it proves |
 | --- | --- | --- |
 | `test_values_come_from_the_meter_and_ignore_the_instant_samples` | tests/ems/insight/test_plan_execution.py | Energy and power are the meter's, not the instant samples'. |
-| `test_a_single_sample_quarter_is_low_coverage_not_held_forward` | tests/ems/insight/test_plan_execution.py | A thinly covered quarter is null with `low_coverage`. |
-| `test_meter_without_the_quarter_gives_not_held` | tests/ems/insight/test_plan_execution.py | A quarter the meter lacks is null with `not_held`. |
-| `test_hold_counters_use_the_meter_value_not_the_instant_samples` | tests/ems/insight/test_plan_execution.py | The hold counters read the meter value. |
+| `test_close_stores_no_instant_measurement_and_is_pending` | tests/ems/insight/test_plan_execution.py | A closed quarter stores no instant value until it is resolved. |
+| `test_coverage_exactly_at_the_minimum_is_measured` | tests/ems/insight/test_plan_execution.py | Coverage below the minimum is null with `low_coverage`. |
+| `test_meter_without_the_quarter_gives_no_samples` | tests/ems/insight/test_plan_execution.py | A quarter the meter lacks is null with `no_samples`. |
+| `test_hold_counters_wait_for_resolve_and_follow_the_meter` | tests/ems/insight/test_plan_execution.py | The hold counters read the resolved meter value. |
+| `test_step_from_4_to_10_kw_gives_the_integral_not_the_instant_mean` | tests/ems/insight/test_battery_flow_meter.py | A power step gives the integral, not the instant mean. |
+| `test_one_held_sample_and_a_long_gap_are_not_measured` | tests/ems/insight/test_battery_flow_meter.py | A held sample and a long gap are never measured. |
+| `test_both_orders_resolve_the_same_value_from_the_meter` | tests/ems/test_plan_execution_runner_wiring.py | Meter sample before or after the refresh gives the same value. |
+| `test_every_consumer_reads_the_resolved_quarter_once` | tests/ems/test_plan_execution_runner_wiring.py | Every consumer reads the resolved quarter. |
 | `test_runner_never_falls_back_to_a_live_power_read` | tests/ems/insight/test_wear_exposure.py | Wear exposure counts a null quarter as missing. |
-| `test_closed_trace_takes_battery_values_from_the_coordinator_flow_meter` | tests/ems/test_plan_execution_runner_wiring.py | The runner wires the coordinator meter into the trace. |
 | `test_soc_cross_check_flags_the_beta72_export_quarter` | tests/ems/insight/test_evidence_sections.py | The beta.72.3 quarter is flagged. |
 | `test_runner_passes_the_configured_capacity_to_the_history_row` | tests/ems/insight/test_evidence_sections.py | The runner passes the configured capacity. |
 

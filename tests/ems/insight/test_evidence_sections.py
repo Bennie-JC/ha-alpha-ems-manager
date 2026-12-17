@@ -174,6 +174,7 @@ HISTORY_FIELDS = {
     "price",
     "measured_battery_kw",
     "measured_battery_kwh",
+    "measured_source",
     "measured_reason",
     "measured_coverage",
     "soc_start_pct",
@@ -307,3 +308,29 @@ def test_history_entry_unmeasured_quarter_has_reason_and_no_mismatch() -> None:
     assert row["soc_mismatch"] is None
     entry = execution_entry(trace)
     assert entry["measured_battery_kwh"]["reason"] == "low_coverage"
+
+
+@pytest.mark.parametrize(
+    "measured",
+    [
+        {"measured_source": "integrated", "measured_coverage": 0.95},
+        {
+            "measured_battery_kwh": None,
+            "measured_battery_kw": None,
+            "measured_reason": "low_coverage",
+            "measured_coverage": 0.4,
+        },
+        {
+            "measured_battery_kwh": None,
+            "measured_battery_kw": None,
+            "measured_reason": "no_meter",
+        },
+    ],
+)
+def test_history_row_serialises_without_nan(measured) -> None:
+    trace = _trace(soc_start_pct=50.0, soc_end_pct=52.0, **measured)
+    row = history_entry(trace, 10.0)
+    assert set(row) == HISTORY_FIELDS
+    assert json.loads(json.dumps(row, allow_nan=False)) == row
+    for key in ("measured_source", "measured_reason", "measured_coverage"):
+        assert row[key] == getattr(trace, key)

@@ -72,6 +72,7 @@ from .const import (
     MAX_BOILER_POWER_MAX_KW,
     MAX_BOILER_TEMP_C,
     MAX_BOILER_VOLUME_L,
+    MAX_SAMPLE_GAP_SECONDS,
     MIN_BOILER_POWER_MAX_KW,
     MIN_BOILER_TEMP_C,
     MIN_BOILER_VOLUME_L,
@@ -165,7 +166,11 @@ from .ems.forecast.weather_load import SLOTS_PER_DAY
 from .ems.forecast.weather_sigma import sigma_k
 from .ems.insight.achievable_power import CHARGE_POWER_MARGIN_FRACTION
 from .ems.insight.advice import floor_inputs, update_advice
-from .ems.insight.battery_flow_meter import BatteryFlowMeter
+from .ems.insight.battery_flow_meter import (
+    BatteryFlowMeter,
+    no_meter_measurement,
+    resolve_quarter_measurement,
+)
 from .ems.insight.capacity_trend import CapacityTrendState
 from .ems.insight.decision_text import explain_decision
 from .ems.insight.ev_metrics import EvStep, EvWeek, merge_steps, weekly_ev_metrics
@@ -2135,10 +2140,10 @@ def apply_strategy(
         _LOGGER.debug("Insight strategy update failed", exc_info=True)
 
 
-def _flow_meter_quarter(coordinator: Any) -> Any:
-    """The flow meter's ``closed_quarter`` of the coordinator, or None."""
-    meter = getattr(coordinator, "battery_flow_meter", None)
-    return meter.closed_quarter if isinstance(meter, BatteryFlowMeter) else None
+#: One quarter; a closed quarter resolves at most MAX_SAMPLE_GAP_SECONDS after it.
+_QUARTER = timedelta(minutes=15)
+#: Bound on closed quarters awaiting the flow meter (a few refreshes' worth).
+_PENDING_KEEP = 8
 
 
 def _measured_soc_kwh(coordinator: Any) -> float | None:
@@ -2357,6 +2362,9 @@ class ShadowRunner:
     last_replan: dict[str, Any] | None = None
     #: Planned versus measured battery energy per closed quarter (96 = 24 h).
     plan_execution: PlanExecutionTrace = field(default_factory=PlanExecutionTrace)
+    #: Closed quarters (traces and unplanned quarters) awaiting the flow meter's
+    #: quarter; see ``_resolve_pending_quarters``. In memory only.
+    pending_quarters: list[Any] = field(default_factory=list)
     #: Why the last cycle had no EV (closed set, see ev_inputs.py) or ``None``.
     ev_reason: str | None = None
     #: True while an outage holds the LP back (no write of any kind).
@@ -2932,21 +2940,19 @@ class ShadowRunner:
                     getattr(flows, "grid_import_w", None),
                     getattr(flows, "grid_export_w", None),
                     soc_pct=soc_pct,
-                    measure=_flow_meter_quarter(coordinator),
-                    min_coverage=MIN_QUARTER_COVERAGE,
                 )
                 if closed is not None:
-                    self._record_closed_quarter(coordinator, closed, view.tz)
-                    self._learn_achievable_power(coordinator, closed, now)
-                    self._record_wear_exposure(coordinator, closed, view.tz)
-                    self._update_advice(coordinator, closed, view.tz, now)
-                    self._update_reserve_raise(coordinator, closed, view.tz, now)
+                    self.pending_quarters.append(closed)
                 # A quarter without a plan only feeds the wear exposure counter.
                 unplanned = self.plan_execution.take_unplanned()
                 if isinstance(unplanned, UnplannedQuarter):
-                    self._record_wear_exposure(coordinator, unplanned, view.tz)
+                    self.pending_quarters.append(unplanned)
             except Exception:
                 _LOGGER.debug("Plan-execution sample failed", exc_info=True)
+            try:
+                self._resolve_pending_quarters(coordinator, now, view.tz)
+            except Exception:
+                _LOGGER.debug("Quarter resolution failed", exc_info=True)
             quarter_prices = self._quarter_prices(coordinator)
             price = quarter_prices.get(_quarter_floor(now))
             meter = getattr(coordinator, "battery_flow_meter", None)
@@ -3085,6 +3091,61 @@ class ShadowRunner:
                 store.set_section("achievable_power", state.to_dict())
         except Exception:
             _LOGGER.debug("Achievable-power learning failed", exc_info=True)
+
+    def _resolve_pending_quarters(
+        self, coordinator: Any, now: datetime, tz: Any
+    ) -> None:
+        """Resolve closed quarters from the flow meter, then feed the consumers.
+
+        A closed quarter waits until ``battery_flow_meter`` holds it, so the
+        result does not depend on whether this refresh runs before or after
+        the meter's first sample of the next quarter. Without a meter it
+        resolves at once (``no_meter``); a meter that still lacks the quarter
+        ``MAX_SAMPLE_GAP_SECONDS`` after its end resolves it as ``no_samples``.
+        Only a resolved quarter reaches the evidence store, the learners and
+        wear exposure.
+        """
+        meter = getattr(coordinator, "battery_flow_meter", None)
+        keep: list[Any] = []
+        for entry in self.pending_quarters:
+            if not isinstance(meter, BatteryFlowMeter):
+                measured = no_meter_measurement()
+            else:
+                held = meter.closed_quarter(entry.slot_start)
+                deadline = (
+                    entry.slot_start
+                    + _QUARTER
+                    + timedelta(seconds=MAX_SAMPLE_GAP_SECONDS)
+                )
+                if held is None and now < deadline:
+                    keep.append(entry)
+                    continue
+                measured = resolve_quarter_measurement(held, MIN_QUARTER_COVERAGE)
+            if isinstance(entry, UnplannedQuarter):
+                resolved_unplanned = replace(
+                    entry,
+                    measured_battery_kw=measured.kw,
+                    measured_reason=measured.reason,
+                )
+                self._record_wear_exposure(coordinator, resolved_unplanned, tz)
+                continue
+            trace = self.plan_execution.resolve(
+                entry.slot_start,
+                measured.kw,
+                measured.kwh,
+                measured.source,
+                measured.reason,
+                measured.coverage,
+                measured.abs_kw,
+            )
+            if trace is None:
+                continue
+            self._record_closed_quarter(coordinator, trace, tz)
+            self._learn_achievable_power(coordinator, trace, now)
+            self._record_wear_exposure(coordinator, trace, tz)
+            self._update_advice(coordinator, trace, tz, now)
+            self._update_reserve_raise(coordinator, trace, tz, now)
+        self.pending_quarters = keep[-_PENDING_KEEP:]
 
     @staticmethod
     def _record_wear_exposure(coordinator: Any, trace: Any, tz: Any) -> None:
