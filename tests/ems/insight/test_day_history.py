@@ -28,14 +28,11 @@ def _ev(realised=2.0, baseline=3.0, regret=0.5):
     }
 
 
-def _quarters(n=4, cost=0.5):
-    return [{"cost_without_battery_eur": cost} for _ in range(n)]
-
-
 def _row(day, version="1", **kw):
     args = {
         "evaluation": _ev(),
-        "quarters": _quarters(),
+        "no_battery_cost": 2.0,
+        "no_battery_reason": "",
         "plan_cost": 1.5,
         "wear": 0.2,
         "cycles": 0.8,
@@ -66,7 +63,8 @@ def test_row_none_not_zero():
     row = _row(
         "2026-03-01",
         evaluation=_ev(realised=None),
-        quarters=[],
+        no_battery_cost=None,
+        no_battery_reason="no_prices",
         plan_cost=None,
         wear=float("nan"),
         cycles=None,
@@ -74,15 +72,24 @@ def test_row_none_not_zero():
     assert row.actual_net_cost_eur is None
     assert row.reasons["actual_net_cost_eur"] == "no_realised"
     assert row.cost_without_battery_eur is None
-    assert row.reasons["cost_without_battery_eur"] == "no_quarters"
+    assert row.reasons["cost_without_battery_eur"] == "no_prices"
     for name in ("planned_net_cost_eur", "wear_eur", "cycles"):
         assert getattr(row, name) is None
         assert row.reasons[name] == "no_input"
     assert not row.complete
-    # a missing evaluation altogether, and a quarter without a cost
-    row = _row("2026-03-01", evaluation=None, quarters=[{}])
+    # a missing evaluation altogether
+    row = _row("2026-03-01", evaluation=None)
     assert row.missed_eur is None and row.reasons["missed_eur"] == "no_evaluation"
+    assert row.cost_without_battery_eur == 2.0
+
+
+def test_no_battery_cost_non_finite_is_none_with_reason():
+    row = _row("2026-03-01", no_battery_cost=float("inf"), no_battery_reason="bad")
     assert row.cost_without_battery_eur is None
+    assert row.reasons["cost_without_battery_eur"] == "bad"
+    row = _row("2026-03-01", no_battery_cost=None, no_battery_reason="")
+    assert row.cost_without_battery_eur is None
+    assert row.reasons["cost_without_battery_eur"] == "missing"
 
 
 def _year():

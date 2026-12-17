@@ -300,6 +300,7 @@ EXPECTED_OPTIONS_FIELDS: dict[str, list[str]] = {
         "allow_battery_export",
         "battery_investment_eur",
         "battery_subsidy_eur",
+        "battery_expected_life_cycles",
         "battery_warranty_cycles",
         "battery_residual_value_percent",
         "other_one_time_credit_eur",
