@@ -114,3 +114,91 @@ async def test_isolated_plan_exception_logs_error_with_trace_when_it_persists(
     errors = [r for r in caplog.records if r.levelno == logging.ERROR]
     assert len(errors) == 1 and errors[0].exc_info is not None
     assert "3 refreshes in a row" in errors[0].getMessage()
+
+
+# --- full refresh path: own price engine, real runner and bridge, no stubs ---
+from .test_price_engine_integration import (  # noqa: E402
+    NOW as _PRICE_NOW,
+    _refresh,
+    frank_config_entry,  # noqa: F401
+    sources,  # noqa: F401
+)
+from .tariff_fixtures import confirmed_tariffs  # noqa: E402, F401
+
+
+@pytest.mark.usefixtures("confirmed_tariffs")
+async def test_restart_with_reserve_on_opens_the_gate_and_builds_a_plan(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    source_entities,
+    sources,
+    freezer,
+) -> None:
+    """Restart, reserve on, gate closed: within a few real refreshes the attempt
+    is done, the gate is open, a plan exists and the SoC is known."""
+    from custom_components.alpha_ems_manager.const import (
+        CONF_CONTROL_EXECUTION_ENABLED,  # noqa: F401
+        CONF_EMERGENCY_RESERVE_ENABLED,
+        CONF_ENERGY_TAX_EUR_KWH,
+        CONF_OWN_PRICE_SOURCE_ENABLED,
+        CONF_SUPPLIER_ID,
+        CONF_TARIFF_RULES_FROM,
+    )
+
+    freezer.move_to(_PRICE_NOW)
+    await hass.config.async_set_time_zone("Europe/Amsterdam")
+    entry = MockConfigEntry(
+        domain=mock_config_entry.domain,
+        title=mock_config_entry.title,
+        data=mock_config_entry.data,
+        options={
+            CONF_OWN_PRICE_SOURCE_ENABLED: True,
+            CONF_SUPPLIER_ID: "",
+            CONF_TARIFF_RULES_FROM: "2027-01-01",
+            CONF_ENERGY_TAX_EUR_KWH: 0.10,
+            CONF_EMERGENCY_RESERVE_ENABLED: True,
+        },
+        version=mock_config_entry.version,
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    coord = entry.runtime_data
+    seed(coord, history_before(_PRICE_NOW.date()))
+    runtime = coord.ems_shadow._emergency
+    # The restart state: reserve on, no attempt yet, no decision, no plan.
+    runtime._reserve_attempted = False
+    coord.emergency_reserve = None
+    assert coord.reserve_gate_state == "closed"
+    with patch(
+        "custom_components.alpha_ems_manager.coordinator.AlphaEmsCoordinator."
+        "_async_pv_forecasts_safely",
+        _synthetic_pv,
+    ):
+        for _ in range(3):
+            await _refresh(hass, entry, _PRICE_NOW)
+            if coord.reserve_gate_state != "closed":
+                break
+    assert coord.ems_shadow.last_reason == "ok"
+    assert runtime.reserve_attempted is True
+    assert coord.reserve_gate_state == "open"
+    assert coord.data["battery_plan"] is not None
+    assert coord.read_soc_percent() is not None
+    assert coord.ems_shadow.measured_soc_kwh is not None
+
+
+async def _synthetic_pv(self, *, today, tz):
+    from datetime import timedelta
+
+    from custom_components.alpha_ems_manager.pv_forecast import PvForecast
+
+    return {
+        day: PvForecast(
+            target_day=day,
+            tz_key=str(tz),
+            interval_count=96,
+            intervals=(0.1,) * 96,
+            available=True,
+        )
+        for day in (today, today + timedelta(days=1))
+    }
