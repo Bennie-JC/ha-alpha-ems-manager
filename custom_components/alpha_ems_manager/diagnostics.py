@@ -98,7 +98,10 @@ from .ems.insight.wear_exposure import (
     time_bound_report,
 )
 from .ems.optimizer.params import WEAR_UNIT, provenance_report
-from .ems.optimizer.wear_derivation import warranty_terms
+from .ems.optimizer.wear_derivation import (
+    resolve_expected_life_cycles,
+    warranty_terms,
+)
 from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import config_rule_statuses, options_from_config
 from .ems.tariffs.netting_period import resolve_period_start
@@ -1920,6 +1923,28 @@ _WEAR_FORMULA = (
 _WEAR_VALUE_UNIT = "EUR/kWh discharged (DC)"
 
 
+def _plan_meta_block(coordinator: Any) -> dict[str, Any]:
+    """When the current LP plan was computed, so a report can refuse a newer one."""
+    view_fn = getattr(coordinator, "lp_plan_view", None)
+    view = view_fn() if callable(view_fn) else None
+    if view is None:
+        return {
+            "generated_at": None,
+            "anchor": None,
+            "step_h": None,
+            "reason": "no LP plan view yet",
+        }
+    generated = getattr(view, "generated_at", None)
+    block: dict[str, Any] = {
+        "generated_at": None if generated is None else generated.isoformat(),
+        "anchor": view.anchor.isoformat(),
+        "step_h": view.step_h,
+    }
+    if generated is None:
+        block["reason"] = "plan view carries no generation time"
+    return block
+
+
 def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
     """The one wear value the plan and the counters use, and where it came from."""
     wear = resolved_wear_dc(coordinator)
@@ -1962,6 +1987,14 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
         "floor_eur_per_ac_kwh": inputs.get("floor_eur_per_ac_kwh"),
         "floor_eur_per_dc_kwh": inputs.get("floor_eur_per_dc_kwh"),
         "floor_binding": bool(inputs.get("floor_binding")),
+        # Display only: SoH is an estimate (learned capacity, a median of
+        # learned swings, over nominal); the nominal-based wear shows how far
+        # ageing moves the cost per kWh. The planner uses neither.
+        "soh_percent": inputs.get("soh_percent"),
+        "wear_eur_per_dc_kwh_at_nominal_capacity": inputs.get(
+            "wear_eur_per_dc_kwh_at_nominal_capacity"
+        ),
+        "nominal_floor_binding": bool(inputs.get("nominal_floor_binding")),
         "warranty_terms": inputs.get("warranty_terms"),
         "formula": _WEAR_FORMULA,
         "basis": "dc_discharge",
@@ -1983,7 +2016,14 @@ def _time_bound_block(coordinator: Any) -> dict[str, Any]:
         capacity = getattr(plan_inputs, "capacity_kwh", None)
     # Warranty cycles come from the sourced terms, not from the life option.
     cycles = warranty_terms()["guaranteed_throughput_cycles"].value
-    return time_bound_report(days if isinstance(days, dict) else {}, capacity, cycles)
+    lifetime = getattr(state, "lifetime", None)
+    return time_bound_report(
+        days if isinstance(days, dict) else {},
+        capacity,
+        cycles,
+        expected_life_cycles=resolve_expected_life_cycles(entry_options(coordinator)),
+        lifetime=lifetime() if callable(lifetime) else None,
+    )
 
 
 def _calendar_ageing_block(coordinator: Any, inputs: dict[str, Any]) -> dict[str, Any]:
@@ -2585,6 +2625,7 @@ async def async_get_config_entry_diagnostics(
         resolved_wear_dc(coordinator, apply_raise=False),
     )
     report["wear_cost"] = _wear_cost_block(coordinator)
+    report["plan_meta"] = _plan_meta_block(coordinator)
     # Outage shadow validation evidence: counts, durations, modes, safety hits.
     outage_shadow = getattr(coordinator, "outage_shadow", None)
     report["outage"] = export_summary(getattr(outage_shadow, "summary", None))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, date, datetime, timedelta
 from itertools import pairwise
 from types import SimpleNamespace
@@ -18,6 +19,7 @@ from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
     _new_day,
     calendar_ageing_report,
     percentile,
+    time_bound_report,
 )
 from custom_components.alpha_ems_manager.ems_runner import ShadowRunner
 
@@ -269,7 +271,7 @@ def test_time_bound_annualises_counted_days() -> None:
     assert out["ratio"] == pytest.approx(109.5 / 311.0, abs=1e-4)
     assert out["days_of_data"] == 30
     assert out["below_time_bound"] is True
-    assert len(out) == 6
+    assert len(out) == 11
 
 
 def test_time_bound_uncounted_days_do_not_count() -> None:
@@ -408,3 +410,74 @@ def test_calendar_ageing_is_total_for_unusable_inputs() -> None:
     rep = calendar_ageing_report({}, None, None, None, None, None, None)
     assert rep["calendar_eur_per_day"] is None
     assert rep["expected_remaining_years"] is None
+
+
+def _lifetime_state(n: int, kwh: float = 6.0) -> WearExposureState:
+    state = WearExposureState()
+    for i in range(n):
+        day = (date(2026, 1, 1) + timedelta(days=i)).isoformat()
+        state.days[day] = {**_new_day(), "step_quarters": 96, "throughput_kwh": kwh}
+        state._prune()
+    return state
+
+
+def test_lifetime_throughput_counter_accumulates_past_90_days() -> None:
+    state = _lifetime_state(120)
+    assert len(state.days) == 90
+    assert state.lifetime_days_observed == 30
+    assert state.lifetime() == {
+        "lifetime_throughput_kwh": pytest.approx(720.0),
+        "lifetime_days_observed": 120,
+    }
+    state._prune()
+    state._prune()
+    assert state.lifetime()["lifetime_days_observed"] == 120
+
+
+def test_lifetime_counter_restored_from_store() -> None:
+    state = _lifetime_state(100)
+    restored = WearExposureState.from_dict(json.loads(json.dumps(state.to_dict())))
+    assert restored.lifetime_throughput_kwh == state.lifetime_throughput_kwh
+    assert restored.lifetime_days_observed == 10
+    assert restored.lifetime_last_folded_date == state.lifetime_last_folded_date
+    assert restored.lifetime() == state.lifetime()
+
+
+def test_lifetime_total_equals_folded_plus_window_after_restart_and_prune() -> None:
+    state = _lifetime_state(95)
+    restored = WearExposureState.from_dict(state.to_dict())
+    assert restored.lifetime()["lifetime_days_observed"] == 95
+    day = (date(2026, 1, 1) + timedelta(days=95)).isoformat()
+    restored.days[day] = {**_new_day(), "step_quarters": 96, "throughput_kwh": 6.0}
+    restored._prune()
+    assert restored.lifetime()["lifetime_days_observed"] == 96
+    assert restored.lifetime()["lifetime_throughput_kwh"] == pytest.approx(576.0)
+
+
+def _report(days: int, **kw):
+    window = {
+        f"d{i}": {"step_quarters": 96, "throughput_kwh": 6.0} for i in range(days)
+    }
+    return time_bound_report(window, 10.0, 3110, **kw)
+
+
+def test_expected_life_binding_limit_time_vs_throughput() -> None:
+    # 109.5 cycles per year
+    assert (
+        _report(40, expected_life_cycles=10000)["expected_life_binding_limit"] == "time"
+    )
+    out = _report(40, expected_life_cycles=500)
+    assert out["expected_life_binding_limit"] == "throughput"
+    assert out["expected_life_years"] == pytest.approx(4.57, abs=0.01)
+
+
+def test_expected_life_status_values() -> None:
+    assert _report(40, expected_life_cycles=10000)["expected_life_status"] == "ok"
+    short = _report(5, expected_life_cycles=10000)
+    assert short["expected_life_status"] == "insufficient_data"
+    assert short["expected_life_years"] is None
+    window = {f"d{i}": {"step_quarters": 96, "throughput_kwh": 6.0} for i in range(40)}
+    none = time_bound_report(window, 10.0, 3110, 0, expected_life_cycles=None)
+    assert none["expected_life_status"] == "no_limit"
+    assert none["expected_life_years"] is None
+    assert none["expected_life_binding_limit"] is None

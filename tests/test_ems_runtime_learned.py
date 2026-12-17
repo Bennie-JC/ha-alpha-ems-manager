@@ -573,7 +573,9 @@ def test_keep_helper_leaves_standby_and_capacity_handling_alone():
     assert "standby_w" not in out.confidence
 
 
-async def _learn_counters(window_samples, charge="sensor.c", discharge="sensor.d"):
+async def _learn_counters(
+    window_samples, charge="sensor.c", discharge="sensor.d", previous=None
+):
     from custom_components.alpha_ems_manager.ems.insight.counter_side import (
         CounterWindow,
     )
@@ -599,7 +601,7 @@ async def _learn_counters(window_samples, charge="sensor.c", discharge="sensor.d
             battery_max_charge_kw=5.0,
             battery_max_discharge_kw=5.0,
         ),
-        learned_battery=None,
+        learned_battery=previous,
         battery_counter_window=window,
     )
     with patch.object(learned, "all_days", return_value=[]):
@@ -661,3 +663,72 @@ def test_stored_estimate_without_inverter_source_still_loads():
     learned.restore_learned_battery(coord)
     assert coord.learned_battery.round_trip == 0.88
     assert coord.learned_battery.inverter_source is None
+
+
+_TRUSTED = {"value_pct": 88.0, "confidence": 0.6, "day": "2026-11-01"}
+
+
+def _stored_previous():
+    return BatteryEstimate(
+        30.0,
+        0.88,
+        9.0,
+        charge_eff=0.95,
+        discharge_eff=0.93,
+        confidence={"round_trip": 0.6, "standby_w": 0.5},
+        round_trip_raw=0.9,
+        round_trip_visible=0.88,
+        inverter_efficiency=1.0,
+        source_match="exact",
+        windows_valid=5,
+        windows_skipped=1,
+        last_trusted=dict(_TRUSTED),
+    )
+
+
+def test_previous_shape_document_loads_with_all_former_fields_equal():
+    previous = _stored_previous()
+    doc = dataclasses.asdict(previous)
+    del doc["inverter_source"]  # data stored before the counter-based change
+    coord = SimpleNamespace(ems_learned=SimpleNamespace(battery=doc))
+    learned.restore_learned_battery(coord)
+    got = coord.learned_battery
+    assert got.inverter_source is None
+    for field in dataclasses.fields(BatteryEstimate):
+        if field.name != "inverter_source":
+            assert getattr(got, field.name) == getattr(previous, field.name), field.name
+    assert got.last_trusted == _TRUSTED
+
+
+async def test_undetermined_counter_verdict_keeps_stored_round_trip():
+    previous = _stored_previous()
+    for window in (_DC, _AC[:1], []):
+        coord = await _learn_counters(window, previous=previous)
+        kept = coord.learned_battery
+        for name in _RT_FIELDS:
+            assert getattr(kept, name) == getattr(previous, name), name
+        assert kept.confidence["round_trip"] == 0.6
+        assert kept.last_trusted == _TRUSTED
+        assert coord.ems_learned.battery["last_trusted"] == _TRUSTED
+
+
+async def test_accepted_counter_estimate_replaces_round_trip():
+    coord = await _learn_counters(_AC, previous=_stored_previous())
+    assert coord.learned_battery.round_trip == pytest.approx(0.8, abs=1e-6)
+    assert coord.learned_battery.inverter_source == "counters"
+
+
+# AC counters with an out-of-range ratio of 0.5 (4.5 in, 2.25 out).
+_AC_LOW = [
+    _cs(0.0, 100.0, 50.0, 4.0, 0.0, 0.0),
+    _cs(2.0, 104.5, 52.0, 4.0, 4.5, 2.0),
+    _cs(4.0, 109.0, 54.25, 4.0, 9.0, 4.5),
+]
+
+
+async def test_out_of_range_counter_estimate_keeps_stored_value():
+    previous = _stored_previous()
+    coord = await _learn_counters(_AC_LOW, previous=previous)
+    kept = coord.learned_battery
+    assert kept.round_trip == previous.round_trip
+    assert kept.last_trusted == _TRUSTED

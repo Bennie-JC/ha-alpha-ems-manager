@@ -339,13 +339,15 @@ For `season` the value is the factor per season (`winter`, `summer`), the unit i
 `stress_factor`. Without exposure data the factor says `not computed` with a reason and the
 value stays the default; an override always wins and reports `override`.
 
+The `plan_meta` block says when the current LP plan was computed: `generated_at` (ISO time with UTC offset, the time of the solve), `anchor` (start of the first plan interval) and `step_h`. Without a plan, `generated_at` is `null` and `reason` says why.
+
 The `wear_cost` block explains its value. Besides `value`, `source` (`derived`, `floor` or
 `fallback`), `inputs`, `warranty_basis`, `formula` and `time_bound` it has:
 `usage_ratio` (learned usage against the warranty pace, `null` with fewer than 30 days of
 data), `marginal_factor`, `average_eur_per_dc_kwh` (`null` without a derived value),
 `floor_from_option` (`true` when a stored throughput cost above 0 exists),
 `floor_eur_per_ac_kwh`, `floor_eur_per_dc_kwh` and `floor_binding` (`true` when the floor
-is the value), and `warranty_terms`. `warranty_terms` has `warranty_years`,
+is the value), `soh_percent` (estimate: learned capacity, a median of learned swings, over nominal capacity; `null` without a learned value), `wear_eur_per_dc_kwh_at_nominal_capacity` (the same wear at nominal capacity, display only; `null` when nominal capacity is unknown or the wear is the fallback), `nominal_floor_binding`, and `warranty_terms`. `warranty_terms` has `warranty_years`,
 `guaranteed_throughput_cycles`, `end_of_warranty_capacity_percent`, `residual_value_percent`
 and `product_family`, each with `value`, `source` and `status` (`confirmed` or
 `assumption`). A cycle count set in the options shows source `user option` and status
@@ -374,6 +376,14 @@ about 311; not the expected-life option), `ratio` (rolling over limit),
 and a rolling value below the limit; then time ends the warranty first and the wear per kWh
 may be overstated. Unknown values are `null`. This is display only: the wear value never
 changes. The throughput comes from SoC steps, so it is a proxy.
+
+The same block also carries `lifetime_throughput_kwh` and `lifetime_days_observed` (totals
+since the first start; days that roll out of the 90-day window are folded into a persisted
+counter once, so the total does not drop), and the expected life: `expected_life_years` (the
+smaller of the warranty years and the expected-life cycles, the technical life option, over
+the rolling cycles per year), `expected_life_binding_limit` (`time` or `throughput`) and
+`expected_life_status` (`ok`, `insufficient_data` under 30 counted days, or `no_limit`). The
+years are `null` unless the status is `ok`. This is display only.
 
 The `wear_cost.calendar_ageing` block models ageing that does not depend on cycles. Its keys
 are `expected_remaining_years` (the smaller of the warranty years and the warranty cycles over

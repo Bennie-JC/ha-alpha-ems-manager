@@ -340,13 +340,15 @@ Het blok `parameter_provenance` heeft de sleutels `wear`, `minimum_trade_gain`,
 `stress_factor`. Zonder blootstellingsdata staat de factor op `not computed` met een reden en
 blijft de waarde de standaard; een override wint altijd en meldt `override`.
 
+Het blok `plan_meta` zegt wanneer het huidige LP-plan is berekend: `generated_at` (ISO-tijd met UTC-offset, het moment van de solve), `anchor` (start van het eerste planinterval) en `step_h`. Zonder plan is `generated_at` `null` en zegt `reason` waarom.
+
 Het blok `wear_cost` onderbouwt zijn waarde. Naast `value`, `source` (`derived`, `floor` of
 `fallback`), `inputs`, `warranty_basis`, `formula` en `time_bound` bevat het:
 `usage_ratio` (geleerd gebruik ten opzichte van het garantietempo, `null` bij minder dan
 30 dagen data), `marginal_factor`, `average_eur_per_dc_kwh` (`null` zonder afgeleide
 waarde), `floor_from_option` (`true` als een opgeslagen doorvoerkost boven 0 bestaat),
 `floor_eur_per_ac_kwh`, `floor_eur_per_dc_kwh` en `floor_binding` (`true` als de
-ondergrens de waarde is) en `warranty_terms`. `warranty_terms` heeft
+ondergrens de waarde is), `soh_percent` (schatting: geleerde capaciteit, een mediaan van geleerde swings, gedeeld door de nominale capaciteit; `null` zonder geleerde waarde), `wear_eur_per_dc_kwh_at_nominal_capacity` (dezelfde slijtage op nominale capaciteit, alleen weergave; `null` bij onbekende nominale capaciteit of de terugvalwaarde), `nominal_floor_binding` en `warranty_terms`. `warranty_terms` heeft
 `warranty_years`, `guaranteed_throughput_cycles`, `end_of_warranty_capacity_percent`,
 `residual_value_percent` en `product_family`, elk met `value`, `source` en `status`
 (`confirmed` of `assumption`). Een in de opties ingesteld aantal cycli toont bron
@@ -377,6 +379,15 @@ getelde dagen en een lopende waarde onder de limiet; dan eindigt de tijd de gara
 en kan de slijtage per kWh te hoog zijn. Onbekende waarden zijn `null`. Dit is alleen
 weergave: de slijtagewaarde verandert nooit. De doorvoer komt uit SoC-stappen en is dus een
 benadering.
+
+Hetzelfde blok bevat ook `lifetime_throughput_kwh` en `lifetime_days_observed` (totalen sinds
+de eerste start; dagen die uit het venster van 90 dagen vallen worden eenmalig in een
+bewaarde teller opgenomen, zodat het totaal niet daalt) en de verwachte levensduur:
+`expected_life_years` (het kleinste van de garantiejaren en de cycli van de verwachte
+levensduur, de optie voor technische levensduur, gedeeld door de lopende cycli per jaar),
+`expected_life_binding_limit` (`time` of `throughput`) en `expected_life_status` (`ok`,
+`insufficient_data` onder 30 getelde dagen, of `no_limit`). De jaren zijn `null` tenzij de
+status `ok` is. Dit is alleen weergave.
 
 Het blok `wear_cost.calendar_ageing` modelleert veroudering die niet van cycli afhangt. De
 sleutels zijn `expected_remaining_years` (het kleinste van de garantiejaren en de

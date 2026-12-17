@@ -107,6 +107,8 @@ async def test_diagnostics_report_every_documented_section(
         "parameter_provenance",
         # The one wear value (EUR per DC kWh) and its basis.
         "wear_cost",
+        # When the current LP plan was computed (#2823).
+        "plan_meta",
     }
 
 
@@ -1776,6 +1778,9 @@ async def test_wear_cost_block_shape_and_value(
         "floor_eur_per_ac_kwh",
         "floor_eur_per_dc_kwh",
         "floor_binding",
+        "soh_percent",
+        "wear_eur_per_dc_kwh_at_nominal_capacity",
+        "nominal_floor_binding",
         "warranty_terms",
         "formula",
         "basis",
@@ -1895,6 +1900,20 @@ async def test_wear_cost_inputs_show_nominal_learned_used_capacity(
     assert inputs["capacity_range_frac"] == [0.7, 1.05]
 
 
+async def test_wear_cost_publishes_soh_and_nominal_wear(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    await _wear_options(hass, setup_integration)
+    block = (await async_get_config_entry_diagnostics(hass, setup_integration))[
+        "wear_cost"
+    ]
+    assert "soh_percent" in block
+    assert "wear_eur_per_dc_kwh_at_nominal_capacity" in block
+    assert isinstance(block["nominal_floor_binding"], bool)
+    nominal = block["wear_eur_per_dc_kwh_at_nominal_capacity"]
+    assert nominal is not None and nominal > 0
+
+
 async def test_wear_cost_time_bound_block(
     hass: HomeAssistant, setup_integration: MockConfigEntry
 ) -> None:
@@ -1918,10 +1937,53 @@ async def test_wear_cost_time_bound_block(
         "ratio",
         "days_of_data",
         "below_time_bound",
+        "lifetime_throughput_kwh",
+        "lifetime_days_observed",
+        "expected_life_years",
+        "expected_life_binding_limit",
+        "expected_life_status",
     }
     assert block["time_bound_efc_per_year"] == pytest.approx(311.0)
     json.dumps(diag, default=str)
     json.dumps(block)
+
+
+def test_wear_cost_time_bound_publishes_expected_life() -> None:
+    """Lifetime totals and expected life come through the diagnostics block."""
+    from datetime import date, timedelta
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _time_bound_block
+    from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
+        WearExposureState,
+        _new_day,
+    )
+
+    state = WearExposureState()
+    for i in range(120):
+        day = (date(2026, 1, 1) + timedelta(days=i)).isoformat()
+        state.days[day] = {
+            **_new_day(),
+            "step_quarters": 96,
+            "throughput_kwh": 6.0,
+        }
+        state._prune()
+    coordinator = SimpleNamespace(
+        wear_exposure=state,
+        config=SimpleNamespace(battery_capacity_kwh=10.0),
+        entry=SimpleNamespace(data={}, options={"battery_expected_life_cycles": 10000}),
+    )
+    block = _time_bound_block(coordinator)
+    assert block["lifetime_days_observed"] == 120
+    assert block["lifetime_throughput_kwh"] == pytest.approx(720.0)
+    # 6 kWh/day over 2 x 10 kWh = 0.3 cycles/day = 109.5 per year: 10 years bind.
+    assert block["expected_life_status"] == "ok"
+    assert block["expected_life_binding_limit"] == "time"
+    assert block["expected_life_years"] == pytest.approx(10.0)
+    coordinator.entry.options = {"battery_expected_life_cycles": 500}
+    block = _time_bound_block(coordinator)
+    assert block["expected_life_binding_limit"] == "throughput"
+    assert block["expected_life_years"] == pytest.approx(500 / 109.5, abs=0.01)
 
 
 async def test_wear_cost_calendar_ageing_block(
@@ -2057,6 +2119,51 @@ async def test_wear_cost_block_reports_the_floor(
     assert diag["wear_cost"]["value"] == pytest.approx(
         _configured_wear_dc(setup_integration.runtime_data)
     )
+
+
+def test_plan_meta_generated_at() -> None:
+    """AC-1/3/4/5: generated_at is the build time with its offset."""
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _plan_meta_block
+    from custom_components.alpha_ems_manager.ems_plan_view import (
+        LpPlanView,
+        build_plan_view,
+    )
+
+    now = datetime(2026, 12, 17, 10, 7, 30, tzinfo=timezone(timedelta(hours=1)))
+    problem = SimpleNamespace(
+        step_h=0.25,
+        import_price=[0.2],
+        export_price=[0.1],
+        load_kwh=[0.1],
+        pv_kwh=[0.0],
+        soc0_kwh=1.0,
+    )
+    view = build_plan_view(SimpleNamespace(steps=[]), problem, now)
+    block = _plan_meta_block(SimpleNamespace(lp_plan_view=lambda: view))
+    assert set(block) == {"generated_at", "anchor", "step_h"}
+    assert block["generated_at"] == "2026-12-17T10:07:30+01:00"
+    assert block["step_h"] == 0.25
+    json.dumps(block)
+    # A view built without the field still works and says why it is unknown.
+    bare = LpPlanView(now, 0.25, None, (), (), (), (), 0.0)
+    assert bare.generated_at is None
+    unknown = _plan_meta_block(SimpleNamespace(lp_plan_view=lambda: bare))
+    assert unknown["generated_at"] is None and unknown["reason"]
+
+
+def test_plan_meta_without_plan() -> None:
+    """AC-2: no plan view gives None and a reason."""
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _plan_meta_block
+
+    block = _plan_meta_block(SimpleNamespace(lp_plan_view=lambda: None))
+    assert block["generated_at"] is None
+    assert block["reason"]
+    json.dumps(block)
 
 
 async def _wear_block(hass, entry, **extra):
