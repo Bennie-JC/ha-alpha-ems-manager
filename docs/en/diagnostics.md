@@ -496,6 +496,14 @@ update option off, and creates no repair issue or notification. The block holds
 (state per statutory field) and `next_year_ready`. It shows names only, never amounts.
 Before the first run the whole block is `null`.
 
+The `price` block also holds `tariff_status_check_all`: the same check for every
+supplier contract in the catalogue, not only the active one, computed together with
+`tariff_status_check`. It is a list with one entry per contract holding `supplier_id`,
+`contract_id`, `profile_status` (`ready` or `no_profile`), `missing_kinds`,
+`unconfirmed_kinds` and `next_year_ready`. A contract without a profile for next year
+is `no_profile` and never ready. Names only, never amounts; it is `null` before the
+first run.
+
 ### Price watch and last replan
 
 The `price` block holds a `watch` block next to `tariff_gate`. It shows whether Alpha EMS
