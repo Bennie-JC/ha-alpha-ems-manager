@@ -244,7 +244,9 @@ What is economically happening **right now**.
 
 **Attributes:** `owned` (is this dispatch ours?), `mode` (`off`/`shadow`/`active`),
 `purpose`, `campaign_id`, `run_id`, `planned_kwh`, `realised_kwh`, `power_kw`,
-`started_at`, `capability_action`, `execution_blocked_reason`.
+`started_at`, `capability_action`, `grid_export_kw`, `battery_discharge_kw`,
+`execution_blocked_reason`. Without an execution view the state follows the current plan
+quarter; export below the battery discharge reads `idle` (part of it served the house).
 
 **`execution_blocked_reason` is the attribute you will need most.** It says why nothing is
 sent: `execution_not_enabled`, `mode_not_active`, `battery_export_not_permitted`,
