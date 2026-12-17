@@ -7,6 +7,7 @@ re-arm followed by the first physical tick.
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import replace
 from unittest.mock import AsyncMock
 
@@ -52,6 +53,9 @@ STOP_KEYS = {
     "house_load_kw",
     "pv_kw",
     "limited_by",
+    "battery_remaining_kwh",
+    "grid_remaining_kwh",
+    "quarter_objective_kwh",
 }
 
 
@@ -368,3 +372,91 @@ async def test_rearm_then_first_tick_keeps_the_new_row_running(
     assert hass.states.get(DISPATCH_ENABLE).state == "on"
     assert coordinator.store.execution_record is not None
     assert coordinator._floor_hold is None
+
+
+def test_stops_round_trip_through_the_counters_block() -> None:
+    """Stops are written by the real ``_note_stop`` and survive a restart (#2731)."""
+    from .test_diagnostics import _counters_coordinator, _FakeStore
+
+    store = _FakeStore()
+    first = _counters_coordinator(store)
+    first._quarter = None
+    first._lifecycle_cadence = CADENCE_PHYSICAL_TICK
+    first._applied_setpoint_kw = 1.5
+    first._quarter_clamps = {"b_clamp", "a_clamp"}
+    first._live_kw = lambda: (0.4, 0.1)
+    first._quarter_ring_fields = lambda *a, **k: {}
+    first._physical_decisions = deque(maxlen=10)
+    for minute in range(12):
+        first._note_stop(local(NORMAL, 10, minute), f"r{minute}", "row", "own")
+    live = first.recent_stops
+    assert len(live) == 10
+    assert set(live[0]) == STOP_KEYS
+    assert live[0]["limited_by"] == ["a_clamp", "b_clamp"]
+    assert live[0]["battery_remaining_kwh"] is None
+    block = first._diagnostics_counters_block()
+    assert len(block["stops"]) <= 16
+    assert block["stops"][0]["limited_by"] == "a_clamp,b_clamp"
+    store.diagnostics_counters = block
+
+    second = _counters_coordinator(store)
+    second._restore_diagnostics_counters()
+
+    assert second.recent_stops == live
+    assert second.last_stop == live[-1]
+    assert second._recent_stops.maxlen == 10
+
+
+def test_empty_limited_by_and_missing_stops_restore() -> None:
+    from .test_diagnostics import _counters_coordinator, _FakeStore
+
+    store = _FakeStore()
+    store.diagnostics_counters = {
+        "day": None,
+        "stops": [{"at": "x", "reason": "r", "limited_by": ""}],
+    }
+    coordinator = _counters_coordinator(store)
+    coordinator._restore_diagnostics_counters()
+    assert coordinator.last_stop["limited_by"] == []
+    assert set(coordinator.last_stop) >= {
+        "battery_remaining_kwh",
+        "grid_remaining_kwh",
+        "quarter_objective_kwh",
+    }
+
+    for bad in (None, "x", 4, {"a": 1}, [1, None]):
+        store.diagnostics_counters = {"day": None, "stops": bad}
+        again = _counters_coordinator(store)
+        again._restore_diagnostics_counters()
+        assert again.recent_stops == [] and again.last_stop is None
+
+
+def test_persisted_stops_are_bounded() -> None:
+    from .test_diagnostics import _counters_coordinator, _FakeStore
+
+    store = _FakeStore()
+    store.diagnostics_counters = {
+        "day": None,
+        "stops": [{"at": str(i), "limited_by": ""} for i in range(40)],
+    }
+    coordinator = _counters_coordinator(store)
+    coordinator._restore_diagnostics_counters()
+    assert len(coordinator._recent_stops) == 10
+
+
+async def test_stand_alone_charge_quarter_survives_its_first_physical_tick(
+    hass: HomeAssistant, config_data: dict, source_entities: None, frank, live_surface
+) -> None:
+    """A charge quarter without a campaign is still running 24 s after its start."""
+    coordinator = await owned_live_charge(hass, config_data, frank, live_surface)
+    # No campaign: the quarter stands on its own, with plenty of energy to go.
+    coordinator._campaign = None
+    install(coordinator, quarter_at(10, 45, battery=1.0, authorised=0.8))
+    site(hass, pv_kw=0.0, house_kw=0.0, battery_charge_kw=0.0)
+    live_surface.calls.clear()
+
+    await coordinator._async_physical_tick(local(NORMAL, 10, 45, 24))
+
+    assert coordinator.last_stop is None, coordinator.last_stop
+    assert hass.states.get(DISPATCH_ENABLE).state == "on"
+    assert coordinator.store.execution_record is not None

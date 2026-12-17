@@ -989,6 +989,8 @@ def sanitise_diagnostics_counters(value: Any) -> dict[str, Any] | None:
         ),
         "events": _sanitise_record_tail(value.get("events")),
         "gaps": _sanitise_record_tail(value.get("gaps")),
+        "export_refusals": _sanitise_record_tail(value.get("export_refusals")),
+        "stops": _sanitise_record_tail(value.get("stops")),
     }
 
 
