@@ -49,6 +49,12 @@ venster bekend is), begrensd door je kritieke belasting en het maximale back-upv
 je die hebt ingevuld. Het houdt **nooit minder vast dan het doel van het huidige niveau**: de verwachte belasting
 kan de reserve boven dat doel tillen (tot je maximale SoC), nooit eronder.
 
+Eén expliciete eigenaarsoptie verandert dit: **Reserve onder niveaudoel bij lage last**
+(standaard uit, ook voor bestaande installaties). Staat die aan, dan volgt de reserve de verwachte
+last, ook als die lager is dan het niveaudoel; dat verlaagt de noodstroomreserve onder het niveaudoel.
+Nooit onder de fysieke ondergrens of de eigen ontlaadgrens van je omvormer; het EMS wijzigt die niet.
+Diagnostics tonen `emergency_reserve.load_below_target_allowed`.
+
 ### Zonder back-up
 
 Zet je **Batterij heeft back-up (EPS)-uitgang** uit, dan kan de batterij het huis bij een

@@ -571,6 +571,7 @@
         "description": "Optional. When enabled, the manual minimum reserve (minimum state of charge on the Battery planning page) is replaced by the automatic emergency reserve, which follows the risk level. The physical safety limits of the battery stay in force. Location, postcode and API key stay on this installation. Choose the areas, devices and entities that take part in outage management. Nothing is selected by default, and anything not selected is never controlled. Shadow period: day {shadow_days} of {required_days} recorded. Automatic control stays unavailable until the required number of days is reached.\n\n{origins}",
         "data": {
           "emergency_reserve_enabled": "Enable the emergency reserve",
+          "emergency_reserve_allow_load_below_target": "Lower reserve below level target on load",
           "emergency_reserve_override_percent": "Normal emergency reserve override",
           "emergency_critical_load_kw": "Critical load",
           "emergency_latitude": "Latitude",
@@ -595,6 +596,7 @@
         },
         "data_description": {
           "emergency_reserve_enabled": "Off by default. When on, the automatic emergency reserve replaces the manual minimum reserve.",
+          "emergency_reserve_allow_load_below_target": "Off: level target is the minimum. On: follow expected load, even below the target. Never below the floor.",
           "emergency_reserve_override_percent": "Optional. Forces the everyday emergency reserve, in percent. Leave empty to use the learned or configured target.",
           "emergency_critical_load_kw": "The load, in kW, you want to keep running during an outage. Optional.",
           "emergency_latitude": "Defaults to the Home Assistant home location.",
