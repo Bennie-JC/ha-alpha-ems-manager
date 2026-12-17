@@ -489,3 +489,66 @@ def test_hold_quarter_without_samples_stays_unmeasured_not_divergent() -> None:
     trace.plan(T0 + timedelta(minutes=15), 0.0, no_command=True)
     trace.close(T0 + timedelta(minutes=30))
     assert _day(trace, T0.date())["battery_divergent_quarters"] == 0
+
+
+def _soc_feed(trace, start, minutes, soc):
+    for m in minutes:
+        trace.sample(start + timedelta(minutes=m), 0.0, 0.0, soc_pct=soc(m))
+
+
+def test_new_trace_fields_default_to_none() -> None:
+    from custom_components.alpha_ems_manager.ems.insight.plan_execution import (
+        QuarterTrace,
+    )
+
+    t = QuarterTrace(datetime(2027, 1, 5, tzinfo=UTC), 0.1, 0.1, 3)
+    assert t.planned_action is None and t.price is None
+    assert t.soc_start_pct is None and t.soc_end_pct is None
+    assert t.command_written is None
+
+
+def test_action_price_soc_and_command_flag_land_on_the_trace() -> None:
+    trace = PlanExecutionTrace()
+    q1 = datetime(2027, 1, 5, 10, 0, tzinfo=UTC)
+    q2 = q1 + timedelta(minutes=15)
+    q3 = q2 + timedelta(minutes=15)
+    trace.plan(q1, 0.5, action="charge", price=0.21)
+    trace.plan(q2, 0.0)
+    trace.command(q1 + timedelta(minutes=1), 2.0)
+    _soc_feed(trace, q1, (1, 5, 10), lambda m: {1: 40.0, 5: 41.0, 10: 43.0}[m])
+    # q2: samples without SoC (None) and no command
+    closed_q1 = trace.sample(q2 + timedelta(minutes=1), 0.0, 0.0)
+    trace.sample(q2 + timedelta(minutes=5), 0.0, 0.0)
+    assert closed_q1 is not None
+    assert (closed_q1.planned_action, closed_q1.price) == ("charge", 0.21)
+    assert (closed_q1.soc_start_pct, closed_q1.soc_end_pct) == (40.0, 43.0)
+    assert closed_q1.command_written is True
+    closed_q2 = trace.sample(q3 + timedelta(minutes=1), 0.0, 0.0)
+    assert closed_q2 is not None
+    assert closed_q2.planned_action is None and closed_q2.price is None
+    assert closed_q2.soc_start_pct is None and closed_q2.soc_end_pct is None
+    assert closed_q2.command_written is False
+
+
+def test_soc_does_not_leak_into_the_next_quarter() -> None:
+    trace = PlanExecutionTrace()
+    q1 = datetime(2027, 1, 5, 10, 0, tzinfo=UTC)
+    q2 = q1 + timedelta(minutes=15)
+    trace.plan(q1, 0.0)
+    trace.plan(q2, 0.0)
+    trace.sample(q1 + timedelta(minutes=1), 0.0, 0.0, soc_pct=70.0)
+    # the first sample of q2 carries SoC 20 and closes q1 with 70
+    closed = trace.sample(q2 + timedelta(minutes=1), 0.0, 0.0, soc_pct=20.0)
+    assert (closed.soc_start_pct, closed.soc_end_pct) == (70.0, 70.0)
+    closed2 = trace.close(q2 + timedelta(minutes=16))
+    assert (closed2.soc_start_pct, closed2.soc_end_pct) == (20.0, 20.0)
+
+
+def test_command_with_none_power_is_not_written() -> None:
+    trace = PlanExecutionTrace()
+    q1 = datetime(2027, 1, 5, 10, 0, tzinfo=UTC)
+    trace.plan(q1, 0.0)
+    trace.command(q1 + timedelta(minutes=1), None)
+    trace.sample(q1 + timedelta(minutes=2), 0.0, 0.0)
+    closed = trace.close(q1 + timedelta(minutes=16))
+    assert closed.command_written is False

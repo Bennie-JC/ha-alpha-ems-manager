@@ -42,6 +42,9 @@ class _PlanRecord:
     no_command: bool = False
     import_kwh: float = 0.0
     day: date | None = None
+    action: str | None = None
+    #: Import price in EUR/kWh of the quarter (not the export price).
+    price: float | None = None
 
 
 @dataclass(frozen=True)
@@ -60,6 +63,15 @@ class QuarterTrace:
     first_response_s: float | None = None
     #: Mean of the absolute net battery power over the samples.
     mean_abs_battery_kw: float | None = None
+    #: The plan row's action for the quarter, when the runner supplied it.
+    planned_action: str | None = None
+    #: Import price in EUR/kWh used for the quarter.
+    price: float | None = None
+    #: First and last SoC (percent) sampled in the quarter.
+    soc_start_pct: float | None = None
+    soc_end_pct: float | None = None
+    #: True when a battery command with a power was published for the quarter.
+    command_written: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -88,6 +100,8 @@ class PlanExecutionTrace:
     _grid_w_sum: float = 0.0
     _grid_n: int = 0
     _response_s: float | None = None
+    _soc_first: float | None = None
+    _soc_last: float | None = None
     #: Per local day: counters of quarters without a battery command.
     _hold_days: dict[date, dict[str, int]] = field(default_factory=dict)
     #: The last quarter closed without a plan; see ``take_unplanned``.
@@ -120,13 +134,16 @@ class PlanExecutionTrace:
         no_command: bool = False,
         import_kwh: float = 0.0,
         day: date | None = None,
+        action: str | None = None,
+        price: float | None = None,
     ) -> None:
         """Record (or replace) the plan of a quarter.
 
         ``kwh`` is the planned net battery AC energy. ``no_command`` says the
         plan carried no battery command; ``import_kwh`` is the planned grid
         import and ``day`` the local date of the quarter start (UTC date when
-        not given).
+        not given). ``action`` is the planned action and ``price`` the import
+        price (EUR/kWh) of the quarter; both are optional.
         """
         slot = _floor(slot_start)
         self._planned[slot] = _PlanRecord(
@@ -134,6 +151,8 @@ class PlanExecutionTrace:
             bool(no_command),
             float(import_kwh),
             day if day is not None else slot.date(),
+            action,
+            None if price is None else float(price),
         )
         for old in sorted(self._planned)[:-_PLAN_KEEP]:
             if old != self._slot:
@@ -146,6 +165,7 @@ class PlanExecutionTrace:
         discharge_w: float | None,
         grid_import_w: float | None = None,
         grid_export_w: float | None = None,
+        soc_pct: float | None = None,
     ) -> QuarterTrace | None:
         """Add one flow sample; a sample in a new quarter closes the old one.
 
@@ -164,6 +184,10 @@ class PlanExecutionTrace:
                 self._kwh += self._last[1] * dt_h / 1000.0
         self._last = (now, net_w)
         self._samples += 1
+        if soc_pct is not None:
+            if self._soc_first is None:
+                self._soc_first = float(soc_pct)
+            self._soc_last = float(soc_pct)
         self._net_w_sum += net_w
         self._abs_w_sum += abs(net_w)
         if grid_import_w is not None or grid_export_w is not None:
@@ -213,6 +237,11 @@ class PlanExecutionTrace:
                 mean_abs_battery_kw=(
                     self._abs_w_sum / self._samples / 1000.0 if self._samples else None
                 ),
+                planned_action=None if record is None else record.action,
+                price=None if record is None else record.price,
+                soc_start_pct=self._soc_first,
+                soc_end_pct=self._soc_last,
+                command_written=command is not None,
             )
             self.traces.append(trace)
             if record is not None and record.no_command:
@@ -223,6 +252,8 @@ class PlanExecutionTrace:
         self._grid_w_sum = 0.0
         self._grid_n = 0
         self._response_s = None
+        self._soc_first = None
+        self._soc_last = None
         self._slot = None
         self._samples = 0
         self._kwh = 0.0
