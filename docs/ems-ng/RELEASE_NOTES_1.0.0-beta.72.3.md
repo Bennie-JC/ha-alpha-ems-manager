@@ -234,6 +234,34 @@ In `tests/test_diagnostics.py`:
 
 - `test_insight_netting_headroom_fallback_shows_reason`
 
+### #2787 (Closes #2773)
+
+The netting headroom resolver accepts a dated manual baseline (import minus export in kWh, read on a local date inside the netting period). The headroom is then the baseline plus the import delta minus the export delta since that date, with source `baseline`. Reliability is `complete` for full coverage and `partial_lower_bound` otherwise. A baseline dated before the period start, in the future, negative or not finite is ignored. Complete statistics with a basis row still win, and the manual-balance path is unchanged when no baseline is given. Not active by default: the only caller, the runner snapshot in `ems_runner.py`, does not pass a baseline yet, so the resolver behaves as before until the owner options that feed it (#2774, #2775) exist; those are not in this release.
+
+In `tests/ems/test_netting_headroom.py`:
+
+- `test_baseline_plus_delta`
+- `test_baseline_outside_period_ignored`
+- `test_statistics_basis_row_beats_baseline`
+- `test_baseline_partial_coverage_is_reliability_partial`
+
+### #2784 (Closes #2768)
+
+The tariff status check reports next-year readiness for every supplier in the catalogue, not only the active one. Each entry names the missing and unconfirmed kinds (names only), and a supplier without a profile for next year is `no_profile` and not ready. Diagnostics expose it as `tariff_status_check_all`; the existing `tariff_status_check` output is unchanged. Documented in `docs/en/diagnostics.md` and `docs/nl/diagnostics.md`.
+
+In `tests/ems/test_tariffs_status_check.py`:
+
+- `test_all_suppliers_ready_and_incomplete_are_told_apart`
+- `test_all_suppliers_are_not_ready_while_statutory_fields_are_unconfirmed`
+- `test_all_suppliers_without_next_year_profile_is_no_profile`
+- `test_all_suppliers_follow_the_year_rule_and_need_local_today`
+- `test_all_suppliers_match_the_single_check_for_the_bundled_catalogue`
+- `test_all_suppliers_diagnostics_block`
+
+In `tests/test_diagnostics.py`:
+
+- `test_diagnostics_price_block_carries_the_all_supplier_check`
+
 ### Test and CI
 
 These entries change tests and the test harness only; no production behaviour changes for the owner.
@@ -278,6 +306,37 @@ In `tests/test_dashboard_e2e_harness.py`:
 - `test_seed_shifts_prices_and_pv_from_one_instant`
 - `test_solcast_stub_without_a_shift_follows_the_wall_clock`
 - `test_solcast_stub_reads_the_shift_from_its_entry`
+
+#### #2782 (Closes #2764, Closes #2765, Closes #2766)
+
+Tests only, with invented values. They cover the Frank-shaped 2026/2027 boundary with the safe fallback (missing 2027 terms are flagged, not zero-filled), the sign of the feed-in mark-up (added) and the per-kWh feed-in fee (deducted), an unconfirmed bonus never counting, and the fixed monthly fee not being per-kWh and not double-taxed, with missing not treated as zero.
+
+In `tests/ems/test_tariffs_calculator.py`:
+
+- `test_frank_boundary_2027_keeps_safe_fallback`
+- `test_frank_boundary_2027_missing_terms_are_flagged_not_zero_filled`
+- `test_feed_in_markup_is_added_not_deducted`
+- `test_feed_in_fee_per_kwh_is_deducted`
+- `test_unconfirmed_bonus_never_counts`
+- `test_fixed_monthly_incl_vat_not_double_taxed`
+- `test_fixed_monthly_missing_is_not_zero`
+
+#### #2789 (Closes #2767)
+
+New script `scripts/tariff_source_watch.py`: a tariff source watch for the five suppliers. It reads the source URLs from the registry, compares the published amounts with the registry and flags a changed amount as `unconfirmed_change`; an unreadable or amount-less page is `unreadable`, never a guessed value. It never modifies the registry and is a script outside the integration (no HTTP client under `custom_components`).
+
+In `tests/test_tariff_source_watch.py`:
+
+- `test_unchanged_pages_give_no_findings`
+- `test_extract_amounts_ignores_script_and_reads_labels`
+- `test_changed_amount_is_unconfirmed_change_and_registry_untouched`
+- `test_unfetchable_page_is_unreadable`
+- `test_page_without_amounts_is_unreadable_not_guessed`
+- `test_missing_single_amount_is_unreadable_only_for_that_kind`
+- `test_rounded_page_amount_is_not_a_change`
+- `test_real_registry_lists_all_five_suppliers_and_is_not_modified`
+- `test_main_exit_zero_without_findings`
+- `test_integration_has_no_http_client`
 
 ## Practice validation after install
 
