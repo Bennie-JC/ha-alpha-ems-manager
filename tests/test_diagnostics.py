@@ -1913,10 +1913,53 @@ async def test_wear_cost_time_bound_block(
         "ratio",
         "days_of_data",
         "below_time_bound",
+        "lifetime_throughput_kwh",
+        "lifetime_days_observed",
+        "expected_life_years",
+        "expected_life_binding_limit",
+        "expected_life_status",
     }
     assert block["time_bound_efc_per_year"] == pytest.approx(311.0)
     json.dumps(diag, default=str)
     json.dumps(block)
+
+
+def test_wear_cost_time_bound_publishes_expected_life() -> None:
+    """Lifetime totals and expected life come through the diagnostics block."""
+    from datetime import date, timedelta
+    from types import SimpleNamespace
+
+    from custom_components.alpha_ems_manager.diagnostics import _time_bound_block
+    from custom_components.alpha_ems_manager.ems.insight.wear_exposure import (
+        WearExposureState,
+        _new_day,
+    )
+
+    state = WearExposureState()
+    for i in range(120):
+        day = (date(2026, 1, 1) + timedelta(days=i)).isoformat()
+        state.days[day] = {
+            **_new_day(),
+            "step_quarters": 96,
+            "throughput_kwh": 6.0,
+        }
+        state._prune()
+    coordinator = SimpleNamespace(
+        wear_exposure=state,
+        config=SimpleNamespace(battery_capacity_kwh=10.0),
+        entry=SimpleNamespace(data={}, options={"battery_expected_life_cycles": 10000}),
+    )
+    block = _time_bound_block(coordinator)
+    assert block["lifetime_days_observed"] == 120
+    assert block["lifetime_throughput_kwh"] == pytest.approx(720.0)
+    # 6 kWh/day over 2 x 10 kWh = 0.3 cycles/day = 109.5 per year: 10 years bind.
+    assert block["expected_life_status"] == "ok"
+    assert block["expected_life_binding_limit"] == "time"
+    assert block["expected_life_years"] == pytest.approx(10.0)
+    coordinator.entry.options = {"battery_expected_life_cycles": 500}
+    block = _time_bound_block(coordinator)
+    assert block["expected_life_binding_limit"] == "throughput"
+    assert block["expected_life_years"] == pytest.approx(500 / 109.5, abs=0.01)
 
 
 async def test_wear_cost_calendar_ageing_block(

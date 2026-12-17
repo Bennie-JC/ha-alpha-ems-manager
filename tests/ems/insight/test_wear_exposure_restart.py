@@ -242,3 +242,31 @@ async def test_wear_exposure_and_capacity_trend_survive_upgrade_with_old_option_
     )
     # No entry migration: the stored options keep their keys.
     assert "battery_expected_life_cycles" not in setup_integration.options
+
+
+def _full_day() -> dict:
+    return {**_new_day(), "throughput_kwh": 6.0, "quarters": FULL_DAY}
+
+
+def test_lifetime_counter_survives_upgrade_from_section_without_counter() -> None:
+    from datetime import date, timedelta
+
+    days = {
+        (date(2026, 1, 1) + timedelta(days=i)).isoformat(): _full_day()
+        for i in range(80)
+    }
+    raw = {"days": json.loads(json.dumps(days)), "last_soc_percent": 50.0}
+    state = WearExposureState.from_dict(raw)
+    assert state.lifetime_throughput_kwh == 0.0
+    assert state.lifetime_last_folded_date == "2025-12-31"
+    before = state.lifetime()
+    assert before["lifetime_days_observed"] == 80
+    for i in range(80, 100):
+        day = (date(2026, 1, 1) + timedelta(days=i)).isoformat()
+        state.days[day] = _full_day()
+        state._prune()
+    after = state.lifetime()
+    assert after["lifetime_days_observed"] == 100
+    assert after["lifetime_throughput_kwh"] == pytest.approx(
+        before["lifetime_throughput_kwh"] * 100 / 80
+    )
