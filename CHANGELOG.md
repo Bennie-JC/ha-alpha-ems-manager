@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.74]
+
+Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.74.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.74.md). All proof is synthetic; nothing is yet proven on a live installation.
+
+### Battery wear and life
+
+- Self-adjusting marginal wear cost: the marginal wear value is scaled by a factor from the observed cycles per year, limited by the calendar life. New options `calendar_life_years` (default 15) and `marginal_wear_floor` (default 0.25), and new fields in the wear_cost diagnostics block. The dispatch hurdle stays max(margin, wear), not a sum. (#2871)
+
+### Monitoring
+
+- Quarter battery power and energy come from the battery flow meter, with coverage and a reason and no carried-forward value; the SoC cross-check sets soc_mismatch. (#2855, #2856)
+
 ## [1.0.0-beta.73]
 
 Full release notes: [`docs/ems-ng/RELEASE_NOTES_1.0.0-beta.73.md`](docs/ems-ng/RELEASE_NOTES_1.0.0-beta.73.md), with the named synthetic tests per change. All proof is synthetic; nothing is yet proven on a live installation.
