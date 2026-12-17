@@ -598,10 +598,10 @@ def test_unconfirmed_2027_masks_only_2027_quarters_in_bridge() -> None:
     assert mask is not None and len(mask) == len(window)
     for t, blocked in zip(window, mask, strict=True):
         assert blocked is (t.astimezone(AMS).year == 2027)
-    assert mask[:4] == (False,) * 4 and mask[4:] == (True,) * 12
+    assert mask[:4] == (False,) * 4 and mask[4:] == (True,) * 8
 
     # A 2027 quarter is blocked rather than valued as 0.5 x the supply price.
-    k = 6
+    k = 6  # 2027 quarter 2 after midnight
     supply = _market(len(starts))[STEPS_PER_DAY + 2]
     assert mask[k] is True
     assert p.export_price[k] != pytest.approx(0.5 * supply)
@@ -614,6 +614,4 @@ def test_unconfirmed_2027_block_does_not_depend_on_the_window_start() -> None:
     for shift in (0, 1, 3):
         shifted = _mask_by_start(starts[base : base + 12], first=shift)
         assert all(shifted[t] == full[t] for t in shifted)
-        assert all(
-            full[t] is (t.astimezone(AMS).year == 2027) for t in shifted
-        )
+        assert all(full[t] is (t.astimezone(AMS).year == 2027) for t in shifted)
