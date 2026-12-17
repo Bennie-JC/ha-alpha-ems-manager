@@ -226,6 +226,7 @@ from .ems.execution.translate import (
     ACTION_EXPORT,
     ACTION_HOLD,
     ACTION_SELF_CONSUME,
+    MIN_DELIVERY_KWH,
     plan_to_quarter_rows,
 )
 from .ems.forecast.device_roles import resolve_device_roles
@@ -1455,7 +1456,28 @@ def _lp_current_row_action(coordinator: AlphaEmsCoordinator) -> str:
     row = _lp_current_row(coordinator, coordinator.lp_plan_view())
     if row is None:
         return ECONOMIC_ACTION_IDLE
+    if row.action == ACTION_EXPORT and not (
+        row.grid_export_caused_kwh >= max(row.battery_kwh, MIN_DELIVERY_KWH)
+    ):
+        # Export below the discharge: part of the battery energy served the house
+        # load, so the quarter is not a sale. Export at least the discharge stays
+        # ``export``; the row energies cannot tell PV surplus from battery energy.
+        return ECONOMIC_ACTION_IDLE
     return _LP_ROW_ACTION_TO_ECONOMIC.get(row.action, ECONOMIC_ACTION_IDLE)
+
+
+def _lp_current_row_flows_kw(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
+    """Grid export and battery discharge (kW) of the current LP row, shown apart."""
+    row = _lp_current_row(coordinator, coordinator.lp_plan_view())
+    if row is None:
+        return {"grid_export_kw": None, "battery_discharge_kw": None}
+    discharging = row.action == ACTION_EXPORT
+    return {
+        "grid_export_kw": _round(row.grid_export_caused_kwh / STEP_H, 3),
+        "battery_discharge_kw": _round(
+            row.battery_kwh / STEP_H if discharging else 0.0, 3
+        ),
+    }
 
 
 def _economic_action_value(coordinator: AlphaEmsCoordinator) -> str | None:
@@ -1526,6 +1548,7 @@ def _economic_action_attributes(coordinator: AlphaEmsCoordinator) -> dict[str, A
         "power_kw": _round(view.get("power_kw"), BATTERY_KW_PRECISION),
         "started_at": view.get("started_at"),
         "capability_action": None,
+        **_lp_current_row_flows_kw(coordinator),
         "execution_blocked_reason": _economic_blocked_reason(coordinator),
         **meta,
     }

@@ -1053,6 +1053,24 @@ _ROW_CASES = {
         {"discharge_ac_kwh": 1.0, "export_kwh": 1.0},
         ECONOMIC_ACTION_EXPORT,
     ),
+    # #2796: export below the discharge is partly house load, not a sale.
+    "export_below_discharge": (
+        {"discharge_ac_kwh": 0.40, "export_kwh": 0.15},
+        ECONOMIC_ACTION_IDLE,
+    ),
+    "export_equals_discharge": (
+        {"discharge_ac_kwh": 0.40, "export_kwh": 0.40},
+        ECONOMIC_ACTION_EXPORT,
+    ),
+    # Documented limitation: PV surplus is not distinguishable from row energies.
+    "export_above_discharge": (
+        {"discharge_ac_kwh": 0.40, "export_kwh": 0.60},
+        ECONOMIC_ACTION_EXPORT,
+    ),
+    "export_below_minimum": (
+        {"discharge_ac_kwh": 0.01, "export_kwh": 0.01},
+        ECONOMIC_ACTION_IDLE,
+    ),
     "curtail": ({"curtailed_kwh": 0.5}, "curtail_pv"),
     "hold": ({}, ECONOMIC_ACTION_IDLE),
     "self_consume": ({"discharge_ac_kwh": 0.5}, ECONOMIC_ACTION_IDLE),
@@ -1101,6 +1119,26 @@ def test_economic_action_attributes_carry_the_lp_meta(monkeypatch):
     attrs = sensor_module._economic_action_attributes(coord)
     assert attrs["plan_source"] == "lp" and attrs["basis"] == "lp_plan"
     assert attrs["capability_action"] is None
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "export_kw", "discharge_kw"),
+    [
+        ({"discharge_ac_kwh": 0.40, "export_kwh": 0.15}, 0.6, 1.6),
+        ({"discharge_ac_kwh": 0.40, "export_kwh": 0.60}, 2.4, 1.6),
+        ({"charge_ac_kwh": 1.0, "import_kwh": 1.0}, 0.0, 0.0),
+    ],
+)
+def test_economic_action_attributes_show_export_and_discharge_apart(
+    monkeypatch, kwargs, export_kw, discharge_kw
+):
+    coord = fake_coordinator(source="lp", view=_row_view(_row_step(0, **kwargs)))
+    monkeypatch.setattr(sensor_module, "_plan", lambda _c: None)
+    coord.economic_blocked_reason = "none"
+    _at(monkeypatch, ANCHOR + timedelta(minutes=5))
+    attrs = sensor_module._economic_action_attributes(coord)
+    assert attrs["grid_export_kw"] == export_kw
+    assert attrs["battery_discharge_kw"] == discharge_kw
 
 
 def test_economic_action_without_an_lp_view_is_gated_and_untagged(monkeypatch):
