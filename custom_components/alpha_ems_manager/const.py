@@ -4259,6 +4259,9 @@ QUARTER_END_SAFETY: Final = "quarter_safety_stop"
 #: Recorded in ``refusals`` of a planned grid-charge row that ended with no arm
 #: attempt and no refusal (the row never opened); not an ending reason itself.
 QUARTER_END_NEVER_OPENED: Final = "never_opened"
+#: Filed in ``dispatch_gap_records`` (``export_not_armed``) when a published
+#: net-export quarter ended with nothing delivered and no admission refusal.
+QUARTER_END_EXPORT_UNDELIVERED: Final = "export_undelivered"
 
 #: What bound the delivered energy short of the plan, when something did.
 SHORTFALL_INVERTER_LIMIT: Final = "inverter_limit"
