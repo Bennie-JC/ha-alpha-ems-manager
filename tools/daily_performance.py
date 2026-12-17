@@ -15,7 +15,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from daily_performance_lib import cost, inputs, optimum, report
+from daily_performance_lib import assumptions, cost, inputs, optimum, report
 from daily_performance_lib.window import STEP_H, build_window
 
 
@@ -32,6 +32,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--battery-capacity-kwh", type=float)
     p.add_argument("--battery-spec")
     p.add_argument("--wear-eur-per-dc-kwh", type=float)
+    p.add_argument("--round-trip-percent", type=float)
+    p.add_argument("--sensitivity-round-trip-percent", type=float)
+    p.add_argument("--allow-mismatch", action="store_true")
     p.add_argument("--max-charge-kw", type=float)
     p.add_argument("--max-discharge-kw", type=float)
     p.add_argument("--terminal-value", type=float)
@@ -61,6 +64,22 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     if window.n != 96:
         flags.append(f"dst_window:{window.n}")
     start_diag = inputs.diagnostics_root(inputs.read_json(args.start_diagnostics))
+    spec_file = inputs.read_json(args.battery_spec) if args.battery_spec else {}
+    if not isinstance(spec_file, dict):
+        raise inputs.InputError("battery spec must be a JSON object")
+    for name in ("round_trip_percent", "sensitivity_round_trip_percent"):
+        given = getattr(args, name)
+        if given is not None and not 0.0 < given <= 100.0:
+            raise inputs.InputError(f"--{name.replace('_', '-')} must be in (0, 100]")
+    assume = assumptions.resolve_assumptions(
+        start_diag,
+        {
+            "round_trip_percent": args.round_trip_percent,
+            "wear_eur_per_dc_kwh": args.wear_eur_per_dc_kwh,
+        },
+        spec_file,
+    )
+    flags.extend(assume.pop("flags"))
     later = [
         inputs.diagnostics_root(inputs.read_json(p)) for p in args.later_diagnostics
     ]
@@ -148,9 +167,28 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         "optimum_eur": None,
         "battery_throughput_kwh": throughput,
         "battery_losses_kwh": losses,
+        "round_trip_source": assume["round_trip_source"],
+        "wear_source": assume["wear_source"],
+        "assumptions": assume,
         "quality": flags,
     }
-    _add_optimum(rec, args, start_diag, series, levels, pi, pe, window, actual, flags)
+    main_echo = assumptions.echo(assume)
+    echoes = {name: dict(main_echo) for name in ("planned", "actual", "baseline")}
+    _add_optimum(
+        rec, args, start_diag, spec_file, assume, series, levels, pi, pe, window,
+        actual, flags,
+    )  # fmt: skip
+    opt_echo = rec.pop("assumptions_optimum", None)
+    if opt_echo is not None:
+        echoes["optimum"] = opt_echo
+    rec["result_assumptions"] = echoes
+    differing = assumptions.mismatches(echoes)
+    if differing:
+        if not args.allow_mismatch:
+            raise inputs.InputError(
+                "assumption mismatch between results: " + ", ".join(differing)
+            )
+        flags.append("assumption_mismatch")
     return rec
 
 
@@ -158,11 +196,11 @@ def _reserve(diag: dict[str, Any]) -> Any:
     return diag.get("emergency_reserve")
 
 
-def _add_optimum(rec, args, start_diag, series, levels, pi, pe, window, actual, flags):
+def _add_optimum(
+    rec, args, start_diag, spec_file, assume, series, levels, pi, pe, window, actual,
+    flags,
+):  # fmt: skip
     """Hindsight optimum fields; never raises for missing optional inputs."""
-    spec_file = inputs.read_json(args.battery_spec) if args.battery_spec else {}
-    if not isinstance(spec_file, dict):
-        raise inputs.InputError("battery spec must be a JSON object")
     if args.end_diagnostics:
         end_diag = inputs.diagnostics_root(inputs.read_json(args.end_diagnostics))
         floors = [
@@ -183,35 +221,51 @@ def _add_optimum(rec, args, start_diag, series, levels, pi, pe, window, actual, 
         inputs.parse_instant(r["start"]).timestamp(): r
         for r in inputs.plan_series_rows(start_diag)
     }
-    out = optimum.compute_optimum(
-        window=window,
-        import_price=pi,
-        export_price=pe,
-        load_kwh=series["load"],
-        pv_kwh=series["pv"],
-        capacity_kwh=rec["_capacity"],
-        spec_file=spec_file,
-        overrides={
-            "wear_eur_per_dc_kwh": args.wear_eur_per_dc_kwh,
-            "max_charge_kw": args.max_charge_kw,
-            "max_discharge_kw": args.max_discharge_kw,
-        },
-        reserve=_reserve(start_diag),
-        start_soc_percent=soc_start,
-        end_soc_percent=soc_end,
-        terminal_value=args.terminal_value,
-        no_export=args.no_export,
-        no_grid_charge=args.no_grid_charge,
-        actual_dc_discharge_kwh=sum(discharge) if have_battery else None,
-        actual_cash=cost.quarter_cash(
-            series["grid_import"], series["grid_export"], pi, pe
-        ),
-        soc_percent=levels,
-        actual_load_kw=[None if v is None else v / STEP_H for v in series["load"]],
-        plan_rows=plan_rows,
-        time_limit_s=args.time_limit_s,
-    )
+
+    def solve(round_trip: float | None) -> dict[str, Any]:
+        return optimum.compute_optimum(
+            window=window,
+            import_price=pi,
+            export_price=pe,
+            load_kwh=series["load"],
+            pv_kwh=series["pv"],
+            capacity_kwh=rec["_capacity"],
+            spec_file=spec_file,
+            overrides={
+                "wear_eur_per_dc_kwh": assume["wear_eur_per_dc_kwh"],
+                "max_charge_kw": args.max_charge_kw,
+                "max_discharge_kw": args.max_discharge_kw,
+            },
+            reserve=_reserve(start_diag),
+            start_soc_percent=soc_start,
+            end_soc_percent=soc_end,
+            terminal_value=args.terminal_value,
+            no_export=args.no_export,
+            no_grid_charge=args.no_grid_charge,
+            actual_dc_discharge_kwh=sum(discharge) if have_battery else None,
+            actual_cash=cost.quarter_cash(
+                series["grid_import"], series["grid_export"], pi, pe
+            ),
+            soc_percent=levels,
+            actual_load_kw=[None if v is None else v / STEP_H for v in series["load"]],
+            plan_rows=plan_rows,
+            time_limit_s=args.time_limit_s,
+            round_trip_percent=round_trip,
+        )
+
+    try:
+        out = solve(assume["round_trip_percent"])
+    except ImportError:  # the integration package cannot be imported
+        flags.append("optimum_unavailable")
+        rec["optimum_status"] = "package_unavailable"
+        return
+    if args.sensitivity_round_trip_percent is not None:
+        rec["sensitivity"] = _sensitivity(
+            solve, args.sensitivity_round_trip_percent, rec, assume
+        )
     flags.extend(out.pop("_flags"))
+    if out.get("assumptions") is not None:
+        rec["assumptions_optimum"] = out.pop("assumptions")
     opt_cash = out.pop("_opt_cash", None)
     labels = out.pop("_labels", None)
     rec.update(out)
@@ -238,6 +292,25 @@ def _add_optimum(rec, args, start_diag, series, levels, pi, pe, window, actual, 
         window,
         labels,
     )
+
+
+def _sensitivity(solve, round_trip, rec, assume) -> dict[str, Any]:
+    """Separate, labelled optimum under a meter-derived round trip."""
+    out = solve(round_trip)
+    out.pop("_flags", None)
+    ok = out["optimum_status"] == "ok"
+    return {
+        "label": "sensitivity",
+        "round_trip_percent": round_trip,
+        "round_trip_source": "cli_sensitivity",
+        "wear_eur_per_dc_kwh": assume["wear_eur_per_dc_kwh"],
+        "wear_source": assume["wear_source"],
+        "optimum_status": out["optimum_status"],
+        "optimum_eur": out["optimum_eur"],
+        "actual_minus_optimum_eur": (
+            rec["actual_eur"] - out["optimum_eur"] if ok else None
+        ),
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
