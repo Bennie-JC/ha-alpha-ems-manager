@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -17,6 +18,9 @@ from custom_components.alpha_ems_manager.ems.execution.hold_execution import (
     HoldQuarterLog,
     hold_is_held,
 )
+from custom_components.alpha_ems_manager.ems.execution.translate import ACTION_HOLD
+from custom_components.alpha_ems_manager.ems_plan_view import iso_utc
+from custom_components.alpha_ems_manager.ems_runner import SOURCE_LP
 
 FIELDS = {
     "quarter_start",
@@ -123,3 +127,57 @@ def test_coordinator_ignores_hold_that_was_not_written() -> None:
     modelled._observe_hold_execution(None)
     assert _hold_execution_block(not_written) == {"quarters": []}
     assert _hold_execution_block(modelled) == {"quarters": []}
+
+
+def _tick_coordinator(*, row_is_hold: bool, start: datetime, power: float | None):
+    """A coordinator whose real ``_refresh_explicit_hold_row`` runs (synthetic)."""
+    coord = _coordinator(power=power)
+    coord.ems_live = SimpleNamespace(
+        source=SOURCE_LP,
+        current_row_action=ACTION_HOLD if row_is_hold else "self_consume",
+        current_row_start=start,
+    )
+    coord._hold_preconditions = MagicMock(
+        return_value={
+            "control_mode_active": True,
+            "readback_fresh": True,
+            "inverter_cutoff_known": True,
+            "run_in_progress": False,
+            "dispatch_foreign": False,
+            "floor_percent": 15,
+        }
+    )
+    return coord
+
+
+def test_refresh_explicit_hold_row_feeds_the_log_through_the_tick() -> None:
+    q0 = datetime(2030, 1, 1, 10, 0, tzinfo=UTC)
+    coord = _tick_coordinator(row_is_hold=True, start=q0, power=-100.0)
+    coord._refresh_explicit_hold_row(q0 + timedelta(minutes=1), None)
+    coord._refresh_explicit_hold_row(q0 + timedelta(minutes=2), None)
+    assert coord.hold_quarter_log.as_list() == []  # still open
+    # The hold row ends: the open quarter closes through the not-hold path.
+    coord.ems_live.current_row_action = "self_consume"
+    coord._refresh_explicit_hold_row(q0 + timedelta(minutes=16), None)
+    (entry,) = _hold_execution_block(coord)["quarters"]
+    assert entry["quarter_start"] == iso_utc(q0)
+    assert entry["readback_battery_power_w"] == 100.0
+    assert entry["written_cutoff_pct"] == 15
+    assert entry["held"] is True
+
+
+def test_refresh_explicit_hold_row_closes_on_quarter_change() -> None:
+    q0 = datetime(2030, 1, 1, 10, 0, tzinfo=UTC)
+    q1 = q0 + timedelta(minutes=15)
+    coord = _tick_coordinator(row_is_hold=True, start=q0, power=500.0)
+    coord._refresh_explicit_hold_row(q0 + timedelta(minutes=1), None)
+    coord.ems_live.current_row_start = q1
+    coord._refresh_explicit_hold_row(q1 + timedelta(minutes=1), None)
+    (entry,) = coord.hold_quarter_log.as_list()
+    assert entry["quarter_start"] == iso_utc(q0)
+    assert entry["held"] is False
+    # Never a hold row: nothing is recorded.
+    idle = _tick_coordinator(row_is_hold=False, start=q0, power=0.0)
+    idle._refresh_explicit_hold_row(q0 + timedelta(minutes=1), None)
+    idle._refresh_explicit_hold_row(q0 + timedelta(minutes=20), None)
+    assert idle.hold_quarter_log.as_list() == []
