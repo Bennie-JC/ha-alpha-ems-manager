@@ -276,7 +276,7 @@ Technische documentatie voor ontwikkelaars (Engelstalig):
 
 ## Beta-status en beperkingen
 
-`1.0.0-beta.73` is een **public beta**. Laden vanaf het net en terugleveren zijn beide
+`1.0.0-beta.74` is een **public beta**. Laden vanaf het net en terugleveren zijn beide
 op echte hardware uitgevoerd. Het leermodel is nog niet over genoeg volledige dagen
 gevolgd, en nog niet door een echte zomer-/wintertijdovergang, om stabiel genoemd te
 worden. Begin in Shadow en houd de eerste Live-runs in de gaten.
