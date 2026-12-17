@@ -175,6 +175,15 @@ def read_recognition_inputs(hass: HomeAssistant, snapshot: Any) -> RecognitionIn
 #: entity object id. Battery, PV and pack voltages never match.
 _PHASE_TOKEN = re.compile(r"(?:^|_)(?:phase_?|l)([123abc])(?:_|$)")
 _NOT_GRID_VOLTAGE = ("batt", "bms", "pack", "pv", "solar", "dc_")
+#: Over/under-voltage protection set-points (``*_ovp_l1``, ``*_uvp``): they carry
+#: a phase token but are limits, not the measured grid voltage.
+_PROTECTION_LIMIT = re.compile(r"(?:^|_)(?:ovp|uvp)(?:_?l?[123abc])?(?:_|$)")
+_GRID_TOKEN = re.compile(r"(?:^|_)grid(?:_|$)")
+
+
+def _is_protection_limit_voltage(object_id: str) -> bool:
+    """True for an ``ovp``/``uvp`` protection-limit sensor (token match only)."""
+    return _PROTECTION_LIMIT.search(object_id) is not None
 
 
 def phase_voltage_key(entity_id: str, device_class: str | None) -> str | None:
@@ -187,6 +196,8 @@ def phase_voltage_key(entity_id: str, device_class: str | None) -> str | None:
         return None
     object_id = entity_id.split(".", 1)[1].lower()
     if any(token in object_id for token in _NOT_GRID_VOLTAGE):
+        return None
+    if _is_protection_limit_voltage(object_id):
         return None
     found = _PHASE_TOKEN.search(object_id)
     if found is None:
@@ -217,4 +228,11 @@ def discover_phase_voltages(
         )
         if key is not None and entry.disabled_by is None:
             found.setdefault(key, []).append(entry.entity_id)
-    return {k: v[0] for k, v in sorted(found.items()) if len(v) == 1}
+    result: dict[str, str] = {}
+    for key, ids in sorted(found.items()):
+        if len(ids) > 1:
+            # Tie-break: the single candidate named ``grid`` wins.
+            ids = [i for i in ids if _GRID_TOKEN.search(i.split(".", 1)[1].lower())]
+        if len(ids) == 1:
+            result[key] = ids[0]
+    return result
