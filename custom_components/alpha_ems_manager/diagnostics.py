@@ -98,7 +98,10 @@ from .ems.insight.wear_exposure import (
     time_bound_report,
 )
 from .ems.optimizer.params import WEAR_UNIT, provenance_report
-from .ems.optimizer.wear_derivation import warranty_terms
+from .ems.optimizer.wear_derivation import (
+    resolve_expected_life_cycles,
+    warranty_terms,
+)
 from .ems.outage.report import export_summary
 from .ems.tariffs.from_options import config_rule_statuses, options_from_config
 from .ems.tariffs.netting_period import resolve_period_start
@@ -1983,7 +1986,14 @@ def _time_bound_block(coordinator: Any) -> dict[str, Any]:
         capacity = getattr(plan_inputs, "capacity_kwh", None)
     # Warranty cycles come from the sourced terms, not from the life option.
     cycles = warranty_terms()["guaranteed_throughput_cycles"].value
-    return time_bound_report(days if isinstance(days, dict) else {}, capacity, cycles)
+    lifetime = getattr(state, "lifetime", None)
+    return time_bound_report(
+        days if isinstance(days, dict) else {},
+        capacity,
+        cycles,
+        expected_life_cycles=resolve_expected_life_cycles(entry_options(coordinator)),
+        lifetime=lifetime() if callable(lifetime) else None,
+    )
 
 
 def _calendar_ageing_block(coordinator: Any, inputs: dict[str, Any]) -> dict[str, Any]:
