@@ -1,0 +1,227 @@
+"""Daily financial row and its week/month/year/version aggregates (pure).
+
+One ``FinanceDay`` per local day with ten fields. No storage here: the module
+only builds a row from stored inputs and sums rows.
+
+Sign convention (same as ``daily_evaluation``): every ``*_eur`` figure is a
+COST, so positive means money paid and negative means money earned. ``missed_eur``
+is the regret (realised cost minus hindsight cost), so positive is money left on
+the table. ``wear_eur`` is a positive cost.
+
+A figure that is unavailable is ``None`` with a reason in ``reasons[field]``,
+never 0. In an aggregate, a field is summed over the rows that have it and is
+``None`` when no row has it; ``complete_days`` counts the days with every money
+field present.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import date as date_type
+from typing import Any
+
+SCHEMA = 1
+BY_WEEK = "week"
+BY_MONTH = "month"
+BY_YEAR = "year"
+BY_VERSION = "version"
+AGGREGATE_BY = (BY_WEEK, BY_MONTH, BY_YEAR, BY_VERSION)
+
+#: Numeric fields in row order (``cycles`` is not money).
+NUMERIC_FIELDS = (
+    "actual_net_cost_eur",
+    "cost_without_battery_eur",
+    "plain_self_consumption_cost_eur",
+    "planned_net_cost_eur",
+    "wear_eur",
+    "cycles",
+    "missed_eur",
+)
+#: Fields that decide whether a day is complete.
+REQUIRED_FIELDS = NUMERIC_FIELDS
+REASON_MISSING = "missing"
+REASON_NO_QUARTERS = "no_quarters"
+
+
+@dataclass
+class FinanceDay:
+    """One financial day row; ``None`` means unavailable (see ``reasons``)."""
+
+    date: str
+    version: str | None = None
+    actual_net_cost_eur: float | None = None
+    cost_without_battery_eur: float | None = None
+    plain_self_consumption_cost_eur: float | None = None
+    planned_net_cost_eur: float | None = None
+    wear_eur: float | None = None
+    cycles: float | None = None
+    missed_eur: float | None = None
+    efficiency_source: str | None = None
+    reasons: dict[str, str] = field(default_factory=dict)
+    schema: int = SCHEMA
+
+    @property
+    def complete(self) -> bool:
+        return all(getattr(self, name) is not None for name in REQUIRED_FIELDS)
+
+
+def _finite(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _eval_value(
+    evaluation: Mapping[str, Any] | None, key: str
+) -> tuple[float | None, str]:
+    """A ``{"value", "label"}`` figure of the stored evaluation, else its reason."""
+    item = (evaluation or {}).get(key)
+    if not isinstance(item, Mapping):
+        return None, "no_evaluation"
+    value = _finite(item.get("value"))
+    if value is None:
+        return None, str(item.get("reason") or REASON_MISSING)
+    return value, ""
+
+
+def _quarters_cost(
+    quarters: Sequence[Mapping[str, Any]] | None,
+) -> tuple[float | None, str]:
+    """Sum of the per-quarter ``cost_without_battery_eur``; None if any is missing."""
+    if not quarters:
+        return None, REASON_NO_QUARTERS
+    total = 0.0
+    for quarter in quarters:
+        value = _finite(quarter.get("cost_without_battery_eur"))
+        if value is None:
+            return None, "incomplete_quarters"
+        total += value
+    return total, ""
+
+
+def build_day_row(
+    date: date_type | str,
+    version: str | None,
+    evaluation: Mapping[str, Any] | None,
+    quarters: Sequence[Mapping[str, Any]] | None,
+    plan_cost: float | None,
+    wear: float | None,
+    cycles: float | None,
+    assumptions: Mapping[str, Any] | None = None,
+) -> FinanceDay:
+    """The row of one day.
+
+    ``evaluation`` is the stored ``daily_evaluation`` record (realised, baseline
+    and regret). ``quarters`` are the day's quarter rows, each with
+    ``cost_without_battery_eur``. ``plan_cost`` is the planned net cost at window
+    start. ``assumptions`` may carry ``efficiency_source``.
+    """
+    reasons: dict[str, str] = {}
+    values: dict[str, float | None] = {}
+
+    for name, key in (
+        ("actual_net_cost_eur", "realised_cost_eur"),
+        ("plain_self_consumption_cost_eur", "baseline_cost_eur"),
+        ("missed_eur", "regret_eur"),
+    ):
+        values[name], reasons[name] = _eval_value(evaluation, key)
+    values["cost_without_battery_eur"], reasons["cost_without_battery_eur"] = (
+        _quarters_cost(quarters)
+    )
+    for name, raw in (
+        ("planned_net_cost_eur", plan_cost),
+        ("wear_eur", wear),
+        ("cycles", cycles),
+    ):
+        values[name] = _finite(raw)
+        reasons[name] = "" if values[name] is not None else "no_input"
+
+    source = (assumptions or {}).get("efficiency_source")
+    return FinanceDay(
+        date=date.isoformat() if isinstance(date, date_type) else str(date),
+        version=version,
+        efficiency_source=str(source) if source else None,
+        reasons={k: v for k, v in reasons.items() if v},
+        **values,
+    )
+
+
+def encode_row(row: FinanceDay) -> dict[str, Any]:
+    """The row as a plain dict."""
+    return {
+        "schema": row.schema,
+        "date": row.date,
+        "version": row.version,
+        **{name: getattr(row, name) for name in NUMERIC_FIELDS},
+        "efficiency_source": row.efficiency_source,
+        "reasons": dict(row.reasons),
+    }
+
+
+def decode_row(data: Mapping[str, Any]) -> FinanceDay | None:
+    """A row from a dict; missing fields become None, extra fields are ignored.
+
+    Returns None when there is no usable ``date``.
+    """
+    date = data.get("date") if isinstance(data, Mapping) else None
+    if not isinstance(date, str) or not date:
+        return None
+    reasons = data.get("reasons")
+    schema = data.get("schema")
+    version = data.get("version")
+    source = data.get("efficiency_source")
+    values = {name: _finite(data.get(name)) for name in NUMERIC_FIELDS}
+    row_reasons = {
+        str(k): str(v)
+        for k, v in (reasons if isinstance(reasons, Mapping) else {}).items()
+    }
+    for name, value in values.items():
+        if value is None:
+            row_reasons.setdefault(name, REASON_MISSING)
+    return FinanceDay(
+        date=date,
+        version=str(version) if version is not None else None,
+        efficiency_source=str(source) if source is not None else None,
+        reasons=row_reasons,
+        schema=schema
+        if isinstance(schema, int) and not isinstance(schema, bool)
+        else SCHEMA,
+        **values,
+    )
+
+
+def _key(row: FinanceDay, by: str) -> str:
+    if by == BY_VERSION:
+        return row.version or "unknown"
+    day = date_type.fromisoformat(row.date)
+    if by == BY_WEEK:
+        iso = day.isocalendar()
+        return f"{iso.year}-W{iso.week:02d}"
+    if by == BY_MONTH:
+        return f"{day.year}-{day.month:02d}"
+    return f"{day.year}"
+
+
+def aggregate(rows: Iterable[FinanceDay], by: str) -> dict[str, dict[str, Any]]:
+    """Sums per ``week`` (ISO), ``month``, ``year`` or ``version``, keyed by period.
+
+    Each group has the summed numeric fields (None when no day has it),
+    ``days`` and ``complete_days``.
+    """
+    if by not in AGGREGATE_BY:
+        raise ValueError(f"unknown aggregate: {by!r}")
+    groups: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        group = groups.setdefault(
+            _key(row, by),
+            {**dict.fromkeys(NUMERIC_FIELDS), "days": 0, "complete_days": 0},
+        )
+        group["days"] += 1
+        group["complete_days"] += int(row.complete)
+        for name in NUMERIC_FIELDS:
+            value = getattr(row, name)
+            if value is not None:
+                group[name] = (group[name] or 0.0) + value
+    return dict(sorted(groups.items()))
