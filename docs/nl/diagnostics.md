@@ -221,7 +221,12 @@ Een dag telt pas mee als hij is afgesloten. Zijn dat er nog geen, dan staat de s
 `net_today_eur`, `net_month_eur`, een `comparison` (afrekening van de laatste gesloten dag in EUR: `day`,
 `realised_cost_eur`, `baseline_cost_eur`, `hindsight_cost_eur`, `regret_eur`,
 `issued_plan_cost_eur`, `saving_vs_baseline_eur`, de eind-SoC van gerealiseerd en baseline,
-`labels` en een `reason` als er niets is opgeslagen), `forecast_quality`
+`labels`, één `assumptions`-blok (het rendement en de slijtage met hun bronnen waarmee de bedragen
+zijn berekend: `round_trip_percent`, `round_trip_source`, `wear_eur_per_dc_kwh`, `wear_source`;
+`null` als de opgeslagen dag er geen heeft), `sections` (per bedrag een `assumptions_ref` naar dat
+blok en een eigen mismatch-vlag), `assumptions_mismatch` met `assumptions_mismatch_fields` (een
+bedrag legde een ander rendement of een andere slijtage vast dan het blok), `flags`
+(`assumptions_unrecorded` bij een oud record) en een `reason` als er niets is opgeslagen), `forecast_quality`
 (`coverage`, `bias`, `n`, `calibrated`) en `missed` (`lost_eur`, `bound_label`).
 Onbekende waarden zijn `null`. Alleen getallen en vaste labels: geen entiteits-id's en geen reeksen.
 

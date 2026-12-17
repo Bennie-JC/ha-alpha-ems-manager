@@ -886,6 +886,11 @@ def _insight_report(coordinator: AlphaEmsCoordinator) -> dict[str, Any]:
         stored_day=stored_day,
         stored_record=stored_record,
         stored_regret=stored_regret,
+        assumptions=(
+            stored_record.get("assumptions")
+            if isinstance(stored_record, dict)
+            else None
+        ),
     )
     block["weekly_ledger"] = _weekly_ledger(coordinator)
     block["year_totals"] = _year_totals(coordinator)
