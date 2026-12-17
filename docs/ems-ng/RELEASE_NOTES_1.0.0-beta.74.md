@@ -38,14 +38,30 @@ New options:
 
 New fields in the `wear_cost` diagnostics block: `unit` (`eur_per_kwh_discharged_dc`),
 `value`, `base_value`, `marginal_factor`, `cpy_est`, `days_of_data`,
-`calendar_life_years`, `expected_life_cycles`, `capacity_kwh` and its source,
-`value_per_kwh_throughput` and `cost_per_full_cycle`.
+`calendar_life_years`, `marginal_wear_floor`, `expected_life_cycles`,
+`capacity_kwh`, `value_per_kwh_throughput` and `cost_per_full_cycle`.
+The old diagnostics field `usage_ratio` is removed.
+
+Behaviour change: without history the prior is 365 cycles per year, so with the
+default 10000 expected life cycles the factor is about 0.55 (365 / (10000 / 15)),
+not 1. The marginal wear value is therefore lower than before until the
+measured use reaches the calendar rate.
 
 The dispatch hurdle stays max(margin, wear), not a sum.
 
 Tests:
 
-TODO-2871-TESTS
+- tests/ems/test_lp_calendar_marginal_wear.py `test_low_observed_use_makes_the_lp_charge_and_the_plain_average_does_not`
+- tests/ems/optimizer/test_wear_derivation.py `test_calendar_marginal_factor_clamps_and_is_total`
+- tests/ems/optimizer/test_wear_derivation.py `test_cpy_scales_the_average_by_the_calendar_factor`
+- tests/ems/optimizer/test_wear_derivation.py `test_calendar_options_apply_and_bad_values_use_the_defaults`
+- tests/ems/insight/test_wear_exposure_restart.py `test_cycles_per_year_estimate_blends_the_prior_until_fourteen_days`
+- tests/test_ems_bridge.py `test_every_reader_returns_the_same_wear_for_the_same_state`
+- tests/test_ems_bridge.py `test_wear_cpy_est_is_the_prior_without_days`
+- tests/test_ems_bridge.py `test_wear_cpy_est_blends_the_prior_below_fourteen_days`
+- tests/test_insight_missed_wiring.py `test_day_close_uses_the_learned_usage_ratio_like_the_other_readers`
+- tests/test_diagnostics.py `test_wear_cost_block_shape_and_value`
+- tests/test_diagnostics.py `test_wear_cost_cpy_est_is_the_prior_with_little_history`
 
 ## Point b: Quarter battery energy from the flow meter
 
@@ -59,7 +75,23 @@ forward over a gap. The SoC cross-check sets `soc_mismatch`. Merged in b077b6c.
 
 Tests:
 
-TODO-2855-2856-TESTS
+- tests/ems/insight/test_battery_flow_meter.py `test_resolve_quarter_measurement_integrates_charge_minus_discharge`
+- tests/ems/insight/test_battery_flow_meter.py `test_resolve_quarter_measurement_reasons`
+- tests/ems/insight/test_battery_flow_meter.py `test_step_from_4_to_10_kw_gives_the_integral_not_the_instant_mean`
+- tests/ems/insight/test_battery_flow_meter.py `test_one_held_sample_and_a_long_gap_are_not_measured`
+- tests/ems/insight/test_evidence_sections.py `test_soc_cross_check_flags_the_beta72_export_quarter`
+- tests/ems/insight/test_evidence_sections.py `test_soc_cross_check_accepts_conversion_loss`
+- tests/ems/insight/test_evidence_sections.py `test_soc_cross_check_floor_covers_small_deltas`
+- tests/ems/insight/test_evidence_sections.py `test_history_entry_carries_cross_check_and_never_changes_the_value`
+- tests/ems/insight/test_evidence_sections.py `test_history_entry_unmeasured_quarter_has_reason_and_no_mismatch`
+- tests/ems/insight/test_plan_execution.py `test_a_single_sample_quarter_is_low_coverage_not_held_forward`
+- tests/ems/insight/test_plan_execution.py `test_early_stopped_quarters_are_unmeasured_with_a_reason`
+- tests/ems/insight/test_plan_execution.py `test_values_come_from_the_meter_and_ignore_the_instant_samples`
+- tests/ems/insight/test_plan_execution.py `test_coverage_exactly_at_the_minimum_is_measured`
+- tests/ems/insight/test_plan_execution.py `test_hold_counters_wait_for_resolve_and_follow_the_meter`
+- tests/ems/test_plan_execution_runner_wiring.py `test_both_orders_give_identical_traces`
+- tests/ems/test_plan_execution_runner_wiring.py `test_closed_trace_without_a_flow_meter_has_no_value_and_a_reason`
+- tests/ems/test_plan_execution_runner_wiring.py `test_unplanned_quarter_reaches_wear_exposure_only_once_resolved`
 
 ## Safety (release gate conditions)
 
@@ -71,7 +103,7 @@ Proof level: synthetic test only. These conditions are unchanged by this release
 
 ## Upgrade notes
 
-Two new options with defaults: `calendar_life_years` (15) and `marginal_wear_floor` (0.25). Nothing else changes: reserves, stored options, API keys and learned data stay as they are.
+The diagnostics field `usage_ratio` in the `wear_cost` block is removed; read `cpy_est` and `marginal_factor` instead. Two new options with defaults: `calendar_life_years` (15) and `marginal_wear_floor` (0.25). Nothing else changes: reserves, stored options, API keys and learned data stay as they are.
 
 ## Known limitations
 
