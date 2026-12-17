@@ -26,7 +26,12 @@ HOLD_BATTERY_THRESHOLD_KWH = 0.1
 HOLD_IMPORT_THRESHOLD_KWH = 0.1
 #: A no-command quarter also diverges when the mean absolute battery power
 #: exceeds this: a small but sustained flow can stay below the energy threshold.
+#: Self-consume quarters are exempt: normal discharge into the house is judged
+#: by the energy gap alone.
 HOLD_BATTERY_POWER_THRESHOLD_KW = 0.1
+#: Planned action of a self-consume row (same value as ems.execution.translate;
+#: insight stays free of imports from the rest of the package).
+_ACTION_SELF_CONSUME = "self_consume"
 
 
 def _floor(moment: datetime) -> datetime:
@@ -279,7 +284,8 @@ class PlanExecutionTrace:
         if trace.measured_battery_kwh is not None:
             gap = abs(trace.measured_battery_kwh - trace.planned_battery_kwh)
             sustained = (
-                trace.mean_abs_battery_kw is not None
+                record.action != _ACTION_SELF_CONSUME
+                and trace.mean_abs_battery_kw is not None
                 and trace.mean_abs_battery_kw > HOLD_BATTERY_POWER_THRESHOLD_KW
             )
             if gap > HOLD_BATTERY_THRESHOLD_KWH or sustained:

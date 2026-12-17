@@ -427,6 +427,36 @@ def test_hold_sustained_small_discharge_is_battery_divergent() -> None:
     assert _day(trace, T0.date())["battery_divergent_quarters"] == 1
 
 
+def _action_quarter(action, plan_kwh, batt_w):
+    trace = PlanExecutionTrace()
+    trace.plan(T0, plan_kwh, no_command=True, action=action)
+    for m in range(15):
+        trace.sample(T0 + timedelta(minutes=m), max(batt_w, 0.0), max(-batt_w, 0.0))
+    trace.close(T0 + timedelta(minutes=15))
+    return trace
+
+
+def test_self_consume_matching_discharge_is_not_battery_divergent() -> None:
+    """#2863 AC-1: 0.4 kW discharge that matches the plan adds no divergence."""
+    trace = _action_quarter("self_consume", -0.1, -400.0)
+    assert trace.traces[-1].mean_abs_battery_kw == pytest.approx(0.4)
+    assert _day(trace, T0.date())["quarters"] == 1
+    assert _day(trace, T0.date())["battery_divergent_quarters"] == 0
+
+
+def test_self_consume_off_plan_energy_is_battery_divergent() -> None:
+    """#2863 AC-2: an energy gap above the threshold still counts."""
+    trace = _action_quarter("self_consume", -0.5, -400.0)
+    assert _day(trace, T0.date())["battery_divergent_quarters"] == 1
+
+
+def test_plain_hold_and_unknown_action_keep_the_sustained_rule() -> None:
+    """#2863 AC-3: hold and action None still count a sustained flow."""
+    for action in ("hold", None):
+        trace = _action_quarter(action, -0.1, -400.0)
+        assert _day(trace, T0.date())["battery_divergent_quarters"] == 1
+
+
 def test_hold_noise_is_not_battery_divergent() -> None:
     """#2739 AC-2: 0.02 kW of noise stays uncounted."""
     trace = PlanExecutionTrace()

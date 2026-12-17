@@ -15,12 +15,12 @@ Export and curtail rows never count, nor does an executable charge row.
 | --- | --- | --- |
 | `days` | map | Local date (`YYYY-MM-DD`, the date of the quarter start) to the counters below. At most 7 days are kept; the oldest is dropped. |
 | `days.<date>.quarters` | count | Closed quarters of that day without a battery command. |
-| `days.<date>.battery_divergent_quarters` | count | Of those, quarters where `abs(measured battery kWh - planned battery kWh)` is above `battery_threshold_kwh` (charge positive, AC side), or where the mean absolute battery power over the quarter is above `battery_power_threshold_kw`. |
+| `days.<date>.battery_divergent_quarters` | count | Of those, quarters where `abs(measured battery kWh - planned battery kWh)` is above `battery_threshold_kwh` (charge positive, AC side), or, for plain hold rows only, where the mean absolute battery power over the quarter is above `battery_power_threshold_kw`. Self-consume quarters are judged by the energy gap alone, so matching self-consume discharge is not counted. Counters are held in memory per day (at most 7 days, not stored in the Store), so no old data is mixed. |
 | `days.<date>.import_divergent_quarters` | count | Of those, quarters where `abs(measured grid import kWh - planned import kWh)` is above `import_threshold_kwh`. Measured import is `max(0, mean grid kW) * 0.25 h`. |
 | `days.<date>.unmeasured_quarters` | count | Of those, quarters where the battery energy or the grid power could not be measured. A counter that cannot be evaluated is never counted as divergent. |
 | `battery_threshold_kwh` | kWh | `HOLD_BATTERY_THRESHOLD_KWH`, currently 0.1. |
 | `import_threshold_kwh` | kWh | `HOLD_IMPORT_THRESHOLD_KWH`, currently 0.1. |
-| `battery_power_threshold_kw` | kW | `HOLD_BATTERY_POWER_THRESHOLD_KW`, currently 0.1. Catches a small but sustained battery flow whose energy gap stays below `battery_threshold_kwh`. A quarter without battery samples is unmeasured and never divergent. |
+| `battery_power_threshold_kw` | kW | `HOLD_BATTERY_POWER_THRESHOLD_KW`, currently 0.1. Catches a small but sustained battery flow whose energy gap stays below `battery_threshold_kwh`; applies to plain hold rows only, not to self-consume rows. A quarter without battery samples is unmeasured and never divergent. |
 
 A divergence exactly at the threshold is not counted; only a larger one is.
 The thresholds are constants in `ems/insight/plan_execution.py`.
