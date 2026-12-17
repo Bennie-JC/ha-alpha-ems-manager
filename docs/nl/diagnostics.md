@@ -468,6 +468,13 @@ geen reparatiemelding of notificatie aan. Het blok bevat `checked_local_date`, `
 `next_year_ready`. Het toont alleen namen, nooit bedragen. Voordat de eerste controle
 gedraaid heeft is het hele blok `null`.
 
+Het `price`-blok bevat ook `tariff_status_check_all`: dezelfde controle voor elk
+leverancierscontract in de catalogus, niet alleen het actieve, berekend samen met
+`tariff_status_check`. Het is een lijst met per contract `supplier_id`, `contract_id`,
+`profile_status` (`ready` of `no_profile`), `missing_kinds`, `unconfirmed_kinds` en
+`next_year_ready`. Een contract zonder profiel voor volgend jaar is `no_profile` en nooit
+gereed. Alleen namen, nooit bedragen; vóór de eerste controle is het `null`.
+
 ### Prijsbewaking en laatste herplanning
 
 Het `price`-blok bevat een `watch`-blok naast `tariff_gate`. Het toont of Alpha EMS een

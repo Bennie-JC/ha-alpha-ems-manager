@@ -2334,6 +2334,23 @@ async def test_diagnostics_price_block_carries_the_tariff_status_check(
     assert block["year"] == int(block["checked_local_date"][:4]) + 1
 
 
+async def test_diagnostics_price_block_carries_the_all_supplier_check(
+    hass: HomeAssistant, setup_integration: MockConfigEntry
+) -> None:
+    payload = await async_get_config_entry_diagnostics(hass, setup_integration)
+    rows = payload["price"]["tariff_status_check_all"]
+    assert isinstance(rows, list)
+    for row in rows:
+        assert tuple(row) == (
+            "supplier_id",
+            "contract_id",
+            "profile_status",
+            "missing_kinds",
+            "unconfirmed_kinds",
+            "next_year_ready",
+        )
+
+
 @pytest.mark.parametrize("lang", ["en", "nl"])
 def test_tariff_status_check_is_documented(lang: str) -> None:
     from pathlib import Path
@@ -2342,6 +2359,7 @@ def test_tariff_status_check_is_documented(lang: str) -> None:
         encoding="utf-8"
     )
     assert "`tariff_status_check`" in text
+    assert "`tariff_status_check_all`" in text
 
 
 @pytest.mark.parametrize("lang", ["en", "nl"])

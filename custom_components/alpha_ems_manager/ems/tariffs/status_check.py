@@ -12,8 +12,9 @@ from dataclasses import dataclass
 from datetime import date
 
 from .rule_status import tariff_rule_statuses
+from .registry import Registry
 from .rules import CONFIRMED, DUTCH_RULES, RuleSet
-from .terms import field_status
+from .terms import UserTerms, field_status, resolve
 from .timeline import ProfileTimeline
 
 PROFILE_READY = "ready"
@@ -95,3 +96,70 @@ def check_next_year(
         PROFILE_READY, missing, unconfirmed, statutory,
         not missing and not unconfirmed and statutory_ok,
     )  # fmt: skip
+
+
+@dataclass(frozen=True, slots=True)
+class SupplierNextYear:
+    """Next-year readiness of one catalogue supplier contract (frozen)."""
+
+    supplier_id: str
+    contract_id: str
+    profile_status: str
+    missing_kinds: tuple[str, ...]
+    unconfirmed_kinds: tuple[str, ...]
+    next_year_ready: bool
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "supplier_id": self.supplier_id,
+            "contract_id": self.contract_id,
+            "profile_status": self.profile_status,
+            "missing_kinds": list(self.missing_kinds),
+            "unconfirmed_kinds": list(self.unconfirmed_kinds),
+            "next_year_ready": self.next_year_ready,
+        }
+
+
+def check_all_suppliers(
+    registry: Registry | None,
+    rules: RuleSet = DUTCH_RULES,
+    local_today: date | None = None,
+    user_terms: UserTerms | None = None,
+) -> tuple[SupplierNextYear, ...]:
+    """Next-year status of every supplier contract in the catalogue.
+
+    Same field logic and year rule (local year + 1) as ``check_next_year``;
+    names only, never amounts. A contract without a profile for that year is
+    ``no_profile`` and never ready. Ready also needs confirmed statutory fields.
+    """
+    if local_today is None:
+        raise ValueError("local_today is required")
+    if registry is None:
+        return ()
+    terms = user_terms if user_terms is not None else UserTerms()
+    target = next_year_start(local_today)
+    statutory_ok = all(
+        f.status in _STATUTORY_OK for f in tariff_rule_statuses(rules, target)
+    )
+    pairs = sorted({(p.supplier_id, p.contract_id) for p in registry.profiles})
+    out: list[SupplierNextYear] = []
+    for supplier, contract in pairs:
+        resolution = resolve(registry, terms, supplier, contract, target)
+        profile = resolution.pending or resolution.profile
+        if profile is None:
+            out.append(
+                SupplierNextYear(supplier, contract, PROFILE_NO_PROFILE, (), (), False)
+            )
+            continue
+        rows = (field_status(profile, terms) or {}).get("fields", [])
+        missing = tuple(sorted({r["kind"] for r in rows if r["status"] == "missing"}))
+        unconfirmed = tuple(
+            sorted({r["kind"] for r in rows if r["status"] == "unconfirmed"})
+        )
+        out.append(
+            SupplierNextYear(
+                supplier, contract, PROFILE_READY, missing, unconfirmed,
+                not missing and not unconfirmed and statutory_ok,
+            )  # fmt: skip
+        )
+    return tuple(out)
