@@ -1939,6 +1939,9 @@ def _wear_cost_block(coordinator: Any) -> dict[str, Any]:
         "warranty_basis": {
             "warranty_cycles": inputs.get("warranty_cycles"),
             "residual_value_percent": inputs.get("residual_value_percent"),
+            # False: the fallback wear is not derived, so no residual is used
+            # (the value above is None; warranty_terms lists the applied one).
+            "residual_applied_in_wear": inputs.get("residual_applied_in_wear"),
         },
         "inputs": {
             "net_investment_eur": inputs.get("net_investment_eur"),
