@@ -16244,13 +16244,13 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ):
                 sealed += 1
                 await self._dual_write_sealed(day, record)
-                self._seal_finance_row(day)
+                self._seal_finance_row(day, record, limits)
         if sealed:
             self.store.schedule_save()
         self._last_seal_count = sealed
         return sealed
 
-    def _seal_finance_row(self, day: date) -> None:
+    def _seal_finance_row(self, day: date, record: Any, limits: Any) -> None:
         """Seal the finance row of one just-sealed day. Never raises.
 
         Skipped when the finance store is not attached. Each input comes from its
@@ -16272,10 +16272,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             steps = regret.get("steps") if isinstance(regret, dict) else None
             issued = steps.get("issued") if isinstance(steps, dict) else None
             plan_cost = issued.get("value") if isinstance(issued, dict) else None
-            quarter_store = getattr(self, "quarter_store", None)
-            quarter_day = None if quarter_store is None else quarter_store.get_day(iso)
-            quarters = (
-                quarter_day.get("quarters") if isinstance(quarter_day, dict) else None
+            no_battery_cost, no_battery_reason = self._no_battery_cost(
+                record, day, limits
             )
             wear = throughput = None
             for sealed in self.ems_shadow.net_return.sealed_days():
@@ -16289,7 +16287,8 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 day,
                 getattr(self, "integration_version", None),
                 evaluation,
-                quarters if isinstance(quarters, list) else None,
+                no_battery_cost,
+                no_battery_reason,
                 plan_cost if isinstance(plan_cost, (int, float)) else None,
                 wear,
                 equivalent_cycles(
@@ -16300,6 +16299,30 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             store.put_row(iso, encode_row(row))
         except Exception as err:
             _LOGGER.warning("Finance row of sealed day %s failed: %s", day, err)
+
+    def _no_battery_cost(
+        self, record: Any, day: date, limits: Any
+    ) -> tuple[float | None, str]:
+        """Measured no-battery counterfactual net cost of one day, with a reason.
+
+        Taken from the same window and prices as ``_day_benefit_eur``. ``None``
+        (never 0) when prices, coverage or the counterfactual are missing.
+        """
+        window = self._day_realized_window(record, day, limits)
+        if window is None:
+            return None, "no_prices"
+        reason = window.decomposition_unavailable_reason
+        if reason is not None:
+            return None, str(reason)
+        if (
+            window.intervals_priced < record.interval_count
+            or window.counterfactual_intervals_priced != window.intervals_priced
+        ):
+            return None, "incomplete_quarters"
+        value = window.realized_no_battery_net_cash_eur
+        if value is None:
+            return None, "no_counterfactual"
+        return value, ""
 
     async def _dual_write_sealed(self, day: date, record: Any) -> None:
         """Mirror one just-sealed day into the new layout while that is on.
@@ -16339,14 +16362,19 @@ class AlphaEmsCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         figure does not move when a forecast does -- which is the property that lets
         it be summed into a lifetime total at all.
         """
+        window = self._day_realized_window(record, day, limits)
+        return None if window is None else window.realized_battery_benefit_eur
+
+    @callback
+    def _day_realized_window(self, record: Any, day: date, limits: Any) -> Any:
+        """Return one day's realised window, or ``None`` without resolvable prices."""
         resolved = self._prices_for_day(day, record.interval_count)
         if resolved is None:
             return None
         buy, sell, _basis = resolved
-        window = self._realized_window_for(
+        return self._realized_window_for(
             self._realized_series(record, (buy, sell), limits), limits
         )
-        return window.realized_battery_benefit_eur
 
     @callback
     def lifetime_benefit(
